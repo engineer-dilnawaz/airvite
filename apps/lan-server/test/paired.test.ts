@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { pairChatId, routes, type HistoryLog, type Message, type ServerEvent } from "@landrop/protocol";
+import { PROTOCOL_VERSION, pairChatId, routes, type HistoryLog, type Message, type PeersReport, type ServerEvent } from "@landrop/protocol";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { mkdtemp } from "node:fs/promises";
 import { createServer } from "node:net";
@@ -69,7 +69,9 @@ describe("talking to a paired laptop", () => {
     await new Promise((r) => setTimeout(r, 200));
     expect(texts(back, me)).toEqual(["one", "two", "three"]);
     expect(me.contacts.withNews()).toEqual([]);
-    expect(me.contacts.paired()[0]!.url).toBe(back.base);
+    // Its new address is now the best way to reach it; the old one is kept, ranked below.
+    const { peers } = (await (await me.window.api("GET", routes.peers)).json()) as PeersReport;
+    expect(peers.find((p) => p.id === john.id)!.routes.map((r) => r.url)).toEqual([back.base, john.base]);
   });
 
   // Each side's own copy says where it was when the message reached it, so "Separate per Wi-Fi" never hides a
@@ -127,11 +129,14 @@ describe("talking to a paired laptop", () => {
 
   // Another paired laptop can end up at John's old address; what it can't read must wait for John, not be dropped.
   it("keeps a message for John when another paired laptop answers at his old address", async () => {
-    const { bus, me, john } = await laptops();
-    const ana = await laptop(bus, "Ana's PC");
-    open.push(ana);
+    // Apart, so the only address I know for John is the one Ana now answers at.
+    const me = await laptop(fakeDiscovery.bus(), "Sayyam's Mac");
+    const john = await laptop(fakeDiscovery.bus(), "John's MacBook");
+    const ana = await laptop(fakeDiscovery.bus(), "Ana's PC");
+    open.push(me, john, ana);
+    pairDirectly(me, john);
     pairDirectly(me, ana);
-    me.contacts.seen(john.id, ana.base);
+    me.discovery.seen({ id: john.id, name: john.name, url: ana.base, v: PROTOCOL_VERSION });
     await say(me, john, "for John only");
     await new Promise((r) => setTimeout(r, 300));
     expect(me.contacts.next(john.id)?.event).toMatchObject({ type: "message", message: { text: "for John only" } });
@@ -139,12 +144,17 @@ describe("talking to a paired laptop", () => {
 
   // While the Wi-Fi changes, the old and new halves of this laptop can both be sending; each message must go once.
   it("sends each message once when two halves of this laptop send at the same time", async () => {
-    const { me, john } = await laptops();
+    // I don't hear John, so I send where I'm told he is; the other half hears him where he is.
+    const bus = fakeDiscovery.bus();
+    const me = await laptop(fakeDiscovery.bus(), "Sayyam's Mac");
+    const john = await laptop(bus, "John's MacBook");
+    open.push(me, john);
+    pairDirectly(me, john);
     const other = await buildApp({
       dataDir: join(me.dataDir, "networks", "work"),
       networkId: "work",
       isHost: () => true,
-      paired: { contacts: me.contacts, discovery: fakeDiscovery(fakeDiscovery.bus()) },
+      paired: { contacts: me.contacts, discovery: fakeDiscovery(bus) },
       scanNetwork: async () => [],
     });
     await other.listen({ host: "127.0.0.1", port: 0 });
@@ -160,9 +170,10 @@ describe("talking to a paired laptop", () => {
       return realFetch(input, init);
     };
     try {
-      me.contacts.seen(john.id, "http://127.0.0.1:9");
+      const heardAt = (url: string) => me.discovery.seen({ id: john.id, name: john.name, url, v: PROTOCOL_VERSION });
+      heardAt("http://127.0.0.1:9");
       for (const text of ["1", "2", "3", "4", "5"]) await say(me, john, text);
-      me.contacts.seen(john.id, john.base);
+      heardAt(john.base);
       await Promise.all([
         say(me, john, "6"),
         otherWindow.api("POST", routes.messages, { chatId: pairChatId(john.id), text: "7" }),
@@ -401,7 +412,7 @@ describe("talking to a paired laptop", () => {
     const me = await laptop(fakeDiscovery.bus(), "Sayyam's Mac", undefined, "home", { scanNetwork });
     open.push(me, john);
     pairDirectly(me, john);
-    me.contacts.seen(john.id, "http://127.0.0.1:1");
+    me.discovery.seen({ id: john.id, name: john.name, url: "http://127.0.0.1:1", v: PROTOCOL_VERSION });
     await say(me, john, "found you");
     await until(() => texts(john, me).includes("found you"));
     expect((await (await fetch(john.base + routes.health)).json()).id).toBe(john.id);

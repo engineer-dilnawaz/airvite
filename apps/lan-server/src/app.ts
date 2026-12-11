@@ -24,6 +24,7 @@ import {
   HistoryAskRequestSchema,
   HistoryAnswerRequestSchema,
   PROTOCOL_VERSION,
+  type PeersReport,
   SubmitChecksumRequestSchema,
   UpdateChatMetaRequestSchema,
   MergeDevicesRequestSchema,
@@ -66,7 +67,8 @@ import { zipFolder } from "./zip.js";
 import { isAllowedOrigin } from "./origin.js";
 import { verifyAssertion, verifyRegistration } from "./passkey.js";
 import type { ContactsStore, PairedDevice } from "./contacts.js";
-import type { Discovery, Seen } from "./discovery.js";
+import type { Discovery } from "./discovery.js";
+import { PEER_GRACE_MS, PeerDirectory, probeHealth } from "./peers.js";
 import { registerPairing } from "./pairing.js";
 import { registerStorage } from "./storage.js";
 import { PEER_CONTENT_TYPE, registerPaired } from "./paired.js";
@@ -113,6 +115,8 @@ export interface AppOptions {
    * (the terminal server, most tests) there is no pairing.
    */
   paired?: { contacts: ContactsStore; discovery: Discovery };
+  /** How long a paired laptop may go unheard before a failed check makes it away; tests shorten it. */
+  peerGraceMs?: number;
   /** The history file couldn't be saved to (disk full, access refused) or had vanished; the host app tells its user. */
   onStorageProblem?: (problem: StorageProblem) => void;
   /** Something new in the Notifications tab of this computer's own LANDrop, worded, so the host app can show an alert. */
@@ -171,6 +175,7 @@ export async function buildApp({
   onFeedback,
   onStorageProblem,
   paired,
+  peerGraceMs,
   takeResetNote,
 }: AppOptions) {
   const app = Fastify({
@@ -354,8 +359,8 @@ export async function buildApp({
 
   // ---------- Paired devices ----------
 
-  /** The LANDrops announcing themselves on this Wi-Fi now, by id. */
-  const heard = new Map<string, Seen>();
+  /** Every other LANDrop this laptop knows, and whether each is here: the only thing the window's "Here" reads. */
+  const peers = paired && new PeerDirectory({ contacts: paired.contacts, network: networkId ?? "unknown", graceMs: peerGraceMs, onChange: (id) => peerChanged(id) });
   const tellWindow = (event: ServerEvent) => {
     const data = JSON.stringify(event);
     for (const [socket, s] of sessions) if (s.host && !s.background && socket.readyState === socket.OPEN) socket.send(data);
@@ -363,19 +368,25 @@ export async function buildApp({
   /** This laptop's name to other LANDrops: its window's, or the computer's until the window has opened. */
   const selfName = () => [...sessions.values()].find((s) => s.host)?.device.name ?? hostname().replace(/\.local$/, "");
   const port = () => (app.server.address() as { port: number }).port;
-  const listed = (d: PairedDevice): KnownDevice => ({
-    id: d.id,
-    name: d.name,
-    lastSeen: d.lastSeen ?? 0,
-    paired: true,
-    here: heard.has(d.id),
-    ...(d.unpaired && { unpaired: true as const }),
-    ...(d.repairedAt && { repairedAt: d.repairedAt }),
-    pairEvents: paired!.contacts.pairEvents(d.id),
-    // Heard: the photo it has now. Away: the one kept from when it was here.
-    ...((heard.has(d.id) ? heard.get(d.id)!.a : d.photoAt) && { avatarAt: heard.has(d.id) ? heard.get(d.id)!.a : d.photoAt }),
-    ...((heard.get(d.id)?.f ?? d.face) && { face: heard.get(d.id)?.f ?? d.face }),
-  });
+  const listed = (d: PairedDevice): KnownDevice => {
+    const peer = peers?.get(d.id);
+    const here = !!peers?.here(d.id);
+    // Here: the photo it has now. Away: the one kept from when it was here.
+    const avatarAt = here ? peer?.avatarAt : d.photoAt;
+    const face = peer?.face ?? d.face;
+    return {
+      id: d.id,
+      name: d.name,
+      lastSeen: peer?.lastSeenAt ?? d.lastSeen ?? 0,
+      paired: true,
+      here,
+      ...(d.unpaired && { unpaired: true as const }),
+      ...(d.repairedAt && { repairedAt: d.repairedAt }),
+      pairEvents: paired!.contacts.pairEvents(d.id),
+      ...(avatarAt && { avatarAt }),
+      ...(face && { face }),
+    };
+  };
   /** A paired device's chat changed what it shows between the messages (a history request, say): the window redraws it. */
   const tellPaired = (id: string) => {
     const device = paired!.contacts.byId(id);
@@ -399,25 +410,27 @@ export async function buildApp({
   /** Photos of LANDrops heard on this Wi-Fi, fetched once per version they announce. */
   const theirPhotos = new Map<string, { a: number; data: Buffer; type: string }>();
   const theirPhoto = async (id: string) => {
-    const seen = heard.get(id);
+    const peer = peers?.get(id);
+    const url = peers?.url(id);
     const contact = paired?.contacts.byId(id);
-    if (!seen) {
+    if (!peer || !url || !peers!.here(id)) {
       // Away: a paired laptop's kept photo.
       const data = contact?.photoAt ? await paired!.contacts.photo(id) : undefined;
       const type = data && imageType(data);
       return data && type ? { a: contact!.photoAt!, data, type } : undefined;
     }
-    if (!seen.a) return undefined;
+    const a = peer.avatarAt;
+    if (!a) return undefined;
     const cached = theirPhotos.get(id);
-    if (cached?.a === seen.a) return cached;
-    const res = await fetch(seen.url + routes.peerAvatar, { signal: AbortSignal.timeout(3000) }).catch(() => undefined);
+    if (cached?.a === a) return cached;
+    const res = await fetch(url + routes.peerAvatar, { signal: AbortSignal.timeout(3000) }).catch(() => undefined);
     if (!res?.ok || Number(res.headers.get("content-length") ?? 0) > MAX_AVATAR_BYTES) return undefined;
     const data = Buffer.from(await res.arrayBuffer());
     const type = data.length <= MAX_AVATAR_BYTES ? imageType(data) : undefined;
     if (!type) return undefined;
-    const photo = { a: seen.a, data, type };
+    const photo = { a, data, type };
     theirPhotos.set(id, photo);
-    if (contact && contact.photoAt !== seen.a) await paired!.contacts.keepPhoto(id, seen.a, data);
+    if (contact && contact.photoAt !== a) await paired!.contacts.keepPhoto(id, a, data);
     return photo;
   };
   const pairing =
@@ -428,14 +441,17 @@ export async function buildApp({
       windowOnly: (request) => {
         if (!authenticate(request).host) throw new HttpError(403, "Only this computer's own LANDrop can do that");
       },
-      heard: (id) => heard.get(id),
+      heard: (id) => {
+        const peer = peers?.get(id);
+        const url = peers?.url(id);
+        return peer && url && peers!.here(id) ? { id, name: peer.name, url, v: peer.v } : undefined;
+      },
       selfName,
       port,
       addressOf: (request) => normalizeAddress(request.socket.remoteAddress),
       onPaired: (device) => {
-        // It was heard before it was paired: keep its face from then.
-        const seen = heard.get(device.id);
-        if (seen) paired.contacts.seen(device.id, seen.url, seen.f);
+        // Pairing just talked to it there.
+        if (device.url) peers?.worked(device.id, device.url, "inbound", device.name);
         pairedChat?.reachable(device.id);
       },
       onIncoming: ({ requestId, fromId, name }) => {
@@ -480,17 +496,22 @@ export async function buildApp({
           for (const host of hostDeviceIds) notifyDevice(host, { kind: "pair-unpaired", deviceId: id, excerpt: device.name, link: `#/chat/${encodeURIComponent(pairChatId(id))}` });
         }
       },
-      onUnreachable: (id) => {
-        // Bonjour finds it wherever it is when it can be heard; a scan is the fallback, at most once a minute.
-        if (!app.server.listening || heard.has(id) || Date.now() - lastFallbackScan < FALLBACK_SCAN_MS) return;
+      urlOf: (id) => peers?.url(id),
+      onReached: (id, url) => peers?.worked(id, url, "remembered"),
+      onHeardFrom: (id, address) => peers?.heardFrom(id, address),
+      onUnreachable: (id, reason) => {
+        peers?.failed(id, reason);
+        // Bonjour finds it wherever it is when it can be heard; a scan is the fallback, at most once a minute, once
+        // it hasn't been reached for that long either.
+        const reachedAt = peers?.get(id)?.lastReachedAt ?? 0;
+        if (!app.server.listening || Date.now() - reachedAt < FALLBACK_SCAN_MS || Date.now() - lastFallbackScan < FALLBACK_SCAN_MS) return;
         lastFallbackScan = Date.now();
         void scanNetwork((app.server.address() as { port: number }).port)
           .then((devices) => {
             for (const d of devices) {
               const found = d.landrop?.id && paired!.contacts.byId(d.landrop.id);
               if (!found || found.unpaired) continue;
-              paired!.contacts.seen(found.id, d.landrop!.url);
-              pairedChat?.reachable(found.id);
+              peers?.worked(found.id, d.landrop!.url, "scan");
             }
           })
           .catch((err) => app.log.debug(err, "the fallback scan failed"));
@@ -522,6 +543,18 @@ export async function buildApp({
     if (!log) throw new HttpError(404, "No such history request");
     return log;
   });
+  // The diagnostics in Settings: the one place peers' addresses are shown.
+  app.get(routes.peers, async (request): Promise<PeersReport> => {
+    windowSession(request);
+    return {
+      network: networkId ?? "unknown",
+      graceMs: peerGraceMs ?? PEER_GRACE_MS,
+      peers: peers!.report((id) => {
+        const device = paired!.contacts.byId(id);
+        return !!device && !device.unpaired;
+      }),
+    };
+  });
   app.get(routes.pairedSettings, async (request) => {
     windowSession(request);
     return { pairedHistory: paired!.contacts.pairedHistory(), pairMode: paired!.contacts.pairMode() };
@@ -540,53 +573,50 @@ export async function buildApp({
     if (!session.host || !pairedChat) throw new HttpError(403, "Only this computer's own LANDrop can do that");
     return { session, chat: pairedChat };
   };
-  /** Whether the LANDrop heard as `seen` still answers at its address, as itself. */
-  const answers = async (seen: Seen) => {
-    try {
-      const res = await fetch(seen.url + routes.health, { signal: AbortSignal.timeout(1500) });
-      return ((await res.json()) as { id?: string }).id === seen.id;
-    } catch {
-      return false;
-    }
-  };
-  /** Takes in what Bonjour (or a check) says about a LANDrop on this Wi-Fi. */
-  let hear: (d: Seen) => void = () => {};
-  if (paired) {
+  /** What the window was last told of each peer, so it hears only of what it shows changing. */
+  const told = new Map<string, { state: string; url?: string; name: string; a?: number; f?: string }>();
+  /** The peer directory changed what it knows of a LANDrop: everything that follows from whether it's here. */
+  function peerChanged(id: string) {
+    const peer = peers!.get(id)!;
+    const here = peers!.here(id);
+    const now = { state: peers!.state(id), url: peers!.url(id), name: peer.name, a: peer.avatarAt, f: peer.face };
+    const was = told.get(id);
+    told.set(id, now);
+    if (was && JSON.stringify(was) === JSON.stringify(now)) return;
+    // The Devices list and the diagnostics may have changed: the window fetches them again if it's showing them.
+    tellWindow({ type: "network:changed" });
+    const wasHere = was?.state === "here";
+    const back = here && (!wasHere || was?.url !== now.url);
+    if (back && now.url) void catchUpLounge(now.url);
+    // Bonjour still lists one that left without a goodbye: back just as it was, it would announce nothing new.
+    if (wasHere && !here) paired!.discovery.forget(id);
+    const device = paired!.contacts.byId(id);
+    if (!device) return;
+    if (back) pairedChat?.reachable(id);
+    // "Here" or "Away" under its name follows the directory. So does its photo.
+    if (wasHere !== here || was?.a !== now.a || was?.f !== now.f) tellWindow({ type: "device:updated", device: listed(device) });
+  }
+  if (paired && peers) {
     let closed = false;
-    hear = (d) => {
-      const was = heard.get(d.id);
-      const wasHere = !!was;
-      if (d.gone) heard.delete(d.id);
-      else heard.set(d.id, d);
-      if (!d.gone && was?.url !== d.url) void catchUpLounge(d.url);
-      // The Devices list may have changed: the window fetches it again if it's showing it.
-      tellWindow({ type: "network:changed" });
+    const stopHearing = paired.discovery.onSeen((d) => {
+      if (closed) return;
+      // A goodbye (or one just replaced by a new name) changes nothing yet: the directory checks once it stays quiet.
+      if (d.gone) return peers.quiet(d.id);
+      peers.sighted(d.id, d.url, "bonjour", { name: d.name, v: d.v, avatarAt: d.a, face: d.f });
       const device = paired.contacts.byId(d.id);
-      if (!device) return;
-      if (!d.gone) {
-        paired.contacts.seen(d.id, d.url, d.f);
-        // Keep its photo for when it's away; drop the kept one once it has none.
-        if (d.a && d.a !== device.photoAt) void theirPhoto(d.id).catch(() => {});
-        else if (!d.a && device.photoAt) void paired.contacts.dropPhoto(d.id).catch(() => {});
-        pairedChat?.reachable(d.id);
-      }
-      // "Here" or "Away" under its name follows what's heard.
-      // So does its photo.
-      if (wasHere !== !d.gone || (!d.gone && (was?.a !== d.a || was?.f !== d.f))) tellWindow({ type: "device:updated", device: listed(paired.contacts.byId(d.id)!) });
-    };
-    const stopHearing = paired.discovery.onSeen(async (d) => {
-      const was = heard.get(d.id);
-      // A goodbye can come from an announcement just replaced (a new name): it's gone only if it doesn't answer.
-      if (d.gone && was && (await answers(was))) return;
-      // The check takes a moment: this app may have closed (with the contacts) meanwhile, or a newer
-      // announcement (a new address) arrived, which the goodbye of the old one mustn't remove.
-      if (closed || (d.gone && heard.get(d.id) !== was)) return;
-      hear(d);
+      // Keep its photo for when it's away; drop the kept one once it has none.
+      if (device && d.a && d.a !== device.photoAt) void theirPhoto(d.id).catch(() => {});
+      else if (device && !d.a && device.photoAt) void paired.contacts.dropPhoto(d.id).catch(() => {});
     });
-    app.addHook("onListen", async () => announce());
+    app.addHook("onListen", async () => {
+      announce();
+      // Those known before a restart are tried where they were, without waiting for anyone to announce them.
+      peers.reconnect();
+    });
     app.addHook("onClose", async () => {
       closed = true;
       stopHearing();
+      peers.close();
       pairing?.close();
       pairedChat?.close();
     });
@@ -646,14 +676,16 @@ export async function buildApp({
     // LANDrops heard by Bonjour, to pair with: only this computer's own window pairs.
     // One that quit without a goodbye (crashed, lost power) is forgotten once it doesn't answer as itself.
     const forWindow = authenticate(request).host;
-    const alive = forWindow ? (await Promise.all([...heard.values()].map(async (d) => ((await answers(d)) ? d : undefined)))).filter((d) => !!d) : [];
-    for (const d of forWindow ? [...heard.values()] : []) {
-      if (alive.includes(d)) continue;
-      hear({ ...d, gone: true });
+    const candidates = forWindow && peers ? peers.hereNow() : [];
+    const answered = await Promise.all(candidates.map((d) => probeHealth(d.url, d.id)));
+    const alive = candidates.filter((d, i) => {
+      if (answered[i] === true) return true;
+      peers!.failed(d.id, answered[i] as string);
       // Bonjour still lists it (no goodbye came), so back as it was it would announce nothing new to hear.
       paired?.discovery.forget(d.id);
-    }
-    const announced: NetworkDevice[] = alive.map((d) => ({ address: new URL(d.url).hostname, kind: "computer" as const, landrop: { name: d.name, url: d.url, id: d.id, ...(d.a && { avatarAt: d.a }), ...(d.f && { face: d.f }) } }));
+      return false;
+    });
+    const announced: NetworkDevice[] = alive.map((d) => ({ address: new URL(d.url).hostname, kind: "computer" as const, landrop: { name: d.name, url: d.url, id: d.id, ...(d.avatarAt && { avatarAt: d.avatarAt }), ...(d.face && { face: d.face }) } }));
     const scanned = devices.filter((d) => !announced.some((a) => a.landrop!.url === d.landrop?.url || (d.landrop?.id && a.landrop!.id === d.landrop.id)));
     return {
       devices: [
@@ -920,7 +952,7 @@ export async function buildApp({
 
   /** The other LANDrops found on this Wi-Fi, which each keep the Lounge too. */
   function loungePeers() {
-    return [...heard.values()];
+    return peers?.hereNow() ?? [];
   }
   /** LANDrops that can't be reached back follow the Lounge here instead: each is sent what this one learns. */
   const loungeFollowers = new Set<(m: LoungeMessage) => void>();

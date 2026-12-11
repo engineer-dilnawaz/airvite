@@ -72,7 +72,7 @@ export interface PairingContext {
   tellWindow(event: ServerEvent): void;
   /** Throws unless the request comes from this laptop's own window. */
   windowOnly(request: FastifyRequest): void;
-  /** The LANDrops heard on this Wi-Fi now, by id. */
+  /** A LANDrop that's here now, by id, as the peer directory knows it. */
   heard(id: string): Seen | undefined;
   /** What this laptop is called to others: its window's name. */
   selfName(): string;

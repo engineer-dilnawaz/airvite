@@ -1952,6 +1952,7 @@ export default function LanDrop() {
             <Settings
               selfName={selfName}
               selfId={selfId}
+              isHost={state.isHost}
               passkey={
                 passkeyOn === undefined
                   ? undefined
@@ -2059,6 +2060,7 @@ export default function LanDrop() {
                 onOpenClipboard: () => goTo("clipboard"),
                 onNotice: (notice, done) => dispatch({ type: "notice", notice, done }),
               }}
+              peers={state.isHost ? { api, changed: networkChanged } : undefined}
               onBack={() => setSettingsPage(undefined)}
             />
           ) : activeChat ? (

@@ -41,8 +41,14 @@ export interface PairedContext {
   tellWindow(event: (window: WindowSession) => ServerEvent | undefined): void;
   /** A paired device's message arrived, for the host app's notification. */
   onMessage(message: Message): void;
-  /** News waits for a paired device that couldn't be reached where it was last heard: worth looking for it. */
-  onUnreachable(id: string): void;
+  /** Where a paired device is reached now: its best route in the peer directory. */
+  urlOf(id: string): string | undefined;
+  /** A request to it at `url` worked. */
+  onReached(id: string, url: string): void;
+  /** News waits for a paired device that couldn't be reached at its best route, for `reason`: worth looking for it. */
+  onUnreachable(id: string, reason: string): void;
+  /** A signed request came from it, from `address`: it's there now, perhaps at a new address. */
+  onHeardFrom(id: string, address: string): void;
   /** A paired device's pairing ended, from either side: its entry in the window changes. */
   /** [byThem]: the other device unpaired, rather than this laptop's user. */
   onUnpaired(id: string, byThem: boolean): void;
@@ -109,11 +115,12 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
   const fetching = new Set<string>();
   async function fetchFile(device: PairedDevice, message: Message): Promise<void> {
     const attachment = message.attachment;
-    if (!device.url || !attachment?.sha256 || attachment.status !== "uploading" || fetching.has(message.id)) return;
+    const url = ctx.urlOf(device.id);
+    if (!url || !attachment?.sha256 || attachment.status !== "uploading" || fetching.has(message.id)) return;
     fetching.add(message.id);
     try {
       const path = routes.peerFile(message.id);
-      const res = await fetch(device.url + path, { headers: signedHeaders(self, "GET", path, "") });
+      const res = await fetch(url + path, { headers: signedHeaders(self, "GET", path, "") });
       if (!res.ok || !res.body) return;
       const sha256 = await store(message.id, Readable.fromWeb(res.body as never), attachment.size, openStream(keyFor(device), fileLabel(message.id), attachment.size));
       if (sha256 !== attachment.sha256) {
@@ -164,6 +171,7 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
   async function flush(id: string): Promise<void> {
     if (sending.has(id)) return;
     sending.add(id);
+    let reached = false;
     try {
       for (;;) {
         // A closed app stops between messages; the new one carries on from the outbox.
@@ -172,9 +180,10 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
         const next = contacts.next(id);
         // Once unpaired, only the news of it still goes.
         if (!device || !next || (device.unpaired && next.event.type !== "unpair")) return;
-        if (!device.url) return ctx.onUnreachable(id);
+        const url = ctx.urlOf(id);
+        if (!url) return ctx.onUnreachable(id, "no address known");
         const body = sealedBody(device, next.event);
-        const res = await fetch(device.url + routes.peerEvents, {
+        const res = await fetch(url + routes.peerEvents, {
           method: "POST",
           headers: { ...signedHeaders(self, "POST", routes.peerEvents, body), "content-type": PEER_CONTENT_TYPE, [TO_HEADER]: device.id },
           body,
@@ -183,7 +192,9 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
         // Refused for what it says (not who sent it): dropping it lets the rest through rather than blocking forever.
         // Another laptop at that address answers 421 instead, so it waits for the right one.
         if (res.ok || res.status === 400) contacts.done(next.seq);
-        else return ctx.onUnreachable(id);
+        else return ctx.onUnreachable(id, res.status === 421 ? "another LANDrop answers there" : `answered ${res.status}`);
+        if (!reached) ctx.onReached(id, url);
+        reached = true;
         // The last part of a history reached the laptop that asked for it.
         if (res.ok && next.event.type === "history:batch" && next.event.done) {
           contacts.logHistory(next.event.requestId, { doneAt: Date.now() });
@@ -192,7 +203,7 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
       }
     } catch (err) {
       app.log.debug(err, "a paired device couldn't be reached");
-      ctx.onUnreachable(id);
+      ctx.onUnreachable(id, err instanceof Error && err.name === "TimeoutError" ? "no answer" : "couldn't connect");
     } finally {
       sending.delete(id);
     }
@@ -208,9 +219,10 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
 
   /** Typing goes as it happens, never queued. */
   const typingTo = (device: PairedDevice, event: PeerEvent) => {
-    if (!device.url || device.unpaired) return;
+    const url = ctx.urlOf(device.id);
+    if (!url || device.unpaired) return;
     const body = sealedBody(device, event);
-    void fetch(device.url + routes.peerEvents, {
+    void fetch(url + routes.peerEvents, {
       method: "POST",
       headers: { ...signedHeaders(self, "POST", routes.peerEvents, body), "content-type": PEER_CONTENT_TYPE, [TO_HEADER]: device.id },
       body,
@@ -313,9 +325,8 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
       throw new HttpError(401, "Not a paired device");
     }
     // It's there now, at the address it wrote from.
-    const url = new URL(device.url ?? "http://0.0.0.0");
     const address = request.socket.remoteAddress?.replace(/^::ffff:/, "");
-    if (address && device.url && url.hostname !== address) contacts.seen(device.id, `http://${address}:${url.port}`);
+    if (address) ctx.onHeardFrom(device.id, address);
     return device;
   }
 

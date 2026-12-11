@@ -23,10 +23,11 @@ import { deviceDetails, deviceLines } from "./device-details";
 import { createPortal } from "react-dom";
 import { AVATARS, AVATAR_KINDS, AvatarArt, avatarPicture, defaultAvatar, findAvatars, suggestedAvatars, type AvatarId, type AvatarKind } from "./avatars";
 import { guessDeviceName, suggestNames } from "./device-name";
-import { Avatar, BackIcon, BellIcon, CameraIcon, ChatsIcon, ChevronIcon, CloseIcon, DoubleTickIcon, FILLED_BUTTON, formatBytes, ICON_BUTTON, ImageIcon, InfoIcon, InstallIcon, Logo, NewChatIcon, PeopleIcon, RestartIcon, SearchIcon, Segmented, StorageIcon, Sheet, Spinner, SunIcon, TEXT_BUTTON, TickIcon, UserIcon, useEscape } from "./ui";
+import { Avatar, BackIcon, BellIcon, CameraIcon, ChatsIcon, ChevronIcon, CloseIcon, DoubleTickIcon, FILLED_BUTTON, formatBytes, ICON_BUTTON, ImageIcon, InfoIcon, InstallIcon, Logo, NewChatIcon, PeopleIcon, RestartIcon, SearchIcon, Segmented, StorageIcon, Sheet, Spinner, SunIcon, TEXT_BUTTON, TickIcon, UserIcon, useEscape, WifiIcon } from "./ui";
 import { ReleaseNotes, type UpdateState } from "./host-update";
 import { releaseFor } from "./whats-new";
 import { StoragePage } from "./storage";
+import { PeerDiagnostics } from "./peer-diagnostics";
 
 export type Theme = "system" | "light" | "dark";
 
@@ -108,7 +109,7 @@ const THEMES = [
 const useTheme = () => useSyncExternalStore(subscribe, readTheme, (): Theme => "system");
 
 /** WhatsApp-style settings, shown in the list column. Sections get added here as features land. */
-export type SettingsPage = "profile" | "appearance" | "chats" | "notifications" | "storage" | "feedback" | "about";
+export type SettingsPage = "profile" | "appearance" | "chats" | "notifications" | "storage" | "peers" | "feedback" | "about";
 
 const PAGES: { id: SettingsPage; label: string; hint: string; icon: ReactNode }[] = [
   { id: "profile", label: "Profile", hint: "Your name and avatar", icon: <PeopleIcon /> },
@@ -116,6 +117,7 @@ const PAGES: { id: SettingsPage; label: string; hint: string; icon: ReactNode }[
   { id: "chats", label: "Chats", hint: "Live typing, sending files, paired chats and how chats look", icon: <ChatsIcon /> },
   { id: "notifications", label: "Notifications", hint: "Alerts for new messages", icon: <BellIcon /> },
   { id: "storage", label: "Storage", hint: "What LANDrop keeps, and freeing up space", icon: <StorageIcon /> },
+  { id: "peers", label: "Diagnostics", hint: "Other LANDrops this computer knows, and how it reaches them", icon: <WifiIcon /> },
   { id: "feedback", label: "Send feedback", hint: "Report a problem or suggest an idea", icon: <NewChatIcon /> },
   { id: "about", label: "About LANDrop", hint: "Version, what's new and updates", icon: <InfoIcon size={24} /> },
 ];
@@ -130,9 +132,12 @@ export function Settings({
   page,
   onPage,
   passkey,
+  isHost,
 }: {
   selfName?: string;
   selfId?: string;
+  /** This computer's own window: only it has the peer diagnostics. */
+  isHost?: boolean;
   /** Face ID restore, on phones: whether it's set up for this device, and setting it up. */
   passkey?: { on: boolean; label: string; setUp: () => void };
   /** The page open on the right; on a phone, none until one is tapped. */
@@ -171,7 +176,7 @@ export function Settings({
           </span>
         </button>
         <div className="pt-1">
-          {PAGES.filter((p) => p.id !== "profile" && (p.id !== "notifications" || inHostApp())).map((p) => row(p.id, p.label, p.hint, p.icon))}
+          {PAGES.filter((p) => p.id !== "profile" && (p.id !== "notifications" || inHostApp()) && (p.id !== "peers" || isHost)).map((p) => row(p.id, p.label, p.hint, p.icon))}
           {app.kind !== "none" && (
             <button onClick={app.install} className="flex w-full items-center gap-4 px-5 py-3 text-left hover:bg-hover">
               <span className="flex size-10 shrink-0 items-center justify-center text-muted">
@@ -216,9 +221,12 @@ export function SettingsDetail({
   onHostVersion,
   paired,
   storage,
+  peers,
   onBack,
 }: {
   page: SettingsPage;
+  /** This computer's own window only: what the peer diagnostics need. */
+  peers?: Parameters<typeof PeerDiagnostics>[0];
   /** What the Storage page needs: whether this is the host, and how to reach it. */
   storage: Parameters<typeof StoragePage>[0];
   /** This laptop's own window only: how paired chats' history shows, and how Pair confirms. */
@@ -252,6 +260,7 @@ export function SettingsDetail({
           {page === "chats" && <ChatLooks paired={paired} />}
           {page === "notifications" && <HostNotifications />}
           {page === "storage" && <StoragePage {...storage} />}
+          {page === "peers" && peers && <PeerDiagnostics {...peers} />}
           {page === "feedback" && <FeedbackPage onSend={onFeedback} />}
           {page === "about" && <AboutPage onHostVersion={onHostVersion} />}
         </div>

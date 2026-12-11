@@ -1,7 +1,7 @@
 import { readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
-import { MAX_SHARED_CLIPS, type ChatRead, type HistoryLog, type Message, type PairEvent, type PairedSettings, type PeerEvent, type SharedClip } from "@landrop/protocol";
+import { MAX_SHARED_CLIPS, type ChatRead, type HistoryLog, type Message, type PairEvent, type PairedSettings, type PeerEvent, type PeerRoute, type PeerRouteSource, type SharedClip } from "@landrop/protocol";
 import { StoreDatabase, type StorageProblem } from "./chat.js";
 import { exportPrivateKey, importIdentity, newIdentity, type Identity } from "./pair-crypto.js";
 
@@ -10,7 +10,7 @@ export interface PairedDevice {
   id: string;
   name: string;
   publicKey: string;
-  /** Where it was last heard from or announced itself. */
+  /** Where it was when paired. Where it is now is the peer directory's to know (peers.ts). */
   url?: string;
   lastSeen?: number;
   unpaired?: true;
@@ -36,6 +36,7 @@ export type ContactsOutboxEvent = PeerEvent;
 const NONCE_KEEP_MS = 5 * 60 * 1000;
 
 function setUpContacts(db: DatabaseSync): void {
+  const hadPeers = !!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'peers'").get();
   db.exec(`
     CREATE TABLE IF NOT EXISTS identity (private_key TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS paired (
@@ -59,7 +60,25 @@ function setUpContacts(db: DatabaseSync): void {
     CREATE TABLE IF NOT EXISTS clips (id TEXT PRIMARY KEY, text TEXT NOT NULL, device_id TEXT NOT NULL, at INTEGER NOT NULL);
     -- Every request for a paired chat's history, either way, so the window can show its story later.
     CREATE TABLE IF NOT EXISTS history_log (request_id TEXT PRIMARY KEY, at INTEGER NOT NULL, json TEXT NOT NULL);
+    -- The peer directory: every other LANDrop this laptop has found, by identity, and the addresses it was found at.
+    -- Kept per machine, not per Wi-Fi: each route says which Wi-Fi it was found on.
+    CREATE TABLE IF NOT EXISTS peers (
+      id TEXT PRIMARY KEY, name TEXT NOT NULL, v INTEGER NOT NULL DEFAULT 0, avatar_at INTEGER, face TEXT,
+      last_seen_at INTEGER, last_reached_at INTEGER, last_error TEXT
+    );
+    CREATE TABLE IF NOT EXISTS routes (
+      peer_id TEXT NOT NULL, url TEXT NOT NULL, network TEXT NOT NULL, source TEXT NOT NULL, seen_at INTEGER NOT NULL, worked_at INTEGER,
+      PRIMARY KEY (peer_id, url, network)
+    );
   `);
+  // Paired laptops' last addresses, kept before there was a directory, become its first routes.
+  if (!hadPeers) {
+    db.exec(`
+      INSERT OR IGNORE INTO peers (id, name, avatar_at, face, last_seen_at) SELECT id, name, photo_at, face, last_seen FROM paired;
+      INSERT OR IGNORE INTO routes (peer_id, url, network, source, seen_at)
+        SELECT id, url, 'unknown', 'remembered', COALESCE(last_seen, 0) FROM paired WHERE url IS NOT NULL;
+    `);
+  }
   // Contacts kept before laptops told each other their faces.
   const pairedColumns = (db.prepare("PRAGMA table_info(paired)").all() as { name: string }[]).map((c) => c.name);
   if (!pairedColumns.includes("face")) db.exec("ALTER TABLE paired ADD COLUMN face TEXT");
@@ -133,9 +152,42 @@ export class ContactsStore {
     return [...pairings, ...logs.map(historyEvent)].sort((a, b) => a.at - b.at);
   }
 
-  /** It was heard from or announced itself: it's there now, perhaps at a new address. */
-  seen(id: string, url: string, face?: string): void {
-    this.db.prepare("UPDATE paired SET url = ?, last_seen = ?, face = COALESCE(?, face) WHERE id = ?").run(url, Date.now(), face ?? null, id);
+  // ---------- The peer directory ----------
+
+  /** Every other LANDrop kept in the peer directory, with its routes. */
+  knownPeers(): StoredPeer[] {
+    const routes = new Map<string, PeerRoute[]>();
+    for (const r of this.db.prepare("SELECT * FROM routes").all() as unknown as RouteRow[]) {
+      const route: PeerRoute = { url: r.url, network: r.network, source: r.source as PeerRouteSource, seenAt: r.seen_at, ...(r.worked_at && { workedAt: r.worked_at }) };
+      routes.set(r.peer_id, [...(routes.get(r.peer_id) ?? []), route]);
+    }
+    return (this.db.prepare("SELECT * FROM peers").all() as unknown as PeerRow[]).map((r) => ({
+      id: r.id,
+      name: r.name,
+      v: r.v,
+      ...(r.avatar_at && { avatarAt: r.avatar_at }),
+      ...(r.face && { face: r.face }),
+      ...(r.last_seen_at && { lastSeenAt: r.last_seen_at }),
+      ...(r.last_reached_at && { lastReachedAt: r.last_reached_at }),
+      ...(r.last_error && { lastError: r.last_error }),
+      routes: routes.get(r.id) ?? [],
+    }));
+  }
+
+  /** Keeps what the directory knows of a peer now. Routes are only ever added or updated here, never removed. */
+  keepPeer(p: StoredPeer): void {
+    this.db
+      .prepare(
+        `INSERT INTO peers (id, name, v, avatar_at, face, last_seen_at, last_reached_at, last_error) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT (id) DO UPDATE SET name = excluded.name, v = excluded.v, avatar_at = excluded.avatar_at, face = excluded.face,
+           last_seen_at = excluded.last_seen_at, last_reached_at = excluded.last_reached_at, last_error = excluded.last_error`,
+      )
+      .run(p.id, p.name, p.v, p.avatarAt ?? null, p.face ?? null, p.lastSeenAt ?? null, p.lastReachedAt ?? null, p.lastError ?? null);
+    const route = this.db.prepare(
+      `INSERT INTO routes (peer_id, url, network, source, seen_at, worked_at) VALUES (?, ?, ?, ?, ?, ?)
+       ON CONFLICT (peer_id, url, network) DO UPDATE SET source = excluded.source, seen_at = excluded.seen_at, worked_at = excluded.worked_at`,
+    );
+    for (const r of p.routes) route.run(p.id, r.url, r.network, r.source, r.seenAt, r.workedAt ?? null);
   }
 
   rename(id: string, name: string): void {
@@ -339,6 +391,40 @@ export class ContactsStore {
   close(): void {
     this.db.close();
   }
+}
+
+/** A peer as the directory keeps it across restarts: who it is and where it was found, not whether it's here now. */
+export interface StoredPeer {
+  id: string;
+  name: string;
+  /** Its protocol version, as it last announced. */
+  v: number;
+  avatarAt?: number;
+  face?: string;
+  lastSeenAt?: number;
+  lastReachedAt?: number;
+  lastError?: string;
+  routes: PeerRoute[];
+}
+
+interface PeerRow {
+  id: string;
+  name: string;
+  v: number;
+  avatar_at: number | null;
+  face: string | null;
+  last_seen_at: number | null;
+  last_reached_at: number | null;
+  last_error: string | null;
+}
+
+interface RouteRow {
+  peer_id: string;
+  url: string;
+  network: string;
+  source: string;
+  seen_at: number;
+  worked_at: number | null;
 }
 
 interface Row {

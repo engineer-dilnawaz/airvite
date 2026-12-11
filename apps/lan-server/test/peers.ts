@@ -72,6 +72,9 @@ export async function connect(base: string, name: string): Promise<Window> {
   };
 }
 
+/** Laptops in tests go away this long after they go quiet, rather than the real 25 seconds. */
+export const TEST_GRACE_MS = 300;
+
 /**
  * A LANDrop on a laptop, on this machine's loopback, finding the others on the same `bus` as if by Bonjour. Every
  * connection from 127.0.0.1 is its own window unless `guests` is turned on.
@@ -81,7 +84,7 @@ export async function laptop(bus: ReturnType<typeof fakeDiscovery.bus>, name: st
   const contacts = await ContactsStore.open(dataDir);
   const discovery = fakeDiscovery(bus);
   const flags = { guests: false };
-  const app = await buildApp({ dataDir: join(dataDir, "networks", networkId), networkId, isHost: () => !flags.guests, paired: { contacts, discovery }, scanNetwork: async () => [], ...options });
+  const app = await buildApp({ dataDir: join(dataDir, "networks", networkId), networkId, isHost: () => !flags.guests, paired: { contacts, discovery }, scanNetwork: async () => [], peerGraceMs: TEST_GRACE_MS, ...options });
   await app.listen({ host: "127.0.0.1", port: 0 });
   const base = `http://127.0.0.1:${(app.server.address() as { port: number }).port}`;
   const window = await connect(base, name);

@@ -64,6 +64,46 @@ export interface Device {
   machine?: string;
 }
 
+/** How a route to another LANDrop was learned. Only some are used yet; the rest are kept for later ways of finding each other. */
+export type PeerRouteSource = "bonjour" | "remembered" | "gossip" | "qr" | "manual" | "scan" | "inbound";
+/** Whether another LANDrop can be reached now: "reaching" while trying, after being away or quiet a while. */
+export type PeerState = "here" | "reaching" | "away";
+
+/** One address another LANDrop was found at, as this laptop's peer directory keeps it. */
+export interface PeerRoute {
+  url: string;
+  /** The Wi-Fi this laptop was on when it found the route. */
+  network: string;
+  source: PeerRouteSource;
+  /** When it was last heard of at this address. */
+  seenAt: number;
+  /** When a request to it last actually worked: not the same as being heard of. */
+  workedAt?: number;
+}
+
+/** Another LANDrop as the Settings diagnostics show it: the one place its addresses are shown. */
+export interface PeerDiagnostics {
+  id: string;
+  name: string;
+  paired: boolean;
+  /** As the window shows it: "reaching" only once trying has lasted a moment. */
+  state: PeerState;
+  /** Best first: the last to work, then the last heard of. */
+  routes: PeerRoute[];
+  lastSeenAt?: number;
+  lastReachedAt?: number;
+  /** Why the last attempt to reach it failed. */
+  lastError?: string;
+}
+
+/** GET routes.peers: what this laptop knows of the other LANDrops and how it reaches them. */
+export interface PeersReport {
+  network: string;
+  /** How long a peer may be silent before a failed check makes it away. */
+  graceMs: number;
+  peers: PeerDiagnostics[];
+}
+
 /** A device as listed in the directory: every device that has ever joined. */
 export interface KnownDevice extends Device {
   /** When the device was last connected (ms since epoch). */
@@ -1032,6 +1072,8 @@ export const routes = {
   peerFile: (id: string) => `${API_PREFIX}/peer/files/${id}`,
   /** This laptop's own profile photo, for the LANDrops that hear it. */
   peerAvatar: `${API_PREFIX}/peer/avatar`,
+  /** GET (this computer's own window only) → PeersReport, for the diagnostics in Settings. */
+  peers: `${API_PREFIX}/peers`,
   /** GET (host only) → StorageReport; sends storage:progress to the asking device while it measures. */
   storage: `${API_PREFIX}/storage`,
   /** GET (host only) → { files: StorageFile[] }: a chat's stored files, biggest first. */

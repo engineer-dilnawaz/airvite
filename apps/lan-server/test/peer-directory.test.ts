@@ -1,0 +1,180 @@
+import { mkdtemp } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { PROTOCOL_VERSION, routes, type PeersReport, type ServerEvent } from "@landrop/protocol";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { ContactsStore } from "../src/contacts.js";
+import { fakeDiscovery } from "../src/discovery.js";
+import { checkFailed, heard, ordered, PEER_GRACE_MS, PeerDirectory, reached, REACHING_SHOWN_AFTER_MS, shown, trying, type Peer } from "../src/peers.js";
+import { connect, laptop, pairDirectly, TEST_GRACE_MS, type Laptop } from "./peers.js";
+
+const HOME = "http://192.168.1.20:4000";
+const OFFICE = "http://10.0.0.7:4000";
+/** John, heard at home at time 0, and reached there before. */
+const john = (): Peer => ({
+  id: "j".repeat(32),
+  name: "John's MacBook",
+  v: PROTOCOL_VERSION,
+  routes: [
+    { url: HOME, network: "home", source: "bonjour", seenAt: 0, workedAt: 0 },
+    { url: OFFICE, network: "office", source: "remembered", seenAt: -1000 },
+  ],
+  state: "here",
+  since: 0,
+  lastSeenAt: 0,
+});
+
+// Bonjour drops packets: a device mustn't flicker to Away because one announcement went missing or one request
+// failed. Away needs both a quiet spell as long as the grace period and a failed check where it last answered.
+describe("when a peer is here, reaching or away", () => {
+  it("stays here when a check fails before it has been quiet for the grace period", () => {
+    expect(checkFailed(john(), HOME, "no answer", PEER_GRACE_MS - 1).state).toBe("here");
+  });
+
+  it("is away once it has been quiet for the grace period and the check fails where it last answered", () => {
+    const away = checkFailed(john(), HOME, "no answer", PEER_GRACE_MS);
+    expect(away).toMatchObject({ state: "away", lastError: "no answer" });
+    // Its routes are kept: away isn't forgotten.
+    expect(away.routes).toEqual(john().routes);
+  });
+
+  it("stays here when, however long it's been quiet, the check failed somewhere it never answered", () => {
+    expect(checkFailed(john(), OFFICE, "no answer", PEER_GRACE_MS * 10).state).toBe("here");
+  });
+
+  it("counts the quiet from the last time it was heard of, not the first", () => {
+    const heardAgain = heard(john(), 20_000);
+    expect(checkFailed(heardAgain, HOME, "no answer", PEER_GRACE_MS + 1).state).toBe("here");
+    expect(checkFailed(heardAgain, HOME, "no answer", 20_000 + PEER_GRACE_MS).state).toBe("away");
+  });
+
+  it("is here the moment anything reaches it, and the route that worked goes first", () => {
+    const away = { ...john(), state: "away" as const, since: 5000 };
+    const back = reached(away, OFFICE, 60_000);
+    expect(back).toMatchObject({ state: "here", lastReachedAt: 60_000, lastSeenAt: 60_000 });
+    expect(ordered(back.routes)[0]!.url).toBe(OFFICE);
+    expect(heard(away, 60_000).state).toBe("here");
+  });
+
+  // A reconnect that takes a moment shouldn't flash "reaching": it shows only once trying has lasted a second.
+  it("shows reaching only after it has lasted a moment, and what it was until then", () => {
+    const away = { ...john(), state: "away" as const, since: 0 };
+    const reaching = trying(away, 100_000);
+    expect(reaching.state).toBe("reaching");
+    expect(shown(reaching, 100_000 + REACHING_SHOWN_AFTER_MS - 1)).toBe("away");
+    expect(shown(reaching, 100_000 + REACHING_SHOWN_AFTER_MS)).toBe("reaching");
+  });
+
+  it("doesn't start reaching for one heard lately", () => {
+    expect(trying(john(), PEER_GRACE_MS - 1).state).toBe("here");
+    expect(trying(john(), PEER_GRACE_MS).state).toBe("reaching");
+  });
+});
+
+describe("the peer directory", () => {
+  const stores: ContactsStore[] = [];
+  afterEach(() => {
+    vi.useRealTimers();
+    for (const s of stores.splice(0)) s.close();
+  });
+  const contacts = async () => {
+    const store = await ContactsStore.open(await mkdtemp(join(tmpdir(), "landrop-peers-")));
+    stores.push(store);
+    return store;
+  };
+
+  // The whole point of the grace period, end to end: a goodbye, then nothing until it has passed; then one check.
+  it("checks a peer that went quiet only once the grace period has passed, and keeps its route when it's away", async () => {
+    vi.useFakeTimers();
+    let answering = true;
+    const probes: string[] = [];
+    const directory = new PeerDirectory({
+      contacts: await contacts(),
+      network: "home",
+      onChange: () => {},
+      probe: async (url) => {
+        probes.push(url);
+        return answering || "no answer";
+      },
+    });
+    directory.sighted("j".repeat(32), HOME, "bonjour", { name: "John", v: PROTOCOL_VERSION });
+    await vi.advanceTimersByTimeAsync(0);
+    probes.length = 0;
+    answering = false;
+    directory.quiet("j".repeat(32));
+    await vi.advanceTimersByTimeAsync(PEER_GRACE_MS - 1);
+    expect(probes).toEqual([]);
+    expect(directory.here("j".repeat(32))).toBe(true);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(probes).toEqual([HOME]);
+    expect(directory.state("j".repeat(32))).toBe("away");
+    expect(directory.get("j".repeat(32))!.routes.map((r) => r.url)).toEqual([HOME]);
+    directory.close();
+  });
+
+  it("keeps peers and their routes for the next start, away until they're reached again", async () => {
+    const store = await contacts();
+    const first = new PeerDirectory({ contacts: store, network: "home", onChange: () => {}, probe: async () => true });
+    first.worked("j".repeat(32), HOME, "bonjour", "John");
+    first.close();
+    const next = new PeerDirectory({ contacts: store, network: "home", onChange: () => {}, probe: async () => true });
+    expect(next.get("j".repeat(32))).toMatchObject({ name: "John", state: "away", routes: [{ url: HOME, network: "home", source: "bonjour" }] });
+    await next.check("j".repeat(32));
+    expect(next.here("j".repeat(32))).toBe(true);
+    next.close();
+  });
+});
+
+describe("paired laptops through the directory", () => {
+  const open: Laptop[] = [];
+  afterEach(async () => {
+    for (const l of open.splice(0)) await l.close();
+  });
+
+  it("doesn't move John to Away when one of his announcements goes missing", async () => {
+    const bus = fakeDiscovery.bus();
+    const me = await laptop(bus, "Sayyam's Mac");
+    const john = await laptop(bus, "John's MacBook");
+    open.push(me, john);
+    pairDirectly(me, john);
+    me.window.events.length = 0;
+    me.discovery.seen({ id: john.id, name: john.name, url: "", v: PROTOCOL_VERSION, gone: true });
+    await new Promise((r) => setTimeout(r, TEST_GRACE_MS * 3));
+    const wentAway = (e: ServerEvent) => e.type === "device:updated" && e.device.id === john.id && !e.device.here;
+    expect(me.window.events.some(wentAway)).toBe(false);
+    const { peers } = (await (await me.window.api("GET", routes.peers)).json()) as PeersReport;
+    expect(peers.find((p) => p.id === john.id)?.state).toBe("here");
+  });
+
+  it("remembers John and where he is across a restart, and finds him there without hearing him announce", async () => {
+    const me = await laptop(fakeDiscovery.bus(), "Sayyam's Mac");
+    const john = await laptop(fakeDiscovery.bus(), "John's MacBook");
+    open.push(john);
+    pairDirectly(me, john);
+    me.discovery.seen({ id: john.id, name: john.name, url: john.base, v: PROTOCOL_VERSION });
+    const myDir = me.dataDir;
+    await new Promise((r) => setTimeout(r, 100));
+    await me.close();
+    // Back on a Wi-Fi where nobody announces anything.
+    const again = await laptop(fakeDiscovery.bus(), "Sayyam's Mac", myDir);
+    open.push(again);
+    // It may already have reached him before its window opened.
+    const report = async () => ((await (await again.window.api("GET", routes.peers)).json()) as PeersReport).peers.find((p) => p.id === john.id);
+    expect(await report()).toMatchObject({ paired: true, routes: [{ url: john.base, source: "bonjour" }] });
+    const end = Date.now() + 4000;
+    while ((await report())?.state !== "here" && Date.now() < end) await new Promise((r) => setTimeout(r, 25));
+    expect((await report())?.state).toBe("here");
+    const tab = await connect(again.base, "Another tab");
+    expect((await tab.waitFor("session:welcome")).directory.find((d) => d.id === john.id)).toMatchObject({ here: true });
+    tab.close();
+  });
+
+  it("shows the directory to this computer's own window only", async () => {
+    const me = await laptop(fakeDiscovery.bus(), "Sayyam's Mac");
+    open.push(me);
+    me.flags.guests = true;
+    const guest = await connect(me.base, "Guest phone");
+    expect((await guest.api("GET", routes.peers)).status).toBe(403);
+    guest.close();
+  });
+});

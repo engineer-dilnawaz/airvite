@@ -1,0 +1,293 @@
+import { routes as api, type PeerDiagnostics, type PeerRoute, type PeerRouteSource, type PeerState } from "@landrop/protocol";
+import type { ContactsStore, StoredPeer } from "./contacts.js";
+
+/**
+ * How long another LANDrop may go unheard before a failed check makes it away. One missed announcement, a
+ * goodbye from one just renamed, a moment's Wi-Fi hiccup: none of these lasts this long.
+ */
+export const PEER_GRACE_MS = 25_000;
+/** "Reaching" shows only once trying has lasted this long, so a quick reconnect never flashes it. */
+export const REACHING_SHOWN_AFTER_MS = 1_000;
+/** How long a check waits for another LANDrop to answer at one address. */
+const PROBE_TIMEOUT_MS = 1_500;
+/** A check tries this many of a peer's best routes at once. */
+const ROUTES_TRIED = 3;
+
+/** A peer in the directory: what's kept across restarts, and whether it can be reached now. */
+export interface Peer extends StoredPeer {
+  state: PeerState;
+  /** When `state` last changed. */
+  since: number;
+  /** While reaching: what it was before, which shows until reaching has lasted REACHING_SHOWN_AFTER_MS. */
+  was?: "here" | "away";
+}
+
+// ---------- The rules, apart from any clock or network, so they can be tested as they are ----------
+
+/** Best first: the last to work, then the last heard of. A route that went quiet is never removed, only ranked lower. */
+export function ordered(routes: PeerRoute[]): PeerRoute[] {
+  return [...routes].sort((a, b) => (b.workedAt ?? 0) - (a.workedAt ?? 0) || b.seenAt - a.seenAt);
+}
+
+/** The route a failed check must fail at before the peer can be away: the last that worked, else the best there is. */
+export function lastKnownGood(peer: Peer): PeerRoute | undefined {
+  return ordered(peer.routes)[0];
+}
+
+const moved = (peer: Peer, state: PeerState, now: number): Peer =>
+  peer.state === state ? peer : { ...peer, state, since: now, was: undefined };
+
+/** Something says it's there (an announcement, a request from it): here at once. */
+export function heard(peer: Peer, now: number): Peer {
+  return { ...moved(peer, "here", now), lastSeenAt: now };
+}
+
+/** A request to it at `url` worked: here at once, and that route goes to the top. */
+export function reached(peer: Peer, url: string, now: number): Peer {
+  const routes = peer.routes.map((r) => (r.url === url ? { ...r, workedAt: now } : r));
+  return { ...heard(peer, now), routes, lastReachedAt: now, lastError: undefined };
+}
+
+/** Whether it has gone unheard for the whole grace period. */
+export const silent = (peer: Peer, now: number, graceMs = PEER_GRACE_MS) => now - (peer.lastSeenAt ?? 0) >= graceMs;
+
+/** A check is starting. Only one that's away, or here but silent, is "reaching": a peer heard lately stays here. */
+export function trying(peer: Peer, now: number, graceMs = PEER_GRACE_MS): Peer {
+  if (peer.state === "reaching" || (peer.state === "here" && !silent(peer, now, graceMs))) return peer;
+  return { ...peer, state: "reaching", since: now, was: peer.state };
+}
+
+/**
+ * A check failed at `url`. Away only when both hold: it has been silent for the grace period, and the check failed
+ * at its last known-good route. Anything less leaves it as it was.
+ */
+export function checkFailed(peer: Peer, url: string, reason: string, now: number, graceMs = PEER_GRACE_MS): Peer {
+  const failed = { ...peer, lastError: reason };
+  if (silent(peer, now, graceMs) && lastKnownGood(peer)?.url === url) return moved(failed, "away", now);
+  if (peer.state === "reaching") return moved(failed, peer.was ?? "away", now);
+  return failed;
+}
+
+/** What the window is shown: "reaching" only once it has lasted a moment, what it was until then. */
+export function shown(peer: Peer, now: number): PeerState {
+  return peer.state === "reaching" && now - peer.since < REACHING_SHOWN_AFTER_MS ? (peer.was ?? "away") : peer.state;
+}
+
+// ---------- The directory ----------
+
+export interface PeerDirectoryOptions {
+  contacts: ContactsStore;
+  /** The Wi-Fi this laptop is on, which each route found now is tagged with. */
+  network: string;
+  /** Whether `id` answers at `url` as itself: true, or why not. */
+  probe?: (url: string, id: string) => Promise<true | string>;
+  /** Something about `id` changed: whether it's here, its routes, its face. */
+  onChange: (id: string) => void;
+  graceMs?: number;
+  now?: () => number;
+}
+
+/** Asks a LANDrop's health route whether it's there and is who it should be. */
+export async function probeHealth(url: string, id: string): Promise<true | string> {
+  try {
+    const res = await fetch(url + api.health, { signal: AbortSignal.timeout(PROBE_TIMEOUT_MS) });
+    if (!res.ok) return `answered ${res.status}`;
+    return ((await res.json()) as { id?: string }).id === id ? true : "another LANDrop answers there";
+  } catch (err) {
+    return err instanceof Error && err.name === "TimeoutError" ? "no answer" : "couldn't connect";
+  }
+}
+
+/**
+ * Every other LANDrop this laptop knows, by identity, with the addresses it was found at and whether it can be
+ * reached now. Ways of finding peers (Bonjour now, others later) only add routes here; the window reads only this.
+ * What it knows is kept in the contacts store, so it outlasts a restart; whether each is here starts afresh.
+ */
+export class PeerDirectory {
+  private readonly peers = new Map<string, Peer>();
+  private readonly timers = new Map<string, NodeJS.Timeout>();
+  private readonly checking = new Set<string>();
+  private closed = false;
+  private readonly graceMs: number;
+  private readonly now: () => number;
+  private readonly probe: (url: string, id: string) => Promise<true | string>;
+
+  constructor(private readonly options: PeerDirectoryOptions) {
+    this.graceMs = options.graceMs ?? PEER_GRACE_MS;
+    this.now = options.now ?? Date.now;
+    this.probe = options.probe ?? probeHealth;
+    const now = this.now();
+    for (const p of options.contacts.knownPeers()) this.peers.set(p.id, { ...p, state: "away", since: now });
+  }
+
+  get(id: string): Peer | undefined {
+    return this.peers.get(id);
+  }
+
+  /** Here, reaching or away, as the window shows it. */
+  state(id: string): PeerState {
+    const peer = this.peers.get(id);
+    return peer ? shown(peer, this.now()) : "away";
+  }
+
+  /** Whether the window shows it here. */
+  here(id: string): boolean {
+    return this.state(id) === "here";
+  }
+
+  /** Where to reach it now: its best route. */
+  url(id: string): string | undefined {
+    const peer = this.peers.get(id);
+    return peer && lastKnownGood(peer)?.url;
+  }
+
+  /** Those the window shows here, each with where to reach it. */
+  hereNow(): (Peer & { url: string })[] {
+    return [...this.peers.values()].filter((p) => this.here(p.id) && this.url(p.id)).map((p) => ({ ...p, url: this.url(p.id)! }));
+  }
+
+  /** A way of finding peers says it's at `url` now, and how it describes itself. */
+  sighted(id: string, url: string, source: PeerRouteSource, info: { name: string; v: number; avatarAt?: number; face?: string }): void {
+    const now = this.now();
+    const peer = this.routed(id, url, source, info.name, now);
+    this.set(heard({ ...peer, name: info.name, v: info.v, avatarAt: info.avatarAt, face: info.face ?? peer.face }, now));
+    // Being heard of at an address isn't the same as reaching it there: find out, so the route can rank by that.
+    void this.verify(id, url);
+  }
+
+  /** A way of finding peers lost track of it (a Bonjour goodbye). Changes nothing until the grace period has passed. */
+  quiet(id: string): void {
+    if (this.peers.has(id)) this.checkAt(id, this.now() + this.graceMs);
+  }
+
+  /** It sent a request from `address`: it's here, and may be reached there on the port it was last reached at. */
+  heardFrom(id: string, address: string): void {
+    const best = this.url(id);
+    if (!best) return;
+    const url = new URL(best);
+    if (url.hostname === address) {
+      const peer = this.peers.get(id)!;
+      this.set(heard(peer, this.now()));
+      return;
+    }
+    url.hostname = address;
+    const peer = this.routed(id, url.origin, "inbound", undefined, this.now());
+    this.set(heard(peer, this.now()));
+    void this.verify(id, url.origin);
+  }
+
+  /** A request to it at `url` worked (a delivery, a pairing, a scan found it there). */
+  worked(id: string, url: string, source: PeerRouteSource, name?: string): void {
+    const now = this.now();
+    this.set(reached(this.routed(id, url, source, name, now), url, now));
+  }
+
+  /** A request to it failed. Not a reason to call it away: that takes a check, once the grace period has passed. */
+  failed(id: string, reason: string): void {
+    const peer = this.peers.get(id);
+    if (!peer) return;
+    this.set({ ...peer, lastError: reason });
+    if (peer.state !== "away") this.checkAt(id, Math.max(this.now(), (peer.lastSeenAt ?? 0) + this.graceMs));
+  }
+
+  /** Tries each one that's not here at its remembered routes, without waiting for anyone to announce it. */
+  reconnect(): void {
+    for (const peer of this.peers.values()) if (peer.state === "away" && peer.routes.length) void this.check(peer.id);
+  }
+
+  /** What the Settings diagnostics show. */
+  report(paired: (id: string) => boolean): PeerDiagnostics[] {
+    const now = this.now();
+    return [...this.peers.values()]
+      .map((p) => ({
+        id: p.id,
+        name: p.name,
+        paired: paired(p.id),
+        state: shown(p, now),
+        routes: ordered(p.routes),
+        ...(p.lastSeenAt && { lastSeenAt: p.lastSeenAt }),
+        ...(p.lastReachedAt && { lastReachedAt: p.lastReachedAt }),
+        ...(p.lastError && { lastError: p.lastError }),
+      }))
+      .sort((a, b) => Number(b.paired) - Number(a.paired) || a.name.localeCompare(b.name));
+  }
+
+  close(): void {
+    this.closed = true;
+    for (const timer of this.timers.values()) clearTimeout(timer);
+    this.timers.clear();
+  }
+
+  /** Checks it at its best routes: here if any answers; away if it has been silent and its last known-good route doesn't. */
+  async check(id: string): Promise<void> {
+    const start = this.peers.get(id);
+    if (!start || this.closed || this.checking.has(id)) return;
+    const now = this.now();
+    // Heard of since this check was planned: not due yet.
+    if (start.state === "here" && !silent(start, now, this.graceMs)) return this.checkAt(id, (start.lastSeenAt ?? 0) + this.graceMs);
+    const routes = ordered(start.routes).slice(0, ROUTES_TRIED);
+    if (!routes.length) return;
+    this.checking.add(id);
+    try {
+      const peer = trying(start, now, this.graceMs);
+      if (peer !== start) {
+        this.set(peer);
+        // The window is told once "reaching" has lasted long enough to show.
+        const shownAt = setTimeout(() => this.peers.get(id)?.state === "reaching" && this.options.onChange(id), REACHING_SHOWN_AFTER_MS);
+        shownAt.unref();
+      }
+      const answers = await Promise.all(routes.map((r) => this.probe(r.url, id)));
+      if (this.closed) return;
+      const worked = routes.find((_, i) => answers[i] === true);
+      const latest = this.peers.get(id)!;
+      if (worked) this.set(reached(latest, worked.url, this.now()));
+      else this.set(checkFailed(latest, routes[0]!.url, answers[0] as string, this.now(), this.graceMs));
+    } finally {
+      this.checking.delete(id);
+    }
+  }
+
+  /** Whether `id` answers at `url`, a route just heard of; the outcome ranks the route. */
+  private async verify(id: string, url: string): Promise<void> {
+    const answer = await this.probe(url, id);
+    const peer = this.peers.get(id);
+    if (this.closed || !peer) return;
+    if (answer === true) this.set(reached(peer, url, this.now()));
+    else this.failed(id, answer);
+  }
+
+  /** The peer, known now at `url` (found by `source` if that's new); a peer not known yet is added. */
+  private routed(id: string, url: string, source: PeerRouteSource, name: string | undefined, now: number): Peer {
+    const peer = this.peers.get(id) ?? { id, name: name ?? "", v: 0, routes: [], state: "away" as const, since: now };
+    const network = this.options.network;
+    const known = peer.routes.some((r) => r.url === url && r.network === network);
+    const routes = known
+      ? peer.routes.map((r) => (r.url === url && r.network === network ? { ...r, seenAt: now } : r))
+      : [...peer.routes, { url, network, source, seenAt: now }];
+    return { ...peer, routes };
+  }
+
+  private set(peer: Peer): void {
+    if (this.closed) return;
+    this.peers.set(peer.id, peer);
+    const { state: _state, since: _since, was: _was, ...kept } = peer;
+    this.options.contacts.keepPeer(kept);
+    // Away is decided: nothing left to check until something new about it plans another.
+    if (peer.state === "away") {
+      clearTimeout(this.timers.get(peer.id));
+      this.timers.delete(peer.id);
+    }
+    this.options.onChange(peer.id);
+  }
+
+  private checkAt(id: string, at: number): void {
+    if (this.closed) return;
+    clearTimeout(this.timers.get(id));
+    const timer = setTimeout(() => {
+      this.timers.delete(id);
+      void this.check(id);
+    }, Math.max(0, at - this.now()));
+    timer.unref();
+    this.timers.set(id, timer);
+  }
+}
