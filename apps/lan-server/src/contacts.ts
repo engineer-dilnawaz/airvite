@@ -174,6 +174,12 @@ export class ContactsStore {
     }));
   }
 
+  /** Forgets a peer and every address it was found at. */
+  forgetPeer(id: string): void {
+    this.db.prepare("DELETE FROM routes WHERE peer_id = ?").run(id);
+    this.db.prepare("DELETE FROM peers WHERE id = ?").run(id);
+  }
+
   /** Keeps what the directory knows of a peer now. Routes are only ever added or updated here, never removed. */
   keepPeer(p: StoredPeer): void {
     this.db

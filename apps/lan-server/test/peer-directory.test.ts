@@ -105,11 +105,14 @@ describe("the peer directory", () => {
     vi.useRealTimers();
     for (const s of stores.splice(0)) s.close();
   });
+  // John is paired with this laptop, which is why it remembers him; strangers are tested on their own below.
   const contacts = async () => {
     const store = await ContactsStore.open(await mkdtemp(join(tmpdir(), "landrop-peers-")));
     stores.push(store);
+    store.add({ id: "j".repeat(32), name: "John", publicKey: "B".repeat(87) });
     return store;
   };
+  const STRANGER = "s".repeat(32);
 
   // The whole point of the grace period, end to end: a goodbye, then nothing until it has passed; then one check.
   it("checks a peer that went quiet only once the grace period has passed, and keeps its route when it's away", async () => {
@@ -205,6 +208,34 @@ describe("the peer directory", () => {
     await next.check("j".repeat(32));
     expect(next.here("j".repeat(32))).toBe(true);
     next.close();
+  });
+
+  // Every LANDrop ever heard on a busy Wi-Fi would otherwise pile up in Diagnostics and be tried again forever.
+  it("forgets a LANDrop it never paired with once it's gone, and stops trying it", async () => {
+    vi.useFakeTimers();
+    const store = await contacts();
+    const probes: string[] = [];
+    const directory = new PeerDirectory({ contacts: store, network: "home", onChange: () => {}, probe: async (url) => (probes.push(url), "no answer") });
+    directory.sighted(STRANGER, OFFICE, "bonjour", { name: "Someone's PC", v: PROTOCOL_VERSION });
+    directory.quiet(STRANGER);
+    await vi.advanceTimersByTimeAsync(PEER_GRACE_MS + 1000);
+    expect(directory.get(STRANGER)).toBeUndefined();
+    expect(store.knownPeers().map((p) => p.id)).not.toContain(STRANGER);
+    probes.length = 0;
+    await vi.advanceTimersByTimeAsync(RETRY_AWAY_MS.reduce((a, b) => a + b) * 2);
+    expect(probes).toEqual([]);
+    directory.close();
+  });
+
+  it("drops LANDrops it never paired with that an earlier start kept, and keeps the paired ones", async () => {
+    const store = await contacts();
+    store.keepPeer({ id: STRANGER, name: "Someone's PC", v: PROTOCOL_VERSION, routes: [{ url: OFFICE, network: "home", source: "bonjour", seenAt: 1 }] });
+    store.keepPeer({ id: "j".repeat(32), name: "John", v: PROTOCOL_VERSION, routes: [{ url: HOME, network: "home", source: "bonjour", seenAt: 1 }] });
+    const directory = new PeerDirectory({ contacts: store, network: "home", onChange: () => {}, probe: async () => "no answer" });
+    expect(directory.get(STRANGER)).toBeUndefined();
+    expect(directory.get("j".repeat(32))?.routes.map((r) => r.url)).toEqual([HOME]);
+    expect(store.knownPeers().map((p) => p.id)).toEqual(["j".repeat(32)]);
+    directory.close();
   });
 });
 

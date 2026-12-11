@@ -129,7 +129,11 @@ export class PeerDirectory {
     this.now = options.now ?? Date.now;
     this.probe = options.probe ?? probeHealth;
     const now = this.now();
-    for (const p of options.contacts.knownPeers()) this.peers.set(p.id, { ...p, state: "away", since: now });
+    for (const p of options.contacts.knownPeers()) {
+      // One never paired is no use remembered: Bonjour finds it again if it's still around.
+      if (!options.contacts.byId(p.id)) options.contacts.forgetPeer(p.id);
+      else this.peers.set(p.id, { ...p, state: "away", since: now });
+    }
   }
 
   get(id: string): Peer | undefined {
@@ -257,7 +261,9 @@ export class PeerDirectory {
       const answers = await Promise.all(routes.map((r) => this.probe(r.url, id)));
       if (this.closed) return;
       const worked = routes.find((_, i) => answers[i] === true);
-      const latest = this.peers.get(id)!;
+      const latest = this.peers.get(id);
+      // Forgotten while it was being checked (a LANDrop never paired with that has gone).
+      if (!latest) return;
       // One that answered at an address found on another Wi-Fi is reachable there on this one too.
       if (worked) this.set(reached(this.routed(id, worked.url, worked.source, undefined, this.now()), worked.url, this.now(), network));
       else this.set(checkFailed(latest, routes[0]!.url, answers[0] as string, this.now(), { graceMs: this.graceMs, network }));
@@ -309,6 +315,12 @@ export class PeerDirectory {
     // Back: the next time it's away, retries start again from the shortest wait.
     if (peer.state === "here") this.retries.delete(peer.id);
     this.options.onChange(peer.id);
+    // A LANDrop never paired with is forgotten once it's gone, rather than kept and tried again forever.
+    if (peer.state === "away" && !this.options.contacts.byId(peer.id)) {
+      this.peers.delete(peer.id);
+      this.retries.delete(peer.id);
+      this.options.contacts.forgetPeer(peer.id);
+    }
   }
 
   private checkAt(id: string, at: number, quiet = false): void {
