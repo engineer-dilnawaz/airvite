@@ -5,6 +5,7 @@
   "type": "module",
   "exports": {
     "./app": "./src/app.ts",
+    "./bluetooth": "./src/bluetooth.ts",
     "./host": "./src/host.ts",
     "./origin": "./src/origin.ts"
   },

@@ -11,6 +11,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.mutableStateOf
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
+import io.github.engineerdilnawaz.landrop.core.Bluetooth
 import io.github.engineerdilnawaz.landrop.ui.App
 import io.github.engineerdilnawaz.landrop.ui.LanDropTheme
 import io.github.engineerdilnawaz.landrop.ui.Look
@@ -25,7 +26,13 @@ import kotlinx.coroutines.withContext
 class MainActivity : ComponentActivity() {
     /** Where a notification asked to go ("chat/<id>", "devices"). */
     private val route = mutableStateOf<String?>(null)
-    private val askNotifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
+    /** "Nearby devices", asked once notifications are answered: one system prompt at a time. */
+    private val askNearby = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        (application as LanDropApp).node.bluetooth.start()
+    }
+    private val askNotifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
+        if (!(application as LanDropApp).node.bluetooth.allowed()) askNearby.launch(Bluetooth.PERMISSIONS)
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         // On the way out the mark grows a touch and fades with the splash, over the app already drawn behind it.

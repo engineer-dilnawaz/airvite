@@ -3,12 +3,14 @@
 // Run: npx tsx scripts/crypto-vectors.ts
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { commit, deviceIdOf, digits, securityCode, exportPrivateKey, newIdentity, ownMessageKey, passkeyCommit, seal, sealStream, sharedKey, sign, vouch } from "../src/pair-crypto.js";
+import { bluetoothHint, bluetoothLabel, commit, deviceIdOf, digits, securityCode, exportPrivateKey, newIdentity, ownMessageKey, passkeyCommit, seal, sealStream, sharedKey, sign, vouch } from "../src/pair-crypto.js";
 
 const a = newIdentity();
 const b = newIdentity();
 const [nonceA, nonceB] = ["q83vEjRWeJCrze8SNFZ4kA", "AAECAwQFBgcICQoLDA0ODw"];
 const requestId = "6f1c2a4e-8b3d-4f5a-9c7e-1d2b3a4c5e6f";
+const bluetoothChallenge = Buffer.from(Array.from({ length: 16 }, (_, i) => i));
+const bluetoothPayload = JSON.stringify({ id: a.id, name: "Sayyam's Mac", v: 3, urls: ["http://192.168.1.20:4545"] });
 const message = { id: "0b6e1f2a-3c4d-4e5f-8a9b-0c1d2e3f4a5b", createdAt: 1796486853010, text: "Hi from the laptop — ünïcode 👋" };
 const request = { method: "POST", path: "/api/v1/peer/events", body: '{"sealed":"abc"}', at: 1796486853010, nonce: nonceA };
 // A file just over one 64 KB piece, so the piece numbering and the last-piece label are both covered.
@@ -39,6 +41,11 @@ const vectors = {
   sharedKey: sharedKey(a, b.publicKey).toString("hex"),
   event,
   sealedByA: seal(sharedKey(a, b.publicKey), event, `landrop-event:${a.id}`),
+  /** Bluetooth: the hint either side makes for this challenge, and A's answer sealed for it. */
+  bluetoothChallenge: bluetoothChallenge.toString("hex"),
+  bluetoothHint: bluetoothHint(sharedKey(a, b.publicKey), bluetoothChallenge).toString("hex"),
+  bluetoothPayload,
+  bluetoothSealedByA: seal(sharedKey(a, b.publicKey), bluetoothPayload, bluetoothLabel(bluetoothChallenge)),
   /** Bytes i % 251 for i below fileSize, sealed by A with the label "landrop-file:<message id>". */
   fileSize: file.length,
   sealedFileByA: Buffer.concat(sealedFile).toString("base64url"),

@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { routes, type PeersReport } from "@landrop/protocol";
+import { routes, type BluetoothState, type PeersReport } from "@landrop/protocol";
 import { Spinner, TEXT_BUTTON } from "./ui";
 
 type Api = <T>(path: string, method: string, body?: unknown) => Promise<T>;
@@ -15,6 +15,14 @@ function ago(at: number | undefined, now: number): string {
   if (s < 86_400) return `${Math.round(s / 3600)} h ago`;
   return `${Math.round(s / 86_400)} d ago`;
 }
+
+const BLUETOOTH: Record<BluetoothState, string> = {
+  on: "on",
+  off: "off",
+  unsupported: "not on this computer",
+  denied: "not allowed: turn LANDrop on in System Settings → Privacy & Security → Bluetooth",
+  unavailable: "not running",
+};
 
 /**
  * This laptop's peer directory as it stands: each other LANDrop, whether it's here, and every address it was found
@@ -56,6 +64,11 @@ export function PeerDiagnostics({ api, changed }: { api: Api; changed: number })
           Refresh
         </button>
       </div>
+      {report.bluetooth && (
+        <p className="mt-1 text-muted">
+          Bluetooth <span className="text-foreground">{BLUETOOTH[report.bluetooth]}</span> · finds paired devices nearby where the Wi-Fi hides them
+        </p>
+      )}
       {report.peers.length === 0 && <p className="mt-6 text-muted">No other LANDrop found yet.</p>}
       {report.peers.map((p) => (
         <div key={p.id} className="mt-6">

@@ -1,3 +1,4 @@
+import type { Radio } from "./bluetooth.js";
 import { existsSync } from "node:fs";
 import { rename } from "node:fs/promises";
 import { join } from "node:path";
@@ -15,6 +16,8 @@ const NO_NETWORK = "no-network";
 type HostOptions = Omit<AppOptions, "dataDir" | "paired"> & {
   /** How this laptop finds its paired devices; Bonjour unless a test gives its own. */
   discovery?: Discovery;
+  /** Bluetooth, through the helper app built for this computer; none where there isn't one. */
+  bluetooth?: Radio;
   /** Each network's history is kept in its own folder under here. */
   dataDir: string;
   port: number;
@@ -42,6 +45,7 @@ export async function startHost({
   extraResetFiles = [],
   onReset,
   discovery = bonjourDiscovery(),
+  bluetooth,
   ...options
 }: HostOptions) {
   let resetNote = await cleanStart(dataDir, extraResetFiles);
@@ -53,7 +57,7 @@ export async function startHost({
   };
   // Paired devices and their chats aren't any one network's: kept open while the networks' histories come and go.
   const contacts = await ContactsStore.open(dataDir, options.onStorageProblem);
-  const paired = { contacts, discovery };
+  const paired = { contacts, discovery, bluetooth };
   let network = await readNetwork();
   let current = network ? idOf(network) : NO_NETWORK;
   const open = async (id: string) => {

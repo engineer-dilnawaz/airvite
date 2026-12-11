@@ -72,6 +72,7 @@ import { PEER_GRACE_MS, PeerDirectory, probeHealth } from "./peers.js";
 import { securityCode } from "./pair-crypto.js";
 import { computerName } from "./computer-name.js";
 import { registerPairing } from "./pairing.js";
+import { bluetoothFinder, type Radio } from "./bluetooth.js";
 import { registerStorage } from "./storage.js";
 import { PEER_CONTENT_TYPE, registerPaired } from "./paired.js";
 
@@ -94,6 +95,8 @@ export interface AppOptions {
   webDir?: string;
   /** Lists the other devices on the host's network, checking each for LANDrop on this port; tests substitute their own. */
   scanNetwork?: (port: number) => Promise<ScannedDevice[]>;
+  /** This laptop's addresses on the Wi-Fi, as it tells a paired device over Bluetooth; tests substitute their own. */
+  ownUrls?: (port: number) => string[];
   /** Whether the system lets this app see the network's devices (macOS Local Network access); tests substitute their own. */
   neighboursReadable?: () => Promise<boolean>;
   /**
@@ -116,7 +119,7 @@ export interface AppOptions {
    * The devices this laptop paired with, and how it finds them: kept by the host across Wi-Fi changes. Without it
    * (the terminal server, most tests) there is no pairing.
    */
-  paired?: { contacts: ContactsStore; discovery: Discovery };
+  paired?: { contacts: ContactsStore; discovery: Discovery; bluetooth?: Radio };
   /** How long a paired laptop may go unheard before a failed check makes it away; tests shorten it. */
   peerGraceMs?: number;
   /** The history file couldn't be saved to (disk full, access refused) or had vanished; the host app tells its user. */
@@ -179,6 +182,7 @@ export async function buildApp({
   paired,
   peerGraceMs,
   takeResetNote,
+  ownUrls = joinUrls,
 }: AppOptions) {
   const app = Fastify({
     // Shutdown must not wait on a client that never finishes reading a response (e.g. a sleeping phone).
@@ -362,6 +366,8 @@ export async function buildApp({
   // ---------- Paired devices ----------
 
   /** Every other LANDrop this laptop knows, and whether each is here: the only thing the window's "Here" reads. */
+  /** Bluetooth, where this laptop has it: set up below, once the directory it reports to exists. */
+  let nearby: ReturnType<typeof bluetoothFinder> | undefined;
   const peers = paired && new PeerDirectory({ contacts: paired.contacts, network: networkId ?? "unknown", graceMs: peerGraceMs, onChange: (id) => peerChanged(id) });
   const tellWindow = (event: ServerEvent) => {
     const data = JSON.stringify(event);
@@ -556,6 +562,7 @@ export async function buildApp({
     return {
       network: networkId ?? "unknown",
       graceMs: peerGraceMs ?? PEER_GRACE_MS,
+      ...(paired?.bluetooth && { bluetooth: paired.bluetooth.state() }),
       peers: peers!.report((id) => {
         const device = paired!.contacts.byId(id);
         return !!device && !device.unpaired;
@@ -590,6 +597,8 @@ export async function buildApp({
     const was = told.get(id);
     told.set(id, now);
     if (was && JSON.stringify(was) === JSON.stringify(now)) return;
+    // Bluetooth looks while a paired device is away.
+    if (was?.state !== now.state) nearby?.update();
     // The Devices list and the diagnostics may have changed: the window fetches them again if it's showing them.
     tellWindow({ type: "network:changed" });
     const wasHere = was?.state === "here";
@@ -609,6 +618,18 @@ export async function buildApp({
   }
   if (paired && peers) {
     let closed = false;
+    if (paired.bluetooth)
+      nearby = bluetoothFinder({
+        radio: paired.bluetooth,
+        contacts: paired.contacts,
+        self: () => ({ id: paired.contacts.identity().id, name: selfName(), v: PROTOCOL_VERSION, urls: ownUrls(port()).slice(0, 4) }),
+        away: () => paired.contacts.paired().filter((d) => !peers.here(d.id)),
+        // Found nearby: tried at each address it gave, and here once one answers. Its photo stays as it was known.
+        found: (info) => {
+          const known = peers.get(info.id);
+          for (const url of info.urls) peers.sighted(info.id, url, "bluetooth", { name: info.name, v: info.v, avatarAt: known?.avatarAt, face: known?.face });
+        },
+      });
     const stopHearing = paired.discovery.onSeen((d) => {
       if (closed) return;
       // A goodbye (or one just replaced by a new name) changes nothing yet: the directory checks once it stays quiet.
@@ -626,12 +647,14 @@ export async function buildApp({
     });
     app.addHook("onListen", async () => {
       announce();
+      nearby?.update();
       // Those known before a restart are tried where they were, without waiting for anyone to announce them.
       peers.reconnect();
     });
     app.addHook("onClose", async () => {
       closed = true;
       stopHearing();
+      nearby?.stop();
       peers.close();
       pairing?.close();
       pairedChat?.close();

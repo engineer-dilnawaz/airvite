@@ -65,7 +65,9 @@ export interface Device {
 }
 
 /** How a route to another LANDrop was learned. Only some are used yet; the rest are kept for later ways of finding each other. */
-export type PeerRouteSource = "bonjour" | "remembered" | "gossip" | "qr" | "manual" | "scan" | "inbound";
+export type PeerRouteSource = "bonjour" | "remembered" | "gossip" | "qr" | "manual" | "scan" | "inbound" | "bluetooth";
+/** This laptop's Bluetooth, for the diagnostics: "unavailable" when there's no helper for it, or it stopped. */
+export type BluetoothState = "on" | "off" | "unsupported" | "denied" | "unavailable";
 /** Whether another LANDrop can be reached now: "reaching" while trying, after being away or quiet a while. */
 export type PeerState = "here" | "reaching" | "away";
 
@@ -101,6 +103,8 @@ export interface PeersReport {
   network: string;
   /** How long a peer may be silent before a failed check makes it away. */
   graceMs: number;
+  /** Bluetooth, which finds paired devices nearby where the Wi-Fi hides them; missing where it isn't built in. */
+  bluetooth?: BluetoothState;
   peers: PeerDiagnostics[];
 }
 

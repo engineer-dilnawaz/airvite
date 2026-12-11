@@ -26,6 +26,19 @@ class Node(private val context: Context, private val notify: Notifier) {
     /** Every other LANDrop by who it is, and whether it's here: what every screen reads, never Bonjour directly. */
     val peers = PeerDirectory(store, scope, network = ::network)
     val avatars = Avatars(context)
+    /** Finds paired devices nearby where the Wi-Fi hides them, and swaps addresses with them. */
+    val bluetooth = Bluetooth(
+        context, store, scope,
+        self = { address()?.let { NearbyInfo(store.identity.id, selfName(), PROTOCOL_VERSION, listOf(it)) } },
+        away = { store.paired().filter { it.id !in peers.here.value } },
+        // Found nearby: tried at each address it gave, and here once one answers. Its photo stays as it was known.
+        found = { info ->
+            scope.launch {
+                val known = peers.get(info.id)
+                for (url in info.urls) peers.sighted(Seen(info.id, info.name, url, info.v, known?.face, known?.photo), "bluetooth")
+            }
+        },
+    )
     /** On a VPN, devices stop finding each other: the app says so, wherever you are in it. */
     val vpn = VpnWatch(context)
     private val _port = MutableStateFlow(0)
@@ -99,6 +112,7 @@ class Node(private val context: Context, private val notify: Notifier) {
             // Those known from before are tried where they were, without waiting for anyone to announce them.
             peers.reconnect()
             pairing.watch()
+            bluetooth.start()
             paired.retry()
             paired.resumeFiles()
         }
@@ -121,6 +135,8 @@ class Node(private val context: Context, private val notify: Notifier) {
             peers.here.collect { now ->
                 // Every LANDrop here is followed, so its Lounge reaches this phone even when it can't reach back.
                 lounge.follow(now)
+                // Bluetooth looks while a paired device is away.
+                bluetooth.update()
                 for ((id, seen) in now) {
                     if (before[id] == seen) continue
                     // A LANDrop just found, or found somewhere new: catch up on what the Lounge said while it wasn't heard.

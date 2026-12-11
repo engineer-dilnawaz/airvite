@@ -5,6 +5,7 @@ import { stat, writeFile } from "node:fs/promises";
 import { homedir, release, tmpdir } from "node:os";
 import { join } from "node:path";
 import { joinUrls, type StorageProblem } from "@landrop/lan-server/app";
+import { helperRadio } from "@landrop/lan-server/bluetooth";
 import { startHost } from "@landrop/lan-server/host";
 import { isAllowedOrigin } from "@landrop/lan-server/origin";
 import { DEFAULT_LAN_PORT, routes } from "@landrop/protocol";
@@ -28,6 +29,8 @@ const PORT = Number(process.env.LANDROP_PORT ?? DEFAULT_LAN_PORT);
 const DATA_DIR = process.env.LANDROP_DATA_DIR ?? join(homedir(), ".landrop");
 const WEB_DIR = app.isPackaged ? join(process.resourcesPath, "web") : join(__dirname, "../../web/out");
 const MAC = process.platform === "darwin";
+/** The Bluetooth helper built for this computer (native/): finds paired devices nearby where the Wi-Fi hides them. */
+const BLUETOOTH_HELPER = join(app.isPackaged ? join(process.resourcesPath, "bluetooth") : join(__dirname, "../native/bin"), MAC ? "landrop-bluetooth" : "landrop-bluetooth.exe");
 // The Mac menu bar tints a template image to match; the Windows tray needs the full-colour icon.
 const ICON = MAC ? join(__dirname, "../assets/trayTemplate.png") : nativeImage.createFromPath(join(__dirname, "../assets/icon.png")).resize({ width: 32, height: 32 });
 const COMPUTER = MAC ? "Mac" : "computer";
@@ -147,12 +150,14 @@ async function start() {
   void session.defaultSession.clearCache();
 
   let server: Awaited<ReturnType<typeof startHost>>;
+  let bluetooth: ReturnType<typeof helperRadio> | undefined;
   /** This start cleared an older LANDrop's data (pairing replaced how computers link): start this app fresh too. */
   let wiped = false;
   try {
     server = await startHost({
       dataDir: DATA_DIR,
       port: PORT,
+      ...(existsSync(BLUETOOTH_HELPER) && { bluetooth: (bluetooth = helperRadio(BLUETOOTH_HELPER)) }),
       extraResetFiles: ["settings.json", "clipboard.json", "perf.json"].map((file) => join(app.getPath("userData"), file)),
       onReset: () => {
         wiped = true;
@@ -186,7 +191,10 @@ async function start() {
     );
     return app.exit(1);
   }
-  app.on("will-quit", () => void server.close());
+  app.on("will-quit", () => {
+    void server.close();
+    void bluetooth?.stop();
+  });
   // The window's own storage keeps its name and identity: cleared before any window opens, so it starts from nothing.
   if (wiped) await session.defaultSession.clearStorageData();
 

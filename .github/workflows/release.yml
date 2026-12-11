@@ -55,6 +55,9 @@ jobs:
         with: { node-version: 22 }
       - uses: actions/download-artifact@v4
         with: { name: installers-android, path: apps/web/public }
+      # Builds the Bluetooth helper (apps/desktop/native/win).
+      - uses: actions/setup-dotnet@v4
+        with: { dotnet-version: 8.0.x }
       - run: npm ci
       - run: npm pkg set version=$VERSION --workspace @landrop/desktop
         shell: bash

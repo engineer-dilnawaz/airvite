@@ -80,6 +80,17 @@ export function vouch(key: Buffer, m: { id: string; createdAt: number; text?: st
 }
 
 /**
+ * What a paired device writes over Bluetooth to say who it is, to the one device that can tell: 8 bytes from their
+ * shared key and the challenge that device just gave. To anyone else it's noise, and it's never the same twice.
+ */
+export function bluetoothHint(key: Buffer, challenge: Buffer): Buffer {
+  return createHmac("sha256", key).update("landrop-ble-hello").update(challenge).digest().subarray(0, 8);
+}
+
+/** What a Bluetooth answer is sealed under: tied to its challenge, so an old answer can't be played again. */
+export const bluetoothLabel = (challenge: Buffer) => `landrop-ble:${challenge.toString("hex")}`;
+
+/**
  * One round of proving the typed code, Bluetooth's "passkey entry": binds one bit of the code to this side's random
  * value for this round, so a side that doesn't know the bit can only guess it, and each round halves its chance.
  */

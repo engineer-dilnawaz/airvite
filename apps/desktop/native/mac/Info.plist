@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleIdentifier</key>
+	<string>app.landrop.desktop.bluetooth</string>
+	<key>CFBundleName</key>
+	<string>LANDrop Bluetooth</string>
+	<key>NSBluetoothAlwaysUsageDescription</key>
+	<string>LANDrop uses Bluetooth to find the devices you've paired with when they're nearby, even where the Wi-Fi hides them.</string>
+</dict>
+</plist>

@@ -55,3 +55,8 @@ next-env.d.ts
 # Dev-only: Claude session files and working notes (handoff, roadmap, plans)
 /.claude/
 /docs/
+
+# Bluetooth helpers, built by apps/desktop/native
+/apps/desktop/native/bin/
+/apps/desktop/native/win/bin/
+/apps/desktop/native/win/obj/

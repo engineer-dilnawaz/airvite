@@ -8,11 +8,13 @@
   "scripts": {
     "build": "esbuild src/main.ts src/preload.ts --bundle --minify --platform=node --format=cjs --target=node22 --external:electron --external:bufferutil --external:utf-8-validate --outdir=dist --out-extension:.js=.cjs",
     "start": "electron .",
-    "dist": "electron-builder --mac",
+    "dist": "npm run build:bluetooth && electron-builder --mac",
     "typecheck": "tsc -p .",
     "icons": "electron scripts/make-icons.cjs",
-    "dist:mac-intel": "electron-builder --mac --x64",
-    "dist:win": "electron-builder --win --x64"
+    "dist:mac-intel": "npm run build:bluetooth && electron-builder --mac --x64",
+    "dist:win": "npm run build:bluetooth:win && electron-builder --win --x64",
+    "build:bluetooth": "sh native/mac/build.sh",
+    "build:bluetooth:win": "dotnet publish native/win/LandropBluetooth.csproj -c Release -r win-x64 -o native/bin"
   },
   "devDependencies": {
     "@landrop/lan-server": "*",
@@ -49,16 +51,29 @@
       "extendInfo": {
         "LSUIElement": true,
         "NSMicrophoneUsageDescription": "LANDrop uses the microphone only while you record a voice message.",
-        "NSLocalNetworkUsageDescription": "LANDrop shares files with the phones and computers on your Wi-Fi, and recognises which Wi-Fi you're on so each one keeps its own chat history."
+        "NSLocalNetworkUsageDescription": "LANDrop shares files with the phones and computers on your Wi-Fi, and recognises which Wi-Fi you're on so each one keeps its own chat history.",
+        "NSBluetoothAlwaysUsageDescription": "LANDrop uses Bluetooth to find the devices you've paired with when they're nearby, even where the Wi-Fi hides them."
       },
       "icon": "assets/icon.png",
-      "hardenedRuntime": false
+      "hardenedRuntime": false,
+      "extraResources": [
+        {
+          "from": "native/bin/landrop-bluetooth",
+          "to": "bluetooth/landrop-bluetooth"
+        }
+      ]
     },
     "artifactName": "LANDrop-mac-${arch}.${ext}",
     "win": {
       "target": "nsis",
       "icon": "assets/icon.png",
-      "artifactName": "LANDrop-win-${arch}.${ext}"
+      "artifactName": "LANDrop-win-${arch}.${ext}",
+      "extraResources": [
+        {
+          "from": "native/bin/landrop-bluetooth.exe",
+          "to": "bluetooth/landrop-bluetooth.exe"
+        }
+      ]
     },
     "nsis": {
       "oneClick": true,

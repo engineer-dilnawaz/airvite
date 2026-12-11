@@ -198,6 +198,16 @@ object PairCrypto {
 
     private const val TAG_BITS = 128
 
+    /**
+     * What a paired device writes over Bluetooth to say who it is, to the one device that can tell: 8 bytes from their
+     * shared key and the challenge that device just gave. To anyone else it's noise, and it's never the same twice.
+     */
+    fun bluetoothHint(key: ByteArray, challenge: ByteArray): ByteArray =
+        hmac(key, "landrop-ble-hello".toByteArray() + challenge).copyOf(8)
+
+    /** What a Bluetooth answer is sealed under: tied to its challenge, so an old answer can't be played again. */
+    fun bluetoothLabel(challenge: ByteArray): String = "landrop-ble:${hex(challenge)}"
+
     /** AES-256-GCM under a fresh 12-byte IV: IV, ciphertext and tag, base64url. Opening it under another label fails. */
     fun seal(key: ByteArray, plain: ByteArray, label: String): String {
         val iv = ByteArray(12).also(random::nextBytes)
