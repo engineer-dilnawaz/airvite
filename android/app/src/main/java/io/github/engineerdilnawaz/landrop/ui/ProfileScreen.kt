@@ -59,6 +59,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import io.github.engineerdilnawaz.landrop.core.NameSource
 import io.github.engineerdilnawaz.landrop.core.Node
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -177,13 +178,24 @@ private sealed interface Face {
 @Composable
 fun EditProfileScreen(node: Node, go: Go) {
     val name = query(node, null as String?) { node.selfName() }
+    // Where the name comes from: the phone's Bluetooth name, its own name, or one typed here.
+    val savedSource = query(node, null as NameSource?) { node.nameSource() }
+    val ownName = query(node, null as String?) { node.store.name() }
+    val bluetoothName = query(node, null as String?) { node.bluetooth.name() }
+    val phoneName = query(node, null as String?) { node.phoneName() }
+    val initialSource = savedSource ?: when {
+        ownName != null -> NameSource.Own
+        bluetoothName != null -> NameSource.Bluetooth
+        else -> NameSource.Phone
+    }
     val chosen = query(node, null as String?) { node.store.setting("avatar") }
     val own by node.avatars.self.collectAsStateWithLifecycle()
     val toaster = LocalToaster.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
-    var draft by rememberSaveable(name) { mutableStateOf(name ?: "") }
+    var draft by rememberSaveable(name) { mutableStateOf(ownName ?: name ?: "") }
+    var source by rememberSaveable(initialSource) { mutableStateOf(initialSource) }
     var face by remember { mutableStateOf<Face>(Face.Keep) }
     var leaving by remember { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
@@ -193,8 +205,9 @@ fun EditProfileScreen(node: Node, go: Go) {
     // What the face would be after Save, to ring the picked animal and offer the right photo actions.
     val animal = when (val f = face) { is Face.Animal -> f.id; Face.Keep -> if (own == null) chosen else null; else -> null }
     val hasPhoto = face is Face.Photo || (face == Face.Keep && own != null)
-    val changed = face != Face.Keep || (name != null && draft.trim() != name)
-    val valid = draft.isNotBlank()
+    val nameChanged = name != null && (source != initialSource || (source == NameSource.Own && draft.trim() != (ownName ?: name)))
+    val changed = face != Face.Keep || nameChanged
+    val valid = source != NameSource.Own || draft.isNotBlank()
     // Dealt once the name has loaded, so picking one doesn't shuffle the row under your finger; one picked from the
     // whole collection takes the last place, so it's always visible.
     val suggested = remember(name) { suggestedAvatars(QUICK_AVATARS, name ?: "", node.store.identity.id) }
@@ -230,7 +243,7 @@ fun EditProfileScreen(node: Node, go: Go) {
                 Face.Default -> { node.removePhoto(); true }
                 Face.Keep -> true
             }
-            if (name != null && draft.trim() != name) node.rename(draft)
+            if (nameChanged) node.useName(source, draft)
             saving = false
             if (!ok) return@launch toaster.show("That picture couldn't be used")
             toaster.show("Profile saved")
@@ -260,6 +273,28 @@ fun EditProfileScreen(node: Node, go: Go) {
             }
 
             GroupLabel("Name")
+            Row(Modifier.padding(horizontal = 16.dp).padding(bottom = 10.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                // The Bluetooth name can only be read once Nearby devices is allowed.
+                if (bluetoothName != null) FilterChip("Bluetooth name", source == NameSource.Bluetooth) { source = NameSource.Bluetooth }
+                FilterChip("Phone's name", source == NameSource.Phone) { source = NameSource.Phone }
+                FilterChip("My own", source == NameSource.Own) { source = NameSource.Own }
+            }
+            if (source != NameSource.Own) {
+                val follows = if (source == NameSource.Bluetooth) bluetoothName ?: phoneName else phoneName
+                Row(
+                    Modifier.padding(horizontal = 16.dp).fillMaxWidth().clip(Squircle(16.dp)).background(colors.field).padding(horizontal = 14.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(if (source == NameSource.Bluetooth) Ico.Bluetooth else Ico.Mobile, null, Modifier.size(20.dp), tint = colors.muted)
+                    Spacer(Modifier.width(10.dp))
+                    Text(follows ?: "", fontSize = 15.sp, color = colors.foreground)
+                }
+                Text(
+                    if (source == NameSource.Bluetooth) "Follows your phone: rename it in Bluetooth settings and it changes here, and on every device, too."
+                    else "Follows your phone: rename it in Settings → About phone and it changes here, and on every device, too.",
+                    Modifier.padding(horizontal = 24.dp, vertical = 8.dp), fontSize = 13.sp, color = colors.muted,
+                )
+            } else {
             SettingsField(draft, { draft = it }, "Your name", Modifier.padding(horizontal = 16.dp), icon = Ico.User, max = 64)
             Text(
                 if (valid) "Shown next to your messages and in the device list." else "Your name can't be empty.",
@@ -276,6 +311,7 @@ fun EditProfileScreen(node: Node, go: Go) {
                 Box(Modifier.size(32.dp).clip(CircleShape).clickable { round++ }, contentAlignment = Alignment.Center) {
                     Icon(Ico.Refresh, "More name ideas", Modifier.size(17.dp), tint = colors.muted)
                 }
+            }
             }
 
             Row(Modifier.fillMaxWidth().padding(end = 8.dp), verticalAlignment = Alignment.CenterVertically) {

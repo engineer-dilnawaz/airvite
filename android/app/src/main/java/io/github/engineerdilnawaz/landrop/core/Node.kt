@@ -38,17 +38,42 @@ class Node(private val context: Context, private val notify: Notifier) {
                 for (url in info.urls) peers.sighted(Seen(info.id, info.name, url, info.v, known?.face, known?.photo), "bluetooth")
             }
         },
+        onRenamed = { phoneRenamed() },
     )
     /** On a VPN, devices stop finding each other: the app says so, wherever you are in it. */
     val vpn = VpnWatch(context)
     private val _port = MutableStateFlow(0)
     val port: StateFlow<Int> = _port
 
-    /** What this phone is called to others: the name set in LANDrop, or the phone's own, its Bluetooth name first. */
-    fun selfName(): String = store.name()
-        ?: bluetooth.name()
-        ?: Settings.Global.getString(context.contentResolver, Settings.Global.DEVICE_NAME)?.takeIf { it.isNotBlank() }
-        ?: Build.MODEL
+    /**
+     * What this phone is called to others, by the choice in Edit profile: its Bluetooth name, the phone's name, or one
+     * typed in LANDrop. Before a choice, a name typed in LANDrop, else the Bluetooth name, else the phone's.
+     */
+    fun selfName(): String = when (nameSource()) {
+        NameSource.Bluetooth -> bluetooth.name() ?: phoneName()
+        NameSource.Phone -> phoneName()
+        NameSource.Own -> store.name() ?: phoneName()
+        null -> store.name() ?: bluetooth.name() ?: phoneName()
+    }
+
+    fun nameSource(): NameSource? = store.setting("name_source")?.let { s -> NameSource.entries.firstOrNull { it.name == s } }
+
+    /** The phone's own name, as Settings → About phone has it; its model where it has none. */
+    fun phoneName(): String =
+        Settings.Global.getString(context.contentResolver, Settings.Global.DEVICE_NAME)?.takeIf { it.isNotBlank() } ?: Build.MODEL
+
+    /** Edit profile's choice: follow the Bluetooth name or the phone's, or use `own`. */
+    fun useName(source: NameSource, own: String?) = scope.launch {
+        if (source == NameSource.Own && !own.isNullOrBlank()) store.setName(own.trim())
+        store.setSetting("name_source", source.name)
+        announce()
+    }
+
+    /** The phone was renamed in its settings: a name that follows it changes here and on every device. */
+    private fun phoneRenamed() {
+        store.touch()
+        scope.launch { announce() }
+    }
 
     /** What happened, for the Notifications list: kept across restarts. */
     val notes = NoteLog(store)
@@ -118,6 +143,13 @@ class Node(private val context: Context, private val notify: Notifier) {
             paired.resumeFiles()
         }
         vpn.start()
+        // Renamed in Settings → About phone: followed like a Bluetooth rename.
+        context.contentResolver.registerContentObserver(
+            Settings.Global.getUriFor(Settings.Global.DEVICE_NAME), false,
+            object : android.database.ContentObserver(android.os.Handler(android.os.Looper.getMainLooper())) {
+                override fun onChange(selfChange: Boolean) = phoneRenamed()
+            },
+        )
         // A VPN coming on is the usual reason devices stop finding each other, so it's worth saying out loud.
         scope.launch { vpn.on.collect { if (it) notify.vpnOn() } }
         // What Bonjour hears goes to the directory: a LANDrop found (or changed) is here at once; one it lost is only
@@ -199,10 +231,7 @@ class Node(private val context: Context, private val notify: Notifier) {
         announce()
     }
 
-    fun rename(name: String) = scope.launch {
-        store.setName(name.trim())
-        announce()
-    }
+    fun rename(name: String) = useName(NameSource.Own, name)
 
     /**
      * Adds a LANDrop by its address, for a Wi-Fi where Bonjour isn't heard (and the emulator, which can't hear it).
@@ -246,6 +275,9 @@ class Node(private val context: Context, private val notify: Notifier) {
     /** Everything the Devices screen lists: LANDrops here now, and paired ones here or away. */
     val devices = combine(peers.here, store.changes) { heard, _ -> heard to store.paired() }
 }
+
+/** Where this phone's name comes from, as picked in Edit profile. */
+enum class NameSource { Bluetooth, Phone, Own }
 
 /** How this phone tells its person about news while they're elsewhere. */
 interface Notifier {

@@ -84,6 +84,8 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 5)
     private val _changes = MutableStateFlow(0L)
     val changes: StateFlow<Long> = _changes
     private fun changed() = _changes.value++
+    /** Something read alongside the store changed (the phone's own name): whatever shows it reads again. */
+    fun touch() = changed()
 
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("CREATE TABLE kv (key TEXT PRIMARY KEY, value TEXT NOT NULL)")

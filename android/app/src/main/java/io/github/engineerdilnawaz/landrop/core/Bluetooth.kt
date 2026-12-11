@@ -56,6 +56,8 @@ class Bluetooth(
     private val self: () -> NearbyInfo?,
     private val away: () -> List<PairedDevice>,
     private val found: (NearbyInfo) -> Unit,
+    /** The phone's Bluetooth name was changed in its settings. */
+    private val onRenamed: () -> Unit = {},
 ) {
     private val manager = context.getSystemService(BluetoothManager::class.java)
     private val random = SecureRandom()
@@ -109,12 +111,13 @@ class Bluetooth(
             watching = true
             context.registerReceiver(object : BroadcastReceiver() {
                 override fun onReceive(c: Context, i: Intent) {
+                    if (i.action == BluetoothAdapter.ACTION_LOCAL_NAME_CHANGED) return onRenamed()
                     when (i.getIntExtra(BluetoothAdapter.EXTRA_STATE, 0)) {
                         BluetoothAdapter.STATE_ON -> start()
                         BluetoothAdapter.STATE_TURNING_OFF, BluetoothAdapter.STATE_OFF -> stop()
                     }
                 }
-            }, IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED))
+            }, IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED).apply { addAction(BluetoothAdapter.ACTION_LOCAL_NAME_CHANGED) })
         }
         refresh()
         val adapter = manager?.adapter ?: return
