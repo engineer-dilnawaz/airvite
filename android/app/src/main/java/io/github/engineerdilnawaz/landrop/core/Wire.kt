@@ -42,8 +42,9 @@ val wire = Json {
     encodeDefaults = false
 }
 
-@Serializable data class PairStart(val requestId: String, val fromId: String, val name: String, val publicKey: String, val v: Int, val mode: String, val port: Int, val ask: Boolean? = null)
-@Serializable data class PairCommit(val requestId: String, val fromId: String, val name: String, val publicKey: String, val commitment: String)
+@Serializable data class PairStart(val requestId: String, val fromId: String, val name: String, val publicKey: String, val v: Int, val mode: String, val port: Int, val ask: Boolean? = null, val kind: String? = null)
+/** `kind` tells the laptops this is a phone, so they draw one. */
+@Serializable data class PairCommit(val requestId: String, val fromId: String, val name: String, val publicKey: String, val commitment: String, val kind: String? = null)
 @Serializable data class PairReveal(val requestId: String, val nonce: String)
 @Serializable data class PairConfirm(val requestId: String, val ok: Boolean)
 @Serializable data class PairCancel(val requestId: String, val reason: String? = null)

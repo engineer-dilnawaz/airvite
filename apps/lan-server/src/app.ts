@@ -389,6 +389,7 @@ export async function buildApp({
       ...(d.repairedAt && { repairedAt: d.repairedAt }),
       pairEvents: paired!.contacts.pairEvents(d.id),
       securityCode: securityCode(paired!.contacts.identity().publicKey, d.publicKey),
+      ...(d.kind && { kind: d.kind }),
       ...(avatarAt && { avatarAt }),
       ...(face && { face }),
     };
@@ -614,6 +615,11 @@ export async function buildApp({
       if (d.gone) return peers.quiet(d.id);
       peers.sighted(d.id, d.url, "bonjour", { name: d.name, v: d.v, avatarAt: d.a, face: d.f });
       const device = paired.contacts.byId(d.id);
+      // A phone paired before phones said so is drawn as one from now on.
+      if (device && d.k === "phone" && device.kind !== "phone") {
+        paired.contacts.markPhone(d.id);
+        tellWindow({ type: "device:updated", device: listed(paired.contacts.byId(d.id)!) });
+      }
       // Keep its photo for when it's away; drop the kept one once it has none.
       if (device && d.a && d.a !== device.photoAt) void theirPhoto(d.id).catch(() => {});
       else if (device && !d.a && device.photoAt) void paired.contacts.dropPhoto(d.id).catch(() => {});

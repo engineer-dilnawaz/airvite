@@ -21,6 +21,8 @@ export interface Seen {
   v: number;
   a?: number;
   f?: string;
+  /** "phone" when it's the Android app; laptops announce none. */
+  k?: "phone";
   /** It stopped announcing: quit, or left the Wi-Fi. */
   gone?: true;
 }
@@ -51,7 +53,7 @@ export function bonjourDiscovery(): Discovery {
     const txt = (service.txt ?? {}) as Record<string, string>;
     const address = service.addresses?.find((a) => /^\d+\.\d+\.\d+\.\d+$/.test(a));
     if (!txt.id || txt.id === mine || !address) return;
-    const seen: Seen = { id: txt.id, name: txt.name ?? service.name, url: `http://${address}:${service.port}`, v: Number(txt.v) || 0, ...(Number(txt.a) > 0 && { a: Number(txt.a) }), ...(txt.f && { f: txt.f }) };
+    const seen: Seen = { id: txt.id, name: txt.name ?? service.name, url: `http://${address}:${service.port}`, v: Number(txt.v) || 0, ...(Number(txt.a) > 0 && { a: Number(txt.a) }), ...(txt.f && { f: txt.f }), ...(txt.k === "phone" && { k: "phone" as const }) };
     for (const listener of listeners) listener(seen);
   };
   const browse = () => {

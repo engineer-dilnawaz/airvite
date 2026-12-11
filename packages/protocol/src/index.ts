@@ -130,6 +130,8 @@ export interface KnownDevice extends Device {
    * when they paired. This computer's own window only.
    */
   securityCode?: string;
+  /** A paired device that's a phone (the Android app), drawn as one; a laptop has none. */
+  kind?: "phone";
 }
 
 /**
@@ -303,6 +305,8 @@ export const PairStartSchema = z.object({
   /** No code to check: the asked person only accepts. Older LANDrops ignore it and show the digits. */
   ask: z.literal(true).optional(),
   port: z.number().int().min(1).max(65535),
+  /** Sent by the Android app, so the chat shows a phone; a laptop sends nothing. */
+  kind: z.literal("phone").optional(),
 });
 export type PairStart = z.infer<typeof PairStartSchema>;
 
@@ -316,6 +320,8 @@ export const PairCommitSchema = z.object({
   name: PairNameSchema,
   publicKey: PublicKeySchema,
   commitment: z.string().regex(/^[A-Za-z0-9_-]{43}$/),
+  /** Sent by the Android app, so the chat shows a phone; a laptop sends nothing. */
+  kind: z.literal("phone").optional(),
 });
 export type PairCommit = z.infer<typeof PairCommitSchema>;
 

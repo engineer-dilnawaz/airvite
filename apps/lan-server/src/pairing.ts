@@ -43,7 +43,7 @@ interface Pairing {
   role: "asker" | "asked";
   mode: PairMode;
   /** The other laptop: who it says it is, its key once known, and where it answers. */
-  other: { id: string; name: string; url: string; publicKey?: string };
+  other: { id: string; name: string; url: string; publicKey?: string; kind?: "phone" };
   mine: string;
   theirs?: string;
   /** The asked side's commitment, kept by the asker until the asked side reveals its value. */
@@ -218,7 +218,7 @@ export function registerPairing(app: FastifyInstance, ctx: PairingContext) {
     if (!p.confirmedHere || !p.confirmedThere || !pairings.has(p.requestId)) return;
     end(p, undefined, false);
     news(p, "pair-done");
-    const device = ctx.contacts.add({ id: p.other.id, name: p.other.name, publicKey: p.other.publicKey!, url: p.other.url });
+    const device = ctx.contacts.add({ id: p.other.id, name: p.other.name, publicKey: p.other.publicKey!, url: p.other.url, kind: p.other.kind });
     ctx.tellWindow({ type: "pair:done", requestId: p.requestId, device: ctx.listed(device) });
     ctx.onPaired(device);
   };
@@ -383,7 +383,7 @@ export function registerPairing(app: FastifyInstance, ctx: PairingContext) {
       requestId: start.requestId,
       role: "asked",
       mode: start.ask && start.mode === "compare" ? "ask" : start.mode,
-      other: { id: start.fromId, name: start.name, url: `http://${ctx.addressOf(request)}:${start.port}`, publicKey: start.publicKey },
+      other: { id: start.fromId, name: start.name, url: `http://${ctx.addressOf(request)}:${start.port}`, publicKey: start.publicKey, kind: start.kind },
       mine: nonce(),
     });
     ctx.tellWindow({ type: "pair:incoming", requestId: start.requestId, name: start.name, mode: pairings.get(start.requestId)!.mode });
@@ -402,6 +402,7 @@ export function registerPairing(app: FastifyInstance, ctx: PairingContext) {
     }
     p.other.publicKey = c.publicKey;
     p.other.name = c.name;
+    p.other.kind = c.kind;
     p.commitment = c.commitment;
     return { requestId: p.requestId, nonce: p.mine };
   });

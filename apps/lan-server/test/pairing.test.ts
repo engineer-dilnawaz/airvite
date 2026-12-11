@@ -1,4 +1,4 @@
-import { pairChatId, routes, type ServerEvent } from "@landrop/protocol";
+import { pairChatId, PROTOCOL_VERSION, routes, type ServerEvent } from "@landrop/protocol";
 import { afterEach, describe, expect, it } from "vitest";
 import { fakeDiscovery } from "../src/discovery.js";
 import { nonce, passkeyCommit } from "../src/pair-crypto.js";
@@ -243,6 +243,54 @@ describe("pairing two laptops", () => {
     } finally {
       globalThis.fetch = realFetch;
     }
+  });
+
+  // The Android app says it's a phone when it pairs, so the chat shows a phone and not a laptop. Either side may ask.
+  it("keeps a phone as a phone, whichever side asked", async () => {
+    const realFetch = globalThis.fetch;
+    // John plays the phone: what he sends to pair says so.
+    let phone = "";
+    globalThis.fetch = (input, init) => {
+      const url = String(input);
+      if (phone && url.startsWith(phone) && (url.endsWith(routes.pairCommit) || url.endsWith(routes.pairIncoming)) && typeof init?.body === "string") {
+        init = { ...init, body: JSON.stringify({ ...JSON.parse(init.body), kind: "phone" }) };
+      }
+      return realFetch(input, init);
+    };
+    try {
+      const { me, john } = await two();
+      phone = me.base;
+      // I ask John: his answer says he's a phone.
+      const { requestId } = await json<{ requestId: string }>(me.window.api("POST", routes.pairStart, { deviceId: john.id }));
+      await john.window.waitFor("pair:incoming", (e) => e.requestId === requestId);
+      await json(john.window.api("POST", routes.pairAnswer, { requestId, allow: true }));
+      await me.window.waitFor("pair:done", (e) => e.requestId === requestId);
+      expect(me.contacts.byId(john.id)?.kind).toBe("phone");
+      const tab = await connect(me.base, "Another tab");
+      expect((await tab.waitFor("session:welcome")).directory.find((d) => d.id === john.id)?.kind).toBe("phone");
+      tab.close();
+      // And I'm a laptop to him.
+      expect(john.contacts.byId(me.id)?.kind).toBeUndefined();
+      // This time John, the phone, asks.
+      const other = await two();
+      phone = other.me.base;
+      const asked = await json<{ requestId: string }>(other.john.window.api("POST", routes.pairStart, { deviceId: other.me.id }));
+      await other.me.window.waitFor("pair:incoming", (e) => e.requestId === asked.requestId);
+      await json(other.me.window.api("POST", routes.pairAnswer, { requestId: asked.requestId, allow: true }));
+      await other.me.window.waitFor("pair:done", (e) => e.requestId === asked.requestId);
+      expect(other.me.contacts.byId(other.john.id)?.kind).toBe("phone");
+    } finally {
+      globalThis.fetch = realFetch;
+    }
+  });
+
+  it("learns a phone paired before phones said so is one, from its announcement", async () => {
+    const { me, john } = await two();
+    me.contacts.add({ id: john.id, name: john.name, publicKey: john.contacts.identity().publicKey, url: john.base });
+    me.discovery.seen({ id: john.id, name: john.name, url: john.base, v: PROTOCOL_VERSION, k: "phone" });
+    const updated = await me.window.waitFor("device:updated", (e) => e.device.id === john.id && e.device.kind === "phone");
+    expect(updated.device.kind).toBe("phone");
+    expect(me.contacts.byId(john.id)?.kind).toBe("phone");
   });
 
   it("refuses a LANDrop that's too old, saying to update it", async () => {

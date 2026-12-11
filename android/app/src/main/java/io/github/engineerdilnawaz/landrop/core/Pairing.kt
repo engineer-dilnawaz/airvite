@@ -238,7 +238,7 @@ class Pairing(
         show(p, PairView.Stage.Waiting)
         noted(p, NoteKind.PairAsked)
         try {
-            post(other.url, Routes.PAIR_INCOMING, wire.encodeToString(PairStart(p.requestId, self.id, selfName(), self.publicKey, PROTOCOL_VERSION, if (mode == "ask") "compare" else mode, port(), ask = true.takeIf { mode == "ask" })))
+            post(other.url, Routes.PAIR_INCOMING, wire.encodeToString(PairStart(p.requestId, self.id, selfName(), self.publicKey, PROTOCOL_VERSION, if (mode == "ask") "compare" else mode, port(), ask = true.takeIf { mode == "ask" }, kind = "phone")))
         } catch (e: Exception) {
             noted(p, NoteKind.PairEnded)
             end(p, null, false)
@@ -262,7 +262,7 @@ class Pairing(
         try {
             val reveal = Net.post(
                 p.otherUrl, Routes.PAIR_COMMIT,
-                wire.encodeToString(PairCommit(p.requestId, self.id, selfName(), self.publicKey, PairCrypto.commit(self.publicKey, p.mine))),
+                wire.encodeToString(PairCommit(p.requestId, self.id, selfName(), self.publicKey, PairCrypto.commit(self.publicKey, p.mine), kind = "phone")),
                 PairReveal.serializer(),
             )!!
             p.theirs = reveal.nonce

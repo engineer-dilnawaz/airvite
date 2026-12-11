@@ -19,6 +19,8 @@ export interface PairedDevice {
   face?: string;
   /** The version of its photo kept here, so it shows while it's away. */
   photoAt?: number;
+  /** It's a phone (the Android app); a laptop has none. */
+  kind?: "phone";
 }
 
 /** A history request this laptop made: how much has come of how much. */
@@ -83,6 +85,7 @@ function setUpContacts(db: DatabaseSync): void {
   const pairedColumns = (db.prepare("PRAGMA table_info(paired)").all() as { name: string }[]).map((c) => c.name);
   if (!pairedColumns.includes("face")) db.exec("ALTER TABLE paired ADD COLUMN face TEXT");
   if (!pairedColumns.includes("photo_at")) db.exec("ALTER TABLE paired ADD COLUMN photo_at INTEGER");
+  if (!pairedColumns.includes("kind")) db.exec("ALTER TABLE paired ADD COLUMN kind TEXT");
 }
 
 /**
@@ -127,15 +130,15 @@ export class ContactsStore {
   }
 
   /** Keeps a device just paired. The same device paired again carries on its chat, marked where it picked up. */
-  add({ id, name, publicKey, url }: { id: string; name: string; publicKey: string; url?: string }): PairedDevice {
+  add({ id, name, publicKey, url, kind }: { id: string; name: string; publicKey: string; url?: string; kind?: "phone" }): PairedDevice {
     const known = this.byId(id);
     this.db
       .prepare(
-        `INSERT INTO paired (id, name, public_key, url, last_seen) VALUES (?, ?, ?, ?, ?)
+        `INSERT INTO paired (id, name, public_key, url, last_seen, kind) VALUES (?, ?, ?, ?, ?, ?)
          ON CONFLICT (id) DO UPDATE SET name = excluded.name, public_key = excluded.public_key, url = excluded.url,
-           last_seen = excluded.last_seen, unpaired = 0, repaired_at = ?`,
+           last_seen = excluded.last_seen, kind = excluded.kind, unpaired = 0, repaired_at = ?`,
       )
-      .run(id, name, publicKey, url ?? null, Date.now(), known ? Date.now() : null);
+      .run(id, name, publicKey, url ?? null, Date.now(), kind ?? null, known ? Date.now() : null);
     if (!known || known.unpaired) this.logPairEvent(id, "paired");
     return this.byId(id)!;
   }
@@ -194,6 +197,11 @@ export class ContactsStore {
        ON CONFLICT (peer_id, url, network) DO UPDATE SET source = excluded.source, seen_at = excluded.seen_at, worked_at = excluded.worked_at`,
     );
     for (const r of p.routes) route.run(p.id, r.url, r.network, r.source, r.seenAt, r.workedAt ?? null);
+  }
+
+  /** A phone paired before phones said so, now heard saying it is one. */
+  markPhone(id: string): void {
+    this.db.prepare("UPDATE paired SET kind = 'phone' WHERE id = ?").run(id);
   }
 
   rename(id: string, name: string): void {
@@ -443,6 +451,7 @@ interface Row {
   repaired_at: number | null;
   face: string | null;
   photo_at: number | null;
+  kind: string | null;
 }
 
 const toDevice = (r: Row): PairedDevice => ({
@@ -455,6 +464,7 @@ const toDevice = (r: Row): PairedDevice => ({
   ...(r.repaired_at && { repairedAt: r.repaired_at }),
   ...(r.face && { face: r.face }),
   ...(r.photo_at && { photoAt: r.photo_at }),
+  ...(r.kind === "phone" && { kind: "phone" as const }),
 });
 
 /** Where a history request stands, as the chat shows it: one event at the time it was asked. */

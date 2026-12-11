@@ -1563,7 +1563,8 @@ export default function LanDrop() {
         ...people.map((p) => ({ ...summarize(p.id, p.name, "private", p.online, p.chatIds), device: "phone" as const })),
         ...pairedDevices.map((d) => ({
           ...summarize(pairChatId(d.id), d.name, "private", !!d.here && !d.unpaired),
-          device: "computer" as const,
+          device: d.kind === "phone" ? ("phone" as const) : ("computer" as const),
+          paired: true,
           status: pairedStatus(d),
         })),
       ]

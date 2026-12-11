@@ -39,8 +39,10 @@ export interface ChatSummary {
   pinned?: boolean;
   /** "typing…" or "Sam is typing…", shown in place of the last message. */
   typing?: string;
-  /** For a private chat: a paired laptop's LANDrop, or a phone or browser on this one. */
+  /** For a private chat: what the other device is, a laptop or a phone. */
   device?: "computer" | "phone";
+  /** A paired device's chat, rather than one with a phone or browser on this computer's LANDrop. */
+  paired?: boolean;
   /** For a paired laptop: "Here" or "Away", shown beside its name. */
   status?: string;
 }
@@ -180,7 +182,7 @@ export function ChatList({
                 <div className="flex items-baseline justify-between gap-2">
                   <p className="flex min-w-0 items-center gap-1.5 text-[15.5px] font-medium">
                     {chat.device && (
-                      <span className="shrink-0 text-muted" title={chat.device === "computer" ? "A paired laptop" : "On this computer's LANDrop"}>
+                      <span className="shrink-0 text-muted" title={!chat.paired ? "On this computer's LANDrop" : chat.device === "phone" ? "A paired phone" : "A paired laptop"}>
                         {chat.device === "computer" ? <ComputerIcon /> : <PhoneIcon />}
                       </span>
                     )}

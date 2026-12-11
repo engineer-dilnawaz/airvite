@@ -48,6 +48,8 @@ class Discovery(context: Context) {
             setAttribute("name", name)
             setAttribute("v", PROTOCOL_VERSION.toString())
             setAttribute("f", id)
+            // So the laptops draw this as a phone.
+            setAttribute("k", "phone")
             // When it changes, the others fetch the photo again.
             photo?.let { setAttribute("a", it.toString()) }
         }
