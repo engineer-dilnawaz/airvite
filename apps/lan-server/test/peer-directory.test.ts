@@ -210,6 +210,20 @@ describe("the peer directory", () => {
     next.close();
   });
 
+  // Without Bonjour nothing says when it leaves: found again at its remembered address, or a Wi-Fi where Bonjour isn't heard.
+  it("is away once one found without Bonjour stops answering, though nothing was sent to it", async () => {
+    vi.useFakeTimers();
+    let answering = true;
+    const directory = new PeerDirectory({ contacts: await contacts(), network: "home", onChange: () => {}, probe: async () => answering || "no answer" });
+    directory.worked("j".repeat(32), HOME, "remembered", "John");
+    await vi.advanceTimersByTimeAsync(PEER_GRACE_MS * 2);
+    expect(directory.here("j".repeat(32))).toBe(true);
+    answering = false;
+    await vi.advanceTimersByTimeAsync(PEER_GRACE_MS * 2);
+    expect(directory.state("j".repeat(32))).toBe("away");
+    directory.close();
+  });
+
   // Every LANDrop ever heard on a busy Wi-Fi would otherwise pile up in Diagnostics and be tried again forever.
   it("forgets a LANDrop it never paired with once it's gone, and stops trying it", async () => {
     vi.useFakeTimers();

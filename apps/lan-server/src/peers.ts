@@ -119,6 +119,8 @@ export class PeerDirectory {
   private readonly checking = new Set<string>();
   /** Quiet tries made since each away peer was last reached, for how long to wait before the next. */
   private readonly retries = new Map<string, number>();
+  /** Those Bonjour lists now: it says when one goes, so nothing else needs to check them. */
+  private readonly listed = new Set<string>();
   private closed = false;
   private readonly graceMs: number;
   private readonly now: () => number;
@@ -165,6 +167,7 @@ export class PeerDirectory {
   /** A way of finding peers says it's at `url` now, and how it describes itself. */
   sighted(id: string, url: string, source: PeerRouteSource, info: { name: string; v: number; avatarAt?: number; face?: string }): void {
     const now = this.now();
+    if (source === "bonjour") this.listed.add(id);
     const peer = this.routed(id, url, source, info.name, now);
     this.set(heard({ ...peer, name: info.name, v: info.v, avatarAt: info.avatarAt, face: info.face ?? peer.face }, now));
     // Being heard of at an address isn't the same as reaching it there: find out, so the route can rank by that.
@@ -173,6 +176,7 @@ export class PeerDirectory {
 
   /** A way of finding peers lost track of it (a Bonjour goodbye). Changes nothing until the grace period has passed. */
   quiet(id: string): void {
+    this.listed.delete(id);
     if (this.peers.has(id)) this.checkAt(id, this.now() + this.graceMs);
   }
 
@@ -320,7 +324,11 @@ export class PeerDirectory {
       this.peers.delete(peer.id);
       this.retries.delete(peer.id);
       this.options.contacts.forgetPeer(peer.id);
+      return;
     }
+    // Here without Bonjour to say when it goes (found again by its remembered address, a Wi-Fi where Bonjour isn't
+    // heard): checked again once each grace period, or it would stay here forever.
+    if (peer.state === "here" && !this.listed.has(peer.id) && !this.timers.has(peer.id)) this.checkAt(peer.id, (peer.lastSeenAt ?? this.now()) + this.graceMs);
   }
 
   private checkAt(id: string, at: number, quiet = false): void {
