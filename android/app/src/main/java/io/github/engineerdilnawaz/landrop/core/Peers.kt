@@ -1,0 +1,283 @@
+package io.github.engineerdilnawaz.landrop.core
+
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
+
+/**
+ * The phone's peer directory, as the laptops keep theirs (apps/lan-server/src/peers.ts): every other LANDrop by who it
+ * is, with each address it was found at, and whether it's here. Here the moment anything reaches it; away only once it
+ * has been quiet for the grace period and a check fails where it last answered, so one missed Bonjour announcement
+ * changes nothing. Paired devices' addresses are kept across restarts and tried again quietly while they're away;
+ * a LANDrop never paired with is forgotten once it's gone.
+ */
+
+/** How long another LANDrop may go unheard before a failed check makes it away. */
+const val PEER_GRACE_MS = 25_000L
+/** One that's away is tried again at its addresses on this Wi-Fi, waiting longer each time. */
+val RETRY_AWAY_MS = listOf(15_000L, 30_000L, 60_000L, 120_000L, 300_000L)
+private const val PROBE_TIMEOUT_MS = 1_500L
+private const val ROUTES_TRIED = 3
+
+/** Where a LANDrop was found: `network` is the Wi-Fi it was found on, `source` how. */
+data class Route(val url: String, val network: String, val source: String, val seenAt: Long, val workedAt: Long? = null)
+
+enum class PeerState { Here, Reaching, Away }
+
+data class Peer(
+    val id: String,
+    val name: String,
+    val v: Int = 0,
+    val face: String? = null,
+    val photo: Long? = null,
+    val routes: List<Route> = emptyList(),
+    val lastSeenAt: Long? = null,
+    val lastReachedAt: Long? = null,
+    val lastError: String? = null,
+    val state: PeerState = PeerState.Away,
+    /** When `state` last changed. */
+    val since: Long = 0,
+    /** While reaching: what it was before, which is what's shown until the check ends. */
+    val was: PeerState? = null,
+)
+
+// ---------- The rules, apart from any clock or network, so they can be tested as they are ----------
+
+/** Best first: those found on `network` (this Wi-Fi), then the last to work, then the last heard of. */
+fun ordered(routes: List<Route>, network: String?): List<Route> =
+    routes.sortedWith(compareByDescending<Route> { it.network == network }.thenByDescending { it.workedAt ?: 0 }.thenByDescending { it.seenAt })
+
+/** The route a failed check must fail at before the peer can be away. */
+fun lastKnownGood(peer: Peer, network: String?): Route? = ordered(peer.routes, network).firstOrNull()
+
+private fun Peer.moved(to: PeerState, now: Long) = if (state == to) this else copy(state = to, since = now, was = null)
+
+/** Something says it's there (an announcement, a request from it): here at once. */
+fun heard(peer: Peer, now: Long): Peer = peer.moved(PeerState.Here, now).copy(lastSeenAt = now)
+
+/** A request to it at `url` worked: here at once, and that route (the one on `network`) goes to the top. */
+fun reached(peer: Peer, url: String, now: Long, network: String?): Peer {
+    val routes = peer.routes.map { if (it.url == url && (network == null || it.network == network)) it.copy(workedAt = now) else it }
+    return heard(peer, now).copy(routes = routes, lastReachedAt = now, lastError = null)
+}
+
+/** Whether it has gone unheard for the whole grace period. */
+fun silent(peer: Peer, now: Long, graceMs: Long = PEER_GRACE_MS) = now - (peer.lastSeenAt ?: 0) >= graceMs
+
+/** A check is starting. Only one that's away, or here but silent, is "reaching": a peer heard lately stays here. */
+fun trying(peer: Peer, now: Long, graceMs: Long = PEER_GRACE_MS): Peer =
+    if (peer.state == PeerState.Reaching || (peer.state == PeerState.Here && !silent(peer, now, graceMs))) peer
+    else peer.copy(state = PeerState.Reaching, since = now, was = peer.state)
+
+/** A check failed at `url`. Away only when it has been silent for the grace period and `url` is its last known-good route. */
+fun checkFailed(peer: Peer, url: String, reason: String, now: Long, graceMs: Long = PEER_GRACE_MS, network: String? = null): Peer {
+    val failed = peer.copy(lastError = reason)
+    if (silent(peer, now, graceMs) && lastKnownGood(peer, network)?.url == url) return failed.moved(PeerState.Away, now)
+    if (peer.state == PeerState.Reaching) return failed.moved(peer.was ?: PeerState.Away, now)
+    return failed
+}
+
+/** Whether the screens show it here: while it's being reached, what it was until then. */
+fun shownHere(peer: Peer) = peer.state == PeerState.Here || (peer.state == PeerState.Reaching && peer.was == PeerState.Here)
+
+// ---------- The directory ----------
+
+/** What the directory keeps of paired devices: the Store, or a stand-in in tests. */
+interface PeerStore {
+    fun paired(): List<PairedDevice>
+    fun byId(id: String): PairedDevice?
+    fun routes(id: String): List<Route>
+    fun keepRoutes(id: String, routes: List<Route>)
+}
+
+/**
+ * Runs on `scope`, one step at a time, as the rest of the phone's LANDrop does. `probe` asks a LANDrop's health route;
+ * `network` names the Wi-Fi the phone is on now.
+ */
+class PeerDirectory(
+    private val store: PeerStore,
+    private val scope: CoroutineScope,
+    private val network: () -> String,
+    private val probe: suspend (url: String) -> Health? = { Net.health(it, PROBE_TIMEOUT_MS) },
+    private val graceMs: Long = PEER_GRACE_MS,
+    private val retryMs: List<Long> = RETRY_AWAY_MS,
+    private val now: () -> Long = System::currentTimeMillis,
+) {
+    private val peers = mutableMapOf<String, Peer>()
+    private val timers = mutableMapOf<String, Job>()
+    private val checking = mutableSetOf<String>()
+    private val retries = mutableMapOf<String, Int>()
+    /** Those Bonjour lists now: it says when one goes, so nothing else needs to check them. */
+    private val listed = mutableSetOf<String>()
+    private val _here = MutableStateFlow<Map<String, Seen>>(emptyMap())
+    /** The LANDrops shown here now, by id, each with where to reach it: what every screen reads. */
+    val here: StateFlow<Map<String, Seen>> = _here
+
+    /** Takes in the paired devices kept from before: each away until it's reached again. */
+    fun load() {
+        val at = now()
+        for (d in store.paired()) {
+            // Before there was a directory only the last address was kept: it becomes the first route.
+            val routes = store.routes(d.id).ifEmpty { listOfNotNull(d.url?.let { Route(it, "unknown", "remembered", d.lastSeen ?: at) }) }
+            peers[d.id] = Peer(d.id, d.name, face = d.face, routes = routes, lastSeenAt = d.lastSeen, since = at)
+        }
+    }
+
+    fun get(id: String): Peer? = peers[id]
+
+    /** Bonjour (or an address typed in) says it's at `seen.url` now, and how it describes itself. */
+    fun sighted(seen: Seen, source: String = "bonjour") {
+        val at = now()
+        if (source == "bonjour") listed += seen.id
+        val peer = routed(seen.id, seen.url, source, seen.name, at)
+        set(heard(peer.copy(name = seen.name, v = seen.v, face = seen.face ?: peer.face, photo = seen.photo), at))
+        // Being heard of at an address isn't the same as reaching it there: find out, so the route can rank by that.
+        scope.launch { verify(seen.id, seen.url) }
+    }
+
+    /** Bonjour lost track of it. Changes nothing until the grace period has passed. */
+    fun quiet(id: String) {
+        listed -= id
+        if (id in peers) checkAt(id, now() + graceMs)
+    }
+
+    /** It sent a request from `address`: it's here, and may be reached there on the port it was last reached at. */
+    fun heardFrom(id: String, address: String) {
+        val best = url(id) ?: return
+        val uri = java.net.URI(best)
+        if (uri.host == address) return set(heard(peers[id]!!, now()))
+        val url = "http://$address:${uri.port}"
+        set(heard(routed(id, url, "inbound", null, now()), now()))
+        scope.launch { verify(id, url) }
+    }
+
+    /** A request to it at `url` worked (a delivery, a pairing). */
+    fun worked(id: String, url: String, source: String, name: String? = null) {
+        val at = now()
+        set(reached(routed(id, url, source, name, at), url, at, network()))
+    }
+
+    /** A request to it failed. Not a reason to call it away: that takes a check, once the grace period has passed. */
+    fun failed(id: String, reason: String) {
+        val peer = peers[id] ?: return
+        set(peer.copy(lastError = reason))
+        if (peer.state != PeerState.Away) checkAt(id, maxOf(now(), (peer.lastSeenAt ?: 0) + graceMs))
+    }
+
+    /** Tries each one that's away at its remembered routes, without waiting for anyone to announce it. */
+    fun reconnect() {
+        for (peer in peers.values.toList()) if (peer.state == PeerState.Away && peer.routes.isNotEmpty()) scope.launch { check(peer.id) }
+    }
+
+    /** Its best route on this Wi-Fi. */
+    fun url(id: String): String? = peers[id]?.let { lastKnownGood(it, network())?.url }
+
+    /**
+     * Checks it at its best routes: here if any answers; away if it has been silent and its last known-good route
+     * doesn't. A quiet check is a retry of one that's away, which nobody asked for.
+     */
+    suspend fun check(id: String, quiet: Boolean = false) {
+        val start = peers[id] ?: return
+        if (id in checking) return
+        if (quiet && start.state != PeerState.Away) return
+        val at = now()
+        // Heard of since this check was planned: not due yet.
+        if (start.state == PeerState.Here && !silent(start, at, graceMs)) return checkAt(id, (start.lastSeenAt ?: 0) + graceMs)
+        val net = network()
+        val routes = ordered(start.routes, net).take(ROUTES_TRIED)
+        if (routes.isEmpty()) return
+        checking += id
+        try {
+            if (!quiet) trying(start, at, graceMs).takeIf { it !== start }?.let(::set)
+            val answers = routes.map { r -> scope.async { answer(r.url, id) } }.awaitAll()
+            val latest = peers[id] ?: return
+            val i = answers.indexOfFirst { it is Health }
+            if (i >= 0) {
+                val health = answers[i] as Health
+                val worked = routes[i]
+                // One that answered at an address found on another Wi-Fi is reachable there on this one too.
+                val peer = routed(id, worked.url, worked.source, null, now()).copy(
+                    name = health.name ?: latest.name, v = health.protocolVersion, face = health.face ?: latest.face, photo = health.avatarAt,
+                )
+                set(reached(peer, worked.url, now(), net))
+            } else {
+                set(checkFailed(latest, routes[0].url, answers[0] as String, now(), graceMs, net))
+            }
+        } finally {
+            checking -= id
+        }
+        if (peers[id]?.state == PeerState.Away) retryLater(id)
+    }
+
+    /** Its health if it answers at `url` as itself, else why not. */
+    private suspend fun answer(url: String, id: String): Any {
+        val health = probe(url) ?: return "couldn't connect"
+        return if (health.id == id) health else "another LANDrop answers there"
+    }
+
+    /** Plans the next quiet try of one that's away, if it has an address on this Wi-Fi to try. */
+    private fun retryLater(id: String) {
+        val peer = peers[id] ?: return
+        val net = network()
+        if (peer.routes.none { it.network == net }) return
+        val tries = retries[id] ?: 0
+        retries[id] = tries + 1
+        checkAt(id, now() + retryMs[minOf(tries, retryMs.size - 1)], quiet = true)
+    }
+
+    private suspend fun verify(id: String, url: String) {
+        val answer = answer(url, id)
+        val peer = peers[id] ?: return
+        if (answer is Health) set(reached(peer, url, now(), network())) else failed(id, answer as String)
+    }
+
+    /** The peer, known now at `url` (found by `source` if that's new); one not known yet is added. */
+    private fun routed(id: String, url: String, source: String, name: String?, at: Long): Peer {
+        val peer = peers[id] ?: Peer(id, name ?: "", since = at)
+        val net = network()
+        val known = peer.routes.any { it.url == url && it.network == net }
+        val routes = if (known) peer.routes.map { if (it.url == url && it.network == net) it.copy(seenAt = at) else it }
+        else peer.routes + Route(url, net, source, at)
+        return peer.copy(routes = routes)
+    }
+
+    private fun set(peer: Peer) {
+        peers[peer.id] = peer
+        val paired = store.byId(peer.id) != null
+        if (paired) store.keepRoutes(peer.id, peer.routes)
+        // Away is decided: nothing left to check until something new about it plans another (or a quiet retry).
+        if (peer.state == PeerState.Away) timers.remove(peer.id)?.cancel()
+        // Back: the next time it's away, retries start again from the shortest wait.
+        if (peer.state == PeerState.Here) retries -= peer.id
+        // A LANDrop never paired with is forgotten once it's gone, rather than kept and tried again forever.
+        if (peer.state == PeerState.Away && !paired) {
+            peers -= peer.id
+            retries -= peer.id
+        }
+        // Here without Bonjour to say when it goes (an address typed in, one found again by its remembered address,
+        // a Wi-Fi where Bonjour isn't heard): checked again once each grace period, or it would stay here forever.
+        if (peer.state == PeerState.Here && peer.id !in listed && peer.id !in timers) checkAt(peer.id, (peer.lastSeenAt ?: now()) + graceMs)
+        publish()
+    }
+
+    private fun publish() {
+        val net = network()
+        _here.value = peers.values.filter(::shownHere).mapNotNull { p ->
+            lastKnownGood(p, net)?.let { p.id to Seen(p.id, p.name, it.url, p.v, p.face, p.photo) }
+        }.toMap()
+    }
+
+    private fun checkAt(id: String, at: Long, quiet: Boolean = false) {
+        timers.remove(id)?.cancel()
+        timers[id] = scope.launch {
+            delay(maxOf(0, at - now()))
+            timers.remove(id)
+            check(id, quiet)
+        }
+    }
+}

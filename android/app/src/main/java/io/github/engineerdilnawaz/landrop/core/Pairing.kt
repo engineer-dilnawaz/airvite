@@ -41,7 +41,9 @@ data class PairView(
  * Pairing with another LANDrop the way Bluetooth does, exactly as apps/lan-server/src/pairing.ts does it, so a phone
  * pairs with a laptop or another phone either way round. Compare mode: both work out the same 6 digits from both
  * keys and both random values, and both people check them. Type mode: the asker shows a random code; the asked
- * person types it, and their LANDrop proves it knows the code one bit at a time over 20 rounds.
+ * person types it, and their LANDrop proves it knows the code one bit at a time over 20 rounds. Ask mode (AirDrop's
+ * way, the default): compare mode without the check, so accepting is all it takes; the security code in the chat's
+ * menu is there for anyone who wants to check later. It travels as compare with `ask` set, as the laptops send it.
  *
  * Everything runs on `scope`, one step at a time (as Node's event loop does), so no two steps touch a pairing at once.
  */
@@ -132,6 +134,11 @@ class Pairing(
 
     private fun showCode(p: P) {
         p.ready = true
+        // Accepting was the whole of it: no code to check now.
+        if (p.mode == "ask") {
+            scope.launch { confirmHere(p, true) }
+            return
+        }
         if (p.mode == "type") {
             if (p.asker) newPasskey(p) else show(p, PairView.Stage.Code(null))
             return
@@ -231,7 +238,7 @@ class Pairing(
         show(p, PairView.Stage.Waiting)
         noted(p, NoteKind.PairAsked)
         try {
-            post(other.url, Routes.PAIR_INCOMING, wire.encodeToString(PairStart(p.requestId, self.id, selfName(), self.publicKey, PROTOCOL_VERSION, mode, port())))
+            post(other.url, Routes.PAIR_INCOMING, wire.encodeToString(PairStart(p.requestId, self.id, selfName(), self.publicKey, PROTOCOL_VERSION, if (mode == "ask") "compare" else mode, port(), ask = true.takeIf { mode == "ask" })))
         } catch (e: Exception) {
             noted(p, NoteKind.PairEnded)
             end(p, null, false)
@@ -298,7 +305,8 @@ class Pairing(
         if (start.v < PROTOCOL_VERSION) throw PeerError(426, OUTDATED)
         if (PairCrypto.deviceIdOf(start.publicKey) != start.fromId) throw PeerError(400, "That id isn't this key's")
         if (pairings.values.any { it.otherId == start.fromId }) throw PeerError(409, "Already answering a request from that device")
-        val p = begin(P(start.requestId, false, start.mode, start.fromId, start.name, "http://$address:${start.port}", start.publicKey, PairCrypto.nonce()))
+        val mode = if (start.ask == true && start.mode == "compare") "ask" else start.mode
+        val p = begin(P(start.requestId, false, mode, start.fromId, start.name, "http://$address:${start.port}", start.publicKey, PairCrypto.nonce()))
         show(p, PairView.Stage.Incoming)
         noted(p, NoteKind.PairRequest)
         onIncoming(_views.value[p.requestId]!!)

@@ -3,7 +3,7 @@
 // Run: npx tsx scripts/crypto-vectors.ts
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { commit, deviceIdOf, digits, exportPrivateKey, newIdentity, ownMessageKey, passkeyCommit, seal, sealStream, sharedKey, sign, vouch } from "../src/pair-crypto.js";
+import { commit, deviceIdOf, digits, securityCode, exportPrivateKey, newIdentity, ownMessageKey, passkeyCommit, seal, sealStream, sharedKey, sign, vouch } from "../src/pair-crypto.js";
 
 const a = newIdentity();
 const b = newIdentity();
@@ -28,6 +28,7 @@ const vectors = {
   nonceB,
   commitB: commit(b.publicKey, nonceB),
   digits: digits(a.publicKey, b.publicKey, nonceA, nonceB),
+  securityCode: securityCode(a.publicKey, b.publicKey),
   requestId,
   passkeyCommit: [0, 1].map((bit) => passkeyCommit(nonceA, requestId, 7, a.publicKey, b.publicKey, bit)),
   message,

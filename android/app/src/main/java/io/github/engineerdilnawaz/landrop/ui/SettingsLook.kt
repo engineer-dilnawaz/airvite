@@ -183,7 +183,7 @@ private fun ThemePreview(id: String, modifier: Modifier) {
 fun ChatsSettingsPage(node: Node) {
     val live = switchSetting(node, "live_typing", false)
     val upload = switchSetting(node, "upload_small", true)
-    val mode = query(node, "type") { node.store.pairMode() }
+    val mode = query(node, "ask") { node.store.pairMode() }
 
     SwitchCard(
         Ico.Chats, colors.accentFill, "Live typing", live,
@@ -198,6 +198,10 @@ fun ChatsSettingsPage(node: Node) {
     ) { on -> node.save { setSwitch("upload_small", on) } }
 
     CardSection("Pairing confirms by", "How a new device proves it's the one you meant.") {
+        PairChoice(Ico.Send, "Just ask", "The other person accepts, like AirDrop. Check the security code in the chat later if you like.", mode == "ask", Modifier.fillMaxWidth()) {
+            node.save { store.setPairMode("ask") }
+        }
+        Spacer(Modifier.height(10.dp))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             PairChoice(Ico.Edit, "Type the code", "The other device types the code this phone shows.", mode == "type", Modifier.weight(1f)) {
                 node.save { store.setPairMode("type") }

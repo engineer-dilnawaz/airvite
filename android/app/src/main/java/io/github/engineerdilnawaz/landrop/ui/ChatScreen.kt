@@ -10,6 +10,8 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.expandVertically
+import io.github.engineerdilnawaz.landrop.crypto.PairCrypto
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.graphics.graphicsLayer
 import java.util.Date
@@ -179,7 +181,7 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
     val asked = query(node, null, chatId) { node.paired.asked(deviceId) }
     val theyAsk = node.paired.asks.collectAsStateWithLifecycle().value[deviceId]
     var answering by remember { mutableStateOf(false) }
-    val heard by node.discovery.heard.collectAsStateWithLifecycle()
+    val heard by node.peers.here.collectAsStateWithLifecycle()
     val typing by node.paired.typing.collectAsStateWithLifecycle()
     val name = if (lounge) LOUNGE_NAME else device?.name.orEmpty()
     val unpaired = device?.unpaired == true
@@ -232,6 +234,7 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
     var match by remember { mutableIntStateOf(0) }
     var flash by remember { mutableStateOf<String?>(null) }
     var menu by remember { mutableStateOf(false) }
+    var securityCode by remember { mutableStateOf(false) }
     var actions by remember { mutableStateOf(false) }
     // The message swiped left: its actions open straight away, without picking (marking) it.
     var swiped by remember { mutableStateOf<String?>(null) }
@@ -737,7 +740,22 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
         onClose = { go.back() },
         onClear = { ask = Ask.Clear },
         onUnpair = { ask = Ask.Unpair },
+        onSecurityCode = device?.let { { securityCode = true } },
     )
+    if (securityCode) device?.let { d ->
+        Sheet(
+            { securityCode = false }, "Security code",
+            "Open this on ${d.name} too. If the numbers are the same, your chat is private between the two of you: no other device came between you when you connected.",
+        ) {
+            val code = PairCrypto.securityCode(node.store.identity.publicKey, d.publicKey)
+            Text(
+                code.chunked(4).joinToString(" "),
+                Modifier.fillMaxWidth().padding(vertical = 24.dp),
+                fontSize = 30.sp, fontWeight = FontWeight.Medium, fontFamily = FontFamily.Monospace, letterSpacing = 2.sp,
+                textAlign = TextAlign.Center, color = colors.foreground,
+            )
+        }
+    }
     // What the actions sheet and what follows it act on: the swiped message, else those picked.
     val target = swiped?.let { setOf(it) } ?: picked
     fun done() { picked = emptySet(); swiped = null }
@@ -1079,7 +1097,7 @@ private fun UnpairedFooter(name: String, onPairAgain: () -> Unit) {
             fontSize = 13.sp, lineHeight = 18.sp, color = colors.muted, textAlign = TextAlign.Center, maxLines = 3, overflow = TextOverflow.Ellipsis,
         )
         Spacer(Modifier.height(12.dp))
-        FilledAction("Pair again", Modifier.fillMaxWidth(), onClick = onPairAgain)
+        FilledAction("Connect again", Modifier.fillMaxWidth(), onClick = onPairAgain)
     }
 }
 

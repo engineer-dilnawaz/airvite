@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { commit, deviceIdOf, digits, importIdentity, open, ownMessageKey, passkeyCommit, sharedKey, verify, vouch } from "../src/pair-crypto.js";
+import { commit, deviceIdOf, digits, securityCode, importIdentity, open, ownMessageKey, passkeyCommit, sharedKey, verify, vouch } from "../src/pair-crypto.js";
 
 // The Android app's tests check its crypto against this file. If this code changes what it makes, the file must be
 // made again (scripts/crypto-vectors.ts) and the Android app must still match it, or phones stop pairing with laptops.
@@ -15,6 +15,7 @@ describe("the crypto vectors the Android app is checked against", () => {
     expect([a.publicKey, a.id, b.publicKey, deviceIdOf(a.publicKey)]).toEqual([v.a.publicKey, v.a.id, v.b.publicKey, v.deviceIdOfA]);
     expect(commit(b.publicKey, v.nonceB)).toBe(v.commitB);
     expect(digits(a.publicKey, b.publicKey, v.nonceA, v.nonceB)).toBe(v.digits);
+    expect(securityCode(a.publicKey, b.publicKey)).toBe(v.securityCode);
     expect([0, 1].map((bit) => passkeyCommit(v.nonceA, v.requestId, 7, a.publicKey, b.publicKey, bit))).toEqual(v.passkeyCommit);
     expect(vouch(ownMessageKey(a), v.message)).toBe(v.vouchA);
     expect(sharedKey(a, b.publicKey).toString("hex")).toBe(v.sharedKey);

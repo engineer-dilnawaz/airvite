@@ -76,7 +76,7 @@ data class ChatEvent(val kind: String, val at: Long, val count: Int? = null)
  * chats, the outbox of news still to deliver, and what's been read. The phone's own counterpart of a laptop's
  * contacts.db. Every change bumps `changes`, which the screens watch to read again.
  */
-class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 4) {
+class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 5), PeerStore {
     /** Where the chats' files are kept, one per message, named by its id. */
     val filesDir = java.io.File(context.filesDir, "chat-files").apply { mkdirs() }
     fun file(messageId: String) = java.io.File(filesDir, messageId)
@@ -103,6 +103,7 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 4)
         db.execSQL("CREATE TABLE reads (chat_id TEXT NOT NULL, device_id TEXT NOT NULL, up_to INTEGER NOT NULL, PRIMARY KEY (chat_id, device_id))")
         db.execSQL("CREATE TABLE nonces (nonce TEXT PRIMARY KEY, at INTEGER NOT NULL)")
         db.execSQL("CREATE TABLE clips (id TEXT PRIMARY KEY, text TEXT NOT NULL, at INTEGER NOT NULL, device_id TEXT NOT NULL)")
+        addRoutes(db)
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
@@ -113,7 +114,14 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 4)
             // Devices paired before the chat kept these get their pairing noted when it happened.
             db.execSQL("INSERT INTO chat_events (id, device_id, kind, at) SELECT 'paired:' || id || ':' || paired_at, id, 'paired', paired_at FROM devices")
         }
+        if (oldVersion < 5) addRoutes(db)
     }
+
+    /** Every address each paired device was found at, on which Wi-Fi and how, for the peer directory. */
+    private fun addRoutes(db: SQLiteDatabase) = db.execSQL(
+        """CREATE TABLE routes (device_id TEXT NOT NULL, url TEXT NOT NULL, network TEXT NOT NULL, source TEXT NOT NULL,
+           seen_at INTEGER NOT NULL, worked_at INTEGER, PRIMARY KEY (device_id, url, network))""",
+    )
 
     private fun addChatEvents(db: SQLiteDatabase) {
         db.execSQL("CREATE TABLE chat_events (id TEXT PRIMARY KEY, device_id TEXT NOT NULL, kind TEXT NOT NULL, at INTEGER NOT NULL, count INTEGER)")
@@ -160,7 +168,8 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 4)
     fun setName(name: String) = put("name", name).also { changed() }
 
     /** How Pair confirms: typing the code shown on the other device (the default, as on laptops), or comparing codes. */
-    fun pairMode(): String = if (get("pair_mode") == "compare") "compare" else "type"
+    /** "ask" (accepting is enough, the default), or "compare" / "type" when chosen in Settings. */
+    fun pairMode(): String = get("pair_mode").takeIf { it == "compare" || it == "type" } ?: "ask"
     fun setPairMode(mode: String) = put("pair_mode", mode).also { changed() }
 
     // ---------- Paired devices ----------
@@ -172,10 +181,10 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 4)
 
     private val deviceColumns = "id, name, public_key, url, last_seen, unpaired, face, paired_at"
 
-    fun paired(): List<PairedDevice> =
+    override fun paired(): List<PairedDevice> =
         readableDatabase.rawQuery("SELECT $deviceColumns FROM devices ORDER BY paired_at", null).use { c -> buildList { while (c.moveToNext()) add(c.device()) } }
 
-    fun byId(id: String): PairedDevice? =
+    override fun byId(id: String): PairedDevice? =
         readableDatabase.rawQuery("SELECT $deviceColumns FROM devices WHERE id = ?", arrayOf(id)).use { if (it.moveToFirst()) it.device() else null }
 
     /** Keeps a device both people confirmed; pairing again with the same device carries on the same chat. */
@@ -197,6 +206,30 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 4)
     fun seen(id: String, url: String, face: String? = null) {
         val values = ContentValues().apply { put("url", url); put("last_seen", System.currentTimeMillis()); face?.let { put("face", it) } }
         if (writableDatabase.update("devices", values, "id = ?", arrayOf(id)) > 0) changed()
+    }
+
+    override fun routes(id: String): List<Route> =
+        readableDatabase.rawQuery("SELECT url, network, source, seen_at, worked_at FROM routes WHERE device_id = ?", arrayOf(id)).use { c ->
+            buildList { while (c.moveToNext()) add(Route(c.getString(0), c.getString(1), c.getString(2), c.getLong(3), if (c.isNull(4)) null else c.getLong(4))) }
+        }
+
+    /** Keeps where a paired device can be found now. Routes are only added or updated, never dropped. */
+    override fun keepRoutes(id: String, routes: List<Route>) {
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            for (r in routes) db.insertWithOnConflict(
+                "routes", null,
+                ContentValues().apply {
+                    put("device_id", id); put("url", r.url); put("network", r.network); put("source", r.source); put("seen_at", r.seenAt)
+                    r.workedAt?.let { put("worked_at", it) }
+                },
+                SQLiteDatabase.CONFLICT_REPLACE,
+            )
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
     }
 
     fun rename(id: String, name: String) {

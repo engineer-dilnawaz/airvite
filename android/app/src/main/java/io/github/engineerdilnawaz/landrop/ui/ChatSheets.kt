@@ -49,9 +49,12 @@ fun ChatMenuSheet(
     onClose: () -> Unit,
     onClear: () -> Unit,
     onUnpair: () -> Unit,
+    /** A paired device: shows the security code both can compare. */
+    onSecurityCode: (() -> Unit)? = null,
 ) = Sheet(onDismiss, name) {
     if (!lounge) SheetItem("Media and files", Ico.Gallery) { onDismiss(); onFiles() }
     if (!unpaired && !lounge) SheetItem("Ask $name for history", Ico.History) { onDismiss(); onAskHistory() }
+    onSecurityCode?.let { SheetItem("Security code", Ico.Lock) { onDismiss(); it() } }
     SheetItem(if (pinned) "Unpin chat" else "Pin chat to top", Ico.Pin) { onDismiss(); onPin() }
     SheetItem("Close chat", Ico.Close) { onDismiss(); onClose() }
     SheetItem("Clear chat", Ico.Trash, danger = true) { onDismiss(); onClear() }

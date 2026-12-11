@@ -1,0 +1,142 @@
+package io.github.engineerdilnawaz.landrop.core
+
+import java.util.concurrent.Executors
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** The phone keeps a laptop as Here or Away by the same rules the laptops use (apps/lan-server/test/peer-directory.test.ts). */
+class PeersTest {
+    private val home = "http://192.168.1.20:4545"
+    private val office = "http://10.0.0.7:4545"
+    private val john = Peer("j".repeat(32), "John", routes = listOf(Route(home, "home", "bonjour", 0)), lastSeenAt = 0, state = PeerState.Here)
+
+    // ---------- The rules ----------
+
+    @Test
+    fun staysHereWhenACheckFailsBeforeTheGracePeriod() {
+        assertEquals(PeerState.Here, checkFailed(john, home, "no answer", PEER_GRACE_MS - 1, network = "home").state)
+    }
+
+    @Test
+    fun isAwayOnlyOnceQuietForTheGracePeriodAndTheCheckFailsWhereItLastAnswered() {
+        assertEquals(PeerState.Away, checkFailed(john, home, "no answer", PEER_GRACE_MS, network = "home").state)
+        // Failing somewhere it never answered proves nothing, however long it's been quiet.
+        val two = john.copy(routes = john.routes + Route(office, "home", "inbound", 0))
+        assertEquals(PeerState.Here, checkFailed(two, office, "no answer", PEER_GRACE_MS * 10, network = "home").state)
+    }
+
+    @Test
+    fun triesThisWiFisAddressFirstWhateverWorkedLastElsewhere() {
+        val routes = listOf(Route(office, "office", "bonjour", 5, workedAt = 9), Route(home, "home", "bonjour", 1))
+        assertEquals(home, ordered(routes, "home").first().url)
+        assertEquals(office, ordered(routes, "office").first().url)
+    }
+
+    @Test
+    fun aPeerHeardLatelyIsNotReachingAndStillShowsHereWhileReached() {
+        assertEquals(PeerState.Here, trying(john.copy(lastSeenAt = 100), 200).state)
+        val reaching = trying(john, PEER_GRACE_MS)
+        assertEquals(PeerState.Reaching, reaching.state)
+        assertTrue(shownHere(reaching))
+    }
+
+    // ---------- The directory, with a short grace period ----------
+
+    private val grace = 300L
+    private val thread = Executors.newSingleThreadExecutor().asCoroutineDispatcher()
+    private val scope = CoroutineScope(SupervisorJob() + thread)
+    @After fun stop() { scope.cancel(); thread.close() }
+
+    private class Memory(paired: List<String>) : PeerStore {
+        val kept = mutableMapOf<String, List<Route>>()
+        private val devices = paired.associateWith { PairedDevice(it, "John", "B".repeat(87), null, null, false, null, 0) }
+        override fun paired() = devices.values.toList()
+        override fun byId(id: String) = devices[id]
+        override fun routes(id: String) = kept[id].orEmpty()
+        override fun keepRoutes(id: String, routes: List<Route>) { kept[id] = routes }
+    }
+
+    private fun health(id: String) = Health(ok = true, protocolVersion = PROTOCOL_VERSION, id = id, name = "John")
+
+    private fun directory(store: PeerStore, answers: () -> Boolean, probes: MutableList<String> = mutableListOf()) =
+        PeerDirectory(store, scope, network = { "home" }, probe = { url -> probes += url; if (answers()) health(john.id) else null }, graceMs = grace, retryMs = listOf(100, 200))
+
+    private fun <T> onLoop(block: suspend () -> T): T = runBlocking { withContext(thread) { block() } }
+
+    @Test
+    fun oneMissedAnnouncementDoesNotMakeJohnAway() {
+        val d = directory(Memory(listOf(john.id)), answers = { true })
+        onLoop { d.sighted(Seen(john.id, "John", home, PROTOCOL_VERSION, null)) }
+        // Bonjour loses him, though he's still there and answers.
+        onLoop { d.quiet(john.id) }
+        runBlocking { delay(grace * 3) }
+        assertTrue(john.id in d.here.value)
+    }
+
+    @Test
+    fun johnIsAwayOnceQuietAndUnansweringKeepsHisAddressAndIsFoundBackWithoutBonjour() {
+        var answering = false
+        val store = Memory(listOf(john.id))
+        val d = directory(store, answers = { answering })
+        onLoop { d.sighted(Seen(john.id, "John", home, PROTOCOL_VERSION, null)); d.quiet(john.id) }
+        runBlocking { delay(grace / 2) }
+        assertTrue("still here inside the grace period", john.id in d.here.value)
+        runBlocking { delay(grace + 200) }
+        assertFalse(john.id in d.here.value)
+        assertEquals(listOf(home), store.kept[john.id]!!.map { it.url })
+        // Back, with nothing announced: a quiet retry finds him.
+        answering = true
+        runBlocking { delay(500) }
+        assertTrue(john.id in d.here.value)
+    }
+
+    // Without Bonjour nothing says when it leaves: an address typed in, or a Wi-Fi where Bonjour isn't heard.
+    @Test
+    fun oneFoundWithoutBonjourIsAwayOnceItStopsAnswering() {
+        var answering = true
+        val d = directory(Memory(listOf(john.id)), answers = { answering })
+        onLoop { d.sighted(Seen(john.id, "John", home, PROTOCOL_VERSION, null), "manual") }
+        runBlocking { delay(grace * 2) }
+        assertTrue("still here while it answers", john.id in d.here.value)
+        answering = false
+        runBlocking { delay(grace * 3) }
+        assertFalse(john.id in d.here.value)
+    }
+
+    @Test
+    fun aLANDropNeverPairedWithIsForgottenOnceGoneAndNotTriedAgain() {
+        val probes = mutableListOf<String>()
+        val store = Memory(emptyList())
+        val d = directory(store, answers = { false }, probes)
+        onLoop { d.sighted(Seen(john.id, "Someone", office, PROTOCOL_VERSION, null)); d.quiet(john.id) }
+        runBlocking { delay(grace + 200) }
+        assertNull(onLoop { d.get(john.id) })
+        assertTrue(store.kept.isEmpty())
+        probes.clear()
+        runBlocking { delay(500) }
+        assertEquals(emptyList<String>(), probes)
+    }
+
+    @Test
+    fun remembersWhereAPairedDeviceWasAcrossARestart() {
+        val store = Memory(listOf(john.id))
+        val first = directory(store, answers = { true })
+        onLoop { first.sighted(Seen(john.id, "John", home, PROTOCOL_VERSION, null)) }
+        runBlocking { delay(100) }
+        val next = directory(store, answers = { true })
+        onLoop { next.load(); next.reconnect() }
+        runBlocking { delay(100) }
+        assertEquals(home, next.here.value[john.id]?.url)
+    }
+}

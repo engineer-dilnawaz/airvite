@@ -30,6 +30,9 @@ class PairCryptoTest {
         assertEquals(v["a"]!!.jsonObject.s("id"), a.id)
         assertEquals(s("commitB"), C.commit(b.publicKey, s("nonceB")))
         assertEquals(s("digits"), C.digits(a.publicKey, b.publicKey, s("nonceA"), s("nonceB")))
+        // Either way round, as each side works it out with its own key first.
+        assertEquals(s("securityCode"), C.securityCode(a.publicKey, b.publicKey))
+        assertEquals(s("securityCode"), C.securityCode(b.publicKey, a.publicKey))
         val passkey = v["passkeyCommit"]!!.jsonArray.map { it.jsonPrimitive.content }
         assertEquals(passkey, listOf(0, 1).map { C.passkeyCommit(s("nonceA"), s("requestId"), 7, a.publicKey, b.publicKey, it) })
         val m = v["message"]!!.jsonObject

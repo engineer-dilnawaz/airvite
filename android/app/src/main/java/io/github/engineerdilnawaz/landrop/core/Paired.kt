@@ -31,7 +31,12 @@ class Paired(
     private val selfName: () -> String,
     private val onMessage: (Message, PairedDevice) -> Unit,
     private val onClip: (Clip) -> Unit,
+    /** Couldn't deliver to it: the peer directory checks it, once it has been quiet long enough. */
     private val onUnreachable: (String) -> Unit,
+    /** Delivered to it at `url`: that address worked. */
+    private val onReached: (id: String, url: String) -> Unit,
+    /** It wrote to this phone from `address`: it's here. */
+    private val onHeardFrom: (id: String, address: String) -> Unit,
     private val onHistoryAsk: (PairedDevice) -> Unit,
     private val onHistoryAnswer: (PairedDevice, String) -> Unit,
     /** The other device unpaired, rather than this phone's person. */
@@ -68,6 +73,7 @@ class Paired(
     /** Sends a paired device what's waiting for it, in order, until it's all heard or it can't be reached. */
     private suspend fun flush(id: String) {
         if (!sending.add(id)) return
+        var reported = false
         try {
             while (true) {
                 val device = store.byId(id) ?: return
@@ -79,7 +85,9 @@ class Paired(
                 val status = Net.postSigned(url, Routes.PEER_EVENTS, body, signed("POST", Routes.PEER_EVENTS, body) + (TO_HEADER to device.id), SEND_TIMEOUT_MS)
                 // Refused for what it says (not who sent it): dropping it lets the rest through rather than blocking forever.
                 // Another device at that address answers 421, so it waits for the right one.
-                if (status in 200..299 || status == 400) store.done(next) else return onUnreachable(id)
+                if (status !in 200..299 && status != 400) return onUnreachable(id)
+                store.done(next)
+                if (!reported) onReached(id, url).also { reported = true }
             }
         } catch (e: Exception) {
             onUnreachable(id)
@@ -557,8 +565,7 @@ class Paired(
             !PairCrypto.verify(device.publicKey, r.method, r.path, r.body, at, nonce, signature) || !store.rememberNonce(nonce, at, MAX_CLOCK_SKEW_MS)
         ) throw PeerError(401, "Not a paired device")
         // It's there now, at the address it wrote from (a loopback address is never another device).
-        val url = device.url?.let(java.net.URI::create)
-        if (url != null && url.host != r.address && !isLoopback(r.address)) store.seen(device.id, "http://${r.address}:${url.port}")
+        if (!isLoopback(r.address)) onHeardFrom(device.id, r.address)
         return device
     }
 

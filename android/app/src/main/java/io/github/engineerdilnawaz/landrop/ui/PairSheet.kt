@@ -71,8 +71,8 @@ fun PairSheet(node: Node, views: List<PairView>, openChat: (String) -> Unit) {
             when (val stage = view.stage) {
                 Stage.Waiting -> {
                     Pulsing(view.name, view.deviceId)
-                    Title("Waiting for ${view.name}")
-                    Body("Ask them to tap Allow on their screen.")
+                    Title("Waiting for ${view.name} to accept")
+                    Body("They see your request on their screen.")
                     Spacer(Modifier.height(20.dp))
                     TextButton(onClick = close) { Text("Cancel", color = colors.foreground) }
                 }
@@ -90,7 +90,13 @@ fun PairSheet(node: Node, views: List<PairView>, openChat: (String) -> Unit) {
                     Spacer(Modifier.height(20.dp))
                     Button(onClick = close, shape = Pill, modifier = Modifier.fillMaxWidth().height(48.dp)) { Text("OK") }
                 }
-                is Stage.Done -> {
+                // Just asked: connected means straight into the chat, on both sides, as on the laptops.
+                is Stage.Done -> if (view.mode == "ask") {
+                    LaunchedEffect(view.requestId) {
+                        node.pairing.dismiss(view.requestId)
+                        openChat(pairChatId(stage.deviceId))
+                    }
+                } else {
                     Box(Modifier.size(72.dp).clip(CircleShape).background(colors.accentFill), contentAlignment = Alignment.Center) {
                         Icon(Ico.Tick, null, Modifier.size(40.dp), tint = Color.White)
                     }

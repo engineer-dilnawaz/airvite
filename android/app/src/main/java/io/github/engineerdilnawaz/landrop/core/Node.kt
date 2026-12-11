@@ -23,6 +23,8 @@ class Node(private val context: Context, private val notify: Notifier) {
     val scope = CoroutineScope(SupervisorJob() + loop)
     val store = Store(context)
     val discovery = Discovery(context)
+    /** Every other LANDrop by who it is, and whether it's here: what every screen reads, never Bonjour directly. */
+    val peers = PeerDirectory(store, scope, network = ::network)
     val avatars = Avatars(context)
     /** On a VPN, devices stop finding each other: the app says so, wherever you are in it. */
     val vpn = VpnWatch(context)
@@ -39,10 +41,13 @@ class Node(private val context: Context, private val notify: Notifier) {
 
     val pairing = Pairing(
         store, scope,
-        heard = { discovery.heard.value[it] },
+        heard = { peers.here.value[it] },
         selfName = ::selfName,
         port = { _port.value },
-        onPaired = { paired.reachable(it.id) },
+        onPaired = { device ->
+            device.url?.let { peers.worked(device.id, it, "inbound", device.name) }
+            paired.reachable(device.id)
+        },
         onIncoming = notify::pairRequest,
         log = notes,
         onAnswered = notify::pairAnswered,
@@ -58,7 +63,9 @@ class Node(private val context: Context, private val notify: Notifier) {
                     .setPrimaryClip(android.content.ClipData.newPlainText("LANDrop", clip.text))
             }
         },
-        onUnreachable = {},
+        onUnreachable = { scope.launch { peers.failed(it, "couldn't deliver") } },
+        onReached = { id, url -> scope.launch { peers.worked(id, url, "inbound") } },
+        onHeardFrom = { id, address -> peers.heardFrom(id, address) },
         onHistoryAsk = notify::historyRequest,
         onHistoryAnswer = notify::historyAnswer,
         onUnpaired = notify::unpaired,
@@ -68,7 +75,7 @@ class Node(private val context: Context, private val notify: Notifier) {
     val lounge = Lounge(
         store, scope,
         selfName = ::selfName,
-        peers = { discovery.heard.value.values },
+        peers = { peers.here.value.values },
         onMessage = notify::loungeMessage,
     )
     private val server = PeerServer(
@@ -87,7 +94,10 @@ class Node(private val context: Context, private val notify: Notifier) {
             paired.loadAsks()
             _port.value = server.start()
             announce()
+            peers.load()
             discovery.start()
+            // Those known from before are tried where they were, without waiting for anyone to announce them.
+            peers.reconnect()
             pairing.watch()
             paired.retry()
             paired.resumeFiles()
@@ -95,36 +105,20 @@ class Node(private val context: Context, private val notify: Notifier) {
         vpn.start()
         // A VPN coming on is the usual reason devices stop finding each other, so it's worth saying out loud.
         scope.launch { vpn.on.collect { if (it) notify.vpnOn() } }
-        // Bonjour isn't heard on every Wi-Fi (nor in the emulator): a paired device that answers at its last address is here too.
+        // What Bonjour hears goes to the directory: a LANDrop found (or changed) is here at once; one it lost is only
+        // checked once it has been quiet for the grace period, so a missed announcement doesn't flicker it away.
         scope.launch {
-            val probed = mutableSetOf<String>()
-            while (true) {
-                for (d in store.paired()) {
-                    if (d.unpaired) continue
-                    val heard = discovery.heard.value[d.id]
-                    // Heard over Bonjour: Bonjour says when it's gone, and what it looks like.
-                    if (heard != null && d.id !in probed) continue
-                    val url = heard?.url ?: d.url ?: continue
-                    launch {
-                        val health = Net.health(url, 3_000)
-                        if (health?.id == d.id) {
-                            // Its name and face from its answer, as Bonjour would have told them, so it looks the same here as on its own screen.
-                            val seen = Seen(d.id, health.name ?: d.name, url, health.protocolVersion, health.face, health.avatarAt)
-                            val now = discovery.heard.value[d.id]
-                            if (now == null || (d.id in probed && now != seen)) {
-                                probed += d.id
-                                discovery.hear(seen)
-                            }
-                        } else if (probed.remove(d.id)) discovery.gone(d.id)
-                    }
-                }
-                kotlinx.coroutines.delay(15_000)
+            var before = emptyMap<String, Seen>()
+            discovery.heard.collect { now ->
+                for ((id, seen) in now) if (before[id] != seen) peers.sighted(seen)
+                for (id in before.keys - now.keys) peers.quiet(id)
+                before = now
             }
         }
         // A paired device heard (again, or somewhere new): keep where it is, and send it what's waiting.
         scope.launch {
             var before = emptyMap<String, Seen>()
-            discovery.heard.collect { now ->
+            peers.here.collect { now ->
                 // Every LANDrop here is followed, so its Lounge reaches this phone even when it can't reach back.
                 lounge.follow(now)
                 for ((id, seen) in now) {
@@ -193,7 +187,7 @@ class Node(private val context: Context, private val notify: Notifier) {
         val url = if (address.startsWith("http")) address.trimEnd('/') else "http://${address.trim()}".let { if (Regex(":\\d+$").containsMatchIn(it)) it else "$it:4545" }
         val health = Net.health(url, 3_000) ?: return@withContext null
         val id = health.id ?: return@withContext null
-        discovery.hear(Seen(id, health.host.removeSuffix(".local"), url, health.protocolVersion, null))
+        peers.sighted(Seen(id, health.name ?: health.host.removeSuffix(".local"), url, health.protocolVersion, health.face, health.avatarAt), "manual")
         id
     }
 
@@ -212,8 +206,20 @@ class Node(private val context: Context, private val notify: Notifier) {
         return "http://${ip.hostAddress}:$port"
     }
 
+    /**
+     * Which Wi-Fi this is, to rank each device's addresses by where they were found: its router's address and the
+     * network's size. Naming it (the Wi-Fi's name) would take the location permission, which this doesn't need.
+     */
+    private fun network(): String {
+        val cm = context.getSystemService(android.net.ConnectivityManager::class.java) ?: return "unknown"
+        val link = cm.getLinkProperties(cm.activeNetwork) ?: return "unknown"
+        val router = link.routes.firstOrNull { it.isDefaultRoute && it.gateway is java.net.Inet4Address }?.gateway?.hostAddress ?: return "unknown"
+        val prefix = link.linkAddresses.firstOrNull { it.address is java.net.Inet4Address }?.prefixLength
+        return "$router/$prefix"
+    }
+
     /** Everything the Devices screen lists: LANDrops here now, and paired ones here or away. */
-    val devices = combine(discovery.heard, store.changes) { heard, _ -> heard to store.paired() }
+    val devices = combine(peers.here, store.changes) { heard, _ -> heard to store.paired() }
 }
 
 /** How this phone tells its person about news while they're elsewhere. */

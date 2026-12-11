@@ -67,7 +67,7 @@ fun ChatFilesScreen(node: Node, chatId: String, go: Go) {
     val device = query(node, null, chatId) { node.store.byId(deviceId) }
     val stored = query(node, emptyList(), chatId) { node.store.messages(chatId) }
     val pinnedChats = query(node, emptyList()) { node.store.list("pinned_chats") }
-    val heard by node.discovery.heard.collectAsStateWithLifecycle()
+    val heard by node.peers.here.collectAsStateWithLifecycle()
     val name = device?.name.orEmpty()
     val unpaired = device?.unpaired == true
     val here = heard.containsKey(deviceId)

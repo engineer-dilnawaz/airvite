@@ -88,7 +88,7 @@ fun ChatsScreen(node: Node, incoming: List<PairView>, go: Go, modifier: Modifier
         }
     }
     val pins = query(node, emptyList()) { node.store.list("pinned_chats") }
-    val heard by node.discovery.heard.collectAsStateWithLifecycle()
+    val heard by node.peers.here.collectAsStateWithLifecycle()
     val typing by node.paired.typing.collectAsStateWithLifecycle()
     val toaster = LocalToaster.current
     var search by rememberSaveable { mutableStateOf("") }
@@ -286,8 +286,15 @@ fun IncomingCard(node: Node, view: PairView) {
             Avatar(view.name, view.deviceId, 44.dp, deviceId = view.deviceId)
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
-                Text("${view.name} wants to pair", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = colors.foreground)
-                Text(if (view.mode == "type") "You'll type the code it shows" else "You'll both check a code", fontSize = 13.sp, color = colors.chipOnInk)
+                Text("${view.name} wants to connect", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = colors.foreground)
+                Text(
+                    when (view.mode) {
+                        "type" -> "You'll type the code it shows"
+                        "compare" -> "You'll both check a code"
+                        else -> "Accept to start a private chat"
+                    },
+                    fontSize = 13.sp, color = colors.chipOnInk,
+                )
             }
         }
         Spacer(Modifier.height(12.dp))
@@ -301,7 +308,7 @@ fun IncomingCard(node: Node, view: PairView) {
                 Modifier.weight(1f).height(44.dp).clip(Pill).background(colors.accentFill)
                     .clickable { node.scope.launch { node.pairing.allow(view.requestId, true) } },
                 contentAlignment = Alignment.Center,
-            ) { Text("Allow", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = Color.White) }
+            ) { Text("Accept", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = Color.White) }
         }
     }
 }

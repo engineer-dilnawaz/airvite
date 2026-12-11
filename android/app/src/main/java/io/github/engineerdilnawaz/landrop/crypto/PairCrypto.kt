@@ -102,6 +102,19 @@ object PairCrypto {
         return (first % 1_000_000).toString().padStart(6, '0')
     }
 
+    /**
+     * The security code two paired devices can compare at any time: twelve digits from both keys, in either order, as
+     * the laptops work it out. A device in the middle when they paired would have given each a different key.
+     */
+    fun securityCode(keyA: String, keyB: String): String {
+        val (first, second) = listOf(keyA, keyB).sorted()
+        val h = hash("landrop-security-code", first, second)
+        return listOf(0, 4, 8).joinToString("") { at ->
+            val n = ((h[at].toLong() and 0xFF) shl 24) or ((h[at + 1].toLong() and 0xFF) shl 16) or ((h[at + 2].toLong() and 0xFF) shl 8) or (h[at + 3].toLong() and 0xFF)
+            (n % 10_000).toString().padStart(4, '0')
+        }
+    }
+
     /** One round of proving a typed code: binds one bit of it to this side's random value (the HMAC key is the value's text). */
     fun passkeyCommit(value: String, requestId: String, round: Int, committerKey: String, otherKey: String, bit: Int): String =
         b64(hmac(value.toByteArray(), framed(listOf("landrop-passkey", requestId, round.toString(), committerKey, otherKey, bit.toString()))))

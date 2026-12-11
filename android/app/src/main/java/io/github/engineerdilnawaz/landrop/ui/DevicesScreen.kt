@@ -110,7 +110,7 @@ import kotlinx.coroutines.withContext
 @Composable
 fun DevicesScreen(node: Node, incoming: List<PairView>, go: Go, modifier: Modifier) {
     val toaster = LocalToaster.current
-    val heard by node.discovery.heard.collectAsStateWithLifecycle()
+    val heard by node.peers.here.collectAsStateWithLifecycle()
     val paired = query(node, emptyList()) { node.store.paired() }
     val pairedIds = paired.map { it.id }.toSet()
     val nearby = heard.values.filter { it.id !in pairedIds }.sortedBy { it.name.lowercase() }
@@ -148,7 +148,7 @@ fun DevicesScreen(node: Node, incoming: List<PairView>, go: Go, modifier: Modifi
                 items(incoming, key = { it.requestId }) { IncomingCard(node, it) }
                 if (tab == "paired") {
                     if (paired.isEmpty()) item {
-                        EmptyState(EmptyKind.Devices, "No paired devices yet", "Pair with a laptop or phone nearby. It stays here, ready to chat, even when it’s away.", "Find nearby") { tab = "nearby" }
+                        EmptyState(EmptyKind.Devices, "No paired devices yet", "Connect with a laptop or phone nearby. It stays here, ready to chat, even when it’s away.", "Find nearby") { tab = "nearby" }
                     }
                     for ((title, group) in listOf("Here now" to here, "Away" to away)) {
                         if (group.isEmpty()) continue
@@ -161,7 +161,7 @@ fun DevicesScreen(node: Node, incoming: List<PairView>, go: Go, modifier: Modifi
                                 divider = i < group.lastIndex,
                                 onClick = { go.chat(pairChatId(d.id)) },
                             ) {
-                                if (d.unpaired && online) ChipAction("Pair again") { pair(d.id) }
+                                if (d.unpaired && online) ChipAction("Connect again") { pair(d.id) }
                                 else RoundIcon(Ico.Chats, "Message ${d.name}") { go.chat(pairChatId(d.id)) }
                             }
                         }
@@ -173,9 +173,9 @@ fun DevicesScreen(node: Node, incoming: List<PairView>, go: Go, modifier: Modifi
                     else {
                         item(key = "wifi") { GroupLabel("On this Wi-Fi", nearby.size) }
                         itemsIndexed(nearby, key = { _, n -> "n" + n.id }) { i, seen ->
-                            DeviceRow(seen.name, seen.face ?: seen.id, seen.id, true, "Ready to pair", divider = i < nearby.lastIndex) {
+                            DeviceRow(seen.name, seen.face ?: seen.id, seen.id, true, "Available", divider = i < nearby.lastIndex) {
                                 Box(Modifier.height(36.dp).clip(Pill).background(colors.accentFill).clickable { pair(seen.id) }.padding(horizontal = 18.dp), contentAlignment = Alignment.Center) {
-                                    Text("Pair", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                                    Text("Connect", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                                 }
                             }
                         }
