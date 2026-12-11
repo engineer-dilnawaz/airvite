@@ -95,6 +95,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.engineerdilnawaz.landrop.R
+import io.github.engineerdilnawaz.landrop.core.Bluetooth
 import io.github.engineerdilnawaz.landrop.core.Node
 import io.github.engineerdilnawaz.landrop.core.PairView
 import io.github.engineerdilnawaz.landrop.core.PeerError
@@ -146,6 +147,7 @@ fun DevicesScreen(node: Node, incoming: List<PairView>, go: Go, modifier: Modifi
             ToTopOnRetap(go, Tab.Devices) { list.animateScrollToItem(0) }
             LazyColumn(Modifier.fillMaxSize().swipeTabs(listOf("paired", "nearby"), tab) { tab = it }, state = list, contentPadding = PaddingValues(bottom = BarSpace)) {
                 items(incoming, key = { it.requestId }) { IncomingCard(node, it) }
+                item(key = "bluetooth") { BluetoothCard(node) }
                 if (tab == "paired") {
                     if (paired.isEmpty()) item {
                         EmptyState(EmptyKind.Devices, "No paired devices yet", "Connect with a laptop or phone nearby. It stays here, ready to chat, even when it’s away.", "Find nearby") { tab = "nearby" }
@@ -373,5 +375,69 @@ private fun Looking() {
         Text("Looking for LANDrop nearby", fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = colors.foreground)
         Spacer(Modifier.height(6.dp))
         Text("Open LANDrop on a laptop or phone on this Wi-Fi and it shows up here.", fontSize = 13.5.sp, color = colors.muted, textAlign = TextAlign.Center)
+    }
+}
+
+/**
+ * Bluetooth finds paired devices nearby where the Wi-Fi hides them. While "Nearby devices" isn't allowed, or
+ * Bluetooth is off, this says what it's for and asks, once tapped. Nothing shows where it can't help.
+ */
+@Composable
+private fun BluetoothCard(node: Node) {
+    val state by node.bluetooth.state.collectAsStateWithLifecycle()
+    val activity = androidx.compose.ui.platform.LocalContext.current as? android.app.Activity
+    // Refused for good: asking again shows nothing, so the button opens LANDrop's page in Settings instead.
+    var refused by remember { mutableStateOf(false) }
+    // Back from Settings (or Bluetooth's own toggle): whatever changed there shows at once.
+    androidx.lifecycle.compose.LifecycleResumeEffect(Unit) {
+        node.bluetooth.start()
+        onPauseOrDispose {}
+    }
+    val turnOn = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { node.bluetooth.start() }
+    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { granted ->
+        node.bluetooth.start()
+        node.announce()
+        if (granted.values.all { it }) {
+            if (node.bluetooth.state.value == Bluetooth.State.Off) turnOn.launch(android.content.Intent(android.bluetooth.BluetoothAdapter.ACTION_REQUEST_ENABLE))
+        } else {
+            refused = activity != null && Bluetooth.PERMISSIONS.none { activity.shouldShowRequestPermissionRationale(it) }
+        }
+    }
+    val (title, body, action) = when (state) {
+        Bluetooth.State.NotAllowed -> Triple(
+            "Find your devices on any Wi-Fi",
+            "Allow Nearby devices, and LANDrop finds the devices you've paired with when they're close by, even where the Wi-Fi hides them. It's never used to tell where you are.",
+            if (refused) "Open settings" else "Allow",
+        )
+        Bluetooth.State.Off -> Triple(
+            "Bluetooth is off",
+            "Turn it on, and LANDrop finds the devices you've paired with when they're close by, even where the Wi-Fi hides them.",
+            "Turn on",
+        )
+        else -> return
+    }
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp).clip(Squircle(18.dp)).background(colors.banner)
+            .padding(start = 12.dp, end = 12.dp, top = 12.dp, bottom = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.padding(end = 12.dp).size(38.dp).clip(CircleShape).background(colors.bannerInk.copy(alpha = 0.15f)), contentAlignment = Alignment.Center) {
+            Icon(Ico.Bluetooth, null, Modifier.size(20.dp), tint = colors.bannerInk)
+        }
+        Column(Modifier.weight(1f).padding(end = 10.dp)) {
+            Text(title, color = colors.bannerInk, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+            Text(body, color = colors.bannerInk, fontSize = 13.sp, lineHeight = 18.sp)
+        }
+        Text(
+            action,
+            Modifier.clip(Squircle(16.dp)).background(colors.bannerInk).clickable {
+                when {
+                    state == Bluetooth.State.Off -> turnOn.launch(android.content.Intent(android.bluetooth.BluetoothAdapter.ACTION_REQUEST_ENABLE))
+                    refused -> activity?.startActivity(android.content.Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", activity.packageName, null)))
+                    else -> ask.launch(Bluetooth.PERMISSIONS)
+                }
+            }.padding(horizontal = 14.dp, vertical = 7.dp),
+            color = colors.banner, fontSize = 13.sp, fontWeight = FontWeight.Medium,
+        )
     }
 }

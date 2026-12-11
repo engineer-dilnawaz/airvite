@@ -68,6 +68,7 @@ object Ico {
     val Storage: ImageVector @Composable get() = ImageVector.vectorResource(R.drawable.sax_storage)
     val User: ImageVector @Composable get() = ImageVector.vectorResource(R.drawable.sax_user)
     val Wifi: ImageVector @Composable get() = ImageVector.vectorResource(R.drawable.sax_wifi)
+    val Bluetooth: ImageVector @Composable get() = ImageVector.vectorResource(R.drawable.ic_bluetooth)
     val Ahead10: ImageVector @Composable get() = ImageVector.vectorResource(R.drawable.sax_ahead10)
     val Back10: ImageVector @Composable get() = ImageVector.vectorResource(R.drawable.sax_back10)
     val FullScreen: ImageVector @Composable get() = ImageVector.vectorResource(R.drawable.sax_full_screen)

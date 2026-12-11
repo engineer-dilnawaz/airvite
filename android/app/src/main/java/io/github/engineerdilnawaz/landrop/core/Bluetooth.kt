@@ -28,6 +28,8 @@ import android.os.Build
 import android.os.ParcelUuid
 import io.github.engineerdilnawaz.landrop.crypto.PairCrypto
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -71,6 +73,31 @@ class Bluetooth(
     private val tried = HashMap<String, Long>()
     private val one = Mutex()
 
+    /** Whether Bluetooth can help here: the Devices screen asks for what's missing. */
+    enum class State { Unsupported, NotAllowed, Off, On }
+    private val _state = MutableStateFlow(State.Off)
+    val state: StateFlow<State> = _state
+
+    fun refresh() {
+        val adapter = manager?.adapter
+        _state.value = when {
+            adapter == null || !context.packageManager.hasSystemFeature(PackageManager.FEATURE_BLUETOOTH_LE) -> State.Unsupported
+            !allowed() -> State.NotAllowed
+            !adapter.isEnabled -> State.Off
+            else -> State.On
+        }
+    }
+
+    /**
+     * The name the phone's person gave it in Bluetooth settings, like "Sam's Galaxy": often more theirs than the
+     * model name. Null until "Nearby devices" is allowed.
+     */
+    fun name(): String? = if (!allowed()) null else try {
+        manager?.adapter?.name?.takeIf { it.isNotBlank() }
+    } catch (_: SecurityException) {
+        null
+    }
+
     fun allowed(): Boolean = Build.VERSION.SDK_INT < Build.VERSION_CODES.S || PERMISSIONS.all {
         context.checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED
     }
@@ -89,6 +116,7 @@ class Bluetooth(
                 }
             }, IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED))
         }
+        refresh()
         val adapter = manager?.adapter ?: return
         if (!allowed() || !adapter.isEnabled || server != null) return
         server = manager.openGattServer(context, serving) ?: return
@@ -117,6 +145,7 @@ class Bluetooth(
         advertiser = null
         scanner = null
         server = null
+        refresh()
     }
 
     /** Looks while a paired device is away, and stops once none is: looking costs battery. */

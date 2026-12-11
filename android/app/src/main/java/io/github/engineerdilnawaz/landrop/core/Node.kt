@@ -44,8 +44,9 @@ class Node(private val context: Context, private val notify: Notifier) {
     private val _port = MutableStateFlow(0)
     val port: StateFlow<Int> = _port
 
-    /** What this phone is called to others: the name set in LANDrop, or the phone's own. */
+    /** What this phone is called to others: the name set in LANDrop, or the phone's own, its Bluetooth name first. */
     fun selfName(): String = store.name()
+        ?: bluetooth.name()
         ?: Settings.Global.getString(context.contentResolver, Settings.Global.DEVICE_NAME)?.takeIf { it.isNotBlank() }
         ?: Build.MODEL
 

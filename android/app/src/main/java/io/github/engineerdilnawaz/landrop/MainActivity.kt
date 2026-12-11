@@ -1,6 +1,7 @@
 package io.github.engineerdilnawaz.landrop
 
 import android.Manifest
+import android.bluetooth.BluetoothAdapter
 import android.app.UiModeManager
 import android.content.Intent
 import android.os.Build
@@ -28,6 +29,14 @@ class MainActivity : ComponentActivity() {
     private val route = mutableStateOf<String?>(null)
     /** "Nearby devices", asked once notifications are answered: one system prompt at a time. */
     private val askNearby = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        val node = (application as LanDropApp).node
+        node.bluetooth.start()
+        // Its Bluetooth name may now be readable: what this phone is called if no name was set in LANDrop.
+        node.announce()
+        // Allowed, but Bluetooth is off: the system asks to turn it on, which an app can't do by itself.
+        if (node.bluetooth.state.value == Bluetooth.State.Off) askOn.launch(Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE))
+    }
+    private val askOn = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         (application as LanDropApp).node.bluetooth.start()
     }
     private val askNotifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
