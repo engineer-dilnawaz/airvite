@@ -33,6 +33,32 @@ async function untilDigits(me: Laptop, john: Laptop, mode: "compare" | "type") {
 const pairedIn = (l: Laptop) => l.contacts.paired().map((d) => d.id);
 
 describe("pairing two laptops", () => {
+  // AirDrop's way: tap, the other person accepts, and the chat is there. No code to read or type on either screen.
+  it("ask: John accepts and we're paired, with no code on either screen", async () => {
+    const { me, john } = await two();
+    const { requestId } = await json<{ requestId: string }>(me.window.api("POST", routes.pairStart, { deviceId: john.id, mode: "ask" }));
+    expect(await john.window.waitFor("pair:incoming", (e) => e.requestId === requestId)).toMatchObject({ name: "Sayyam's Mac", mode: "ask" });
+    await json(john.window.api("POST", routes.pairAnswer, { requestId, allow: true }));
+    const mine = await me.window.waitFor("pair:done", (e) => e.requestId === requestId);
+    const johns = await john.window.waitFor("pair:done", (e) => e.requestId === requestId);
+    expect(pairedIn(me)).toEqual([john.id]);
+    expect(pairedIn(john)).toEqual([me.id]);
+    expect([...me.window.events, ...john.window.events].some((e) => e.type === "pair:code")).toBe(false);
+    // Nobody checked a code while pairing, so either can later: both screens show the same twelve digits.
+    expect(mine.device.securityCode).toMatch(/^\d{12}$/);
+    expect(johns.device.securityCode).toBe(mine.device.securityCode);
+  });
+
+  it("ask: when John declines, it stops on both sides and nothing is kept", async () => {
+    const { me, john } = await two();
+    const { requestId } = await json<{ requestId: string }>(me.window.api("POST", routes.pairStart, { deviceId: john.id, mode: "ask" }));
+    await john.window.waitFor("pair:incoming", (e) => e.requestId === requestId);
+    await json(john.window.api("POST", routes.pairAnswer, { requestId, allow: false }));
+    await me.window.waitFor("pair:failed", (e) => e.requestId === requestId && e.reason === "declined");
+    expect(pairedIn(me)).toEqual([]);
+    expect(pairedIn(john)).toEqual([]);
+  });
+
   it("compare: both screens show the same digits, and when both say they match each keeps the other", async () => {
     const { me, john } = await two();
     const { requestId, mine, johns } = await untilDigits(me, john, "compare");
@@ -168,7 +194,7 @@ describe("pairing two laptops", () => {
     expect(back).toEqual({ requestId, incoming: true });
     expect(me.window.events.some((e) => e.type === "pair:incoming")).toBe(false);
     await json(john.window.api("POST", routes.pairAnswer, { requestId, allow: true }));
-    await me.window.waitFor("pair:code", (e) => e.requestId === requestId);
+    await me.window.waitFor("pair:done", (e) => e.requestId === requestId);
   });
 
   // Nobody should be left typing a code for a laptop that has gone: it ends on its own and says why.
@@ -285,10 +311,10 @@ describe("pairing two laptops", () => {
 
 // Pair is one tap: the way to confirm comes from Settings, typing the code unless the person chose comparing.
 describe("how a pairing is confirmed", () => {
-  it("types the code unless Settings says to compare", async () => {
+  it("only asks, unless Settings says to check a code", async () => {
     const { me, john } = await two();
     const { requestId } = await json<{ requestId: string }>(me.window.api("POST", routes.pairStart, { deviceId: john.id }));
-    expect((await john.window.waitFor("pair:incoming", (e) => e.requestId === requestId)).mode).toBe("type");
+    expect((await john.window.waitFor("pair:incoming", (e) => e.requestId === requestId)).mode).toBe("ask");
     await json(me.window.api("POST", routes.pairCancel, { requestId }));
     await json(me.window.api("PUT", routes.pairedSettings, { pairMode: "compare" }));
     expect(await json(me.window.api("GET", routes.pairedSettings))).toMatchObject({ pairMode: "compare", pairedHistory: "everywhere" });

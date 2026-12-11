@@ -69,6 +69,7 @@ import { verifyAssertion, verifyRegistration } from "./passkey.js";
 import type { ContactsStore, PairedDevice } from "./contacts.js";
 import type { Discovery } from "./discovery.js";
 import { PEER_GRACE_MS, PeerDirectory, probeHealth } from "./peers.js";
+import { securityCode } from "./pair-crypto.js";
 import { registerPairing } from "./pairing.js";
 import { registerStorage } from "./storage.js";
 import { PEER_CONTENT_TYPE, registerPaired } from "./paired.js";
@@ -383,6 +384,7 @@ export async function buildApp({
       ...(d.unpaired && { unpaired: true as const }),
       ...(d.repairedAt && { repairedAt: d.repairedAt }),
       pairEvents: paired!.contacts.pairEvents(d.id),
+      securityCode: securityCode(paired!.contacts.identity().publicKey, d.publicKey),
       ...(avatarAt && { avatarAt }),
       ...(face && { face }),
     };

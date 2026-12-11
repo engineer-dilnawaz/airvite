@@ -125,6 +125,11 @@ export interface KnownDevice extends Device {
   repairedAt?: number;
   /** A paired device: when this laptop paired and unpaired with it, oldest first, shown in the chat's history. */
   pairEvents?: PairEvent[];
+  /**
+   * A paired device: twelve digits from both laptops' keys, the same on both screens unless someone came between them
+   * when they paired. This computer's own window only.
+   */
+  securityCode?: string;
 }
 
 /**
@@ -276,7 +281,12 @@ export type RenameNetworkDeviceRequest = z.input<typeof RenameNetworkDeviceReque
 /** A device's public key: an uncompressed P-256 point, base64url. Its id is derived from it. */
 const PublicKeySchema = z.string().regex(/^[A-Za-z0-9_-]{87}$/);
 const PairNameSchema = z.string().trim().min(1).max(60);
-export type PairMode = "compare" | "type";
+/**
+ * How Pair confirms, on this laptop. "ask" (the default) is AirDrop's way: the other person accepts and that's it, and
+ * either can check the security code later. Between laptops it travels as "compare" with `ask` set, so a LANDrop that
+ * doesn't know it still pairs.
+ */
+export type PairMode = "ask" | "compare" | "type";
 
 /**
  * The first step of pairing, from the device whose user tapped Pair. `v` is its protocol version: the other side
@@ -290,6 +300,8 @@ export const PairStartSchema = z.object({
   publicKey: PublicKeySchema,
   v: z.number().int(),
   mode: z.enum(["compare", "type"]),
+  /** No code to check: the asked person only accepts. Older LANDrops ignore it and show the digits. */
+  ask: z.literal(true).optional(),
   port: z.number().int().min(1).max(65535),
 });
 export type PairStart = z.infer<typeof PairStartSchema>;
@@ -351,7 +363,7 @@ export const PairCancelSchema = z.object({
 
 /** From this computer's own window: pair with the LANDrop device that announced `deviceId`. */
 /** Without a mode, the one chosen in Settings (pairMode). */
-export const PairStartRequestSchema = z.object({ deviceId: DeviceIdSchema, mode: z.enum(["compare", "type"]).optional() });
+export const PairStartRequestSchema = z.object({ deviceId: DeviceIdSchema, mode: z.enum(["ask", "compare", "type"]).optional() });
 /** From this computer's own window, about a pairing in progress: Allow or Decline, then the digits matched or typed. */
 export const PairAnswerRequestSchema = z.object({
   requestId: z.string().uuid(),
@@ -362,8 +374,8 @@ export const PairAnswerRequestSchema = z.object({
 /** Paired chats show every message, or only the ones that reached this computer on the Wi-Fi it's on now. */
 export const PairedSettingsSchema = z.object({
   pairedHistory: z.enum(["everywhere", "perWifi"]),
-  /** How Pair confirms: typing the code shown on the other laptop (the default), or comparing codes on both. */
-  pairMode: z.enum(["compare", "type"]),
+  /** How Pair confirms: the other person accepts (the default), typing the code shown on the other laptop, or comparing codes on both. */
+  pairMode: z.enum(["ask", "compare", "type"]),
 });
 export type PairedSettings = z.infer<typeof PairedSettingsSchema>;
 export const HistoryAskRequestSchema = z.object({ wantFiles: z.boolean() });

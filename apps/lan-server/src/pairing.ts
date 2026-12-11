@@ -108,6 +108,11 @@ const parse = <S extends z.ZodType>(schema: S, data: unknown): z.infer<S> => {
  * through with a one-in-a-million chance. A wrong code ends the proof and the asker shows a new one, since a failed
  * try gives away part of the old one.
  *
+ * Ask mode (AirDrop's way, the default): the same as compare mode, but once the asked person accepts, each side
+ * confirms by itself instead of asking its person to check digits. Nobody can steer the keys, but a device in the
+ * middle at that moment would go unnoticed, so the security code (both keys' digits) stays in the chat's menu for
+ * anyone who wants to check it later.
+ *
  * Each side keeps the other only once both confirmed, and in type mode each confirms only after its own check.
  */
 export function registerPairing(app: FastifyInstance, ctx: PairingContext) {
@@ -159,6 +164,8 @@ export function registerPairing(app: FastifyInstance, ctx: PairingContext) {
   /** Both random values are known: open the step where people check, show, or type the code. */
   const showCode = (p: Pairing) => {
     p.ready = true;
+    // Accepting was the whole of it: no code to check now.
+    if (p.mode === "ask") return void confirmHere(p, true);
     if (p.mode === "type") {
       if (p.role === "asker") newPasskey(p);
       else ctx.tellWindow({ type: "pair:code", requestId: p.requestId, mode: p.mode, asker: false });
@@ -279,7 +286,8 @@ export function registerPairing(app: FastifyInstance, ctx: PairingContext) {
         name: ctx.selfName(),
         publicKey: self.publicKey,
         v: PROTOCOL_VERSION,
-        mode,
+        mode: mode === "ask" ? "compare" : mode,
+        ...(mode === "ask" && { ask: true }),
         port: ctx.port(),
       });
     } catch (err) {
@@ -374,11 +382,11 @@ export function registerPairing(app: FastifyInstance, ctx: PairingContext) {
     begin({
       requestId: start.requestId,
       role: "asked",
-      mode: start.mode,
+      mode: start.ask && start.mode === "compare" ? "ask" : start.mode,
       other: { id: start.fromId, name: start.name, url: `http://${ctx.addressOf(request)}:${start.port}`, publicKey: start.publicKey },
       mine: nonce(),
     });
-    ctx.tellWindow({ type: "pair:incoming", requestId: start.requestId, name: start.name, mode: start.mode });
+    ctx.tellWindow({ type: "pair:incoming", requestId: start.requestId, name: start.name, mode: pairings.get(start.requestId)!.mode });
     ctx.onIncoming({ requestId: start.requestId, fromId: start.fromId, name: start.name });
     return reply.code(202).send({});
   });

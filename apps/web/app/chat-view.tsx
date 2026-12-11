@@ -115,6 +115,8 @@ export interface PairedChat {
   /** The other laptop is on this Wi-Fi now, so it can be paired with again. */
   here: boolean;
   onUnpair: () => void;
+  /** Shows the security code, to compare with the one on the other laptop. */
+  onSecurityCode: () => void;
   onAskHistory: () => void;
   onPairAgain: () => void;
 }
@@ -524,6 +526,7 @@ export function ChatView({
             ...(chat.kind === "group" ? [{ label: "Group info", onSelect: onGroupInfo }] : []),
             { label: "Media and files", onSelect: onShowFiles },
             ...(chat.paired && !chat.paired.unpaired ? [{ label: `Ask ${chat.title} for history`, onSelect: chat.paired.onAskHistory }] : []),
+            ...(chat.paired ? [{ label: "Security code", onSelect: chat.paired.onSecurityCode }] : []),
             { label: chatPinned ? "Unpin chat" : "Pin chat to top", onSelect: onTogglePinChat },
             ...(chat.kind === "everyone" ? [{ label: "Rename chat", onSelect: onRename }] : []),
             { label: "Close chat", onSelect: onBack },

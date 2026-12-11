@@ -983,6 +983,7 @@ function PairModeSetting({ value, onChange }: { value: PairedSettings["pairMode"
       id="pair-mode"
       title="Pairing with a laptop"
       options={[
+        ["ask", "Just ask", "The other person accepts, like AirDrop. Check the security code later if you like."],
         ["type", "Type the code", "This laptop shows 6 digits; type them on the other one."],
         ["compare", "Compare codes", "Both laptops show 6 digits; check they match on both."],
       ]}
@@ -999,7 +1000,11 @@ function PairModeSetting({ value, onChange }: { value: PairedSettings["pairMode"
             <strong className="font-medium text-foreground">Compare codes:</strong> both laptops show 6 digits, and both people check they’re the
             same before tapping They match.
           </p>
-          <p>Either way, a device in between gets through about once in a million tries.</p>
+          <p>
+            <strong className="font-medium text-foreground">Just ask:</strong> the other person only accepts. Chats are just as private, but nobody checks
+            for a device in between while pairing, so each chat’s menu has its security code: if it’s the same on both laptops, nobody was.
+          </p>
+          <p>With a code, a device in between gets through about once in a million tries.</p>
         </>
       }
     />

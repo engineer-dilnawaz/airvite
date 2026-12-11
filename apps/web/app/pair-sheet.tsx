@@ -79,11 +79,11 @@ export function PairSheet({
     <Sheet labelledBy="pair-title" onClose={onClose}>
       <div className="px-6 pb-2 pt-3">
         <h2 id="pair-title" className="text-[20px] font-medium tracking-tight">
-          Pair with {name}
+          {pairing?.mode === "ask" ? `Connect with ${name}` : `Pair with ${name}`}
         </h2>
         {!pairing?.digits ? (
           <p className="mt-4 flex items-center gap-2.5 text-[15px] text-muted">
-            <Spinner size={14} /> Waiting for {name} to allow it…
+            <Spinner size={14} /> {pairing?.mode === "ask" ? `Waiting for ${name} to accept…` : `Waiting for ${name} to allow it…`}
           </p>
         ) : pairing.mode === "type" ? (
           <>

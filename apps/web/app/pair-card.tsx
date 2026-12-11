@@ -35,9 +35,29 @@ export function PairRequestSheet({
     <Sheet labelledBy="pair-request-title" onClose={onLater}>
       <div className="px-6 pb-2 pt-3">
         <h2 id="pair-request-title" className="text-[20px] font-medium tracking-tight">
-          {name} wants to pair
+          {mode === "ask" ? `${name} wants to connect` : `${name} wants to pair`}
         </h2>
-        {!pairing.allowed ? (
+        {mode === "ask" ? (
+          // AirDrop's way: accept or decline, and that's all. The security code waits in the chat's menu.
+          !pairing.allowed ? (
+            <>
+              <p className="mt-1 text-[14px] text-muted">You’ll be able to chat and send files to each other, on any Wi-Fi you’re both on.</p>
+              <div className="mt-4 flex justify-end gap-2">
+                {later}
+                <button type="button" onClick={() => onAllow(false)} className={TEXT_BUTTON}>
+                  Decline
+                </button>
+                <button type="button" onClick={() => onAllow(true)} className={FILLED_BUTTON}>
+                  Accept
+                </button>
+              </div>
+            </>
+          ) : (
+            <p className="mt-4 flex items-center gap-2.5 pb-2 text-[15px] text-muted">
+              <Spinner size={14} /> Connecting…
+            </p>
+          )
+        ) : !pairing.allowed ? (
           <>
             <p className="mt-1 text-[14px] text-muted">
               {mode === "compare" ? "You’ll both check that the same 6 digits show." : `You’ll type the 6 digits shown on ${name}.`}

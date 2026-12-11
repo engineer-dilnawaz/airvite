@@ -98,6 +98,17 @@ export function digits(askerKey: string, askedKey: string, askerNonce: string, a
   return String(hash("landrop-digits", askerKey, askedKey, askerNonce, askedNonce).readUInt32BE(0) % 1_000_000).padStart(6, "0");
 }
 
+/**
+ * The security code two paired laptops can compare at any time: twelve digits from both keys, in either order, so
+ * both work out the same. A device in the middle when they paired would have given each a different key, so the
+ * codes wouldn't match.
+ */
+export function securityCode(keyA: string, keyB: string): string {
+  const [first, second] = [keyA, keyB].sort();
+  const h = hash("landrop-security-code", first!, second!);
+  return [0, 4, 8].map((at) => String(h.readUInt32BE(at) % 10_000).padStart(4, "0")).join("");
+}
+
 // ---------- Signed requests ----------
 
 export interface SignedRequest {

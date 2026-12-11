@@ -1,11 +1,19 @@
 import { describe, expect, it } from "vitest";
 import { Readable } from "node:stream";
-import { commit, digits, newIdentity, nonce, open, openStream, seal, sealStream, sealedSize, sharedKey, sign, verify } from "../src/pair-crypto.js";
+import { commit, digits, newIdentity, nonce, open, openStream, seal, sealStream, sealedSize, securityCode, sharedKey, sign, verify } from "../src/pair-crypto.js";
 
 const a = newIdentity();
 const b = newIdentity();
 
 describe("pairing codes", () => {
+  // The code to check later must be the same on both laptops, and differ if either saw another key for the other.
+  it("give both laptops the same security code, which a different key changes", () => {
+    const code = securityCode(a.publicKey, b.publicKey);
+    expect(code).toMatch(/^[0-9]{12}$/);
+    expect(securityCode(b.publicKey, a.publicKey)).toBe(code);
+    expect(securityCode(a.publicKey, newIdentity().publicKey)).not.toBe(code);
+  });
+
   it("are the same 6 digits on both screens", () => {
     const [na, nb] = [nonce(), nonce()];
     const code = digits(a.publicKey, b.publicKey, na, nb);

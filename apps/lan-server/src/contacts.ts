@@ -349,7 +349,7 @@ export class ContactsStore {
 
   pairMode(): PairedSettings["pairMode"] {
     const row = this.db.prepare("SELECT value FROM settings WHERE key = 'pairMode'").get() as { value: string } | undefined;
-    return row?.value === "compare" ? "compare" : "type";
+    return row?.value === "compare" || row?.value === "type" ? row.value : "ask";
   }
 
   setPairMode(value: PairedSettings["pairMode"]): void {

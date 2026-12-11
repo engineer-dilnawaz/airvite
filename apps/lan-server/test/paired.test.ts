@@ -732,7 +732,7 @@ describe("talking to a paired laptop", () => {
       const elsewhere: Message = { id: crypto.randomUUID(), chatId: pairChatId(john.id), senderId: "self", senderName: "", createdAt: Date.now() - 1000, text: "said at home" };
       me.contacts.addMessage(elsewhere, "home");
       const ids = async () => (await welcome(me)).messages.filter((m) => m.chatId === pairChatId(john.id)).map((m) => m.id);
-      expect(await (await me.window.api("GET", routes.pairedSettings)).json()).toEqual({ pairedHistory: "everywhere", pairMode: "type" });
+      expect(await (await me.window.api("GET", routes.pairedSettings)).json()).toEqual({ pairedHistory: "everywhere", pairMode: "ask" });
       expect(await ids()).toEqual([elsewhere.id, here.id]);
       expect((await me.window.api("PUT", routes.pairedSettings, { pairedHistory: "perWifi" })).status).toBe(200);
       expect(await ids()).toEqual([here.id]);

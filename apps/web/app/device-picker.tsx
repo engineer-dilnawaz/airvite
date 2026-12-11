@@ -297,7 +297,7 @@ function LanDropSection({
               )}
               <div className="flex min-w-0 flex-1 flex-col justify-center gap-0.5">
                 <p className="truncate text-[15.5px] font-medium">{name}</p>
-                <p className="truncate text-[13.5px] text-muted">{isPaired ? "Paired" : pairedDevice ? "Unpaired" : d.address}</p>
+                <p className="truncate text-[13.5px] text-muted">{isPaired ? "Paired" : pairedDevice ? "Unpaired" : "Available"}</p>
               </div>
               {isPaired && onUnpair && (
                 <button
@@ -311,10 +311,10 @@ function LanDropSection({
               {!isPaired && (
                 <button
                   onClick={() => (onPair && id ? onPair({ id, name }) : void window.open(url, "_blank"))}
-                  aria-label={onPair && id ? `Pair with ${name}` : `Join ${name}'s LANDrop`}
+                  aria-label={onPair && id ? `Connect with ${name}` : `Join ${name}'s LANDrop`}
                   className="shrink-0 rounded-lg bg-chip-on px-3.5 py-1.5 text-[13.5px] font-medium text-chip-on-ink transition-[filter] hover:brightness-95 active:scale-95"
                 >
-                  {onPair && id ? "Pair" : "Join"}
+                  {onPair && id ? "Connect" : "Join"}
                 </button>
               )}
             </li>
@@ -340,7 +340,7 @@ function DeviceRowPlaceholder() {
           <span className="shimmer inline-block h-[0.85em] w-[30%] rounded-md bg-field align-middle" />
         </p>
       </div>
-      <span className="shimmer shrink-0 rounded-lg bg-field px-3.5 py-1.5 text-[13.5px] font-medium text-transparent">Pair</span>
+      <span className="shimmer shrink-0 rounded-lg bg-field px-3.5 py-1.5 text-[13.5px] font-medium text-transparent">Connect</span>
     </li>
   );
 }

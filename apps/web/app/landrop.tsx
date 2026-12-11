@@ -559,6 +559,8 @@ export default function LanDrop() {
   /** The laptop being paired with from this one, and its request once sent. */
   const [pairingWith, setPairingWith] = useState<{ id: string; name: string; requestId?: string }>();
   const [unpairing, setUnpairing] = useState<KnownDevice>();
+  /** A paired laptop whose security code is showing. */
+  const [checkingCode, setCheckingCode] = useState<KnownDevice>();
   const [askingHistory, setAskingHistory] = useState<KnownDevice>();
   /** Picking devices for a new group, or to add to the open group. */
   const [groupPicker, setGroupPicker] = useState<"create" | "add">();
@@ -1473,6 +1475,7 @@ export default function LanDrop() {
           events: device.pairEvents ?? NO_PAIR_EVENTS,
           here: !!device.here,
           onUnpair: () => setUnpairing(device),
+          onSecurityCode: () => setCheckingCode(device),
           onAskHistory: () => setAskingHistory(device),
           onPairAgain: () => setPairingWith({ id: device.id, name: device.name }),
         },
@@ -1815,8 +1818,13 @@ export default function LanDrop() {
   const pairingSeen = useRef<string | undefined>(undefined);
   const myPairing = pairingWith?.requestId ? state.pairings[pairingWith.requestId] : undefined;
   if (myPairing) pairingSeen.current = myPairing.requestId;
+  // Once it's done, the chat with them opens, as AirDrop goes straight to what was sent.
+  const pairedWith = pairingWith && state.devices[pairingWith.id];
   useEffect(() => {
-    if (pairingWith?.requestId && !myPairing && pairingSeen.current === pairingWith.requestId) setPairingWith(undefined);
+    if (!pairingWith?.requestId || myPairing || pairingSeen.current !== pairingWith.requestId) return;
+    setPairingWith(undefined);
+    if (pairedWith?.paired && !pairedWith.unpaired) openChat(pairChatId(pairedWith.id));
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- openChat is a new function each render; runs once as the pairing ends
   }, [pairingWith, myPairing]);
   /** The history request whose record is open, from its alert. */
   const [historyLogId, setHistoryLogId] = useState<string>();
@@ -2346,6 +2354,31 @@ export default function LanDrop() {
             onDigits={(digits) => void answerPair(incomingPairing.requestId, { digits })}
             onLater={() => setLaterPairings((later) => new Set(later).add(incomingPairing.requestId))}
           />
+        )}
+        {checkingCode?.securityCode && (
+          <Sheet labelledBy="code-title" onClose={() => setCheckingCode(undefined)}>
+            <div className="px-6 pb-2 pt-3">
+              <h2 id="code-title" className="text-[20px] font-medium tracking-tight">
+                Security code
+              </h2>
+              <p className="mt-1 text-[14px] text-muted">
+                Open this on {checkingCode.name} too. If the numbers are the same, your chat is private between the two of you: no other device came between
+                you when you connected.
+              </p>
+              <p
+                aria-label={`Code ${checkingCode.securityCode.split("").join(" ")}`}
+                className="my-4 text-center font-mono text-[30px] font-medium tracking-[0.12em] tabular-nums"
+              >
+                {checkingCode.securityCode.match(/.{4}/g)!.join(" ")}
+              </p>
+              <p className="text-[14px] text-muted">If they’re different, unpair and connect again while you’re together.</p>
+              <div className="mt-4 flex justify-end">
+                <button onClick={() => setCheckingCode(undefined)} className={FILLED_BUTTON}>
+                  Done
+                </button>
+              </div>
+            </div>
+          </Sheet>
         )}
         {unpairing && (
           <Sheet labelledBy="unpair-title" onClose={() => setUnpairing(undefined)}>
