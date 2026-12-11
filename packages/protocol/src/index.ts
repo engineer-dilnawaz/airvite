@@ -960,6 +960,8 @@ export type ServerEvent =
       notifications: AppNotification[];
       /** Set once, for this laptop's own window, after a start that cleared an older LANDrop's data. */
       reset?: true;
+      /** Only to this laptop's own window: the computer's own name, offered when the window is first named. */
+      suggestedName?: string;
     }
   /**
    * Answers a fresh browser's hello: it's on a phone the host already knows, so it should be that device. The page

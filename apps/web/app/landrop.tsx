@@ -162,6 +162,8 @@ interface State {
   self?: Device;
   token?: string;
   isHost: boolean;
+  /** This laptop's own name for itself (e.g. "Sara’s MacBook Pro"), offered when its window is first named. */
+  suggestedName?: string;
   /** Files the host has looked at so far while measuring its storage. */
   storageScanned?: number;
   /** The host machine is on a VPN: devices may stop finding each other while it is. */
@@ -315,6 +317,7 @@ function reducer(state: State, action: Action): State {
         self: e.self,
         token: e.token,
         isHost: e.isHost,
+        suggestedName: e.suggestedName,
         // A host from before this was sent says nothing, which is the same as no VPN.
         vpn: e.vpn ?? false,
         online: e.online,
@@ -2337,7 +2340,7 @@ export default function LanDrop() {
 
         {renaming && (
           <RenameDialog
-            current={selfName ?? ""}
+            current={(renaming === "welcome" && state.suggestedName) || (selfName ?? "")}
             welcome={renaming === "welcome"}
             restoreLabel={renaming === "welcome" && needsPasskey() ? `Been here before? Restore with ${passkeyLabel()}` : undefined}
             onRestore={() => {
@@ -2345,7 +2348,8 @@ export default function LanDrop() {
               if (token && selfId) void startPasskey(serverBase(), "get", token, { id: selfId, name: selfName ?? "" }).then((error) => error && dispatch({ type: "notice", notice: error }));
             }}
             onSave={rename}
-            onCancel={() => setRenaming(undefined)}
+            // Skipping keeps the laptop's own name over the browser's guess: it's the better default.
+            onCancel={() => (renaming === "welcome" && state.suggestedName ? rename(state.suggestedName) : setRenaming(undefined))}
           />
         )}
 

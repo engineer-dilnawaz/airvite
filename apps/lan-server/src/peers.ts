@@ -251,7 +251,7 @@ export class PeerDirectory {
       if (peer !== start) {
         this.set(peer);
         // The window is told once "reaching" has lasted long enough to show.
-        const shownAt = setTimeout(() => this.peers.get(id)?.state === "reaching" && this.options.onChange(id), REACHING_SHOWN_AFTER_MS);
+        const shownAt = setTimeout(() => !this.closed && this.peers.get(id)?.state === "reaching" && this.options.onChange(id), REACHING_SHOWN_AFTER_MS);
         shownAt.unref();
       }
       const answers = await Promise.all(routes.map((r) => this.probe(r.url, id)));

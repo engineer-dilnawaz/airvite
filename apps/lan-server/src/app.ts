@@ -70,6 +70,7 @@ import type { ContactsStore, PairedDevice } from "./contacts.js";
 import type { Discovery } from "./discovery.js";
 import { PEER_GRACE_MS, PeerDirectory, probeHealth } from "./peers.js";
 import { securityCode } from "./pair-crypto.js";
+import { computerName } from "./computer-name.js";
 import { registerPairing } from "./pairing.js";
 import { registerStorage } from "./storage.js";
 import { PEER_CONTENT_TYPE, registerPaired } from "./paired.js";
@@ -367,6 +368,9 @@ export async function buildApp({
     for (const [socket, s] of sessions) if (s.host && !s.background && socket.readyState === socket.OPEN) socket.send(data);
   };
   /** This laptop's name to other LANDrops: its window's, or the computer's until the window has opened. */
+  /** The computer's own name, read once at start, to offer its window when it's first named. */
+  let suggestedName: string | undefined;
+  void computerName().then((name) => (suggestedName = name));
   const selfName = () => [...sessions.values()].find((s) => s.host)?.device.name ?? hostname().replace(/\.local$/, "");
   const port = () => (app.server.address() as { port: number }).port;
   const listed = (d: PairedDevice): KnownDevice => {
@@ -803,6 +807,7 @@ export async function buildApp({
               : [...store.clips(session.device.id), ...(session.host && pairedChat ? pairedChat.clips() : [])].sort((a, b) => b.at - a.at),
             notifications: session.background ? [] : store.notificationsFor(session.device.id),
             ...(session.host && !session.background && takeResetNote?.() && { reset: true as const }),
+            ...(session.host && suggestedName && { suggestedName }),
           });
           if (session.background) return;
           if (isHost(request.socket.remoteAddress)) {
