@@ -98,6 +98,11 @@ export interface PeerDiagnostics {
   lastError?: string;
 }
 
+/** POST routes.bluetoothOn: nothing when it was turned on here, or the settings page to open. */
+export interface BluetoothOnResponse {
+  openSettings?: string;
+}
+
 /** GET routes.peers: what this laptop knows of the other LANDrops and how it reaches them. */
 export interface PeersReport {
   network: string;
@@ -972,6 +977,8 @@ export type ServerEvent =
       reset?: true;
       /** Only to this laptop's own window: the computer's own name, offered when the window is first named. */
       suggestedName?: string;
+      /** Only to this laptop's own window, where it has Bluetooth: whether it can find paired devices nearby. */
+      bluetooth?: BluetoothState;
     }
   /**
    * Answers a fresh browser's hello: it's on a phone the host already knows, so it should be that device. The page
@@ -1001,6 +1008,8 @@ export type ServerEvent =
   | { type: "vpn"; on: boolean }
   /** To everyone: a device changed its profile photo. */
   | { type: "device:updated"; device: KnownDevice }
+  /** To this laptop's own window: Bluetooth came on, went off, or was allowed or refused. */
+  | { type: "bluetooth"; state: BluetoothState }
   /** This laptop's window only: the LANDrops heard on the Wi-Fi changed, so the Devices list may have. */
   | { type: "network:changed" }
   /** To a chat's members: its pinned message or name changed. */
@@ -1082,6 +1091,11 @@ export const routes = {
   pairCancel: `${API_PREFIX}/pair/cancel`,
   /** GET → PairedSettings; PUT PairedSettings (this computer's window only). */
   pairedSettings: `${API_PREFIX}/paired/settings`,
+  /**
+   * POST (this computer's own window only) → BluetoothOnResponse: turns Bluetooth on where the computer lets an app
+   * do that (Windows), or names the settings page to open where it doesn't (a Mac).
+   */
+  bluetoothOn: `${API_PREFIX}/bluetooth/on`,
   /** POST (this computer's window only) → 204: unpair from that device. */
   unpair: (id: string) => `${API_PREFIX}/paired/${id}/unpair`,
   /** POST HistoryAskRequest (this computer's window only) → 204: ask that device for its copy of the chat. */

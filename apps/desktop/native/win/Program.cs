@@ -99,6 +99,7 @@ static class Program
                 case "connect": _ = Connect(id, m["handle"]?.GetValue<string>() ?? ""); break;
                 case "hello": if (Hellos.TryGetValue(id, out var hello)) hello.TrySetResult(data); break;
                 case "answer": if (Asks.TryRemove(id, out var ask)) ask.TrySetResult(data); break;
+                case "turnOn": _ = TurnOn(); break;
             }
         }
     }
@@ -109,6 +110,14 @@ static class Program
         Report(on ? "on" : "off");
         if (on && provider == null) await Serve(adapter);
         Scan();
+    }
+
+    /** Turns Bluetooth on: Windows lets a desktop app do that, once it's allowed to control the radio. */
+    static async Task TurnOn()
+    {
+        if (radio == null || radio.State == RadioState.On) return;
+        if (await Radio.RequestAccessAsync() != RadioAccessStatus.Allowed) return;
+        await radio.SetStateAsync(RadioState.On);
     }
 
     // Looking for others.

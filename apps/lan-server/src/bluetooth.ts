@@ -20,6 +20,10 @@ import { bluetoothHint, bluetoothLabel, open, seal, sharedKey } from "./pair-cry
 /** The radio, as a helper app (Swift on a Mac, C# on Windows) drives it for this laptop. */
 export interface Radio {
   state(): BluetoothState;
+  /** Each change of state, as Bluetooth is turned on or off, or allowed or refused. */
+  onState(listener: (state: BluetoothState) => void): () => void;
+  /** Turns Bluetooth on, where the system lets an app (Windows); elsewhere nothing happens. */
+  turnOn(): void;
   /** Look for other LANDrops nearby, or stop: looking costs battery, so only while a paired device is away. */
   scan(on: boolean): void;
   /** Each LANDrop heard nearby, by a handle that's only good for `exchange`; heard again every so often. */
@@ -139,12 +143,14 @@ export function helperRadio(path: string): Radio {
   let alive = true;
   let answer: (challenge: Buffer, hello: Buffer) => Buffer = () => NOTHING;
   const listeners = new Set<(handle: string) => void>();
+  const stateListeners = new Set<(state: BluetoothState) => void>();
   const pending = new Map<number, { hello: (challenge: Buffer) => Buffer; resolve: (b: Buffer) => void; reject: (e: Error) => void; timer: NodeJS.Timeout }>();
   let next = 0;
   const child = spawn(path, [], { stdio: ["pipe", "pipe", "ignore"], windowsHide: true });
   const gone = () => {
     alive = false;
     state = "unavailable";
+    for (const l of stateListeners) l(state);
     for (const [id, p] of pending) {
       clearTimeout(p.timer);
       p.reject(new Error("Bluetooth stopped"));
@@ -175,7 +181,10 @@ export function helperRadio(path: string): Radio {
     }
     switch (m.op) {
       case "state":
-        if (m.state) state = m.state;
+        if (m.state && m.state !== state) {
+          state = m.state;
+          for (const l of stateListeners) l(state);
+        }
         return;
       case "nearby":
         if (m.handle) for (const l of listeners) l(m.handle);
@@ -203,6 +212,11 @@ export function helperRadio(path: string): Radio {
   });
   return {
     state: () => state,
+    onState(listener) {
+      stateListeners.add(listener);
+      return () => stateListeners.delete(listener);
+    },
+    turnOn: () => send({ op: "turnOn" }),
     scan: (on) => send({ op: "scan", on }),
     onNearby(listener) {
       listeners.add(listener);
@@ -230,14 +244,26 @@ export function helperRadio(path: string): Radio {
 type Air = Map<string, { answer: (challenge: Buffer, hello: Buffer) => Buffer; meet: (handle: string) => void; scanning: boolean }>;
 
 /** Radios that hear each other in memory, for tests: each in the same air is nearby every other. */
-export function fakeRadio(air: Air, handle = randomBytes(6).toString("hex")): Radio & { handle: string; scanning(): boolean } {
+export function fakeRadio(air: Air, handle = randomBytes(6).toString("hex")): Radio & { handle: string; scanning(): boolean; set(state: BluetoothState): void } {
   const listeners = new Set<(handle: string) => void>();
+  const stateListeners = new Set<(state: BluetoothState) => void>();
+  let state: BluetoothState = "on";
+  const set = (s: BluetoothState) => {
+    state = s;
+    for (const l of stateListeners) l(s);
+  };
   const me = { answer: (_c: Buffer, _h: Buffer) => NOTHING, meet: (h: string) => listeners.forEach((l) => l(h)), scanning: false };
   air.set(handle, me);
   return {
     handle,
     scanning: () => me.scanning,
-    state: () => "on",
+    state: () => state,
+    set,
+    onState(listener) {
+      stateListeners.add(listener);
+      return () => stateListeners.delete(listener);
+    },
+    turnOn: () => set("on"),
     scan(on) {
       const started = on && !me.scanning;
       me.scanning = on;

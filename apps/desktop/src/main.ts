@@ -912,7 +912,7 @@ async function showQr() {
 function openLinks(contents: Electron.WebContents) {
   contents.setWindowOpenHandler(({ url }) => {
     if (isLanDropAddress(url)) openOtherLanDrop(url);
-    else if (/^https?:/.test(url) || url.startsWith(LOCAL_NETWORK_SETTINGS)) void shell.openExternal(url);
+    else if (/^https?:/.test(url) || SETTINGS_PAGES.includes(url)) void shell.openExternal(url);
     return { action: "deny" };
   });
   // Nor may a page take the window itself anywhere but its own LANDrop: a public site would look like
@@ -927,8 +927,15 @@ function openLinks(contents: Electron.WebContents) {
   contents.on("will-redirect", (event) => stayHome(event, event.url));
 }
 
-/** System Settings → Privacy & Security → Local Network, which the Devices tab links to when access is off. */
-const LOCAL_NETWORK_SETTINGS = "x-apple.systempreferences:com.apple.preference.security?Privacy_LocalNetwork";
+/**
+ * The System Settings pages the Devices tab links to: Local Network access, Bluetooth access, and Bluetooth itself.
+ * Only these: a page can't open any other app through the window.
+ */
+const SETTINGS_PAGES = [
+  "x-apple.systempreferences:com.apple.preference.security?Privacy_LocalNetwork",
+  "x-apple.systempreferences:com.apple.preference.security?Privacy_Bluetooth",
+  "x-apple.systempreferences:com.apple.BluetoothSettings",
+];
 
 function sameOrigin(a: string, b: string): boolean {
   try {

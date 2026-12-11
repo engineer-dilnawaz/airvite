@@ -36,6 +36,8 @@ import {
   type RenameNetworkDeviceRequest,
   type NetworkDevice,
   type ServerEvent,
+  type BluetoothOnResponse,
+  type BluetoothState,
 } from "@landrop/protocol";
 import { ChatList, type ChatKind, type ChatSummary } from "./chat-list";
 import { parseJson } from "./json-viewer";
@@ -164,6 +166,8 @@ interface State {
   isHost: boolean;
   /** This laptop's own name for itself (e.g. "Sara’s MacBook Pro"), offered when its window is first named. */
   suggestedName?: string;
+  /** This laptop's Bluetooth, in its own window: the Devices tab asks for what it needs. */
+  bluetooth?: BluetoothState;
   /** Files the host has looked at so far while measuring its storage. */
   storageScanned?: number;
   /** The host machine is on a VPN: devices may stop finding each other while it is. */
@@ -318,6 +322,7 @@ function reducer(state: State, action: Action): State {
         token: e.token,
         isHost: e.isHost,
         suggestedName: e.suggestedName,
+        bluetooth: e.bluetooth,
         // A host from before this was sent says nothing, which is the same as no VPN.
         vpn: e.vpn ?? false,
         online: e.online,
@@ -364,6 +369,8 @@ function reducer(state: State, action: Action): State {
     case "network:changed":
       // Handled where the Devices list is fetched.
       return state;
+    case "bluetooth":
+      return { ...state, bluetooth: e.state };
     case "device:updated":
       // The host sends the whole device, so a removed photo really is gone.
       return { ...state, devices: { ...state.devices, [e.device.id]: e.device } };
@@ -1946,6 +1953,13 @@ export default function LanDrop() {
               scanning={scanned !== `${networkScan}:${networkChanged}`}
               networkAddresses={fetchNetworkAddresses}
               localNetworkBlocked={state.isHost && localNetworkBlocked}
+              bluetooth={state.isHost ? state.bluetooth : undefined}
+              onBluetoothOn={() =>
+                void api<BluetoothOnResponse>(routes.bluetoothOn, "POST").then(
+                  (r) => r.openSettings && window.open(r.openSettings),
+                  (err: Error) => dispatch({ type: "notice", notice: err.message }),
+                )
+              }
               onMerge={
                 state.isHost
                   ? (deviceIds) =>

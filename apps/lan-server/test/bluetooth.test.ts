@@ -1,10 +1,10 @@
-import { routes, type PeersReport } from "@landrop/protocol";
+import { routes, type BluetoothOnResponse, type PeersReport } from "@landrop/protocol";
 import { randomBytes } from "node:crypto";
 import { afterEach, describe, expect, it } from "vitest";
 import { fakeRadio } from "../src/bluetooth.js";
 import { fakeDiscovery } from "../src/discovery.js";
 import { bluetoothHint, sharedKey } from "../src/pair-crypto.js";
-import { laptop, type Laptop } from "./peers.js";
+import { connect, laptop, type Laptop } from "./peers.js";
 
 const open: Laptop[] = [];
 afterEach(async () => {
@@ -95,5 +95,27 @@ describe("Bluetooth", () => {
     // Once John is unpaired, not even that.
     me.contacts.unpair(john.id);
     expect((await eve.exchange(mine.handle, (c) => Buffer.concat([Buffer.from([1]), bluetoothHint(key, c)]))).length).toBe(0);
+  });
+
+  it("tells its own window whether it can look, as that changes, so Devices can ask for what's missing", async () => {
+    const radio = fakeRadio(fakeRadio.air());
+    radio.set("off");
+    const me = await laptop(fakeDiscovery.bus(), "Sayyam's Mac", undefined, "office", { bluetooth: radio });
+    open.push(me);
+    const tab = await connect(me.base, "Another tab");
+    expect((await tab.waitFor("session:welcome")).bluetooth).toBe("off");
+    tab.close();
+    radio.set("denied");
+    expect((await me.window.waitFor("bluetooth", (e) => e.state === "denied")).state).toBe("denied");
+    // Turning it on: a Mac can't from an app, so it names the settings page; elsewhere it's turned on here.
+    radio.set("off");
+    const res = (await (await me.window.api("POST", routes.bluetoothOn)).json()) as BluetoothOnResponse;
+    if (process.platform === "darwin") {
+      expect(res.openSettings).toMatch(/^x-apple\.systempreferences:/);
+      expect(radio.state()).toBe("off");
+    } else {
+      expect(res.openSettings).toBeUndefined();
+      expect(radio.state()).toBe("on");
+    }
   });
 });

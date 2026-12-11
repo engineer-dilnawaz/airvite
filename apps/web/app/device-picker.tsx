@@ -1,7 +1,7 @@
 "use client";
 
 import { EmptyState } from "./empty-state";
-import type { KnownDevice, NetworkDevice, NetworkDeviceKind } from "@landrop/protocol";
+import type { BluetoothState, KnownDevice, NetworkDevice, NetworkDeviceKind } from "@landrop/protocol";
 import { ChatAvatar } from "./chat-list";
 import { useEffect, useState, type ReactNode } from "react";
 import { shareableLinks } from "./join-dialog";
@@ -34,6 +34,8 @@ export function DevicePicker({
   onUnpair,
   onRescan,
   localNetworkBlocked,
+  bluetooth,
+  onBluetoothOn,
   scanning,
   onMerge,
   onRenameNetwork,
@@ -57,6 +59,9 @@ export function DevicePicker({
   onRescan: () => void;
   /** Only on the host's own window: it alone can change the setting. */
   localNetworkBlocked?: boolean;
+  /** Only on the host's own window, where it has Bluetooth: asks for what it needs to find paired devices nearby. */
+  bluetooth?: BluetoothState;
+  onBluetoothOn?: () => void;
   /** Only on the host's own window: marks devices as one when LANDrop can't tell on its own. */
   onMerge?: (deviceIds: string[]) => Promise<void>;
   /** Only on the host's own window: names something on the Wi-Fi; an empty name clears it. */
@@ -104,6 +109,7 @@ export function DevicePicker({
 
       <div className="flex-1 overflow-y-auto">
         {localNetworkBlocked && <LocalNetworkNote />}
+        {onBluetoothOn && (bluetooth === "denied" || bluetooth === "off") && <BluetoothNote state={bluetooth} onTurnOn={onBluetoothOn} />}
         {tab === "landrop" ? (
           <>
             <JoinWithLink onOpen={onJoinWithLink} />
@@ -362,6 +368,29 @@ function LocalNetworkNote() {
         className="mt-2.5 rounded-lg bg-banner-ink px-3 py-1.5 text-[13.5px] font-medium text-banner transition-[filter] hover:brightness-110 active:scale-95"
       >
         Open Settings
+      </button>
+    </div>
+  );
+}
+
+/**
+ * Bluetooth finds paired devices nearby where the Wi-Fi hides them. While it isn't allowed (a Mac's Privacy
+ * settings), or it's off, this says what it's for and leads to the one click that fixes it.
+ */
+function BluetoothNote({ state, onTurnOn }: { state: "denied" | "off"; onTurnOn: () => void }) {
+  return (
+    <div className="mx-3 mt-3 rounded-2xl bg-banner px-4 py-3 text-banner-ink">
+      <p className="text-[14.5px] font-medium">{state === "denied" ? "Find your devices on any Wi-Fi" : "Bluetooth is off"}</p>
+      <p className="mt-0.5 text-[13.5px]">
+        {state === "denied"
+          ? "Turn LANDrop on in Bluetooth settings, and it finds the devices you've paired with when they're close by, even where the Wi-Fi hides them."
+          : "Turn it on, and LANDrop finds the devices you've paired with when they're close by, even where the Wi-Fi hides them."}
+      </p>
+      <button
+        onClick={() => (state === "denied" ? window.open("x-apple.systempreferences:com.apple.preference.security?Privacy_Bluetooth") : onTurnOn())}
+        className="mt-2.5 rounded-lg bg-banner-ink px-3 py-1.5 text-[13.5px] font-medium text-banner transition-[filter] hover:brightness-110 active:scale-95"
+      >
+        {state === "denied" ? "Open Settings" : "Turn on"}
       </button>
     </div>
   );

@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
-import { hostname, networkInterfaces, type NetworkInterfaceInfo } from "node:os";
+import { hostname, networkInterfaces, platform, type NetworkInterfaceInfo } from "node:os";
 import type { Socket } from "node:net";
 import { PassThrough, Readable } from "node:stream";
 import { createGunzip } from "node:zlib";
@@ -24,6 +24,7 @@ import {
   HistoryAskRequestSchema,
   HistoryAnswerRequestSchema,
   PROTOCOL_VERSION,
+  type BluetoothOnResponse,
   type PeersReport,
   SubmitChecksumRequestSchema,
   UpdateChatMetaRequestSchema,
@@ -573,6 +574,14 @@ export async function buildApp({
     windowSession(request);
     return { pairedHistory: paired!.contacts.pairedHistory(), pairMode: paired!.contacts.pairMode() };
   });
+  app.post(routes.bluetoothOn, async (request): Promise<BluetoothOnResponse> => {
+    windowSession(request);
+    if (!paired?.bluetooth) throw new HttpError(404, "This computer has no Bluetooth helper");
+    // A Mac doesn't let an app turn Bluetooth on: its settings page does it in one click.
+    if (platform() === "darwin") return { openSettings: MAC_BLUETOOTH_SETTINGS };
+    paired.bluetooth.turnOn();
+    return {};
+  });
   app.put(routes.pairedSettings, async (request) => {
     windowSession(request);
     const { pairedHistory, pairMode } = parse(PairedSettingsSchema.partial(), request.body);
@@ -618,6 +627,9 @@ export async function buildApp({
   }
   if (paired && peers) {
     let closed = false;
+    // The window's Devices tab asks for what Bluetooth needs, as it changes.
+    const stopState = paired.bluetooth?.onState((state) => tellWindow({ type: "bluetooth", state }));
+    app.addHook("onClose", async () => stopState?.());
     if (paired.bluetooth)
       nearby = bluetoothFinder({
         radio: paired.bluetooth,
@@ -841,6 +853,7 @@ export async function buildApp({
             notifications: session.background ? [] : store.notificationsFor(session.device.id),
             ...(session.host && !session.background && takeResetNote?.() && { reset: true as const }),
             ...(session.host && suggestedName && { suggestedName }),
+            ...(session.host && paired?.bluetooth && { bluetooth: paired.bluetooth.state() }),
           });
           if (session.background) return;
           if (isHost(request.socket.remoteAddress)) {
@@ -1614,6 +1627,9 @@ const machineId = (key: string) => createHash("sha256").update(key).digest("hex"
 export function joinUrls(port: number): string[] {
   return orderJoinAddresses(networkInterfaces(), routerAddress()).map((address) => `http://${address}:${port}`);
 }
+
+/** System Settings → Bluetooth, where a Mac's Bluetooth is turned on. */
+const MAC_BLUETOOTH_SETTINGS = "x-apple.systempreferences:com.apple.BluetoothSettings";
 
 /**
  * The VPN tunnel this machine is on, if there is one, by its adapter's name. A Mac keeps utun0–3 up for other
