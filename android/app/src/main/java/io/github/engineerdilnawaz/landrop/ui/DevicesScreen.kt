@@ -385,31 +385,37 @@ private fun Looking() {
 @Composable
 private fun BluetoothCard(node: Node) {
     val state by node.bluetooth.state.collectAsStateWithLifecycle()
+    val blocked by node.discovery.blocked.collectAsStateWithLifecycle()
     val activity = androidx.compose.ui.platform.LocalContext.current as? android.app.Activity
     // Refused for good: asking again shows nothing, so the button opens LANDrop's page in Settings instead.
     var refused by remember { mutableStateOf(false) }
     // Back from Settings (or Bluetooth's own toggle): whatever changed there shows at once.
     androidx.lifecycle.compose.LifecycleResumeEffect(Unit) {
-        node.bluetooth.start()
+        node.nearbyAllowed()
         onPauseOrDispose {}
     }
     val turnOn = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { node.bluetooth.start() }
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { granted ->
-        node.bluetooth.start()
-        node.announce()
+        node.nearbyAllowed()
         if (granted.values.all { it }) {
             if (node.bluetooth.state.value == Bluetooth.State.Off) turnOn.launch(android.content.Intent(android.bluetooth.BluetoothAdapter.ACTION_REQUEST_ENABLE))
         } else {
             refused = activity != null && Bluetooth.PERMISSIONS.none { activity.shouldShowRequestPermissionRationale(it) }
         }
     }
-    val (title, body, action) = when (state) {
-        Bluetooth.State.NotAllowed -> Triple(
+    val (title, body, action) = when {
+        // Worse than Bluetooth alone: nothing on the Wi-Fi is found either.
+        blocked -> Triple(
+            "LANDrop can't find devices on this Wi-Fi",
+            "Android needs Nearby devices for LANDrop to find the devices on your Wi-Fi, and the ones you've paired with over Bluetooth. It's never used to tell where you are.",
+            if (refused) "Open settings" else "Allow",
+        )
+        state == Bluetooth.State.NotAllowed -> Triple(
             "Find your devices on any Wi-Fi",
             "Allow Nearby devices, and LANDrop finds the devices you've paired with when they're close by, even where the Wi-Fi hides them. It's never used to tell where you are.",
             if (refused) "Open settings" else "Allow",
         )
-        Bluetooth.State.Off -> Triple(
+        state == Bluetooth.State.Off -> Triple(
             "Bluetooth is off",
             "Turn it on, and LANDrop finds the devices you've paired with when they're close by, even where the Wi-Fi hides them.",
             "Turn on",
@@ -432,7 +438,7 @@ private fun BluetoothCard(node: Node) {
             action,
             Modifier.clip(Squircle(16.dp)).background(colors.bannerInk).clickable {
                 when {
-                    state == Bluetooth.State.Off -> turnOn.launch(android.content.Intent(android.bluetooth.BluetoothAdapter.ACTION_REQUEST_ENABLE))
+                    !blocked && state == Bluetooth.State.Off -> turnOn.launch(android.content.Intent(android.bluetooth.BluetoothAdapter.ACTION_REQUEST_ENABLE))
                     refused -> activity?.startActivity(android.content.Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", activity.packageName, null)))
                     else -> ask.launch(Bluetooth.PERMISSIONS)
                 }

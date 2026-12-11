@@ -156,6 +156,14 @@ class Node(private val context: Context, private val notify: Notifier) {
         }
     }
 
+    /** "Nearby devices" was just allowed (or may have been, in Settings): Bluetooth, and Bonjour if it was blocked. */
+    fun nearbyAllowed() = scope.launch {
+        bluetooth.start()
+        discovery.start()
+        // Its Bluetooth name may now be readable too: what this phone is called if no name was set in LANDrop.
+        announce()
+    }
+
     fun announce() {
         if (_port.value > 0) discovery.announce(store.identity.id, selfName(), _port.value, photoVersion())
     }

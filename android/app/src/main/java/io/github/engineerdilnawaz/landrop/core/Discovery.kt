@@ -30,6 +30,13 @@ class Discovery(context: Context) {
     /** Which id each Bonjour service name stands for, so a lost service can be dropped by id. */
     private val ids = java.util.concurrent.ConcurrentHashMap<String, String>()
     private val watching = java.util.concurrent.ConcurrentHashMap<String, NsdManager.ServiceInfoCallback>()
+    private val _blocked = MutableStateFlow(false)
+    /**
+     * Android won't let LANDrop use the Wi-Fi's local network: on Android 17 that's part of "Nearby devices", so
+     * turning that off in Settings stops Bonjour too. Nothing is found or announced until it's allowed again.
+     */
+    val blocked: StateFlow<Boolean> = _blocked
+    private var browsingOn = false
 
     /** Announcing again with something new replaces the last announcement. */
     @Synchronized
@@ -39,6 +46,7 @@ class Discovery(context: Context) {
         announced = key
         mine = id
         registered?.let { runCatching { nsd.unregisterService(it) } }
+        registered = null
         val info = NsdServiceInfo().apply {
             // Unique on the Wi-Fi by its id; the person's name travels in TXT.
             serviceName = "LANDrop ${id.take(12)}"
@@ -53,16 +61,37 @@ class Discovery(context: Context) {
             // When it changes, the others fetch the photo again.
             photo?.let { setAttribute("a", it.toString()) }
         }
-        registered = object : NsdManager.RegistrationListener {
+        val listener = object : NsdManager.RegistrationListener {
             override fun onServiceRegistered(info: NsdServiceInfo) {}
             override fun onRegistrationFailed(info: NsdServiceInfo, code: Int) = Log.w(TAG, "announce failed: $code").let {}
             override fun onServiceUnregistered(info: NsdServiceInfo) {}
             override fun onUnregistrationFailed(info: NsdServiceInfo, code: Int) {}
-        }.also { nsd.registerService(info, NsdManager.PROTOCOL_DNS_SD, it) }
+        }
+        if (!allowedTo { nsd.registerService(info, NsdManager.PROTOCOL_DNS_SD, listener) }) {
+            // Announced again once it's allowed.
+            announced = null
+            return
+        }
+        registered = listener
+    }
+
+    /** Runs one Bonjour call; false, and marked blocked, when Android won't allow the local network. */
+    private fun allowedTo(call: () -> Unit): Boolean = try {
+        call()
+        _blocked.value = false
+        true
+    } catch (e: SecurityException) {
+        Log.w(TAG, "local network not allowed: ${e.message}")
+        _blocked.value = true
+        false
     }
 
     private val browsing = object : NsdManager.DiscoveryListener {
-        override fun onStartDiscoveryFailed(type: String, code: Int) = Log.w(TAG, "browse failed: $code").let {}
+        override fun onStartDiscoveryFailed(type: String, code: Int) {
+            Log.w(TAG, "browse failed: $code")
+            // Tried again when "Nearby devices" is allowed: on Android 17 its refusal arrives here, not as an exception.
+            synchronized(this@Discovery) { browsingOn = false }
+        }
         override fun onStopDiscoveryFailed(type: String, code: Int) {}
         override fun onDiscoveryStarted(type: String) {}
         override fun onDiscoveryStopped(type: String) {}
@@ -70,7 +99,12 @@ class Discovery(context: Context) {
         override fun onServiceLost(info: NsdServiceInfo) = lost(info.serviceName)
     }
 
-    fun start() = nsd.discoverServices(TYPE, NsdManager.PROTOCOL_DNS_SD, browsing)
+    /** Starts listening, and again once the local network is allowed after being blocked. */
+    @Synchronized
+    fun start() {
+        if (browsingOn) return
+        browsingOn = allowedTo { nsd.discoverServices(TYPE, NsdManager.PROTOCOL_DNS_SD, browsing) }
+    }
 
     /** Takes in a resolved service: its TXT says who it is, its address where. */
     private fun heard(info: NsdServiceInfo) {
@@ -103,16 +137,19 @@ class Discovery(context: Context) {
                 override fun onServiceInfoCallbackUnregistered() {}
             }
             watching[info.serviceName] = callback
-            nsd.registerServiceInfoCallback(info, executor, callback)
+            if (!allowedTo { nsd.registerServiceInfoCallback(info, executor, callback) }) watching.remove(info.serviceName)
         } else {
             // Before Android 14 one resolve runs at a time.
             executor.execute {
                 val done = java.util.concurrent.CountDownLatch(1)
-                @Suppress("DEPRECATION")
-                nsd.resolveService(info, object : NsdManager.ResolveListener {
-                    override fun onResolveFailed(info: NsdServiceInfo, code: Int) = done.countDown()
-                    override fun onServiceResolved(info: NsdServiceInfo) = heard(info).also { done.countDown() }
-                })
+                val asked = allowedTo {
+                    @Suppress("DEPRECATION")
+                    nsd.resolveService(info, object : NsdManager.ResolveListener {
+                        override fun onResolveFailed(info: NsdServiceInfo, code: Int) = done.countDown()
+                        override fun onServiceResolved(info: NsdServiceInfo) = heard(info).also { done.countDown() }
+                    })
+                }
+                if (!asked) return@execute
                 done.await(5, java.util.concurrent.TimeUnit.SECONDS)
             }
         }

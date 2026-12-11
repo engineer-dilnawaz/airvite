@@ -298,9 +298,14 @@ class Bluetooth(
         /** A nearby device that didn't lead to one being looked for isn't asked again for this long. */
         const val RETRY_MS = 120_000L
         private const val MAX_VALUE = 512
-        /** "Nearby devices", on Android 12 and later. */
-        val PERMISSIONS = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S)
-            arrayOf(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_ADVERTISE, Manifest.permission.BLUETOOTH_CONNECT)
-        else emptyArray()
+        /**
+         * "Nearby devices", on Android 12 and later. On Android 17 the local network is part of it too: asked with
+         * the rest, so allowing it again also lets LANDrop find devices on the Wi-Fi.
+         */
+        val PERMISSIONS = when {
+            Build.VERSION.SDK_INT >= 37 -> arrayOf(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_ADVERTISE, Manifest.permission.BLUETOOTH_CONNECT, "android.permission.ACCESS_LOCAL_NETWORK")
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> arrayOf(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_ADVERTISE, Manifest.permission.BLUETOOTH_CONNECT)
+            else -> emptyArray()
+        }
     }
 }
