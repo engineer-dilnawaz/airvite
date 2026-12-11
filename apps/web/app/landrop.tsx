@@ -877,6 +877,9 @@ export default function LanDrop() {
           };
           const naming = askForName.current;
           askForName.current = false;
+          // A laptop named before it could ask the computer is still called by the browser's guess ("Mac · Chrome"):
+          // it becomes the computer's own name, which the other laptops then see too. A name someone chose stays.
+          if (!naming && event.isHost && event.suggestedName && event.self.name === guessDeviceName(navigator.userAgent, navigator.maxTouchPoints)) rename(event.suggestedName);
           // Back from LANDrop's website with Face ID's answer: keep the new passkey, or become the device it restores.
           const answer = arrivalRef.current?.passkey;
           if (answer) {

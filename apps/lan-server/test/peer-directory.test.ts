@@ -252,6 +252,25 @@ describe("paired laptops through the directory", () => {
     tab.close();
   });
 
+  it("calls John by his new name once he renames his laptop, in his chat and after a restart", async () => {
+    // Without this, a paired laptop keeps the name it had when paired forever, e.g. "Mac · Chrome".
+    const me = await laptop(fakeDiscovery.bus(), "Sayyam's Mac");
+    const john = await laptop(fakeDiscovery.bus(), "Mac · Chrome");
+    open.push(john);
+    pairDirectly(me, john);
+    me.discovery.seen({ id: john.id, name: "John’s MacBook Pro", url: john.base, v: PROTOCOL_VERSION });
+    const renamed = (e: ServerEvent) => e.type === "device:updated" && e.device.id === john.id && e.device.name === "John’s MacBook Pro";
+    const end = Date.now() + 2000;
+    while (!me.window.events.some(renamed) && Date.now() < end) await new Promise((r) => setTimeout(r, 25));
+    expect(me.window.events.some(renamed)).toBe(true);
+    const myDir = me.dataDir;
+    await me.close();
+    const again = await laptop(fakeDiscovery.bus(), "Sayyam's Mac", myDir);
+    open.push(again);
+    const welcome = await (await connect(again.base, "Another tab")).waitFor("session:welcome");
+    expect(welcome.directory.find((d) => d.id === john.id)?.name).toBe("John’s MacBook Pro");
+  });
+
   it("shows the directory to this computer's own window only", async () => {
     const me = await laptop(fakeDiscovery.bus(), "Sayyam's Mac");
     open.push(me);

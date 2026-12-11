@@ -371,7 +371,7 @@ export async function buildApp({
   /** The computer's own name, read once at start, to offer its window when it's first named. */
   let suggestedName: string | undefined;
   void computerName().then((name) => (suggestedName = name));
-  const selfName = () => [...sessions.values()].find((s) => s.host)?.device.name ?? hostname().replace(/\.local$/, "");
+  const selfName = () => [...sessions.values()].find((s) => s.host)?.device.name ?? suggestedName ?? hostname().replace(/\.local$/, "");
   const port = () => (app.server.address() as { port: number }).port;
   const listed = (d: PairedDevice): KnownDevice => {
     const peer = peers?.get(d.id);
@@ -596,11 +596,15 @@ export async function buildApp({
     if (back && now.url) void catchUpLounge(now.url);
     // Bonjour still lists one that left without a goodbye: back just as it was, it would announce nothing new.
     if (wasHere && !here) paired!.discovery.forget(id);
-    const device = paired!.contacts.byId(id);
-    if (!device) return;
+    const found = paired!.contacts.byId(id);
+    if (!found) return;
     if (back) pairedChat?.reachable(id);
-    // "Here" or "Away" under its name follows the directory. So does its photo.
-    if (wasHere !== here || was?.a !== now.a || was?.f !== now.f) tellWindow({ type: "device:updated", device: listed(device) });
+    // A paired laptop renamed is called by its new name here too, in its chat and in Devices.
+    const renamed = !!now.name && found.name !== now.name;
+    if (renamed) paired!.contacts.rename(id, now.name);
+    const device = renamed ? { ...found, name: now.name } : found;
+    // "Here" or "Away" under its name follows the directory. So do its name and photo.
+    if (renamed || wasHere !== here || was?.a !== now.a || was?.f !== now.f) tellWindow({ type: "device:updated", device: listed(device) });
   }
   if (paired && peers) {
     let closed = false;
