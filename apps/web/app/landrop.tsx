@@ -189,6 +189,8 @@ interface State {
   notifications: AppNotification[];
   /** Pairings in progress on this laptop, by request id: ones it asked for, and ones asked of it. */
   pairings: Record<string, Pairing>;
+  /** The last pairing to finish here, so the side that accepted it can open the new chat. */
+  justPaired?: { requestId: string; deviceId: string };
   /** Paired laptops asking for this laptop's copy of the chat, waiting for Allow or Decline. */
   historyAsks: { requestId: string; deviceId: string; total: number; bytes: number }[];
   /** Histories coming back from paired laptops, by chat. */
@@ -438,7 +440,15 @@ function reducer(state: State, action: Action): State {
     case "pair:done": {
       const pairings = { ...state.pairings };
       delete pairings[e.requestId];
-      return { ...state, pairings, devices: { ...state.devices, [e.device.id]: e.device }, notice: `Paired with ${e.device.name}`, noticeAt: undefined, noticeDone: true };
+      return {
+        ...state,
+        pairings,
+        justPaired: { requestId: e.requestId, deviceId: e.device.id },
+        devices: { ...state.devices, [e.device.id]: e.device },
+        notice: `Paired with ${e.device.name}`,
+        noticeAt: undefined,
+        noticeDone: true,
+      };
     }
     case "pair:failed": {
       const { [e.requestId]: failed, ...pairings } = state.pairings;
@@ -1832,6 +1842,13 @@ export default function LanDrop() {
   const [laterPairings, setLaterPairings] = useState<ReadonlySet<string>>(new Set());
   // One pairing at a time on screen: a request that comes while I'm pairing someone waits for that to finish (it's in
   // Notifications meanwhile), and requests from two laptops come one after the other.
+  // A request accepted here opens the new chat once it's done, as the side that asked does.
+  const accepted = useRef(new Set<string>());
+  useEffect(() => {
+    const done = state.justPaired;
+    if (done && accepted.current.delete(done.requestId)) openChat(pairChatId(done.deviceId));
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- openChat is a new function each render; runs once per pairing done
+  }, [state.justPaired]);
   const incomingPairing = pairingWith ? undefined : Object.values(state.pairings).find((p) => !p.asker && !laterPairings.has(p.requestId));
   function reopenPairing(requestId: string) {
     if (!state.pairings[requestId]) return dispatch({ type: "notice", notice: "That request to pair has ended." });
@@ -2347,7 +2364,8 @@ export default function LanDrop() {
             key={incomingPairing.requestId}
             pairing={incomingPairing}
             onAllow={(allow) => {
-              if (!allow) dispatch({ type: "pairing", requestId: incomingPairing.requestId });
+              if (allow) accepted.current.add(incomingPairing.requestId);
+              else dispatch({ type: "pairing", requestId: incomingPairing.requestId });
               void answerPair(incomingPairing.requestId, { allow }, allow ? { allowed: true } : undefined);
             }}
             onMatch={(match) => void answerPair(incomingPairing.requestId, { match }, match ? { confirmed: true } : undefined)}

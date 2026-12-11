@@ -5,7 +5,7 @@ import { PROTOCOL_VERSION, routes, type PeersReport, type ServerEvent } from "@l
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ContactsStore } from "../src/contacts.js";
 import { fakeDiscovery } from "../src/discovery.js";
-import { checkFailed, heard, ordered, PEER_GRACE_MS, PeerDirectory, reached, REACHING_SHOWN_AFTER_MS, shown, trying, type Peer } from "../src/peers.js";
+import { checkFailed, heard, ordered, PEER_GRACE_MS, PeerDirectory, reached, REACHING_SHOWN_AFTER_MS, RETRY_AWAY_MS, shown, trying, type Peer } from "../src/peers.js";
 import { connect, laptop, pairDirectly, TEST_GRACE_MS, type Laptop } from "./peers.js";
 
 const HOME = "http://192.168.1.20:4000";
@@ -71,6 +71,34 @@ describe("when a peer is here, reaching or away", () => {
   });
 });
 
+// Phase 1: what worked on this Wi-Fi goes first. Back home, home's address is tried before the office's, even though
+// the office's worked more recently, and it's home's that has to fail before the peer is away here.
+describe("remembered addresses on each Wi-Fi", () => {
+  const travelled = (): Peer => ({
+    ...john(),
+    routes: [
+      { url: HOME, network: "home", source: "bonjour", seenAt: 0, workedAt: 0 },
+      { url: OFFICE, network: "office", source: "bonjour", seenAt: 5000, workedAt: 5000 },
+    ],
+  });
+
+  it("puts the address found on this Wi-Fi first, whatever worked last elsewhere", () => {
+    expect(ordered(travelled().routes, "home")[0]!.url).toBe(HOME);
+    expect(ordered(travelled().routes, "office")[0]!.url).toBe(OFFICE);
+  });
+
+  it("is away only when this Wi-Fi's address fails, not another's", () => {
+    const quiet = PEER_GRACE_MS * 2;
+    expect(checkFailed(travelled(), OFFICE, "no answer", quiet, { network: "home" }).state).toBe("here");
+    expect(checkFailed(travelled(), HOME, "no answer", quiet, { network: "home" }).state).toBe("away");
+  });
+
+  it("marks only this Wi-Fi's route as working when the same address is known on two", () => {
+    const both: Peer = { ...john(), routes: [{ url: HOME, network: "home", source: "bonjour", seenAt: 0 }, { url: HOME, network: "office", source: "bonjour", seenAt: 0 }] };
+    expect(reached(both, HOME, 9000, "home").routes.map((r) => r.workedAt)).toEqual([9000, undefined]);
+  });
+});
+
 describe("the peer directory", () => {
   const stores: ContactsStore[] = [];
   afterEach(() => {
@@ -110,6 +138,61 @@ describe("the peer directory", () => {
     expect(directory.state("j".repeat(32))).toBe("away");
     expect(directory.get("j".repeat(32))!.routes.map((r) => r.url)).toEqual([HOME]);
     directory.close();
+  });
+
+  // Bonjour can be blocked: one that's away is tried again where it was on this Wi-Fi, waiting longer each time, and
+  // without ever showing "reaching", since nobody asked for it.
+  it("tries one that's away again at its address on this Wi-Fi, less often each time, and finds it back", async () => {
+    vi.useFakeTimers();
+    let answering = false;
+    const probes: number[] = [];
+    const store = await contacts();
+    const before = new PeerDirectory({ contacts: store, network: "home", onChange: () => {}, probe: async () => true });
+    before.worked("j".repeat(32), HOME, "bonjour", "John");
+    before.close();
+    const directory = new PeerDirectory({
+      contacts: store,
+      network: "home",
+      onChange: () => {},
+      probe: async () => {
+        probes.push(Date.now());
+        // A real try takes a while to give up: long enough that "reaching" would show, were it shown.
+        await new Promise((r) => setTimeout(r, 1500));
+        return answering || "no answer";
+      },
+    });
+    const id = "j".repeat(32);
+    directory.reconnect();
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(directory.state(id)).toBe("away");
+    probes.length = 0;
+    await vi.advanceTimersByTimeAsync(RETRY_AWAY_MS[0]! + 1000);
+    expect(probes).toHaveLength(1);
+    expect(directory.state(id)).toBe("away");
+    await vi.advanceTimersByTimeAsync(500);
+    // The second wait is longer than the first.
+    await vi.advanceTimersByTimeAsync(RETRY_AWAY_MS[0]!);
+    expect(probes).toHaveLength(1);
+    answering = true;
+    await vi.advanceTimersByTimeAsync(RETRY_AWAY_MS[1]! - RETRY_AWAY_MS[0]! + 1500);
+    expect(probes).toHaveLength(2);
+    expect(directory.here(id)).toBe(true);
+    directory.close();
+  });
+
+  it("doesn't keep trying one it has no address for on this Wi-Fi", async () => {
+    vi.useFakeTimers();
+    const store = await contacts();
+    const atHome = new PeerDirectory({ contacts: store, network: "home", onChange: () => {}, probe: async () => true });
+    atHome.worked("j".repeat(32), HOME, "bonjour", "John");
+    atHome.close();
+    const probes: string[] = [];
+    const atWork = new PeerDirectory({ contacts: store, network: "office", onChange: () => {}, probe: async (url) => (probes.push(url), "no answer") });
+    atWork.reconnect();
+    await vi.advanceTimersByTimeAsync(RETRY_AWAY_MS.reduce((a, b) => a + b, 0));
+    // Tried once on arriving, where it was at home, in case it's reachable from here; never again.
+    expect(probes).toEqual([HOME]);
+    atWork.close();
   });
 
   it("keeps peers and their routes for the next start, away until they're reached again", async () => {

@@ -12,6 +12,11 @@ export const REACHING_SHOWN_AFTER_MS = 1_000;
 const PROBE_TIMEOUT_MS = 1_500;
 /** A check tries this many of a peer's best routes at once. */
 const ROUTES_TRIED = 3;
+/**
+ * A peer that's away is tried again at its remembered addresses on this Wi-Fi, quietly, waiting longer each time:
+ * it may be back with nothing to say it is (Bonjour blocked, nothing waiting to send). One request each time, at most.
+ */
+export const RETRY_AWAY_MS = [15_000, 30_000, 60_000, 120_000, 300_000];
 
 /** A peer in the directory: what's kept across restarts, and whether it can be reached now. */
 export interface Peer extends StoredPeer {
@@ -24,14 +29,19 @@ export interface Peer extends StoredPeer {
 
 // ---------- The rules, apart from any clock or network, so they can be tested as they are ----------
 
-/** Best first: the last to work, then the last heard of. A route that went quiet is never removed, only ranked lower. */
-export function ordered(routes: PeerRoute[]): PeerRoute[] {
-  return [...routes].sort((a, b) => (b.workedAt ?? 0) - (a.workedAt ?? 0) || b.seenAt - a.seenAt);
+/**
+ * Best first: those found on `network` (the Wi-Fi this laptop is on now) before any other, then the last to work,
+ * then the last heard of. Back home, home's address goes first, not the office's that worked an hour ago. A route
+ * that went quiet is never removed, only ranked lower.
+ */
+export function ordered(routes: PeerRoute[], network?: string): PeerRoute[] {
+  const here = (r: PeerRoute) => Number(r.network === network);
+  return [...routes].sort((a, b) => here(b) - here(a) || (b.workedAt ?? 0) - (a.workedAt ?? 0) || b.seenAt - a.seenAt);
 }
 
-/** The route a failed check must fail at before the peer can be away: the last that worked, else the best there is. */
-export function lastKnownGood(peer: Peer): PeerRoute | undefined {
-  return ordered(peer.routes)[0];
+/** The route a failed check must fail at before the peer can be away: the best one on this Wi-Fi, as ordered. */
+export function lastKnownGood(peer: Peer, network?: string): PeerRoute | undefined {
+  return ordered(peer.routes, network)[0];
 }
 
 const moved = (peer: Peer, state: PeerState, now: number): Peer =>
@@ -42,9 +52,9 @@ export function heard(peer: Peer, now: number): Peer {
   return { ...moved(peer, "here", now), lastSeenAt: now };
 }
 
-/** A request to it at `url` worked: here at once, and that route goes to the top. */
-export function reached(peer: Peer, url: string, now: number): Peer {
-  const routes = peer.routes.map((r) => (r.url === url ? { ...r, workedAt: now } : r));
+/** A request to it at `url` worked: here at once, and that route (the one on `network`, when given) goes to the top. */
+export function reached(peer: Peer, url: string, now: number, network?: string): Peer {
+  const routes = peer.routes.map((r) => (r.url === url && (network === undefined || r.network === network) ? { ...r, workedAt: now } : r));
   return { ...heard(peer, now), routes, lastReachedAt: now, lastError: undefined };
 }
 
@@ -61,9 +71,9 @@ export function trying(peer: Peer, now: number, graceMs = PEER_GRACE_MS): Peer {
  * A check failed at `url`. Away only when both hold: it has been silent for the grace period, and the check failed
  * at its last known-good route. Anything less leaves it as it was.
  */
-export function checkFailed(peer: Peer, url: string, reason: string, now: number, graceMs = PEER_GRACE_MS): Peer {
+export function checkFailed(peer: Peer, url: string, reason: string, now: number, { graceMs = PEER_GRACE_MS, network }: { graceMs?: number; network?: string } = {}): Peer {
   const failed = { ...peer, lastError: reason };
-  if (silent(peer, now, graceMs) && lastKnownGood(peer)?.url === url) return moved(failed, "away", now);
+  if (silent(peer, now, graceMs) && lastKnownGood(peer, network)?.url === url) return moved(failed, "away", now);
   if (peer.state === "reaching") return moved(failed, peer.was ?? "away", now);
   return failed;
 }
@@ -107,6 +117,8 @@ export class PeerDirectory {
   private readonly peers = new Map<string, Peer>();
   private readonly timers = new Map<string, NodeJS.Timeout>();
   private readonly checking = new Set<string>();
+  /** Quiet tries made since each away peer was last reached, for how long to wait before the next. */
+  private readonly retries = new Map<string, number>();
   private closed = false;
   private readonly graceMs: number;
   private readonly now: () => number;
@@ -138,7 +150,7 @@ export class PeerDirectory {
   /** Where to reach it now: its best route. */
   url(id: string): string | undefined {
     const peer = this.peers.get(id);
-    return peer && lastKnownGood(peer)?.url;
+    return peer && lastKnownGood(peer, this.options.network)?.url;
   }
 
   /** Those the window shows here, each with where to reach it. */
@@ -179,7 +191,7 @@ export class PeerDirectory {
   /** A request to it at `url` worked (a delivery, a pairing, a scan found it there). */
   worked(id: string, url: string, source: PeerRouteSource, name?: string): void {
     const now = this.now();
-    this.set(reached(this.routed(id, url, source, name, now), url, now));
+    this.set(reached(this.routed(id, url, source, name, now), url, now, this.options.network));
   }
 
   /** A request to it failed. Not a reason to call it away: that takes a check, once the grace period has passed. */
@@ -204,7 +216,7 @@ export class PeerDirectory {
         name: p.name,
         paired: paired(p.id),
         state: shown(p, now),
-        routes: ordered(p.routes),
+        routes: ordered(p.routes, this.options.network),
         ...(p.lastSeenAt && { lastSeenAt: p.lastSeenAt }),
         ...(p.lastReachedAt && { lastReachedAt: p.lastReachedAt }),
         ...(p.lastError && { lastError: p.lastError }),
@@ -218,18 +230,24 @@ export class PeerDirectory {
     this.timers.clear();
   }
 
-  /** Checks it at its best routes: here if any answers; away if it has been silent and its last known-good route doesn't. */
-  async check(id: string): Promise<void> {
+  /**
+   * Checks it at its best routes: here if any answers; away if it has been silent and its last known-good route doesn't.
+   * A quiet check (a retry of one that's away) never shows "reaching": nobody asked for it.
+   */
+  async check(id: string, quiet = false): Promise<void> {
     const start = this.peers.get(id);
     if (!start || this.closed || this.checking.has(id)) return;
+    // A retry planned for one that has since come back.
+    if (quiet && start.state !== "away") return;
     const now = this.now();
     // Heard of since this check was planned: not due yet.
     if (start.state === "here" && !silent(start, now, this.graceMs)) return this.checkAt(id, (start.lastSeenAt ?? 0) + this.graceMs);
-    const routes = ordered(start.routes).slice(0, ROUTES_TRIED);
+    const network = this.options.network;
+    const routes = ordered(start.routes, network).slice(0, ROUTES_TRIED);
     if (!routes.length) return;
     this.checking.add(id);
     try {
-      const peer = trying(start, now, this.graceMs);
+      const peer = quiet ? start : trying(start, now, this.graceMs);
       if (peer !== start) {
         this.set(peer);
         // The window is told once "reaching" has lasted long enough to show.
@@ -240,11 +258,22 @@ export class PeerDirectory {
       if (this.closed) return;
       const worked = routes.find((_, i) => answers[i] === true);
       const latest = this.peers.get(id)!;
-      if (worked) this.set(reached(latest, worked.url, this.now()));
-      else this.set(checkFailed(latest, routes[0]!.url, answers[0] as string, this.now(), this.graceMs));
+      // One that answered at an address found on another Wi-Fi is reachable there on this one too.
+      if (worked) this.set(reached(this.routed(id, worked.url, worked.source, undefined, this.now()), worked.url, this.now(), network));
+      else this.set(checkFailed(latest, routes[0]!.url, answers[0] as string, this.now(), { graceMs: this.graceMs, network }));
     } finally {
       this.checking.delete(id);
     }
+    if (this.peers.get(id)?.state === "away") this.retryLater(id);
+  }
+
+  /** Plans the next quiet try of one that's away, if it has an address on this Wi-Fi to try. */
+  private retryLater(id: string): void {
+    const peer = this.peers.get(id);
+    if (!peer?.routes.some((r) => r.network === this.options.network)) return;
+    const tries = this.retries.get(id) ?? 0;
+    this.retries.set(id, tries + 1);
+    this.checkAt(id, this.now() + RETRY_AWAY_MS[Math.min(tries, RETRY_AWAY_MS.length - 1)]!, true);
   }
 
   /** Whether `id` answers at `url`, a route just heard of; the outcome ranks the route. */
@@ -252,7 +281,7 @@ export class PeerDirectory {
     const answer = await this.probe(url, id);
     const peer = this.peers.get(id);
     if (this.closed || !peer) return;
-    if (answer === true) this.set(reached(peer, url, this.now()));
+    if (answer === true) this.set(reached(peer, url, this.now(), this.options.network));
     else this.failed(id, answer);
   }
 
@@ -272,20 +301,22 @@ export class PeerDirectory {
     this.peers.set(peer.id, peer);
     const { state: _state, since: _since, was: _was, ...kept } = peer;
     this.options.contacts.keepPeer(kept);
-    // Away is decided: nothing left to check until something new about it plans another.
+    // Away is decided: nothing left to check until something new about it plans another (or a quiet retry).
     if (peer.state === "away") {
       clearTimeout(this.timers.get(peer.id));
       this.timers.delete(peer.id);
     }
+    // Back: the next time it's away, retries start again from the shortest wait.
+    if (peer.state === "here") this.retries.delete(peer.id);
     this.options.onChange(peer.id);
   }
 
-  private checkAt(id: string, at: number): void {
+  private checkAt(id: string, at: number, quiet = false): void {
     if (this.closed) return;
     clearTimeout(this.timers.get(id));
     const timer = setTimeout(() => {
       this.timers.delete(id);
-      void this.check(id);
+      void this.check(id, quiet);
     }, Math.max(0, at - this.now()));
     timer.unref();
     this.timers.set(id, timer);
