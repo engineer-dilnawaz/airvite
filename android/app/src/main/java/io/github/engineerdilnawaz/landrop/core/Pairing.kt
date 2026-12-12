@@ -226,7 +226,9 @@ class Pairing(
     // ---------- From this phone's screen ----------
 
     /** Asks the device heard as `deviceId` to pair. Throws PeerError with a message for people when it can't. */
-    suspend fun start(deviceId: String, mode: String = store.pairMode()): String {
+    // Always just asks for now: the setting to type or compare a code is hidden (SettingsLook.kt). With it back, the
+    // default is store.pairMode() again.
+    suspend fun start(deviceId: String, mode: String = "ask"): String {
         // That device already asked and its request waits here: open it rather than asking back.
         pairings.values.firstOrNull { it.otherId == deviceId && !it.asker && !it.allowed }?.let {
             show(it, PairView.Stage.Incoming)

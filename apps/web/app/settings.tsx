@@ -1133,7 +1133,9 @@ function ChatLooks({ paired }: { paired?: { settings: PairedSettings; onChange: 
           <LiveTypingSetting />
           <SendingSetting />
           {paired && <PairedHistorySetting value={paired.settings.pairedHistory} onChange={(pairedHistory) => paired.onChange({ pairedHistory })} />}
+          {/* Hidden for now: pairing always just asks (pairing.ts). Restore this to let people choose a code again.
           {paired && <PairModeSetting value={paired.settings.pairMode} onChange={(pairMode) => paired.onChange({ pairMode })} />}
+          */}
         </div>
       ) : (
         <div key="appearance" className="page-in mt-2">

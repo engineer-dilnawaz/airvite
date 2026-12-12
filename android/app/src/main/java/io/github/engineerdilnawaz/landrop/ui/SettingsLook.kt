@@ -183,7 +183,6 @@ private fun ThemePreview(id: String, modifier: Modifier) {
 fun ChatsSettingsPage(node: Node) {
     val live = switchSetting(node, "live_typing", false)
     val upload = switchSetting(node, "upload_small", true)
-    val mode = query(node, "ask") { node.store.pairMode() }
 
     SwitchCard(
         Ico.Chats, colors.accentFill, "Live typing", live,
@@ -197,6 +196,15 @@ fun ChatsSettingsPage(node: Node) {
         else "Everything streams live from this phone: it opens at once, and leaves the chat when this phone goes offline.",
     ) { on -> node.save { setSwitch("upload_small", on) } }
 
+    // Hidden for now: pairing always just asks (Pairing.start). Restore this to let people choose a code again.
+    // PairModeChoice(node)
+}
+
+/** How pairing confirms: just ask, type the code, or compare codes. Hidden for now, kept for when it's back. */
+@Suppress("unused")
+@Composable
+private fun PairModeChoice(node: Node) {
+    val mode = query(node, "ask") { node.store.pairMode() }
     CardSection("Pairing confirms by", "How a new device proves it's the one you meant.") {
         PairChoice(Ico.Send, "Just ask", "The other person accepts, like AirDrop. Check the security code in the chat later if you like.", mode == "ask", Modifier.fillMaxWidth()) {
             node.save { store.setPairMode("ask") }

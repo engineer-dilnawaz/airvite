@@ -359,15 +359,12 @@ describe("pairing two laptops", () => {
 
 // Pair is one tap: the way to confirm comes from Settings, typing the code unless the person chose comparing.
 describe("how a pairing is confirmed", () => {
-  it("only asks, unless Settings says to check a code", async () => {
+  // The setting to check a code is hidden for now, so a saved "compare" from before must not bring a code back.
+  it("only asks, even if a code was picked in Settings before", async () => {
     const { me, john } = await two();
+    await json(me.window.api("PUT", routes.pairedSettings, { pairMode: "compare" }));
     const { requestId } = await json<{ requestId: string }>(me.window.api("POST", routes.pairStart, { deviceId: john.id }));
     expect((await john.window.waitFor("pair:incoming", (e) => e.requestId === requestId)).mode).toBe("ask");
-    await json(me.window.api("POST", routes.pairCancel, { requestId }));
-    await json(me.window.api("PUT", routes.pairedSettings, { pairMode: "compare" }));
-    expect(await json(me.window.api("GET", routes.pairedSettings))).toMatchObject({ pairMode: "compare", pairedHistory: "everywhere" });
-    const again = await json<{ requestId: string }>(me.window.api("POST", routes.pairStart, { deviceId: john.id }));
-    expect((await john.window.waitFor("pair:incoming", (e) => e.requestId === again.requestId)).mode).toBe("compare");
   });
 });
 

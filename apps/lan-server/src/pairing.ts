@@ -268,7 +268,9 @@ export function registerPairing(app: FastifyInstance, ctx: PairingContext) {
 
   app.post(routes.pairStart, async (request) => {
     ctx.windowOnly(request);
-    const { deviceId, mode = ctx.contacts.pairMode() } = parse(PairStartRequestSchema, request.body);
+    // Always just asks for now: the setting to type or compare a code is hidden (settings.tsx). With it back, the
+    // default is ctx.contacts.pairMode() again.
+    const { deviceId, mode = "ask" } = parse(PairStartRequestSchema, request.body);
     // That laptop already asked and its request waits here (put off with Later): open it rather than asking back.
     const waitingHere = [...pairings.values()].find((p) => p.other.id === deviceId && p.role === "asked" && !p.allowed);
     if (waitingHere) {
