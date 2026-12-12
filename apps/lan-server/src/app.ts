@@ -48,6 +48,7 @@ import {
   privateChatId,
   pairChatId,
   isPairedChat,
+  EditMessageRequestSchema,
   routes,
   type Attachment,
   type Device,
@@ -1072,9 +1073,11 @@ export async function buildApp({
   /** Keeps what another LANDrop handed over or had kept; each new one shows here like any Lounge message. */
   function fromLounge(messages: LoungeMessage[]) {
     for (const m of messages) {
+      const known = store.inLounge(m.id);
       const message = store.receiveLounge(m);
       if (!message) continue;
-      tellHostOf({ message }, false);
+      // An edit isn't news to be told of again.
+      if (!known) tellHostOf({ message }, false);
       // On to whoever follows this LANDrop: they may not have been handed it themselves.
       toFollowers(message);
     }
@@ -1149,6 +1152,19 @@ export async function buildApp({
     tellHost(message, request);
     toLounge(message);
     return reply.code(201).send(message);
+  });
+
+  app.patch<{ Params: MessageParams }>(routes.message(":id"), async (request) => {
+    const { text } = parse(EditMessageRequestSchema, request.body);
+    if (pairedChat?.owns(request.params.id)) {
+      const { session, chat } = windowSession(request);
+      return chat.edit(session.device, request.params.id, text);
+    }
+    const { device } = authenticate(request);
+    const edited = store.edit(request.params.id, device.id, text);
+    // The Lounge's other LANDrops take the new words too.
+    toLounge(edited);
+    return edited;
   });
 
   app.delete<{ Params: MessageParams }>(routes.message(":id"), async (request, reply) => {

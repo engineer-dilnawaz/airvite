@@ -100,6 +100,7 @@ import {
   ForwardIcon,
   InfoIcon,
   ReplyIcon,
+  EditIcon,
   SaveIcon,
   TrashIcon,
   type ToastNotice,
@@ -553,6 +554,8 @@ export default function LanDrop() {
   const [files, setFiles] = useState<File[]>([]);
   const [readingFolders, setReadingFolders] = useState<ReadingFolder[]>([]);
   const [replyTo, setReplyTo] = useState<Message>();
+  /** One of your own messages being changed: its words are in the box, and sending saves them instead. */
+  const [editing, setEditing] = useState<Message>();
   /** Mirrors chatId for socket and visibility handlers, which outlive a render. */
   const chatIdRef = useRef<string | undefined>(undefined);
   /** The message whose press-and-hold menu is open. */
@@ -1252,6 +1255,19 @@ export default function LanDrop() {
       return dispatch({ type: "notice", notice: "Not connected to the LANDrop host yet. Reconnecting…" });
     }
     let body = (drafts[chatId] ?? "").trim();
+    if (editing?.chatId === chatId) {
+      const was = editing;
+      if (!body) return;
+      setEditing(undefined);
+      setDrafts((d) => ({ ...d, [chatId]: "" }));
+      if (body === was.text) return;
+      try {
+        await api(routes.message(was.id), "PATCH", { text: body.slice(0, MAX_TEXT_LENGTH) });
+      } catch {
+        dispatch({ type: "notice", notice: "Couldn’t save the edit. Try again." });
+      }
+      return;
+    }
     const toUpload = [...files, ...extra];
     // A message has a limit; a file doesn't. A paste that long is asked about as it's pasted, so anything
     // still over it here was built up in the box: it goes as a file too, without making a fuss about it.
@@ -1684,6 +1700,22 @@ export default function LanDrop() {
                 setSelection(undefined);
               },
             },
+            // Your own words can be changed, any time: they show as edited.
+            ...(pickedOne.senderId === selfId && pickedOne.text && !pickedOne.attachment && !pickedOne.deleted
+              ? [
+                  {
+                    label: "Edit",
+                    icon: <EditIcon size={22} />,
+                    onSelect: () => {
+                      setEditing(pickedOne);
+                      setReplyTo(undefined);
+                      setDrafts((d) => ({ ...d, [pickedOne.chatId]: pickedOne.text ?? "" }));
+                      setSelection(undefined);
+                      setOpenAlbum(undefined);
+                    },
+                  },
+                ]
+              : []),
             {
               label: "Reply",
               icon: <ReplyIcon size={22} />,
@@ -2149,6 +2181,11 @@ export default function LanDrop() {
                 text: drafts[activeChat.id] ?? "",
                 files,
                 replyTo,
+                editing: editing?.chatId === activeChat.id ? editing : undefined,
+                cancelEdit: () => {
+                  setEditing(undefined);
+                  setDrafts((d) => ({ ...d, [activeChat.id]: "" }));
+                },
                 setText: (text) => setDrafts((d) => ({ ...d, [activeChat.id]: text })),
                 removeFile: (index) => setFiles((current) => current.filter((_, i) => i !== index)),
                 streams: (file) => streams(file, activeChat.id),

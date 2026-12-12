@@ -38,6 +38,8 @@ data class Message(
     val attachment: Attachment? = null,
     /** Removed for everyone: what it said and carried is gone, and it shows as "This message was deleted". */
     val deleted: Boolean = false,
+    /** Its sender changed what it says, last at this time: it shows "Edited". */
+    val editedAt: Long? = null,
 )
 
 /**
@@ -76,7 +78,7 @@ data class ChatEvent(val kind: String, val at: Long, val count: Int? = null)
  * chats, the outbox of news still to deliver, and what's been read. The phone's own counterpart of a laptop's
  * contacts.db. Every change bumps `changes`, which the screens watch to read again.
  */
-class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 6), PeerStore {
+class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 7), PeerStore {
     /** Where the chats' files are kept, one per message, named by its id. */
     val filesDir = java.io.File(context.filesDir, "chat-files").apply { mkdirs() }
     fun file(messageId: String) = java.io.File(filesDir, messageId)
@@ -106,6 +108,7 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 6)
         db.execSQL("CREATE TABLE nonces (nonce TEXT PRIMARY KEY, at INTEGER NOT NULL)")
         db.execSQL("CREATE TABLE clips (id TEXT PRIMARY KEY, text TEXT NOT NULL, at INTEGER NOT NULL, device_id TEXT NOT NULL)")
         addRoutes(db)
+        addEditedColumn(db)
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
@@ -119,7 +122,11 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 6)
         if (oldVersion < 5) addRoutes(db)
         // When the sender said it sent a message, if that was later than it got here: its word that it sent it covers that time.
         if (oldVersion < 6) db.execSQL("ALTER TABLE messages ADD COLUMN vouch_sent_at INTEGER")
+        if (oldVersion < 7) addEditedColumn(db)
     }
+
+    /** When its sender last changed what a message says. */
+    private fun addEditedColumn(db: SQLiteDatabase) = db.execSQL("ALTER TABLE messages ADD COLUMN edited_at INTEGER")
 
     /** Every address each paired device was found at, on which Wi-Fi and how, for the peer directory. */
     private fun addRoutes(db: SQLiteDatabase) = db.execSQL(
@@ -277,10 +284,11 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 6)
             ratio = if (isNull(14)) null else getFloat(14), seconds = if (isNull(15)) null else getInt(15),
         ),
         deleted = getInt(16) == 1,
+        editedAt = if (isNull(17) || getInt(16) == 1) null else getLong(17),
     )
 
     private val messageColumns = "id, chat_id, sender_id, sender_name, created_at, text, reply_to, delivered, " +
-        "att_name, att_size, att_mime, att_sha256, att_status, att_source, att_ratio, att_seconds, deleted"
+        "att_name, att_size, att_mime, att_sha256, att_status, att_source, att_ratio, att_seconds, deleted, edited_at"
 
     private fun ContentValues.attachment(a: Attachment?) {
         put("att_name", a?.name); put("att_size", a?.size); put("att_mime", a?.mimeType); put("att_sha256", a?.sha256)
@@ -334,7 +342,7 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 6)
         val values = ContentValues().apply {
             put("id", m.id); put("chat_id", m.chatId); put("sender_id", m.senderId); put("sender_name", m.senderName)
             put("created_at", m.createdAt); put("text", m.text); put("reply_to", m.replyTo?.let { wire.encodeToString(it) })
-            put("delivered", if (m.delivered) 1 else 0); put("vouch", vouch); put("vouch_sent_at", vouchSentAt)
+            put("delivered", if (m.delivered) 1 else 0); put("vouch", vouch); put("vouch_sent_at", vouchSentAt); put("edited_at", m.editedAt)
             attachment(m.attachment)
         }
         val added = writableDatabase.insertWithOnConflict("messages", null, values, SQLiteDatabase.CONFLICT_IGNORE) != -1L
@@ -365,6 +373,15 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 6)
     fun unsentSources(): Set<String> =
         readableDatabase.rawQuery("SELECT att_source FROM messages WHERE sender_id = 'self' AND att_status IN ('uploading', 'failed') AND att_source IS NOT NULL", null)
             .use { c -> buildSet { while (c.moveToNext()) add(c.getString(0)) } }
+
+    /**
+     * New words for a text message, from its sender, at `at`; with their word for the new text when it came from a paired
+     * device. Never brings back a deleted one.
+     */
+    fun editMessage(id: String, text: String, at: Long, vouch: String? = null) {
+        val values = ContentValues().apply { put("text", text); put("edited_at", at); if (vouch != null) put("vouch", vouch) }
+        if (writableDatabase.update("messages", values, "id = ? AND deleted = 0 AND text IS NOT NULL", arrayOf(id)) > 0) changed()
+    }
 
     /** Leaves only who sent it and when, so the chat can say it was deleted; its file goes. */
     fun deleteMessage(id: String) {

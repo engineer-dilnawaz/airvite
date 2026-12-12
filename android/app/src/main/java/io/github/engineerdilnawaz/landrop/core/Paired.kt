@@ -426,6 +426,16 @@ class Paired(
     class ServedFile(val length: Long, val write: (java.io.OutputStream) -> Unit)
 
     /** Deleted for both: only this phone's own. */
+    /** New words for one of this phone's own text messages: here, and on the other device, with this phone's word for them. */
+    fun edit(messageId: String, text: String) = scope.launch {
+        val words = text.trim().take(MAX_TEXT_LENGTH)
+        val message = store.message(messageId) ?: return@launch
+        if (message.senderId != "self" || message.deleted || message.text == null || message.attachment != null || words.isEmpty() || words == message.text) return@launch
+        val vouch = PairCrypto.vouch(self.ownMessageKey, message.id, message.createdAt, words, null)
+        store.editMessage(messageId, words, System.currentTimeMillis(), vouch)
+        for (device in audience(message.chatId)) tell(device.id, PeerEvent.Edit(messageId, words, vouch))
+    }
+
     fun deleteForBoth(messageId: String) = scope.launch {
         val message = store.message(messageId) ?: return@launch
         if (message.senderId != "self") return@launch
@@ -713,6 +723,10 @@ class Paired(
                 }
             }
             is PeerEvent.Delete -> store.message(event.messageId)?.takeIf { it.chatId == chatId && it.senderId == device.id }?.let { store.deleteMessage(it.id) }
+            // Only its sender changes what a message says, and only a text that still says something.
+            is PeerEvent.Edit -> store.message(event.messageId)
+                ?.takeIf { it.chatId == chatId && it.senderId == device.id && it.text != null && it.attachment == null && event.text.isNotBlank() && event.text.length <= MAX_TEXT_LENGTH }
+                ?.let { store.editMessage(it.id, event.text, System.currentTimeMillis(), event.vouch) }
             is PeerEvent.Read -> store.markRead(chatId, device.id, event.upTo)
             // Their draft shows only if this phone has Live typing on too.
             is PeerEvent.Typing -> heardTyping(chatId, if (event.typing) Typist(event.draft?.takeIf { store.switch("live_typing", false) }) else null)

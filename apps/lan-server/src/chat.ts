@@ -206,6 +206,7 @@ interface MessageRow {
   reply_preview: string | null;
   deleted: number | null;
   removed_by: string | null;
+  edited_at: number | null;
 }
 
 interface Upload {
@@ -302,6 +303,8 @@ const ADDED_COLUMNS = [
   "deleted INTEGER",
   // Its file was removed by the host to free up space: the device that did, while the file's name and type stay.
   "removed_by TEXT",
+  // Its sender changed what it says, last at this time.
+  "edited_at INTEGER",
 ];
 
 /** The kinds of device counted in the anonymous usage totals. */
@@ -966,7 +969,13 @@ export class ChatStore {
    * device on this computer is refused: only that device, signed in here, speaks for it.
    */
   receiveLounge(m: LoungeMessage): Message | undefined {
-    if (this.get(m.id) || this.hasDevice(m.senderId)) return undefined;
+    if (this.hasDevice(m.senderId)) return undefined;
+    const kept = this.get(m.id);
+    if (kept) {
+      // Already here: newer words from the same sender replace the old ones. Anyone else's say is ignored.
+      if (!m.editedAt || kept.senderId !== m.senderId || kept.deleted || kept.chatId !== GROUP_CHAT_ID || (kept.editedAt ?? 0) >= m.editedAt) return undefined;
+      return this.setText(kept, m.text, Math.min(m.editedAt, this.clock()));
+    }
     const message: Message = {
       id: m.id,
       chatId: GROUP_CHAT_ID,
@@ -980,6 +989,22 @@ export class ChatStore {
     this.insert(message);
     this.broadcast({ type: "message:created", message }, GROUP_CHAT_ID);
     return message;
+  }
+
+  /** Its sender changes what a text message says; everyone in the chat sees the new words, marked edited. */
+  edit(id: string, deviceId: string, text: string): Message {
+    const message = this.get(id);
+    if (!message || !this.canSee(message.chatId, deviceId)) throw new HttpError(404, "Message not found");
+    if (message.senderId !== deviceId) throw new HttpError(403, "You can only edit your own messages");
+    if (message.deleted || message.text === undefined || message.attachment || message.removed) throw new HttpError(409, "Only text messages can be edited");
+    return this.setText(message, text, this.clock());
+  }
+
+  private setText(message: Message, text: string, at: number): Message {
+    this.db.prepare("UPDATE messages SET text = ?, edited_at = ? WHERE id = ?").run(text, at, message.id);
+    const edited: Message = { ...message, text, editedAt: at };
+    this.broadcast({ type: "message:updated", message: edited }, message.chatId);
+    return edited;
   }
 
   /**
@@ -1390,6 +1415,7 @@ function toMessage(row: MessageRow): Message {
       },
     }),
     ...(row.deleted && { deleted: true as const }),
+    ...(row.edited_at !== null && !row.deleted && { editedAt: row.edited_at }),
   };
 }
 
@@ -1410,5 +1436,6 @@ export function loungeMessageOf(m: Message): LoungeMessage {
     createdAt: m.createdAt,
     text: m.text!,
     ...(m.replyTo && { replyTo: { ...m.replyTo, preview: m.replyTo.preview.slice(0, 200) } }),
+    ...(m.editedAt && { editedAt: m.editedAt }),
   };
 }

@@ -539,6 +539,15 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
         ctx.onClipCopied(event.id, device);
         break;
       }
+      case "edit": {
+        // Only its sender changes what a message says, and only while it still says something.
+        const message = contacts.message(event.messageId);
+        if (message?.chatId !== chatId || message.senderId !== device.id || message.deleted || message.text === undefined || message.attachment) break;
+        // Their word that the new words are theirs, so a history given back still proves it.
+        contacts.replaceVouch(message.id, event.vouch);
+        updated({ ...message, text: event.text, editedAt: now() });
+        break;
+      }
       case "unpair": {
         contacts.unpair(device.id);
         ctx.onUnpaired(device.id, true);
@@ -725,6 +734,21 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
         });
       }
       return shown(message, window);
+    },
+
+    /** This laptop's user changes what one of their messages says: here, and on the other side. */
+    edit(window: { id: string; name: string }, id: string, text: string): Message {
+      const message = contacts.message(id);
+      if (!message) throw new HttpError(404, "Message not found");
+      if (message.senderId !== "self") throw new HttpError(403, "You can only edit your own messages");
+      if (message.deleted || message.text === undefined || message.attachment) throw new HttpError(409, "Only text messages can be edited");
+      const edited: Message = { ...message, text, editedAt: now() };
+      updated(edited);
+      if (message.chatId !== MINE_CHAT_ID) {
+        const device = otherOf(message.chatId);
+        if (!device.unpaired) tell(device.id, { type: "edit", messageId: id, text, vouch: vouch(ownKey, { id, createdAt: message.createdAt, text }) });
+      }
+      return shown(edited, window);
     },
 
     /** Whether a message is in a paired chat, so its routes go here. */

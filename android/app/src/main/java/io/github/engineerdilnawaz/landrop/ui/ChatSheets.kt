@@ -79,6 +79,9 @@ fun SelectionSheet(
     /** In the Lounge anyone may delete anything, for themselves alone. */
     forMe: Boolean = false,
     hasText: Boolean,
+    /** One of your own texts: its words can be changed. */
+    canEdit: Boolean = false,
+    onEdit: () -> Unit = {},
     onDismiss: () -> Unit,
     onInfo: () -> Unit,
     onReply: () -> Unit,
@@ -88,6 +91,7 @@ fun SelectionSheet(
 ) = Sheet(onDismiss, if (count == 1) "1 message" else "$count messages") {
     if (count == 1) {
         if (full) SheetItem("Info", Ico.Info) { onDismiss(); onInfo() }
+        if (canEdit) SheetItem("Edit", Ico.Edit) { onDismiss(); onEdit() }
         SheetItem("Reply", Ico.Reply) { onDismiss(); onReply() }
     }
     if (full) SheetItem("Forward", Ico.Forward) { onDismiss(); onForward() }

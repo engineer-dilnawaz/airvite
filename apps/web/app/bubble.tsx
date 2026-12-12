@@ -166,7 +166,7 @@ export function Bubble({
   const mediaUrl = localPreview ?? previewUrl;
   /** Photos and videos fill the bubble; voice messages sit inside it like text. */
   const media = !!album || preview === "image" || preview === "video";
-  const meta = <Meta at={message.createdAt} own={own} status={a?.status} receipt={receipt} pinned={pinned} />;
+  const meta = <Meta at={message.createdAt} own={own} status={a?.status} receipt={receipt} pinned={pinned} edited={!!message.editedAt} />;
 
   // Swipe right to reply; swipe left, or press and hold, for the actions. Vertical drags stay with the page scroll.
   const handlers = {
@@ -674,8 +674,11 @@ function Meta({
   receipt = "sent",
   pinned = false,
   onMedia = false,
+  edited = false,
 }: {
   at: number;
+  /** Its sender changed what it says: "Edited" goes before the time, as on WhatsApp. */
+  edited?: boolean;
   own: boolean;
   status?: Attachment["status"];
   receipt?: Receipt;
@@ -691,6 +694,7 @@ function Meta({
           <PinIcon size={12} />
         </span>
       )}
+      {edited && <span className={faded}>Edited</span>}
       <time className={faded}>{formatTime(at)}</time>
       {own &&
         (status === "uploading" ? (

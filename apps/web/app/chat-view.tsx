@@ -174,6 +174,9 @@ export function ChatView({
     text: string;
     files: File[];
     replyTo?: Message;
+    /** One of your own messages whose words are in the box, to be changed rather than sent anew. */
+    editing?: Message;
+    cancelEdit: () => void;
     setText: (text: string) => void;
     removeFile: (index: number) => void;
     /** Whether a picked file will stream from this device instead of uploading. */
@@ -246,7 +249,7 @@ export function ChatView({
   const contentRef = useRef<HTMLDivElement>(null);
   /** Whether the view stays at the newest message as the chat grows: until the user scrolls up. */
   const atBottomRef = useRef(true);
-  const { text, files, replyTo } = composer;
+  const { text, files, replyTo, editing } = composer;
   const fieldRef = useRef<HTMLTextAreaElement>(null);
   const touch = () => matchMedia("(pointer: coarse)").matches;
 
@@ -763,7 +766,8 @@ export function ChatView({
           <div className="flex items-end gap-1.5">
                 <AttachMenu onFiles={composer.chooseFiles} onFolder={composer.pickFolder} onDropFolder={composer.dropFolder} />
                 {/* The reply sits inside the field, on top of what you type, so it lines up with it exactly. */}
-                <div className={`flex min-w-0 flex-1 flex-col bg-panel md:bg-field dark:bg-field ${replyTo ? "rounded-2xl" : "rounded-lg"}`}>
+                <div className={`flex min-w-0 flex-1 flex-col bg-panel md:bg-field dark:bg-field ${replyTo || editing ? "rounded-2xl" : "rounded-lg"}`}>
+                  {editing && <ReplyCard key={editing.id} reply={editing} sender="Edit message" cancelLabel="Cancel edit" onCancel={composer.cancelEdit} />}
                   {replyTo && (
                     <ReplyCard
                       key={replyTo.id}
@@ -795,7 +799,7 @@ export function ChatView({
                 <button
                   onClick={() => composer.send()}
                   disabled={!text.trim() && !files.length}
-                  aria-label="Send"
+                  aria-label={editing ? "Save edit" : "Send"}
                   className="flex size-[42px] shrink-0 items-center justify-center rounded-full bg-accent-fill text-white disabled:opacity-40"
                 >
                   <SendIcon />
@@ -813,7 +817,7 @@ export function ChatView({
  * the left, a thumbnail for a photo, and the cancel button inside. Names are mixed toward black (or white
  * in dark mode) so every sender colour stays readable.
  */
-function ReplyCard({ reply, sender, thumbnail, onCancel }: { reply: Message; sender: string; thumbnail?: string; onCancel: () => void }) {
+function ReplyCard({ reply, sender, thumbnail, onCancel, cancelLabel = "Cancel reply" }: { reply: Message; sender: string; thumbnail?: string; onCancel: () => void; cancelLabel?: string }) {
   const colour = colourFor(reply.senderId ?? reply.senderName);
   const text = reply.text ?? reply.attachment?.name ?? "";
   return (
@@ -836,7 +840,7 @@ function ReplyCard({ reply, sender, thumbnail, onCancel }: { reply: Message; sen
           // eslint-disable-next-line @next/next/no-img-element -- served by the LAN host
           <img src={thumbnail} alt="" className="size-11 shrink-0 rounded-lg object-cover" />
         )}
-        <button className="flex size-8 shrink-0 items-center justify-center self-start rounded-full text-muted transition-all hover:bg-black/5 hover:text-foreground active:scale-90 dark:hover:bg-white/10" aria-label="Cancel reply" onClick={onCancel}>
+        <button className="flex size-8 shrink-0 items-center justify-center self-start rounded-full text-muted transition-all hover:bg-black/5 hover:text-foreground active:scale-90 dark:hover:bg-white/10" aria-label={cancelLabel} onClick={onCancel}>
           <CloseIcon size={18} />
         </button>
       </div>

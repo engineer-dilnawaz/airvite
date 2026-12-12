@@ -42,6 +42,8 @@ data class LoungeMessage(
     val createdAt: Long,
     val text: String,
     val replyTo: ReplyTo? = null,
+    /** Its sender changed the text, last at this time: a LANDrop that has it takes the newer words. */
+    val editedAt: Long? = null,
 )
 
 /** Lounge messages said on the LANDrop sending them, or kept there (a catch-up answer). */
@@ -75,6 +77,16 @@ class Lounge(
         hand(LoungeMessage(message.id, store.identity.id, message.senderName, message.createdAt, words, replyTo))
     }
 
+    /** New words for one of this phone's own Lounge messages: here, then on every LANDrop heard on this Wi-Fi. */
+    fun edit(messageId: String, text: String) = scope.launch {
+        val words = text.trim().take(MAX_TEXT_LENGTH)
+        val m = store.message(messageId)?.takeIf { it.chatId == LOUNGE_CHAT_ID && it.senderId == "self" && it.text != null } ?: return@launch
+        if (words.isEmpty() || words == m.text) return@launch
+        val at = System.currentTimeMillis()
+        store.editMessage(m.id, words, at)
+        hand(LoungeMessage(m.id, store.identity.id, whoWrote(m), m.createdAt, words, m.replyTo, at))
+    }
+
     /** A reply's quote carries the name others see, never "You". */
     private fun whoWrote(m: Message) = if (m.senderId == "self") selfName() else m.senderName
 
@@ -96,11 +108,20 @@ class Lounge(
             val text = m.text.trim()
             val name = m.senderName.trim().take(64)
             if (text.isEmpty() || text.length > MAX_TEXT_LENGTH || name.isEmpty() || m.id.isEmpty() || m.id.length > 64) continue
+            val editedAt = m.editedAt?.let { minOf(it, System.currentTimeMillis()) }
+            val kept = store.message(m.id)
+            if (kept != null) {
+                // Already here: newer words from the same sender replace the old ones. Anyone else's say is ignored.
+                if (editedAt != null && kept.chatId == LOUNGE_CHAT_ID && kept.senderId == m.senderId && (kept.editedAt ?: 0) < editedAt) {
+                    store.editMessage(kept.id, text, editedAt)
+                }
+                continue
+            }
             val message = Message(
                 id = m.id, chatId = LOUNGE_CHAT_ID, senderId = m.senderId, senderName = name,
                 // Never in the future, whatever its clock says, so it can't sit below everything said after it.
                 createdAt = minOf(m.createdAt, System.currentTimeMillis()), text = text,
-                replyTo = m.replyTo, delivered = true,
+                replyTo = m.replyTo, delivered = true, editedAt = editedAt,
             )
             if (store.addMessage(message)) onMessage(message)
         }
@@ -115,7 +136,7 @@ class Lounge(
             .map {
                 LoungeMessage(
                     it.id, if (it.senderId == "self") store.identity.id else it.senderId, whoWrote(it),
-                    it.createdAt, it.text!!, it.replyTo,
+                    it.createdAt, it.text!!, it.replyTo, it.editedAt,
                 )
             }
         return LoungeMessages(messages)

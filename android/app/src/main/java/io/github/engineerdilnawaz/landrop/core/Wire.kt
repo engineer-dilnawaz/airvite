@@ -102,6 +102,8 @@ val wire = Json {
 @Serializable sealed interface PeerEvent {
     @Serializable @SerialName("message") data class Message(val message: PeerMessage) : PeerEvent
     @Serializable @SerialName("delete") data class Delete(val messageId: String) : PeerEvent
+    /** Its sender changed what one of their messages says, with their word that the new words are theirs. */
+    @Serializable @SerialName("edit") data class Edit(val messageId: String, val text: String, val vouch: String) : PeerEvent
     @Serializable @SerialName("read") data class Read(val chatId: String, val upTo: Long) : PeerEvent
     @Serializable @SerialName("typing") data class Typing(val typing: Boolean, val draft: String? = null, val attachments: String? = null) : PeerEvent
     @Serializable @SerialName("clip:share") data class ClipShare(val clip: WireClip) : PeerEvent

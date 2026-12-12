@@ -285,6 +285,11 @@ export class ContactsStore {
     this.db.prepare("INSERT INTO vouches (id, vouch, sent_at) VALUES (?, ?, ?) ON CONFLICT (id) DO NOTHING").run(id, vouch, sentAt ?? null);
   }
 
+  /** Its sender edited it: their word now covers the new text. When it was sent stays as it was. */
+  replaceVouch(id: string, vouch: string): void {
+    this.db.prepare("INSERT INTO vouches (id, vouch) VALUES (?, ?) ON CONFLICT (id) DO UPDATE SET vouch = excluded.vouch").run(id, vouch);
+  }
+
   vouchOf(id: string): { vouch: string; sentAt?: number } | undefined {
     const row = this.db.prepare("SELECT vouch, sent_at FROM vouches WHERE id = ?").get(id) as { vouch: string; sent_at: number | null } | undefined;
     return row && { vouch: row.vouch, ...(row.sent_at !== null && { sentAt: row.sent_at }) };

@@ -231,6 +231,8 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
     val stillTyping by rememberUpdatedState(told?.second == true)
     DisposableEffect(chatId) { onDispose { if (stillTyping && !many) node.paired.sendTyping(chatId, false, null) } }
     var replyTo by remember { mutableStateOf<Message?>(null) }
+    /** One of your own texts being changed: its words are in the box, and sending saves them instead. */
+    var editing by remember { mutableStateOf<Message?>(null) }
     var picked by remember { mutableStateOf(emptySet<String>()) }
     var searching by remember { mutableStateOf(false) }
     // What's typed in the search box, and what was last searched for: results come only when you search.
@@ -692,13 +694,22 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
                     onSkipPaste = { pastedAt = system?.primaryClipDescription?.timestamp ?: 0L; offer = null },
                     onFocus = { composerFocused = it },
                     onDraft = { draft = it },
-                    replyTo = replyTo,
-                    replyPreview = replyTo?.let { previewOf(it, attachments.get(it.id)) }.orEmpty(),
-                    onCancelReply = { replyTo = null },
+                    replyTo = editing ?: replyTo,
+                    editing = editing != null,
+                    replyPreview = (editing ?: replyTo)?.let { previewOf(it, attachments.get(it.id)) }.orEmpty(),
+                    onCancelReply = { if (editing != null) { editing = null; draft = "" } else replyTo = null },
                     onAttach = { calm(); if (lounge) toaster.show("The Lounge takes words only for now") else attach = true },
                     focusRequester = composerFocus,
                     onSend = send@{
                         val words = draft.trim()
+                        editing?.let { was ->
+                            if (words.isEmpty()) return@send
+                            if (words.length > MAX_TEXT_LENGTH) { toaster.show("That's too long for a message", alert = true); return@send }
+                            if (lounge) node.lounge.edit(was.id, words) else node.paired.edit(was.id, words)
+                            editing = null
+                            draft = ""
+                            return@send
+                        }
                         // Too long to be a message: on its own it goes as a file, which has no limit and opens in
                         // the viewer; as a caption, or in the Lounge, there's nowhere for it to go.
                         if (words.length > MAX_TEXT_LENGTH) {
@@ -783,6 +794,8 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
             canRemove = chosen.isNotEmpty() && (lounge || chosen.all { it.senderId == "self" }),
             forMe = lounge,
             hasText = chosen.any { !it.text.isNullOrEmpty() },
+            canEdit = chosen.size == 1 && chosen[0].let { it.senderId == "self" && !it.text.isNullOrEmpty() && it.attachment == null && !it.deleted } && !unpaired,
+            onEdit = { done(); calm(); replyTo = null; editing = chosen.firstOrNull(); draft = editing?.text.orEmpty() },
             onDismiss = { actions = false },
             onInfo = { info = chosen.firstOrNull(); done() },
             onReply = { done(); startReply(chosen.firstOrNull()) },
@@ -1003,7 +1016,7 @@ private fun TypingBubble(draft: String?) {
 private fun Composer(
     draft: String, picked: List<Picked>, onRemovePicked: (Int) -> Unit, onClearPicked: () -> Unit,
     paste: String?, pasteUri: String?, onPaste: () -> Unit, onImages: (List<android.net.Uri>) -> Unit, onSkipPaste: () -> Unit, onFocus: (Boolean) -> Unit,
-    onDraft: (String) -> Unit, replyTo: Message?, replyPreview: String, onCancelReply: () -> Unit, onAttach: () -> Unit, focusRequester: FocusRequester, onSend: () -> Unit) {
+    onDraft: (String) -> Unit, replyTo: Message?, editing: Boolean, replyPreview: String, onCancelReply: () -> Unit, onAttach: () -> Unit, focusRequester: FocusRequester, onSend: () -> Unit) {
     val canSend = draft.isNotBlank() || picked.isNotEmpty()
     // The field keeps its own state (that's what lets the keyboard hand it pictures); the draft follows it, and a
     // change from outside (sent, pasted) is put back into it.
@@ -1055,9 +1068,10 @@ private fun Composer(
             Box(Modifier.padding(start = 6.dp, end = 6.dp, top = 6.dp)) {
                 val tint = nameColour(if (r.senderId == "self") "self" else r.senderId)
                 Box(Modifier.clip(Squircle(18.dp)).background(tint.copy(alpha = 0.1f))) {
-                    ChatQuote(r.senderId, r.senderName, replyPreview, onOwnBubble = false, Modifier.padding(end = 36.dp))
+                    // Editing shows the words being changed under "Edit message"; a reply, who's being answered.
+                    ChatQuote(r.senderId, if (editing) "Edit message" else r.senderName, replyPreview, onOwnBubble = false, Modifier.padding(end = 36.dp), sayYou = !editing)
                 }
-                IconButton(onClick = onCancelReply, Modifier.align(Alignment.TopEnd).size(36.dp)) { Icon(Ico.Close, "Cancel reply", Modifier.size(18.dp), tint = colors.muted) }
+                IconButton(onClick = onCancelReply, Modifier.align(Alignment.TopEnd).size(36.dp)) { Icon(Ico.Close, if (editing) "Cancel edit" else "Cancel reply", Modifier.size(18.dp), tint = colors.muted) }
             }
         }
         if (picked.isNotEmpty()) PickedTray(picked, onRemove = onRemovePicked, onClear = onClearPicked)

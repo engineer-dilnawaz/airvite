@@ -120,6 +120,9 @@ fun chatDay(at: Long): String {
 /** "5:20 PM", always on a 12-hour clock like the laptop. */
 fun chatTime(at: Long): String = SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date(at))
 
+/** A bubble's time, with "Edited" before it once its sender changed what it says, as on WhatsApp. */
+fun bubbleTime(m: Message): String = if (m.editedAt != null) "Edited ${chatTime(m.createdAt)}" else chatTime(m.createdAt)
+
 fun chatInfoTime(at: Long): String = "${chatDay(at)}, ${DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(at))}"
 
 /** How many emoji a message is, when it's nothing but emoji (up to 3); 0 otherwise. */
@@ -417,7 +420,7 @@ fun ChatBubble(
                                 }
                                 val measurer = rememberTextMeasurer()
                                 val room = with(LocalDensity.current) {
-                                    val time = measurer.measure(chatTime(m.createdAt), TextStyle(fontSize = 11.sp)).size.width.toDp()
+                                    val time = measurer.measure(bubbleTime(m), TextStyle(fontSize = 11.sp)).size.width.toDp()
                                     (time + 12.dp + (if (mine) 18.dp else 0.dp) + (if (pinned) 15.dp else 0.dp)).toSp()
                                 }
                                 Text(
@@ -446,7 +449,7 @@ private fun BubbleMeta(m: Message, theyRead: Long, pinned: Boolean, mine: Boolea
             Icon(Ico.Pin, "Pinned", Modifier.size(12.dp), tint = tint)
             Spacer(Modifier.width(3.dp))
         }
-        Text(chatTime(m.createdAt), fontSize = 11.sp, color = tint)
+        Text(bubbleTime(m), fontSize = 11.sp, color = tint)
         if (mine) {
             Spacer(Modifier.width(3.dp))
             // A send that stopped part way claims no ticks; its red "!" sits beside the bubble.
@@ -511,7 +514,7 @@ private fun SideButton(icon: androidx.compose.ui.graphics.vector.ImageVector, la
 
 /** A quoted message inside a bubble or the composer: a bar and the name in the sender's colour, two lines of it. */
 @Composable
-fun ChatQuote(senderId: String?, senderName: String, preview: String, onOwnBubble: Boolean, modifier: Modifier = Modifier, onClick: (() -> Unit)? = null) {
+fun ChatQuote(senderId: String?, senderName: String, preview: String, onOwnBubble: Boolean, modifier: Modifier = Modifier, sayYou: Boolean = true, onClick: (() -> Unit)? = null) {
     // Your own name in the accent, as everywhere else you're "You"; others keep their colour.
     // On your own solid bubble only white reads, so the bar, name and words all go white on a deeper inset.
     val tint = if (onOwnBubble) Color.White else if (senderId == "self") colors.chipOnInk else nameColour(senderId ?: senderName)
@@ -522,7 +525,7 @@ fun ChatQuote(senderId: String?, senderName: String, preview: String, onOwnBubbl
     ) {
         Box(Modifier.width(4.dp).fillMaxHeight().background(tint))
         Column(Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
-            Text(whoSent(senderId, senderName), color = tint, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+            Text(if (sayYou) whoSent(senderId, senderName) else senderName, color = tint, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
             Text(preview, color = if (onOwnBubble) Color.White else colors.foreground.copy(alpha = 0.75f), fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
     }
@@ -682,7 +685,7 @@ fun DeletedBubble(m: Message, first: Boolean, avatar: (@Composable () -> Unit)? 
             Spacer(Modifier.width(8.dp))
         }
         // The time sits where every bubble's does: bottom right, just below the words' line, with its room kept after them.
-        val time = chatTime(m.createdAt)
+        val time = bubbleTime(m)
         val room = with(LocalDensity.current) { rememberTextMeasurer().measure(time, TextStyle(fontSize = 11.sp)).size.width.toDp() + 12.dp }
         Box(
             Modifier.widthIn(max = 320.dp).clip(shape).background(if (mine) colors.bubbleOut else colors.bubbleIn)

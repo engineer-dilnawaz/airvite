@@ -441,6 +441,8 @@ export const LoungeMessageSchema = z.object({
   replyTo: z
     .object({ id: z.string().max(64), senderId: z.string().max(64).optional(), senderName: z.string().max(MAX_DEVICE_NAME_LENGTH), preview: z.string().max(200) })
     .optional(),
+  /** Its sender changed the text, last at this time: a LANDrop that has it takes the newer words. */
+  editedAt: z.number().int().positive().optional(),
 });
 export type LoungeMessage = z.infer<typeof LoungeMessageSchema>;
 /** Lounge messages said on the LANDrop sending them, or kept there (a catch-up answer). */
@@ -592,6 +594,8 @@ export interface Message {
   replyTo?: ReplyPreview;
   /** Removed for everyone: what it said and carried is gone, and it shows as "This message was deleted". */
   deleted?: true;
+  /** Its sender changed what it says, last at this time: it shows "Edited". */
+  editedAt?: number;
   /**
    * Its file was removed by the host to free up space: the message stays, without the file, and shows as "Photo removed by
    * Mac to free up space". `by` is the device that removed it; `name` and `mimeType` are what the file was.
@@ -718,6 +722,8 @@ export const PeerEventSchema = z.union([
   z.object({ type: z.literal("clip:copied"), id: z.string().uuid(), at: z.number().int().nonnegative() }),
   /** Its user unpaired: keep the history, send nothing more. */
   z.object({ type: z.literal("unpair") }),
+  /** Its user changed what one of their messages says, with their word that the new words are theirs. */
+  z.object({ type: z.literal("edit"), messageId: z.string().uuid(), text: z.string().min(1).max(MAX_TEXT_LENGTH), vouch: z.string().max(200) }),
   /** Its user asks for this side's copy of the chat. Nothing is sent until this computer's user allows it. */
   z.object({ type: z.literal("history:request"), requestId: z.string().uuid(), wantFiles: z.boolean() }),
   /** The answer to a history request, with how much is coming. */
@@ -734,6 +740,9 @@ export const PeerEventSchema = z.union([
   z.object({ type: z.literal("history:batch"), requestId: z.string().uuid(), messages: z.array(HistoryMessageSchema).max(200), done: z.boolean() }),
 ]);
 export type PeerEvent = z.infer<typeof PeerEventSchema>;
+
+/** Changes what one of your own messages says. */
+export const EditMessageRequestSchema = z.object({ text: z.string().trim().min(1).max(MAX_TEXT_LENGTH) });
 
 /** Sends a copy of a message you can see to another chat. */
 export const ForwardMessageRequestSchema = z.object({ messageId: z.string().uuid(), chatId: ChatIdSchema });
