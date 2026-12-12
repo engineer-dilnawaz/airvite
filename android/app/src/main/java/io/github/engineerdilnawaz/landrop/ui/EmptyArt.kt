@@ -89,10 +89,16 @@ private fun written(p: Float?) = when {
     else -> 1f - ease((p - 0.8f) / 0.2f)
 }
 
+/**
+ * The art plays three rounds of its slowest part, then holds still mid-round, where every line is drawn: redrawn
+ * every frame for as long as an empty screen stays open, it would keep the phone busy for nothing.
+ */
+private const val PLAYS_FOR_MS = 3 * 3200L + 1900L
+
 @Composable
 private fun clock(): State<Long> = produceState(0L) {
     val start = withFrameMillis { it }
-    while (true) withFrameMillis { value = it - start }
+    while (value < PLAYS_FOR_MS) withFrameMillis { value = minOf(it - start, PLAYS_FOR_MS) }
 }
 
 @Composable

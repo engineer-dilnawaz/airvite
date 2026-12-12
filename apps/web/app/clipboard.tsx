@@ -36,12 +36,27 @@ function ago(at: number, now: number): string {
   return `${formatDay(at)}, ${formatTime(at)}`;
 }
 
-/** Re-renders every half minute so "5 min ago" stays true while the tab is open. */
+/**
+ * Re-renders every half minute so "5 min ago" stays true while the tab is shown. Hidden, it waits, and catches up
+ * the moment it's shown again: nobody reads a time on a window that isn't there.
+ */
 function useNow(): number {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 30_000);
-    return () => clearInterval(timer);
+    let timer: ReturnType<typeof setInterval> | undefined;
+    const follow = () => {
+      clearInterval(timer);
+      timer = undefined;
+      if (document.visibilityState !== "visible") return;
+      setNow(Date.now());
+      timer = setInterval(() => setNow(Date.now()), 30_000);
+    };
+    follow();
+    document.addEventListener("visibilitychange", follow);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", follow);
+    };
   }, []);
   return now;
 }

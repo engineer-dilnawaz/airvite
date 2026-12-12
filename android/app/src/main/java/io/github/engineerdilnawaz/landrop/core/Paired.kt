@@ -127,15 +127,32 @@ class Paired(
     private fun tell(id: String, event: PeerEvent, messageId: String? = null) {
         store.enqueue(id, event, messageId)
         scope.launch { flush(id) }
+        // Something's waiting now: tried again soon, not after a long quiet wait.
+        queued.trySend(Unit)
     }
 
-    /** What's waiting is tried again every so often, as on the laptops. */
+    /** Wakes the retry loop when something new is waiting. */
+    private val queued = kotlinx.coroutines.channels.Channel<Unit>(kotlinx.coroutines.channels.Channel.CONFLATED)
+
+    /**
+     * What's waiting is tried again every so often, as on the laptops. With nothing waiting, it waits longer each time,
+     * up to IDLE_RETRY_MS, so an idle phone isn't woken every 15 seconds; a device coming back is sent to at once
+     * anyway (reachable).
+     */
     fun retry() = scope.launch {
+        var wait = RETRY_MS
         while (isActive) {
-            delay(RETRY_MS)
-            for (id in store.withNews()) launch { flush(id) }
+            val woken = kotlinx.coroutines.withTimeoutOrNull(wait) { queued.receive() } != null
+            if (woken) { wait = RETRY_MS; continue }
+            val news = store.withNews()
+            for (id in news) launch { flush(id) }
             // Files still to come, from devices this phone knows where to reach.
-            for (d in store.paired()) if (!d.unpaired && d.url != null) fetchWaiting(d)
+            var files = false
+            for (d in store.paired()) if (!d.unpaired && d.url != null) {
+                files = files || store.waitingFiles(pairChatId(d.id)).any { it.senderId == d.id }
+                fetchWaiting(d)
+            }
+            wait = if (news.isNotEmpty() || files) RETRY_MS else minOf(wait * 2, IDLE_RETRY_MS)
         }
     }
 
@@ -737,6 +754,7 @@ class Paired(
         private const val TO_HEADER = "x-landrop-to"
         private const val MAX_CLOCK_SKEW_MS = 2 * 60 * 1000L
         private const val RETRY_MS = 15_000L
+        private const val IDLE_RETRY_MS = 120_000L
         private const val SEND_TIMEOUT_MS = 10_000L
         /** Each paired device is asked where the others are at most this often, as on the laptops. */
         private const val WHERE_EVERY_MS = 15_000L

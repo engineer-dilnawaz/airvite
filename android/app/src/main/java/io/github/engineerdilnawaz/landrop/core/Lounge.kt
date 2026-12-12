@@ -21,8 +21,14 @@ private const val CATCH_UP_MS = 7 * 86_400_000L
 /** At most this many messages travel in one hand-over or catch-up, as the laptops cap them. */
 private const val BATCH = 200
 
-/** How long before a dropped (or refused) follow is tried again. */
+/**
+ * How long before a dropped (or refused) follow is tried again: soon at first, then longer each time it fails at
+ * once, up to FOLLOW_AGAIN_MAX_MS, so one that keeps refusing doesn't wake the phone every few seconds. One that
+ * stayed open a while starts again from the soonest.
+ */
 private const val FOLLOW_AGAIN_MS = 5_000L
+private const val FOLLOW_AGAIN_MAX_MS = 120_000L
+private const val FOLLOW_LASTED_MS = 30_000L
 
 /**
  * A Wi-Fi Lounge message as LANDrops pass it to one another: the laptops' LoungeMessageSchema. Not sealed or signed —
@@ -144,7 +150,9 @@ class Lounge(
 
     /** One LANDrop's Lounge, as it happens. Dropped or never there: tried again, in case it comes back. */
     private suspend fun followOne(url: String) {
+        var wait = FOLLOW_AGAIN_MS
         while (coroutineContext.isActive) {
+            val started = System.currentTimeMillis()
             runCatching {
                 Net.follow(url, Routes.LOUNGE_LIVE) { line ->
                     val data = line.removePrefix("data:").trim()
@@ -154,7 +162,8 @@ class Lounge(
                     }
                 }
             }
-            delay(FOLLOW_AGAIN_MS)
+            wait = if (System.currentTimeMillis() - started >= FOLLOW_LASTED_MS) FOLLOW_AGAIN_MS else minOf(wait * 2, FOLLOW_AGAIN_MAX_MS)
+            delay(wait)
         }
     }
 

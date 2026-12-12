@@ -107,6 +107,11 @@ const POLL_MS = 1000;
  * an iPhone, by a script) is recorded once the user is back.
  */
 const IDLE_SECONDS = 5;
+/**
+ * While idle, how often it looks whether the user is back: the timer would otherwise wake the computer every second
+ * all day just to find nothing to do. Locked, it doesn't look at all until the screen is unlocked.
+ */
+const IDLE_POLL_MS = 5000;
 const DAY_MS = 24 * 60 * 60 * 1000;
 /** Kept by days, a busy month of copying could grow without end; this quiet cap keeps the file and list fast. */
 const MAX_ENTRIES = 5000;
@@ -144,6 +149,7 @@ export function clipboardHistory(file: string, initial: ClipboardSettings, onCha
   let last: string | undefined;
   let timer: NodeJS.Timeout | undefined;
   let reading = false;
+  let locked = false;
 
   const state = (): ClipboardState => ({ on: settings.on, items, settings });
   const changed = () => {
@@ -181,14 +187,27 @@ export function clipboardHistory(file: string, initial: ClipboardSettings, onCha
     changed();
   };
 
-  const listen = () => {
-    clearInterval(timer);
+  /** The next look: soon while the user is active, less often while idle, none while locked or turned off. */
+  const next = () => {
+    clearTimeout(timer);
     timer = undefined;
-    if (!settings.on) return;
-    last = undefined;
-    void poll();
-    timer = setInterval(() => void poll(), POLL_MS);
+    if (!settings.on || locked) return;
+    const idle = powerMonitor.getSystemIdleTime() >= IDLE_SECONDS;
+    timer = setTimeout(() => void poll().finally(next), idle ? IDLE_POLL_MS : POLL_MS);
   };
+  const listen = () => {
+    if (settings.on) last = undefined;
+    if (settings.on) void poll();
+    next();
+  };
+  powerMonitor.on("lock-screen", () => {
+    locked = true;
+    next();
+  });
+  powerMonitor.on("unlock-screen", () => {
+    locked = false;
+    next();
+  });
   listen();
 
   return {

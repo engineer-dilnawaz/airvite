@@ -281,7 +281,8 @@ export async function buildApp({
   app.addHook("preClose", async () => {
     shuttingDown = true;
   });
-  // Being on a VPN isn't a one-off fact: it's checked as it changes, so the app can say so while it lasts.
+  // Being on a VPN isn't a one-off fact: it's checked as it changes, so the app can say so while it lasts. Every
+  // 30 seconds: it changes a few times a day, and a check wakes the computer.
   let onVpn = !!vpnAdapter();
   const vpnWatch = setInterval(() => {
     const tunnel = vpnAdapter();
@@ -289,7 +290,7 @@ export async function buildApp({
     onVpn = !!tunnel;
     app.log.info(onVpn ? `LANDrop sees a VPN (${tunnel}); other devices may not find this computer` : "LANDrop no longer sees a VPN");
     broadcast({ type: "vpn", on: onVpn });
-  }, 4_000);
+  }, 30_000);
   vpnWatch.unref();
 
   app.addHook("onClose", async () => {

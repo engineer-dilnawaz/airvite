@@ -71,6 +71,11 @@ class Bluetooth(
     private var advertiser: AdvertiseCallback? = null
     private var scanner: ScanCallback? = null
     private var watching = false
+    /**
+     * Looking pauses while the screen is off: a phone in a pocket for days with a laptop away would scan all that
+     * time. It still advertises, so a laptop or phone looking finds it; it looks again once the screen is on.
+     */
+    @Volatile private var screenOn = true
     // As the one answering: per device, the challenge it was given, what it wrote, and the answer to read.
     private val challenges = ConcurrentHashMap<String, ByteArray>()
     private val hellos = ConcurrentHashMap<String, ByteArray>()
@@ -115,12 +120,20 @@ class Bluetooth(
             context.registerReceiver(object : BroadcastReceiver() {
                 override fun onReceive(c: Context, i: Intent) {
                     if (i.action == BluetoothAdapter.ACTION_LOCAL_NAME_CHANGED) return onRenamed()
+                    if (i.action == Intent.ACTION_SCREEN_OFF || i.action == Intent.ACTION_SCREEN_ON) {
+                        screenOn = i.action == Intent.ACTION_SCREEN_ON
+                        return update()
+                    }
                     when (i.getIntExtra(BluetoothAdapter.EXTRA_STATE, 0)) {
                         BluetoothAdapter.STATE_ON -> start()
                         BluetoothAdapter.STATE_TURNING_OFF, BluetoothAdapter.STATE_OFF -> stop()
                     }
                 }
-            }, IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED).apply { addAction(BluetoothAdapter.ACTION_LOCAL_NAME_CHANGED) })
+            }, IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED).apply {
+                addAction(BluetoothAdapter.ACTION_LOCAL_NAME_CHANGED)
+                addAction(Intent.ACTION_SCREEN_OFF)
+                addAction(Intent.ACTION_SCREEN_ON)
+            })
         }
         refresh()
         val adapter = manager?.adapter ?: return
@@ -159,7 +172,7 @@ class Bluetooth(
     fun update() {
         val adapter = manager?.adapter ?: return
         val canLook = server != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && allowed() && adapter.isEnabled
-        val look = canLook && away().any { !it.unpaired }
+        val look = canLook && screenOn && away().any { !it.unpaired }
         if (look && scanner == null) {
             val callback = object : ScanCallback() {
                 override fun onScanResult(type: Int, result: ScanResult) {

@@ -2,6 +2,7 @@ import { broadcastFinder } from "./broadcast.js";
 import type { Radio } from "./bluetooth.js";
 import { existsSync } from "node:fs";
 import { rename } from "node:fs/promises";
+import { networkInterfaces } from "node:os";
 import { join } from "node:path";
 import { buildApp, type AppOptions } from "./app.js";
 import { ContactsStore } from "./contacts.js";
@@ -9,8 +10,21 @@ import { bonjourDiscovery, type Discovery } from "./discovery.js";
 import { currentNetwork, type Network } from "./network.js";
 import { cleanStart } from "./reset.js";
 
-/** How often the host checks whether this computer has moved to another network. */
+/** How often the host looks whether this computer has moved to another network. */
 const NETWORK_CHECK_MS = 10_000;
+/**
+ * Reading the router takes two system commands, so a look only compares this computer's own addresses, which costs
+ * nothing, and reads the router when they changed. Two Wi-Fis can hand out the same address, so it's read this often
+ * anyway.
+ */
+const ROUTER_CHECK_MS = 120_000;
+
+/** This computer's IPv4 addresses on each interface: different on almost every move to another network. */
+const ownAddresses = () =>
+  Object.entries(networkInterfaces())
+    .flatMap(([name, list]) => (list ?? []).filter((n) => n.family === "IPv4" && !n.internal).map((n) => `${name}=${n.address}/${n.netmask}`))
+    .sort()
+    .join(",");
 /** Where history goes while the computer isn't on any network. */
 const NO_NETWORK = "no-network";
 
@@ -89,7 +103,16 @@ export async function startHost({
     current = next;
     onNetworkChange?.(current);
   };
+  let addresses = ownAddresses();
+  let routerReadAt = Date.now();
   const timer = setInterval(() => {
+    // A reader a test gives is read every time; the real one only when the addresses moved, or a while has passed.
+    if (readNetwork === currentNetwork) {
+      const now = ownAddresses();
+      if (now === addresses && Date.now() - routerReadAt < ROUTER_CHECK_MS) return;
+      addresses = now;
+      routerReadAt = Date.now();
+    }
     switching ??= check()
       .catch((err) => console.error("LANDrop couldn't switch to the new network's history:", err))
       .finally(() => (switching = undefined));
