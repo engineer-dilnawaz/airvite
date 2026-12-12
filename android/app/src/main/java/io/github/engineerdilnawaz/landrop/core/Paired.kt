@@ -87,8 +87,17 @@ class Paired(
                 if (device.unpaired && next.event !is PeerEvent.Unpair) return
                 val url = device.url ?: return onUnreachable(id)
                 val body = sealedBody(device, next.event)
-                val headers = signed("POST", Routes.PEER_EVENTS, body)
-                val (status, receipt) = Net.postSignedReceipt(url, Routes.PEER_EVENTS, body, headers + (TO_HEADER to device.id), SEND_TIMEOUT_MS)
+                val sentAt = System.currentTimeMillis()
+                var headers = signed(device, "POST", Routes.PEER_EVENTS, body)
+                var answer = Net.postSignedReceipt(url, Routes.PEER_EVENTS, body, headers + (TO_HEADER to device.id), SEND_TIMEOUT_MS)
+                // Refused as signed at the wrong time, and told its time: once more, at its time.
+                val told = if (answer.status == 401) PairCrypto.timeTold(keyFor(device), answer.time, headers.getValue("x-landrop-nonce")) else null
+                if (told != null) {
+                    offsets[device.id] = told - sentAt
+                    headers = signed(device, "POST", Routes.PEER_EVENTS, body)
+                    answer = Net.postSignedReceipt(url, Routes.PEER_EVENTS, body, headers + (TO_HEADER to device.id), SEND_TIMEOUT_MS)
+                }
+                val (status, receipt) = answer.status to answer.receipt
                 // Refused for what it says (not who sent it): dropping it lets the rest through rather than blocking forever.
                 // Another device at that address answers 421, so it waits for the right one.
                 if (status !in 200..299 && status != 400) return onUnreachable(id)
@@ -107,7 +116,13 @@ class Paired(
         }
     }
 
-    private fun signed(method: String, path: String, body: String) = PairCrypto.signedHeaders(self, method, path, body)
+    /**
+     * How far each paired device's clock is from this phone's, once one has refused a request as signed at the wrong
+     * time: requests to it are signed at its time, so a clock set wrong on either side doesn't stop the chat.
+     */
+    private val offsets = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    private fun signed(device: PairedDevice, method: String, path: String, body: String) =
+        PairCrypto.signedHeaders(self, method, path, body, System.currentTimeMillis() + (offsets[device.id] ?: 0L))
 
     private fun tell(id: String, event: PeerEvent, messageId: String? = null) {
         store.enqueue(id, event, messageId)
@@ -164,7 +179,7 @@ class Paired(
         if (device.unpaired) return@launch
         val body = sealedBody(device, PeerEvent.Typing(typing, draft?.takeLast(MAX_LIVE_DRAFT)))
         try {
-            Net.postSigned(url, Routes.PEER_EVENTS, body, signed("POST", Routes.PEER_EVENTS, body) + (TO_HEADER to device.id), TYPING_TIMEOUT_MS)
+            Net.postSigned(url, Routes.PEER_EVENTS, body, signed(device, "POST", Routes.PEER_EVENTS, body) + (TO_HEADER to device.id), TYPING_TIMEOUT_MS)
         } catch (_: Exception) {}
     }
 
@@ -320,7 +335,7 @@ class Paired(
         val url = device.url ?: return
         if (a.sha256 == null || a.status != "uploading" || !fetching.add(message.id)) return
         val path = Routes.peerFile(message.id)
-        val headers = signed("GET", path, "")
+        val headers = signed(device, "GET", path, "")
         val key = keyFor(device)
         scope.launch(kotlinx.coroutines.Dispatchers.IO) {
             val part = java.io.File(store.filesDir, "${message.id}.part")
@@ -571,10 +586,14 @@ class Paired(
         val at = r.headers("x-landrop-at")?.toLongOrNull()
         val nonce = r.headers("x-landrop-nonce") ?: ""
         val signature = r.headers("x-landrop-sig") ?: ""
-        if (
-            device == null || device.unpaired || at == null || Math.abs(System.currentTimeMillis() - at) > MAX_CLOCK_SKEW_MS || nonce.isEmpty() ||
-            !PairCrypto.verify(device.publicKey, r.method, r.path, r.body, at, nonce, signature) || !store.rememberNonce(nonce, at, MAX_CLOCK_SKEW_MS)
-        ) throw PeerError(401, "Not a paired device")
+        if (device == null || device.unpaired || at == null || nonce.isEmpty() || !PairCrypto.verify(device.publicKey, r.method, r.path, r.body, at, nonce, signature)) {
+            throw PeerError(401, "Not a paired device")
+        }
+        // Really from it, but signed too far from this phone's time to be told from a replay: it's told this phone's
+        // time, which only it can trust, and signs again at that.
+        val time = System.currentTimeMillis()
+        if (Math.abs(time - at) > MAX_CLOCK_SKEW_MS) throw PeerError(401, "Signed at the wrong time", mapOf(TIME_HEADER to PairCrypto.toldTime(keyFor(device), time, nonce)))
+        if (!store.rememberNonce(nonce, at, MAX_CLOCK_SKEW_MS)) throw PeerError(401, "Not a paired device")
         // It's there now, at the address it wrote from (a loopback address is never another device).
         if (!isLoopback(r.address)) onHeardFrom(device.id, r.address)
         return device
@@ -620,7 +639,7 @@ class Paired(
         if (device.unpaired || !isHere(id) || away.isEmpty()) return
         whereAskedAt[id] = System.currentTimeMillis()
         val body = wire.encodeToString(Sealed(PairCrypto.seal(keyFor(device), wire.encodeToString(WhereAsk(away)).encodeToByteArray(), "landrop-where:${self.id}")))
-        val headers = signed("POST", Routes.PEER_WHERE, body)
+        val headers = signed(device, "POST", Routes.PEER_WHERE, body)
         scope.launch {
             try {
                 val (status, text) = Net.postSignedText(url, Routes.PEER_WHERE, body, headers, WHERE_TIMEOUT_MS)

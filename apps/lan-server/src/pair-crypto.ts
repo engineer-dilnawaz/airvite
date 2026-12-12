@@ -167,9 +167,25 @@ export function receiptValid(key: Buffer, nonce: string, receipt: string | null 
   return got.length === want.length && timingSafeEqual(got, want);
 }
 
+/**
+ * A paired device's own time, told to one whose request it refused as too far off: "time.mac", where only the two of
+ * them can make the mac, bound to the refused request's nonce. So a wrong time can't be planted by anyone else.
+ */
+export function toldTime(key: Buffer, time: number, nonce: string): string {
+  return `${time}.${createHmac("sha256", key).update("landrop-time").update(String(time)).update(nonce).digest().subarray(0, 16).toString("base64url")}`;
+}
+
+/** The time in a `toldTime` header, if it's really from that device for that request. */
+export function timeTold(key: Buffer, header: string | null | undefined, nonce: string): number | undefined {
+  const time = Number(header?.split(".")[0]);
+  if (!header || !Number.isSafeInteger(time)) return undefined;
+  const want = Buffer.from(toldTime(key, time, nonce));
+  const got = Buffer.from(header);
+  return got.length === want.length && timingSafeEqual(got, want) ? time : undefined;
+}
+
 /** The headers that prove a request comes from this device: who, when, a one-time value and the signature. */
-export function signedHeaders(identity: Identity, method: string, path: string, body: string): Record<string, string> {
-  const at = Date.now();
+export function signedHeaders(identity: Identity, method: string, path: string, body: string, at = Date.now()): Record<string, string> {
   const once = nonce();
   return {
     authorization: `Peer ${identity.id}`,

@@ -4,11 +4,11 @@ import { rename, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
-import type { FastifyInstance, FastifyRequest } from "fastify";
+import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { pairChatId, PeerEventSchema, routes, SealedPeerEventSchema, WhereAnswerSchema, WhereAskSchema, type Attachment, type ChatRead, type HistoryMessage, type Message, type PeerEvent, type ServerEvent } from "@landrop/protocol";
 import { HttpError } from "./chat.js";
 import type { ContactsStore, PairedDevice } from "./contacts.js";
-import { deliveryReceipt, open, openStream, ownMessageKey, receiptValid, seal, sealedSize, sealStream, sharedKey, signedHeaders, verify, vouch } from "./pair-crypto.js";
+import { deliveryReceipt, open, openStream, ownMessageKey, receiptValid, seal, timeTold, toldTime, sealedSize, sealStream, sharedKey, signedHeaders, verify, vouch } from "./pair-crypto.js";
 
 /** Requests between paired laptops carry their exact bytes, so the signature can be checked over them. */
 export const PEER_CONTENT_TYPE = "application/landrop-peer+json";
@@ -22,6 +22,8 @@ const sendingTo = new WeakMap<ContactsStore, Set<string>>();
 const TO_HEADER = "x-landrop-to";
 /** The receiving device's signature that it got a request: see deliveryReceipt. */
 const RECEIPT_HEADER = "x-landrop-receipt";
+/** A device's own time, when it refused a request as signed too far from it: see toldTime. */
+const TIME_HEADER = "x-landrop-time";
 const SEND_TIMEOUT_MS = 10_000;
 /** Typing that can't reach the other laptop in this long is dropped: stale news of typing is wrong news. */
 const TYPING_TIMEOUT_MS = 3_000;
@@ -61,6 +63,8 @@ export interface PairedContext {
   onHistoryNews(kind: "history-request" | "history-allowed" | "history-declined" | "history-restored" | "history-sent", device: PairedDevice, requestId: string): void;
   /** A paired device copied a clip, for the window's Notifications when it's one this laptop's user shared. */
   onClipCopied(id: string, device: PairedDevice): void;
+  /** This laptop's clock: only ever something else in tests of a wrong one. */
+  now?: () => number;
   /** Whether a paired device is here now. */
   isHere(id: string): boolean;
   /** Another paired device says `id` is reached at `url`: only a hint, tried before it's used. */
@@ -77,6 +81,21 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
   const self = contacts.identity();
   const ownKey = ownMessageKey(self);
   const filePath = (id: string) => join(contacts.filesDir, id);
+  const now = ctx.now ?? Date.now;
+  /**
+   * How far each paired device's clock is from this laptop's, once one has refused a request as signed at the wrong
+   * time: requests to it are signed at its time, so a clock set wrong on either side doesn't stop the chat.
+   */
+  const offsets = new Map<string, number>();
+  const signFor = (device: PairedDevice, method: string, path: string, body: string) =>
+    signedHeaders(self, method, path, body, now() + (offsets.get(device.id) ?? 0));
+  /** Learns its time from a refusal, if that's what it was. True when the request is worth sending again. */
+  const learnTime = (device: PairedDevice, res: Response, nonce: string, sentAt: number) => {
+    const time = res.status === 401 ? timeTold(keyFor(device), res.headers.get(TIME_HEADER), nonce) : undefined;
+    if (time === undefined) return false;
+    offsets.set(device.id, time - sentAt);
+    return true;
+  };
   /** Checksums of uploads received from the window, until it confirms them. */
   const uploaded = new Map<string, string>();
 
@@ -129,7 +148,7 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
     fetching.add(message.id);
     try {
       const path = routes.peerFile(message.id);
-      const res = await fetch(url + path, { headers: signedHeaders(self, "GET", path, "") });
+      const res = await fetch(url + path, { headers: signFor(device, "GET", path, "") });
       if (!res.ok || !res.body) return;
       const sha256 = await store(message.id, Readable.fromWeb(res.body as never), attachment.size, openStream(keyFor(device), fileLabel(message.id), attachment.size));
       if (sha256 !== attachment.sha256) {
@@ -192,13 +211,24 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
         const url = ctx.urlOf(id);
         if (!url) return ctx.onUnreachable(id, "no address known");
         const body = sealedBody(device, next.event);
-        const headers = signedHeaders(self, "POST", routes.peerEvents, body);
-        const res = await fetch(url + routes.peerEvents, {
-          method: "POST",
-          headers: { ...headers, "content-type": PEER_CONTENT_TYPE, [TO_HEADER]: device.id },
-          body,
-          signal: AbortSignal.timeout(SEND_TIMEOUT_MS),
-        });
+        const send = () => {
+          const sentAt = now();
+          const headers = signFor(device, "POST", routes.peerEvents, body);
+          const sending = fetch(url + routes.peerEvents, {
+            method: "POST",
+            headers: { ...headers, "content-type": PEER_CONTENT_TYPE, [TO_HEADER]: device.id },
+            body,
+            signal: AbortSignal.timeout(SEND_TIMEOUT_MS),
+          });
+          return { headers, sentAt, sending };
+        };
+        let { headers, sentAt, sending: answer } = send();
+        let res = await answer;
+        // Refused as signed at the wrong time, and told its time: once more, at its time.
+        if (learnTime(device, res, headers["x-landrop-nonce"]!, sentAt)) {
+          ({ headers, sending: answer } = send());
+          res = await answer;
+        }
         // Only the device itself can sign for what it got. Without that, whoever answered isn't it (once it has
         // signed before; one that never has is on an older LANDrop), and the news waits for the real one.
         const received = res.ok || res.status === 400;
@@ -240,7 +270,7 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
     const body = sealedBody(device, event);
     void fetch(url + routes.peerEvents, {
       method: "POST",
-      headers: { ...signedHeaders(self, "POST", routes.peerEvents, body), "content-type": PEER_CONTENT_TYPE, [TO_HEADER]: device.id },
+      headers: { ...signFor(device, "POST", routes.peerEvents, body), "content-type": PEER_CONTENT_TYPE, [TO_HEADER]: device.id },
       body,
       signal: AbortSignal.timeout(TYPING_TIMEOUT_MS),
     }).catch(() => {});
@@ -320,7 +350,7 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
   // ---------- Receiving ----------
 
   /** The paired device a request comes from, proven by its signature over this exact request, heard only once. */
-  function fromPaired(request: FastifyRequest): PairedDevice {
+  function fromPaired(request: FastifyRequest, reply?: FastifyReply): PairedDevice {
     const header = request.headers.authorization;
     const id = header?.startsWith("Peer ") ? header.slice("Peer ".length) : undefined;
     const device = id ? contacts.byId(id) : undefined;
@@ -329,17 +359,17 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
     const signature = String(request.headers["x-landrop-sig"] ?? "");
     const body = typeof request.body === "string" ? request.body : "";
     const path = request.url.split("?")[0]!;
-    if (
-      !device ||
-      device.unpaired ||
-      !Number.isFinite(at) ||
-      Math.abs(Date.now() - at) > MAX_CLOCK_SKEW_MS ||
-      !nonce ||
-      !verify(device.publicKey, { method: request.method, path, body, at, nonce }, signature) ||
-      !contacts.rememberNonce(nonce, at)
-    ) {
+    if (!device || device.unpaired || !Number.isFinite(at) || !nonce || !verify(device.publicKey, { method: request.method, path, body, at, nonce }, signature)) {
       throw new HttpError(401, "Not a paired device");
     }
+    // Really from it, but signed too far from this laptop's time to be told from a replay: it's told this laptop's
+    // time, which only it can trust, and signs again at that.
+    const time = now();
+    if (Math.abs(time - at) > MAX_CLOCK_SKEW_MS) {
+      reply?.header(TIME_HEADER, toldTime(keyFor(device), time, nonce));
+      throw new HttpError(401, "Signed at the wrong time");
+    }
+    if (!contacts.rememberNonce(nonce, at)) throw new HttpError(401, "Not a paired device");
     // It's there now, at the address it wrote from.
     const address = request.socket.remoteAddress?.replace(/^::ffff:/, "");
     if (address) ctx.onHeardFrom(device.id, address);
@@ -350,8 +380,8 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
 
   // A paired device asks where some of the devices it can't reach are. Only those both are paired with are answered,
   // so it learns nothing about anyone else, and only where this laptop reaches them now.
-  app.post(routes.peerWhere, async (request) => {
-    const device = fromPaired(request);
+  app.post(routes.peerWhere, async (request, reply) => {
+    const device = fromPaired(request, reply);
     let ids: string[];
     try {
       const { sealed } = SealedPeerEventSchema.parse(JSON.parse(request.body as string));
@@ -390,7 +420,7 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
     if (!device || device.unpaired || !url || !ctx.isHere(id) || !away.length) return;
     whereAskedAt.set(id, Date.now());
     const body = JSON.stringify({ sealed: seal(keyFor(device), JSON.stringify({ ids: away }), `landrop-where:${self.id}`) });
-    const headers = signedHeaders(self, "POST", routes.peerWhere, body);
+    const headers = signFor(device, "POST", routes.peerWhere, body);
     void (async () => {
       try {
         const res = await fetch(url + routes.peerWhere, {
@@ -413,7 +443,7 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
   app.post(routes.peerEvents, async (request, reply) => {
     // Meant for another laptop that used to be at this address: say so, and the sender keeps it for that one.
     if (request.headers[TO_HEADER] !== self.id) throw new HttpError(421, "Not this laptop");
-    const device = fromPaired(request);
+    const device = fromPaired(request, reply);
     // Signed for, whether it's heard or refused for what it says: either way it reached this laptop.
     reply.header(RECEIPT_HEADER, deliveryReceipt(keyFor(device), String(request.headers["x-landrop-nonce"])));
     // Only sealed news is heard: anything in the clear, or changed on the way, is refused.
@@ -550,7 +580,7 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
 
   // The bytes of a file this laptop sent to that device, once it's all here.
   app.get<{ Params: { id: string } }>(routes.peerFile(":id"), async (request, reply) => {
-    const device = fromPaired(request);
+    const device = fromPaired(request, reply);
     const message = contacts.message(request.params.id);
     // Any file of the chat between the two of them: its own, or one this laptop gives back with a history.
     if (!message || message.chatId !== pairChatId(device.id) || message.attachment?.status !== "ready") {

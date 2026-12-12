@@ -69,6 +69,7 @@ class PeerServer(
             if (out == null || result == null) respond(HttpStatusCode.NoContent)
             else respondText(wire.encodeToString(out, result), ContentType.Application.Json)
         } catch (e: PeerError) {
+            e.headers.forEach { (k, v) -> response.headers.append(k, v) }
             respondText(wire.encodeToString(ErrorBody.serializer(), ErrorBody(e.message)), ContentType.Application.Json, HttpStatusCode.fromValue(e.status))
         } catch (e: SerializationException) {
             respondText(wire.encodeToString(ErrorBody.serializer(), ErrorBody("Invalid request")), ContentType.Application.Json, HttpStatusCode.BadRequest)

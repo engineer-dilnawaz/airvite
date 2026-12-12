@@ -123,6 +123,8 @@ export interface AppOptions {
   paired?: { contacts: ContactsStore; discovery: Discovery; bluetooth?: Radio };
   /** How long a paired laptop may go unheard before a failed check makes it away; tests shorten it. */
   peerGraceMs?: number;
+  /** This laptop's clock: only ever something else in tests of a wrong one. */
+  clock?: () => number;
   /** The history file couldn't be saved to (disk full, access refused) or had vanished; the host app tells its user. */
   onStorageProblem?: (problem: StorageProblem) => void;
   /** Something new in the Notifications tab of this computer's own LANDrop, worded, so the host app can show an alert. */
@@ -182,6 +184,7 @@ export async function buildApp({
   onStorageProblem,
   paired,
   peerGraceMs,
+  clock,
   takeResetNote,
   ownUrls = joinUrls,
 }: AppOptions) {
@@ -491,6 +494,7 @@ export async function buildApp({
     registerPaired(app, {
       contacts: paired.contacts,
       networkId: networkId ?? "unknown",
+      now: clock,
       tellWindow: (make) => {
         for (const [socket, s] of sessions) {
           if (!s.host || s.background || socket.readyState !== socket.OPEN) continue;

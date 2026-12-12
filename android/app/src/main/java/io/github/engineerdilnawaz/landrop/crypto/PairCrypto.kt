@@ -175,9 +175,21 @@ object PairCrypto {
     fun receiptValid(key: ByteArray, nonce: String, receipt: String?): Boolean =
         receipt != null && java.security.MessageDigest.isEqual(deliveryReceipt(key, nonce).toByteArray(), receipt.toByteArray())
 
+    /**
+     * A paired device's own time, told to one whose request it refused as too far off: "time.mac", where only the two
+     * of them can make the mac, bound to the refused request's nonce, as on the laptops (pair-crypto.ts).
+     */
+    fun toldTime(key: ByteArray, time: Long, nonce: String): String =
+        "$time." + b64(hmac(key, "landrop-time".toByteArray() + time.toString().toByteArray() + nonce.toByteArray()).copyOf(16))
+
+    /** The time in a `toldTime` header, if it's really from that device for that request. */
+    fun timeTold(key: ByteArray, header: String?, nonce: String): Long? {
+        val time = header?.substringBefore(".")?.toLongOrNull() ?: return null
+        return time.takeIf { java.security.MessageDigest.isEqual(toldTime(key, time, nonce).toByteArray(), header.toByteArray()) }
+    }
+
     /** The headers that prove a request comes from this device. */
-    fun signedHeaders(identity: Identity, method: String, path: String, body: String): Map<String, String> {
-        val at = System.currentTimeMillis()
+    fun signedHeaders(identity: Identity, method: String, path: String, body: String, at: Long = System.currentTimeMillis()): Map<String, String> {
         val once = nonce()
         return mapOf(
             "authorization" to "Peer ${identity.id}",

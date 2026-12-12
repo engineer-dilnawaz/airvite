@@ -20,11 +20,16 @@ import io.ktor.http.isSuccess
 import kotlinx.serialization.KSerializer
 
 /** A LANDrop answered with an error: its status, and its message for people. */
-class PeerError(val status: Int, override val message: String) : Exception(message)
+class PeerError(val status: Int, override val message: String, val headers: Map<String, String> = emptyMap()) : Exception(message)
+
+/** What a paired device answered a signed request with: its status, its receipt, and its time if it refused the time. */
+data class SignedAnswer(val status: Int, val receipt: String?, val time: String?)
 
 /** Talking to other LANDrops: JSON in, JSON out, each step with its own time limit. */
 /** The receiving device's signature that it got a request: see PairCrypto.deliveryReceipt. */
 const val RECEIPT_HEADER = "x-landrop-receipt"
+/** A device's own time, when it refused a request as signed too far from it: see PairCrypto.toldTime. */
+const val TIME_HEADER = "x-landrop-time"
 
 object Net {
     val client = HttpClient(CIO) {
@@ -82,12 +87,12 @@ object Net {
         }.status.value
 
     /** A signed POST: its status, and the receipt the device that got it signed it with, if any. */
-    suspend fun postSignedReceipt(url: String, path: String, body: String, signed: Map<String, String>, timeoutMs: Long): Pair<Int, String?> =
+    suspend fun postSignedReceipt(url: String, path: String, body: String, signed: Map<String, String>, timeoutMs: Long): SignedAnswer =
         client.post(url + path) {
             timeout { requestTimeoutMillis = timeoutMs; connectTimeoutMillis = timeoutMs }
             headers { signed.forEach { (k, v) -> append(k, v) } }
             setBody(body(body, PEER_CONTENT_TYPE))
-        }.let { it.status.value to it.headers[RECEIPT_HEADER] }
+        }.let { SignedAnswer(it.status.value, it.headers[RECEIPT_HEADER], it.headers[TIME_HEADER]) }
 
     /** A signed POST that answers with a body: its status and text. */
     suspend fun postSignedText(url: String, path: String, body: String, signed: Map<String, String>, timeoutMs: Long): Pair<Int, String> =
