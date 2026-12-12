@@ -28,6 +28,21 @@ class Node(private val context: Context, private val notify: Notifier) {
     val peers = PeerDirectory(store, scope, network = ::network)
     val avatars = Avatars(context)
     /** Finds paired devices nearby where the Wi-Fi hides them, and swaps addresses with them. */
+    /**
+     * Asking the Wi-Fi who runs LANDrop, where Bonjour isn't heard. An answer is only an address: what's there is
+     * asked who it is, and tried as that paired device's route, kept only once it proves it.
+     */
+    private val broadcast = Broadcast({ _port.value }) { url ->
+        scope.launch {
+            val id = Net.health(url)?.id ?: return@launch
+            if (store.byId(id)?.unpaired == false && id !in peers.here.value) peers.hinted(id, url, "broadcast")
+        }
+    }
+    /** Asked while a paired device is away: on start, and whenever who's here changes. */
+    private fun askWhoIsHere() {
+        if (store.paired().any { !it.unpaired && it.id !in peers.here.value }) broadcast.ask()
+    }
+
     /** A Wi-Fi link straight to a paired phone: the last way left, opened only when nothing else reaches it. */
     val direct = DirectLink(context)
     val bluetooth = Bluetooth(
@@ -192,6 +207,7 @@ class Node(private val context: Context, private val notify: Notifier) {
             discovery.start()
             // Those known from before are tried where they were, without waiting for anyone to announce them.
             peers.reconnect()
+            scope.launch(Dispatchers.IO) { broadcast.start(); askWhoIsHere() }
             pairing.watch()
             bluetooth.start()
             paired.retry()
@@ -240,6 +256,8 @@ class Node(private val context: Context, private val notify: Notifier) {
                 }
                 // Gossip: one arrived or went, and the paired devices here are asked where the others are.
                 if (now.keys != before.keys) for (id in now.keys) if (store.byId(id)?.unpaired == false) paired.askWhere(id)
+                // One went: the Wi-Fi is asked who's on it.
+                if (!now.keys.containsAll(before.keys)) askWhoIsHere()
                 before = now
             }
         }

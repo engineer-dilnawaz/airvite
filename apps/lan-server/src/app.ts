@@ -1,3 +1,4 @@
+import type { Broadcaster } from "./broadcast.js";
 import { createHash, randomBytes } from "node:crypto";
 import { hostname, networkInterfaces, platform, type NetworkInterfaceInfo } from "node:os";
 import type { Socket } from "node:net";
@@ -120,7 +121,7 @@ export interface AppOptions {
    * The devices this laptop paired with, and how it finds them: kept by the host across Wi-Fi changes. Without it
    * (the terminal server, most tests) there is no pairing.
    */
-  paired?: { contacts: ContactsStore; discovery: Discovery; bluetooth?: Radio };
+  paired?: { contacts: ContactsStore; discovery: Discovery; bluetooth?: Radio; broadcast?: Broadcaster };
   /** How long a paired laptop may go unheard before a failed check makes it away; tests shorten it. */
   peerGraceMs?: number;
   /** This laptop's clock: only ever something else in tests of a wrong one. */
@@ -376,6 +377,12 @@ export async function buildApp({
   /** Every other LANDrop this laptop knows, and whether each is here: the only thing the window's "Here" reads. */
   /** Bluetooth, where this laptop has it: set up below, once the directory it reports to exists. */
   let nearby: ReturnType<typeof bluetoothFinder> | undefined;
+  /** Asking the Wi-Fi who runs LANDrop, where the app turns it on: set up below too. */
+  let asking: ReturnType<Broadcaster> | undefined;
+  /** Asked while a paired device is away: on start, and whenever one goes away. */
+  const askWhoIsHere = () => {
+    if (paired?.contacts.paired().some((d) => !d.unpaired && !peers?.here(d.id))) asking?.ask();
+  };
   const peers = paired && new PeerDirectory({ contacts: paired.contacts, network: networkId ?? "unknown", graceMs: peerGraceMs, onChange: (id) => peerChanged(id) });
   const tellWindow = (event: ServerEvent) => {
     const data = JSON.stringify(event);
@@ -528,6 +535,7 @@ export async function buildApp({
       onHeardFrom: (id, address) => peers?.heardFrom(id, address),
       onUnreachable: (id, reason) => {
         peers?.failed(id, reason);
+        askWhoIsHere();
         // Bonjour finds it wherever it is when it can be heard; a scan is the fallback, at most once a minute, once
         // it hasn't been reached for that long either.
         const reachedAt = peers?.get(id)?.lastReachedAt ?? 0;
@@ -620,8 +628,9 @@ export async function buildApp({
     const was = told.get(id);
     told.set(id, now);
     if (was && JSON.stringify(was) === JSON.stringify(now)) return;
-    // Bluetooth looks while a paired device is away.
+    // Bluetooth looks while a paired device is away, and the Wi-Fi is asked who's on it.
     if (was?.state !== now.state) nearby?.update();
+    if (was?.state !== now.state && now.state === "away") askWhoIsHere();
     // Gossip: one paired device reached, or one lost, and those reached are asked where the others are.
     if (was?.state !== now.state && paired!.contacts.byId(id)) {
       for (const d of paired!.contacts.paired()) if (!d.unpaired && peers!.here(d.id)) pairedChat?.askWhere(d.id);
@@ -660,6 +669,22 @@ export async function buildApp({
           for (const url of info.urls) peers.sighted(info.id, url, "bluetooth", { name: info.name, v: info.v, avatarAt: known?.avatarAt, face: known?.face });
         },
       });
+    // Where Bonjour isn't heard, the Wi-Fi is asked who runs LANDrop. An answer is only an address: what's there is
+    // asked who it is, and kept as a paired device's route only once it proves it.
+    asking = paired.broadcast?.({
+      port: () => (app.server.listening ? port() : undefined),
+      found: (url) => {
+        if (closed) return;
+        void fetch(`${url}${routes.health}`, { signal: AbortSignal.timeout(1_500) })
+          .then((res) => res.json() as Promise<{ id?: string }>)
+          .then(({ id }) => {
+            const device = id ? paired.contacts.byId(id) : undefined;
+            if (device && !device.unpaired && !peers.here(device.id)) void peers.offered(device.id, url, "broadcast");
+          })
+          .catch(() => {});
+      },
+      onError: (err) => app.log.debug(err, "asking the Wi-Fi who runs LANDrop failed"),
+    });
     const stopHearing = paired.discovery.onSeen((d) => {
       if (closed) return;
       // A goodbye (or one just replaced by a new name) changes nothing yet: the directory checks once it stays quiet.
@@ -680,11 +705,13 @@ export async function buildApp({
       nearby?.update();
       // Those known before a restart are tried where they were, without waiting for anyone to announce them.
       peers.reconnect();
+      askWhoIsHere();
     });
     app.addHook("onClose", async () => {
       closed = true;
       stopHearing();
       nearby?.stop();
+      asking?.close();
       peers.close();
       pairing?.close();
       pairedChat?.close();

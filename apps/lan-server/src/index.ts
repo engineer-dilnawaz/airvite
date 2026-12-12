@@ -19,6 +19,7 @@ const host = await startHost({
   port,
   logger: true,
   webDir,
+  broadcast: true,
   onNetworkChange: (network) => console.log(`\nThis computer moved to another network (${network}); showing that network's history.\n`),
 });
 

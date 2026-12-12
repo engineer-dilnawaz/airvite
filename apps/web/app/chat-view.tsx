@@ -113,6 +113,11 @@ export interface PairedChat {
   unpaired: boolean;
   /** A history coming back from the other laptop: how much has come. */
   restoring?: { got: number; total: number };
+  /**
+   * The last way left, offered only when every other has failed: a paired phone never reached on this Wi-Fi scans
+   * this computer's code, and both find each other from there.
+   */
+  onShowCode?: () => void;
   /** When the two laptops paired and unpaired, oldest first: shown among the messages, like the day chips. */
   events: readonly PairEvent[];
   /** The other laptop is on this Wi-Fi now, so it can be paired with again. */
@@ -697,6 +702,14 @@ export function ChatView({
       {chat.paired?.restoring && (
         <p role="status" className="flex items-center justify-center gap-2 bg-bar px-4 pt-2 text-[13px] text-muted">
           <Spinner size={12} /> Getting history… {chat.paired.restoring.got.toLocaleString()} of {chat.paired.restoring.total.toLocaleString()}
+        </p>
+      )}
+      {chat.paired?.onShowCode && !chat.paired.restoring && (
+        <p role="status" className="flex flex-wrap items-center justify-center gap-x-2 bg-bar px-4 pt-2 text-[13px] text-muted">
+          Is {chat.title} on this Wi-Fi? Scan this computer’s code with it.
+          <button onClick={chat.paired.onShowCode} className="font-semibold text-foreground underline underline-offset-2">
+            Show code
+          </button>
         </p>
       )}
       {chat.paired?.unpaired ? (

@@ -526,6 +526,12 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
 
             // Under the header, one at a time: the history on its way, the pinned message.
             val notices = buildList {
+                // The last way left, offered only when every other has failed: never reached on this Wi-Fi, and not
+                // being tried now. Scanning its code finds it, and it finds this phone from there.
+                val lost = offline[deviceId]?.let { !it.connecting && it.why == io.github.engineerdilnawaz.landrop.core.AwayReason.Elsewhere } == true
+                if (!lounge && !unpaired && lost) {
+                    add(Notice(key = "scan", icon = Ico.Scan, title = "Is $name on this Wi-Fi?", body = "Scan its code to connect") { calm(); go.connect() })
+                }
                 if (theyAsk != null) {
                     add(Notice(key = "asks", icon = Ico.History, title = "$name asks for your history", body = "Tap to allow or decline") { calm(); answering = true })
                 }

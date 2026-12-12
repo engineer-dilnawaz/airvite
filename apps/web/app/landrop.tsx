@@ -1515,6 +1515,8 @@ export default function LanDrop() {
           onSecurityCode: () => setCheckingCode(device),
           onAskHistory: () => setAskingHistory(device),
           onPairAgain: () => setPairingWith({ id: device.id, name: device.name }),
+          // Never reached on this Wi-Fi and not being tried: the ways that find it by themselves have failed.
+          ...(device.kind === "phone" && !device.unpaired && !device.here && device.state === "away" && device.awayWhy === "elsewhere" && { onShowCode: () => setInviting(true) }),
         },
       };
     }

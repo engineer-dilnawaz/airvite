@@ -157,6 +157,7 @@ async function start() {
     server = await startHost({
       dataDir: DATA_DIR,
       port: PORT,
+      broadcast: true,
       ...(existsSync(BLUETOOTH_HELPER) && { bluetooth: (bluetooth = helperRadio(BLUETOOTH_HELPER)) }),
       extraResetFiles: ["settings.json", "clipboard.json", "perf.json"].map((file) => join(app.getPath("userData"), file)),
       onReset: () => {

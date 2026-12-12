@@ -1,3 +1,4 @@
+import type { Broadcaster } from "../src/broadcast.js";
 import type { Radio } from "../src/bluetooth.js";
 import { randomBytes } from "node:crypto";
 import { mkdtemp } from "node:fs/promises";
@@ -80,12 +81,12 @@ export const TEST_GRACE_MS = 300;
  * A LANDrop on a laptop, on this machine's loopback, finding the others on the same `bus` as if by Bonjour. Every
  * connection from 127.0.0.1 is its own window unless `guests` is turned on.
  */
-export async function laptop(bus: ReturnType<typeof fakeDiscovery.bus>, name: string, dir?: string, networkId = "home", options: Partial<AppOptions> & { bluetooth?: Radio } = {}) {
+export async function laptop(bus: ReturnType<typeof fakeDiscovery.bus>, name: string, dir?: string, networkId = "home", options: Partial<AppOptions> & { bluetooth?: Radio; broadcast?: Broadcaster } = {}) {
   const dataDir = dir ?? (await mkdtemp(join(tmpdir(), "landrop-laptop-")));
   const contacts = await ContactsStore.open(dataDir);
   const discovery = fakeDiscovery(bus);
   const flags = { guests: false };
-  const app = await buildApp({ dataDir: join(dataDir, "networks", networkId), networkId, isHost: () => !flags.guests, paired: { contacts, discovery, bluetooth: options.bluetooth }, scanNetwork: async () => [], peerGraceMs: TEST_GRACE_MS, ...options });
+  const app = await buildApp({ dataDir: join(dataDir, "networks", networkId), networkId, isHost: () => !flags.guests, paired: { contacts, discovery, bluetooth: options.bluetooth, broadcast: options.broadcast }, scanNetwork: async () => [], peerGraceMs: TEST_GRACE_MS, ...options });
   await app.listen({ host: "127.0.0.1", port: 0 });
   const base = `http://127.0.0.1:${(app.server.address() as { port: number }).port}`;
   const window = await connect(base, name);
@@ -113,4 +114,27 @@ export type Laptop = Awaited<ReturnType<typeof laptop>>;
 export function pairDirectly(a: Laptop, b: Laptop) {
   a.contacts.add({ id: b.id, name: b.name, publicKey: b.contacts.identity().publicKey, url: b.base });
   b.contacts.add({ id: a.id, name: a.name, publicKey: a.contacts.identity().publicKey, url: a.base });
+}
+
+/**
+ * A Wi-Fi where LANDrops ask who's there by broadcast, on this machine: an ask reaches every other laptop on the
+ * bus, and each answers with its port, as on a real Wi-Fi.
+ */
+export function fakeBroadcast() {
+  const members = new Set<{ port: () => number | undefined; found: (url: string) => void }>();
+  const asked: number[] = [];
+  const broadcaster: Broadcaster = (options) => {
+    members.add(options);
+    return {
+      ask() {
+        asked.push(Date.now());
+        for (const other of members) {
+          const port = other !== options && other.port();
+          if (port) options.found(`http://127.0.0.1:${port}`);
+        }
+      },
+      close: () => void members.delete(options),
+    };
+  };
+  return { broadcaster, asked };
 }

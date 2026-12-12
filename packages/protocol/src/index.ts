@@ -65,7 +65,17 @@ export interface Device {
 }
 
 /** How a route to another LANDrop was learned. Only some are used yet; the rest are kept for later ways of finding each other. */
-export type PeerRouteSource = "bonjour" | "remembered" | "gossip" | "qr" | "manual" | "scan" | "inbound" | "bluetooth";
+export type PeerRouteSource = "bonjour" | "remembered" | "gossip" | "qr" | "manual" | "scan" | "inbound" | "bluetooth" | "broadcast" | "direct";
+
+/**
+ * Asking the Wi-Fi who runs LANDrop, where Bonjour isn't heard: one UDP broadcast to this port, and every LANDrop
+ * that hears it answers the asker with only the port it listens on, nothing about who it is. The asker then checks
+ * each address like any other, so a wrong answer leaves nothing behind. Laptops and the Android app both.
+ */
+export const BROADCAST_PORT = 45454;
+export const BROADCAST_ASK = "landrop?1";
+/** An answer: this, then the port, like "landrop!1:4545". */
+export const BROADCAST_ANSWER = "landrop!1:";
 /** This laptop's Bluetooth, for the diagnostics: "unavailable" when there's no helper for it, or it stopped. */
 export type BluetoothState = "on" | "off" | "unsupported" | "denied" | "unavailable";
 /** Whether another LANDrop can be reached now: "reaching" while trying, after being away or quiet a while. */

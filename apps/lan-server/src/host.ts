@@ -1,3 +1,4 @@
+import { broadcastFinder } from "./broadcast.js";
 import type { Radio } from "./bluetooth.js";
 import { existsSync } from "node:fs";
 import { rename } from "node:fs/promises";
@@ -18,6 +19,8 @@ type HostOptions = Omit<AppOptions, "dataDir" | "paired"> & {
   discovery?: Discovery;
   /** Bluetooth, through the helper app built for this computer; none where there isn't one. */
   bluetooth?: Radio;
+  /** Asks the Wi-Fi who runs LANDrop where Bonjour isn't heard (see BROADCAST_PORT): the apps, not tests. */
+  broadcast?: boolean;
   /** Each network's history is kept in its own folder under here. */
   dataDir: string;
   port: number;
@@ -46,6 +49,7 @@ export async function startHost({
   onReset,
   discovery = bonjourDiscovery(),
   bluetooth,
+  broadcast = false,
   ...options
 }: HostOptions) {
   let resetNote = await cleanStart(dataDir, extraResetFiles);
@@ -57,7 +61,7 @@ export async function startHost({
   };
   // Paired devices and their chats aren't any one network's: kept open while the networks' histories come and go.
   const contacts = await ContactsStore.open(dataDir, options.onStorageProblem);
-  const paired = { contacts, discovery, bluetooth };
+  const paired = { contacts, discovery, bluetooth, ...(broadcast && { broadcast: broadcastFinder }) };
   let network = await readNetwork();
   let current = network ? idOf(network) : NO_NETWORK;
   const open = async (id: string) => {
