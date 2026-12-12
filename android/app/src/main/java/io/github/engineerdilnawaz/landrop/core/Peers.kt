@@ -1,5 +1,6 @@
 package io.github.engineerdilnawaz.landrop.core
 
+import io.github.engineerdilnawaz.landrop.crypto.PairCrypto
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
@@ -93,6 +94,12 @@ interface PeerStore {
     fun byId(id: String): PairedDevice?
     fun routes(id: String): List<Route>
     fun keepRoutes(id: String, routes: List<Route>)
+    /**
+     * It has proved who it is when checked, and signed for what it received: from then on, an address that answers
+     * as it without proof is someone else, and a delivery without its receipt didn't reach it.
+     */
+    fun proves(id: String): Boolean = false
+    fun markProves(id: String) {}
 }
 
 /**
@@ -103,7 +110,7 @@ class PeerDirectory(
     private val store: PeerStore,
     private val scope: CoroutineScope,
     private val network: () -> String,
-    private val probe: suspend (url: String) -> Health? = { Net.health(it, PROBE_TIMEOUT_MS) },
+    private val probe: suspend (url: String, challenge: String) -> Health? = { url, challenge -> Net.health(url, PROBE_TIMEOUT_MS, challenge) },
     private val graceMs: Long = PEER_GRACE_MS,
     private val retryMs: List<Long> = RETRY_AWAY_MS,
     private val now: () -> Long = System::currentTimeMillis,
@@ -157,13 +164,12 @@ class PeerDirectory(
     }
 
     /**
-     * Another paired device says it's reached at `url`. Unverified: kept as a route only once it answers there as
-     * itself, so a wrong or stale hint leaves nothing behind.
+     * Another paired device says it's reached at `url`. Unverified: kept as a route only once it proves itself
+     * there, so a wrong or stale hint, or an impostor, leaves nothing behind.
      */
     suspend fun hinted(id: String, url: String) {
-        val peer = peers[id] ?: return
-        if (peer.state == PeerState.Here) return
-        if (probe(url)?.id == id && id in peers) worked(id, url, "gossip")
+        if (id !in peers) return
+        if (answer(url, id) is Health && id in peers) worked(id, url, "gossip")
     }
 
     /** A request to it at `url` worked (a delivery, a pairing). */
@@ -224,10 +230,20 @@ class PeerDirectory(
         if (peers[id]?.state == PeerState.Away) retryLater(id)
     }
 
-    /** Its health if it answers at `url` as itself, else why not. */
+    /**
+     * Its health if it answers at `url` as itself, else why not. A paired device is asked to prove it by signing a
+     * fresh challenge with the key it paired with; once it has, an answer that only claims its id is someone else's.
+     * (One that never has is on an older LANDrop, and is taken at its word.)
+     */
     private suspend fun answer(url: String, id: String): Any {
-        val health = probe(url) ?: return "couldn't connect"
-        return if (health.id == id) health else "another LANDrop answers there"
+        val challenge = PairCrypto.nonce()
+        val health = probe(url, challenge) ?: return "couldn't connect"
+        if (health.id != id) return "another LANDrop answers there"
+        val device = store.byId(id) ?: return health
+        val proof = health.proof ?: return if (store.proves(id)) "didn't prove who it is" else health
+        if (!PairCrypto.healthProven(device.publicKey, id, challenge, proof)) return "didn't prove who it is"
+        if (!store.proves(id)) store.markProves(id)
+        return health
     }
 
     /** Plans the next quiet try of one that's away, if it has an address on this Wi-Fi to try. */

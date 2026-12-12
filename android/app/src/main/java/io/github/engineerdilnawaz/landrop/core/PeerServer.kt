@@ -35,7 +35,8 @@ class PeerServer(
     private val pairing: Pairing,
     private val paired: Paired,
     private val lounge: Lounge,
-    private val health: () -> Health,
+    /** This device's health; asked with a challenge, signed to prove it's this device. */
+    private val health: (challenge: String?) -> Health,
     private val photo: () -> Photo?,
 ) {
     private var server: EmbeddedServer<*, *>? = null
@@ -79,7 +80,10 @@ class PeerServer(
     private fun <T> parse(s: KSerializer<T>, text: String) = wire.decodeFromString(s, text)
 
     private fun io.ktor.server.routing.Route.routes() {
-        get(Routes.HEALTH) { call.respondText(wire.encodeToString(Health.serializer(), health()), ContentType.Application.Json) }
+        get(Routes.HEALTH) {
+            val challenge = call.request.queryParameters["challenge"]?.takeIf { it.length in 16..64 }
+            call.respondText(wire.encodeToString(Health.serializer(), health(challenge)), ContentType.Application.Json)
+        }
         // This phone's photo, the face others show next to its name. None: they draw its default face.
         get(Routes.PEER_AVATAR) {
             val own = withContext(Dispatchers.IO) { photo() } ?: return@get call.respond(HttpStatusCode.NotFound)
@@ -119,7 +123,8 @@ class PeerServer(
             val body = call.text()
             val headers = call.request.headers
             val request = SignedRequest(call.request.httpMethod.value, call.request.path(), body, { headers[it] }, call.address)
-            call.answer<Unit>(null) { paired.receive(request) }
+            // Signed for once it's known to come from a paired device, whether it's heard or refused for what it says.
+            call.answer<Unit>(null) { paired.receive(request) { receipt -> call.response.headers.append(RECEIPT_HEADER, receipt) } }
         }
         post(Routes.PEER_WHERE) {
             val body = call.text()

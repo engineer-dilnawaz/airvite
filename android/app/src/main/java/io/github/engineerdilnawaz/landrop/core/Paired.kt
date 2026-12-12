@@ -87,10 +87,16 @@ class Paired(
                 if (device.unpaired && next.event !is PeerEvent.Unpair) return
                 val url = device.url ?: return onUnreachable(id)
                 val body = sealedBody(device, next.event)
-                val status = Net.postSigned(url, Routes.PEER_EVENTS, body, signed("POST", Routes.PEER_EVENTS, body) + (TO_HEADER to device.id), SEND_TIMEOUT_MS)
+                val headers = signed("POST", Routes.PEER_EVENTS, body)
+                val (status, receipt) = Net.postSignedReceipt(url, Routes.PEER_EVENTS, body, headers + (TO_HEADER to device.id), SEND_TIMEOUT_MS)
                 // Refused for what it says (not who sent it): dropping it lets the rest through rather than blocking forever.
                 // Another device at that address answers 421, so it waits for the right one.
                 if (status !in 200..299 && status != 400) return onUnreachable(id)
+                // Only the device itself can sign for what it got. Without that, whoever answered isn't it (once it has
+                // signed before; one that never has is on an older LANDrop), and the news waits for the real one.
+                val signedFor = PairCrypto.receiptValid(keyFor(device), headers.getValue("x-landrop-nonce"), receipt)
+                if (!signedFor && (store.proves(id) || receipt != null)) return onUnreachable(id)
+                if (signedFor && !store.proves(id)) store.markProves(id)
                 store.done(next)
                 if (!reported) onReached(id, url).also { reported = true }
             }
@@ -629,10 +635,12 @@ class Paired(
         }
     }
 
-    fun receive(r: SignedRequest) {
+    fun receive(r: SignedRequest, signFor: (String) -> Unit = {}) {
         // Meant for another device that used to be at this address: say so, and the sender keeps it for that one.
         if (r.headers(TO_HEADER) != self.id) throw PeerError(421, "Not this device")
         val device = fromPaired(r)
+        // It reached this phone: signed for, so the sender knows it wasn't someone else at this address who took it.
+        signFor(PairCrypto.deliveryReceipt(keyFor(device), r.headers("x-landrop-nonce").orEmpty()))
         val event = try {
             val sealed = wire.decodeFromString(Sealed.serializer(), r.body).sealed
             wire.decodeFromString<PeerEvent>(PairCrypto.open(keyFor(device), sealed, "landrop-event:${device.id}").decodeToString())

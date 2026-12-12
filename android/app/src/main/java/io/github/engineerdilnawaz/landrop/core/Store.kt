@@ -216,6 +216,9 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 5)
         }
 
     /** Keeps where a paired device can be found now. Routes are only added or updated, never dropped. */
+    override fun proves(id: String): Boolean = get("proves.$id") != null
+    override fun markProves(id: String) { put("proves.$id", "1") }
+
     override fun keepRoutes(id: String, routes: List<Route>) {
         val db = writableDatabase
         db.beginTransaction()

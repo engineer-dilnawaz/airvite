@@ -21,6 +21,11 @@ export interface PairedDevice {
   photoAt?: number;
   /** It's a phone (the Android app); a laptop has none. */
   kind?: "phone";
+  /**
+   * It has proved who it is when checked, and signed for what it received: from then on, an address that answers as
+   * it without proof is someone else, and a delivery without its receipt didn't reach it.
+   */
+  proves?: true;
 }
 
 /** A history request this laptop made: how much has come of how much. */
@@ -86,6 +91,7 @@ function setUpContacts(db: DatabaseSync): void {
   if (!pairedColumns.includes("face")) db.exec("ALTER TABLE paired ADD COLUMN face TEXT");
   if (!pairedColumns.includes("photo_at")) db.exec("ALTER TABLE paired ADD COLUMN photo_at INTEGER");
   if (!pairedColumns.includes("kind")) db.exec("ALTER TABLE paired ADD COLUMN kind TEXT");
+  if (!pairedColumns.includes("proves")) db.exec("ALTER TABLE paired ADD COLUMN proves INTEGER NOT NULL DEFAULT 0");
 }
 
 /**
@@ -200,6 +206,11 @@ export class ContactsStore {
   }
 
   /** A phone paired before phones said so, now heard saying it is one. */
+  /** It proved who it is: never again trusted without proof. */
+  markProves(id: string): void {
+    this.db.prepare("UPDATE paired SET proves = 1 WHERE id = ?").run(id);
+  }
+
   markPhone(id: string): void {
     this.db.prepare("UPDATE paired SET kind = 'phone' WHERE id = ?").run(id);
   }
@@ -452,6 +463,7 @@ interface Row {
   face: string | null;
   photo_at: number | null;
   kind: string | null;
+  proves: number;
 }
 
 const toDevice = (r: Row): PairedDevice => ({
@@ -465,6 +477,7 @@ const toDevice = (r: Row): PairedDevice => ({
   ...(r.face && { face: r.face }),
   ...(r.photo_at && { photoAt: r.photo_at }),
   ...(r.kind === "phone" && { kind: "phone" as const }),
+  ...(r.proves && { proves: true as const }),
 });
 
 /** Where a history request stands, as the chat shows it: one event at the time it was asked. */

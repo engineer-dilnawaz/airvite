@@ -59,6 +59,8 @@ val wire = Json {
 @Serializable data class Health(
     val ok: Boolean, val protocolVersion: Int = 0, val host: String = "", val id: String? = null,
     val name: String? = null, val face: String? = null, val avatarAt: Long? = null,
+    /** Its signature over the challenge it was asked to prove itself with (PairCrypto.proveHealth). */
+    val proof: String? = null,
 )
 @Serializable data class ErrorBody(val message: String)
 @Serializable data class Sealed(val sealed: String)

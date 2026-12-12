@@ -1,5 +1,7 @@
 import { routes as api, type PeerDiagnostics, type PeerRoute, type PeerRouteSource, type PeerState } from "@landrop/protocol";
+import { randomBytes } from "node:crypto";
 import type { ContactsStore, StoredPeer } from "./contacts.js";
+import { healthProven } from "./pair-crypto.js";
 
 /**
  * How long another LANDrop may go unheard before a failed check makes it away. One missed announcement, a
@@ -97,12 +99,24 @@ export interface PeerDirectoryOptions {
   now?: () => number;
 }
 
-/** Asks a LANDrop's health route whether it's there and is who it should be. */
-export async function probeHealth(url: string, id: string): Promise<true | string> {
+/**
+ * Asks a LANDrop's health route whether it's there and is who it should be. A paired device is asked to prove it,
+ * by signing a fresh challenge with the key it paired with: an answer that only claims its id is someone else's,
+ * once it has proved itself before. (One that never has is on an older LANDrop, and is taken at its word.)
+ */
+export async function probeHealth(url: string, id: string, contacts?: ContactsStore): Promise<true | string> {
   try {
-    const res = await fetch(url + api.health, { signal: AbortSignal.timeout(PROBE_TIMEOUT_MS) });
+    const challenge = randomBytes(16).toString("base64url");
+    const res = await fetch(`${url}${api.health}?challenge=${challenge}`, { signal: AbortSignal.timeout(PROBE_TIMEOUT_MS) });
     if (!res.ok) return `answered ${res.status}`;
-    return ((await res.json()) as { id?: string }).id === id ? true : "another LANDrop answers there";
+    const health = (await res.json()) as { id?: string; proof?: string };
+    if (health.id !== id) return "another LANDrop answers there";
+    const device = contacts?.byId(id);
+    if (!device) return true;
+    if (health.proof === undefined) return device.proves ? "didn't prove who it is" : true;
+    if (!healthProven(device.publicKey, id, challenge, health.proof)) return "didn't prove who it is";
+    if (!device.proves) contacts!.markProves(id);
+    return true;
   } catch (err) {
     return err instanceof Error && err.name === "TimeoutError" ? "no answer" : "couldn't connect";
   }
@@ -129,7 +143,7 @@ export class PeerDirectory {
   constructor(private readonly options: PeerDirectoryOptions) {
     this.graceMs = options.graceMs ?? PEER_GRACE_MS;
     this.now = options.now ?? Date.now;
-    this.probe = options.probe ?? probeHealth;
+    this.probe = options.probe ?? ((url, id) => probeHealth(url, id, options.contacts));
     const now = this.now();
     for (const p of options.contacts.knownPeers()) {
       // One never paired is no use remembered: Bonjour finds it again if it's still around.
@@ -197,14 +211,14 @@ export class PeerDirectory {
   }
 
   /**
-   * Another paired device says it's reached at `url`. Unverified: kept as a route only once it answers there as
-   * itself, so a wrong or stale hint leaves nothing behind.
+   * Someone says it's reached at `url` (another paired device, or a scan that read its id). Unverified: kept as a
+   * route only once it proves itself there, so a wrong or stale address, or an impostor, leaves nothing behind.
    */
-  async hinted(id: string, url: string): Promise<void> {
+  async offered(id: string, url: string, source: PeerRouteSource): Promise<void> {
     // Only paired devices: never one this laptop hasn't chosen, perhaps never reached before (paired elsewhere).
     const device = this.options.contacts.byId(id);
-    if (!device || device.unpaired || this.here(id)) return;
-    if ((await this.probe(url, id)) === true && !this.closed) this.worked(id, url, "gossip", this.peers.get(id)?.name || device.name);
+    if (!device || device.unpaired) return;
+    if ((await this.probe(url, id)) === true && !this.closed) this.worked(id, url, source, this.peers.get(id)?.name || device.name);
   }
 
   /** A request to it at `url` worked (a delivery, a pairing, a scan found it there). */

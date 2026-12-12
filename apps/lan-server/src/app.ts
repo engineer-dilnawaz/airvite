@@ -70,7 +70,7 @@ import { verifyAssertion, verifyRegistration } from "./passkey.js";
 import type { ContactsStore, PairedDevice } from "./contacts.js";
 import type { Discovery } from "./discovery.js";
 import { PEER_GRACE_MS, PeerDirectory, probeHealth } from "./peers.js";
-import { securityCode } from "./pair-crypto.js";
+import { proveHealth, securityCode } from "./pair-crypto.js";
 import { computerName } from "./computer-name.js";
 import { registerPairing } from "./pairing.js";
 import { bluetoothFinder, type Radio } from "./bluetooth.js";
@@ -353,7 +353,7 @@ export async function buildApp({
 
   // ---------- Control plane ----------
 
-  app.get(routes.health, async () => ({
+  app.get<{ Querystring: { challenge?: string } }>(routes.health, async (request) => ({
     ok: true,
     protocolVersion: PROTOCOL_VERSION,
     host: hostname(),
@@ -362,6 +362,10 @@ export async function buildApp({
     // Lets a network scan recognise a paired laptop when Bonjour can't be heard on this Wi-Fi, and show it as
     // Bonjour would: its name, the id its default face is drawn from, and when its photo last changed.
     ...(paired && { id: paired.contacts.identity().id, ...announcedFace() }),
+    // Asked to prove it's this laptop (peers.ts probeHealth): signed, so nobody else can answer as it.
+    ...(paired && typeof request.query.challenge === "string" && request.query.challenge.length >= 16 && request.query.challenge.length <= 64 && {
+      proof: proveHealth(paired.contacts.identity(), request.query.challenge),
+    }),
   }));
 
   // ---------- Paired devices ----------
@@ -512,7 +516,7 @@ export async function buildApp({
       },
       urlOf: (id) => peers?.url(id),
       isHere: (id) => !!peers?.here(id),
-      onHint: (id, url) => void peers?.hinted(id, url),
+      onHint: (id, url) => void peers?.offered(id, url, "gossip"),
       onReached: (id, url) => peers?.worked(id, url, "remembered"),
       onHeardFrom: (id, address) => peers?.heardFrom(id, address),
       onUnreachable: (id, reason) => {
@@ -527,7 +531,8 @@ export async function buildApp({
             for (const d of devices) {
               const found = d.landrop?.id && paired!.contacts.byId(d.landrop.id);
               if (!found || found.unpaired) continue;
-              peers?.worked(found.id, d.landrop!.url, "scan");
+              // The scan only read who it says it is: kept once it proves it.
+              void peers?.offered(found.id, d.landrop!.url, "scan");
             }
           })
           .catch((err) => app.log.debug(err, "the fallback scan failed"));
@@ -734,7 +739,7 @@ export async function buildApp({
     // One that quit without a goodbye (crashed, lost power) is forgotten once it doesn't answer as itself.
     const forWindow = authenticate(request).host;
     const candidates = forWindow && peers ? peers.hereNow() : [];
-    const answered = await Promise.all(candidates.map((d) => probeHealth(d.url, d.id)));
+    const answered = await Promise.all(candidates.map((d) => probeHealth(d.url, d.id, paired!.contacts)));
     const alive = candidates.filter((d, i) => {
       if (answered[i] === true) return true;
       peers!.failed(d.id, answered[i] as string);

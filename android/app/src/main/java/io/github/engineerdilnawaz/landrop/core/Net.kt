@@ -23,6 +23,9 @@ import kotlinx.serialization.KSerializer
 class PeerError(val status: Int, override val message: String) : Exception(message)
 
 /** Talking to other LANDrops: JSON in, JSON out, each step with its own time limit. */
+/** The receiving device's signature that it got a request: see PairCrypto.deliveryReceipt. */
+const val RECEIPT_HEADER = "x-landrop-receipt"
+
 object Net {
     val client = HttpClient(CIO) {
         install(HttpTimeout)
@@ -78,6 +81,14 @@ object Net {
             setBody(body(body, PEER_CONTENT_TYPE))
         }.status.value
 
+    /** A signed POST: its status, and the receipt the device that got it signed it with, if any. */
+    suspend fun postSignedReceipt(url: String, path: String, body: String, signed: Map<String, String>, timeoutMs: Long): Pair<Int, String?> =
+        client.post(url + path) {
+            timeout { requestTimeoutMillis = timeoutMs; connectTimeoutMillis = timeoutMs }
+            headers { signed.forEach { (k, v) -> append(k, v) } }
+            setBody(body(body, PEER_CONTENT_TYPE))
+        }.let { it.status.value to it.headers[RECEIPT_HEADER] }
+
     /** A signed POST that answers with a body: its status and text. */
     suspend fun postSignedText(url: String, path: String, body: String, signed: Map<String, String>, timeoutMs: Long): Pair<Int, String> =
         client.post(url + path) {
@@ -99,8 +110,8 @@ object Net {
     /** Whether the LANDrop at `url` still answers, as `id`. */
     suspend fun answersAs(url: String, id: String, timeoutMs: Long = 2_000): Boolean = health(url, timeoutMs)?.id == id
 
-    suspend fun health(url: String, timeoutMs: Long = 2_000): Health? = runCatching {
-        val res = client.get(url + Routes.HEALTH) { timeout { requestTimeoutMillis = timeoutMs; connectTimeoutMillis = timeoutMs } }
+    suspend fun health(url: String, timeoutMs: Long = 2_000, challenge: String? = null): Health? = runCatching {
+        val res = client.get(url + Routes.HEALTH + (challenge?.let { "?challenge=$it" } ?: "")) { timeout { requestTimeoutMillis = timeoutMs; connectTimeoutMillis = timeoutMs } }
         wire.decodeFromString(Health.serializer(), res.bodyAsText())
     }.getOrNull()
 }

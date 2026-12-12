@@ -70,7 +70,7 @@ class PeersTest {
     private fun health(id: String) = Health(ok = true, protocolVersion = PROTOCOL_VERSION, id = id, name = "John")
 
     private fun directory(store: PeerStore, answers: () -> Boolean, probes: MutableList<String> = mutableListOf()) =
-        PeerDirectory(store, scope, network = { "home" }, probe = { url -> probes += url; if (answers()) health(john.id) else null }, graceMs = grace, retryMs = listOf(100, 200))
+        PeerDirectory(store, scope, network = { "home" }, probe = { url, _ -> probes += url; if (answers()) health(john.id) else null }, graceMs = grace, retryMs = listOf(100, 200))
 
     private fun <T> onLoop(block: suspend () -> T): T = runBlocking { withContext(thread) { block() } }
 

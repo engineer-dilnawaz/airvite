@@ -1,5 +1,6 @@
 package io.github.engineerdilnawaz.landrop.core
 
+import io.github.engineerdilnawaz.landrop.crypto.PairCrypto
 import android.content.Context
 import android.os.Build
 import android.provider.Settings
@@ -122,7 +123,12 @@ class Node(private val context: Context, private val notify: Notifier) {
     )
     private val server = PeerServer(
         loop, pairing, paired, lounge,
-        health = { Health(ok = true, protocolVersion = PROTOCOL_VERSION, host = selfName(), id = store.identity.id, name = selfName(), face = store.identity.id, avatarAt = photoVersion()) },
+        health = { challenge ->
+            Health(
+                ok = true, protocolVersion = PROTOCOL_VERSION, host = selfName(), id = store.identity.id, name = selfName(), face = store.identity.id,
+                avatarAt = photoVersion(), proof = challenge?.let { PairCrypto.proveHealth(store.identity, it) },
+            )
+        },
         photo = { avatars.served(store.setting("avatar")) },
     )
 

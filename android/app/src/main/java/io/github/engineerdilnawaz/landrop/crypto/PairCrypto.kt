@@ -147,6 +147,34 @@ object PairCrypto {
         false
     }
 
+    // ---------- Proving who answers, as on the laptops (pair-crypto.ts) ----------
+
+    /** This device's answer to a health check's challenge: its signature over the challenge and its id. */
+    fun proveHealth(identity: Identity, challenge: String): String {
+        val der = Signature.getInstance("SHA256withECDSA").run {
+            initSign(identity.privateKey)
+            update(hash("landrop-health", challenge, identity.id))
+            sign()
+        }
+        return b64(derToRaw(der))
+    }
+
+    fun healthProven(publicKey: String, id: String, challenge: String, proof: String): Boolean = try {
+        Signature.getInstance("SHA256withECDSA").run {
+            initVerify(publicKeyOf(publicKey))
+            update(hash("landrop-health", challenge, id))
+            verify(rawToDer(unb64(proof)))
+        }
+    } catch (e: Exception) {
+        false
+    }
+
+    /** A paired device's word that it got the request with `nonce`: only the two of them can make it. */
+    fun deliveryReceipt(key: ByteArray, nonce: String): String = b64(hmac(key, "landrop-receipt".toByteArray() + nonce.toByteArray()).copyOf(16))
+
+    fun receiptValid(key: ByteArray, nonce: String, receipt: String?): Boolean =
+        receipt != null && java.security.MessageDigest.isEqual(deliveryReceipt(key, nonce).toByteArray(), receipt.toByteArray())
+
     /** The headers that prove a request comes from this device. */
     fun signedHeaders(identity: Identity, method: String, path: String, body: String): Map<String, String> {
         val at = System.currentTimeMillis()

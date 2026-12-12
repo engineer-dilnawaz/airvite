@@ -1,18 +1,4 @@
-import {
-  createCipheriv,
-  createDecipheriv,
-  createHash,
-  createHmac,
-  createPrivateKey,
-  createPublicKey,
-  diffieHellman,
-  generateKeyPairSync,
-  hkdfSync,
-  randomBytes,
-  sign as signData,
-  verify as verifyData,
-  type KeyObject,
-} from "node:crypto";
+import { createCipheriv, createDecipheriv, createHash, createHmac, createPrivateKey, createPublicKey, diffieHellman, generateKeyPairSync, hkdfSync, randomBytes, sign as signData, verify as verifyData, type KeyObject, timingSafeEqual } from "node:crypto";
 import { Transform } from "node:stream";
 
 /**
@@ -150,6 +136,35 @@ export function verify(publicKey: string, request: SignedRequest, signature: str
   } catch {
     return false;
   }
+}
+
+// ---------- Proving who answers ----------
+
+/**
+ * This device's answer to a health check's challenge: its signature over the challenge and its id, which only it can
+ * make. Anyone holding its public key can check it; nobody can replay it to another challenge.
+ */
+export function proveHealth(identity: Identity, challenge: string): string {
+  return signData("sha256", hash("landrop-health", challenge, identity.id), { key: identity.privateKey, dsaEncoding: "ieee-p1363" }).toString("base64url");
+}
+
+export function healthProven(publicKey: string, id: string, challenge: string, proof: string): boolean {
+  try {
+    return verifyData("sha256", hash("landrop-health", challenge, id), { key: publicKeyObject(publicKey), dsaEncoding: "ieee-p1363" }, Buffer.from(proof, "base64url"));
+  } catch {
+    return false;
+  }
+}
+
+/** A paired device's word that it got the request with `nonce`: only the two of them can make it. */
+export function deliveryReceipt(key: Buffer, nonce: string): string {
+  return createHmac("sha256", key).update("landrop-receipt").update(nonce).digest().subarray(0, 16).toString("base64url");
+}
+
+export function receiptValid(key: Buffer, nonce: string, receipt: string | null | undefined): boolean {
+  const want = Buffer.from(deliveryReceipt(key, nonce));
+  const got = Buffer.from(receipt ?? "");
+  return got.length === want.length && timingSafeEqual(got, want);
 }
 
 /** The headers that prove a request comes from this device: who, when, a one-time value and the signature. */

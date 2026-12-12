@@ -8,7 +8,7 @@ import type { FastifyInstance, FastifyRequest } from "fastify";
 import { pairChatId, PeerEventSchema, routes, SealedPeerEventSchema, WhereAnswerSchema, WhereAskSchema, type Attachment, type ChatRead, type HistoryMessage, type Message, type PeerEvent, type ServerEvent } from "@landrop/protocol";
 import { HttpError } from "./chat.js";
 import type { ContactsStore, PairedDevice } from "./contacts.js";
-import { open, openStream, ownMessageKey, seal, sealedSize, sealStream, sharedKey, signedHeaders, verify, vouch } from "./pair-crypto.js";
+import { deliveryReceipt, open, openStream, ownMessageKey, receiptValid, seal, sealedSize, sealStream, sharedKey, signedHeaders, verify, vouch } from "./pair-crypto.js";
 
 /** Requests between paired laptops carry their exact bytes, so the signature can be checked over them. */
 export const PEER_CONTENT_TYPE = "application/landrop-peer+json";
@@ -20,6 +20,8 @@ const RETRY_MS = 15_000;
 const sendingTo = new WeakMap<ContactsStore, Set<string>>();
 /** Which laptop news is for, so one now at the old address of another refuses it rather than losing it. */
 const TO_HEADER = "x-landrop-to";
+/** The receiving device's signature that it got a request: see deliveryReceipt. */
+const RECEIPT_HEADER = "x-landrop-receipt";
 const SEND_TIMEOUT_MS = 10_000;
 /** Typing that can't reach the other laptop in this long is dropped: stale news of typing is wrong news. */
 const TYPING_TIMEOUT_MS = 3_000;
@@ -190,15 +192,22 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
         const url = ctx.urlOf(id);
         if (!url) return ctx.onUnreachable(id, "no address known");
         const body = sealedBody(device, next.event);
+        const headers = signedHeaders(self, "POST", routes.peerEvents, body);
         const res = await fetch(url + routes.peerEvents, {
           method: "POST",
-          headers: { ...signedHeaders(self, "POST", routes.peerEvents, body), "content-type": PEER_CONTENT_TYPE, [TO_HEADER]: device.id },
+          headers: { ...headers, "content-type": PEER_CONTENT_TYPE, [TO_HEADER]: device.id },
           body,
           signal: AbortSignal.timeout(SEND_TIMEOUT_MS),
         });
+        // Only the device itself can sign for what it got. Without that, whoever answered isn't it (once it has
+        // signed before; one that never has is on an older LANDrop), and the news waits for the real one.
+        const received = res.ok || res.status === 400;
+        const signed = receiptValid(keyFor(device), headers["x-landrop-nonce"]!, res.headers.get(RECEIPT_HEADER));
+        if (received && !signed && (device.proves || res.headers.has(RECEIPT_HEADER))) return ctx.onUnreachable(id, "didn't prove it got it");
+        if (signed && !device.proves) contacts.markProves(id);
         // Refused for what it says (not who sent it): dropping it lets the rest through rather than blocking forever.
         // Another laptop at that address answers 421 instead, so it waits for the right one.
-        if (res.ok || res.status === 400) contacts.done(next.seq);
+        if (received) contacts.done(next.seq);
         else return ctx.onUnreachable(id, res.status === 421 ? "another LANDrop answers there" : `answered ${res.status}`);
         if (!reached) ctx.onReached(id, url);
         reached = true;
@@ -405,6 +414,8 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
     // Meant for another laptop that used to be at this address: say so, and the sender keeps it for that one.
     if (request.headers[TO_HEADER] !== self.id) throw new HttpError(421, "Not this laptop");
     const device = fromPaired(request);
+    // Signed for, whether it's heard or refused for what it says: either way it reached this laptop.
+    reply.header(RECEIPT_HEADER, deliveryReceipt(keyFor(device), String(request.headers["x-landrop-nonce"])));
     // Only sealed news is heard: anything in the clear, or changed on the way, is refused.
     let parsed: unknown;
     try {
