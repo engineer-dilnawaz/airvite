@@ -223,6 +223,8 @@ fun ChatBubble(
     picked: Boolean,
     picking: Boolean,
     highlighted: Boolean,
+    /** Its row stays lit: an edit the "edited" pill took you to, until the next or until you leave. */
+    held: Boolean = false,
     query: String,
     animate: Boolean,
     onReply: () -> Unit,
@@ -281,7 +283,7 @@ fun ChatBubble(
     AnimatedVisibility(shown, enter = fadeIn(tween(280)) + slideInVertically(tween(280)) { it / 3 } + expandVertically(tween(280))) {
         Row(
             Modifier.fillMaxWidth()
-                .background(if (picked) colors.accent.copy(alpha = 0.15f) else colors.accent.copy(alpha = 0.18f * flash.value))
+                .background(if (picked) colors.accent.copy(alpha = 0.15f) else if (held) colors.accent.copy(alpha = 0.3f) else colors.accent.copy(alpha = 0.18f * flash.value))
                 // Anywhere on its row: hold to pick it, and while picking, a tap picks or drops it.
                 .combinedClickable(
                     interactionSource = null, indication = null,

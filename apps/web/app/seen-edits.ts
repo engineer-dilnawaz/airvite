@@ -1,0 +1,31 @@
+import { useCallback, useState } from "react";
+
+const KEY = "landrop.seenEdits";
+/** Enough for any chat's recent edits; the oldest are let go. */
+const KEEP = 500;
+
+/**
+ * Others' edits this device was taken to from the "edited" pill, by message, with the edit's time: an edit made
+ * again later counts as new. Kept on this device only.
+ */
+export function useSeenEdits() {
+  const [seen, setSeen] = useState<Record<string, number>>(() => {
+    try {
+      return JSON.parse(localStorage.getItem(KEY) ?? "{}") as Record<string, number>;
+    } catch {
+      return {};
+    }
+  });
+  const markSeen = useCallback((id: string, editedAt: number) => {
+    setSeen((current) => {
+      const next = Object.fromEntries([...Object.entries(current).filter(([k]) => k !== id), [id, editedAt]].slice(-KEEP));
+      try {
+        localStorage.setItem(KEY, JSON.stringify(next));
+      } catch {
+        // Storage full or off: still counts as seen until the window closes.
+      }
+      return next;
+    });
+  }, []);
+  return [seen, markSeen] as const;
+}

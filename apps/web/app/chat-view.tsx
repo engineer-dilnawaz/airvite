@@ -39,7 +39,9 @@ import {
   formatDay,
   formatTime,
   textAsFile,
+  EditIcon,
 } from "./ui";
+import { useSeenEdits } from "./seen-edits";
 
 /**
  * Browsers name every pasted screenshot or copied image "image.png"; give each a distinct,
@@ -425,6 +427,21 @@ export function ChatView({
     return true;
   }
 
+  // Others' edits not yet looked at, oldest first: the pill takes you to each in turn, and the one it took you to
+  // stays highlighted until the next or until you leave the chat.
+  const [seenEdits, markEditSeen] = useSeenEdits();
+  const unseenEdits = messages.filter((m) => m.editedAt && !m.deleted && m.senderId !== selfId && seenEdits[m.id] !== m.editedAt);
+  // Kept with its chat, so opening another chat (or this one again) starts with nothing lit.
+  const [editFocusIn, setEditFocus] = useState<{ chatId: string; id: string }>();
+  const editFocus = editFocusIn?.chatId === chat.id ? editFocusIn.id : undefined;
+  function nextEdit() {
+    const m = unseenEdits[0];
+    if (!m?.editedAt) return;
+    markEditSeen(m.id, m.editedAt);
+    setEditFocus({ chatId: chat.id, id: m.id });
+    showMessage(m.id);
+  }
+
   // A notification or link pointing at a message: shown once it has arrived (the chat may still be loading).
   useEffect(() => {
     if (focusId && showMessage(focusId, false)) onFocused();
@@ -627,7 +644,7 @@ export function ChatView({
                     selecting={!!selection}
                     // Ticked when any of it is picked, so picking only its photos still shows.
                     selected={all.some((id) => selection?.ids.has(id))}
-                    highlighted={!!currentMatch && all.includes(currentMatch)}
+                    highlighted={(!!currentMatch && all.includes(currentMatch)) || (!!editFocus && all.includes(editFocus))}
                     nameOf={nameOf}
                     progress={item.messages.map((x) => progress[x.id])}
                     pinned={!!pinned && all.includes(pinned.id)}
@@ -654,7 +671,7 @@ export function ChatView({
                   groupLike={chat.kind !== "private"}
                   selecting={!!selection}
                   selected={!!selection?.ids.has(m.id)}
-                  highlighted={currentMatch === m.id}
+                  highlighted={currentMatch === m.id || editFocus === m.id}
                   nameOf={nameOf}
                   progress={progress[m.id]}
                   pinned={pinned?.id === m.id}
@@ -673,6 +690,18 @@ export function ChatView({
             )}
             <div ref={bottomRef} />
           </div>
+          {/* Floats at the bottom of the chat, over the messages, until every edit in it has been seen. */}
+          {unseenEdits.length > 0 && !selection && (
+            <div className="pointer-events-none sticky bottom-3 z-20 flex justify-center">
+              <button
+                onClick={nextEdit}
+                className="message-in pointer-events-auto flex items-center gap-1.5 rounded-full bg-accent-fill px-4 py-2 text-[13px] font-semibold text-white transition-transform active:scale-95"
+              >
+                <EditIcon size={16} />
+                {unseenEdits.length === 1 ? "1 message edited" : `${unseenEdits.length} messages edited`}
+              </button>
+            </div>
+          )}
         </main>
         {/* Who's typing, just above the box: what they're writing as it forms (Live typing), or "typing…". It starts where
             their bubbles do, past the avatar column (size-8 and the row's gap-2). */}
@@ -1343,7 +1372,7 @@ function RowShell({
           {formatDay(at)}
         </p>
       )}
-      <div {...hold} className={`relative rounded-lg transition-colors ${selecting ? "cursor-pointer" : ""} ${selected || highlighted ? "bg-accent/15" : ""}`}>
+      <div {...hold} className={`relative rounded-lg transition-colors ${selecting ? "cursor-pointer" : ""} ${selected ? "bg-accent/15" : highlighted ? "bg-accent/30" : ""}`}>
         {selecting && (
           <>
             <span className="absolute -right-7 top-1/2 z-10 -translate-y-1/2">

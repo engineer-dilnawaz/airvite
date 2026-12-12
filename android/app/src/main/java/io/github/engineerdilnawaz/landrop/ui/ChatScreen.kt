@@ -383,6 +383,17 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
             flash = id
         }
     }
+    // Others' edits not yet looked at: the pill takes you to each in turn, oldest first, and the one it took you to
+    // stays lit until the next or until you leave the chat.
+    val unseenEdits = query(node, emptyList<Pair<String, Long>>(), chatId) { node.store.unseenEdits(chatId) }
+    var editFocus by remember(chatId) { mutableStateOf<String?>(null) }
+    fun nextEdit() {
+        val (id, at) = unseenEdits.firstOrNull() ?: return
+        calm()
+        scope.launch(Dispatchers.IO) { node.store.markEditSeen(id, at) }
+        editFocus = id
+        jumpTo(id)
+    }
     LaunchedEffect(rows) { pendingJump?.takeIf { id -> rows.any { it.key == id } }?.let(::jumpTo) }
     LaunchedEffect(matches, match) { matches.getOrNull(match)?.let(::jumpTo) }
 
@@ -587,6 +598,7 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
                             picked = row.m.id in picked,
                             picking = picked.isNotEmpty(),
                             highlighted = flash == row.m.id,
+                            held = editFocus == row.m.id,
                             query = if (searching) search else "",
                             animate = row.m.createdAt > opened,
                             // Unpaired, there's nowhere to reply, so a swipe right does nothing.
@@ -648,6 +660,22 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
                 showDay && floatingDay != null, Modifier.align(Alignment.TopCenter),
                 enter = fadeIn(tween(150)), exit = fadeOut(tween(300)),
             ) { floatingDay?.let { DayChip(it, top = 8.dp) } }
+
+            // Bottom centre, over the messages, until every edit here has been looked at.
+            androidx.compose.animation.AnimatedVisibility(
+                unseenEdits.isNotEmpty() && picked.isEmpty(),
+                Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp + with(LocalDensity.current) { footer.toDp() }),
+                enter = fadeIn(tween(200)) + scaleIn(tween(200), initialScale = 0.9f), exit = fadeOut(tween(160)) + scaleOut(tween(160), targetScale = 0.9f),
+            ) {
+                Row(
+                    Modifier.clip(Pill).background(colors.bubbleOut).clickable { nextEdit() }.padding(horizontal = 16.dp, vertical = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(Ico.Edit, null, Modifier.size(16.dp), tint = Color.White)
+                    Spacer(Modifier.width(6.dp))
+                    Text(if (unseenEdits.size == 1) "1 message edited" else "${unseenEdits.size} messages edited", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                }
+            }
 
             // Bottom right, over the messages: the playing audio once it's out of sight, then the way back to the newest.
             Column(Modifier.align(Alignment.BottomEnd).padding(end = 12.dp, bottom = 4.dp + with(LocalDensity.current) { footer.toDp() }), horizontalAlignment = Alignment.End) {

@@ -383,6 +383,25 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 7)
         if (writableDatabase.update("messages", values, "id = ? AND deleted = 0 AND text IS NOT NULL", arrayOf(id)) > 0) changed()
     }
 
+    /** Others' edits in a chat not yet looked at from the "edited" pill, oldest first, with each edit's time. */
+    fun unseenEdits(chatId: String): List<Pair<String, Long>> {
+        val seen = seenEdits()
+        return readableDatabase.rawQuery(
+            "SELECT id, edited_at FROM messages WHERE chat_id = ? AND edited_at IS NOT NULL AND deleted = 0 AND sender_id != 'self' ORDER BY created_at, rowid",
+            arrayOf(chatId),
+        ).use { c -> buildList { while (c.moveToNext()) if (seen[c.getString(0)] != c.getLong(1)) add(c.getString(0) to c.getLong(1)) } }
+    }
+
+    /** An edit taken to from the pill; made again later, it counts as new. The newest 500 are kept. */
+    fun markEditSeen(id: String, editedAt: Long) {
+        val next = (seenEdits() - id + (id to editedAt)).entries.toList().takeLast(500).associate { it.key to it.value }
+        put("seen_edits", wire.encodeToString(next))
+        changed()
+    }
+
+    private fun seenEdits(): Map<String, Long> =
+        get("seen_edits")?.let { runCatching { wire.decodeFromString<Map<String, Long>>(it) }.getOrNull() }.orEmpty()
+
     /** Leaves only who sent it and when, so the chat can say it was deleted; its file goes. */
     fun deleteMessage(id: String) {
         val emptied = ContentValues().apply { putNull("text"); putNull("reply_to"); putNull("vouch"); attachment(null); put("deleted", 1) }
