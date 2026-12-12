@@ -34,7 +34,7 @@ export function attachmentSummary(files: File[]): string | undefined {
 }
 
 /** The header and chat list line: "typing…" in a private chat, "Sam is typing…" in a group. */
-export function typingLabel(kind: "private" | "group" | "everyone", typists: { name: string; attachments?: string }[]): string | undefined {
+export function typingLabel(kind: "private" | "group" | "everyone" | "mine", typists: { name: string; attachments?: string }[]): string | undefined {
   if (!typists.length) return undefined;
   if (kind === "private") return typists[0].attachments && !typists.some((t) => !t.attachments) ? `sending ${typists[0].attachments}…` : "typing…";
   const [a, b] = typists.map((t) => t.name);

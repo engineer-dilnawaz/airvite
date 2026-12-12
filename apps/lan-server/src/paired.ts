@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
-import { pairChatId, PeerEventSchema, routes, SealedPeerEventSchema, WhereAnswerSchema, WhereAskSchema, type Attachment, type ChatRead, type HistoryMessage, type Message, type PeerEvent, type ServerEvent } from "@landrop/protocol";
+import { MINE_CHAT_ID, pairChatId, PeerEventSchema, routes, SealedPeerEventSchema, WhereAnswerSchema, WhereAskSchema, type Attachment, type ChatRead, type HistoryMessage, type Message, type PeerEvent, type ServerEvent } from "@landrop/protocol";
 import { HttpError } from "./chat.js";
 import type { ContactsStore, PairedDevice } from "./contacts.js";
 import { deliveryReceipt, open, openStream, ownMessageKey, receiptValid, seal, timeTold, toldTime, sealedSize, sealStream, sharedKey, signedHeaders, verify, vouch } from "./pair-crypto.js";
@@ -59,6 +59,8 @@ export interface PairedContext {
   /** A paired device's pairing ended, from either side: its entry in the window changes. */
   /** [byThem]: the other device unpaired, rather than this laptop's user. */
   onUnpaired(id: string, byThem: boolean): void;
+  /** A paired device's place in My devices changed: marked here, or it marked this laptop. */
+  onMineChanged(id: string): void;
   /** A step of a history request, for the window's Alerts; the alert opens the request's record. */
   onHistoryNews(kind: "history-request" | "history-allowed" | "history-declined" | "history-restored" | "history-sent", device: PairedDevice, requestId: string): void;
   /** A paired device copied a clip, for the window's Notifications when it's one this laptop's user shared. */
@@ -171,7 +173,8 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
   }
   /** Files from a paired device that haven't arrived yet: tried again whenever it's reachable. */
   const fetchWaiting = (device: PairedDevice) => {
-    for (const m of contacts.messages(pairChatId(device.id))) {
+    const mine = isOwn(device) ? contacts.messages(MINE_CHAT_ID).filter((m) => m.senderId === device.id) : [];
+    for (const m of [...contacts.messages(pairChatId(device.id)), ...mine]) {
       // A checksum means it's stored on the other side: sent by it, or restored from its copy.
       if (m.attachment?.sha256 && m.attachment.status === "uploading") void fetchFile(device, m);
     }
@@ -182,6 +185,18 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
     if (!device) throw new HttpError(404, "Unknown chat");
     return device;
   };
+  /** This user's own devices: marked here as theirs, and marking this laptop back. */
+  const own = () => contacts.paired().filter((d) => !d.unpaired && d.mine && d.marksMe);
+  const isOwn = (d: PairedDevice) => !d.unpaired && !!d.mine && !!d.marksMe;
+  /** Who hears what's said in a chat: the paired device, or in My devices, each of this user's own. */
+  const audience = (chatId: string): PairedDevice[] => {
+    if (chatId === MINE_CHAT_ID) return own();
+    const device = otherOf(chatId);
+    if (device.unpaired) throw new HttpError(403, "You're no longer paired with that device. Pair again to send.");
+    return [device];
+  };
+  /** The chat's id as the device it goes to knows it: its chat with this laptop, or My devices. */
+  const wireChatId = (chatId: string) => (chatId === MINE_CHAT_ID ? MINE_CHAT_ID : pairChatId(self.id));
 
   /** A stored message as one window tab sees it: "self" is that window's device. */
   const shown = (m: Message, window: { id: string; name: string } | undefined): Message => {
@@ -469,9 +484,12 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
     switch (event.type) {
       case "message": {
         const m = event.message;
+        // Said in My devices: kept there only from a device this laptop's user marked as their own.
+        const toMine = m.chatId === MINE_CHAT_ID;
+        if (toMine && !device.mine) break;
         const message: Message = {
           id: m.id,
-          chatId,
+          chatId: toMine ? MINE_CHAT_ID : chatId,
           senderId: device.id,
           senderName: device.name,
           createdAt: arrived(m.createdAt),
@@ -493,10 +511,10 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
       }
       case "delete": {
         const message = contacts.message(event.messageId);
-        if (message?.chatId === chatId && message.senderId === device.id) {
+        if ((message?.chatId === chatId || message?.chatId === MINE_CHAT_ID) && message.senderId === device.id) {
           contacts.deleteMessage(message.id);
           await rm(filePath(message.id), { force: true });
-          ctx.tellWindow(() => ({ type: "message:deleted", messageId: message.id, chatId }));
+          ctx.tellWindow(() => ({ type: "message:deleted", messageId: message.id, chatId: message.chatId }));
         }
         break;
       }
@@ -535,6 +553,14 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
       case "unpair": {
         contacts.unpair(device.id);
         ctx.onUnpaired(device.id, true);
+        break;
+      }
+      case "mine": {
+        contacts.setMarksMe(device.id, event.on);
+        ctx.onMineChanged(device.id);
+        // Just joined My devices: anything of its there that hasn't come yet is fetched.
+        const joined = contacts.byId(device.id);
+        if (joined) fetchWaiting(joined);
         break;
       }
       case "history:request": {
@@ -590,8 +616,10 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
   app.get<{ Params: { id: string } }>(routes.peerFile(":id"), async (request, reply) => {
     const device = fromPaired(request, reply);
     const message = contacts.message(request.params.id);
-    // Any file of the chat between the two of them: its own, or one this laptop gives back with a history.
-    if (!message || message.chatId !== pairChatId(device.id) || message.attachment?.status !== "ready") {
+    // Any file of the chat between the two of them: its own, or one this laptop gives back with a history. Or of My
+    // devices, to one of them.
+    const theirs = message?.chatId === pairChatId(device.id) || (message?.chatId === MINE_CHAT_ID && isOwn(device));
+    if (!message || !theirs || message.attachment?.status !== "ready") {
       throw new HttpError(404, "No such file");
     }
     return reply
@@ -616,8 +644,7 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
       chatId: string,
       attachment: { name: string; size: number; mimeType: string; live: boolean; folder?: unknown },
     ): Message {
-      const device = otherOf(chatId);
-      if (device.unpaired) throw new HttpError(403, "You're no longer paired with that device. Pair again to send.");
+      audience(chatId);
       if (attachment.live || attachment.folder) throw new HttpError(400, "Paired devices get files themselves: folders and streamed files can't be sent to them yet");
       const message: Message = {
         id: randomUUID(),
@@ -654,16 +681,18 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
       const ready: Message = { ...message, attachment: { ...message.attachment, status: "ready", sha256 } };
       updated(ready);
       const { name, size, mimeType } = ready.attachment!;
-      tell(otherOf(ready.chatId).id, {
-        type: "message",
-        message: {
-          id,
-          chatId: pairChatId(self.id),
-          createdAt: ready.createdAt,
-          attachment: { name, size, mimeType, sha256 },
-          vouch: vouch(ownKey, { id, createdAt: ready.createdAt, sha256 }),
-        },
-      });
+      for (const device of audience(ready.chatId)) {
+        tell(device.id, {
+          type: "message",
+          message: {
+            id,
+            chatId: wireChatId(ready.chatId),
+            createdAt: ready.createdAt,
+            attachment: { name, size, mimeType, sha256 },
+            vouch: vouch(ownKey, { id, createdAt: ready.createdAt, sha256 }),
+          },
+        });
+      }
       return shown(ready, window);
     },
 
@@ -680,8 +709,7 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
     },
 
     sendText(window: { id: string; name: string }, chatId: string, text: string, replyToId?: string): Message {
-      const device = otherOf(chatId);
-      if (device.unpaired) throw new HttpError(403, "You're no longer paired with that device. Pair again to send.");
+      const devices = audience(chatId);
       const original = replyToId ? contacts.message(replyToId) : undefined;
       if (replyToId && original?.chatId !== chatId) throw new HttpError(400, "The message you replied to no longer exists");
       const message: Message = {
@@ -704,17 +732,19 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
       ctx.tellWindow((w) => ({ type: "message:created", message: shown(message, w.device) }));
       // On the wire, "self" is this laptop's long-term id, which is who the other laptop knows.
       const wireReply = message.replyTo && { ...message.replyTo, senderId: message.replyTo.senderId === "self" ? self.id : message.replyTo.senderId };
-      tell(device.id, {
-        type: "message",
-        message: {
-          id: message.id,
-          chatId: pairChatId(self.id),
-          createdAt: message.createdAt,
-          text,
-          ...(wireReply && { replyTo: wireReply }),
-          vouch: vouch(ownKey, { id: message.id, createdAt: message.createdAt, text }),
-        },
-      });
+      for (const device of devices) {
+        tell(device.id, {
+          type: "message",
+          message: {
+            id: message.id,
+            chatId: wireChatId(chatId),
+            createdAt: message.createdAt,
+            text,
+            ...(wireReply && { replyTo: wireReply }),
+            vouch: vouch(ownKey, { id: message.id, createdAt: message.createdAt, text }),
+          },
+        });
+      }
       return shown(message, window);
     },
 
@@ -729,24 +759,28 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
       contacts.deleteMessage(messageId);
       void rm(filePath(messageId), { force: true });
       ctx.tellWindow(() => ({ type: "message:deleted", messageId, chatId: message.chatId }));
-      tell(otherOf(message.chatId).id, { type: "delete", messageId });
+      const to = message.chatId === MINE_CHAT_ID ? own() : [otherOf(message.chatId)];
+      for (const device of to) tell(device.id, { type: "delete", messageId });
     },
 
     read(window: { id: string }, chatId: string, upTo: number) {
-      const device = otherOf(chatId);
       contacts.markRead(chatId, "self", upTo);
       ctx.tellWindow(() => ({ type: "chat:read", read: { chatId, deviceId: window.id, upTo } }));
+      // What's read in My devices stays on this device: each of them reads it for itself.
+      if (chatId === MINE_CHAT_ID) return;
+      const device = otherOf(chatId);
       if (!device.unpaired) tell(device.id, { type: "read", chatId: pairChatId(self.id), upTo });
     },
 
     clear(chatId: string) {
-      otherOf(chatId);
+      if (chatId !== MINE_CHAT_ID) otherOf(chatId);
       contacts.clearChat(chatId);
       const before = Date.now();
       ctx.tellWindow(() => ({ type: "chat:cleared", chatId, before }));
     },
 
     typing(chatId: string, typing: boolean, draft: string | undefined, attachments: string | undefined) {
+      if (chatId === MINE_CHAT_ID) return;
       const device = contacts.byId(chatId.slice("pair:".length));
       if (device) typingTo(device, { type: "typing", typing, ...(draft !== undefined && { draft }), ...(attachments && { attachments }) });
     },
@@ -835,7 +869,19 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
     /** This laptop's paired chats as one window tab sees them: only this Wi-Fi's messages when set per Wi-Fi. */
     history(window: { id: string; name: string }): Message[] {
       const filter = contacts.pairedHistory() === "perWifi" ? { network: ctx.networkId } : {};
-      return contacts.paired().flatMap((d) => contacts.messages(pairChatId(d.id), filter).map((m) => shown(m, window)));
+      const chats = [...contacts.paired().map((d) => pairChatId(d.id)), MINE_CHAT_ID];
+      return chats.flatMap((chatId) => contacts.messages(chatId, filter).map((m) => shown(m, window)));
+    },
+
+    /** This laptop's user marks a paired device as their own, or stops; it's told, as it decides for itself. */
+    setMine(id: string, on: boolean) {
+      const device = contacts.byId(id);
+      if (!device) throw new HttpError(404, "Not a paired device");
+      if (device.unpaired) throw new HttpError(403, "You're no longer paired with that device. Pair again first.");
+      if (!!device.mine === on) return;
+      contacts.setMine(id, on);
+      tell(id, { type: "mine", on });
+      ctx.onMineChanged(id);
     },
 
     /** How far each side read each paired chat, with "self" as this window tab's device. */

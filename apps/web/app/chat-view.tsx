@@ -106,6 +106,8 @@ export interface OpenChat {
   typing?: string;
   /** A chat with a paired laptop: what only those chats can do. */
   paired?: PairedChat;
+  /** My devices: the devices marked as this user's own that haven't marked this computer back, by name. */
+  waitingOn?: string;
 }
 
 export interface PairedChat {
@@ -122,6 +124,10 @@ export interface PairedChat {
   events: readonly PairEvent[];
   /** The other laptop is on this Wi-Fi now, so it can be paired with again. */
   here: boolean;
+  /** This user marked it as their own; it marked this computer as theirs. Both, and it's in My devices. */
+  mine: boolean;
+  marksMe: boolean;
+  onMine: (on: boolean) => void;
   onUnpair: () => void;
   /** Shows the security code, to compare with the one on the other laptop. */
   onSecurityCode: () => void;
@@ -535,6 +541,9 @@ export function ChatView({
             { label: "Media and files", onSelect: onShowFiles },
             ...(chat.paired && !chat.paired.unpaired ? [{ label: `Ask ${chat.title} for history`, onSelect: chat.paired.onAskHistory }] : []),
             ...(chat.paired ? [{ label: "Security code", onSelect: chat.paired.onSecurityCode }] : []),
+            ...(chat.paired && !chat.paired.unpaired
+              ? [{ label: chat.paired.mine ? "Not my device" : "This is my device", onSelect: () => chat.paired!.onMine(!chat.paired!.mine) }]
+              : []),
             { label: chatPinned ? "Unpin chat" : "Pin chat to top", onSelect: onTogglePinChat },
             ...(chat.kind === "everyone" ? [{ label: "Rename chat", onSelect: onRename }] : []),
             { label: "Close chat", onSelect: onBack },
@@ -578,13 +587,15 @@ export function ChatView({
               </span>
               <div className="min-w-0 text-left">
                 <p className="text-[13px] font-medium leading-5">
-                  {chat.kind === "everyone" ? "Open to everyone here" : chat.kind === "group" ? "Just this group" : "Just the two of you"}
+                  {chat.kind === "everyone" ? "Open to everyone here" : chat.kind === "group" ? "Just this group" : chat.kind === "mine" ? "Just your devices" : "Just the two of you"}
                 </p>
                 <p className="text-[12.5px] leading-[18px] text-muted">
                   {chat.kind === "everyone"
                     ? "Messages here go to everyone on this Wi-Fi who opens LANDrop. Nothing goes to the internet."
                     : chat.kind === "group"
                       ? "Only the devices in this group see its messages and files. They stay on this Wi-Fi."
+                      : chat.kind === "mine"
+                        ? "Notes, links and files for yourself. They reach each device you marked as yours, sealed for it alone. Nothing goes to the internet."
                       : chat.paired
                         ? `Messages and files here are sealed so only your laptop and ${chat.title} can read them. Nothing goes to the internet.`
                         : `Messages here are only between you and ${chat.title}, and stay on this Wi-Fi.`}
@@ -702,6 +713,19 @@ export function ChatView({
       {chat.paired?.restoring && (
         <p role="status" className="flex items-center justify-center gap-2 bg-bar px-4 pt-2 text-[13px] text-muted">
           <Spinner size={12} /> Getting history… {chat.paired.restoring.got.toLocaleString()} of {chat.paired.restoring.total.toLocaleString()}
+        </p>
+      )}
+      {chat.paired && !chat.paired.unpaired && chat.paired.marksMe && !chat.paired.mine && (
+        <p role="status" className="flex flex-wrap items-center justify-center gap-x-2 bg-bar px-4 pt-2 text-[13px] text-muted">
+          {chat.title} says it’s one of your devices.
+          <button onClick={() => chat.paired!.onMine(true)} className="font-semibold text-foreground underline underline-offset-2">
+            Add to My devices
+          </button>
+        </p>
+      )}
+      {chat.waitingOn && (
+        <p role="status" className="bg-bar px-4 pt-2 text-center text-[13px] text-muted">
+          On {chat.waitingOn}, mark this computer as your device too, to share this chat with it.
         </p>
       )}
       {chat.paired?.onShowCode && !chat.paired.restoring && (

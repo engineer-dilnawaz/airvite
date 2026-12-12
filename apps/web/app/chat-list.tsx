@@ -11,6 +11,7 @@ import {
   DropdownMenu,
   ICON_BUTTON,
   ComputerIcon,
+  DevicesIcon,
   NewChatIcon,
   PhoneIcon,
   PinIcon,
@@ -22,7 +23,7 @@ import {
 } from "./ui";
 
 /** The LANDrop group everyone is in, a private chat with one device, or a group of chosen devices. */
-export type ChatKind = "everyone" | "private" | "group";
+export type ChatKind = "everyone" | "private" | "group" | "mine";
 
 export interface ChatSummary {
   id: string;
@@ -308,6 +309,10 @@ export function ChatAvatar({
       {chat.kind === "everyone" ? (
         <span aria-hidden className={`flex items-center justify-center rounded-full bg-accent-fill text-white ${box}`}>
           <WifiIcon size={icon} />
+        </span>
+      ) : chat.kind === "mine" ? (
+        <span aria-hidden className={`flex items-center justify-center rounded-full bg-accent-fill text-white ${box}`}>
+          <DevicesIcon size={icon} />
         </span>
       ) : chat.kind === "group" ? (
         <GroupIconArt id={chat.icon} className={`block rounded-full ${box}`} />

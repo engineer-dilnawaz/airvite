@@ -47,7 +47,8 @@ import {
   previewKind,
   privateChatId,
   pairChatId,
-  isPairChat,
+  isPairedChat,
+  MineRequestSchema,
   routes,
   type Attachment,
   type Device,
@@ -412,6 +413,8 @@ export async function buildApp({
       ...(awayWhy && { awayWhy }),
       ...(d.unpaired && { unpaired: true as const }),
       ...(d.repairedAt && { repairedAt: d.repairedAt }),
+      ...(d.mine && { mine: true as const }),
+      ...(d.marksMe && { marksMe: true as const }),
       pairEvents: paired!.contacts.pairEvents(d.id),
       securityCode: securityCode(paired!.contacts.identity().publicKey, d.publicKey),
       ...(d.kind && { kind: d.kind }),
@@ -529,6 +532,10 @@ export async function buildApp({
           for (const host of hostDeviceIds) notifyDevice(host, { kind: "pair-unpaired", deviceId: id, excerpt: device.name, link: `#/chat/${encodeURIComponent(pairChatId(id))}` });
         }
       },
+      onMineChanged: (id) => {
+        const device = paired!.contacts.byId(id);
+        if (device) tellWindow({ type: "device:updated", device: listed(device) });
+      },
       urlOf: (id) => peers?.url(id),
       isHere: (id) => !!peers?.here(id),
       onHint: (id, url) => void peers?.offered(id, url, "gossip"),
@@ -559,6 +566,11 @@ export async function buildApp({
     const device = paired!.contacts.byId(request.params.id);
     if (!device) throw new HttpError(404, "Not a paired device");
     if (!device.unpaired) chat.unpair(device.id);
+    return reply.code(204).send();
+  });
+  app.post<{ Params: { id: string } }>(routes.pairedMine(":id"), async (request, reply) => {
+    const { chat } = windowSession(request);
+    chat.setMine(request.params.id, parse(MineRequestSchema, request.body).on);
     return reply.code(204).send();
   });
   app.post<{ Params: { id: string } }>(routes.historyAsk(":id"), async (request, reply) => {
@@ -950,7 +962,7 @@ export async function buildApp({
 
       if (message.type === "typing") {
         if (session.background) return;
-        if (isPairChat(message.chatId)) {
+        if (isPairedChat(message.chatId)) {
           if (session.host) pairedChat?.typing(message.chatId, message.typing, session.liveTyping && message.typing ? message.draft : undefined, message.attachments);
           return;
         }
@@ -1122,7 +1134,7 @@ export async function buildApp({
 
   app.post(routes.messages, { bodyLimit: MAX_FOLDER_LIST_BYTES, preParsing: gunzipBody }, async (request, reply) => {
     const body = parse(CreateMessageRequestSchema, request.body);
-    if (isPairChat(body.chatId)) {
+    if (isPairedChat(body.chatId)) {
       const { session, chat } = windowSession(request);
       const message =
         "text" in body ? chat.sendText(session.device, body.chatId, body.text, body.replyToId) : chat.createAttachment(session.device, body.chatId, body.attachment);
@@ -1168,7 +1180,7 @@ export async function buildApp({
   });
 
   app.delete<{ Params: MessageParams }>(routes.chat(":id"), async (request, reply) => {
-    if (isPairChat(request.params.id)) {
+    if (isPairedChat(request.params.id)) {
       windowSession(request).chat.clear(request.params.id);
       return reply.code(204).send();
     }
@@ -1183,7 +1195,7 @@ export async function buildApp({
 
   app.post<{ Params: MessageParams }>(routes.chatRead(":id"), async (request, reply) => {
     const { upTo } = parse(MarkReadRequestSchema, request.body);
-    if (isPairChat(request.params.id)) {
+    if (isPairedChat(request.params.id)) {
       const { session, chat } = windowSession(request);
       chat.read(session.device, request.params.id, upTo);
       return reply.code(204).send();

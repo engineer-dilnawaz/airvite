@@ -110,6 +110,7 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.gestures.detectTapGestures
 import io.github.engineerdilnawaz.landrop.core.LOUNGE_CHAT_ID
+import io.github.engineerdilnawaz.landrop.core.MINE_CHAT_ID
 import io.github.engineerdilnawaz.landrop.core.MAX_TEXT_LENGTH
 import io.github.engineerdilnawaz.landrop.core.LOUNGE_NAME
 import io.github.engineerdilnawaz.landrop.core.Message
@@ -164,7 +165,12 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
     val deviceId = chatId.removePrefix("pair:")
     // The Wi-Fi Lounge: no device of its own, open to everyone here, texts only, and deleting is for this phone alone.
     val lounge = chatId == LOUNGE_CHAT_ID
-    val device = query(node, null, chatId) { if (lounge) null else node.store.byId(deviceId) }
+    // My devices: this person's own devices, each message saying which one wrote it. Sealed for each, files and all.
+    val mine = chatId == MINE_CHAT_ID
+    val many = lounge || mine
+    val device = query(node, null, chatId) { if (many) null else node.store.byId(deviceId) }
+    // In My devices: those marked as this person's own, and of them those that haven't marked this phone back yet.
+    val marked = query(node, emptyList(), chatId) { if (mine) node.store.paired().filter { it.mine && !it.unpaired } else emptyList() }
     // A page of the newest messages, growing as you scroll back; null until the first page is read, so the chat
     // appears already at its newest message instead of scrolling there. A bigger page keeps the one before on screen.
     var limit by rememberSaveable(chatId) { mutableIntStateOf(PAGE) }
@@ -184,7 +190,7 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
     val heard by node.peers.here.collectAsStateWithLifecycle()
     val offline by node.peers.offline.collectAsStateWithLifecycle()
     val typing by node.paired.typing.collectAsStateWithLifecycle()
-    val name = if (lounge) LOUNGE_NAME else device?.name.orEmpty()
+    val name = if (lounge) LOUNGE_NAME else if (mine) MINE_NAME else device?.name.orEmpty()
     val unpaired = device?.unpaired == true
     // Not restored from the last visit: a chat always opens at its newest message.
     val list = remember(chatId) { androidx.compose.foundation.lazy.LazyListState() }
@@ -193,7 +199,7 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
     val opened = remember { System.currentTimeMillis() }
     // Nothing shows until the page and the device are both in, so the chat opens once, already at its newest message,
     // instead of growing and sliding down as each arrives.
-    val ready = page != null && (lounge || device != null)
+    val ready = page != null && (many || device != null)
     // What's on its way, and whether they're here: a file that hasn't come yet waits for them.
     val progress by node.paired.progress.collectAsStateWithLifecycle()
     val here = heard.containsKey(deviceId)
@@ -213,7 +219,7 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
     val live = query(node, false) { node.store.switch("live_typing", false) }
     var told by remember { mutableStateOf<Pair<Long, Boolean>?>(null) }
     LaunchedEffect(draft, live) {
-        if (lounge) return@LaunchedEffect
+        if (many) return@LaunchedEffect
         val typing = draft.isNotBlank()
         if (!typing) {
             if (told?.second == true) { node.paired.sendTyping(chatId, false, null); told = System.currentTimeMillis() to false }
@@ -225,7 +231,7 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
     }
     // Leaving the chat stops typing there.
     val stillTyping by rememberUpdatedState(told?.second == true)
-    DisposableEffect(chatId) { onDispose { if (stillTyping && !lounge) node.paired.sendTyping(chatId, false, null) } }
+    DisposableEffect(chatId) { onDispose { if (stillTyping && !many) node.paired.sendTyping(chatId, false, null) } }
     var replyTo by remember { mutableStateOf<Message?>(null) }
     var picked by remember { mutableStateOf(emptySet<String>()) }
     var searching by remember { mutableStateOf(false) }
@@ -329,7 +335,7 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
     }
 
     val newestFirst = remember(messages) { messages.asReversed() }
-    val events = query(node, emptyList(), chatId) { if (lounge) emptyList() else node.store.chatEvents(deviceId) }
+    val events = query(node, emptyList(), chatId) { if (many) emptyList() else node.store.chatEvents(deviceId) }
     val rows = remember(newestFirst, allLoaded, events) { lines(newestFirst, allLoaded, events) }
     val byId = remember(messages) { messages.associateBy { it.id } }
     // A note landing below the newest message (a history request answered, say) comes into view if you were at the bottom.
@@ -507,16 +513,17 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
                 )
                 else -> ChatBar(
                     name = name, seed = if (lounge) LOUNGE_CHAT_ID else device?.face ?: deviceId, deviceId = deviceId,
-                    here = !lounge && heard.containsKey(deviceId), unpaired = unpaired, lounge = lounge,
+                    here = !many && heard.containsKey(deviceId), unpaired = unpaired, lounge = lounge, mine = mine,
                     status = when {
                         // However many are here, the Lounge is the whole Wi-Fi, so that's what it says.
                         lounge -> "Everyone on this Wi-Fi"
+                        mine -> marked.filter { it.marksMe }.map { it.name }.plus("You").takeIf { it.size > 1 }?.joinToString(", ") ?: "Only you so far"
                         chatId in typing -> "typing…"
                         unpaired -> "Unpaired"
                         heard.containsKey(deviceId) -> "online"
                         else -> offlineStatus(offline[deviceId], device?.lastSeen)
                     },
-                    typing = !lounge && chatId in typing,
+                    typing = !many && chatId in typing,
                     onBack = { calm(); go.back() },
                     onTitle = { if (!lounge) { calm(); go.files(chatId) } },
                     onSearch = { searching = true },
@@ -529,8 +536,17 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
                 // The last way left, offered only when every other has failed: never reached on this Wi-Fi, and not
                 // being tried now. Scanning its code finds it, and it finds this phone from there.
                 val lost = offline[deviceId]?.let { !it.connecting && it.why == io.github.engineerdilnawaz.landrop.core.AwayReason.Elsewhere } == true
-                if (!lounge && !unpaired && lost) {
+                if (!many && !unpaired && lost) {
                     add(Notice(key = "scan", icon = Ico.Scan, title = "Is $name on this Wi-Fi?", body = "Scan its code to connect") { calm(); go.connect() })
+                }
+                // It says this phone is one of its person's devices; that's for this phone's person to agree to.
+                if (device != null && !unpaired && device.marksMe && !device.mine) {
+                    add(Notice(key = "mine", icon = Ico.Devices, title = "$name says it's one of your devices", body = "Tap to add it to My devices") {
+                        calm(); node.paired.setMine(device.id, true); toaster.show("Added $name to My devices")
+                    })
+                }
+                marked.filter { !it.marksMe }.takeIf { it.isNotEmpty() }?.let { waiting ->
+                    add(Notice(key = "waiting", icon = Ico.Devices, title = "Waiting for ${waiting.joinToString(", ") { it.name }}", body = "Mark this phone as your device there too") {})
                 }
                 if (theyAsk != null) {
                     add(Notice(key = "asks", icon = Ico.History, title = "$name asks for your history", body = "Tap to allow or decline") { calm(); answering = true })
@@ -571,7 +587,7 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
             ) {
                 items(rows.size, key = { rows[it].key }, contentType = { rows[it]::class }) { i ->
                     when (val row = rows[i]) {
-                        is Line.Msg -> if (row.m.deleted || row.m.attachment?.removed == true) DeletedBubble(row.m, row.first) { ChatFace(row.m, lounge, name, device?.face ?: deviceId, deviceId) } else ChatBubble(
+                        is Line.Msg -> if (row.m.deleted || row.m.attachment?.removed == true) DeletedBubble(row.m, row.first) { ChatFace(row.m, many, name, device?.face ?: deviceId, deviceId) } else ChatBubble(
                             m = row.m,
                             theyRead = theyRead,
                             first = row.first,
@@ -601,13 +617,13 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
                             onOpen = { calm(); attachments[row.m.id]?.let { a -> openAttachment(row.m, a) } },
                             onSave = { calm(); attachments[row.m.id]?.let(::save) },
                             onCopyPicture = (attachments[row.m.id] as? Attach.Photo)?.uri?.let { uri -> { calm(); putPictureOnClipboard(row.m, uri) } },
-                            avatar = { ChatFace(row.m, lounge, name, device?.face ?: deviceId, deviceId) },
-                            sender = if (lounge) row.m.senderName else null,
-                            ticks = !lounge,
+                            avatar = { ChatFace(row.m, many, name, device?.face ?: deviceId, deviceId) },
+                            sender = if (many) row.m.senderName else null,
+                            ticks = !many,
                         )
                         is Line.Day -> DayChip(row.at)
                         is Line.Event -> EventChip(row.e, name)
-                        Line.Scope -> if (lounge) LoungeScopeCard() else ScopeCard(
+                        Line.Scope -> if (lounge) LoungeScopeCard() else if (mine) MineScopeCard() else ScopeCard(
                             name, waiting = asked != null, canAsk = messages.isNotEmpty() && !unpaired, onAsk = askHistory,
                             onStop = { node.paired.stopWaiting(chatId); toaster.show("Stopped waiting for $name") },
                         )
@@ -624,9 +640,12 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
                 Spacer(Modifier.height(12.dp))
                 Text("No messages yet", fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = colors.foreground)
                 Spacer(Modifier.height(4.dp))
-                Text(if (lounge) "Say hi to everyone on this Wi-Fi" else "Say hi to $name", fontSize = 14.sp, color = colors.muted, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                Spacer(Modifier.height(16.dp))
                 Text(
+                    if (lounge) "Say hi to everyone on this Wi-Fi" else if (mine) "Send yourself notes, links and files. They reach each of your devices." else "Say hi to $name",
+                    fontSize = 14.sp, color = colors.muted, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                )
+                Spacer(Modifier.height(16.dp))
+                if (!mine) Text(
                     "Say hi 👋",
                     Modifier.clip(Pill).background(colors.chipOn).clickable { calm(); if (lounge) node.lounge.say("👋") else node.paired.sendText(chatId, "👋") }.padding(horizontal = 20.dp, vertical = 10.dp),
                     fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = colors.chipOnInk,
@@ -738,7 +757,9 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
     }
 
     if (menu) ChatMenuSheet(
-        name = name, pinned = chatId in pinnedChats, unpaired = unpaired, lounge = lounge,
+        name = name, pinned = chatId in pinnedChats, unpaired = unpaired, lounge = lounge, many = many,
+        mine = device?.mine?.takeIf { !unpaired },
+        onMine = { on -> device?.let { node.paired.setMine(it.id, on); toaster.show(if (on) "Added $name to My devices" else "Took $name out of My devices") } },
         onDismiss = { menu = false },
         onFiles = { go.files(chatId) },
         onAskHistory = askHistory,
@@ -869,21 +890,21 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
 
 /** Beside a message: in the Lounge the face of whoever wrote it, elsewhere the one device of the chat. */
 @Composable
-private fun ChatFace(m: Message, lounge: Boolean, name: String, seed: String, deviceId: String) {
-    if (lounge) Avatar(m.senderName, m.senderId, 32.dp, deviceId = m.senderId)
+private fun ChatFace(m: Message, many: Boolean, name: String, seed: String, deviceId: String) {
+    if (many) Avatar(m.senderName, m.senderId, 32.dp, deviceId = m.senderId)
     else Avatar(name, seed, 32.dp, deviceId = deviceId)
 }
 
 /** The header: back, who it is and whether they're here, search and the menu. */
 @Composable
-private fun ChatBar(name: String, seed: String, deviceId: String, here: Boolean, unpaired: Boolean, lounge: Boolean, status: String?, typing: Boolean, onBack: () -> Unit, onTitle: () -> Unit, onSearch: () -> Unit, onMore: () -> Unit) {
+private fun ChatBar(name: String, seed: String, deviceId: String, here: Boolean, unpaired: Boolean, lounge: Boolean, mine: Boolean, status: String?, typing: Boolean, onBack: () -> Unit, onTitle: () -> Unit, onSearch: () -> Unit, onMore: () -> Unit) {
     Row(
         Modifier.fillMaxWidth().background(colors.panel).statusBarsPadding().height(64.dp).padding(start = 4.dp, end = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         IconButton(onClick = onBack) { Icon(Ico.Back, "Back", tint = colors.foreground) }
         Row(Modifier.weight(1f).clip(Squircle(14.dp)).clickable(onClick = onTitle).padding(vertical = 6.dp, horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (lounge) LoungeMark(40.dp) else OnlineAvatar(name, seed, deviceId, here, 40.dp, away = !unpaired)
+            if (mine) MineMark(40.dp) else if (lounge) LoungeMark(40.dp) else OnlineAvatar(name, seed, deviceId, here, 40.dp, away = !unpaired)
             Spacer(Modifier.width(12.dp))
             Column {
                 Text(name, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = colors.foreground, maxLines = 1, overflow = TextOverflow.Ellipsis)

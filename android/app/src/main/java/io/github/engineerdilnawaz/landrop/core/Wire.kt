@@ -38,6 +38,12 @@ object Routes {
 
 fun pairChatId(deviceId: String) = "pair:$deviceId"
 
+/**
+ * "My devices": one chat with all of this person's own devices, those marked here as theirs that marked this phone
+ * back. What's said in it reaches each of them. The laptops' MINE_CHAT_ID.
+ */
+const val MINE_CHAT_ID = "mine"
+
 val wire = Json {
     ignoreUnknownKeys = true
     explicitNulls = false
@@ -105,6 +111,8 @@ val wire = Json {
     @Serializable @SerialName("clip:unshare") data class ClipUnshare(val id: String) : PeerEvent
     @Serializable @SerialName("clip:copied") data class ClipCopied(val id: String, val at: Long) : PeerEvent
     @Serializable @SerialName("unpair") data object Unpair : PeerEvent
+    /** Its person marked this phone as their own device, or stopped: My devices is shared only while both have. */
+    @Serializable @SerialName("mine") data class Mine(val on: Boolean) : PeerEvent
     @Serializable @SerialName("history:request") data class HistoryRequest(val requestId: String, val wantFiles: Boolean) : PeerEvent
     @Serializable @SerialName("history:answer") data class HistoryAnswer(
         val requestId: String, val allowed: Boolean, val total: Int? = null, val bytes: Long? = null, val files: Int? = null,
