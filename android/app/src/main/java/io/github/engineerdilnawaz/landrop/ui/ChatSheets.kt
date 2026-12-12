@@ -42,11 +42,8 @@ fun ChatMenuSheet(
     unpaired: Boolean,
     /** The Wi-Fi Lounge: no device to unpair, no history to ask for, and no files in it yet. */
     lounge: Boolean = false,
-    /** The Lounge or My devices: no one device to unpair or ask for history. */
+    /** The Lounge or the chat with yourself: no one device to unpair or ask for history. */
     many: Boolean = lounge,
-    /** A paired device still paired: whether it's marked as this person's own; null otherwise. */
-    mine: Boolean? = null,
-    onMine: (Boolean) -> Unit = {},
     onDismiss: () -> Unit,
     onFiles: () -> Unit,
     onAskHistory: () -> Unit,
@@ -60,7 +57,6 @@ fun ChatMenuSheet(
     if (!lounge) SheetItem("Media and files", Ico.Gallery) { onDismiss(); onFiles() }
     if (!unpaired && !many) SheetItem("Ask $name for history", Ico.History) { onDismiss(); onAskHistory() }
     onSecurityCode?.let { SheetItem("Security code", Ico.Lock) { onDismiss(); it() } }
-    mine?.let { on -> SheetItem(if (on) "Not my device" else "This is my device", Ico.Devices) { onDismiss(); onMine(!on) } }
     SheetItem(if (pinned) "Unpin chat" else "Pin chat to top", Ico.Pin) { onDismiss(); onPin() }
     SheetItem("Close chat", Ico.Close) { onDismiss(); onClose() }
     SheetItem("Clear chat", Ico.Trash, danger = true) { onDismiss(); onClear() }

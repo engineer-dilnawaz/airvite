@@ -165,12 +165,10 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
     val deviceId = chatId.removePrefix("pair:")
     // The Wi-Fi Lounge: no device of its own, open to everyone here, texts only, and deleting is for this phone alone.
     val lounge = chatId == LOUNGE_CHAT_ID
-    // My devices: this person's own devices, each message saying which one wrote it. Sealed for each, files and all.
+    // The chat with yourself: kept on this phone, files and all, and never sent anywhere.
     val mine = chatId == MINE_CHAT_ID
     val many = lounge || mine
     val device = query(node, null, chatId) { if (many) null else node.store.byId(deviceId) }
-    // In My devices: those marked as this person's own, and of them those that haven't marked this phone back yet.
-    val marked = query(node, emptyList(), chatId) { if (mine) node.store.paired().filter { it.mine && !it.unpaired } else emptyList() }
     // A page of the newest messages, growing as you scroll back; null until the first page is read, so the chat
     // appears already at its newest message instead of scrolling there. A bigger page keeps the one before on screen.
     var limit by rememberSaveable(chatId) { mutableIntStateOf(PAGE) }
@@ -190,7 +188,7 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
     val heard by node.peers.here.collectAsStateWithLifecycle()
     val offline by node.peers.offline.collectAsStateWithLifecycle()
     val typing by node.paired.typing.collectAsStateWithLifecycle()
-    val name = if (lounge) LOUNGE_NAME else if (mine) MINE_NAME else device?.name.orEmpty()
+    val name = if (lounge) LOUNGE_NAME else if (mine) mineName(node) else device?.name.orEmpty()
     val unpaired = device?.unpaired == true
     // Not restored from the last visit: a chat always opens at its newest message.
     val list = remember(chatId) { androidx.compose.foundation.lazy.LazyListState() }
@@ -513,11 +511,11 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
                 )
                 else -> ChatBar(
                     name = name, seed = if (lounge) LOUNGE_CHAT_ID else device?.face ?: deviceId, deviceId = deviceId,
-                    here = !many && heard.containsKey(deviceId), unpaired = unpaired, lounge = lounge, mine = mine,
+                    here = !many && heard.containsKey(deviceId), unpaired = unpaired, lounge = lounge, self = if (mine) node else null,
                     status = when {
                         // However many are here, the Lounge is the whole Wi-Fi, so that's what it says.
                         lounge -> "Everyone on this Wi-Fi"
-                        mine -> marked.filter { it.marksMe }.map { it.name }.plus("You").takeIf { it.size > 1 }?.joinToString(", ") ?: "Only you so far"
+                        mine -> "Message yourself"
                         chatId in typing -> "typing…"
                         unpaired -> "Unpaired"
                         heard.containsKey(deviceId) -> "online"
@@ -538,15 +536,6 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
                 val lost = offline[deviceId]?.let { !it.connecting && it.why == io.github.engineerdilnawaz.landrop.core.AwayReason.Elsewhere } == true
                 if (!many && !unpaired && lost) {
                     add(Notice(key = "scan", icon = Ico.Scan, title = "Is $name on this Wi-Fi?", body = "Scan its code to connect") { calm(); go.connect() })
-                }
-                // It says this phone is one of its person's devices; that's for this phone's person to agree to.
-                if (device != null && !unpaired && device.marksMe && !device.mine) {
-                    add(Notice(key = "mine", icon = Ico.Devices, title = "$name says it's one of your devices", body = "Tap to add it to My devices") {
-                        calm(); node.paired.setMine(device.id, true); toaster.show("Added $name to My devices")
-                    })
-                }
-                marked.filter { !it.marksMe }.takeIf { it.isNotEmpty() }?.let { waiting ->
-                    add(Notice(key = "waiting", icon = Ico.Devices, title = "Waiting for ${waiting.joinToString(", ") { it.name }}", body = "Mark this phone as your device there too") {})
                 }
                 if (theyAsk != null) {
                     add(Notice(key = "asks", icon = Ico.History, title = "$name asks for your history", body = "Tap to allow or decline") { calm(); answering = true })
@@ -641,7 +630,7 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
                 Text("No messages yet", fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = colors.foreground)
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    if (lounge) "Say hi to everyone on this Wi-Fi" else if (mine) "Send yourself notes, links and files. They reach each of your devices." else "Say hi to $name",
+                    if (lounge) "Say hi to everyone on this Wi-Fi" else if (mine) "Keep notes, links and files for yourself. They stay on this phone." else "Say hi to $name",
                     fontSize = 14.sp, color = colors.muted, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis,
                 )
                 Spacer(Modifier.height(16.dp))
@@ -758,8 +747,6 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
 
     if (menu) ChatMenuSheet(
         name = name, pinned = chatId in pinnedChats, unpaired = unpaired, lounge = lounge, many = many,
-        mine = device?.mine?.takeIf { !unpaired },
-        onMine = { on -> device?.let { node.paired.setMine(it.id, on); toaster.show(if (on) "Added $name to My devices" else "Took $name out of My devices") } },
         onDismiss = { menu = false },
         onFiles = { go.files(chatId) },
         onAskHistory = askHistory,
@@ -897,14 +884,14 @@ private fun ChatFace(m: Message, many: Boolean, name: String, seed: String, devi
 
 /** The header: back, who it is and whether they're here, search and the menu. */
 @Composable
-private fun ChatBar(name: String, seed: String, deviceId: String, here: Boolean, unpaired: Boolean, lounge: Boolean, mine: Boolean, status: String?, typing: Boolean, onBack: () -> Unit, onTitle: () -> Unit, onSearch: () -> Unit, onMore: () -> Unit) {
+private fun ChatBar(name: String, seed: String, deviceId: String, here: Boolean, unpaired: Boolean, lounge: Boolean, self: io.github.engineerdilnawaz.landrop.core.Node?, status: String?, typing: Boolean, onBack: () -> Unit, onTitle: () -> Unit, onSearch: () -> Unit, onMore: () -> Unit) {
     Row(
         Modifier.fillMaxWidth().background(colors.panel).statusBarsPadding().height(64.dp).padding(start = 4.dp, end = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         IconButton(onClick = onBack) { Icon(Ico.Back, "Back", tint = colors.foreground) }
         Row(Modifier.weight(1f).clip(Squircle(14.dp)).clickable(onClick = onTitle).padding(vertical = 6.dp, horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (mine) MineMark(40.dp) else if (lounge) LoungeMark(40.dp) else OnlineAvatar(name, seed, deviceId, here, 40.dp, away = !unpaired)
+            if (self != null) SelfAvatar(self, 40.dp) else if (lounge) LoungeMark(40.dp) else OnlineAvatar(name, seed, deviceId, here, 40.dp, away = !unpaired)
             Spacer(Modifier.width(12.dp))
             Column {
                 Text(name, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = colors.foreground, maxLines = 1, overflow = TextOverflow.Ellipsis)

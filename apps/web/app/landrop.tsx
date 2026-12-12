@@ -1430,7 +1430,8 @@ export default function LanDrop() {
    */
   const photoFor = (seed: string) => {
     const members = chatMembers(seed);
-    const id = isPairChat(seed) ? seed.slice("pair:".length) : Array.isArray(members) ? members.find((m) => m !== selfId) : seed;
+    // The chat with yourself wears your own face.
+    const id = seed === MINE_CHAT_ID ? selfId : isPairChat(seed) ? seed.slice("pair:".length) : Array.isArray(members) ? members.find((m) => m !== selfId) : seed;
     const device = id ? state.devices[id] : undefined;
     // Another LANDrop laptop: the face its owner has there. Its photo comes through this computer's host.
     const heard = id ? networkDevices?.find((d) => d.landrop?.id === id)?.landrop : undefined;
@@ -1459,9 +1460,8 @@ export default function LanDrop() {
   // Paired laptops have chats of their own (pair:<id>), apart from the Wi-Fi's devices.
   const otherDevices = selfId ? Object.values(state.devices).filter((d) => d.id !== selfId && !d.paired) : [];
   const pairedDevices = Object.values(state.devices).filter((d) => d.paired);
-  /** Paired devices this user marked as their own. In My devices once they mark this computer back. */
-  const markedMine = pairedDevices.filter((d) => d.mine && !d.unpaired);
-  const setMine = (id: string, on: boolean) => void api(routes.pairedMine(id), "POST", { on }).catch(() => {});
+  /** The chat with yourself is named after you, as WhatsApp names it. */
+  const youTitle = `${(selfId && state.devices[selfId]?.name) || state.self?.name || "You"} (You)`;
   // An unpaired chat says so in the chat itself, not in the list.
   const pairedStatus = (d: KnownDevice) => (d.unpaired ? undefined : d.here ? "Online" : d.state === "reaching" ? "Connecting…" : "Offline");
   const selfMachine = selfId ? state.devices[selfId]?.machine : undefined;
@@ -1499,19 +1499,7 @@ export default function LanDrop() {
       const names = group.members.filter((id) => id !== selfId).map((id) => nameOf(id, "Unknown device"));
       return { id: chatId, chatIds: [chatId], title: group.name, kind: "group", icon: group.icon, online: false, subtitle: [...names, "You"].join(", ") };
     }
-    if (chatId === MINE_CHAT_ID) {
-      const own = markedMine.filter((d) => d.marksMe);
-      const waiting = markedMine.filter((d) => !d.marksMe);
-      return {
-        id: chatId,
-        chatIds: [chatId],
-        title: "My devices",
-        kind: "mine",
-        online: false,
-        subtitle: own.length ? [...own.map((d) => d.name), "You"].join(", ") : "Only you so far",
-        ...(waiting.length && { waitingOn: waiting.map((d) => d.name).join(", ") }),
-      };
-    }
+    if (chatId === MINE_CHAT_ID) return { id: chatId, chatIds: [chatId], title: youTitle, kind: "mine", online: false, subtitle: "Message yourself" };
     if (isPairChat(chatId)) {
       const device = state.devices[chatId.slice("pair:".length)];
       if (!device) return undefined;
@@ -1529,9 +1517,6 @@ export default function LanDrop() {
           restoring: state.restoring[chatId],
           events: device.pairEvents ?? NO_PAIR_EVENTS,
           here: !!device.here,
-          mine: !!device.mine,
-          marksMe: !!device.marksMe,
-          onMine: (on) => setMine(device.id, on),
           onUnpair: () => setUnpairing(device),
           onSecurityCode: () => setCheckingCode(device),
           onAskHistory: () => setAskingHistory(device),
@@ -1586,7 +1571,8 @@ export default function LanDrop() {
     const last = chatIds
       .map((c) => lastByChat.get(c))
       .reduce<Message | undefined>((a, b) => (!b || (a && a.createdAt >= b.createdAt) ? a : b), undefined);
-    const who = !last ? "" : last.senderId === selfId ? "You: " : kind !== "private" ? `${nameOf(last.senderId, last.senderName)}: ` : "";
+    // In the chat with yourself everything is yours: no name goes before it.
+    const who = !last || kind === "mine" ? "" : last.senderId === selfId ? "You: " : kind !== "private" ? `${nameOf(last.senderId, last.senderName)}: ` : "";
     return {
       id,
       title,
@@ -1603,8 +1589,8 @@ export default function LanDrop() {
   const chats: ChatSummary[] = selfId
     ? [
         summarize(GROUP_CHAT_ID, loungeName, "everyone", false),
-        // There once a paired device is marked as this user's own, or something was said in it.
-        ...(markedMine.length || lastByChat.has(MINE_CHAT_ID) ? [summarize(MINE_CHAT_ID, "My devices", "mine", false)] : []),
+        // Always there, like WhatsApp's chat with yourself: it sits by its last message like any chat.
+        summarize(MINE_CHAT_ID, youTitle, "mine", false),
         ...Object.values(state.groups).map((g) => ({ ...summarize(g.id, g.name, "group", false), icon: g.icon })),
         ...people.map((p) => ({ ...summarize(p.id, p.name, "private", p.online, p.chatIds), device: "phone" as const })),
         ...pairedDevices.map((d) => ({
@@ -1618,9 +1604,8 @@ export default function LanDrop() {
       ]
         .filter((c) => c.kind !== "private" || c.lastAt !== undefined || c.id === activeChat?.id || isPairChat(c.id))
         .map((c) => ({ ...c, pinned: pins.chats.includes(c.id) }))
-        // My devices at the very top, then pinned chats, then the most recent conversation; an empty one just opened
-        // sits at the end.
-        .sort((a, b) => Number(b.kind === "mine") - Number(a.kind === "mine") || Number(b.pinned) - Number(a.pinned) || (b.lastAt ?? -1) - (a.lastAt ?? -1))
+        // Pinned chats first, then the most recent conversation; an empty one just opened sits at the end.
+        .sort((a, b) => Number(b.pinned) - Number(a.pinned) || (b.lastAt ?? -1) - (a.lastAt ?? -1))
     : [];
   function togglePinChat(id: string) {
     if (pins.chats.includes(id)) return unpinChat(id);

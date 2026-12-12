@@ -22,14 +22,7 @@ data class PairedDevice(
     val face: String?,
     /** When it was paired: where a chat with nothing said yet sits in the list. */
     val pairedAt: Long,
-    /** This phone's person marked it as their own. */
-    val mine: Boolean = false,
-    /** It marked this phone as its person's own. Both, and it's in My devices. */
-    val marksMe: Boolean = false,
-) {
-    /** In My devices: marked as theirs on both sides, and still paired. */
-    val own get() = mine && marksMe && !unpaired
-}
+)
 
 /** A message in a paired chat. This phone's own are stored as sent by "self". */
 data class Message(
@@ -193,23 +186,10 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 6)
     private val deviceColumns = "id, name, public_key, url, last_seen, unpaired, face, paired_at"
 
     override fun paired(): List<PairedDevice> =
-        readableDatabase.rawQuery("SELECT $deviceColumns FROM devices ORDER BY paired_at", null).use { c -> buildList { while (c.moveToNext()) add(c.device()) } }.map(::marked)
+        readableDatabase.rawQuery("SELECT $deviceColumns FROM devices ORDER BY paired_at", null).use { c -> buildList { while (c.moveToNext()) add(c.device()) } }
 
     override fun byId(id: String): PairedDevice? =
-        readableDatabase.rawQuery("SELECT $deviceColumns FROM devices WHERE id = ?", arrayOf(id)).use { if (it.moveToFirst()) it.device() else null }?.let(::marked)
-
-    private fun marked(d: PairedDevice) = d.copy(mine = get("mine.${d.id}") != null, marksMe = get("marks_me.${d.id}") != null)
-
-    /** This phone's person marks it as their own, or stops. */
-    fun setMine(id: String, on: Boolean) = mark("mine.$id", on)
-
-    /** It marked this phone as its person's own, or stopped. */
-    fun setMarksMe(id: String, on: Boolean) = mark("marks_me.$id", on)
-
-    private fun mark(key: String, on: Boolean) {
-        if (on) put(key, "1") else writableDatabase.delete("kv", "key = ?", arrayOf(key))
-        changed()
-    }
+        readableDatabase.rawQuery("SELECT $deviceColumns FROM devices WHERE id = ?", arrayOf(id)).use { if (it.moveToFirst()) it.device() else null }
 
     /** Keeps a device both people confirmed; pairing again with the same device carries on the same chat. */
     fun add(id: String, name: String, publicKey: String, url: String) {

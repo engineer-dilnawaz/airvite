@@ -72,7 +72,7 @@ fun ChatFilesScreen(node: Node, chatId: String, go: Go) {
     val offline by node.peers.offline.collectAsStateWithLifecycle()
     // My devices: no one device behind it.
     val mine = chatId == MINE_CHAT_ID
-    val name = if (mine) MINE_NAME else device?.name.orEmpty()
+    val name = if (mine) mineName(node) else device?.name.orEmpty()
     val unpaired = device?.unpaired == true
     val here = heard.containsKey(deviceId)
     val messages = stored
@@ -87,7 +87,7 @@ fun ChatFilesScreen(node: Node, chatId: String, go: Go) {
     }
 
     val status = when {
-        mine -> "Your own devices"
+        mine -> "Message yourself"
         unpaired -> "No longer paired"
         here -> "Online"
         else -> offlineStatus(offline[deviceId], device?.lastSeen).replaceFirstChar { it.uppercase() }
@@ -116,7 +116,7 @@ fun ChatFilesScreen(node: Node, chatId: String, go: Go) {
             Spacer(Modifier.statusBarsPadding().height(64.dp))
             // You, them: the face, the name, whether they're here.
             Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                if (mine) MineMark(112.dp) else OnlineAvatar(name, device?.face ?: deviceId, deviceId, here && !unpaired, 112.dp)
+                if (mine) SelfAvatar(node, 112.dp) else OnlineAvatar(name, device?.face ?: deviceId, deviceId, here && !unpaired, 112.dp)
                 Spacer(Modifier.height(16.dp))
                 Text(name, fontSize = 24.sp, fontWeight = FontWeight.Bold, color = colors.foreground, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 Spacer(Modifier.height(6.dp))
@@ -270,7 +270,7 @@ fun ChatFilesScreen(node: Node, chatId: String, go: Go) {
     }
 
     when (ask) {
-        "clear" -> ChatConfirmSheet("Clear $name?", if (mine) "All messages so far are removed from this device. Your other devices keep theirs." else "All messages so far are removed from this device. $name keeps theirs.", "Clear chat", onDismiss = { ask = null }) {
+        "clear" -> ChatConfirmSheet("Clear $name?", if (mine) "All messages so far are removed. This can't be undone." else "All messages so far are removed from this device. $name keeps theirs.", "Clear chat", onDismiss = { ask = null }) {
             node.scope.launch { node.store.clearChat(chatId) }
         }
         "unpair" -> ChatConfirmSheet("Unpair $name?", "Neither of you can send anything more until you pair again. This chat's history stays on both.", "Unpair", onDismiss = { ask = null }) {

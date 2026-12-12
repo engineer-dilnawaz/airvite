@@ -598,7 +598,7 @@ fun LoungeScopeCard() {
     }
 }
 
-/** At the top of My devices: who can read it. */
+/** At the top of the chat with yourself: who can read it. */
 @Composable
 fun MineScopeCard() {
     Row(
@@ -606,12 +606,12 @@ fun MineScopeCard() {
             .clip(Squircle(22.dp)).background(colors.panel.copy(alpha = 0.94f)).padding(14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        IconTile(Ico.Devices, background = colors.chipOn, tint = colors.chipOnInk, size = 40)
+        IconTile(Ico.Lock, background = colors.chipOn, tint = colors.chipOnInk, size = 40)
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
-            Text("Just your devices", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = colors.foreground)
+            Text("Just you", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = colors.foreground)
             Text(
-                "Notes, links and files for yourself. They reach each device you marked as yours, sealed for it alone. Nothing goes to the internet.",
+                "Notes, links and files for yourself. They stay on this phone: nothing here is sent anywhere.",
                 fontSize = 13.sp, lineHeight = 18.sp, color = colors.muted,
             )
         }

@@ -87,12 +87,9 @@ fun ChatsScreen(node: Node, incoming: List<PairView>, go: Go, modifier: Modifier
             LOUNGE_CHAT_ID, LOUNGE_NAME, LOUNGE_CHAT_ID, null, last[LOUNGE_CHAT_ID],
             node.store.unread(LOUNGE_CHAT_ID), 0L, at = Long.MAX_VALUE,
         )
-        // My devices, once a paired device is marked as this person's own, or something was said there.
-        val paired = node.store.paired()
-        val mine = if (paired.any { it.mine && !it.unpaired } || last[MINE_CHAT_ID] != null) listOf(
-            ChatRow(MINE_CHAT_ID, MINE_NAME, MINE_CHAT_ID, null, last[MINE_CHAT_ID], node.store.unread(MINE_CHAT_ID), 0L, at = Long.MAX_VALUE),
-        ) else emptyList()
-        listOf(lounge) + mine + paired.map { d ->
+        // Always there, like WhatsApp's chat with yourself: it sits by its last message like any chat.
+        val mine = ChatRow(MINE_CHAT_ID, mineName(node), MINE_CHAT_ID, null, last[MINE_CHAT_ID], node.store.unread(MINE_CHAT_ID), 0L, at = 0L)
+        listOf(lounge, mine) + node.store.paired().map { d ->
             val chatId = pairChatId(d.id)
             ChatRow(chatId, d.name, d.face ?: d.id, d, last[chatId], node.store.unread(chatId), node.store.readUpTo(chatId, d.id), d.pairedAt)
         }
@@ -128,9 +125,8 @@ fun ChatsScreen(node: Node, incoming: List<PairView>, go: Go, modifier: Modifier
                 else -> true
             }
         }
-        // My devices at the very top, as on the laptops; then newest message first, a chat with nothing said yet
-        // counting from when it was paired.
-        .sortedWith(compareByDescending<ChatRow> { it.mine }.thenByDescending { it.last?.createdAt ?: it.at })
+        // Newest message first; a chat with nothing said yet counts from when it was paired.
+        .sortedByDescending { it.last?.createdAt ?: it.at }
     val pinned = shown.filter { it.chatId in pins }.sortedBy { pins.indexOf(it.chatId) }
     val rest = shown.filter { it.chatId !in pins }
     val unreadChats = rows.orEmpty().count { it.unread > 0 }
@@ -163,11 +159,11 @@ fun ChatsScreen(node: Node, incoming: List<PairView>, go: Go, modifier: Modifier
                 items(incoming, key = { it.requestId }) { IncomingCard(node, it) }
                 if (pinned.isNotEmpty()) item { Section("Pinned", top = 0.dp) }
                 itemsIndexed(pinned, key = { _, it -> "p" + it.chatId }) { i, row ->
-                    ChatListRow(row, row.device != null && heard.containsKey(row.device.id), row.chatId in typing, pinned = true, i < pinned.lastIndex, { go.chat(row.chatId) }) { actionsFor = row }
+                    ChatListRow(node, row, row.device != null && heard.containsKey(row.device.id), row.chatId in typing, pinned = true, i < pinned.lastIndex, { go.chat(row.chatId) }) { actionsFor = row }
                 }
                 if (pinned.isNotEmpty() && rest.isNotEmpty()) item { Section("All chats", top = 12.dp) }
                 itemsIndexed(rest, key = { _, it -> it.chatId }) { i, row ->
-                    ChatListRow(row, row.device != null && heard.containsKey(row.device.id), row.chatId in typing, pinned = false, i < rest.lastIndex, { go.chat(row.chatId) }) { actionsFor = row }
+                    ChatListRow(node, row, row.device != null && heard.containsKey(row.device.id), row.chatId in typing, pinned = false, i < rest.lastIndex, { go.chat(row.chatId) }) { actionsFor = row }
                 }
                 // Nothing stands in for an empty list: the Lounge is always there, and Devices is a tap away.
                 if (rows != null && shown.isEmpty()) {
@@ -199,7 +195,7 @@ fun ChatsScreen(node: Node, incoming: List<PairView>, go: Go, modifier: Modifier
         val name = row.name
         val title = if (row.many) "Clear $name?" else "Delete chat with $name?"
         val subtitle =
-            if (row.mine) "All messages are removed from this phone. Your other devices keep theirs."
+            if (row.mine) "All messages are removed from this phone. This can't be undone."
             else if (row.lounge) "All messages are removed from this phone. Everyone else on the Wi-Fi keeps theirs."
             else "All messages are removed from this device. $name keeps their copy."
         Sheet(onDismiss = { deleting = null }, title = title, subtitle = subtitle) {
@@ -218,7 +214,7 @@ fun ChatsScreen(node: Node, incoming: List<PairView>, go: Go, modifier: Modifier
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun ChatListRow(row: ChatRow, here: Boolean, typing: Boolean, pinned: Boolean, divider: Boolean, onClick: () -> Unit, onLongClick: () -> Unit) {
+private fun ChatListRow(node: Node, row: ChatRow, here: Boolean, typing: Boolean, pinned: Boolean, divider: Boolean, onClick: () -> Unit, onLongClick: () -> Unit) {
     val haptics = LocalHapticFeedback.current
     // Between rows, a hairline from under the name to the edge, like the clipboard's.
     Column {
@@ -228,7 +224,7 @@ private fun ChatListRow(row: ChatRow, here: Boolean, typing: Boolean, pinned: Bo
             .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (row.mine) MineMark() else if (row.lounge) LoungeMark() else OnlineAvatar(row.name, row.seed, row.device!!.id, here, away = !row.device.unpaired)
+        if (row.mine) SelfAvatar(node, 49.dp) else if (row.lounge) LoungeMark() else OnlineAvatar(row.name, row.seed, row.device!!.id, here, away = !row.device.unpaired)
         Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -262,11 +258,12 @@ private fun ChatListRow(row: ChatRow, here: Boolean, typing: Boolean, pinned: Bo
                         typing -> "typing…"
                         row.device?.unpaired == true -> "Unpaired"
                         row.lounge && row.last == null -> "Everyone on this Wi-Fi"
-                        row.mine && row.last == null -> "Notes for your own devices"
+                        row.mine && row.last == null -> "Message yourself"
                         // In the Lounge anyone may have written: their name goes before their words, as on the laptops.
                         else -> last?.let {
                             val words = previewOf(it, attachOf(it, { id -> java.io.File(id) }, null, false))
-                            if (row.many) "${whoSent(it.senderId, it.senderName)}: $words" else words
+                            // In the chat with yourself everything is yours: no name goes before it.
+                            if (row.many && !row.mine) "${whoSent(it.senderId, it.senderName)}: $words" else words
                         } ?: "No messages yet"
                     },
                     fontSize = 13.5.sp,

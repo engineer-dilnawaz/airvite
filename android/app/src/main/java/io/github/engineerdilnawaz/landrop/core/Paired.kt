@@ -149,7 +149,7 @@ class Paired(
             // Files still to come, from devices this phone knows where to reach.
             var files = false
             for (d in store.paired()) if (!d.unpaired && d.url != null) {
-                files = files || (store.waitingFiles(pairChatId(d.id)) + store.waitingFiles(MINE_CHAT_ID)).any { it.senderId == d.id }
+                files = files || store.waitingFiles(pairChatId(d.id)).any { it.senderId == d.id }
                 fetchWaiting(d)
             }
             wait = if (news.isNotEmpty() || files) RETRY_MS else minOf(wait * 2, IDLE_RETRY_MS)
@@ -165,20 +165,9 @@ class Paired(
     private fun device(chatId: String): PairedDevice =
         store.byId(chatId.removePrefix("pair:")) ?: throw PeerError(404, "Unknown chat")
 
-    /** Who hears what's said in a chat: the paired device while still paired, or in My devices, each of this person's own. */
+    /** Who hears what's said in a chat: the paired device while still paired, or no one in the chat with yourself. */
     private fun audience(chatId: String): List<PairedDevice> =
-        if (chatId == MINE_CHAT_ID) store.paired().filter { it.own } else listOf(device(chatId)).filter { !it.unpaired }
-
-    /** The chat's id as the device it goes to knows it: its chat with this phone, or My devices. */
-    private fun wireChatId(chatId: String) = if (chatId == MINE_CHAT_ID) MINE_CHAT_ID else pairChatId(self.id)
-
-    /** This phone's person marks a paired device as their own, or stops; it's told, as it decides for itself. */
-    fun setMine(id: String, on: Boolean) = scope.launch {
-        val device = store.byId(id)?.takeIf { !it.unpaired } ?: return@launch
-        if (device.mine == on) return@launch
-        store.setMine(id, on)
-        tell(id, PeerEvent.Mine(on))
-    }
+        if (chatId == MINE_CHAT_ID) emptyList() else listOf(device(chatId)).filter { !it.unpaired }
 
     fun sendText(chatId: String, text: String, replyToId: String? = null, at: Long = System.currentTimeMillis()) = scope.launch {
         val devices = audience(chatId)
@@ -193,7 +182,7 @@ class Paired(
             device.id,
             PeerEvent.Message(
                 PeerMessage(
-                    id = message.id, chatId = wireChatId(chatId), createdAt = message.createdAt, text = text, replyTo = wireReply,
+                    id = message.id, chatId = pairChatId(self.id), createdAt = message.createdAt, text = text, replyTo = wireReply,
                     vouch = PairCrypto.vouch(self.ownMessageKey, message.id, message.createdAt, text, null),
                 ),
             ),
@@ -221,7 +210,7 @@ class Paired(
         val upTo = store.messages(chatId).lastOrNull { it.senderId != "self" }?.createdAt ?: return@launch
         if (upTo <= store.readUpTo(chatId, "self")) return@launch
         store.markRead(chatId, "self", upTo)
-        // What's read in My devices stays on this phone: each of them reads it for itself.
+        // Nobody else reads the chat with yourself.
         if (chatId == MINE_CHAT_ID) return@launch
         val device = device(chatId)
         if (!device.unpaired) tell(device.id, PeerEvent.Read(pairChatId(self.id), upTo))
@@ -348,7 +337,7 @@ class Paired(
                     device.id,
                     PeerEvent.Message(
                         PeerMessage(
-                            id = message.id, chatId = wireChatId(message.chatId), createdAt = message.createdAt,
+                            id = message.id, chatId = pairChatId(self.id), createdAt = message.createdAt,
                             attachment = WireAttachment(ready.name, size, ready.mimeType, sha256),
                             vouch = PairCrypto.vouch(self.ownMessageKey, message.id, message.createdAt, null, sha256),
                         ),
@@ -397,8 +386,7 @@ class Paired(
 
     /** Files from a paired device that haven't arrived yet: tried again whenever it's here. */
     private fun fetchWaiting(device: PairedDevice) {
-        val mine = if (device.own) store.waitingFiles(MINE_CHAT_ID) else emptyList()
-        for (m in store.waitingFiles(pairChatId(device.id)) + mine) if (m.senderId == device.id) fetchFile(device, m)
+        for (m in store.waitingFiles(pairChatId(device.id))) if (m.senderId == device.id) fetchFile(device, m)
     }
 
     /** This phone's own files whose copying was cut short when the app last ended: copied again from where they were picked. */
@@ -420,9 +408,8 @@ class Paired(
     fun servedFile(r: SignedRequest, id: String): ServedFile {
         val device = fromPaired(r)
         val message = store.message(id)
-        // Any file of the chat between the two of them, once it's all here. Or of My devices, to one of them.
-        val theirs = message?.chatId == pairChatId(device.id) || (message?.chatId == MINE_CHAT_ID && device.own)
-        if (message == null || !theirs || message.attachment?.ready != true) throw PeerError(404, "No such file")
+        // Any file of the chat between the two of them, once it's all here.
+        if (message == null || message.chatId != pairChatId(device.id) || message.attachment?.ready != true) throw PeerError(404, "No such file")
         val a = message.attachment
         val file = store.file(id)
         val mine = message.senderId == "self"
@@ -713,10 +700,6 @@ class Paired(
         when (event) {
             is PeerEvent.Message -> {
                 val m = event.message
-                // Said in My devices: kept there only from a device this phone's person marked as their own.
-                val toMine = m.chatId == MINE_CHAT_ID
-                if (toMine && !device.mine) return
-                val chatId = if (toMine) MINE_CHAT_ID else chatId
                 // Only stored files travel between paired devices; it's fetched next and kept if its checksum matches.
                 val attachment = incoming(m.attachment)
                 if (m.text == null && attachment == null) return
@@ -729,12 +712,7 @@ class Paired(
                     fetchFile(device, message)
                 }
             }
-            is PeerEvent.Delete -> store.message(event.messageId)?.takeIf { (it.chatId == chatId || it.chatId == MINE_CHAT_ID) && it.senderId == device.id }?.let { store.deleteMessage(it.id) }
-            is PeerEvent.Mine -> {
-                store.setMarksMe(device.id, event.on)
-                // Just joined My devices: anything of its there that hasn't come yet is fetched.
-                store.byId(device.id)?.let(::fetchWaiting)
-            }
+            is PeerEvent.Delete -> store.message(event.messageId)?.takeIf { it.chatId == chatId && it.senderId == device.id }?.let { store.deleteMessage(it.id) }
             is PeerEvent.Read -> store.markRead(chatId, device.id, event.upTo)
             // Their draft shows only if this phone has Live typing on too.
             is PeerEvent.Typing -> heardTyping(chatId, if (event.typing) Typist(event.draft?.takeIf { store.switch("live_typing", false) }) else null)

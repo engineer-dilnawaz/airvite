@@ -48,7 +48,6 @@ import {
   privateChatId,
   pairChatId,
   isPairedChat,
-  MineRequestSchema,
   routes,
   type Attachment,
   type Device,
@@ -413,8 +412,6 @@ export async function buildApp({
       ...(awayWhy && { awayWhy }),
       ...(d.unpaired && { unpaired: true as const }),
       ...(d.repairedAt && { repairedAt: d.repairedAt }),
-      ...(d.mine && { mine: true as const }),
-      ...(d.marksMe && { marksMe: true as const }),
       pairEvents: paired!.contacts.pairEvents(d.id),
       securityCode: securityCode(paired!.contacts.identity().publicKey, d.publicKey),
       ...(d.kind && { kind: d.kind }),
@@ -532,10 +529,6 @@ export async function buildApp({
           for (const host of hostDeviceIds) notifyDevice(host, { kind: "pair-unpaired", deviceId: id, excerpt: device.name, link: `#/chat/${encodeURIComponent(pairChatId(id))}` });
         }
       },
-      onMineChanged: (id) => {
-        const device = paired!.contacts.byId(id);
-        if (device) tellWindow({ type: "device:updated", device: listed(device) });
-      },
       urlOf: (id) => peers?.url(id),
       isHere: (id) => !!peers?.here(id),
       onHint: (id, url) => void peers?.offered(id, url, "gossip"),
@@ -566,11 +559,6 @@ export async function buildApp({
     const device = paired!.contacts.byId(request.params.id);
     if (!device) throw new HttpError(404, "Not a paired device");
     if (!device.unpaired) chat.unpair(device.id);
-    return reply.code(204).send();
-  });
-  app.post<{ Params: { id: string } }>(routes.pairedMine(":id"), async (request, reply) => {
-    const { chat } = windowSession(request);
-    chat.setMine(request.params.id, parse(MineRequestSchema, request.body).on);
     return reply.code(204).send();
   });
   app.post<{ Params: { id: string } }>(routes.historyAsk(":id"), async (request, reply) => {

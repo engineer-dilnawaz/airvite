@@ -108,16 +108,8 @@ fun LoungeMark(size: Dp = 49.dp) {
     }
 }
 
-/** My devices' face: this person's own devices together. */
-@Composable
-fun MineMark(size: Dp = 49.dp) {
-    Box(Modifier.size(size).clip(CircleShape).background(colors.chipOn), contentAlignment = Alignment.Center) {
-        Icon(Ico.Devices, null, Modifier.size(size / 2), tint = colors.chipOnInk)
-    }
-}
-
-/** What My devices is called, as on the laptops. */
-const val MINE_NAME = "My devices"
+/** The chat with yourself is named after you, as on the laptops. */
+fun mineName(node: io.github.engineerdilnawaz.landrop.core.Node) = "${node.selfName()} (You)"
 
 /** An 11sp uppercase section label, optionally with a count and a chevron that folds the section. */
 @Composable

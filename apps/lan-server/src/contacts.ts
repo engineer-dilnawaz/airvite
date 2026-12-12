@@ -26,10 +26,6 @@ export interface PairedDevice {
    * it without proof is someone else, and a delivery without its receipt didn't reach it.
    */
   proves?: true;
-  /** This laptop's user marked it as their own. */
-  mine?: true;
-  /** It marked this laptop as its user's own. Both, and it's in My devices. */
-  marksMe?: true;
 }
 
 /** A history request this laptop made: how much has come of how much. */
@@ -96,9 +92,6 @@ function setUpContacts(db: DatabaseSync): void {
   if (!pairedColumns.includes("photo_at")) db.exec("ALTER TABLE paired ADD COLUMN photo_at INTEGER");
   if (!pairedColumns.includes("kind")) db.exec("ALTER TABLE paired ADD COLUMN kind TEXT");
   if (!pairedColumns.includes("proves")) db.exec("ALTER TABLE paired ADD COLUMN proves INTEGER NOT NULL DEFAULT 0");
-  // My devices: whether this user marked it as their own, and whether it marked this laptop.
-  if (!pairedColumns.includes("mine")) db.exec("ALTER TABLE paired ADD COLUMN mine INTEGER NOT NULL DEFAULT 0");
-  if (!pairedColumns.includes("marks_me")) db.exec("ALTER TABLE paired ADD COLUMN marks_me INTEGER NOT NULL DEFAULT 0");
   // When the sender said it sent a message, if that was later than it got here: its word that it sent it covers that time.
   const vouchColumns = (db.prepare("PRAGMA table_info(vouches)").all() as { name: string }[]).map((c) => c.name);
   if (!vouchColumns.includes("sent_at")) db.exec("ALTER TABLE vouches ADD COLUMN sent_at INTEGER");
@@ -219,14 +212,6 @@ export class ContactsStore {
   /** It proved who it is: never again trusted without proof. */
   markProves(id: string): void {
     this.db.prepare("UPDATE paired SET proves = 1 WHERE id = ?").run(id);
-  }
-
-  setMine(id: string, on: boolean): void {
-    this.db.prepare("UPDATE paired SET mine = ? WHERE id = ?").run(on ? 1 : 0, id);
-  }
-
-  setMarksMe(id: string, on: boolean): void {
-    this.db.prepare("UPDATE paired SET marks_me = ? WHERE id = ?").run(on ? 1 : 0, id);
   }
 
   markPhone(id: string): void {
@@ -486,8 +471,6 @@ interface Row {
   photo_at: number | null;
   kind: string | null;
   proves: number;
-  mine: number;
-  marks_me: number;
 }
 
 const toDevice = (r: Row): PairedDevice => ({
@@ -502,8 +485,6 @@ const toDevice = (r: Row): PairedDevice => ({
   ...(r.photo_at && { photoAt: r.photo_at }),
   ...(r.kind === "phone" && { kind: "phone" as const }),
   ...(r.proves && { proves: true as const }),
-  ...(r.mine && { mine: true as const }),
-  ...(r.marks_me && { marksMe: true as const }),
 });
 
 /** Where a history request stands, as the chat shows it: one event at the time it was asked. */

@@ -150,10 +150,6 @@ export interface KnownDevice extends Device {
   awayWhy?: AwayReason;
   /** A paired device one side unpaired: its history stays readable, nothing can be sent. */
   unpaired?: true;
-  /** A paired device this computer's user marked as their own. */
-  mine?: true;
-  /** A paired device that marked this computer as its user's own: with `mine`, it's in My devices. */
-  marksMe?: true;
   /** When it was last paired again after an unpairing, so the chat can show where it picked up. */
   repairedAt?: number;
   /** A paired device: when this laptop paired and unpaired with it, oldest first, shown in the chat's history. */
@@ -228,12 +224,12 @@ export function isPairChat(chatId: string): boolean {
 }
 
 /**
- * "My devices": one chat with all of this user's own devices, those it marked as its own and that marked it back.
- * What's said in it reaches each of them, and each keeps it.
+ * The chat with yourself: notes, links and files you keep for yourself. It stays on this device; nothing in it is
+ * sent anywhere.
  */
 export const MINE_CHAT_ID = "mine";
 
-/** A chat only this computer's own window has: with one paired device, or with all of its user's own. */
+/** A chat only this computer's own window has: with one paired device, or with yourself. */
 export const isPairedChat = (chatId: string) => isPairChat(chatId) || chatId === MINE_CHAT_ID;
 
 /** "everyone" for the group, the two device ids for a private chat, undefined for anything malformed. */
@@ -427,8 +423,6 @@ export const PairedSettingsSchema = z.object({
 });
 export type PairedSettings = z.infer<typeof PairedSettingsSchema>;
 export const HistoryAskRequestSchema = z.object({ wantFiles: z.boolean() });
-/** Marks a paired device as this user's own, or not. */
-export const MineRequestSchema = z.object({ on: z.boolean() });
 export const HistoryAnswerRequestSchema = z.object({ requestId: z.string().uuid(), allowed: z.boolean() });
 
 export const MAX_LOUNGE_NAME_LENGTH = 40;
@@ -724,8 +718,6 @@ export const PeerEventSchema = z.union([
   z.object({ type: z.literal("clip:copied"), id: z.string().uuid(), at: z.number().int().nonnegative() }),
   /** Its user unpaired: keep the history, send nothing more. */
   z.object({ type: z.literal("unpair") }),
-  /** Its user marked this device as their own, or stopped: My devices is shared only while both sides have. */
-  z.object({ type: z.literal("mine"), on: z.boolean() }),
   /** Its user asks for this side's copy of the chat. Nothing is sent until this computer's user allows it. */
   z.object({ type: z.literal("history:request"), requestId: z.string().uuid(), wantFiles: z.boolean() }),
   /** The answer to a history request, with how much is coming. */
@@ -1144,8 +1136,6 @@ export const routes = {
   bluetoothOn: `${API_PREFIX}/bluetooth/on`,
   /** POST (this computer's window only) → 204: unpair from that device. */
   unpair: (id: string) => `${API_PREFIX}/paired/${id}/unpair`,
-  /** POST MineRequest (this computer's window only) → 204: mark that device as this user's own, or not. */
-  pairedMine: (id: string) => `${API_PREFIX}/paired/${id}/mine`,
   /** POST HistoryAskRequest (this computer's window only) → 204: ask that device for its copy of the chat. */
   historyAsk: (id: string) => `${API_PREFIX}/paired/${id}/history/ask`,
   /** POST HistoryAnswerRequest (this computer's window only) → 204: allow or decline that device's request. */
