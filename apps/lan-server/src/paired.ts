@@ -90,6 +90,13 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
   const signFor = (device: PairedDevice, method: string, path: string, body: string) =>
     signedHeaders(self, method, path, body, now() + (offsets.get(device.id) ?? 0));
   /** Learns its time from a refusal, if that's what it was. True when the request is worth sending again. */
+  /**
+   * When a message from the other device is kept here: the time it says it was sent, unless that's still to come
+   * here, as when its clock is ahead. Then it's now, so it shows when it came, not later than the messages after it.
+   */
+  const arrived = (sentAt: number) => Math.min(sentAt, now());
+  /** The time a message says it was sent, if it's kept here at another one. */
+  const moved = (sentAt: number, kept: Message) => (kept.createdAt !== sentAt ? sentAt : undefined);
   const learnTime = (device: PairedDevice, res: Response, nonce: string, sentAt: number) => {
     const time = res.status === 401 ? timeTold(keyFor(device), res.headers.get(TIME_HEADER), nonce) : undefined;
     if (time === undefined) return false;
@@ -294,9 +301,10 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
         {
           id: m.id,
           senderId: theirId(m.senderId)!,
-          createdAt: m.createdAt,
+          // Their own go back at the time they said, which their word covers, not the time they got here.
+          createdAt: theirVouch?.sentAt ?? m.createdAt,
           network,
-          ...(theirVouch && { vouch: theirVouch }),
+          ...(theirVouch && { vouch: theirVouch.vouch }),
           ...(theirVouch && leftOut && { fileSha256: leftOut }),
           ...(m.text && { text: m.text }),
           ...(file && { attachment: { name: file.name, size: file.size, mimeType: file.mimeType, sha256: file.sha256 } }),
@@ -326,7 +334,7 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
         chatId,
         senderId,
         senderName: senderId === "self" ? "" : device.name,
-        createdAt: m.createdAt,
+        createdAt: senderId === "self" ? m.createdAt : arrived(m.createdAt),
         ...(m.text && { text: m.text }),
         ...(wantFiles &&
           m.attachment?.sha256 && {
@@ -335,7 +343,7 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
         ...(m.replyTo && { replyTo: { ...m.replyTo, senderId: ours(m.replyTo.senderId) } }),
       };
       if (!message.text && !message.attachment) continue;
-      if (senderId !== "self" && m.vouch) contacts.keepVouch(m.id, m.vouch);
+      if (senderId !== "self" && m.vouch) contacts.keepVouch(m.id, m.vouch, moved(m.createdAt, message));
       if (contacts.addMessage(message, m.network ?? ctx.networkId)) {
         restored++;
         if (message.attachment) restoredFiles++;
@@ -466,7 +474,7 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
           chatId,
           senderId: device.id,
           senderName: device.name,
-          createdAt: m.createdAt,
+          createdAt: arrived(m.createdAt),
           ...(m.text && { text: m.text }),
           // Only stored files travel between paired laptops; it's fetched next and kept if its checksum matches.
           ...(m.attachment?.sha256 && {
@@ -475,7 +483,7 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
           ...(m.replyTo && { replyTo: { ...m.replyTo, senderId: m.replyTo.senderId === self.id ? "self" : m.replyTo.senderId } }),
         };
         if (!message.text && !message.attachment) break;
-        if (m.vouch) contacts.keepVouch(m.id, m.vouch);
+        if (m.vouch) contacts.keepVouch(m.id, m.vouch, moved(m.createdAt, message));
         if (contacts.addMessage(message, ctx.networkId)) {
           ctx.tellWindow((w) => ({ type: "message:created", message: shown(message, w.device) }));
           ctx.onMessage(message);
@@ -616,7 +624,7 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
         chatId,
         senderId: "self",
         senderName: window.name,
-        createdAt: Date.now(),
+        createdAt: now(),
         attachment: { name: attachment.name, size: attachment.size, mimeType: attachment.mimeType, status: "uploading" },
       };
       contacts.addMessage(message, ctx.networkId);
@@ -681,7 +689,7 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
         chatId,
         senderId: "self",
         senderName: window.name,
-        createdAt: Date.now(),
+        createdAt: now(),
         text,
         ...(original && {
           replyTo: {

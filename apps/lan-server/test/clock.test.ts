@@ -32,6 +32,30 @@ describe("a clock set wrong", () => {
     await until(() => texts(me, john).includes("to the slow clock"));
   });
 
+  // A message is stamped with the sender's clock. One 10 minutes ahead would show here as sent in the future, and
+  // sort below everything said in those 10 minutes. It's shown when it came instead, yet the sender still gets it
+  // back as its own from a history, since its word that it sent it covers the time it said.
+  it("shows a message from a clock ahead at the time it came, and still gives it back as the sender's", async () => {
+    const bus = fakeDiscovery.bus();
+    const me = await laptop(bus, "Sayyam's Mac");
+    const john = await laptop(bus, "John's MacBook", undefined, "home", { clock: () => Date.now() + 10 * 60_000 });
+    open.push(me, john);
+    pairDirectly(me, john);
+    expect((await john.window.api("POST", routes.messages, { chatId: pairChatId(me.id), text: "from the fast clock" })).status).toBe(201);
+    await until(() => texts(me, john).includes("from the fast clock"));
+    const [kept] = me.contacts.messages(pairChatId(john.id));
+    expect(kept!.createdAt).toBeLessThanOrEqual(Date.now());
+    const sent = john.contacts.messages(pairChatId(me.id))[0]!.createdAt;
+    expect(sent).toBeGreaterThan(Date.now() + 9 * 60_000);
+
+    john.contacts.clearChat(pairChatId(me.id));
+    expect((await john.window.api("POST", routes.historyAsk(me.id), { wantFiles: false })).status).toBe(204);
+    const asked = await me.window.waitFor("history:asked", (e) => e.deviceId === john.id);
+    expect((await me.window.api("POST", routes.historyAnswer(john.id), { requestId: asked.requestId, allowed: true })).status).toBe(204);
+    await until(() => texts(john, me).includes("from the fast clock"));
+    expect(john.contacts.messages(pairChatId(me.id))[0]!.createdAt).toBe(sent);
+  });
+
   // Only the paired device can tell the time: anyone else on the Wi-Fi planting one would lock the chat out instead.
   it("only believes a time the paired device told for that request", () => {
     const key = randomBytes(32);

@@ -76,7 +76,7 @@ data class ChatEvent(val kind: String, val at: Long, val count: Int? = null)
  * chats, the outbox of news still to deliver, and what's been read. The phone's own counterpart of a laptop's
  * contacts.db. Every change bumps `changes`, which the screens watch to read again.
  */
-class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 5), PeerStore {
+class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 6), PeerStore {
     /** Where the chats' files are kept, one per message, named by its id. */
     val filesDir = java.io.File(context.filesDir, "chat-files").apply { mkdirs() }
     fun file(messageId: String) = java.io.File(filesDir, messageId)
@@ -95,7 +95,7 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 5)
         )
         db.execSQL(
             """CREATE TABLE messages (id TEXT PRIMARY KEY, chat_id TEXT NOT NULL, sender_id TEXT NOT NULL, sender_name TEXT NOT NULL,
-               created_at INTEGER NOT NULL, text TEXT, reply_to TEXT, delivered INTEGER NOT NULL DEFAULT 0, vouch TEXT)""",
+               created_at INTEGER NOT NULL, text TEXT, reply_to TEXT, delivered INTEGER NOT NULL DEFAULT 0, vouch TEXT, vouch_sent_at INTEGER)""",
         )
         db.execSQL("CREATE INDEX messages_chat ON messages (chat_id, created_at)")
         addAttachmentColumns(db)
@@ -117,6 +117,8 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 5)
             db.execSQL("INSERT INTO chat_events (id, device_id, kind, at) SELECT 'paired:' || id || ':' || paired_at, id, 'paired', paired_at FROM devices")
         }
         if (oldVersion < 5) addRoutes(db)
+        // When the sender said it sent a message, if that was later than it got here: its word that it sent it covers that time.
+        if (oldVersion < 6) db.execSQL("ALTER TABLE messages ADD COLUMN vouch_sent_at INTEGER")
     }
 
     /** Every address each paired device was found at, on which Wi-Fi and how, for the peer directory. */
@@ -328,11 +330,11 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 5)
     }
 
     /** Adds a message unless one with its id is already here; true when it's new. */
-    fun addMessage(m: Message, vouch: String? = null): Boolean {
+    fun addMessage(m: Message, vouch: String? = null, vouchSentAt: Long? = null): Boolean {
         val values = ContentValues().apply {
             put("id", m.id); put("chat_id", m.chatId); put("sender_id", m.senderId); put("sender_name", m.senderName)
             put("created_at", m.createdAt); put("text", m.text); put("reply_to", m.replyTo?.let { wire.encodeToString(it) })
-            put("delivered", if (m.delivered) 1 else 0); put("vouch", vouch)
+            put("delivered", if (m.delivered) 1 else 0); put("vouch", vouch); put("vouch_sent_at", vouchSentAt)
             attachment(m.attachment)
         }
         val added = writableDatabase.insertWithOnConflict("messages", null, values, SQLiteDatabase.CONFLICT_IGNORE) != -1L
@@ -340,10 +342,13 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 5)
         return added
     }
 
+    /** The other side's word that they sent a message, and the time it covers when the message is kept here at another. */
+    data class Vouch(val vouch: String, val sentAt: Long?)
+
     /** The other side's word that they sent each of their messages in a chat, by message id: given back with a history. */
-    fun vouches(chatId: String): Map<String, String> =
-        readableDatabase.rawQuery("SELECT id, vouch FROM messages WHERE chat_id = ? AND vouch IS NOT NULL", arrayOf(chatId))
-            .use { c -> buildMap { while (c.moveToNext()) put(c.getString(0), c.getString(1)) } }
+    fun vouches(chatId: String): Map<String, Vouch> =
+        readableDatabase.rawQuery("SELECT id, vouch, vouch_sent_at FROM messages WHERE chat_id = ? AND vouch IS NOT NULL", arrayOf(chatId))
+            .use { c -> buildMap { while (c.moveToNext()) put(c.getString(0), Vouch(c.getString(1), if (c.isNull(2)) null else c.getLong(2))) } }
 
     /** A message's file changed: its bytes arrived, it failed, or it's being tried again. */
     fun setAttachment(id: String, a: Attachment) {

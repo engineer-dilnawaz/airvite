@@ -92,6 +92,9 @@ function setUpContacts(db: DatabaseSync): void {
   if (!pairedColumns.includes("photo_at")) db.exec("ALTER TABLE paired ADD COLUMN photo_at INTEGER");
   if (!pairedColumns.includes("kind")) db.exec("ALTER TABLE paired ADD COLUMN kind TEXT");
   if (!pairedColumns.includes("proves")) db.exec("ALTER TABLE paired ADD COLUMN proves INTEGER NOT NULL DEFAULT 0");
+  // When the sender said it sent a message, if that was later than it got here: its word that it sent it covers that time.
+  const vouchColumns = (db.prepare("PRAGMA table_info(vouches)").all() as { name: string }[]).map((c) => c.name);
+  if (!vouchColumns.includes("sent_at")) db.exec("ALTER TABLE vouches ADD COLUMN sent_at INTEGER");
 }
 
 /**
@@ -274,13 +277,17 @@ export class ContactsStore {
     );
   }
 
-  /** Keeps the other laptop's word that it sent a message, to give back with a history. */
-  keepVouch(id: string, vouch: string): void {
-    this.db.prepare("INSERT INTO vouches (id, vouch) VALUES (?, ?) ON CONFLICT (id) DO NOTHING").run(id, vouch);
+  /**
+   * Keeps the other laptop's word that it sent a message, to give back with a history; with the time it said it sent
+   * it, when the message is kept here at another time (its clock was ahead).
+   */
+  keepVouch(id: string, vouch: string, sentAt?: number): void {
+    this.db.prepare("INSERT INTO vouches (id, vouch, sent_at) VALUES (?, ?, ?) ON CONFLICT (id) DO NOTHING").run(id, vouch, sentAt ?? null);
   }
 
-  vouchOf(id: string): string | undefined {
-    return (this.db.prepare("SELECT vouch FROM vouches WHERE id = ?").get(id) as { vouch: string } | undefined)?.vouch;
+  vouchOf(id: string): { vouch: string; sentAt?: number } | undefined {
+    const row = this.db.prepare("SELECT vouch, sent_at FROM vouches WHERE id = ?").get(id) as { vouch: string; sent_at: number | null } | undefined;
+    return row && { vouch: row.vouch, ...(row.sent_at !== null && { sentAt: row.sent_at }) };
   }
 
   updateMessage(message: Message): void {

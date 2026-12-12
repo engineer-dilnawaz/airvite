@@ -484,6 +484,12 @@ class Paired(
     /** Stops waiting for a history this phone asked for; anything that still comes for that request is ignored. */
     fun stopWaiting(chatId: String) = scope.launch { setAsked(device(chatId).id, null) }
 
+    /**
+     * When a message from the other device is kept here: the time it says it was sent, unless that's still to come
+     * here, as when its clock is ahead. Then it's now, so it shows when it came, not later than the messages after it.
+     */
+    private fun arrived(sentAt: Long) = minOf(sentAt, System.currentTimeMillis())
+
     /** What a history gives: the chat's text messages as the other side will store them. */
     /** What a history gives: the chat's messages as the other side will store them; ready files only if they were asked for. */
     private fun givable(device: PairedDevice, wantFiles: Boolean): List<HistoryMessage> {
@@ -497,10 +503,11 @@ class Paired(
             // Their own messages go back with their word that they sent them; it covers a file even when it's left out.
             val theirVouch = if (m.senderId == device.id) vouches[m.id] else null
             HistoryMessage(
-                id = m.id, senderId = theirId(m.senderId)!!, createdAt = m.createdAt, text = text,
+                // Their own go back at the time they said, which their word covers, not the time they got here.
+                id = m.id, senderId = theirId(m.senderId)!!, createdAt = theirVouch?.sentAt ?: m.createdAt, text = text,
                 attachment = file?.let { WireAttachment(it.name, it.size, it.mimeType, it.sha256) },
                 replyTo = m.replyTo?.let { it.copy(senderId = theirId(it.senderId)) },
-                vouch = theirVouch,
+                vouch = theirVouch?.vouch,
                 fileSha256 = m.attachment?.sha256.takeIf { file == null && theirVouch != null },
             )
         }
@@ -555,8 +562,9 @@ class Paired(
             // Given back as this phone's own: only if this phone's word that it sent it checks.
             if (senderId == "self" && m.vouch != PairCrypto.vouch(self.ownMessageKey, m.id, m.createdAt, text, m.attachment?.sha256 ?: m.fileSha256)) continue
             val replyTo = m.replyTo?.let { it.copy(senderId = ours(it.senderId)) }
-            val message = Message(m.id, chatId, senderId, if (senderId == "self") selfName() else device.name, m.createdAt, text, replyTo, delivered = true, attachment = attachment)
-            if (store.addMessage(message, m.vouch.takeIf { senderId != "self" })) {
+            val at = if (senderId == "self") m.createdAt else arrived(m.createdAt)
+            val message = Message(m.id, chatId, senderId, if (senderId == "self") selfName() else device.name, at, text, replyTo, delivered = true, attachment = attachment)
+            if (store.addMessage(message, m.vouch.takeIf { senderId != "self" }, m.createdAt.takeIf { it != at })) {
                 restored++
                 fetchFile(device, message)
             }
@@ -674,8 +682,9 @@ class Paired(
                 val attachment = incoming(m.attachment)
                 if (m.text == null && attachment == null) return
                 val replyTo = m.replyTo?.let { if (it.senderId == self.id) it.copy(senderId = "self") else it }
-                val message = Message(m.id, chatId, device.id, device.name, m.createdAt, m.text, replyTo, delivered = true, attachment = attachment)
-                if (store.addMessage(message, m.vouch)) {
+                val at = arrived(m.createdAt)
+                val message = Message(m.id, chatId, device.id, device.name, at, m.text, replyTo, delivered = true, attachment = attachment)
+                if (store.addMessage(message, m.vouch, m.createdAt.takeIf { it != at })) {
                     heardTyping(chatId, null)
                     onMessage(message, device)
                     fetchFile(device, message)
