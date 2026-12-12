@@ -511,6 +511,8 @@ export async function buildApp({
         }
       },
       urlOf: (id) => peers?.url(id),
+      isHere: (id) => !!peers?.here(id),
+      onHint: (id, url) => void peers?.hinted(id, url),
       onReached: (id, url) => peers?.worked(id, url, "remembered"),
       onHeardFrom: (id, address) => peers?.heardFrom(id, address),
       onUnreachable: (id, reason) => {
@@ -608,6 +610,10 @@ export async function buildApp({
     if (was && JSON.stringify(was) === JSON.stringify(now)) return;
     // Bluetooth looks while a paired device is away.
     if (was?.state !== now.state) nearby?.update();
+    // Gossip: one paired device reached, or one lost, and those reached are asked where the others are.
+    if (was?.state !== now.state && paired!.contacts.byId(id)) {
+      for (const d of paired!.contacts.paired()) if (!d.unpaired && peers!.here(d.id)) pairedChat?.askWhere(d.id);
+    }
     // The Devices list and the diagnostics may have changed: the window fetches them again if it's showing them.
     tellWindow({ type: "network:changed" });
     const wasHere = was?.state === "here";

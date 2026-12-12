@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import type { FastifyInstance, FastifyRequest } from "fastify";
-import { pairChatId, PeerEventSchema, routes, SealedPeerEventSchema, type Attachment, type ChatRead, type HistoryMessage, type Message, type PeerEvent, type ServerEvent } from "@landrop/protocol";
+import { pairChatId, PeerEventSchema, routes, SealedPeerEventSchema, WhereAnswerSchema, WhereAskSchema, type Attachment, type ChatRead, type HistoryMessage, type Message, type PeerEvent, type ServerEvent } from "@landrop/protocol";
 import { HttpError } from "./chat.js";
 import type { ContactsStore, PairedDevice } from "./contacts.js";
 import { open, openStream, ownMessageKey, seal, sealedSize, sealStream, sharedKey, signedHeaders, verify, vouch } from "./pair-crypto.js";
@@ -26,6 +26,9 @@ const TYPING_TIMEOUT_MS = 3_000;
 /** A history goes in parts of at most this many messages and about this many bytes, well under a request's limit. */
 const HISTORY_BATCH = 200;
 const HISTORY_BATCH_BYTES = 512 * 1024;
+/** Each paired device is asked where the others are at most this often; asks in between wait for the next turn. */
+export const WHERE_EVERY_MS = 15_000;
+const WHERE_TIMEOUT_MS = 5_000;
 
 /** This laptop's own window, as the chat sees it on this Wi-Fi. */
 export interface WindowSession {
@@ -56,6 +59,10 @@ export interface PairedContext {
   onHistoryNews(kind: "history-request" | "history-allowed" | "history-declined" | "history-restored" | "history-sent", device: PairedDevice, requestId: string): void;
   /** A paired device copied a clip, for the window's Notifications when it's one this laptop's user shared. */
   onClipCopied(id: string, device: PairedDevice): void;
+  /** Whether a paired device is here now. */
+  isHere(id: string): boolean;
+  /** Another paired device says `id` is reached at `url`: only a hint, tried before it's used. */
+  onHint(id: string, url: string): void;
 }
 
 /**
@@ -328,6 +335,70 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
     const address = request.socket.remoteAddress?.replace(/^::ffff:/, "");
     if (address) ctx.onHeardFrom(device.id, address);
     return device;
+  }
+
+  // ---------- Gossip: where the others are ----------
+
+  // A paired device asks where some of the devices it can't reach are. Only those both are paired with are answered,
+  // so it learns nothing about anyone else, and only where this laptop reaches them now.
+  app.post(routes.peerWhere, async (request) => {
+    const device = fromPaired(request);
+    let ids: string[];
+    try {
+      const { sealed } = SealedPeerEventSchema.parse(JSON.parse(request.body as string));
+      ids = WhereAskSchema.parse(JSON.parse(open(keyFor(device), sealed, `landrop-where:${device.id}`).toString())).ids;
+    } catch {
+      throw new HttpError(400, "Not sealed for this laptop");
+    }
+    const found = [...new Set(ids)].flatMap((id) => {
+      const other = id !== device.id && contacts.byId(id);
+      const url = other && !other.unpaired && ctx.isHere(id) ? ctx.urlOf(id) : undefined;
+      return url ? [{ id, url }] : [];
+    });
+    // Sealed under this request's nonce, so an old answer can't be passed off as this one.
+    const nonce = String(request.headers["x-landrop-nonce"]);
+    return { sealed: seal(keyFor(device), JSON.stringify({ found }), `landrop-where-answer:${nonce}`) };
+  });
+
+  const whereAskedAt = new Map<string, number>();
+  const whereWaiting = new Map<string, NodeJS.Timeout>();
+  /** Asks paired device `id`, reached now, where the paired devices this laptop can't reach are. */
+  function askWhere(id: string): void {
+    if (closed || whereWaiting.has(id)) return;
+    const wait = (whereAskedAt.get(id) ?? 0) + WHERE_EVERY_MS - Date.now();
+    if (wait > 0) {
+      const timer = setTimeout(() => {
+        whereWaiting.delete(id);
+        askWhere(id);
+      }, wait);
+      timer.unref();
+      whereWaiting.set(id, timer);
+      return;
+    }
+    const device = contacts.byId(id);
+    const url = ctx.urlOf(id);
+    const away = contacts.paired().filter((d) => !d.unpaired && d.id !== id && !ctx.isHere(d.id)).map((d) => d.id).slice(0, 20);
+    if (!device || device.unpaired || !url || !ctx.isHere(id) || !away.length) return;
+    whereAskedAt.set(id, Date.now());
+    const body = JSON.stringify({ sealed: seal(keyFor(device), JSON.stringify({ ids: away }), `landrop-where:${self.id}`) });
+    const headers = signedHeaders(self, "POST", routes.peerWhere, body);
+    void (async () => {
+      try {
+        const res = await fetch(url + routes.peerWhere, {
+          method: "POST",
+          headers: { ...headers, "content-type": PEER_CONTENT_TYPE },
+          body,
+          signal: AbortSignal.timeout(WHERE_TIMEOUT_MS),
+        });
+        // An older LANDrop that doesn't gossip yet answers 404: nothing to learn from it.
+        if (!res.ok) return;
+        const { sealed } = SealedPeerEventSchema.parse(await res.json());
+        const answer = WhereAnswerSchema.parse(JSON.parse(open(keyFor(device), sealed, `landrop-where-answer:${headers["x-landrop-nonce"]}`).toString()));
+        for (const { id: other, url: at } of answer.found) if (away.includes(other)) ctx.onHint(other, at);
+      } catch (err) {
+        app.log.debug(err, "couldn't ask a paired device where the others are");
+      }
+    })();
   }
 
   app.post(routes.peerEvents, async (request, reply) => {
@@ -723,9 +794,12 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
       return contacts.reads().map((r) => (r.deviceId === "self" ? { ...r, deviceId: window.id } : r));
     },
 
+    askWhere,
+
     close() {
       closed = true;
       clearInterval(retry);
+      for (const timer of whereWaiting.values()) clearTimeout(timer);
     },
   };
 }

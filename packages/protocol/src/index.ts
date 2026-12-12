@@ -660,6 +660,15 @@ export type HistoryMessage = z.infer<typeof HistoryMessageSchema>;
  */
 export const SealedPeerEventSchema = z.object({ sealed: z.string().min(1) });
 
+/** Gossip: at most this many devices asked about at once. */
+export const MAX_WHERE_ASKED = 20;
+/** Which paired devices the asker can't reach: their ids. */
+export const WhereAskSchema = z.object({ ids: z.array(z.string().min(1).max(100)).max(MAX_WHERE_ASKED) });
+export type WhereAsk = z.infer<typeof WhereAskSchema>;
+/** Of those, the ones the answering device reaches now, and where. Only a hint: each is tried before it's used. */
+export const WhereAnswerSchema = z.object({ found: z.array(z.object({ id: z.string().min(1), url: z.string().url() })).max(MAX_WHERE_ASKED) });
+export type WhereAnswer = z.infer<typeof WhereAnswerSchema>;
+
 export const PeerEventSchema = z.union([
   z.object({ type: z.literal("message"), message: PeerMessageSchema }),
   z.object({ type: z.literal("delete"), messageId: z.string().uuid() }),
@@ -1106,6 +1115,11 @@ export const routes = {
   historyLog: (requestId: string) => `${API_PREFIX}/paired/history-log/${requestId}`,
   /** POST PeerEvent, signed by a paired device → 204: news from it about the chat with it. */
   peerEvents: `${API_PREFIX}/peer/events`,
+  /**
+   * POST {sealed: WhereAsk}, signed by a paired device → {sealed: WhereAnswer}: where the devices it asks about are
+   * reached now, of those both are paired with. Sealed for the two of them, the answer under the request's nonce.
+   */
+  peerWhere: `${API_PREFIX}/peer/where`,
   /** GET, signed by a paired device (and optionally Range) → the bytes of a file in the chat with it. */
   peerFile: (id: string) => `${API_PREFIX}/peer/files/${id}`,
   /** This laptop's own profile photo, for the LANDrops that hear it. */

@@ -42,6 +42,11 @@ class Paired(
     /** The other device unpaired, rather than this phone's person. */
     private val onUnpaired: (PairedDevice) -> Unit,
     private val log: NoteLog,
+    /** Whether a paired device is here now, and where it's reached. */
+    private val isHere: (String) -> Boolean = { false },
+    private val urlOf: (String) -> String? = { null },
+    /** Another paired device says `id` is reached at `url`: only a hint, tried before it's used. */
+    private val onHint: (id: String, url: String) -> Unit = { _, _ -> },
 ) {
     private val self get() = store.identity
     /** The one thread the store's news is handled on, as the laptops' server handles it. */
@@ -569,6 +574,61 @@ class Paired(
         return device
     }
 
+    // ---------- Gossip: where the others are, as on the laptops (paired.ts) ----------
+
+    /**
+     * A paired device asks where some of the devices it can't reach are. Only devices this phone is paired with and
+     * reaches now are named, so it learns nothing of anyone else.
+     */
+    fun where(r: SignedRequest): Sealed {
+        val device = fromPaired(r)
+        val ids = try {
+            val sealed = wire.decodeFromString(Sealed.serializer(), r.body).sealed
+            wire.decodeFromString(WhereAsk.serializer(), PairCrypto.open(keyFor(device), sealed, "landrop-where:${device.id}").decodeToString()).ids
+        } catch (e: Exception) {
+            throw PeerError(400, "Not sealed for this device")
+        }
+        val found = ids.distinct().take(MAX_WHERE_ASKED).mapNotNull { id ->
+            val other = store.byId(id)?.takeIf { id != device.id && !it.unpaired && isHere(id) }
+            other?.let { urlOf(id) }?.let { WhereFound(id, it) }
+        }
+        // Sealed under this request's nonce, so an old answer can't be passed off as this one.
+        val nonce = r.headers("x-landrop-nonce").orEmpty()
+        return Sealed(PairCrypto.seal(keyFor(device), wire.encodeToString(WhereAnswer(found)).encodeToByteArray(), "landrop-where-answer:$nonce"))
+    }
+
+    private val whereAskedAt = mutableMapOf<String, Long>()
+    private val whereWaiting = mutableMapOf<String, Job>()
+
+    /** Asks paired device `id`, reached now, where the paired devices this phone can't reach are. */
+    fun askWhere(id: String) {
+        if (whereWaiting[id]?.isActive == true) return
+        val wait = (whereAskedAt[id] ?: 0L) + WHERE_EVERY_MS - System.currentTimeMillis()
+        if (wait > 0) {
+            whereWaiting[id] = scope.launch { delay(wait); whereWaiting.remove(id); askWhere(id) }
+            return
+        }
+        val device = store.byId(id) ?: return
+        val url = urlOf(id) ?: return
+        val away = store.paired().filter { !it.unpaired && it.id != id && !isHere(it.id) }.map { it.id }.take(MAX_WHERE_ASKED)
+        if (device.unpaired || !isHere(id) || away.isEmpty()) return
+        whereAskedAt[id] = System.currentTimeMillis()
+        val body = wire.encodeToString(Sealed(PairCrypto.seal(keyFor(device), wire.encodeToString(WhereAsk(away)).encodeToByteArray(), "landrop-where:${self.id}")))
+        val headers = signed("POST", Routes.PEER_WHERE, body)
+        scope.launch {
+            try {
+                val (status, text) = Net.postSignedText(url, Routes.PEER_WHERE, body, headers, WHERE_TIMEOUT_MS)
+                // An older LANDrop that doesn't gossip yet answers 404: nothing to learn from it.
+                if (status !in 200..299) return@launch
+                val sealed = wire.decodeFromString(Sealed.serializer(), text).sealed
+                val answer = wire.decodeFromString(WhereAnswer.serializer(), PairCrypto.open(keyFor(device), sealed, "landrop-where-answer:${headers["x-landrop-nonce"]}").decodeToString())
+                for (f in answer.found) if (f.id in away) onHint(f.id, f.url)
+            } catch (e: Exception) {
+                android.util.Log.d("LANDrop", "couldn't ask where the others are: ${e.message}")
+            }
+        }
+    }
+
     fun receive(r: SignedRequest) {
         // Meant for another device that used to be at this address: say so, and the sender keeps it for that one.
         if (r.headers(TO_HEADER) != self.id) throw PeerError(421, "Not this device")
@@ -642,6 +702,10 @@ class Paired(
         private const val MAX_CLOCK_SKEW_MS = 2 * 60 * 1000L
         private const val RETRY_MS = 15_000L
         private const val SEND_TIMEOUT_MS = 10_000L
+        /** Each paired device is asked where the others are at most this often, as on the laptops. */
+        private const val WHERE_EVERY_MS = 15_000L
+        private const val WHERE_TIMEOUT_MS = 5_000L
+        private const val MAX_WHERE_ASKED = 20
         private const val TYPING_TIMEOUT_MS = 3_000L
         /** How long "typing…" shows after the last word of it, as on the laptops. */
         private const val TYPING_SHOWS_MS = 6_000L

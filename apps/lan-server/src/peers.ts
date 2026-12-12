@@ -196,6 +196,17 @@ export class PeerDirectory {
     void this.verify(id, url.origin);
   }
 
+  /**
+   * Another paired device says it's reached at `url`. Unverified: kept as a route only once it answers there as
+   * itself, so a wrong or stale hint leaves nothing behind.
+   */
+  async hinted(id: string, url: string): Promise<void> {
+    // Only paired devices: never one this laptop hasn't chosen, perhaps never reached before (paired elsewhere).
+    const device = this.options.contacts.byId(id);
+    if (!device || device.unpaired || this.here(id)) return;
+    if ((await this.probe(url, id)) === true && !this.closed) this.worked(id, url, "gossip", this.peers.get(id)?.name || device.name);
+  }
+
   /** A request to it at `url` worked (a delivery, a pairing, a scan found it there). */
   worked(id: string, url: string, source: PeerRouteSource, name?: string): void {
     const now = this.now();

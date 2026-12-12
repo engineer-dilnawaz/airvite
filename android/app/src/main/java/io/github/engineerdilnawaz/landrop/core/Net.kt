@@ -78,6 +78,14 @@ object Net {
             setBody(body(body, PEER_CONTENT_TYPE))
         }.status.value
 
+    /** A signed POST that answers with a body: its status and text. */
+    suspend fun postSignedText(url: String, path: String, body: String, signed: Map<String, String>, timeoutMs: Long): Pair<Int, String> =
+        client.post(url + path) {
+            timeout { requestTimeoutMillis = timeoutMs; connectTimeoutMillis = timeoutMs }
+            headers { signed.forEach { (k, v) -> append(k, v) } }
+            setBody(body(body, PEER_CONTENT_TYPE))
+        }.let { it.status.value to it.bodyAsText() }
+
     /** A signed GET whose answer is read as a stream by `read`, off the main thread; throws when refused. */
     suspend fun <T> getStream(url: String, path: String, signed: Map<String, String>, read: (java.io.InputStream) -> T): T =
         client.prepareGet(url + path) {

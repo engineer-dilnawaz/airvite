@@ -27,6 +27,8 @@ object Routes {
     const val PAIR_CANCEL = "$API/pair/cancel"
     const val PEER_EVENTS = "$API/peer/events"
     const val PEER_AVATAR = "$API/peer/avatar"
+    /** Gossip: where the paired devices asked about are reached now. Signed, and sealed both ways. */
+    const val PEER_WHERE = "$API/peer/where"
     /** The Wi-Fi Lounge between LANDrops: POST hands over messages, GET (?since=) gives the ones kept here. */
     const val LOUNGE = "$API/lounge"
     /** The Lounge as it happens, for a LANDrop this phone can reach but which can't reach back. */
@@ -60,6 +62,10 @@ val wire = Json {
 )
 @Serializable data class ErrorBody(val message: String)
 @Serializable data class Sealed(val sealed: String)
+/** Gossip: the paired devices the asker can't reach, and those of them the answering device reaches now. */
+@Serializable data class WhereAsk(val ids: List<String>)
+@Serializable data class WhereFound(val id: String, val url: String)
+@Serializable data class WhereAnswer(val found: List<WhereFound>)
 
 @Serializable data class ReplyTo(val id: String, val senderId: String? = null, val senderName: String, val preview: String)
 @Serializable data class WireAttachment(val name: String, val size: Long, val mimeType: String, val sha256: String? = null)

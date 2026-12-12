@@ -109,6 +109,9 @@ class Node(private val context: Context, private val notify: Notifier) {
         onHistoryAnswer = notify::historyAnswer,
         onUnpaired = notify::unpaired,
         log = notes,
+        isHere = { it in peers.here.value },
+        urlOf = { peers.here.value[it]?.url },
+        onHint = { id, url -> scope.launch { peers.hinted(id, url) } },
     )
     /** The Wi-Fi Lounge: the public channel this phone shares with every LANDrop on this Wi-Fi. */
     val lounge = Lounge(
@@ -183,6 +186,8 @@ class Node(private val context: Context, private val notify: Notifier) {
                     store.rename(id, seen.name)
                     paired.reachable(device.id)
                 }
+                // Gossip: one arrived or went, and the paired devices here are asked where the others are.
+                if (now.keys != before.keys) for (id in now.keys) if (store.byId(id)?.unpaired == false) paired.askWhere(id)
                 before = now
             }
         }

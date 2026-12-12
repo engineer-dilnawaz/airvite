@@ -156,6 +156,16 @@ class PeerDirectory(
         scope.launch { verify(id, url) }
     }
 
+    /**
+     * Another paired device says it's reached at `url`. Unverified: kept as a route only once it answers there as
+     * itself, so a wrong or stale hint leaves nothing behind.
+     */
+    suspend fun hinted(id: String, url: String) {
+        val peer = peers[id] ?: return
+        if (peer.state == PeerState.Here) return
+        if (probe(url)?.id == id && id in peers) worked(id, url, "gossip")
+    }
+
     /** A request to it at `url` worked (a delivery, a pairing). */
     fun worked(id: String, url: String, source: String, name: String? = null) {
         val at = now()

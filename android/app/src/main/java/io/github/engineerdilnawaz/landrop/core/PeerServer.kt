@@ -121,6 +121,12 @@ class PeerServer(
             val request = SignedRequest(call.request.httpMethod.value, call.request.path(), body, { headers[it] }, call.address)
             call.answer<Unit>(null) { paired.receive(request) }
         }
+        post(Routes.PEER_WHERE) {
+            val body = call.text()
+            val headers = call.request.headers
+            val request = SignedRequest(call.request.httpMethod.value, call.request.path(), body, { headers[it] }, call.address)
+            call.answer(Sealed.serializer()) { paired.where(request) }
+        }
         // The bytes of a file of the chat with the paired device asking, sealed for it, once it's all here.
         get(Routes.peerFile("{id}")) {
             val headers = call.request.headers
