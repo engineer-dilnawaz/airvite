@@ -390,6 +390,7 @@ export async function buildApp({
   const listed = (d: PairedDevice): KnownDevice => {
     const peer = peers?.get(d.id);
     const here = !!peers?.here(d.id);
+    const awayWhy = peers?.awayWhy(d.id);
     // Here: the photo it has now. Away: the one kept from when it was here.
     const avatarAt = here ? peer?.avatarAt : d.photoAt;
     const face = peer?.face ?? d.face;
@@ -399,6 +400,8 @@ export async function buildApp({
       lastSeen: peer?.lastSeenAt ?? d.lastSeen ?? 0,
       paired: true,
       here,
+      state: peers?.state(d.id) ?? "away",
+      ...(awayWhy && { awayWhy }),
       ...(d.unpaired && { unpaired: true as const }),
       ...(d.repairedAt && { repairedAt: d.repairedAt }),
       pairEvents: paired!.contacts.pairEvents(d.id),
@@ -608,12 +611,12 @@ export async function buildApp({
     return { session, chat: pairedChat };
   };
   /** What the window was last told of each peer, so it hears only of what it shows changing. */
-  const told = new Map<string, { state: string; url?: string; name: string; a?: number; f?: string }>();
+  const told = new Map<string, { state: string; why?: string; url?: string; name: string; a?: number; f?: string }>();
   /** The peer directory changed what it knows of a LANDrop: everything that follows from whether it's here. */
   function peerChanged(id: string) {
     const peer = peers!.get(id)!;
     const here = peers!.here(id);
-    const now = { state: peers!.state(id), url: peers!.url(id), name: peer.name, a: peer.avatarAt, f: peer.face };
+    const now = { state: peers!.state(id), why: peers!.awayWhy(id), url: peers!.url(id), name: peer.name, a: peer.avatarAt, f: peer.face };
     const was = told.get(id);
     told.set(id, now);
     if (was && JSON.stringify(was) === JSON.stringify(now)) return;
@@ -637,8 +640,8 @@ export async function buildApp({
     const renamed = !!now.name && found.name !== now.name;
     if (renamed) paired!.contacts.rename(id, now.name);
     const device = renamed ? { ...found, name: now.name } : found;
-    // "Here" or "Away" under its name follows the directory. So do its name and photo.
-    if (renamed || wasHere !== here || was?.a !== now.a || was?.f !== now.f) tellWindow({ type: "device:updated", device: listed(device) });
+    // "Here", "Reaching" or "Away" (and why) under its name follows the directory. So do its name and photo.
+    if (renamed || was?.state !== now.state || was?.why !== now.why || was?.a !== now.a || was?.f !== now.f) tellWindow({ type: "device:updated", device: listed(device) });
   }
   if (paired && peers) {
     let closed = false;

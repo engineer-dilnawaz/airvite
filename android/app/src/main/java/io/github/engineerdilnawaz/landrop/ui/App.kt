@@ -159,7 +159,9 @@ fun App(app: LanDropApp, route: MutableState<String?>) {
     val bar = colors.panel
     val dark = colors.dark
     val browser = remember(linkContext, bar, dark) { InAppBrowser(linkContext, bar, dark) }
-    CompositionLocalProvider(LocalToaster provides toaster, androidx.compose.ui.platform.LocalUriHandler provides browser) {
+    val offline by node.peers.offline.collectAsStateWithLifecycle()
+    val connecting = remember(offline) { offline.filterValues { it.connecting }.keys }
+    CompositionLocalProvider(LocalToaster provides toaster, androidx.compose.ui.platform.LocalUriHandler provides browser, LocalConnecting provides connecting) {
         Box(Modifier.fillMaxSize().background(colors.panel)) {
           // There's nowhere on a phone for the warning to retreat to, so it stays up for as long as the VPN is on.
           val banner by node.vpn.on.collectAsStateWithLifecycle()

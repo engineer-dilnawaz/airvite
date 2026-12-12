@@ -5,7 +5,7 @@ import { PROTOCOL_VERSION, routes, type PeersReport, type ServerEvent } from "@l
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ContactsStore } from "../src/contacts.js";
 import { fakeDiscovery } from "../src/discovery.js";
-import { checkFailed, heard, ordered, PEER_GRACE_MS, PeerDirectory, reached, REACHING_SHOWN_AFTER_MS, RETRY_AWAY_MS, shown, trying, type Peer } from "../src/peers.js";
+import { awayReason, checkFailed, heard, NEARBY_MS, ordered, PEER_GRACE_MS, PeerDirectory, reached, REACHING_SHOWN_AFTER_MS, RETRY_AWAY_MS, shown, trying, type Peer } from "../src/peers.js";
 import { connect, laptop, pairDirectly, TEST_GRACE_MS, type Laptop } from "./peers.js";
 
 const HOME = "http://192.168.1.20:4000";
@@ -22,6 +22,26 @@ const john = (): Peer => ({
   state: "here",
   since: 0,
   lastSeenAt: 0,
+});
+
+// "Away" alone leaves the person guessing what to do. The reason under the name points the right way: move to the
+// same Wi-Fi, open LANDrop on it, or know that this Wi-Fi is what's in the way.
+describe("why a peer is away", () => {
+  it("is on another Wi-Fi when it last answered on one, or never on this one", () => {
+    expect(awayReason(john(), "office", 10_000)).toBe("elsewhere");
+    expect(awayReason(john(), "cafe", 10_000)).toBe("elsewhere");
+  });
+
+  it("isn't answering when it last answered on this Wi-Fi", () => {
+    expect(awayReason(john(), "home", 10_000)).toBe("quiet");
+  });
+
+  it("is nearby while Bluetooth heard it lately, whatever Wi-Fi it was last on", () => {
+    const seen = { ...john(), routes: [...john().routes, { url: "http://10.1.1.9:4000", network: "home", source: "bluetooth" as const, seenAt: 5_000 }] };
+    expect(awayReason(seen, "home", 5_000 + NEARBY_MS - 1)).toBe("nearby");
+    // Not heard over Bluetooth for a while: back to what its Wi-Fi routes say.
+    expect(awayReason(seen, "home", 5_000 + NEARBY_MS)).toBe("quiet");
+  });
 });
 
 // Bonjour drops packets: a device mustn't flicker to Away because one announcement went missing or one request

@@ -77,17 +77,24 @@ fun ago(at: Long): String {
     }
 }
 
-/** A device's face with a green dot when it's on this Wi-Fi now. */
+/** Paired devices being connected to just now, by id: their dot turns orange wherever it's drawn. */
+val LocalConnecting = androidx.compose.runtime.compositionLocalOf<Set<String>> { emptySet() }
+
+/**
+ * A device's face with a green dot when it's online, an orange one while it's being connected to, and a grey one when
+ * `away` asks for it while it's offline.
+ */
 @Composable
 fun OnlineAvatar(name: String, seed: String, deviceId: String, online: Boolean, size: Dp = 49.dp, away: Boolean = false) {
     Box {
         Avatar(name, seed, size, deviceId = deviceId)
-        // Green while it's here, grey when `away` asks for it: a dot says it without words.
-        if (online || away) {
+        // Green while it's online, orange while connecting, grey when `away` asks for it: a dot says it without words.
+        val connecting = !online && deviceId in LocalConnecting.current
+        if (online || connecting || away) {
             Box(
                 Modifier.align(Alignment.BottomEnd).size(16.dp).clip(CircleShape).background(colors.panel).padding(3.dp)
-                    .clip(CircleShape).background(if (online) colors.accent else colors.muted)
-                    .semantics { contentDescription = if (online) "Here" else "Away" },
+                    .clip(CircleShape).background(if (online) colors.online else if (connecting) colors.connecting else colors.muted)
+                    .semantics { contentDescription = if (online) "Online" else if (connecting) "Connecting" else "Offline" },
             )
         }
     }
@@ -130,4 +137,19 @@ fun TwoLines(title: String, subtitle: String, modifier: Modifier = Modifier) {
         Text(title, fontSize = 15.5.sp, fontWeight = FontWeight.Medium, color = colors.foreground, maxLines = 1)
         Text(subtitle, fontSize = 13.5.sp, color = colors.muted, maxLines = 1)
     }
+}
+
+/**
+ * Under a paired device's name while it's offline: "connecting…" while it's being tried, else when it was last seen
+ * and why it's offline, as far as this phone can tell. Messages to it wait and go once it's online.
+ */
+fun offlineStatus(o: io.github.engineerdilnawaz.landrop.core.Offline?, lastSeen: Long?): String {
+    if (o?.connecting == true) return "connecting…"
+    val seen = lastSeen?.let { "last seen ${lastHere(it)}" } ?: "offline"
+    val why = when (o?.why) {
+        io.github.engineerdilnawaz.landrop.core.AwayReason.Nearby -> "nearby, but this Wi-Fi doesn't connect you"
+        io.github.engineerdilnawaz.landrop.core.AwayReason.Quiet -> "LANDrop may be closed on it, or it's asleep"
+        else -> "not on this Wi-Fi"
+    }
+    return "$seen · $why"
 }

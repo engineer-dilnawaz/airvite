@@ -112,6 +112,7 @@ import kotlinx.coroutines.withContext
 fun DevicesScreen(node: Node, incoming: List<PairView>, go: Go, modifier: Modifier) {
     val toaster = LocalToaster.current
     val heard by node.peers.here.collectAsStateWithLifecycle()
+    val offline by node.peers.offline.collectAsStateWithLifecycle()
     val paired = query(node, emptyList()) { node.store.paired() }
     val pairedIds = paired.map { it.id }.toSet()
     val nearby = heard.values.filter { it.id !in pairedIds }.sortedBy { it.name.lowercase() }
@@ -152,15 +153,15 @@ fun DevicesScreen(node: Node, incoming: List<PairView>, go: Go, modifier: Modifi
                     if (paired.isEmpty()) item {
                         EmptyState(EmptyKind.Devices, "No paired devices yet", "Connect with a laptop or phone nearby. It stays here, ready to chat, even when it’s away.", "Find nearby") { tab = "nearby" }
                     }
-                    for ((title, group) in listOf("Here now" to here, "Away" to away)) {
+                    for ((title, group) in listOf("Online" to here, "Offline" to away)) {
                         if (group.isEmpty()) continue
                         item(key = title) { GroupLabel(title, group.size) }
                         itemsIndexed(group, key = { _, d -> "p" + d.id }) { i, d ->
                             val online = heard.containsKey(d.id)
                             DeviceRow(
                                 d.name, d.face ?: d.id, d.id, online,
-                                if (d.unpaired) "Unpaired" else if (online) "On this Wi-Fi now" else lastSeen(false, d.lastSeen).replaceFirstChar { it.uppercase() },
-                                divider = i < group.lastIndex,
+                                if (d.unpaired) "Unpaired" else if (online) "Online" else offlineStatus(offline[d.id], d.lastSeen).replaceFirstChar { it.uppercase() },
+                                divider = i < group.lastIndex, away = !d.unpaired,
                                 onClick = { go.chat(pairChatId(d.id)) },
                             ) {
                                 if (d.unpaired && online) ChipAction("Connect again") { pair(d.id) }
@@ -209,13 +210,13 @@ private fun RoundIcon(icon: ImageVector, label: String, onClick: () -> Unit) {
 
 /** One device: its face with a green dot when it's here, its name, where it is, and one action on the right. */
 @Composable
-private fun DeviceRow(name: String, seed: String, deviceId: String, online: Boolean, status: String, divider: Boolean, onClick: (() -> Unit)? = null, action: @Composable () -> Unit) {
+private fun DeviceRow(name: String, seed: String, deviceId: String, online: Boolean, status: String, divider: Boolean, away: Boolean = false, onClick: (() -> Unit)? = null, action: @Composable () -> Unit) {
     Column {
         Row(
             Modifier.fillMaxWidth().let { if (onClick != null) it.clickable(onClick = onClick) else it }.padding(start = 20.dp, end = 16.dp, top = 12.dp, bottom = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            OnlineAvatar(name, seed, deviceId, online, 52.dp)
+            OnlineAvatar(name, seed, deviceId, online, 52.dp, away = away)
             Spacer(Modifier.width(16.dp))
             Column(Modifier.weight(1f)) {
                 Text(name, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = colors.foreground, maxLines = 1, overflow = TextOverflow.Ellipsis)

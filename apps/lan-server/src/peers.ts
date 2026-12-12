@@ -1,4 +1,4 @@
-import { routes as api, type PeerDiagnostics, type PeerRoute, type PeerRouteSource, type PeerState } from "@landrop/protocol";
+import { routes as api, type AwayReason, type PeerDiagnostics, type PeerRoute, type PeerRouteSource, type PeerState } from "@landrop/protocol";
 import { randomBytes } from "node:crypto";
 import type { ContactsStore, StoredPeer } from "./contacts.js";
 import { healthProven } from "./pair-crypto.js";
@@ -78,6 +78,16 @@ export function checkFailed(peer: Peer, url: string, reason: string, now: number
   if (silent(peer, now, graceMs) && lastKnownGood(peer, network)?.url === url) return moved(failed, "away", now);
   if (peer.state === "reaching") return moved(failed, peer.was ?? "away", now);
   return failed;
+}
+
+/** Heard over Bluetooth this recently, a device that's away is nearby. */
+export const NEARBY_MS = 5 * 60_000;
+
+/** Why one that's away is, from its routes: see AwayReason. */
+export function awayReason(peer: Peer, network: string | undefined, now: number): AwayReason {
+  if (peer.routes.some((r) => r.source === "bluetooth" && now - r.seenAt < NEARBY_MS)) return "nearby";
+  const lastWorked = peer.routes.filter((r) => r.workedAt !== undefined).sort((a, b) => b.workedAt! - a.workedAt!)[0];
+  return lastWorked?.network === network ? "quiet" : "elsewhere";
 }
 
 /** What the window is shown: "reaching" only once it has lasted a moment, what it was until then. */
@@ -160,6 +170,13 @@ export class PeerDirectory {
   state(id: string): PeerState {
     const peer = this.peers.get(id);
     return peer ? shown(peer, this.now()) : "away";
+  }
+
+  /** Why it's away, when the window shows it away. */
+  awayWhy(id: string): AwayReason | undefined {
+    const peer = this.peers.get(id);
+    if (!peer) return "elsewhere";
+    return this.state(id) === "away" ? awayReason(peer, this.options.network, this.now()) : undefined;
   }
 
   /** Whether the window shows it here. */

@@ -51,6 +51,10 @@ data class LanDropColors(
      * every accent (nothing set apart from white reaches 4.5:1 on them; white itself only just does).
      */
     val tickOnBubble: Color = Color(0xFFB5EAFF),
+    /** The online dot: green whatever the accent, since green is what "online" looks like everywhere. 3:1 on the panel. */
+    val online: Color = if (dark) Color(0xFF22C55E) else Color(0xFF16A34A),
+    /** The dot while connecting: orange, 3:1 on the panel. */
+    val connecting: Color = if (dark) Color(0xFFFB923C) else Color(0xFFEA580C),
 )
 
 /** An accent from Settings → Chats → Appearance: accent, accent fill, bubble out, chip on, chip-on ink; light then dark. */

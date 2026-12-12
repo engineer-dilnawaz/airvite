@@ -53,6 +53,20 @@ class PeersTest {
 
     // ---------- The directory, with a short grace period ----------
 
+    // "Offline" alone leaves the person guessing what to do. The reason under the name points the right way: move to
+    // the same Wi-Fi, open LANDrop on it, or know that this Wi-Fi is what's in the way.
+    @Test
+    fun saysWhyItsOffline() {
+        val worked = john.copy(routes = listOf(Route(home, "home", "bonjour", 0, workedAt = 0)))
+        assertEquals(AwayReason.Quiet, awayReason(worked, "home", 10_000))
+        assertEquals(AwayReason.Elsewhere, awayReason(worked, "office", 10_000))
+        // Heard of here but never reached here: not on this Wi-Fi, as far as anyone knows.
+        assertEquals(AwayReason.Elsewhere, awayReason(john, "home", 10_000))
+        val nearby = worked.copy(routes = worked.routes + Route(office, "home", "bluetooth", 5_000))
+        assertEquals(AwayReason.Nearby, awayReason(nearby, "home", 5_000 + NEARBY_MS - 1))
+        assertEquals(AwayReason.Quiet, awayReason(nearby, "home", 5_000 + NEARBY_MS))
+    }
+
     private val grace = 300L
     private val thread = Executors.newSingleThreadExecutor().asCoroutineDispatcher()
     private val scope = CoroutineScope(SupervisorJob() + thread)

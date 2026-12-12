@@ -28,6 +28,10 @@
   --banner-ink: #713f12;
   /* Accent: emerald unless another chat colour is picked in Settings. */
   --accent: #059669;
+  /* The online dot: green whatever the accent, since green is what "online" looks like everywhere. 3:1 on the panel. */
+  --online: #16a34a;
+  /* The dot while connecting: orange, 3:1 on the panel. */
+  --connecting: #ea580c;
   /* The accent behind white text (buttons, badges): darkened just enough for 4.5:1 contrast. */
   --accent-fill: #04855d;
   --bubble-out: #d9f7d2;
@@ -39,6 +43,8 @@
 
 :root.dark {
   color-scheme: dark;
+  --online: #22c55e;
+  --connecting: #fb923c;
   /* Dark: deep slate in clear layers. The list is darkest, the rail and headers lift above it, and the chat sits
      below its bubbles so they stand out. */
   --app: #0d1215;
@@ -188,6 +194,8 @@
   --color-banner: var(--banner);
   --color-banner-ink: var(--banner-ink);
   --color-accent: var(--accent);
+  --color-online: var(--online);
+  --color-connecting: var(--connecting);
   --color-accent-fill: var(--accent-fill);
   --color-chip-on: var(--chip-on);
   --color-chip-on-ink: var(--chip-on-ink);

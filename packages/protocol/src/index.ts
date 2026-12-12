@@ -70,6 +70,12 @@ export type PeerRouteSource = "bonjour" | "remembered" | "gossip" | "qr" | "manu
 export type BluetoothState = "on" | "off" | "unsupported" | "denied" | "unavailable";
 /** Whether another LANDrop can be reached now: "reaching" while trying, after being away or quiet a while. */
 export type PeerState = "here" | "reaching" | "away";
+/**
+ * Why a paired device is away, as far as this one can tell: last reached on another Wi-Fi (or never on this one);
+ * heard over Bluetooth just now, so it's nearby, yet this Wi-Fi doesn't connect them; or it was here on this Wi-Fi
+ * and stopped answering, as when LANDrop is closed on it or it's asleep.
+ */
+export type AwayReason = "elsewhere" | "nearby" | "quiet";
 
 /** One address another LANDrop was found at, as this laptop's peer directory keeps it. */
 export interface PeerRoute {
@@ -128,6 +134,10 @@ export interface KnownDevice extends Device {
   paired?: true;
   /** A paired device that's on this Wi-Fi with LANDrop running now. */
   here?: boolean;
+  /** A paired device: here, being tried for more than a moment, or away. */
+  state?: PeerState;
+  /** A paired device that's away: why, as far as this laptop can tell. */
+  awayWhy?: AwayReason;
   /** A paired device one side unpaired: its history stays readable, nothing can be sent. */
   unpaired?: true;
   /** When it was last paired again after an unpairing, so the chat can show where it picked up. */

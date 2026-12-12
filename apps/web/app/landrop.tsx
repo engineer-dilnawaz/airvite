@@ -531,6 +531,18 @@ const TAB_LINKS: Record<string, Panel> = { "#/clipboard": "clipboard", "#/alerts
 
 const messageIdFromHash = (): string | undefined => /^#\/chat\/[^/]+\/([0-9a-f-]{36})$/.exec(location.hash)?.[1];
 
+/**
+ * Under a paired device's name while it's offline: "connecting…" while it's being tried, else when it was last seen
+ * and why it's offline, as far as this laptop can tell. Messages to it wait and go once it's online.
+ */
+function offlineSubtitle(d: KnownDevice): string {
+  if (d.state === "reaching") return "connecting…";
+  const seen = d.lastSeen ? formatLastSeen(d.lastSeen) : "offline";
+  if (d.awayWhy === "nearby") return `${seen} · nearby, but this Wi-Fi doesn’t connect you`;
+  if (d.awayWhy === "quiet") return `${seen} · LANDrop may be closed on it, or it’s asleep`;
+  return `${seen} · not on this Wi-Fi`;
+}
+
 export default function LanDrop() {
   const [state, dispatch] = useReducer(reducer, initialState);
   const [chatId, setChatId] = useState<string>();
@@ -1446,7 +1458,7 @@ export default function LanDrop() {
   const otherDevices = selfId ? Object.values(state.devices).filter((d) => d.id !== selfId && !d.paired) : [];
   const pairedDevices = Object.values(state.devices).filter((d) => d.paired);
   // An unpaired chat says so in the chat itself, not in the list.
-  const pairedStatus = (d: KnownDevice) => (d.unpaired ? undefined : d.here ? "Here" : "Away");
+  const pairedStatus = (d: KnownDevice) => (d.unpaired ? undefined : d.here ? "Online" : d.state === "reaching" ? "Connecting…" : "Offline");
   const selfMachine = selfId ? state.devices[selfId]?.machine : undefined;
   const people = selfId
     ? contacts(otherDevices, state.devices[selfId]?.machine).map((members) => {
@@ -1491,7 +1503,9 @@ export default function LanDrop() {
         title: device.name,
         kind: "private",
         online: !!device.here && !device.unpaired,
-        subtitle: device.unpaired ? "Unpaired" : device.here ? "Here, on this Wi-Fi" : `Away · messages wait until ${device.name} is back`,
+        offline: !device.here && !device.unpaired,
+        connecting: !device.here && !device.unpaired && device.state === "reaching",
+        subtitle: device.unpaired ? "Unpaired" : device.here ? "online" : offlineSubtitle(device),
         paired: {
           unpaired: !!device.unpaired,
           restoring: state.restoring[chatId],
@@ -1570,6 +1584,8 @@ export default function LanDrop() {
         ...people.map((p) => ({ ...summarize(p.id, p.name, "private", p.online, p.chatIds), device: "phone" as const })),
         ...pairedDevices.map((d) => ({
           ...summarize(pairChatId(d.id), d.name, "private", !!d.here && !d.unpaired),
+          offline: !d.here && !d.unpaired,
+          connecting: !d.here && !d.unpaired && d.state === "reaching",
           device: d.kind === "phone" ? ("phone" as const) : ("computer" as const),
           paired: true,
           status: pairedStatus(d),

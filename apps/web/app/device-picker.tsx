@@ -6,7 +6,7 @@ import { ChatAvatar } from "./chat-list";
 import { useEffect, useState, type ReactNode } from "react";
 import { shareableLinks } from "./join-dialog";
 import { MAX_DEVICE_NAME_LENGTH, joinLinkFrom, pairChatId, routes } from "@landrop/protocol";
-import { Avatar, BackIcon, ChevronIcon, CopyIcon, copyText, DevicesIcon, EditIcon, FILLED_BUTTON, ICON_BUTTON, Segmented, Sheet, Spinner, TEXT_BUTTON, TickIcon, WifiIcon } from "./ui";
+import { BackIcon, ChevronIcon, CopyIcon, copyText, DevicesIcon, EditIcon, FILLED_BUTTON, ICON_BUTTON, Segmented, Sheet, Spinner, TEXT_BUTTON, TickIcon, WifiIcon } from "./ui";
 
 export interface PickableDevice {
   /** The private chat with this device. */
@@ -291,11 +291,15 @@ function LanDropSection({
           const { name, url, id } = d.landrop!;
           const pairedDevice = id ? paired?.get(id) : undefined;
           const isPaired = !!pairedDevice && !pairedDevice.unpaired;
+          // Found on this Wi-Fi, so online, unless the directory says a paired one isn't answering yet.
+          const online = !isPaired || !!pairedDevice.here;
+          const connecting = isPaired && !online && pairedDevice.state === "reaching";
+          const status = !isPaired ? (pairedDevice ? "Unpaired" : "Available") : online ? "Paired · online" : connecting ? "Paired · connecting…" : "Paired · offline";
           return (
             <li key={d.address + url} className="flex h-[68px] items-center gap-3.5 rounded-2xl px-3">
               {/* It runs LANDrop, so it has a face: the same one its chat shows. The plain icon is for what doesn't. */}
               {id ? (
-                <Avatar name={name} seed={pairChatId(id)} size="list" />
+                <ChatAvatar chat={{ id: pairChatId(id), title: name, kind: "private", online, connecting, offline: !online && !connecting }} />
               ) : (
                 <span aria-hidden className="flex size-[49px] shrink-0 items-center justify-center rounded-full bg-field text-muted">
                   <DevicesIcon />
@@ -303,7 +307,7 @@ function LanDropSection({
               )}
               <div className="flex min-w-0 flex-1 flex-col justify-center gap-0.5">
                 <p className="truncate text-[15.5px] font-medium">{name}</p>
-                <p className="truncate text-[13.5px] text-muted">{isPaired ? "Paired" : pairedDevice ? "Unpaired" : "Available"}</p>
+                <p className="truncate text-[13.5px] text-muted">{status}</p>
               </div>
               {isPaired && onUnpair && (
                 <button

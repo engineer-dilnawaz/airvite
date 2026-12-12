@@ -97,6 +97,9 @@ export interface OpenChat {
   /** A group's drawn icon, by id. */
   icon?: string;
   online: boolean;
+  /** A paired device that's offline: a grey dot where the green one goes; orange while it's being connected to. */
+  offline?: boolean;
+  connecting?: boolean;
   /** Who is in it or online, or "online" / "last seen …" for a private chat. */
   subtitle: string;
   /** "typing…" or "Sam is typing…", shown above the message box, for those whose drafts don't show there. */
@@ -699,7 +702,7 @@ export function ChatView({
       {chat.paired?.unpaired ? (
         <footer className="z-10 flex items-center justify-center gap-3 bg-bar px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
           <p className="text-[14px] text-muted">
-            {chat.paired.here ? `You’re no longer paired with ${chat.title}.` : `Unpaired. ${chat.title} isn’t on this Wi-Fi now.`}
+            {chat.paired.here ? `You’re no longer paired with ${chat.title}.` : `Unpaired. ${chat.title} is offline now.`}
           </p>
           {/* Pairing needs the other laptop here to answer: on another Wi-Fi, or away, there's no one to ask. */}
           <button onClick={chat.paired.onPairAgain} disabled={!chat.paired.here} className={`${FILLED_BUTTON} shrink-0 whitespace-nowrap`}>

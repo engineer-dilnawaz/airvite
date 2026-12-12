@@ -182,6 +182,7 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
     val theyAsk = node.paired.asks.collectAsStateWithLifecycle().value[deviceId]
     var answering by remember { mutableStateOf(false) }
     val heard by node.peers.here.collectAsStateWithLifecycle()
+    val offline by node.peers.offline.collectAsStateWithLifecycle()
     val typing by node.paired.typing.collectAsStateWithLifecycle()
     val name = if (lounge) LOUNGE_NAME else device?.name.orEmpty()
     val unpaired = device?.unpaired == true
@@ -512,9 +513,8 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
                         lounge -> "Everyone on this Wi-Fi"
                         chatId in typing -> "typing…"
                         unpaired -> "Unpaired"
-                        heard.containsKey(deviceId) -> null
-                        device?.lastSeen != null -> "Last seen ${lastHere(device.lastSeen)}"
-                        else -> null
+                        heard.containsKey(deviceId) -> "online"
+                        else -> offlineStatus(offline[deviceId], device?.lastSeen)
                     },
                     typing = !lounge && chatId in typing,
                     onBack = { calm(); go.back() },

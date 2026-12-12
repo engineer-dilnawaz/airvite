@@ -86,6 +86,27 @@ fun checkFailed(peer: Peer, url: String, reason: String, now: Long, graceMs: Lon
 /** Whether the screens show it here: while it's being reached, what it was until then. */
 fun shownHere(peer: Peer) = peer.state == PeerState.Here || (peer.state == PeerState.Reaching && peer.was == PeerState.Here)
 
+/**
+ * Why a paired device is offline, as far as this phone can tell, as on the laptops: last reached on another Wi-Fi (or
+ * never on this one); heard over Bluetooth just now, so it's nearby, yet this Wi-Fi doesn't connect them; or it was on
+ * this Wi-Fi and stopped answering, as when LANDrop is closed on it or it's asleep.
+ */
+enum class AwayReason { Elsewhere, Nearby, Quiet }
+
+/** One the screens show offline: being connected to for more than a moment, or not, and why. */
+data class Offline(val connecting: Boolean, val why: AwayReason)
+
+/** Heard over Bluetooth this recently, one that's offline is nearby. */
+const val NEARBY_MS = 5 * 60_000L
+/** "Connecting" shows only once trying has lasted this long, so a quick reconnect never flashes it. */
+const val CONNECTING_SHOWN_AFTER_MS = 1_000L
+
+fun awayReason(peer: Peer, network: String?, now: Long): AwayReason {
+    if (peer.routes.any { it.source == "bluetooth" && now - it.seenAt < NEARBY_MS }) return AwayReason.Nearby
+    val lastWorked = peer.routes.filter { it.workedAt != null }.maxByOrNull { it.workedAt!! }
+    return if (lastWorked != null && lastWorked.network == network) AwayReason.Quiet else AwayReason.Elsewhere
+}
+
 // ---------- The directory ----------
 
 /** What the directory keeps of paired devices: the Store, or a stand-in in tests. */
@@ -124,6 +145,10 @@ class PeerDirectory(
     private val _here = MutableStateFlow<Map<String, Seen>>(emptyMap())
     /** The LANDrops shown here now, by id, each with where to reach it: what every screen reads. */
     val here: StateFlow<Map<String, Seen>> = _here
+    private val _offline = MutableStateFlow<Map<String, Offline>>(emptyMap())
+    /** Those not shown here, by id: whether they're being connected to, and why they're offline. */
+    val offline: StateFlow<Map<String, Offline>> = _offline
+    private var connectingShown: Job? = null
 
     /** Takes in the paired devices kept from before: each away until it's reached again. */
     fun load() {
@@ -299,6 +324,16 @@ class PeerDirectory(
         _here.value = peers.values.filter(::shownHere).mapNotNull { p ->
             lastKnownGood(p, net)?.let { p.id to Seen(p.id, p.name, it.url, p.v, p.face, p.photo) }
         }.toMap()
+        val at = now()
+        val trying = { p: Peer -> p.state == PeerState.Reaching }
+        _offline.value = peers.values.filterNot(::shownHere).associate { p ->
+            p.id to Offline(trying(p) && at - p.since >= CONNECTING_SHOWN_AFTER_MS, awayReason(p, net, at))
+        }
+        // One being tried shows "connecting" once that has lasted a moment: told then, if it's still trying.
+        val soonest = peers.values.filter { trying(it) && !shownHere(it) && at - it.since < CONNECTING_SHOWN_AFTER_MS }.minOfOrNull { it.since }
+        if (soonest != null && connectingShown?.isActive != true) {
+            connectingShown = scope.launch { delay(soonest + CONNECTING_SHOWN_AFTER_MS - at); publish() }
+        }
     }
 
     private fun checkAt(id: String, at: Long, quiet: Boolean = false) {

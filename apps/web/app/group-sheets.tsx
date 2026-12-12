@@ -117,7 +117,7 @@ export function GroupMembersSheet({
               return (
                 <li key={c.key}>
                   {(i === 0 || shown[i - 1].online !== c.online) && (
-                    <p className="px-6 pb-1 pt-2 text-[12px] font-semibold uppercase tracking-wide text-muted">{c.online ? "Online now" : "Away"}</p>
+                    <p className="px-6 pb-1 pt-2 text-[12px] font-semibold uppercase tracking-wide text-muted">{c.online ? "Online" : "Offline"}</p>
                   )}
                   <button
                     type="button"

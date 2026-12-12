@@ -31,6 +31,9 @@ export interface ChatSummary {
   /** A group's drawn icon, by id. */
   icon?: string;
   online: boolean;
+  /** A paired device that's offline: a grey dot where the green one goes; orange while it's being connected to. */
+  offline?: boolean;
+  connecting?: boolean;
   /** Last message line, already prefixed with "You: " or the sender's name in the group. */
   preview?: string;
   lastAt?: number;
@@ -43,7 +46,7 @@ export interface ChatSummary {
   device?: "computer" | "phone";
   /** A paired device's chat, rather than one with a phone or browser on this computer's LANDrop. */
   paired?: boolean;
-  /** For a paired laptop: "Here" or "Away", shown beside its name. */
+  /** For a paired device: "Online", "Connecting…" or "Offline", shown beside its name. */
   status?: string;
 }
 
@@ -295,7 +298,7 @@ export function ChatAvatar({
   chat,
   size = "list",
 }: {
-  chat: Pick<ChatSummary, "id" | "title" | "kind" | "online" | "icon">;
+  chat: Pick<ChatSummary, "id" | "title" | "kind" | "online" | "offline" | "connecting" | "icon">;
   size?: "list" | "header";
 }) {
   const box = size === "list" ? "size-[49px]" : "size-10";
@@ -311,10 +314,11 @@ export function ChatAvatar({
       ) : (
         <Avatar name={chat.title} seed={chat.id} size={size} />
       )}
-      {chat.online && chat.kind === "private" && (
-        // A dot set into a panel-coloured disc, so it reads against any avatar without a border.
-        <span aria-label="online" className="absolute -bottom-0.5 -right-0.5 flex size-4 items-center justify-center rounded-full bg-panel">
-          <span className="size-2.5 rounded-full bg-accent" />
+      {(chat.online || chat.offline) && chat.kind === "private" && (
+        // A dot set into a panel-coloured disc, so it reads against any avatar without a border: green online, orange
+        // connecting, grey offline.
+        <span aria-label={chat.online ? "online" : chat.connecting ? "connecting" : "offline"} className="absolute -bottom-0.5 -right-0.5 flex size-4 items-center justify-center rounded-full bg-panel">
+          <span className={`size-2.5 rounded-full ${chat.online ? "bg-online" : chat.connecting ? "bg-connecting" : "bg-muted"}`} />
         </span>
       )}
     </span>

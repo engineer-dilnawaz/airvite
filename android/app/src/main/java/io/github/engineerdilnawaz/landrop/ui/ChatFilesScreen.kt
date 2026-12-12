@@ -68,6 +68,7 @@ fun ChatFilesScreen(node: Node, chatId: String, go: Go) {
     val stored = query(node, emptyList(), chatId) { node.store.messages(chatId) }
     val pinnedChats = query(node, emptyList()) { node.store.list("pinned_chats") }
     val heard by node.peers.here.collectAsStateWithLifecycle()
+    val offline by node.peers.offline.collectAsStateWithLifecycle()
     val name = device?.name.orEmpty()
     val unpaired = device?.unpaired == true
     val here = heard.containsKey(deviceId)
@@ -84,9 +85,8 @@ fun ChatFilesScreen(node: Node, chatId: String, go: Go) {
 
     val status = when {
         unpaired -> "No longer paired"
-        here -> "Here, on this Wi-Fi"
-        device?.lastSeen != null -> "Last here ${lastHere(device.lastSeen)}"
-        else -> "Not seen on this Wi-Fi yet"
+        here -> "Online"
+        else -> offlineStatus(offline[deviceId], device?.lastSeen).replaceFirstChar { it.uppercase() }
     }
     var historyChoice by remember { mutableStateOf(false) }
     if (historyChoice) HistoryChoice(name, { historyChoice = false }) { files ->
