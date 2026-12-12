@@ -55,7 +55,10 @@ class Bluetooth(
     private val scope: CoroutineScope,
     private val self: () -> NearbyInfo?,
     private val away: () -> List<PairedDevice>,
-    private val found: (NearbyInfo) -> Unit,
+    /** Found nearby: what it said, and a way to ask it, over Bluetooth again, to open a direct link for this phone. */
+    private val found: (NearbyInfo, askLink: suspend () -> LinkInfo?) -> Unit,
+    /** Asked by paired phone `id` to open a direct link for it: its name and passphrase, or null not to. */
+    private val openLink: (id: String) -> LinkInfo? = { null },
     /** The phone's Bluetooth name was changed in its settings. */
     private val onRenamed: () -> Unit = {},
 ) {
@@ -100,7 +103,7 @@ class Bluetooth(
         null
     }
 
-    fun allowed(): Boolean = Build.VERSION.SDK_INT < Build.VERSION_CODES.S || PERMISSIONS.all {
+    fun allowed(): Boolean = Build.VERSION.SDK_INT < Build.VERSION_CODES.S || NEEDED.all {
         context.checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED
     }
 
@@ -187,8 +190,17 @@ class Bluetooth(
         one.withLock {
             var challenge = ByteArray(0)
             val reply = exchange(device) { c -> challenge = c; Handshake.hello(c, wanted.map { it.second }) } ?: return
-            Handshake.opened(reply, challenge, wanted)?.let(found)
+            val info = Handshake.opened(reply, challenge, wanted) ?: return
+            val key = wanted.first { it.first == info.id }
+            found(info) { askLink(device, key) }
         }
+    }
+
+    /** Asks the paired phone found as `device` to open a direct link for this phone: its name and passphrase. */
+    private suspend fun askLink(device: BluetoothDevice, key: Pair<String, ByteArray>): LinkInfo? = one.withLock {
+        var challenge = ByteArray(0)
+        val reply = exchange(device) { c -> challenge = c; Handshake.hello(c, listOf(key.second), link = true) } ?: return@withLock null
+        Handshake.opened(reply, challenge, listOf(key))?.link
     }
 
     /** Connects to one nearby, reads its challenge, writes our hello, and reads the answer. Null when any step fails. */
@@ -265,9 +277,12 @@ class Bluetooth(
                 HELLO -> {
                     val challenge = challenges[who]
                     if (offset == 0 && challenge != null) {
-                        val paired = store.paired().filter { !it.unpaired }.map(::keyOf)
+                        val devices = store.paired().filter { !it.unpaired }
+                        val paired = devices.map(::keyOf)
                         val me = self()
-                        replies[who] = if (me == null) ByteArray(0) else Handshake.answer(challenge, hellos[who] ?: ByteArray(0), paired, me)
+                        replies[who] = if (me == null) ByteArray(0) else Handshake.answer(challenge, hellos[who] ?: ByteArray(0), paired, me) { key ->
+                            devices.firstOrNull { keyOf(it).contentEquals(key) }?.let { openLink(it.id) }
+                        }
                     }
                     replies[who]
                 }
@@ -305,10 +320,15 @@ class Bluetooth(
          * "Nearby devices", on Android 12 and later. On Android 17 the local network is part of it too: asked with
          * the rest, so allowing it again also lets LANDrop find devices on the Wi-Fi.
          */
-        val PERMISSIONS = when {
+        private val NEEDED = when {
             Build.VERSION.SDK_INT >= 37 -> arrayOf(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_ADVERTISE, Manifest.permission.BLUETOOTH_CONNECT, "android.permission.ACCESS_LOCAL_NETWORK")
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> arrayOf(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_ADVERTISE, Manifest.permission.BLUETOOTH_CONNECT)
             else -> emptyArray()
         }
+        /**
+         * What's asked for: those, and on Android 13 and later what a direct link between phones needs, in the same
+         * "Nearby devices". Bluetooth works without that last one, so it isn't needed for it (allowed()).
+         */
+        val PERMISSIONS = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) NEEDED + Manifest.permission.NEARBY_WIFI_DEVICES else NEEDED
     }
 }

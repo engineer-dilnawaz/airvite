@@ -167,9 +167,12 @@ class PeerDirectory(
      * Another paired device says it's reached at `url`. Unverified: kept as a route only once it proves itself
      * there, so a wrong or stale hint, or an impostor, leaves nothing behind.
      */
-    suspend fun hinted(id: String, url: String) {
+    /** Whether `id` answers at `url` and proves it's that device, when it has before. */
+    suspend fun proves(id: String, url: String): Boolean = answer(url, id) is Health
+
+    suspend fun hinted(id: String, url: String, source: String = "gossip") {
         if (id !in peers) return
-        if (answer(url, id) is Health && id in peers) worked(id, url, "gossip")
+        if (answer(url, id) is Health && id in peers) worked(id, url, source)
     }
 
     /** A request to it at `url` worked (a delivery, a pairing). */

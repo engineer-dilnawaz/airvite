@@ -28,17 +28,22 @@ class Node(private val context: Context, private val notify: Notifier) {
     val peers = PeerDirectory(store, scope, network = ::network)
     val avatars = Avatars(context)
     /** Finds paired devices nearby where the Wi-Fi hides them, and swaps addresses with them. */
+    /** A Wi-Fi link straight to a paired phone: the last way left, opened only when nothing else reaches it. */
+    val direct = DirectLink(context)
     val bluetooth = Bluetooth(
         context, store, scope,
-        self = { address()?.let { NearbyInfo(store.identity.id, selfName(), PROTOCOL_VERSION, listOf(it)) } },
+        self = { address()?.let { NearbyInfo(store.identity.id, selfName(), PROTOCOL_VERSION, listOf(it), d = direct.available().takeIf { it }) } },
         away = { store.paired().filter { it.id !in peers.here.value } },
         // Found nearby: tried at each address it gave, and here once one answers. Its photo stays as it was known.
-        found = { info ->
+        found = { info, askLink ->
             scope.launch {
                 val known = peers.get(info.id)
                 for (url in info.urls) peers.sighted(Seen(info.id, info.name, url, info.v, known?.face, known?.photo), "bluetooth")
+                if (info.d == true) linkIfStillAway(info, askLink)
             }
         },
+        // A paired phone nearby can't reach this one any other way: opened for it, if nothing else is open.
+        openLink = { id -> if (id in peers.here.value) null else direct.host(id)?.also { scope.launch { watchLink() } } },
         onRenamed = { phoneRenamed() },
     )
     /** On a VPN, devices stop finding each other: the app says so, wherever you are in it. */
@@ -55,6 +60,47 @@ class Node(private val context: Context, private val notify: Notifier) {
         NameSource.Phone -> phoneName()
         NameSource.Own -> store.name() ?: phoneName()
         null -> store.name() ?: bluetooth.name() ?: phoneName()
+    }
+
+    /**
+     * A paired phone found over Bluetooth whose Wi-Fi addresses still don't answer after a moment (no Wi-Fi in
+     * common, or one that keeps its devices apart): asked to open a direct link, joined, and tried there.
+     */
+    private suspend fun linkIfStillAway(info: NearbyInfo, askLink: suspend () -> LinkInfo?) {
+        kotlinx.coroutines.delay(LINK_AFTER_MS)
+        if (info.id in peers.here.value || direct.open != null || !direct.available()) return
+        val port = info.urls.firstNotNullOfOrNull { runCatching { java.net.URI(it).port }.getOrNull()?.takeIf { p -> p > 0 } } ?: return
+        val link = askLink() ?: return
+        val host = direct.join(info.id, link) ?: return
+        // Kept as a route only once it proves it's that phone there.
+        peers.hinted(info.id, "http://$host:$port", "direct")
+        watchLink()
+    }
+
+    private var linkWatch: kotlinx.coroutines.Job? = null
+
+    /**
+     * While a link is open: closed once the Wi-Fi reaches that phone again, or when nothing came over it for a while,
+     * so it never holds the radio longer than it's needed.
+     */
+    private fun watchLink() {
+        if (linkWatch?.isActive == true) return
+        linkWatch = scope.launch {
+            while (true) {
+                kotlinx.coroutines.delay(LINK_CHECK_MS)
+                val open = direct.open ?: break
+                val wifi = peers.get(open.peerId)?.routes.orEmpty().filter { !it.url.contains("//${DirectLink.SUBNET}") }
+                val wifiWorks = wifi.any { peers.proves(open.peerId, it.url) }
+                val overLink = peers.here.value[open.peerId]?.url?.contains("//${DirectLink.SUBNET}") == true
+                val idle = !overLink && System.currentTimeMillis() - open.since > LINK_UNUSED_MS
+                if (wifiWorks || idle || store.byId(open.peerId)?.unpaired != false) {
+                    direct.close()
+                    // Back to its Wi-Fi address, now the link is gone.
+                    if (wifiWorks) peers.reconnect()
+                    break
+                }
+            }
+        }
     }
 
     fun nameSource(): NameSource? = store.setting("name_source")?.let { s -> NameSource.entries.firstOrNull { it.name == s } }
@@ -286,6 +332,12 @@ class Node(private val context: Context, private val notify: Notifier) {
     /** Everything the Devices screen lists: LANDrops here now, and paired ones here or away. */
     val devices = combine(peers.here, store.changes) { heard, _ -> heard to store.paired() }
 }
+
+/** How long a paired phone found over Bluetooth gets to answer at its Wi-Fi addresses before a direct link is tried. */
+private const val LINK_AFTER_MS = 8_000L
+/** How often an open link is checked, and how long one nothing came over is kept. */
+private const val LINK_CHECK_MS = 30_000L
+private const val LINK_UNUSED_MS = 90_000L
 
 /** Where this phone's name comes from, as picked in Edit profile. */
 enum class NameSource { Bluetooth, Phone, Own }

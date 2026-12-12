@@ -38,7 +38,8 @@ class MainActivity : ComponentActivity() {
         (application as LanDropApp).node.bluetooth.start()
     }
     private val askNotifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
-        if (!(application as LanDropApp).node.bluetooth.allowed()) askNearby.launch(Bluetooth.PERMISSIONS)
+        // Also when only the direct link's part is missing: it's in the same "Nearby devices", so no new question.
+        if (Bluetooth.PERMISSIONS.any { checkSelfPermission(it) != android.content.pm.PackageManager.PERMISSION_GRANTED }) askNearby.launch(Bluetooth.PERMISSIONS)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {

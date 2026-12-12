@@ -50,4 +50,32 @@ class HandshakeTest {
         val reply = Handshake.answer(challenge, Handshake.hello(challenge, listOf(key)), listOf(key), me)
         assertNull(Handshake.opened(reply, earlier, listOf(b.id to key)))
     }
+
+    // A direct link is opened only when a paired phone asks for one, and only it learns how to join.
+    @Test
+    fun opensALinkOnlyForThePairedPhoneThatAsks() {
+        val link = LinkInfo("DIRECT-ab-LANDropXYZ", "a-long-passphrase")
+        val opened = mutableListOf<String>()
+        val open = { k: ByteArray -> opened += C.hex(k); link }
+        val asking = C.sharedKey(a, b.publicKey)
+        // An ordinary hello opens nothing.
+        Handshake.answer(challenge, Handshake.hello(challenge, listOf(asking)), listOf(key), me, open)
+        assertTrue(opened.isEmpty())
+        // Asked by the paired phone: opened for it, and in its answer.
+        val reply = Handshake.answer(challenge, Handshake.hello(challenge, listOf(asking), link = true), listOf(key), me, open)
+        assertEquals(link, Handshake.opened(reply, challenge, listOf(b.id to asking))?.link)
+        assertEquals(listOf(C.hex(key)), opened)
+        // Asked by a stranger: nothing opened, nothing said.
+        val stranger = C.sharedKey(C.newIdentity(), b.publicKey)
+        assertTrue(Handshake.answer(challenge, Handshake.hello(challenge, listOf(stranger), link = true), listOf(key), me, open).isEmpty())
+        assertEquals(1, opened.size)
+    }
+
+    @Test
+    fun ignoresALinkThatIsntAWiFiDirectOne() {
+        // A link whose name isn't a Wi-Fi Direct one could send the phone onto any Wi-Fi: the whole answer is refused.
+        val bad = LinkInfo("MyHomeWiFi", "a-long-passphrase")
+        val reply = Handshake.answer(challenge, Handshake.hello(challenge, listOf(C.sharedKey(a, b.publicKey)), link = true), listOf(key), me) { bad }
+        assertNull(Handshake.opened(reply, challenge, listOf(b.id to C.sharedKey(a, b.publicKey))))
+    }
 }
