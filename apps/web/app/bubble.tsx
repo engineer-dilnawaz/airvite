@@ -166,6 +166,23 @@ export function Bubble({
   const mediaUrl = localPreview ?? previewUrl;
   /** Photos and videos fill the bubble; voice messages sit inside it like text. */
   const media = !!album || preview === "image" || preview === "video";
+  /**
+   * A file that's here (or streaming from its sender) drags out of the chat onto the desktop or into a folder, by its
+   * own name: the browser fetches it as it's dropped. With a mouse only: on touch screens a drag is a swipe or scroll.
+   */
+  const dragOut =
+    a && isAvailable(a) && !a.folder && typeof matchMedia !== "undefined" && !matchMedia("(pointer: coarse)").matches
+      ? {
+          draggable: true,
+          onDragStart: (e: React.DragEvent) => {
+            clearTimeout(gesture.current?.timer);
+            gesture.current = null;
+            const url = new URL(downloadUrl, location.href).href;
+            e.dataTransfer.effectAllowed = "copy";
+            e.dataTransfer.setData("DownloadURL", `${a.mimeType}:${a.name.replace(/:/g, "_")}:${url}`);
+          },
+        }
+      : {};
   const meta = <Meta at={message.createdAt} own={own} status={a?.status} receipt={receipt} pinned={pinned} edited={!!message.editedAt} />;
 
   // Swipe right to reply; swipe left, or press and hold, for the actions. Vertical drags stay with the page scroll.
@@ -272,6 +289,7 @@ export function Bubble({
       {avatar && <span className="shrink-0 self-start">{avatar}</span>}
       <div
         {...handlers}
+        {...dragOut}
         data-bubble
         aria-label={own ? undefined : `${senderName}:`}
         style={{ transform: dx ? `translateX(${dx}px)` : undefined }}
