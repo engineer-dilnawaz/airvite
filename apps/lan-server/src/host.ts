@@ -121,6 +121,11 @@ export async function startHost({
 
   return {
     networkId: () => current,
+    /** Where a chat's file is kept whole on this computer, if it is: for dragging it out of the window. */
+    storedFile(messageId: string): string | undefined {
+      if (!/^[\w-]{1,64}$/.test(messageId)) return undefined;
+      return [join(contacts.filesDir, messageId), join(dataDir, "networks", current, "files", messageId)].find((p) => existsSync(p));
+    },
     async close() {
       clearInterval(timer);
       await switching;

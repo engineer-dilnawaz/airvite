@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, linkSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { stat, writeFile } from "node:fs/promises";
 import { homedir, release, tmpdir } from "node:os";
 import { join } from "node:path";
@@ -300,6 +300,29 @@ async function start() {
   });
   ipcMain.handle("storage:clear-cache", async (event) => {
     if (fromChat(event)) await session.defaultSession.clearCache();
+  });
+  // A file dragged out of a chat: the stored file, under its own name in a folder of its own, so Finder or Explorer
+  // takes it with that name. A link to the same bytes, not a copy, so even a big file starts dragging at once.
+  ipcMain.on("drag:out", (event, id: unknown, name: unknown) => {
+    if (!fromChat(event) || typeof id !== "string" || typeof name !== "string") return;
+    const stored = server?.storedFile(id);
+    if (!stored) return;
+    const safe = name.replace(/[\\/:\u0000-\u001f]/g, "_").replace(/^\.+/, "").slice(0, 200) || "LANDrop file";
+    const dir = join(tmpdir(), "LANDrop drags", id);
+    const file = join(dir, safe);
+    try {
+      mkdirSync(dir, { recursive: true });
+      if (!existsSync(file)) {
+        try {
+          linkSync(stored, file);
+        } catch {
+          copyFileSync(stored, file);
+        }
+      }
+      event.sender.startDrag({ file, icon: nativeImage.createFromPath(join(__dirname, "../assets/icon.png")).resize({ width: 64, height: 64 }) });
+    } catch (err) {
+      console.error("Couldn't drag the file out:", err);
+    }
   });
   ipcMain.handle("guest:leave", (event) => {
     if (event.sender === guest?.bar.webContents) closeGuest();

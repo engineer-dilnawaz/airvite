@@ -42,6 +42,8 @@ declare global {
   interface Window {
     /** Present only in the LANDrop app on the host computer, not in a browser. */
     landrop?: {
+      /** Drags a chat's file out of the window as the file itself. */
+      dragOut?(id: string, name: string): void;
       notifications?: {
         get(): Promise<{ notifications: boolean; previews: boolean }>;
         set(change: { notifications?: boolean; previews?: boolean }): Promise<{ notifications: boolean; previews: boolean }>;

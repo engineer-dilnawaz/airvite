@@ -171,12 +171,18 @@ export function Bubble({
    * own name: the browser fetches it as it's dropped. With a mouse only: on touch screens a drag is a swipe or scroll.
    */
   const dragOut =
-    a && isAvailable(a) && !a.folder && typeof matchMedia !== "undefined" && !matchMedia("(pointer: coarse)").matches
+    a && isAvailable(a) && !a.folder && a.status !== "live" && typeof matchMedia !== "undefined" && !matchMedia("(pointer: coarse)").matches
       ? {
           draggable: true,
           onDragStart: (e: React.DragEvent) => {
             clearTimeout(gesture.current?.timer);
             gesture.current = null;
+            // In the app, the file itself is dragged, kept on this computer; a browser fetches it as it's dropped.
+            if (window.landrop?.dragOut) {
+              e.preventDefault();
+              window.landrop.dragOut(message.id, a.name);
+              return;
+            }
             const url = new URL(downloadUrl, location.href).href;
             e.dataTransfer.effectAllowed = "copy";
             e.dataTransfer.setData("DownloadURL", `${a.mimeType}:${a.name.replace(/:/g, "_")}:${url}`);
