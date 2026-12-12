@@ -3,8 +3,6 @@ import { contextBridge, ipcRenderer } from "electron";
 // The only ways LANDrop's own windows reach the app. The main process checks which window is asking.
 contextBridge.exposeInMainWorld("landrop", {
   saveQr: (): Promise<void> => ipcRenderer.invoke("qr:save"),
-  /** A chat's file dragged out of the window, onto the desktop or into a folder. */
-  dragOut: (id: string, name: string): void => ipcRenderer.send("drag:out", id, name),
   shareQr: (): Promise<void> => ipcRenderer.invoke("qr:share"),
   /** The bar over another computer's LANDrop goes back to this one's. */
   leaveOther: (): Promise<void> => ipcRenderer.invoke("guest:leave"),
