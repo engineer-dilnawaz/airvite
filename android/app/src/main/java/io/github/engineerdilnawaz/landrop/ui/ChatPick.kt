@@ -42,7 +42,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
-import androidx.core.content.FileProvider
 import io.github.engineerdilnawaz.landrop.core.Message
 import io.github.engineerdilnawaz.landrop.core.LOUNGE_FILE_MAX_MS
 import kotlinx.coroutines.Dispatchers
@@ -97,30 +96,25 @@ fun rememberPickers(onPicked: (List<Picked>) -> Unit, onFail: (String) -> Unit):
     val gallery = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(30)) { describe(it) }
     val files = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { describe(it) }
     val folder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { it?.let { u -> describe(listOf(u), folder = true) } }
-    // The camera saves into this app's cache, through its file provider; the result says whether it did.
-    val shot = remember { arrayOfNulls<Uri>(1) }
-    val takePhoto = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok -> shot[0]?.takeIf { ok }?.let { describe(listOf(it)) } }
-    val takeVideo = rememberLauncherForActivityResult(ActivityResultContracts.CaptureVideo()) { ok -> shot[0]?.takeIf { ok }?.let { describe(listOf(it)) } }
-    fun cameraUri(ext: String): Uri {
-        val dir = File(context.cacheDir, "camera").apply { mkdirs() }
-        val name = (if (ext == "mp4") "VID_" else "IMG_") + java.text.SimpleDateFormat("yyyyMMdd_HHmmss", java.util.Locale.US).format(java.util.Date()) + ".$ext"
-        return FileProvider.getUriForFile(context, "${context.packageName}.files", File(dir, name)).also { shot[0] = it }
-    }
-    // The camera needs this app's camera permission, since the app declares it (for scanning codes).
+    // LANDrop's own camera, which saves selfies as they were seen; it gives back the file it took, or nothing.
+    val camera = rememberLauncherForActivityResult(CameraActivity.Take()) { uri -> uri?.let { describe(listOf(it)) } }
+    // It needs the camera; a video also wants the microphone for its sound, and goes silent without it.
     val pending = remember { arrayOfNulls<() -> Unit>(1) }
-    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) pending[0]?.invoke() else onFail("Allow the camera in Settings to take photos here")
+    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { granted ->
+        if (granted[Manifest.permission.CAMERA] == true || ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) pending[0]?.invoke()
+        else onFail("Allow the camera in Settings to take photos here")
         pending[0] = null
     }
-    fun withCamera(go: () -> Unit) {
-        if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) go()
-        else { pending[0] = go; permission.launch(Manifest.permission.CAMERA) }
+    fun withCamera(video: Boolean, go: () -> Unit) {
+        val wanted = listOfNotNull(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO.takeIf { video })
+            .filter { ContextCompat.checkSelfPermission(context, it) != PackageManager.PERMISSION_GRANTED }
+        if (wanted.isEmpty()) go() else { pending[0] = go; permission.launch(wanted.toTypedArray()) }
     }
     return remember {
         Pickers(
             gallery = { gallery.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)) },
-            photo = { withCamera { takePhoto.launch(cameraUri("jpg")) } },
-            video = { withCamera { takeVideo.launch(cameraUri("mp4")) } },
+            photo = { withCamera(video = false) { camera.launch(false) } },
+            video = { withCamera(video = true) { camera.launch(true) } },
             files = { files.launch(arrayOf("*/*")) },
             folder = { folder.launch(null) },
             adopt = { describe(listOf(it), pasted = true) },

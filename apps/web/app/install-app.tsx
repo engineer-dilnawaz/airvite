@@ -8,6 +8,8 @@ import { CloseIcon, FILLED_BUTTON, Logo, Sheet, ShareIcon, TEXT_BUTTON } from ".
 type InstallOffer = Event & { prompt(): Promise<void> };
 
 const DISMISSED_KEY = "landrop.install-dismissed";
+/** Set once the app has been offered on opening, for this visit: "Not now" waits for the next scan. */
+const PROMPTED_KEY = "landrop.app-prompted";
 const INSTALLED_KEY = "landrop.installed";
 let offer: InstallOffer | undefined;
 /** The LANDrop Android app, which the host serves next to this page when its release includes one. */
@@ -80,6 +82,14 @@ function installedBefore() {
   }
 }
 
+function promptedThisVisit() {
+  try {
+    return sessionStorage.getItem(PROMPTED_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
 function dismissed() {
   try {
     return localStorage.getItem(DISMISSED_KEY) === "1";
@@ -89,10 +99,19 @@ function dismissed() {
 }
 
 /** What the install button does, and the steps sheet for browsers that can't install with one tap. */
-export function useInstallApp() {
+export function useInstallApp({ offerOnOpen = false } = {}) {
   const kind = useSyncExternalStore(subscribe, read, (): Kind => "none");
   const [steps, setSteps] = useState(false);
   const [hidden, setHidden] = useState(dismissed);
+  const [prompted, setPrompted] = useState(promptedThisVisit);
+  const settle = () => {
+    setPrompted(true);
+    try {
+      sessionStorage.setItem(PROMPTED_KEY, "1");
+    } catch {
+      // Private browsing: it offers again next time.
+    }
+  };
   const dismiss = () => {
     setHidden(true);
     try {
@@ -101,12 +120,16 @@ export function useInstallApp() {
       // Private browsing: it simply asks again next time.
     }
   };
+  const offering = offerOnOpen && !steps && kind === "android-app" && !prompted;
   return {
     kind,
+    /** The app is being offered on opening: whatever else would open first waits for an answer. */
+    offering,
     /** The banner is offered until it's dismissed; the Settings row stays. */
     banner: kind !== "none" && !hidden,
     dismiss,
     install() {
+      settle();
       if (kind === "android-app") {
         const link = Object.assign(document.createElement("a"), { href: APK_PATH, download: "LANDrop.apk" });
         link.click();
@@ -117,7 +140,18 @@ export function useInstallApp() {
       else setSteps(true);
     },
     // Android can't tell when a shortcut was added, so once the steps have been shown the banner has done its job.
-    sheet: steps ? (
+    // Opened in an Android browser (from the QR code, say) where the computer serves the app: it's offered at once.
+    sheet: offering ? (
+      <AppOffer
+        onInstall={() => {
+          const link = Object.assign(document.createElement("a"), { href: APK_PATH, download: "LANDrop.apk" });
+          link.click();
+          settle();
+          setSteps(true);
+        }}
+        onClose={settle}
+      />
+    ) : steps ? (
       <InstallSteps
         kind={kind === "ios" ? "ios" : kind === "android-app" ? "apk" : "shortcut"}
         onClose={() => {
@@ -130,15 +164,15 @@ export function useInstallApp() {
 }
 
 /** A card at the top of the chat list: add LANDrop to the home screen. Phones only. */
-export function InstallBanner({ install, onDismiss }: { install: () => void; onDismiss: () => void }) {
+export function InstallBanner({ install, onDismiss, app }: { install: () => void; onDismiss: () => void; app?: boolean }) {
   return (
     <div className="page-in mx-3 mb-3 flex items-center gap-3 rounded-xl bg-chip-on p-3">
       <span aria-hidden className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-panel text-accent">
         <Logo size={26} />
       </span>
       <div className="min-w-0 flex-1">
-        <p className="text-[14px] font-medium leading-5">Install LANDrop</p>
-        <p className="text-[13px] leading-5 text-chip-on-ink">Open it from your home screen, like an app.</p>
+        <p className="text-[14px] font-medium leading-5">{app ? "Get the LANDrop app" : "Install LANDrop"}</p>
+        <p className="text-[13px] leading-5 text-chip-on-ink">{app ? "It finds this computer by itself, every time." : "Open it from your home screen, like an app."}</p>
       </div>
       <button onClick={install} className={`${FILLED_BUTTON} !px-4 !py-2`}>
         Install
@@ -207,6 +241,36 @@ function InstallSteps({ kind, onClose }: { kind: "ios" | "shortcut" | "apk"; onC
         </div>
       </Sheet>
     </>
+  );
+}
+
+/**
+ * Offered as soon as LANDrop opens in an Android browser whose computer serves the app: one tap downloads it. A browser
+ * only downloads on a tap, so this is as direct as it gets.
+ */
+function AppOffer({ onInstall, onClose }: { onInstall: () => void; onClose: () => void }) {
+  return (
+    <Sheet labelledBy="app-offer-title" onClose={onClose}>
+      <div className="flex flex-col items-center px-6 pb-2 pt-2 text-center">
+        <span aria-hidden className="mb-3 flex size-16 items-center justify-center rounded-2xl bg-chip-on text-accent">
+          <Logo size={40} />
+        </span>
+        <h2 id="app-offer-title" className="text-[20px] font-semibold tracking-tight">
+          Get the LANDrop app
+        </h2>
+        <p className="pt-1 text-[14px] text-muted">
+          It finds this computer by itself, even after the router restarts, keeps you the same device, and tells you about new messages while it&rsquo;s closed.
+        </p>
+      </div>
+      <div className="flex flex-col gap-1 px-5 pb-2 pt-3">
+        <button onClick={onInstall} className={`${FILLED_BUTTON} w-full !py-3`} autoFocus>
+          Download the app
+        </button>
+        <button onClick={onClose} className={`${TEXT_BUTTON} w-full`}>
+          Not now
+        </button>
+      </div>
+    </Sheet>
   );
 }
 

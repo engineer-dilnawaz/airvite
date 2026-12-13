@@ -161,6 +161,11 @@ export interface KnownDevice extends Device {
   securityCode?: string;
   /** A paired device that's a phone (the Android app), drawn as one; a laptop has none. */
   kind?: "phone";
+  /**
+   * A paired phone: the browsers on that same phone that joined this computer (found at the phone's address), so
+   * Devices lists the phone once, as its app. This computer's own window only.
+   */
+  browsers?: string[];
 }
 
 /**

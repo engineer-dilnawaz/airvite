@@ -150,7 +150,7 @@ fun AudioScreen(m: Message, a: Attach.Audio, onDismiss: () -> Unit) {
     }
 }
 
-private fun longClock(seconds: Int) = "%02d:%02d".format(seconds / 60, seconds % 60)
+internal fun longClock(seconds: Int) = "%02d:%02d".format(seconds / 60, seconds % 60)
 
 /**
  * Soft blots of the cover's two colours drifting on their own paths and swelling a little, fading into the page at

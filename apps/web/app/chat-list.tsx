@@ -118,7 +118,7 @@ export function ChatList({
         />
       </header>
 
-      {app.banner && <InstallBanner install={app.install} onDismiss={app.dismiss} />}
+      {app.banner && <InstallBanner install={app.install} onDismiss={app.dismiss} app={app.kind === "android-app"} />}
       {app.sheet}
       {top}
 

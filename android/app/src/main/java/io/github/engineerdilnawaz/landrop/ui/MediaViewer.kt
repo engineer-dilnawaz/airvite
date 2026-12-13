@@ -234,42 +234,72 @@ private const val HIDE_AFTER_MS = 2500L
 private const val SKIP_SECONDS = 10
 
 /**
- * The laptop's video player: a big play button, then along the bottom a seek bar in the accent (what has loaded behind
- * it, a handle to drag), play, back and ahead ten seconds, the time, sound and full screen. A tap anywhere plays or
- * pauses; the controls step aside while it plays. A stand-in for now: it plays the time, not a real video.
+ * The laptop's video player: a big play button, then along the bottom a seek bar in the accent, play, back and ahead
+ * ten seconds, the time, sound and full screen. A tap anywhere plays or pauses; the controls step aside while it plays.
+ * The video itself plays in Android's own VideoView; its still picture shows until it starts, and stays while the file
+ * is still on its way.
  */
 @Composable
 private fun VideoPlayer(item: MediaItem, current: Boolean, fullScreen: Boolean, onFullScreen: () -> Unit) {
-    val length = (item.video ?: 0).coerceAtLeast(1)
+    val context = LocalContext.current
+    // Its length in ms: the file's own once it's open, else what the message said.
+    var lengthMs by remember { mutableLongStateOf((item.video ?: 0) * 1000L) }
     var playing by remember { mutableStateOf(false) }
+    var started by remember { mutableStateOf(false) }
     var muted by remember { mutableStateOf(false) }
     var shown by remember { mutableStateOf(true) }
     var wakeAt by remember { mutableLongStateOf(0L) }
-    // Bumped to restart playback from wherever `at` now is, after a skip or a seek.
-    var run by remember { mutableLongStateOf(0L) }
-    val at = remember { Animatable(0f) }
-    val scope = rememberCoroutineScope()
+    var at by remember { mutableFloatStateOf(0f) }
+    var sound by remember { mutableStateOf<android.media.MediaPlayer?>(null) }
+    val view = remember(item.uri) {
+        item.uri?.let { uri ->
+            android.widget.VideoView(context).apply {
+                setVideoURI(android.net.Uri.parse(uri))
+                setOnPreparedListener { mp ->
+                    sound = mp
+                    if (mp.duration > 0) lengthMs = mp.duration.toLong()
+                    // Paused on its first frame, so there's a picture, not black.
+                    seekTo(1)
+                }
+                setOnCompletionListener { playing = false; shown = true; at = 1f }
+            }
+        }
+    }
+    DisposableEffect(view) { onDispose { view?.stopPlayback() } }
     fun wake() { shown = true; wakeAt = System.nanoTime() }
     fun toggle() { playing = !playing; wake() }
-    fun seek(f: Float) { scope.launch { at.snapTo(f.coerceIn(0f, 1f)); run++ } }
-    LaunchedEffect(current) { if (!current) playing = false }
-    LaunchedEffect(playing, run) {
-        if (!playing) return@LaunchedEffect
-        if (at.value >= 1f) at.snapTo(0f)
-        at.animateTo(1f, tween(((1f - at.value) * length * 1000).toInt(), easing = LinearEasing))
-        playing = false
-        shown = true
+    fun seek(f: Float) {
+        val to = f.coerceIn(0f, 1f)
+        at = to
+        view?.seekTo((to * lengthMs).toInt())
     }
+    LaunchedEffect(current) { if (!current) playing = false }
+    LaunchedEffect(playing) {
+        val v = view ?: return@LaunchedEffect
+        if (!playing) { v.pause(); return@LaunchedEffect }
+        if (at >= 0.999f) seek(0f)
+        v.start()
+        started = true
+        // The time follows the video, frame by frame.
+        while (playing) {
+            androidx.compose.runtime.withFrameMillis { }
+            if (lengthMs > 0) at = (v.currentPosition.toFloat() / lengthMs).coerceIn(0f, 1f)
+        }
+    }
+    LaunchedEffect(muted, sound) { sound?.runCatching { if (muted) setVolume(0f, 0f) else setVolume(1f, 1f) } }
     LaunchedEffect(playing, wakeAt) { if (playing) { delay(HIDE_AFTER_MS); shown = false } }
     val controls = shown || !playing
-    // A pretend buffer: what has "loaded" runs a little ahead of where it plays.
-    val loaded = (at.value + 0.25f).coerceAtMost(1f)
+    val length = (lengthMs / 1000).toInt().coerceAtLeast(1)
 
     Box(
         Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { toggle() } },
         contentAlignment = Alignment.Center,
     ) {
-        Picture(item.seed, item.ratio, shape = if (fullScreen) RectangleShape else RoundedCornerShape(4.dp), uri = item.uri)
+        if (view != null) androidx.compose.ui.viewinterop.AndroidView({ view }, Modifier.fillMaxSize())
+        // The still picture over it until it first plays (and in place of it while the file isn't here).
+        if (view == null || !started) {
+            Picture(item.seed, item.ratio, shape = if (fullScreen) RectangleShape else RoundedCornerShape(4.dp), uri = item.uri)
+        }
         val big by animateFloatAsState(if (controls) 1f else 0f, tween(200), label = "play")
         if (big > 0.01f) {
             Box(
@@ -282,13 +312,14 @@ private fun VideoPlayer(item: MediaItem, current: Boolean, fullScreen: Boolean, 
                 Modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.7f))))
                     .then(if (fullScreen) Modifier.navigationBarsPadding() else Modifier).padding(start = 12.dp, end = 12.dp, top = 40.dp, bottom = 8.dp),
             ) {
-                SeekBar(at.value, loaded, onScrub = { f -> wake(); scope.launch { at.snapTo(f) } }, onSeek = ::seek)
+                // The file is all here, so all of it has loaded.
+                SeekBar(at, if (view != null) 1f else 0f, onScrub = { f -> wake(); seek(f) }, onSeek = ::seek)
                 Row(Modifier.padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                     PlayerButton(if (playing) Ico.PauseBold else Ico.PlayBold, if (playing) "Pause" else "Play") { toggle() }
-                    PlayerButton(Ico.Back10, "Back 10 seconds") { seek(at.value - SKIP_SECONDS.toFloat() / length); wake() }
-                    PlayerButton(Ico.Ahead10, "Ahead 10 seconds") { seek(at.value + SKIP_SECONDS.toFloat() / length); wake() }
+                    PlayerButton(Ico.Back10, "Back 10 seconds") { seek(at - SKIP_SECONDS.toFloat() / length); wake() }
+                    PlayerButton(Ico.Ahead10, "Ahead 10 seconds") { seek(at + SKIP_SECONDS.toFloat() / length); wake() }
                     Text(
-                        "${clock((at.value * length).toInt())} / ${clock(length)}",
+                        "${clock((at * length).toInt())} / ${clock(length)}",
                         Modifier.padding(horizontal = 8.dp), fontSize = 13.sp, color = Color.White.copy(alpha = 0.9f),
                     )
                     Spacer(Modifier.weight(1f))

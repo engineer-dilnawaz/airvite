@@ -9,6 +9,29 @@ export interface Feature {
 /** What each release added, newest first. Add an entry here when a release ships something people will notice. */
 export const RELEASES: { version: string; features: Feature[] }[] = [
   {
+    version: "0.2.17",
+    features: [
+      {
+        title: "A camera of LANDrop's own on Android",
+        description:
+          "Attach, then Camera, opens LANDrop's own camera: switch between Photo and Video, flip to the front camera, and selfies come out the way you saw them, not flipped.",
+        tryIt: "Open a chat on the phone, tap + then Camera, and take a selfie.",
+      },
+      {
+        title: "Videos play on the phone",
+        description:
+          "Videos open in the phone's player and really play, with seeking, skipping and sound, and every video shows its own picture in the chat instead of a stand-in.",
+        tryIt: "Send yourself a video on the phone and tap it.",
+      },
+      {
+        title: "Your phone listed once, and the app offered right away",
+        description:
+          "Opening LANDrop in an Android browser, from the QR code say, offers the Android app straight away. Once that phone's app is paired, a computer lists the phone once, as the app, not again as its browser. The Android app is also much smaller to download.",
+        tryIt: "Scan the computer's QR code with an Android phone.",
+      },
+    ],
+  },
+  {
     version: "0.2.16",
     features: [
       {

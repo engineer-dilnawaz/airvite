@@ -780,6 +780,12 @@ internal fun rememberThumbnail(uri: String, px: Int = 1080): androidx.compose.ui
                     val big = maxOf(info.size.width, info.size.height)
                     if (big > px) { val k = px.toFloat() / big; d.setTargetSize((info.size.width * k).toInt().coerceAtLeast(1), (info.size.height * k).toInt().coerceAtLeast(1)) }
                 }
+            }.recoverCatching {
+                // A video with no thumbnail on offer (the camera's, say): its first frame, turned the way it was filmed.
+                android.media.MediaMetadataRetriever().use { r ->
+                    r.setDataSource(context, android.net.Uri.parse(uri))
+                    r.getScaledFrameAtTime(0, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC, px, px)!!
+                }
             }.getOrNull()?.asImageBitmap()
         }
     }.value

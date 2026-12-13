@@ -43,6 +43,7 @@ import {
   type BluetoothState,
 } from "@landrop/protocol";
 import { ChatList, type ChatKind, type ChatSummary } from "./chat-list";
+import { useInstallApp } from "./install-app";
 import { parseJson } from "./json-viewer";
 import { smallPreview } from "./thumb";
 import { ChatView, type OpenChat } from "./chat-view";
@@ -614,6 +615,8 @@ export default function LanDrop() {
   const [dragging, setDragging] = useState(false);
   /** The name dialog: "rename" from the avatar, "welcome" when a new device first joins. */
   const [renaming, setRenaming] = useState<"rename" | "welcome">();
+  // Once per visit in an Android browser whose computer serves the app.
+  const appOffer = useInstallApp({ offerOnOpen: true });
   /** Set for a brand-new device, whose guessed name the user should confirm once it has joined. */
   const askForName = useRef(false);
   const [inviting, setInviting] = useState(false);
@@ -1676,7 +1679,10 @@ export default function LanDrop() {
     .filter((p) => groupPicker !== "add" || !p.deviceIds.some((id) => openGroup?.members.includes(id)))
     .map((p) => ({ key: p.id, name: p.name, deviceIds: p.deviceIds, online: p.online, status: p.online ? "online" : formatLastSeen(p.lastSeen) }))
     .sort((a, b) => Number(b.online) - Number(a.online) || a.name.localeCompare(b.name));
+  // A phone that has the app, paired here, is listed once, as the app: not again as the browser it first joined with.
+  const appBrowsers = new Set(pairedDevices.flatMap((d) => (d.unpaired ? [] : (d.browsers ?? []))));
   const pickableDevices: PickableDevice[] = people
+    .filter((p) => !p.deviceIds.every((id) => appBrowsers.has(id)))
     .map((p) => ({ chatId: p.id, name: p.name, online: p.online, status: p.online ? "online" : formatLastSeen(p.lastSeen), deviceIds: p.deviceIds }))
     .sort((a, b) => a.name.localeCompare(b.name));
 
@@ -2479,7 +2485,9 @@ export default function LanDrop() {
           </div>
         )}
 
-        {renaming && (
+        {/* Opened in an Android browser, from the QR code say: the app is offered first, before naming this browser. */}
+        {appOffer.sheet}
+        {renaming && !appOffer.offering && (
           <RenameDialog
             current={(renaming === "welcome" && state.suggestedName) || (selfName ?? "")}
             welcome={renaming === "welcome"}

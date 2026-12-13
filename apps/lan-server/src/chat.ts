@@ -481,6 +481,18 @@ export class ChatStore {
     this.db.prepare("UPDATE devices SET platform = ?, address = ? WHERE id = ?").run(platform, address, id);
   }
 
+  /**
+   * Phone browsers last connected from one of these addresses since `since`. On a Wi-Fi an address is one device at a
+   * time, so they're on the phone that's at that address.
+   */
+  phoneBrowsersAt(addresses: string[], since: number): string[] {
+    if (!addresses.length) return [];
+    const rows = this.db
+      .prepare(`SELECT id FROM devices WHERE address IN (${addresses.map(() => "?").join(",")}) AND platform IN ('android', 'ios') AND last_seen >= ?`)
+      .all(...addresses, since) as { id: string }[];
+    return rows.map((r) => r.id);
+  }
+
   /** The machine of another device of this kind that connected from this address since `since`, if any. */
   machineAt(address: string, platform: GuestPlatform, exceptId: string, since: number): string | undefined {
     const row = this.db

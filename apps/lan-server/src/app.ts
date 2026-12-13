@@ -404,6 +404,16 @@ export async function buildApp({
     // Here: the photo it has now. Away: the one kept from when it was here.
     const avatarAt = here ? peer?.avatarAt : d.photoAt;
     const face = peer?.face ?? d.face;
+    // A paired phone's browser that joined here before the app was installed is the same phone: found at an address
+    // the app was reached at today, and seen there within the week.
+    const now = Date.now();
+    const browsers =
+      d.kind === "phone" && peer
+        ? store.phoneBrowsersAt(
+            peer.routes.filter((r) => (r.workedAt ?? r.seenAt) >= now - SAME_ADDRESS_MS).map((r) => new URL(r.url).hostname),
+            now - 7 * SAME_ADDRESS_MS,
+          )
+        : undefined;
     return {
       id: d.id,
       name: d.name,
@@ -417,6 +427,7 @@ export async function buildApp({
       pairEvents: paired!.contacts.pairEvents(d.id),
       securityCode: securityCode(paired!.contacts.identity().publicKey, d.publicKey),
       ...(d.kind && { kind: d.kind }),
+      ...(browsers?.length && { browsers }),
       ...(avatarAt && { avatarAt }),
       ...(face && { face }),
     };
