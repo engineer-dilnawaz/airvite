@@ -149,6 +149,7 @@ export function ChatView({
   onOpenFolder,
   onOpenFile,
   onShareAgain,
+  onWant,
   localPreviews,
   focusId,
   onFocused,
@@ -185,8 +186,12 @@ export function ChatView({
     streams: (file: File) => boolean;
     /** Too big to upload: it can only stream. */
     mustStream: (file: File) => boolean;
+    /** Off in the Wi-Fi Lounge, where every file stays on this LANDrop for the others to pull: no switch to show. */
+    canStream: boolean;
     /** Stream this one file, or upload it, whatever Settings says. */
     setStreams: (file: File, on: boolean) => void;
+    /** In the Wi-Fi Lounge: how long picked files stay offered to the other LANDrops. */
+    expiry?: { at: number; set: (at: number) => void };
     chooseFiles: (files: File[]) => void;
     /** What a folder picker returned: the folder's files with their paths. */
     pickFolder: (list: FileList) => void;
@@ -214,6 +219,8 @@ export function ChatView({
   onOpenFile: (message: Message) => void;
   /** Streams one of your files that went offline again. */
   onShareAgain: (message: Message) => void;
+  /** Fetches a Wi-Fi Lounge file from its sender's LANDrop: now, or the moment they're back. */
+  onWant: (message: Message) => void;
   /** Your own photos and videos, from this device, by message: shown while they upload. */
   localPreviews: Record<string, string>;
   /** A message to bring into view and flash, once it's here: one a notification or link points at. */
@@ -222,8 +229,8 @@ export function ChatView({
   onFocused: () => void;
   /** Opens the private chat with whoever sent a message. */
   onOpenSender: (deviceId: string) => void;
-  /** The ticks on one of your messages. */
-  receiptOf: (message: Message) => Receipt;
+  /** The ticks on one of your messages; none in the chat with yourself. */
+  receiptOf: (message: Message) => Receipt | undefined;
   onReply: (message: Message) => void;
   onLongPress: (message: Message) => void;
   /** Opens an album's view at one of its items. */
@@ -328,7 +335,7 @@ export function ChatView({
   const handlers = useRef<RowActions>(undefined!);
   const loadOlder = useRef<() => void>(undefined);
   useLayoutEffect(() => {
-    handlers.current = { onOpenMedia, onOpenFolder, onOpenFile, onShareAgain, onReply, onLongPress, onOpenSender, onToggle: (m) => selection?.onToggle(m), onOpenAlbum, onLongPressAlbum, onToggleMany: (ms) => selection?.onToggleMany(ms), showMessage };
+    handlers.current = { onOpenMedia, onOpenFolder, onOpenFile, onShareAgain, onWant, onReply, onLongPress, onOpenSender, onToggle: (m) => selection?.onToggle(m), onOpenAlbum, onLongPressAlbum, onToggleMany: (ms) => selection?.onToggleMany(ms), showMessage };
     loadOlder.current = () => {
       const top = messages[first];
       const el = top && document.getElementById(`message-${top.id}`);
@@ -342,6 +349,7 @@ export function ChatView({
     onOpenFolder: (m) => handlers.current.onOpenFolder(m),
     onOpenFile: (m) => handlers.current.onOpenFile(m),
     onShareAgain: (m) => handlers.current.onShareAgain(m),
+    onWant: (m) => handlers.current.onWant(m),
     onReply: (m) => handlers.current.onReply(m),
     onLongPress: (m) => handlers.current.onLongPress(m),
     onOpenSender: (id) => handlers.current.onOpenSender(id),
@@ -789,7 +797,7 @@ export function ChatView({
           {files.length > 0 && (
             // In line with the message box: the attach and send buttons' width in from either side.
             <div className="mx-12">
-              <PickedTray files={files} streams={composer.streams} mustStream={composer.mustStream} setStreams={composer.setStreams} removeFile={composer.removeFile} />
+              <PickedTray files={files} streams={composer.streams} mustStream={composer.mustStream} canStream={composer.canStream} setStreams={composer.setStreams} removeFile={composer.removeFile} expiry={composer.expiry} />
             </div>
           )}
           <div className="flex items-end gap-1.5">
@@ -1063,6 +1071,7 @@ interface RowActions {
   onOpenFolder: (message: Message) => void;
   onOpenFile: (message: Message) => void;
   onShareAgain: (message: Message) => void;
+  onWant: (message: Message) => void;
   onReply: (message: Message) => void;
   onLongPress: (message: Message) => void;
   onOpenSender: (deviceId: string) => void;
@@ -1134,6 +1143,7 @@ const MessageRow = memo(function MessageRow({
         onOpenFolder={() => actions.onOpenFolder(m)}
         onOpenFile={m.attachment && canOpenFile(m.attachment.name, m.attachment.mimeType) ? () => actions.onOpenFile(m) : undefined}
         onShareAgain={own && m.attachment?.status === "offline" && !m.attachment.folder ? () => actions.onShareAgain(m) : undefined}
+        onWant={m.attachment?.status === "remote" && !m.attachment.wanted ? () => actions.onWant(m) : undefined}
         onReply={() => actions.onReply(m)}
         onLongPress={() => {
           // iOS may already have started selecting under the finger; clear it before the menu opens.

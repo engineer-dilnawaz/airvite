@@ -1,17 +1,20 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import type { ClipCopy, SharedClip } from "@landrop/protocol";
 import { EmptyState } from "./empty-state";
 import type { CopiedHistory } from "./host-update";
 import { ClipboardSettingsSheet } from "./clipboard-settings";
 import {
   Avatar,
+  BackIcon,
   ChatsIcon,
   CloseIcon,
   CopyIcon,
   EyeIcon,
   FILLED_BUTTON,
+  FullScreenIcon,
   GridViewIcon,
   ICON_BUTTON,
   ListViewIcon,
@@ -22,7 +25,9 @@ import {
   Sheet,
   TEXT_BUTTON,
   TrashIcon,
+  TickIcon,
   copyText,
+  useEscape,
   formatDay,
   formatTime,
 } from "./ui";
@@ -323,6 +328,7 @@ export function ClipboardPanel({
                         key={c.id}
                         text={c.text}
                         meta={ago(c.at, now)}
+                        title="Copied"
                         onCopy={() => copy(c.text)}
                         copyOff={c.text === copying}
                         actions={
@@ -369,6 +375,7 @@ export function ClipboardPanel({
                         key={c.id}
                         text={c.text}
                         meta={`${c.deviceId === selfId ? "You" : nameOf(c.deviceId)} · ${ago(c.at, now)}`}
+                        title={c.deviceId === selfId ? "You shared" : `${nameOf(c.deviceId)} shared`}
                         onCopy={() => copy(c.text) && c.deviceId !== selfId && onCopiedShared(c.id)}
                         below={c.deviceId === selfId && <CopiedBy copies={c.copies ?? []} nameOf={nameOf} />}
                         copyOff={c.text === copying}
@@ -380,9 +387,16 @@ export function ClipboardPanel({
                               </button>
                             )}
                             {(c.deviceId === selfId || isHost) && (
-                              <button onClick={() => onUnshare(c.id)} className={SMALL_BUTTON} title="Remove it from every device">
-                                Stop sharing
-                              </button>
+                              // A grid card is too narrow for the words beside the icons: there it's an icon too.
+                              view === "grid" ? (
+                                <button onClick={() => onUnshare(c.id)} className={ROW_ICON} aria-label="Stop sharing" title="Stop sharing: remove it from every device">
+                                  <CloseIcon size={17} />
+                                </button>
+                              ) : (
+                                <button onClick={() => onUnshare(c.id)} className={`${SMALL_BUTTON} whitespace-nowrap`} title="Remove it from every device">
+                                  Stop sharing
+                                </button>
+                              )
                             )}
                           </>
                         }
@@ -419,6 +433,7 @@ function ClipRow({
   view,
   text,
   meta,
+  title,
   onCopy,
   copyOff,
   actions,
@@ -427,6 +442,8 @@ function ClipRow({
   view: View;
   text: string;
   meta: string;
+  /** What the full view is headed. */
+  title: string;
   onCopy: () => void;
   /** Just copied: off until its toast is gone, so repeated presses don't stack toasts. */
   copyOff: boolean;
@@ -434,6 +451,17 @@ function ClipRow({
   /** Under the time and actions: who copied your shared entry. */
   below?: React.ReactNode;
 }) {
+  // Cut short to a few lines: then a button opens all of it. Measured, so it follows the view and the window's width.
+  const textRef = useRef<HTMLSpanElement>(null);
+  const [clipped, setClipped] = useState(false);
+  const [full, setFull] = useState(false);
+  useEffect(() => {
+    const el = textRef.current;
+    if (!el) return;
+    const observer = new ResizeObserver(() => setClipped(el.scrollHeight > el.clientHeight + 1));
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [text, view]);
   return (
     <li
       className={
@@ -448,10 +476,17 @@ function ClipRow({
         title="Copy"
         className={`flex w-full items-start text-left active:opacity-70 disabled:active:opacity-100 ${view === "grid" ? "min-h-[100px] flex-1" : ""}`}
       >
-        <span className={`${view === "grid" ? "line-clamp-5" : "line-clamp-3"} whitespace-pre-wrap break-words text-[14.5px] leading-5`}>{text}</span>
+        <span ref={textRef} className={`${view === "grid" ? "line-clamp-5" : "line-clamp-3"} whitespace-pre-wrap break-words text-[14.5px] leading-5`}>{text}</span>
       </button>
-      <div className="mt-1.5 flex items-center gap-1">
-        <span className="min-w-0 flex-1 truncate text-[12px] text-muted">{meta}</span>
+      {/* A grid card is narrow: the time gets its own line, so the buttons never squeeze it away. */}
+      {view === "grid" && <p className="mt-1.5 truncate text-[12px] text-muted">{meta}</p>}
+      <div className={`flex items-center gap-1 ${view === "grid" ? "mt-0.5 justify-end" : "mt-1.5"}`}>
+        {view !== "grid" && <span className="min-w-0 flex-1 truncate text-[12px] text-muted">{meta}</span>}
+        {clipped && (
+          <button onClick={() => setFull(true)} className={ROW_ICON} aria-label="View in full" title="View in full">
+            <FullScreenIcon size={17} />
+          </button>
+        )}
         <button
           onClick={onCopy}
           disabled={copyOff}
@@ -464,7 +499,42 @@ function ClipRow({
         {actions}
       </div>
       {below}
+      {full && <ClipFull title={title} text={text} onCopy={onCopy} onClose={() => setFull(false)} />}
     </li>
+  );
+}
+
+/** An entry full screen, all of it, to read and select, with Copy. Escape or back closes it. */
+function ClipFull({ title, text, onCopy, onClose }: { title: string; text: string; onCopy: () => void; onClose: () => void }) {
+  const [copied, setCopied] = useState(false);
+  useEscape(onClose);
+  return createPortal(
+    <div role="dialog" aria-modal="true" aria-label={title} className="fixed inset-0 z-50 flex flex-col bg-panel text-foreground">
+      <header className="flex items-center gap-1 bg-bar px-2 pb-2 pt-[max(0.5rem,env(safe-area-inset-top))] md:px-6 md:pb-3 md:pt-3">
+        <button onClick={onClose} className="flex size-10 shrink-0 items-center justify-center rounded-full transition-colors hover:bg-hover" aria-label="Back to the clipboard" title="Back">
+          <BackIcon />
+        </button>
+        <div className="min-w-0 flex-1 px-1">
+          <p className="truncate text-[17px] font-medium">{title}</p>
+          <p className="truncate text-[13px] text-muted">{text.length.toLocaleString()} characters</p>
+        </div>
+        <button
+          onClick={() => {
+            onCopy();
+            setCopied(true);
+          }}
+          className="flex size-10 shrink-0 items-center justify-center rounded-full transition-colors hover:bg-hover"
+          aria-label={copied ? "Copied" : "Copy"}
+          title="Copy"
+        >
+          {copied ? <TickIcon /> : <CopyIcon size={20} />}
+        </button>
+      </header>
+      <div className="flex-1 overflow-y-auto">
+        <p className="mx-auto max-w-3xl whitespace-pre-wrap break-words px-5 py-5 text-[16px] leading-7 select-text [-webkit-user-select:text]">{text}</p>
+      </div>
+    </div>,
+    document.body,
   );
 }
 

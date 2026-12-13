@@ -177,11 +177,24 @@ class Node(private val context: Context, private val notify: Notifier) {
     )
     /** The Wi-Fi Lounge: the public channel this phone shares with every LANDrop on this Wi-Fi. */
     val lounge = Lounge(
-        store, scope,
+        context, store, scope,
         selfName = ::selfName,
         peers = { peers.here.value.values },
         onMessage = notify::loungeMessage,
+        moved = paired::moved,
     )
+    init {
+        // This phone's own Lounge files are offered once they're copied in.
+        paired.onLoungeFile = { lounge.offer(it) }
+        // Auto-clean: the Lounge keeps only as many days as it's set to, checked now and every hour.
+        scope.launch {
+            while (true) {
+                val days = store.setting("lounge_clean")?.toIntOrNull() ?: 0
+                if (days > 0) lounge.clean(System.currentTimeMillis() - days * 86_400_000L)
+                kotlinx.coroutines.delay(3_600_000)
+            }
+        }
+    }
     private val server = PeerServer(
         loop, pairing, paired, lounge,
         health = { challenge ->

@@ -26,11 +26,15 @@ export interface MenuItem {
   onSelect: () => void;
   icon?: React.ReactNode;
   danger?: boolean;
+  /** Up in the bar as an icon, as on Android, instead of in the ⋮ list. Needs an icon. */
+  inBar?: boolean;
 }
 
-/** Replaces the header while messages are picked: how many, Pin, and ⋮ for everything else. */
+/** Replaces the header while messages are picked: how many, Pin, Info and Forward, and ⋮ for everything else. */
 export function SelectionBar({ count, pin, menu, filters, onCancel }: SelectionActions & { count: number; onCancel: () => void }) {
   useEscape(onCancel);
+  const inBar = menu.filter((item) => item.inBar && item.icon);
+  const rest = menu.filter((item) => !inBar.includes(item));
   return (
     <header className="relative z-10 flex h-16 shrink-0 items-center gap-1 bg-bar px-2 pt-[env(safe-area-inset-top)] box-content md:box-border md:gap-2 md:px-4 md:pt-0">
       <button onClick={onCancel} className={`${ICON_BUTTON} text-foreground`} aria-label="Cancel selection">
@@ -50,7 +54,12 @@ export function SelectionBar({ count, pin, menu, filters, onCancel }: SelectionA
           <PinIcon size={22} />
         </button>
       )}
-      {menu.length > 0 && <DropdownMenu label="More actions" items={menu} />}
+      {inBar.map((item) => (
+        <button key={item.label} onClick={item.onSelect} aria-label={item.label} title={item.label} className={`${ICON_BUTTON} text-foreground`}>
+          {item.icon}
+        </button>
+      ))}
+      {rest.length > 0 && <DropdownMenu label="More actions" items={rest} />}
       {filters && filters.length > 0 && (
         // Floats over the messages under the bar, so starting to pick doesn't move them.
         <div role="toolbar" aria-label="Pick by kind" className="absolute inset-x-0 top-full flex gap-2 overflow-x-auto px-3 py-2 [scrollbar-width:none]">
@@ -91,14 +100,27 @@ export function ForwardSheet({ chats, count, onPick, onClose }: { chats: ChatSum
 
 /** Removing messages is for everyone and can't be undone, so it asks first. */
 /** Removing picked messages: for everyone in a chat, or (`forMe`, the Lounge) from this device's chat only. */
-export function ConfirmRemoveSheet({ count, forMe, onConfirm, onClose }: { count: number; forMe?: boolean; onConfirm: () => void; onClose: () => void }) {
+export function ConfirmRemoveSheet({
+  count,
+  forMe,
+  self,
+  onConfirm,
+  onClose,
+}: {
+  count: number;
+  forMe?: boolean;
+  /** In the chat with yourself: kept on this device only, so a plain delete. */
+  self?: boolean;
+  onConfirm: () => void;
+  onClose: () => void;
+}) {
   const what = count === 1 ? "this message" : `${count} messages`;
   return (
     <Sheet label="Remove messages" onClose={onClose}>
       <div className="px-6 pb-2 pt-2">
-        <h2 className="text-[17px] font-medium">{forMe ? `Delete ${what} for you?` : `Remove ${what} for everyone?`}</h2>
+        <h2 className="text-[17px] font-medium">{self ? `Delete ${what}?` : forMe ? `Delete ${what} for you?` : `Remove ${what} for everyone?`}</h2>
         <p className="mt-1 text-[14px] text-muted">
-          {forMe ? "The Lounge belongs to everyone on the Wi-Fi: they keep their copy." : "They disappear from every device in this chat."} This can&apos;t be undone.
+          {self ? "It's gone from this device." : forMe ? "The Lounge belongs to everyone on the Wi-Fi: they keep their copy." : "They disappear from every device in this chat."} This can&apos;t be undone.
         </p>
       </div>
       <div className="flex justify-end gap-2 px-4 pt-2">
@@ -106,7 +128,7 @@ export function ConfirmRemoveSheet({ count, forMe, onConfirm, onClose }: { count
           Cancel
         </button>
         <button onClick={onConfirm} className={`${FILLED_BUTTON} !bg-danger !text-panel`}>
-          {forMe ? "Delete" : "Remove"}
+          {self || forMe ? "Delete" : "Remove"}
         </button>
       </div>
     </Sheet>

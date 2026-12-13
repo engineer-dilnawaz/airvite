@@ -74,6 +74,8 @@ fun SettingsPage(node: Node, page: String, go: Go) {
     }
     Column(Modifier.fillMaxSize().background(colors.panel)) {
         Header(title, back = { go.back() })
+        // Appearance keeps its chat preview in sight while the choices under it scroll.
+        if (page == "appearance") AppearancePreview()
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).navigationBarsPadding().imePadding()) {
             when (page) {
                 "appearance" -> AppearancePage(node)

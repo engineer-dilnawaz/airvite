@@ -78,10 +78,16 @@ fun SelectionSheet(
     canRemove: Boolean,
     /** In the Lounge anyone may delete anything, for themselves alone. */
     forMe: Boolean = false,
+    /** The chat with yourself: kept on this phone only, so a plain delete. */
+    self: Boolean = false,
     hasText: Boolean,
     /** One of your own texts: its words can be changed. */
     canEdit: Boolean = false,
     onEdit: () -> Unit = {},
+    /** Your own Wi-Fi Lounge file, still offered: stop offering it. */
+    onStopSharing: (() -> Unit)? = null,
+    /** Your own Wi-Fi Lounge file, stopped or ended but still here: offer it again. */
+    onShareAgain: (() -> Unit)? = null,
     onDismiss: () -> Unit,
     onInfo: () -> Unit,
     onReply: () -> Unit,
@@ -93,10 +99,12 @@ fun SelectionSheet(
         if (full) SheetItem("Info", Ico.Info) { onDismiss(); onInfo() }
         if (canEdit) SheetItem("Edit", Ico.Edit) { onDismiss(); onEdit() }
         SheetItem("Reply", Ico.Reply) { onDismiss(); onReply() }
+        if (onStopSharing != null) SheetItem("Stop sharing", Ico.Close) { onDismiss(); onStopSharing() }
+        if (onShareAgain != null) SheetItem("Share again", Ico.Forward) { onDismiss(); onShareAgain() }
     }
     if (full) SheetItem("Forward", Ico.Forward) { onDismiss(); onForward() }
     if (hasText) SheetItem("Copy", Ico.Copy) { onDismiss(); onCopy() }
-    if (canRemove) SheetItem(if (forMe) "Delete for me" else "Remove for everyone", Ico.Trash, danger = true) { onDismiss(); onRemove() }
+    if (canRemove) SheetItem(if (self) "Delete" else if (forMe) "Delete for me" else "Remove for everyone", Ico.Trash, danger = true) { onDismiss(); onRemove() }
 }
 
 /** The + menu: what can be attached. */
@@ -153,6 +161,8 @@ fun MessageInfoSheet(m: Message, device: PairedDevice?, theyRead: Long, attach: 
         ChatBubble(
             m = m, theyRead = theyRead, first = true, last = true, pinned = false, picked = false, picking = false,
             highlighted = false, query = "", animate = false, onReply = {}, onPick = {}, onQuote = {}, failed = failed, attach = attach, copyable = false,
+            // No one on the other side (the chat with yourself, the Lounge): no ticks.
+            ticks = device != null,
         )
         Box(Modifier.matchParentSize().clickable(interactionSource = null, indication = null) {})
     }

@@ -40,26 +40,75 @@ import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import io.github.engineerdilnawaz.landrop.core.Message
 import io.github.engineerdilnawaz.landrop.core.Node
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
+import kotlinx.coroutines.delay
 
 // Appearance (theme, colour, text size, wallpaper) and Chats (typing, files, pairing): two settings pages.
 
 /**
- * Everything about how LANDrop looks on this phone, on one page: a live chat preview on top that changes as you pick,
- * then the theme, the accent colour, the text size and the chat wallpaper.
+ * The Appearance page's live chat preview, kept above the choices so it stays in sight: real chat bubbles on the chosen
+ * wallpaper, in the chosen theme, colour and size. They play in on arrival, and again whenever the theme, colour or
+ * size changes: the other person types, their message lands, then yours pop in one by one.
  */
+@Composable
+fun AppearancePreview() {
+    val look = LocalLook.current
+    val at = remember {
+        java.util.Calendar.getInstance().apply { set(java.util.Calendar.HOUR_OF_DAY, 9); set(java.util.Calendar.MINUTE, 41); set(java.util.Calendar.SECOND, 0) }.timeInMillis
+    }
+    val theirs = remember { Message("preview-1", "preview", "them", "Sam", at, "Did the photos come through? 📸", null, true) }
+    val first = remember { Message("preview-2", "preview", "self", "You", at + 60_000, "All of them, thanks!", null, true) }
+    val second = remember { Message("preview-3", "preview", "self", "You", at + 61_000, "See you at 5", null, true) }
+    var step by remember { mutableIntStateOf(0) }
+    LaunchedEffect(look.accent, look.textSize, look.theme) {
+        step = 0
+        delay(200); step = 1
+        delay(1000); step = 2
+        delay(450); step = 3
+        delay(350); step = 4
+    }
+    Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp).clip(squircle(28.dp)).background(colors.wall)) {
+        WallpaperPattern(look.wallpaper, Modifier.matchParentSize())
+        // Every bubble keeps its place while hidden, so the card never jumps as they arrive.
+        Column(Modifier.fillMaxWidth().padding(vertical = 10.dp)) {
+            Box {
+                Appear(step >= 2, TransformOrigin(0f, 1f)) { PreviewBubble(theirs, true, true, at) }
+                if (step == 1) TypingBubble(null, start = 12.dp)
+            }
+            Appear(step >= 3, TransformOrigin(1f, 1f)) { PreviewBubble(first, true, false, first.createdAt) }
+            Appear(step >= 4, TransformOrigin(1f, 1f)) { PreviewBubble(second, false, true, first.createdAt) }
+        }
+        // Only to look at: touches stop here.
+        Box(Modifier.matchParentSize().clickable(interactionSource = null, indication = null) {})
+    }
+}
+
+/** Pops its content in, from `origin`, once `shown`; until then it holds its place unseen. */
+@Composable
+private fun Appear(shown: Boolean, origin: TransformOrigin, content: @Composable () -> Unit) {
+    val v by animateFloatAsState(if (shown) 1f else 0f, if (shown) spring(0.55f, 380f) else snap(), label = "appear")
+    Box(Modifier.graphicsLayer { alpha = v.coerceIn(0f, 1f); scaleX = 0.6f + 0.4f * v; scaleY = 0.6f + 0.4f * v; transformOrigin = origin }) { content() }
+}
+
+/** A message in the preview, drawn by the chat's own bubble so it sits exactly as it does in a chat. */
+@Composable
+private fun PreviewBubble(m: Message, first: Boolean, last: Boolean, theyRead: Long) = ChatBubble(
+    m = m, theyRead = theyRead, first = first, last = last, pinned = false, picked = false, picking = false,
+    highlighted = false, query = "", animate = false, onReply = {}, onPick = {}, onQuote = {}, copyable = false,
+)
+
+/** Everything about how LANDrop looks on this phone, under the preview: the theme, the accent colour, the text size and the chat wallpaper. */
 @Composable
 fun AppearancePage(node: Node) {
     val look = LocalLook.current
-    // The preview: three bubbles on the chosen wallpaper, in the chosen theme, colour and size.
-    Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp).clip(squircle(28.dp)).background(colors.wall)) {
-        WallpaperPattern(look.wallpaper, Modifier.matchParentSize())
-        Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            PreviewBubble("Did the photos come through? 📸", "9:41 AM", mine = false, read = false)
-            PreviewBubble("All of them, thanks!", "9:42 AM", mine = true, read = true)
-            PreviewBubble("See you at 5", "9:42 AM", mine = true, read = false)
-        }
-    }
 
     CardSection("Theme", "System follows this device's light or dark setting.") {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -196,6 +245,17 @@ fun ChatsSettingsPage(node: Node) {
         else "Everything streams live from this phone: it opens at once, and leaves the chat when this phone goes offline.",
     ) { on -> node.save { setSwitch("upload_small", on) } }
 
+    // Auto-clean: how long this phone keeps the Wi-Fi Lounge's messages and files.
+    val clean = query(node, "0") { node.store.setting("lounge_clean") ?: "0" }
+    CardSection("Clean up the Wi-Fi Lounge", "Messages and files said there go from this phone after this long. Everyone else keeps their own copy.") {
+        Segmented(listOf("0" to "Never", "1" to "1 day", "7" to "7 days", "30" to "30 days"), clean, Modifier.fillMaxWidth()) { days ->
+            node.save {
+                store.setSetting("lounge_clean", days)
+                days.toInt().takeIf { it > 0 }?.let { lounge.clean(System.currentTimeMillis() - it * 86_400_000L) }
+            }
+        }
+    }
+
     // Hidden for now: pairing always just asks (Pairing.start). Restore this to let people choose a code again.
     // PairModeChoice(node)
 }
@@ -257,28 +317,6 @@ private fun PairChoice(icon: ImageVector, title: String, hint: String, on: Boole
         Text(title, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = if (on) colors.chipOnInk else colors.foreground)
         Spacer(Modifier.height(2.dp))
         Text(hint, fontSize = 12.5.sp, lineHeight = 17.sp, color = colors.muted)
-    }
-}
-
-@Composable
-private fun PreviewBubble(text: String, time: String, mine: Boolean, read: Boolean) {
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = if (mine) Arrangement.End else Arrangement.Start) {
-        Row(
-            Modifier.widthIn(max = 260.dp).clip(Squircle(20.dp, 20.dp, if (mine) 4.dp else 20.dp, if (mine) 20.dp else 4.dp))
-                .background(if (mine) colors.bubbleOut else colors.bubbleIn).padding(start = 12.dp, end = 10.dp, top = 7.dp, bottom = 6.dp),
-            verticalAlignment = Alignment.Bottom,
-        ) {
-            Text(text, style = chatText, color = if (mine) colors.bubbleOutInk else colors.foreground, modifier = Modifier.weight(1f, fill = false))
-            Spacer(Modifier.width(8.dp))
-            Text(time, fontSize = 11.sp, color = if (mine) colors.bubbleOutInk else colors.muted.copy(alpha = 0.7f))
-            if (mine) {
-                Spacer(Modifier.width(3.dp))
-                Icon(
-                    if (read) Ico.Ticks else Ico.Tick, null, Modifier.size(15.dp),
-                    tint = if (read) colors.tickOnBubble else colors.bubbleOutInk,
-                )
-            }
-        }
     }
 }
 

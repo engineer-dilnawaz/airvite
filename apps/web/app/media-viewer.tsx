@@ -4,7 +4,8 @@ import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { VideoPlayer } from "./video-player";
 import { StreamInfo } from "./stream-info";
-import { BackIcon, CloseIcon, PlayIcon, SaveIcon, TrashIcon, useEscape } from "./ui";
+import { BackIcon, CloseIcon, CopyIcon, PlayIcon, SaveIcon, TickIcon, TrashIcon, useEscape } from "./ui";
+import { canCopyPictures, copyPicture } from "./copy-picture";
 
 const MAX_ZOOM = 4;
 const DOUBLE_TAP_ZOOM = 2.5;
@@ -225,6 +226,7 @@ export function MediaViewer({
           </p>
         </div>
         {current.live && <StreamInfo key={current.id} name={a.name} own={current.live.own} senderName={current.live.senderName} look="header" />}
+        {!isVideo && <CopyPictureButton key={current.id} url={download ?? current.src} />}
         {download && (
           <a href={download} download={a.name} className={BUTTON} aria-label={`Save ${a.name}`} title="Save">
             <SaveIcon size={22} />
@@ -317,6 +319,33 @@ export function MediaViewer({
 }
 
 /** Runs `run` on Escape while it's shown, before anything shown earlier. */
+/** Copies the photo on screen, where the browser allows it (only over localhost or https), as the chat's own button does. */
+function CopyPictureButton({ url }: { url: string }) {
+  const [copies, setCopies] = useState(false);
+  const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    canCopyPictures().then(setCopies);
+  }, []);
+  if (!copies) return null;
+  return (
+    <button
+      onClick={() => {
+        // The fetch and re-encode stay inside the click: a browser only accepts a copy the person just asked for.
+        copyPicture(url).then((ok) => {
+          if (!ok) return;
+          setCopied(true);
+          setTimeout(() => setCopied(false), 1500);
+        });
+      }}
+      className={BUTTON}
+      aria-label={copied ? "Copied" : "Copy picture"}
+      title={copied ? "Copied" : "Copy picture"}
+    >
+      {copied ? <TickIcon /> : <CopyIcon size={22} />}
+    </button>
+  );
+}
+
 function OnEscape({ run }: { run: () => void }) {
   useEscape(run);
   return null;

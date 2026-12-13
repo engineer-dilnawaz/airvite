@@ -1,12 +1,15 @@
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { createReadStream, createWriteStream, existsSync, mkdirSync } from "node:fs";
-import { copyFile, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
-import { Transform, type Readable } from "node:stream";
+import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import {
   GROUP_CHAT_ID,
+  LOUNGE_FILE_DEFAULT_MS,
+  LOUNGE_FILE_MAX_MS,
+  routes,
   MAX_AVATAR_BYTES,
   MAX_GROUP_MEMBERS,
   MAX_NOTIFICATIONS,
@@ -207,6 +210,11 @@ interface MessageRow {
   deleted: number | null;
   removed_by: string | null;
   edited_at: number | null;
+  att_expires_at: number | null;
+  lounge_holder: string | null;
+  lounge_sha256: string | null;
+  att_wanted: number | null;
+  lounge_stopped: number | null;
 }
 
 interface Upload {
@@ -305,6 +313,14 @@ const ADDED_COLUMNS = [
   "removed_by TEXT",
   // Its sender changed what it says, last at this time.
   "edited_at INTEGER",
+  // A Wi-Fi Lounge file: when its sender stops offering it.
+  "att_expires_at INTEGER",
+  // A Lounge file kept on another LANDrop (that LANDrop's id), its checksum as announced, whether someone here asked
+  // for it, and whether its sender stopped sharing it. Unset for files kept here.
+  "lounge_holder TEXT",
+  "lounge_sha256 TEXT",
+  "att_wanted INTEGER",
+  "lounge_stopped INTEGER",
 ];
 
 /** The kinds of device counted in the anonymous usage totals. */
@@ -779,10 +795,17 @@ export class ChatStore {
   createAttachment(
     sender: Device,
     chatId: string,
-    { live, folder, ...file }: Omit<Attachment, "status" | "sha256" | "folder"> & { live: boolean; folder?: { files: FolderFile[] } },
+    { live, folder, expiresAt, ...file }: Omit<Attachment, "status" | "sha256" | "folder" | "expiresAt"> & {
+      live: boolean;
+      folder?: { files: FolderFile[] };
+      expiresAt?: number;
+    },
     replyToId?: string,
   ): Message {
     this.assertCanPost(chatId, sender.id);
+    // Only the Lounge's files are offered to other LANDrops, so only they end: by default a day from now, at most 30.
+    const now = this.clock();
+    const ends = chatId === GROUP_CHAT_ID && !folder ? Math.min(Math.max(expiresAt ?? now + LOUNGE_FILE_DEFAULT_MS, now + 60_000), now + LOUNGE_FILE_MAX_MS) : undefined;
     const message: Message = {
       id: randomUUID(),
       chatId,
@@ -798,10 +821,11 @@ export class ChatStore {
             folder: { files: folder.files.length },
             status: live ? "live" : "uploading",
           }
-        : { ...file, status: live ? "live" : "uploading" },
+        : { ...file, status: live ? "live" : "uploading", ...(ends && { expiresAt: ends }) },
       ...this.replyTo(replyToId, chatId),
     };
     this.insert(message);
+    if (ends) this.db.prepare("UPDATE messages SET att_expires_at = ? WHERE id = ?").run(ends, message.id);
     if (folder) this.db.prepare("INSERT INTO folder_lists (message_id, files) VALUES (?, ?)").run(message.id, JSON.stringify(folder.files));
     this.broadcast({ type: "message:created", message }, chatId);
     return message;
@@ -953,15 +977,169 @@ export class ChatStore {
     return this.get(id)?.chatId === GROUP_CHAT_ID;
   }
 
-  /** The Lounge texts kept here since `since`, the newest 200, oldest first: for another LANDrop catching up. */
-  loungeSince(since: number): LoungeMessage[] {
+  /**
+   * The Lounge kept here since `since`, the newest 200, oldest first: for another LANDrop catching up. Its files' cards
+   * only for a LANDrop that knows them (`files`), so an older one still gets the words. `holder` is this LANDrop's id.
+   */
+  loungeSince(since: number, holder: string, files: boolean): LoungeMessage[] {
     const rows = this.db
       .prepare(
-        `SELECT * FROM (SELECT * FROM messages WHERE chat_id = ? AND text IS NOT NULL AND deleted IS NULL AND created_at > ?
+        `SELECT * FROM (SELECT * FROM messages WHERE chat_id = ? AND (text IS NOT NULL OR att_name IS NOT NULL) AND deleted IS NULL AND created_at > ?
          ORDER BY created_at DESC LIMIT 200) ORDER BY created_at`,
       )
       .all(GROUP_CHAT_ID, since) as unknown as MessageRow[];
-    return rows.map(toMessage).map(loungeMessageOf);
+    return rows.map((row) => loungeOf(row, holder)).filter((m): m is LoungeMessage => !!m && (files || !m.file));
+  }
+
+  /** A Lounge message as it goes to other LANDrops, or undefined if it can't go (yet): see loungeOf. */
+  loungeMessage(id: string, holder: string): LoungeMessage | undefined {
+    const row = this.db.prepare("SELECT * FROM messages WHERE id = ? AND chat_id = ?").get(id, GROUP_CHAT_ID) as unknown as MessageRow | undefined;
+    return row && loungeOf(row, holder);
+  }
+
+  /** One of this LANDrop's own Lounge files that another LANDrop may fetch now: offered, not stopped, not ended. */
+  loungeServable(id: string): Attachment {
+    const row = this.db.prepare("SELECT * FROM messages WHERE id = ? AND chat_id = ? AND deleted IS NULL").get(id, GROUP_CHAT_ID) as unknown as MessageRow | undefined;
+    const attachment = row && row.lounge_holder === null ? toMessage(row).attachment : undefined;
+    if (!attachment || attachment.folder) throw new HttpError(404, "No such file");
+    // One shared before files had an end ends a day after it was sent.
+    if (attachment.stopped || (attachment.expiresAt ?? row!.created_at + LOUNGE_FILE_DEFAULT_MS) <= Date.now()) throw new HttpError(410, "No longer shared");
+    if (!isAvailable(attachment)) throw new HttpError(409, "Not here yet");
+    return attachment;
+  }
+
+  /** Its sender stops sharing their Lounge file: no other LANDrop can fetch it from now on. */
+  stopSharing(id: string, deviceId: string): Message {
+    const message = this.get(id);
+    if (!message?.attachment || message.chatId !== GROUP_CHAT_ID) throw new HttpError(404, "Attachment not found");
+    if (message.senderId !== deviceId) throw new HttpError(403, "Only its sender can stop sharing it");
+    this.db.prepare("UPDATE messages SET lounge_stopped = 1 WHERE id = ?").run(id);
+    return this.emitUpdated(id);
+  }
+
+  /**
+   * Its sender shares their Lounge file again, after stopping it or once it ended, until `expiresAt` (a day by default):
+   * the others can fetch it once more. Only while it's still here.
+   */
+  shareAgain(id: string, deviceId: string, expiresAt?: number): Message {
+    const message = this.get(id);
+    if (!message?.attachment || message.chatId !== GROUP_CHAT_ID || message.attachment.folder) throw new HttpError(404, "Attachment not found");
+    if (message.senderId !== deviceId) throw new HttpError(403, "Only its sender can share it");
+    if (message.attachment.status !== "ready") throw new HttpError(409, "It isn't on this LANDrop any more");
+    const now = Date.now();
+    const ends = Math.min(Math.max(expiresAt ?? now + LOUNGE_FILE_DEFAULT_MS, now + 60_000), now + LOUNGE_FILE_MAX_MS);
+    this.db.prepare("UPDATE messages SET lounge_stopped = NULL, att_expires_at = ? WHERE id = ?").run(ends, id);
+    return this.emitUpdated(id);
+  }
+
+  /** Someone here asks for a Lounge file kept on another LANDrop: it's fetched now, or the moment its sender is back. */
+  want(id: string, deviceId: string): { message: Message; holder: string } {
+    const row = this.db.prepare("SELECT * FROM messages WHERE id = ?").get(id) as unknown as MessageRow | undefined;
+    if (!row || !this.canSee(row.chat_id, deviceId) || row.lounge_holder === null || row.deleted) throw new HttpError(404, "Attachment not found");
+    const message = toMessage(row);
+    const a = message.attachment!;
+    if (a.status !== "ready" && (a.stopped || (a.expiresAt ?? Infinity) <= Date.now())) throw new HttpError(410, "No longer shared");
+    if (a.status !== "remote") return { message, holder: row.lounge_holder };
+    if (!a.wanted) {
+      this.db.prepare("UPDATE messages SET att_wanted = 1 WHERE id = ?").run(id);
+      return { message: this.emitUpdated(id), holder: row.lounge_holder };
+    }
+    return { message, holder: row.lounge_holder };
+  }
+
+  /** Lounge files someone here asked for that are kept on `holder`: fetched once it's back. */
+  wantedFrom(holder: string): string[] {
+    const rows = this.db
+      .prepare("SELECT id FROM messages WHERE lounge_holder = ? AND att_status = 'remote' AND att_wanted = 1 AND deleted IS NULL AND lounge_stopped IS NULL")
+      .all(holder) as { id: string }[];
+    return rows.map((r) => r.id);
+  }
+
+  private readonly pulls = new Map<string, AbortController>();
+
+  /**
+   * Fetches a wanted Lounge file from the LANDrop at `url` that holds it, from where an earlier try stopped. It shows
+   * as coming, with its progress, then ready; kept only if it matches the checksum its card gave. Cut short, it waits
+   * for its sender again; refused (stopped or ended), it shows as no longer shared.
+   */
+  async pullLounge(id: string, url: string): Promise<void> {
+    if (this.pulls.has(id)) return;
+    const row = this.db.prepare("SELECT * FROM messages WHERE id = ?").get(id) as unknown as MessageRow | undefined;
+    if (!row || row.att_status !== "remote" || !row.att_wanted || row.deleted || row.lounge_stopped) return;
+    const size = row.att_size!;
+    const controller = new AbortController();
+    this.pulls.set(id, controller);
+    const part = `${this.filePath(id)}.part`;
+    let start = (await stat(part).catch(() => undefined))?.size ?? 0;
+    if (start > size) start = 0;
+    this.setStatus(id, "uploading");
+    const upload: Upload = { chatId: row.chat_id, controller, progress: { lastAt: performance.now(), lastBytes: start } };
+    try {
+      const res = await fetch(url + routes.loungeFile(id), {
+        headers: start > 0 ? { range: `bytes=${start}-` } : {},
+        signal: AbortSignal.any([controller.signal, AbortSignal.timeout(24 * 3_600_000)]),
+      });
+      if (res.status === 404 || res.status === 410) {
+        await rm(part, { force: true });
+        this.db.prepare("UPDATE messages SET att_status = 'failed', lounge_stopped = 1, att_wanted = NULL WHERE id = ?").run(id);
+        this.emitUpdated(id);
+        return;
+      }
+      if (!res.ok || !res.body) throw new Error(`status ${res.status}`);
+      // Asked for the rest but sent it all: start over.
+      if (start > 0 && res.status !== 206) start = 0;
+      let received = start;
+      const meter = new Transform({
+        transform: (chunk: Buffer, _encoding, callback) => {
+          received += chunk.length;
+          if (received > size) return callback(new Error("More than its card said"));
+          this.reportProgress(id, upload, received);
+          callback(null, chunk);
+        },
+      });
+      await pipeline(Readable.fromWeb(res.body as import("node:stream/web").ReadableStream), meter, createWriteStream(part, { flags: start > 0 ? "a" : "w" }), {
+        signal: controller.signal,
+      });
+      if (received !== size) throw new Error("Cut short");
+      const hash = createHash("sha256");
+      await pipeline(createReadStream(part), hash);
+      const sha256 = hash.digest("hex");
+      if (row.lounge_sha256 && sha256 !== row.lounge_sha256) {
+        // Not what was shared: never kept. Asked for again, it starts from the beginning.
+        await rm(part, { force: true });
+        throw new Error("Checksum mismatch");
+      }
+      await rename(part, this.filePath(id));
+      this.db.prepare("UPDATE messages SET att_status = 'ready', att_sha256 = ?, att_wanted = NULL WHERE id = ? AND att_status = 'uploading'").run(sha256, id);
+      this.emitUpdated(id);
+    } catch {
+      // Gone mid-way, or not there after all: it waits for its sender, and carries on from here when they're back.
+      if (this.get(id)?.attachment?.status === "uploading") this.setStatus(id, "remote");
+    } finally {
+      this.pulls.delete(id);
+    }
+  }
+
+  private setStatus(id: string, status: AttachmentStatus): void {
+    this.db.prepare("UPDATE messages SET att_status = ? WHERE id = ?").run(status, id);
+    this.emitUpdated(id);
+  }
+
+  /**
+   * Auto-clean: forgets the Lounge's messages, and their files, from before `before`. The Lounge belongs to no one, so
+   * this LANDrop keeps only what it's set to.
+   */
+  async cleanLounge(before: number): Promise<void> {
+    const rows = this.db.prepare("SELECT id FROM messages WHERE chat_id = ? AND created_at < ?").all(GROUP_CHAT_ID, before) as { id: string }[];
+    for (const { id } of rows) {
+      this.pulls.get(id)?.abort();
+      this.uploads.get(id)?.controller.abort();
+      this.db.prepare("DELETE FROM message_hides WHERE message_id = ?").run(id);
+      this.db.prepare("DELETE FROM messages WHERE id = ?").run(id);
+      await rm(this.filePath(id), { force: true });
+      await rm(`${this.filePath(id)}.part`, { force: true });
+      this.broadcast({ type: "message:deleted", messageId: id, chatId: GROUP_CHAT_ID }, GROUP_CHAT_ID);
+    }
   }
 
   /**
@@ -971,9 +1149,46 @@ export class ChatStore {
   receiveLounge(m: LoungeMessage): Message | undefined {
     if (this.hasDevice(m.senderId)) return undefined;
     const kept = this.get(m.id);
+    if (kept && m.file) {
+      const a = kept.attachment;
+      if (kept.senderId !== m.senderId || !a || a.status === "ready") return undefined;
+      // Shared again, or for longer: one not here yet can be fetched once more, until its new end.
+      if (!m.stopped) {
+        if (!a.stopped && a.expiresAt === m.file.expiresAt) return undefined;
+        this.db
+          .prepare("UPDATE messages SET att_status = 'remote', lounge_stopped = NULL, att_expires_at = ? WHERE id = ?")
+          .run(m.file.expiresAt ?? null, m.id);
+        return this.emitUpdated(m.id);
+      }
+      // Its sender stopped sharing it: one not fetched yet never will be. One already here stays.
+      if (a.stopped) return undefined;
+      this.pulls.get(m.id)?.abort();
+      this.db.prepare("UPDATE messages SET att_status = 'failed', lounge_stopped = 1, att_wanted = NULL WHERE id = ?").run(m.id);
+      void rm(`${this.filePath(m.id)}.part`, { force: true });
+      return this.emitUpdated(m.id);
+    }
+    if (m.file) {
+      if (m.stopped) return undefined;
+      const message: Message = {
+        id: m.id,
+        chatId: GROUP_CHAT_ID,
+        senderId: m.senderId,
+        senderName: m.senderName,
+        createdAt: Math.min(m.createdAt, this.clock()),
+        attachment: { name: m.file.name, size: m.file.size, mimeType: m.file.mimeType || "application/octet-stream", status: "remote" },
+        ...(m.replyTo && { replyTo: m.replyTo }),
+      };
+      this.insert(message);
+      this.db
+        .prepare("UPDATE messages SET lounge_holder = ?, lounge_sha256 = ?, att_expires_at = ? WHERE id = ?")
+        .run(m.file.holder, m.file.sha256 ?? null, m.file.expiresAt ?? null, m.id);
+      const stored = this.get(m.id)!;
+      this.broadcast({ type: "message:created", message: stored }, GROUP_CHAT_ID);
+      return stored;
+    }
     if (kept) {
       // Already here: newer words from the same sender replace the old ones. Anyone else's say is ignored.
-      if (!m.editedAt || kept.senderId !== m.senderId || kept.deleted || kept.chatId !== GROUP_CHAT_ID || (kept.editedAt ?? 0) >= m.editedAt) return undefined;
+      if (!m.text || !m.editedAt || kept.senderId !== m.senderId || kept.deleted || kept.chatId !== GROUP_CHAT_ID || (kept.editedAt ?? 0) >= m.editedAt) return undefined;
       return this.setText(kept, m.text, Math.min(m.editedAt, this.clock()));
     }
     const message: Message = {
@@ -983,7 +1198,7 @@ export class ChatStore {
       senderName: m.senderName,
       // Never in the future, whatever its clock says, so it can't sit below everything said after it.
       createdAt: Math.min(m.createdAt, this.clock()),
-      text: m.text,
+      text: m.text!,
       ...(m.replyTo && { replyTo: m.replyTo }),
     };
     this.insert(message);
@@ -1331,6 +1546,8 @@ export class ChatStore {
 
   /** Uploads can't survive a restart: mark them failed and drop partial files. */
   private async failInterruptedUploads(): Promise<void> {
+    // A Lounge file being fetched picks up where it stopped, once its sender is found again.
+    this.db.exec("UPDATE messages SET att_status = 'remote' WHERE att_status = 'uploading' AND lounge_holder IS NOT NULL");
     const rows = this.db.prepare("SELECT id FROM messages WHERE att_status = 'uploading'").all() as { id: string }[];
     this.db.exec("UPDATE messages SET att_status = 'failed' WHERE att_status = 'uploading'");
     await Promise.all(rows.map((r) => rm(this.filePath(r.id), { force: true })));
@@ -1404,6 +1621,9 @@ function toMessage(row: MessageRow): Message {
         status: row.att_status!,
         ...(row.att_sha256 !== null && { sha256: row.att_sha256 }),
         ...(row.att_folder_files !== null && { folder: { files: row.att_folder_files } }),
+        ...(row.att_expires_at !== null && { expiresAt: row.att_expires_at }),
+        ...(row.att_wanted && { wanted: true as const }),
+        ...(row.lounge_stopped && { stopped: true as const }),
       },
     }),
     ...(row.reply_to_id !== null && {
@@ -1427,15 +1647,32 @@ export function imageType(data: Buffer): string | undefined {
   return undefined;
 }
 
-/** A Lounge message as it goes to other LANDrops: its words and whom it answers, nothing of this computer's. */
-export function loungeMessageOf(m: Message): LoungeMessage {
-  return {
+/**
+ * A Lounge message as it goes to other LANDrops: its words and whom it answers, or its file's card, nothing of this
+ * computer's. A file goes once it can be fetched (sent in full, or streaming from its sender), never a folder; the card
+ * of one kept on another LANDrop names that one, and this LANDrop's own files name `holder`, its id.
+ */
+function loungeOf(row: MessageRow, holder: string): LoungeMessage | undefined {
+  const m = toMessage(row);
+  if (m.deleted) return undefined;
+  const base = {
     id: m.id,
     senderId: m.senderId,
     senderName: m.senderName,
     createdAt: m.createdAt,
-    text: m.text!,
     ...(m.replyTo && { replyTo: { ...m.replyTo, preview: m.replyTo.preview.slice(0, 200) } }),
-    ...(m.editedAt && { editedAt: m.editedAt }),
+  };
+  const a = m.attachment;
+  if (!a) return m.text ? { ...base, text: m.text, ...(m.editedAt && { editedAt: m.editedAt }) } : undefined;
+  if (a.folder) return undefined;
+  const own = row.lounge_holder === null;
+  if (own && a.status !== "ready" && a.status !== "live" && !a.stopped) return undefined;
+  const sha256 = own ? row.att_sha256 : row.lounge_sha256;
+  // One shared before files had an end ends a day after it was sent.
+  const expiresAt = a.expiresAt ?? (own ? m.createdAt + LOUNGE_FILE_DEFAULT_MS : undefined);
+  return {
+    ...base,
+    file: { name: a.name, size: a.size, mimeType: a.mimeType, holder: row.lounge_holder ?? holder, ...(sha256 && { sha256 }), ...(expiresAt && { expiresAt }) },
+    ...(a.stopped && { stopped: true as const }),
   };
 }

@@ -15,6 +15,7 @@ import {
   GROUP_CHAT_ID,
   CreateGroupRequestSchema,
   CreateMessageRequestSchema,
+  LoungeShareRequestSchema,
   ForwardMessageRequestSchema,
   HISTORY_LIMIT,
   MAX_AVATAR_BYTES,
@@ -61,7 +62,7 @@ import {
   type NetworkDevice,
   type ServerEvent,
 } from "@landrop/protocol";
-import { ChatStore, HttpError, imageType, loungeMessageOf, platformOf, type GuestPlatform, type StorageProblem } from "./chat.js";
+import { ChatStore, HttpError, imageType, platformOf, type GuestPlatform, type StorageProblem } from "./chat.js";
 export type { StorageProblem } from "./chat.js";
 import { LiveFiles, type TabKey } from "./live.js";
 import { hardwareAddressOf, inSubnet, neighboursReadable as hostNeighboursReadable, routerAddress, scanNetwork as scanHostNetwork, type ScannedDevice } from "./network.js";
@@ -594,9 +595,18 @@ export async function buildApp({
       }),
     };
   });
+  const pairedSettings = () => ({ pairedHistory: paired!.contacts.pairedHistory(), pairMode: paired!.contacts.pairMode(), loungeClean: paired!.contacts.loungeClean() });
+  /** Auto-clean: the Lounge keeps only as many days as it's set to, checked now and every hour. */
+  const cleanLounge = () => {
+    const days = paired?.contacts.loungeClean() ?? 0;
+    if (days) void store.cleanLounge(Date.now() - days * 86_400_000);
+  };
+  cleanLounge();
+  const loungeSweep = setInterval(cleanLounge, 3_600_000);
+  app.addHook("onClose", async () => clearInterval(loungeSweep));
   app.get(routes.pairedSettings, async (request) => {
     windowSession(request);
-    return { pairedHistory: paired!.contacts.pairedHistory(), pairMode: paired!.contacts.pairMode() };
+    return pairedSettings();
   });
   app.post(routes.bluetoothOn, async (request): Promise<BluetoothOnResponse> => {
     windowSession(request);
@@ -608,10 +618,14 @@ export async function buildApp({
   });
   app.put(routes.pairedSettings, async (request) => {
     windowSession(request);
-    const { pairedHistory, pairMode } = parse(PairedSettingsSchema.partial(), request.body);
+    const { pairedHistory, pairMode, loungeClean } = parse(PairedSettingsSchema.partial(), request.body);
     if (pairedHistory) paired!.contacts.setPairedHistory(pairedHistory);
     if (pairMode) paired!.contacts.setPairMode(pairMode);
-    return { pairedHistory: paired!.contacts.pairedHistory(), pairMode: paired!.contacts.pairMode() };
+    if (loungeClean !== undefined) {
+      paired!.contacts.setLoungeClean(loungeClean);
+      cleanLounge();
+    }
+    return pairedSettings();
   });
 
   /** The window's session for a paired chat's route; guests get 403. */
@@ -641,7 +655,11 @@ export async function buildApp({
     tellWindow({ type: "network:changed" });
     const wasHere = was?.state === "here";
     const back = here && (!wasHere || was?.url !== now.url);
-    if (back && now.url) void catchUpLounge(now.url);
+    if (back && now.url) {
+      void catchUpLounge(now.url);
+      // Lounge files someone here asked for while it was away: they come now, from where they stopped.
+      for (const fileId of store.wantedFrom(id)) void store.pullLounge(fileId, now.url);
+    }
     // Bonjour still lists one that left without a goodbye: back just as it was, it would announce nothing new.
     if (wasHere && !here) paired!.discovery.forget(id);
     const found = paired!.contacts.byId(id);
@@ -1054,18 +1072,27 @@ export async function buildApp({
   function loungePeers() {
     return peers?.hereNow() ?? [];
   }
-  /** LANDrops that can't be reached back follow the Lounge here instead: each is sent what this one learns. */
-  const loungeFollowers = new Set<(m: LoungeMessage) => void>();
+  /** This LANDrop's id, which its own Lounge files' cards name as where to fetch them. */
+  const loungeId = () => paired?.contacts.identity().id ?? "";
+  /**
+   * LANDrops that can't be reached back follow the Lounge here instead: each is sent what this one learns. Files'
+   * cards only to those that said they know them.
+   */
+  const loungeFollowers = new Set<{ files: boolean; send: (m: LoungeMessage) => void }>();
   /** A Lounge message learned here, to everyone following this LANDrop. */
-  function toFollowers(message: Message) {
-    const m = loungeMessageOf(message);
-    for (const send of loungeFollowers) send(m);
+  function toFollowers(m: LoungeMessage) {
+    for (const f of loungeFollowers) if (f.files || !m.file) f.send(m);
   }
-  /** A text said in the Lounge here goes to every other LANDrop found on this Wi-Fi, which keeps its own copy. */
+  /**
+   * Something said in the Lounge here goes to every other LANDrop found on this Wi-Fi, which keeps its own copy: words,
+   * or a file's card once the file can be fetched.
+   */
   function toLounge(message: Message) {
-    if (message.chatId !== GROUP_CHAT_ID || !message.text || message.attachment) return;
-    toFollowers(message);
-    const body = JSON.stringify({ messages: [loungeMessageOf(message)] });
+    if (message.chatId !== GROUP_CHAT_ID) return;
+    const m = store.loungeMessage(message.id, loungeId());
+    if (!m) return;
+    toFollowers(m);
+    const body = JSON.stringify({ messages: [m] });
     for (const d of loungePeers()) {
       void fetch(d.url + routes.lounge, { method: "POST", headers: { "content-type": "application/json" }, body, signal: AbortSignal.timeout(5000) }).catch(() => {});
     }
@@ -1079,14 +1106,15 @@ export async function buildApp({
       // An edit isn't news to be told of again.
       if (!known) tellHostOf({ message }, false);
       // On to whoever follows this LANDrop: they may not have been handed it themselves.
-      toFollowers(message);
+      const card = store.loungeMessage(message.id, loungeId());
+      if (card) toFollowers(card);
     }
   }
   /** Catches up on what a LANDrop just found kept in the Lounge while this one wasn't there to hear it. */
   // Declared, not assigned, so a LANDrop heard while the app is still being built can already be caught up with.
   async function catchUpLounge(url: string) {
     try {
-      const res = await fetch(`${url}${routes.lounge}?since=${Date.now() - LOUNGE_CATCH_UP_MS}`, { signal: AbortSignal.timeout(10_000) });
+      const res = await fetch(`${url}${routes.lounge}?since=${Date.now() - LOUNGE_CATCH_UP_MS}&files=1`, { signal: AbortSignal.timeout(10_000) });
       if (res.ok) fromLounge(parse(LoungeMessagesSchema, await res.json()).messages);
     } catch {
       // Not there after all, or not a LANDrop that has the Lounge yet: it hands over what's said from now on.
@@ -1098,11 +1126,11 @@ export async function buildApp({
     return reply.code(204).send();
   });
   // A LANDrop that can't be reached back follows the Lounge here: everything this one learns, as it happens.
-  app.get(routes.loungeLive, async (request, reply) => {
+  app.get<{ Querystring: { files?: string } }>(routes.loungeLive, async (request, reply) => {
     reply.hijack();
     reply.raw.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive" });
     reply.raw.write(": following\n\n");
-    const send = (m: LoungeMessage) => reply.raw.write(`data: ${JSON.stringify(m)}\n\n`);
+    const send = { files: !!request.query.files, send: (m: LoungeMessage) => reply.raw.write(`data: ${JSON.stringify(m)}\n\n`) };
     loungeFollowers.add(send);
     // A quiet Lounge still says something now and then, so a connection nothing passes through isn't dropped.
     const beat = setInterval(() => reply.raw.write(": still here\n\n"), 25_000);
@@ -1113,9 +1141,37 @@ export async function buildApp({
     request.raw.on("close", stop);
     request.raw.on("error", stop);
   });
-  app.get<{ Querystring: { since?: string } }>(routes.lounge, async (request) => {
+  app.get<{ Querystring: { since?: string; files?: string } }>(routes.lounge, async (request) => {
     const since = Math.max(Number(request.query.since) || 0, Date.now() - LOUNGE_CATCH_UP_MS);
-    return { messages: store.loungeSince(since) };
+    return { messages: store.loungeSince(since, loungeId(), !!request.query.files) };
+  });
+  // A file shared in the Lounge here, to any LANDrop that asks while it's offered, as the Lounge is open to all on this
+  // Wi-Fi. Only this LANDrop's own, never one it fetched; always as a download, never shown inline. Ranges resume.
+  app.get<{ Params: MessageParams }>(routes.loungeFile(":id"), async (request, reply) => {
+    const attachment = store.loungeServable(request.params.id);
+    reply.header("content-type", "application/octet-stream").header("content-disposition", contentDisposition(attachment.name)).header("cache-control", "no-store");
+    return sendFile(request, reply, request.params.id, attachment);
+  });
+  // Someone here asks for a Lounge file kept on another LANDrop: fetched now if it's here, else the moment it's back.
+  app.post<{ Params: MessageParams }>(routes.loungeWant(":id"), async (request, reply) => {
+    const { device } = authenticate(request);
+    const { message, holder } = store.want(request.params.id, device.id);
+    const at = loungePeers().find((d) => d.id === holder);
+    if (at && message.attachment?.status === "remote") void store.pullLounge(message.id, at.url);
+    return reply.code(204).send();
+  });
+  // Its sender stops sharing their Lounge file: every LANDrop hears so, and none can fetch it from now on.
+  app.post<{ Params: MessageParams }>(routes.loungeStop(":id"), async (request, reply) => {
+    const { device } = authenticate(request);
+    toLounge(store.stopSharing(request.params.id, device.id));
+    return reply.code(204).send();
+  });
+  // Its sender shares their Lounge file again: every LANDrop hears it can be fetched once more.
+  app.post<{ Params: MessageParams }>(routes.loungeShare(":id"), async (request, reply) => {
+    const { device } = authenticate(request);
+    const { expiresAt } = parse(LoungeShareRequestSchema, request.body ?? {});
+    toLounge(store.shareAgain(request.params.id, device.id, expiresAt));
+    return reply.code(204).send();
   });
 
   /** A streamed file that went offline is shared again: whoever it's with hears so. */
@@ -1455,6 +1511,8 @@ export async function buildApp({
     }
     const { device } = authenticate(request);
     const message = await store.verify(request.params.id, device.id, sha256);
+    // A Lounge file is offered to the other LANDrops once it's all here.
+    toLounge(message);
     return message;
   });
 

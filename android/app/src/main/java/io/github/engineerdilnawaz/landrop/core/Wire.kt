@@ -34,6 +34,8 @@ object Routes {
     /** The Lounge as it happens, for a LANDrop this phone can reach but which can't reach back. */
     const val LOUNGE_LIVE = "$API/lounge/live"
     fun peerFile(id: String) = "$API/peer/files/$id"
+    /** A Lounge file's bytes, from the LANDrop holding it, to any that asks while it's offered. Ranges resume. */
+    fun loungeFile(id: String) = "$API/lounge/files/$id"
 }
 
 fun pairChatId(deviceId: String) = "pair:$deviceId"

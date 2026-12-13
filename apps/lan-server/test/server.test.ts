@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import WebSocket from "ws";
 import {
   GROUP_CHAT_ID,
+  MINE_CHAT_ID,
   MAX_AVATAR_BYTES,
   MAX_ATTACHMENT_BYTES,
   MAX_FOLDER_LIST_BYTES,
@@ -904,7 +905,7 @@ describe("shared folders", () => {
     const big = MAX_ATTACHMENT_BYTES + 1;
     const one = (size: number) => ({ files: [{ path: "film.mp4", size }] });
     expect((await announce(alice, { name: "Trip", size: big, folder: one(big) })).status).toBe(201);
-    expect((await announce(alice, { name: "film.mp4", size: big, mimeType: "video/mp4" })).status).toBe(400);
+    expect((await api(alice, "POST", routes.messages, { chatId: MINE_CHAT_ID, attachment: { name: "film.mp4", size: big, mimeType: "video/mp4" } })).status).toBe(400);
     const tooBig = MAX_FOLDER_UPLOAD_BYTES + 1;
     expect((await announce(alice, { name: "Trip", size: tooBig, folder: one(tooBig) })).status).toBe(400);
     expect((await announce(alice, { name: "Trip", size: tooBig, live: true, folder: one(tooBig) })).status).toBe(201);
@@ -1018,7 +1019,8 @@ describe("attachments", () => {
   it("caps uploads at 500 MB so one upload can't fill the host's disk; bigger files must go live", async () => {
     const mac = await join_("Mac");
     const file = { name: "huge.iso", size: MAX_ATTACHMENT_BYTES + 1, mimeType: "application/octet-stream" };
-    expect((await api(mac, "POST", routes.messages, { chatId: GROUP_CHAT_ID, attachment: file })).status).toBe(400);
+    // Not the Wi-Fi Lounge, which keeps a file on its sender's own LANDrop whatever its size (lounge.test.ts).
+    expect((await api(mac, "POST", routes.messages, { chatId: MINE_CHAT_ID, attachment: file })).status).toBe(400);
     const res = await api(mac, "POST", routes.messages, { chatId: GROUP_CHAT_ID, attachment: { ...file, live: true } });
     expect(res.status).toBe(201);
     expect(((await res.json()) as Message).attachment?.status).toBe("live");

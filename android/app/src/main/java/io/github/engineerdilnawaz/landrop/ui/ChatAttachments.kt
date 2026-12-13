@@ -79,7 +79,9 @@ sealed interface Attach {
     data class Voice(val seconds: Int) : Attach
     /** A song or recording sent as a file: it plays in the chat, with its name. `asset` is a real sound to play (debug samples). */
     data class Audio(val name: String, val seconds: Int, val size: Long, val asset: String? = null) : Attach
-    data class File(val name: String, val size: Long, val state: FileState = FileState.Ready, val progress: Float = 0f, val uri: String? = null) : Attach
+    /** `note` says more of where it is (a Lounge file); `download` offers to fetch it here. */
+    data class File(val name: String, val size: Long, val state: FileState = FileState.Ready, val progress: Float = 0f, val uri: String? = null,
+                    val note: String? = null, val download: Boolean = false) : Attach
     data class Folder(val name: String, val files: Int, val size: Long, val uri: String? = null) : Attach
     /** Photos, videos and files sent together, as tiles; `sending` is the whole batch's progress while it goes. */
     data class Album(val tiles: List<Tile>, val sending: Float? = null) : Attach
@@ -91,7 +93,8 @@ data class Tile(val seed: Int, val seconds: Int? = null, val file: String? = nul
 }
 
 /** Ready to open; still on its way (with progress); stopped part way; or its sender went away while streaming it. */
-enum class FileState { Ready, Sending, Failed, Offline }
+/** Remote: a Wi-Fi Lounge file kept on its sender's LANDrop, fetched here on asking. */
+enum class FileState { Ready, Sending, Failed, Offline, Remote }
 
 /**
  * A message in one line, for the pinned bar and quotes: what it carries, named (a file by its name), then its words.
@@ -535,7 +538,8 @@ private fun FileCard(f: Attach.File, mine: Boolean, ink: Color, name: String, on
                             else "${bytes((f.size * f.progress).toLong())} of ${bytes(f.size)} · ${(f.progress * 100).toInt()}%"
                         FileState.Failed -> "${bytes(f.size)} · didn't finish sending"
                         FileState.Offline -> "${bytes(f.size)} · offline"
-                    },
+                        FileState.Remote -> bytes(f.size)
+                    } + (f.note?.let { " · $it" } ?: ""),
                     // On your own solid bubble only white reads at 4.5:1; the red "!" beside it says it failed.
                     fontSize = 12.5.sp,
                     color = when {
@@ -552,6 +556,15 @@ private fun FileCard(f: Attach.File, mine: Boolean, ink: Color, name: String, on
                 Box(Modifier.fillMaxWidth(shown).fillMaxHeight().clip(Pill).background(bar))
             }
         }
+        if (f.state == FileState.Remote && f.note?.startsWith("waiting") == true) Text(
+            "It comes by itself as soon as $name opens LANDrop again.",
+            Modifier.padding(start = 12.dp, end = 12.dp, bottom = 10.dp), fontSize = 12.5.sp, lineHeight = 17.sp, color = ink.soft,
+        )
+        if (f.download) Text(
+            "Download",
+            Modifier.fillMaxWidth().bubbleTap(onClick = onOpen).padding(vertical = 10.dp),
+            fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold, color = colors.link, textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+        )
         when (f.state) {
             FileState.Offline -> Text(
                 if (mine) "You went offline, so this stopped streaming. Share it again to make it available."

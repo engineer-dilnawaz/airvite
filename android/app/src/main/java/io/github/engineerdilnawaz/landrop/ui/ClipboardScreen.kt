@@ -4,6 +4,8 @@ import io.github.engineerdilnawaz.landrop.core.copyText
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -78,6 +80,8 @@ fun ClipboardScreen(node: Node, go: Go, modifier: Modifier) {
     var whoCopied by remember { mutableStateOf<Clip?>(null) }
     val context = androidx.compose.ui.platform.LocalContext.current
     var holding by remember { mutableStateOf<Any?>(null) }
+    /** A copied or shared clip open full screen, all of it. */
+    var full by remember { mutableStateOf<Any?>(null) }
     var removing by remember { mutableStateOf<Copied?>(null) }
     var settingsOpen by remember { mutableStateOf(false) }
     val settings = query(node, io.github.engineerdilnawaz.landrop.core.ClipboardSettings()) { node.store.clipboardSettings() }
@@ -186,26 +190,34 @@ fun ClipboardScreen(node: Node, go: Go, modifier: Modifier) {
         is Copied -> Sheet(onDismiss = { holding = null }, title = "Copied") {
             val picture = imageOf(h)
             if (picture != null) {
-                ClipPicture(picture, Modifier.padding(horizontal = 24.dp).fillMaxWidth().height(200.dp))
+                ClipPicture(picture, Modifier.padding(horizontal = 24.dp).fillMaxWidth().height(200.dp).clickable { holding = null; full = h })
                 Spacer(Modifier.height(8.dp))
+                SheetItem("View in full", Ico.FullScreen) { holding = null; full = h }
                 SheetItem("Copy", Ico.Copy) { holding = null; copyImage(h); toaster.show("Copied") }
                 SheetItem("Remove from this phone", Ico.Trash, danger = true) { holding = null; removing = h }
                 return@Sheet
             }
-            Quote(h.text)
+            Quote(h.text) { holding = null; full = h }
+            SheetItem("View in full", Ico.FullScreen) { holding = null; full = h }
             SheetItem("Copy", Ico.Copy) { holding = null; copy(h.text); toaster.show("Copied") }
             val shared = h.text in sharedTexts
             SheetItem(if (shared) "Shared with your paired devices" else "Share with paired devices", Ico.Share, enabled = !shared) { holding = null; share(h) }
             SheetItem("Remove from this phone", Ico.Trash, danger = true) { holding = null; removing = h }
         }
         is Clip -> Sheet(onDismiss = { holding = null }, title = if (mine(h)) "You shared" else "${names[h.deviceId] ?: "A paired device"} shared") {
-            Quote(h.text)
+            Quote(h.text) { holding = null; full = h }
+            SheetItem("View in full", Ico.FullScreen) { holding = null; full = h }
             SheetItem("Copy", Ico.Copy) { holding = null; copyShared(h); toaster.show("Copied") }
             if (mine(h)) {
                 SheetItem("See who copied it", Ico.Eye) { holding = null; whoCopied = h }
                 SheetItem("Stop sharing", Ico.LinkOff, danger = true) { holding = null; unshare(h) }
             }
         }
+    }
+
+    when (val f = full) {
+        is Copied -> ClipFull("Copied", f.text, imageOf(f), onCopy = { if (f.image != null) copyImage(f) else copy(f.text) }) { full = null }
+        is Clip -> ClipFull(if (mine(f)) "You shared" else "${names[f.deviceId] ?: "A paired device"} shared", f.text, null, onCopy = { copyShared(f) }) { full = null }
     }
 
     if (settingsOpen) ClipboardSettingsSheet(
@@ -255,10 +267,44 @@ fun ClipboardScreen(node: Node, go: Go, modifier: Modifier) {
 
 /** A clip's words in a soft box at the top of its sheet. */
 @Composable
-private fun Quote(text: String) = Text(
-    text, Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 4.dp).clip(Squircle(16.dp)).background(colors.field).padding(14.dp),
+private fun Quote(text: String, onOpen: (() -> Unit)? = null) = Text(
+    text, Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 4.dp).clip(Squircle(16.dp)).background(colors.field).then(if (onOpen != null) Modifier.clickable(onClick = onOpen) else Modifier).padding(14.dp),
     fontSize = 14.sp, color = colors.foreground, maxLines = 4, overflow = TextOverflow.Ellipsis,
 )
+
+/**
+ * A clip full screen, all of it: words to read and select, or a picture to look at whole, with Copy. Over everything,
+ * the tab bar too; back closes it.
+ */
+@Composable
+private fun ClipFull(title: String, text: String, picture: String?, onCopy: () -> Unit, onDismiss: () -> Unit) {
+    androidx.compose.ui.window.Dialog(
+        onDismiss,
+        androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
+    ) {
+        var copied by rememberCopied()
+        Column(Modifier.fillMaxSize().background(colors.panel)) {
+            Header(title, subtitle = if (picture != null) "Picture" else "%,d characters".format(text.length), back = onDismiss) {
+                IconButton(onClick = { onCopy(); copied = true }) { CopyTick(copied, 22.dp, colors.muted) }
+            }
+            if (picture != null) {
+                Box(Modifier.fillMaxSize().navigationBarsPadding().padding(16.dp), contentAlignment = Alignment.Center) {
+                    rememberThumbnail(picture, 2400)?.let {
+                        androidx.compose.foundation.Image(it, "The copied picture", Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Fit)
+                    }
+                }
+            } else {
+                androidx.compose.foundation.text.selection.SelectionContainer {
+                    Text(
+                        text,
+                        Modifier.fillMaxSize().verticalScroll(androidx.compose.foundation.rememberScrollState()).navigationBarsPadding().padding(20.dp),
+                        fontSize = 16.sp, lineHeight = 24.sp, color = colors.foreground,
+                    )
+                }
+            }
+        }
+    }
+}
 
 /** A web link's host, like "figma.com", when the whole clip is one link; null for anything else. */
 private fun linkHost(text: String): String? {

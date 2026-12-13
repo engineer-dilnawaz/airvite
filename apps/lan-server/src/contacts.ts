@@ -384,6 +384,16 @@ export class ContactsStore {
     this.db.prepare("INSERT INTO settings (key, value) VALUES ('pairedHistory', ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value").run(value);
   }
 
+  loungeClean(): PairedSettings["loungeClean"] {
+    const row = this.db.prepare("SELECT value FROM settings WHERE key = 'loungeClean'").get() as { value: string } | undefined;
+    const days = Number(row?.value);
+    return days === 1 || days === 7 || days === 30 ? days : 0;
+  }
+
+  setLoungeClean(value: PairedSettings["loungeClean"]): void {
+    this.db.prepare("INSERT INTO settings (key, value) VALUES ('loungeClean', ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value").run(String(value));
+  }
+
   pairMode(): PairedSettings["pairMode"] {
     const row = this.db.prepare("SELECT value FROM settings WHERE key = 'pairMode'").get() as { value: string } | undefined;
     return row?.value === "compare" || row?.value === "type" ? row.value : "ask";

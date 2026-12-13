@@ -5,6 +5,7 @@ import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import {
   DEFAULT_LAN_PORT,
   GROUP_CHAT_ID,
+  LOUNGE_FILE_DEFAULT_MS,
   MAX_ATTACHMENT_BYTES,
   MAX_FOLDER_UPLOAD_BYTES,
   PROTOCOL_VERSION,
@@ -96,6 +97,8 @@ import {
   TEXT_BUTTON,
   Toast,
   toastMs,
+  CloseIcon,
+  RestartIcon,
   CopyIcon,
   ForwardIcon,
   InfoIcon,
@@ -1223,10 +1226,15 @@ export default function LanDrop() {
 
   /** Files whose stream-or-upload the user chose in the composer, against what Settings would do. */
   const [streamChoice, setStreamChoice] = useState(new Map<File, boolean>());
+  /** How long files shared in the Wi-Fi Lounge stay offered: an hour from now, a day, or the time picked. Unset: a day. */
+  const [loungeExpiry, setLoungeExpiry] = useState<number>();
   /** Too big to upload: it can only stream. */
   const mustStream = (file: File) => file.size > (file instanceof FolderArchive ? MAX_FOLDER_UPLOAD_BYTES : MAX_ATTACHMENT_BYTES);
   /** Whether a file streams from this device rather than being uploaded, when sent to `chatId`. */
   const streams = (file: File, chatId: string) => {
+    // The Wi-Fi Lounge keeps every file on this LANDrop, whatever its size, and each one there pulls it when they ask:
+    // nothing streams from this page, which may close.
+    if (chatId === GROUP_CHAT_ID) return false;
     if (mustStream(file)) return true;
     const chosen = streamChoice.get(file);
     if (chosen !== undefined) return chosen;
@@ -1310,6 +1318,8 @@ export default function LanDrop() {
     }
 
     async function sendFiles(chatId: string) {
+      // The next files shared in the Lounge start again from a day.
+      if (chatId === GROUP_CHAT_ID) setLoungeExpiry(undefined);
       // Every file is announced before any uploads, so a batch shows as one whole album at once and its
       // progress only goes forward, instead of shrinking each time another file joins.
       const uploads: [string, File][] = [];
@@ -1319,7 +1329,8 @@ export default function LanDrop() {
           // Folders have a higher cap, and their sender serves them while they upload, so they open at once.
           const folder = file instanceof FolderArchive ? file : undefined;
           const live = streams(file, chatId);
-          const request = { chatId, replyToId, attachment: { name: file.name, size: file.size, mimeType: file.type || "application/octet-stream", live } };
+          const expiresAt = chatId === GROUP_CHAT_ID && !folder ? Math.max(loungeExpiry ?? Date.now() + LOUNGE_FILE_DEFAULT_MS, Date.now() + 60_000) : undefined;
+          const request = { chatId, replyToId, attachment: { name: file.name, size: file.size, mimeType: file.type || "application/octet-stream", live, ...(expiresAt && { expiresAt }) } };
           // A folder's list of files can be huge, so it's written out without freezing the page.
           const announcement = folder
             ? folderAnnouncement(request, folder.files).then((body) => api<Message>(routes.messages, "POST", body))
@@ -1662,7 +1673,9 @@ export default function LanDrop() {
 
   const picked = selection && activeChat?.id === selection.chatId ? chatMessages.filter((m) => selection.ids.includes(m.id)) : [];
   // In the Lounge anyone deletes anything, for themselves only; elsewhere a sender removes their own for everyone.
+  // The chat with yourself is on this device alone, so there it's a plain delete.
   const canRemoveMessage = (m: Message) => m.senderId === selfId || m.chatId === GROUP_CHAT_ID;
+  const removingFromSelf = picked.length > 0 && picked.every((m) => m.chatId === MINE_CHAT_ID);
   const removingForMe = picked.length > 0 && picked.every((m) => m.chatId === GROUP_CHAT_ID);
   /** Only files the host holds can be copied to another chat; live or still-uploading ones aren't there to copy. */
   const canForwardMessage = (m: Message) => !m.attachment || m.attachment.status === "ready";
@@ -1695,6 +1708,7 @@ export default function LanDrop() {
             {
               label: "Info",
               icon: <InfoIcon size={22} />,
+              inBar: true,
               onSelect: () => {
                 setInfoFor({ id: pickedOne.id, album: pickedAlbum ? picked.filter((m) => m.attachment).map((m) => m.id) : undefined });
                 setSelection(undefined);
@@ -1728,15 +1742,30 @@ export default function LanDrop() {
           ]
         : []),
       ...(picked.some(canForwardMessage)
-        ? [{ label: "Forward", icon: <ForwardIcon size={22} />, onSelect: () => {
+        ? [{ label: "Forward", icon: <ForwardIcon size={22} />, inBar: true, onSelect: () => {
               setOpenAlbum(undefined);
               setForwarding("picked");
             } }]
         : []),
       ...(picked.some(canSaveMessage) ? [{ label: picked.filter(canSaveMessage).length === 1 ? "Save" : "Save all", icon: <SaveIcon size={22} />, onSelect: savePicked }] : []),
       ...(picked.some((m) => m.text) ? [{ label: "Copy", icon: <CopyIcon size={22} />, onSelect: copyPicked }] : []),
+      // Your own Wi-Fi Lounge file, still offered: no other LANDrop can fetch it from now on.
+      ...(pickedOne && pickedOne.senderId === selfId && pickedOne.attachment?.expiresAt && !pickedOne.attachment.stopped && pickedOne.attachment.expiresAt > Date.now()
+        ? [{ label: "Stop sharing", icon: <CloseIcon size={22} />, onSelect: () => {
+              void api(routes.loungeStop(pickedOne.id), "POST").catch((err: Error) => dispatch({ type: "notice", notice: `Couldn't stop sharing it: ${err.message}` }));
+              setSelection(undefined);
+            } }]
+        : []),
+      // Your own Wi-Fi Lounge file, stopped or ended but still here: offered again, for a day.
+      ...(pickedOne && pickedOne.senderId === selfId && pickedOne.attachment?.expiresAt && pickedOne.attachment.status === "ready" &&
+      (pickedOne.attachment.stopped || pickedOne.attachment.expiresAt <= Date.now())
+        ? [{ label: "Share again", icon: <RestartIcon size={22} />, onSelect: () => {
+              void api(routes.loungeShare(pickedOne.id), "POST", {}).catch((err: Error) => dispatch({ type: "notice", notice: `Couldn't share it again: ${err.message}` }));
+              setSelection(undefined);
+            } }]
+        : []),
       ...(picked.length > 0 && picked.every(canRemoveMessage)
-        ? [{ label: removingForMe ? "Delete for me" : "Remove for everyone", icon: <TrashIcon />, danger: true, onSelect: () => setConfirmingRemove(true) }]
+        ? [{ label: removingFromSelf ? "Delete" : removingForMe ? "Delete for me" : "Remove for everyone", icon: <TrashIcon />, danger: true, onSelect: () => setConfirmingRemove(true) }]
         : []),
     ],
   };
@@ -2190,7 +2219,9 @@ export default function LanDrop() {
                 removeFile: (index) => setFiles((current) => current.filter((_, i) => i !== index)),
                 streams: (file) => streams(file, activeChat.id),
                 mustStream,
+                canStream: activeChat.id !== GROUP_CHAT_ID,
                 setStreams: (file, on) => setStreamChoice((all) => new Map(all).set(file, on)),
+                ...(activeChat.id === GROUP_CHAT_ID && { expiry: { at: loungeExpiry ?? Date.now() + LOUNGE_FILE_DEFAULT_MS, set: setLoungeExpiry } }),
                 chooseFiles,
                 pickFolder,
                 dropFolder,
@@ -2218,6 +2249,9 @@ export default function LanDrop() {
             onOpenFolder={(m) => setOpenFolder(m.id)}
               onOpenFile={(m) => setReading(m.id)}
               onShareAgain={shareAgain}
+              onWant={(m) =>
+                void api(routes.loungeWant(m.id), "POST").catch((err: Error) => dispatch({ type: "notice", notice: `Couldn't get “${m.attachment!.name}”: ${err.message}` }))
+              }
               localPreviews={localPreviews}
               focusId={focusId}
               onFocused={() => {
@@ -2225,7 +2259,7 @@ export default function LanDrop() {
                 // Shown: the address goes back to just the chat, so a reload doesn't jump there again.
                 history.replaceState(history.state, "", `#/chat/${encodeURIComponent(activeChat.id)}`);
               }}
-              receiptOf={(m) => receiptOf(m, receiptContext)}
+              receiptOf={(m) => (activeChat.kind === "mine" ? undefined : receiptOf(m, receiptContext))}
               onOpenSender={(deviceId) => {
                 if (!selfId || deviceId === selfId) return;
                 // Their phone or computer as a whole, talking to whichever of its browsers is open now.
@@ -2609,14 +2643,14 @@ export default function LanDrop() {
             }}
           />
         )}
-        {confirmingRemove && picked.length > 0 && <ConfirmRemoveSheet count={picked.length} forMe={removingForMe} onConfirm={() => void removePicked()} onClose={() => setConfirmingRemove(false)} />}
+        {confirmingRemove && picked.length > 0 && <ConfirmRemoveSheet count={picked.length} forMe={removingForMe} self={removingFromSelf} onConfirm={() => void removePicked()} onClose={() => setConfirmingRemove(false)} />}
         {infoMessage && (
           <MessageInfoSheet
             message={infoMessage}
             album={infoFor?.album && state.messages.filter((m) => infoFor.album!.includes(m.id))}
             previewUrl={infoMessage.attachment && (localPreviews[infoMessage.id] ?? (isAvailable(infoMessage.attachment) ? urls(infoMessage.id).preview : undefined))}
-            // Your own messages anywhere; in groups anyone's, to see who has read them.
-            showReads={infoMessage.senderId === selfId || !Array.isArray(chatMembers(infoMessage.chatId))}
+            // Your own messages anywhere; in groups anyone's, to see who has read them. Nobody reads the chat with yourself.
+            showReads={infoMessage.chatId !== MINE_CHAT_ID && (infoMessage.senderId === selfId || !Array.isArray(chatMembers(infoMessage.chatId)))}
             recipients={recipientsOf(infoMessage, receiptContext)}
             selfId={selfId}
             senderName={infoMessage.senderId === selfId ? undefined : nameOf(infoMessage.senderId, infoMessage.senderName)}

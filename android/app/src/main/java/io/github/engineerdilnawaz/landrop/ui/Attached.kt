@@ -16,6 +16,24 @@ fun attachOf(m: Message, file: (String) -> java.io.File, progress: Float?, here:
         mine -> a.source
         else -> null
     }
+    // A Wi-Fi Lounge file not here yet: its card, to Download, or saying why it can't be.
+    if (!mine && a.holder != null && !a.ready) {
+        val note = when {
+            progress != null || a.status == "uploading" -> null
+            a.stopped -> "no longer shared"
+            a.ended -> "expired"
+            a.wanted -> "waiting for ${m.senderName}"
+            else -> "on ${m.senderName}'s device"
+        }
+        val state = if (progress != null) FileState.Sending else FileState.Remote
+        return Attach.File(a.name, a.size, state, progress ?: 0f, null, note = note, download = state == FileState.Remote && !a.wanted && !a.ended)
+    }
+    // This phone's own Lounge file: how long it's offered.
+    val note = if (mine && a.expiresAt != null) when {
+        a.stopped -> "you stopped sharing it"
+        a.ended -> "no longer offered"
+        else -> "shared until ${untilText(a.expiresAt)}"
+    } else null
     val state = when {
         a.status == "failed" -> FileState.Failed
         progress != null -> FileState.Sending
@@ -29,7 +47,7 @@ fun attachOf(m: Message, file: (String) -> java.io.File, progress: Float?, here:
         uri != null && state != FileState.Failed && mime.startsWith("image/") -> Attach.Photo(seed, a.ratio ?: (4f / 3f), mime == "image/gif", uri)
         uri != null && state != FileState.Failed && mime.startsWith("video/") -> Attach.Video(seed, a.seconds ?: 0, uri, a.ratio ?: (16f / 10f))
         a.ready && mime.startsWith("audio/") -> Attach.Audio(a.name, a.seconds ?: 0, a.size, uri)
-        else -> Attach.File(a.name, a.size, state, progress ?: 0f, uri.takeIf { a.ready })
+        else -> Attach.File(a.name, a.size, state, progress ?: 0f, uri.takeIf { a.ready }, note = note)
     }
 }
 
@@ -59,7 +77,9 @@ private const val CAPTION_GAP_MS = 10_000L
 fun fold(messages: List<Message>, attachOf: (Message) -> Attach?): Folded {
     val attachments = HashMap<String, Attach>()
     for (m in messages) attachOf(m)?.let { attachments[m.id] = it }
-    fun albumMedia(m: Message) = m.text == null && m.attachment != null && !m.attachment.removed && !m.attachment.mimeType.startsWith("audio/")
+    // A Lounge file keeps its own card, with its Download, until it's here.
+    fun albumMedia(m: Message) = m.text == null && m.attachment != null && !m.attachment.removed && !m.attachment.mimeType.startsWith("audio/") &&
+        !(m.attachment.holder != null && !m.attachment.ready)
     fun picture(m: Message) = albumMedia(m) && m.attachment!!.mimeType.let { it.startsWith("image/") || it.startsWith("video/") }
     fun joins(prev: Message, next: Message) = albumMedia(next) && next.replyTo == null && next.senderId == prev.senderId &&
         next.createdAt - prev.createdAt <= ALBUM_GAP_MS && chatSameDay(prev.createdAt, next.createdAt)

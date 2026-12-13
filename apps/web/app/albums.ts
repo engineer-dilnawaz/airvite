@@ -19,6 +19,8 @@ export type TileKind = "image" | "video" | "file";
 export function tileKind(m: Message): TileKind | undefined {
   const a = m.attachment;
   if (!a || a.folder || m.text) return undefined;
+  // A Wi-Fi Lounge file keeps its own card, with its Download button, until it's here.
+  if (a.expiresAt && a.status !== "ready" && a.status !== "live") return undefined;
   const kind = previewKind(a);
   if (kind === "image" || kind === "video") return kind;
   return kind === "audio" ? undefined : "file";

@@ -103,7 +103,32 @@ class PeerServer(
         }
         get(Routes.LOUNGE) {
             val since = call.request.queryParameters["since"]?.toLongOrNull() ?: 0L
-            call.answer(LoungeMessages.serializer()) { lounge.kept(since) }
+            val files = call.request.queryParameters["files"] != null
+            call.answer(LoungeMessages.serializer()) { lounge.kept(since, files) }
+        }
+        // A file shared in the Lounge from this phone, to any LANDrop that asks while it's offered: always as a download,
+        // from the byte asked for, so a fetch cut short carries on.
+        get(Routes.loungeFile("{id}")) {
+            val file = try {
+                withContext(loop) { lounge.servable(call.parameters["id"].orEmpty()) }
+            } catch (e: Exception) {
+                return@get call.answer<Unit>(null) { throw e }
+            }
+            val total = file.length()
+            val from = call.request.headers["range"]?.let { Regex("^bytes=(\\d+)-$").find(it)?.groupValues?.get(1)?.toLongOrNull() }?.takeIf { it < total } ?: 0L
+            call.response.header("accept-ranges", "bytes")
+            call.response.header("cache-control", "no-store")
+            if (from > 0) call.response.header("content-range", "bytes $from-${total - 1}/$total")
+            call.respond(object : OutgoingContent.WriteChannelContent() {
+                override val contentType = ContentType.Application.OctetStream
+                override val contentLength = total - from
+                override val status = if (from > 0) HttpStatusCode.PartialContent else HttpStatusCode.OK
+                override suspend fun writeTo(channel: ByteWriteChannel) {
+                    withContext(Dispatchers.IO) {
+                        file.inputStream().use { inp -> inp.skip(from); channel.toOutputStream().use { inp.copyTo(it, 64 * 1024) } }
+                    }
+                }
+            })
         }
         post(Routes.PAIR_INCOMING) {
             val body = call.text()

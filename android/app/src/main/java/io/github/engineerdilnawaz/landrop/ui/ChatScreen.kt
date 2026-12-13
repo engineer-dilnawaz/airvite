@@ -113,6 +113,7 @@ import io.github.engineerdilnawaz.landrop.core.LOUNGE_CHAT_ID
 import io.github.engineerdilnawaz.landrop.core.MINE_CHAT_ID
 import io.github.engineerdilnawaz.landrop.core.MAX_TEXT_LENGTH
 import io.github.engineerdilnawaz.landrop.core.LOUNGE_NAME
+import io.github.engineerdilnawaz.landrop.core.LOUNGE_FILE_DEFAULT_MS
 import io.github.engineerdilnawaz.landrop.core.Message
 import io.github.engineerdilnawaz.landrop.core.Paired
 import kotlinx.coroutines.launch
@@ -212,6 +213,8 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
     fun calm() = focus.clearFocus()
 
     var draft by remember { mutableStateOf("") }
+    /** In the Lounge: until when the files picked are offered. Unset: a day from when they're sent. */
+    var loungeUntil by remember { mutableStateOf<Long?>(null) }
     // Tells the other side while this phone types, with the draft too when Live typing is on. "typing…" alone goes
     // at most every few seconds; a live draft goes on every change, so it appears letter by letter there.
     val live = query(node, false) { node.store.switch("live_typing", false) }
@@ -433,6 +436,8 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
         }
     }
     fun openAttachment(m: Message, a: Attach) {
+        // A Lounge file on its sender's LANDrop: asking for it fetches it, now or once they're back.
+        if (a is Attach.File && a.state == FileState.Remote) { if (a.download) node.lounge.want(m.id); return }
         when (a) {
             is Attach.Photo, is Attach.Video -> chatMedia().let { all -> media = all to all.indexOfFirst { it.key == m.id }.coerceAtLeast(0) }
             is Attach.Album -> whoSent(m.senderId, m.senderName).let { from -> album = Triple(from, albumItems(m, a, from), a.tiles.mapNotNull { it.file }) }
@@ -715,6 +720,7 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
                     picked = tray,
                     onRemovePicked = { i -> tray = tray.filterIndexed { j, _ -> j != i } },
                     onClearPicked = { tray = emptyList() },
+                    expiry = if (lounge) (loungeUntil ?: (System.currentTimeMillis() + LOUNGE_FILE_DEFAULT_MS)) to { t: Long -> loungeUntil = t } else null,
                     paste = offer.takeIf { composerFocused },
                     pasteUri = offerUri,
                     onPaste = ::pasteOffer,
@@ -726,7 +732,7 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
                     editing = editing != null,
                     replyPreview = (editing ?: replyTo)?.let { previewOf(it, attachments.get(it.id)) }.orEmpty(),
                     onCancelReply = { if (editing != null) { editing = null; draft = "" } else replyTo = null },
-                    onAttach = { calm(); if (lounge) toaster.show("The Lounge takes words only for now") else attach = true },
+                    onAttach = { calm(); attach = true },
                     focusRequester = composerFocus,
                     onSend = send@{
                         val words = draft.trim()
@@ -742,7 +748,7 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
                         // the viewer; as a caption, or in the Lounge, there's nowhere for it to go.
                         if (words.length > MAX_TEXT_LENGTH) {
                             when {
-                                lounge -> toaster.show("That's too long for the Lounge, which takes words only for now", alert = true)
+                                lounge -> toaster.show("That's too long for a message in the Lounge", alert = true)
                                 tray.isNotEmpty() -> toaster.show("Those words are too long to go with a file. Send them on their own.", alert = true)
                                 else -> {
                                     scope.launch {
@@ -757,9 +763,14 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
                         }
                         // Picked things go with the words as their caption; words alone go to the other device.
                         if (lounge && tray.isNotEmpty()) {
-                            toaster.show("The Lounge takes words only for now", alert = true)
-                            tray = emptyList()
+                            // Each file's card goes to everyone once it's copied in; the bytes stay here until someone asks.
+                            if (tray.any { it.folderFiles != null }) toaster.show("Folders can't be shared in the Lounge yet", alert = true)
+                            val files = tray.filter { it.folderFiles == null }
+                            val until = maxOf(loungeUntil ?: (System.currentTimeMillis() + LOUNGE_FILE_DEFAULT_MS), System.currentTimeMillis() + 60_000)
+                            if (files.isNotEmpty()) node.paired.sendFiles(chatId, files.map { Paired.Pick(it.uri, it.name, it.size, it.mime, it.ratio, it.seconds) }, "", until)
                             if (draft.isNotBlank()) node.lounge.say(draft.trim(), replyTo?.id)
+                            tray = emptyList()
+                            loungeUntil = null
                         }
                         else if (tray.isNotEmpty()) {
                             // As on the laptops, folders can't go to a paired device yet.
@@ -821,9 +832,14 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
             // In the Lounge anyone may delete anything, for themselves alone; elsewhere only your own go, for both.
             canRemove = chosen.isNotEmpty() && (lounge || chosen.all { it.senderId == "self" }),
             forMe = lounge,
+            self = mine,
             hasText = chosen.any { !it.text.isNullOrEmpty() },
             canEdit = chosen.size == 1 && chosen[0].let { it.senderId == "self" && !it.text.isNullOrEmpty() && it.attachment == null && !it.deleted } && !unpaired,
             onEdit = { done(); calm(); replyTo = null; editing = chosen.firstOrNull(); draft = editing?.text.orEmpty() },
+            onStopSharing = chosen.singleOrNull()?.takeIf { lounge && it.senderId == "self" && it.attachment?.expiresAt != null && it.attachment.ended.not() }
+                ?.let { m -> { done(); node.lounge.stopSharing(m.id) } },
+            onShareAgain = chosen.singleOrNull()?.takeIf { lounge && it.senderId == "self" && it.attachment?.expiresAt != null && it.attachment.ready && it.attachment.ended }
+                ?.let { m -> { done(); node.lounge.shareAgain(m.id) } },
             onDismiss = { actions = false },
             onInfo = { info = chosen.firstOrNull(); done() },
             onReply = { done(); startReply(chosen.firstOrNull()) },
@@ -898,14 +914,17 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
         ) { node.paired.unpair(deviceId) }
         Ask.Remove -> ChatConfirmSheet(
             when {
+                mine && target.size == 1 -> "Delete this message?"
+                mine -> "Delete ${target.size} messages?"
                 lounge && target.size == 1 -> "Delete this message for you?"
                 lounge -> "Delete ${target.size} messages for you?"
                 target.size == 1 -> "Remove this message for everyone?"
                 else -> "Remove ${target.size} messages for everyone?"
             },
-            if (lounge) "The Lounge belongs to everyone on the Wi-Fi: they keep their copy. This can't be undone."
+            if (mine) "It's gone from this phone. This can't be undone."
+            else if (lounge) "The Lounge belongs to everyone on the Wi-Fi: they keep their copy. This can't be undone."
             else "They disappear from every device in this chat. This can't be undone.",
-            if (lounge) "Delete" else "Remove",
+            if (lounge || mine) "Delete" else "Remove",
             onDismiss = { ask = null },
         ) {
             val ids = folded.expand(target)
@@ -1000,11 +1019,13 @@ private fun SearchBar(
         if (!searched) {
             Spacer(Modifier.width(8.dp))
             val can = value.isNotBlank()
+            // Round like the send button, and it wakes the same way as you type.
+            val awake by androidx.compose.animation.core.animateFloatAsState(if (can) 1f else 0f, tween(180), label = "search")
             Box(
-                Modifier.height(40.dp).alpha(if (can) 1f else 0.4f).clip(Squircle(16.dp)).background(colors.accentFill)
-                    .clickable(enabled = can, onClick = onSearch).padding(horizontal = 16.dp),
+                Modifier.size(40.dp).graphicsLayer { alpha = 0.4f + 0.6f * awake; scaleX = 0.92f + 0.08f * awake; scaleY = scaleX }
+                    .clip(CircleShape).background(colors.accentFill).clickable(enabled = can, onClick = onSearch),
                 contentAlignment = Alignment.Center,
-            ) { Text("Search", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = Color.White) }
+            ) { Icon(Ico.Search, "Search", Modifier.size(20.dp), tint = Color.White) }
         } else {
             if (status != null) Text(status, Modifier.padding(start = 10.dp), fontSize = 13.sp, color = colors.muted)
             IconButton(onClick = onOlder, enabled = canOlder) { Icon(Ico.ArrowUp, "Older match", tint = if (canOlder) colors.foreground else colors.muted.copy(alpha = 0.4f)) }
@@ -1018,11 +1039,11 @@ private fun SearchBar(
 private const val TYPING_EVERY_MS = 3_000L
 
 @Composable
-private fun TypingBubble(draft: String?) {
+internal fun TypingBubble(draft: String?, start: androidx.compose.ui.unit.Dp = 50.dp) {
     if (!draft.isNullOrBlank()) {
         Text(
             draft,
-            Modifier.padding(start = 50.dp, end = 48.dp, bottom = 6.dp).clip(Squircle(6.dp, 20.dp, 20.dp, 20.dp)).background(colors.bubbleIn)
+            Modifier.padding(start = start, end = 48.dp, bottom = 6.dp).clip(Squircle(6.dp, 20.dp, 20.dp, 20.dp)).background(colors.bubbleIn)
                 .animateContentSize().padding(horizontal = 12.dp, vertical = 8.dp),
             style = chatText, color = colors.muted,
         )
@@ -1030,7 +1051,7 @@ private fun TypingBubble(draft: String?) {
     }
     val t = rememberInfiniteTransition(label = "typing")
     val phase by t.animateFloat(0f, 3f, infiniteRepeatable(tween(1050, easing = LinearEasing), RepeatMode.Restart), label = "dots")
-    Row(Modifier.padding(start = 50.dp, bottom = 6.dp).clip(Squircle(6.dp, 20.dp, 20.dp, 20.dp)).background(colors.bubbleIn).padding(horizontal = 16.dp, vertical = 14.dp)) {
+    Row(Modifier.padding(start = start, bottom = 6.dp).clip(Squircle(6.dp, 20.dp, 20.dp, 20.dp)).background(colors.bubbleIn).padding(horizontal = 16.dp, vertical = 14.dp)) {
         for (i in 0..2) {
             val lift = (1f - kotlin.math.abs(phase - i - 0.5f).coerceAtMost(1f))
             Box(Modifier.padding(horizontal = 2.5.dp).offset(y = (-3 * lift).dp).size(7.dp).clip(CircleShape).background(colors.accent.copy(alpha = 0.45f + 0.55f * lift)))
@@ -1042,7 +1063,7 @@ private fun TypingBubble(draft: String?) {
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 private fun Composer(
-    draft: String, picked: List<Picked>, onRemovePicked: (Int) -> Unit, onClearPicked: () -> Unit,
+    draft: String, picked: List<Picked>, onRemovePicked: (Int) -> Unit, onClearPicked: () -> Unit, expiry: Pair<Long, (Long) -> Unit>?,
     paste: String?, pasteUri: String?, onPaste: () -> Unit, onImages: (List<android.net.Uri>) -> Unit, onSkipPaste: () -> Unit, onFocus: (Boolean) -> Unit,
     onDraft: (String) -> Unit, replyTo: Message?, editing: Boolean, replyPreview: String, onCancelReply: () -> Unit, onAttach: () -> Unit, focusRequester: FocusRequester, onSend: () -> Unit) {
     val canSend = draft.isNotBlank() || picked.isNotEmpty()
@@ -1102,7 +1123,7 @@ private fun Composer(
                 IconButton(onClick = onCancelReply, Modifier.align(Alignment.TopEnd).size(36.dp)) { Icon(Ico.Close, if (editing) "Cancel edit" else "Cancel reply", Modifier.size(18.dp), tint = colors.muted) }
             }
         }
-        if (picked.isNotEmpty()) PickedTray(picked, onRemove = onRemovePicked, onClear = onClearPicked)
+        if (picked.isNotEmpty()) PickedTray(picked, onRemove = onRemovePicked, onClear = onClearPicked, expiry = expiry)
         Row(Modifier.fillMaxWidth().padding(6.dp), verticalAlignment = Alignment.Bottom) {
             Box(Modifier.size(44.dp).clip(CircleShape).clickable(onClick = onAttach), contentAlignment = Alignment.Center) {
                 Icon(Ico.Add, "Attach", tint = colors.muted)

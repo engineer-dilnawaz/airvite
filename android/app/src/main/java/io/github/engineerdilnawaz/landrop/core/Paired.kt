@@ -47,6 +47,8 @@ class Paired(
     private val urlOf: (String) -> String? = { null },
     /** Another paired device says `id` is reached at `url`: only a hint, tried before it's used. */
     private val onHint: (id: String, url: String) -> Unit = { _, _ -> },
+    /** One of this phone's own Wi-Fi Lounge files is all here: offer it. Set once the Lounge exists. */
+    var onLoungeFile: (String) -> Unit = {},
 ) {
     private val self get() = store.identity
     /** The one thread the store's news is handled on, as the laptops' server handles it. */
@@ -167,7 +169,7 @@ class Paired(
 
     /** Who hears what's said in a chat: the paired device while still paired, or no one in the chat with yourself. */
     private fun audience(chatId: String): List<PairedDevice> =
-        if (chatId == MINE_CHAT_ID) emptyList() else listOf(device(chatId)).filter { !it.unpaired }
+        if (chatId == MINE_CHAT_ID || chatId == LOUNGE_CHAT_ID) emptyList() else listOf(device(chatId)).filter { !it.unpaired }
 
     fun sendText(chatId: String, text: String, replyToId: String? = null, at: Long = System.currentTimeMillis()) = scope.launch {
         val devices = audience(chatId)
@@ -246,7 +248,8 @@ class Paired(
     private val _progress = MutableStateFlow<Map<String, Float>>(emptyMap())
     /** Files on their way, by message id: how much is copied in, sent to the other device, or fetched from it, 0 to 1. */
     val progress: StateFlow<Map<String, Float>> = _progress
-    private fun moved(id: String, fraction: Float?) = _progress.update { if (fraction == null) it - id else it + (id to fraction) }
+    /** How far a file is copied in, sent or fetched: the Lounge's fetches report here too, so the chat shows them alike. */
+    fun moved(id: String, fraction: Float?) = _progress.update { if (fraction == null) it - id else it + (id to fraction) }
 
     /** Calls `on` with each 1% step of `total` bytes, so screens redraw a hundred times at most. */
     private class Meter(private val total: Long, private val on: (Float) -> Unit) {
@@ -267,13 +270,13 @@ class Paired(
      * own (drawn as the album's caption when it follows pictures). Each file is copied in first, so it can be fetched
      * whenever the other device is here; it goes to them once it's all here, with its checksum.
      */
-    fun sendFiles(chatId: String, picks: List<Pick>, caption: String) = scope.launch {
-        if (chatId != MINE_CHAT_ID && device(chatId).unpaired) return@launch
+    fun sendFiles(chatId: String, picks: List<Pick>, caption: String, expiresAt: Long? = null) = scope.launch {
+        if (chatId != MINE_CHAT_ID && chatId != LOUNGE_CHAT_ID && device(chatId).unpaired) return@launch
         val now = System.currentTimeMillis()
         val copies = picks.mapIndexed { i, p ->
             // A picked file's permission ends with the app, so it's kept until the copy is made: a retry after a restart still reads it.
             runCatching { context.contentResolver.takePersistableUriPermission(android.net.Uri.parse(p.uri), android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) }
-            val attachment = Attachment(shortName(p.name), p.size, p.mimeType.take(255), null, "uploading", p.uri, p.ratio, p.seconds)
+            val attachment = Attachment(shortName(p.name), p.size, p.mimeType.take(255), null, "uploading", p.uri, p.ratio, p.seconds, expiresAt = expiresAt.takeIf { chatId == LOUNGE_CHAT_ID })
             val message = Message(UUID.randomUUID().toString(), chatId, "self", selfName(), now + i, null, null, delivered = false, attachment = attachment)
             store.addMessage(message)
             copyIn(message)
@@ -333,6 +336,8 @@ class Paired(
                 val ready = a.copy(size = size, sha256 = sha256, status = "ready")
                 store.setAttachment(message.id, ready)
                 letGo()
+                // A file shared in the Wi-Fi Lounge is offered to every LANDrop once it's all here.
+                if (message.chatId == LOUNGE_CHAT_ID) return@withContext onLoungeFile(message.id)
                 for (device in audience(message.chatId)) tell(
                     device.id,
                     PeerEvent.Message(
@@ -392,7 +397,7 @@ class Paired(
     /** This phone's own files whose copying was cut short when the app last ended: copied again from where they were picked. */
     fun resumeFiles() = scope.launch {
         letGo()
-        val chats = store.paired().map { pairChatId(it.id) } + MINE_CHAT_ID
+        val chats = store.paired().map { pairChatId(it.id) } + MINE_CHAT_ID + LOUNGE_CHAT_ID
         for (chatId in chats) for (m in store.waitingFiles(chatId)) if (m.senderId == "self") copyIn(m)
     }
 

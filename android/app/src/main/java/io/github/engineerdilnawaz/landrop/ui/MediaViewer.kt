@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -34,8 +35,6 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -56,7 +55,6 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -112,6 +110,8 @@ fun MediaViewer(items: List<MediaItem>, start: Int, onSoon: (String) -> Unit, on
     LightStatusIcons()
     val pager = rememberPagerState(initialPage = start.coerceIn(0, (items.size - 1).coerceAtLeast(0))) { items.size }
     val scope = rememberCoroutineScope()
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val toaster = LocalToaster.current
     var zoomed by remember { mutableStateOf(false) }
     var fullScreen by remember { mutableStateOf(false) }
     BackHandler(enabled = fullScreen) { fullScreen = false }
@@ -130,10 +130,20 @@ fun MediaViewer(items: List<MediaItem>, start: Int, onSoon: (String) -> Unit, on
                         fontSize = 13.sp, color = StageMuted, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     )
                 }
+                // A photo copies like words do, to paste into any app; a video can't go on the clipboard.
+                val picture = current?.takeIf { it.video == null }?.uri
+                if (current != null && picture != null) IconButton(onClick = {
+                    scope.launch {
+                        val mime = java.net.URLConnection.guessContentTypeFromName(current.name)
+                        if (copyPicture(context, current.key, picture, mime, current.name)) toaster.show("Picture copied")
+                        else toaster.show("Couldn't copy that picture", alert = true)
+                    }
+                }) { Icon(Ico.Copy, "Copy picture", Modifier.size(22.dp), tint = StageInk) }
                 IconButton(onClick = { onSoon("Saving photos and videos") }) { Icon(Ico.Save, "Save", Modifier.size(22.dp), tint = StageInk) }
             }
         }
-        Box(Modifier.weight(1f).fillMaxWidth()) {
+        // Clipped: a zoomed photo stays between the header and the strip below.
+        Box(Modifier.weight(1f).fillMaxWidth().clipToBounds()) {
             HorizontalPager(
                 pager, Modifier.fillMaxSize(), userScrollEnabled = !zoomed, beyondViewportPageCount = 1, pageSpacing = 16.dp, key = { items[it].key },
             ) { page ->
@@ -206,9 +216,11 @@ private fun ZoomablePhoto(item: MediaItem, current: Boolean, onZoom: (Boolean) -
             .transformable(transform, canPan = { scale.value > 1.01f }),
         contentAlignment = Alignment.Center,
     ) {
+        // Fits the space whole, as tall or as wide as it is: a tall screenshot fits by its height, not the screen's width.
         Picture(
-            item.seed, item.ratio, Modifier.graphicsLayer { scaleX = scale.value; scaleY = scale.value; translationX = pan.x; translationY = pan.y },
-            shape = RoundedCornerShape(4.dp), tallest = 0.3f, uri = item.uri,
+            item.seed, null,
+            Modifier.aspectRatio(item.ratio).graphicsLayer { scaleX = scale.value; scaleY = scale.value; translationX = pan.x; translationY = pan.y },
+            shape = RoundedCornerShape(4.dp), uri = item.uri,
         ) {
             if (item.gif) Badge("GIF", Modifier.align(Alignment.TopStart).padding(12.dp))
         }
@@ -332,12 +344,11 @@ private fun SeekBar(value: Float, loaded: Float, onScrub: (Float) -> Unit, onSee
 }
 
 /**
- * An album's every photo and video, as on the laptop: a grid three across or one under another (the button
- * switches), Select to pick some (or press and hold one), and Download all. A tap opens one full screen.
+ * An album's every photo and video, as on the laptop: a grid three across, Select to pick some (or press and hold
+ * one), and Download all. A tap opens one full screen.
  */
 @Composable
 fun AlbumGrid(from: String, items: List<MediaItem>, files: List<String>, onSoon: (String) -> Unit, onFile: (String) -> Unit, onOpen: (Int) -> Unit, onDismiss: () -> Unit) {
-    var grid by rememberSaveable { mutableStateOf(true) }
     var picked by remember { mutableStateOf<Set<String>?>(null) }
     BackHandler { if (picked != null) picked = null else onDismiss() }
     fun toggle(key: String) { picked = picked.orEmpty().let { if (key in it) it - key else it + key } }
@@ -363,7 +374,6 @@ fun AlbumGrid(from: String, items: List<MediaItem>, files: List<String>, onSoon:
             }
         } else {
             Header("Album", subtitle = (listOf(from) + parts).joinToString(" · "), back = onDismiss) {
-                IconButton(onClick = { grid = !grid }) { Icon(if (grid) Ico.List else Ico.Grid, if (grid) "One below the other" else "Grid", Modifier.size(22.dp), tint = colors.muted) }
                 Text(
                     "Select", Modifier.clip(Pill).clickable { picked = emptySet() }.padding(horizontal = 10.dp, vertical = 8.dp),
                     fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = colors.foreground,
@@ -375,33 +385,18 @@ fun AlbumGrid(from: String, items: List<MediaItem>, files: List<String>, onSoon:
                 )
             }
         }
-        if (grid) {
-            LazyVerticalGrid(
-                GridCells.Fixed(3), Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(2.dp),
-                horizontalArrangement = Arrangement.spacedBy(2.dp), verticalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
-                items(items.size, key = { items[it].key }) { i ->
-                    AlbumTile(items[i], picked, Modifier.aspectRatio(1f), square = true, onLong = { if (picked == null) picked = setOf(items[i].key) else toggle(items[i].key) }) {
-                        if (picked != null) toggle(items[i].key) else onOpen(i)
-                    }
+        LazyVerticalGrid(
+            GridCells.Fixed(3), Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(2.dp),
+            horizontalArrangement = Arrangement.spacedBy(2.dp), verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            items(items.size, key = { items[it].key }) { i ->
+                AlbumTile(items[i], picked, Modifier.aspectRatio(1f), onLong = { if (picked == null) picked = setOf(items[i].key) else toggle(items[i].key) }) {
+                    if (picked != null) toggle(items[i].key) else onOpen(i)
                 }
-                if (files.isNotEmpty()) item(span = { GridItemSpan(maxLineSpan) }) { AlbumFiles(files, onFile) }
-                item { Spacer(Modifier.navigationBarsPadding()) }
             }
-        } else {
-            LazyColumn(
-                Modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = 8.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp), horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                items(items.size, key = { items[it].key }) { i ->
-                    AlbumTile(items[i], picked, Modifier.widthIn(max = 560.dp).fillMaxWidth().padding(4.dp), square = false, onLong = { if (picked == null) picked = setOf(items[i].key) else toggle(items[i].key) }) {
-                        if (picked != null) toggle(items[i].key) else onOpen(i)
-                    }
-                }
-                if (files.isNotEmpty()) item { Box(Modifier.widthIn(max = 560.dp)) { AlbumFiles(files, onFile) } }
-                item { Spacer(Modifier.navigationBarsPadding()) }
-            }
+            if (files.isNotEmpty()) item(span = { GridItemSpan(maxLineSpan) }) { AlbumFiles(files, onFile) }
+            item { Spacer(Modifier.navigationBarsPadding()) }
         }
     }
 }
@@ -427,13 +422,13 @@ private fun AlbumFiles(files: List<String>, onFile: (String) -> Unit) {
     }
 }
 
-/** One album item: square in the grid, at its own shape in the list; a pick mark while picking, shrinking a touch when picked. */
+/** One album item, square in the grid; a pick mark while picking, shrinking a touch when picked. */
 @Composable
-private fun AlbumTile(item: MediaItem, picked: Set<String>?, modifier: Modifier, square: Boolean, onLong: () -> Unit, onTap: () -> Unit) {
+private fun AlbumTile(item: MediaItem, picked: Set<String>?, modifier: Modifier, onLong: () -> Unit, onTap: () -> Unit) {
     val on = picked?.contains(item.key) == true
     val press by animateFloatAsState(if (on) 0.9f else 1f, spring(0.6f, 500f), label = "pick")
     Box(modifier.graphicsLayer { scaleX = press; scaleY = press }.combinedClickable(onLongClick = onLong, onClick = onTap)) {
-        Picture(item.seed, if (square) 1f else item.ratio, shape = if (square) RectangleShape else RoundedCornerShape(8.dp), tallest = if (square) 1f else 0.5f, uri = item.uri)
+        Picture(item.seed, 1f, shape = RectangleShape, tallest = 1f, uri = item.uri)
         if (item.video != null) Badge(clock(item.video), Modifier.align(Alignment.BottomStart).padding(6.dp))
         if (item.gif) Badge("GIF", Modifier.align(Alignment.TopStart).padding(6.dp))
         if (picked != null) PickMark(on, Modifier.align(Alignment.TopEnd).padding(6.dp))

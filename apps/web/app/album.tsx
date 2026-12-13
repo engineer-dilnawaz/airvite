@@ -7,7 +7,7 @@ import type { TileKind } from "./albums";
 import { LONG_PRESS_MS, extension } from "./bubble";
 import type { Progress } from "./landrop";
 import { StreamInfo } from "./stream-info";
-import { BackIcon, FILLED_BUTTON, formatBytes, GridViewIcon, ImageIcon, ListViewIcon, PlayIcon, PickMark, TEXT_BUTTON, VideoIcon, useEscape } from "./ui";
+import { BackIcon, FILLED_BUTTON, formatBytes, ImageIcon, PlayIcon, PickMark, TEXT_BUTTON, VideoIcon, useEscape } from "./ui";
 
 /** One photo, video or file in an album, with what it needs to be drawn. */
 export interface AlbumTileData {
@@ -124,15 +124,12 @@ function Tile({
   onOpen,
   anchor = false,
   overlay,
-  natural = false,
 }: {
   tile: AlbumTileData;
   className: string;
   onOpen: () => void;
   anchor?: boolean;
   overlay?: ReactNode;
-  /** Full width at the photo's own shape, as in the album view, instead of a cropped square. */
-  natural?: boolean;
 }) {
   const a = tile.message.attachment!;
   const showable = isAvailable(a) || tile.local;
@@ -142,17 +139,12 @@ function Tile({
   const failed = settled?.src === tile.src && settled.failed;
   const onLoad = () => setSettled({ src: tile.src, failed: false });
   const onError = () => setSettled({ src: tile.src, failed: true });
-  // At its own shape it has no height until it arrives: hold a place for it, then let it take its size.
   // Hidden until it has all arrived, then faded in: a half-loaded photo isn't drawn line by line under the shimmer.
-  const fit = natural
-    ? loaded
-      ? "block h-auto w-full animate-[fade-in_200ms_ease-out] motion-reduce:animate-none"
-      : "absolute inset-0 size-full object-cover opacity-0"
-    : `size-full object-cover transition-opacity duration-200 motion-reduce:transition-none ${loaded ? "" : "opacity-0"}`;
+  const fit = `size-full object-cover transition-opacity duration-200 motion-reduce:transition-none ${loaded ? "" : "opacity-0"}`;
   if (tile.kind === "file") {
     return (
       <div id={anchor ? `message-${tile.message.id}` : undefined} className={`relative min-h-0 overflow-hidden bg-field ${className}`}>
-        <FileTile tile={tile} natural={natural} onOpen={showable ? onOpen : undefined} />
+        <FileTile tile={tile} onOpen={showable ? onOpen : undefined} />
         {overlay}
         {a.status === "live" && <StreamInfo name={a.name} own={tile.own} senderName={tile.senderName} look="media" />}
       </div>
@@ -165,7 +157,7 @@ function Tile({
         <button
           onClick={onOpen}
           aria-label={`Open ${a.name}`}
-          className={`relative block w-full cursor-zoom-in ${natural ? (loaded ? "" : "aspect-[4/3]") : "h-full"}`}
+          className="relative block h-full w-full cursor-zoom-in"
         >
           {tile.kind === "image" ? (
             // eslint-disable-next-line @next/next/no-img-element -- served by the LAN host, not optimisable by Next
@@ -194,7 +186,7 @@ function Tile({
           )}
         </button>
       ) : (
-        <span className={`flex w-full items-center justify-center p-2 text-center text-[12px] leading-4 text-white ${natural ? "h-48" : "h-full"}`}>
+        <span className="flex h-full w-full items-center justify-center p-2 text-center text-[12px] leading-4 text-white">
           {a.status === "offline" ? "Offline" : a.status === "failed" ? "Didn't finish sending" : "Sending…"}
         </span>
       )}
@@ -205,7 +197,7 @@ function Tile({
 }
 
 /** A PDF or other file in an album: its type, name and size, like its own bubble's card. Pressing it opens it. */
-function FileTile({ tile, natural, onOpen }: { tile: AlbumTileData; natural: boolean; onOpen?: () => void }) {
+function FileTile({ tile, onOpen }: { tile: AlbumTileData; onOpen?: () => void }) {
   const a = tile.message.attachment!;
   const status = a.status === "offline" ? "Offline" : a.status === "failed" ? "Didn't finish sending" : a.status === "uploading" ? "Sending…" : formatBytes(a.size);
   const badge = (
@@ -217,14 +209,12 @@ function FileTile({ tile, natural, onOpen }: { tile: AlbumTileData; natural: boo
   return (
     <Body
       {...(onOpen ? { onClick: onOpen, "aria-label": `Open ${a.name}` } : {})}
-      className={`flex w-full text-foreground ${onOpen ? "cursor-pointer hover:bg-hover" : ""} ${
-        natural ? "items-center gap-3 px-4 py-4 text-left" : "h-full flex-col items-center justify-center gap-1.5 p-2 text-center"
-      }`}
+      className={`flex h-full w-full flex-col items-center justify-center gap-1.5 p-2 text-center text-foreground ${onOpen ? "cursor-pointer hover:bg-hover" : ""}`}
     >
       {badge}
-      <span className={`min-w-0 ${natural ? "flex-1" : "w-full"}`}>
+      <span className="min-w-0 w-full">
         {/* Long names wrap at their words, as in a file's own bubble: never cut mid-extension. */}
-        <span className={`block break-words [overflow-wrap:anywhere] text-[12.5px] leading-4 ${natural ? "text-[14.5px] leading-5" : "line-clamp-2"}`}>
+        <span className="block line-clamp-2 break-words [overflow-wrap:anywhere] text-[12.5px] leading-4">
           {a.name}
         </span>
         <span className="block text-[11.5px] leading-4 text-muted">{status}</span>
@@ -233,33 +223,8 @@ function FileTile({ tile, natural, onOpen }: { tile: AlbumTileData; natural: boo
   );
 }
 
-type Layout = "stack" | "grid";
-const LAYOUT_KEY = "landrop.album.layout";
-
-/** One below the other, or a grid: the last choice on this device. */
-function useLayout(): [Layout, (layout: Layout) => void] {
-  const [layout, setLayout] = useState<Layout>(() => {
-    try {
-      return localStorage.getItem(LAYOUT_KEY) === "grid" ? "grid" : "stack";
-    } catch {
-      return "stack";
-    }
-  });
-  return [
-    layout,
-    (next) => {
-      setLayout(next);
-      try {
-        localStorage.setItem(LAYOUT_KEY, next);
-      } catch {
-        // Private browsing: the choice lasts until reload.
-      }
-    },
-  ];
-}
-
 /**
- * An album full screen, like WhatsApp: its photos and videos one below the other at their own shape. Tapping
+ * An album full screen, like WhatsApp: its photos and videos in a grid. Tapping
  * one opens it in the photo viewer; holding one picks it, and the header becomes the same action bar as the
  * chat's. While your batch is sending, the header says how many are sent.
  */
@@ -293,8 +258,6 @@ export function AlbumView({
   onClose: () => void;
 }) {
   const list = useRef<HTMLUListElement>(null);
-  const [layout, setLayout] = useLayout();
-  const grid = layout === "grid";
   const press = useRef<{ timer: ReturnType<typeof setTimeout>; held: boolean; x: number; y: number }>(undefined);
   // While picking, the action bar's own Escape stops picking first.
   useEscape(onClose);
@@ -318,14 +281,6 @@ export function AlbumView({
             <p className="truncate text-[17px] font-medium">{title}</p>
             <p className="truncate text-[13px] text-muted">{batch ? `${batch.sent}/${batch.total} sent` : subtitle}</p>
           </div>
-          <button
-            onClick={() => setLayout(grid ? "stack" : "grid")}
-            className="flex size-10 shrink-0 items-center justify-center rounded-full text-muted hover:bg-hover hover:text-foreground"
-            aria-label={grid ? "Show one below the other" : "Show as a grid"}
-            title={grid ? "One below the other" : "Grid"}
-          >
-            {grid ? <ListViewIcon /> : <GridViewIcon />}
-          </button>
           <button onClick={() => onPick([])} className={TEXT_BUTTON}>
             Select
           </button>
@@ -342,11 +297,7 @@ export function AlbumView({
       )}
       <ul
         ref={list}
-        className={`min-h-0 flex-1 overflow-y-auto ${
-          grid
-            ? "grid auto-rows-min grid-cols-3 gap-0.5 p-0.5 pb-[env(safe-area-inset-bottom)] sm:grid-cols-4 md:grid-cols-5"
-            : "flex flex-col items-center gap-1 px-2 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]"
-        } ${picked ? "!pt-12" : ""}`}
+        className={`grid min-h-0 flex-1 auto-rows-min grid-cols-3 gap-0.5 overflow-y-auto p-0.5 pb-[env(safe-area-inset-bottom)] sm:grid-cols-4 md:grid-cols-5 ${picked ? "!pt-12" : ""}`}
       >
         {picturesFirst(tiles).map((tile) => {
           const id = tile.message.id;
@@ -355,7 +306,7 @@ export function AlbumView({
             <li
               key={id}
               data-id={id}
-              className={`relative select-none transition-colors [-webkit-touch-callout:none] ${grid ? "" : "w-full max-w-xl rounded-lg p-1"} ${on ? (grid ? "opacity-80" : "bg-accent/15") : ""}`}
+              className={`relative select-none transition-colors [-webkit-touch-callout:none] ${on ? "opacity-80" : ""}`}
               // Press and hold, or right-click: pick this one, like WhatsApp.
               onPointerDown={(e) => {
                 const p = {
@@ -398,9 +349,9 @@ export function AlbumView({
                 }
               }}
             >
-              <Tile tile={tile} className={grid ? "aspect-square" : "w-full rounded-md"} natural={!grid} onOpen={() => onOpenItem(id)} />
+              <Tile tile={tile} className="aspect-square" onOpen={() => onOpenItem(id)} />
               {picked && (
-                <span className={`pointer-events-none absolute ${grid ? "right-1 top-1" : "right-2.5 top-2.5"}`}>
+                <span className="pointer-events-none absolute right-1 top-1">
                   <PickMark on={on} size={28} off="bg-black/40" />
                 </span>
               )}

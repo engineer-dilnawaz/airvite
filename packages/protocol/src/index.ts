@@ -420,6 +420,8 @@ export const PairedSettingsSchema = z.object({
   pairedHistory: z.enum(["everywhere", "perWifi"]),
   /** How Pair confirms: the other person accepts (the default), typing the code shown on the other laptop, or comparing codes on both. */
   pairMode: z.enum(["ask", "compare", "type"]),
+  /** Auto-clean: the Wi-Fi Lounge's messages and files go after this many days (LOUNGE_CLEAN_DAYS); 0 keeps them. */
+  loungeClean: z.union([z.literal(0), z.literal(1), z.literal(7), z.literal(30)]),
 });
 export type PairedSettings = z.infer<typeof PairedSettingsSchema>;
 export const HistoryAskRequestSchema = z.object({ wantFiles: z.boolean() });
@@ -428,27 +430,55 @@ export const HistoryAnswerRequestSchema = z.object({ requestId: z.string().uuid(
 export const MAX_LOUNGE_NAME_LENGTH = 40;
 
 /**
+ * A file shared in the Wi-Fi Lounge, as its card travels. Only the card: the bytes stay on the LANDrop that holds them
+ * (`holder`, its id) and each LANDrop fetches them from routes.loungeFile when someone there asks, so nothing lands on
+ * anyone's disk unasked. Where to reach the holder is never taken from the card, only from the LANDrops found here.
+ */
+export const LoungeFileSchema = z.object({
+  name: z.string().min(1).max(MAX_FILE_NAME_LENGTH),
+  size: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
+  mimeType: z.string().max(255),
+  holder: z.string().min(1).max(64),
+  /** Its bytes' checksum, when the holder knows it: a fetched copy is only kept if it matches. */
+  sha256: z.string().regex(/^[0-9a-f]{64}$/).optional(),
+  /** When its sender stops offering it. */
+  expiresAt: z.number().int().positive().optional(),
+});
+export type LoungeFile = z.infer<typeof LoungeFileSchema>;
+
+/**
  * A Wi-Fi Lounge message as LANDrops pass it to one another. The Lounge belongs to no one: each LANDrop keeps its own
- * copy and sends what's said on it to the others it finds, which keep theirs. Texts only for now. Not sealed or signed:
- * anyone on the Wi-Fi can read the Lounge, and a sender's name is only what it says it is.
+ * copy and sends what's said on it to the others it finds, which keep theirs. Words, or a file's card. Not sealed or
+ * signed: anyone on the Wi-Fi can read the Lounge, and a sender's name is only what it says it is.
  */
 export const LoungeMessageSchema = z.object({
   id: z.string().uuid(),
   senderId: z.string().min(1).max(64),
   senderName: z.string().trim().min(1).max(MAX_DEVICE_NAME_LENGTH),
   createdAt: z.number().int().positive(),
-  text: z.string().min(1).max(MAX_TEXT_LENGTH),
+  text: z.string().min(1).max(MAX_TEXT_LENGTH).optional(),
+  file: LoungeFileSchema.optional(),
+  /** Its sender stopped sharing the file: a LANDrop that hasn't fetched it yet won't. */
+  stopped: z.literal(true).optional(),
   replyTo: z
     .object({ id: z.string().max(64), senderId: z.string().max(64).optional(), senderName: z.string().max(MAX_DEVICE_NAME_LENGTH), preview: z.string().max(200) })
     .optional(),
   /** Its sender changed the text, last at this time: a LANDrop that has it takes the newer words. */
   editedAt: z.number().int().positive().optional(),
-});
+}).refine((m) => !!m.text !== !!m.file, "Words or a file");
 export type LoungeMessage = z.infer<typeof LoungeMessageSchema>;
 /** Lounge messages said on the LANDrop sending them, or kept there (a catch-up answer). */
 export const LoungeMessagesSchema = z.object({ messages: z.array(LoungeMessageSchema).max(200) });
 /** How far back a LANDrop catches up on the Lounge when it finds another. */
 export const LOUNGE_CATCH_UP_MS = 7 * 86_400_000;
+/** How long a file shared in the Lounge stays offered unless its sender picks otherwise, and the longest they can. */
+/** Sharing a Lounge file again: until when; a day from now when left out. */
+export const LoungeShareRequestSchema = z.object({ expiresAt: z.number().int().positive().optional() });
+
+export const LOUNGE_FILE_DEFAULT_MS = 86_400_000;
+export const LOUNGE_FILE_MAX_MS = 30 * 86_400_000;
+/** What the Lounge's auto-clean can be set to, in days; 0 keeps everything. */
+export const LOUNGE_CLEAN_DAYS = [0, 1, 7, 30] as const;
 
 /** What the members of a chat share: its one pinned message and, for the LANDrop group, its name. */
 export interface ChatMeta {
@@ -535,8 +565,10 @@ export interface MessageInfo {
  * "live": never uploaded; the host fetches each requested byte range from the sender's open tab,
  * so it is only available while that tab is connected.
  * "offline": a live file whose sender left. It stays in the chat, unreadable, until they share it again.
+ * "remote": a Wi-Fi Lounge file kept on its sender's LANDrop: fetched here when someone asks (then "uploading" while it
+ * comes, and "ready"). Asked for while its sender is away, it's `wanted` and comes by itself once they're back.
  */
-export type AttachmentStatus = "uploading" | "ready" | "failed" | "live" | "offline";
+export type AttachmentStatus = "uploading" | "ready" | "failed" | "live" | "offline" | "remote";
 
 /**
  * Readable now: stored on the host, or live from a sender who is still connected. A folder is
@@ -558,6 +590,12 @@ export interface Attachment {
    * file and downloads it whole as a zip (its name ends in ".zip"). `files` is how many files it holds.
    */
   folder?: { files: number };
+  /** A Wi-Fi Lounge file: when its sender stops offering it. */
+  expiresAt?: number;
+  /** A Lounge file someone here asked for: it's fetched the moment its sender is back. */
+  wanted?: true;
+  /** A Lounge file its sender stopped sharing: no LANDrop can fetch it any more. */
+  stopped?: true;
 }
 
 /** One file inside a shared folder. */
@@ -627,17 +665,20 @@ export const CreateMessageRequestSchema = z.union([
         mimeType: z.string().max(255).default("application/octet-stream"),
         /** Streamed from the sender instead of uploaded; the only way to share a file over the upload cap. */
         live: z.boolean().default(false),
+        /** In the Wi-Fi Lounge: when the other LANDrops can no longer fetch it. Default LOUNGE_FILE_DEFAULT_MS from now. */
+        expiresAt: z.number().int().positive().optional(),
         /** What's in a folder, in the order its bytes are sent. */
         folder: z.object({ files: z.array(FolderFileSchema).min(1) }).optional(),
       })
-      .refine(
-        (a) => a.live || a.size <= (a.folder ? MAX_FOLDER_UPLOAD_BYTES : MAX_ATTACHMENT_BYTES),
-        "Over the upload cap: share it live from the sender instead",
-      )
       .refine((a) => !a.folder || a.folder.files.reduce((sum, f) => sum + f.size, 0) === a.size, "The folder's files don't add up to its size")
       .refine((a) => !a.folder || new Set(a.folder.files.map((f) => f.path)).size === a.folder.files.length, "The folder lists a file twice"),
   }),
-]);
+]).refine(
+  // Past the cap only live, except a file (not a folder) in the Wi-Fi Lounge: there it stays on the sender's own LANDrop until someone
+  // pulls it, and ends with its expiry or the Lounge's clean-up.
+  (m) => !("attachment" in m) || m.attachment.live || (m.chatId === GROUP_CHAT_ID && !m.attachment.folder) || m.attachment.size <= (m.attachment.folder ? MAX_FOLDER_UPLOAD_BYTES : MAX_ATTACHMENT_BYTES),
+  "Over the upload cap: share it live from the sender instead",
+);
 export type CreateMessageRequest = z.input<typeof CreateMessageRequestSchema>;
 
 /** Live drafts are cut to their last this many characters. */
@@ -1110,6 +1151,14 @@ export const routes = {
    * address is its own, behind the network it dials out of), which follows this one instead of being handed to.
    */
   loungeLive: `${API_PREFIX}/lounge/live`,
+  /** A Lounge file's bytes, from the LANDrop holding it, to any LANDrop that asks while it's offered. Ranges resume. */
+  loungeFile: (id: string) => `${API_PREFIX}/lounge/files/${id}`,
+  /** A window asks its own LANDrop to fetch a Lounge file: now, or the moment its sender is back. */
+  loungeWant: (id: string) => `${API_PREFIX}/lounge/files/${id}/want`,
+  /** The sender stops sharing their Lounge file: no LANDrop can fetch it from now on. */
+  loungeStop: (id: string) => `${API_PREFIX}/lounge/files/${id}/stop`,
+  /** Its sender shares a Lounge file again, after stopping or once it ended: { expiresAt? }, a day by default. */
+  loungeShare: (id: string) => `${API_PREFIX}/lounge/files/${id}/share`,
   /** GET → { urls: string[] }: addresses other devices on the network can open to join. */
   join: `${API_PREFIX}/join`,
   /** GET (host machine only) → { devices, messages, files }: totals for the last 24 hours, for the anonymous usage ping. Never content. */

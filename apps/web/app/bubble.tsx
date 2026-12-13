@@ -12,6 +12,7 @@ import { detectSnippet } from "./snippets";
 import { SnippetViewer } from "./snippet-viewer";
 import { StreamInfo } from "./stream-info";
 import { AlbumTiles, type AlbumTileData } from "./album";
+import { canCopyPictures, copyPicture } from "./copy-picture";
 import {
   AlertIcon,
   ChevronIcon,
@@ -100,6 +101,7 @@ export function Bubble({
   onOpenFolder,
   onOpenFile,
   onShareAgain,
+  onWant,
   avatar,
   receipt,
   pinned = false,
@@ -122,6 +124,8 @@ export function Bubble({
   onOpenFile?: () => void;
   /** Your own streamed file that went offline: stream it again. */
   onShareAgain?: () => void;
+  /** A Wi-Fi Lounge file kept on its sender's LANDrop: fetch it here. */
+  onWant?: () => void;
   onReply: () => void;
   /** Press and hold, right-click, or the ⌄ button: the message's actions. */
   onLongPress: () => void;
@@ -162,6 +166,9 @@ export function Bubble({
   // Previews only once the host has verified the bytes (or live from the sender), or straight away from
   // the sender's own copy; formats this browser can't show fall back to the file card.
   const uploading = a?.status === "uploading" && !!localPreview;
+  // A Wi-Fi Lounge file: where it is, or that it's no longer offered.
+  const ended = !!a && (!!a.stopped || (!!a.expiresAt && a.expiresAt <= Date.now()));
+  const lounge = a && loungeStatus(a, own, senderName, ended);
   const preview = a && (isAvailable(a) || uploading) && !previewFailed ? previewKind(a) : undefined;
   const mediaUrl = localPreview ?? previewUrl;
   /** Photos and videos fill the bubble; voice messages sit inside it like text. */
@@ -450,6 +457,7 @@ export function Bubble({
                   {a.status === "failed" && " · didn't finish sending"}
                   {a.status === "live" && (own ? " · live from this device, keep LANDrop open" : " · live while the sender is online")}
                   {a.status === "offline" && " · offline"}
+                  {lounge && ` · ${lounge}`}
                 </p>
               </div>
               </FileCardBody>
@@ -465,6 +473,17 @@ export function Bubble({
               </button>
             )}
             {a.status === "uploading" && <UploadProgress size={a.size} progress={progress} />}
+            {a.status === "remote" && a.wanted && (
+              <p className="text-[13px] leading-[18px] opacity-75">It comes by itself as soon as {senderName} opens LANDrop again.</p>
+            )}
+            {onWant && !ended && (
+              <button
+                onClick={() => !gestureConsumedClick.current && onWant()}
+                className="-mx-1 rounded-md py-2 text-[14px] font-medium text-[#02679f] hover:bg-black/5 dark:text-[#9ddcf8] dark:hover:bg-black/20"
+              >
+                Download
+              </button>
+            )}
             {a.status === "offline" && (
               <p className="text-[13px] leading-[18px] opacity-75">
                 {own
@@ -521,49 +540,6 @@ function AlbumBody({ tiles, own, receipt, pinned, captioned, onOpen }: { tiles: 
       </span>}
     </div>
   );
-}
-
-/**
- * Whether this browser will put a picture on the clipboard at all: only a secure page (this device's own, or
- * https), with the permission not refused. Asked once, so the button is only offered where it works.
- */
-let pictureCopying: Promise<boolean> | undefined;
-function canCopyPictures(): Promise<boolean> {
-  pictureCopying ??= (async () => {
-    if (typeof ClipboardItem === "undefined" || !navigator.clipboard?.write) return false;
-    try {
-      // Chrome answers; Firefox has no such permission to ask about and allows the copy itself.
-      return (await navigator.permissions.query({ name: "clipboard-write" as PermissionName })).state !== "denied";
-    } catch {
-      return true;
-    }
-  })();
-  return pictureCopying;
-}
-
-/**
- * Puts a picture on the clipboard. Browsers take PNG and little else, so anything else is drawn once
- * and re-encoded; the clipboard is given the promise, so the whole thing still counts as this click.
- */
-async function copyPicture(url: string): Promise<boolean> {
-  try {
-    await navigator.clipboard.write([new ClipboardItem({ "image/png": asPng(url) })]);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-async function asPng(url: string): Promise<Blob> {
-  const blob = await fetch(url).then((r) => r.blob());
-  if (blob.type === "image/png") return blob;
-  const picture = await createImageBitmap(blob);
-  const canvas = document.createElement("canvas");
-  canvas.width = picture.width;
-  canvas.height = picture.height;
-  canvas.getContext("2d")!.drawImage(picture, 0, 0);
-  picture.close();
-  return await new Promise<Blob>((ok, no) => canvas.toBlob((b) => (b ? ok(b) : no(new Error("Couldn't read that picture"))), "image/png"));
 }
 
 const QUICK_ACTION =
@@ -671,7 +647,7 @@ function Meta({
   at,
   own,
   status,
-  receipt = "sent",
+  receipt,
   pinned = false,
   onMedia = false,
   edited = false,
@@ -709,16 +685,38 @@ function Meta({
           <span aria-label="Read" className="text-[#53bdeb]">
             <DoubleTickIcon />
           </span>
-        ) : (
+        ) : receipt ? (
           <span aria-label={receipt === "delivered" ? "Delivered" : "Sent"} className={faded}>
             {receipt === "delivered" ? <DoubleTickIcon /> : <TickIcon />}
           </span>
-        ))}
+        ) : null)}
     </span>
   );
 }
 
 /** A file's type as its card shows it: "pdf", "docx", or "file" when the name doesn't say. */
+/** What a Wi-Fi Lounge file's card says of it: where it is for others, or how long it's offered for its sender. */
+function loungeStatus(a: Attachment, own: boolean, senderName: string, ended: boolean): string | undefined {
+  if (!a.expiresAt && !a.stopped && a.status !== "remote") return undefined;
+  if (own) return a.stopped ? "you stopped sharing it" : ended ? "no longer offered" : `shared until ${formatUntil(a.expiresAt!)}`;
+  if (a.status === "ready" || a.status === "uploading") return undefined;
+  if (a.stopped) return "no longer shared";
+  if (ended) return "expired";
+  if (a.status === "remote") return a.wanted ? `waiting for ${senderName}` : `on ${senderName}'s device`;
+  return undefined;
+}
+
+/** "5:30 PM" today, "Tue 5:30 PM" this week, else the date. */
+export function formatUntil(at: number): string {
+  const d = new Date(at);
+  const time = d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  const days = (new Date(d).setHours(0, 0, 0, 0) - new Date().setHours(0, 0, 0, 0)) / 86_400_000;
+  if (days === 0) return time;
+  if (days === 1) return `tomorrow ${time}`;
+  if (days > 1 && days < 7) return `${d.toLocaleDateString([], { weekday: "short" })} ${time}`;
+  return `${d.toLocaleDateString([], { month: "short", day: "numeric" })} ${time}`;
+}
+
 export function extension(name: string): string {
   const dot = name.lastIndexOf(".");
   return dot > 0 && name.length - dot <= 5 ? name.slice(dot + 1) : "file";

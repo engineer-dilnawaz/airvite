@@ -1,5 +1,5 @@
-import { randomUUID } from "node:crypto";
-import { GROUP_CHAT_ID, routes, type LoungeMessage, type Message } from "@landrop/protocol";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { GROUP_CHAT_ID, MAX_ATTACHMENT_BYTES, MINE_CHAT_ID, routes, type LoungeMessage, type Message } from "@landrop/protocol";
 import { afterEach, describe, expect, it } from "vitest";
 import { fakeDiscovery } from "../src/discovery.js";
 import { laptop, type Laptop } from "./peers.js";
@@ -78,5 +78,107 @@ describe("the Wi-Fi Lounge between LANDrops", () => {
     // Even its sender only deletes their own copy.
     expect((await me.window.api("DELETE", routes.message(sent.id))).status).toBe(204);
     expect((await kept(john)).some((m) => m.id === sent.id)).toBe(true);
+  });
+});
+
+// A file shared in the Lounge: only its card goes round, the bytes stay with its sender until someone asks for them,
+// so nothing lands on anyone's laptop unasked; asked for while its sender is away, it comes by itself once they're back.
+describe("files in the Wi-Fi Lounge", () => {
+  const share = async (from: Laptop, bytes: Buffer) => {
+    const res = await from.window.api("POST", routes.messages, {
+      chatId: GROUP_CHAT_ID,
+      attachment: { name: "deck.pdf", size: bytes.length, mimeType: "application/pdf" },
+    });
+    const message = (await res.json()) as Message;
+    await fetch(from.base + routes.attachmentData(message.id), {
+      method: "PUT",
+      headers: { authorization: `Bearer ${from.window.token}`, "content-type": "application/octet-stream" },
+      body: new Uint8Array(bytes),
+    });
+    const sha256 = createHash("sha256").update(bytes).digest("hex");
+    expect((await from.window.api("POST", routes.attachmentChecksum(message.id), { sha256 })).status).toBe(200);
+    return message;
+  };
+  const bytesOf = async (l: Laptop, id: string) =>
+    Buffer.from(await (await fetch(l.base + routes.attachment(id), { headers: { authorization: `Bearer ${l.window.token}` } })).arrayBuffer());
+
+  it("offers a file to every LANDrop and gives it to the one that asks", async () => {
+    const bus = fakeDiscovery.bus();
+    const me = await onWifi(bus, "Sayyam's Mac");
+    const john = await onWifi(bus, "John's MacBook");
+    const bytes = randomBytes(300_000);
+    const sent = await share(me, bytes);
+    const card = await john.window.waitFor("message:created", (e) => e.message.id === sent.id);
+    // Only the card: nothing of it is on John's laptop until he asks.
+    expect(card.message.attachment).toMatchObject({ name: "deck.pdf", size: bytes.length, status: "remote" });
+    expect(card.message.attachment!.expiresAt).toBeGreaterThan(Date.now());
+    expect((await fetch(john.base + routes.attachment(sent.id), { headers: { authorization: `Bearer ${john.window.token}` } })).status).not.toBe(200);
+    expect((await john.window.api("POST", routes.loungeWant(sent.id))).status).toBe(204);
+    await john.window.waitFor("message:updated", (e) => e.message.id === sent.id && e.message.attachment?.status === "ready");
+    expect((await bytesOf(john, sent.id)).equals(bytes)).toBe(true);
+  });
+
+  // A 1 GB video dropped in the Lounge must go: it stays on the sender's own LANDrop until asked for, so the upload
+  // cap that protects a laptop from others' uploads doesn't apply. Elsewhere it still does, unless streamed live.
+  it("takes a file past the upload cap in the Lounge, and only there", async () => {
+    const me = await onWifi(fakeDiscovery.bus(), "Sayyam's Mac");
+    const big = { name: "talk.mp4", size: MAX_ATTACHMENT_BYTES + 1, mimeType: "video/mp4" };
+    expect((await me.window.api("POST", routes.messages, { chatId: GROUP_CHAT_ID, attachment: big })).status).toBe(201);
+    expect((await me.window.api("POST", routes.messages, { chatId: MINE_CHAT_ID, attachment: big })).status).toBe(400);
+  });
+
+  it("fetches a file asked for while its sender was away, the moment they're back", { timeout: 15_000 }, async () => {
+    const bus = fakeDiscovery.bus();
+    const me = await onWifi(bus, "Sayyam's Mac");
+    const john = await onWifi(bus, "John's MacBook");
+    const bytes = randomBytes(50_000);
+    const sent = await share(me, bytes);
+    await john.window.waitFor("message:created", (e) => e.message.id === sent.id);
+    // Sayyam closes LANDrop; John asks anyway, and it waits for him.
+    await me.close();
+    open.splice(open.indexOf(me), 1);
+    expect((await john.window.api("POST", routes.loungeWant(sent.id))).status).toBe(204);
+    await until(async () => john.window.events.some((e) => e.type === "message:updated" && e.message.id === sent.id && e.message.attachment?.status === "remote" && !!e.message.attachment.wanted));
+    // He opens it again, as the same LANDrop: John's copy comes without anyone touching anything.
+    open.push(await laptop(bus, "Sayyam's Mac", me.dataDir));
+    await john.window.waitFor("message:updated", (e) => e.message.id === sent.id && e.message.attachment?.status === "ready", 8000);
+    expect((await bytesOf(john, sent.id)).equals(bytes)).toBe(true);
+  });
+
+  it("resumes from where it stopped, and refuses once its sender stops sharing", async () => {
+    const bus = fakeDiscovery.bus();
+    const me = await onWifi(bus, "Sayyam's Mac");
+    const john = await onWifi(bus, "John's MacBook");
+    const bytes = randomBytes(10_000);
+    const sent = await share(me, bytes);
+    const part = await fetch(me.base + routes.loungeFile(sent.id), { headers: { range: "bytes=4000-" } });
+    expect(part.status).toBe(206);
+    expect(Buffer.from(await part.arrayBuffer()).equals(bytes.subarray(4000))).toBe(true);
+    await john.window.waitFor("message:created", (e) => e.message.id === sent.id);
+    expect((await me.window.api("POST", routes.loungeStop(sent.id))).status).toBe(204);
+    expect((await fetch(me.base + routes.loungeFile(sent.id))).status).toBe(410);
+    await john.window.waitFor("message:updated", (e) => e.message.id === sent.id && !!e.message.attachment?.stopped);
+    expect((await john.window.api("POST", routes.loungeWant(sent.id))).status).toBe(410);
+  });
+
+  // Stopping isn't for good: its sender can share it again, and those who saw it end can fetch it after all.
+  it("shares a stopped file again, and the others can fetch it once more", async () => {
+    const bus = fakeDiscovery.bus();
+    const me = await onWifi(bus, "Sayyam's Mac");
+    const john = await onWifi(bus, "John's MacBook");
+    const bytes = randomBytes(20_000);
+    const sent = await share(me, bytes);
+    await john.window.waitFor("message:created", (e) => e.message.id === sent.id);
+    await me.window.api("POST", routes.loungeStop(sent.id));
+    await john.window.waitFor("message:updated", (e) => e.message.id === sent.id && !!e.message.attachment?.stopped);
+    // Only its sender can.
+    expect((await john.window.api("POST", routes.loungeShare(sent.id), {})).status).not.toBe(204);
+    const until = Date.now() + 3_600_000;
+    expect((await me.window.api("POST", routes.loungeShare(sent.id), { expiresAt: until })).status).toBe(204);
+    const back = await john.window.waitFor("message:updated", (e) => e.message.id === sent.id && !e.message.attachment?.stopped);
+    expect(back.message.attachment).toMatchObject({ status: "remote", expiresAt: until });
+    expect((await john.window.api("POST", routes.loungeWant(sent.id))).status).toBe(204);
+    await john.window.waitFor("message:updated", (e) => e.message.id === sent.id && e.message.attachment?.status === "ready");
+    expect((await bytesOf(john, sent.id)).equals(bytes)).toBe(true);
   });
 });

@@ -974,6 +974,30 @@ function LiveTypingSetting() {
   );
 }
 
+/** Auto-clean: how long this laptop keeps the Wi-Fi Lounge's messages and files. */
+function LoungeCleanSetting({ value, onChange }: { value: PairedSettings["loungeClean"]; onChange: (value: PairedSettings["loungeClean"]) => void }) {
+  return (
+    <RadioSetting
+      id="lounge-clean"
+      title="Clean up the Wi-Fi Lounge"
+      options={[
+        ["0", "Never", "Keep everything said and shared in the Lounge."],
+        ["1", "After 1 day", "Messages and files go a day after they were sent."],
+        ["7", "After 7 days", "Messages and files go a week after they were sent."],
+        ["30", "After 30 days", "Messages and files go a month after they were sent."],
+      ]}
+      value={String(value) as "0" | "1" | "7" | "30"}
+      onChange={(v) => onChange(Number(v) as PairedSettings["loungeClean"])}
+      info={
+        <>
+          <p>The Wi-Fi Lounge belongs to no one: every LANDrop on the Wi-Fi keeps its own copy. This only cleans up the copy on this laptop.</p>
+          <p>Files you shared stop being offered when they end, whatever this says; this frees the space they take here.</p>
+        </>
+      }
+    />
+  );
+}
+
 type PairedHistory = PairedSettings["pairedHistory"];
 
 /** How Pair confirms with another laptop: typing the code it shows, or comparing codes on both screens. */
@@ -1133,6 +1157,7 @@ function ChatLooks({ paired }: { paired?: { settings: PairedSettings; onChange: 
           <LiveTypingSetting />
           <SendingSetting />
           {paired && <PairedHistorySetting value={paired.settings.pairedHistory} onChange={(pairedHistory) => paired.onChange({ pairedHistory })} />}
+          {paired && <LoungeCleanSetting value={paired.settings.loungeClean} onChange={(loungeClean) => paired.onChange({ loungeClean })} />}
           {/* Hidden for now: pairing always just asks (pairing.ts). Restore this to let people choose a code again.
           {paired && <PairModeSetting value={paired.settings.pairMode} onChange={(pairMode) => paired.onChange({ pairMode })} />}
           */}

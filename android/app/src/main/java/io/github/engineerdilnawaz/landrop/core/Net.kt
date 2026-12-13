@@ -112,6 +112,19 @@ object Net {
             res.bodyAsChannel().toInputStream().use(read)
         }
 
+    /**
+     * A plain GET from byte `from` on, read as a stream by `read` with whether the answer started there (a 206) or from
+     * the start; throws PeerError when refused.
+     */
+    suspend fun <T> getFrom(url: String, path: String, from: Long, read: (resumed: Boolean, java.io.InputStream) -> T): T =
+        client.prepareGet(url + path) {
+            timeout { connectTimeoutMillis = 8_000; socketTimeoutMillis = 30_000; requestTimeoutMillis = Long.MAX_VALUE }
+            if (from > 0) headers { append("range", "bytes=$from-") }
+        }.execute { res ->
+            if (!res.status.isSuccess()) throw PeerError(res.status.value, "Refused")
+            res.bodyAsChannel().toInputStream().use { read(res.status.value == 206, it) }
+        }
+
     /** Whether the LANDrop at `url` still answers, as `id`. */
     suspend fun answersAs(url: String, id: String, timeoutMs: Long = 2_000): Boolean = health(url, timeoutMs)?.id == id
 

@@ -30,9 +30,28 @@ private const val FOLLOW_AGAIN_MS = 5_000L
 private const val FOLLOW_AGAIN_MAX_MS = 120_000L
 private const val FOLLOW_LASTED_MS = 30_000L
 
+/** How long a file shared in the Lounge stays offered unless its sender picks otherwise, and the longest, as on the laptops. */
+const val LOUNGE_FILE_DEFAULT_MS = 86_400_000L
+const val LOUNGE_FILE_MAX_MS = 30 * 86_400_000L
+
 /**
- * A Wi-Fi Lounge message as LANDrops pass it to one another: the laptops' LoungeMessageSchema. Not sealed or signed —
- * anyone on the Wi-Fi can read the Lounge, and a sender's name is only what it says it is.
+ * A file shared in the Lounge, as its card travels: the laptops' LoungeFileSchema. Only the card — the bytes stay on
+ * the LANDrop that holds them (`holder`, its id), and each fetches them when someone there asks. Where to reach the
+ * holder is never taken from the card, only from the LANDrops heard here.
+ */
+@Serializable
+data class LoungeFile(
+    val name: String,
+    val size: Long,
+    val mimeType: String,
+    val holder: String,
+    val sha256: String? = null,
+    val expiresAt: Long? = null,
+)
+
+/**
+ * A Wi-Fi Lounge message as LANDrops pass it to one another: the laptops' LoungeMessageSchema. Words, or a file's
+ * card. Not sealed or signed — anyone on the Wi-Fi can read the Lounge, and a sender's name is only what it says it is.
  */
 @Serializable
 data class LoungeMessage(
@@ -40,10 +59,13 @@ data class LoungeMessage(
     val senderId: String,
     val senderName: String,
     val createdAt: Long,
-    val text: String,
+    val text: String? = null,
     val replyTo: ReplyTo? = null,
     /** Its sender changed the text, last at this time: a LANDrop that has it takes the newer words. */
     val editedAt: Long? = null,
+    val file: LoungeFile? = null,
+    /** Its sender stopped sharing the file: a LANDrop that hasn't fetched it yet won't. */
+    val stopped: Boolean? = null,
 )
 
 /** Lounge messages said on the LANDrop sending them, or kept there (a catch-up answer). */
@@ -52,15 +74,18 @@ data class LoungeMessage(
 /**
  * The Wi-Fi Lounge on this phone: a public channel between the LANDrops on this Wi-Fi, which belongs to none of them.
  * Each keeps its own copy and hands what's said to the others it has heard; deleting is for the one deleting only.
- * Texts only, as between laptops.
+ * A file goes as its card: its bytes stay with its sender and come to whoever asks, as between laptops.
  */
 class Lounge(
+    private val context: android.content.Context,
     private val store: Store,
     private val scope: CoroutineScope,
     private val selfName: () -> String,
     /** The LANDrops heard on this Wi-Fi now; each keeps the Lounge too. */
     private val peers: () -> Collection<Seen>,
     private val onMessage: (Message) -> Unit,
+    /** How far a file being fetched has come, or null when it stops: the chat draws it. */
+    private val moved: (String, Float?) -> Unit,
 ) {
     /** Says `text` in the Lounge: it's kept here, then handed to every LANDrop heard on this Wi-Fi. */
     fun say(text: String, replyToId: String? = null) = scope.launch {
@@ -105,7 +130,8 @@ class Lounge(
     fun receive(messages: List<LoungeMessage>) {
         for (m in messages.take(BATCH)) {
             if (m.senderId == store.identity.id || m.senderId.isEmpty() || m.senderId.length > 64) continue
-            val text = m.text.trim()
+            if (m.file != null) { receiveFile(m, m.file); continue }
+            val text = m.text?.trim().orEmpty()
             val name = m.senderName.trim().take(64)
             if (text.isEmpty() || text.length > MAX_TEXT_LENGTH || name.isEmpty() || m.id.isEmpty() || m.id.length > 64) continue
             val editedAt = m.editedAt?.let { minOf(it, System.currentTimeMillis()) }
@@ -127,26 +153,185 @@ class Lounge(
         }
     }
 
-    /** The Lounge texts kept here since `since`, the newest 200, oldest first: for another LANDrop catching up. */
-    fun kept(since: Long): LoungeMessages {
+    /**
+     * The Lounge kept here since `since`, the newest 200, oldest first: for another LANDrop catching up. Files' cards
+     * only for one that knows them (`files`), so an older one still gets the words.
+     */
+    fun kept(since: Long, files: Boolean): LoungeMessages {
         val from = maxOf(since, System.currentTimeMillis() - CATCH_UP_MS)
         val messages = store.messages(LOUNGE_CHAT_ID)
-            .filter { it.createdAt > from && !it.text.isNullOrEmpty() }
+            .filter { it.createdAt > from && !it.deleted }
+            .mapNotNull(::card)
+            .filter { files || it.file == null }
             .takeLast(BATCH)
-            .map {
-                LoungeMessage(
-                    it.id, if (it.senderId == "self") store.identity.id else it.senderId, whoWrote(it),
-                    it.createdAt, it.text!!, it.replyTo, it.editedAt,
-                )
-            }
         return LoungeMessages(messages)
+    }
+
+    /**
+     * A message as it goes to other LANDrops: its words, or its file's card once the file is all here (this phone's own
+     * naming this phone as where to fetch it). Null when it can't go (yet).
+     */
+    private fun card(m: Message): LoungeMessage? {
+        val sender = if (m.senderId == "self") store.identity.id else m.senderId
+        val a = m.attachment
+        if (a == null) return m.text?.takeIf { it.isNotEmpty() }?.let { LoungeMessage(m.id, sender, whoWrote(m), m.createdAt, it, m.replyTo, m.editedAt) }
+        val own = m.senderId == "self"
+        if (own && !a.ready && !a.stopped) return null
+        return LoungeMessage(
+            m.id, sender, whoWrote(m), m.createdAt, replyTo = m.replyTo,
+            file = LoungeFile(a.name, a.size, a.mimeType, a.holder ?: store.identity.id, a.sha256, a.expiresAt ?: m.createdAt + LOUNGE_FILE_DEFAULT_MS),
+            stopped = if (a.stopped) true else null,
+        )
+    }
+
+    // ---------- Files ----------
+
+    /** One of this phone's own files is all here: its card goes to every LANDrop heard on this Wi-Fi. */
+    fun offer(messageId: String) {
+        store.message(messageId)?.let(::card)?.let(::hand)
+    }
+
+    /** Its sender stops sharing their file: every LANDrop hears so, and none can fetch it from here any more. */
+    fun stopSharing(messageId: String) = scope.launch {
+        val m = store.message(messageId)?.takeIf { it.chatId == LOUNGE_CHAT_ID && it.senderId == "self" } ?: return@launch
+        val a = m.attachment ?: return@launch
+        store.setAttachment(m.id, a.copy(stopped = true))
+        card(m.copy(attachment = a.copy(stopped = true)))?.let(::hand)
+    }
+
+    /** Its sender shares their file again, after stopping it or once it ended: for a day more, to every LANDrop. */
+    fun shareAgain(messageId: String) = scope.launch {
+        val m = store.message(messageId)?.takeIf { it.chatId == LOUNGE_CHAT_ID && it.senderId == "self" } ?: return@launch
+        val a = m.attachment?.takeIf { it.ready } ?: return@launch
+        val again = a.copy(stopped = false, expiresAt = System.currentTimeMillis() + LOUNGE_FILE_DEFAULT_MS)
+        store.setAttachment(m.id, again)
+        card(m.copy(attachment = again))?.let(::hand)
+    }
+
+    /**
+     * A file's card from another LANDrop: kept to fetch on asking. Stopped: one not fetched yet never will be. Shared
+     * again, or for longer: one not here yet can be fetched once more.
+     */
+    private fun receiveFile(m: LoungeMessage, f: LoungeFile) {
+        val kept = store.message(m.id)
+        if (kept != null) {
+            val a = kept.attachment ?: return
+            if (kept.senderId != m.senderId || a.ready) return
+            if (m.stopped != true) {
+                if (!a.stopped && a.expiresAt == f.expiresAt) return
+                store.setAttachment(m.id, a.copy(status = "remote", stopped = false, expiresAt = f.expiresAt))
+                return
+            }
+            if (a.stopped) return
+            pulls.remove(m.id)?.cancel()
+            moved(m.id, null)
+            store.setAttachment(m.id, a.copy(status = "failed", stopped = true, wanted = false))
+            java.io.File(store.filesDir, "${m.id}.part").delete()
+            return
+        }
+        val name = m.senderName.trim().take(64)
+        if (m.stopped == true || name.isEmpty() || m.id.isEmpty() || m.id.length > 64 || f.holder.isEmpty() || f.holder.length > 64) return
+        if (f.size < 0 || f.name.isBlank() || f.sha256?.matches(Regex("^[0-9a-f]{64}$")) == false) return
+        val message = Message(
+            id = m.id, chatId = LOUNGE_CHAT_ID, senderId = m.senderId, senderName = name,
+            createdAt = minOf(m.createdAt, System.currentTimeMillis()), text = null, replyTo = m.replyTo, delivered = true,
+            attachment = Attachment(
+                f.name.take(255), f.size, f.mimeType.take(255).ifEmpty { "application/octet-stream" }, f.sha256, "remote",
+                expiresAt = f.expiresAt, holder = f.holder,
+            ),
+        )
+        if (store.addMessage(message)) onMessage(message)
+    }
+
+    private val pulls = mutableMapOf<String, Job>()
+
+    /** Someone here asks for a file kept on another LANDrop: fetched now if it's heard, else the moment it is. */
+    fun want(messageId: String) = scope.launch {
+        val m = store.message(messageId)?.takeIf { it.chatId == LOUNGE_CHAT_ID } ?: return@launch
+        val a = m.attachment?.takeIf { it.status == "remote" && it.holder != null && !it.ended } ?: return@launch
+        if (!a.wanted) store.setAttachment(m.id, a.copy(wanted = true))
+        peers().firstOrNull { it.id == a.holder }?.let { pull(m.id, it.url) }
+    }
+
+    /**
+     * Fetches a wanted file from the LANDrop at `url` that holds it, from where an earlier try stopped; kept only if it
+     * matches the checksum its card gave. Cut short, it waits for its holder again; refused, it's no longer shared.
+     */
+    private fun pull(id: String, url: String) {
+        if (pulls[id]?.isActive == true) return
+        pulls[id] = scope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            val m = store.message(id) ?: return@launch
+            val a = m.attachment?.takeIf { it.status == "remote" && it.wanted && !it.stopped } ?: return@launch
+            val part = java.io.File(store.filesDir, "$id.part")
+            var start = if (part.length() in 1..a.size) part.length() else 0L
+            moved(id, if (a.size > 0) start.toFloat() / a.size else 0f)
+            val outcome = runCatching {
+                Net.getFrom(url, Routes.loungeFile(id), start) { resumed, input ->
+                    if (!resumed) start = 0L
+                    java.io.FileOutputStream(part, start > 0).use { out ->
+                        val buffer = ByteArray(64 * 1024)
+                        var have = start
+                        var told = 0L
+                        while (true) {
+                            val n = input.read(buffer)
+                            if (n < 0) break
+                            have += n
+                            if (have > a.size) error("more than its card said")
+                            out.write(buffer, 0, n)
+                            if (have - told > a.size / 100 + 1) { told = have; moved(id, have.toFloat() / maxOf(a.size, 1)) }
+                        }
+                        if (have != a.size) error("cut short")
+                    }
+                }
+                val digest = java.security.MessageDigest.getInstance("SHA-256")
+                part.inputStream().use { inp -> val b = ByteArray(64 * 1024); while (true) { val n = inp.read(b); if (n < 0) break; digest.update(b, 0, n) } }
+                val sha256 = digest.digest().joinToString("") { "%02x".format(it) }
+                if (a.sha256 != null && sha256 != a.sha256) { part.delete(); error("not what was shared") }
+                sha256
+            }
+            moved(id, null)
+            val now = store.message(id)?.attachment ?: return@launch
+            outcome.onSuccess { sha256 ->
+                if (!part.renameTo(store.file(id))) return@onSuccess
+                val measured = runCatching { measure(context, android.net.Uri.fromFile(store.file(id)), a.mimeType) }.getOrNull()
+                store.setAttachment(id, now.copy(status = "ready", sha256 = sha256, wanted = false, ratio = measured?.ratio, seconds = measured?.seconds))
+            }.onFailure { e ->
+                // Stopped or ended on its sender: it won't come. Anything else: it waits, and carries on when they're back.
+                if (e is PeerError && (e.status == 404 || e.status == 410)) {
+                    part.delete()
+                    store.setAttachment(id, now.copy(status = "failed", stopped = true, wanted = false))
+                }
+            }
+        }
+    }
+
+    /** A LANDrop heard: the files someone here asked for that it holds come now. */
+    private fun pullWaiting(holder: String, url: String) {
+        for (m in store.messages(LOUNGE_CHAT_ID)) {
+            val a = m.attachment ?: continue
+            if (a.holder == holder && a.status == "remote" && a.wanted && !a.ended) pull(m.id, url)
+        }
+    }
+
+    /** This phone's own file that another LANDrop may fetch now: offered, all here, not stopped or ended. */
+    fun servable(id: String): java.io.File {
+        val m = store.message(id)?.takeIf { it.chatId == LOUNGE_CHAT_ID && it.senderId == "self" && !it.deleted } ?: throw PeerError(404, "No such file")
+        val a = m.attachment?.takeIf { it.holder == null } ?: throw PeerError(404, "No such file")
+        if (a.stopped || (a.expiresAt ?: (m.createdAt + LOUNGE_FILE_DEFAULT_MS)) <= System.currentTimeMillis()) throw PeerError(410, "No longer shared")
+        if (!a.ready) throw PeerError(409, "Not here yet")
+        return store.file(id)
+    }
+
+    /** Auto-clean: the Lounge's messages, and their files, from before `before` go from this phone. */
+    fun clean(before: Long) = scope.launch {
+        for (m in store.messages(LOUNGE_CHAT_ID)) if (m.createdAt < before) { pulls.remove(m.id)?.cancel(); store.forgetMessage(m.id) }
     }
 
     /** Catches up on what a LANDrop just found kept in the Lounge while this phone wasn't there to hear it. */
     fun catchUp(url: String) = scope.launch {
         val since = System.currentTimeMillis() - CATCH_UP_MS
         // Not there after all, or not a LANDrop that has the Lounge yet: it hands over what's said from now on.
-        runCatching { Net.get(url, "${Routes.LOUNGE}?since=$since", LoungeMessages.serializer(), 10_000) }
+        runCatching { Net.get(url, "${Routes.LOUNGE}?since=$since&files=1", LoungeMessages.serializer(), 10_000) }
             .getOrNull()?.let { receive(it.messages) }
     }
 
@@ -166,6 +351,8 @@ class Lounge(
         for ((id, seen) in heard) {
             if (id in following) continue
             following[id] = seen.url to scope.launch { followOne(seen.url) }
+            // Heard (again, or somewhere new): what someone here asked for from it comes now.
+            pullWaiting(id, seen.url)
         }
     }
 
@@ -175,7 +362,7 @@ class Lounge(
         while (coroutineContext.isActive) {
             val started = System.currentTimeMillis()
             runCatching {
-                Net.follow(url, Routes.LOUNGE_LIVE) { line ->
+                Net.follow(url, "${Routes.LOUNGE_LIVE}?files=1") { line ->
                     val data = line.removePrefix("data:").trim()
                     // Anything else is a comment keeping the connection open.
                     if (line.startsWith("data:") && data.isNotEmpty()) {
