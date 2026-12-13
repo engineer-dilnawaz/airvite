@@ -81,7 +81,9 @@ sealed interface Attach {
     data class Audio(val name: String, val seconds: Int, val size: Long, val asset: String? = null) : Attach
     /** `note` says more of where it is (a Lounge file); `download` offers to fetch it here. */
     data class File(val name: String, val size: Long, val state: FileState = FileState.Ready, val progress: Float = 0f, val uri: String? = null,
-                    val note: String? = null, val download: Boolean = false) : Attach
+                    val note: String? = null, val download: Boolean = false,
+                    /** A Lounge photo's or video's small preview from its sender, until it's fetched. */
+                    val thumb: String? = null, val video: Boolean = false) : Attach
     data class Folder(val name: String, val files: Int, val size: Long, val uri: String? = null) : Attach
     /** Photos, videos and files sent together, as tiles; `sending` is the whole batch's progress while it goes. */
     data class Album(val tiles: List<Tile>, val sending: Float? = null) : Attach
@@ -518,6 +520,25 @@ private fun FileCard(f: Attach.File, mine: Boolean, ink: Color, name: String, on
     val bar = if (mine) ink else tint
     val card = if (colors.dark || mine) Color.Black.copy(alpha = 0.08f) else colors.field
     Column(Modifier.fillMaxWidth().clip(Squircle(14.dp)).background(card)) {
+        // A Lounge photo or video not fetched yet: its sender's small preview, so you know what it is first.
+        val preview = remember(f.thumb) {
+            f.thumb?.let { t ->
+                runCatching {
+                    val raw = android.util.Base64.decode(t.substringAfter(','), android.util.Base64.DEFAULT)
+                    android.graphics.BitmapFactory.decodeByteArray(raw, 0, raw.size)?.asImageBitmap()
+                }.getOrNull()
+            }
+        }
+        if (preview != null) Box(Modifier.fillMaxWidth().heightIn(max = 260.dp), contentAlignment = Alignment.Center) {
+            androidx.compose.foundation.Image(
+                preview, null,
+                Modifier.fillMaxWidth().aspectRatio(preview.width.toFloat() / preview.height, matchHeightConstraintsFirst = false),
+                contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+            )
+            if (f.video) Box(Modifier.size(44.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.55f)), contentAlignment = Alignment.Center) {
+                PlayMark(false, Color.White, 18.dp)
+            }
+        }
         Row(
             Modifier.fillMaxWidth().bubbleTap(enabled = f.state == FileState.Ready, onClick = onOpen).padding(10.dp),
             verticalAlignment = Alignment.CenterVertically,

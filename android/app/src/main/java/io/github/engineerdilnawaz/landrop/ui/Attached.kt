@@ -26,7 +26,10 @@ fun attachOf(m: Message, file: (String) -> java.io.File, progress: Float?, here:
             else -> "on ${m.senderName}'s device"
         }
         val state = if (progress != null) FileState.Sending else FileState.Remote
-        return Attach.File(a.name, a.size, state, progress ?: 0f, null, note = note, download = state == FileState.Remote && !a.wanted && !a.ended)
+        return Attach.File(
+            a.name, a.size, state, progress ?: 0f, null, note = note, download = state == FileState.Remote && !a.wanted && !a.ended,
+            thumb = a.thumb, video = a.mimeType.startsWith("video/"),
+        )
     }
     // This phone's own Lounge file: how long it's offered.
     val note = if (mine && a.expiresAt != null) when {

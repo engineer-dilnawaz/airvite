@@ -1121,7 +1121,7 @@ export async function buildApp({
     }
   }
   // Open to anyone on the Wi-Fi, as the Lounge itself is: only texts, each checked, and none speaking for a device here.
-  app.post(routes.lounge, { bodyLimit: 1024 * 1024 }, async (request, reply) => {
+  app.post(routes.lounge, { bodyLimit: 4 * 1024 * 1024 }, async (request, reply) => {
     fromLounge(parse(LoungeMessagesSchema, request.body).messages);
     return reply.code(204).send();
   });

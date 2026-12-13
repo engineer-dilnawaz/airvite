@@ -435,6 +435,19 @@ export function Bubble({
             // Its own comfortable width, but never wider than the bubble: a narrow chat column shrinks it.
             className={`flex w-60 max-w-full flex-col gap-1 md:w-72 ${message.text ? "mb-1" : ""}`}
           >
+            {/* A Lounge photo or video not fetched yet: its sender's small preview, so you know what it is first. */}
+            {a.thumb && a.status !== "ready" && (
+              <div className="relative -mx-1 overflow-hidden rounded-md bg-black/5 dark:bg-black/20">
+                <img src={a.thumb} alt="" draggable={false} className="block max-h-64 w-full object-cover" />
+                {a.mimeType.startsWith("video/") && (
+                  <span className="absolute inset-0 flex items-center justify-center">
+                    <span className="flex size-11 items-center justify-center rounded-full bg-black/55 text-white">
+                      <PlayIcon />
+                    </span>
+                  </span>
+                )}
+              </div>
+            )}
             <div className="-mx-1 flex items-center gap-2.5 rounded-md bg-black/5 p-2.5 dark:bg-black/20">
               {/* A PDF, text or code file opens in LANDrop's viewer when its card is pressed. */}
               <FileCardBody open={a.folder || !isAvailable(a) || !onOpenFile ? undefined : () => !gestureConsumedClick.current && onOpenFile()}>

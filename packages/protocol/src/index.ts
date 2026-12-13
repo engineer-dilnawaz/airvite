@@ -434,6 +434,13 @@ export const MAX_LOUNGE_NAME_LENGTH = 40;
  * (`holder`, its id) and each LANDrop fetches them from routes.loungeFile when someone there asks, so nothing lands on
  * anyone's disk unasked. Where to reach the holder is never taken from the card, only from the LANDrops found here.
  */
+/**
+ * A photo's or video's small preview, made by its sender: a JPEG of at most 160 pixels a side, as a data URL. It comes
+ * from other devices, so it's only ever drawn as a picture, and only this shape is taken.
+ */
+export const MAX_THUMB_LENGTH = 16_000;
+export const ThumbSchema = z.string().max(MAX_THUMB_LENGTH).regex(/^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/);
+
 export const LoungeFileSchema = z.object({
   name: z.string().min(1).max(MAX_FILE_NAME_LENGTH),
   size: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
@@ -443,6 +450,8 @@ export const LoungeFileSchema = z.object({
   sha256: z.string().regex(/^[0-9a-f]{64}$/).optional(),
   /** When its sender stops offering it. */
   expiresAt: z.number().int().positive().optional(),
+  /** A photo's or video's small preview, so it shows before it's fetched. */
+  thumb: ThumbSchema.optional(),
 });
 export type LoungeFile = z.infer<typeof LoungeFileSchema>;
 
@@ -596,6 +605,8 @@ export interface Attachment {
   wanted?: true;
   /** A Lounge file its sender stopped sharing: no LANDrop can fetch it any more. */
   stopped?: true;
+  /** A Lounge photo's or video's small preview (ThumbSchema), shown until it's fetched. */
+  thumb?: string;
 }
 
 /** One file inside a shared folder. */
@@ -667,6 +678,8 @@ export const CreateMessageRequestSchema = z.union([
         live: z.boolean().default(false),
         /** In the Wi-Fi Lounge: when the other LANDrops can no longer fetch it. Default LOUNGE_FILE_DEFAULT_MS from now. */
         expiresAt: z.number().int().positive().optional(),
+        /** In the Wi-Fi Lounge: a photo's or video's small preview, which goes with its card. */
+        thumb: ThumbSchema.optional(),
         /** What's in a folder, in the order its bytes are sent. */
         folder: z.object({ files: z.array(FolderFileSchema).min(1) }).optional(),
       })

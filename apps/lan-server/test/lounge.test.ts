@@ -84,10 +84,10 @@ describe("the Wi-Fi Lounge between LANDrops", () => {
 // A file shared in the Lounge: only its card goes round, the bytes stay with its sender until someone asks for them,
 // so nothing lands on anyone's laptop unasked; asked for while its sender is away, it comes by itself once they're back.
 describe("files in the Wi-Fi Lounge", () => {
-  const share = async (from: Laptop, bytes: Buffer) => {
+  const share = async (from: Laptop, bytes: Buffer, extra: object = {}) => {
     const res = await from.window.api("POST", routes.messages, {
       chatId: GROUP_CHAT_ID,
-      attachment: { name: "deck.pdf", size: bytes.length, mimeType: "application/pdf" },
+      attachment: { name: "deck.pdf", size: bytes.length, mimeType: "application/pdf", ...extra },
     });
     const message = (await res.json()) as Message;
     await fetch(from.base + routes.attachmentData(message.id), {
@@ -116,6 +116,22 @@ describe("files in the Wi-Fi Lounge", () => {
     expect((await john.window.api("POST", routes.loungeWant(sent.id))).status).toBe(204);
     await john.window.waitFor("message:updated", (e) => e.message.id === sent.id && e.message.attachment?.status === "ready");
     expect((await bytesOf(john, sent.id)).equals(bytes)).toBe(true);
+  });
+
+  // A photo shows on everyone's screen at once, from its sender's small preview, before anyone fetches it. Only a
+  // small JPEG is taken: anything else in its place could be a way in.
+  it("sends a photo's small preview with its card, and takes nothing else in its place", async () => {
+    const bus = fakeDiscovery.bus();
+    const me = await onWifi(bus, "Sayyam's Mac");
+    const john = await onWifi(bus, "John's MacBook");
+    const thumb = `data:image/jpeg;base64,${randomBytes(600).toString("base64")}`;
+    const photo = { name: "team.jpg", mimeType: "image/jpeg" };
+    const sent = await share(me, randomBytes(50_000), { ...photo, thumb });
+    const card = await john.window.waitFor("message:created", (e) => e.message.id === sent.id);
+    expect(card.message.attachment).toMatchObject({ status: "remote", thumb });
+    for (const bad of ["data:image/svg+xml;base64,PHN2Zz4=", "javascript:alert(1)", `data:image/jpeg;base64,${"A".repeat(20_000)}`]) {
+      expect((await me.window.api("POST", routes.messages, { chatId: GROUP_CHAT_ID, attachment: { ...photo, size: 10, thumb: bad } })).status).toBe(400);
+    }
   });
 
   // A 1 GB video dropped in the Lounge must go: it stays on the sender's own LANDrop until asked for, so the upload

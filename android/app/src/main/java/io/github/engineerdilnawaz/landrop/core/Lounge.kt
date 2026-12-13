@@ -47,7 +47,14 @@ data class LoungeFile(
     val holder: String,
     val sha256: String? = null,
     val expiresAt: Long? = null,
+    /** A photo's or video's small preview, a JPEG data URL; only drawn as a picture, and only this shape is kept. */
+    val thumb: String? = null,
 )
+
+/** The longest preview a card may carry, as on the laptops, and its only shape. */
+const val MAX_THUMB_LENGTH = 16_000
+private val THUMB = Regex("^data:image/jpeg;base64,[A-Za-z0-9+/]+={0,2}$")
+fun validThumb(t: String?) = t?.takeIf { it.length <= MAX_THUMB_LENGTH && THUMB.matches(it) }
 
 /**
  * A Wi-Fi Lounge message as LANDrops pass it to one another: the laptops' LoungeMessageSchema. Words, or a file's
@@ -179,7 +186,7 @@ class Lounge(
         if (own && !a.ready && !a.stopped) return null
         return LoungeMessage(
             m.id, sender, whoWrote(m), m.createdAt, replyTo = m.replyTo,
-            file = LoungeFile(a.name, a.size, a.mimeType, a.holder ?: store.identity.id, a.sha256, a.expiresAt ?: m.createdAt + LOUNGE_FILE_DEFAULT_MS),
+            file = LoungeFile(a.name, a.size, a.mimeType, a.holder ?: store.identity.id, a.sha256, a.expiresAt ?: m.createdAt + LOUNGE_FILE_DEFAULT_MS, a.thumb),
             stopped = if (a.stopped) true else null,
         )
     }
@@ -187,8 +194,33 @@ class Lounge(
     // ---------- Files ----------
 
     /** One of this phone's own files is all here: its card goes to every LANDrop heard on this Wi-Fi. */
-    fun offer(messageId: String) {
-        store.message(messageId)?.let(::card)?.let(::hand)
+    fun offer(messageId: String) = scope.launch {
+        var m = store.message(messageId) ?: return@launch
+        // A photo or video takes its small preview along, so everyone sees it before fetching it.
+        val a = m.attachment
+        if (a != null && a.thumb == null && a.ready && (a.mimeType.startsWith("image/") || a.mimeType.startsWith("video/"))) {
+            smallPreview(store.file(m.id), a.mimeType)?.let { thumb ->
+                store.setAttachment(m.id, a.copy(thumb = thumb))
+                m = m.copy(attachment = a.copy(thumb = thumb))
+            }
+        }
+        card(m)?.let(::hand)
+    }
+
+    /** A JPEG of at most 160 pixels a side, as a data URL short enough for a card; null when it can't be made. */
+    private suspend fun smallPreview(file: java.io.File, mime: String): String? = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        runCatching {
+            val size = android.util.Size(160, 160)
+            val bitmap = if (mime.startsWith("video/")) android.media.ThumbnailUtils.createVideoThumbnail(file, size, null)
+            else android.media.ThumbnailUtils.createImageThumbnail(file, size, null)
+            try {
+                listOf(70, 55, 40, 25).firstNotNullOfOrNull { quality ->
+                    val out = java.io.ByteArrayOutputStream()
+                    bitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG, quality, out)
+                    validThumb("data:image/jpeg;base64," + android.util.Base64.encodeToString(out.toByteArray(), android.util.Base64.NO_WRAP))
+                }
+            } finally { bitmap.recycle() }
+        }.getOrNull()
     }
 
     /** Its sender stops sharing their file: every LANDrop hears so, and none can fetch it from here any more. */
@@ -237,7 +269,7 @@ class Lounge(
             createdAt = minOf(m.createdAt, System.currentTimeMillis()), text = null, replyTo = m.replyTo, delivered = true,
             attachment = Attachment(
                 f.name.take(255), f.size, f.mimeType.take(255).ifEmpty { "application/octet-stream" }, f.sha256, "remote",
-                expiresAt = f.expiresAt, holder = f.holder,
+                expiresAt = f.expiresAt, holder = f.holder, thumb = validThumb(f.thumb),
             ),
         )
         if (store.addMessage(message)) onMessage(message)

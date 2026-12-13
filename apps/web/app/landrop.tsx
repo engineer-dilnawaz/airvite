@@ -44,6 +44,7 @@ import {
 } from "@landrop/protocol";
 import { ChatList, type ChatKind, type ChatSummary } from "./chat-list";
 import { parseJson } from "./json-viewer";
+import { smallPreview } from "./thumb";
 import { ChatView, type OpenChat } from "./chat-view";
 import { guessDeviceName } from "./device-name";
 import { claimHandover, finishPasskey, moveToLocalName, passkeyLabel, shouldTryLocalName, startPasskey, takeArrival, type Arrival } from "./device-move";
@@ -1330,7 +1331,13 @@ export default function LanDrop() {
           const folder = file instanceof FolderArchive ? file : undefined;
           const live = streams(file, chatId);
           const expiresAt = chatId === GROUP_CHAT_ID && !folder ? Math.max(loungeExpiry ?? Date.now() + LOUNGE_FILE_DEFAULT_MS, Date.now() + 60_000) : undefined;
-          const request = { chatId, replyToId, attachment: { name: file.name, size: file.size, mimeType: file.type || "application/octet-stream", live, ...(expiresAt && { expiresAt }) } };
+          // A Lounge photo or video takes its small preview along, so everyone sees it before fetching it.
+          const thumb = expiresAt ? await smallPreview(file) : undefined;
+          const request = {
+            chatId,
+            replyToId,
+            attachment: { name: file.name, size: file.size, mimeType: file.type || "application/octet-stream", live, ...(expiresAt && { expiresAt }), ...(thumb && { thumb }) },
+          };
           // A folder's list of files can be huge, so it's written out without freezing the page.
           const announcement = folder
             ? folderAnnouncement(request, folder.files).then((body) => api<Message>(routes.messages, "POST", body))

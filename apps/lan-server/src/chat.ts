@@ -213,6 +213,7 @@ interface MessageRow {
   att_expires_at: number | null;
   lounge_holder: string | null;
   lounge_sha256: string | null;
+  att_thumb: string | null;
   att_wanted: number | null;
   lounge_stopped: number | null;
 }
@@ -319,6 +320,7 @@ const ADDED_COLUMNS = [
   // for it, and whether its sender stopped sharing it. Unset for files kept here.
   "lounge_holder TEXT",
   "lounge_sha256 TEXT",
+  "att_thumb TEXT",
   "att_wanted INTEGER",
   "lounge_stopped INTEGER",
 ];
@@ -795,7 +797,7 @@ export class ChatStore {
   createAttachment(
     sender: Device,
     chatId: string,
-    { live, folder, expiresAt, ...file }: Omit<Attachment, "status" | "sha256" | "folder" | "expiresAt"> & {
+    { live, folder, expiresAt, thumb, ...file }: Omit<Attachment, "status" | "sha256" | "folder" | "expiresAt"> & {
       live: boolean;
       folder?: { files: FolderFile[] };
       expiresAt?: number;
@@ -821,11 +823,11 @@ export class ChatStore {
             folder: { files: folder.files.length },
             status: live ? "live" : "uploading",
           }
-        : { ...file, status: live ? "live" : "uploading", ...(ends && { expiresAt: ends }) },
+        : { ...file, status: live ? "live" : "uploading", ...(ends && { expiresAt: ends }), ...(ends && thumb && { thumb }) },
       ...this.replyTo(replyToId, chatId),
     };
     this.insert(message);
-    if (ends) this.db.prepare("UPDATE messages SET att_expires_at = ? WHERE id = ?").run(ends, message.id);
+    if (ends) this.db.prepare("UPDATE messages SET att_expires_at = ?, att_thumb = ? WHERE id = ?").run(ends, thumb ?? null, message.id);
     if (folder) this.db.prepare("INSERT INTO folder_lists (message_id, files) VALUES (?, ?)").run(message.id, JSON.stringify(folder.files));
     this.broadcast({ type: "message:created", message }, chatId);
     return message;
@@ -1180,8 +1182,8 @@ export class ChatStore {
       };
       this.insert(message);
       this.db
-        .prepare("UPDATE messages SET lounge_holder = ?, lounge_sha256 = ?, att_expires_at = ? WHERE id = ?")
-        .run(m.file.holder, m.file.sha256 ?? null, m.file.expiresAt ?? null, m.id);
+        .prepare("UPDATE messages SET lounge_holder = ?, lounge_sha256 = ?, att_expires_at = ?, att_thumb = ? WHERE id = ?")
+        .run(m.file.holder, m.file.sha256 ?? null, m.file.expiresAt ?? null, m.file.thumb ?? null, m.id);
       const stored = this.get(m.id)!;
       this.broadcast({ type: "message:created", message: stored }, GROUP_CHAT_ID);
       return stored;
@@ -1624,6 +1626,7 @@ function toMessage(row: MessageRow): Message {
         ...(row.att_expires_at !== null && { expiresAt: row.att_expires_at }),
         ...(row.att_wanted && { wanted: true as const }),
         ...(row.lounge_stopped && { stopped: true as const }),
+        ...(row.att_thumb !== null && { thumb: row.att_thumb }),
       },
     }),
     ...(row.reply_to_id !== null && {
@@ -1672,7 +1675,7 @@ function loungeOf(row: MessageRow, holder: string): LoungeMessage | undefined {
   const expiresAt = a.expiresAt ?? (own ? m.createdAt + LOUNGE_FILE_DEFAULT_MS : undefined);
   return {
     ...base,
-    file: { name: a.name, size: a.size, mimeType: a.mimeType, holder: row.lounge_holder ?? holder, ...(sha256 && { sha256 }), ...(expiresAt && { expiresAt }) },
+    file: { name: a.name, size: a.size, mimeType: a.mimeType, holder: row.lounge_holder ?? holder, ...(sha256 && { sha256 }), ...(expiresAt && { expiresAt }), ...(a.thumb && { thumb: a.thumb }) },
     ...(a.stopped && { stopped: true as const }),
   };
 }

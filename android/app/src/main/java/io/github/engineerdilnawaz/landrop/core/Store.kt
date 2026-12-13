@@ -65,6 +65,8 @@ data class Attachment(
     val wanted: Boolean = false,
     /** A Lounge file its sender stopped sharing. */
     val stopped: Boolean = false,
+    /** A Lounge photo's or video's small preview from its sender, a JPEG data URL: shown until it's fetched. */
+    val thumb: String? = null,
 ) {
     val ready get() = status == "ready"
     /** A Lounge file no longer offered: stopped, or past its end. */
@@ -88,7 +90,7 @@ data class ChatEvent(val kind: String, val at: Long, val count: Int? = null)
  * chats, the outbox of news still to deliver, and what's been read. The phone's own counterpart of a laptop's
  * contacts.db. Every change bumps `changes`, which the screens watch to read again.
  */
-class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 8), PeerStore {
+class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 9), PeerStore {
     /** Where the chats' files are kept, one per message, named by its id. */
     val filesDir = java.io.File(context.filesDir, "chat-files").apply { mkdirs() }
     fun file(messageId: String) = java.io.File(filesDir, messageId)
@@ -120,6 +122,7 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 8)
         addRoutes(db)
         addEditedColumn(db)
         addLoungeFileColumns(db)
+        addThumbColumn(db)
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
@@ -135,6 +138,7 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 8)
         if (oldVersion < 6) db.execSQL("ALTER TABLE messages ADD COLUMN vouch_sent_at INTEGER")
         if (oldVersion < 7) addEditedColumn(db)
         if (oldVersion < 8) addLoungeFileColumns(db)
+        if (oldVersion < 9) addThumbColumn(db)
     }
 
     /**
@@ -146,6 +150,9 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 8)
             db.execSQL("ALTER TABLE messages ADD COLUMN $column")
         }
     }
+
+    /** A Lounge photo's or video's small preview. */
+    private fun addThumbColumn(db: SQLiteDatabase) = db.execSQL("ALTER TABLE messages ADD COLUMN att_thumb TEXT")
 
     /** When its sender last changed what a message says. */
     private fun addEditedColumn(db: SQLiteDatabase) = db.execSQL("ALTER TABLE messages ADD COLUMN edited_at INTEGER")
@@ -305,7 +312,7 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 8)
             name = getString(8), size = getLong(9), mimeType = getString(10), sha256 = getString(11), status = getString(12), source = getString(13),
             ratio = if (isNull(14)) null else getFloat(14), seconds = if (isNull(15)) null else getInt(15),
             expiresAt = if (isNull(18)) null else getLong(18), holder = getString(19),
-            wanted = !isNull(20) && getInt(20) == 1, stopped = !isNull(21) && getInt(21) == 1,
+            wanted = !isNull(20) && getInt(20) == 1, stopped = !isNull(21) && getInt(21) == 1, thumb = getString(22),
         ),
         deleted = getInt(16) == 1,
         editedAt = if (isNull(17) || getInt(16) == 1) null else getLong(17),
@@ -313,13 +320,14 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 8)
 
     private val messageColumns = "id, chat_id, sender_id, sender_name, created_at, text, reply_to, delivered, " +
         "att_name, att_size, att_mime, att_sha256, att_status, att_source, att_ratio, att_seconds, deleted, edited_at, " +
-        "att_expires_at, lounge_holder, att_wanted, lounge_stopped"
+        "att_expires_at, lounge_holder, att_wanted, lounge_stopped, att_thumb"
 
     private fun ContentValues.attachment(a: Attachment?) {
         put("att_name", a?.name); put("att_size", a?.size); put("att_mime", a?.mimeType); put("att_sha256", a?.sha256)
         put("att_status", a?.status); put("att_source", a?.source); put("att_ratio", a?.ratio); put("att_seconds", a?.seconds)
         put("att_expires_at", a?.expiresAt); put("lounge_holder", a?.holder)
         put("att_wanted", if (a?.wanted == true) 1 else null); put("lounge_stopped", if (a?.stopped == true) 1 else null)
+        put("att_thumb", a?.thumb)
     }
 
     fun messages(chatId: String): List<Message> =
