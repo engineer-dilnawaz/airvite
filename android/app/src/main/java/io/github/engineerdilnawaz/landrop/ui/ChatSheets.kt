@@ -83,6 +83,9 @@ fun SelectionSheet(
     /** The chat with yourself: kept on this phone only, so a plain delete. */
     self: Boolean = false,
     hasText: Boolean,
+    /** Photos, videos and files among them that are on this phone: Save (one) or Save all puts them away. */
+    saveable: Int = 0,
+    onSave: () -> Unit = {},
     /** One of your own texts: its words can be changed. */
     canEdit: Boolean = false,
     onEdit: () -> Unit = {},
@@ -106,6 +109,7 @@ fun SelectionSheet(
     }
     if (full) SheetItem("Forward", Ico.Forward) { onDismiss(); onForward() }
     if (hasText) SheetItem("Copy", Ico.Copy) { onDismiss(); onCopy() }
+    if (saveable > 0) SheetItem(if (saveable == 1) "Save" else "Save all", Ico.Save, hint = "Photos and videos to Gallery, files to Downloads") { onDismiss(); onSave() }
     if (canRemove) SheetItem(if (self) "Delete" else if (forMe) "Delete for me" else "Remove for everyone", Ico.Trash, danger = true) { onDismiss(); onRemove() }
 }
 

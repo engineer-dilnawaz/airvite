@@ -4,6 +4,8 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- Scanning another device's QR code to connect; asked for only when Scan is opened. -->
     <uses-permission android:name="android.permission.CAMERA" />
+    <!-- Voice notes: asked the first time the mic button is held. -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <!-- Bluetooth finds paired devices nearby where the Wi-Fi hides them: "Nearby devices" on Android 12 and later,
          never used to work out where the phone is. Before 12 it only lets itself be found, which needs no prompt. -->
     <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />

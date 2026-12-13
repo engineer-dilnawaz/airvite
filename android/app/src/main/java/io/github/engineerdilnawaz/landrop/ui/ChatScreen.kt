@@ -723,7 +723,12 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
 
                 if (unpaired) UnpairedFooter(name) { go.back(); go.tab(Tab.Devices) }
                 else {
+                // A voice note goes like any picked audio file: the chat copies it in and sends it on.
+                val voice = rememberVoice { f, ms ->
+                    node.paired.sendFiles(chatId, listOf(Paired.Pick(android.net.Uri.fromFile(f).toString(), f.name, f.length(), "audio/mp4", null, voiceSeconds(ms))), "")
+                }
                 Composer(
+                    voice = voice.takeIf { !lounge && editing == null },
                     draft = draft,
                     picked = tray,
                     onRemovePicked = { i -> tray = tray.filterIndexed { j, _ -> j != i } },
@@ -833,6 +838,20 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
     fun done() { picked = emptySet(); swiped = null }
     if (actions) {
         val chosen = messages.filter { it.id in target }
+        // What Save puts away: photos and videos for the Gallery, other files for Downloads; albums opened up.
+        val toGallery = mutableListOf<MediaItem>()
+        val toDownloads = mutableListOf<Pair<String, String>>()
+        for (m in chosen) when (val a = attachments[m.id]) {
+            is Attach.Photo -> a.uri?.let { toGallery += MediaItem(m.id, 0, 1f, null, a.gif, "", m.createdAt, m.attachment?.name ?: "Photo.jpg", it) }
+            is Attach.Video -> a.uri?.let { toGallery += MediaItem(m.id, 0, 1f, a.seconds, false, "", m.createdAt, m.attachment?.name ?: "Video.mp4", it) }
+            is Attach.File -> a.uri?.let { toDownloads += it to a.name }
+            is Attach.Audio -> a.asset?.let { toDownloads += it to a.name }
+            is Attach.Album -> {
+                toGallery += albumItems(m, a, "").filter { it.uri != null }
+                a.tiles.filter { it.file != null && it.uri != null }.forEach { toDownloads += it.uri!! to it.file!! }
+            }
+            else -> Unit
+        }
         SelectionSheet(
             count = chosen.size,
             // From the header, Info and Forward are already up there; a swipe's sheet has everything.
@@ -842,6 +861,8 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
             forMe = lounge,
             self = mine,
             hasText = chosen.any { !it.text.isNullOrEmpty() },
+            saveable = toGallery.size + toDownloads.size,
+            onSave = { done(); scope.launch { saveMediaToGallery(context, toaster, toGallery, toDownloads) } },
             canEdit = chosen.size == 1 && chosen[0].let { it.senderId == "self" && !it.text.isNullOrEmpty() && it.attachment == null && !it.deleted } && !unpaired,
             onEdit = { done(); calm(); replyTo = null; editing = chosen.firstOrNull(); draft = editing?.text.orEmpty() },
             onStopSharing = chosen.singleOrNull()?.takeIf { lounge && it.senderId == "self" && it.attachment?.expiresAt != null && it.attachment.ended.not() }
@@ -1085,6 +1106,7 @@ internal fun TypingBubble(draft: String?, start: androidx.compose.ui.unit.Dp = 5
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 private fun Composer(
+    voice: VoiceState?,
     draft: String, picked: List<Picked>, onRemovePicked: (Int) -> Unit, onClearPicked: () -> Unit, expiry: Pair<Long, (Long) -> Unit>?,
     paste: String?, pasteUri: String?, onPaste: () -> Unit, onImages: (List<android.net.Uri>) -> Unit, onSkipPaste: () -> Unit, onFocus: (Boolean) -> Unit,
     onDraft: (String) -> Unit, replyTo: Message?, editing: Boolean, replyPreview: String, onCancelReply: () -> Unit, onAttach: () -> Unit, focusRequester: FocusRequester, onSend: () -> Unit) {
@@ -1147,6 +1169,7 @@ private fun Composer(
         }
         if (picked.isNotEmpty()) PickedTray(picked, onRemove = onRemovePicked, onClear = onClearPicked, expiry = expiry)
         Row(Modifier.fillMaxWidth().padding(6.dp), verticalAlignment = Alignment.Bottom) {
+            if (voice != null && (voice.phase != VoicePhase.Idle || voice.binning)) RecordingBar(voice, Modifier.weight(1f)) else {
             Box(Modifier.size(44.dp).clip(CircleShape).clickable(onClick = onAttach), contentAlignment = Alignment.Center) {
                 Icon(Ico.Add, "Attach", tint = colors.muted)
             }
@@ -1166,6 +1189,9 @@ private fun Composer(
                     keyboardOptions = KeyboardOptions(capitalization = androidx.compose.ui.text.input.KeyboardCapitalization.Sentences),
                 )
             }
+            }
+            // Nothing typed or picked: the mic, to hold for a voice note. It stays while recording, under the thumb.
+            if (voice != null && (!canSend || voice.phase != VoicePhase.Idle)) { MicButton(voice); return@Row }
             // It wakes as you type: brightening and growing a touch, instead of switching on.
             val awake by androidx.compose.animation.core.animateFloatAsState(if (canSend) 1f else 0f, tween(180), label = "send")
             Box(

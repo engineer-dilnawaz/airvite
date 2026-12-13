@@ -469,9 +469,28 @@ internal fun mediaOf(messages: List<io.github.engineerdilnawaz.landrop.core.Mess
  * Saves photos and videos into the Gallery's LANDrop album, one after another off the main thread, and says how it
  * went. A long batch says it has started, so the wait shows.
  */
-internal suspend fun saveMediaToGallery(context: android.content.Context, toaster: Toaster, items: List<MediaItem>) {
+internal suspend fun saveMediaToGallery(
+    context: android.content.Context, toaster: Toaster, items: List<MediaItem>,
+    /** Other files, by where they are and their name: they go to Downloads, said in the same toast. */
+    files: List<Pair<String, String>> = emptyList(),
+) {
     val here = items.filter { it.uri != null }
-    if (here.isEmpty()) { toaster.show("Nothing here to save yet", alert = true); return }
+    if (here.isEmpty() && files.isEmpty()) { toaster.show("Nothing here to save yet", alert = true); return }
+    if (files.isNotEmpty()) {
+        val all = here.size + files.size
+        if (all > 3) toaster.show("Saving $all items…")
+        val media = here.count { saveToGallery(context, it.uri!!, it.name, video = it.video != null) }
+        val docs = files.count { (uri, name) -> saveToDownloads(context, uri, name) }
+        val parts = listOfNotNull(
+            media.takeIf { it > 0 }?.let { "$it to Gallery" },
+            docs.takeIf { it > 0 }?.let { "$it to Downloads" },
+        )
+        toaster.show(
+            if (parts.isEmpty()) "Couldn't save them" else "Saved " + parts.joinToString(" and ") + if (media + docs < all) " (${all - media - docs} couldn't be saved)" else "",
+            alert = media + docs < all,
+        )
+        return
+    }
     val kind = when {
         here.all { it.video == null } -> if (here.size == 1) "photo" else "photos"
         here.all { it.video != null } -> if (here.size == 1) "video" else "videos"

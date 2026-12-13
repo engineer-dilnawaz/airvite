@@ -44,6 +44,7 @@ const ICONS: Record<string, string> = {
   list: "RowVertical",
   lock: "Lock1",
   magic: "MagicStar",
+  microphone: "Microphone2",
   mobile: "Mobile",
   monitor: "Monitor",
   more: "More",

@@ -42,6 +42,7 @@ object Ico {
     val Link: ImageVector @Composable get() = ImageVector.vectorResource(R.drawable.sax_link)
     val List: ImageVector @Composable get() = ImageVector.vectorResource(R.drawable.sax_list)
     val Lock: ImageVector @Composable get() = ImageVector.vectorResource(R.drawable.sax_lock)
+    val Mic: ImageVector @Composable get() = ImageVector.vectorResource(R.drawable.sax_microphone)
     val Magic: ImageVector @Composable get() = ImageVector.vectorResource(R.drawable.sax_magic)
     val Mobile: ImageVector @Composable get() = ImageVector.vectorResource(R.drawable.sax_mobile)
     val Monitor: ImageVector @Composable get() = ImageVector.vectorResource(R.drawable.sax_monitor)

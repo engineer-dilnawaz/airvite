@@ -30,9 +30,11 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -64,17 +66,34 @@ fun AudioScreen(m: Message, a: Attach.Audio, onDismiss: () -> Unit) {
     val breath by rememberInfiniteTransition(label = "breath").animateFloat(
         1f, 1.04f, infiniteRepeatable(tween(1200), RepeatMode.Reverse), label = "scale",
     )
-    fun skip(by: Int) = player.seek(m.id, progress + by.toFloat() / a.seconds)
+    // Its length: from the message, else read from the file itself (laptop recordings often don't say).
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val seconds by androidx.compose.runtime.produceState(a.seconds, a.asset) {
+        if (a.seconds > 0 || a.asset == null) return@produceState
+        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            runCatching {
+                val r = android.media.MediaMetadataRetriever()
+                try { r.setDataSource(context, android.net.Uri.parse(a.asset)); (r.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLong() ?: 0L) / 1000 } finally { r.release() }
+            }.getOrDefault(0L).toInt()
+        }
+    }
+    fun skip(by: Int) = player.seek(m.id, progress + by.toFloat() / seconds.coerceAtLeast(1))
 
     Column(
         Modifier.fillMaxSize().background(colors.panel).clickable(interactionSource = null, indication = null) {}
-            .statusBarsPadding().navigationBarsPadding(),
+            .navigationBarsPadding(),
     ) {
+        // The top, from the bar to the name, sits on the cover's colours drifting slowly, livelier while it plays.
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+        Aura(Color(top), Color(bottom), playing, Modifier.matchParentSize())
+        // The glow runs up under the status bar; only what's on it keeps clear.
+        Column(Modifier.fillMaxSize().statusBarsPadding()) {
         Row(Modifier.fillMaxWidth().height(64.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onDismiss) { Icon(Ico.Back, "Close", tint = colors.foreground) }
             Column(Modifier.weight(1f)) {
                 Text(whoSent(m.senderId, m.senderName), fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = colors.foreground, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(chatInfoTime(m.createdAt), fontSize = 13.sp, color = colors.muted, maxLines = 1)
+                // Over the glow, plain grey can fall below 4.5:1; the text colour softened stays well above it.
+                Text(chatInfoTime(m.createdAt), fontSize = 13.sp, color = colors.foreground.copy(alpha = 0.75f), maxLines = 1)
             }
         }
         Column(
@@ -92,7 +111,9 @@ fun AudioScreen(m: Message, a: Attach.Audio, onDismiss: () -> Unit) {
             Spacer(Modifier.height(36.dp))
             Text(a.name, fontSize = 20.sp, lineHeight = 26.sp, fontWeight = FontWeight.SemiBold, color = colors.foreground, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
             Spacer(Modifier.height(6.dp))
-            Text("${bytes(a.size)} · $ext", fontSize = 14.sp, color = colors.muted)
+            Text("${bytes(a.size)} · $ext", fontSize = 14.sp, color = colors.foreground.copy(alpha = 0.75f))
+        }
+        }
         }
         Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 24.dp)) {
             // Tap or drag along the waveform to move through it.
@@ -105,9 +126,10 @@ fun AudioScreen(m: Message, a: Attach.Audio, onDismiss: () -> Unit) {
             )
             Spacer(Modifier.height(8.dp))
             Row {
-                Text(clock((progress * a.seconds).toInt()), fontSize = 13.sp, color = colors.muted)
+                // Where it is, and how long it is in all.
+                Text(longClock((progress * seconds).toInt()), fontSize = 13.sp, color = colors.muted)
                 Spacer(Modifier.weight(1f))
-                Text("-" + clock(((1f - progress) * a.seconds).toInt()), fontSize = 13.sp, color = colors.muted)
+                if (seconds > 0) Text(longClock(seconds), fontSize = 13.sp, color = colors.muted)
             }
             Spacer(Modifier.height(20.dp))
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -125,5 +147,41 @@ fun AudioScreen(m: Message, a: Attach.Audio, onDismiss: () -> Unit) {
                 Spacer(Modifier.width(64.dp))
             }
         }
+    }
+}
+
+private fun longClock(seconds: Int) = "%02d:%02d".format(seconds / 60, seconds % 60)
+
+/**
+ * Soft blots of the cover's two colours drifting on their own paths and swelling a little, fading into the page at
+ * the bottom. Playing, they drift faster and glow brighter; paused, they all but rest.
+ */
+@Composable
+private fun Aura(top: Color, bottom: Color, playing: Boolean, modifier: Modifier) {
+    val speed by androidx.compose.animation.core.animateFloatAsState(if (playing) 1f else 0.2f, tween(900), label = "speed")
+    val glow by androidx.compose.animation.core.animateFloatAsState(if (playing) 1f else 0.65f, tween(900), label = "glow")
+    var t by androidx.compose.runtime.remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        var last = androidx.compose.runtime.withFrameMillis { it }
+        while (true) {
+            val now = androidx.compose.runtime.withFrameMillis { it }
+            t += (now - last) / 1000f * speed
+            last = now
+        }
+    }
+    val page = colors.panel
+    val strength = if (colors.dark) 0.42f else 0.32f
+    androidx.compose.foundation.Canvas(modifier.clipToBounds()) {
+        val w = size.width
+        val h = size.height
+        val r = maxOf(w, h) * 0.5f
+        fun blot(c: Color, x: Float, y: Float, scale: Float) {
+            val centre = androidx.compose.ui.geometry.Offset(x, y)
+            drawCircle(Brush.radialGradient(listOf(c.copy(alpha = strength * glow), Color.Transparent), centre, r * scale), r * scale, centre)
+        }
+        blot(top, w * (0.3f + 0.22f * kotlin.math.sin(t * 0.7f)), h * (0.3f + 0.14f * kotlin.math.cos(t * 0.5f)), 1f + 0.1f * kotlin.math.sin(t * 1.6f))
+        blot(bottom, w * (0.72f + 0.2f * kotlin.math.cos(t * 0.6f)), h * (0.55f + 0.15f * kotlin.math.sin(t * 0.8f)), 0.95f + 0.1f * kotlin.math.cos(t * 1.3f))
+        blot(androidx.compose.ui.graphics.lerp(top, bottom, 0.5f), w * (0.5f + 0.26f * kotlin.math.sin(t * 0.45f + 2f)), h * (0.15f + 0.1f * kotlin.math.cos(t * 0.9f)), 0.75f)
+        drawRect(Brush.verticalGradient(0.65f to Color.Transparent, 1f to page))
     }
 }
