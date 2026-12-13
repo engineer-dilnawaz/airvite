@@ -32,7 +32,20 @@ class LanDropApp : Application(), Notifier {
         manager.createNotificationChannel(NotificationChannel(PAIRING, "Pairing", NotificationManager.IMPORTANCE_HIGH))
         manager.createNotificationChannel(NotificationChannel(HISTORY, "Chat history", NotificationManager.IMPORTANCE_HIGH))
         manager.createNotificationChannel(NotificationChannel(NETWORK, "Network", NotificationManager.IMPORTANCE_DEFAULT))
+        forgetWebApp(manager)
         node = Node(this, this)
+    }
+
+    /**
+     * Up to 0.2.15 the app was a web page in a frame: its settings, its page's storage (the old device secret among
+     * it) and its two notification channels are never used again, so an update clears them once.
+     */
+    private fun forgetWebApp(manager: NotificationManager) {
+        val data = java.io.File(applicationInfo.dataDir)
+        java.io.File(data, "shared_prefs/landrop.xml").delete()
+        java.io.File(data, "app_webview").takeIf { it.exists() }?.deleteRecursively()
+        java.io.File(cacheDir, "WebView").takeIf { it.exists() }?.deleteRecursively()
+        listOf("listening", "alerts").forEach { if (manager.getNotificationChannel(it) != null) manager.deleteNotificationChannel(it) }
     }
 
     private fun open(route: String) = PendingIntent.getActivity(

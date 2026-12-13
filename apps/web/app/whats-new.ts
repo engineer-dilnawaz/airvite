@@ -9,24 +9,55 @@ export interface Feature {
 /** What each release added, newest first. Add an entry here when a release ships something people will notice. */
 export const RELEASES: { version: string; features: Feature[] }[] = [
   {
-    version: "0.2.18",
+    version: "0.2.16",
     features: [
       {
-        title: "Pair with another laptop",
+        title: "Pair with any LANDrop, laptop or phone",
         description:
-          "Pair two LANDrop laptops once, by comparing or typing a 6-digit code, and keep one private chat between them. Messages and files are sealed so only those two laptops can read them, and messages sent while the other is away arrive when it's back. Unpair any time, and ask a paired laptop for your history if you deleted it. To start this fresh, LANDrop was reset once: old chats were removed.",
-        tryIt: "Open Devices, find the other laptop under Other LANDrop computers and press Pair.",
+          "Tap Connect on a device in Devices; the other person taps Accept, like AirDrop, and you share one private chat. Everything between paired devices is sealed so only those two can read it, messages sent while one is away arrive when it's back, each shows Online, Connecting… or Offline, and they find each other even where the Wi-Fi hides them, over Bluetooth if need be. Ask a paired device for your history if you lost it. To start this fresh, the first run of this version clears old LANDrop data once.",
+        tryIt: "Open Devices, find another LANDrop (under Nearby on the phone) and press Connect.",
       },
-    ],
-  },
-  {
-    version: "0.2.17",
-    features: [
+      {
+        title: "LANDrop for Android, rebuilt as a real app",
+        description:
+          "The Android app is now a LANDrop of its own, not a web page: it pairs with laptops and phones, keeps its own chats, shares the clipboard, joins the Wi-Fi Lounge, notifies you while closed, and records voice notes: hold the mic to record, slide up to lock, slide left to throw it away. Photos and videos save straight to the Gallery.",
+        tryIt: "Take the update the app offers, open a paired chat and hold the mic.",
+      },
       {
         title: "Albums, and saving many at once",
         description:
           "Photos and videos sent together show as one album. Tap it to see them all, pick some, or press Download all. Save them as separate files, in one folder or as a zip, always the originals at full quality. On the computer, choose where they go; LANDrop remembers.",
         tryIt: "Send a few photos together, then tap the album and press Download all.",
+      },
+      {
+        title: "Files in the Wi-Fi Lounge",
+        description:
+          "Drop a file in the Lounge and everyone on the Wi-Fi gets its card, with a small preview for photos and videos. It comes from your device only to those who tap Download, picks up where it stopped, and waits for you if you're away. Choose how long it stays available, and stop sharing any time.",
+        tryIt: "Open the Wi-Fi Lounge and drop a photo into it.",
+      },
+      {
+        title: "Edit what you sent",
+        description:
+          "Edit your own message and it changes for everyone, marked Edited. When others edit messages in a chat, a pill says how many and takes you to each one.",
+        tryIt: "Hold or right-click one of your messages and choose Edit.",
+      },
+      {
+        title: "A chat with yourself",
+        description:
+          "Notes, links and files you keep for yourself, in a chat with your own face at the top of the list. What's there stays on this device.",
+        tryIt: "Open the chat with your own name and send yourself a note.",
+      },
+      {
+        title: "See who copied your message",
+        description:
+          "In private and paired chats, Message info lists each person with a tick for read, delivered or not yet, and how often they copied your words or picture. Only you see it.",
+        tryIt: "Send a message, let the other side copy it, then open its Info.",
+      },
+      {
+        title: "Storage, faces and group icons",
+        description:
+          "Settings shows what LANDrop keeps and lets you free up space. Pick from twenty more animal faces, and give groups one of 24 icons that every member sees. LANDrop is also lighter on battery when nothing is happening.",
+        tryIt: "Open Settings and look at Storage.",
       },
     ],
   },
