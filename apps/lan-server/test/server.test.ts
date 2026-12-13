@@ -690,6 +690,28 @@ describe("read receipts", () => {
     expect(again.welcome.reads).toContainEqual(read);
   });
 
+  // The sender sees who copied their words and how often; nobody else does, and copying your own isn't counted.
+  it("tells only the sender who copied their message, and how many times", async () => {
+    const { a, b, alice, bob, chatId } = await pair();
+    const sent = await send(alice, chatId, "the wifi password is hunter2");
+    expect((await api(bob, "POST", routes.messageCopied(sent.id))).status).toBe(204);
+    await alice.waitFor("message:copied", (e) => e.messageId === sent.id);
+    await api(bob, "POST", routes.messageCopied(sent.id));
+    await api(alice, "POST", routes.messageCopied(sent.id));
+    const copies = (await info(alice, sent.id)).copies!;
+    expect(copies).toEqual([{ deviceId: b.deviceId, count: 2, last: expect.any(Number) }]);
+    expect(copies.some((c) => c.deviceId === a.deviceId)).toBe(false);
+    // Bob can see the message's reads, but not who copied it.
+    expect((await info(bob, sent.id)).copies).toBeUndefined();
+  });
+
+  it("keeps copies out of the Wi-Fi Lounge, which anyone can read", async () => {
+    const { alice, bob } = await pair();
+    const sent = await send(alice, GROUP_CHAT_ID, "hello all");
+    expect((await api(bob, "POST", routes.messageCopied(sent.id))).status).toBe(204);
+    expect((await info(alice, sent.id)).copies).toEqual([]);
+  });
+
   it("keeps who read a private chat between its two members", async () => {
     const { alice, bob, chatId } = await pair();
     const eve = await join_("Eve");
@@ -712,7 +734,7 @@ describe("read receipts", () => {
     const [firstRead] = (await info(alice, first.id)).reads;
     const [secondRead] = (await info(alice, second.id)).reads;
     expect(firstRead.deviceId).toBe(b.deviceId);
-    expect(secondRead.at).toBeGreaterThan(firstRead.at);
+    expect(secondRead.at).toBeGreaterThan(firstRead.at!);
   });
 
   it("doesn't count messages sent after a read, even if a device claims to have read ahead", async () => {

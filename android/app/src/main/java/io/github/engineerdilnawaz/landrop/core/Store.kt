@@ -90,7 +90,7 @@ data class ChatEvent(val kind: String, val at: Long, val count: Int? = null)
  * chats, the outbox of news still to deliver, and what's been read. The phone's own counterpart of a laptop's
  * contacts.db. Every change bumps `changes`, which the screens watch to read again.
  */
-class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 9), PeerStore {
+class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 10), PeerStore {
     /** Where the chats' files are kept, one per message, named by its id. */
     val filesDir = java.io.File(context.filesDir, "chat-files").apply { mkdirs() }
     fun file(messageId: String) = java.io.File(filesDir, messageId)
@@ -123,6 +123,7 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 9)
         addEditedColumn(db)
         addLoungeFileColumns(db)
         addThumbColumn(db)
+        addCopies(db)
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
@@ -139,6 +140,7 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 9)
         if (oldVersion < 7) addEditedColumn(db)
         if (oldVersion < 8) addLoungeFileColumns(db)
         if (oldVersion < 9) addThumbColumn(db)
+        if (oldVersion < 10) addCopies(db)
     }
 
     /**
@@ -150,6 +152,10 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 9)
             db.execSQL("ALTER TABLE messages ADD COLUMN $column")
         }
     }
+
+    /** Each time a paired device copied one of this phone's messages, for Message info. */
+    private fun addCopies(db: SQLiteDatabase) =
+        db.execSQL("CREATE TABLE copies (message_id TEXT NOT NULL, device_id TEXT NOT NULL, at INTEGER NOT NULL)")
 
     /** A Lounge photo's or video's small preview. */
     private fun addThumbColumn(db: SQLiteDatabase) = db.execSQL("ALTER TABLE messages ADD COLUMN att_thumb TEXT")
@@ -503,6 +509,28 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 9)
         writableDatabase.execSQL("UPDATE reads SET up_to = max(up_to, ?) WHERE chat_id = ? AND device_id = ?", arrayOf<Any>(upTo, chatId, deviceId))
         changed()
     }
+
+    // ---------- Copies ----------
+
+    /** A paired device copied one of this phone's messages. */
+    fun addCopy(messageId: String, deviceId: String, at: Long) {
+        writableDatabase.execSQL("INSERT INTO copies (message_id, device_id, at) VALUES (?, ?, ?)", arrayOf<Any>(messageId, deviceId, at))
+        changed()
+    }
+
+    /** How many times the other side copied a message, and when last; null if they never did. */
+    fun copiesOf(messageId: String): Pair<Int, Long>? =
+        readableDatabase.rawQuery("SELECT COUNT(*), MAX(at) FROM copies WHERE message_id = ?", arrayOf(messageId)).use {
+            if (it.moveToFirst() && it.getInt(0) > 0) it.getInt(0) to it.getLong(1) else null
+        }
+
+    /**
+     * Reading up to `upTo` here, in the other side's clock: a message kept at our "now" because their clock was ahead
+     * counts at the time they sent it, so they see it read.
+     */
+    fun readUpToTheirs(chatId: String, upTo: Long): Long =
+        readableDatabase.rawQuery("SELECT MAX(vouch_sent_at) FROM messages WHERE chat_id = ? AND created_at <= ?", arrayOf(chatId, upTo.toString()))
+            .use { if (it.moveToFirst() && !it.isNull(0)) maxOf(upTo, it.getLong(0)) else upTo }
 
     fun readUpTo(chatId: String, deviceId: String): Long =
         readableDatabase.rawQuery("SELECT up_to FROM reads WHERE chat_id = ? AND device_id = ?", arrayOf(chatId, deviceId)).use { if (it.moveToFirst()) it.getLong(0) else 0L }

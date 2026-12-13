@@ -1,5 +1,7 @@
 package io.github.engineerdilnawaz.landrop.ui
 
+import java.util.Date
+import java.text.DateFormat
 import androidx.compose.foundation.layout.Box
 import kotlinx.coroutines.delay
 import androidx.compose.foundation.shape.CircleShape
@@ -151,9 +153,14 @@ private fun AttachOption(o: AttachChoice, order: Int, onClick: () -> Unit) {
     }
 }
 
-/** Who has a message: read, delivered, or still waiting, for the one device on the other side. */
+/**
+ * Message info: the message, then the device on the other side with where it got to (read, delivered, or not yet) and
+ * whether they copied it, how often and when last. Copies show only for your own messages.
+ */
 @Composable
-fun MessageInfoSheet(m: Message, device: PairedDevice?, theyRead: Long, attach: Attach?, failed: Boolean, onDismiss: () -> Unit) = Sheet(onDismiss, "Message info") {
+fun MessageInfoSheet(
+    m: Message, device: PairedDevice?, theyRead: Long, attach: Attach?, failed: Boolean, copies: Pair<Int, Long>?, onDismiss: () -> Unit,
+) = Sheet(onDismiss, "Message info") {
     val mine = m.senderId == "self"
     // The message itself, exactly as it sits in the chat (photos, files, audio, code, all of it), on a piece of the
     // wallpaper. Only to look at: touches stop at the cover over it.
@@ -176,38 +183,45 @@ fun MessageInfoSheet(m: Message, device: PairedDevice?, theyRead: Long, attach: 
     }
     val read = theyRead >= m.createdAt
     val state = when { read -> 0; m.delivered -> 1; else -> 2 }
-    Spacer(Modifier.height(16.dp))
-    Row(Modifier.fillMaxWidth().padding(horizontal = 24.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        InfoTile("Read", if (state == 0) 1 else 0, colors.tick, Modifier.weight(1f))
-        InfoTile("Delivered", if (state == 1) 1 else 0, colors.foreground, Modifier.weight(1f))
-        InfoTile("Waiting", if (state == 2) 1 else 0, colors.foreground, Modifier.weight(1f))
-    }
-    Spacer(Modifier.height(12.dp))
-    val (label, hint, icon) = when (state) {
-        0 -> Triple("READ BY 1", null, Ico.Ticks)
-        1 -> Triple("DELIVERED TO", "Has it, hasn't opened the chat yet.", Ico.Ticks)
-        else -> Triple("NOT DELIVERED YET", "Offline since it was sent. They get it when they're back.", Ico.Clock)
-    }
-    SectionLabel(label, Modifier.padding(start = 24.dp, top = 8.dp))
-    if (hint != null) Text(hint, Modifier.padding(horizontal = 24.dp, vertical = 2.dp), fontSize = 12.sp, color = colors.muted)
+    SectionLabel("SENT TO", Modifier.padding(start = 24.dp, top = 12.dp))
     Row(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-        Avatar(device.name, device.face ?: device.id, 40.dp, deviceId = device.id)
+        Avatar(device.name, device.face ?: device.id, 44.dp, deviceId = device.id)
         Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
-            Text(device.name, fontSize = 15.sp, color = colors.foreground)
-            if (state == 0) Text("Read", fontSize = 13.sp, color = colors.muted)
+            Text(device.name, fontSize = 15.5.sp, fontWeight = FontWeight.Medium, color = colors.foreground, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(if (state == 2) Ico.Clock else Ico.Ticks, null, Modifier.size(15.dp), tint = if (state == 0) colors.tick else colors.muted)
+                Spacer(Modifier.width(5.dp))
+                Text(
+                    when (state) { 0 -> "Read"; 1 -> "Delivered, not opened yet"; else -> "Not delivered yet" },
+                    fontSize = 13.sp, color = colors.muted, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
-        Icon(icon, null, Modifier.size(18.dp), tint = if (state == 0) colors.tick else colors.muted)
+        if (copies != null) {
+            Spacer(Modifier.width(10.dp))
+            Column(horizontalAlignment = Alignment.End) {
+                Row(
+                    Modifier.clip(CircleShape).background(colors.chipOn).padding(horizontal = 9.dp, vertical = 3.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(Ico.Copy, null, Modifier.size(13.dp), tint = colors.chipOnInk)
+                    Spacer(Modifier.width(4.dp))
+                    Text(if (copies.first == 1) "Copied" else "Copied ${copies.first}×", fontSize = 12.5.sp, fontWeight = FontWeight.Medium, color = colors.chipOnInk)
+                }
+                Text(
+                    DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(copies.second)),
+                    Modifier.padding(top = 2.dp), fontSize = 11.5.sp, color = colors.muted,
+                )
+            }
+        }
     }
-    Spacer(Modifier.height(8.dp))
-}
-
-@Composable
-private fun InfoTile(label: String, count: Int, tint: Color, modifier: Modifier) {
-    Column(modifier.clip(Squircle(16.dp)).background(colors.bar).padding(vertical = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        Text("$count", fontSize = 20.sp, fontWeight = FontWeight.SemiBold, color = if (count > 0) tint else colors.muted)
-        Text(label, fontSize = 12.sp, color = colors.muted)
-    }
+    if (state == 2) Text("They get it when they're back.", Modifier.padding(horizontal = 24.dp), fontSize = 12.sp, color = colors.muted)
+    Text(
+        "Copies are counted when they copy it in LANDrop. Only you see them.",
+        Modifier.padding(horizontal = 24.dp, vertical = 8.dp), fontSize = 12.sp, color = colors.muted,
+    )
+    Spacer(Modifier.height(4.dp))
 }
 
 /** Asking a paired device for this chat's history: its messages, or its messages with their pictures and files, as the laptops offer. */

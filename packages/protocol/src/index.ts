@@ -565,7 +565,13 @@ export type MarkReadRequest = z.input<typeof MarkReadRequestSchema>;
 
 /** Who has read one message, and when they first did. */
 export interface MessageInfo {
-  reads: { deviceId: string; at: number }[];
+  /** `at` is left out where only that it was read is known (a paired device says how far, not when). */
+  reads: { deviceId: string; at?: number }[];
+  /**
+   * Who copied it, how many times, and when last: only for its sender, and never in the Wi-Fi Lounge, which anyone can
+   * read, or the chat with yourself.
+   */
+  copies?: { deviceId: string; count: number; last: number }[];
 }
 
 // ---------- Messages ----------
@@ -763,6 +769,8 @@ export const PeerEventSchema = z.union([
   z.object({ type: z.literal("offline"), messageId: z.string().uuid() }),
   z.object({ type: z.literal("rehosted"), messageId: z.string().uuid() }),
   z.object({ type: z.literal("read"), chatId: z.string().max(200), upTo: z.number().int().nonnegative() }),
+  /** Its user copied one of your messages: you see who and how often in Message info. */
+  z.object({ type: z.literal("copied"), messageId: z.string().uuid() }),
   /**
    * Its user is typing in the chat with this computer, or stopped. Sent as it happens, never queued. `draft` only
    * when they have live typing on; this computer passes it on only to its own devices that have it on too.
@@ -1117,6 +1125,8 @@ export type ServerEvent =
   | { type: "chat:meta"; meta: ChatMeta }
   /** To a chat's members: one of them has read further. */
   | { type: "chat:read"; read: ChatRead }
+  /** Someone copied one of this device's messages: an open Message info fetches it again. */
+  | { type: "message:copied"; chatId: string; messageId: string }
   /** To a group's members whenever it is created, renamed or gains or loses members. */
   | { type: "group:updated"; group: Group }
   /** To every tab of a device that left a group: forget it. */
@@ -1276,6 +1286,8 @@ export const routes = {
   folderFile: (id: string) => `${API_PREFIX}/messages/${id}/folder/file`,
   /** GET → MessageInfo. */
   messageInfo: (id: string) => `${API_PREFIX}/messages/${id}/info`,
+  /** POST → 204: this device copied someone else's message; its sender sees it in Message info. */
+  messageCopied: (id: string) => `${API_PREFIX}/messages/${id}/copied`,
   message: (id: string) => `${API_PREFIX}/messages/${id}`,
   /** POST ForwardMessageRequest → the new Message. */
   forward: `${API_PREFIX}/messages/forward`,

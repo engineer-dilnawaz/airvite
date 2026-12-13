@@ -63,6 +63,8 @@ function setUpContacts(db: DatabaseSync): void {
     CREATE TABLE IF NOT EXISTS nonces (nonce TEXT PRIMARY KEY, at INTEGER NOT NULL);
     -- How far each side has read each paired chat; "self" is this laptop.
     CREATE TABLE IF NOT EXISTS reads (chat_id TEXT NOT NULL, device_id TEXT NOT NULL, up_to INTEGER NOT NULL, PRIMARY KEY (chat_id, device_id));
+    -- Each time a paired device copied one of this laptop's messages, for Message info.
+    CREATE TABLE IF NOT EXISTS copies (message_id TEXT NOT NULL, device_id TEXT NOT NULL, at INTEGER NOT NULL);
     -- Clips paired devices shared with this laptop: only its own window sees them, never the Wi-Fi's guests.
     CREATE TABLE IF NOT EXISTS clips (id TEXT PRIMARY KEY, text TEXT NOT NULL, device_id TEXT NOT NULL, at INTEGER NOT NULL);
     -- Every request for a paired chat's history, either way, so the window can show its story later.
@@ -290,6 +292,17 @@ export class ContactsStore {
     this.db.prepare("INSERT INTO vouches (id, vouch) VALUES (?, ?) ON CONFLICT (id) DO UPDATE SET vouch = excluded.vouch").run(id, vouch);
   }
 
+  /**
+   * Reading up to `upTo` here, in the other side's clock: a message kept at our "now" because their clock was ahead
+   * counts at the time they sent it, so they see it read.
+   */
+  readUpToTheirs(chatId: string, upTo: number): number {
+    const row = this.db
+      .prepare("SELECT MAX(v.sent_at) AS at FROM messages m JOIN vouches v ON v.id = m.id WHERE m.chat_id = ? AND m.created_at <= ?")
+      .get(chatId, upTo) as { at: number | null };
+    return Math.max(upTo, row.at ?? 0);
+  }
+
   vouchOf(id: string): { vouch: string; sentAt?: number } | undefined {
     const row = this.db.prepare("SELECT vouch, sent_at FROM vouches WHERE id = ?").get(id) as { vouch: string; sent_at: number | null } | undefined;
     return row && { vouch: row.vouch, ...(row.sent_at !== null && { sentAt: row.sent_at }) };
@@ -322,6 +335,18 @@ export class ContactsStore {
     this.db
       .prepare("INSERT INTO reads (chat_id, device_id, up_to) VALUES (?, ?, ?) ON CONFLICT (chat_id, device_id) DO UPDATE SET up_to = MAX(up_to, excluded.up_to)")
       .run(chatId, deviceId, upTo);
+  }
+
+  /** A paired device copied one of this laptop's messages. */
+  addCopy(messageId: string, deviceId: string, at: number): void {
+    this.db.prepare("INSERT INTO copies (message_id, device_id, at) VALUES (?, ?, ?)").run(messageId, deviceId, at);
+  }
+
+  /** Who copied a message, how many times, and when last. */
+  copiesOf(messageId: string): { deviceId: string; count: number; last: number }[] {
+    return this.db
+      .prepare("SELECT device_id AS deviceId, COUNT(*) AS count, MAX(at) AS last FROM copies WHERE message_id = ? GROUP BY device_id")
+      .all(messageId) as unknown as { deviceId: string; count: number; last: number }[];
   }
 
   reads(): ChatRead[] {

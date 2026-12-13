@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { PROTOCOL_VERSION, pairChatId, routes, type HistoryLog, type Message, type PeersReport, type ServerEvent } from "@landrop/protocol";
+import { PROTOCOL_VERSION, pairChatId, routes, type HistoryLog, type Message, type MessageInfo, type PeersReport, type ServerEvent } from "@landrop/protocol";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { mkdtemp } from "node:fs/promises";
 import { createServer } from "node:net";
@@ -98,6 +98,22 @@ describe("talking to a paired laptop", () => {
     expect((await john.window.api("POST", routes.chatRead(pairChatId(me.id)), { upTo: sent.createdAt })).status).toBe(204);
     const read = await me.window.waitFor("chat:read", (e) => e.read.chatId === pairChatId(john.id));
     expect(read.read).toMatchObject({ deviceId: john.id, upTo: sent.createdAt });
+  });
+
+  // Between paired devices the copy is told sealed, to the sender's device only, which keeps the count.
+  it("tells the sender, and only them, when the other side copies their message", async () => {
+    const { me, john } = await laptops();
+    const sent = await say(me, john, "copy me");
+    await until(() => texts(john, me).length === 1);
+    expect((await john.window.api("POST", routes.messageCopied(sent.id))).status).toBe(204);
+    await me.window.waitFor("message:copied", (e) => e.messageId === sent.id);
+    me.window.events.length = 0;
+    await john.window.api("POST", routes.messageCopied(sent.id));
+    await me.window.waitFor("message:copied", (e) => e.messageId === sent.id);
+    const info = (await (await me.window.api("GET", routes.messageInfo(sent.id))).json()) as MessageInfo;
+    expect(info.copies).toEqual([{ deviceId: john.id, count: 2, last: expect.any(Number) }]);
+    // John's side of the same message says nothing about copies.
+    expect(((await (await john.window.api("GET", routes.messageInfo(sent.id))).json()) as MessageInfo).copies).toBeUndefined();
   });
 
   it("lets the sender delete a message on both sides", async () => {

@@ -190,6 +190,8 @@ interface State {
   readAt?: Record<string, number>;
   /** How far every member has read each chat, from the host: drives the ticks on your messages. */
   reads: Reads;
+  /** How many times each of your messages was copied since this page loaded: an open Message info fetches again. */
+  copied: Record<string, number>;
   /** What the members of each chat share: its pinned message, and the LANDrop group's name. */
   meta: Record<string, ChatMeta>;
   /** How many times a page has been opened from the join QR code. */
@@ -228,7 +230,7 @@ type Action =
   | { type: "pairing"; requestId: string; patch?: Partial<Pairing> }
   | { type: "historyAnswered"; requestId: string };
 
-const initialState: State = { connection: "connecting", isHost: false, vpn: false, online: [], devices: {}, messages: [], groups: {}, progress: {}, reads: {}, meta: {}, qrScans: 0, clips: [], typing: {}, notifications: [], pairings: {}, historyAsks: [], restoring: {} };
+const initialState: State = { connection: "connecting", isHost: false, vpn: false, online: [], devices: {}, messages: [], groups: {}, progress: {}, reads: {}, copied: {}, meta: {}, qrScans: 0, clips: [], typing: {}, notifications: [], pairings: {}, historyAsks: [], restoring: {} };
 
 function upsert(messages: Message[], message: Message): Message[] {
   const index = messages.findIndex((m) => m.id === message.id);
@@ -387,6 +389,8 @@ function reducer(state: State, action: Action): State {
       if ((chat[deviceId] ?? 0) >= upTo) return state;
       return { ...state, reads: { ...state.reads, [chatId]: { ...chat, [deviceId]: upTo } } };
     }
+    case "message:copied":
+      return { ...state, copied: { ...state.copied, [e.messageId]: (state.copied[e.messageId] ?? 0) + 1 } };
     case "presence:update":
       return { ...state, online: e.online, devices: withPresence(state.devices, state.online, e.online) };
     case "group:updated":
@@ -1826,8 +1830,20 @@ export default function LanDrop() {
 
   function copyPicked() {
     const lines = picked.filter((m) => m.text).map((m) => (picked.length > 1 ? `${m.senderId === selfId ? "You" : nameOf(m.senderId, m.senderName)}: ${m.text}` : m.text!));
-    if (lines.length && copyText(lines.join("\n"))) showCopied(lines.length === 1 ? "Copied" : `Copied ${lines.length} messages`);
+    if (lines.length && copyText(lines.join("\n"))) {
+      showCopied(lines.length === 1 ? "Copied" : `Copied ${lines.length} messages`);
+      picked.filter((m) => m.text).forEach(reportCopy);
+    }
     setSelection(undefined);
+  }
+
+  /**
+   * Someone else's message was copied here: its sender sees who and how often in Message info. Not in the Wi-Fi Lounge,
+   * which anyone can read, or the chat with yourself. Only a hint for them, so a failure stays quiet.
+   */
+  function reportCopy(m: Message | undefined) {
+    if (!m || m.senderId === selfId || m.chatId === GROUP_CHAT_ID || m.chatId === MINE_CHAT_ID || m.deleted) return;
+    void api(routes.messageCopied(m.id), "POST").catch(() => {});
   }
 
   function savePicked() {
@@ -2256,6 +2272,7 @@ export default function LanDrop() {
             onOpenFolder={(m) => setOpenFolder(m.id)}
               onOpenFile={(m) => setReading(m.id)}
               onShareAgain={shareAgain}
+              onCopied={reportCopy}
               onWant={(m) =>
                 void api(routes.loungeWant(m.id), "POST").catch((err: Error) => dispatch({ type: "notice", notice: `Couldn't get “${m.attachment!.name}”: ${err.message}` }))
               }
@@ -2413,6 +2430,7 @@ export default function LanDrop() {
               return [{ id: m.id, name: m.attachment!.name, kind, src: preview, download, title: `${sender} · ${formatDay(m.createdAt)} at ${formatTime(m.createdAt)}`, live }];
             })}
             startId={viewing}
+            onCopied={(id) => reportCopy(chatMessages.find((m) => m.id === id))}
             onClose={() => {
               setViewing(undefined);
               setViewingWithin(undefined);
@@ -2661,6 +2679,7 @@ export default function LanDrop() {
             recipients={recipientsOf(infoMessage, receiptContext)}
             selfId={selfId}
             senderName={infoMessage.senderId === selfId ? undefined : nameOf(infoMessage.senderId, infoMessage.senderName)}
+            copiedCount={state.copied[infoMessage.id] ?? 0}
             loadInfo={() => api<MessageInfo>(routes.messageInfo(infoMessage.id), "GET")}
             onClose={() => setInfoFor(undefined)}
           />

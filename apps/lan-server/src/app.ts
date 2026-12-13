@@ -1268,8 +1268,20 @@ export async function buildApp({
   });
 
   app.get<{ Params: MessageParams }>(routes.messageInfo(":id"), async (request) => {
+    if (pairedChat?.owns(request.params.id)) return windowSession(request).chat.info(request.params.id);
     const { device } = authenticate(request);
     return store.messageInfo(request.params.id, device.id);
+  });
+  // This device copied someone else's message: its sender sees who and how often in Message info.
+  app.post<{ Params: MessageParams }>(routes.messageCopied(":id"), async (request, reply) => {
+    if (pairedChat?.owns(request.params.id)) {
+      windowSession(request).chat.copied(request.params.id);
+      return reply.code(204).send();
+    }
+    const { device } = authenticate(request);
+    const message = store.markCopied(request.params.id, device.id);
+    if (message?.senderId) sendToDevice(message.senderId, { type: "message:copied", chatId: message.chatId, messageId: message.id });
+    return reply.code(204).send();
   });
 
   app.post(routes.groups, async (request, reply) => {

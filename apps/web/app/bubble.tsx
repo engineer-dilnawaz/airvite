@@ -102,6 +102,7 @@ export function Bubble({
   onOpenFile,
   onShareAgain,
   onWant,
+  onCopied,
   avatar,
   receipt,
   pinned = false,
@@ -126,6 +127,8 @@ export function Bubble({
   onShareAgain?: () => void;
   /** A Wi-Fi Lounge file kept on its sender's LANDrop: fetch it here. */
   onWant?: () => void;
+  /** Its words or picture were copied here. */
+  onCopied?: () => void;
   onReply: () => void;
   /** Press and hold, right-click, or the ⌄ button: the message's actions. */
   onLongPress: () => void;
@@ -529,6 +532,7 @@ export function Bubble({
         picture={a && isAvailable(a) && previewKind(a) === "image" ? downloadUrl : undefined}
         save={a && isAvailable(a) ? { url: downloadUrl, name: a.name } : undefined}
         upload={uploading && preview ? { size: a!.size, progress } : undefined}
+        onCopied={onCopied}
       />
       {/* Outside the bubble: React passes a portal's events up through its parents, and the bubble's would start a long press. */}
       {viewingJson && json !== undefined && <JsonViewer json={json} onClose={() => setViewingJson(false)} />}
@@ -562,7 +566,19 @@ const QUICK_ACTION =
  * Copy and Save, always beside the bubble; the press-and-hold sheet has every action. While your photo
  * or video uploads, how far it has got stands where Save will be.
  */
-function QuickActions({ text, picture, save, upload }: { text?: string; picture?: string; save?: { url: string; name: string }; upload?: { size: number; progress?: Progress } }) {
+function QuickActions({
+  text,
+  picture,
+  save,
+  upload,
+  onCopied,
+}: {
+  text?: string;
+  picture?: string;
+  save?: { url: string; name: string };
+  upload?: { size: number; progress?: Progress };
+  onCopied?: () => void;
+}) {
   const [copied, setCopied] = useState(false);
   const [copiedPicture, setCopiedPicture] = useState(false);
   const [copies, setCopies] = useState(false);
@@ -579,6 +595,7 @@ function QuickActions({ text, picture, save, upload }: { text?: string; picture?
             // The fetch and re-encode stay inside the click: a browser only accepts a copy the person just asked for.
             copyPicture(picture).then((ok) => {
               if (!ok) return;
+              onCopied?.();
               setCopiedPicture(true);
               setTimeout(() => setCopiedPicture(false), 1500);
             });
@@ -594,6 +611,7 @@ function QuickActions({ text, picture, save, upload }: { text?: string; picture?
         <button
           onClick={() => {
             if (!copyText(text)) return;
+            onCopied?.();
             setCopied(true);
             setTimeout(() => setCopied(false), 1500);
           }}

@@ -6,6 +6,7 @@ import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import {
+  MINE_CHAT_ID,
   GROUP_CHAT_ID,
   LOUNGE_FILE_DEFAULT_MS,
   LOUNGE_FILE_MAX_MS,
@@ -274,6 +275,13 @@ CREATE TABLE IF NOT EXISTS chat_reads (
   at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS chat_reads_chat ON chat_reads (chat_id, device_id, up_to);
+-- Each time a device copied someone else's message, for its sender's Message info.
+CREATE TABLE IF NOT EXISTS message_copies (
+  message_id TEXT NOT NULL,
+  device_id TEXT NOT NULL,
+  at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS message_copies_message ON message_copies (message_id);
 -- A shared folder's files (JSON), in the order of its bytes; can run to tens of megabytes, so
 -- kept out of the messages table and read only when the folder is opened.
 CREATE TABLE IF NOT EXISTS folder_lists (
@@ -768,14 +776,30 @@ export class ChatStore {
     return rows.filter((r) => this.canSee(r.chatId, deviceId));
   }
 
-  /** Who has read a message and when each first did; for anyone in its chat. */
+  /** Who has read a message and when each first did; for anyone in its chat. Who copied it: for its sender only. */
   messageInfo(id: string, deviceId: string): MessageInfo {
     const message = this.get(id);
     if (!message || !this.canSee(message.chatId, deviceId)) throw new HttpError(404, "Message not found");
     const reads = this.db
       .prepare("SELECT device_id AS deviceId, MIN(at) AS at FROM chat_reads WHERE chat_id = ? AND up_to >= ? AND device_id != ? GROUP BY device_id")
       .all(message.chatId, message.createdAt, message.senderId ?? "") as unknown as MessageInfo["reads"];
-    return { reads };
+    if (message.senderId !== deviceId) return { reads };
+    const copies = this.db
+      .prepare("SELECT device_id AS deviceId, COUNT(*) AS count, MAX(at) AS last FROM message_copies WHERE message_id = ? GROUP BY device_id")
+      .all(id) as unknown as NonNullable<MessageInfo["copies"]>;
+    return { reads, copies };
+  }
+
+  /**
+   * A device copied someone else's message: kept for its sender's Message info. Not in the Wi-Fi Lounge, which anyone
+   * can read, nor the chat with yourself; copying your own message isn't news. Returns the message when it counted.
+   */
+  markCopied(id: string, deviceId: string): Message | undefined {
+    const message = this.get(id);
+    if (!message || message.deleted || !this.canSee(message.chatId, deviceId)) throw new HttpError(404, "Message not found");
+    if (message.chatId === GROUP_CHAT_ID || message.chatId === MINE_CHAT_ID || !message.senderId || message.senderId === deviceId) return undefined;
+    this.db.prepare("INSERT INTO message_copies (message_id, device_id, at) VALUES (?, ?, ?)").run(id, deviceId, this.clock());
+    return message;
   }
 
   createText(sender: Device, chatId: string, text: string, replyToId?: string): Message {

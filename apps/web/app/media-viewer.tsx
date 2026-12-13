@@ -41,6 +41,7 @@ export function MediaViewer({
   items,
   startId,
   onRemove,
+  onCopied,
   onClose,
 }: {
   /** The photos and videos to move between, in order. */
@@ -48,6 +49,8 @@ export function MediaViewer({
   startId: string;
   /** Takes the one on screen out of `items`, such as a picked file before it's sent. */
   onRemove?: (id: string) => void;
+  /** The one on screen was copied. */
+  onCopied?: (id: string) => void;
   onClose: () => void;
 }) {
   const [shown, setIndex] = useState(() => Math.max(0, items.findIndex((m) => m.id === startId)));
@@ -226,7 +229,7 @@ export function MediaViewer({
           </p>
         </div>
         {current.live && <StreamInfo key={current.id} name={a.name} own={current.live.own} senderName={current.live.senderName} look="header" />}
-        {!isVideo && <CopyPictureButton key={current.id} url={download ?? current.src} />}
+        {!isVideo && <CopyPictureButton key={current.id} url={download ?? current.src} onCopied={() => onCopied?.(current.id)} />}
         {download && (
           <a href={download} download={a.name} className={BUTTON} aria-label={`Save ${a.name}`} title="Save">
             <SaveIcon size={22} />
@@ -320,7 +323,7 @@ export function MediaViewer({
 
 /** Runs `run` on Escape while it's shown, before anything shown earlier. */
 /** Copies the photo on screen, where the browser allows it (only over localhost or https), as the chat's own button does. */
-function CopyPictureButton({ url }: { url: string }) {
+function CopyPictureButton({ url, onCopied }: { url: string; onCopied?: () => void }) {
   const [copies, setCopies] = useState(false);
   const [copied, setCopied] = useState(false);
   useEffect(() => {
@@ -333,6 +336,7 @@ function CopyPictureButton({ url }: { url: string }) {
         // The fetch and re-encode stay inside the click: a browser only accepts a copy the person just asked for.
         copyPicture(url).then((ok) => {
           if (!ok) return;
+          onCopied?.();
           setCopied(true);
           setTimeout(() => setCopied(false), 1500);
         });

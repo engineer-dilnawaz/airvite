@@ -105,7 +105,7 @@ private fun LightStatusIcons() {
  * pinch or double-tap to zoom, drag down to close. A video's full screen hides the rest on black.
  */
 @Composable
-fun MediaViewer(items: List<MediaItem>, start: Int, onSoon: (String) -> Unit, onDismiss: () -> Unit) {
+fun MediaViewer(items: List<MediaItem>, start: Int, onCopied: (key: String) -> Unit = {}, onDismiss: () -> Unit) {
     BackHandler(onBack = onDismiss)
     LightStatusIcons()
     val pager = rememberPagerState(initialPage = start.coerceIn(0, (items.size - 1).coerceAtLeast(0))) { items.size }
@@ -135,11 +135,13 @@ fun MediaViewer(items: List<MediaItem>, start: Int, onSoon: (String) -> Unit, on
                 if (current != null && picture != null) IconButton(onClick = {
                     scope.launch {
                         val mime = java.net.URLConnection.guessContentTypeFromName(current.name)
-                        if (copyPicture(context, current.key, picture, mime, current.name)) toaster.show("Picture copied")
+                        if (copyPicture(context, current.key, picture, mime, current.name)) { onCopied(current.key); toaster.show("Picture copied") }
                         else toaster.show("Couldn't copy that picture", alert = true)
                     }
                 }) { Icon(Ico.Copy, "Copy picture", Modifier.size(22.dp), tint = StageInk) }
-                IconButton(onClick = { onSoon("Saving photos and videos") }) { Icon(Ico.Save, "Save", Modifier.size(22.dp), tint = StageInk) }
+                if (current?.uri != null) IconButton(onClick = { scope.launch { saveMediaToGallery(context, toaster, listOf(current)) } }) {
+                    Icon(Ico.Save, "Save to Gallery", Modifier.size(22.dp), tint = StageInk)
+                }
             }
         }
         // Clipped: a zoomed photo stays between the header and the strip below.
@@ -348,7 +350,15 @@ private fun SeekBar(value: Float, loaded: Float, onScrub: (Float) -> Unit, onSee
  * one), and Download all. A tap opens one full screen.
  */
 @Composable
-fun AlbumGrid(from: String, items: List<MediaItem>, files: List<String>, onSoon: (String) -> Unit, onFile: (String) -> Unit, onOpen: (Int) -> Unit, onDismiss: () -> Unit) {
+fun AlbumGrid(
+    from: String, items: List<MediaItem>, files: List<String>,
+    /** Puts the album's files (not its photos and videos) in Downloads; how many went. */
+    onSaveFiles: suspend () -> Int,
+    onFile: (String) -> Unit, onOpen: (Int) -> Unit, onDismiss: () -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val toaster = LocalToaster.current
     var picked by remember { mutableStateOf<Set<String>?>(null) }
     BackHandler { if (picked != null) picked = null else onDismiss() }
     fun toggle(key: String) { picked = picked.orEmpty().let { if (key in it) it - key else it + key } }
@@ -368,7 +378,7 @@ fun AlbumGrid(from: String, items: List<MediaItem>, files: List<String>, onSoon:
                     Modifier.clip(Pill).clickable { picked = if (p.size == items.size) emptySet() else items.map { it.key }.toSet() }.padding(horizontal = 12.dp, vertical = 8.dp),
                     fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = colors.link,
                 )
-                IconButton(onClick = { onSoon("Saving photos and videos") }, enabled = p.isNotEmpty()) {
+                IconButton(onClick = { scope.launch { saveMediaToGallery(context, toaster, items.filter { it.key in p }); picked = null } }, enabled = p.isNotEmpty()) {
                     Icon(Ico.Save, "Save selected", Modifier.size(22.dp), tint = if (p.isNotEmpty()) colors.foreground else colors.muted.copy(alpha = 0.4f))
                 }
             }
@@ -380,7 +390,15 @@ fun AlbumGrid(from: String, items: List<MediaItem>, files: List<String>, onSoon:
                 )
                 Text(
                     "Download all",
-                    Modifier.padding(start = 4.dp).clip(Pill).background(colors.accentFill).clickable { onSoon("Saving albums") }.padding(horizontal = 14.dp, vertical = 8.dp),
+                    Modifier.padding(start = 4.dp).clip(Pill).background(colors.accentFill).clickable {
+                        scope.launch {
+                            saveMediaToGallery(context, toaster, items)
+                            if (files.isNotEmpty()) {
+                                val saved = onSaveFiles()
+                                toaster.show(if (saved == files.size) "Saved ${if (saved == 1) "1 file" else "$saved files"} to Downloads" else "Couldn't save ${files.size - saved} of ${files.size} files", alert = saved != files.size)
+                            }
+                        }
+                    }.padding(horizontal = 14.dp, vertical = 8.dp),
                     fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = Color.White,
                 )
             }
@@ -447,6 +465,30 @@ internal fun mediaOf(messages: List<io.github.engineerdilnawaz.landrop.core.Mess
 }
 
 /** An album's photos and videos as viewer items, pictures first as in its tiles; its files open on their own. */
+/**
+ * Saves photos and videos into the Gallery's LANDrop album, one after another off the main thread, and says how it
+ * went. A long batch says it has started, so the wait shows.
+ */
+internal suspend fun saveMediaToGallery(context: android.content.Context, toaster: Toaster, items: List<MediaItem>) {
+    val here = items.filter { it.uri != null }
+    if (here.isEmpty()) { toaster.show("Nothing here to save yet", alert = true); return }
+    val kind = when {
+        here.all { it.video == null } -> if (here.size == 1) "photo" else "photos"
+        here.all { it.video != null } -> if (here.size == 1) "video" else "videos"
+        else -> "items"
+    }
+    if (here.size > 3) toaster.show("Saving ${here.size} $kind to Gallery…")
+    val saved = here.count { saveToGallery(context, it.uri!!, it.name, video = it.video != null) }
+    toaster.show(
+        when {
+            saved == here.size -> if (saved == 1) "Saved to Gallery" else "Saved $saved $kind to Gallery"
+            saved == 0 -> "Couldn't save to Gallery"
+            else -> "Saved $saved of ${here.size} to Gallery"
+        },
+        alert = saved != here.size,
+    )
+}
+
 internal fun albumItems(m: io.github.engineerdilnawaz.landrop.core.Message, a: Attach.Album, from: String) =
     a.tiles.filter { it.picture }.mapIndexed { i, t ->
         val video = t.seconds != null

@@ -107,6 +107,8 @@ val wire = Json {
     /** Its sender changed what one of their messages says, with their word that the new words are theirs. */
     @Serializable @SerialName("edit") data class Edit(val messageId: String, val text: String, val vouch: String) : PeerEvent
     @Serializable @SerialName("read") data class Read(val chatId: String, val upTo: Long) : PeerEvent
+    /** Its user copied one of your messages: you see who and how often in Message info. */
+    @Serializable @SerialName("copied") data class Copied(val messageId: String) : PeerEvent
     @Serializable @SerialName("typing") data class Typing(val typing: Boolean, val draft: String? = null, val attachments: String? = null) : PeerEvent
     @Serializable @SerialName("clip:share") data class ClipShare(val clip: WireClip) : PeerEvent
     @Serializable @SerialName("clip:unshare") data class ClipUnshare(val id: String) : PeerEvent

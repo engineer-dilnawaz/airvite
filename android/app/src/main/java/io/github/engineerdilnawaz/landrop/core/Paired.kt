@@ -208,6 +208,16 @@ class Paired(
     }
 
     /** This person read the chat up to its newest message: the other side's ticks turn. */
+    /**
+     * This phone's user copied the other side's message: they hear so, sealed like everything between you. Not the
+     * chat with yourself or the Wi-Fi Lounge, which anyone can read; copying your own message isn't news.
+     */
+    fun copied(m: Message) = scope.launch {
+        if (m.senderId == "self" || m.deleted || m.chatId == MINE_CHAT_ID || m.chatId == LOUNGE_CHAT_ID) return@launch
+        val device = runCatching { device(m.chatId) }.getOrNull() ?: return@launch
+        if (!device.unpaired) tell(device.id, PeerEvent.Copied(m.id))
+    }
+
     fun read(chatId: String) = scope.launch {
         val upTo = store.messages(chatId).lastOrNull { it.senderId != "self" }?.createdAt ?: return@launch
         if (upTo <= store.readUpTo(chatId, "self")) return@launch
@@ -215,7 +225,7 @@ class Paired(
         // Nobody else reads the chat with yourself.
         if (chatId == MINE_CHAT_ID) return@launch
         val device = device(chatId)
-        if (!device.unpaired) tell(device.id, PeerEvent.Read(pairChatId(self.id), upTo))
+        if (!device.unpaired) tell(device.id, PeerEvent.Read(pairChatId(self.id), store.readUpToTheirs(chatId, upTo)))
     }
 
     // ---------- Clipboard ----------
@@ -733,6 +743,10 @@ class Paired(
                 ?.takeIf { it.chatId == chatId && it.senderId == device.id && it.text != null && it.attachment == null && event.text.isNotBlank() && event.text.length <= MAX_TEXT_LENGTH }
                 ?.let { store.editMessage(it.id, event.text, System.currentTimeMillis(), event.vouch) }
             is PeerEvent.Read -> store.markRead(chatId, device.id, event.upTo)
+            // Only one of this phone's own messages in the chat with them counts.
+            is PeerEvent.Copied -> store.message(event.messageId)
+                ?.takeIf { it.chatId == chatId && it.senderId == "self" }
+                ?.let { store.addCopy(it.id, device.id, System.currentTimeMillis()) }
             // Their draft shows only if this phone has Live typing on too.
             is PeerEvent.Typing -> heardTyping(chatId, if (event.typing) Typist(event.draft?.takeIf { store.switch("live_typing", false) }) else null)
             is PeerEvent.ClipShare -> Clip(event.clip.id, event.clip.text, event.clip.at, device.id).let { if (store.addClip(it)) onClip(it) }

@@ -101,6 +101,34 @@ suspend fun saveToDownloads(context: Context, uri: String, name: String): Boolea
     }.isSuccess
 }
 
+/**
+ * Saves a photo or video into the phone's Gallery, in its own LANDrop album (Pictures/LANDrop, Movies/LANDrop), under
+ * its own name. Off the main thread; says how it went.
+ */
+suspend fun saveToGallery(context: Context, uri: String, name: String, video: Boolean): Boolean = withContext(Dispatchers.IO) {
+    runCatching {
+        val resolver = context.contentResolver
+        val ext = name.substringAfterLast('.', "").lowercase()
+        val mime = resolver.getType(android.net.Uri.parse(uri))?.takeIf { it.startsWith(if (video) "video/" else "image/") }
+            ?: android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext)
+            ?: if (video) "video/mp4" else "image/jpeg"
+        val store = if (video) android.provider.MediaStore.Video.Media.EXTERNAL_CONTENT_URI else android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+        val values = android.content.ContentValues().apply {
+            put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, name)
+            put(android.provider.MediaStore.MediaColumns.MIME_TYPE, mime)
+            put(android.provider.MediaStore.MediaColumns.RELATIVE_PATH, (if (video) "Movies" else "Pictures") + "/LANDrop")
+            put(android.provider.MediaStore.MediaColumns.IS_PENDING, 1)
+        }
+        val target = resolver.insert(store, values)!!
+        try {
+            openFile(context, uri)!!.use { input -> resolver.openOutputStream(target)!!.use { input.copyTo(it) } }
+            resolver.update(target, android.content.ContentValues().apply { put(android.provider.MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
+        } catch (e: Exception) {
+            resolver.delete(target, null, null); throw e
+        }
+    }.isSuccess
+}
+
 /** A text, code, table or zip file, open full screen over the chat. Its save button puts a copy in Downloads. */
 @Composable
 fun FilePreview(name: String, uri: String, kind: Preview, onSave: () -> Unit, onDismiss: () -> Unit) {

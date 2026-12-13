@@ -33,6 +33,19 @@ describe("the contacts store", () => {
     expect(id).toBe(createHash("sha256").update(Buffer.from(publicKey, "base64url")).digest("hex").slice(0, 32));
   });
 
+  // A message from a laptop whose clock is ahead is kept at our "now"; reading it must still count as read for them,
+  // or their side says "Not delivered yet" forever.
+  it("reports reads in the sender's clock when theirs ran ahead", async () => {
+    const store = await open();
+    store.add(JOHN);
+    const early = { ...message("from the future", JOHN.id), createdAt: 1_000 };
+    store.addMessage(early, "home");
+    store.keepVouch(early.id, "vouch", 1_400);
+    expect(store.readUpToTheirs(chat, 1_000)).toBe(1_400);
+    // Before it: nothing of theirs read yet, so nothing moves.
+    expect(store.readUpToTheirs(chat, 999)).toBe(999);
+  });
+
   // "Separate per Wi-Fi" must only hide; switching back has to show everything again.
   it("tags each message with its Wi-Fi and filters by it without losing any", async () => {
     const store = await open();

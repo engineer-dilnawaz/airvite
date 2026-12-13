@@ -412,13 +412,20 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
     val soon = { what: String -> toaster.show("$what is coming soon") }
     val notYet = { toaster.show("That file isn't on this phone yet") }
     fun chatMedia() = mediaOf(messages, attachments)
-    // Saving to Downloads: what's on this phone is copied there; what's still only on the other device comes later.
-    fun save(a: Attach) {
+    // Saving: photos and videos go to the Gallery's LANDrop album, other files to Downloads; what's on this phone is
+    // copied there, what's still only on the other device comes later.
+    fun save(a: Attach, name: String? = null) {
+        if (a is Attach.Photo || a is Attach.Video) {
+            val video = a is Attach.Video
+            val uri = (a as? Attach.Photo)?.uri ?: (a as? Attach.Video)?.uri
+            if (uri == null) { notYet(); return }
+            val fileName = name ?: if (video) "Video.mp4" else "Photo.jpg"
+            scope.launch { if (saveToGallery(context, uri, fileName, video)) toaster.show("Saved to Gallery") else toaster.show("Couldn't save to Gallery", alert = true) }
+            return
+        }
         val (uri, fileName) = when (a) {
             is Attach.File -> a.uri to a.name
             is Attach.Audio -> a.asset to a.name
-            is Attach.Photo -> a.uri to "Photo.jpg"
-            is Attach.Video -> a.uri to "Video.mp4"
             else -> null to ""
         }
         if (uri == null) { notYet(); return }
@@ -431,7 +438,7 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
     fun putPictureOnClipboard(m: Message, uri: String) {
         val a = node.store.message(m.id)?.attachment
         scope.launch {
-            if (copyPicture(context, m.id, uri, a?.mimeType, a?.name)) toaster.show("Picture copied")
+            if (copyPicture(context, m.id, uri, a?.mimeType, a?.name)) { node.paired.copied(m); toaster.show("Picture copied") }
             else toaster.show("Couldn't copy that picture", alert = true)
         }
     }
@@ -623,8 +630,9 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
                             onSoon = { calm(); soon(it) },
                             onSnippet = { calm(); snippet = it },
                             onOpen = { calm(); attachments[row.m.id]?.let { a -> openAttachment(row.m, a) } },
-                            onSave = { calm(); attachments[row.m.id]?.let(::save) },
+                            onSave = { calm(); attachments[row.m.id]?.let { save(it, row.m.attachment?.name) } },
                             onCopyPicture = (attachments[row.m.id] as? Attach.Photo)?.uri?.let { uri -> { calm(); putPictureOnClipboard(row.m, uri) } },
+                            onCopied = { node.paired.copied(row.m) },
                             avatar = { ChatFace(row.m, many, name, device?.face ?: deviceId, deviceId) },
                             sender = if (many) row.m.senderName else null,
                             ticks = !many,
@@ -848,6 +856,7 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
                 val text = if (chosen.size == 1) chosen[0].text.orEmpty()
                 else chosen.filter { !it.text.isNullOrEmpty() }.joinToString("\n") { "${whoSent(it.senderId, it.senderName)}: ${it.text}" }
                 copyText(context, text)
+                chosen.filter { !it.text.isNullOrEmpty() }.forEach { node.paired.copied(it) }
                 toaster.show(if (chosen.size == 1) "Copied" else "Copied ${chosen.size} messages")
                 done()
             },
@@ -885,22 +894,35 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
     }
     info?.let { m ->
         CompositionLocalProvider(LocalPlayer provides player) {
+            val copies = remember(m.id, version) { node.store.copiesOf(m.id) }
             MessageInfoSheet(
-                m, device, theyRead, attachments.get(m.id), failed = false,
+                m, device, theyRead, attachments.get(m.id), failed = false, copies = copies,
             ) { info = null }
         }
     }
     snippet?.let { SnippetViewer(it) { snippet = null } }
     preview?.let { (n, u, k) -> FilePreview(n, u, k, onSave = { scope.launch { if (saveToDownloads(context, u, n)) toaster.show("Saved $n to Downloads") else toaster.show("Couldn't save $n", alert = true) } }) { preview = null } }
     album?.let { (from, items, files) ->
-        AlbumGrid(from, items, files, soon, onFile = { n -> stored.lastOrNull { it.attachment?.name == n }?.let { m -> attachments[m.id]?.let { openAttachment(m, it) } } }, onOpen = { media = items to it }) { album = null }
+        AlbumGrid(
+            from, items, files,
+            onSaveFiles = {
+                files.count { n ->
+                    val uri = stored.lastOrNull { it.attachment?.name == n }?.let { m -> (attachments[m.id] as? Attach.File)?.uri }
+                    uri != null && saveToDownloads(context, uri, n)
+                }
+            },
+            onFile = { n -> stored.lastOrNull { it.attachment?.name == n }?.let { m -> attachments[m.id]?.let { openAttachment(m, it) } } },
+            onOpen = { media = items to it },
+        ) { album = null }
     }
     pdf?.let { name ->
         val context = androidx.compose.ui.platform.LocalContext.current
         val file by produceState<java.io.File?>(null, name, pdfUri) { value = pdfUri?.let { runCatching { cacheCopy(context, it, name) }.getOrNull() } }
         PdfReader(name, file, soon) { pdf = null }
     }
-    media?.let { (items, start) -> MediaViewer(items, start, soon) { media = null } }
+    media?.let { (items, start) ->
+        MediaViewer(items, start, onCopied = { key -> stored.lastOrNull { it.id == key }?.let { node.paired.copied(it) } }) { media = null }
+    }
     folder?.let { f -> FolderBrowser(f.uri!!, f.name) { folder = null } }
     audio?.let { (m, a) -> CompositionLocalProvider(LocalPlayer provides player) { AudioScreen(m, a) { audio = null } } }
     when (ask) {

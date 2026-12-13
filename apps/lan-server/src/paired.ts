@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
-import { MINE_CHAT_ID, pairChatId, PeerEventSchema, routes, SealedPeerEventSchema, WhereAnswerSchema, WhereAskSchema, type Attachment, type ChatRead, type HistoryMessage, type Message, type PeerEvent, type ServerEvent } from "@landrop/protocol";
+import { MINE_CHAT_ID, pairChatId, PeerEventSchema, routes, SealedPeerEventSchema, WhereAnswerSchema, WhereAskSchema, type Attachment, type ChatRead, type HistoryMessage, type Message, type MessageInfo, type PeerEvent, type ServerEvent } from "@landrop/protocol";
 import { HttpError } from "./chat.js";
 import type { ContactsStore, PairedDevice } from "./contacts.js";
 import { deliveryReceipt, open, openStream, ownMessageKey, receiptValid, seal, timeTold, toldTime, sealedSize, sealStream, sharedKey, signedHeaders, verify, vouch } from "./pair-crypto.js";
@@ -507,6 +507,15 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
         }
         break;
       }
+      case "copied": {
+        // Only one of this laptop's own messages in the chat with them counts.
+        const message = contacts.message(event.messageId);
+        if (message?.chatId === chatId && message.senderId === "self") {
+          contacts.addCopy(message.id, device.id, Date.now());
+          ctx.tellWindow(() => ({ type: "message:copied", chatId, messageId: message.id }));
+        }
+        break;
+      }
       case "read": {
         contacts.markRead(chatId, device.id, event.upTo);
         ctx.tellWindow(() => ({ type: "chat:read", read: { chatId, deviceId: device.id, upTo: event.upTo } }));
@@ -765,13 +774,30 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
       if (message.chatId !== MINE_CHAT_ID) tell(otherOf(message.chatId).id, { type: "delete", messageId });
     },
 
+    /** This laptop's user copied the other side's message: they hear so, sealed like everything between you. */
+    copied(messageId: string) {
+      const message = contacts.message(messageId)!;
+      if (message.chatId === MINE_CHAT_ID || message.senderId === "self" || message.deleted) return;
+      const device = otherOf(message.chatId);
+      if (!device.unpaired) tell(device.id, { type: "copied", messageId });
+    },
+
+    /** Who has read one of this laptop's messages (the other side, if it's read that far) and who copied it. */
+    info(messageId: string): MessageInfo {
+      const message = contacts.message(messageId)!;
+      if (message.chatId === MINE_CHAT_ID || message.senderId !== "self") return { reads: [] };
+      const other = otherOf(message.chatId);
+      const read = contacts.reads().some((r) => r.chatId === message.chatId && r.deviceId === other.id && r.upTo >= message.createdAt);
+      return { reads: read ? [{ deviceId: other.id }] : [], copies: contacts.copiesOf(messageId) };
+    },
+
     read(window: { id: string }, chatId: string, upTo: number) {
       contacts.markRead(chatId, "self", upTo);
       ctx.tellWindow(() => ({ type: "chat:read", read: { chatId, deviceId: window.id, upTo } }));
       // Nobody else reads the chat with yourself.
       if (chatId === MINE_CHAT_ID) return;
       const device = otherOf(chatId);
-      if (!device.unpaired) tell(device.id, { type: "read", chatId: pairChatId(self.id), upTo });
+      if (!device.unpaired) tell(device.id, { type: "read", chatId: pairChatId(self.id), upTo: contacts.readUpToTheirs(chatId, upTo) });
     },
 
     clear(chatId: string) {
