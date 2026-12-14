@@ -140,7 +140,7 @@ fun AttachView(id: String, a: Attach, mine: Boolean, ink: Color, name: String, o
             }
             Badge(clock(a.seconds), Modifier.align(Alignment.BottomStart).padding(8.dp))
         }
-        is Attach.Album -> AlbumTiles(a, onOpen)
+        is Attach.Album -> AlbumTiles(a, mine, onOpen)
         is Attach.Voice -> VoiceNote(id, a.seconds, mine, ink)
         is Attach.Audio -> AudioCard(id, a, mine, ink, onOpen)
         is Attach.File -> FileCard(a, mine, ink, name, onOpen, onSoon)
@@ -203,7 +203,7 @@ internal fun Badge(text: String, modifier: Modifier) = Text(
  * the left, four in a square. More shows "+N" over the last; while the batch sends, one ring over it shows how far.
  */
 @Composable
-private fun AlbumTiles(a: Attach.Album, onOpen: () -> Unit) {
+private fun AlbumTiles(a: Attach.Album, mine: Boolean, onOpen: () -> Unit) {
     val tiles = a.tiles.sortedBy { !it.picture }
     val shown = tiles.take(4)
     val more = tiles.size - shown.size
@@ -236,7 +236,8 @@ private fun AlbumTiles(a: Attach.Album, onOpen: () -> Unit) {
         a.sending?.let { f ->
             Box(Modifier.matchParentSize().clip(TileShape).background(Color.Black.copy(alpha = 0.3f)))
             SendingRing(f, Modifier.align(Alignment.Center), size = 60.dp)
-            Badge("Sending · ${(f * 100).toInt()}%", Modifier.align(Alignment.BottomStart).padding(8.dp))
+            // Only the sender's says so: on the receiving side the ring alone shows it coming in.
+            if (mine) Badge("Sending · ${(f * 100).toInt()}%", Modifier.align(Alignment.BottomStart).padding(8.dp))
         }
     }
 }
@@ -555,7 +556,8 @@ private fun FileCard(f: Attach.File, mine: Boolean, ink: Color, name: String, on
                 Text(
                     when (f.state) {
                         FileState.Ready -> "${bytes(f.size)} · $ext"
-                        FileState.Sending -> if (f.progress <= 0f) "${bytes(f.size)} · waiting to send"
+                        // Coming in, nothing's said about it: the bar shows it, once it starts.
+                        FileState.Sending -> if (f.progress <= 0f) (if (mine) "${bytes(f.size)} · waiting to send" else bytes(f.size))
                             else "${bytes((f.size * f.progress).toLong())} of ${bytes(f.size)} · ${(f.progress * 100).toInt()}%"
                         FileState.Failed -> "${bytes(f.size)} · didn't finish sending"
                         FileState.Offline -> "${bytes(f.size)} · offline"
