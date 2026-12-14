@@ -27,13 +27,15 @@ const kept = async (l: Laptop) => ((await (await fetch(l.base + routes.lounge)).
 // The Wi-Fi Lounge belongs to no one: every LANDrop on the Wi-Fi keeps its own copy of it, so it's there
 // whichever laptop is on, and nobody's laptop can take it away from the others.
 describe("the Wi-Fi Lounge between LANDrops", () => {
+  // Said in a laptop's own window, it's said by that LANDrop: the others know it by that id (a phone paired with it
+  // opens their chat from its face), not by the window's, which means nothing anywhere else.
   it("reaches every LANDrop on the Wi-Fi, as said, with who said it", async () => {
     const bus = fakeDiscovery.bus();
     const me = await onWifi(bus, "Sayyam's Mac");
     const john = await onWifi(bus, "John's MacBook");
     const sent = await say(me, "Lunch at one?");
     const arrived = await john.window.waitFor("message:created", (e) => e.message.id === sent.id);
-    expect(arrived.message).toMatchObject({ chatId: GROUP_CHAT_ID, senderId: sent.senderId, senderName: "Sayyam's Mac", text: "Lunch at one?" });
+    expect(arrived.message).toMatchObject({ chatId: GROUP_CHAT_ID, senderId: me.id, senderName: "Sayyam's Mac", text: "Lunch at one?" });
   });
 
   // A laptop that was off missed what was said meanwhile: it catches up as soon as it finds another LANDrop.
@@ -55,6 +57,16 @@ describe("the Wi-Fi Lounge between LANDrops", () => {
     const bus = fakeDiscovery.bus();
     const john = await onWifi(bus, "John's MacBook");
     const fake: LoungeMessage = { id: randomUUID(), senderId: john.window.self, senderName: "John's MacBook", createdAt: Date.now(), text: "I owe everyone lunch" };
+    const res = await fetch(john.base + routes.lounge, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ messages: [fake] }) });
+    expect(res.status).toBe(204);
+    expect((await kept(john)).some((m) => m.id === fake.id)).toBe(false);
+  });
+
+  // Its own LANDrop id is how its words reach the others, so nobody else may say something under it.
+  it("refuses a message that claims to be from this LANDrop itself", async () => {
+    const bus = fakeDiscovery.bus();
+    const john = await onWifi(bus, "John's MacBook");
+    const fake: LoungeMessage = { id: randomUUID(), senderId: john.id, senderName: "John's MacBook", createdAt: Date.now(), text: "Free coffee for all" };
     const res = await fetch(john.base + routes.lounge, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ messages: [fake] }) });
     expect(res.status).toBe(204);
     expect((await kept(john)).some((m) => m.id === fake.id)).toBe(false);

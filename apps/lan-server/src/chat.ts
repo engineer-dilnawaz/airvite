@@ -351,6 +351,11 @@ const REPLY_PREVIEW_LENGTH = 120;
 /** A device away this long, with nothing of its own here, is forgotten; one seen within it is still around. */
 export const IDLE_DEVICE_MS = 7 * 24 * 60 * 60 * 1000;
 
+/** The id of the phone or computer a device runs on, from what identifies it (its hardware address, or "host"). */
+export const machineId = (key: string) => createHash("sha256").update(key).digest("hex").slice(0, 16);
+/** The machine every window on this computer is recorded on. */
+const HOST_MACHINE = machineId("host");
+
 /**
  * Chat history and attachments for the group and private chats, persisted on the host.
  * Private chats are only ever read by, delivered to, or downloaded by their two members.
@@ -508,14 +513,14 @@ export class ChatStore {
    * The host's own chat window isn't a guest, so it isn't counted. Nothing about their content leaves here.
    */
   usageSince(since: number): { devices: number; messages: number; files: number; platforms: Record<GuestPlatform, number> } {
-    const count = (sql: string) => (this.db.prepare(sql).get(since) as { n: number }).n;
+    const count = (sql: string, ...more: string[]) => (this.db.prepare(sql).get(since, ...more) as { n: number }).n;
     const platforms: Record<GuestPlatform, number> = { ios: 0, android: 0, desktop: 0, other: 0 };
     const rows = this.db
-      .prepare("SELECT platform, COUNT(*) AS n FROM devices WHERE last_seen >= ? AND (machine IS NULL OR machine != 'host') GROUP BY platform")
-      .all(since) as { platform: string | null; n: number }[];
+      .prepare("SELECT platform, COUNT(*) AS n FROM devices WHERE last_seen >= ? AND (machine IS NULL OR machine != ?) GROUP BY platform")
+      .all(since, HOST_MACHINE) as { platform: string | null; n: number }[];
     for (const { platform, n } of rows) platforms[(GUEST_PLATFORMS as readonly string[]).includes(platform ?? "") ? (platform as GuestPlatform) : "other"] += n;
     return {
-      devices: count("SELECT COUNT(*) AS n FROM devices WHERE last_seen >= ? AND (machine IS NULL OR machine != 'host')"),
+      devices: count("SELECT COUNT(*) AS n FROM devices WHERE last_seen >= ? AND (machine IS NULL OR machine != ?)", HOST_MACHINE),
       messages: count("SELECT COUNT(*) AS n FROM messages WHERE created_at >= ?"),
       files: count("SELECT COUNT(*) AS n FROM messages WHERE created_at >= ? AND att_name IS NOT NULL"),
       platforms,
@@ -562,7 +567,7 @@ export class ChatStore {
 
   /** This computer's own window's device, last used, for when the window isn't open to say which is its. */
   hostDevice(): string | undefined {
-    return (this.db.prepare("SELECT id FROM devices WHERE machine = 'host' ORDER BY last_seen DESC LIMIT 1").get() as { id: string } | undefined)?.id;
+    return (this.db.prepare("SELECT id FROM devices WHERE machine = ? ORDER BY last_seen DESC LIMIT 1").get(HOST_MACHINE) as { id: string } | undefined)?.id;
   }
 
   private knownDevice(id: string): KnownDevice {
@@ -1026,13 +1031,19 @@ export class ChatStore {
          ORDER BY created_at DESC LIMIT 200) ORDER BY created_at`,
       )
       .all(GROUP_CHAT_ID, since) as unknown as MessageRow[];
-    return rows.map((row) => loungeOf(row, holder)).filter((m): m is LoungeMessage => !!m && (files || !m.file));
+    const hostWindows = this.hostDevices();
+    return rows.map((row) => loungeOf(row, holder, hostWindows)).filter((m): m is LoungeMessage => !!m && (files || !m.file));
   }
 
   /** A Lounge message as it goes to other LANDrops, or undefined if it can't go (yet): see loungeOf. */
   loungeMessage(id: string, holder: string): LoungeMessage | undefined {
     const row = this.db.prepare("SELECT * FROM messages WHERE id = ? AND chat_id = ?").get(id, GROUP_CHAT_ID) as unknown as MessageRow | undefined;
-    return row && loungeOf(row, holder);
+    return row && loungeOf(row, holder, this.hostDevices());
+  }
+
+  /** This computer's own windows: what they say in the Lounge, the computer says. */
+  private hostDevices(): Set<string> {
+    return new Set((this.db.prepare("SELECT id FROM devices WHERE machine = ?").all(HOST_MACHINE) as { id: string }[]).map((r) => r.id));
   }
 
   /** One of this LANDrop's own Lounge files that another LANDrop may fetch now: offered, not stopped, not ended. */
@@ -1689,14 +1700,15 @@ export function imageType(data: Buffer): string | undefined {
 /**
  * A Lounge message as it goes to other LANDrops: its words and whom it answers, or its file's card, nothing of this
  * computer's. A file goes once it can be fetched (sent in full, or streaming from its sender), never a folder; the card
- * of one kept on another LANDrop names that one, and this LANDrop's own files name `holder`, its id.
+ * of one kept on another LANDrop names that one, and this LANDrop's own files name `holder`, its id. What this computer's
+ * own windows (`hostWindows`) said goes as said by `holder`, so the others know it's this LANDrop and can open its chat.
  */
-function loungeOf(row: MessageRow, holder: string): LoungeMessage | undefined {
+function loungeOf(row: MessageRow, holder: string, hostWindows: ReadonlySet<string>): LoungeMessage | undefined {
   const m = toMessage(row);
   if (m.deleted) return undefined;
   const base = {
     id: m.id,
-    senderId: m.senderId,
+    senderId: m.senderId && hostWindows.has(m.senderId) ? holder : m.senderId,
     senderName: m.senderName,
     createdAt: m.createdAt,
     ...(m.replyTo && { replyTo: { ...m.replyTo, preview: m.replyTo.preview.slice(0, 200) } }),

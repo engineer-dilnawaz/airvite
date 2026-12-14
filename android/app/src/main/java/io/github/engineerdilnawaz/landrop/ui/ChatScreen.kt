@@ -28,6 +28,7 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.animation.core.FastOutSlowInEasing
 import io.github.engineerdilnawaz.landrop.core.pairChatId
+import io.github.engineerdilnawaz.landrop.core.PeerError
 import androidx.compose.animation.animateContentSize
 import kotlinx.coroutines.delay
 import androidx.compose.runtime.rememberUpdatedState
@@ -454,6 +455,22 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
         previewingPicked = true
         if (kind == Preview.Pdf) { pdf = p.name; pdfUri = p.uri } else preview = Triple(p.name, p.uri, kind)
     }
+    /**
+     * A face in the Lounge, tapped: like a laptop, it opens your chat with them; a LANDrop nearby you're not paired with
+     * asks to connect; anyone else joined a laptop's LANDrop in a browser, which the phone can't reach yet.
+     */
+    fun openSender(m: Message) {
+        if (m.senderId == "self") return
+        scope.launch {
+            val pairedWith = withContext(Dispatchers.IO) { node.store.paired() }.any { it.id == m.senderId && !it.unpaired }
+            when {
+                pairedWith -> go.chat(pairChatId(m.senderId))
+                node.peers.here.value.containsKey(m.senderId) ->
+                    try { node.pairing.start(m.senderId) } catch (e: PeerError) { toaster.show(e.message, alert = true) }
+                else -> toaster.show("${m.senderName} is using LANDrop in a browser, which this phone can't reach yet")
+            }
+        }
+    }
     fun openAttachment(m: Message, a: Attach) {
         // A Lounge file on its sender's LANDrop: asking for it fetches it, now or once they're back.
         if (a is Attach.File && a.state == FileState.Remote) { if (a.download) node.lounge.want(m.id); return }
@@ -613,7 +630,7 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
             ) {
                 items(rows.size, key = { rows[it].key }, contentType = { rows[it]::class }) { i ->
                     when (val row = rows[i]) {
-                        is Line.Msg -> if (row.m.deleted || row.m.attachment?.removed == true) DeletedBubble(row.m, row.first) { ChatFace(row.m, many, name, device?.face ?: deviceId, deviceId) } else ChatBubble(
+                        is Line.Msg -> if (row.m.deleted || row.m.attachment?.removed == true) DeletedBubble(row.m, row.first) { ChatFace(row.m, many, name, device?.face ?: deviceId, deviceId, ::openSender) } else ChatBubble(
                             m = row.m,
                             theyRead = theyRead,
                             first = row.first,
@@ -645,7 +662,7 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
                             onSave = { calm(); attachments[row.m.id]?.let { save(it, row.m.attachment?.name) } },
                             onCopyPicture = (attachments[row.m.id] as? Attach.Photo)?.uri?.let { uri -> { calm(); putPictureOnClipboard(row.m, uri) } },
                             onCopied = { node.paired.copied(row.m) },
-                            avatar = { ChatFace(row.m, many, name, device?.face ?: deviceId, deviceId) },
+                            avatar = { ChatFace(row.m, many, name, device?.face ?: deviceId, deviceId, ::openSender) },
                             sender = if (many) row.m.senderName else null,
                             ticks = !many,
                         )
@@ -999,8 +1016,8 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
 
 /** Beside a message: in the Lounge the face of whoever wrote it, elsewhere the one device of the chat. */
 @Composable
-private fun ChatFace(m: Message, many: Boolean, name: String, seed: String, deviceId: String) {
-    if (many) Avatar(m.senderName, m.senderId, 32.dp, deviceId = m.senderId)
+private fun ChatFace(m: Message, many: Boolean, name: String, seed: String, deviceId: String, onSender: (Message) -> Unit) {
+    if (many) Box(Modifier.clip(CircleShape).clickable { onSender(m) }) { Avatar(m.senderName, m.senderId, 32.dp, deviceId = m.senderId) }
     else Avatar(name, seed, 32.dp, deviceId = deviceId)
 }
 

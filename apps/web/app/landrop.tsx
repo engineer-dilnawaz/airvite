@@ -2292,6 +2292,9 @@ export default function LanDrop() {
               receiptOf={(m) => (activeChat.kind === "mine" ? undefined : receiptOf(m, receiptContext))}
               onOpenSender={(deviceId) => {
                 if (!selfId || deviceId === selfId) return;
+                // A LANDrop this one is paired with speaks in the Lounge as itself: its face opens your chat with it.
+                const pairedDevice = state.devices[deviceId];
+                if (pairedDevice?.paired && !pairedDevice.unpaired) return openChat(pairChatId(deviceId));
                 // Their phone or computer as a whole, talking to whichever of its browsers is open now.
                 openChat(people.find((p) => p.deviceIds.includes(deviceId))?.id ?? privateChatId(selfId, deviceId));
               }}

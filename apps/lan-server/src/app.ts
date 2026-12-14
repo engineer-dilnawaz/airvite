@@ -62,7 +62,7 @@ import {
   type NetworkDevice,
   type ServerEvent,
 } from "@landrop/protocol";
-import { ChatStore, HttpError, imageType, platformOf, type GuestPlatform, type StorageProblem } from "./chat.js";
+import { ChatStore, HttpError, imageType, machineId, platformOf, type GuestPlatform, type StorageProblem } from "./chat.js";
 export type { StorageProblem } from "./chat.js";
 import { LiveFiles, type TabKey } from "./live.js";
 import { hardwareAddressOf, inSubnet, neighboursReadable as hostNeighboursReadable, routerAddress, scanNetwork as scanHostNetwork, type ScannedDevice } from "./network.js";
@@ -1116,6 +1116,8 @@ export async function buildApp({
   /** Keeps what another LANDrop handed over or had kept; each new one shows here like any Lounge message. */
   function fromLounge(messages: LoungeMessage[]) {
     for (const m of messages) {
+      // Only this LANDrop's own windows speak as it.
+      if (m.senderId === loungeId()) continue;
       const known = store.inLounge(m.id);
       const message = store.receiveLounge(m);
       if (!message) continue;
@@ -1769,8 +1771,6 @@ export function parseRange(
 const networkKey = (address: string, mac: string | undefined) => (mac ? `mac:${machineId(mac)}` : `address:${address}`);
 
 /** Hashed: other devices only need to compare machines, not learn hardware addresses. */
-const machineId = (key: string) => createHash("sha256").update(key).digest("hex").slice(0, 16);
-
 /** The addresses other devices on this machine's networks can open to reach LANDrop, the likeliest first (the QR code uses it). */
 export function joinUrls(port: number): string[] {
   return orderJoinAddresses(networkInterfaces(), routerAddress()).map((address) => `http://${address}:${port}`);
