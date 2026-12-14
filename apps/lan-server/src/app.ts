@@ -654,7 +654,12 @@ export async function buildApp({
     const now = { state: peers!.state(id), why: peers!.awayWhy(id), url: peers!.url(id), name: peer.name, a: peer.avatarAt, f: peer.face };
     const was = told.get(id);
     told.set(id, now);
-    if (was && JSON.stringify(was) === JSON.stringify(now)) return;
+    if (was && JSON.stringify(was) === JSON.stringify(now)) {
+      // Only seen again (it signed for a message, say): the window's "Delivered" follows when it was last seen.
+      const found = paired!.contacts.byId(id);
+      if (found) tellWindow({ type: "device:updated", device: listed(found) });
+      return;
+    }
     // Bluetooth looks while a paired device is away, and the Wi-Fi is asked who's on it.
     if (was?.state !== now.state) nearby?.update();
     if (was?.state !== now.state && now.state === "away") askWhoIsHere();

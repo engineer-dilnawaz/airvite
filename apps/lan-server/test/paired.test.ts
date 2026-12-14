@@ -665,6 +665,16 @@ describe("talking to a paired laptop", () => {
     await me.window.waitFor("device:updated", (e) => e.device.id === john.id && e.device.here === true);
   });
 
+  // The window shows "Delivered" once the device was seen after the message: John signing for it must move that on,
+  // even though he was here all along, or the message says "Not delivered" until he reads it.
+  it("tells the window a paired laptop was seen when it signs for a message, while it stays here", async () => {
+    const { me, john } = await laptops();
+    await say(me, john, "Hi John");
+    await john.window.waitFor("message:created", (e) => e.message.text === "Hi John");
+    const sent = await say(me, john, "Still there?");
+    await me.window.waitFor("device:updated", (e) => e.device.id === john.id && e.device.here === true && e.device.lastSeen >= sent.createdAt);
+  });
+
   it("lists LANDrops heard on the Wi-Fi in the device picker, with their ids, for the window only", async () => {
     const bus = fakeDiscovery.bus();
     const me = await laptop(bus, "Sayyam's Mac", undefined, "home", { scanNetwork: async () => [] });

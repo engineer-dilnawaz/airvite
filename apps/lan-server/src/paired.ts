@@ -213,7 +213,6 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
   async function flush(id: string): Promise<void> {
     if (sending.has(id)) return;
     sending.add(id);
-    let reached = false;
     try {
       for (;;) {
         // A closed app stops between messages; the new one carries on from the outbox.
@@ -253,8 +252,8 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
         // Another laptop at that address answers 421 instead, so it waits for the right one.
         if (received) contacts.done(next.seq);
         else return ctx.onUnreachable(id, res.status === 421 ? "another LANDrop answers there" : `answered ${res.status}`);
-        if (!reached) ctx.onReached(id, url);
-        reached = true;
+        // Each one it signs for: when it was last seen is what says a message was delivered.
+        ctx.onReached(id, url);
         // The last part of a history reached the laptop that asked for it.
         if (res.ok && next.event.type === "history:batch" && next.event.done) {
           contacts.logHistory(next.event.requestId, { doneAt: Date.now() });
