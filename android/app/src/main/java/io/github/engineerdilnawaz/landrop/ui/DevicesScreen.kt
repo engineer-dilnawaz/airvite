@@ -118,6 +118,8 @@ fun DevicesScreen(node: Node, incoming: List<PairView>, go: Go, modifier: Modifi
     val nearby = heard.values.filter { it.id !in pairedIds }.sortedBy { it.name.lowercase() }
     val here = paired.filter { heard.containsKey(it.id) }.sortedBy { it.name.lowercase() }
     val away = paired.filter { !heard.containsKey(it.id) }.sortedByDescending { it.lastSeen ?: 0 }
+    // People using LANDrop in a browser on a paired laptop, by laptop: chatted with through it. Online only while it's here.
+    val guests = query(node, emptyList(), heard.keys) { node.paired.guests() }.groupBy { it.laptop.id }
     var error by remember { mutableStateOf<String?>(null) }
     var joining by remember { mutableStateOf(false) }
     var tab by rememberSaveable { mutableStateOf("paired") }
@@ -167,6 +169,20 @@ fun DevicesScreen(node: Node, incoming: List<PairView>, go: Go, modifier: Modifi
                                 if (d.unpaired && online) ChipAction("Connect again") { pair(d.id) }
                                 else RoundIcon(Ico.Chats, "Message ${d.name}") { go.chat(pairChatId(d.id)) }
                             }
+                        }
+                    }
+                    for (group in guests.values) {
+                        val laptop = group.first().laptop
+                        val people = group.sortedWith(compareByDescending<io.github.engineerdilnawaz.landrop.core.Paired.RelayGuest> { it.online }.thenByDescending { it.lastSeen })
+                        item(key = "via" + laptop.id) { GroupLabel("Via ${laptop.name}", people.size) }
+                        itemsIndexed(people, key = { _, g -> "g" + g.id }) { i, g ->
+                            val chatId = node.paired.guestChat(g.id)
+                            DeviceRow(
+                                g.name, g.id, g.id, g.online,
+                                if (g.online) "Online · in a browser" else "In a browser · last seen ${lastHere(g.lastSeen)}",
+                                divider = i < people.lastIndex, away = true,
+                                onClick = { go.chat(chatId) },
+                            ) { RoundIcon(Ico.Chats, "Message ${g.name}") { go.chat(chatId) } }
                         }
                     }
                 } else {

@@ -49,6 +49,8 @@ class Paired(
     private val onHint: (id: String, url: String) -> Unit = { _, _ -> },
     /** One of this phone's own Wi-Fi Lounge files is all here: offer it. Set once the Lounge exists. */
     var onLoungeFile: (String) -> Unit = {},
+    /** A paired laptop's guest said something to this phone, through that laptop. */
+    private val onRelayMessage: (Message) -> Unit = {},
 ) {
     private val self get() = store.identity
     /** The one thread the store's news is handled on, as the laptops' server handles it. */
@@ -167,9 +169,48 @@ class Paired(
     private fun device(chatId: String): PairedDevice =
         store.byId(chatId.removePrefix("pair:")) ?: throw PeerError(404, "Unknown chat")
 
-    /** Who hears what's said in a chat: the paired device while still paired, or no one in the chat with yourself. */
-    private fun audience(chatId: String): List<PairedDevice> =
-        if (chatId == MINE_CHAT_ID || chatId == LOUNGE_CHAT_ID) emptyList() else listOf(device(chatId)).filter { !it.unpaired }
+    /**
+     * Who hears what's said in a chat: the paired device while still paired, the laptop that passes on a chat with one
+     * of its guests, or no one in the chat with yourself.
+     */
+    private fun audience(chatId: String): List<PairedDevice> = when {
+        chatId == MINE_CHAT_ID || chatId == LOUNGE_CHAT_ID -> emptyList()
+        chatMembers(chatId) != null -> listOfNotNull(guest(chatId)?.laptop)
+        else -> listOf(device(chatId)).filter { !it.unpaired }
+    }
+
+    // ---------- Paired laptops' guests ----------
+
+    /**
+     * Someone this phone chats with through a paired laptop: a browser that joined it, from its QR code say. Online only
+     * while that laptop is here too. What's said goes sealed between this phone and the laptop, and in the clear between
+     * the laptop and the browser, so the laptop can read it: not end-to-end encrypted.
+     */
+    data class RelayGuest(val id: String, val name: String, val online: Boolean, val lastSeen: Long, val laptop: PairedDevice)
+
+    private fun guestsOf(laptopId: String): List<Guest> =
+        store.setting("relay_guests:$laptopId")?.let { runCatching { wire.decodeFromString<List<Guest>>(it) }.getOrNull() }.orEmpty()
+
+    /** Kept, so they're listed while the laptop is away or the app restarts; written only when something changed. */
+    private fun keepGuests(laptopId: String, guests: List<Guest>) {
+        val said = wire.encodeToString(guests)
+        if (store.setting("relay_guests:$laptopId") != said) store.setSetting("relay_guests:$laptopId", said)
+    }
+
+    /** Everyone this phone can chat with through a paired laptop, as each laptop last told of them. */
+    fun guests(): List<RelayGuest> = store.paired().filter { !it.unpaired }.flatMap { d ->
+        val here = isHere(d.id)
+        guestsOf(d.id).map { RelayGuest(it.id, it.name, it.online && here, it.lastSeen, d) }
+    }
+
+    /** The chat with a guest, as their browser names it too. */
+    fun guestChat(guestId: String) = privateChatId(guestId, self.id)
+
+    /** The other device of a chat between this phone and one other: in a `dm:` chat, the guest. */
+    fun guestIn(chatId: String): String? = chatMembers(chatId)?.let { (a, b) -> if (a == self.id) b else if (b == self.id) a else null }
+
+    /** The guest a chat is with, and the laptop that passes it on; null for any other chat. */
+    fun guest(chatId: String): RelayGuest? = guestIn(chatId)?.let { id -> guests().firstOrNull { it.id == id } }
 
     fun sendText(chatId: String, text: String, replyToId: String? = null, at: Long = System.currentTimeMillis()) = scope.launch {
         val devices = audience(chatId)
@@ -182,7 +223,9 @@ class Paired(
         val wireReply = replyTo?.let { if (it.senderId == "self") it.copy(senderId = self.id) else it }
         for (device in devices) tell(
             device.id,
-            PeerEvent.Message(
+            // To a guest, through the laptop that passes it on.
+            if (chatMembers(chatId) != null) PeerEvent.Relay(RelayMessage(message.id, chatId, message.createdAt, text = text, replyTo = wireReply))
+            else PeerEvent.Message(
                 PeerMessage(
                     id = message.id, chatId = pairChatId(self.id), createdAt = message.createdAt, text = text, replyTo = wireReply,
                     vouch = PairCrypto.vouch(self.ownMessageKey, message.id, message.createdAt, text, null),
@@ -197,7 +240,8 @@ class Paired(
      * never queued: late news of typing is wrong news.
      */
     fun sendTyping(chatId: String, typing: Boolean, draft: String?) = scope.launch {
-        if (chatId == MINE_CHAT_ID) return@launch
+        // A laptop doesn't pass typing on to its guests yet.
+        if (chatId == MINE_CHAT_ID || chatMembers(chatId) != null) return@launch
         val device = device(chatId)
         val url = device.url ?: return@launch
         if (device.unpaired) return@launch
@@ -224,6 +268,11 @@ class Paired(
         store.markRead(chatId, "self", upTo)
         // Nobody else reads the chat with yourself.
         if (chatId == MINE_CHAT_ID) return@launch
+        // A guest's ticks turn through the laptop that passes the chat on.
+        if (chatMembers(chatId) != null) {
+            guest(chatId)?.let { tell(it.laptop.id, PeerEvent.RelayRead(chatId, upTo)) }
+            return@launch
+        }
         val device = device(chatId)
         if (!device.unpaired) tell(device.id, PeerEvent.Read(pairChatId(self.id), store.readUpToTheirs(chatId, upTo)))
     }
@@ -281,7 +330,7 @@ class Paired(
      * whenever the other device is here; it goes to them once it's all here, with its checksum.
      */
     fun sendFiles(chatId: String, picks: List<Pick>, caption: String, expiresAt: Long? = null) = scope.launch {
-        if (chatId != MINE_CHAT_ID && chatId != LOUNGE_CHAT_ID && device(chatId).unpaired) return@launch
+        if (chatId != MINE_CHAT_ID && chatId != LOUNGE_CHAT_ID && audience(chatId).isEmpty()) return@launch
         val now = System.currentTimeMillis()
         val copies = picks.mapIndexed { i, p ->
             // A picked file's permission ends with the app, so it's kept until the copy is made: a retry after a restart still reads it.
@@ -348,12 +397,14 @@ class Paired(
                 letGo()
                 // A file shared in the Wi-Fi Lounge is offered to every LANDrop once it's all here.
                 if (message.chatId == LOUNGE_CHAT_ID) return@withContext onLoungeFile(message.id)
+                val file = WireAttachment(ready.name, size, ready.mimeType, sha256)
                 for (device in audience(message.chatId)) tell(
                     device.id,
-                    PeerEvent.Message(
+                    // To a guest, through the laptop that passes it on; it fetches the file from here, as a paired device does.
+                    if (chatMembers(message.chatId) != null) PeerEvent.Relay(RelayMessage(message.id, message.chatId, message.createdAt, attachment = file))
+                    else PeerEvent.Message(
                         PeerMessage(
-                            id = message.id, chatId = pairChatId(self.id), createdAt = message.createdAt,
-                            attachment = WireAttachment(ready.name, size, ready.mimeType, sha256),
+                            id = message.id, chatId = pairChatId(self.id), createdAt = message.createdAt, attachment = file,
                             vouch = PairCrypto.vouch(self.ownMessageKey, message.id, message.createdAt, null, sha256),
                         ),
                     ),
@@ -402,12 +453,14 @@ class Paired(
     /** Files from a paired device that haven't arrived yet: tried again whenever it's here. */
     private fun fetchWaiting(device: PairedDevice) {
         for (m in store.waitingFiles(pairChatId(device.id))) if (m.senderId == device.id) fetchFile(device, m)
+        // Its guests' files, which it keeps for this phone.
+        for (g in guests()) if (g.laptop.id == device.id) for (m in store.waitingFiles(guestChat(g.id))) if (m.senderId == g.id) fetchFile(device, m)
     }
 
     /** This phone's own files whose copying was cut short when the app last ended: copied again from where they were picked. */
     fun resumeFiles() = scope.launch {
         letGo()
-        val chats = store.paired().map { pairChatId(it.id) } + MINE_CHAT_ID + LOUNGE_CHAT_ID
+        val chats = store.paired().map { pairChatId(it.id) } + MINE_CHAT_ID + LOUNGE_CHAT_ID + store.relayChats()
         for (chatId in chats) for (m in store.waitingFiles(chatId)) if (m.senderId == "self") copyIn(m)
     }
 
@@ -423,8 +476,9 @@ class Paired(
     fun servedFile(r: SignedRequest, id: String): ServedFile {
         val device = fromPaired(r)
         val message = store.message(id)
-        // Any file of the chat between the two of them, once it's all here.
-        if (message == null || message.chatId != pairChatId(device.id) || message.attachment?.ready != true) throw PeerError(404, "No such file")
+        // Any file of the chat between the two of them, or of a chat with one of its guests it passes on, once it's all here.
+        if (message == null || message.attachment?.ready != true) throw PeerError(404, "No such file")
+        if (message.chatId != pairChatId(device.id) && guest(message.chatId)?.laptop?.id != device.id) throw PeerError(404, "No such file")
         val a = message.attachment
         val file = store.file(id)
         val mine = message.senderId == "self"
@@ -446,6 +500,8 @@ class Paired(
         val words = text.trim().take(MAX_TEXT_LENGTH)
         val message = store.message(messageId) ?: return@launch
         if (message.senderId != "self" || message.deleted || message.text == null || message.attachment != null || words.isEmpty() || words == message.text) return@launch
+        // A laptop doesn't pass edits on to its guests yet: changed here alone, they'd read differently.
+        if (chatMembers(message.chatId) != null) return@launch
         val vouch = PairCrypto.vouch(self.ownMessageKey, message.id, message.createdAt, words, null)
         store.editMessage(messageId, words, System.currentTimeMillis(), vouch)
         for (device in audience(message.chatId)) tell(device.id, PeerEvent.Edit(messageId, words, vouch))
@@ -453,7 +509,8 @@ class Paired(
 
     fun deleteForBoth(messageId: String) = scope.launch {
         val message = store.message(messageId) ?: return@launch
-        if (message.senderId != "self") return@launch
+        // Nor deletes: in a chat with a guest, deleting is for this phone alone (see the chat's Remove).
+        if (message.senderId != "self" || chatMembers(message.chatId) != null) return@launch
         store.deleteMessage(messageId)
         for (device in audience(message.chatId)) tell(device.id, PeerEvent.Delete(messageId))
     }
@@ -785,6 +842,32 @@ class Paired(
                     historyAnswered(device, if (restored > 0) "${count(restored)} restored" else "Nothing was missing here, so nothing new was added")
                 } else setAsked(device.id, asked.copy(got = asked.got + event.messages.size, restored = restored))
             }
+            is PeerEvent.Guests -> keepGuests(device.id, event.guests.filter { DEVICE_ID.matches(it.id) && it.id != self.id }.take(MAX_RELAYED_GUESTS))
+            is PeerEvent.Relay -> {
+                val m = event.message
+                val guestId = guestIn(m.chatId) ?: return
+                // Only the laptop a guest joined speaks for them; one it hadn't named yet is noted as its guest.
+                val known = guests().firstOrNull { it.id == guestId }
+                if (known != null && known.laptop.id != device.id) return
+                val name = m.senderName?.trim()?.take(MAX_NAME_LENGTH)?.takeIf { it.isNotEmpty() } ?: known?.name ?: "Someone"
+                if (known == null) keepGuests(device.id, guestsOf(device.id) + Guest(guestId, name, true, System.currentTimeMillis()))
+                if (!UUID_PATTERN.matches(m.id)) return
+                // Only stored files travel; it's fetched from the laptop next and kept if its checksum matches.
+                val attachment = incoming(m.attachment)
+                if (m.text == null && attachment == null) return
+                val replyTo = m.replyTo?.let { if (it.senderId == self.id) it.copy(senderId = "self") else it }
+                val at = arrived(m.createdAt)
+                val message = Message(m.id, m.chatId, guestId, name, at, m.text, replyTo, delivered = true, attachment = attachment)
+                if (store.addMessage(message)) {
+                    onRelayMessage(message)
+                    fetchFile(device, message)
+                }
+            }
+            // How far the guest read, as the laptop that passes the chat on tells it.
+            is PeerEvent.RelayRead -> {
+                val guestId = guestIn(event.chatId) ?: return
+                if (guest(event.chatId)?.laptop?.id == device.id) store.markRead(event.chatId, guestId, event.upTo)
+            }
         }
     }
 
@@ -806,6 +889,11 @@ class Paired(
         private const val HISTORY_BATCH = 200
         private const val HISTORY_BATCH_BYTES = 512 * 1024
         private val UUID_PATTERN = Regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
+        /** A device's id, as a laptop's guests have one. */
+        private val DEVICE_ID = Regex("^[0-9a-f]{32}$")
+        /** The laptops' MAX_RELAYED_GUESTS and MAX_DEVICE_NAME_LENGTH. */
+        private const val MAX_RELAYED_GUESTS = 200
+        private const val MAX_NAME_LENGTH = 64
         private fun count(n: Int) = if (n == 1) "1 message" else "$n messages"
         /** The laptops' MAX_FOLDER_UPLOAD_BYTES: the most a file may be. */
         const val MAX_FILE_BYTES = 2L * 1024 * 1024 * 1024

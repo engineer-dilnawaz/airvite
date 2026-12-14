@@ -64,12 +64,15 @@ private data class ChatRow(
     val unread: Int,
     val theyRead: Long,
     val at: Long,
+    /** A chat with a paired laptop's guest, which that laptop passes on: the guest, while the laptop still names them. */
+    val guest: io.github.engineerdilnawaz.landrop.core.Paired.RelayGuest? = null,
+    val relayed: Boolean = false,
 ) {
     val lounge get() = chatId == LOUNGE_CHAT_ID
     /** My devices: notes for this person's own devices. */
     val mine get() = chatId == MINE_CHAT_ID
     /** A chat with more than one other side, where each message says who wrote it. */
-    val many get() = device == null
+    val many get() = device == null && !relayed
 }
 
 private enum class ChatFilter(val label: String) { All("All"), Unread("Unread"), Private("Private"), Groups("Groups") }
@@ -89,10 +92,18 @@ fun ChatsScreen(node: Node, incoming: List<PairView>, go: Go, modifier: Modifier
         )
         // Always there, like WhatsApp's chat with yourself: it sits by its last message like any chat.
         val mine = ChatRow(MINE_CHAT_ID, mineName(node), MINE_CHAT_ID, null, last[MINE_CHAT_ID], node.store.unread(MINE_CHAT_ID), 0L, at = 0L)
+        // Chats with paired laptops' guests, once something's been said in them.
+        val guests = node.paired.guests().associateBy { node.paired.guestChat(it.id) }
+        val relayed = node.store.relayChats().mapNotNull { chatId ->
+            val guestId = node.paired.guestIn(chatId) ?: return@mapNotNull null
+            val g = guests[chatId]
+            val name = g?.name ?: last[chatId]?.takeIf { it.senderId == guestId }?.senderName ?: "Someone"
+            ChatRow(chatId, name, guestId, null, last[chatId], node.store.unread(chatId), node.store.readUpTo(chatId, guestId), 0L, guest = g, relayed = true)
+        }
         listOf(lounge, mine) + node.store.paired().map { d ->
             val chatId = pairChatId(d.id)
             ChatRow(chatId, d.name, d.face ?: d.id, d, last[chatId], node.store.unread(chatId), node.store.readUpTo(chatId, d.id), d.pairedAt)
-        }
+        } + relayed
     }
     val pins = query(node, emptyList()) { node.store.list("pinned_chats") }
     val heard by node.peers.here.collectAsStateWithLifecycle()
@@ -159,11 +170,11 @@ fun ChatsScreen(node: Node, incoming: List<PairView>, go: Go, modifier: Modifier
                 items(incoming, key = { it.requestId }) { IncomingCard(node, it) }
                 if (pinned.isNotEmpty()) item { Section("Pinned", top = 0.dp) }
                 itemsIndexed(pinned, key = { _, it -> "p" + it.chatId }) { i, row ->
-                    ChatListRow(node, row, row.device != null && heard.containsKey(row.device.id), row.chatId in typing, pinned = true, i < pinned.lastIndex, { go.chat(row.chatId) }) { actionsFor = row }
+                    ChatListRow(node, row, (row.device != null && heard.containsKey(row.device.id)) || row.guest?.online == true, row.chatId in typing, pinned = true, i < pinned.lastIndex, { go.chat(row.chatId) }) { actionsFor = row }
                 }
                 if (pinned.isNotEmpty() && rest.isNotEmpty()) item { Section("All chats", top = 12.dp) }
                 itemsIndexed(rest, key = { _, it -> it.chatId }) { i, row ->
-                    ChatListRow(node, row, row.device != null && heard.containsKey(row.device.id), row.chatId in typing, pinned = false, i < rest.lastIndex, { go.chat(row.chatId) }) { actionsFor = row }
+                    ChatListRow(node, row, (row.device != null && heard.containsKey(row.device.id)) || row.guest?.online == true, row.chatId in typing, pinned = false, i < rest.lastIndex, { go.chat(row.chatId) }) { actionsFor = row }
                 }
                 // Nothing stands in for an empty list: the Lounge is always there, and Devices is a tap away.
                 if (rows != null && shown.isEmpty()) {
@@ -224,7 +235,7 @@ private fun ChatListRow(node: Node, row: ChatRow, here: Boolean, typing: Boolean
             .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (row.mine) SelfAvatar(node, 49.dp) else if (row.lounge) LoungeMark() else OnlineAvatar(row.name, row.seed, row.device!!.id, here, away = !row.device.unpaired)
+        if (row.mine) SelfAvatar(node, 49.dp) else if (row.lounge) LoungeMark() else OnlineAvatar(row.name, row.seed, row.device?.id ?: row.seed, here, away = row.device?.unpaired != true)
         Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {

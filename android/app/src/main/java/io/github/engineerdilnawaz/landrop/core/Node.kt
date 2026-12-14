@@ -174,6 +174,7 @@ class Node(private val context: Context, private val notify: Notifier) {
         isHere = { it in peers.here.value },
         urlOf = { peers.here.value[it]?.url },
         onHint = { id, url -> scope.launch { peers.hinted(id, url) } },
+        onRelayMessage = notify::relayMessage,
     )
     /** The Wi-Fi Lounge: the public channel this phone shares with every LANDrop on this Wi-Fi. */
     val lounge = Lounge(
@@ -378,6 +379,8 @@ interface Notifier {
     /** A VPN came on: devices may stop finding each other while it is. */
     fun vpnOn()
     fun message(message: Message, from: PairedDevice)
+    /** A paired laptop's guest said something to this phone, through that laptop. */
+    fun relayMessage(message: Message)
     /** Someone said something in the Wi-Fi Lounge, which belongs to no device. */
     fun loungeMessage(message: Message)
     fun pairRequest(view: PairView)

@@ -64,17 +64,20 @@ import kotlinx.coroutines.launch
 fun ChatFilesScreen(node: Node, chatId: String, go: Go) {
     val toaster = LocalToaster.current
     val uri = LocalUriHandler.current
-    val deviceId = chatId.removePrefix("pair:")
+    // Someone using LANDrop in a browser on a paired laptop: no pairing of their own to end, no history to ask for.
+    val guestId = remember(chatId) { node.paired.guestIn(chatId) }
+    val deviceId = guestId ?: chatId.removePrefix("pair:")
     val device = query(node, null, chatId) { node.store.byId(deviceId) }
     val stored = query(node, emptyList(), chatId) { node.store.messages(chatId) }
     val pinnedChats = query(node, emptyList()) { node.store.list("pinned_chats") }
     val heard by node.peers.here.collectAsStateWithLifecycle()
     val offline by node.peers.offline.collectAsStateWithLifecycle()
+    val guest = query(node, null, chatId, heard.keys) { if (guestId != null) node.paired.guest(chatId) else null }
     // My devices: no one device behind it.
     val mine = chatId == MINE_CHAT_ID
-    val name = if (mine) mineName(node) else device?.name.orEmpty()
+    val name = if (mine) mineName(node) else if (guestId != null) guest?.name ?: stored.lastOrNull { it.senderId == guestId }?.senderName ?: "Someone" else device?.name.orEmpty()
     val unpaired = device?.unpaired == true
-    val here = heard.containsKey(deviceId)
+    val here = if (guestId != null) guest?.online == true else heard.containsKey(deviceId)
     val messages = stored
     // Each file as the chat draws it; only what's on this phone counts as shared here.
     val attachments = remember(messages) {
@@ -88,6 +91,7 @@ fun ChatFilesScreen(node: Node, chatId: String, go: Go) {
 
     val status = when {
         mine -> "Message yourself"
+        guestId != null -> guest?.let { g -> (if (g.online) "Online" else "Last seen ${lastHere(g.lastSeen)}") + " · via ${g.laptop.name}" } ?: "In a browser"
         unpaired -> "No longer paired"
         here -> "Online"
         else -> offlineStatus(offline[deviceId], device?.lastSeen).replaceFirstChar { it.uppercase() }
@@ -222,7 +226,7 @@ fun ChatFilesScreen(node: Node, chatId: String, go: Go) {
             // The ones you can't take back, at the bottom, in red, each asking first.
             Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 24.dp).fillMaxWidth().clip(Squircle(24.dp)).background(colors.bar)) {
                 DangerRow(Ico.Trash, "Clear chat") { ask = "clear" }
-                if (!unpaired && !mine) { InfoDivider(); DangerRow(Ico.LinkOff, "Unpair $name") { ask = "unpair" } }
+                if (!unpaired && !mine && guestId == null) { InfoDivider(); DangerRow(Ico.LinkOff, "Unpair $name") { ask = "unpair" } }
             }
             Spacer(Modifier.navigationBarsPadding().height(32.dp))
         }
@@ -262,7 +266,7 @@ fun ChatFilesScreen(node: Node, chatId: String, go: Go) {
             else node.scope.launch { node.store.setList("pinned_chats", if (pinned) pinnedChats - chatId else pinnedChats + chatId) }
         }
         if (!mine) {
-            SheetItem("Ask for message history", Ico.History, enabled = !unpaired) {
+            if (guestId == null) SheetItem("Ask for message history", Ico.History, enabled = !unpaired) {
                 more = false; historyChoice = true
             }
             SheetItem("Copy device id", Ico.Copy) { more = false; copyText(context, deviceId); toaster.show("Device id copied") }

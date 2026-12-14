@@ -405,6 +405,11 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 10
         if (writableDatabase.update("messages", ContentValues().apply { attachment(a) }, "id = ? AND deleted = 0", arrayOf(id)) > 0) changed()
     }
 
+    /** The chats with paired laptops' guests that have anything in them (`dm:` chats, which the laptops pass on). */
+    fun relayChats(): List<String> =
+        readableDatabase.rawQuery("SELECT DISTINCT chat_id FROM messages WHERE chat_id LIKE 'dm:%'", null)
+            .use { c -> buildList { while (c.moveToNext()) add(c.getString(0)) } }
+
     /** Files of a paired device that haven't arrived yet, and this phone's own still being copied in. */
     fun waitingFiles(chatId: String): List<Message> =
         readableDatabase.rawQuery("SELECT $messageColumns FROM messages WHERE chat_id = ? AND att_status = 'uploading' ORDER BY created_at", arrayOf(chatId))

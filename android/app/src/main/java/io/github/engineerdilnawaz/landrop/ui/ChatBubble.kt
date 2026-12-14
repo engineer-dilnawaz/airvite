@@ -625,6 +625,30 @@ fun MineScopeCard() {
     }
 }
 
+/**
+ * At the top of a chat with someone using LANDrop in a browser on a paired laptop: that laptop passes it on and can
+ * read it, so it isn't end-to-end encrypted, whatever the paired chats are. `laptop` is unknown once it no longer
+ * names them.
+ */
+@Composable
+fun RelayScopeCard(name: String, laptop: String?) {
+    Row(
+        Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 12.dp)
+            .clip(Squircle(22.dp)).background(colors.panel.copy(alpha = 0.94f)).padding(14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        IconTile(Ico.Devices, background = colors.chipOn, tint = colors.chipOnInk, size = 40)
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(if (laptop != null) "Relayed by $laptop" else "Relayed by a laptop", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = colors.foreground)
+            Text(
+                "Not end-to-end encrypted. $name uses LANDrop in a browser on ${laptop ?: "a laptop you're paired with"}, which passes your messages and files on and can read them. Nothing goes to the internet.",
+                fontSize = 13.sp, lineHeight = 18.sp, color = colors.muted,
+            )
+        }
+    }
+}
+
 /** At the top of a paired chat: who can read it, and the way to get earlier history back. */
 @Composable
 fun ScopeCard(name: String, waiting: Boolean, canAsk: Boolean, onAsk: () -> Unit, onStop: () -> Unit) {
