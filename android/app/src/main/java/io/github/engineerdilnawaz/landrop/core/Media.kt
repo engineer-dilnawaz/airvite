@@ -2,11 +2,17 @@ package io.github.engineerdilnawaz.landrop.core
 
 import android.content.Context
 import android.graphics.BitmapFactory
+import android.media.ExifInterface
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 
 /** How a picture or a recording is drawn: its width over height, and how long it plays. */
 data class Measured(val ratio: Float?, val seconds: Int?)
+
+/** EXIF orientations that turn a photo a quarter turn, so it shows with its width and height swapped. */
+private val quarterTurns = setOf(
+    ExifInterface.ORIENTATION_ROTATE_90, ExifInterface.ORIENTATION_ROTATE_270, ExifInterface.ORIENTATION_TRANSPOSE, ExifInterface.ORIENTATION_TRANSVERSE,
+)
 
 /** Reads a photo's size, or a video's or recording's size and length, without decoding it. */
 fun measure(context: Context, uri: Uri, mime: String): Measured = runCatching {
@@ -14,7 +20,12 @@ fun measure(context: Context, uri: Uri, mime: String): Measured = runCatching {
         mime.startsWith("image/") -> context.contentResolver.openInputStream(uri)?.use { input ->
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             BitmapFactory.decodeStream(input, null, bounds)
-            Measured(if (bounds.outWidth > 0 && bounds.outHeight > 0) bounds.outWidth.toFloat() / bounds.outHeight else null, null)
+            // A camera's photo is often kept sideways with a note to turn it, and it's shown turned: so is its shape.
+            val turned = context.contentResolver.openInputStream(uri)?.use { exif ->
+                ExifInterface(exif).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL) in quarterTurns
+            } == true
+            val (w, h) = if (turned) bounds.outHeight to bounds.outWidth else bounds.outWidth to bounds.outHeight
+            Measured(if (w > 0 && h > 0) w.toFloat() / h else null, null)
         }
         mime.startsWith("video/") || mime.startsWith("audio/") -> MediaMetadataRetriever().run {
             try {
