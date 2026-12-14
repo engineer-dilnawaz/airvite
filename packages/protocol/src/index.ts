@@ -166,6 +166,11 @@ export interface KnownDevice extends Device {
    * Devices lists the phone once, as its app. This computer's own window only.
    */
   browsers?: string[];
+  /**
+   * A phone with the LANDrop app paired with this computer, as its guests see it: this computer passes their chat on,
+   * reading it on the way, so it isn't end-to-end encrypted. Its value is this computer's name.
+   */
+  relayedBy?: string;
 }
 
 /**
@@ -767,6 +772,22 @@ export type WhereAsk = z.infer<typeof WhereAskSchema>;
 export const WhereAnswerSchema = z.object({ found: z.array(z.object({ id: z.string().min(1), url: z.string().url() })).max(MAX_WHERE_ASKED) });
 export type WhereAnswer = z.infer<typeof WhereAnswerSchema>;
 
+/** A laptop tells a paired phone about this many of its guests at most, those seen last. */
+export const MAX_RELAYED_GUESTS = 200;
+
+const TwoMemberChatIdSchema = z.string().refine((id) => Array.isArray(chatMembers(id)), "Not a chat between two devices");
+
+/**
+ * A message in the chat between a paired phone and one of the laptop's guests (`dm:<guest>:<phone>`, as the guest's
+ * own browser names it), passed on by the laptop. Sealed only between the phone and the laptop: the laptop reads it,
+ * and its guest gets it in the clear on the Wi-Fi. Whoever receives it, its sender is the chat's other member; a
+ * guest's name comes with it for the phone.
+ */
+const RelayMessageSchema = PeerMessageSchema.omit({ chatId: true, vouch: true }).extend({
+  chatId: TwoMemberChatIdSchema,
+  senderName: DeviceNameSchema.optional(),
+});
+
 export const PeerEventSchema = z.union([
   z.object({ type: z.literal("message"), message: PeerMessageSchema }),
   z.object({ type: z.literal("delete"), messageId: z.string().uuid() }),
@@ -805,6 +826,20 @@ export const PeerEventSchema = z.union([
   }),
   /** Part of an allowed history, oldest first; `done` on the last. */
   z.object({ type: z.literal("history:batch"), requestId: z.string().uuid(), messages: z.array(HistoryMessageSchema).max(200), done: z.boolean() }),
+  /**
+   * A laptop's guests (browsers that joined its LANDrop, never its own windows), for a paired phone to chat with
+   * through it. Sent whenever they change and each time the phone is reached, never queued: older news of who's
+   * online is wrong news.
+   */
+  z.object({
+    type: z.literal("guests"),
+    guests: z
+      .array(z.object({ id: DeviceIdSchema, name: DeviceNameSchema, online: z.boolean(), lastSeen: z.number().int().nonnegative() }))
+      .max(MAX_RELAYED_GUESTS),
+  }),
+  z.object({ type: z.literal("relay"), message: RelayMessageSchema }),
+  /** The phone, or the guest the laptop speaks for, read a relayed chat up to `upTo`. */
+  z.object({ type: z.literal("relay:read"), chatId: TwoMemberChatIdSchema, upTo: z.number().int().nonnegative() }),
 ]);
 export type PeerEvent = z.infer<typeof PeerEventSchema>;
 

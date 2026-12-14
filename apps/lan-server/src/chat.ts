@@ -365,6 +365,11 @@ const HOST_MACHINE = machineId("host");
 export class ChatStore {
   private readonly uploads = new Map<string, Upload>();
   private lastTime = 0;
+  /**
+   * Whether `id` is someone a device here may start a private chat with though it isn't a browser here: a paired phone
+   * this computer passes messages on to (relay.ts). Set by the app.
+   */
+  relayable: (id: string) => boolean = () => false;
 
   private constructor(
     private readonly db: StoreDatabase,
@@ -835,6 +840,41 @@ export class ChatStore {
     return message;
   }
 
+  /** The chat a message is in, if it's here. */
+  chatOf(id: string): string | undefined {
+    return this.get(id)?.chatId;
+  }
+
+  /**
+   * A message a paired phone sent one of this computer's guests, which this computer passes on (relay.ts): kept and
+   * delivered like any private message. Its time is never in the future, whatever the phone's clock says. A file comes
+   * as "uploading" and is ready once its bytes are fetched from the phone and match.
+   */
+  receiveRelayed(
+    sender: Device,
+    m: { id: string; chatId: string; createdAt: number; text?: string; attachment?: { name: string; size: number; mimeType: string }; replyToId?: string },
+  ): Message {
+    this.assertCanPost(m.chatId, sender.id);
+    // A reply to something no longer here still arrives, without its quote.
+    let replyTo: Pick<Message, "replyTo"> = {};
+    try {
+      replyTo = this.replyTo(m.replyToId, m.chatId);
+    } catch {}
+    const message: Message = {
+      id: m.id,
+      chatId: m.chatId,
+      senderId: sender.id,
+      senderName: sender.name,
+      createdAt: Math.min(m.createdAt, this.clock()),
+      ...(m.text !== undefined && { text: m.text }),
+      ...(m.attachment && { attachment: { ...m.attachment, status: "uploading" as const } }),
+      ...replyTo,
+    };
+    this.insert(message);
+    this.broadcast({ type: "message:created", message }, m.chatId);
+    return message;
+  }
+
   createAttachment(
     sender: Device,
     chatId: string,
@@ -1041,8 +1081,8 @@ export class ChatStore {
     return row && loungeOf(row, holder, this.hostDevices());
   }
 
-  /** This computer's own windows: what they say in the Lounge, the computer says. */
-  private hostDevices(): Set<string> {
+  /** This computer's own windows: what they say in the Lounge, the computer says, and they're nobody's guests. */
+  hostDevices(): Set<string> {
     return new Set((this.db.prepare("SELECT id FROM devices WHERE machine = ?").all(HOST_MACHINE) as { id: string }[]).map((r) => r.id));
   }
 
@@ -1558,7 +1598,7 @@ export class ChatStore {
     if (!members?.includes(deviceId)) throw new HttpError(403, "You are not in this chat");
     if (isGroupId(chatId)) return;
     const other = members[0] === deviceId ? members[1] : members[0];
-    if (!this.db.prepare("SELECT 1 FROM devices WHERE id = ?").get(other)) throw new HttpError(404, "Unknown device");
+    if (!this.db.prepare("SELECT 1 FROM devices WHERE id = ?").get(other) && !this.relayable(other)) throw new HttpError(404, "Unknown device");
   }
 
   private replyTo(replyToId: string | undefined, chatId: string): Pick<Message, "replyTo"> {

@@ -69,6 +69,10 @@ export interface PairedContext {
   isHere(id: string): boolean;
   /** Another paired device says `id` is reached at `url`: only a hint, tried before it's used. */
   onHint(id: string, url: string): void;
+  /** A paired phone's news of its chats with this laptop's guests, which this laptop passes on (relay.ts). */
+  onRelay?(device: PairedDevice, event: Extract<PeerEvent, { type: "relay" | "relay:read" }>): Promise<void>;
+  /** A file of a chat this laptop passes on, which that paired phone may fetch: its size and bytes. */
+  relayedFile?(device: PairedDevice, id: string): { size: number; open(): Readable } | undefined;
 }
 
 /**
@@ -276,18 +280,23 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
   }, RETRY_MS);
   retry.unref();
 
-  /** Typing goes as it happens, never queued. */
-  const typingTo = (device: PairedDevice, event: PeerEvent) => {
+  /** News that goes now or never, as typing does; true once it was heard. */
+  const sendNow = async (device: PairedDevice, event: PeerEvent, timeoutMs: number): Promise<boolean> => {
     const url = ctx.urlOf(device.id);
-    if (!url || device.unpaired) return;
+    if (!url || device.unpaired) return false;
     const body = sealedBody(device, event);
-    void fetch(url + routes.peerEvents, {
+    return fetch(url + routes.peerEvents, {
       method: "POST",
       headers: { ...signFor(device, "POST", routes.peerEvents, body), "content-type": PEER_CONTENT_TYPE, [TO_HEADER]: device.id },
       body,
-      signal: AbortSignal.timeout(TYPING_TIMEOUT_MS),
-    }).catch(() => {});
+      signal: AbortSignal.timeout(timeoutMs),
+    }).then(
+      (res) => res.ok,
+      () => false,
+    );
   };
+  /** Typing goes as it happens, never queued. */
+  const typingTo = (device: PairedDevice, event: PeerEvent) => void sendNow(device, event, TYPING_TIMEOUT_MS);
 
   // ---------- History ----------
 
@@ -604,6 +613,10 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
         progress(device, got, total);
         break;
       }
+      case "relay":
+      case "relay:read":
+        await ctx.onRelay?.(device, event);
+        break;
       default:
         break;
     }
@@ -614,6 +627,14 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
   app.get<{ Params: { id: string } }>(routes.peerFile(":id"), async (request, reply) => {
     const device = fromPaired(request, reply);
     const message = contacts.message(request.params.id);
+    // A guest's file in a chat this laptop passes on to that phone.
+    const relayed = !message && ctx.relayedFile?.(device, request.params.id);
+    if (relayed) {
+      return reply
+        .header("content-type", "application/octet-stream")
+        .header("content-length", sealedSize(relayed.size))
+        .send(relayed.open().pipe(sealStream(keyFor(device), fileLabel(request.params.id))));
+    }
     // Any file of the chat between the two of them: its own, or one this laptop gives back with a history.
     if (!message || message.chatId !== pairChatId(device.id) || message.attachment?.status !== "ready") {
       throw new HttpError(404, "No such file");
@@ -907,6 +928,30 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
     },
 
     askWhere,
+
+    /** News for a paired device of a chat this laptop passes on: waits in the outbox, in order, like the rest. */
+    tell(id: string, event: PeerEvent) {
+      const device = contacts.byId(id);
+      if (device && !device.unpaired) tell(id, event);
+    },
+
+    /** News for a paired device that goes now or never; true once it was heard. */
+    sendNow(id: string, event: PeerEvent): Promise<boolean> {
+      const device = contacts.byId(id);
+      return device ? sendNow(device, event, SEND_TIMEOUT_MS) : Promise.resolve(false);
+    },
+
+    /** A file a paired device keeps for a chat this laptop passes on: its bytes as they arrive, opened. */
+    async fetchFile(device: PairedDevice, id: string, size: number): Promise<Readable> {
+      const url = ctx.urlOf(device.id);
+      if (!url) throw new Error("Not reachable now");
+      const path = routes.peerFile(id);
+      const res = await fetch(url + path, { headers: signFor(device, "GET", path, "") });
+      if (!res.ok || !res.body) throw new Error(`Answered ${res.status}`);
+      const opened = openStream(keyFor(device), fileLabel(id), size);
+      pipeline(Readable.fromWeb(res.body as never), opened).catch((err) => opened.destroy(err));
+      return opened;
+    },
 
     close() {
       closed = true;

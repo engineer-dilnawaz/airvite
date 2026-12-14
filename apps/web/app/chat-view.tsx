@@ -108,6 +108,8 @@ export interface OpenChat {
   typing?: string;
   /** A chat with a paired laptop: what only those chats can do. */
   paired?: PairedChat;
+  /** A phone with the LANDrop app, which this computer (named here) passes the chat on to and can read. */
+  relayedBy?: string;
 }
 
 export interface PairedChat {
@@ -609,7 +611,15 @@ export function ChatView({
               </span>
               <div className="min-w-0 text-left">
                 <p className="text-[13px] font-medium leading-5">
-                  {chat.kind === "everyone" ? "Open to everyone here" : chat.kind === "group" ? "Just this group" : chat.kind === "mine" ? "Just you" : "Just the two of you"}
+                  {chat.kind === "everyone"
+                    ? "Open to everyone here"
+                    : chat.kind === "group"
+                      ? "Just this group"
+                      : chat.kind === "mine"
+                        ? "Just you"
+                        : chat.relayedBy
+                          ? `Relayed by ${chat.relayedBy}`
+                          : "Just the two of you"}
                 </p>
                 <p className="text-[12.5px] leading-[18px] text-muted">
                   {chat.kind === "everyone"
@@ -620,6 +630,8 @@ export function ChatView({
                         ? "Notes, links and files for yourself. They stay on this computer: nothing here is sent anywhere."
                       : chat.paired
                         ? `Messages and files here are sealed so only your laptop and ${chat.title} can read them. Nothing goes to the internet.`
+                      : chat.relayedBy
+                        ? `Not end-to-end encrypted: ${chat.title} uses the LANDrop app, and ${chat.relayedBy} passes your messages and files on, so it can read them. Nothing goes to the internet.`
                         : `Messages here are only between you and ${chat.title}, and stay on this Wi-Fi.`}
                 </p>
                 {chat.paired && !chat.paired.unpaired && !chat.paired.restoring && messages.length === 0 && (

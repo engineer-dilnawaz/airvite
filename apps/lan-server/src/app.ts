@@ -79,6 +79,7 @@ import { registerPairing } from "./pairing.js";
 import { bluetoothFinder, type Radio } from "./bluetooth.js";
 import { registerStorage } from "./storage.js";
 import { PEER_CONTENT_TYPE, registerPaired } from "./paired.js";
+import { relayGuests } from "./relay.js";
 
 export interface AppOptions {
   dataDir: string;
@@ -208,7 +209,16 @@ export async function buildApp({
   /** Devices that have connected from the host machine itself, i.e. the host app's own chat window. */
   const hostDeviceIds = new Set<string>();
 
-  const online = (): Device[] => [...new Map([...sessions.values()].filter((s) => !s.background).map((s) => [s.device.id, s.device])).values()];
+  /** Paired phones this computer's guests chat with through it (relay.ts): set up once pairing is. */
+  let relay: ReturnType<typeof relayGuests> | undefined;
+  /** Devices with a page open here now, once each. */
+  const pagesOpen = (): Device[] => [...new Map([...sessions.values()].filter((s) => !s.background).map((s) => [s.device.id, s.device])).values()];
+  /** Who's online as every page shows it: devices with a page open here, and the phones guests reach through it that are here. */
+  const online = (): Device[] => [
+    ...pagesOpen(),
+    // Pages still closing as the app shuts down needn't hear of phones: their contacts may be closed by then.
+    ...((!shuttingDown && relay?.phones().filter((d) => peers?.here(d.id)).map((d) => ({ id: d.id, name: d.name }))) || []),
+  ];
   const sendToDevice = (deviceId: string, event: ServerEvent) => {
     const data = JSON.stringify(event);
     for (const [socket, s] of sessions) if (s.device.id === deviceId && socket.readyState === socket.OPEN) socket.send(data);
@@ -229,6 +239,8 @@ export async function buildApp({
       if (members !== "everyone" && !members.includes(session.device.id) && !alsoTo.includes(session.device.id)) continue;
       if (socket.readyState === socket.OPEN) socket.send(data);
     }
+    // Who's here, or what they're called, changed: paired phones hear of this computer's guests too.
+    if (event.type === "presence:update") relay?.guestsChanged();
   };
 
   /**
@@ -432,6 +444,16 @@ export async function buildApp({
       ...(face && { face }),
     };
   };
+  /** A paired phone as this computer's guests list it: one they chat with through this computer, never a paired chat of theirs. */
+  const relayListed = (d: PairedDevice): KnownDevice => {
+    const { lastSeen, avatarAt } = listed(d);
+    return { id: d.id, name: d.name, lastSeen, kind: "phone", relayedBy: selfName(), ...(avatarAt && { avatarAt }) };
+  };
+  /** Sends to every guest's page, never this computer's own window. */
+  const tellGuests = (event: ServerEvent) => {
+    const data = JSON.stringify(event);
+    for (const [socket, s] of sessions) if (!s.host && !s.background && socket.readyState === socket.OPEN) socket.send(data);
+  };
   /** A paired device's chat changed what it shows between the messages (a history request, say): the window redraws it. */
   const tellPaired = (id: string) => {
     const device = paired!.contacts.byId(id);
@@ -498,6 +520,13 @@ export async function buildApp({
         // Pairing just talked to it there.
         if (device.url) peers?.worked(device.id, device.url, "inbound", device.name);
         pairedChat?.reachable(device.id);
+        // A phone paired just now: guests here can chat with it, and it hears of them.
+        const phone = relay?.phones().find((d) => d.id === device.id);
+        if (phone) {
+          tellGuests({ type: "device:updated", device: relayListed(phone) });
+          broadcast({ type: "presence:update", online: online() });
+          relay!.reachable(phone.id);
+        }
       },
       onIncoming: ({ requestId, fromId, name }) => {
         for (const id of hostDeviceIds) notifyDevice(id, { kind: "pair-request", deviceId: fromId, excerpt: name, link: `#/pair/${requestId}` });
@@ -538,6 +567,8 @@ export async function buildApp({
       onUnpaired: (id, byThem) => {
         const device = paired!.contacts.byId(id);
         if (device) tellWindow({ type: "device:updated", device: listed(device) });
+        // Guests here can't reach it any more: it shows as offline to them.
+        if (device?.kind === "phone") broadcast({ type: "presence:update", online: online() });
         if (device && byThem) {
           for (const host of hostDeviceIds) notifyDevice(host, { kind: "pair-unpaired", deviceId: id, excerpt: device.name, link: `#/chat/${encodeURIComponent(pairChatId(id))}` });
         }
@@ -566,7 +597,27 @@ export async function buildApp({
           })
           .catch((err) => app.log.debug(err, "the fallback scan failed"));
       },
+      onRelay: async (device, event) => relay?.received(device, event),
+      relayedFile: (device, id) => relay?.servedFile(device, id),
     });
+  if (paired && pairedChat) {
+    relay = relayGuests({
+      store,
+      contacts: paired.contacts,
+      broadcast,
+      tell: pairedChat.tell,
+      sendNow: pairedChat.sendNow,
+      fetchFile: pairedChat.fetchFile,
+      isHere: (id) => !!peers?.here(id),
+      online: () => new Set(pagesOpen().map((d) => d.id)),
+      browsersOf: (id) => {
+        const device = paired.contacts.byId(id);
+        return (device && listed(device).browsers) ?? [];
+      },
+      log: app.log,
+    });
+    store.relayable = relay.relayable;
+  }
   app.post<{ Params: { id: string } }>(routes.unpair(":id"), async (request, reply) => {
     const { chat } = windowSession(request);
     const device = paired!.contacts.byId(request.params.id);
@@ -687,6 +738,11 @@ export async function buildApp({
     const device = renamed ? { ...found, name: now.name } : found;
     // "Here", "Reaching" or "Away" (and why) under its name follows the directory. So do its name and photo.
     if (renamed || was?.state !== now.state || was?.why !== now.why || was?.a !== now.a || was?.f !== now.f) tellWindow({ type: "device:updated", device: listed(device) });
+    // A phone guests chat with through this computer: they see its name, photo and whether it's online too.
+    if (!relay?.relayable(id)) return;
+    if (back) relay.reachable(id);
+    if (renamed || was?.a !== now.a) tellGuests({ type: "device:updated", device: relayListed(device) });
+    if (renamed || wasHere !== here) broadcast({ type: "presence:update", online: online() });
   }
   if (paired && peers) {
     let closed = false;
@@ -751,6 +807,7 @@ export async function buildApp({
       peers.close();
       pairing?.close();
       pairedChat?.close();
+      relay?.close();
     });
   }
 
@@ -876,7 +933,9 @@ export async function buildApp({
         if (session || restoring) return reply({ type: "error", message: "Already joined" });
         const join = () => {
           const isNew = !store.hasDevice(message.deviceId);
-          if (!store.authenticateDevice(message.deviceId, message.deviceSecret, message.name)) {
+          // A browser can't join as a paired device, or as this laptop: it would read and speak in their chats here.
+          const taken = isNew && !!paired && (!!paired.contacts.byId(message.deviceId) || paired.contacts.identity().id === message.deviceId);
+          if (taken || !store.authenticateDevice(message.deviceId, message.deviceSecret, message.name)) {
             reply({ type: "error", message: "This device identity is already used by another device." });
             return socket.close(1008, "Device identity mismatch");
           }
@@ -917,7 +976,8 @@ export async function buildApp({
             token: session.token,
             online: online(),
             // This laptop's paired devices and chats are its own window's, never a guest's.
-            directory: [...store.directory(), ...(session.host && paired ? paired.contacts.paired().map(listed) : [])],
+            // A guest's: the paired phones it can chat with through this laptop.
+            directory: [...store.directory(), ...(session.host && paired ? paired.contacts.paired().map(listed) : (relay?.phones().map(relayListed) ?? []))],
             // The background connection only needs names, for its notifications: no history.
             messages: session.background
               ? []
@@ -1206,6 +1266,10 @@ export async function buildApp({
       return reply.code(201).send(message);
     }
     const { device, tab } = authenticate(request);
+    // A paired phone gets files itself, as a paired laptop does: never streamed from the sender, nor folders yet.
+    if ("attachment" in body && (body.attachment.live || body.attachment.folder) && relay?.passesOn(body.chatId)) {
+      throw new HttpError(400, "Phones with the LANDrop app get files themselves: folders and streamed files can't be sent to them yet");
+    }
     const message =
       "text" in body
         ? store.createText(device, body.chatId, body.text, body.replyToId)
@@ -1216,15 +1280,26 @@ export async function buildApp({
     if ("attachment" in body && body.attachment.folder) indexOf(message.id, body.attachment.folder.files);
     tellHost(message, request);
     toLounge(message);
+    relay?.fromGuest(message);
     return reply.code(201).send(message);
   });
 
+  /** Whether a message this device can see carries a folder. */
+  const isFolder = (id: string, deviceId: string) => {
+    try {
+      return !!store.availableAttachment(id, deviceId).folder;
+    } catch {
+      return false;
+    }
+  };
   app.post(routes.forward, async (request, reply) => {
     const { device } = authenticate(request);
     const body = parse(ForwardMessageRequestSchema, request.body);
+    if (relay?.passesOn(body.chatId) && isFolder(body.messageId, device.id)) throw new HttpError(400, "Phones with the LANDrop app can't get folders yet");
     const message = await store.forward(device, body.messageId, body.chatId);
     tellHost(message, request);
     toLounge(message);
+    relay?.fromGuest(message);
     return reply.code(201).send(message);
   });
 
@@ -1282,6 +1357,7 @@ export async function buildApp({
     const read = store.markRead(request.params.id, device.id, upTo);
     // Everyone in the chat updates their ticks, including this device's other tabs.
     if (read) broadcast({ type: "chat:read", read }, read.chatId);
+    if (read) relay?.readByGuest(read);
     return reply.code(204).send();
   });
 
@@ -1495,8 +1571,9 @@ export async function buildApp({
 
   app.get<{ Params: MessageParams }>(routes.deviceAvatar(":id"), async (request, reply) => {
     const session = authenticate(request, true);
-    // Another LANDrop laptop's photo comes from that laptop, for this computer's own window.
-    const avatar = (await store.avatar(request.params.id)) ?? (session.host ? await theirPhoto(request.params.id) : undefined);
+    // Another LANDrop laptop's photo comes from that laptop, for this computer's own window; a phone guests chat with
+    // through this computer, for them too.
+    const avatar = (await store.avatar(request.params.id)) ?? (session.host || relay?.relayable(request.params.id) ? await theirPhoto(request.params.id) : undefined);
     if (!avatar) throw new HttpError(404, "No photo");
     // The URL carries the photo's version, so it can be cached until it changes.
     return reply
@@ -1541,8 +1618,9 @@ export async function buildApp({
     }
     const { device } = authenticate(request);
     const message = await store.verify(request.params.id, device.id, sha256);
-    // A Lounge file is offered to the other LANDrops once it's all here.
+    // A Lounge file is offered to the other LANDrops once it's all here; one for a paired phone goes to it now.
     toLounge(message);
+    relay?.fromGuest(message);
     return message;
   });
 
