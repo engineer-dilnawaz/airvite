@@ -9,6 +9,41 @@ export interface Feature {
 /** What each release added, newest first. Add an entry here when a release ships something people will notice. */
 export const RELEASES: { version: string; features: Feature[] }[] = [
   {
+    version: "0.2.18",
+    features: [
+      {
+        title: "Chat between your phone and a laptop's browser guests",
+        description:
+          "Someone using LANDrop in a browser on a laptop, from its QR code say, can now chat with a phone paired with that laptop: texts, replies, files and voice notes, both ways. The laptop passes them on, so these chats are not end-to-end encrypted, and both sides are told so.",
+        tryIt: "Scan a laptop's QR code with another phone's browser, then open Devices on your paired Android phone and find them under Via your laptop.",
+      },
+      {
+        title: "Tap a face in the Wi-Fi Lounge",
+        description:
+          "Tap someone's face in the Lounge to reach them: your chat with a paired device, a request to connect with a LANDrop nearby, or a note when they're in a browser.",
+        tryIt: "Open the Wi-Fi Lounge and tap a face.",
+      },
+      {
+        title: "Picking files on the phone",
+        description:
+          "Pick as many photos as the phone allows. A long row shows the first few and a View all card that opens them in a grid, where you can preview, add more, or select some to remove. Picked text, code, PDFs and zips open in LANDrop's own viewer.",
+        tryIt: "Attach lots of photos in a chat on the phone and tap View all.",
+      },
+      {
+        title: "Fixes",
+        description:
+          "Upright photos no longer lose their top and bottom on the phone. Laptops say Delivered as soon as a paired device has a message. Files arriving on the phone just show their progress, not \"waiting to send\".",
+        tryIt: "Send a portrait photo from the phone.",
+      },
+      {
+        title: "Developer mode on Android, for testing",
+        description:
+          "Settings → Developer mode keeps the app's log, writes down crashes, and adds a floating button to report a problem point by point with screenshots. Reports go to LANDrop's public GitHub repo, so only turn it on if you're helping test.",
+        tryIt: "Turn on Developer mode in the phone's Settings and tap the floating button.",
+      },
+    ],
+  },
+  {
     version: "0.2.17",
     features: [
       {
