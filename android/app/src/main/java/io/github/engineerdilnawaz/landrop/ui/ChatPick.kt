@@ -93,7 +93,8 @@ fun rememberPickers(onPicked: (List<Picked>) -> Unit, onFail: (String) -> Unit):
             if (picked.isEmpty()) onFail("Couldn't read that") else onPicked(picked)
         }
     }
-    val gallery = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(30)) { describe(it) }
+    // As many as the phone's picker allows (Android's photo picker: usually 100); Files has no limit.
+    val gallery = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia()) { describe(it) }
     val files = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { describe(it) }
     val folder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { it?.let { u -> describe(listOf(u), folder = true) } }
     // LANDrop's own camera, which saves selfies as they were seen; it gives back the file it took, or nothing.
@@ -161,10 +162,10 @@ private fun describeFolder(context: Context, tree: Uri): Picked? = runCatching {
 
 /**
  * What's picked, inside the composer above the words, as the laptop's tray: how many and how big, Clear all, and one small card each that
- * scrolls sideways, each with its own ✕.
+ * scrolls sideways, each with its own ✕, then Add more, since the photo picker takes only so many at a time.
  */
 @Composable
-fun PickedTray(items: List<Picked>, onRemove: (Int) -> Unit, onClear: () -> Unit, expiry: Pair<Long, (Long) -> Unit>? = null) {
+fun PickedTray(items: List<Picked>, onRemove: (Int) -> Unit, onClear: () -> Unit, onAdd: () -> Unit, expiry: Pair<Long, (Long) -> Unit>? = null) {
     Column(Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 2.dp)) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(
@@ -180,7 +181,20 @@ fun PickedTray(items: List<Picked>, onRemove: (Int) -> Unit, onClear: () -> Unit
         Spacer(Modifier.size(8.dp))
         LazyRow(contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             itemsIndexed(items, key = { i, p -> "${p.uri}#$i" }) { i, p -> PickedCard(p) { onRemove(i) } }
+            item(key = "add") { AddMoreCard(onAdd) }
         }
+    }
+}
+
+@Composable
+private fun AddMoreCard(onClick: () -> Unit) {
+    Column(Modifier.width(76.dp)) {
+        Box(
+            Modifier.size(76.dp).clip(Squircle(14.dp)).background(if (colors.dark) colors.panel else colors.field).clickable(onClick = onClick),
+            contentAlignment = Alignment.Center,
+        ) { Icon(Ico.Add, null, Modifier.size(24.dp), tint = colors.muted) }
+        Spacer(Modifier.size(4.dp))
+        Text("Add more", fontSize = 11.5.sp, color = colors.muted, maxLines = 1)
     }
 }
 
