@@ -70,6 +70,7 @@ fun SettingsPage(node: Node, page: String, go: Go) {
         "chats" -> "Chats"
         "notifications" -> "Notifications"
         "storage" -> "Storage"
+        "developer" -> "Developer mode"
         else -> "Settings"
     }
     Column(Modifier.fillMaxSize().background(colors.panel)) {
@@ -82,6 +83,7 @@ fun SettingsPage(node: Node, page: String, go: Go) {
                 "chats" -> ChatsSettingsPage(node)
                 "notifications" -> NotificationsPage(node)
                 "storage" -> StoragePage(node, go)
+                "developer" -> DeveloperPage(node)
             }
             Spacer(Modifier.height(32.dp))
         }
@@ -158,4 +160,29 @@ private fun NotificationsPage(node: Node) {
         }
         Icon(Ico.ArrowRight, null, Modifier.size(18.dp), tint = colors.muted)
     }
+}
+
+// ---------- Developer mode ----------
+
+/** Developer mode: one switch, and what it keeps and where it goes, said plainly before it's turned on. */
+@Composable
+private fun DeveloperPage(node: Node) {
+    val context = LocalContext.current
+    val on by io.github.engineerdilnawaz.landrop.core.DevLog.on.collectAsStateWithLifecycle()
+    SwitchCard(
+        Ico.Feedback, Color(0xFFEA580C), "Developer mode", on,
+        "While it's on, this app keeps its own log on this phone, with each network change and screen opened, and writes down a crash before it closes. " +
+            "A floating button over every screen lets you write an issue point by point with screenshots; the log is kept with it.",
+    ) { want ->
+        node.save {
+            setSwitch("dev_mode", want)
+            if (want) io.github.engineerdilnawaz.landrop.core.DevLog.start(context.applicationContext)
+            else io.github.engineerdilnawaz.landrop.core.DevLog.stop(context.applicationContext)
+        }
+    }
+    Text(
+        "Issues go only when you tap Send, to LANDrop's website, where only its developer can read them. The log can include device names, addresses and file names. " +
+            "Turning this off deletes the log and any issues not sent.",
+        Modifier.padding(horizontal = 24.dp, vertical = 10.dp), fontSize = 13.sp, lineHeight = 19.sp, color = colors.muted,
+    )
 }

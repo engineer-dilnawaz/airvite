@@ -143,6 +143,16 @@ fun App(app: LanDropApp, route: MutableState<String?>) {
     // How a history this phone asked for ended.
     LaunchedEffect(Unit) { node.paired.historyNews.collect { toaster.show(it.text, alert = it.alert) } }
 
+    // Developer mode notes each screen opened, so a log reads as the steps taken.
+    DisposableEffect(nav) {
+        val listener = androidx.navigation.NavController.OnDestinationChangedListener { _, destination, args ->
+            io.github.engineerdilnawaz.landrop.core.DevLog.note("screen ${destination.route}${args?.getString("chatId")?.let { " $it" }.orEmpty()}${args?.getString("page")?.let { " $it" }.orEmpty()}")
+        }
+        nav.addOnDestinationChangedListener(listener)
+        onDispose { nav.removeOnDestinationChangedListener(listener) }
+    }
+    LaunchedEffect(tab) { io.github.engineerdilnawaz.landrop.core.DevLog.note("tab ${tab.label}") }
+
     // A notification's destination.
     LaunchedEffect(route.value) {
         val to = route.value ?: return@LaunchedEffect
@@ -235,6 +245,7 @@ fun App(app: LanDropApp, route: MutableState<String?>) {
           }
 
             PairSheet(node, views.values.filter { it.stage != PairView.Stage.Incoming }, go::chat)
+            DevBubble()
             ToastHost(toaster, Modifier.align(Alignment.BottomCenter))
         }
     }

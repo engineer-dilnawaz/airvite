@@ -36,6 +36,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.engineerdilnawaz.landrop.BuildConfig
 import io.github.engineerdilnawaz.landrop.core.Node
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 
 /**
  * The Settings tab, laid out like a dashboard rather than a list: you on top, then a tile for each kind of setting
@@ -109,6 +110,9 @@ fun SettingsScreen(node: Node, go: Go, modifier: Modifier = Modifier) {
             WideTile(Ico.Storage, Color(0xFF0891B2), "Storage", used?.let { "${bytes(it)} used · Free up space" } ?: "What LANDrop keeps on this phone") { go.settings("storage") }
             Spacer(Modifier.height(12.dp))
             WideTile(Ico.Info, Color(0xFF475569), "About LANDrop", "Version ${BuildConfig.VERSION_NAME} · What's new and updates") { go.settings("about") }
+            Spacer(Modifier.height(12.dp))
+            val dev by io.github.engineerdilnawaz.landrop.core.DevLog.on.collectAsStateWithLifecycle()
+            WideTile(Ico.Feedback, Color(0xFFEA580C), "Developer mode", if (dev) "On · log kept, issue button shown" else "For testing: log, crashes and issues") { go.settings("developer") }
 
             Row(Modifier.fillMaxWidth().padding(start = 4.dp, top = 24.dp), verticalAlignment = Alignment.CenterVertically) {
                 Icon(Ico.Lock, null, Modifier.size(14.dp), tint = colors.muted)
