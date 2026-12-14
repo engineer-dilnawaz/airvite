@@ -40,6 +40,13 @@ object Routes {
 
 fun pairChatId(deviceId: String) = "pair:$deviceId"
 
+/** The chat between two devices, the same whichever of them asks: the laptops' privateChatId. */
+fun privateChatId(a: String, b: String) = listOf(a, b).sorted().let { (first, second) -> "dm:$first:$second" }
+
+/** The two devices of a chat between two, or null for any other chat: the laptops' chatMembers. */
+fun chatMembers(chatId: String): Pair<String, String>? =
+    Regex("^dm:([0-9a-f]{32}):([0-9a-f]{32})$").matchEntire(chatId)?.destructured?.let { (a, b) -> if (a < b) a to b else null }
+
 /** The chat with yourself: kept on this phone, never sent anywhere. The laptops' MINE_CHAT_ID. */
 const val MINE_CHAT_ID = "mine"
 
@@ -86,6 +93,21 @@ val wire = Json {
     val vouch: String? = null,
 )
 @Serializable data class WireClip(val id: String, val text: String, val at: Long)
+/** One of a paired laptop's guests: a browser that joined it, which this phone chats with through that laptop. */
+@Serializable data class Guest(val id: String, val name: String, val online: Boolean, val lastSeen: Long)
+/**
+ * A message in the chat with a laptop's guest (`dm:<guest>:<phone>`), which the laptop passes on: sealed between this
+ * phone and the laptop only. Its sender is the chat's other member; a guest's name comes with theirs.
+ */
+@Serializable data class RelayMessage(
+    val id: String,
+    val chatId: String,
+    val createdAt: Long,
+    val text: String? = null,
+    val attachment: WireAttachment? = null,
+    val replyTo: ReplyTo? = null,
+    val senderName: String? = null,
+)
 /** A message of a restored history: either side may have sent it, so it says who, by long-term device id. */
 @Serializable data class HistoryMessage(
     val id: String,
@@ -119,4 +141,9 @@ val wire = Json {
         val requestId: String, val allowed: Boolean, val total: Int? = null, val bytes: Long? = null, val files: Int? = null,
     ) : PeerEvent
     @Serializable @SerialName("history:batch") data class HistoryBatch(val requestId: String, val messages: List<HistoryMessage>, val done: Boolean) : PeerEvent
+    /** A paired laptop's guests, whenever they change and each time it reaches this phone. */
+    @Serializable @SerialName("guests") data class Guests(val guests: List<Guest>) : PeerEvent
+    @Serializable @SerialName("relay") data class Relay(val message: RelayMessage) : PeerEvent
+    /** This phone, or the guest the laptop speaks for, read a relayed chat up to `upTo`. */
+    @Serializable @SerialName("relay:read") data class RelayRead(val chatId: String, val upTo: Long) : PeerEvent
 }

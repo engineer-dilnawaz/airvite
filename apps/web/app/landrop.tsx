@@ -146,6 +146,8 @@ function keepDevices(devices: NetworkDevice[]) {
 }
 /** One empty list for devices with no pairings recorded, so the chat isn't redrawn for a new one each time. */
 const NO_PAIR_EVENTS: readonly PairEvent[] = [];
+/** Beside a phone that uses the LANDrop app, which this computer passes chats on to, wherever it's listed. */
+const APP_MARK = "LANDrop app";
 /** An attempt to reach an address that doesn't answer can hang for a minute; give up sooner and try again. */
 const CONNECT_TIMEOUT_MS = 5000;
 /** How long a ping may go unanswered before the connection counts as dead. */
@@ -1246,8 +1248,9 @@ export default function LanDrop() {
     if (mustStream(file)) return true;
     const chosen = streamChoice.get(file);
     if (chosen !== undefined) return chosen;
-    // A paired laptop keeps its own copy of every file: they're always uploaded, never streamed.
-    if (isPairedChat(chatId)) return false;
+    // A paired laptop keeps its own copy of every file, as does a phone with the LANDrop app: they're always uploaded, never streamed.
+    const members = chatMembers(chatId);
+    if (isPairedChat(chatId) || (Array.isArray(members) && members.some((id) => state.devices[id]?.relayedBy))) return false;
     // With uploads turned off in Settings, every file streams from here: it opens at once and leaves when this device does.
     return !uploadsUnderCap();
   };
@@ -1519,6 +1522,8 @@ export default function LanDrop() {
           lastSeen,
           chatIds: members.map((d) => privateChatId(selfId, d.id)),
           deviceIds: members.map((d) => d.id),
+          // A phone with the LANDrop app, which this computer passes the chat on to: the computer's name.
+          relayedBy: lead.relayedBy,
         };
       })
     : [];
@@ -1590,7 +1595,7 @@ export default function LanDrop() {
       lastSeen: other.lastSeen,
       chatIds: [chatId],
     };
-    return { id, chatIds, title: name, kind: "private", online, subtitle: online ? "online" : formatLastSeen(lastSeen) };
+    return { id, chatIds, title: name, kind: "private", online, subtitle: online ? "online" : formatLastSeen(lastSeen), ...(other.relayedBy && { relayedBy: other.relayedBy }) };
   })();
   const activeTypists = activeChat ? typistsIn(activeChat.chatIds) : [];
   // Those whose draft shows above the box don't need a "typing…" line too.
@@ -1633,7 +1638,7 @@ export default function LanDrop() {
         // Always there, like WhatsApp's chat with yourself: it sits by its last message like any chat.
         summarize(MINE_CHAT_ID, youTitle, "mine", false),
         ...Object.values(state.groups).map((g) => ({ ...summarize(g.id, g.name, "group", false), icon: g.icon })),
-        ...people.map((p) => ({ ...summarize(p.id, p.name, "private", p.online, p.chatIds), device: "phone" as const })),
+        ...people.map((p) => ({ ...summarize(p.id, p.name, "private", p.online, p.chatIds), device: "phone" as const, ...(p.relayedBy && { status: APP_MARK }) })),
         ...pairedDevices.map((d) => ({
           ...summarize(pairChatId(d.id), d.name, "private", !!d.here && !d.unpaired),
           offline: !d.here && !d.unpaired,
@@ -1683,7 +1688,7 @@ export default function LanDrop() {
   const appBrowsers = new Set(pairedDevices.flatMap((d) => (d.unpaired ? [] : (d.browsers ?? []))));
   const pickableDevices: PickableDevice[] = people
     .filter((p) => !p.deviceIds.every((id) => appBrowsers.has(id)))
-    .map((p) => ({ chatId: p.id, name: p.name, online: p.online, status: p.online ? "online" : formatLastSeen(p.lastSeen), deviceIds: p.deviceIds }))
+    .map((p) => ({ chatId: p.id, name: p.name, online: p.online, status: (p.online ? "online" : formatLastSeen(p.lastSeen)) + (p.relayedBy ? ` · ${APP_MARK}` : ""), deviceIds: p.deviceIds }))
     .sort((a, b) => a.name.localeCompare(b.name));
 
   // ---------- Picking several messages ----------

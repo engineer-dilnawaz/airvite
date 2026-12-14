@@ -164,13 +164,17 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
     val toaster = LocalToaster.current
     val scope = rememberCoroutineScope()
     val context = androidx.compose.ui.platform.LocalContext.current
-    val deviceId = chatId.removePrefix("pair:")
+    // A chat with someone using LANDrop in a browser on a paired laptop, which that laptop passes on: not end-to-end
+    // encrypted, and for now no typing, edits or deleting for both.
+    val guestId = remember(chatId) { node.paired.guestIn(chatId) }
+    val relayed = guestId != null
+    val deviceId = guestId ?: chatId.removePrefix("pair:")
     // The Wi-Fi Lounge: no device of its own, open to everyone here, texts only, and deleting is for this phone alone.
     val lounge = chatId == LOUNGE_CHAT_ID
     // The chat with yourself: kept on this phone, files and all, and never sent anywhere.
     val mine = chatId == MINE_CHAT_ID
     val many = lounge || mine
-    val device = query(node, null, chatId) { if (many) null else node.store.byId(deviceId) }
+    val device = query(node, null, chatId) { if (many || relayed) null else node.store.byId(deviceId) }
     // A page of the newest messages, growing as you scroll back; null until the first page is read, so the chat
     // appears already at its newest message instead of scrolling there. A bigger page keeps the one before on screen.
     var limit by rememberSaveable(chatId) { mutableIntStateOf(PAGE) }
@@ -190,7 +194,14 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
     val heard by node.peers.here.collectAsStateWithLifecycle()
     val offline by node.peers.offline.collectAsStateWithLifecycle()
     val typing by node.paired.typing.collectAsStateWithLifecycle()
-    val name = if (lounge) LOUNGE_NAME else if (mine) mineName(node) else device?.name.orEmpty()
+    // The guest, while their laptop still names them; online only while it's here.
+    val guest = query(node, null, chatId, heard.keys) { if (relayed) node.paired.guest(chatId) else null }
+    val name = when {
+        lounge -> LOUNGE_NAME
+        mine -> mineName(node)
+        relayed -> guest?.name ?: stored.lastOrNull { it.senderId == deviceId }?.senderName ?: "Someone"
+        else -> device?.name.orEmpty()
+    }
     val unpaired = device?.unpaired == true
     // Not restored from the last visit: a chat always opens at its newest message.
     val list = remember(chatId) { androidx.compose.foundation.lazy.LazyListState() }
@@ -199,10 +210,10 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
     val opened = remember { System.currentTimeMillis() }
     // Nothing shows until the page and the device are both in, so the chat opens once, already at its newest message,
     // instead of growing and sliding down as each arrives.
-    val ready = page != null && (many || device != null)
-    // What's on its way, and whether they're here: a file that hasn't come yet waits for them.
+    val ready = page != null && (many || relayed || device != null)
+    // What's on its way, and whether they're here: a file that hasn't come yet waits for them (a guest's, for their laptop).
     val progress by node.paired.progress.collectAsStateWithLifecycle()
-    val here = heard.containsKey(deviceId)
+    val here = heard.containsKey(guest?.laptop?.id ?: deviceId)
     val folded = remember(ready, page, progress, here) {
         if (!ready) Folded.EMPTY else fold(stored) { attachOf(it, node.store::file, progress[it.id], here) }
     }
@@ -457,15 +468,18 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
     }
     /**
      * A face in the Lounge, tapped: like a laptop, it opens your chat with them; a LANDrop nearby you're not paired with
-     * asks to connect; anyone else joined a laptop's LANDrop in a browser, which the phone can't reach yet.
+     * asks to connect; anyone else joined a laptop's LANDrop in a browser: a paired laptop passes your chat with them on,
+     * and one on another laptop the phone can't reach yet.
      */
     var browserGuest by remember { mutableStateOf<Message?>(null) }
     fun openSender(m: Message) {
         if (m.senderId == "self") return
         scope.launch {
             val pairedWith = withContext(Dispatchers.IO) { node.store.paired() }.any { it.id == m.senderId && !it.unpaired }
+            val guestOfPaired = withContext(Dispatchers.IO) { node.paired.guests() }.any { it.id == m.senderId }
             when {
                 pairedWith -> go.chat(pairChatId(m.senderId))
+                guestOfPaired -> go.chat(node.paired.guestChat(m.senderId))
                 node.peers.here.value.containsKey(m.senderId) ->
                     try { node.pairing.start(m.senderId) } catch (e: PeerError) { toaster.show(e.message, alert = true) }
                 else -> browserGuest = m
@@ -566,11 +580,12 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
                 )
                 else -> ChatBar(
                     name = name, seed = if (lounge) LOUNGE_CHAT_ID else device?.face ?: deviceId, deviceId = deviceId,
-                    here = !many && heard.containsKey(deviceId), unpaired = unpaired, lounge = lounge, self = if (mine) node else null,
+                    here = !many && (if (relayed) guest?.online == true else heard.containsKey(deviceId)), unpaired = unpaired, lounge = lounge, self = if (mine) node else null,
                     status = when {
                         // However many are here, the Lounge is the whole Wi-Fi, so that's what it says.
                         lounge -> "Everyone on this Wi-Fi"
                         mine -> "Message yourself"
+                        relayed -> guest?.let { g -> if (g.online) "online · via ${g.laptop.name}" else "last seen ${lastHere(g.lastSeen)} · via ${g.laptop.name}" } ?: "In a browser"
                         chatId in typing -> "typing…"
                         unpaired -> "Unpaired"
                         heard.containsKey(deviceId) -> "online"
@@ -589,7 +604,7 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
                 // The last way left, offered only when every other has failed: never reached on this Wi-Fi, and not
                 // being tried now. Scanning its code finds it, and it finds this phone from there.
                 val lost = offline[deviceId]?.let { !it.connecting && it.why == io.github.engineerdilnawaz.landrop.core.AwayReason.Elsewhere } == true
-                if (!many && !unpaired && lost) {
+                if (!many && !relayed && !unpaired && lost) {
                     add(Notice(key = "scan", icon = Ico.Scan, title = "Is $name on this Wi-Fi?", body = "Scan its code to connect") { calm(); go.connect() })
                 }
                 if (theyAsk != null) {
@@ -669,7 +684,7 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
                         )
                         is Line.Day -> DayChip(row.at)
                         is Line.Event -> EventChip(row.e, name)
-                        Line.Scope -> if (lounge) LoungeScopeCard() else if (mine) MineScopeCard() else ScopeCard(
+                        Line.Scope -> if (lounge) LoungeScopeCard() else if (mine) MineScopeCard() else if (relayed) RelayScopeCard(name, guest?.laptop?.name) else ScopeCard(
                             name, waiting = asked != null, canAsk = messages.isNotEmpty() && !unpaired, onAsk = askHistory,
                             onStop = { node.paired.stopWaiting(chatId); toaster.show("Stopped waiting for $name") },
                         )
@@ -781,6 +796,8 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
                     focusRequester = composerFocus,
                     onSend = send@{
                         val words = draft.trim()
+                        // Their laptop was unpaired, or no longer names them: there's no way to reach them now.
+                        if (relayed && guest == null) { toaster.show("Can't reach $name now: the laptop they use isn't paired with this phone any more", alert = true); return@send }
                         editing?.let { was ->
                             if (words.isEmpty()) return@send
                             if (words.length > MAX_TEXT_LENGTH) { toaster.show("That's too long for a message", alert = true); return@send }
@@ -841,7 +858,8 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
     }
 
     if (menu) ChatMenuSheet(
-        name = name, pinned = chatId in pinnedChats, unpaired = unpaired, lounge = lounge, many = many,
+        // A guest has no pairing to end and no history to ask for.
+        name = name, pinned = chatId in pinnedChats, unpaired = unpaired, lounge = lounge, many = many || relayed,
         onDismiss = { menu = false },
         onFiles = { go.files(chatId) },
         onAskHistory = askHistory,
@@ -889,13 +907,14 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
             // From the header, Info and Forward are already up there; a swipe's sheet has everything.
             full = swiped != null,
             // In the Lounge anyone may delete anything, for themselves alone; elsewhere only your own go, for both.
-            canRemove = chosen.isNotEmpty() && (lounge || chosen.all { it.senderId == "self" }),
-            forMe = lounge,
+            // With a guest too, for now: their laptop doesn't pass deletes on yet.
+            canRemove = chosen.isNotEmpty() && (lounge || relayed || chosen.all { it.senderId == "self" }),
+            forMe = lounge || relayed,
             self = mine,
             hasText = chosen.any { !it.text.isNullOrEmpty() },
             saveable = toGallery.size + toDownloads.size,
             onSave = { done(); scope.launch { saveMediaToGallery(context, toaster, toGallery, toDownloads) } },
-            canEdit = chosen.size == 1 && chosen[0].let { it.senderId == "self" && !it.text.isNullOrEmpty() && it.attachment == null && !it.deleted } && !unpaired,
+            canEdit = chosen.size == 1 && chosen[0].let { it.senderId == "self" && !it.text.isNullOrEmpty() && it.attachment == null && !it.deleted } && !unpaired && !relayed,
             onEdit = { done(); calm(); replyTo = null; editing = chosen.firstOrNull(); draft = editing?.text.orEmpty() },
             onStopSharing = chosen.singleOrNull()?.takeIf { lounge && it.senderId == "self" && it.attachment?.expiresAt != null && it.attachment.ended.not() }
                 ?.let { m -> { done(); node.lounge.stopSharing(m.id) } },
@@ -952,7 +971,7 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
                 Text(m.senderName, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, color = colors.foreground, textAlign = TextAlign.Center)
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    "Using LANDrop in a browser, on a laptop's Wi-Fi page. This phone can't chat with browsers yet, so talk here in the Lounge for now.",
+                    "Using LANDrop in a browser, on a laptop this phone isn't paired with. Pair with that laptop to chat with them through it, or talk here in the Lounge.",
                     fontSize = 14.5.sp, color = colors.muted, textAlign = TextAlign.Center,
                 )
                 Spacer(Modifier.height(20.dp))
@@ -1013,19 +1032,22 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
             when {
                 mine && target.size == 1 -> "Delete this message?"
                 mine -> "Delete ${target.size} messages?"
-                lounge && target.size == 1 -> "Delete this message for you?"
-                lounge -> "Delete ${target.size} messages for you?"
+                (lounge || relayed) && target.size == 1 -> "Delete this message for you?"
+                lounge || relayed -> "Delete ${target.size} messages for you?"
                 target.size == 1 -> "Remove this message for everyone?"
                 else -> "Remove ${target.size} messages for everyone?"
             },
             if (mine) "It's gone from this phone. This can't be undone."
             else if (lounge) "The Lounge belongs to everyone on the Wi-Fi: they keep their copy. This can't be undone."
+            else if (relayed) "$name keeps their copy. This can't be undone."
             else "They disappear from every device in this chat. This can't be undone.",
-            if (lounge || mine) "Delete" else "Remove",
+            if (lounge || mine || relayed) "Delete" else "Remove",
             onDismiss = { ask = null },
         ) {
             val ids = folded.expand(target)
-            if (lounge) node.lounge.forget(ids) else for (id in ids) node.paired.deleteForBoth(id)
+            if (lounge) node.lounge.forget(ids)
+            else if (relayed) node.scope.launch { ids.forEach(node.store::forgetMessage) }
+            else for (id in ids) node.paired.deleteForBoth(id)
             done()
         }
         null -> {}

@@ -123,7 +123,7 @@ fun App(app: LanDropApp, route: MutableState<String?>) {
     val incoming = views.values.filter { it.stage == PairView.Stage.Incoming }
     val asks by node.paired.asks.collectAsStateWithLifecycle()
     go.alerts = incoming.size + asks.size
-    val unread = query(node, 0) { node.store.paired().sumOf { node.store.unread(pairChatId(it.id)) } }
+    val unread = query(node, 0) { (node.store.paired().map { pairChatId(it.id) } + node.store.relayChats()).sumOf { node.store.unread(it) } }
 
     // What this phone copies is noted for the Clipboard tab: on coming to the front, and while open.
     val context = androidx.compose.ui.platform.LocalContext.current
