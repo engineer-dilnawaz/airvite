@@ -313,6 +313,8 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
     var pdfUri by remember { mutableStateOf<String?>(null) }
     // A text, code, table or zip file open over the chat: its name, where it is, and how it's shown.
     var preview by remember { mutableStateOf<Triple<String, String, Preview>?>(null) }
+    /** Off while it shows a picked file, which is on this phone already. */
+    var previewSaves by remember { mutableStateOf(true) }
     var folder by remember { mutableStateOf<Attach.Folder?>(null) }
     var audio by remember { mutableStateOf<Pair<Message, Attach.Audio>?>(null) }
     // The keyboard comes up only when you tap the message box or the search field, never by itself.
@@ -447,6 +449,10 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
             else toaster.show("Couldn't copy that picture", alert = true)
         }
     }
+    /** A picked file LANDrop can show, shown as a received one would be, but with no Save: it's on this phone already. */
+    fun previewPicked(p: Picked, kind: Preview) {
+        if (kind == Preview.Pdf) { pdf = p.name; pdfUri = p.uri } else { preview = Triple(p.name, p.uri, kind); previewSaves = false }
+    }
     fun openAttachment(m: Message, a: Attach) {
         // A Lounge file on its sender's LANDrop: asking for it fetches it, now or once they're back.
         if (a is Attach.File && a.state == FileState.Remote) { if (a.download) node.lounge.want(m.id); return }
@@ -459,7 +465,7 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
             is Attach.File -> when (val kind = previewOf(a.name)) {
                 Preview.Pdf -> if (a.uri != null) { pdf = a.name; pdfUri = a.uri } else notYet()
                 null -> save(a)
-                else -> if (a.uri != null) preview = Triple(a.name, a.uri, kind) else notYet()
+                else -> if (a.uri != null) { preview = Triple(a.name, a.uri, kind); previewSaves = true } else notYet()
             }
             else -> Unit
         }
@@ -738,7 +744,7 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
                     picked = tray,
                     onRemovePicked = { i -> tray = tray.filterIndexed { j, _ -> j != i } },
                     onClearPicked = { tray = emptyList() },
-                    onOpenPicked = { i -> openPicked(context, tray, i, onFail = { toaster.show(it, alert = true) }) { trayViewing = i } },
+                    onOpenPicked = { i -> openPicked(context, tray, i, onFail = { toaster.show(it, alert = true) }, preview = ::previewPicked) { trayViewing = i } },
                     onViewAllPicked = { trayAll = true },
                     expiry = if (lounge) (loungeUntil ?: (System.currentTimeMillis() + LOUNGE_FILE_DEFAULT_MS)) to { t: Long -> loungeUntil = t } else null,
                     paste = offer.takeIf { composerFocused },
@@ -909,7 +915,7 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
         done()
     }
     trayViewing?.let { if (it < tray.size) PickedViewer(tray, it) { trayViewing = null } }
-    if (trayAll && tray.isNotEmpty()) PickedGrid(tray, onRemove = { gone -> tray = tray.filterIndexed { i, _ -> i !in gone } }, onAdd = { pickers.gallery() }) { trayAll = false }
+    if (trayAll && tray.isNotEmpty()) PickedGrid(tray, onRemove = { gone -> tray = tray.filterIndexed { i, _ -> i !in gone } }, onAdd = { pickers.gallery() }, onPreview = ::previewPicked) { trayAll = false }
     if (attach) AttachSheet(name, onDismiss = { attach = false }) { what ->
         when (what) {
             "Photos & videos" -> pickers.gallery()
@@ -931,7 +937,10 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
         }
     }
     snippet?.let { SnippetViewer(it) { snippet = null } }
-    preview?.let { (n, u, k) -> FilePreview(n, u, k, onSave = { scope.launch { if (saveToDownloads(context, u, n)) toaster.show("Saved $n to Downloads") else toaster.show("Couldn't save $n", alert = true) } }) { preview = null } }
+    preview?.let { (n, u, k) ->
+        val save = { scope.launch { if (saveToDownloads(context, u, n)) toaster.show("Saved $n to Downloads") else toaster.show("Couldn't save $n", alert = true) }; Unit }
+        FilePreview(n, u, k, onSave = save.takeIf { previewSaves }) { preview = null }
+    }
     album?.let { (from, items, files) ->
         AlbumGrid(
             from, items, files,

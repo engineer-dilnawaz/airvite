@@ -131,7 +131,7 @@ suspend fun saveToGallery(context: Context, uri: String, name: String, video: Bo
 
 /** A text, code, table or zip file, open full screen over the chat. Its save button puts a copy in Downloads. */
 @Composable
-fun FilePreview(name: String, uri: String, kind: Preview, onSave: () -> Unit, onDismiss: () -> Unit) {
+fun FilePreview(name: String, uri: String, kind: Preview, onSave: (() -> Unit)?, onDismiss: () -> Unit) {
     BackHandler(onBack = onDismiss)
     val context = LocalContext.current
     // Read off the main thread; a big text file shows its first megabyte.
@@ -157,7 +157,7 @@ fun FilePreview(name: String, uri: String, kind: Preview, onSave: () -> Unit, on
                 if (l == Failed) Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Text("This file couldn't be read here", fontSize = 15.sp, color = colors.muted)
                     Spacer(Modifier.height(16.dp))
-                    FilledAction("Save to Downloads", onClick = onSave)
+                    if (onSave != null) FilledAction("Save to Downloads", onClick = onSave)
                 } else CircularProgressIndicator(Modifier.size(28.dp), color = colors.accent, strokeWidth = 2.5.dp)
             }
         }
@@ -166,8 +166,9 @@ fun FilePreview(name: String, uri: String, kind: Preview, onSave: () -> Unit, on
 
 private object Failed
 
+/** Nothing for a file that's only picked to send: it's on this phone already. */
 @Composable
-private fun SaveButton(onSave: () -> Unit) = IconButton(onClick = onSave) { Icon(Ico.Save, "Save to Downloads", Modifier.size(22.dp), tint = colors.muted) }
+private fun SaveButton(onSave: (() -> Unit)?) { if (onSave != null) IconButton(onClick = onSave) { Icon(Ico.Save, "Save to Downloads", Modifier.size(22.dp), tint = colors.muted) } }
 
 private const val MAX_TEXT = 1_000_000
 
@@ -274,7 +275,7 @@ private fun parseTable(text: String, sep: Char): Table {
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun TableView(name: String, t: Table, onSave: () -> Unit, onDismiss: () -> Unit) {
+private fun TableView(name: String, t: Table, onSave: (() -> Unit)?, onDismiss: () -> Unit) {
     val columns = maxOf(t.head.size, t.rows.maxOfOrNull { it.size } ?: 0)
     // Each column as wide as its longest cell (in the first rows), within limits; the row number leads.
     val widths = remember(t) {
@@ -340,7 +341,7 @@ private class ZipItem(val path: String, val folder: Boolean, val size: Long, val
  * (back comes out of it); a text or code file inside opens in the viewer, without unpacking the rest.
  */
 @Composable
-private fun ZipView(name: String, uri: String, items: List<ZipItem>, onSave: () -> Unit, onDismiss: () -> Unit) {
+private fun ZipView(name: String, uri: String, items: List<ZipItem>, onSave: (() -> Unit)?, onDismiss: () -> Unit) {
     val context = LocalContext.current
     val toaster = LocalToaster.current
     val scope = androidx.compose.runtime.rememberCoroutineScope()

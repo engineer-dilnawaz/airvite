@@ -271,10 +271,18 @@ private fun PickedCard(p: Picked, onOpen: () -> Unit, onRemove: () -> Unit) {
     }
 }
 
-/** Opens picked item `i`: a photo or video in [PickedViewer] (through `view`), anything else in the app for its kind. */
-fun openPicked(context: Context, items: List<Picked>, i: Int, onFail: (String) -> Unit, view: () -> Unit) {
+/**
+ * Opens picked item `i`: a photo or video in [PickedViewer] (through `view`), what LANDrop can show (text, PDF, tables, zips)
+ * through `preview`, anything else in the app for its kind.
+ */
+fun openPicked(context: Context, items: List<Picked>, i: Int, onFail: (String) -> Unit, preview: (Picked, Preview) -> Unit, view: () -> Unit) {
     val p = items.getOrNull(i) ?: return
-    if (p.picture) view() else openOutside(context, p.uri, p.mime, onFail)
+    val kind = previewOf(p.name)
+    when {
+        p.picture -> view()
+        kind != null && p.folderFiles == null -> preview(p, kind)
+        else -> openOutside(context, p.uri, p.mime, onFail)
+    }
 }
 
 /** The picked photos and videos full screen, from picked item `at`, swiping through the others; no Save, they're on this phone. */
@@ -289,18 +297,18 @@ fun PickedViewer(items: List<Picked>, at: Int, onDismiss: () -> Unit) {
 }
 
 /**
- * Everything picked, full screen, three across: a tap opens one (photos and videos full screen, files in their own app), Add more
+ * Everything picked, full screen, three across: a tap opens one (photos, videos and what LANDrop can show here, else in its own app), Add more
  * opens the photo picker, and Select (or press and hold one) marks some to remove, All marking them all and Cancel none.
  */
 @Composable
-fun PickedGrid(items: List<Picked>, onRemove: (Set<Int>) -> Unit, onAdd: () -> Unit, onDismiss: () -> Unit) {
+fun PickedGrid(items: List<Picked>, onRemove: (Set<Int>) -> Unit, onAdd: () -> Unit, onPreview: (Picked, Preview) -> Unit, onDismiss: () -> Unit) {
     val context = LocalContext.current
     val toaster = LocalToaster.current
     var picked by remember { mutableStateOf<Set<Int>?>(null) }
     var viewing by remember { mutableStateOf<Int?>(null) }
     BackHandler { if (picked != null) picked = null else onDismiss() }
     fun toggle(i: Int) { picked = picked.orEmpty().let { if (i in it) it - i else it + i } }
-    fun open(i: Int) = openPicked(context, items, i, onFail = { toaster.show(it, alert = true) }) { viewing = i }
+    fun open(i: Int) = openPicked(context, items, i, onFail = { toaster.show(it, alert = true) }, preview = onPreview) { viewing = i }
     Box(Modifier.fillMaxSize()) {
     Column(Modifier.fillMaxSize().background(colors.panel).clickable(enabled = false) {}) {
         val p = picked
