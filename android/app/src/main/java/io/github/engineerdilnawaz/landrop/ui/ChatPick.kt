@@ -6,6 +6,15 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.provider.DocumentsContract
 import android.provider.OpenableColumns
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.runtime.LaunchedEffect
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -160,12 +169,24 @@ private fun describeFolder(context: Context, tree: Uri): Picked? = runCatching {
     Picked(tree.toString(), name, size, DocumentsContract.Document.MIME_TYPE_DIR, folderFiles = files)
 }.getOrNull()
 
+/** How many cards a long tray shows before View all. */
+private const val TRAY_SHOWN = 3
+
 /**
  * What's picked, inside the composer above the words, as the laptop's tray: how many and how big, Clear all, and one small card each that
- * scrolls sideways, each with its own ✕, then Add more, since the photo picker takes only so many at a time.
+ * scrolls sideways, each with its own ✕. A long one shows its first few, then View all, where more are added and some removed; the row
+ * sits at its end so View all is in reach at once.
  */
 @Composable
-fun PickedTray(items: List<Picked>, onRemove: (Int) -> Unit, onClear: () -> Unit, onAdd: () -> Unit, expiry: Pair<Long, (Long) -> Unit>? = null) {
+fun PickedTray(
+    items: List<Picked>, onRemove: (Int) -> Unit, onClear: () -> Unit, onOpen: (Int) -> Unit, onViewAll: () -> Unit,
+    expiry: Pair<Long, (Long) -> Unit>? = null,
+) {
+    val shown = if (items.size > TRAY_SHOWN + 1) items.take(TRAY_SHOWN) else items
+    val row = rememberLazyListState()
+    // Every card, and View all when there is one.
+    val cards = shown.size + (if (shown.size < items.size) 1 else 0)
+    LaunchedEffect(items.size) { row.animateScrollToItem(cards - 1) }
     Column(Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 2.dp)) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(
@@ -179,47 +200,64 @@ fun PickedTray(items: List<Picked>, onRemove: (Int) -> Unit, onClear: () -> Unit
             )
         }
         Spacer(Modifier.size(8.dp))
-        LazyRow(contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            itemsIndexed(items, key = { i, p -> "${p.uri}#$i" }) { i, p -> PickedCard(p) { onRemove(i) } }
-            item(key = "add") { AddMoreCard(onAdd) }
+        LazyRow(state = row, contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            itemsIndexed(shown, key = { i, p -> "${p.uri}#$i" }) { i, p -> PickedCard(p, onOpen = { onOpen(i) }) { onRemove(i) } }
+            // The next one shows through, darkened under how many more there are.
+            if (shown.size < items.size) item(key = "all") {
+                TrayCard("View all", onViewAll) {
+                    PickedFace(items[shown.size], Modifier.fillMaxSize())
+                    Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.6f)), contentAlignment = Alignment.Center) {
+                        Text("+${items.size - shown.size}", fontSize = 18.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** A card at the tray's end that does something rather than standing for a file: View all. */
+@Composable
+private fun TrayCard(label: String, onClick: () -> Unit, face: @Composable () -> Unit) {
+    Column(Modifier.width(76.dp)) {
+        Box(
+            Modifier.size(76.dp).clip(Squircle(14.dp)).background(if (colors.dark) colors.panel else colors.field).clickable(onClick = onClick),
+            contentAlignment = Alignment.Center,
+        ) { face() }
+        Spacer(Modifier.size(4.dp))
+        Text(label, fontSize = 11.5.sp, color = colors.muted, maxLines = 1)
+    }
+}
+
+/** A picked file's face, filling its box: the picture itself, or its kind. */
+@Composable
+private fun PickedFace(p: Picked, modifier: Modifier) {
+    Box(modifier.background(if (colors.dark) colors.panel else colors.field)) {
+        when {
+            p.picture -> {
+                rememberThumbnail(p.uri, 256)?.let {
+                    androidx.compose.foundation.Image(it, null, Modifier.matchParentSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+                }
+                if (p.video) Badge(clock(p.seconds), Modifier.align(Alignment.BottomStart).padding(4.dp))
+            }
+            p.folderFiles != null -> Box(Modifier.align(Alignment.Center).size(40.dp).clip(Squircle(11.dp)).background(Color(0xFFF59E0B)), contentAlignment = Alignment.Center) {
+                Icon(Ico.Folder, null, Modifier.size(20.dp), tint = Color.White)
+            }
+            else -> {
+                val ext = p.name.substringAfterLast('.', "").uppercase().take(4).ifEmpty { "FILE" }
+                Box(Modifier.align(Alignment.Center).size(40.dp).clip(Squircle(11.dp)).background(extColour(ext)), contentAlignment = Alignment.Center) {
+                    if (p.audio) Icon(Ico.Sound, null, Modifier.size(20.dp), tint = Color.White)
+                    else Text(ext, fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                }
+            }
         }
     }
 }
 
 @Composable
-private fun AddMoreCard(onClick: () -> Unit) {
+private fun PickedCard(p: Picked, onOpen: () -> Unit, onRemove: () -> Unit) {
     Column(Modifier.width(76.dp)) {
-        Box(
-            Modifier.size(76.dp).clip(Squircle(14.dp)).background(if (colors.dark) colors.panel else colors.field).clickable(onClick = onClick),
-            contentAlignment = Alignment.Center,
-        ) { Icon(Ico.Add, null, Modifier.size(24.dp), tint = colors.muted) }
-        Spacer(Modifier.size(4.dp))
-        Text("Add more", fontSize = 11.5.sp, color = colors.muted, maxLines = 1)
-    }
-}
-
-@Composable
-private fun PickedCard(p: Picked, onRemove: () -> Unit) {
-    Column(Modifier.width(76.dp)) {
-        Box(Modifier.size(76.dp).clip(Squircle(14.dp)).background(if (colors.dark) colors.panel else colors.field)) {
-            when {
-                p.picture -> {
-                    rememberThumbnail(p.uri, 256)?.let {
-                        androidx.compose.foundation.Image(it, null, Modifier.size(76.dp), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
-                    }
-                    if (p.video) Badge(clock(p.seconds), Modifier.align(Alignment.BottomStart).padding(4.dp))
-                }
-                p.folderFiles != null -> Box(Modifier.align(Alignment.Center).size(40.dp).clip(Squircle(11.dp)).background(Color(0xFFF59E0B)), contentAlignment = Alignment.Center) {
-                    Icon(Ico.Folder, null, Modifier.size(20.dp), tint = Color.White)
-                }
-                else -> {
-                    val ext = p.name.substringAfterLast('.', "").uppercase().take(4).ifEmpty { "FILE" }
-                    Box(Modifier.align(Alignment.Center).size(40.dp).clip(Squircle(11.dp)).background(extColour(ext)), contentAlignment = Alignment.Center) {
-                        if (p.audio) Icon(Ico.Sound, null, Modifier.size(20.dp), tint = Color.White)
-                        else Text(ext, fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color.White)
-                    }
-                }
-            }
+        Box(Modifier.size(76.dp).clip(Squircle(14.dp)).clickable(onClick = onOpen)) {
+            PickedFace(p, Modifier.matchParentSize())
             Box(
                 Modifier.align(Alignment.TopEnd).padding(4.dp).size(22.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.55f)).clickable(onClick = onRemove),
                 contentAlignment = Alignment.Center,
@@ -230,6 +268,97 @@ private fun PickedCard(p: Picked, onRemove: () -> Unit) {
             p.name,
             fontSize = 11.5.sp, color = colors.muted, maxLines = 1, overflow = TextOverflow.Ellipsis,
         )
+    }
+}
+
+/** Opens picked item `i`: a photo or video in [PickedViewer] (through `view`), anything else in the app for its kind. */
+fun openPicked(context: Context, items: List<Picked>, i: Int, onFail: (String) -> Unit, view: () -> Unit) {
+    val p = items.getOrNull(i) ?: return
+    if (p.picture) view() else openOutside(context, p.uri, p.mime, onFail)
+}
+
+/** The picked photos and videos full screen, from picked item `at`, swiping through the others; no Save, they're on this phone. */
+@Composable
+fun PickedViewer(items: List<Picked>, at: Int, onDismiss: () -> Unit) {
+    val now = remember { System.currentTimeMillis() }
+    val media = remember(items) { items.withIndex().filter { it.value.picture } }
+    MediaViewer(
+        media.map { (i, p) -> MediaItem("${p.uri}#$i", p.uri.hashCode(), p.ratio, if (p.video) p.seconds else null, p.mime == "image/gif", "You", now, p.name, p.uri) },
+        media.indexOfFirst { it.index == at }.coerceAtLeast(0), canSave = false, onDismiss = onDismiss,
+    )
+}
+
+/**
+ * Everything picked, full screen, three across: a tap opens one (photos and videos full screen, files in their own app), Add more
+ * opens the photo picker, and Select (or press and hold one) marks some to remove, All marking them all and Cancel none.
+ */
+@Composable
+fun PickedGrid(items: List<Picked>, onRemove: (Set<Int>) -> Unit, onAdd: () -> Unit, onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    val toaster = LocalToaster.current
+    var picked by remember { mutableStateOf<Set<Int>?>(null) }
+    var viewing by remember { mutableStateOf<Int?>(null) }
+    BackHandler { if (picked != null) picked = null else onDismiss() }
+    fun toggle(i: Int) { picked = picked.orEmpty().let { if (i in it) it - i else it + i } }
+    fun open(i: Int) = openPicked(context, items, i, onFail = { toaster.show(it, alert = true) }) { viewing = i }
+    Box(Modifier.fillMaxSize()) {
+    Column(Modifier.fillMaxSize().background(colors.panel).clickable(enabled = false) {}) {
+        val p = picked
+        if (p != null) {
+            Header(if (p.isEmpty()) "Select items" else "${p.size} selected") {
+                // Marked while every item is; unmarking any one clears it.
+                val all = p.size == items.size
+                Row(
+                    Modifier.clip(Pill).clickable { picked = if (all) emptySet() else items.indices.toSet() }.padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    PickMark(all)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Select all", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = colors.foreground)
+                }
+                Text(
+                    "Cancel", Modifier.clip(Pill).clickable { picked = null }.padding(horizontal = 12.dp, vertical = 8.dp),
+                    fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = colors.foreground,
+                )
+            }
+        } else {
+            Header("Attached", subtitle = "${items.size} ${if (items.size == 1) "item" else "items"} · ${bytes(items.sumOf { it.size })}", back = onDismiss) {
+                Text(
+                    "Select", Modifier.clip(Pill).clickable { picked = emptySet() }.padding(horizontal = 12.dp, vertical = 8.dp),
+                    fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = colors.foreground,
+                )
+            }
+        }
+        LazyVerticalGrid(
+            GridCells.Fixed(3), Modifier.weight(1f).fillMaxWidth(),
+            contentPadding = PaddingValues(2.dp),
+            horizontalArrangement = Arrangement.spacedBy(2.dp), verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            items(items.size, key = { "${items[it].uri}#$it" }) { i ->
+                val on = p?.contains(i) == true
+                Box(Modifier.aspectRatio(1f).combinedClickable(onLongClick = { if (picked == null) picked = setOf(i) else toggle(i) }) { if (picked != null) toggle(i) else open(i) }) {
+                    PickedFace(items[i], Modifier.matchParentSize())
+                    if (!items[i].picture) Text(
+                        items[i].name, Modifier.align(Alignment.BottomCenter).padding(6.dp),
+                        fontSize = 11.5.sp, color = colors.muted, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    )
+                    if (p != null) PickMark(on, Modifier.align(Alignment.TopEnd).padding(6.dp))
+                }
+            }
+        }
+        Row(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp, vertical = 10.dp), horizontalArrangement = Arrangement.Center) {
+            if (p == null) Text(
+                "Add more", Modifier.clip(Pill).background(colors.accentFill).clickable(onClick = onAdd).padding(horizontal = 22.dp, vertical = 11.dp),
+                fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Color.White,
+            ) else Text(
+                if (p.isEmpty()) "Remove" else "Remove ${p.size}",
+                Modifier.clip(Pill).background(colors.danger.copy(alpha = 0.1f))
+                    .clickable(enabled = p.isNotEmpty()) { onRemove(p); picked = null }.padding(horizontal = 22.dp, vertical = 11.dp),
+                fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = colors.danger.copy(alpha = if (p.isNotEmpty()) 1f else 0.4f),
+            )
+        }
+    }
+    viewing?.let { PickedViewer(items, it) { viewing = null } }
     }
 }
 

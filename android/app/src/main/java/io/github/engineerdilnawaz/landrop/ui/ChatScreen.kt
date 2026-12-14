@@ -289,6 +289,11 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
     // Picked to send, shown over the composer until sent or removed.
     var tray by remember(chatId) { mutableStateOf(listOf<Picked>()) }
     val pickers = rememberPickers(onPicked = { tray = tray + it }, onFail = { toaster.show(it, alert = true) })
+    /** Everything picked, full screen, from the tray's View all; it closes once nothing's left. */
+    var trayAll by remember(chatId) { mutableStateOf(false) }
+    /** The picked item shown full screen from the tray. */
+    var trayViewing by remember(chatId) { mutableStateOf<Int?>(null) }
+    LaunchedEffect(tray.isEmpty()) { if (tray.isEmpty()) trayAll = false }
     fun pasteOffer() {
         val clip = system?.primaryClip ?: return
         pastedAt = system.primaryClipDescription?.timestamp ?: 0L
@@ -733,6 +738,8 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
                     picked = tray,
                     onRemovePicked = { i -> tray = tray.filterIndexed { j, _ -> j != i } },
                     onClearPicked = { tray = emptyList() },
+                    onOpenPicked = { i -> openPicked(context, tray, i, onFail = { toaster.show(it, alert = true) }) { trayViewing = i } },
+                    onViewAllPicked = { trayAll = true },
                     expiry = if (lounge) (loungeUntil ?: (System.currentTimeMillis() + LOUNGE_FILE_DEFAULT_MS)) to { t: Long -> loungeUntil = t } else null,
                     paste = offer.takeIf { composerFocused },
                     pasteUri = offerUri,
@@ -901,6 +908,8 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
         toaster.show(if (chosen.size == 1) "Forwarded to ${to.name}" else "Forwarded ${chosen.size} messages to ${to.name}", action = "Open") { go.chat(toChat) }
         done()
     }
+    trayViewing?.let { if (it < tray.size) PickedViewer(tray, it) { trayViewing = null } }
+    if (trayAll && tray.isNotEmpty()) PickedGrid(tray, onRemove = { gone -> tray = tray.filterIndexed { i, _ -> i !in gone } }, onAdd = { pickers.gallery() }) { trayAll = false }
     if (attach) AttachSheet(name, onDismiss = { attach = false }) { what ->
         when (what) {
             "Photos & videos" -> pickers.gallery()
@@ -1107,7 +1116,7 @@ internal fun TypingBubble(draft: String?, start: androidx.compose.ui.unit.Dp = 5
 @Composable
 private fun Composer(
     voice: VoiceState?,
-    draft: String, picked: List<Picked>, onRemovePicked: (Int) -> Unit, onClearPicked: () -> Unit, expiry: Pair<Long, (Long) -> Unit>?,
+    draft: String, picked: List<Picked>, onRemovePicked: (Int) -> Unit, onClearPicked: () -> Unit, onOpenPicked: (Int) -> Unit, onViewAllPicked: () -> Unit, expiry: Pair<Long, (Long) -> Unit>?,
     paste: String?, pasteUri: String?, onPaste: () -> Unit, onImages: (List<android.net.Uri>) -> Unit, onSkipPaste: () -> Unit, onFocus: (Boolean) -> Unit,
     onDraft: (String) -> Unit, replyTo: Message?, editing: Boolean, replyPreview: String, onCancelReply: () -> Unit, onAttach: () -> Unit, focusRequester: FocusRequester, onSend: () -> Unit) {
     val canSend = draft.isNotBlank() || picked.isNotEmpty()
@@ -1167,7 +1176,7 @@ private fun Composer(
                 IconButton(onClick = onCancelReply, Modifier.align(Alignment.TopEnd).size(36.dp)) { Icon(Ico.Close, if (editing) "Cancel edit" else "Cancel reply", Modifier.size(18.dp), tint = colors.muted) }
             }
         }
-        if (picked.isNotEmpty()) PickedTray(picked, onRemove = onRemovePicked, onClear = onClearPicked, onAdd = onAttach, expiry = expiry)
+        if (picked.isNotEmpty()) PickedTray(picked, onRemove = onRemovePicked, onClear = onClearPicked, onOpen = onOpenPicked, onViewAll = onViewAllPicked, expiry = expiry)
         Row(Modifier.fillMaxWidth().padding(6.dp), verticalAlignment = Alignment.Bottom) {
             if (voice != null && (voice.phase != VoicePhase.Idle || voice.binning)) RecordingBar(voice, Modifier.weight(1f)) else {
             Box(Modifier.size(44.dp).clip(CircleShape).clickable(onClick = onAttach), contentAlignment = Alignment.Center) {

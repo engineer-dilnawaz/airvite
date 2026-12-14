@@ -105,7 +105,12 @@ private fun LightStatusIcons() {
  * pinch or double-tap to zoom, drag down to close. A video's full screen hides the rest on black.
  */
 @Composable
-fun MediaViewer(items: List<MediaItem>, start: Int, onCopied: (key: String) -> Unit = {}, onDismiss: () -> Unit) {
+fun MediaViewer(
+    items: List<MediaItem>, start: Int, onCopied: (key: String) -> Unit = {},
+    /** Off for what's only picked to send: it's on this phone already. */
+    canSave: Boolean = true,
+    onDismiss: () -> Unit,
+) {
     BackHandler(onBack = onDismiss)
     LightStatusIcons()
     val pager = rememberPagerState(initialPage = start.coerceIn(0, (items.size - 1).coerceAtLeast(0))) { items.size }
@@ -139,7 +144,7 @@ fun MediaViewer(items: List<MediaItem>, start: Int, onCopied: (key: String) -> U
                         else toaster.show("Couldn't copy that picture", alert = true)
                     }
                 }) { Icon(Ico.Copy, "Copy picture", Modifier.size(22.dp), tint = StageInk) }
-                if (current?.uri != null) IconButton(onClick = { scope.launch { saveMediaToGallery(context, toaster, listOf(current)) } }) {
+                if (canSave && current?.uri != null) IconButton(onClick = { scope.launch { saveMediaToGallery(context, toaster, listOf(current)) } }) {
                     Icon(Ico.Save, "Save to Gallery", Modifier.size(22.dp), tint = StageInk)
                 }
             }
