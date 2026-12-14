@@ -313,8 +313,8 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
     var pdfUri by remember { mutableStateOf<String?>(null) }
     // A text, code, table or zip file open over the chat: its name, where it is, and how it's shown.
     var preview by remember { mutableStateOf<Triple<String, String, Preview>?>(null) }
-    /** Off while it shows a picked file, which is on this phone already. */
-    var previewSaves by remember { mutableStateOf(true) }
+    /** The file shown is only picked to send: it's on this phone already, so no Save or Share. */
+    var previewingPicked by remember { mutableStateOf(false) }
     var folder by remember { mutableStateOf<Attach.Folder?>(null) }
     var audio by remember { mutableStateOf<Pair<Message, Attach.Audio>?>(null) }
     // The keyboard comes up only when you tap the message box or the search field, never by itself.
@@ -451,7 +451,8 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
     }
     /** A picked file LANDrop can show, shown as a received one would be, but with no Save: it's on this phone already. */
     fun previewPicked(p: Picked, kind: Preview) {
-        if (kind == Preview.Pdf) { pdf = p.name; pdfUri = p.uri } else { preview = Triple(p.name, p.uri, kind); previewSaves = false }
+        previewingPicked = true
+        if (kind == Preview.Pdf) { pdf = p.name; pdfUri = p.uri } else preview = Triple(p.name, p.uri, kind)
     }
     fun openAttachment(m: Message, a: Attach) {
         // A Lounge file on its sender's LANDrop: asking for it fetches it, now or once they're back.
@@ -463,9 +464,9 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
             is Attach.Folder -> if (a.uri != null) folder = a
             // What LANDrop can show opens here; anything else goes to Downloads.
             is Attach.File -> when (val kind = previewOf(a.name)) {
-                Preview.Pdf -> if (a.uri != null) { pdf = a.name; pdfUri = a.uri } else notYet()
+                Preview.Pdf -> if (a.uri != null) { previewingPicked = false; pdf = a.name; pdfUri = a.uri } else notYet()
                 null -> save(a)
-                else -> if (a.uri != null) { preview = Triple(a.name, a.uri, kind); previewSaves = true } else notYet()
+                else -> if (a.uri != null) { previewingPicked = false; preview = Triple(a.name, a.uri, kind) } else notYet()
             }
             else -> Unit
         }
@@ -939,7 +940,7 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
     snippet?.let { SnippetViewer(it) { snippet = null } }
     preview?.let { (n, u, k) ->
         val save = { scope.launch { if (saveToDownloads(context, u, n)) toaster.show("Saved $n to Downloads") else toaster.show("Couldn't save $n", alert = true) }; Unit }
-        FilePreview(n, u, k, onSave = save.takeIf { previewSaves }) { preview = null }
+        FilePreview(n, u, k, onSave = save.takeIf { !previewingPicked }) { preview = null }
     }
     album?.let { (from, items, files) ->
         AlbumGrid(
@@ -957,7 +958,7 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
     pdf?.let { name ->
         val context = androidx.compose.ui.platform.LocalContext.current
         val file by produceState<java.io.File?>(null, name, pdfUri) { value = pdfUri?.let { runCatching { cacheCopy(context, it, name) }.getOrNull() } }
-        PdfReader(name, file, soon) { pdf = null }
+        PdfReader(name, file, soon, canShare = !previewingPicked) { pdf = null }
     }
     media?.let { (items, start) ->
         MediaViewer(items, start, onCopied = { key -> stored.lastOrNull { it.id == key }?.let { node.paired.copied(it) } }) { media = null }

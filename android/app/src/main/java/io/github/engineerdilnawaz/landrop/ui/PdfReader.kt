@@ -91,7 +91,12 @@ private class Pdf(file: File) {
  * pinch or double-tap to zoom. `file` null shows it opening.
  */
 @Composable
-fun PdfReader(name: String, file: File?, onSoon: (String) -> Unit, onDismiss: () -> Unit) {
+fun PdfReader(
+    name: String, file: File?, onSoon: (String) -> Unit,
+    /** Off for a file that's only picked to send. */
+    canShare: Boolean = true,
+    onDismiss: () -> Unit,
+) {
     BackHandler(onBack = onDismiss)
     val pdf = remember(file) { file?.let { runCatching { Pdf(it) }.getOrNull() } }
     DisposableEffect(pdf) { onDispose { pdf?.close() } }
@@ -115,7 +120,7 @@ fun PdfReader(name: String, file: File?, onSoon: (String) -> Unit, onDismiss: ()
 
     Column(Modifier.fillMaxSize().background(colors.panel).clickable(enabled = false) {}) {
         Header(name, subtitle = pdf?.let { if (it.count == 1) "1 page" else "${it.count} pages" } ?: if (file == null) "Opening…" else "Couldn't open it", back = onDismiss) {
-            IconButton(onClick = { onSoon("Sharing files") }) { Icon(Ico.Share, "Share", Modifier.size(22.dp), tint = colors.muted) }
+            if (canShare) IconButton(onClick = { onSoon("Sharing files") }) { Icon(Ico.Share, "Share", Modifier.size(22.dp), tint = colors.muted) }
         }
         Box(Modifier.fillMaxSize().background(colors.field)) {
             when {
