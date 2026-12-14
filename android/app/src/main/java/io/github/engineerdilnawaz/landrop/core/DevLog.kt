@@ -12,15 +12,11 @@ import android.util.Base64
 import android.util.Log
 import io.github.engineerdilnawaz.landrop.BuildConfig
 import io.ktor.client.plugins.timeout
-import io.ktor.client.request.header
-import io.ktor.client.request.request
+import io.ktor.client.request.get
+import io.ktor.client.request.post
 import io.ktor.client.request.setBody
 import io.ktor.client.statement.bodyAsText
 import io.ktor.client.statement.readRawBytes
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.coroutineScope
-import io.ktor.http.HttpMethod
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -29,11 +25,8 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonElement
-import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.put
@@ -48,11 +41,8 @@ import java.util.UUID
 private const val TAG = "LANDropDev"
 /** A screenshot name that's a path in the repo rather than a file on this phone. */
 const val REMOTE = "repo:"
-private const val GITHUB_API = "https://api.github.com"
-/** Where issues go unless Settings says otherwise: LANDrop's own repo, which is public. */
-const val DEV_REPO = "engineer-dilnawaz/landrop"
-/** Issues live on their own branch: never on the one a push to releases, and out of the code's way. */
-private const val BRANCH = "dev-issues"
+/** The website's function that commits issues to GitHub: it holds the token, so phones need none. */
+private const val ISSUES_URL = "https://landdrop.vercel.app/api/devissue"
 /** How much log each issue keeps: the end of it, where the trouble is. */
 private const val LOG_KEEP = 400_000
 
@@ -96,19 +86,15 @@ object DevLog {
     /** Every issue in the repo, from every phone, as last read. */
     private val _shared = MutableStateFlow<List<DevIssue>>(emptyList())
     val shared: StateFlow<List<DevIssue>> = _shared
-    /** The repo's web address for a folder, to open it on GitHub. */
-    fun webLink(folder: String): String? = github().first?.trim()?.takeIf { it.isNotEmpty() }?.let { "https://github.com/$it/tree/$BRANCH/$folder" }
-    private fun hub(): GitHub? = github().let { (r, t) -> if (r.isNullOrBlank() || t.isNullOrBlank()) null else GitHub(r.trim(), t.trim()) }
-    /** The repo ("owner/name") and token from Settings → Developer mode. */
-    private var github: () -> Pair<String?, String?> = { null to null }
+    /** A folder's web address on GitHub: LANDrop's repo, on the branch kept for issues. */
+    fun webLink(folder: String) = "https://github.com/engineer-dilnawaz/landrop/tree/dev-issues/$folder"
 
     private val issuesFile get() = File(dir, "issues.json")
     fun shot(name: String) = File(dir, "shots/$name")
     private fun logOf(id: String) = File(dir, "logs/$id.log")
 
     @Synchronized
-    fun start(context: Context, store: Store) {
-        github = { (store.setting("dev_repo")?.takeIf { it.isNotBlank() } ?: DEV_REPO) to store.setting("dev_token") }
+    fun start(context: Context) {
         dir = File(context.filesDir, "devlog").apply { mkdirs() }
         if (_on.value) return
         _on.value = true
@@ -264,13 +250,11 @@ object DevLog {
         if (!_on.value) return
         uploads.launch {
             busy.withLock {
-                val (repo, token) = github()
-                if (repo.isNullOrBlank() || token.isNullOrBlank()) { _problem.value = "Add the GitHub repo and token in Settings → Developer mode to upload."; return@withLock }
                 for (issue in _issues.value.filter { !it.uploaded }) {
                     _uploading.value = issue.id
                     val folder = issue.folder ?: folderFor(issue)
-                    val problem = runCatching { GitHub(repo.trim(), token.trim()).put(folder, files(issue), "${if (issue.folder == null) "New" else "Updated"} issue: ${issue.title}") }
-                        .getOrElse { "Couldn't reach GitHub. It uploads when the phone is back online." }
+                    val problem = runCatching { upload(folder, files(issue), "${if (issue.folder == null) "New" else "Updated"} issue: ${issue.title}") }
+                        .getOrElse { "Couldn't reach the internet. It uploads when the phone is back online." }
                     _uploading.value = null
                     _problem.value = problem
                     if (problem != null) { Log.i(TAG, "upload failed: $problem"); return@withLock }
@@ -318,16 +302,32 @@ object DevLog {
     fun refresh() { if (_on.value) uploads.launch { readShared() } }
 
     private suspend fun readShared() {
-        val hub = hub() ?: return
         runCatching {
-            val folders = hub.issueFolders() ?: return
-            _shared.value = coroutineScope {
-                folders.map { folder -> async { hub.raw("$folder/issue.json")?.let { runCatching { wire.decodeFromString(DevIssueFile.serializer(), it.decodeToString()) }.getOrNull() }?.let { folder to it } } }
-                    .awaitAll().filterNotNull()
-                    .map { (folder, f) -> DevIssue(f.id, f.title, f.points, (1..f.shots).map { "$REMOTE$folder/shot-$it.jpg" }, f.at, uploaded = true, folder = folder, device = f.device) }
-                    .sortedByDescending { it.at }
-            }
-        }.onFailure { Log.i(TAG, "couldn't read the repo: ${it.message}") }
+            val res = Net.client.get(ISSUES_URL) { timeout { requestTimeoutMillis = 30_000; connectTimeoutMillis = 10_000 } }
+            if (res.status.value != 200) return
+            val items = (Json.parseToJsonElement(res.bodyAsText()) as JsonObject)["items"] as JsonArray
+            _shared.value = items.mapNotNull { item ->
+                val folder = ((item as JsonObject)["folder"] as? JsonPrimitive)?.contentOrNull ?: return@mapNotNull null
+                val f = runCatching { wire.decodeFromJsonElement(DevIssueFile.serializer(), item) }.getOrNull() ?: return@mapNotNull null
+                DevIssue(f.id, f.title, f.points, (1..f.shots).map { "$REMOTE$folder/shot-$it.jpg" }, f.at, uploaded = true, folder = folder, device = f.device)
+            }.sortedByDescending { it.at }
+        }.onFailure { Log.i(TAG, "couldn't read the issues: ${it.message}") }
+    }
+
+    /** Sends one issue's folder to the website, which commits it. Null when done, otherwise words saying why not. */
+    private suspend fun upload(folder: String, files: Map<String, ByteArray>, message: String): String? {
+        val body = buildJsonObject {
+            put("folder", folder)
+            put("message", message)
+            put("files", buildJsonObject { files.forEach { (name, bytes) -> put(name, Base64.encodeToString(bytes, Base64.NO_WRAP)) } })
+        }
+        val res = Net.client.post(ISSUES_URL) {
+            timeout { requestTimeoutMillis = 90_000; connectTimeoutMillis = 10_000 }
+            setBody(Net.body(body.toString()))
+        }
+        if (res.status.value == 200) return null
+        val said = runCatching { ((Json.parseToJsonElement(res.bodyAsText()) as JsonObject)["message"] as JsonPrimitive).contentOrNull }.getOrNull()
+        return (said ?: "The website answered ${res.status.value}.") + " It tries again on the next save."
     }
 
     /** A screenshot's file: this phone's own, or one from the repo, fetched once and kept in the cache. */
@@ -336,7 +336,10 @@ object DevLog {
         val path = name.removePrefix(REMOTE)
         val file = File(context.cacheDir, "devshots/${path.replace('/', '_')}")
         if (file.exists()) return file
-        val bytes = runCatching { hub()?.raw(path) }.getOrNull() ?: return null
+        val bytes = runCatching {
+            val res = Net.client.get(ISSUES_URL) { url { parameters.append("file", path) }; timeout { requestTimeoutMillis = 30_000 } }
+            if (res.status.value == 200) res.readRawBytes() else null
+        }.getOrNull() ?: return null
         file.parentFile?.mkdirs()
         file.writeBytes(bytes)
         return file
@@ -344,103 +347,4 @@ object DevLog {
 
     /** Issues in GitHub are cleared off this phone; GitHub keeps them. */
     fun clearUploaded() = _issues.value.filter { it.uploaded }.forEach { delete(it) }
-}
-
-/**
- * Writes a folder into a GitHub repo as one commit, through GitHub's own API: the files given are added or replaced,
- * and any other file already in that folder is removed. Returns null when it's done, or words saying what went wrong.
- */
-private class GitHub(private val repo: String, private val token: String) {
-    private suspend fun call(method: HttpMethod, path: String, body: JsonObject? = null): Pair<Int, JsonElement?> {
-        val res = Net.client.request("$GITHUB_API/repos/$repo$path") {
-            this.method = method
-            header("Authorization", "Bearer $token")
-            header("Accept", "application/vnd.github+json")
-            header("X-GitHub-Api-Version", "2022-11-28")
-            timeout { requestTimeoutMillis = 60_000; connectTimeoutMillis = 10_000 }
-            if (body != null) setBody(Net.body(body.toString()))
-        }
-        return res.status.value to runCatching { Json.parseToJsonElement(res.bodyAsText()) }.getOrNull()
-    }
-
-    /** A file's bytes from the default branch, or null. */
-    suspend fun raw(path: String): ByteArray? {
-        val res = Net.client.request("$GITHUB_API/repos/$repo/contents/$path?ref=$BRANCH") {
-            header("Authorization", "Bearer $token")
-            header("Accept", "application/vnd.github.raw+json")
-            timeout { requestTimeoutMillis = 30_000; connectTimeoutMillis = 10_000 }
-        }
-        return if (res.status.value == 200) res.readRawBytes() else null
-    }
-
-    /** The folders under dev-issues/, or null if the repo can't be read. */
-    suspend fun issueFolders(): List<String>? {
-        val (s, list) = call(HttpMethod.Get, "/contents/dev-issues?ref=$BRANCH")
-        if (s == 404) return emptyList()
-        if (s != 200) return null
-        return (list as? JsonArray)?.filter { it.at("type") == "dir" }?.mapNotNull { it.at("path") }
-    }
-
-    private fun JsonElement?.at(vararg keys: String): String? {
-        var e = this
-        for (k in keys) e = (e as? JsonObject)?.get(k)
-        return (e as? JsonPrimitive)?.contentOrNull
-    }
-
-    private fun refused(status: Int): String = when (status) {
-        401 -> "GitHub refused the token. Check it in Settings → Developer mode."
-        403 -> "The token can't write to that repo. It needs Contents: read and write."
-        404 -> "GitHub can't find that repo with this token."
-        409 -> "The repo is empty. Add a README on GitHub first."
-        else -> "GitHub answered $status. It tries again on the next save."
-    }
-
-    suspend fun put(folder: String, files: Map<String, ByteArray>, message: String): String? {
-        val branch = BRANCH
-        // Twice: someone else's commit landing in between only means starting from theirs.
-        repeat(2) {
-            var (hs, head) = call(HttpMethod.Get, "/git/ref/heads/$branch")
-            // The first issue starts the branch, from the repo's default branch.
-            if (hs == 404) {
-                val (rs, info) = call(HttpMethod.Get, "")
-                if (rs != 200) return refused(rs)
-                val (ds, from) = call(HttpMethod.Get, "/git/ref/heads/${info.at("default_branch") ?: "main"}")
-                if (ds != 200) return refused(ds)
-                val (ns, made) = call(HttpMethod.Post, "/git/refs", buildJsonObject { put("ref", "refs/heads/$branch"); put("sha", from.at("object", "sha")) })
-                if (ns != 201 && ns != 422) return refused(ns)
-                hs = 200
-                head = if (ns == 201) made else call(HttpMethod.Get, "/git/ref/heads/$branch").second
-            }
-            if (hs != 200) return refused(hs)
-            val parent = head.at("object", "sha") ?: return "GitHub's answer was unexpected."
-            val (cs, commit) = call(HttpMethod.Get, "/git/commits/$parent")
-            if (cs != 200) return refused(cs)
-            val base = commit.at("tree", "sha") ?: return "GitHub's answer was unexpected."
-            val (ls, listing) = call(HttpMethod.Get, "/contents/$folder?ref=$branch")
-            val old = if (ls == 200) (listing as? JsonArray)?.mapNotNull { it.at("name") }.orEmpty() else emptyList()
-            val entries = buildJsonArray {
-                for ((name, bytes) in files) {
-                    val (bs, blob) = call(HttpMethod.Post, "/git/blobs", buildJsonObject {
-                        put("content", Base64.encodeToString(bytes, Base64.NO_WRAP))
-                        put("encoding", "base64")
-                    })
-                    if (bs != 201) return refused(bs)
-                    add(buildJsonObject { put("path", "$folder/$name"); put("mode", "100644"); put("type", "blob"); put("sha", blob.at("sha")) })
-                }
-                for (name in old - files.keys) add(buildJsonObject { put("path", "$folder/$name"); put("mode", "100644"); put("type", "blob"); put("sha", JsonNull) })
-            }
-            val (ts, tree) = call(HttpMethod.Post, "/git/trees", buildJsonObject { put("base_tree", base); put("tree", entries) })
-            if (ts != 201) return refused(ts)
-            val (ns, made) = call(HttpMethod.Post, "/git/commits", buildJsonObject {
-                put("message", message)
-                put("tree", tree.at("sha"))
-                put("parents", buildJsonArray { add(JsonPrimitive(parent)) })
-            })
-            if (ns != 201) return refused(ns)
-            val (us, _) = call(HttpMethod.Patch, "/git/refs/heads/$branch", buildJsonObject { put("sha", made.at("sha")) })
-            if (us == 200) return null
-            if (us != 422) return refused(us)
-        }
-        return "GitHub was busy. It tries again on the next save."
-    }
 }

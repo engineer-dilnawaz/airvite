@@ -115,8 +115,6 @@ fun SettingsField(
     keyboard: KeyboardOptions = KeyboardOptions.Default,
     onDone: (() -> Unit)? = null,
     fill: androidx.compose.ui.graphics.Color = colors.field,
-    /** Dots for a secret, such as a token. */
-    hidden: Boolean = false,
 ) {
     // A focused field keeps all of itself, plus a little room, above the keyboard as it slides in, not just the
     // cursor's line, which is all the scroll would show on its own.
@@ -144,8 +142,7 @@ fun SettingsField(
             if (value.isEmpty()) Text(placeholder, color = colors.muted, fontSize = 15.sp)
             BasicTextField(
                 value, { onChange(if (max != null) it.take(max) else it) },
-                singleLine = singleLine, cursorBrush = SolidColor(colors.accent), keyboardOptions = keyboard,
-                visualTransformation = if (hidden) androidx.compose.ui.text.input.PasswordVisualTransformation() else androidx.compose.ui.text.input.VisualTransformation.None, keyboardActions = androidx.compose.foundation.text.KeyboardActions(onDone = { onDone?.invoke() }),
+                singleLine = singleLine, cursorBrush = SolidColor(colors.accent), keyboardOptions = keyboard, keyboardActions = androidx.compose.foundation.text.KeyboardActions(onDone = { onDone?.invoke() }),
                 textStyle = MaterialTheme.typography.bodyLarge.copy(color = colors.foreground, fontSize = 15.sp),
                 modifier = Modifier.fillMaxWidth().let { if (singleLine) it else it.height(minHeight) },
             )

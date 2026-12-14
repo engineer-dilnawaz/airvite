@@ -318,7 +318,7 @@ private fun IssueDetail(issue: DevIssue, uploading: Boolean, onEdit: (() -> Unit
                 }
             }
             issue.folder?.let { folder ->
-                DevLog.webLink(folder)?.let { link -> TextAction("Open in GitHub", Modifier.padding(vertical = 8.dp)) { links.openUri(link) } }
+                TextAction("Open in GitHub", Modifier.padding(vertical = 8.dp)) { links.openUri(DevLog.webLink(folder)) }
             }
             Spacer(Modifier.navigationBarsPadding().height(24.dp))
         }
