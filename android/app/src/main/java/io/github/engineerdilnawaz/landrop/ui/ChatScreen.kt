@@ -459,6 +459,7 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
      * A face in the Lounge, tapped: like a laptop, it opens your chat with them; a LANDrop nearby you're not paired with
      * asks to connect; anyone else joined a laptop's LANDrop in a browser, which the phone can't reach yet.
      */
+    var browserGuest by remember { mutableStateOf<Message?>(null) }
     fun openSender(m: Message) {
         if (m.senderId == "self") return
         scope.launch {
@@ -467,7 +468,7 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
                 pairedWith -> go.chat(pairChatId(m.senderId))
                 node.peers.here.value.containsKey(m.senderId) ->
                     try { node.pairing.start(m.senderId) } catch (e: PeerError) { toaster.show(e.message, alert = true) }
-                else -> toaster.show("${m.senderName} is using LANDrop in a browser, which this phone can't reach yet")
+                else -> browserGuest = m
             }
         }
     }
@@ -940,6 +941,23 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
             "Camera" -> camera = true
             "Files" -> pickers.files()
             else -> pickers.folder()
+        }
+    }
+    // Someone in the Lounge who joined a laptop's LANDrop from a browser: the phone can't reach them yet.
+    browserGuest?.let { m ->
+        Sheet({ browserGuest = null }) {
+            Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp).padding(bottom = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                Avatar(m.senderName, m.senderId, 64.dp, deviceId = m.senderId)
+                Spacer(Modifier.height(12.dp))
+                Text(m.senderName, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, color = colors.foreground, textAlign = TextAlign.Center)
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    "Using LANDrop in a browser, on a laptop's Wi-Fi page. This phone can't chat with browsers yet, so talk here in the Lounge for now.",
+                    fontSize = 14.5.sp, color = colors.muted, textAlign = TextAlign.Center,
+                )
+                Spacer(Modifier.height(20.dp))
+                FilledAction("OK", Modifier.fillMaxWidth()) { browserGuest = null }
+            }
         }
     }
     if (camera) Sheet({ camera = false }, "Camera") {
