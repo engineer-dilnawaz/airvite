@@ -176,13 +176,28 @@ private fun DeveloperPage(node: Node) {
     ) { want ->
         node.save {
             setSwitch("dev_mode", want)
-            if (want) io.github.engineerdilnawaz.landrop.core.DevLog.start(context.applicationContext)
+            if (want) io.github.engineerdilnawaz.landrop.core.DevLog.start(context.applicationContext, store)
             else io.github.engineerdilnawaz.landrop.core.DevLog.stop(context.applicationContext)
         }
     }
+    // Where issues go: LANDrop's repo unless changed, on a branch of their own, with a token that can reach only that repo.
+    var repo by remember { mutableStateOf(node.store.setting("dev_repo")?.takeIf { it.isNotBlank() } ?: io.github.engineerdilnawaz.landrop.core.DEV_REPO) }
+    var token by remember { mutableStateOf(node.store.setting("dev_token").orEmpty()) }
+    // Whatever was waiting goes up as soon as the repo and token are filled in and the page is left.
+    androidx.compose.runtime.DisposableEffect(Unit) { onDispose { io.github.engineerdilnawaz.landrop.core.DevLog.uploadPending() } }
+    GroupLabel("Upload to GitHub")
+    SettingsField(repo, { repo = it.trim(); node.save { store.setSetting("dev_repo", repo) } }, "owner/repo", Modifier.padding(horizontal = 16.dp), icon = Ico.Folder)
+    Spacer(Modifier.height(8.dp))
+    SettingsField(
+        token, { token = it.trim(); node.save { store.setSetting("dev_token", token) } }, "Fine-grained token", Modifier.padding(horizontal = 16.dp), icon = Ico.Lock,
+        keyboard = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Password, imeAction = androidx.compose.ui.text.input.ImeAction.Done),
+        hidden = true,
+        onDone = { io.github.engineerdilnawaz.landrop.core.DevLog.uploadPending() },
+    )
     Text(
-        "Issues go only when you tap Send, to LANDrop's website, where only its developer can read them. The log can include device names, addresses and file names. " +
-            "Turning this off deletes the log and any issues not sent.",
+        "Each issue is uploaded as soon as it's saved, to its own folder on this repo's dev-issues branch: the issue, its screenshots and the app's log. Without internet it waits and goes when the phone is back online. " +
+            "The token needs Contents: read and write on this repo only, and is kept on this phone only. A public repo shows issues to anyone, and the log can include device names, addresses and file names. " +
+            "Turning this off deletes what's on this phone; what's in GitHub stays.",
         Modifier.padding(horizontal = 24.dp, vertical = 10.dp), fontSize = 13.sp, lineHeight = 19.sp, color = colors.muted,
     )
 }

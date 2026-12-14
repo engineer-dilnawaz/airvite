@@ -39,10 +39,18 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -88,17 +96,39 @@ fun BoxScope.DevBubble() {
     val activity = androidx.activity.compose.LocalActivity.current ?: return
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
-    var at by remember { mutableStateOf(with(density) { IntOffset(-16.dp.roundToPx(), 160.dp.roundToPx()) }) }
+    // It rests against the left or right edge; let go anywhere and it slides to the nearer one.
+    val window = androidx.compose.ui.platform.LocalWindowInfo.current.containerSize
+    val size = with(density) { 60.dp.toPx() }
+    val margin = with(density) { 6.dp.toPx() }
+    // The window's width isn't known on the first frame: it starts on the right once it is.
+    val x = remember { Animatable(-1f) }
+    LaunchedEffect(window.width) { if (window.width > 0 && x.value < 0f) x.snapTo(window.width - size - margin) }
+    var y by remember { mutableFloatStateOf(with(density) { 160.dp.toPx() }) }
     var hidden by remember { mutableStateOf(false) }
     var open by remember { mutableStateOf(false) }
     var screen by remember { mutableStateOf<String?>(null) }
 
     if (open) IssuesPanel(screen, onDismiss = { open = false; screen = null })
-    if (open || hidden) return
-    val waiting = issues.count { !it.sent }
+    if (open || hidden || x.value < 0f) return
+    val waiting = issues.count { !it.uploaded }
+    // The count sits over the button's top edge, outside its circle, so none of it is cut off.
     Box(
-        Modifier.align(Alignment.TopEnd).offset { at }.size(52.dp)
-            .pointerInput(Unit) { detectDragGestures { change, drag -> change.consume(); at = IntOffset(at.x + drag.x.roundToInt(), at.y + drag.y.roundToInt()) } }
+        Modifier.align(Alignment.TopStart).offset { IntOffset(x.value.roundToInt(), y.roundToInt()) }.size(60.dp)
+            .pointerInput(window) {
+                detectDragGestures(
+                    onDragEnd = {
+                        val edge = if (x.value + size / 2 < window.width / 2) margin else window.width - size - margin
+                        scope.launch { x.animateTo(edge, spring(dampingRatio = 0.7f, stiffness = Spring.StiffnessMediumLow)) }
+                    },
+                ) { change, drag ->
+                    change.consume()
+                    scope.launch { x.snapTo((x.value + drag.x).coerceIn(0f, window.width - size)) }
+                    y = (y + drag.y).coerceIn(0f, window.height - size)
+                }
+            },
+    ) {
+    Box(
+        Modifier.align(Alignment.BottomStart).size(52.dp)
             .clip(CircleShape).background(colors.danger.copy(alpha = 0.92f))
             .clickable {
                 scope.launch {
@@ -115,11 +145,13 @@ fun BoxScope.DevBubble() {
         contentAlignment = Alignment.Center,
     ) {
         Icon(Ico.Feedback, "Write an issue", Modifier.size(24.dp), tint = Color.White)
-        if (waiting > 0) {
-            Box(Modifier.align(Alignment.TopEnd).size(18.dp).clip(CircleShape).background(Color.White), contentAlignment = Alignment.Center) {
-                Text("$waiting", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = colors.danger)
-            }
-        }
+    }
+    if (waiting > 0) {
+        Box(
+            Modifier.align(Alignment.TopEnd).height(20.dp).widthIn(min = 20.dp).clip(CircleShape).background(colors.foreground).padding(horizontal = 5.dp),
+            contentAlignment = Alignment.Center,
+        ) { Text("$waiting", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = colors.panel) }
+    }
     }
 }
 
@@ -131,15 +163,20 @@ private suspend fun capture(activity: Activity): Bitmap? = suspendCancellableCor
     PixelCopy.request(activity.window, bitmap, { result -> done.resume(if (result == PixelCopy.SUCCESS) bitmap else null) }, Handler(Looper.getMainLooper()))
 }
 
-/** The issues written so far, newest first, and the buttons to write one or send them. */
+/** Every issue in the repo, from every phone, with this phone's own not yet uploaded on top; tap one to read it. */
 @Composable
 private fun IssuesPanel(screen: String?, onDismiss: () -> Unit) {
-    val issues by DevLog.issues.collectAsStateWithLifecycle()
-    val toaster = LocalToaster.current
+    val mine by DevLog.issues.collectAsStateWithLifecycle()
+    val shared by DevLog.shared.collectAsStateWithLifecycle()
+    val uploading by DevLog.uploading.collectAsStateWithLifecycle()
+    val problem by DevLog.problem.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
+    // This phone's copy wins: it has the newest words while they upload, and only it can be edited.
+    val issues = remember(mine, shared) { (mine + shared.filter { s -> mine.none { it.id == s.id } }).sortedByDescending { it.at } }
+    LaunchedEffect(Unit) { DevLog.refresh() }
     // A new issue opens straight away when there's a fresh picture of the screen to go with it.
     var editing by remember { mutableStateOf<DevIssue?>(if (screen != null) DevIssue("", "", emptyList(), listOf(screen), 0) else null) }
-    var sending by remember { mutableStateOf(false) }
+    var reading by remember { mutableStateOf<String?>(null) }
     val unused = remember { mutableStateListOf<String>().apply { screen?.let { add(it) } } }
     fun close() {
         // A picture of the screen that went into no issue is thrown away.
@@ -152,33 +189,87 @@ private fun IssuesPanel(screen: String?, onDismiss: () -> Unit) {
         IssueEditor(issue, onDone = { editing = null })
         return
     }
+    issues.firstOrNull { it.id == reading }?.let { issue ->
+        val own = mine.any { it.id == issue.id }
+        IssueDetail(issue, uploading == issue.id, onEdit = if (own) ({ editing = issue }) else null, onBack = { reading = null })
+        return
+    }
     BackHandler { close() }
     Column(Modifier.fillMaxSize().background(colors.panel)) {
-        Header("Issues", subtitle = "Developer mode · the log is kept with each one", back = { close() })
-        if (issues.isEmpty()) {
-            Text(
-                "Nothing written yet. Write down what went wrong, point by point, with screenshots. Each issue keeps the app's log from when you wrote it, so it can be traced.",
-                Modifier.padding(24.dp).weight(1f), fontSize = 14.sp, lineHeight = 21.sp, color = colors.muted,
-            )
-        } else {
-            LazyColumn(Modifier.weight(1f).padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                items(issues, key = { it.id }) { issue -> IssueCard(issue, onOpen = { if (!issue.sent) editing = issue }, onDelete = { scope.launch(Dispatchers.IO) { DevLog.delete(issue) } }) }
+        Header("Issues", subtitle = "From every phone using this repo", back = { close() }) {
+            Box(Modifier.size(44.dp).clip(CircleShape).clickable { DevLog.refresh(); DevLog.uploadPending() }, contentAlignment = Alignment.Center) {
+                Icon(Ico.Refresh, "Refresh", Modifier.size(22.dp), tint = colors.foreground)
             }
         }
-        val waiting = issues.count { !it.sent }
+        problem?.let {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).clip(squircle(16.dp)).background(colors.bar).padding(start = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(Ico.Danger, null, Modifier.size(18.dp), tint = colors.danger)
+                Text(it, Modifier.weight(1f).padding(10.dp), fontSize = 13.sp, lineHeight = 18.sp, color = colors.foreground)
+                TextAction("Try again") { DevLog.uploadPending() }
+            }
+        }
+        if (issues.isEmpty()) {
+            Column(Modifier.weight(1f).fillMaxWidth().padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                Icon(Ico.Feedback, null, Modifier.size(40.dp), tint = colors.muted)
+                Spacer(Modifier.height(12.dp))
+                Text("No issues yet", fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = colors.foreground)
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    "Write down what went wrong, point by point, with screenshots. Each one keeps the app's log from when it was written.",
+                    fontSize = 14.sp, lineHeight = 20.sp, color = colors.muted, textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                )
+            }
+        } else {
+            LazyColumn(Modifier.weight(1f), contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                items(issues, key = { it.id }) { issue -> IssueCard(issue, uploading == issue.id, own = mine.any { it.id == issue.id }) { reading = issue.id } }
+            }
+        }
         Row(
             Modifier.fillMaxWidth().navigationBarsPadding().padding(16.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically,
         ) {
-            if (issues.any { it.sent }) TextAction("Clear sent") { scope.launch(Dispatchers.IO) { DevLog.clearSent() } }
+            // Off the phone only: GitHub keeps them, and they still show here from there.
+            if (mine.any { it.uploaded }) TextAction("Clear from phone") { scope.launch(Dispatchers.IO) { DevLog.clearUploaded() } }
             Spacer(Modifier.weight(1f))
             FilledAction("New issue") { editing = DevIssue("", "", emptyList(), emptyList(), 0) }
-            if (waiting > 0) FilledAction(if (sending) "Sending…" else "Send $waiting", enabled = !sending) {
-                sending = true
-                scope.launch {
-                    val (sent, problem) = withContext(Dispatchers.IO) { DevLog.send() }
-                    sending = false
-                    toaster.show(problem ?: if (sent == 1) "Issue sent" else "$sent issues sent", alert = problem != null)
+        }
+    }
+}
+
+/** Where an issue stands: uploading, waiting for internet, or in GitHub. */
+@Composable
+private fun StatusChip(issue: DevIssue, uploading: Boolean) {
+    val (label, on) = when { uploading -> "Uploading…" to false; issue.uploaded -> "In GitHub" to true; else -> "Waiting to upload" to false }
+    Text(
+        label, Modifier.clip(CircleShape).background(if (on) colors.chipOn else colors.field).padding(horizontal = 10.dp, vertical = 4.dp),
+        fontSize = 12.sp, fontWeight = FontWeight.Medium, color = if (on) colors.chipOnInk else colors.muted,
+    )
+}
+
+/** Which phone wrote it and when, in a line. */
+private fun byline(issue: DevIssue, own: Boolean): String {
+    val day = java.text.SimpleDateFormat("d MMM, h:mm a", java.util.Locale.US).format(java.util.Date(issue.at))
+    return "${if (own) "This phone" else issue.device ?: "Another phone"} · $day"
+}
+
+@Composable
+private fun IssueCard(issue: DevIssue, uploading: Boolean, own: Boolean, onOpen: () -> Unit) {
+    Column(Modifier.fillMaxWidth().clip(squircle(22.dp)).background(colors.bar).clickable(onClick = onOpen).padding(16.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(byline(issue, own), Modifier.weight(1f), fontSize = 12.5.sp, color = colors.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            StatusChip(issue, uploading)
+        }
+        Spacer(Modifier.height(8.dp))
+        Text(issue.title, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, lineHeight = 21.sp, color = colors.foreground, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        if (issue.points.isNotEmpty()) Spacer(Modifier.height(6.dp))
+        issue.points.take(3).forEach { Bullet(it, maxLines = 1) }
+        if (issue.points.size > 3) Text("+${issue.points.size - 3} more", Modifier.padding(start = 16.dp, top = 2.dp), fontSize = 12.5.sp, color = colors.muted)
+        if (issue.shots.isNotEmpty()) {
+            Spacer(Modifier.height(10.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                issue.shots.take(4).forEach { Thumb(it, Modifier.size(56.dp, 96.dp)) }
+                if (issue.shots.size > 4) Box(Modifier.size(56.dp, 96.dp).clip(squircle(12.dp)).background(colors.field), contentAlignment = Alignment.Center) {
+                    Text("+${issue.shots.size - 4}", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = colors.muted)
                 }
             }
         }
@@ -186,22 +277,57 @@ private fun IssuesPanel(screen: String?, onDismiss: () -> Unit) {
 }
 
 @Composable
-private fun IssueCard(issue: DevIssue, onOpen: () -> Unit, onDelete: () -> Unit) {
-    Column(Modifier.fillMaxWidth().clip(squircle(20.dp)).background(colors.bar).clickable(onClick = onOpen).padding(16.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(issue.title, Modifier.weight(1f), fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = colors.foreground, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            Text(if (issue.sent) "Sent" else "Not sent", fontSize = 12.sp, color = if (issue.sent) colors.chipOnInk else colors.muted)
-            Spacer(Modifier.width(4.dp))
-            Box(Modifier.size(32.dp).clip(CircleShape).clickable(onClick = onDelete), contentAlignment = Alignment.Center) {
-                Icon(Ico.Trash, "Delete", Modifier.size(18.dp), tint = colors.muted)
+private fun Bullet(text: String, maxLines: Int = Int.MAX_VALUE) {
+    Row(Modifier.padding(vertical = 2.dp)) {
+        Box(Modifier.padding(top = 8.dp, start = 2.dp, end = 10.dp).size(5.dp).clip(CircleShape).background(colors.chipOnInk))
+        Text(text, fontSize = 14.sp, lineHeight = 20.sp, color = colors.foreground.copy(alpha = 0.85f), maxLines = maxLines, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+/** One issue to read: who wrote it, its points and its screenshots large; a screenshot opens full screen. */
+@Composable
+private fun IssueDetail(issue: DevIssue, uploading: Boolean, onEdit: (() -> Unit)?, onBack: () -> Unit) {
+    val context = LocalContext.current
+    val links = androidx.compose.ui.platform.LocalUriHandler.current
+    var viewing by remember { mutableStateOf<Int?>(null) }
+    BackHandler(onBack = onBack)
+    Column(Modifier.fillMaxSize().background(colors.panel)) {
+        Header("Issue", back = onBack) {
+            if (onEdit != null) TextAction("Edit", onClick = onEdit)
+        }
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 20.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(byline(issue, onEdit != null), Modifier.weight(1f), fontSize = 13.sp, color = colors.muted)
+                StatusChip(issue, uploading)
             }
+            Spacer(Modifier.height(10.dp))
+            Text(issue.title, fontSize = 22.sp, fontWeight = FontWeight.Bold, lineHeight = 28.sp, color = colors.foreground)
+            Spacer(Modifier.height(14.dp))
+            issue.points.forEach { Bullet(it) }
+            if (issue.shots.isNotEmpty()) {
+                Spacer(Modifier.height(20.dp))
+                Text("SCREENSHOTS", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.8.sp, color = colors.muted)
+                Spacer(Modifier.height(10.dp))
+                issue.shots.chunked(2).forEachIndexed { row, pair ->
+                    Row(Modifier.padding(bottom = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        pair.forEachIndexed { i, name ->
+                            Thumb(name, Modifier.weight(1f).clickable { viewing = row * 2 + i }, sample = 2, whole = true)
+                        }
+                        if (pair.size == 1) Spacer(Modifier.weight(1f))
+                    }
+                }
+            }
+            issue.folder?.let { folder ->
+                DevLog.webLink(folder)?.let { link -> TextAction("Open in GitHub", Modifier.padding(vertical = 8.dp)) { links.openUri(link) } }
+            }
+            Spacer(Modifier.navigationBarsPadding().height(24.dp))
         }
-        issue.points.take(4).forEach { Text("•  $it", fontSize = 13.5.sp, lineHeight = 19.sp, color = colors.muted, maxLines = 2, overflow = TextOverflow.Ellipsis) }
-        if (issue.points.size > 4) Text("…and ${issue.points.size - 4} more", fontSize = 12.sp, color = colors.muted)
-        if (issue.shots.isNotEmpty()) {
-            Spacer(Modifier.height(8.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) { issue.shots.forEach { Thumb(it, Modifier.size(48.dp, 80.dp)) } }
-        }
+    }
+    viewing?.let { start ->
+        // The full-size files, fetched from the repo first when they're another phone's.
+        val files by produceState<List<java.io.File?>?>(null, issue.id) { value = withContext(Dispatchers.IO) { issue.shots.map { DevLog.shotFile(context, it) } } }
+        val items = files?.mapIndexedNotNull { i, f -> f?.let { MediaItem("${issue.id}#$i", it.hashCode(), shape(it), null, false, issue.device ?: "This phone", issue.at, "Screenshot ${i + 1}", android.net.Uri.fromFile(it).toString()) } }
+        if (items != null) MediaViewer(items, start.coerceAtMost(items.lastIndex.coerceAtLeast(0)), canSave = false, onDismiss = { viewing = null })
     }
 }
 
@@ -211,12 +337,12 @@ private fun IssueEditor(issue: DevIssue, onDone: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var title by remember { mutableStateOf(issue.title) }
-    val points = remember { mutableStateListOf<String>().apply { addAll(issue.points.ifEmpty { listOf("") }) } }
+    var described by remember {
+        val text = if (issue.points.isEmpty()) BULLET else issue.points.joinToString("\n") { BULLET + it }
+        mutableStateOf(TextFieldValue(text, TextRange(text.length)))
+    }
     val shots = remember { mutableStateListOf<String>().apply { addAll(issue.shots) } }
     val added = remember { mutableStateListOf<String>() }
-    val focus = remember { mutableMapOf<Int, FocusRequester>() }
-    var next by remember { mutableStateOf<Int?>(null) }
-    LaunchedEffect(next) { next?.let { runCatching { focus[it]?.requestFocus() }; next = null } }
     val gallery = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(6)) { uris ->
         scope.launch {
             val names = withContext(Dispatchers.IO) { uris.mapNotNull { DevLog.keepShot(context, it) } }
@@ -236,22 +362,15 @@ private fun IssueEditor(issue: DevIssue, onDone: () -> Unit) {
             SettingsField(title, { title = it }, "A short title", Modifier.padding(horizontal = 16.dp), max = 120)
             Spacer(Modifier.height(16.dp))
             GroupLabel("What happened, point by point")
-            points.forEachIndexed { i, point ->
-                Row(Modifier.padding(start = 10.dp, end = 16.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text("•", Modifier.padding(horizontal = 6.dp), fontSize = 18.sp, color = colors.muted)
-                    SettingsField(
-                        point, { points[i] = it }, if (i == 0) "e.g. Switched to my hotspot" else "Then…",
-                        Modifier.weight(1f).focusRequester(focus.getOrPut(i) { FocusRequester() }), max = 500,
-                        keyboard = KeyboardOptions(imeAction = ImeAction.Done),
-                        // Enter starts the next point, and the typing carries on there.
-                        onDone = { if (point.isNotBlank()) { points.add(i + 1, ""); next = i + 1 } },
-                    )
-                    if (points.size > 1) Box(Modifier.size(36.dp).clip(CircleShape).clickable { points.removeAt(i) }, contentAlignment = Alignment.Center) {
-                        Icon(Ico.Close, "Remove point", Modifier.size(16.dp), tint = colors.muted)
-                    }
-                }
+            Box(Modifier.padding(horizontal = 16.dp).fillMaxWidth().heightIn(min = 140.dp).clip(squircle(16.dp)).background(colors.field).padding(14.dp)) {
+                if (described.text == BULLET) Text(BULLET + "e.g. Switched to my hotspot", color = colors.muted, fontSize = 15.sp, lineHeight = 22.sp)
+                BasicTextField(
+                    described, { described = bulleted(described, it) },
+                    textStyle = MaterialTheme.typography.bodyLarge.copy(color = colors.foreground, fontSize = 15.sp, lineHeight = 22.sp),
+                    cursorBrush = SolidColor(colors.accent), modifier = Modifier.fillMaxWidth(),
+                )
             }
-            TextAction("Add a point", Modifier.padding(horizontal = 8.dp)) { points.add("") }
+            Text("Enter starts the next point.", Modifier.padding(horizontal = 24.dp, vertical = 6.dp), fontSize = 12.sp, color = colors.muted)
             Spacer(Modifier.height(12.dp))
             GroupLabel("Screenshots")
             Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -279,13 +398,13 @@ private fun IssueEditor(issue: DevIssue, onDone: () -> Unit) {
         Row(Modifier.fillMaxWidth().navigationBarsPadding().imePadding().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
             TextAction("Cancel") { cancel() }
             FilledAction("Save", enabled = title.isNotBlank()) {
-                val kept = points.map { it.trim() }.filter { it.isNotEmpty() }
+                val kept = described.text.lines().map { it.removePrefix(BULLET.trim()).trim() }.filter { it.isNotEmpty() }
                 // Screenshots taken out of the issue are deleted with it.
                 (issue.shots - shots.toSet()).forEach { DevLog.shot(it).delete() }
                 scope.launch {
                     withContext(Dispatchers.IO) {
                         if (issue.id == "") DevLog.write(title.trim(), kept, shots.toList())
-                        else DevLog.edit(issue.copy(title = title.trim(), points = kept, shots = shots.toList()))
+                        else DevLog.change(issue.copy(title = title.trim(), points = kept, shots = shots.toList()))
                     }
                     onDone()
                 }
@@ -294,15 +413,37 @@ private fun IssueEditor(issue: DevIssue, onDone: () -> Unit) {
     }
 }
 
-/** A screenshot's thumbnail, read small off the main thread. */
+/** A screenshot's thumbnail, read small off the main thread; one from the repo is fetched first. */
 @Composable
-private fun Thumb(name: String, modifier: Modifier) {
+private fun Thumb(name: String, modifier: Modifier, sample: Int = 4, whole: Boolean = false) {
+    val context = LocalContext.current
     val image by produceState<ImageBitmap?>(null, name) {
         value = withContext(Dispatchers.IO) {
-            runCatching { BitmapFactory.decodeFile(DevLog.shot(name).path, BitmapFactory.Options().apply { inSampleSize = 4 })?.asImageBitmap() }.getOrNull()
+            runCatching { DevLog.shotFile(context, name)?.let { BitmapFactory.decodeFile(it.path, BitmapFactory.Options().apply { inSampleSize = sample })?.asImageBitmap() } }.getOrNull()
         }
     }
-    Box(modifier.clip(squircle(14.dp)).background(colors.bar)) {
-        image?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
+    // Whole: the picture at its own shape, nothing cut off; otherwise cropped to fill the tile.
+    val ratio = image?.let { it.width.toFloat() / it.height } ?: (9f / 20f)
+    Box((if (whole) modifier.aspectRatio(ratio) else modifier).clip(squircle(12.dp)).background(colors.field)) {
+        image?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = if (whole) ContentScale.Fit else ContentScale.Crop) }
     }
+}
+
+/** A picture's width over height, read without decoding it. */
+private fun shape(file: java.io.File): Float {
+    val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeFile(file.path, o)
+    return if (o.outWidth > 0 && o.outHeight > 0) o.outWidth.toFloat() / o.outHeight else 9f / 20f
+}
+
+private const val BULLET = "• "
+
+/** Typing in the description: a new line starts with a bullet, so Enter is all it takes to begin the next point. */
+private fun bulleted(old: TextFieldValue, new: TextFieldValue): TextFieldValue {
+    val text = new.text
+    val at = new.selection.start
+    val typedNewLine = text.length == old.text.length + 1 && at > 0 && text[at - 1] == '\n'
+    if (!typedNewLine) return if (text.isEmpty()) TextFieldValue(BULLET, TextRange(BULLET.length)) else new
+    val withBullet = text.substring(0, at) + BULLET + text.substring(at)
+    return TextFieldValue(withBullet, TextRange(at + BULLET.length))
 }

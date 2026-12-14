@@ -34,7 +34,7 @@ class LanDropApp : Application(), Notifier {
         manager.createNotificationChannel(NotificationChannel(NETWORK, "Network", NotificationManager.IMPORTANCE_DEFAULT))
         forgetWebApp(manager)
         node = Node(this, this)
-        if (node.store.switch("dev_mode", false)) io.github.engineerdilnawaz.landrop.core.DevLog.start(this)
+        if (node.store.switch("dev_mode", false)) io.github.engineerdilnawaz.landrop.core.DevLog.start(this, node.store)
     }
 
     /**
