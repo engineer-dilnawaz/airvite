@@ -76,6 +76,19 @@ class NetWatch(private val context: Context, private val scope: CoroutineScope) 
         }
     }
 
+    /** This phone is giving out a hotspot, not on someone's Wi-Fi. */
+    fun onHotspot(): Boolean = last.first == Net.Local && last.second?.startsWith("hotspot:") == true
+
+    /**
+     * The Wi-Fi's name, as people know it, or null. Android hides it without the location permission and with Location
+     * turned off: a Wi-Fi's name can tell where someone is.
+     */
+    fun wifiName(): String? = runCatching {
+        @Suppress("DEPRECATION")
+        context.applicationContext.getSystemService(android.net.wifi.WifiManager::class.java)?.connectionInfo?.ssid
+            ?.removeSurrounding("\"")?.takeIf { it.isNotBlank() && it != "<unknown ssid>" }
+    }.getOrNull()
+
     /** What the phone is on now, and for a local network which one (so a move between two shows). */
     private fun read(): Pair<Net, String?> = runCatching {
         var local: String? = null

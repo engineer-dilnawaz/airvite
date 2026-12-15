@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -145,7 +146,7 @@ fun DevicesScreen(node: Node, incoming: List<PairView>, go: Go, modifier: Modifi
     }
 
     Column(modifier.fillMaxSize().background(colors.panel)) {
-        Header("Devices") {
+        NetworkHeader(node) {
             IconButton(onClick = { joining = true }) { Icon(Ico.Link, "Join with a link", tint = colors.foreground) }
             IconButton(onClick = go::connect) { Icon(Ico.Scan, "Connect by QR code", tint = colors.foreground) }
         }
@@ -288,6 +289,70 @@ private fun DeviceRow(name: String, seed: String, deviceId: String, online: Bool
         }
         // A hairline from where the words start, between rows but not after a group's last.
         if (divider) Box(Modifier.fillMaxWidth().padding(start = 88.dp, end = 16.dp).height(1.dp).background(colors.divider))
+    }
+}
+
+/**
+ * The screen's title is the network this phone is on, so someone who can't see a device can tell at a glance whether
+ * they're on the same one. The Wi-Fi's name needs the location permission (Android counts it as location), so it's
+ * asked only when tapped.
+ */
+@Composable
+private fun NetworkHeader(node: Node, actions: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val state by node.net.state.collectAsStateWithLifecycle()
+    fun allowed() = androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.ACCESS_FINE_LOCATION) == android.content.pm.PackageManager.PERMISSION_GRANTED
+    fun locationOn() = runCatching { androidx.core.location.LocationManagerCompat.isLocationEnabled(context.getSystemService(android.location.LocationManager::class.java)) }.getOrDefault(true)
+    var granted by remember { mutableStateOf(allowed()) }
+    var asked by remember { mutableStateOf(false) }
+    // Back from Settings (Location turned on, or the permission allowed there): looked at again.
+    var back by remember { mutableStateOf(0) }
+    androidx.lifecycle.compose.LifecycleResumeEffect(Unit) { granted = allowed(); back++; onPauseOrDispose {} }
+    val ask = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestPermission()) { granted = it; asked = true }
+    val hotspot = remember(state, back) { node.net.onHotspot() }
+    val name = remember(state, granted, back) { if (granted) node.net.wifiName() else null }
+    val (text, hint) = when {
+        state == io.github.engineerdilnawaz.landrop.core.NetWatch.Net.Switching -> "Switching…" to null
+        state != io.github.engineerdilnawaz.landrop.core.NetWatch.Net.Local -> "Not on Wi-Fi" to null
+        hotspot -> "Your hotspot" to null
+        name != null -> name to null
+        !granted -> "Wi-Fi" to "Tap to show its name"
+        !locationOn() -> "Wi-Fi" to "Turn on Location to show its name"
+        else -> "Wi-Fi" to null
+    }
+    fun open(action: String, app: Boolean = false) = runCatching {
+        context.startActivity(android.content.Intent(action).apply { if (app) data = android.net.Uri.fromParts("package", context.packageName, null) })
+    }
+    val onTap: (() -> Unit)? = when {
+        hint == null -> null
+        !granted -> {
+            {
+                val activity = context as? android.app.Activity
+                // Turned down before for good: Android no longer asks, so the app's page in Settings is where it's allowed.
+                if (asked && activity != null && !androidx.core.app.ActivityCompat.shouldShowRequestPermissionRationale(activity, android.Manifest.permission.ACCESS_FINE_LOCATION)) {
+                    open(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, app = true)
+                } else runCatching { ask.launch(android.Manifest.permission.ACCESS_FINE_LOCATION) }
+            }
+        }
+        else -> { { open(android.provider.Settings.ACTION_LOCATION_SOURCE_SETTINGS) } }
+    }
+    // As the app's Header, with the network's name for its title and a Wi-Fi mark before it.
+    Row(
+        Modifier.fillMaxWidth().background(colors.panel).statusBarsPadding().height(64.dp).padding(start = 16.dp, end = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Row(
+            Modifier.weight(1f).clip(Squircle(12.dp)).let { if (onTap != null) it.clickable(onClick = onTap) else it },
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(Ico.Wifi, null, Modifier.size(22.dp), tint = if (state == io.github.engineerdilnawaz.landrop.core.NetWatch.Net.Local) colors.accent else colors.muted)
+            Spacer(Modifier.width(10.dp))
+            Column {
+                Text(text, fontSize = 22.sp, fontWeight = FontWeight.Bold, color = colors.foreground, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (hint != null) Text(hint, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = colors.accent, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        actions()
     }
 }
 
