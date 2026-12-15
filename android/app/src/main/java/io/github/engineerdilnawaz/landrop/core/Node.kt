@@ -65,6 +65,8 @@ class Node(private val context: Context, private val notify: Notifier) {
     )
     /** On a VPN, devices stop finding each other: the app says so, wherever you are in it. */
     val vpn = VpnWatch(context)
+    /** Wi-Fi, mobile data or nothing, for the banner at the top of the app. */
+    val net = NetWatch(context, scope)
     private val _port = MutableStateFlow(0)
     val port: StateFlow<Int> = _port
 
@@ -241,6 +243,7 @@ class Node(private val context: Context, private val notify: Notifier) {
             paired.resumeFiles()
         }
         vpn.start()
+        net.start()
         // Renamed in Settings → About phone: followed like a Bluetooth rename.
         context.contentResolver.registerContentObserver(
             Settings.Global.getUriFor(Settings.Global.DEVICE_NAME), false,

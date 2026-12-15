@@ -174,9 +174,12 @@ fun App(app: LanDropApp, route: MutableState<String?>) {
     CompositionLocalProvider(LocalToaster provides toaster, androidx.compose.ui.platform.LocalUriHandler provides browser, LocalConnecting provides connecting) {
         Box(Modifier.fillMaxSize().background(colors.panel)) {
           // There's nowhere on a phone for the warning to retreat to, so it stays up for as long as the VPN is on.
-          val banner by node.vpn.on.collectAsStateWithLifecycle()
+          val vpn by node.vpn.on.collectAsStateWithLifecycle()
+          // Wi-Fi changing, missing, or only mobile data: one slim line, the app still usable under it.
+          val net = netShow(node)
           Column(Modifier.fillMaxSize()) {
-            if (banner) VpnBanner()
+            if (vpn) VpnBanner()
+            val banner = NetBanner(net, underStatusBar = !vpn) || vpn
             // The banner has taken the top of the screen, so the screen under it doesn't leave room for it again.
             Box(Modifier.weight(1f).then(if (banner) Modifier.consumeWindowInsets(WindowInsets.statusBars) else Modifier)) {
             NavHost(
