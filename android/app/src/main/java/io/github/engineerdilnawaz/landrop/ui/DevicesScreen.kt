@@ -345,11 +345,13 @@ private fun NetworkHeader(node: Node, actions: @Composable androidx.compose.foun
             Modifier.weight(1f).clip(Squircle(12.dp)).let { if (onTap != null) it.clickable(onClick = onTap) else it },
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Icon(Ico.Wifi, null, Modifier.size(22.dp), tint = if (state == io.github.engineerdilnawaz.landrop.core.NetWatch.Net.Local) colors.accent else colors.muted)
+            Icon(Ico.Wifi, null, Modifier.size(22.dp), tint = if (state == io.github.engineerdilnawaz.landrop.core.NetWatch.Net.Local) colors.chipOnInk else colors.muted)
             Spacer(Modifier.width(10.dp))
             Column {
-                Text(text, fontSize = 22.sp, fontWeight = FontWeight.Bold, color = colors.foreground, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                if (hint != null) Text(hint, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = colors.accent, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                // The accent's ink, not the accent itself: at least 5.3:1 on the panel for every accent in both themes.
+                val ink = if (state == io.github.engineerdilnawaz.landrop.core.NetWatch.Net.Local) colors.chipOnInk else colors.foreground
+                Text(text, fontSize = 22.sp, fontWeight = FontWeight.Bold, color = ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (hint != null) Text(hint, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = colors.chipOnInk, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
         actions()
