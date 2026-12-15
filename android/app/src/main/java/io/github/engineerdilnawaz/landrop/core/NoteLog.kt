@@ -25,6 +25,20 @@ class NoteLog(private val store: Store) {
         store.setting(KEY)?.let { runCatching { json.decodeFromString<List<Note>>(it) }.getOrNull() }.orEmpty(),
     )
     val notes: StateFlow<List<Note>> = _notes
+    // Which entries have been read, by their Notifications key, kept so Mark all read sticks.
+    private val _read = MutableStateFlow(
+        store.setting(READ_KEY)?.let { runCatching { json.decodeFromString<Set<String>>(it) }.getOrNull() }.orEmpty(),
+    )
+    val read: StateFlow<Set<String>> = _read
+
+    @Synchronized
+    fun markRead(keys: Collection<String>) {
+        if (_read.value.containsAll(keys)) return
+        // Only keys still listed are kept, so the set never outgrows the log.
+        val listed = _notes.value.map { "log:${it.id}:${it.kind}" }.toSet()
+        _read.value = (_read.value + keys).filter { it in listed || it in keys }.toSet()
+        store.setSetting(READ_KEY, json.encodeToString(_read.value))
+    }
 
     @Synchronized
     fun add(id: String, kind: NoteKind, deviceId: String, name: String, count: Int? = null) {
@@ -34,6 +48,7 @@ class NoteLog(private val store: Store) {
 
     private companion object {
         const val KEY = "notes"
+        const val READ_KEY = "notes.read"
         const val MAX = 100
     }
 }

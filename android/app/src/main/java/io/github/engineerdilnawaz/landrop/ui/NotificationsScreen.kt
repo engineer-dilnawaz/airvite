@@ -30,7 +30,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -150,7 +149,7 @@ fun NotificationsScreen(node: Node, incoming: List<PairView>, asks: List<Paired.
     LaunchedEffect(incoming) { incoming.forEach { seenAt.getOrPut(it.requestId) { now } } }
 
     val paired = query(node, emptyList()) { node.store.paired() }
-    val read = remember { mutableStateListOf<String>() }
+    val read by node.notes.read.collectAsStateWithLifecycle()
     var filter by remember { mutableStateOf(Filter.All) }
 
     val live = incoming.map { Note(it.requestId, Kind.PairRequest, it.deviceId, it.name, seenAt[it.requestId] ?: now, source = it) } +
@@ -172,7 +171,7 @@ fun NotificationsScreen(node: Node, incoming: List<PairView>, asks: List<Paired.
         }
     }
     fun open(note: Note) {
-        read.add(note.key)
+        if (note.source == null) node.notes.markRead(listOf(note.key))
         when (note.kind.filter) {
             Filter.Clipboard -> { go.back(); go.tab(Tab.Clipboard) }
             Filter.Devices -> { go.back(); go.tab(Tab.Devices) }
@@ -186,7 +185,7 @@ fun NotificationsScreen(node: Node, incoming: List<PairView>, asks: List<Paired.
             newCount.takeIf { it > 0 }?.let { "$it new" },
         ).joinToString(" · ").ifEmpty { null }
         Header("Notifications", summary, back = { go.back() }) {
-            if (newCount > 0) TextAction("Mark all read") { read.addAll(rest.map { it.key }) }
+            if (newCount > 0) TextAction("Mark all read") { node.notes.markRead(rest.map { it.key }) }
         }
         // The filter chips slide away as the list scrolls down and come straight back on any scroll up.
         HidingBarList(Modifier.weight(1f), bar = {
