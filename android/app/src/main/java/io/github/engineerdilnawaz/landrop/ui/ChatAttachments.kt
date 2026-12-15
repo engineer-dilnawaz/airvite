@@ -85,12 +85,17 @@ sealed interface Attach {
                     /** A Lounge photo's or video's small preview from its sender, until it's fetched. */
                     val thumb: String? = null, val video: Boolean = false) : Attach
     data class Folder(val name: String, val files: Int, val size: Long, val uri: String? = null) : Attach
-    /** Photos, videos and files sent together, as tiles; `sending` is the whole batch's progress while it goes. */
-    data class Album(val tiles: List<Tile>, val sending: Float? = null) : Attach
+    /**
+     * Photos, videos and files sent together, as tiles; `sending` is the whole batch's progress while it goes. `fetch`
+     * is the Wi-Fi Lounge ones still on their sender's device, `fetchSize` their bytes: the album offers to download them.
+     */
+    data class Album(val tiles: List<Tile>, val sending: Float? = null, val fetch: List<String> = emptyList(), val fetchSize: Long = 0) : Attach
 }
 
 /** One of an album's tiles: a photo, a video (`seconds` long), or a file's card (`file` is its name). */
-data class Tile(val seed: Int, val seconds: Int? = null, val file: String? = null, val uri: String? = null) {
+data class Tile(val seed: Int, val seconds: Int? = null, val file: String? = null, val uri: String? = null,
+                /** A Lounge photo's or video's small preview from its sender, until it's fetched. */
+                val thumb: String? = null) {
     val picture get() = file == null
 }
 
@@ -252,6 +257,15 @@ private fun AlbumTiles(a: Attach.Album, mine: Boolean, onOpen: () -> Unit) {
                 }
             }
         }
+        // Lounge photos still on their sender's device: one tap fetches them all, as in a chat app.
+        if (a.sending == null && a.fetch.isNotEmpty()) Row(
+            Modifier.align(Alignment.Center).clip(Pill).background(Color.Black.copy(alpha = 0.55f)).padding(start = 12.dp, end = 16.dp, top = 9.dp, bottom = 9.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(Ico.ArrowDown, null, Modifier.size(18.dp), tint = Color.White)
+            Spacer(Modifier.width(6.dp))
+            Text("${a.fetch.size} · ${bytes(a.fetchSize)}", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
+        }
         a.sending?.let { f ->
             Box(Modifier.matchParentSize().clip(TileShape).background(Color.Black.copy(alpha = 0.3f)))
             SendingRing(f, Modifier.align(Alignment.Center), size = 60.dp)
@@ -280,7 +294,9 @@ private fun AlbumTile(t: Tile, modifier: Modifier, quiet: Boolean = false) {
         return
     }
     Box(modifier.clip(TileShape)) {
-        Picture(t.seed, null, Modifier.matchParentSize(), shape = TileShape, uri = t.uri)
+        val preview = if (t.uri == null) rememberPreview(t.thumb) else null
+        if (preview != null) androidx.compose.foundation.Image(preview, null, Modifier.matchParentSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+        else Picture(t.seed, null, Modifier.matchParentSize(), shape = TileShape, uri = t.uri)
         t.seconds?.takeUnless { quiet }?.let {
             Box(Modifier.align(Alignment.Center).size(40.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.45f)), contentAlignment = Alignment.Center) {
                 PlayMark(playing = false, Color.White, 16.dp)
@@ -541,14 +557,7 @@ private fun FileCard(f: Attach.File, mine: Boolean, ink: Color, name: String, on
     val card = if (colors.dark || mine) Color.Black.copy(alpha = 0.08f) else colors.field
     Column(Modifier.fillMaxWidth().clip(Squircle(14.dp)).background(card)) {
         // A Lounge photo or video not fetched yet: its sender's small preview, so you know what it is first.
-        val preview = remember(f.thumb) {
-            f.thumb?.let { t ->
-                runCatching {
-                    val raw = android.util.Base64.decode(t.substringAfter(','), android.util.Base64.DEFAULT)
-                    android.graphics.BitmapFactory.decodeByteArray(raw, 0, raw.size)?.asImageBitmap()
-                }.getOrNull()
-            }
-        }
+        val preview = rememberPreview(f.thumb)
         if (preview != null) Box(Modifier.fillMaxWidth().heightIn(max = 260.dp), contentAlignment = Alignment.Center) {
             androidx.compose.foundation.Image(
                 preview, null,
@@ -822,6 +831,17 @@ internal fun rememberThumbnail(uri: String, px: Int = 1080): androidx.compose.ui
             }.getOrNull()?.asImageBitmap()?.also { pictures.put(key, it) }
         }
     }.value
+}
+
+/** A sender's small preview of a Lounge photo or video (a data URL), as a picture; null without one. */
+@Composable
+private fun rememberPreview(thumb: String?) = remember(thumb) {
+    thumb?.let { t ->
+        runCatching {
+            val raw = android.util.Base64.decode(t.substringAfter(','), android.util.Base64.DEFAULT)
+            android.graphics.BitmapFactory.decodeByteArray(raw, 0, raw.size)?.asImageBitmap()
+        }.getOrNull()
+    }
 }
 
 /** Secondary words in a bubble: faded in theirs; full white in your own solid one, where any fading drops under 4.5:1. */

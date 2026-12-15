@@ -489,6 +489,8 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
     fun openAttachment(m: Message, a: Attach) {
         // A Lounge file on its sender's LANDrop: asking for it fetches it, now or once they're back.
         if (a is Attach.File && a.state == FileState.Remote) { if (a.download) node.lounge.want(m.id); return }
+        // An album with Lounge photos still to fetch: the tap fetches them; opened once they're here.
+        if (a is Attach.Album && a.fetch.isNotEmpty()) { a.fetch.forEach(node.lounge::want); return }
         when (a) {
             is Attach.Photo, is Attach.Video -> chatMedia().let { all -> media = all to all.indexOfFirst { it.key == m.id }.coerceAtLeast(0) }
             is Attach.Album -> whoSent(m.senderId, m.senderName).let { from -> album = Triple(from, albumItems(m, a, from), a.tiles.mapNotNull { it.file }) }

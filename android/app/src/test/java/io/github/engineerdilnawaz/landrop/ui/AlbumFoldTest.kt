@@ -1,0 +1,41 @@
+package io.github.engineerdilnawaz.landrop.ui
+
+import io.github.engineerdilnawaz.landrop.core.Attachment
+import io.github.engineerdilnawaz.landrop.core.Message
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * Photos someone shares in the Wi-Fi Lounge show as one album on the phones that haven't fetched them yet, as on the
+ * sender's, instead of a card per photo that only came together once downloaded.
+ */
+class AlbumFoldTest {
+    private val now = System.currentTimeMillis()
+
+    private fun lounge(id: String, at: Long, mime: String = "image/jpeg", expiresAt: Long = now + 3_600_000) = Message(
+        id, "group", "panda", "Brave Panda", at, null, null, delivered = true,
+        attachment = Attachment("$id.jpg", 1_000, mime, null, "uploading", expiresAt = expiresAt, holder = "panda", thumb = "data:image/jpeg;base64,AA=="),
+    )
+
+    private fun folded(messages: List<Message>) = fold(messages) { attachOf(it, { java.io.File(it) }, null, here = true) }
+
+    @Test
+    fun photosNotFetchedYetShowAsOneAlbumOfferingToDownloadThemAll() {
+        val f = folded(listOf(lounge("a", now - 3_000), lounge("b", now - 2_000), lounge("c", now - 1_000)))
+        assertEquals(1, f.messages.size)
+        val album = f.attachments[f.messages.single().id] as Attach.Album
+        assertEquals(3, album.tiles.size)
+        assertTrue("each tile shows its sender's preview", album.tiles.all { it.thumb != null })
+        assertEquals(listOf("a", "b", "c"), album.fetch)
+        assertEquals(3_000L, album.fetchSize)
+    }
+
+    @Test
+    fun anExpiredOneKeepsItsOwnCardSayingSo() {
+        val f = folded(listOf(lounge("a", now - 3_000, expiresAt = now - 1), lounge("b", now - 2_000), lounge("c", now - 1_000)))
+        assertEquals(2, f.messages.size)
+        assertTrue(f.attachments["a"] is Attach.File)
+        assertEquals(listOf("b", "c"), (f.attachments["b"] as Attach.Album).fetch)
+    }
+}

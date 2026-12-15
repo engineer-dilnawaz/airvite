@@ -80,9 +80,11 @@ private const val CAPTION_GAP_MS = 10_000L
 fun fold(messages: List<Message>, attachOf: (Message) -> Attach?): Folded {
     val attachments = HashMap<String, Attach>()
     for (m in messages) attachOf(m)?.let { attachments[m.id] = it }
-    // A Lounge file keeps its own card, with its Download, until it's here.
+    // A Lounge file not here yet joins only as a photo or video it can still be fetched as (the album offers the
+    // download); any other keeps its own card, with its Download, or saying it's gone.
+    fun remote(m: Message) = m.attachment!!.holder != null && !m.attachment.ready
     fun albumMedia(m: Message) = m.text == null && m.attachment != null && !m.attachment.removed && !m.attachment.mimeType.startsWith("audio/") &&
-        !(m.attachment.holder != null && !m.attachment.ready)
+        (!remote(m) || (!m.attachment.ended && m.attachment.mimeType.let { it.startsWith("image/") || it.startsWith("video/") }))
     fun picture(m: Message) = albumMedia(m) && m.attachment!!.mimeType.let { it.startsWith("image/") || it.startsWith("video/") }
     fun joins(prev: Message, next: Message) = albumMedia(next) && next.replyTo == null && next.senderId == prev.senderId &&
         next.createdAt - prev.createdAt <= ALBUM_GAP_MS && chatSameDay(prev.createdAt, next.createdAt)
@@ -103,14 +105,16 @@ fun fold(messages: List<Message>, attachOf: (Message) -> Attach?): Folded {
             val kind = attachments[m.id]
             when {
                 picture(m) -> Tile(m.id.hashCode(), (kind as? Attach.Video)?.seconds ?: if (m.attachment!!.mimeType.startsWith("video/")) m.attachment.seconds ?: 0 else null,
-                    uri = (kind as? Attach.Photo)?.uri ?: (kind as? Attach.Video)?.uri)
+                    uri = (kind as? Attach.Photo)?.uri ?: (kind as? Attach.Video)?.uri, thumb = m.attachment!!.thumb.takeIf { remote(m) })
                 else -> Tile(m.id.hashCode(), file = m.attachment!!.name)
             }
         }
         // While any of it is on its way, one ring shows how far the whole album has got.
         val moving = run.map { (attachments[it.id] as? Attach.File)?.takeIf { f -> f.state == FileState.Sending }?.progress }
         val sending = if (moving.any { it != null }) run.indices.sumOf { (moving[it] ?: if (run[it].attachment!!.ready) 1f else 0f).toDouble() }.toFloat() / run.size else null
-        attachments[head.id] = Attach.Album(tiles, sending)
+        // Still on their sender's device and not asked for yet: what the album's download fetches.
+        val fetch = run.filter { remote(it) && (attachments[it.id] as? Attach.File)?.download == true }
+        attachments[head.id] = Attach.Album(tiles, sending, fetch.map { it.id }, fetch.sumOf { it.attachment!!.size })
         members[head.id] = run.map { it.id } + listOfNotNull(words?.id)
         // The album sits where its last part arrived, with the caption's words.
         shown += head.copy(text = words?.text, createdAt = (words ?: run.last()).createdAt, delivered = run.all { it.delivered })
