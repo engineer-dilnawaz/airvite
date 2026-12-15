@@ -160,8 +160,10 @@ internal fun Picture(
     overlay: @Composable androidx.compose.foundation.layout.BoxScope.() -> Unit = {},
 ) {
     val (top, bottom) = pictureColours[abs(seed) % pictureColours.size]
-    Box(modifier.then(if (ratio == null) Modifier else Modifier.fillMaxWidth().aspectRatio(ratio.coerceAtLeast(tallest))).clip(shape).background(Brush.verticalGradient(listOf(Color(top), Color(bottom))))) {
-        Canvas(Modifier.fillMaxSize()) {
+    // A real picture loads on the soft field colour, not the bold stand-in, so nothing flashes before it shows.
+    val fill = if (uri != null) Modifier.background(colors.field) else Modifier.background(Brush.verticalGradient(listOf(Color(top), Color(bottom))))
+    Box(modifier.then(if (ratio == null) Modifier else Modifier.fillMaxWidth().aspectRatio(ratio.coerceAtLeast(tallest))).clip(shape).then(fill)) {
+        if (uri == null) Canvas(Modifier.fillMaxSize()) {
             val hill = Path().apply {
                 moveTo(0f, size.height * 0.72f)
                 var x = 0f
@@ -179,11 +181,28 @@ internal fun Picture(
         if (uri != null) {
             // A GIF plays, in a loop, right in the bubble; anything else shows its picture.
             val moving = if (gif) rememberAnimated(uri) else null
-            if (moving != null) Animated(moving, Modifier.fillMaxSize())
-            else rememberThumbnail(uri)?.let { androidx.compose.foundation.Image(it, null, Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop) }
+            val still = if (moving == null) rememberThumbnail(uri) else null
+            when {
+                moving != null -> Animated(moving, Modifier.fillMaxSize())
+                still != null -> androidx.compose.foundation.Image(still, null, Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+                else -> PictureLoading()
+            }
         }
         overlay()
     }
+}
+
+/** While a picture loads: a gentle light sweeping across the field colour, with a small picture icon in the middle. */
+@Composable
+private fun androidx.compose.foundation.layout.BoxScope.PictureLoading() {
+    val sweep by androidx.compose.animation.core.rememberInfiniteTransition(label = "loading")
+        .animateFloat(-1f, 2f, androidx.compose.animation.core.infiniteRepeatable(tween(1400, easing = LinearEasing)), label = "sweep")
+    val glow = if (colors.dark) Color.White.copy(alpha = 0.06f) else Color.White.copy(alpha = 0.5f)
+    Canvas(Modifier.matchParentSize()) {
+        val x = size.width * sweep
+        drawRect(Brush.linearGradient(listOf(Color.Transparent, glow, Color.Transparent), start = Offset(x - size.width / 2, 0f), end = Offset(x + size.width / 2, size.height)))
+    }
+    Icon(Ico.Gallery, null, Modifier.align(Alignment.Center).size(28.dp), tint = colors.muted.copy(alpha = 0.5f))
 }
 
 private val pictureColours = listOf(
