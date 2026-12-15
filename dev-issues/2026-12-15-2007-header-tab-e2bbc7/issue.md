@@ -1,0 +1,10 @@
+# Header Tab
+
+**Status:** to discuss  
+15 Dec 2026, 8:07 PM · LANDrop 0.2.18 · samsung SM-S731B · Android 17
+
+- When I scroll then the list should scroll but the headers should get sticky
+
+<img src="shot-1.jpg" width="280">
+
+[The app's log when this was written](log.txt)
