@@ -22,6 +22,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.launch
 
 /** The one screen: the splash with LANDrop's mark, then the app. */
 class MainActivity : ComponentActivity() {
@@ -32,14 +33,29 @@ class MainActivity : ComponentActivity() {
         val node = (application as LanDropApp).node
         node.nearbyAllowed()
         // Allowed, but Bluetooth is off: the system asks to turn it on, which an app can't do by itself.
-        if (node.bluetooth.canAskOn()) runCatching { askOn.launch(Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE)) }
+        if (node.bluetooth.canAskOn()) runCatching { askOn.launch(Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE)) }.onFailure { askBackground() }
+        else askBackground()
     }
     private val askOn = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         (application as LanDropApp).node.bluetooth.start()
+        askBackground()
+    }
+
+    /**
+     * Once, last of the start-up questions: Android's own "let LANDrop run in the background?", so waiting messages
+     * still go with the app closed. Samsung and others stop background apps quickly unless they're let off.
+     */
+    private fun askBackground() {
+        val node = (application as LanDropApp).node
+        if (node.store.setting("asked_background") != null) return
+        if (getSystemService(android.os.PowerManager::class.java)?.isIgnoringBatteryOptimizations(packageName) != false) return
+        node.scope.launch { node.store.setSetting("asked_background", "1") }
+        runCatching { startActivity(Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, android.net.Uri.parse("package:$packageName"))) }
     }
     private val askNotifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
         // Also when only the direct link's part is missing: it's in the same "Nearby devices", so no new question.
         if (Bluetooth.PERMISSIONS.any { checkSelfPermission(it) != android.content.pm.PackageManager.PERMISSION_GRANTED }) askNearby.launch(Bluetooth.PERMISSIONS)
+        else askBackground()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {

@@ -244,6 +244,18 @@ class Node(private val context: Context, private val notify: Notifier) {
         }
         vpn.start()
         net.start()
+        // Back on a local network (or onto another one): what's waiting goes now, not at the next retry or when Bonjour
+        // next hears the device, and known devices are tried where they were.
+        scope.launch {
+            var before = net.state.value
+            net.state.collect { now ->
+                if (now == NetWatch.Net.Local && before != NetWatch.Net.Local) {
+                    peers.reconnect()
+                    for (id in store.withNews()) paired.reachable(id)
+                }
+                before = now
+            }
+        }
         // Renamed in Settings → About phone: followed like a Bluetooth rename.
         context.contentResolver.registerContentObserver(
             Settings.Global.getUriFor(Settings.Global.DEVICE_NAME), false,
