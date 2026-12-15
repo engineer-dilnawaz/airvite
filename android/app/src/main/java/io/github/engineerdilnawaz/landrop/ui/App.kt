@@ -56,6 +56,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
@@ -263,7 +264,9 @@ fun App(app: LanDropApp, route: MutableState<String?>) {
 private fun TabBar(tab: Tab, unread: Int, modifier: Modifier, onTab: (Tab) -> Unit) {
     val ink = if (colors.dark) colors.chipOnInk else lerp(colors.chipOnInk, Color.Black, 0.15f)
     Row(
-        modifier.navigationBarsPadding().padding(bottom = 16.dp).clip(Pill).background(colors.field).padding(6.dp),
+        // The pill takes every touch on it, so a tap between two tabs doesn't fall through to the list behind.
+        modifier.navigationBarsPadding().padding(bottom = 16.dp).clip(Pill).background(colors.field)
+            .pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent() } }.padding(6.dp),
         horizontalArrangement = Arrangement.spacedBy(4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
