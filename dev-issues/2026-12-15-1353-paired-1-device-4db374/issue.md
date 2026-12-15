@@ -7,5 +7,6 @@
 
 <img src="shot-1.jpg" width="280">
 <img src="shot-2.jpg" width="280">
+<img src="shot-3.jpg" width="280">
 
 [The app's log when this was written](log.txt)
