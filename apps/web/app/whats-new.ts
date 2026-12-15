@@ -9,6 +9,47 @@ export interface Feature {
 /** What each release added, newest first. Add an entry here when a release ships something people will notice. */
 export const RELEASES: { version: string; features: Feature[] }[] = [
   {
+    version: "0.2.20",
+    features: [
+      {
+        title: "See which Wi-Fi you're on",
+        description:
+          "Devices is titled with the Wi-Fi you're on, on the phone and the Mac, so you can tell at a glance whether a device is on the same network. Your phone's hotspot and no Wi-Fi show too.",
+        tryIt: "Open Devices. On a Mac, click the title once to allow it.",
+      },
+      {
+        title: "Live typing is on",
+        description:
+          "See words as they're typed, on phones, laptops and browsers. Anyone who turned it off keeps it off.",
+        tryIt: "Start typing to a paired device and watch their screen. Turn it off in Settings → Chats.",
+      },
+      {
+        title: "A tidier Devices list on the phone",
+        description:
+          "Hold a device to remove it; its chat stays in Chats. Devices not seen for two days fold into Not seen lately, and nobody shows online after you change Wi-Fi unless they answer where you are now.",
+        tryIt: "Open Devices and hold a device.",
+      },
+      {
+        title: "Smoother on Android",
+        description:
+          "Photos load on a soft shimmer and stay ready while the app is open. Swiping back closes a screen at once, and search and filters stay put while the list scrolls under them.",
+        tryIt: "Open a chat with photos, go back, and open it again.",
+      },
+      {
+        title: "Laptops on a VPN or back on Wi-Fi",
+        description:
+          "With a VPN on, the QR code and link show the laptop's Wi-Fi address, which phones can reach. Waiting messages go the moment the laptop is back on Wi-Fi.",
+        tryIt: "Turn on a VPN and open the laptop's QR code.",
+      },
+      {
+        title: "Fixes",
+        description:
+          "Only whoever shared a clipboard entry can stop sharing it. Mark all read in Notifications sticks. The Mac's update window fits on screen. An Android phone opening LANDrop in its browser is pointed to the app.",
+        tryIt: "Share something to the clipboard from one device and look at it on another.",
+      },
+    ],
+  },
+  {
     version: "0.2.19",
     features: [
       {
