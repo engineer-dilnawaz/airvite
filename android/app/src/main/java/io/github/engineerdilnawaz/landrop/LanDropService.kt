@@ -24,8 +24,16 @@ class LanDropService : Service() {
             .setOngoing(true)
             .setContentIntent(PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE))
             .build()
-        if (Build.VERSION.SDK_INT >= 34) startForeground(1, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_REMOTE_MESSAGING)
-        else startForeground(1, notification)
+        // Restarted by Android in the background (after the app was closed by force, say), it may not show its
+        // notification, and without one it may not run: it stops, and starts again when LANDrop is next opened.
+        val allowed = runCatching {
+            if (Build.VERSION.SDK_INT >= 34) startForeground(1, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_REMOTE_MESSAGING)
+            else startForeground(1, notification)
+        }.isSuccess
+        if (!allowed) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
         (application as LanDropApp).node.start()
         return START_STICKY
     }

@@ -51,7 +51,7 @@ data class Peer(
 
 /** Best first: those found on `network` (this Wi-Fi), then the last to work, then the last heard of. */
 fun ordered(routes: List<Route>, network: String?): List<Route> =
-    routes.sortedWith(compareByDescending<Route> { it.network == network }.thenByDescending { it.workedAt ?: 0 }.thenByDescending { it.seenAt })
+    routes.sortedWith(compareByDescending<Route> { it.network == network }.thenByDescending { it.workedAt ?: 0L }.thenByDescending { it.seenAt })
 
 /** The route a failed check must fail at before the peer can be away. */
 fun lastKnownGood(peer: Peer, network: String?): Route? = ordered(peer.routes, network).firstOrNull()

@@ -43,6 +43,17 @@ class PeersTest {
         assertEquals(office, ordered(routes, "office").first().url)
     }
 
+    /**
+     * After a switch of Wi-Fi or a hotspot, a device can have an address that worked and a new one that never has, on
+     * the same network. Comparing the two crashed the app at every start (saved addresses are sorted again), until its
+     * data was cleared: the one that worked comes first instead.
+     */
+    @Test
+    fun anAddressThatWorkedComesBeforeOneThatNeverHasOnTheSameWiFi() {
+        val routes = listOf(Route(home, "home", "bonjour", 5), Route(office, "home", "bonjour", 1, workedAt = 9))
+        assertEquals(office, ordered(routes, "home").first().url)
+    }
+
     @Test
     fun aPeerHeardLatelyIsNotReachingAndStillShowsHereWhileReached() {
         assertEquals(PeerState.Here, trying(john.copy(lastSeenAt = 100), 200).state)
