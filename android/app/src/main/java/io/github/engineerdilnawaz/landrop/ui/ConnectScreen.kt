@@ -24,6 +24,9 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -220,8 +223,29 @@ private fun ScanCode(node: Node, onFound: (String) -> Unit) {
     val scope = rememberCoroutineScope()
     var granted by remember { mutableStateOf(ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) }
     var asked by remember { mutableStateOf(false) }
-    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted = it; asked = true }
+    // Bumped on every refusal, so the button below is worked out again even when nothing else changed.
+    var refusals by remember { mutableIntStateOf(0) }
+    var settingsSheet by remember { mutableStateOf(false) }
+    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted = it; asked = true; if (!it) refusals++ }
     LaunchedEffect(Unit) { if (!granted) ask.launch(Manifest.permission.CAMERA) }
+    // Back from the app's settings with the camera allowed: the picture starts without another tap.
+    LifecycleResumeEffect(Unit) {
+        granted = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+        onPauseOrDispose {}
+    }
+    fun openSettings() {
+        runCatching { context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null))) }
+    }
+    if (settingsSheet) Sheet(
+        onDismiss = { settingsSheet = false }, title = "Allow the camera",
+        subtitle = "Scanning needs the camera, and Android won't ask again. Turn it on in LANDrop's settings, under Permissions.",
+    ) {
+        Column(Modifier.padding(horizontal = 24.dp, vertical = 12.dp)) {
+            BigButton("Open Settings") { settingsSheet = false; openSettings() }
+            Spacer(Modifier.height(10.dp))
+            BigButton("Cancel", secondary = true) { settingsSheet = false }
+        }
+    }
 
     // The held picture while a captured code is being joined; null while the camera is live.
     var still by remember { mutableStateOf<ImageBitmap?>(null) }
@@ -298,10 +322,11 @@ private fun ScanCode(node: Node, onFound: (String) -> Unit) {
                     Text("LANDrop uses it only while this page is open, to read the other device’s code.", fontSize = 14.sp, color = colors.muted, textAlign = TextAlign.Center)
                     Spacer(Modifier.height(20.dp))
                     // Asked once and turned down: Android won't ask again, so the way on is the app's settings.
-                    val blocked = asked && !ActivityCompat.shouldShowRequestPermissionRationale(context as android.app.Activity, Manifest.permission.CAMERA)
-                    FilledAction(if (blocked) "Open settings" else "Allow camera") {
-                        if (blocked) context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null)))
-                        else ask.launch(Manifest.permission.CAMERA)
+                    fun blocked() = asked && (context as? android.app.Activity)?.let { !ActivityCompat.shouldShowRequestPermissionRationale(it, Manifest.permission.CAMERA) } != false
+                    key(refusals) {
+                        FilledAction(if (blocked()) "Open settings" else "Allow camera") {
+                            if (blocked()) settingsSheet = true else ask.launch(Manifest.permission.CAMERA)
+                        }
                     }
                 }
             }
