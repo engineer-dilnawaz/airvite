@@ -86,10 +86,7 @@ export function DevicePicker({
     <div className="flex min-h-0 flex-1 flex-col">
       <header className="flex h-16 shrink-0 items-center gap-2 px-2 pt-[env(safe-area-inset-top)] box-content md:box-border md:pt-0">
         <div className="min-w-0 flex-1 pl-3">
-          <h1 id="devices-title" className="text-[20px] font-semibold leading-tight tracking-tight">
-            Devices
-          </h1>
-          <p className="truncate text-[13px] text-muted">Pick one to start a private chat</p>
+          <WifiTitle />
         </div>
         <CopyLinkButton networkAddresses={networkAddresses} />
       </header>
@@ -671,5 +668,59 @@ function NameDeviceSheet({ device, onSave, onClose }: { device: NetworkDevice; o
         </div>
       </form>
     </Sheet>
+  );
+}
+
+/**
+ * The Devices title. In the LANDrop app on a Mac it's the Wi-Fi this computer is on, so you can tell at a glance
+ * whether a device is on the same one. macOS hides a Wi-Fi's name without Location access, so that's asked for only
+ * when the title is clicked. Elsewhere (a browser, Windows) it stays Devices.
+ */
+function WifiTitle() {
+  const wifi = typeof window === "undefined" ? undefined : window.landrop?.wifi;
+  const [name, setName] = useState<string | undefined>();
+  const [state, setState] = useState<"reading" | "hidden" | "asked">("reading");
+  useEffect(() => {
+    if (!wifi) return;
+    let live = true;
+    // Undefined: no way to read it here (Windows, or no helper), so the title stays Devices.
+    const read = () => void wifi.name(false).then((n) => live && (n ? setName(n) : n === "" && setState((s) => (s === "reading" ? "hidden" : s))));
+    read();
+    // Another Wi-Fi, or Location allowed in System Settings meanwhile: seen when the window is next looked at.
+    window.addEventListener("focus", read);
+    return () => {
+      live = false;
+      window.removeEventListener("focus", read);
+    };
+  }, [wifi]);
+  if (!wifi || (!name && state === "reading"))
+    return (
+      <>
+        <h1 id="devices-title" className="text-[20px] font-semibold leading-tight tracking-tight">
+          Devices
+        </h1>
+        <p className="truncate text-[13px] text-muted">Pick one to start a private chat</p>
+      </>
+    );
+  const ask = async () => {
+    if (state === "asked") return void wifi.openSettings();
+    const n = await wifi.name(true);
+    if (n) setName(n);
+    else setState("asked");
+  };
+  return (
+    <button type="button" onClick={name ? undefined : ask} className={`flex min-w-0 max-w-full items-center gap-2 text-left ${name ? "cursor-default" : ""}`}>
+      <span className="shrink-0 text-chip-on-ink">
+        <WifiIcon />
+      </span>
+      <span className="min-w-0">
+        <h1 id="devices-title" className="truncate text-[20px] font-semibold leading-tight tracking-tight text-chip-on-ink">
+          {name ?? "Wi-Fi"}
+        </h1>
+        <span className={`block truncate text-[13px] ${name ? "text-muted" : "font-semibold text-chip-on-ink"}`}>
+          {name ? "Pick one to start a private chat" : state === "asked" ? "Allow Location for LANDrop in System Settings" : "Click to show its name"}
+        </span>
+      </span>
+    </button>
   );
 }

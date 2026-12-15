@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleIdentifier</key>
+	<string>io.github.engineerdilnawaz.landrop.wifi</string>
+	<key>CFBundleName</key>
+	<string>LANDrop</string>
+	<key>NSLocationUsageDescription</key>
+	<string>LANDrop shows the name of the Wi-Fi you're on, so you can tell whether a device is on the same one. macOS counts a Wi-Fi's name as location. LANDrop never reads where you are.</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>LANDrop shows the name of the Wi-Fi you're on, so you can tell whether a device is on the same one. macOS counts a Wi-Fi's name as location. LANDrop never reads where you are.</string>
+</dict>
+</plist>

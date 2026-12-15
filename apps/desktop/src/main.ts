@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { stat, writeFile } from "node:fs/promises";
@@ -30,6 +30,8 @@ const DATA_DIR = process.env.LANDROP_DATA_DIR ?? join(homedir(), ".landrop");
 const WEB_DIR = app.isPackaged ? join(process.resourcesPath, "web") : join(__dirname, "../../web/out");
 const MAC = process.platform === "darwin";
 /** The Bluetooth helper built for this computer (native/): finds paired devices nearby where the Wi-Fi hides them. */
+/** The Wi-Fi helper for Macs (native/mac/wifi): the Wi-Fi's name, which macOS gives only with Location access. */
+const WIFI_HELPER = join(app.isPackaged ? join(process.resourcesPath, "wifi") : join(__dirname, "../native/bin"), "landrop-wifi");
 const BLUETOOTH_HELPER = join(app.isPackaged ? join(process.resourcesPath, "bluetooth") : join(__dirname, "../native/bin"), MAC ? "landrop-bluetooth" : "landrop-bluetooth.exe");
 // The Mac menu bar tints a template image to match; the Windows tray needs the full-colour icon.
 const ICON = MAC ? join(__dirname, "../assets/trayTemplate.png") : nativeImage.createFromPath(join(__dirname, "../assets/icon.png")).resize({ width: 32, height: 32 });
@@ -293,6 +295,17 @@ async function start() {
     if (fromChat(event)) copied.clear();
   });
   // Settings → Storage: what this app keeps besides the chats, which the host measures itself.
+  // The Wi-Fi's name: "" while macOS hides it, undefined where it can't be read at all. Asking waits for the answer.
+  ipcMain.handle("wifi:name", (event, ask: unknown) =>
+    !fromChat(event) || !MAC || !existsSync(WIFI_HELPER)
+      ? undefined
+      : new Promise<string>((done) =>
+          execFile(WIFI_HELPER, ask === true ? ["ask"] : [], { timeout: ask === true ? 130_000 : 5_000 }, (err, out) => done(err ? "" : String(out).trim())),
+        ),
+  );
+  ipcMain.handle("wifi:settings", (event) => {
+    if (fromChat(event) && MAC) void shell.openExternal("x-apple.systempreferences:com.apple.preference.security?Privacy_LocationServices");
+  });
   ipcMain.handle("storage:get", async (event) => {
     if (!fromChat(event)) return undefined;
     const clipboard = await stat(join(app.getPath("userData"), "clipboard.json")).then((s) => s.size, () => 0);
