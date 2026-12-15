@@ -1,0 +1,12 @@
+# The header button for download and select
+
+**Status:** to discuss  
+15 Dec 2026, 8:24 PM · LANDrop 0.2.18 · samsung SM-S731B · Android 17
+
+- the ui inconsistent
+- the header sub title is cropped like 4 what?
+- show the download button in footer floating and select will be shiftef to right most and sub tile would be clearly written
+
+<img src="shot-1.jpg" width="280">
+
+[The app's log when this was written](log.txt)
