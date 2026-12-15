@@ -65,7 +65,7 @@ fun RestoreOffer(node: Node) {
     val scope = rememberCoroutineScope()
     var progress by remember { mutableStateOf<Pair<Int, Int>?>(null) }
     var problem by remember { mutableStateOf<String?>(null) }
-    fun done() = node.save { store.setSetting("restore_offer", "done") }
+    fun done() = node.save { store.setSetting("restore_offer", "done"); start() }
     // Nothing to bring back: a new user never sees this.
     androidx.compose.runtime.LaunchedEffect(Unit) { if (!withContext(Dispatchers.IO) { Backup.exists() }) done() }
     val restore = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { tree ->

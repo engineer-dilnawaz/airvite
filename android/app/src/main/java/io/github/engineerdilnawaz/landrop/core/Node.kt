@@ -217,8 +217,13 @@ class Node(private val context: Context, private val notify: Notifier) {
 
     private var started = false
 
+    /**
+     * Not while the Restore screen waits for its answer: this fresh start would show up on the Wi-Fi as a new phone and
+     * take the Lounge in as unread, notifying for each message. Start fresh starts it; Restore starts the app again.
+     */
+    @Synchronized
     fun start() {
-        if (started) return
+        if (started || (store.setting("restore_offer") == "pending" && Backup.exists())) return
         started = true
         scope.launch(Dispatchers.IO) { avatars.load() }
         scope.launch {
