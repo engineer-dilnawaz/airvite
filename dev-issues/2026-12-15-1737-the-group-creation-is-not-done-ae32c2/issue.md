@@ -4,6 +4,7 @@
 15 Dec 2026, 5:37 PM · LANDrop 0.2.18 · samsung SM-G556B · Android 16
 
 - android app group creation is not working too
+- also in mac the device list is not valid and should be device which paired or connected with me we can let guest devices too for iPhone
 
 <img src="shot-1.jpg" width="280">
 
