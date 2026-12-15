@@ -893,14 +893,9 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
       for (const d of contacts.paired()) if (!d.unpaired) tell(d.id, { type: "clip:share", clip: { id: clip.id, text: clip.text, at: clip.at } });
     },
 
-    /** This laptop's user took a clip back: their own goes from every paired device; a paired device's goes from here. */
-    unshareClip(id: string): "own" | "theirs" {
-      if (contacts.removeClip(id)) {
-        ctx.tellWindow(() => ({ type: "clip:unshared", id }));
-        return "theirs";
-      }
+    /** This laptop's user took their own clip back: it goes from every paired device. */
+    unshareClip(id: string) {
       for (const d of contacts.paired()) if (!d.unpaired) tell(d.id, { type: "clip:unshare", id });
-      return "own";
     },
 
     /** This laptop's user copied a clip; if a paired device shared it, that device hears so. True when it was theirs. */
