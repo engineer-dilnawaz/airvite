@@ -46,8 +46,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.compose.LifecycleEventEffect
 import io.github.engineerdilnawaz.landrop.core.Backup
 import io.github.engineerdilnawaz.landrop.core.Node
 import kotlinx.coroutines.Dispatchers
@@ -56,9 +54,8 @@ import kotlinx.coroutines.withContext
 
 /**
  * The first start after a new install or Clear storage, when there's a backup in Documents/LANDrop: the user chooses.
- * Restore asks for All files access (Android's way back into that folder) if it's off, then reads the backup and starts
- * again with it. Start fresh lets the backup be replaced by the new chats, which also needs that switch. The system's
- * picker is offered only if the backup can't be found where it should be.
+ * Android lets the app back into that folder once the user hands it back through the system's picker, opened right
+ * there: Restore then reads the backup and starts again with it; Start fresh removes it so the new chats replace it.
  */
 @Composable
 fun RestoreOffer(node: Node) {
@@ -68,21 +65,18 @@ fun RestoreOffer(node: Node) {
     val scope = rememberCoroutineScope()
     var progress by remember { mutableStateOf<Pair<Int, Int>?>(null) }
     var problem by remember { mutableStateOf<String?>(null) }
-    var notFound by remember { mutableStateOf(false) }
-    // Which button sent the user to the switch: "restore" or "fresh".
-    var asked by remember { mutableStateOf<String?>(null) }
     fun done() = node.save { store.setSetting("restore_offer", "done") }
     // Nothing to bring back: a new user never sees this.
     androidx.compose.runtime.LaunchedEffect(Unit) { if (!withContext(Dispatchers.IO) { Backup.exists() }) done() }
-    fun run(restore: suspend () -> String?) {
+    val restore = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { tree ->
+        if (tree == null) return@rememberLauncherForActivityResult
         progress = 0 to 0
         problem = null
         scope.launch {
-            val failed = withContext(Dispatchers.IO) { restore() }
+            val failed = withContext(Dispatchers.IO) { Backup.restoreFrom(context, tree) { done, of -> progress = done to of } }
             if (failed != null) {
                 progress = null
                 problem = failed
-                notFound = failed == Backup.NOT_FOUND
                 return@launch
             }
             // Starts again, so the restored chats open in place of this fresh start's.
@@ -92,17 +86,12 @@ fun RestoreOffer(node: Node) {
             Runtime.getRuntime().exit(0)
         }
     }
-    fun fromHome() = run { Backup.restoreFromHome(context) { done, of -> progress = done to of } }
-    val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { tree ->
-        if (tree != null) run { Backup.restoreFrom(context, tree) { done, of -> progress = done to of } }
-    }
-    fun fresh() = if (Backup.hasAccess()) done() else { asked = "fresh"; Backup.openAccess(context) }
-    // Back from the switch. Restore goes on once it's on; Start fresh goes on either way (left off, Settings says the
-    // backup is paused, since the old one can't be replaced).
-    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
-        when (asked) {
-            "restore" -> if (progress == null && Backup.hasAccess()) { asked = null; fromHome() }
-            "fresh" -> { asked = null; done() }
+    // Start fresh goes on whatever's picked; with the folder handed back, the old backup goes and the new chats replace
+    // it, otherwise Settings says the backup is paused.
+    val fresh = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { tree ->
+        scope.launch {
+            if (tree != null) withContext(Dispatchers.IO) { Backup.clearOld(context, tree) }
+            done()
         }
     }
     BackHandler {}
@@ -151,24 +140,21 @@ fun RestoreOffer(node: Node) {
                     Text(it, fontSize = 14.sp, lineHeight = 20.sp, color = colors.danger, textAlign = TextAlign.Center)
                     Spacer(Modifier.height(14.dp))
                 }
-                // Said before Android's own page, which can only call the switch "All files access".
+                // What the picker is for, said before it opens.
                 Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.Top) {
                     Icon(Ico.Lock, null, Modifier.padding(top = 2.dp).size(16.dp), tint = colors.chipOnInk)
                     Spacer(Modifier.width(10.dp))
                     Text(
-                        "Android will ask for \"All files access\". LANDrop uses it only to open its own backup in " +
-                            "Documents/LANDrop, never your photos or other files.",
+                        "Next, Android opens Documents/LANDrop: tap Use this folder, then Allow. LANDrop can open only " +
+                            "that folder, nothing else on your phone.",
                         fontSize = 13.sp, lineHeight = 19.sp, color = colors.muted,
                     )
                 }
                 Spacer(Modifier.height(18.dp))
-                BigButton(if (notFound) "Find my backup" else "Restore my chats") {
-                    if (notFound) pick.launch(Backup.folder)
-                    else if (Backup.hasAccess()) fromHome() else { asked = "restore"; Backup.openAccess(context) }
-                }
+                BigButton("Restore my chats") { restore.launch(Backup.folder) }
                 Spacer(Modifier.height(6.dp))
                 Column(
-                    Modifier.fillMaxWidth().clip(Squircle(16.dp)).clickable { fresh() }.padding(vertical = 10.dp),
+                    Modifier.fillMaxWidth().clip(Squircle(16.dp)).clickable { fresh.launch(Backup.folder) }.padding(vertical = 10.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     Text("Start fresh", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = colors.chipOnInk)

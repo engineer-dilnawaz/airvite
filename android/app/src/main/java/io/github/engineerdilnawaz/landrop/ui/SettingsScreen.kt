@@ -109,13 +109,13 @@ fun SettingsScreen(node: Node, go: Go, modifier: Modifier = Modifier) {
             }
             Spacer(Modifier.height(12.dp))
 
-            // After Clear storage, without All files access the backup can't be replaced: said here until it can.
+            // After Clear storage the old backup can't be replaced until its folder is handed back: said here until it is.
             val blocked = query(node, false) { node.store.setting("backup_blocked") != null }
-            androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
-                if (blocked && Backup.hasAccess()) node.scope.launch(Dispatchers.IO) { Backup.write(context, node.store) }
+            val unblock = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenDocumentTree()) { tree ->
+                if (tree != null) node.scope.launch(Dispatchers.IO) { if (Backup.clearOld(context, tree)) Backup.write(context, node.store) }
             }
             if (blocked) {
-                WideTile(Ico.History, Color(0xFFDC2626), "Backup paused", "Tap to let LANDrop open its own backup folder again") { Backup.openAccess(context) }
+                WideTile(Ico.History, Color(0xFFDC2626), "Backup paused", "Tap, then Use this folder, so LANDrop can keep your chats safe") { unblock.launch(Backup.folder) }
                 Spacer(Modifier.height(12.dp))
             }
 

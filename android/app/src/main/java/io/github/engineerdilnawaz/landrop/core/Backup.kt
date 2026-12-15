@@ -52,37 +52,16 @@ object Backup {
     /** Documents/LANDrop, for the system's folder picker to open at. */
     val folder: android.net.Uri = android.provider.DocumentsContract.buildDocumentUri("com.android.externalstorage.documents", "primary:Documents/LANDrop")
 
-    /**
-     * After Clear storage (or a reinstall) Android no longer counts LANDrop's own files as its own. With All files
-     * access LANDrop can still open them, and replace its one backup file; without it, it can't do either.
-     */
-    fun hasAccess() = available && Environment.isExternalStorageManager()
-
-    /** Opens the system page with LANDrop's All files access switch (or the list of apps, on phones without it). */
-    fun openAccess(context: Context) {
-        val app = android.content.Intent(android.provider.Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, android.net.Uri.parse("package:${context.packageName}"))
-        runCatching { context.startActivity(app) }
-            .recoverCatching { context.startActivity(android.content.Intent(android.provider.Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)) }
-            .onFailure { Log.w(TAG, "no All files access page", it) }
-    }
-
-    /** A file in the backup folder, read through All files access or a folder the user picked. */
-    private class Item(val name: String, val dir: Boolean, val modified: Long, val open: () -> java.io.InputStream, val delete: () -> Unit, val children: () -> List<Item>)
-
-    private fun item(f: File): Item = Item(f.name, f.isDirectory, f.lastModified(), { f.inputStream() }, { f.delete() }, { f.listFiles()?.map(::item).orEmpty() })
-
     /** A backup in Documents/LANDrop: seen even when it can't be opened yet. */
     fun exists() = available && file.exists()
 
     /** When the backup was last written, and its size: shown on the Restore screen. */
     fun saved(): Pair<Long, Long>? = file.takeIf { exists() }?.let { it.lastModified() to it.length() }
 
-    /** Restores from Documents/LANDrop by itself, with All files access. Null when done, otherwise words saying why not. */
-    fun restoreFromHome(context: Context, progress: (done: Int, of: Int) -> Unit): String? =
-        restore(context, home.listFiles()?.map(::item).orEmpty(), progress)
+    /** A file in the folder the user handed back. */
+    private class Item(val name: String, val dir: Boolean, val modified: Long, val open: () -> java.io.InputStream, val delete: () -> Unit, val children: () -> List<Item>)
 
-    /** Restores from a folder the user picked (the backup moved, or All files access is off). */
-    fun restoreFrom(context: Context, tree: android.net.Uri, progress: (done: Int, of: Int) -> Unit): String? {
+    private fun items(context: Context, tree: android.net.Uri): List<Item> {
         val resolver = context.contentResolver
         fun children(docId: String): List<Item> =
             resolver.query(
@@ -97,18 +76,36 @@ object Backup {
                     Item(c.getString(1), c.getString(2) == DocumentsContract.Document.MIME_TYPE_DIR, c.getLong(3), { resolver.openInputStream(uri)!! }, { DocumentsContract.deleteDocument(resolver, uri) }, { children(id) })
                 }.toList()
             }.orEmpty()
-        return runCatching { children(DocumentsContract.getTreeDocumentId(tree)) }
-            .fold({ restore(context, it, progress) }, { Log.w(TAG, "couldn't open the folder", it); "Couldn't open that folder." })
+        return children(DocumentsContract.getTreeDocumentId(tree))
     }
+
+    private fun isBackup(it: Item) = !it.dir && (it.name.startsWith("LANDrop backup") || it.name.startsWith(".backup-"))
+
+    /**
+     * Start fresh, or a backup paused: the old copy, no longer the app's own after Clear storage, is removed through the
+     * folder the user handed back, so the next backup takes its place. Whether it worked.
+     */
+    fun clearOld(context: Context, tree: android.net.Uri): Boolean = runCatching {
+        items(context, tree).filter(::isBackup).forEach { it.delete() }
+        !file.exists()
+    }.getOrElse { Log.w(TAG, "couldn't remove the old backup", it); false }
+
+    /**
+     * After Clear storage (or a reinstall) Android no longer counts LANDrop's own files as its own, so it can open them
+     * only once the user hands the folder back through the system's picker. Null when done, otherwise words saying why not.
+     */
+    fun restoreFrom(context: Context, tree: android.net.Uri, progress: (done: Int, of: Int) -> Unit): String? =
+        runCatching { items(context, tree) }
+            .fold({ restore(context, it, progress) }, { Log.w(TAG, "couldn't open the folder", it); "Couldn't open that folder." })
 
     /**
      * The chats are unpacked for the next start, and each chat file is copied back in as the app's own, so they stay
-     * readable whatever happens to All files access later.
+     * readable without the folder being handed back again.
      */
     private fun restore(context: Context, top: List<Item>, progress: (done: Int, of: Int) -> Unit): String? = runCatching {
         // The newest copy: earlier versions could leave more than one.
         val backup = top.filter { !it.dir && it.name.startsWith("LANDrop backup") && it.name.endsWith(".ldb") }.maxByOrNull { it.modified }
-            ?: return NOT_FOUND
+            ?: return "There's no LANDrop backup in that folder. Pick Documents/LANDrop."
         backup.open().use { unpack(context, it, context.getDatabasePath(PENDING)) }
         val files = top.firstOrNull { it.dir && it.name == "Files" }?.children().orEmpty().filter { it.name != ".nomedia" && !it.name.endsWith(".restoring") }
         val to = filesDir(context)
@@ -120,14 +117,12 @@ object Backup {
             f.delete()
             part.renameTo(File(to, f.name))
         }
-        // One backup per phone: older copies and half-written ones go.
-        top.filter { it !== backup && !it.dir && (it.name.startsWith("LANDrop backup") || it.name.startsWith(".backup-")) }.forEach { runCatching { it.delete() } }
+        // All of them go, the one just read too: it's no longer the app's own and couldn't be replaced, and what was in it
+        // is unpacked here now, so the next backup (from the restored chats) takes its place.
+        top.filter(::isBackup).forEach { runCatching { it.delete() } }
         progress(files.size, files.size)
         null
     }.getOrElse { Log.w(TAG, "couldn't restore", it); "Couldn't restore: ${it.message ?: "the copy couldn't be read"}" }
-
-    /** What [restoreFromHome] says when there's no backup in Documents/LANDrop. */
-    const val NOT_FOUND = "There's no LANDrop backup in Documents/LANDrop."
 
     /** Unpacks a backup: its database to [db] (swapped in at the next start), its small folders into the app's own. */
     private fun unpack(context: Context, input: java.io.InputStream, db: File) {
@@ -190,8 +185,8 @@ object Backup {
                 }
             }
             snapshot.delete()
-            // Always the one file. After Clear storage the old one can be replaced only with All files access: without
-            // it, the old copy is left alone and the backup waits (Settings says so) rather than leaving a second file.
+            // Always the one file. After Clear storage the old one can't be replaced until the user hands the folder back
+            // (Start fresh, or the Settings note): till then the backup waits rather than leaving a second file.
             val replaced = temp.renameTo(file) || (file.delete() && temp.renameTo(file))
             // Only when it changes: a change of setting writes the backup again.
             if (replaced != (store.setting("backup_blocked") == null)) if (replaced) store.clearSetting("backup_blocked") else store.setSetting("backup_blocked", "1")
