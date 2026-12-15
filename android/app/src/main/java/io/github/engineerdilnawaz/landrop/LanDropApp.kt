@@ -33,6 +33,8 @@ class LanDropApp : Application(), Notifier {
         manager.createNotificationChannel(NotificationChannel(HISTORY, "Chat history", NotificationManager.IMPORTANCE_HIGH))
         manager.createNotificationChannel(NotificationChannel(NETWORK, "Network", NotificationManager.IMPORTANCE_DEFAULT))
         forgetWebApp(manager)
+        // Chats restored from Documents/LANDrop wait to be swapped in here, before the database opens.
+        io.github.engineerdilnawaz.landrop.core.Backup.swapInRestored(this)
         node = Node(this, this)
         if (node.store.switch("dev_mode", false)) io.github.engineerdilnawaz.landrop.core.DevLog.start(this)
     }

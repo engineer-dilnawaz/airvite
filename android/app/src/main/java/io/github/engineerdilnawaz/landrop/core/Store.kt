@@ -91,9 +91,13 @@ data class ChatEvent(val kind: String, val at: Long, val count: Int? = null)
  * contacts.db. Every change bumps `changes`, which the screens watch to read again.
  */
 class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 10), PeerStore {
-    /** Where the chats' files are kept, one per message, named by its id. */
-    val filesDir = java.io.File(context.filesDir, "chat-files").apply { mkdirs() }
-    fun file(messageId: String) = java.io.File(filesDir, messageId)
+    /** Where the chats' files are kept, one per message, named by its id: Documents/LANDrop/Files (see [Backup]). */
+    val filesDir = Backup.filesDir(context)
+    private val oldFiles = java.io.File(context.filesDir, "chat-files")
+    /** A message's file, found where it was kept before while those are still moving over. */
+    fun file(messageId: String) = java.io.File(filesDir, messageId).let { now ->
+        if (now.exists() || oldFiles == filesDir) now else java.io.File(oldFiles, messageId).takeIf { it.exists() } ?: now
+    }
 
     private val _changes = MutableStateFlow(0L)
     val changes: StateFlow<Long> = _changes
@@ -103,6 +107,8 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 10
 
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("CREATE TABLE kv (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+        // A brand-new start (a new install, or after Clear storage): offer to restore from Documents/LANDrop once.
+        if (Backup.available) db.execSQL("INSERT INTO kv (key, value) VALUES ('setting.restore_offer', 'pending')")
         db.execSQL(
             """CREATE TABLE devices (id TEXT PRIMARY KEY, name TEXT NOT NULL, public_key TEXT NOT NULL, url TEXT,
                last_seen INTEGER, unpaired INTEGER NOT NULL DEFAULT 0, face TEXT, paired_at INTEGER NOT NULL)""",

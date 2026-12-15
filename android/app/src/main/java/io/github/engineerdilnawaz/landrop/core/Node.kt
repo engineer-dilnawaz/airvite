@@ -11,6 +11,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -186,6 +187,12 @@ class Node(private val context: Context, private val notify: Notifier) {
         moved = paired::moved,
     )
     init {
+        // What survives Clear storage: files from before move to Documents/LANDrop, and the copy there is rewritten a
+        // few seconds after things change (see Backup).
+        scope.launch(Dispatchers.IO) { Backup.moveOldFiles(context, store.filesDir) }
+        @OptIn(kotlinx.coroutines.FlowPreview::class)
+        // Not while a restore is still on offer: this fresh start's empty chats would only be a copy of nothing.
+        scope.launch(Dispatchers.IO) { store.changes.debounce(3_000).collect { if (store.setting("restore_offer") != "pending") Backup.write(context, store) } }
         // This phone's own Lounge files are offered once they're copied in.
         paired.onLoungeFile = { lounge.offer(it) }
         // Auto-clean: the Lounge keeps only as many days as it's set to, checked now and every hour.
