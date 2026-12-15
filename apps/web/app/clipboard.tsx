@@ -137,7 +137,6 @@ function useView(): [View, (view: View) => void] {
 export function ClipboardPanel({
   clips,
   selfId,
-  isHost,
   nameOf,
   onShare,
   onUnshare,
@@ -148,7 +147,6 @@ export function ClipboardPanel({
 }: {
   clips: SharedClip[];
   selfId?: string;
-  isHost: boolean;
   nameOf: (deviceId: string) => string;
   onShare: (text: string) => void;
   onUnshare: (id: string) => void;
@@ -386,8 +384,8 @@ export function ClipboardPanel({
                                 <EyeIcon size={17} />
                               </button>
                             )}
-                            {(c.deviceId === selfId || isHost) && (
-                              // A grid card is too narrow for the words beside the icons: there it's an icon too.
+                            {c.deviceId === selfId && (
+                              // Only its sharer can take it back. A grid card is too narrow for the words beside the icons: there it's an icon too.
                               view === "grid" ? (
                                 <button onClick={() => onUnshare(c.id)} className={ROW_ICON} aria-label="Stop sharing" title="Stop sharing: remove it from every device">
                                   <CloseIcon size={17} />

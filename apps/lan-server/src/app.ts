@@ -1085,13 +1085,14 @@ export async function buildApp({
 
       if (message.type === "clip:unshare") {
         const clip = store.sharedClip(message.id);
-        const result = store.unshareClip(message.id, session.device.id, session.host);
-        if (result === "gone" && session.host && pairedChat?.unshareClip(message.id) === "theirs") return;
+        const result = store.unshareClip(message.id, session.device.id);
+        // A paired device's entry, shown here, is theirs to take back too.
+        if (result === "gone" && session.host && pairedChat?.clips().some((c) => c.id === message.id)) return reply({ type: "error", message: "Only whoever shared this can stop sharing it" });
         if (result === "removed" && session.host && clip && hostDeviceIds.has(clip.deviceId)) pairedChat?.unshareClip(message.id);
         if (result === "denied") return reply({ type: "error", message: "Only whoever shared this can stop sharing it" });
         if (result !== "removed") return;
         broadcast({ type: "clip:unshared", id: message.id });
-        // Everyone who could see it hears it's gone, including its sharer when the host took it back.
+        // Everyone else who could see it hears it's gone.
         for (const other of store.directory()) {
           if (other.id === session.device.id) continue;
           notifyDevice(other.id, { kind: "clip-unshared", deviceId: session.device.id, excerpt: clip && excerptOf(clip.text), link: "#/clipboard" });

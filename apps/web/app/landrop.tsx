@@ -2183,7 +2183,6 @@ export default function LanDrop() {
               <ClipboardPanel
                 clips={state.clips}
                 selfId={selfId}
-                isHost={state.isHost}
                 nameOf={(id) => nameOf(id, "A device")}
                 onShare={(text) => sendMessage({ type: "clip:share", text })}
                 onUnshare={(id) => sendMessage({ type: "clip:unshare", id })}

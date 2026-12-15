@@ -178,8 +178,8 @@ describe("shared clipboard", () => {
     for (const c of [laptop, phone, later]) c.socket.close();
   });
 
-  it("lets only the sharer, or the host, take an entry back", async () => {
-    // Someone else on the Wi-Fi must not be able to remove what you shared; the host owns the hub and can.
+  it("lets only the sharer take an entry back, not another device and not the host", async () => {
+    // What you shared is yours: nobody else on the Wi-Fi, the host's own window included, can stop sharing it.
     await app.close();
     let fromHost = false;
     app = await buildApp({ dataDir, isHost: () => fromHost });
@@ -201,7 +201,13 @@ describe("shared clipboard", () => {
     sharer.socket.send(JSON.stringify({ type: "clip:share", text: "second" }));
     const second = (await host.waitFor("clip:shared", (e) => e.clip.text === "second")).clip;
     host.socket.send(JSON.stringify({ type: "clip:unshare", id: second.id }));
-    expect((await sharer.waitFor("clip:unshared", (e) => e.id === second.id)).id).toBe(second.id);
+    await host.waitFor("error");
+    // Still shared: a device joining now is handed it.
+    const late = await join_("Late");
+    expect(late.welcome.clips.map((c: { id: string }) => c.id)).toContain(second.id);
+    sharer.socket.send(JSON.stringify({ type: "clip:unshare", id: second.id }));
+    expect((await host.waitFor("clip:unshared", (e) => e.id === second.id)).id).toBe(second.id);
+    late.socket.close();
     for (const c of [sharer, other, host]) c.socket.close();
   });
 

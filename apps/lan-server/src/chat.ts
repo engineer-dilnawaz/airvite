@@ -633,13 +633,13 @@ export class ChatStore {
   }
 
   /**
-   * Takes a shared entry back: its sharer can, and so can the host. "gone" when it was already taken back (a double
-   * click, say), so there's nothing to do; "denied" when it's someone else's.
+   * Takes a shared entry back: only its sharer can, not even the host. "gone" when it was already taken back (a
+   * double click, say), so there's nothing to do; "denied" when it's someone else's.
    */
-  unshareClip(id: string, deviceId: string, isHost: boolean): "removed" | "gone" | "denied" {
+  unshareClip(id: string, deviceId: string): "removed" | "gone" | "denied" {
     const row = this.db.prepare("SELECT device_id FROM shared_clips WHERE id = ?").get(id) as { device_id: string } | undefined;
     if (!row) return "gone";
-    if (!isHost && row.device_id !== deviceId) return "denied";
+    if (row.device_id !== deviceId) return "denied";
     this.db.prepare("DELETE FROM shared_clips WHERE id = ?").run(id);
     this.db.prepare("DELETE FROM clip_copies WHERE clip_id = ?").run(id);
     return "removed";
