@@ -4,6 +4,7 @@
 15 Dec 2026, 3:11 PM · LANDrop 0.2.18 · samsung SM-S731B · Android 17
 
 - after the crash devices cannot be found too
+- also my mac also cannot find this device too
 
 <img src="shot-1.jpg" width="280">
 
