@@ -78,7 +78,10 @@ export function bonjourDiscovery(): Discovery {
       // The service name must be unique on the Wi-Fi; the id is, and the person's name travels in TXT. So no probe
       // first: probing takes ~750 ms, and a rename in that time had the replaced announcement go out after all,
       // and the new one stop on finding it ("Service name is already in use"), leaving a stale name or none.
-      published = bonjour.publish({ name: `LANDrop ${id.slice(0, 12)}`, type: SERVICE_TYPE, port, txt: { id, name, v: String(v), ...(a && { a: String(a) }), ...(f && { f }) }, probe: false });
+      // A host name of its own: by default it's the computer's, and answering for that beside the system's own
+      // responder makes macOS think another computer has its name, rename itself and put up an alert each time.
+      const host = `landrop-${id.slice(0, 12).replace(/[^a-z0-9-]/gi, "")}.local`;
+      published = bonjour.publish({ name: `LANDrop ${id.slice(0, 12)}`, type: SERVICE_TYPE, port, host, txt: { id, name, v: String(v), ...(a && { a: String(a) }), ...(f && { f }) }, probe: false });
     },
     onSeen(listener) {
       listeners.add(listener);
