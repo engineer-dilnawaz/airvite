@@ -5,6 +5,5 @@
 
 - right now the vercel is down but I wanna share my app installer with a friend is there a way for me to share the download link for laptop and mobile app using app ?
 
-<img src="shot-1.jpg" width="280">
 
 [The app's log when this was written](log.txt)
