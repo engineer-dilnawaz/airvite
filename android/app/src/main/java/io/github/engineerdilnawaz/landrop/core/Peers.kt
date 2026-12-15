@@ -218,6 +218,23 @@ class PeerDirectory(
         for (peer in peers.values.toList()) if (peer.state == PeerState.Away && peer.routes.isNotEmpty()) scope.launch { check(peer.id) }
     }
 
+    /**
+     * The phone is on another network now, or none: what was heard on the last one says nothing about this one. Each
+     * one shown here is checked again at once, and shows as connecting until it answers here, instead of staying
+     * online through the grace period.
+     */
+    fun networkChanged() {
+        listed.clear()
+        val at = now()
+        for (peer in peers.values.toList()) {
+            if (!shownHere(peer)) continue
+            timers.remove(peer.id)?.cancel()
+            if (peer.routes.isEmpty()) { set(peer.copy(state = PeerState.Away, since = at, was = null)); continue }
+            set(peer.copy(state = PeerState.Reaching, since = at, was = PeerState.Away))
+            scope.launch { check(peer.id) }
+        }
+    }
+
     /** Its best route on this Wi-Fi. */
     fun url(id: String): String? = peers[id]?.let { lastKnownGood(it, network())?.url }
 

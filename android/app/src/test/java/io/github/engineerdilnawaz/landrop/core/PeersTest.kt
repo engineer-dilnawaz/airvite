@@ -126,6 +126,28 @@ class PeersTest {
         assertTrue(john.id in d.here.value)
     }
 
+    // The phone moved to another Wi-Fi (or off Wi-Fi): John was heard a moment ago, but on the last one. He mustn't show
+    // online through the grace period when he isn't reachable here; if he answers here, he stays online.
+    @Test
+    fun onANetworkChangeOneHeardOnTheLastOneIsOfflineAtOnceUnlessItAnswersHere() {
+        var answering = false
+        val d = directory(Memory(listOf(john.id)), answers = { answering })
+        onLoop { d.sighted(Seen(john.id, "John", home, PROTOCOL_VERSION, null)) }
+        runBlocking { delay(50) }
+        onLoop { d.networkChanged() }
+        assertFalse("not online the moment the network changes", john.id in d.here.value)
+        runBlocking { delay(grace / 4) }
+        assertFalse("still not online well inside the grace period", john.id in d.here.value)
+        // He answers here after all: the retries find him.
+        answering = true
+        runBlocking { delay(grace) }
+        assertTrue("found again once he answers here", john.id in d.here.value)
+        // Another change while he's online here and still answering: online again after the check.
+        onLoop { d.networkChanged() }
+        runBlocking { delay(grace / 4) }
+        assertTrue(john.id in d.here.value)
+    }
+
     // Without Bonjour nothing says when it leaves: an address typed in, or a Wi-Fi where Bonjour isn't heard.
     @Test
     fun oneFoundWithoutBonjourIsAwayOnceItStopsAnswering() {
