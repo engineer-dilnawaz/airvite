@@ -229,7 +229,7 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
     var loungeUntil by remember { mutableStateOf<Long?>(null) }
     // Tells the other side while this phone types, with the draft too when Live typing is on. "typing…" alone goes
     // at most every few seconds; a live draft goes on every change, so it appears letter by letter there.
-    val live = query(node, false) { node.store.switch("live_typing", false) }
+    val live = query(node, true) { node.store.switch("live_typing", true) }
     var told by remember { mutableStateOf<Pair<Long, Boolean>?>(null) }
     LaunchedEffect(draft, live) {
         if (many) return@LaunchedEffect

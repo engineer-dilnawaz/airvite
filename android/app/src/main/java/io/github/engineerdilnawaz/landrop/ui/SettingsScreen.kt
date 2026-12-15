@@ -52,7 +52,7 @@ fun SettingsScreen(node: Node, go: Go, modifier: Modifier = Modifier) {
     val accentId = query(node, "green") { node.store.setting("accent") ?: "green" }
     val accent = accents.firstOrNull { it.id == accentId } ?: accents.first()
     val notify = switchSetting(node, "notify", true)
-    val live = switchSetting(node, "live_typing", false)
+    val live = switchSetting(node, "live_typing", true)
     val paired = query(node, 0) { node.store.paired().size }
     val context = androidx.compose.ui.platform.LocalContext.current
     var used by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<Long?>(null) }

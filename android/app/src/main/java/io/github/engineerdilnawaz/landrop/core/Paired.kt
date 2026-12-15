@@ -812,7 +812,7 @@ class Paired(
                 ?.takeIf { it.chatId == chatId && it.senderId == "self" }
                 ?.let { store.addCopy(it.id, device.id, System.currentTimeMillis()) }
             // Their draft shows only if this phone has Live typing on too.
-            is PeerEvent.Typing -> heardTyping(chatId, if (event.typing) Typist(event.draft?.takeIf { store.switch("live_typing", false) }) else null)
+            is PeerEvent.Typing -> heardTyping(chatId, if (event.typing) Typist(event.draft?.takeIf { store.switch("live_typing", true) }) else null)
             is PeerEvent.ClipShare -> Clip(event.clip.id, event.clip.text, event.clip.at, device.id).let { if (store.addClip(it)) onClip(it) }
             is PeerEvent.ClipUnshare -> store.removeClip(event.id, device.id)
             is PeerEvent.ClipCopied -> _copies.update { it + (event.id to (it[event.id].orEmpty() + (device.id to event.at))) }

@@ -230,7 +230,7 @@ private fun ThemePreview(id: String, modifier: Modifier) {
 /** How chats behave: typing, files and pairing. How they look lives in Appearance. */
 @Composable
 fun ChatsSettingsPage(node: Node) {
-    val live = switchSetting(node, "live_typing", false)
+    val live = switchSetting(node, "live_typing", true)
     val upload = switchSetting(node, "upload_small", true)
 
     SwitchCard(

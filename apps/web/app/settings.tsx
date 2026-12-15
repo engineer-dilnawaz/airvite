@@ -943,14 +943,14 @@ const LIVE_TYPING_KEY = "landrop.liveTyping";
 export const LIVE_TYPING_EVENT = "landrop:live-typing";
 
 /**
- * Off (the default), what you write is never sent before you send it, and you don't see anyone else's draft
- * either. On, you and others who turned it on see each other's drafts as they're written. Kept per device.
+ * On (the default), you and others who have it on see each other's drafts as they're written. Off, what you
+ * write is never sent before you send it, and you don't see anyone else's draft either. Kept per device.
  */
 export function liveTyping(): boolean {
   try {
-    return localStorage.getItem(LIVE_TYPING_KEY) === "on";
+    return localStorage.getItem(LIVE_TYPING_KEY) !== "off";
   } catch {
-    return false;
+    return true;
   }
 }
 
