@@ -520,6 +520,13 @@ class Paired(
         tell(id, PeerEvent.Unpair)
     }
 
+    /** Unpaired (the other side told, if it was still paired) and off this phone's Devices list. */
+    fun remove(id: String) = scope.launch {
+        val wasPaired = store.byId(id)?.unpaired == false
+        store.remove(id)
+        if (wasPaired) tell(id, PeerEvent.Unpair)
+    }
+
     // ---------- History ----------
 
     /** This phone's own request for a paired device's copy of the chat, kept so a restart mid-way carries on. */

@@ -11,6 +11,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -92,6 +93,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.engineerdilnawaz.landrop.R
@@ -113,11 +115,18 @@ fun DevicesScreen(node: Node, incoming: List<PairView>, go: Go, modifier: Modifi
     val toaster = LocalToaster.current
     val heard by node.peers.here.collectAsStateWithLifecycle()
     val offline by node.peers.offline.collectAsStateWithLifecycle()
-    val paired = query(node, emptyList()) { node.store.paired() }
+    // One removed from the list is left out until the two pair again; meanwhile it can show under Nearby to pair with.
+    val paired = query(node, emptyList()) { node.store.paired() }.filterNot { it.removed }
     val pairedIds = paired.map { it.id }.toSet()
     val nearby = heard.values.filter { it.id !in pairedIds }.sortedBy { it.name.lowercase() }
     val here = paired.filter { heard.containsKey(it.id) }.sortedBy { it.name.lowercase() }
-    val away = paired.filter { !heard.containsKey(it.id) }.sortedByDescending { it.lastSeen ?: 0 }
+    val gone = paired.filter { !heard.containsKey(it.id) }.sortedByDescending { it.lastSeen ?: 0 }
+    // Not seen for days: folded away at the foot, so the ones in use stay in view.
+    val lately = System.currentTimeMillis() - NOT_SEEN_LATELY_MS
+    val away = gone.filter { (it.lastSeen ?: it.pairedAt) >= lately }
+    val old = gone - away.toSet()
+    var showOld by rememberSaveable { mutableStateOf(false) }
+    var removing by remember { mutableStateOf<io.github.engineerdilnawaz.landrop.core.PairedDevice?>(null) }
     // People using LANDrop in a browser on a paired laptop, by laptop: chatted with through it. Online only while it's here.
     val guests = query(node, emptyList(), heard.keys) { node.paired.guests() }.groupBy { it.laptop.id }
     var error by remember { mutableStateOf<String?>(null) }
@@ -155,9 +164,13 @@ fun DevicesScreen(node: Node, incoming: List<PairView>, go: Go, modifier: Modifi
                     if (paired.isEmpty()) item {
                         EmptyState(EmptyKind.Devices, "No paired devices yet", "Connect with a laptop or phone nearby. It stays here, ready to chat, even when it’s away.", "Find nearby") { tab = "nearby" }
                     }
-                    for ((title, group) in listOf("Online" to here, "Offline" to away)) {
+                    for ((title, group) in listOf("Online" to here, "Offline" to away, "Not seen lately" to old)) {
                         if (group.isEmpty()) continue
-                        item(key = title) { GroupLabel(title, group.size) }
+                        val folded = group === old
+                        item(key = title) {
+                            if (folded) FoldLabel(title, group.size, showOld) { showOld = !showOld } else GroupLabel(title, group.size)
+                        }
+                        if (folded && !showOld) continue
                         itemsIndexed(group, key = { _, d -> "p" + d.id }) { i, d ->
                             val online = heard.containsKey(d.id)
                             DeviceRow(
@@ -165,6 +178,7 @@ fun DevicesScreen(node: Node, incoming: List<PairView>, go: Go, modifier: Modifi
                                 if (d.unpaired) "Unpaired" else if (online) "Online" else offlineStatus(offline[d.id], d.lastSeen).replaceFirstChar { it.uppercase() },
                                 divider = i < group.lastIndex, away = !d.unpaired,
                                 onClick = { go.chat(pairChatId(d.id)) },
+                                onHold = { removing = d },
                             ) {
                                 if (d.unpaired && online) ChipAction("Connect again") { pair(d.id) }
                                 else RoundIcon(Ico.Chats, "Message ${d.name}") { go.chat(pairChatId(d.id)) }
@@ -207,6 +221,30 @@ fun DevicesScreen(node: Node, incoming: List<PairView>, go: Go, modifier: Modifi
     }
 
     if (joining) JoinSheet(node) { joining = false }
+    removing?.let { d ->
+        Sheet({ removing = null }, "Remove ${d.name}?", "It leaves this list and is unpaired. Your chat stays in Chats. To talk again, pair again.") {
+            Column(Modifier.padding(horizontal = 24.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                BigButton("Remove", danger = true) { node.paired.remove(d.id); removing = null }
+                BigButton("Cancel", secondary = true) { removing = null }
+            }
+        }
+    }
+}
+
+/** Paired devices not heard from for this long go under Not seen lately, folded. */
+private const val NOT_SEEN_LATELY_MS = 2 * 24 * 60 * 60_000L
+
+/** A group's label that folds it away or opens it, with a chevron. */
+@Composable
+private fun FoldLabel(text: String, count: Int, open: Boolean, onClick: () -> Unit) {
+    val turn by androidx.compose.animation.core.animateFloatAsState(if (open) 180f else 0f, label = "fold")
+    Row(
+        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(start = 20.dp, end = 16.dp, top = 18.dp, bottom = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text("$text · $count", Modifier.weight(1f), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = colors.muted)
+        Icon(Ico.ArrowDown, if (open) "Hide" else "Show", Modifier.size(18.dp).rotate(turn), tint = colors.muted)
+    }
 }
 
 
@@ -226,10 +264,16 @@ private fun RoundIcon(icon: ImageVector, label: String, onClick: () -> Unit) {
 
 /** One device: its face with a green dot when it's here, its name, where it is, and one action on the right. */
 @Composable
-private fun DeviceRow(name: String, seed: String, deviceId: String, online: Boolean, status: String, divider: Boolean, away: Boolean = false, onClick: (() -> Unit)? = null, action: @Composable () -> Unit) {
+private fun DeviceRow(name: String, seed: String, deviceId: String, online: Boolean, status: String, divider: Boolean, away: Boolean = false, onClick: (() -> Unit)? = null, onHold: (() -> Unit)? = null, action: @Composable () -> Unit) {
+    val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
     Column {
         Row(
-            Modifier.fillMaxWidth().let { if (onClick != null) it.clickable(onClick = onClick) else it }.padding(start = 20.dp, end = 16.dp, top = 12.dp, bottom = 12.dp),
+            Modifier.fillMaxWidth().let {
+                if (onClick != null) it.combinedClickable(
+                    onLongClick = onHold?.let { hold -> { haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress); hold() } },
+                    onClick = onClick,
+                ) else it
+            }.padding(start = 20.dp, end = 16.dp, top = 12.dp, bottom = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             OnlineAvatar(name, seed, deviceId, online, 52.dp, away = away)

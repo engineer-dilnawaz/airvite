@@ -22,6 +22,8 @@ data class PairedDevice(
     val face: String?,
     /** When it was paired: where a chat with nothing said yet sits in the list. */
     val pairedAt: Long,
+    /** Unpaired and taken off Devices by this phone's person, until the two pair again. Its chat stays. */
+    val removed: Boolean = false,
 )
 
 /** A message in a paired chat. This phone's own are stored as sent by "self". */
@@ -228,8 +230,12 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 10
 
     private fun Cursor.device() = PairedDevice(
         id = getString(0), name = getString(1), publicKey = getString(2), url = getString(3),
-        lastSeen = if (isNull(4)) null else getLong(4), unpaired = getInt(5) == 1, face = getString(6), pairedAt = getLong(7),
+        lastSeen = if (isNull(4)) null else getLong(4), unpaired = getInt(5) != 0, face = getString(6), pairedAt = getLong(7),
+        removed = getInt(5) == REMOVED,
     )
+
+    /** In `unpaired`: 1 unpaired, this unpaired and removed from Devices. */
+    private val REMOVED = 2
 
     private val deviceColumns = "id, name, public_key, url, last_seen, unpaired, face, paired_at"
 
@@ -294,8 +300,15 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 10
     /** Unpaired: history stays readable, nothing more is sent, and what was waiting is dropped. */
     fun unpair(id: String) {
         if (byId(id)?.unpaired == false) chatEvent("unpaired:$id:${System.currentTimeMillis()}", id, "unpaired")
-        writableDatabase.update("devices", ContentValues().apply { put("unpaired", 1) }, "id = ?", arrayOf(id))
+        writableDatabase.update("devices", ContentValues().apply { put("unpaired", 1) }, "id = ? AND unpaired != $REMOVED", arrayOf(id))
         writableDatabase.delete("outbox", "device_id = ?", arrayOf(id))
+        changed()
+    }
+
+    /** Off the Devices list as well as unpaired (see [PairedDevice.removed]); pairing again brings it back. */
+    fun remove(id: String) {
+        unpair(id)
+        writableDatabase.update("devices", ContentValues().apply { put("unpaired", REMOVED) }, "id = ?", arrayOf(id))
         changed()
     }
 

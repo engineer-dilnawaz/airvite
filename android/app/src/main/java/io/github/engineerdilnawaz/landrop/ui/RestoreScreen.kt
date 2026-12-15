@@ -247,13 +247,13 @@ internal fun Fact(icon: androidx.compose.ui.graphics.vector.ImageVector, label: 
 }
 
 @Composable
-/** The screen's main button; [secondary] is its grey companion (Back, Cancel), the same size. */
-internal fun BigButton(text: String, enabled: Boolean = true, secondary: Boolean = false, onClick: () -> Unit) {
+/** The screen's main button; [secondary] is its grey companion (Back, Cancel), the same size; [danger] for one that removes. */
+internal fun BigButton(text: String, enabled: Boolean = true, secondary: Boolean = false, danger: Boolean = false, onClick: () -> Unit) {
     Box(
         Modifier.fillMaxWidth().height(56.dp).alpha(if (enabled) 1f else 0.4f).clip(Squircle(18.dp))
-            .background(if (secondary) colors.field else colors.accentFill).clickable(enabled = enabled, onClick = onClick),
+            .background(if (secondary) colors.field else if (danger) colors.danger else colors.accentFill).clickable(enabled = enabled, onClick = onClick),
         contentAlignment = Alignment.Center,
-    ) { Text(text, color = if (secondary) colors.foreground else Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold) }
+    ) { Text(text, color = if (secondary) colors.foreground else if (danger) colors.panel else Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold) }
 }
 
 /**
