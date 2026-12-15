@@ -170,6 +170,13 @@ const RESTORE_LOOKUP_MS = 2000;
 
 type MessageParams = { id: string };
 
+declare module "fastify" {
+  interface FastifyInstance {
+    /** The host is back on the same network after losing it: see buildApp. */
+    networkBack(): void;
+  }
+}
+
 export async function buildApp({
   dataDir,
   logger = false,
@@ -1814,6 +1821,18 @@ export async function buildApp({
     return out;
   };
 
+  /**
+   * The computer is back on the same Wi-Fi after losing it a moment: what's waiting goes now, and devices that
+   * went away meanwhile are tried at once, rather than at the next retry, which may be minutes off by then.
+   */
+  const networkBack = () => {
+    if (!paired || !peers) return;
+    peers.reconnect();
+    for (const device of paired.contacts.withNews()) pairedChat?.reachable(device.id);
+    askWhoIsHere();
+  };
+
+  app.decorate("networkBack", networkBack);
   return app;
 }
 

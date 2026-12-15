@@ -88,14 +88,27 @@ export async function startHost({
   let app: Awaited<ReturnType<typeof open>> | undefined = await open(current);
 
   let switching: Promise<void> | undefined;
-  const check = async () => {
+  /** No network was seen since the last one: coming back to the same one is still news to the paired devices. */
+  let lost = false;
+  const check = async (moved: boolean) => {
     const seen = await readNetwork();
     // Briefly losing Wi-Fi isn't joining another network; wait to see where the computer ends up.
-    if (!seen) return;
+    if (!seen) {
+      lost = true;
+      // The addresses may come back before the router does: it's read again at the next look, not minutes later.
+      addresses = "";
+      return;
+    }
     // Nor is a moment when the router's hardware address can't be read, while its address is unchanged.
     const sameRouter = !seen.router && network?.router && seen.gateway === network.gateway;
     const next = sameRouter ? current : idOf(seen);
-    if (next === current && app) return;
+    if (next === current && app) {
+      // Back on the same Wi-Fi, or on it at a new address: what waits goes now, and those away are tried at once.
+      if (lost || moved) app.networkBack();
+      lost = false;
+      return;
+    }
+    lost = false;
     await app?.close();
     app = undefined;
     network = seen;
@@ -106,14 +119,18 @@ export async function startHost({
   let addresses = ownAddresses();
   let routerReadAt = Date.now();
   const timer = setInterval(() => {
+    // A look still going takes the next one's place; addresses that moved meanwhile are seen at the one after.
+    if (switching) return;
+    let moved = false;
     // A reader a test gives is read every time; the real one only when the addresses moved, or a while has passed.
     if (readNetwork === currentNetwork) {
       const now = ownAddresses();
       if (now === addresses && Date.now() - routerReadAt < ROUTER_CHECK_MS) return;
+      moved = now !== addresses;
       addresses = now;
       routerReadAt = Date.now();
     }
-    switching ??= check()
+    switching = check(moved)
       .catch((err) => console.error("LANDrop couldn't switch to the new network's history:", err))
       .finally(() => (switching = undefined));
   }, checkMs);

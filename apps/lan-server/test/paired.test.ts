@@ -9,6 +9,7 @@ import { fakeDiscovery } from "../src/discovery.js";
 import { startHost } from "../src/host.js";
 import type { Network } from "../src/network.js";
 import { buildApp } from "../src/app.js";
+import { ContactsStore } from "../src/contacts.js";
 import { open as unseal, ownMessageKey, seal, sharedKey, signedHeaders, vouch } from "../src/pair-crypto.js";
 import { connect, laptop, pairDirectly, type Laptop } from "./peers.js";
 
@@ -314,6 +315,35 @@ describe("talking to a paired laptop", () => {
       expect(fromMe()).toEqual(["1", "2", "3", "4", "5"]);
     } finally {
       await host.close();
+    }
+  });
+
+  // As on the phone: a message written while the Wi-Fi was gone goes the moment it's back, not at the next retry
+  // (15 s, and minutes for a device that has been away a while). Here nothing announces John, as where Bonjour is blocked.
+  it("sends what waited the moment this laptop is back on the same Wi-Fi", async () => {
+    const { me, john } = await laptops();
+    await until(() => me.window.events.some((e) => e.type === "device:updated" && e.device.id === john.id && e.device.here));
+    const port = Number(new URL(john.base).port);
+    await john.close();
+    open.splice(open.indexOf(john), 1);
+    await say(me, john, "written offline");
+    // Long enough for this laptop to give John up as away, so only a quiet retry, many seconds off, is planned.
+    await new Promise((r) => setTimeout(r, 800));
+    const contacts = await ContactsStore.open(john.dataDir);
+    const back = await buildApp({
+      dataDir: join(john.dataDir, "networks", "home"),
+      networkId: "home",
+      isHost: () => true,
+      paired: { contacts, discovery: fakeDiscovery(fakeDiscovery.bus()) },
+      scanNetwork: async () => [],
+    });
+    try {
+      await back.listen({ host: "127.0.0.1", port });
+      me.app.networkBack();
+      await until(() => contacts.messages(pairChatId(me.id)).some((m) => m.text === "written offline"), 2000);
+    } finally {
+      await back.close();
+      contacts.close();
     }
   });
 
