@@ -57,4 +57,10 @@ class QrScanTest {
         assertNull(landropAddress("hello there"))
         assertNull(landropAddress("mailto:someone@example.com"))
     }
+
+    // A website's code is a link too, but trying it as a device would reach out to the internet and fail oddly.
+    @Test fun aWebsitesLinkIsNotAnAddress() {
+        assertNull(landropAddress("https://example.com/menu"))
+        assertEquals("http://my-mac.local:4545", landropAddress("http://my-mac.local:4545"))
+    }
 }

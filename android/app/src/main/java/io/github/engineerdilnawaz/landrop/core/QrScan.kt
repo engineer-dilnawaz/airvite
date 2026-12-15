@@ -22,10 +22,13 @@ fun decodeQr(luminance: ByteArray, rowStride: Int, width: Int, height: Int, left
 
 /**
  * The LANDrop address a scanned code points to: a laptop's code is its web app's link (http://192.168.0.42:4545/?via=qr),
- * a phone's its plain address. Only scheme, host and port matter for joining; null when it isn't an http(s) link.
+ * a phone's its plain address. Only scheme, host and port matter for joining; null when it isn't an http(s) link,
+ * or is a website's: LANDrop's codes always carry a number address (or a .local name), never a domain.
  */
 fun landropAddress(text: String): String? {
     val uri = runCatching { URI(text.trim()) }.getOrNull() ?: return null
     if (uri.scheme?.lowercase() !in setOf("http", "https") || uri.host.isNullOrEmpty()) return null
+    val host = uri.host.lowercase()
+    if (!Regex("""\d{1,3}(\.\d{1,3}){3}""").matches(host) && !host.startsWith("[") && !host.endsWith(".local")) return null
     return "${uri.scheme.lowercase()}://${uri.host}" + if (uri.port > 0) ":${uri.port}" else ""
 }

@@ -259,7 +259,7 @@ private fun ScanCode(node: Node, onFound: (String) -> Unit) {
         val now = System.currentTimeMillis()
         if (captured || (text == last.first && now - last.second < 3_000)) return
         last = text to now
-        val address = landropAddress(text) ?: run { problem = "That code isn’t a LANDrop link"; return }
+        val address = landropAddress(text) ?: run { problem = "That’s not a LANDrop code"; return }
         problem = null
         captured = true
         still = picture?.asImageBitmap()
