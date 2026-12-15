@@ -22,6 +22,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -40,7 +41,11 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -68,15 +73,18 @@ fun RestoreOffer(node: Node) {
     fun done() = node.save { store.setSetting("restore_offer", "done"); start() }
     // Nothing to bring back: a new user never sees this.
     androidx.compose.runtime.LaunchedEffect(Unit) { if (!withContext(Dispatchers.IO) { Backup.exists() }) done() }
-    val restore = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { tree ->
-        if (tree == null) return@rememberLauncherForActivityResult
+    // A locked backup: the folder already handed back, waiting for its recovery key.
+    var locked by remember { mutableStateOf<android.net.Uri?>(null) }
+    var typed by remember { mutableStateOf("") }
+    fun restoreFrom(tree: android.net.Uri, recovery: String?) {
         progress = 0 to 0
         problem = null
         scope.launch {
-            val failed = withContext(Dispatchers.IO) { Backup.restoreFrom(context, tree) { done, of -> progress = done to of } }
+            val failed = withContext(Dispatchers.IO) { Backup.restoreFrom(context, tree, recovery) { done, of -> progress = done to of } }
+            if (failed == Backup.LOCKED) locked = tree
             if (failed != null) {
                 progress = null
-                problem = failed
+                problem = failed.takeIf { it != Backup.LOCKED }
                 return@launch
             }
             // Starts again, so the restored chats open in place of this fresh start's.
@@ -86,6 +94,7 @@ fun RestoreOffer(node: Node) {
             Runtime.getRuntime().exit(0)
         }
     }
+    val restore = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { tree -> if (tree != null) restoreFrom(tree, null) }
     // Start fresh goes on whatever's picked; with the folder handed back, the old backup goes and the new chats replace
     // it, otherwise Settings says the backup is paused.
     val fresh = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { tree ->
@@ -97,77 +106,116 @@ fun RestoreOffer(node: Node) {
     BackHandler {}
     val saved by androidx.compose.runtime.produceState<Pair<Long, Long>?>(null) { value = withContext(Dispatchers.IO) { Backup.saved() } }
     val now = progress
-    // Over everything, and taps don't reach the app underneath.
+    val tree = locked
+    // Start fresh replaces the backup: said in a sheet first, gone ahead with only on Continue.
+    var confirmFresh by remember { mutableStateOf(false) }
+    if (confirmFresh) Sheet(
+        onDismiss = { confirmFresh = false }, title = "Start fresh?",
+        subtitle = "Your new chats will replace this backup. The chats in it can't be brought back afterwards.",
+    ) {
+        Column(Modifier.padding(horizontal = 24.dp, vertical = 12.dp)) {
+            BigButton("Continue") { confirmFresh = false; fresh.launch(Backup.folder) }
+            Spacer(Modifier.height(10.dp))
+            BigButton("Cancel", secondary = true) { confirmFresh = false }
+        }
+    }
+    // Over everything, and taps don't reach the app underneath. The foot keeps its place: the keyboard covers it.
     Box(Modifier.fillMaxSize().background(colors.panel).clickable(remember { MutableInteractionSource() }, indication = null) {}) {
         // A soft wash of the accent behind the top, fading into the page.
         Box(Modifier.fillMaxWidth().height(420.dp).background(Brush.verticalGradient(listOf(colors.accent.copy(alpha = 0.16f), Color.Transparent))))
         Column(
-            Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(horizontal = 24.dp).padding(bottom = 16.dp),
+            Modifier.fillMaxSize().statusBarsPadding().windowInsetsPadding(androidx.compose.foundation.layout.WindowInsets.navigationBars)
+                .padding(horizontal = 24.dp).padding(bottom = 16.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Spacer(Modifier.weight(1f))
-            Hero(now)
-            Spacer(Modifier.height(28.dp))
-            AnimatedContent(now != null, label = "restore") { restoring ->
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(
-                        if (restoring) "Bringing your chats back" else "Welcome back",
-                        fontSize = 28.sp, fontWeight = FontWeight.Bold, color = colors.foreground, textAlign = TextAlign.Center,
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    val (done, of) = now ?: (0 to 0)
-                    Text(
-                        when {
-                            !restoring -> "LANDrop found a backup of your chats on this phone."
-                            of == 0 -> "Unpacking your chats and pairings…"
-                            else -> "Restoring files: $done of $of"
-                        },
-                        fontSize = 15.sp, lineHeight = 22.sp, color = colors.muted, textAlign = TextAlign.Center,
-                    )
-                }
-            }
-            Spacer(Modifier.height(28.dp))
+            if (tree != null && now == null) Unlock(typed, problem, onChange = { typed = it }, onDone = { restoreFrom(tree, typed) })
+            else Intro(now, saved, problem)
             if (now == null) {
-                Column(Modifier.fillMaxWidth().clip(Squircle(22.dp)).background(colors.bar).padding(vertical = 6.dp)) {
-                    saved?.let { (at, size) -> Fact(Ico.Clock, "Saved", "${shortTime(at)} · ${bytes(size)}") }
-                    Fact(Ico.Chats, "Inside", "Chats, pairings and files")
-                    Fact(Ico.Folder, "Kept in", "Documents/LANDrop")
-                }
-            }
-            Spacer(Modifier.weight(1f))
-            if (now == null) {
-                problem?.let {
-                    Text(it, fontSize = 14.sp, lineHeight = 20.sp, color = colors.danger, textAlign = TextAlign.Center)
-                    Spacer(Modifier.height(14.dp))
-                }
-                // What the picker is for, said before it opens.
-                Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.Top) {
-                    Icon(Ico.Lock, null, Modifier.padding(top = 2.dp).size(16.dp), tint = colors.chipOnInk)
-                    Spacer(Modifier.width(10.dp))
-                    Text(
-                        "Next, Android opens Documents/LANDrop: tap Use this folder, then Allow. LANDrop can open only " +
-                            "that folder, nothing else on your phone.",
-                        fontSize = 13.sp, lineHeight = 19.sp, color = colors.muted,
-                    )
-                }
-                Spacer(Modifier.height(18.dp))
-                BigButton("Restore my chats") { restore.launch(Backup.folder) }
-                Spacer(Modifier.height(6.dp))
-                Column(
-                    Modifier.fillMaxWidth().clip(Squircle(16.dp)).clickable { fresh.launch(Backup.folder) }.padding(vertical = 10.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    Text("Start fresh", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = colors.chipOnInk)
-                    Text("Your new chats replace this backup", fontSize = 12.5.sp, color = colors.muted)
+                if (tree != null) {
+                    BigButton("Unlock and restore", enabled = typed.length == 32) { restoreFrom(tree, typed) }
+                    Spacer(Modifier.height(10.dp))
+                    BigButton("Back", secondary = true) { locked = null; typed = ""; problem = null }
+                } else {
+                    BigButton("Restore my chats") { restore.launch(Backup.folder) }
+                    Spacer(Modifier.height(10.dp))
+                    BigButton("Start fresh", secondary = true) { confirmFresh = true }
                 }
             }
         }
     }
 }
 
+/** The offer, and the progress once restoring: the hero, what the backup holds, and what the picker is for. */
+@Composable
+private fun ColumnScope.Intro(now: Pair<Int, Int>?, saved: Pair<Long, Long>?, problem: String?) {
+    Spacer(Modifier.weight(1f))
+    Hero(now)
+    Spacer(Modifier.height(28.dp))
+    AnimatedContent(now != null, label = "restore") { restoring ->
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(
+                if (restoring) "Bringing your chats back" else "Welcome back",
+                fontSize = 28.sp, fontWeight = FontWeight.Bold, color = colors.foreground, textAlign = TextAlign.Center,
+            )
+            Spacer(Modifier.height(8.dp))
+            val (done, of) = now ?: (0 to 0)
+            Text(
+                when {
+                    !restoring -> "LANDrop found a backup of your chats on this phone."
+                    of == 0 -> "Unpacking your chats and pairings…"
+                    else -> "Restoring files: $done of $of"
+                },
+                fontSize = 15.sp, lineHeight = 22.sp, color = colors.muted, textAlign = TextAlign.Center,
+            )
+        }
+    }
+    Spacer(Modifier.height(28.dp))
+    if (now == null) {
+        Column(Modifier.fillMaxWidth().clip(Squircle(22.dp)).background(colors.bar).padding(vertical = 6.dp)) {
+            saved?.let { (at, size) -> Fact(Ico.Clock, "Saved", "${shortTime(at)} · ${bytes(size)}") }
+            Fact(Ico.Chats, "Inside", "Chats, pairings and files")
+            Fact(Ico.Folder, "Kept in", "Documents/LANDrop")
+        }
+    }
+    Spacer(Modifier.weight(1f))
+    if (now == null) {
+        problem?.let {
+            Text(it, fontSize = 14.sp, lineHeight = 20.sp, color = colors.danger, textAlign = TextAlign.Center)
+            Spacer(Modifier.height(14.dp))
+        }
+        // What the picker is for, said before it opens.
+        Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.Top) {
+            Icon(Ico.Lock, null, Modifier.padding(top = 2.dp).size(16.dp), tint = colors.chipOnInk)
+            Spacer(Modifier.width(10.dp))
+            Text(
+                "Next, Android opens Documents/LANDrop: tap Use this folder, then Allow. LANDrop can open only that folder, nothing else on your phone.",
+                fontSize = 13.sp, lineHeight = 19.sp, color = colors.muted,
+            )
+        }
+        Spacer(Modifier.height(18.dp))
+    }
+}
+
+/** A locked backup: its own step, at the top so the field stays above the keyboard. */
+@Composable
+private fun ColumnScope.Unlock(typed: String, problem: String?, onChange: (String) -> Unit, onDone: () -> Unit) {
+    Spacer(Modifier.height(48.dp))
+    Box(Modifier.size(72.dp).clip(Squircle(22.dp)).background(colors.accentFill), contentAlignment = Alignment.Center) {
+        Icon(Ico.Lock, null, Modifier.size(34.dp), tint = Color.White)
+    }
+    Spacer(Modifier.height(24.dp))
+    Text("Unlock your backup", fontSize = 26.sp, fontWeight = FontWeight.Bold, color = colors.foreground, textAlign = TextAlign.Center)
+    Spacer(Modifier.height(6.dp))
+    Text("Type the recovery key you saved.", fontSize = 15.sp, color = colors.muted, textAlign = TextAlign.Center)
+    Spacer(Modifier.height(28.dp))
+    RecoveryField(typed, onDone = onDone, onChange = onChange)
+    problem?.let { Text(it, Modifier.padding(top = 12.dp), fontSize = 13.sp, lineHeight = 19.sp, color = colors.danger, textAlign = TextAlign.Center) }
+    Spacer(Modifier.weight(1f))
+}
+
 /** The backup's icon in rings of the accent; while restoring, a ring around it fills and the rings breathe. */
 @Composable
-private fun Hero(progress: Pair<Int, Int>?) {
+internal fun Hero(progress: Pair<Int, Int>?, icon: androidx.compose.ui.graphics.vector.ImageVector = Ico.History) {
     val breath = rememberInfiniteTransition(label = "breath")
     val scale by breath.animateFloat(1f, if (progress != null) 1.08f else 1f, infiniteRepeatable(tween(1100), RepeatMode.Reverse), label = "scale")
     Box(Modifier.size(168.dp), contentAlignment = Alignment.Center) {
@@ -179,13 +227,13 @@ private fun Hero(progress: Pair<Int, Int>?) {
             else CircularProgressIndicator({ done.toFloat() / of }, Modifier.size(128.dp), color = colors.accent, strokeWidth = 3.dp, trackColor = Color.Transparent)
         }
         Box(Modifier.size(84.dp).clip(Squircle(26.dp)).background(colors.accentFill), contentAlignment = Alignment.Center) {
-            Icon(Ico.History, null, Modifier.size(40.dp), tint = Color.White)
+            Icon(icon, null, Modifier.size(40.dp), tint = Color.White)
         }
     }
 }
 
 @Composable
-private fun Fact(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, value: String) {
+internal fun Fact(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, value: String) {
     Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.size(36.dp).clip(Squircle(12.dp)).background(colors.chipOn), contentAlignment = Alignment.Center) {
             Icon(icon, null, Modifier.size(18.dp), tint = colors.chipOnInk)
@@ -199,9 +247,56 @@ private fun Fact(icon: androidx.compose.ui.graphics.vector.ImageVector, label: S
 }
 
 @Composable
-private fun BigButton(text: String, onClick: () -> Unit) {
+/** The screen's main button; [secondary] is its grey companion (Back, Cancel), the same size. */
+internal fun BigButton(text: String, enabled: Boolean = true, secondary: Boolean = false, onClick: () -> Unit) {
     Box(
-        Modifier.fillMaxWidth().height(56.dp).clip(Squircle(18.dp)).background(colors.accentFill).clickable(onClick = onClick),
+        Modifier.fillMaxWidth().height(56.dp).alpha(if (enabled) 1f else 0.4f).clip(Squircle(18.dp))
+            .background(if (secondary) colors.field else colors.accentFill).clickable(enabled = enabled, onClick = onClick),
         contentAlignment = Alignment.Center,
-    ) { Text(text, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold) }
+    ) { Text(text, color = if (secondary) colors.foreground else Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold) }
+}
+
+/**
+ * The recovery key as typed: kept as its 32 characters, shown in groups of four like the key itself, in big
+ * monospaced type. No suggestions, so the keyboard neither changes what's typed nor learns the key.
+ */
+@Composable
+private fun RecoveryField(value: String, onDone: () -> Unit, onChange: (String) -> Unit) {
+    val focus = remember { androidx.compose.ui.focus.FocusRequester() }
+    androidx.compose.runtime.LaunchedEffect(Unit) { focus.requestFocus() }
+    Box(Modifier.fillMaxWidth().clip(Squircle(18.dp)).background(colors.field).padding(horizontal = 16.dp, vertical = 16.dp), contentAlignment = Alignment.Center) {
+        if (value.isEmpty()) Text(
+            "XXXX XXXX XXXX XXXX\nXXXX XXXX XXXX XXXX", fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+            fontSize = 18.sp, lineHeight = 28.sp, fontWeight = FontWeight.SemiBold, color = colors.muted.copy(alpha = 0.5f), textAlign = TextAlign.Center,
+        )
+        androidx.compose.foundation.text.BasicTextField(
+            value, { onChange(io.github.engineerdilnawaz.landrop.core.BackupLock.normalize(it).take(32)) },
+            Modifier.fillMaxWidth().focusRequester(focus),
+            textStyle = androidx.compose.ui.text.TextStyle(
+                fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace, fontSize = 18.sp, lineHeight = 28.sp,
+                fontWeight = FontWeight.SemiBold, color = colors.foreground, textAlign = TextAlign.Center,
+            ),
+            cursorBrush = androidx.compose.ui.graphics.SolidColor(colors.accent),
+            visualTransformation = GroupsOfFour,
+            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                capitalization = androidx.compose.ui.text.input.KeyboardCapitalization.Characters, autoCorrectEnabled = false,
+                keyboardType = androidx.compose.ui.text.input.KeyboardType.Password, imeAction = androidx.compose.ui.text.input.ImeAction.Done,
+            ),
+            keyboardActions = androidx.compose.foundation.text.KeyboardActions(onDone = { onDone() }),
+        )
+    }
+}
+
+/** "ABCDEFGH" shown as "ABCD EFGH" (a new line after the fourth group), the cursor kept on the same character. */
+private val GroupsOfFour = androidx.compose.ui.text.input.VisualTransformation { text ->
+    val raw = text.text
+    // Four groups a line, like the key as it was shown.
+    val shown = raw.chunked(4).withIndex().joinToString("") { (i, g) -> (if (i == 0) "" else if (i == 4) "\n" else " ") + g }
+    androidx.compose.ui.text.input.TransformedText(
+        androidx.compose.ui.text.AnnotatedString(shown),
+        object : androidx.compose.ui.text.input.OffsetMapping {
+            override fun originalToTransformed(offset: Int) = if (offset == 0) 0 else offset + (offset - 1) / 4
+            override fun transformedToOriginal(offset: Int) = (offset - offset / 5).coerceIn(0, raw.length)
+        },
+    )
 }

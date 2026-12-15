@@ -1,0 +1,33 @@
+package io.github.engineerdilnawaz.landrop.core
+
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Test
+
+/**
+ * The recovery key is the only way into a locked backup after Clear storage, typed back by hand, maybe months later:
+ * however it's typed it must open the backup, and no other key may.
+ */
+class BackupLockTest {
+    @Test
+    fun aRecoveryKeyTypedInLowerCaseWithSpacesInsteadOfDashesStillOpensTheBackup() {
+        val key = BackupLock.newRecoveryKey()
+        val typed = " " + key.lowercase().replace("-", " ") + " "
+        assertArrayEquals(BackupLock.keyFor(key).encoded, BackupLock.keyFor(typed).encoded)
+    }
+
+    @Test
+    fun anotherKeyDoesNotOpenIt() {
+        val key = BackupLock.newRecoveryKey()
+        assertFalse(BackupLock.keyFor(key).encoded.contentEquals(BackupLock.keyFor(BackupLock.newRecoveryKey()).encoded))
+    }
+
+    // No 0/O or 1/I in a key, so a hand-written copy can't be misread.
+    @Test
+    fun aNewKeyIsThirtyTwoCharactersWithNothingToMixUp() {
+        val key = BackupLock.newRecoveryKey()
+        assertEquals(32, BackupLock.normalize(key).length)
+        assertFalse(key.any { it in "0O1I" })
+    }
+}

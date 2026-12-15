@@ -24,13 +24,18 @@ import javax.crypto.spec.SecretKeySpec
  * in Documents/LANDrop/Files, once, hidden from the Gallery. Deleting this copy is the user's choice.
  *
  * Locked with a key inside the app: other apps reading the folder see only scrambled bytes, but anyone who takes the
- * public app apart could open a copy they got hold of. A passphrase of the user's own is the real protection (to come).
+ * public app apart could open a copy they got hold of. The backup lock in Settings ([BackupLock]) is the real protection.
  *
  * Android 10 needs a permission prompt to write there, so it keeps everything in the app's own folders as before.
  */
 object Backup {
     private const val TAG = "LANDropBackup"
     private const val MAGIC = "LDB1"
+    /** Locked with the user's recovery key (see [BackupLock]) instead of the built-in one. */
+    private const val MAGIC_LOCKED = "LDB2"
+
+    /** What [restoreFrom] says when the backup is locked and needs its recovery key. */
+    const val LOCKED = "locked"
     private const val DB = "landrop.db"
     private const val PENDING = "landrop.db.restored"
 
@@ -94,19 +99,19 @@ object Backup {
      * After Clear storage (or a reinstall) Android no longer counts LANDrop's own files as its own, so it can open them
      * only once the user hands the folder back through the system's picker. Null when done, otherwise words saying why not.
      */
-    fun restoreFrom(context: Context, tree: android.net.Uri, progress: (done: Int, of: Int) -> Unit): String? =
+    fun restoreFrom(context: Context, tree: android.net.Uri, recovery: String?, progress: (done: Int, of: Int) -> Unit): String? =
         runCatching { items(context, tree) }
-            .fold({ restore(context, it, progress) }, { Log.w(TAG, "couldn't open the folder", it); "Couldn't open that folder." })
+            .fold({ restore(context, it, recovery, progress) }, { Log.w(TAG, "couldn't open the folder", it); "Couldn't open that folder." })
 
     /**
      * The chats are unpacked for the next start, and each chat file is copied back in as the app's own, so they stay
      * readable without the folder being handed back again.
      */
-    private fun restore(context: Context, top: List<Item>, progress: (done: Int, of: Int) -> Unit): String? = runCatching {
+    private fun restore(context: Context, top: List<Item>, recovery: String?, progress: (done: Int, of: Int) -> Unit): String? = runCatching {
         // The newest copy: earlier versions could leave more than one.
         val backup = top.filter { !it.dir && it.name.startsWith("LANDrop backup") && it.name.endsWith(".ldb") }.maxByOrNull { it.modified }
             ?: return "There's no LANDrop backup in that folder. Pick Documents/LANDrop."
-        backup.open().use { unpack(context, it, context.getDatabasePath(PENDING)) }
+        backup.open().use { unpack(context, it, context.getDatabasePath(PENDING), recovery) }
         val files = top.firstOrNull { it.dir && it.name == "Files" }?.children().orEmpty().filter { it.name != ".nomedia" && !it.name.endsWith(".restoring") }
         val to = filesDir(context)
         files.forEachIndexed { i, f ->
@@ -122,32 +127,61 @@ object Backup {
         top.filter(::isBackup).forEach { runCatching { it.delete() } }
         progress(files.size, files.size)
         null
-    }.getOrElse { Log.w(TAG, "couldn't restore", it); "Couldn't restore: ${it.message ?: "the copy couldn't be read"}" }
+    }.getOrElse {
+        when (it) {
+            is Locked -> LOCKED
+            is WrongKey -> "That recovery key doesn't open this backup. Check it and try again."
+            else -> { Log.w(TAG, "couldn't restore", it); "Couldn't restore: ${it.message ?: "the copy couldn't be read"}" }
+        }
+    }
 
-    /** Unpacks a backup: its database to [db] (swapped in at the next start), its small folders into the app's own. */
-    private fun unpack(context: Context, input: java.io.InputStream, db: File) {
+    private class Locked : Exception()
+    private class WrongKey : Exception()
+
+    /**
+     * Unpacks a backup: its database to [db] (swapped in at the next start), its small folders into the app's own. A
+     * locked one needs its [recovery] key, which is sealed again here with this install's vault, so backups go on locked.
+     */
+    private fun unpack(context: Context, input: java.io.InputStream, db: File, recovery: String?) {
         val raw = input.buffered()
         val magic = ByteArray(4).also { raw.read(it) }
-        require(String(magic) == MAGIC) { "not a LANDrop backup" }
+        val locked = when (String(magic)) {
+            MAGIC -> false
+            MAGIC_LOCKED -> true
+            else -> throw IllegalArgumentException("not a LANDrop backup")
+        }
+        if (locked && recovery == null) throw Locked()
         val iv = ByteArray(12).also { raw.read(it) }
-        val cipher = Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, iv)) }
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.DECRYPT_MODE, if (locked) BackupLock.keyFor(recovery!!) else key, GCMParameterSpec(128, iv)) }
         // Into a scratch folder first: a copy that fails half way changes nothing.
         val scratch = File(context.cacheDir, "restore").apply { deleteRecursively(); mkdirs() }
-        ZipInputStream(CipherInputStream(raw, cipher)).use { zip ->
-            generateSequence { zip.nextEntry }.forEach { entry ->
-                val out = File(scratch, entry.name).canonicalFile
-                require(out.path.startsWith(scratch.canonicalPath)) { "bad entry" }
-                out.parentFile?.mkdirs()
-                out.outputStream().use { zip.copyTo(it) }
-            }
-        }
         val restored = File(scratch, DB)
-        require(restored.exists()) { "no chats in it" }
+        try {
+            ZipInputStream(CipherInputStream(raw, cipher)).use { zip ->
+                generateSequence { zip.nextEntry }.forEach { entry ->
+                    val out = File(scratch, entry.name).canonicalFile
+                    require(out.path.startsWith(scratch.canonicalPath)) { "bad entry" }
+                    out.parentFile?.mkdirs()
+                    out.outputStream().use { zip.copyTo(it) }
+                }
+            }
+            require(restored.exists()) { "no chats in it" }
+        } catch (e: Exception) {
+            scratch.deleteRecursively()
+            // A wrong key fails the check that ends every encrypted copy, so nothing unchecked is ever used.
+            throw if (locked) WrongKey() else e
+        }
         db.parentFile?.mkdirs()
         restored.copyTo(db, overwrite = true)
+        if (locked) android.database.sqlite.SQLiteDatabase.openDatabase(db.path, null, android.database.sqlite.SQLiteDatabase.OPEN_READWRITE).use {
+            it.execSQL("INSERT OR REPLACE INTO kv (key, value) VALUES ('setting.$LOCK', ?)", arrayOf(BackupLock.seal(recovery!!)))
+        }
         File(scratch, "files").listFiles()?.forEach { it.copyRecursively(File(context.filesDir, it.name), overwrite = true) }
         scratch.deleteRecursively()
     }
+
+    /** The setting holding the sealed recovery key while the lock is on. */
+    const val LOCK = "backup_lock"
 
     /** At start, before the database opens: a restored copy waiting is swapped in for the fresh one. */
     fun swapInRestored(context: Context) {
@@ -164,12 +198,14 @@ object Backup {
         runCatching {
             val snapshot = File(context.cacheDir, "backup.db").apply { delete() }
             store.readableDatabase.execSQL("VACUUM INTO '${snapshot.path.replace("'", "''")}'")
+            // Locked: with the recovery key, opened from its seal. Never quietly with the built-in key instead.
+            val recovery = store.setting(LOCK)?.let { BackupLock.open(it) ?: error("the backup lock's key can't be opened") }
             val iv = ByteArray(12).also { SecureRandom().nextBytes(it) }
-            val cipher = Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.ENCRYPT_MODE, key, GCMParameterSpec(128, iv)) }
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.ENCRYPT_MODE, recovery?.let(BackupLock::keyFor) ?: key, GCMParameterSpec(128, iv)) }
             // A new name each time: one left from before a Clear storage can't be written over.
             val temp = File(home, ".backup-${System.nanoTime()}.tmp")
             temp.outputStream().buffered().use { raw ->
-                raw.write(MAGIC.toByteArray())
+                raw.write((if (recovery != null) MAGIC_LOCKED else MAGIC).toByteArray())
                 raw.write(iv)
                 ZipOutputStream(CipherOutputStream(raw, cipher)).use { zip ->
                     fun put(name: String, from: File) {

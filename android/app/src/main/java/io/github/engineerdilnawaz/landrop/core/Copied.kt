@@ -125,7 +125,8 @@ fun captureClipboard(context: Context, store: Store): String? {
     store.setSetting("copied_seen", stamp)
     if (!store.clipboardSettings().on) return null
     if (description.label == INCOMING_LABEL) return null
-    if (Build.VERSION.SDK_INT >= 33 && description.extras?.getBoolean(ClipDescription.EXTRA_IS_SENSITIVE) == true) return null
+    // Marked sensitive (a password, a recovery key): never kept. Read on older Android too, for LANDrop's own copies.
+    if (description.extras?.getBoolean("android.content.extra.IS_SENSITIVE") == true) return null
     // Copied in LANDrop: its words are in the description, so the clipboard itself is never read.
     description.extras?.getString(OWN_TEXT)?.trim()?.takeIf { it.isNotEmpty() }?.let { store.addCopied(it); return it }
     val item = manager.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0) ?: return null

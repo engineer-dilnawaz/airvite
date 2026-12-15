@@ -65,6 +65,8 @@ fun SettingsPage(node: Node, page: String, go: Go) {
     if (page == "feedback") return FeedbackScreen(go)
     // About shrinks its card as you scroll, so it lays itself out too.
     if (page == "about") return AboutScreen(node, go)
+    // The backup lock keeps its buttons at the foot, above the keyboard, so it lays itself out too.
+    if (page == "backup") return BackupLockScreen(node, go)
     val title = when (page) {
         "appearance" -> "Appearance"
         "chats" -> "Chats"

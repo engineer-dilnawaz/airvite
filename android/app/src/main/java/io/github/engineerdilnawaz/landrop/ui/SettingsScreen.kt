@@ -122,6 +122,11 @@ fun SettingsScreen(node: Node, go: Go, modifier: Modifier = Modifier) {
             // Storage and About: wide tiles, since they're read more than tapped.
             WideTile(Ico.Storage, Color(0xFF0891B2), "Storage", used?.let { "${bytes(it)} used · Free up space" } ?: "What LANDrop keeps on this phone") { go.settings("storage") }
             Spacer(Modifier.height(12.dp))
+            if (Backup.available) {
+                val locked = query(node, false) { node.store.setting(Backup.LOCK) != null }
+                WideTile(Ico.Lock, Color(0xFF059669), "Backup lock", if (locked) "On · only your recovery key opens it" else "Off · lock your backup with a recovery key") { go.settings("backup") }
+                Spacer(Modifier.height(12.dp))
+            }
             WideTile(Ico.Info, Color(0xFF475569), "About LANDrop", "Version ${BuildConfig.VERSION_NAME} · What's new and updates") { go.settings("about") }
             Spacer(Modifier.height(12.dp))
             val dev by io.github.engineerdilnawaz.landrop.core.DevLog.on.collectAsStateWithLifecycle()
