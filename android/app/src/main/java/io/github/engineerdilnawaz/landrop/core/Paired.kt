@@ -329,14 +329,17 @@ class Paired(
      * own (drawn as the album's caption when it follows pictures). Each file is copied in first, so it can be fetched
      * whenever the other device is here; it goes to them once it's all here, with its checksum.
      */
-    fun sendFiles(chatId: String, picks: List<Pick>, caption: String, expiresAt: Long? = null) = scope.launch {
+    fun sendFiles(chatId: String, picks: List<Pick>, caption: String, expiresAt: Long? = null, replyToId: String? = null) = scope.launch {
         if (chatId != MINE_CHAT_ID && chatId != LOUNGE_CHAT_ID && audience(chatId).isEmpty()) return@launch
         val now = System.currentTimeMillis()
+        // A reply (a voice note, say) quotes the message on the first file, as words do.
+        val original = replyToId?.let(store::message)?.takeIf { it.chatId == chatId }
+        val replyTo = original?.let { ReplyTo(it.id, it.senderId, it.senderName, (it.text ?: "📄 Attachment").take(120)) }
         val copies = picks.mapIndexed { i, p ->
             // A picked file's permission ends with the app, so it's kept until the copy is made: a retry after a restart still reads it.
             runCatching { context.contentResolver.takePersistableUriPermission(android.net.Uri.parse(p.uri), android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) }
             val attachment = Attachment(shortName(p.name), p.size, p.mimeType.take(255), null, "uploading", p.uri, p.ratio, p.seconds, expiresAt = expiresAt.takeIf { chatId == LOUNGE_CHAT_ID })
-            val message = Message(UUID.randomUUID().toString(), chatId, "self", selfName(), now + i, null, null, delivered = false, attachment = attachment)
+            val message = Message(UUID.randomUUID().toString(), chatId, "self", selfName(), now + i, null, replyTo.takeIf { i == 0 }, delivered = false, attachment = attachment)
             store.addMessage(message)
             copyIn(message)
         }
@@ -398,13 +401,14 @@ class Paired(
                 // A file shared in the Wi-Fi Lounge is offered to every LANDrop once it's all here.
                 if (message.chatId == LOUNGE_CHAT_ID) return@withContext onLoungeFile(message.id)
                 val file = WireAttachment(ready.name, size, ready.mimeType, sha256)
+                val wireReply = message.replyTo?.let { if (it.senderId == "self") it.copy(senderId = self.id) else it }
                 for (device in audience(message.chatId)) tell(
                     device.id,
                     // To a guest, through the laptop that passes it on; it fetches the file from here, as a paired device does.
-                    if (chatMembers(message.chatId) != null) PeerEvent.Relay(RelayMessage(message.id, message.chatId, message.createdAt, attachment = file))
+                    if (chatMembers(message.chatId) != null) PeerEvent.Relay(RelayMessage(message.id, message.chatId, message.createdAt, attachment = file, replyTo = wireReply))
                     else PeerEvent.Message(
                         PeerMessage(
-                            id = message.id, chatId = pairChatId(self.id), createdAt = message.createdAt, attachment = file,
+                            id = message.id, chatId = pairChatId(self.id), createdAt = message.createdAt, attachment = file, replyTo = wireReply,
                             vouch = PairCrypto.vouch(self.ownMessageKey, message.id, message.createdAt, null, sha256),
                         ),
                     ),

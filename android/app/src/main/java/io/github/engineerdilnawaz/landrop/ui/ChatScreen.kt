@@ -772,7 +772,8 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
                 else {
                 // A voice note goes like any picked audio file: the chat copies it in and sends it on.
                 val voice = rememberVoice { f, ms ->
-                    node.paired.sendFiles(chatId, listOf(Paired.Pick(android.net.Uri.fromFile(f).toString(), f.name, f.length(), "audio/mp4", null, voiceSeconds(ms))), "")
+                    node.paired.sendFiles(chatId, listOf(Paired.Pick(android.net.Uri.fromFile(f).toString(), f.name, f.length(), "audio/mp4", null, voiceSeconds(ms))), "", replyToId = replyTo?.id)
+                    replyTo = null
                 }
                 Composer(
                     voice = voice.takeIf { !lounge && editing == null },
