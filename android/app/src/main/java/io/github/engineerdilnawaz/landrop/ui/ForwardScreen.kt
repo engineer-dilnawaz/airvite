@@ -37,7 +37,7 @@ import io.github.engineerdilnawaz.landrop.core.pairChatId
  * in most recently on top and everyone else below in name order. One tap forwards.
  */
 @Composable
-fun ForwardScreen(count: Int, chats: List<PairedDevice>, last: Map<String, Message>, onDismiss: () -> Unit, onPick: (PairedDevice) -> Unit) {
+fun ForwardScreen(count: Int, chats: List<PairedDevice>, last: Map<String, Message>, onDismiss: () -> Unit, title: String = if (count == 1) "Forward to" else "Forward $count messages to", onPick: (PairedDevice) -> Unit) {
     BackHandler(onBack = onDismiss)
     var q by rememberSaveable { mutableStateOf("") }
     var tab by rememberSaveable { mutableStateOf("chats") }
@@ -47,7 +47,7 @@ fun ForwardScreen(count: Int, chats: List<PairedDevice>, last: Map<String, Messa
     val rest = remember(shown, recent) { (shown - recent.toSet()).sortedBy { it.name.lowercase() } }
 
     Column(Modifier.fillMaxSize().background(colors.panel).clickable(interactionSource = null, indication = null) {}) {
-        Header(if (count == 1) "Forward to" else "Forward $count messages to", back = onDismiss)
+        Header(title, back = onDismiss)
         Column(Modifier.background(colors.panel).padding(start = 16.dp, end = 16.dp)) {
             SearchField(q, { q = it }, "Search by name")
             Spacer(Modifier.padding(top = 4.dp))

@@ -4,6 +4,7 @@ import android.Manifest
 import android.bluetooth.BluetoothAdapter
 import android.app.UiModeManager
 import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -11,10 +12,12 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.mutableStateOf
+import androidx.core.content.IntentCompat
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import io.github.engineerdilnawaz.landrop.core.Bluetooth
 import io.github.engineerdilnawaz.landrop.ui.App
 import io.github.engineerdilnawaz.landrop.ui.LanDropTheme
+import io.github.engineerdilnawaz.landrop.ui.Shared
 import io.github.engineerdilnawaz.landrop.ui.Look
 import io.github.engineerdilnawaz.landrop.ui.look
 import androidx.compose.runtime.collectAsState
@@ -28,6 +31,8 @@ import kotlinx.coroutines.launch
 class MainActivity : ComponentActivity() {
     /** Where a notification asked to go ("chat/<id>", "devices"). */
     private val route = mutableStateOf<String?>(null)
+    /** What another app shared to LANDrop, waiting for a chat to be picked. */
+    private val shared = mutableStateOf<Shared?>(null)
     /** "Nearby devices", asked once notifications are answered: one system prompt at a time. */
     private val askNearby = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         val node = (application as LanDropApp).node
@@ -68,6 +73,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         route.value = intent.getStringExtra(ROUTE)
+        shared.value = sharedOf(intent)
         LanDropService.start(this)
         askNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
         val app = application as LanDropApp
@@ -78,7 +84,7 @@ class MainActivity : ComponentActivity() {
                 value = withContext(Dispatchers.IO) { app.node.store.look() }
                 splashFollows(value.theme)
             }
-            LanDropTheme(look) { App(app, route) }
+            LanDropTheme(look) { App(app, route, shared) }
         }
     }
 
@@ -97,7 +103,19 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         intent.getStringExtra(ROUTE)?.let { route.value = it }
+        sharedOf(intent)?.let { shared.value = it }
     }
+
+    /** The files or words in a share sheet's intent; null for any other intent, or one that can't be read. */
+    private fun sharedOf(intent: Intent?): Shared? = runCatching {
+        val uris = when (intent?.action) {
+            Intent.ACTION_SEND -> listOfNotNull(IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java))
+            Intent.ACTION_SEND_MULTIPLE -> IntentCompat.getParcelableArrayListExtra(intent, Intent.EXTRA_STREAM, Uri::class.java).orEmpty()
+            else -> return null
+        }
+        val text = intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()?.trim()?.takeIf { it.isNotEmpty() }
+        Shared(uris, text).takeIf { uris.isNotEmpty() || text != null }
+    }.getOrNull()
 
     companion object {
         const val ROUTE = "route"

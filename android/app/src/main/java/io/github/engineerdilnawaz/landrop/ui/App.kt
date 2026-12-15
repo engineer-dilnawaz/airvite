@@ -71,6 +71,7 @@ import androidx.navigation.compose.rememberNavController
 import io.github.engineerdilnawaz.landrop.LanDropApp
 import io.github.engineerdilnawaz.landrop.core.PairView
 import io.github.engineerdilnawaz.landrop.core.pairChatId
+import io.github.engineerdilnawaz.landrop.core.MAX_TEXT_LENGTH
 
 enum class Tab(val label: String) { Chats("Chats"), Devices("Devices"), Clipboard("Clipboard"), Settings("Settings") }
 
@@ -114,7 +115,7 @@ val BarSpace = 112.dp
 
 /** Four tabs in a floating pill (Chats, Devices, Clipboard, Settings); notifications and your profile open from the header, chats and pages over everything. */
 @Composable
-fun App(app: LanDropApp, route: MutableState<String?>) {
+fun App(app: LanDropApp, route: MutableState<String?>, shared: MutableState<Shared?>) {
     val node = app.node
     val nav = rememberNavController()
     var tab by rememberSaveable { mutableStateOf(Tab.Chats) }
@@ -248,6 +249,25 @@ fun App(app: LanDropApp, route: MutableState<String?>) {
             }
           }
 
+            // From the share sheet: pick a chat and it goes there, as a forward does.
+            shared.value?.let { s ->
+                val chats = query(node, emptyList()) { node.store.paired().filter { !it.unpaired } }
+                val last = query(node, emptyMap()) { node.store.lastMessages() }
+                val count = s.uris.size.coerceAtLeast(1)
+                ForwardScreen(count, chats, last, onDismiss = { shared.value = null }, title = if (count == 1) "Send to" else "Send $count files to") { to ->
+                    shared.value = null
+                    val toChat = pairChatId(to.id)
+                    // Words too long for a message are left out rather than sent cut short.
+                    val words = s.text?.takeIf { it.length <= MAX_TEXT_LENGTH }.orEmpty()
+                    node.scope.launch {
+                        val picks = kotlinx.coroutines.withContext(Dispatchers.IO) { s.uris.mapNotNull { describeFile(context, it) } }
+                        if (picks.isNotEmpty()) node.paired.sendFiles(toChat, picks.map { io.github.engineerdilnawaz.landrop.core.Paired.Pick(it.uri, it.name, it.size, it.mime, it.ratio, it.seconds) }, words)
+                        else if (words.isNotEmpty()) node.paired.sendText(toChat, words)
+                        else toaster.show(if (s.text != null) "That's too long for a message" else "Couldn't read that", alert = true)
+                    }
+                    toaster.show("Sent to ${to.name}", action = "Open") { go.chat(toChat) }
+                }
+            }
             PairSheet(node, views.values.filter { it.stage != PairView.Stage.Incoming }, go::chat)
             RestoreOffer(node)
             DevBubble()
@@ -355,3 +375,6 @@ private fun VpnBanner() {
         }
     }
 }
+
+/** Files or words another app shared to LANDrop through the share sheet. */
+data class Shared(val uris: List<android.net.Uri>, val text: String?)

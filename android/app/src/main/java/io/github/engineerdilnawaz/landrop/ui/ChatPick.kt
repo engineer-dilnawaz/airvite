@@ -132,7 +132,7 @@ fun rememberPickers(onPicked: (List<Picked>) -> Unit, onFail: (String) -> Unit):
     }
 }
 
-private fun describeFile(context: Context, uri: Uri): Picked? = runCatching {
+internal fun describeFile(context: Context, uri: Uri): Picked? = runCatching {
     val resolver = context.contentResolver
     var name = uri.lastPathSegment ?: "File"
     var size = 0L
