@@ -2139,6 +2139,13 @@ describe("which address to share", () => {
     expect(orderJoinAddresses(mac, "192.168.0.1")).toEqual(["192.168.0.153", "10.100.85.124"]);
     expect(orderJoinAddresses(mac, undefined)[0]).toBe("192.168.0.153");
   });
+
+  // A VPN that takes all traffic routes the default gateway down its tunnel: the router "is" on the tunnel's
+  // network, yet a phone on the Wi-Fi can only reach the Wi-Fi address (the phone app leaves tunnels out the same way).
+  it("never puts a VPN tunnel first, even when the default route goes through it", () => {
+    const fullTunnel = { tun0: [nic("10.8.0.6", "255.255.255.0")], en0: [nic("192.168.0.153", "255.255.255.0")] };
+    expect(orderJoinAddresses(fullTunnel, "10.8.0.1")).toEqual(["192.168.0.153", "10.8.0.6"]);
+  });
 });
 
 describe("parseGateway", () => {

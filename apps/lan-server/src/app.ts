@@ -1897,10 +1897,12 @@ const VIRTUAL_ADAPTER = /vethernet|hyper-v|wsl|virtualbox|vboxnet|vmware|vmnet|d
 /**
  * This machine's IPv4 addresses in the order to offer them: the one on the router's network first (the
  * Wi-Fi everyone else is on), then real adapters, then virtual ones. Self-assigned 169.254 addresses,
- * which mean an adapter got no network, are left out.
+ * which mean an adapter got no network, are left out. A VPN that takes all traffic puts the router on its
+ * tunnel, which no one on the Wi-Fi can reach, so a tunnel never goes first.
  */
 export function orderJoinAddresses(interfaces: NodeJS.Dict<NetworkInterfaceInfo[]>, gateway: string | undefined): string[] {
-  const rank = (name: string, net: NetworkInterfaceInfo) => (gateway && inSubnet(gateway, net) ? 0 : VIRTUAL_ADAPTER.test(name) ? 2 : 1);
+  const rank = (name: string, net: NetworkInterfaceInfo) =>
+    VPN_ADAPTER.test(name) ? 2 : gateway && inSubnet(gateway, net) ? 0 : VIRTUAL_ADAPTER.test(name) ? 2 : 1;
   return Object.entries(interfaces)
     .flatMap(([name, nets]) => (nets ?? []).map((net) => ({ name, net })))
     .filter(({ net }) => net.family === "IPv4" && !net.internal && !net.address.startsWith("169.254."))
