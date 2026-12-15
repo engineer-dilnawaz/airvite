@@ -1,5 +1,8 @@
 package io.github.engineerdilnawaz.landrop.ui
 
+import io.github.engineerdilnawaz.landrop.core.Backup
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -105,6 +108,16 @@ fun SettingsScreen(node: Node, go: Go, modifier: Modifier = Modifier) {
                 Tile(Ico.Feedback, Color(0xFF2563EB), "Send feedback", "Ideas and problems", Modifier.weight(1f), { go.settings("feedback") })
             }
             Spacer(Modifier.height(12.dp))
+
+            // After Clear storage, without All files access the backup can't be replaced: said here until it can.
+            val blocked = query(node, false) { node.store.setting("backup_blocked") != null }
+            androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+                if (blocked && Backup.hasAccess()) node.scope.launch(Dispatchers.IO) { Backup.write(context, node.store) }
+            }
+            if (blocked) {
+                WideTile(Ico.History, Color(0xFFDC2626), "Backup paused", "Tap and allow All files access to keep your chats safe") { Backup.openAccess(context) }
+                Spacer(Modifier.height(12.dp))
+            }
 
             // Storage and About: wide tiles, since they're read more than tapped.
             WideTile(Ico.Storage, Color(0xFF0891B2), "Storage", used?.let { "${bytes(it)} used · Free up space" } ?: "What LANDrop keeps on this phone") { go.settings("storage") }

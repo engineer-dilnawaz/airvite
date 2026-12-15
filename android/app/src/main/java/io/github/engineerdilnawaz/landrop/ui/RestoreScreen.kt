@@ -35,6 +35,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import io.github.engineerdilnawaz.landrop.core.Backup
 import io.github.engineerdilnawaz.landrop.core.Node
 import kotlinx.coroutines.Dispatchers
@@ -43,8 +45,8 @@ import kotlinx.coroutines.withContext
 
 /**
  * The first start after a new install or Clear storage: an offer to bring back the chats kept in Documents/LANDrop.
- * Android lets the app back into that folder only once the user picks it, so Restore opens the system's picker already
- * there; then the chats and files come back with a progress bar, and LANDrop starts again with them.
+ * Android lets the app back into that folder with All files access: Restore asks for that switch once, then finds the
+ * backup by itself (straight away when the switch is already on, as it stays through Clear storage). Only when there's none there does it offer the system's picker, for a backup moved elsewhere.
  */
 @Composable
 fun RestoreOffer(node: Node) {
@@ -54,16 +56,18 @@ fun RestoreOffer(node: Node) {
     val scope = rememberCoroutineScope()
     var progress by remember { mutableStateOf<Pair<Int, Int>?>(null) }
     var problem by remember { mutableStateOf<String?>(null) }
+    var notFound by remember { mutableStateOf(false) }
+    var asked by remember { mutableStateOf(false) }
     fun done() = node.save { store.setSetting("restore_offer", "done") }
-    val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { tree ->
-        if (tree == null) return@rememberLauncherForActivityResult
+    fun run(restore: suspend () -> String?) {
         progress = 0 to 0
         problem = null
         scope.launch {
-            val failed = withContext(Dispatchers.IO) { Backup.restoreFrom(context, tree) { done, of -> progress = done to of } }
+            val failed = withContext(Dispatchers.IO) { restore() }
             if (failed != null) {
                 progress = null
                 problem = failed
+                notFound = failed == Backup.NOT_FOUND
                 return@launch
             }
             // Starts again, so the restored chats open in place of this fresh start's.
@@ -72,6 +76,16 @@ fun RestoreOffer(node: Node) {
             }
             Runtime.getRuntime().exit(0)
         }
+    }
+    fun fromHome() = run { Backup.restoreFromHome(context) { done, of -> progress = done to of } }
+    val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { tree ->
+        if (tree != null) run { Backup.restoreFrom(context, tree) { done, of -> progress = done to of } }
+    }
+    // Access kept through Clear storage, and a backup there: no question, it just comes back.
+    androidx.compose.runtime.LaunchedEffect(Unit) { if (withContext(Dispatchers.IO) { Backup.found() }) fromHome() }
+    // Back from the switch: on, and it restores straight away.
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        if (asked && progress == null && Backup.hasAccess()) { asked = false; fromHome() }
     }
     BackHandler {}
     // Over everything, and taps don't reach the app underneath.
@@ -88,7 +102,7 @@ fun RestoreOffer(node: Node) {
             Spacer(Modifier.height(10.dp))
             Text(
                 "If you've used LANDrop on this phone before, your chats, pairings and files are kept in Documents/LANDrop. " +
-                    "Tap Restore, then Use this folder and Allow: Android asks once before LANDrop can open it again.",
+                    "Tap Restore and turn on All files access: LANDrop finds them and brings them back.",
                 fontSize = 14.5.sp, lineHeight = 21.sp, color = colors.muted, textAlign = TextAlign.Center,
             )
             problem?.let {
@@ -104,7 +118,10 @@ fun RestoreOffer(node: Node) {
                 if (of == 0) LinearProgressIndicator(Modifier.fillMaxWidth(), color = colors.accent, trackColor = colors.field)
                 else LinearProgressIndicator({ done.toFloat() / of }, Modifier.fillMaxWidth(), color = colors.accent, trackColor = colors.field)
             } else {
-                FilledAction("Restore", Modifier.fillMaxWidth()) { pick.launch(Backup.folder) }
+                if (notFound) FilledAction("Pick the folder", Modifier.fillMaxWidth()) { pick.launch(Backup.folder) }
+                else FilledAction("Restore", Modifier.fillMaxWidth()) {
+                    if (Backup.hasAccess()) fromHome() else { asked = true; Backup.openAccess(context) }
+                }
                 Spacer(Modifier.height(8.dp))
                 TextAction("Skip, start fresh") { done() }
             }

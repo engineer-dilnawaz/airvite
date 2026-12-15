@@ -53,41 +53,78 @@ object Backup {
     val folder: android.net.Uri = android.provider.DocumentsContract.buildDocumentUri("com.android.externalstorage.documents", "primary:Documents/LANDrop")
 
     /**
-     * After Clear storage (or a reinstall) Android no longer counts LANDrop's own files as its own, so it can't open
-     * them until the user hands the folder back once, through the system's picker. Then: the chats are unpacked for
-     * the next start, and each chat file is copied back in as the app's own. Null when done, otherwise words saying why not.
+     * After Clear storage (or a reinstall) Android no longer counts LANDrop's own files as its own. With All files
+     * access LANDrop can still open them, and replace its one backup file; without it, it can't do either.
      */
-    fun restoreFrom(context: Context, tree: android.net.Uri, progress: (done: Int, of: Int) -> Unit): String? = runCatching {
+    fun hasAccess() = available && Environment.isExternalStorageManager()
+
+    /** Opens the system page with LANDrop's All files access switch (or the list of apps, on phones without it). */
+    fun openAccess(context: Context) {
+        val app = android.content.Intent(android.provider.Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, android.net.Uri.parse("package:${context.packageName}"))
+        runCatching { context.startActivity(app) }
+            .recoverCatching { context.startActivity(android.content.Intent(android.provider.Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)) }
+            .onFailure { Log.w(TAG, "no All files access page", it) }
+    }
+
+    /** A file in the backup folder, read through All files access or a folder the user picked. */
+    private class Item(val name: String, val dir: Boolean, val modified: Long, val open: () -> java.io.InputStream, val delete: () -> Unit, val children: () -> List<Item>)
+
+    private fun item(f: File): Item = Item(f.name, f.isDirectory, f.lastModified(), { f.inputStream() }, { f.delete() }, { f.listFiles()?.map(::item).orEmpty() })
+
+    /** A backup in Documents/LANDrop that LANDrop can open. */
+    fun found() = hasAccess() && home.listFiles()?.any { it.name.startsWith("LANDrop backup") && it.name.endsWith(".ldb") } == true
+
+    /** Restores from Documents/LANDrop by itself, with All files access. Null when done, otherwise words saying why not. */
+    fun restoreFromHome(context: Context, progress: (done: Int, of: Int) -> Unit): String? =
+        restore(context, home.listFiles()?.map(::item).orEmpty(), progress)
+
+    /** Restores from a folder the user picked (the backup moved, or All files access is off). */
+    fun restoreFrom(context: Context, tree: android.net.Uri, progress: (done: Int, of: Int) -> Unit): String? {
         val resolver = context.contentResolver
-        data class Doc(val id: String, val name: String, val mime: String, val modified: Long)
-        fun children(docId: String): List<Doc> =
+        fun children(docId: String): List<Item> =
             resolver.query(
                 DocumentsContract.buildChildDocumentsUriUsingTree(tree, docId),
                 arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID, DocumentsContract.Document.COLUMN_DISPLAY_NAME, DocumentsContract.Document.COLUMN_MIME_TYPE, DocumentsContract.Document.COLUMN_LAST_MODIFIED),
                 null, null, null,
-            )?.use { c -> generateSequence { if (c.moveToNext()) Doc(c.getString(0), c.getString(1), c.getString(2), c.getLong(3)) else null }.toList() }.orEmpty()
-        val top = children(DocumentsContract.getTreeDocumentId(tree))
-        // The newest copy: there can be more than one after an earlier Clear storage.
-        val backup = top.filter { it.name.startsWith("LANDrop backup") && it.name.endsWith(".ldb") }.maxByOrNull { it.modified }
-            ?: return "There's no LANDrop backup in that folder. Pick Documents/LANDrop."
-        resolver.openInputStream(DocumentsContract.buildDocumentUriUsingTree(tree, backup.id))!!.use { unpack(context, it, context.getDatabasePath(PENDING)) }
-        val files = top.firstOrNull { it.name == "Files" && it.mime == DocumentsContract.Document.MIME_TYPE_DIR }?.let { children(it.id) }.orEmpty().filter { it.name != ".nomedia" && !it.name.endsWith(".restoring") }
+            )?.use { c ->
+                generateSequence {
+                    if (!c.moveToNext()) return@generateSequence null
+                    val id = c.getString(0)
+                    val uri = DocumentsContract.buildDocumentUriUsingTree(tree, id)
+                    Item(c.getString(1), c.getString(2) == DocumentsContract.Document.MIME_TYPE_DIR, c.getLong(3), { resolver.openInputStream(uri)!! }, { DocumentsContract.deleteDocument(resolver, uri) }, { children(id) })
+                }.toList()
+            }.orEmpty()
+        return runCatching { children(DocumentsContract.getTreeDocumentId(tree)) }
+            .fold({ restore(context, it, progress) }, { Log.w(TAG, "couldn't open the folder", it); "Couldn't open that folder." })
+    }
+
+    /**
+     * The chats are unpacked for the next start, and each chat file is copied back in as the app's own, so they stay
+     * readable whatever happens to All files access later.
+     */
+    private fun restore(context: Context, top: List<Item>, progress: (done: Int, of: Int) -> Unit): String? = runCatching {
+        // The newest copy: earlier versions could leave more than one.
+        val backup = top.filter { !it.dir && it.name.startsWith("LANDrop backup") && it.name.endsWith(".ldb") }.maxByOrNull { it.modified }
+            ?: return NOT_FOUND
+        backup.open().use { unpack(context, it, context.getDatabasePath(PENDING)) }
+        val files = top.firstOrNull { it.dir && it.name == "Files" }?.children().orEmpty().filter { it.name != ".nomedia" && !it.name.endsWith(".restoring") }
         val to = filesDir(context)
-        files.forEachIndexed { i, (id, name) ->
+        files.forEachIndexed { i, f ->
             progress(i, files.size)
             // Copied in under a new name, the old one removed, then renamed: never two full copies for long.
-            val doc = DocumentsContract.buildDocumentUriUsingTree(tree, id)
-            val part = File(to, "$name.restoring")
-            resolver.openInputStream(doc)!!.use { input -> part.outputStream().use { input.copyTo(it) } }
-            DocumentsContract.deleteDocument(resolver, doc)
-            part.renameTo(File(to, name))
+            val part = File(to, "${f.name}.restoring")
+            f.open().use { input -> part.outputStream().use { input.copyTo(it) } }
+            f.delete()
+            part.renameTo(File(to, f.name))
         }
-        // Older copies and half-written ones, left from before, can be removed now the folder's been handed back.
-        top.filter { it.id != backup.id && (it.name.startsWith("LANDrop backup") || it.name.startsWith(".backup-")) }
-            .forEach { runCatching { DocumentsContract.deleteDocument(resolver, DocumentsContract.buildDocumentUriUsingTree(tree, it.id)) } }
+        // One backup per phone: older copies and half-written ones go.
+        top.filter { it !== backup && !it.dir && (it.name.startsWith("LANDrop backup") || it.name.startsWith(".backup-")) }.forEach { runCatching { it.delete() } }
         progress(files.size, files.size)
         null
     }.getOrElse { Log.w(TAG, "couldn't restore", it); "Couldn't restore: ${it.message ?: "the copy couldn't be read"}" }
+
+    /** What [restoreFromHome] says when there's no backup in Documents/LANDrop. */
+    const val NOT_FOUND = "There's no LANDrop backup in Documents/LANDrop."
 
     /** Unpacks a backup: its database to [db] (swapped in at the next start), its small folders into the app's own. */
     private fun unpack(context: Context, input: java.io.InputStream, db: File) {
@@ -150,13 +187,13 @@ object Backup {
                 }
             }
             snapshot.delete()
-            // After Clear storage the old copy isn't the app's own any more and can't be replaced: a new one goes beside
-            // it, and a restore takes the newest.
-            val target = File(home, store.setting("backup_name") ?: file.name)
-            if (!temp.renameTo(target) && !(target.delete() && temp.renameTo(target))) {
-                val beside = File(home, "LANDrop backup ${System.currentTimeMillis()}.ldb")
-                if (temp.renameTo(beside)) store.setSetting("backup_name", beside.name)
-            }
+            // Always the one file. After Clear storage the old one can be replaced only with All files access: without
+            // it, the old copy is left alone and the backup waits (Settings says so) rather than leaving a second file.
+            val replaced = temp.renameTo(file) || (file.delete() && temp.renameTo(file))
+            // Only when it changes: a change of setting writes the backup again.
+            if (replaced != (store.setting("backup_blocked") == null)) if (replaced) store.clearSetting("backup_blocked") else store.setSetting("backup_blocked", "1")
+            // Extra copies an earlier version wrote beside it.
+            if (replaced) home.listFiles()?.filter { it != file && (it.name.startsWith("LANDrop backup") || (it.name.startsWith(".backup-") && it != temp)) }?.forEach { it.delete() }
             temp.delete()
         }.onFailure { Log.w(TAG, "couldn't write the backup", it) }
     }
