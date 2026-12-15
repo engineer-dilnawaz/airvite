@@ -154,8 +154,8 @@ fun ChatsScreen(node: Node, incoming: List<PairView>, go: Go, modifier: Modifier
         HomeHeader(node, go) {
             IconButton(onClick = { starting = true }) { Icon(Ico.NewChat, "New chat or group", tint = colors.foreground) }
         }
-        // Search and the filter chips slide away as the list scrolls down and come straight back on any scroll up.
-        HidingBarList(Modifier.weight(1f), bar = {
+        // Search and the filter chips stay in place while the list scrolls under them.
+        HidingBarList(Modifier.weight(1f), sticky = true, bar = {
             SearchField(search, { search = it }, "Search chats and messages", Modifier.padding(horizontal = 16.dp))
             Row(
                 Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 4.dp),

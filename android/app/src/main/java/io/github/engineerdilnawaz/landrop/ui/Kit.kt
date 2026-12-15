@@ -362,7 +362,7 @@ fun CountBadge(count: Int, modifier: Modifier = Modifier) {
  * headers always sit just under it.
  */
 @Composable
-fun HidingBarList(modifier: Modifier = Modifier, bar: @Composable ColumnScope.() -> Unit, list: @Composable () -> Unit) {
+fun HidingBarList(modifier: Modifier = Modifier, sticky: Boolean = false, bar: @Composable ColumnScope.() -> Unit, list: @Composable () -> Unit) {
     var height by remember { mutableIntStateOf(0) }
     // 0 shows the bar, -height hides it.
     var offset by remember { mutableFloatStateOf(0f) }
@@ -375,7 +375,8 @@ fun HidingBarList(modifier: Modifier = Modifier, bar: @Composable ColumnScope.()
             }
         }
     }
-    Column(modifier.nestedScroll(scroll)) {
+    // A [sticky] bar stays put and the list scrolls under it.
+    Column(if (sticky) modifier else modifier.nestedScroll(scroll)) {
         Column(
             Modifier.fillMaxWidth().clipToBounds().background(colors.panel).layout { measurable, constraints ->
                 val placeable = measurable.measure(constraints.copy(minHeight = 0, maxHeight = Constraints.Infinity))
