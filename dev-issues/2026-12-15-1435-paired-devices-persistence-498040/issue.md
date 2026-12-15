@@ -1,0 +1,10 @@
+# Paired devices persistence
+
+**Status:** to discuss  
+15 Dec 2026, 2:35 PM · LANDrop 0.2.18 · samsung SM-S731B · Android 17
+
+- when I'm paired with a device and couple of routers get change and then I'm back to same router then I was connected to devices shouldn't be happened and shown as paired devices if available instead of pairing again
+
+<img src="shot-1.jpg" width="280">
+
+[The app's log when this was written](log.txt)
