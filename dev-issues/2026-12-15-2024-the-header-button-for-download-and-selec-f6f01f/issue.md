@@ -6,6 +6,7 @@
 - the ui inconsistent
 - the header sub title is cropped like 4 what?
 - show the download button in footer floating and select will be shiftef to right most and sub tile would be clearly written
+- in header since the download is moved away use that space to show filter icon to filter out videos,images files etc sort items and
 
 <img src="shot-1.jpg" width="280">
 
