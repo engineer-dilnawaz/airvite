@@ -5,7 +5,9 @@
 
 - some bubble thumb nail and download mixed up
 - grid view other issue reported can be clubbed with this one
+- its gets clubbed after download
 
 <img src="shot-1.jpg" width="280">
+<img src="shot-2.jpg" width="280">
 
 [The app's log when this was written](log.txt)
