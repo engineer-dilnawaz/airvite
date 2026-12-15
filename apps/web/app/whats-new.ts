@@ -9,6 +9,41 @@ export interface Feature {
 /** What each release added, newest first. Add an entry here when a release ships something people will notice. */
 export const RELEASES: { version: string; features: Feature[] }[] = [
   {
+    version: "0.2.19",
+    features: [
+      {
+        title: "Your chats survive Clear storage on the phone",
+        description:
+          "The Android app keeps an encrypted backup in Documents/LANDrop, one file per phone. After Clear storage or a reinstall, a Restore screen offers your chats back, or a fresh start. Restoring opens Android's folder picker at LANDrop's own folder; the app reads nothing else.",
+        tryIt: "Clear LANDrop's storage in the phone's Settings, open it, and tap Restore my chats.",
+      },
+      {
+        title: "Backup lock",
+        description:
+          "Lock the backup with a recovery key only you keep. Nothing goes online: lose the key and the backup can't be opened. Showing the key again or turning the lock off asks for your fingerprint or screen lock.",
+        tryIt: "Open Settings → Backup lock on the phone.",
+      },
+      {
+        title: "A network pill on the phone",
+        description:
+          "A slim pill at the top says when the Wi-Fi is switching, when there's no Wi-Fi or only mobile data, and when you're back. Messages written meanwhile wait and go on their own once you're back on Wi-Fi, even with the app closed.",
+        tryIt: "Turn the phone's Wi-Fi off, send a message, and turn it back on.",
+      },
+      {
+        title: "Chat over your phone's hotspot",
+        description:
+          "Turn on the phone's hotspot and another phone or a laptop can join it and use LANDrop just like on a Wi-Fi: paired chats carry on and the Wi-Fi Lounge works.",
+        tryIt: "Turn on your phone's hotspot, join it from another device, and send a message.",
+      },
+      {
+        title: "Fixes",
+        description:
+          "No crash after a change of Wi-Fi or a hotspot, or when Nearby devices is turned down. An error in the app's background work no longer closes it. No burst of Lounge notifications after a restore.",
+        tryIt: "Switch Wi-Fi networks with the app open.",
+      },
+    ],
+  },
+  {
     version: "0.2.18",
     features: [
       {

@@ -364,16 +364,12 @@ class Node(private val context: Context, private val notify: Notifier) {
 
     /**
      * This phone's own address on the Wi-Fi, like http://192.168.0.42:4545, for another device to join it by: the
-     * first private IPv4 address of an interface that's up, Wi-Fi first. Null while the server isn't up or there's
+     * Wi-Fi's or this phone's hotspot's private IPv4 address, never the mobile network's. Null while the server isn't up or there's
      * no such network.
      */
     fun address(): String? {
         val port = _port.value.takeIf { it > 0 } ?: return null
-        val ip = java.net.NetworkInterface.getNetworkInterfaces()?.toList().orEmpty()
-            .filter { it.isUp && !it.isLoopback }
-            .sortedByDescending { it.name.startsWith("wlan") }
-            .flatMap { it.inetAddresses.toList() }
-            .firstOrNull { it is java.net.Inet4Address && it.isSiteLocalAddress } ?: return null
+        val ip = NetWatch.localIp() ?: return null
         return "http://${ip.hostAddress}:$port"
     }
 

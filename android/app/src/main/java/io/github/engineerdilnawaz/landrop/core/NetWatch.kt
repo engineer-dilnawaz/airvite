@@ -72,6 +72,7 @@ class NetWatch(private val context: Context, private val scope: CoroutineScope) 
                     _state.value = now.first
                 }
             }
+            DevLog.note("network ${_state.value} ${now.second.orEmpty()} · ${interfaces()}")
         }
     }
 
@@ -101,9 +102,31 @@ class NetWatch(private val context: Context, private val scope: CoroutineScope) 
         .firstOrNull { i -> i.isUp && !i.isLoopback && HOTSPOT.matches(i.name) && i.inetAddresses.toList().any { it is Inet4Address && it.isSiteLocalAddress } }
         ?.let { "hotspot:${it.name}" }
 
-    private companion object {
-        const val SETTLE_MS = 4_000L
+    companion object {
+        private const val SETTLE_MS = 4_000L
         // Not wlan0: that's the Wi-Fi this phone joins, and it can keep its address for a moment after leaving.
-        val HOTSPOT = Regex("^(ap\\d+|swlan\\d+|softap\\d+|wlan[1-9]\\d*)$")
+        private val HOTSPOT = Regex("^(ap\\d+|swlan\\d+|softap\\d+|wlan[1-9]\\d*)$")
+        // The mobile network, VPNs and other virtual links. Carriers hand out private 10.x addresses too, so on a
+        // hotspot this phone gives out, those would otherwise pass for its local address.
+        private val NOT_LOCAL = Regex("^(rmnet|ccmni|v4-|clat|tun|ppp|ipsec|dummy|pdp|seth|radio|ifb|sit|ip6tnl|rev_rmnet|wwan)")
+
+        /**
+         * This phone's address on the local network, for other devices to reach it at: the Wi-Fi it joined first, then
+         * a hotspot it gives out, then a wired one.
+         */
+        fun localIp(): Inet4Address? = runCatching {
+            NetworkInterface.getNetworkInterfaces()?.toList().orEmpty()
+                .filter { it.isUp && !it.isLoopback && !NOT_LOCAL.containsMatchIn(it.name) }
+                .sortedBy { i -> if (i.name == "wlan0") 0 else if (HOTSPOT.matches(i.name)) 1 else if (i.name.startsWith("eth")) 2 else 3 }
+                .flatMap { it.inetAddresses.toList() }
+                .firstOrNull { it is Inet4Address && it.isSiteLocalAddress } as Inet4Address?
+        }.getOrNull()
+
+        /** Every interface that's up with its IPv4 addresses, for Developer mode's log when a network won't work. */
+        private fun interfaces(): String = runCatching {
+            NetworkInterface.getNetworkInterfaces()?.toList().orEmpty().filter { it.isUp && !it.isLoopback }.joinToString(" ") { i ->
+                "${i.name}=" + i.inetAddresses.toList().filterIsInstance<Inet4Address>().joinToString(",") { it.hostAddress.orEmpty() }
+            } + " · picked ${localIp()?.hostAddress}"
+        }.getOrDefault("?")
     }
 }
