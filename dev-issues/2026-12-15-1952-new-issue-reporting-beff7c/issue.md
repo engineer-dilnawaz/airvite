@@ -7,6 +7,7 @@
 - the bottom bottom buttons bar should be like full width buttons vertically and when keyboard is opened then the buttons shouldn't be shifted it should stay behind
 - the attachment part need redesigned like card full and while edit mode the image or video clicked should be opened full screen preview
 - in issues list show total number of issues and filters header icon which could filter issues by date and by reported user or crashed detected
+- make sure whenever the sheet is opened at that time the issue could be logged too as overlay is covering that floating icon
 
 <img src="shot-1.jpg" width="280">
 
