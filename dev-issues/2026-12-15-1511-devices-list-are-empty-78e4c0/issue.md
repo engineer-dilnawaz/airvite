@@ -6,6 +6,7 @@
 - after the crash devices cannot be found too
 - also my mac also cannot find this device too
 - Mark this not an issue as I was on different WiFi
+- but if possible we should show the WiFi connected router name in devices to user so that user could verify what's the issue on same screen
 
 <img src="shot-1.jpg" width="280">
 
