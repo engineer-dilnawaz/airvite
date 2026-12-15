@@ -262,7 +262,7 @@ function DeviceSection({
 }
 
 /**
- * Other computers on the Wi-Fi running their own LANDrop. From the host's own window, Pair starts pairing with it, so
+ * Other phones and computers on the Wi-Fi running their own LANDrop, paired ones first. From the host's own window, Pair starts pairing with it, so
  * the two laptops chat from then on; elsewhere Join opens theirs, as their QR code would.
  */
 function LanDropSection({
@@ -281,13 +281,16 @@ function LanDropSection({
 }) {
   const [open, setOpen] = useState(true);
   if (!devices.length && !loading) return null;
+  const isPairedId = (id?: string) => !!id && !!paired?.get(id) && !paired.get(id)!.unpaired;
+  // Paired devices on top, the rest below, each group in the order the Wi-Fi turned them up.
+  const sorted = [...devices].sort((a, b) => Number(isPairedId(b.landrop!.id)) - Number(isPairedId(a.landrop!.id)));
   return (
-    <section aria-label="Other LANDrop computers" aria-busy={loading}>
+    <section aria-label="Other LANDrop devices" aria-busy={loading}>
       <SectionTitle count={devices.length} loading={loading && !devices.length} open={open || loading} onToggle={() => setOpen(!open)}>
-        Other LANDrop computers
+        Other LANDrop devices
       </SectionTitle>
       <ul className="px-2" hidden={!open && !loading}>
-        {devices.map((d) => {
+        {sorted.map((d) => {
           const { name, url, id } = d.landrop!;
           const pairedDevice = id ? paired?.get(id) : undefined;
           const isPaired = !!pairedDevice && !pairedDevice.unpaired;
