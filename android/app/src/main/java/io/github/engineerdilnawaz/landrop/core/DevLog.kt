@@ -81,7 +81,7 @@ object DevLog {
     val uploading: StateFlow<String?> = _uploading
     private val _problem = MutableStateFlow<String?>(null)
     val problem: StateFlow<String?> = _problem
-    private val uploads = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val uploads = CoroutineScope(SupervisorJob() + Dispatchers.IO + Survive)
     private val busy = Mutex()
     /** Every issue in the repo, from every phone, as last read. */
     private val _shared = MutableStateFlow<List<DevIssue>>(emptyList())
@@ -129,6 +129,20 @@ object DevLog {
         crashes = null
         dir.deleteRecursively()
         _issues.value = emptyList()
+    }
+
+    /** Errors already written up this run, by their first lines: the same one again isn't repeated. */
+    private val recoveredSeen = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+
+    /** An error the app caught and carried on from: with Developer mode on, it becomes an issue, once per kind a run. */
+    fun recovered(error: Throwable) {
+        if (!_on.value) return
+        val stack = Log.getStackTraceString(error).lines()
+        if (!recoveredSeen.add(stack.take(3).joinToString("|"))) return
+        val id = UUID.randomUUID().toString()
+        logOf(id).writeText(logNow() + "\n\n--- recovered from ---\n" + stack.joinToString("\n"))
+        add(DevIssue(id, "Recovered: ${stack.firstOrNull()?.take(110) ?: "unknown"}", listOf("Caught by the app, which kept running") + stack.take(8).map { it.trim() }, emptyList(), System.currentTimeMillis()))
+        uploadPending()
     }
 
     /** A note in the log, for things the code doesn't log on its own (screens opened). */
@@ -347,4 +361,10 @@ object DevLog {
 
     /** Issues in GitHub are cleared off this phone; GitHub keeps them. */
     fun clearUploaded() = _issues.value.filter { it.uploaded }.forEach { delete(it) }
+}
+
+/** Catches what background work throws, so it's logged (and reported in Developer mode) instead of closing the app. */
+val Survive = kotlinx.coroutines.CoroutineExceptionHandler { _, error ->
+    runCatching { Log.e("LANDrop", "kept running after an error", error) }
+    runCatching { DevLog.recovered(error) }
 }

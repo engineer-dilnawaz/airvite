@@ -21,7 +21,8 @@ import kotlinx.coroutines.withContext
 class Node(private val context: Context, private val notify: Notifier) {
     @OptIn(ExperimentalCoroutinesApi::class)
     val loop = Dispatchers.IO.limitedParallelism(1)
-    val scope = CoroutineScope(SupervisorJob() + loop)
+    // Rule one: the app never crashes. Background work that fails is written down and the rest carries on.
+    val scope = CoroutineScope(SupervisorJob() + loop + Survive)
     val store = Store(context)
     val discovery = Discovery(context)
     /** Every other LANDrop by who it is, and whether it's here: what every screen reads, never Bonjour directly. */
