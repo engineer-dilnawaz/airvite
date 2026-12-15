@@ -5,6 +5,8 @@
 
 - volume should have ability to increase or decrease volume
 - the seek bar it's way too basic make it nice looking
+- just like video players if I double click right area of player then the video should fast forward 10s and left side -10s
+- on single tab toggle the viewing controls like hide and show
 
 <img src="shot-1.jpg" width="280">
 
