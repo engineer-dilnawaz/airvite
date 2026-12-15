@@ -6,5 +6,6 @@
 - this is incorrect as wifi is changed and no device is connected at the moment check screenshot
 
 <img src="shot-1.jpg" width="280">
+<img src="shot-2.jpg" width="280">
 
 [The app's log when this was written](log.txt)
