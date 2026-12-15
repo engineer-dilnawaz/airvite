@@ -10,3 +10,8 @@
 <img src="shot-2.jpg" width="280">
 
 [The app's log when this was written](log.txt)
+
+---
+**Status:** partly · in next release (not out yet) · `e3f92a2`
+
+Placeholder is now a soft shimmer. Open: WhatsApp paste error.

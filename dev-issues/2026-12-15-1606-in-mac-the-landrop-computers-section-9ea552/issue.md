@@ -9,3 +9,8 @@
 <img src="shot-1.jpg" width="280">
 
 [The app's log when this was written](log.txt)
+
+---
+**Status:** fixed · in next release (not out yet) · `3f5f0c5`
+
+Now "Other LANDrop devices", paired first.

@@ -11,3 +11,8 @@
 <img src="shot-1.jpg" width="280">
 
 [The app's log when this was written](log.txt)
+
+---
+**Status:** partly · in next release (not out yet) · `4235802`
+
+Full count, Select on the right, floating Download all. Open: filter and sort.

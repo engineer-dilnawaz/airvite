@@ -8,3 +8,8 @@
 <img src="shot-1.jpg" width="280">
 
 [The app's log when this was written](log.txt)
+
+---
+**Status:** fixed · in next release (not out yet) · `03be222`
+
+Camera refused for good: a sheet with Open Settings.

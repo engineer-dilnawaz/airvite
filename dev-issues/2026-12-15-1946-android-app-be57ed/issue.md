@@ -7,3 +7,8 @@
 
 
 [The app's log when this was written](log.txt)
+
+---
+**Status:** fixed · in next release (not out yet) · `f9c7991`
+
+Swipe back closes the screen at once, no slow shrink.

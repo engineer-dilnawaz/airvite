@@ -8,3 +8,8 @@
 <img src="shot-1.jpg" width="280">
 
 [The app's log when this was written](log.txt)
+
+---
+**Status:** fixed · in next release (not out yet) · `26e0591`
+
+Not seen for 2 days: folded into Not seen lately. Hold a device to remove it.

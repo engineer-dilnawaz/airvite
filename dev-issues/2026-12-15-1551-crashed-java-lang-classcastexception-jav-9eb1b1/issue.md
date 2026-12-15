@@ -15,3 +15,8 @@
 
 
 [The app's log when this was written](log.txt)
+
+---
+**Status:** fixed · in v0.2.19 · `7203994`
+
+Device list sort compared numbers of two types; fixed with a test. Service start fixed too.

@@ -8,3 +8,8 @@
 <img src="shot-1.jpg" width="280">
 
 [The app's log when this was written](log.txt)
+
+---
+**Status:** fixed · in next release (not out yet) · `5aedcc0`
+
+Update window lists at most 5 short changes; buttons stay in view.

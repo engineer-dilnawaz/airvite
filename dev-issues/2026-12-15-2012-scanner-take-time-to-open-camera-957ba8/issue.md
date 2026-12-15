@@ -9,3 +9,8 @@
 <img src="shot-1.jpg" width="280">
 
 [The app's log when this was written](log.txt)
+
+---
+**Status:** partly · in next release (not out yet) · `8e33c34`
+
+Spinner while the camera opens. Open: tap to focus.

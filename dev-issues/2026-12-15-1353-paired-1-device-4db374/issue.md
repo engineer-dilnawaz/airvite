@@ -10,3 +10,8 @@
 <img src="shot-3.jpg" width="280">
 
 [The app's log when this was written](log.txt)
+
+---
+**Status:** fixed · in next release (not out yet) · `3fb6868`
+
+Devices from the old Wi-Fi go offline at once when the network changes.

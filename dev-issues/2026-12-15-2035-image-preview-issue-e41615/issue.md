@@ -8,3 +8,8 @@
 <img src="shot-1.jpg" width="280">
 
 [The app's log when this was written](log.txt)
+
+---
+**Status:** fixed · in v0.2.18
+
+Upright photos are shown whole.

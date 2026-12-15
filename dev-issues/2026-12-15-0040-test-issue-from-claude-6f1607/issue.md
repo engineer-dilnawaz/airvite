@@ -9,3 +9,8 @@
 <img src="shot-1.jpg" width="280">
 
 [The log](log.txt)
+
+---
+**Status:** closed
+
+Test entry.

@@ -9,3 +9,8 @@
 <img src="shot-1.jpg" width="280">
 
 [The app's log when this was written](log.txt)
+
+---
+**Status:** fixed · in next release (not out yet) · `ddd7573`
+
+Search, filters and tabs stay put on Chats and Clipboard.
