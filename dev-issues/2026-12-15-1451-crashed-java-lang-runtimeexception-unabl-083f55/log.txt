@@ -1,0 +1,31 @@
+
+
+--- crash ---
+on thread main
+java.lang.RuntimeException: Unable to start service io.github.engineerdilnawaz.landrop.LanDropService@3e73fce with null
+	at android.net.Uri$$ExternalSyntheticBUOutline0.m(D8$$SyntheticClass:0)
+	at android.app.ActivityThread.handleServiceArgs(ActivityThread.java:6566)
+	at android.app.ActivityThread.-$$Nest$mhandleServiceArgs(ActivityThread.java:0)
+	at android.app.ActivityThread$H.handleMessage(ActivityThread.java:3190)
+	at android.os.Handler.dispatchMessageImpl(Handler.java:142)
+	at android.os.Handler.dispatchMessage(Handler.java:125)
+	at android.os.Looper.loopOnce(Looper.java:321)
+	at android.os.Looper.loop(Looper.java:422)
+	at android.app.ActivityThread.main(ActivityThread.java:10616)
+	at java.lang.reflect.Method.invoke(Native Method)
+	at com.android.internal.os.RuntimeInit$MethodAndArgsCaller.run(RuntimeInit.java:635)
+	at com.android.internal.os.ZygoteInit.main(ZygoteInit.java:982)
+Caused by: android.app.ForegroundServiceStartNotAllowedException: Service.startForeground() not allowed: service io.github.engineerdilnawaz.landrop/.LanDropService
+	at android.app.ForegroundServiceStartNotAllowedException$1.createFromParcel(ForegroundServiceStartNotAllowedException.java:54)
+	at android.app.ForegroundServiceStartNotAllowedException$1.createFromParcel(ForegroundServiceStartNotAllowedException.java:50)
+	at android.os.Parcel.readParcelableInternal(Parcel.java:5296)
+	at android.os.Parcel.readParcelable(Parcel.java:5277)
+	at android.os.Parcel.createExceptionOrNull(Parcel.java:3402)
+	at android.os.Parcel.createException(Parcel.java:3391)
+	at android.os.Parcel.readException(Parcel.java:3374)
+	at android.os.Parcel.readException(Parcel.java:3316)
+	at android.app.IActivityManager$Stub$Proxy.setServiceForeground(IActivityManager.java:7708)
+	at android.app.Service.startForeground(Service.java:862)
+	at io.github.engineerdilnawaz.landrop.LanDropService.onStartCommand(r8-map-id-00dcaa55ad0261fc9f60244e44cee4752814fe0fa8d73d221fb3d3fabab19432:67)
+	at android.app.ActivityThread.handleServiceArgs(ActivityThread.java:6550)
+	... 10 more
