@@ -3,7 +3,8 @@ package io.github.engineerdilnawaz.landrop.ui
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.RepeatMode
@@ -17,6 +18,9 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.windowInsetsTopHeight
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clip
@@ -93,16 +97,17 @@ fun NetBanner(show: NetShow?, underStatusBar: Boolean): Boolean {
     if (show != null) last = show
     val visible = remember { MutableTransitionState(show != null) }
     visible.targetState = show != null
-    val spring = spring<IntSize>(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMediumLow)
+    val shown = visible.currentState || visible.targetState
+    // The status bar's room stays put while the pill comes and goes; only the pill's own row grows and shrinks, so the
+    // screen under it never slides beneath the status bar. Handed back to the screen in the same frame it's dropped.
+    if (underStatusBar && shown) Spacer(Modifier.windowInsetsTopHeight(WindowInsets.statusBars))
+    val size = tween<IntSize>(320, easing = FastOutSlowInEasing)
     AnimatedVisibility(
         visible,
-        enter = expandVertically(spring, expandFrom = Alignment.Top) + fadeIn() + slideInVertically { -it / 2 },
-        exit = shrinkVertically(shrinkTowards = Alignment.Top) + fadeOut() + slideOutVertically { -it / 2 },
+        enter = expandVertically(size, expandFrom = Alignment.Top) + fadeIn(tween(320)),
+        exit = shrinkVertically(size, shrinkTowards = Alignment.Top) + fadeOut(tween(220)),
     ) {
-        Box(
-            Modifier.fillMaxWidth().then(if (underStatusBar) Modifier.statusBarsPadding() else Modifier).padding(top = 6.dp, bottom = 4.dp),
-            contentAlignment = Alignment.Center,
-        ) {
+        Box(Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 4.dp), contentAlignment = Alignment.Center) {
             val fill by animateColorAsState(
                 when (last) { NetShow.Back -> colors.accentFill; NetShow.Switching -> colors.bar; else -> colors.banner }, tween(350), label = "fill",
             )
@@ -110,13 +115,16 @@ fun NetBanner(show: NetShow?, underStatusBar: Boolean): Boolean {
                 when (last) { NetShow.Back -> Color.White; NetShow.Switching -> colors.foreground; else -> colors.bannerInk }, tween(350), label = "ink",
             )
             Row(
-                Modifier.clip(RoundedCornerShape(50)).background(fill).animateContentSize(spring(stiffness = Spring.StiffnessMediumLow))
-                    .padding(start = 6.dp, end = 16.dp, top = 6.dp, bottom = 6.dp),
+                Modifier.clip(RoundedCornerShape(50)).background(fill).padding(start = 6.dp, end = 16.dp, top = 6.dp, bottom = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 AnimatedContent(
                     last, label = "net",
-                    transitionSpec = { (slideInVertically { it } + fadeIn()) togetherWith (slideOutVertically { -it } + fadeOut()) },
+                    // One smooth change of width between states, no overshoot.
+                    transitionSpec = {
+                        ((slideInVertically(tween(280)) { it } + fadeIn(tween(280))) togetherWith (slideOutVertically(tween(220)) { -it } + fadeOut(tween(180))))
+                            .using(SizeTransform(clip = false) { _, _ -> tween(320, easing = FastOutSlowInEasing) })
+                    },
                 ) { state ->
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Mark(state, ink)
@@ -135,7 +143,7 @@ fun NetBanner(show: NetShow?, underStatusBar: Boolean): Boolean {
             }
         }
     }
-    return visible.currentState || visible.targetState
+    return shown
 }
 
 /** The pill's icon in its round chip: a spinner, a breathing warning, or a tick that pops in. */
