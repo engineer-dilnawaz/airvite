@@ -32,7 +32,7 @@ class MainActivity : ComponentActivity() {
         val node = (application as LanDropApp).node
         node.nearbyAllowed()
         // Allowed, but Bluetooth is off: the system asks to turn it on, which an app can't do by itself.
-        if (node.bluetooth.state.value == Bluetooth.State.Off) askOn.launch(Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE))
+        if (node.bluetooth.canAskOn()) runCatching { askOn.launch(Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE)) }
     }
     private val askOn = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         (application as LanDropApp).node.bluetooth.start()

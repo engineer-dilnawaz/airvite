@@ -112,6 +112,12 @@ class Bluetooth(
         context.checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED
     }
 
+    /**
+     * Whether to ask Android to turn Bluetooth on: allowed and off, read now, not from [state], which may not have caught
+     * up with a permission just answered. Asking without "Nearby devices" is refused, and closed the app.
+     */
+    fun canAskOn(): Boolean = allowed() && runCatching { manager?.adapter?.isEnabled == false }.getOrDefault(false)
+
     /** Starts what it can: called at start, once "Nearby devices" is allowed, and when Bluetooth comes on. */
     @Synchronized
     fun start() {

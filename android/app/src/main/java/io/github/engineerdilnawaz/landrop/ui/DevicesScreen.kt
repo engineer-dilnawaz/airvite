@@ -415,7 +415,7 @@ private fun BluetoothCard(node: Node) {
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { granted ->
         node.nearbyAllowed()
         if (granted.values.all { it }) {
-            if (node.bluetooth.state.value == Bluetooth.State.Off) turnOn.launch(android.content.Intent(android.bluetooth.BluetoothAdapter.ACTION_REQUEST_ENABLE))
+            if (node.bluetooth.canAskOn()) runCatching { turnOn.launch(android.content.Intent(android.bluetooth.BluetoothAdapter.ACTION_REQUEST_ENABLE)) }
         } else {
             refused = activity != null && Bluetooth.PERMISSIONS.none { activity.shouldShowRequestPermissionRationale(it) }
         }
@@ -455,7 +455,7 @@ private fun BluetoothCard(node: Node) {
             action,
             Modifier.clip(Squircle(16.dp)).background(colors.bannerInk).clickable {
                 when {
-                    !blocked && state == Bluetooth.State.Off -> turnOn.launch(android.content.Intent(android.bluetooth.BluetoothAdapter.ACTION_REQUEST_ENABLE))
+                    !blocked && state == Bluetooth.State.Off -> if (node.bluetooth.canAskOn()) runCatching { turnOn.launch(android.content.Intent(android.bluetooth.BluetoothAdapter.ACTION_REQUEST_ENABLE)) }
                     refused -> activity?.startActivity(android.content.Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", activity.packageName, null)))
                     else -> ask.launch(Bluetooth.PERMISSIONS)
                 }
