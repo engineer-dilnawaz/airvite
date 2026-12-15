@@ -787,11 +787,23 @@ internal fun Animated(d: android.graphics.drawable.AnimatedImageDrawable, modifi
     }
 }
 
+/**
+ * Pictures already read, while the app is open: a grid opened again, or a bubble scrolled back to, shows them at once
+ * instead of loading each again. Bounded to an eighth of what the app may use, least recently seen going first.
+ */
+private val pictures = object : android.util.LruCache<String, androidx.compose.ui.graphics.ImageBitmap>((Runtime.getRuntime().maxMemory() / 8).toInt()) {
+    override fun sizeOf(key: String, value: androidx.compose.ui.graphics.ImageBitmap) = value.width * value.height * 4
+}
+
 /** A picked photo or video's picture, read off the main thread at a screen-friendly size; null while it loads. */
 @Composable
 internal fun rememberThumbnail(uri: String, px: Int = 1080): androidx.compose.ui.graphics.ImageBitmap? {
     val context = androidx.compose.ui.platform.LocalContext.current
-    return androidx.compose.runtime.produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, uri, px) {
+    val key = "$px $uri"
+    return androidx.compose.runtime.produceState(pictures.get(key), uri, px) {
+        // Its own picture, not the one before: the state outlives a change of `uri`.
+        value = pictures.get(key)
+        if (value != null) return@produceState
         value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
             runCatching {
                 context.contentResolver.loadThumbnail(android.net.Uri.parse(uri), android.util.Size(px, px), null)
@@ -807,7 +819,7 @@ internal fun rememberThumbnail(uri: String, px: Int = 1080): androidx.compose.ui
                     r.setDataSource(context, android.net.Uri.parse(uri))
                     r.getScaledFrameAtTime(0, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC, px, px)!!
                 }
-            }.getOrNull()?.asImageBitmap()
+            }.getOrNull()?.asImageBitmap()?.also { pictures.put(key, it) }
         }
     }.value
 }
