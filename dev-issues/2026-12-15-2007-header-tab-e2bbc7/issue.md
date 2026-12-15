@@ -4,6 +4,7 @@
 15 Dec 2026, 8:07 PM · LANDrop 0.2.18 · samsung SM-S731B · Android 17
 
 - When I scroll then the list should scroll but the headers should get sticky
+- same for clipboard tabs too
 
 <img src="shot-1.jpg" width="280">
 
