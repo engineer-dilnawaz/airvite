@@ -221,6 +221,8 @@ body {
   overflow-x: clip;
   /* No rubber-band or pull-to-refresh: it flickers the app and can reload it by accident. */
   overscroll-behavior: none;
+  /* No double-tap zoom (iPhones zoom in on a quick second tap and stay there); pinching still works. */
+  touch-action: manipulation;
 }
 input,
 textarea,
