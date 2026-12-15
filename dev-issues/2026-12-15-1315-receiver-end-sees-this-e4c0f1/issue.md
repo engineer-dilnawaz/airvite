@@ -1,0 +1,11 @@
+# Receiver end sees this
+
+**Status:** to discuss  
+15 Dec 2026, 1:15 PM · LANDrop 0.2.18 · samsung SM-G556B · Android 16
+
+- some bubble thumb nail and download mixed up
+- grid view other issue reported can be clubbed with this one
+
+<img src="shot-1.jpg" width="280">
+
+[The app's log when this was written](log.txt)
