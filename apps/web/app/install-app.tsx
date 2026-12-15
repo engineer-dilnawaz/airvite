@@ -172,7 +172,7 @@ export function InstallBanner({ install, onDismiss, app }: { install: () => void
       </span>
       <div className="min-w-0 flex-1">
         <p className="text-[14px] font-medium leading-5">{app ? "Get the LANDrop app" : "Install LANDrop"}</p>
-        <p className="text-[13px] leading-5 text-chip-on-ink">{app ? "It finds this computer by itself, every time." : "Open it from your home screen, like an app."}</p>
+        <p className="text-[13px] leading-5 text-chip-on-ink">{app ? "Recommended on Android. It finds this computer by itself, every time." : "Open it from your home screen, like an app."}</p>
       </div>
       <button onClick={install} className={`${FILLED_BUTTON} !px-4 !py-2`}>
         Install
@@ -246,7 +246,8 @@ function InstallSteps({ kind, onClose }: { kind: "ios" | "shortcut" | "apk"; onC
 
 /**
  * Offered as soon as LANDrop opens in an Android browser whose computer serves the app: one tap downloads it. A browser
- * only downloads on a tap, so this is as direct as it gets.
+ * only downloads on a tap, so this is as direct as it gets. It says plainly that the browser is meant for iPhones,
+ * which have no app, and still lets you go on in it.
  */
 function AppOffer({ onInstall, onClose }: { onInstall: () => void; onClose: () => void }) {
   return (
@@ -256,10 +257,10 @@ function AppOffer({ onInstall, onClose }: { onInstall: () => void; onClose: () =
           <Logo size={40} />
         </span>
         <h2 id="app-offer-title" className="text-[20px] font-semibold tracking-tight">
-          Get the LANDrop app
+          On Android, use the app
         </h2>
         <p className="pt-1 text-[14px] text-muted">
-          It finds this computer by itself, even after the router restarts, keeps you the same device, and tells you about new messages while it&rsquo;s closed.
+          The browser is meant for iPhones, which have no app. The app finds this computer by itself, even after the router restarts, keeps you the same device, and tells you about new messages while it&rsquo;s closed.
         </p>
       </div>
       <div className="flex flex-col gap-1 px-5 pb-2 pt-3">
@@ -267,7 +268,7 @@ function AppOffer({ onInstall, onClose }: { onInstall: () => void; onClose: () =
           Download the app
         </button>
         <button onClick={onClose} className={`${TEXT_BUTTON} w-full`}>
-          Not now
+          Continue in the browser
         </button>
       </div>
     </Sheet>
