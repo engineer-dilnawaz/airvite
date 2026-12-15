@@ -71,8 +71,11 @@ object Backup {
 
     private fun item(f: File): Item = Item(f.name, f.isDirectory, f.lastModified(), { f.inputStream() }, { f.delete() }, { f.listFiles()?.map(::item).orEmpty() })
 
-    /** A backup in Documents/LANDrop that LANDrop can open. */
-    fun found() = hasAccess() && home.listFiles()?.any { it.name.startsWith("LANDrop backup") && it.name.endsWith(".ldb") } == true
+    /** A backup in Documents/LANDrop: seen even when it can't be opened yet. */
+    fun exists() = available && file.exists()
+
+    /** When the backup was last written, and its size: shown on the Restore screen. */
+    fun saved(): Pair<Long, Long>? = file.takeIf { exists() }?.let { it.lastModified() to it.length() }
 
     /** Restores from Documents/LANDrop by itself, with All files access. Null when done, otherwise words saying why not. */
     fun restoreFromHome(context: Context, progress: (done: Int, of: Int) -> Unit): String? =

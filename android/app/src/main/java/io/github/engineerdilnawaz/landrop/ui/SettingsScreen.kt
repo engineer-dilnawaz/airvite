@@ -115,7 +115,7 @@ fun SettingsScreen(node: Node, go: Go, modifier: Modifier = Modifier) {
                 if (blocked && Backup.hasAccess()) node.scope.launch(Dispatchers.IO) { Backup.write(context, node.store) }
             }
             if (blocked) {
-                WideTile(Ico.History, Color(0xFFDC2626), "Backup paused", "Tap and allow All files access to keep your chats safe") { Backup.openAccess(context) }
+                WideTile(Ico.History, Color(0xFFDC2626), "Backup paused", "Tap to let LANDrop open its own backup folder again") { Backup.openAccess(context) }
                 Spacer(Modifier.height(12.dp))
             }
 
