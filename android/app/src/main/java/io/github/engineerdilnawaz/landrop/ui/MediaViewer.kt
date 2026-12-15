@@ -383,7 +383,7 @@ private fun SeekBar(value: Float, loaded: Float, onScrub: (Float) -> Unit, onSee
 
 /**
  * An album's every photo and video, as on the laptop: a grid three across, Select to pick some (or press and hold
- * one), and Download all. A tap opens one full screen.
+ * one), and Download all floating at the foot. A tap opens one full screen.
  */
 @Composable
 fun AlbumGrid(
@@ -424,24 +424,13 @@ fun AlbumGrid(
                     "Select", Modifier.clip(Pill).clickable { picked = emptySet() }.padding(horizontal = 10.dp, vertical = 8.dp),
                     fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = colors.foreground,
                 )
-                Text(
-                    "Download all",
-                    Modifier.padding(start = 4.dp).clip(Pill).background(colors.accentFill).clickable {
-                        scope.launch {
-                            saveMediaToGallery(context, toaster, items)
-                            if (files.isNotEmpty()) {
-                                val saved = onSaveFiles()
-                                toaster.show(if (saved == files.size) "Saved ${if (saved == 1) "1 file" else "$saved files"} to Downloads" else "Couldn't save ${files.size - saved} of ${files.size} files", alert = saved != files.size)
-                            }
-                        }
-                    }.padding(horizontal = 14.dp, vertical = 8.dp),
-                    fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = Color.White,
-                )
             }
         }
+        // Download all floats at the foot, leaving the header room for the album's whole count.
+        Box(Modifier.weight(1f).fillMaxWidth()) {
         LazyVerticalGrid(
             GridCells.Fixed(3), Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(2.dp),
+            contentPadding = PaddingValues(start = 2.dp, top = 2.dp, end = 2.dp, bottom = if (p == null) 88.dp else 2.dp),
             horizontalArrangement = Arrangement.spacedBy(2.dp), verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
             items(items.size, key = { items[it].key }) { i ->
@@ -451,6 +440,23 @@ fun AlbumGrid(
             }
             if (files.isNotEmpty()) item(span = { GridItemSpan(maxLineSpan) }) { AlbumFiles(files, onFile) }
             item { Spacer(Modifier.navigationBarsPadding()) }
+        }
+        if (p == null) Row(
+            Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 16.dp).clip(Pill).background(colors.accentFill).clickable {
+                scope.launch {
+                    saveMediaToGallery(context, toaster, items)
+                    if (files.isNotEmpty()) {
+                        val saved = onSaveFiles()
+                        toaster.show(if (saved == files.size) "Saved ${if (saved == 1) "1 file" else "$saved files"} to Downloads" else "Couldn't save ${files.size - saved} of ${files.size} files", alert = saved != files.size)
+                    }
+                }
+            }.padding(horizontal = 22.dp, vertical = 13.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(Ico.Save, null, Modifier.size(18.dp), tint = Color.White)
+            Spacer(Modifier.width(8.dp))
+            Text("Download all", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
+        }
         }
     }
 }
