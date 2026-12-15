@@ -721,6 +721,20 @@ function setUpdateState(next: UpdateState) {
   tray?.setToolTip(next.phase === "downloading" ? `LANDrop: downloading ${next.version}` : "LANDrop");
 }
 
+/**
+ * The release notes, kept short enough that the update dialog fits on screen with its buttons: a native dialog
+ * can't scroll, and each note is a whole commit message. Each keeps its first sentence, cut at about 100 characters,
+ * and only the first few are listed; the rest are on the release page.
+ */
+function shortHighlights(highlights: string[], most = 5): string[] {
+  const lines = highlights.slice(0, most).map((line) => {
+    const first = line.split(/(?<=[.!?])\s/)[0];
+    return `•  ${first.length > 100 ? `${first.slice(0, 100).replace(/\s+\S*$/, "")}…` : first}`;
+  });
+  if (highlights.length > most) lines.push("…and more on the release page.");
+  return lines;
+}
+
 /** Shows what's new in a release and offers to download and install it right here. */
 async function showUpdate(release: Release) {
   if (updateState.phase === "downloading") return openChat();
@@ -729,7 +743,7 @@ async function showUpdate(release: Release) {
     message: `LANDrop ${release.version} is available`,
     detail: [
       `You have ${app.getVersion()}.`,
-      ...(release.highlights.length ? ["", "What's new:", ...release.highlights.map((line) => `•  ${line}`)] : []),
+      ...(release.highlights.length ? ["", "What's new:", ...shortHighlights(release.highlights)] : []),
       "",
       release.installerUrl
         ? "LANDrop downloads it here, then restarts into the new version."
