@@ -409,7 +409,11 @@ private fun CameraScanner(lift: Float, paused: Boolean, onCode: (String, Bitmap?
     val latest by rememberUpdatedState(onCode)
     val hold by rememberUpdatedState(paused)
     val view = remember { PreviewView(context).apply { scaleType = PreviewView.ScaleType.FILL_CENTER } }
+    // A small spinner on the black until the camera's first picture is on screen.
+    var streaming by remember { mutableStateOf(false) }
     DisposableEffect(owner) {
+        val stream = androidx.lifecycle.Observer<PreviewView.StreamState> { streaming = it == PreviewView.StreamState.STREAMING }
+        view.previewStreamState.observe(owner, stream)
         val reader = Executors.newSingleThreadExecutor()
         val main = ContextCompat.getMainExecutor(context)
         val controller = LifecycleCameraController(context)
@@ -439,12 +443,16 @@ private fun CameraScanner(lift: Float, paused: Boolean, onCode: (String, Bitmap?
         controller.bindToLifecycle(owner)
         view.controller = controller
         onDispose {
+            view.previewStreamState.removeObserver(stream)
             controller.unbind()
             view.controller = null
             reader.shutdown()
         }
     }
-    AndroidView({ view }, modifier)
+    Box(modifier, contentAlignment = Alignment.Center) {
+        AndroidView({ view }, Modifier.fillMaxSize())
+        if (!streaming) CircularProgressIndicator(Modifier.size(28.dp), color = Color.White, strokeWidth = 2.5.dp)
+    }
 }
 
 /** The SVG paths of LANDrop's mark (two arcs and a drop), on a 24-unit square, the same as the laptops' code. */
