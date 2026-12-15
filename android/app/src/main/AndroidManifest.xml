@@ -50,9 +50,11 @@
         </intent>
     </queries>
 
+    <!-- Back is quick and plain: no predictive back, whose shrinking preview follows the finger in slow motion. -->
     <application
         android:name=".LanDropApp"
         android:allowBackup="false"
+        android:enableOnBackInvokedCallback="false"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:label="LANDrop"
