@@ -23,8 +23,9 @@ export const RELEASES: { version: string; required?: boolean; features: Feature[
       },
       {
         title: "Release notes that are easy to read",
-        description: "What's new on the phone is a card for each new thing: its name and a line on it, with the whole story and how to try it a tap away.",
-        tryIt: "On the phone, open About LANDrop → What's new in this version.",
+        description:
+          "What's new is a list of new things by name, each with its own icon. Pick one to see what it does and how to try it. On the phone each is a card that opens with a tap.",
+        tryIt: "On a laptop, open Settings → About LANDrop → What's new.",
       },
     ],
   },

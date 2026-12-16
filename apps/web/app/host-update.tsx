@@ -2,8 +2,9 @@
 
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
-import { CloseIcon, FILLED_BUTTON, ICON_BUTTON, InstallIcon, Logo, RestartIcon, useEscape } from "./ui";
-import { releasesSince } from "./whats-new";
+import { ClipboardText, Folder2, Gallery, type Icon, Lock1, MagicStar, MessageQuestion, Messages1, Microphone2, People, Refresh, Scan, Wifi } from "iconsax-react";
+import { BackIcon, CloseIcon, FILLED_BUTTON, ICON_BUTTON, InstallIcon, Logo, RestartIcon, useEscape } from "./ui";
+import { RELEASES, releasesSince } from "./whats-new";
 
 /** Where an update is, as the host app reports it. */
 export type UpdateState =
@@ -230,6 +231,8 @@ export function UpdateBar() {
 export function WhatsNew() {
   const [shown, setShown] = useState<ReturnType<typeof releasesSince>>();
   useEffect(() => {
+    // Dev only: `?whatsnew` shows the last two releases' notes in a browser, where there is no host app.
+    if (process.env.NODE_ENV !== "production" && new URLSearchParams(location.search).has("whatsnew")) return setShown(RELEASES.slice(0, 2));
     void window.landrop?.app?.info().then((info) => {
       if (!info?.previous) return;
       const releases = releasesSince(info.previous, info.version);
@@ -246,96 +249,145 @@ export function WhatsNew() {
   return <ReleaseNotes releases={shown} onClose={close} />;
 }
 
+/** An icon and colour for a new thing, from words in its name, so the list reads at a glance (as on Android). */
+function noteIcon(title: string): { Icon: Icon; tint: string } {
+  const t = title.toLowerCase();
+  const has = (...words: string[]) => words.some((w) => t.includes(w));
+  if (has("mention", "group", "people")) return { Icon: People, tint: "#7c3aed" };
+  if (has("clipboard", "cop")) return { Icon: ClipboardText, tint: "#2563eb" };
+  if (has("wi-fi", "network", "hotspot")) return { Icon: Wifi, tint: "#059669" };
+  if (has("developer", "issue", "feedback", "crash")) return { Icon: MessageQuestion, tint: "#ea580c" };
+  if (has("typing", "chat", "message", "reply")) return { Icon: Messages1, tint: "#0d9488" };
+  if (has("photo", "picture", "image", "album", "video")) return { Icon: Gallery, tint: "#db2777" };
+  if (has("file", "pdf", "download")) return { Icon: Folder2, tint: "#d97706" };
+  if (has("voice", "record")) return { Icon: Microphone2, tint: "#dc2626" };
+  if (has("pair", "private", "lock", "secure")) return { Icon: Lock1, tint: "#4f46e5" };
+  if (has("update")) return { Icon: Refresh, tint: "#65a30d" };
+  if (has("scan", "qr", "camera")) return { Icon: Scan, tint: "#0891b2" };
+  return { Icon: MagicStar, tint: "#d97706" };
+}
+
+function NoteIcon({ title, big }: { title: string; big?: boolean }) {
+  const { Icon, tint } = noteIcon(title);
+  return (
+    <span
+      aria-hidden
+      className={`flex shrink-0 items-center justify-center ${big ? "size-16 rounded-[20px]" : "size-10 rounded-xl"}`}
+      style={{ background: `color-mix(in srgb, ${tint} 16%, transparent)`, color: tint }}
+    >
+      <Icon size={big ? 32 : 21} variant="Bulk" color="currentColor" />
+    </span>
+  );
+}
+
 /**
- * What changed, full screen and easy to take in at a glance: every new thing as a numbered card in a
- * grid, with what it does and how to try it. A page of its own, never text over a blurred app.
- * `current` opens it from Settings for the version already running, rather than right after an update.
+ * What changed, full screen: the new things by name down the side, each with its own icon, and the one picked
+ * shown large beside them with what it does and how to try it. On a narrow window the list comes first and a
+ * thing opens over it. Up and down arrows move through them. `current` opens it from Settings for the version
+ * already running, rather than right after an update.
  */
 export function ReleaseNotes({ releases, current, onClose }: { releases: ReturnType<typeof releasesSince>; current?: boolean; onClose: () => void }) {
-  useEscape(onClose);
-  const count = releases.reduce((n, r) => n + r.features.length, 0);
+  const features = releases.flatMap((release) => release.features.map((feature) => ({ ...feature, version: release.version })));
+  const [picked, setPicked] = useState(0);
+  /** Narrow windows only: a thing is open over the list. */
+  const [open, setOpen] = useState(false);
+  useEscape(() => (open && matchMedia("(max-width: 767px)").matches ? setOpen(false) : onClose()));
+  useEffect(() => {
+    const move = (e: KeyboardEvent) => {
+      if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+      e.preventDefault();
+      setPicked((i) => Math.min(features.length - 1, Math.max(0, i + (e.key === "ArrowDown" ? 1 : -1))));
+    };
+    window.addEventListener("keydown", move);
+    return () => window.removeEventListener("keydown", move);
+  }, [features.length]);
+  const feature = features[Math.min(picked, features.length - 1)];
+  if (!feature) return null;
   const newest = releases[0].version;
-  /** Numbering runs on across versions: how many features come before each release's first. */
-  const before = releases.map((_, i) => releases.slice(0, i).reduce((n, r) => n + r.features.length, 0));
+  const last = picked === features.length - 1;
+
   return createPortal(
     <div role="dialog" aria-modal="true" aria-labelledby="whats-new-title" className="fixed inset-0 z-50 flex flex-col bg-panel text-foreground">
-      <header className="flex shrink-0 items-center gap-3 bg-bar px-4 pb-2 pt-[max(0.5rem,env(safe-area-inset-top))] md:px-8 md:py-3">
-        <span className="text-accent">
-          <Logo size={28} />
-        </span>
-        <p className="flex-1 text-[15px] font-medium">LANDrop {newest}</p>
+      <header className="flex shrink-0 items-center gap-3 px-4 pb-2 pt-[max(0.75rem,env(safe-area-inset-top))] md:px-6">
+        {open ? (
+          <button onClick={() => setOpen(false)} className={`${ICON_BUTTON} md:hidden`} aria-label="All new things" title="All new things">
+            <BackIcon />
+          </button>
+        ) : (
+          <span className="text-accent">
+            <Logo size={28} />
+          </span>
+        )}
+        <div className={`min-w-0 flex-1 ${open ? "max-md:invisible" : ""}`}>
+          <h1 id="whats-new-title" className="text-[20px] font-semibold leading-tight">
+            What&rsquo;s new
+          </h1>
+          <p className="text-[13px] text-muted">
+            {current ? `LANDrop ${newest}` : `Just updated to ${newest}`} · {features.length === 1 ? "1 new thing" : `${features.length} new things`}
+          </p>
+        </div>
         <button onClick={onClose} className={ICON_BUTTON} aria-label="Close" title="Close">
           <CloseIcon />
         </button>
       </header>
 
-      <div className="min-h-0 flex-1 overflow-y-auto">
-        <div className="mx-auto max-w-6xl px-5 pb-10 pt-8 md:px-8 md:pt-12">
-          <span className="inline-flex rounded-full bg-chip-on px-3 py-1 text-[13px] font-medium text-chip-on-ink">{current ? "This version" : "Just updated"}</span>
-          <h1 id="whats-new-title" className="mt-3 text-[30px] font-semibold leading-tight tracking-tight md:text-[40px]">
-            What&rsquo;s new in LANDrop{current && ` ${newest}`}
-          </h1>
-          <p className="mt-2 max-w-2xl text-[16px] leading-relaxed text-muted">
-            {count === 1 ? "One new thing" : `${count} new things`} {current ? "in this version" : "since the version you had"}. Here&rsquo;s what each one does, and how to try it.
-          </p>
-
-          {/* Everything at a glance: each title jumps to its card. */}
-          {count > 3 && (
-            <nav aria-label="At a glance" className="mt-6 rounded-2xl bg-field p-3">
-              <ol className="grid gap-x-4 sm:grid-cols-2 lg:grid-cols-3">
-                {releases.flatMap((release, r) =>
-                  release.features.map((feature, i) => {
-                    const number = before[r] + i + 1;
-                    return (
-                      <li key={feature.title}>
-                        <button
-                          onClick={() => {
-                            const card = document.getElementById(`whats-new-${number}`);
-                            card?.scrollIntoView({ block: "center", behavior: "smooth" });
-                            card?.animate([{ opacity: 0.4 }, { opacity: 1 }], { duration: 700, delay: 250 });
-                          }}
-                          className="flex w-full items-center gap-3 rounded-xl px-2 py-2 text-left text-[14.5px] hover:bg-hover"
-                        >
-                          <span aria-hidden className="w-5 shrink-0 text-right text-[13px] font-semibold tabular-nums text-chip-on-ink">
-                            {number}
-                          </span>
-                          <span className="min-w-0 flex-1 truncate">{feature.title}</span>
-                        </button>
-                      </li>
-                    );
-                  }),
-                )}
-              </ol>
-            </nav>
-          )}
-
-          {releases.map((release, r) => (
-            <section key={release.version} aria-label={`Version ${release.version}`} className="mt-8">
-              {releases.length > 1 && <h2 className="mb-3 text-[13px] font-semibold uppercase tracking-wide text-muted">Version {release.version}</h2>}
-              <ol className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                {release.features.map((feature, i) => {
-                  const number = before[r] + i + 1;
+      <div className="flex min-h-0 flex-1">
+        <nav aria-label="New things" className={`min-h-0 overflow-y-auto px-3 pb-4 md:block md:w-80 md:shrink-0 lg:w-96 ${open ? "hidden" : "w-full"}`}>
+          {releases.map((release) => (
+            <div key={release.version}>
+              {releases.length > 1 && <p className="px-3 pb-1 pt-4 text-[12px] font-semibold uppercase tracking-wide text-muted">Version {release.version}</p>}
+              <ul>
+                {release.features.map((f) => {
+                  const i = features.findIndex((x) => x.title === f.title && x.version === release.version);
                   return (
-                    <li key={feature.title} id={`whats-new-${number}`} className="flex flex-col rounded-2xl bg-field p-5">
-                      <span aria-hidden className="flex size-8 items-center justify-center rounded-full bg-accent-fill text-[14px] font-semibold text-white">
-                        {number}
-                      </span>
-                      <h3 className="mt-3 text-[17px] font-semibold leading-snug">{feature.title}</h3>
-                      <p className="mt-1.5 flex-1 text-[14.5px] leading-relaxed text-muted">{feature.description}</p>
-                      <p className="mt-4 rounded-xl bg-chip-on px-3 py-2.5 text-[13.5px] leading-snug text-chip-on-ink">
-                        <span className="font-semibold">Try it: </span>
-                        {feature.tryIt}
-                      </p>
+                    <li key={f.title}>
+                      <button
+                        onClick={() => {
+                          setPicked(i);
+                          setOpen(true);
+                        }}
+                        aria-current={i === picked}
+                        className={`flex w-full items-center gap-3 rounded-2xl p-2.5 text-left transition-colors hover:bg-hover ${i === picked ? "md:bg-field" : ""}`}
+                      >
+                        <NoteIcon title={f.title} />
+                        <span className="min-w-0 flex-1 text-[14.5px] font-medium leading-snug">{f.title}</span>
+                      </button>
                     </li>
                   );
                 })}
-              </ol>
-            </section>
+              </ul>
+            </div>
           ))}
-        </div>
+        </nav>
+
+        <article key={picked} className={`page-in min-h-0 flex-1 overflow-y-auto px-5 pb-8 pt-4 md:block md:px-12 md:pt-10 ${open ? "" : "hidden"}`}>
+          <div className="max-w-xl">
+            <NoteIcon title={feature.title} big />
+            {releases.length > 1 && <p className="mt-5 text-[13px] font-medium text-muted">Version {feature.version}</p>}
+            <h2 className={`${releases.length > 1 ? "mt-1" : "mt-5"} text-[28px] font-semibold leading-tight tracking-tight`}>{feature.title}</h2>
+            <p className="mt-3 text-[16px] leading-relaxed text-muted">{feature.description}</p>
+            <div className="mt-6 flex items-start gap-3 rounded-2xl bg-chip-on p-4 text-chip-on-ink">
+              <MagicStar size={20} variant="Bold" color="currentColor" className="mt-0.5 shrink-0" aria-hidden />
+              <p className="text-[14.5px] leading-snug">
+                <span className="font-semibold">Try it </span>
+                {feature.tryIt}
+              </p>
+            </div>
+          </div>
+        </article>
       </div>
 
-      <footer className="flex shrink-0 justify-end bg-bar px-5 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-3 md:px-8">
+      <footer className="flex shrink-0 items-center justify-end gap-2 px-5 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-3 md:px-6">
+        {features.length > 1 && (
+          <span className={`mr-auto text-[13px] tabular-nums text-muted ${open ? "" : "max-md:hidden"}`}>
+            {picked + 1} of {features.length}
+          </span>
+        )}
+        {!last && (
+          <button onClick={() => setPicked(picked + 1)} className={`rounded-full px-4 py-2 text-[14px] font-semibold text-chip-on-ink hover:bg-hover ${open ? "" : "max-md:hidden"}`}>
+            Next
+          </button>
+        )}
         <button onClick={onClose} className={FILLED_BUTTON} autoFocus>
           Got it
         </button>
