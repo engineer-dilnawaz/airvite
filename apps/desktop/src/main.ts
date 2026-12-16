@@ -2,9 +2,9 @@ import { execFile, execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { stat, writeFile } from "node:fs/promises";
-import { homedir, release, tmpdir } from "node:os";
+import { homedir, networkInterfaces, release, tmpdir } from "node:os";
 import { join } from "node:path";
-import { joinUrls, type StorageProblem } from "@landrop/lan-server/app";
+import { hotspotBridges, joinUrls, vmBridge, type StorageProblem } from "@landrop/lan-server/app";
 import { helperRadio } from "@landrop/lan-server/bluetooth";
 import { startHost } from "@landrop/lan-server/host";
 import { isAllowedOrigin } from "@landrop/lan-server/origin";
@@ -944,9 +944,12 @@ async function showQr() {
   }
   const urls = joinUrls(PORT);
   const qr = urls[0] && (await QRCode.toDataURL(urls[0], { margin: 1, width: 480, errorCorrectionLevel: "M" }));
+  const hotspotAt = await hotspotUrl(urls[0]);
+  const hotspot = hotspotAt && { url: hotspotAt, qr: await QRCode.toDataURL(hotspotAt, { margin: 1, width: 480, errorCorrectionLevel: "M" }) };
   qrWindow = new BrowserWindow({
     width: 340,
-    height: 590,
+    // Room for the switch between the Wi-Fi's code and the hotspot's.
+    height: hotspot ? 630 : 590,
     resizable: false,
     title: "Join LANDrop",
     show: false,
@@ -958,7 +961,23 @@ async function showQr() {
     qrWindow?.show();
     app.focus({ steal: true });
   });
-  await qrWindow.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(qrPage(urls, qr))}`);
+  await qrWindow.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(qrPage(urls, qr, hotspot || undefined))}`);
+}
+
+/**
+ * This Mac's address for phones on its own hotspot (Internet Sharing), when it isn't the one the QR shows already.
+ * A virtual machine's bridge looks the same from Node, so each is asked what it bridges; one that can't be read still
+ * counts, as the window labels it as the hotspot's.
+ */
+async function hotspotUrl(shown: string | undefined): Promise<string | undefined> {
+  if (!MAC) return undefined;
+  for (const { name, address } of hotspotBridges(networkInterfaces())) {
+    const url = `http://${address}:${PORT}`;
+    if (url === shown) continue;
+    const info = await new Promise<string>((done) => execFile("/sbin/ifconfig", [name], { timeout: 2_000 }, (err, out) => done(err ? "" : String(out))));
+    if (!vmBridge(info)) return url;
+  }
+  return undefined;
 }
 
 /**
@@ -1095,7 +1114,7 @@ function qrImage(url: string): Promise<Buffer> {
 }
 
 /** The QR window's page. Addresses are this computer's own IPv4 addresses, so nothing here needs escaping. */
-function qrPage(urls: string[], qr: string | undefined): string {
+function qrPage(urls: string[], qr: string | undefined, hotspot?: { url: string; qr: string }): string {
   return `<!doctype html>
 <html><head><meta charset="utf-8"><title>Join LANDrop</title>
 <style>
@@ -1111,16 +1130,32 @@ function qrPage(urls: string[], qr: string | undefined): string {
   .actions { display: flex; gap: 8px; justify-content: center; margin: 14px 0 4px; }
   .actions button { font: inherit; padding: 6px 14px; border-radius: 7px; border: 1px solid color-mix(in srgb, CanvasText 20%, transparent); background: Canvas; color: CanvasText; }
   .actions button:active { opacity: .7; }
+  .tabs { display: inline-flex; gap: 2px; margin: 12px 0 0; padding: 2px; border-radius: 8px; background: color-mix(in srgb, CanvasText 8%, transparent); }
+  .tabs button { font: inherit; padding: 4px 12px; border: 0; border-radius: 6px; background: none; color: CanvasText; }
+  .tabs button.on { background: Canvas; font-weight: 600; }
 </style></head><body>
   <h1>Join LANDrop</h1>
   ${
     qr
-      ? `<p>Scan with a phone camera. It must be on the same Wi-Fi as this ${COMPUTER}.</p>
+      ? `${
+          // A Mac sharing its internet: phones on its hotspot need the bridge's address, not the router network's.
+          hotspot
+            ? `<div class="tabs"><button class="on" onclick="pick(0)">Your Wi-Fi</button><button onclick="pick(1)">This Mac's hotspot</button></div>
+  <div id="hotspot" hidden>
+  <p>Phones on this Mac's hotspot: scan this.</p>
+  <div class="qr"><img src="${hotspot.qr}" alt="QR code for ${hotspot.url}"></div>
+  <p class="url">${hotspot.url.replace("http://", "")}</p>
+  </div>
+  <script>function pick(i){document.querySelectorAll(".tabs button").forEach((b,j)=>b.classList.toggle("on",i===j));document.getElementById("hotspot").hidden=!i;document.getElementById("wifi").hidden=!!i;}</script>`
+            : ""
+        }<div id="wifi">
+  <p>Scan with a phone camera. It must be on the same Wi-Fi as this ${COMPUTER}.</p>
   <div class="qr"><img src="${qr}" alt="QR code for ${urls[0]}"></div>
   ${urls.map((u) => `<p class="url">${u.replace("http://", "")}</p>`).join("")}
   <div class="actions">
     <button onclick="window.landrop.saveQr()">Save Image…</button>
     ${MAC ? '<button onclick="window.landrop.shareQr()">Share…</button>' : ""}
+  </div>
   </div>
   <p class="help">Can't open it on Android? In Chrome, turn off Settings → Privacy and security → Always use secure connections.</p>`
       : `<p>This ${COMPUTER} isn't connected to a network. Join a Wi-Fi network, then open this again.</p>`

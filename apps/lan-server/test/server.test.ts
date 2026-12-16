@@ -32,7 +32,7 @@ import {
 } from "@landrop/protocol";
 import { DatabaseSync } from "node:sqlite";
 import { ChatStore, platformOf } from "../src/chat.js";
-import { buildApp, contentDisposition, orderJoinAddresses, parseRange } from "../src/app.js";
+import { buildApp, contentDisposition, hotspotBridges, orderJoinAddresses, parseRange, vmBridge } from "../src/app.js";
 import { startHost } from "../src/host.js";
 import type { Network } from "../src/network.js";
 import { hostsOf, kindOf, parseGateway, parseNeighbours, probeLanDrop, type ScannedDevice } from "../src/network.js";
@@ -2151,6 +2151,25 @@ describe("which address to share", () => {
   it("never puts a VPN tunnel first, even when the default route goes through it", () => {
     const fullTunnel = { tun0: [nic("10.8.0.6", "255.255.255.0")], en0: [nic("192.168.0.153", "255.255.255.0")] };
     expect(orderJoinAddresses(fullTunnel, "10.8.0.1")).toEqual(["192.168.0.153", "10.8.0.6"]);
+  });
+
+  // Phones on a Mac's own hotspot can't reach its address on the router's network, so the QR window offers the
+  // bridge's address as a second code. The router's network still goes first: a VM's bridge looks the same.
+  it("finds a Mac's hotspot bridge without ranking it ahead of the Wi-Fi", () => {
+    const sharing = {
+      en0: [nic("192.168.0.153", "255.255.255.0")],
+      bridge100: [nic("192.168.2.1", "255.255.255.0"), { ...nic("fe80::1", "ffff:ffff:ffff:ffff::"), family: "IPv6" as const, scopeid: 0 }],
+      bridge0: [nic("192.168.3.1", "255.255.255.0")],
+      bridge101: [nic("169.254.4.4", "255.255.0.0")],
+    };
+    expect(hotspotBridges(sharing)).toEqual([{ name: "bridge100", address: "192.168.2.1" }]);
+    expect(orderJoinAddresses(sharing, "192.168.0.1")[0]).toBe("192.168.0.153");
+    expect(hotspotBridges(windowsLaptop)).toEqual([]);
+  });
+
+  it("tells a virtual machine's bridge from the hotspot's by its members", () => {
+    expect(vmBridge("bridge100: flags=8863<UP>\n\tmember: vmenet0 flags=3<LEARNING,DISCOVER>\n\tinet 10.211.55.2")).toBe(true);
+    expect(vmBridge("bridge100: flags=8863<UP>\n\tmember: ap1 flags=3<LEARNING,DISCOVER>\n\tinet 192.168.2.1")).toBe(false);
   });
 });
 

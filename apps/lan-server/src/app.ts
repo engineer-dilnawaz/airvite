@@ -1959,6 +1959,22 @@ export function orderJoinAddresses(interfaces: NodeJS.Dict<NetworkInterfaceInfo[
     .map(({ net }) => net.address);
 }
 
+/**
+ * A Mac sharing its internet (Internet Sharing) gives phones on its hotspot addresses on a bridge1xx adapter,
+ * 192.168.2.1 by default, which the router's network can't reach. Virtual machines (VMware, Parallels, UTM) use
+ * bridge1xx too, so these are only candidates: `vmBridge` tells them apart by the adapter's members.
+ */
+export function hotspotBridges(interfaces: NodeJS.Dict<NetworkInterfaceInfo[]>): { name: string; address: string }[] {
+  return Object.entries(interfaces)
+    .filter(([name]) => /^bridge1\d\d$/.test(name))
+    .flatMap(([name, nets]) => (nets ?? []).map((net) => ({ name, net })))
+    .filter(({ net }) => net.family === "IPv4" && !net.internal && /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(net.address))
+    .map(({ name, net }) => ({ name, address: net.address }));
+}
+
+/** From `ifconfig bridge1xx`: a bridge made by macOS's virtual machine networking has vmenet members; a hotspot has the Wi-Fi's (ap1, en…). */
+export const vmBridge = (ifconfig: string): boolean => /member:\s*vmenet/.test(ifconfig);
+
 /** True when the request comes from the machine running this server. */
 /** The start of a clipboard entry, on one line, for a notification. */
 function excerptOf(text: string): string {
