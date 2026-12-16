@@ -125,8 +125,7 @@ fun AboutScreen(node: Node, go: Go) {
     // This version's notes, which come with the app (What's new, as the laptops show it).
     val current by produceState<Release?>(null) { value = withContext(Dispatchers.IO) { Updates.mine(context)?.toRelease() } }
     var notes by remember { mutableStateOf<Release?>(null) }
-    // Developer mode's previews of the update sheet: soft (false) or hard (true).
-    val devOn by io.github.engineerdilnawaz.landrop.core.DevLog.on.collectAsStateWithLifecycle()
+    // Debug builds' previews of the update sheet: soft (false) or hard (true).
     var preview by remember { mutableStateOf<Boolean?>(null) }
     var previewNotes by remember { mutableStateOf(false) }
 
@@ -255,8 +254,9 @@ fun AboutScreen(node: Node, go: Go) {
                     Icon(Ico.ArrowRight, null, Modifier.size(18.dp), tint = colors.muted)
                 }
             }
-            // For testing: the update sheets as they'd look, without a newer version anywhere.
-            if (devOn || BuildConfig.DEBUG) {
+            // For testing: the update sheets as they'd look, without a newer version anywhere. Debug builds only; a
+            // released app never shows them, Developer mode or not.
+            if (BuildConfig.DEBUG) {
                 GroupLabel("Developer")
                 Card {
                     Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
