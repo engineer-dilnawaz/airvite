@@ -1647,7 +1647,7 @@ export default function LanDrop() {
         ? [...new Map(chatMessages.filter((m) => m.senderId && m.senderId !== selfId).map((m) => [m.senderId!, nameOf(m.senderId, m.senderName)])).entries()].map(([id, name]) => ({ id, name }))
         : undefined;
   // Kept the same object while nothing in it changes, so the chat's messages aren't all redrawn on every update.
-  const mentionsKey = mentionPeople && JSON.stringify({ people: mentionPeople.filter((p) => p.name.trim()), selfName: selfName ?? "" });
+  const mentionsKey = mentionPeople && JSON.stringify({ people: mentionPeople.filter((p) => p.name.trim()), selfName: selfName ?? "", selfId });
   const tapMention = useRef<(who: Mentionable) => void>(() => {});
   useEffect(() => {
     // A paired LANDrop, or someone you already talk to: that chat. Anyone else: who they are, to connect.

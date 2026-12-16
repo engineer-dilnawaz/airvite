@@ -1,7 +1,7 @@
 "use client";
 
 import { createContext } from "react";
-import type { Mentionable } from "@landrop/protocol/mentions";
+import { mentionLabel, type Mentionable } from "@landrop/protocol/mentions";
 import { Avatar, FILLED_BUTTON, PeopleIcon, SHEET_ITEM, Sheet, WifiIcon } from "./ui";
 
 /**
@@ -11,28 +11,37 @@ import { Avatar, FILLED_BUTTON, PeopleIcon, SHEET_ITEM, Sheet, WifiIcon } from "
 export interface MentionsHere {
   people: Mentionable[];
   selfName: string;
+  /** Your device id, so a mention of you labelled with it ("Sam (3f2a)") is you too. */
+  selfId: string;
   onTap: (who: Mentionable) => void;
 }
 
 export const Mentions = createContext<MentionsHere | undefined>(undefined);
 
-/** Who an "@" being typed could be: names containing it, those starting with it first, at most five. */
+/** Who an "@" being typed could be: names containing it, those starting with it first. */
 export function mentionMatches(people: readonly Mentionable[], typed: string | undefined): Mentionable[] {
   if (typed === undefined) return [];
   const q = typed.toLowerCase();
   // Just picked, with its space after: done, even if a longer name starts the same way.
-  if (q.endsWith(" ") && people.some((p) => p.name.toLowerCase() === q.trimEnd())) return [];
+  if (q.endsWith(" ") && people.some((p) => mentionLabel(p, people).toLowerCase() === q.trimEnd())) return [];
   return people
     .filter((p) => p.name.toLowerCase().includes(q))
-    .sort((a, b) => Number(!a.name.toLowerCase().startsWith(q)) - Number(!b.name.toLowerCase().startsWith(q)))
-    .slice(0, 5);
+    .sort((a, b) => Number(!a.name.toLowerCase().startsWith(q)) - Number(!b.name.toLowerCase().startsWith(q)));
 }
 
-/** Over the message box while an "@" is typed: who it could be, to tap in. */
-export function MentionSuggestions({ matches, onPick }: { matches: Mentionable[]; onPick: (who: Mentionable) => void }) {
+/**
+ * Floating over the messages just above the message box while an "@" is typed, like WhatsApp's: who it could be, to
+ * tap in. It takes no room of its own, so nothing moves. Two with the same name show the start of their device id.
+ */
+export function MentionSuggestions({ matches, people, onPick }: { matches: Mentionable[]; people: readonly Mentionable[]; onPick: (who: Mentionable) => void }) {
   if (!matches.length) return null;
   return (
-    <ul role="listbox" aria-label="Mention someone" className="message-in mx-12 overflow-hidden rounded-2xl bg-panel py-1 md:bg-field dark:bg-field">
+    // About four and a half rows, then it scrolls.
+    <ul
+      role="listbox"
+      aria-label="Mention someone"
+      className="message-in absolute inset-x-0 bottom-full mx-14 mb-1.5 max-h-56 overflow-y-auto overscroll-contain rounded-2xl bg-panel py-1 md:mx-16 dark:bg-field"
+    >
       {matches.map((who) => (
         <li key={who.id} role="option" aria-selected={false}>
           <button
@@ -42,7 +51,7 @@ export function MentionSuggestions({ matches, onPick }: { matches: Mentionable[]
             className="flex w-full items-center gap-3 px-3.5 py-2 text-left text-[15px] transition-colors hover:bg-hover active:bg-hover"
           >
             <Avatar name={who.name} seed={who.id} />
-            <span className="truncate">{who.name}</span>
+            <span className="truncate">{mentionLabel(who, people)}</span>
           </button>
         </li>
       ))}

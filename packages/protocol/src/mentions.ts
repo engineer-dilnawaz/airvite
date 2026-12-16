@@ -19,13 +19,32 @@ const isSpace = (c: string) => /\s/.test(c);
 const isWordChar = (c: string) => /[\p{L}\p{N}]/u.test(c);
 
 /**
- * The mentions in `text`: "@" at the start or after a space, then a known name, ending the word. Longer names are
- * matched first, so "@Sam Lee" isn't read as "@Sam".
+ * A name as it's put in a mention: just the name, or, when someone else in the chat has the same one, the name and the
+ * start of their device id, "Sam (3f2a)", so the mention says which Sam. Still plain words, so older apps just show it.
  */
-export function findMentions(text: string, people: readonly Mentionable[], selfName: string): FoundMention[] {
+export function mentionLabel(who: Mentionable, people: readonly Mentionable[]): string {
+  const same = (p: Mentionable) => p.id !== who.id && p.name.trim().toLowerCase() === who.name.trim().toLowerCase();
+  return people.some(same) ? labelled(who.name, who.id) : who.name;
+}
+
+const labelled = (name: string, id: string) => `${name} (${id.replace(/[^\p{L}\p{N}]/gu, "").slice(0, 4)})`;
+
+/**
+ * The mentions in `text`: "@" at the start or after a space, then a known name, ending the word. Longer names are
+ * matched first, so "@Sam Lee" isn't read as "@Sam", and "@Sam (3f2a)" finds that Sam even when there are two.
+ * With `selfId`, a mention of your name labelled that way is you too.
+ */
+export function findMentions(text: string, people: readonly Mentionable[], selfName: string, selfId?: string): FoundMention[] {
   if (!text.includes("@")) return [];
-  const names = [...people.map((p) => ({ name: p.name, who: p as Mentionable | undefined })), { name: selfName, who: undefined }]
-    .filter((n) => n.name.trim())
+  const names = [
+    ...people.flatMap((p) => [
+      { name: p.name, who: p as Mentionable | undefined },
+      { name: labelled(p.name, p.id), who: p as Mentionable | undefined },
+    ]),
+    { name: selfName, who: undefined },
+    ...(selfId && selfName.trim() ? [{ name: labelled(selfName, selfId), who: undefined }] : []),
+  ]
+    .filter((n) => n.name.trim() && !n.name.startsWith(" "))
     .sort((a, b) => b.name.length - a.name.length);
   const found: FoundMention[] = [];
   let i = text.indexOf("@");

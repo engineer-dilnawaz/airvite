@@ -10,7 +10,7 @@ import { ChatAvatar, type ChatKind } from "./chat-list";
 import { canOpenFile } from "./file-viewer";
 import { PickedTray } from "./picked-tray";
 import { MentionSuggestions, Mentions, mentionMatches, type MentionsHere } from "./mentions";
-import { mentionTyped, type Mentionable } from "@landrop/protocol/mentions";
+import { mentionLabel, mentionTyped, type Mentionable } from "@landrop/protocol/mentions";
 import type { Receipt } from "./receipts";
 import { SelectionBar, type SelectionActions } from "./selection";
 import type { Progress, ReadingFolder } from "./landrop";
@@ -277,7 +277,7 @@ export function ChatView({
   function pickMention(who: Mentionable) {
     const at = text.lastIndexOf("@", cursor - 1);
     if (at < 0) return;
-    const name = `@${who.name} `;
+    const name = `@${mentionLabel(who, mentions?.people ?? [])} `;
     composer.setText(text.slice(0, at) + name + text.slice(cursor));
     setCursor(at + name.length);
     requestAnimationFrame(() => {
@@ -801,7 +801,8 @@ export function ChatView({
           </button>
         </footer>
       ) : (
-      <footer className="z-10 bg-bar px-2 pt-1.5 pb-[max(0.375rem,env(safe-area-inset-bottom))] md:px-4">
+      <footer className="relative z-10 bg-bar px-2 pt-1.5 pb-[max(0.375rem,env(safe-area-inset-bottom))] md:px-4">
+        <MentionSuggestions matches={mentionChoices} people={mentions?.people ?? []} onPick={pickMention} />
         <div className="flex flex-col gap-1.5">
           {composer.readingFolders.length > 0 && (
             <ul className="flex flex-wrap gap-1.5 md:mx-24">
@@ -836,7 +837,6 @@ export function ChatView({
               <PickedTray files={files} streams={composer.streams} mustStream={composer.mustStream} canStream={composer.canStream} setStreams={composer.setStreams} removeFile={composer.removeFile} expiry={composer.expiry} />
             </div>
           )}
-          <MentionSuggestions matches={mentionChoices} onPick={pickMention} />
           <div className="flex items-end gap-1.5">
                 <AttachMenu onFiles={composer.chooseFiles} onFolder={composer.pickFolder} onDropFolder={composer.dropFolder} />
                 {/* The reply sits inside the field, on top of what you type, so it lines up with it exactly. */}

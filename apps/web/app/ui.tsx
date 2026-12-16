@@ -578,7 +578,7 @@ const EMOJI_RUN = /((?:\p{Extended_Pictographic}|\p{Regional_Indicator})(?:\p{Ex
 
 /**
  * Turns links into links, and sets emoji a little bigger than the text around them, like WhatsApp. In a group or the
- * Lounge, a known name after "@" is bold and opens that person; a mention of you sits on a soft wash.
+ * Lounge, a known name after "@" is bold in the mention colour and opens that person; a mention of you sits on a soft wash.
  */
 export function linkify(text: string, own: boolean, biggerEmoji = true, mentions?: MentionsHere) {
   const plain = (part: string, key: string) =>
@@ -594,7 +594,7 @@ export function linkify(text: string, own: boolean, biggerEmoji = true, mentions
         )
       : part;
   const words = (part: string, key: string) => {
-    const found = mentions ? findMentions(part, mentions.people, mentions.selfName) : [];
+    const found = mentions ? findMentions(part, mentions.people, mentions.selfName, mentions.selfId) : [];
     if (!found.length) return plain(part, key);
     const out: ReactNode[] = [];
     let from = 0;
@@ -612,7 +612,7 @@ export function linkify(text: string, own: boolean, biggerEmoji = true, mentions
             key={`${key}-m${f.start}`}
             onClick={() => mentions!.onTap(who)}
             title={who.name}
-            className={`font-semibold hover:underline ${own ? "" : "text-[#027eb5] dark:text-[#53bdeb]"}`}
+            className="font-semibold text-mention hover:underline"
           >
             {said}
           </button>
