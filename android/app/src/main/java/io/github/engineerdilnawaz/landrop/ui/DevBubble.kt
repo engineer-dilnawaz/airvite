@@ -212,7 +212,9 @@ private fun IssuesPanel(screen: String?, onDismiss: () -> Unit) {
     val days = remember(inTime, status, today) { issueDays(inTime.filter { status == IssueStatus.All || statusOf(it) == status }, today, zone) }
     val filtered = status != IssueStatus.Open || time != IssueWhen.Any || from != IssueFrom.All
     Column(Modifier.fillMaxSize().background(colors.panel)) {
-        Header("Issues", subtitle = "From every device using this repo", back = { close() }) {
+        // How many the list shows now, filters and all.
+        val shown = days.sumOf { it.issues.size }
+        Header("Issues", subtitle = "${if (shown == 1) "1 issue" else "$shown issues"} from every device using this repo", back = { close() }) {
             Box(Modifier.size(44.dp).clip(CircleShape).clickable { filtering = true }, contentAlignment = Alignment.Center) {
                 Icon(Ico.Filter, "Filters", Modifier.size(22.dp), tint = colors.foreground)
                 // Something other than the usual open issues is showing.

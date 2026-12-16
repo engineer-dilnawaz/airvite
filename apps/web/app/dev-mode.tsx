@@ -588,13 +588,15 @@ function IssuesList({
     if (next.when) setWhen((keptWhen = next.when));
     if (next.from) setFrom((keptFrom = next.from));
   };
+  // How many the list shows now, filters and all.
+  const shown = days.reduce((sum, day) => sum + day.issues.length, 0);
   // Something other than the usual open issues is showing.
   const filtered = status !== "Open" || when !== "Any" || from !== "All";
 
   return (
     <Screen
       title="Issues"
-      subtitle="From every device using this repo"
+      subtitle={`${shown === 1 ? "1 issue" : `${shown} issues`} from every device using this repo`}
       onBack={onClose}
       action={
         <>
