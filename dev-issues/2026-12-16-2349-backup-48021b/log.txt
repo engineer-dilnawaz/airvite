@@ -1,0 +1,268 @@
+--------- beginning of main
+12-16 23:47:22.577 10852 10852 I Zygote  : Process 10852 created for io.github.engineerdilnawaz.landrop
+12-16 23:47:22.577 10852 10852 I ilnawaz.landrop: Late-enabling -Xcheck:jni
+12-16 23:47:22.584 10852 10852 I ilnawaz.landrop: Using generational CollectorTypeCMC GC.
+12-16 23:47:22.587 10852 10852 D nativeloader: Load libframework-connectivity-tiramisu-jni.so using APEX ns com_android_tethering for caller /apex/com.android.tethering/javalib/framework-connectivity-t.jar: ok
+12-16 23:47:22.606 10852 10852 D ApplicationLoaders: Returning zygote-cached class loader: /system_ext/framework/androidx.window.extensions.jar
+12-16 23:47:22.606 10852 10852 D ApplicationLoaders: Returning zygote-cached class loader: /system_ext/framework/androidx.window.sidecar.jar
+12-16 23:47:22.757 10852 10852 D nativeloader: Configuring clns-9 for other apk /data/app/~~NV4swessb8hxJPKTdZ7dig==/io.github.engineerdilnawaz.landrop-zQe3-68Aiw0uTBQ4__tYZg==/base.apk. target_sdk_version=36, uses_libraries=, library_path=/data/app/~~NV4swessb8hxJPKTdZ7dig==/io.github.engineerdilnawaz.landrop-zQe3-68Aiw0uTBQ4__tYZg==/lib/arm64:/data/app/~~NV4swessb8hxJPKTdZ7dig==/io.github.engineerdilnawaz.landrop-zQe3-68Aiw0uTBQ4__tYZg==/base.apk!/lib/arm64-v8a, permitted_path=/data:/mnt/expand:/data/user/0/io.github.engineerdilnawaz.landrop
+12-16 23:47:22.763 10852 10852 V GraphicsEnvironment: Currently set values for:
+12-16 23:47:22.763 10852 10852 V GraphicsEnvironment:   angle_gl_driver_selection_pkgs=[]
+12-16 23:47:22.763 10852 10852 V GraphicsEnvironment:   angle_gl_driver_selection_values=[]
+12-16 23:47:22.763 10852 10852 V GraphicsEnvironment: io.github.engineerdilnawaz.landrop is not listed in per-application setting
+12-16 23:47:22.763 10852 10852 V GraphicsEnvironment: No special selections for ANGLE, returning default driver choice
+12-16 23:47:22.764 10852 10852 V GraphicsEnvironment: Neither updatable production driver nor prerelease driver is supported.
+--------- beginning of system
+12-16 23:47:22.848 10852 10875 I DisplayManager: Choreographer implicitly registered for the refresh rate.
+12-16 23:47:22.866 10852 10852 D CompatChangeReporter: Compat change id reported: 377864165; UID 10232; state: ENABLED
+12-16 23:47:22.880 10852 10875 I GFXSTREAM: [eglDisplay.cpp(297)] Opening libGLESv1_CM_emulation.so
+12-16 23:47:22.880 10852 10875 I GFXSTREAM: [eglDisplay.cpp(297)] Opening libGLESv2_emulation.so
+12-16 23:47:22.881 10852 10875 W libc    : Access denied finding property "vendor.mesa.virtgpu.kumquat"
+12-16 23:47:22.886 10852 10875 W HWUI    : Failed to choose config with EGL_SWAP_BEHAVIOR_PRESERVED, retrying without...
+12-16 23:47:22.887 10852 10875 W HWUI    : Failed to initialize 101010-2 format, error = EGL_SUCCESS
+12-16 23:47:22.895 10852 10852 W HWUI    : Unknown dataspace 0
+12-16 23:47:22.896 10852 10879 W libc    : Access denied finding property "vendor.mesa.virtgpu.kumquat"
+12-16 23:47:22.918 10852 10871 W System.err: SLF4J(W): No SLF4J providers were found.
+12-16 23:47:22.918 10852 10871 W System.err: SLF4J(W): Defaulting to no-operation (NOP) logger implementation
+12-16 23:47:22.918 10852 10871 W System.err: SLF4J(W): See https://www.slf4j.org/codes.html#noProviders for further details.
+12-16 23:47:23.056 10852 10868 D BluetoothGattServer: registerCallback()
+12-16 23:47:23.058 10852 10862 D BluetoothGattServer: onServerRegistered(0)
+12-16 23:47:23.058 10852 10868 D BluetoothGattServer: addService(): service=8f3a6c10-5b2e-4d7a-9c41-6e2f0b7d1a30
+12-16 23:47:23.059 10852 10862 D BluetoothGattServer: onServiceAdded(): status=0, handle=165, UUID=8f3a6c10-5b2e-4d7a-9c41-6e2f0b7d1a30
+12-16 23:47:23.062 10852 10868 D BluetoothAdapter: isLeEnabled(): ON
+12-16 23:47:23.062 10852 10868 D BluetoothLeAdvertiser: TxPower == ADVERTISE_TX_POWER_MEDIUM
+12-16 23:47:23.062 10852 10868 D BluetoothAdapter: isLeEnabled(): ON
+12-16 23:47:23.171 10852 10857 I ilnawaz.landrop: Compiler allocated 5317KB to compile void android.view.ViewRootImpl.performTraversals(long)
+12-16 23:47:23.195 10852 10852 D VRI[MainActivity]: WindowInsets changed: 1080x2424 statusBars:[0,142,0,0] navigationBars:[0,0,0,63] mandatorySystemGestures:[0,174,0,84] 
+12-16 23:47:23.237 10852 10852 W WindowOnBackDispatcher: OnBackInvokedCallback is not enabled for the application.
+12-16 23:47:23.237 10852 10852 W WindowOnBackDispatcher: Set 'android:enableOnBackInvokedCallback="true"' in the application manifest.
+12-16 23:47:23.239 10852 10852 D WindowOnBackDispatcher: setTopOnBackInvokedCallback (unwrapped): android.view.ViewRootImpl$$ExternalSyntheticLambda14@6978246
+12-16 23:47:23.249 10852 10852 I HWUI    : Using FreeType backend (prop=Auto)
+12-16 23:47:23.276 10852 10852 I Surface : Creating surface for consumer unnamed-10852-0 with slotExpansion=1 for 64 slots
+12-16 23:47:23.276 10852 10852 I Surface : Creating surface for consumer VRI[MainActivity]#0(BLAST Consumer)0 with slotExpansion=1 for 64 slots
+12-16 23:47:23.398 10852 10852 I ilnawaz.landrop: hiddenapi: Accessing hidden method Landroid/os/SystemProperties;->addChangeCallback(Ljava/lang/Runnable;)V (runtime_flags=0, domain=platform, api=unsupported) from Landroidx/compose/ui/platform/AndroidComposeView$Companion; (domain=app, TargetSdkVersion=36) using reflection: allowed
+12-16 23:47:23.489 10852 10852 D InsetsController: hide(ime())
+12-16 23:47:23.489 10852 10852 I ImeTracker: io.github.engineerdilnawaz.landrop:aa98d9a9: onCancelled at PHASE_CLIENT_ALREADY_HIDDEN
+12-16 23:47:26.097 10852 10852 W WindowOnBackDispatcher: OnBackInvokedCallback is not enabled for the application.
+12-16 23:47:26.097 10852 10852 W WindowOnBackDispatcher: Set 'android:enableOnBackInvokedCallback="true"' in the application manifest.
+12-16 23:47:27.324 10852 10857 I ilnawaz.landrop: Method exceeds compiler instruction limit: 18558 in void io.github.engineerdilnawaz.landrop.ui.ChatScreenKt.ChatScreen(io.github.engineerdilnawaz.landrop.LanDropApp, java.lang.String, io.github.engineerdilnawaz.landrop.ui.Go, androidx.compose.runtime.Composer, int)
+12-16 23:47:27.916 10852 10857 I ilnawaz.landrop: JIT allocated 76KB for stack maps of kotlin.Unit io.github.engineerdilnawaz.landrop.ui.ChatScreenKt.ChatScreen$lambda$244(java.util.List, io.github.engineerdilnawaz.landrop.core.Node, java.lang.String, androidx.compose.ui.focus.FocusManager, java.util.List, java.util.List, java.lang.String, boolean, io.github.engineerdilnawaz.landrop.core.PairedDevice, java.lang.String, boolean, boolean, io.github.engineerdilnawaz.landrop.core.Paired$RelayGuest, boolean, boolean, boolean, io.github.engineerdilnawaz.landrop.core.Group, java.lang.String, io.github.engineerdilnawaz.landrop.ui.Go, java.util.List, java.lang.String, androidx.compose.runtime.MutableState, androidx.compose.runtime.MutableState, androidx.compose.runtime.MutableState, androidx.compose.runtime.MutableState, androidx.compose.runtime.MutableState, androidx.compose.runtime.MutableState, androidx.compose.runtime.MutableState, androidx.compose.runtime.MutableIntState, androidx.compose.runtime.State, androidx.compose.runtime.State, androidx.compose.runtime.State, androidx.compose.runtime.MutableState, androidx.compose.runtime.MutableState, io.github.engineerdilnawaz.landrop.core.Paired$HistoryAsk, io.github.engineerdilnawaz.landrop.core.Paired$Asked, io.github.engineerdilnawaz.landrop.core.Message, androidx.compose.runtime.MutableState, io.github.engineerdilnawaz.landrop.ui.Toaster, java.util.Map, java.util.List, kotlinx.coroutines.CoroutineScope, androidx.compose.runtime.MutableIntState, androidx.compose.foundation.lazy.LazyListState, androidx.compose.runtime.MutableState, androidx.compose.runtime.MutableState, androidx.compose.runtime.MutableState, android.content.Context, long, kotlin.jvm.functions.Function0, kotlin.jvm.functions.Function1, kotlin.jvm.functions.Function0, boolean, java.util.List, androidx.compose.runtime.MutableState, long, androidx.compose.runtime.MutableState, androidx.compose.runtime.MutableState, androidx.compose.runtime.MutableState, androidx.compose.runtime.snapshots.SnapshotStateList, androidx.compose.runtime.MutableState, androidx.compose.runtime.MutableState, androidx.compose.runtime.MutableState, androidx.compose.runtime.MutableState, androidx.compose.runtime.MutableState, androidx.compose.runtime.MutableState, androidx.compose.runtime.MutableState, androidx.compose.runtime.MutableState, androidx.compose.runtime.MutableState, androidx.compose.runtime.MutableState, androidx.compose.runtime.State, androidx.compose.runtime.MutableState, androidx.compose.runtime.State, io.github.engineerdilnawaz.landrop.ui.Player, androidx.compose.runtime.State, int, android.content.ClipboardManager, io.github.engineerdilnawaz.landrop.ui.Pickers, androidx.compose.runtime.MutableState, androidx.compose.runtime.MutableState, androidx.compose.runtime.MutableState, androidx.compose.ui.focus.FocusRequester, androidx.compose.runtime.MutableState, androidx.compose.runtime.MutableState, androidx.compose.runtime.MutableState, androidx.compose.runtime.MutableState, androidx.compose.runtime.MutableState, androidx.compose.runtime.MutableState, androidx.compose.runtime.Composer, int)
+12-16 23:47:27.916 10852 10857 I ilnawaz.landrop: Compiler allocated 22MB to compile kotlin.Unit io.github.engineerdilnawaz.landrop.ui.ChatScreenKt.ChatScreen$lambda$244(java.util.List, io.github.engineerdilnawaz.landrop.core.Node, java.lang.String, androidx.compose.ui.focus.FocusManager, java.util.List, java.util.List, java.lang.String, boolean, io.github.engineerdilnawaz.landrop.core.PairedDevice, java.lang.String, boolean, boolean, io.github.engineerdilnawaz.landrop.core.Paired$RelayGuest, boolean, boolean, boolean, io.github.engineerdilnawaz.landrop.core.Group, java.lang.String, io.github.engineerdilnawaz.landrop.ui.Go, java.util.List, java.lang.String, androidx.compose.runtime.MutableState, androidx.compose.runtime.MutableState, androidx.compose.runtime.MutableState, androidx.compose.runtime.MutableState, androidx.compose.runtime.MutableState, androidx.compose.runtime.MutableState, androidx.compose.runtime.MutableState, androidx.compose.runtime.MutableIntState, androidx.compose.runtime.State, androidx.compose.runtime.State, androidx.compose.runtime.State, androidx.compose.runtime.MutableState, androidx.compose.runtime.MutableState, io.github.engineerdilnawaz.landrop.core.Paired$HistoryAsk, io.github.engineerdilnawaz.landrop.core.Paired$Asked, io.github.engineerdilnawaz.landrop.core.Message, androidx.compose.runtime.MutableState, io.github.engineerdilnawaz.landrop.ui.Toaster, java.util.Map, java.util.List, kotlinx.coroutines.CoroutineScope, androidx.compose.runtime.MutableIntState, androidx.compose.foundation.lazy.LazyListState, androidx.compose.runtime.MutableState, androidx.compose.runtime.MutableState, androidx.compose.runtime.MutableState, android.content.Context, long, kotlin.jvm.functions.Function0, kotlin.jvm.functions.Function1, kotlin.jvm.functions.Function0, boolean, java.util.List, androidx.compose.runtime.MutableState, long, androidx.compose.runtime.MutableState, androidx.compose.runtime.MutableState, androidx.compose.runtime.MutableState, androidx.compose.runtime.snapshots.SnapshotStateList, androidx.compose.runtime.MutableState, androidx.compose.runtime.MutableState, androidx.compose.runtime.MutableState, androidx.compose.runtime.MutableState, androidx.compose.runtime.MutableState, androidx.compose.runtime.MutableState, androidx.compose.runtime.MutableState, androidx.compose.runtime.MutableState, androidx.compose.runtime.MutableState, androidx.compose.runtime.MutableState, androidx.compose.runtime.State, androidx.compose.runtime.MutableState, androidx.compose.runtime.State, io.github.engineerdilnawaz.landrop.ui.Player, androidx.compose.runtime.State, int, android.content.ClipboardManager, io.github.engineerdilnawaz.landrop.ui.Pickers, androidx.compose.runtime.MutableState, androidx.compose.runtime.MutableState, androidx.compose.runtime.MutableState, androidx.compose.ui.focus.FocusRequester, androidx.compose.runtime.MutableState, androidx.compose.runtime.MutableState, androidx.compose.runtime.MutableState, androidx.compose.runtime.MutableState, androidx.compose.runtime.MutableState, androidx.compose.runtime.MutableState, androidx.compose.runtime.Composer, int)
+12-16 23:47:27.925 10852 10857 I ilnawaz.landrop: Compiler allocated 8884KB to compile void io.github.engineerdilnawaz.landrop.ui.ChatScreenKt.Composer(io.github.engineerdilnawaz.landrop.ui.VoiceState, java.lang.String, java.util.List, kotlin.jvm.functions.Function1, kotlin.jvm.functions.Function0, kotlin.jvm.functions.Function1, kotlin.jvm.functions.Function0, kotlin.Pair, java.lang.String, kotlin.jvm.functions.Function0, kotlin.jvm.functions.Function1, kotlin.jvm.functions.Function0, kotlin.jvm.functions.Function1, kotlin.jvm.functions.Function1, kotlin.jvm.functions.Function1, io.github.engineerdilnawaz.landrop.core.Message, boolean, java.lang.String, kotlin.jvm.functions.Function0, kotlin.jvm.functions.Function0, androidx.compose.ui.focus.FocusRequester, kotlin.jvm.functions.Function0, androidx.compose.runtime.Composer, int, int, int)
+12-16 23:47:28.047 10852 10857 I ilnawaz.landrop: Compiler allocated 10MB to compile kotlin.Unit io.github.engineerdilnawaz.landrop.ui.ChatBubbleKt.ChatBubble$lambda$21$1$3$0(boolean, kotlin.jvm.functions.Function2, androidx.compose.animation.core.Animatable, float, boolean, boolean, io.github.engineerdilnawaz.landrop.ui.Squircle, int, boolean, boolean, boolean, kotlin.jvm.functions.Function0, boolean, io.github.engineerdilnawaz.landrop.ui.Attach, kotlin.jvm.functions.Function0, java.lang.String, kotlin.jvm.functions.Function0, kotlin.jvm.functions.Function0, androidx.compose.runtime.MutableState, android.content.Context, io.github.engineerdilnawaz.landrop.ui.Toaster, boolean, java.lang.String, io.github.engineerdilnawaz.landrop.core.Message, io.github.engineerdilnawaz.landrop.ui.Snippet, long, kotlin.jvm.functions.Function1, long, boolean, boolean, kotlin.jvm.functions.Function1, kotlin.jvm.functions.Function0, kotlin.jvm.functions.Function1, long, java.lang.String, androidx.compose.runtime.MutableState, androidx.compose.foundation.layout.BoxWithConstraintsScope, androidx.compose.runtime.Composer, int)
+12-16 23:47:28.316 10852 10857 I ilnawaz.landrop: Compiler allocated 5833KB to compile void io.github.engineerdilnawaz.landrop.ui.ChatAttachmentsKt.FileCard-T042LqI(io.github.engineerdilnawaz.landrop.ui.Attach$File, boolean, long, java.lang.String, kotlin.jvm.functions.Function0, kotlin.jvm.functions.Function1, androidx.compose.runtime.Composer, int)
+12-16 23:47:28.788 10852 10903 D ProfileInstaller: Installing profile for io.github.engineerdilnawaz.landrop
+12-16 23:47:29.571 10852 10857 I ilnawaz.landrop: Method exceeds compiler instruction limit: 18558 in void io.github.engineerdilnawaz.landrop.ui.ChatScreenKt.ChatScreen(io.github.engineerdilnawaz.landrop.LanDropApp, java.lang.String, io.github.engineerdilnawaz.landrop.ui.Go, androidx.compose.runtime.Composer, int)
+12-16 23:47:29.592 10852 10852 W WindowOnBackDispatcher: OnBackInvokedCallback is not enabled for the application.
+12-16 23:47:29.592 10852 10852 W WindowOnBackDispatcher: Set 'android:enableOnBackInvokedCallback="true"' in the application manifest.
+12-16 23:47:32.247 10852 10852 D WindowOnBackDispatcher: setTopOnBackInvokedCallback (unwrapped): android.view.ViewRootImpl$$ExternalSyntheticLambda14@4b99901
+12-16 23:47:32.250 10852 10852 I Surface : Creating surface for consumer unnamed-10852-1 with slotExpansion=1 for 64 slots
+12-16 23:47:32.250 10852 10852 I Surface : Creating surface for consumer VRI[MainActivity]#1(BLAST Consumer)1 with slotExpansion=1 for 64 slots
+12-16 23:47:32.325 10852 10852 D InsetsController: hide(ime())
+12-16 23:47:32.326 10852 10852 I ImeTracker: io.github.engineerdilnawaz.landrop:cb47f749: onCancelled at PHASE_CLIENT_ALREADY_HIDDEN
+12-16 23:47:32.343 10852 10852 W WindowOnBackDispatcher: OnBackInvokedCallback is not enabled for the application.
+12-16 23:47:32.343 10852 10852 W WindowOnBackDispatcher: Set 'android:enableOnBackInvokedCallback="true"' in the application manifest.
+12-16 23:47:40.297 10852 10852 W WindowOnBackDispatcher: OnBackInvokedCallback is not enabled for the application.
+12-16 23:47:40.297 10852 10852 W WindowOnBackDispatcher: Set 'android:enableOnBackInvokedCallback="true"' in the application manifest.
+12-16 23:47:40.344 10852 10852 D WindowOnBackDispatcher: setTopOnBackInvokedCallback (unwrapped): android.view.ViewRootImpl$$ExternalSyntheticLambda14@d0cce6
+12-16 23:47:40.359 10852 10852 I Surface : Creating surface for consumer unnamed-10852-2 with slotExpansion=1 for 64 slots
+12-16 23:47:40.360 10852 10852 I Surface : Creating surface for consumer VRI[MainActivity]#2(BLAST Consumer)2 with slotExpansion=1 for 64 slots
+12-16 23:47:40.426 10852 10852 D InsetsController: hide(ime())
+12-16 23:47:40.426 10852 10852 I ImeTracker: io.github.engineerdilnawaz.landrop:2f4ca4f0: onCancelled at PHASE_CLIENT_ALREADY_HIDDEN
+12-16 23:47:42.909 10852 10852 D WindowOnBackDispatcher: setTopOnBackInvokedCallback (unwrapped): null
+12-16 23:47:42.943 10852 10852 D InsetsController: hide(ime())
+12-16 23:47:42.943 10852 10852 I ImeTracker: io.github.engineerdilnawaz.landrop:150d7295: onCancelled at PHASE_CLIENT_ALREADY_HIDDEN
+12-16 23:47:44.313 10852 10852 D WindowOnBackDispatcher: setTopOnBackInvokedCallback (unwrapped): null
+12-16 23:47:44.343 10852 10852 D InsetsController: hide(ime())
+12-16 23:47:44.343 10852 10852 I ImeTracker: io.github.engineerdilnawaz.landrop:47a08767: onCancelled at PHASE_CLIENT_ALREADY_HIDDEN
+12-16 23:47:50.181 10852 10852 W WindowOnBackDispatcher: OnBackInvokedCallback is not enabled for the application.
+12-16 23:47:50.181 10852 10852 W WindowOnBackDispatcher: Set 'android:enableOnBackInvokedCallback="true"' in the application manifest.
+12-16 23:47:51.165 10852 10872 I LANDropDev: Developer mode on: 0.0.0 on Google sdk_gphone64_arm64, Android 17
+12-16 23:47:51.167 10852 10867 I LANDropDev: network 101 available
+12-16 23:47:51.167 10852 10867 I LANDropDev: network 101 is wifi, internet true
+12-16 23:47:51.167 10852 10867 I LANDropDev: network 101 wlan0: fe80::33c7:fe9a:8845:b941/64, 10.0.2.16/24, fec0::e329:dc50:924d:7058/64, fec0::3ad6:e5e3:ec04:e34/64
+12-16 23:47:52.095 10852 10852 I LANDropDev: screen home
+12-16 23:47:52.155 10852 10852 W WindowOnBackDispatcher: OnBackInvokedCallback is not enabled for the application.
+12-16 23:47:52.155 10852 10852 W WindowOnBackDispatcher: Set 'android:enableOnBackInvokedCallback="true"' in the application manifest.
+12-16 23:47:52.487 10852 10873 I LANDropDev: network Local wlan0:10.0.2.16/24 · dummy0= eth0=10.0.2.15 wlan0=10.0.2.16 · picked 10.0.2.16
+12-16 23:47:53.338 10852 10852 I LANDropDev: screen settings/{page} backup
+12-16 23:47:53.341 10852 10852 W WindowOnBackDispatcher: OnBackInvokedCallback is not enabled for the application.
+12-16 23:47:53.341 10852 10852 W WindowOnBackDispatcher: Set 'android:enableOnBackInvokedCallback="true"' in the application manifest.
+12-16 23:47:55.500 10852 10872 I LANDropDev: network Local wlan0:10.0.2.16/24 · dummy0= eth0=10.0.2.15 wlan0=10.0.2.16 · picked 10.0.2.16
+12-16 23:47:56.823 10852 10852 I LANDropDev: screen home
+12-16 23:47:56.878 10852 10852 W WindowOnBackDispatcher: OnBackInvokedCallback is not enabled for the application.
+12-16 23:47:56.878 10852 10852 W WindowOnBackDispatcher: Set 'android:enableOnBackInvokedCallback="true"' in the application manifest.
+12-16 23:47:56.922 10852 10857 I ilnawaz.landrop: Compiler allocated 9192KB to compile void io.github.engineerdilnawaz.landrop.ui.SettingsScreenKt.SettingsScreen(io.github.engineerdilnawaz.landrop.core.Node, io.github.engineerdilnawaz.landrop.ui.Go, androidx.compose.ui.Modifier, androidx.compose.runtime.Composer, int, int)
+12-16 23:48:00.403 10852 10852 I LANDropDev: screen settings/{page} backup
+12-16 23:48:00.409 10852 10852 W WindowOnBackDispatcher: OnBackInvokedCallback is not enabled for the application.
+12-16 23:48:00.409 10852 10852 W WindowOnBackDispatcher: Set 'android:enableOnBackInvokedCallback="true"' in the application manifest.
+12-16 23:48:02.865 10852 10852 D InsetsController: show(ime())
+12-16 23:48:02.865 10852 10852 I ImeTracker: io.github.engineerdilnawaz.landrop:4ccc8096: onRequestShow at ORIGIN_CLIENT reason SHOW_SOFT_INPUT_BY_INSETS_API fromUser false userId 0 displayId 0
+12-16 23:48:02.866 10852 10852 D InsetsController: Setting requestedVisibleTypes to 511 (was 503)
+12-16 23:48:02.882 10852 10852 I AssistStructure: Flattened final assist data: 712 bytes, containing 1 windows, 4 views
+12-16 23:48:02.883 10852 10852 I ImeTracker: io.github.engineerdilnawaz.landrop:4cec6bb4: onRequestShow at ORIGIN_CLIENT reason SHOW_SOFT_INPUT fromUser false userId 0 displayId 0
+12-16 23:48:02.883 10852 10852 D InsetsController: show(ime())
+12-16 23:48:02.884 10852 10852 I ImeTracker: io.github.engineerdilnawaz.landrop:4cec6bb4: onCancelled at PHASE_CLIENT_REPORT_REQUESTED_VISIBLE_TYPES
+12-16 23:48:02.900 10852 10852 D WindowOnBackDispatcher: setTopOnBackInvokedCallback (unwrapped): android.view.ImeBackAnimationController@50a7182
+12-16 23:48:02.940 10852 10852 D VRI[MainActivity]: WindowInsets changed: ime:[0,0,0,883] 
+12-16 23:48:02.945 10852 10852 W InteractionJankMonitor: Initializing without READ_DEVICE_CONFIG permission. enabled=false, interval=1, missedFrameThreshold=3, frameTimeThreshold=64, package=io.github.engineerdilnawaz.landrop
+12-16 23:48:03.257 10852 10852 I ImeTracker: io.github.engineerdilnawaz.landrop:4ccc8096: onShown
+12-16 23:48:04.512 10852 10869 I LANDropDev: network Local wlan0:10.0.2.16/24 · dummy0= eth0=10.0.2.15 wlan0=10.0.2.16 · picked 10.0.2.16
+12-16 23:48:07.313 10852 10857 I ilnawaz.landrop: Compiler allocated 10MB to compile void io.github.engineerdilnawaz.landrop.ui.DevBubbleKt.IssueEditor(io.github.engineerdilnawaz.landrop.core.DevIssue, kotlin.jvm.functions.Function0, androidx.compose.runtime.Composer, int)
+12-16 23:48:09.781 10852 10852 D InsetsController: show(ime())
+12-16 23:48:09.781 10852 10852 I ImeTracker: io.github.engineerdilnawaz.landrop:b585a5d5: onRequestShow at ORIGIN_CLIENT reason SHOW_SOFT_INPUT_BY_INSETS_API fromUser false userId 0 displayId 0
+12-16 23:48:09.781 10852 10852 I ImeTracker: io.github.engineerdilnawaz.landrop:b585a5d5: onCancelled at PHASE_CLIENT_APPLY_ANIMATION
+12-16 23:48:09.785 10852 10852 I ImeTracker: io.github.engineerdilnawaz.landrop:7d010a95: onRequestShow at ORIGIN_CLIENT reason SHOW_SOFT_INPUT fromUser false userId 0 displayId 0
+12-16 23:48:09.785 10852 10852 D InsetsController: show(ime())
+12-16 23:48:09.785 10852 10852 I ImeTracker: io.github.engineerdilnawaz.landrop:7d010a95: onCancelled at PHASE_CLIENT_APPLY_ANIMATION
+12-16 23:48:09.802 10852 10852 D WindowOnBackDispatcher: setTopOnBackInvokedCallback (unwrapped): android.view.ViewRootImpl$$ExternalSyntheticLambda14@855d013
+12-16 23:48:09.809 10852 10852 I Surface : Creating surface for consumer unnamed-10852-3 with slotExpansion=1 for 64 slots
+12-16 23:48:09.809 10852 10852 I Surface : Creating surface for consumer VRI[Pop-Up Window]#3(BLAST Consumer)3 with slotExpansion=1 for 64 slots
+12-16 23:48:10.795 10852 10852 D WindowOnBackDispatcher: setTopOnBackInvokedCallback (unwrapped): null
+12-16 23:48:22.557 10852 10869 I LANDropDev: network Local wlan0:10.0.2.16/24 · dummy0= eth0=10.0.2.15 wlan0=10.0.2.16 · picked 10.0.2.16
+12-16 23:48:28.577 10852 10897 I LANDropDev: network Local wlan0:10.0.2.16/24 · dummy0= eth0=10.0.2.15 wlan0=10.0.2.16 · picked 10.0.2.16
+12-16 23:48:46.631 10852 10869 I LANDropDev: network Local wlan0:10.0.2.16/24 · dummy0= eth0=10.0.2.15 wlan0=10.0.2.16 · picked 10.0.2.16
+12-16 23:49:40.775 10852 10882 I LANDropDev: network Local wlan0:10.0.2.16/24 · dummy0= eth0=10.0.2.15 wlan0=10.0.2.16 · picked 10.0.2.16
+12-16 23:49:43.779 10852 11061 I LANDropDev: network Local wlan0:10.0.2.16/24 · dummy0= eth0=10.0.2.15 wlan0=10.0.2.16 · picked 10.0.2.16
+12-16 23:49:46.785 10852 10882 I LANDropDev: network Local wlan0:10.0.2.16/24 · dummy0= eth0=10.0.2.15 wlan0=10.0.2.16 · picked 10.0.2.16
+12-16 23:49:49.787 10852 10869 I LANDropDev: network Local wlan0:10.0.2.16/24 · dummy0= eth0=10.0.2.15 wlan0=10.0.2.16 · picked 10.0.2.16
+12-16 23:49:56.513 10852 10852 D InsetsController: hide(ime())
+12-16 23:49:56.514 10852 10852 D WindowOnBackDispatcher: setTopOnBackInvokedCallback (unwrapped): android.view.ViewRootImpl$$ExternalSyntheticLambda14@6978246
+12-16 23:49:56.514 10852 10852 D InsetsCo
+--- latest 500 lines ---
+--------- beginning of main
+12-16 23:47:22.577 10852 10852 I Zygote  : Process 10852 created for io.github.engineerdilnawaz.landrop
+12-16 23:47:22.577 10852 10852 I ilnawaz.landrop: Late-enabling -Xcheck:jni
+12-16 23:47:22.584 10852 10852 I ilnawaz.landrop: Using generational CollectorTypeCMC GC.
+12-16 23:47:22.587 10852 10852 D nativeloader: Load libframework-connectivity-tiramisu-jni.so using APEX ns com_android_tethering for caller /apex/com.android.tethering/javalib/framework-connectivity-t.jar: ok
+12-16 23:47:22.606 10852 10852 D ApplicationLoaders: Returning zygote-cached class loader: /system_ext/framework/androidx.window.extensions.jar
+12-16 23:47:22.606 10852 10852 D ApplicationLoaders: Returning zygote-cached class loader: /system_ext/framework/androidx.window.sidecar.jar
+12-16 23:47:22.757 10852 10852 D nativeloader: Configuring clns-9 for other apk /data/app/~~NV4swessb8hxJPKTdZ7dig==/io.github.engineerdilnawaz.landrop-zQe3-68Aiw0uTBQ4__tYZg==/base.apk. target_sdk_version=36, uses_libraries=, library_path=/data/app/~~NV4swessb8hxJPKTdZ7dig==/io.github.engineerdilnawaz.landrop-zQe3-68Aiw0uTBQ4__tYZg==/lib/arm64:/data/app/~~NV4swessb8hxJPKTdZ7dig==/io.github.engineerdilnawaz.landrop-zQe3-68Aiw0uTBQ4__tYZg==/base.apk!/lib/arm64-v8a, permitted_path=/data:/mnt/expand:/data/user/0/io.github.engineerdilnawaz.landrop
+12-16 23:47:22.763 10852 10852 V GraphicsEnvironment: Currently set values for:
+12-16 23:47:22.763 10852 10852 V GraphicsEnvironment:   angle_gl_driver_selection_pkgs=[]
+12-16 23:47:22.763 10852 10852 V GraphicsEnvironment:   angle_gl_driver_selection_values=[]
+12-16 23:47:22.763 10852 10852 V GraphicsEnvironment: io.github.engineerdilnawaz.landrop is not listed in per-application setting
+12-16 23:47:22.763 10852 10852 V GraphicsEnvironment: No special selections for ANGLE, returning default driver choice
+12-16 23:47:22.764 10852 10852 V GraphicsEnvironment: Neither updatable production driver nor prerelease driver is supported.
+--------- beginning of system
+12-16 23:47:22.848 10852 10875 I DisplayManager: Choreographer implicitly registered for the refresh rate.
+12-16 23:47:22.866 10852 10852 D CompatChangeReporter: Compat change id reported: 377864165; UID 10232; state: ENABLED
+12-16 23:47:22.880 10852 10875 I GFXSTREAM: [eglDisplay.cpp(297)] Opening libGLESv1_CM_emulation.so
+12-16 23:47:22.880 10852 10875 I GFXSTREAM: [eglDisplay.cpp(297)] Opening libGLESv2_emulation.so
+12-16 23:47:22.881 10852 10875 W libc    : Access denied finding property "vendor.mesa.virtgpu.kumquat"
+12-16 23:47:22.886 10852 10875 W HWUI    : Failed to choose config with EGL_SWAP_BEHAVIOR_PRESERVED, retrying without...
+12-16 23:47:22.887 10852 10875 W HWUI    : Failed to initialize 101010-2 format, error = EGL_SUCCESS
+12-16 23:47:22.895 10852 10852 W HWUI    : Unknown dataspace 0
+12-16 23:47:22.896 10852 10879 W libc    : Access denied finding property "vendor.mesa.virtgpu.kumquat"
+12-16 23:47:22.918 10852 10871 W System.err: SLF4J(W): No SLF4J providers were found.
+12-16 23:47:22.918 10852 10871 W System.err: SLF4J(W): Defaulting to no-operation (NOP) logger implementation
+12-16 23:47:22.918 10852 10871 W System.err: SLF4J(W): See https://www.slf4j.org/codes.html#noProviders for further details.
+12-16 23:47:23.056 10852 10868 D BluetoothGattServer: registerCallback()
+12-16 23:47:23.058 10852 10862 D BluetoothGattServer: onServerRegistered(0)
+12-16 23:47:23.058 10852 10868 D BluetoothGattServer: addService(): service=8f3a6c10-5b2e-4d7a-9c41-6e2f0b7d1a30
+12-16 23:47:23.059 10852 10862 D BluetoothGattServer: onServiceAdded(): status=0, handle=165, UUID=8f3a6c10-5b2e-4d7a-9c41-6e2f0b7d1a30
+12-16 23:47:23.062 10852 10868 D BluetoothAdapter: isLeEnabled(): ON
+12-16 23:47:23.062 10852 10868 D BluetoothLeAdvertiser: TxPower == ADVERTISE_TX_POWER_MEDIUM
+12-16 23:47:23.062 10852 10868 D BluetoothAdapter: isLeEnabled(): ON
+12-16 23:47:23.171 10852 10857 I ilnawaz.landrop: Compiler allocated 5317KB to compile void android.view.ViewRootImpl.performTraversals(long)
+12-16 23:47:23.195 10852 10852 D VRI[MainActivity]: WindowInsets changed: 1080x2424 statusBars:[0,142,0,0] navigationBars:[0,0,0,63] mandatorySystemGestures:[0,174,0,84] 
+12-16 23:47:23.237 10852 10852 W WindowOnBackDispatcher: OnBackInvokedCallback is not enabled for the application.
+12-16 23:47:23.237 10852 10852 W WindowOnBackDispatcher: Set 'android:enableOnBackInvokedCallback="true"' in the application manifest.
+12-16 23:47:23.239 10852 10852 D WindowOnBackDispatcher: setTopOnBackInvokedCallback (unwrapped): android.view.ViewRootImpl$$ExternalSyntheticLambda14@6978246
+12-16 23:47:23.249 10852 10852 I HWUI    : Using FreeType backend (prop=Auto)
+12-16 23:47:23.276 10852 10852 I Surface : Creating surface for consumer unnamed-10852-0 with slotExpansion=1 for 64 slots
+12-16 23:47:23.276 10852 10852 I Surface : Creating surface for consumer VRI[MainActivity]#0(BLAST Consumer)0 with slotExpansion=1 for 64 slots
+12-16 23:47:23.398 10852 10852 I ilnawaz.landrop: hiddenapi: Accessing hidden method Landroid/os/SystemProperties;->addChangeCallback(Ljava/lang/Runnable;)V (runtime_flags=0, domain=platform, api=unsupported) from Landroidx/compose/ui/platform/AndroidComposeView$Companion; (domain=app, TargetSdkVersion=36) using reflection: allowed
+12-16 23:47:23.489 10852 10852 D InsetsController: hide(ime())
+12-16 23:47:23.489 10852 10852 I ImeTracker: io.github.engineerdilnawaz.landrop:aa98d9a9: onCancelled at PHASE_CLIENT_ALREADY_HIDDEN
+12-16 23:47:26.097 10852 10852 W WindowOnBackDispatcher: OnBackInvokedCallback is not enabled for the application.
+12-16 23:47:26.097 10852 10852 W WindowOnBackDispatcher: Set 'android:enableOnBackInvokedCallback="true"' in the application manifest.
+12-16 23:47:27.324 10852 10857 I ilnawaz.landrop: Method exceeds compiler instruction limit: 18558 in void io.github.engineerdilnawaz.landrop.ui.ChatScreenKt.ChatScreen(io.github.engineerdilnawaz.landrop.LanDropApp, java.lang.String, io.github.engineerdilnawaz.landrop.ui.Go, androidx.compose.runtime.Composer, int)
+12-16 23:47:27.916 10852 10857 I ilnawaz.landrop: JIT allocated 76KB for stack maps of kotlin.Unit io.github.engineerdilnawaz.landrop.ui.ChatScreenKt.ChatScreen$lambda$244(java.util.List, io.github.engineerdilnawaz.landrop.core.Node, java.lang.String, androidx.compose.ui.focus.FocusManager, java.util.List, java.util.List, java.lang.String, boolean, io.github.engineerdilnawaz.landrop.core.PairedDevice, java.lang.String, boolean, boolean, io.github.engineerdilnawaz.landrop.core.Paired$RelayGuest, boolean, boolean, boolean, io.github.engineerdilnawaz.landrop.core.Group, java.lang.String, io.github.engineerdilnawaz.landrop.ui.Go, java.util.List, java.lang.String, androidx.compose.runtime.MutableState, androidx.compose.runtime.MutableState, androidx.compose.runtime.MutableState, androidx.compose.runtime.MutableState, androidx.compose.runtime.MutableState, androidx.compose.runtime.MutableState, androidx.compose.runtime.MutableState, androidx.compose.runtime.MutableIntState, androidx.compose.runtime.State, androidx.compose.runtime.State, androidx.compose.runtime.State, androidx.compose.runtime.MutableState, androidx.compose.runtime.MutableState, io.github.engineerdilnawaz.landrop.core.Paired$HistoryAsk, io.github.engineerdilnawaz.landrop.core.Paired$Asked, io.github.engineerdilnawaz.landrop.core.Message, androidx.compose.runtime.MutableState, io.github.engineerdilnawaz.landrop.ui.Toaster, java.util.Map, java.util.List, kotlinx.coroutines.CoroutineScope, androidx.compose.runtime.MutableIntState, androidx.compose.foundation.lazy.LazyListState, androidx.compose.runtime.MutableState, androidx.compose.runtime.MutableState, androidx.compose.runtime.MutableState, android.content.Context, long, kotlin.jvm.functions.Function0, kotlin.jvm.functions.Function1, kotlin.jvm.functions.Function0, boolean, java.util.List, androidx.compose.runtime.MutableState, long, androidx.compose.runtime.MutableState, androidx.compose.runtime.MutableState, androidx.compose.runtime.MutableState, androidx.compose.runtime.snapshots.SnapshotStateList, androidx.compose.runtime.MutableState, androidx.compose.runtime.MutableState, androidx.compose.runtime.MutableState, androidx.compose.runtime.MutableState, androidx.compose.runtime.MutableState, androidx.compose.runtime.MutableState, androidx.compose.runtime.MutableState, androidx.compose.runtime.MutableState, androidx.compose.runtime.MutableState, androidx.compose.runtime.MutableState, androidx.compose.runtime.State, androidx.compose.runtime.MutableState, androidx.compose.runtime.State, io.github.engineerdilnawaz.landrop.ui.Player, androidx.compose.runtime.State, int, android.content.ClipboardManager, io.github.engineerdilnawaz.landrop.ui.Pickers, androidx.compose.runtime.MutableState, androidx.compose.runtime.MutableState, androidx.compose.runtime.MutableState, androidx.compose.ui.focus.FocusRequester, androidx.compose.runtime.MutableState, androidx.compose.runtime.MutableState, androidx.compose.runtime.MutableState, androidx.compose.runtime.MutableState, androidx.compose.runtime.MutableState, androidx.compose.runtime.MutableState, androidx.compose.runtime.Composer, int)
+12-16 23:47:27.916 10852 10857 I ilnawaz.landrop: Compiler allocated 22MB to compile kotlin.Unit io.github.engineerdilnawaz.landrop.ui.ChatScreenKt.ChatScreen$lambda$244(java.util.List, io.github.engineerdilnawaz.landrop.core.Node, java.lang.String, androidx.compose.ui.focus.FocusManager, java.util.List, java.util.List, java.lang.String, boolean, io.github.engineerdilnawaz.landrop.core.PairedDevice, java.lang.String, boolean, boolean, io.github.engineerdilnawaz.landrop.core.Paired$RelayGuest, boolean, boolean, boolean, io.github.engineerdilnawaz.landrop.core.Group, java.lang.String, io.github.engineerdilnawaz.landrop.ui.Go, java.util.List, java.lang.String, androidx.compose.runtime.MutableState, androidx.compose.runtime.MutableState, androidx.compose.runtime.MutableState, androidx.compose.runtime.MutableState, androidx.compose.runtime.MutableState, androidx.compose.runtime.MutableState, androidx.compose.runtime.MutableState, androidx.compose.runtime.MutableIntState, androidx.compose.runtime.State, androidx.compose.runtime.State, androidx.compose.runtime.State, androidx.compose.runtime.MutableState, androidx.compose.runtime.MutableState, io.github.engineerdilnawaz.landrop.core.Paired$HistoryAsk, io.github.engineerdilnawaz.landrop.core.Paired$Asked, io.github.engineerdilnawaz.landrop.core.Message, androidx.compose.runtime.MutableState, io.github.engineerdilnawaz.landrop.ui.Toaster, java.util.Map, java.util.List, kotlinx.coroutines.CoroutineScope, androidx.compose.runtime.MutableIntState, androidx.compose.foundation.lazy.LazyListState, androidx.compose.runtime.MutableState, androidx.compose.runtime.MutableState, androidx.compose.runtime.MutableState, android.content.Context, long, kotlin.jvm.functions.Function0, kotlin.jvm.functions.Function1, kotlin.jvm.functions.Function0, boolean, java.util.List, androidx.compose.runtime.MutableState, long, androidx.compose.runtime.MutableState, androidx.compose.runtime.MutableState, androidx.compose.runtime.MutableState, androidx.compose.runtime.snapshots.SnapshotStateList, androidx.compose.runtime.MutableState, androidx.compose.runtime.MutableState, androidx.compose.runtime.MutableState, androidx.compose.runtime.MutableState, androidx.compose.runtime.MutableState, androidx.compose.runtime.MutableState, androidx.compose.runtime.MutableState, androidx.compose.runtime.MutableState, androidx.compose.runtime.MutableState, androidx.compose.runtime.MutableState, androidx.compose.runtime.State, androidx.compose.runtime.MutableState, androidx.compose.runtime.State, io.github.engineerdilnawaz.landrop.ui.Player, androidx.compose.runtime.State, int, android.content.ClipboardManager, io.github.engineerdilnawaz.landrop.ui.Pickers, androidx.compose.runtime.MutableState, androidx.compose.runtime.MutableState, androidx.compose.runtime.MutableState, androidx.compose.ui.focus.FocusRequester, androidx.compose.runtime.MutableState, androidx.compose.runtime.MutableState, androidx.compose.runtime.MutableState, androidx.compose.runtime.MutableState, androidx.compose.runtime.MutableState, androidx.compose.runtime.MutableState, androidx.compose.runtime.Composer, int)
+12-16 23:47:27.925 10852 10857 I ilnawaz.landrop: Compiler allocated 8884KB to compile void io.github.engineerdilnawaz.landrop.ui.ChatScreenKt.Composer(io.github.engineerdilnawaz.landrop.ui.VoiceState, java.lang.String, java.util.List, kotlin.jvm.functions.Function1, kotlin.jvm.functions.Function0, kotlin.jvm.functions.Function1, kotlin.jvm.functions.Function0, kotlin.Pair, java.lang.String, kotlin.jvm.functions.Function0, kotlin.jvm.functions.Function1, kotlin.jvm.functions.Function0, kotlin.jvm.functions.Function1, kotlin.jvm.functions.Function1, kotlin.jvm.functions.Function1, io.github.engineerdilnawaz.landrop.core.Message, boolean, java.lang.String, kotlin.jvm.functions.Function0, kotlin.jvm.functions.Function0, androidx.compose.ui.focus.FocusRequester, kotlin.jvm.functions.Function0, androidx.compose.runtime.Composer, int, int, int)
+12-16 23:47:28.047 10852 10857 I ilnawaz.landrop: Compiler allocated 10MB to compile kotlin.Unit io.github.engineerdilnawaz.landrop.ui.ChatBubbleKt.ChatBubble$lambda$21$1$3$0(boolean, kotlin.jvm.functions.Function2, androidx.compose.animation.core.Animatable, float, boolean, boolean, io.github.engineerdilnawaz.landrop.ui.Squircle, int, boolean, boolean, boolean, kotlin.jvm.functions.Function0, boolean, io.github.engineerdilnawaz.landrop.ui.Attach, kotlin.jvm.functions.Function0, java.lang.String, kotlin.jvm.functions.Function0, kotlin.jvm.functions.Function0, androidx.compose.runtime.MutableState, android.content.Context, io.github.engineerdilnawaz.landrop.ui.Toaster, boolean, java.lang.String, io.github.engineerdilnawaz.landrop.core.Message, io.github.engineerdilnawaz.landrop.ui.Snippet, long, kotlin.jvm.functions.Function1, long, boolean, boolean, kotlin.jvm.functions.Function1, kotlin.jvm.functions.Function0, kotlin.jvm.functions.Function1, long, java.lang.String, androidx.compose.runtime.MutableState, androidx.compose.foundation.layout.BoxWithConstraintsScope, androidx.compose.runtime.Composer, int)
+12-16 23:47:28.316 10852 10857 I ilnawaz.landrop: Compiler allocated 5833KB to compile void io.github.engineerdilnawaz.landrop.ui.ChatAttachmentsKt.FileCard-T042LqI(io.github.engineerdilnawaz.landrop.ui.Attach$File, boolean, long, java.lang.String, kotlin.jvm.functions.Function0, kotlin.jvm.functions.Function1, androidx.compose.runtime.Composer, int)
+12-16 23:47:28.788 10852 10903 D ProfileInstaller: Installing profile for io.github.engineerdilnawaz.landrop
+12-16 23:47:29.571 10852 10857 I ilnawaz.landrop: Method exceeds compiler instruction limit: 18558 in void io.github.engineerdilnawaz.landrop.ui.ChatScreenKt.ChatScreen(io.github.engineerdilnawaz.landrop.LanDropApp, java.lang.String, io.github.engineerdilnawaz.landrop.ui.Go, androidx.compose.runtime.Composer, int)
+12-16 23:47:29.592 10852 10852 W WindowOnBackDispatcher: OnBackInvokedCallback is not enabled for the application.
+12-16 23:47:29.592 10852 10852 W WindowOnBackDispatcher: Set 'android:enableOnBackInvokedCallback="true"' in the application manifest.
+12-16 23:47:32.247 10852 10852 D WindowOnBackDispatcher: setTopOnBackInvokedCallback (unwrapped): android.view.ViewRootImpl$$ExternalSyntheticLambda14@4b99901
+12-16 23:47:32.250 10852 10852 I Surface : Creating surface for consumer unnamed-10852-1 with slotExpansion=1 for 64 slots
+12-16 23:47:32.250 10852 10852 I Surface : Creating surface for consumer VRI[MainActivity]#1(BLAST Consumer)1 with slotExpansion=1 for 64 slots
+12-16 23:47:32.325 10852 10852 D InsetsController: hide(ime())
+12-16 23:47:32.326 10852 10852 I ImeTracker: io.github.engineerdilnawaz.landrop:cb47f749: onCancelled at PHASE_CLIENT_ALREADY_HIDDEN
+12-16 23:47:32.343 10852 10852 W WindowOnBackDispatcher: OnBackInvokedCallback is not enabled for the application.
+12-16 23:47:32.343 10852 10852 W WindowOnBackDispatcher: Set 'android:enableOnBackInvokedCallback="true"' in the application manifest.
+12-16 23:47:40.297 10852 10852 W WindowOnBackDispatcher: OnBackInvokedCallback is not enabled for the application.
+12-16 23:47:40.297 10852 10852 W WindowOnBackDispatcher: Set 'android:enableOnBackInvokedCallback="true"' in the application manifest.
+12-16 23:47:40.344 10852 10852 D WindowOnBackDispatcher: setTopOnBackInvokedCallback (unwrapped): android.view.ViewRootImpl$$ExternalSyntheticLambda14@d0cce6
+12-16 23:47:40.359 10852 10852 I Surface : Creating surface for consumer unnamed-10852-2 with slotExpansion=1 for 64 slots
+12-16 23:47:40.360 10852 10852 I Surface : Creating surface for consumer VRI[MainActivity]#2(BLAST Consumer)2 with slotExpansion=1 for 64 slots
+12-16 23:47:40.426 10852 10852 D InsetsController: hide(ime())
+12-16 23:47:40.426 10852 10852 I ImeTracker: io.github.engineerdilnawaz.landrop:2f4ca4f0: onCancelled at PHASE_CLIENT_ALREADY_HIDDEN
+12-16 23:47:42.909 10852 10852 D WindowOnBackDispatcher: setTopOnBackInvokedCallback (unwrapped): null
+12-16 23:47:42.943 10852 10852 D InsetsController: hide(ime())
+12-16 23:47:42.943 10852 10852 I ImeTracker: io.github.engineerdilnawaz.landrop:150d7295: onCancelled at PHASE_CLIENT_ALREADY_HIDDEN
+12-16 23:47:44.313 10852 10852 D WindowOnBackDispatcher: setTopOnBackInvokedCallback (unwrapped): null
+12-16 23:47:44.343 10852 10852 D InsetsController: hide(ime())
+12-16 23:47:44.343 10852 10852 I ImeTracker: io.github.engineerdilnawaz.landrop:47a08767: onCancelled at PHASE_CLIENT_ALREADY_HIDDEN
+12-16 23:47:50.181 10852 10852 W WindowOnBackDispatcher: OnBackInvokedCallback is not enabled for the application.
+12-16 23:47:50.181 10852 10852 W WindowOnBackDispatcher: Set 'android:enableOnBackInvokedCallback="true"' in the application manifest.
+12-16 23:47:51.165 10852 10872 I LANDropDev: Developer mode on: 0.0.0 on Google sdk_gphone64_arm64, Android 17
+12-16 23:47:51.167 10852 10867 I LANDropDev: network 101 available
+12-16 23:47:51.167 10852 10867 I LANDropDev: network 101 is wifi, internet true
+12-16 23:47:51.167 10852 10867 I LANDropDev: network 101 wlan0: fe80::33c7:fe9a:8845:b941/64, 10.0.2.16/24, fec0::e329:dc50:924d:7058/64, fec0::3ad6:e5e3:ec04:e34/64
+12-16 23:47:52.095 10852 10852 I LANDropDev: screen home
+12-16 23:47:52.155 10852 10852 W WindowOnBackDispatcher: OnBackInvokedCallback is not enabled for the application.
+12-16 23:47:52.155 10852 10852 W WindowOnBackDispatcher: Set 'android:enableOnBackInvokedCallback="true"' in the application manifest.
+12-16 23:47:52.487 10852 10873 I LANDropDev: network Local wlan0:10.0.2.16/24 · dummy0= eth0=10.0.2.15 wlan0=10.0.2.16 · picked 10.0.2.16
+12-16 23:47:53.338 10852 10852 I LANDropDev: screen settings/{page} backup
+12-16 23:47:53.341 10852 10852 W WindowOnBackDispatcher: OnBackInvokedCallback is not enabled for the application.
+12-16 23:47:53.341 10852 10852 W WindowOnBackDispatcher: Set 'android:enableOnBackInvokedCallback="true"' in the application manifest.
+12-16 23:47:55.500 10852 10872 I LANDropDev: network Local wlan0:10.0.2.16/24 · dummy0= eth0=10.0.2.15 wlan0=10.0.2.16 · picked 10.0.2.16
+12-16 23:47:56.823 10852 10852 I LANDropDev: screen home
+12-16 23:47:56.878 10852 10852 W WindowOnBackDispatcher: OnBackInvokedCallback is not enabled for the application.
+12-16 23:47:56.878 10852 10852 W WindowOnBackDispatcher: Set 'android:enableOnBackInvokedCallback="true"' in the application manifest.
+12-16 23:47:56.922 10852 10857 I ilnawaz.landrop: Compiler allocated 9192KB to compile void io.github.engineerdilnawaz.landrop.ui.SettingsScreenKt.SettingsScreen(io.github.engineerdilnawaz.landrop.core.Node, io.github.engineerdilnawaz.landrop.ui.Go, androidx.compose.ui.Modifier, androidx.compose.runtime.Composer, int, int)
+12-16 23:48:00.403 10852 10852 I LANDropDev: screen settings/{page} backup
+12-16 23:48:00.409 10852 10852 W WindowOnBackDispatcher: OnBackInvokedCallback is not enabled for the application.
+12-16 23:48:00.409 10852 10852 W WindowOnBackDispatcher: Set 'android:enableOnBackInvokedCallback="true"' in the application manifest.
+12-16 23:48:02.865 10852 10852 D InsetsController: show(ime())
+12-16 23:48:02.865 10852 10852 I ImeTracker: io.github.engineerdilnawaz.landrop:4ccc8096: onRequestShow at ORIGIN_CLIENT reason SHOW_SOFT_INPUT_BY_INSETS_API fromUser false userId 0 displayId 0
+12-16 23:48:02.866 10852 10852 D InsetsController: Setting requestedVisibleTypes to 511 (was 503)
+12-16 23:48:02.882 10852 10852 I AssistStructure: Flattened final assist data: 712 bytes, containing 1 windows, 4 views
+12-16 23:48:02.883 10852 10852 I ImeTracker: io.github.engineerdilnawaz.landrop:4cec6bb4: onRequestShow at ORIGIN_CLIENT reason SHOW_SOFT_INPUT fromUser false userId 0 displayId 0
+12-16 23:48:02.883 10852 10852 D InsetsController: show(ime())
+12-16 23:48:02.884 10852 10852 I ImeTracker: io.github.engineerdilnawaz.landrop:4cec6bb4: onCancelled at PHASE_CLIENT_REPORT_REQUESTED_VISIBLE_TYPES
+12-16 23:48:02.900 10852 10852 D WindowOnBackDispatcher: setTopOnBackInvokedCallback (unwrapped): android.view.ImeBackAnimationController@50a7182
+12-16 23:48:02.940 10852 10852 D VRI[MainActivity]: WindowInsets changed: ime:[0,0,0,883] 
+12-16 23:48:02.945 10852 10852 W InteractionJankMonitor: Initializing without READ_DEVICE_CONFIG permission. enabled=false, interval=1, missedFrameThreshold=3, frameTimeThreshold=64, package=io.github.engineerdilnawaz.landrop
+12-16 23:48:03.257 10852 10852 I ImeTracker: io.github.engineerdilnawaz.landrop:4ccc8096: onShown
+12-16 23:48:04.512 10852 10869 I LANDropDev: network Local wlan0:10.0.2.16/24 · dummy0= eth0=10.0.2.15 wlan0=10.0.2.16 · picked 10.0.2.16
+12-16 23:48:07.313 10852 10857 I ilnawaz.landrop: Compiler allocated 10MB to compile void io.github.engineerdilnawaz.landrop.ui.DevBubbleKt.IssueEditor(io.github.engineerdilnawaz.landrop.core.DevIssue, kotlin.jvm.functions.Function0, androidx.compose.runtime.Composer, int)
+12-16 23:48:09.781 10852 10852 D InsetsController: show(ime())
+12-16 23:48:09.781 10852 10852 I ImeTracker: io.github.engineerdilnawaz.landrop:b585a5d5: onRequestShow at ORIGIN_CLIENT reason SHOW_SOFT_INPUT_BY_INSETS_API fromUser false userId 0 displayId 0
+12-16 23:48:09.781 10852 10852 I ImeTracker: io.github.engineerdilnawaz.landrop:b585a5d5: onCancelled at PHASE_CLIENT_APPLY_ANIMATION
+12-16 23:48:09.785 10852 10852 I ImeTracker: io.github.engineerdilnawaz.landrop:7d010a95: onRequestShow at ORIGIN_CLIENT reason SHOW_SOFT_INPUT fromUser false userId 0 displayId 0
+12-16 23:48:09.785 10852 10852 D InsetsController: show(ime())
+12-16 23:48:09.785 10852 10852 I ImeTracker: io.github.engineerdilnawaz.landrop:7d010a95: onCancelled at PHASE_CLIENT_APPLY_ANIMATION
+12-16 23:48:09.802 10852 10852 D WindowOnBackDispatcher: setTopOnBackInvokedCallback (unwrapped): android.view.ViewRootImpl$$ExternalSyntheticLambda14@855d013
+12-16 23:48:09.809 10852 10852 I Surface : Creating surface for consumer unnamed-10852-3 with slotExpansion=1 for 64 slots
+12-16 23:48:09.809 10852 10852 I Surface : Creating surface for consumer VRI[Pop-Up Window]#3(BLAST Consumer)3 with slotExpansion=1 for 64 slots
+12-16 23:48:10.795 10852 10852 D WindowOnBackDispatcher: setTopOnBackInvokedCallback (unwrapped): null
+12-16 23:48:22.557 10852 10869 I LANDropDev: network Local wlan0:10.0.2.16/24 · dummy0= eth0=10.0.2.15 wlan0=10.0.2.16 · picked 10.0.2.16
+12-16 23:48:28.577 10852 10897 I LANDropDev: network Local wlan0:10.0.2.16/24 · dummy0= eth0=10.0.2.15 wlan0=10.0.2.16 · picked 10.0.2.16
+12-16 23:48:46.631 10852 10869 I LANDropDev: network Local wlan0:10.0.2.16/24 · dummy0= eth0=10.0.2.15 wlan0=10.0.2.16 · picked 10.0.2.16
+12-16 23:49:40.775 10852 10882 I LANDropDev: network Local wlan0:10.0.2.16/24 · dummy0= eth0=10.0.2.15 wlan0=10.0.2.16 · picked 10.0.2.16
+12-16 23:49:43.779 10852 11061 I LANDropDev: network Local wlan0:10.0.2.16/24 · dummy0= eth0=10.0.2.15 wlan0=10.0.2.16 · picked 10.0.2.16
+12-16 23:49:46.785 10852 10882 I LANDropDev: network Local wlan0:10.0.2.16/24 · dummy0= eth0=10.0.2.15 wlan0=10.0.2.16 · picked 10.0.2.16
+12-16 23:49:49.787 10852 10869 I LANDropDev: network Local wlan0:10.0.2.16/24 · dummy0= eth0=10.0.2.15 wlan0=10.0.2.16 · picked 10.0.2.16
+12-16 23:49:56.513 10852 10852 D InsetsController: hide(ime())
+12-16 23:49:56.514 10852 10852 D WindowOnBackDispatcher: setTopOnBackInvokedCallback (unwrapped): android.view.ViewRootImpl$$ExternalSyntheticLambda14@6978246
+12-16 23:49:56.514 10852 10852 D InsetsController: Setting requestedVisibleTypes to 503 (was 511)
+12-16 23:49:56.514 10852 10852 D InsetsController: hide(ime())
+12-16 23:49:56.515 10852 10852 I ImeTracker: com.google.android.inputmethod.latin:617ad74d: onCancelled at PHASE_CLIENT_ALREADY_HIDDEN
+12-16 23:49:56.524 10852 10852 D VRI[MainActivity]: WindowInsets changed: ime:null 
+12-16 23:49:56.542 10852 10852 I ImeTracker: io.github.engineerdilnawaz.landrop:b1669e2d: onCancelled at PHASE_CLIENT_ON_CONTROLS_CHANGED
+12-16 23:49:57.990 10852 10882 I LANDropDev: issue written: backup
