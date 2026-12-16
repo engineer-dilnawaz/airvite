@@ -81,6 +81,9 @@ data class Attachment(
     val removed get() = status == "removed"
 }
 
+/** Someone on another LANDrop who saw one of this phone's own Lounge messages: their id, their name, and when first. */
+data class LoungeViewer(val id: String, val name: String, val at: Long)
+
 /** A file kept on this phone, as Settings → Storage lists it. */
 data class StoredFile(val messageId: String, val chatId: String, val name: String, val mimeType: String, val size: Long, val createdAt: Long)
 
@@ -97,7 +100,7 @@ data class ChatEvent(val kind: String, val at: Long, val count: Int? = null)
  * chats, the outbox of news still to deliver, and what's been read. The phone's own counterpart of a laptop's
  * contacts.db. Every change bumps `changes`, which the screens watch to read again.
  */
-class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 11), PeerStore {
+class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 12), PeerStore {
     /** Where the chats' files are kept, one per message, named by its id: Documents/LANDrop/Files (see [Backup]). */
     val filesDir = Backup.filesDir(context)
     private val oldFiles = java.io.File(context.filesDir, "chat-files")
@@ -138,6 +141,7 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 11
         addThumbColumn(db)
         addCopies(db)
         addLoungeNetworkColumn(db)
+        addLoungeSeen(db)
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
@@ -157,6 +161,16 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 11
         if (oldVersion < 10) addCopies(db)
         // Existing Lounge messages stay, untagged: they show under All only.
         if (oldVersion < 11) addLoungeNetworkColumn(db)
+        if (oldVersion < 12) addLoungeSeen(db)
+    }
+
+    /**
+     * Who on other LANDrops has seen this phone's own Lounge messages, and when first; and which of the others' messages
+     * this phone already said it saw, so it says so once.
+     */
+    private fun addLoungeSeen(db: SQLiteDatabase) {
+        db.execSQL("CREATE TABLE lounge_seen (message_id TEXT NOT NULL, viewer_id TEXT NOT NULL, viewer_name TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (message_id, viewer_id))")
+        db.execSQL("ALTER TABLE messages ADD COLUMN lounge_seen_told INTEGER")
     }
 
     /** Which Wi-Fi a Lounge message was said or heard on. */
@@ -567,6 +581,42 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 11
         writableDatabase.execSQL("INSERT OR IGNORE INTO reads (chat_id, device_id, up_to) VALUES (?, ?, 0)", arrayOf(chatId, deviceId))
         writableDatabase.execSQL("UPDATE reads SET up_to = max(up_to, ?) WHERE chat_id = ? AND device_id = ?", arrayOf<Any>(upTo, chatId, deviceId))
         changed()
+    }
+
+    // ---------- Seen in the Lounge ----------
+
+    /** Someone on another LANDrop saw one of this phone's own Lounge messages: the first time stays, the name is the latest. */
+    fun addSeen(messageId: String, viewerId: String, viewerName: String, at: Long) {
+        val added = writableDatabase.insertWithOnConflict(
+            "lounge_seen", null,
+            ContentValues().apply { put("message_id", messageId); put("viewer_id", viewerId); put("viewer_name", viewerName); put("at", at) },
+            SQLiteDatabase.CONFLICT_IGNORE,
+        ) != -1L
+        val renamed = !added && writableDatabase.update(
+            "lounge_seen", ContentValues().apply { put("viewer_name", viewerName) },
+            "message_id = ? AND viewer_id = ? AND viewer_name != ?", arrayOf(messageId, viewerId, viewerName),
+        ) > 0
+        if (added || renamed) changed()
+    }
+
+    /** Who has seen a Lounge message, first to see it first. */
+    fun seenBy(messageId: String): List<LoungeViewer> =
+        readableDatabase.rawQuery("SELECT viewer_id, viewer_name, at FROM lounge_seen WHERE message_id = ? ORDER BY at", arrayOf(messageId))
+            .use { c -> buildList { while (c.moveToNext()) add(LoungeViewer(c.getString(0), c.getString(1), c.getLong(2))) } }
+
+    /** Of these, the others' Lounge messages this phone hasn't yet said it saw. */
+    fun seenUntold(ids: Collection<String>): List<String> = ids.chunked(500).flatMap { part ->
+        readableDatabase.rawQuery(
+            "SELECT id FROM messages WHERE id IN (${part.joinToString(",") { "?" }}) AND chat_id = ? AND sender_id != 'self' AND deleted = 0 AND lounge_seen_told IS NULL",
+            (part + LOUNGE_CHAT_ID).toTypedArray(),
+        ).use { c -> buildList { while (c.moveToNext()) add(c.getString(0)) } }
+    }
+
+    /** This phone said it saw these: never again. Nothing on screen depends on it, so nothing reads again. */
+    fun markSeenTold(ids: Collection<String>) {
+        for (part in ids.chunked(500)) {
+            writableDatabase.execSQL("UPDATE messages SET lounge_seen_told = 1 WHERE id IN (${part.joinToString(",") { "?" }})", part.toTypedArray())
+        }
     }
 
     // ---------- Copies ----------

@@ -2,6 +2,8 @@ package io.github.engineerdilnawaz.landrop.core
 
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -90,6 +92,16 @@ data class LoungeMessage(
 
 /** Lounge messages said on the LANDrop sending them, or kept there (a catch-up answer). */
 @Serializable data class LoungeMessages(val messages: List<LoungeMessage>)
+
+/**
+ * Who has seen which Lounge messages, as LANDrops tell one another: the laptops' LoungeSeenSchema. Only ever the Lounge,
+ * which anyone on the Wi-Fi can read; never a private chat. Not signed: a viewer's name is only what it says it is.
+ */
+@Serializable data class LoungeSeenNote(val messageId: String, val viewerId: String, val viewerName: String, val at: Long)
+@Serializable data class LoungeSeen(val seen: List<LoungeSeenNote>)
+
+/** How long the Lounge gathers what came on screen before saying it was seen, so scrolling sends one note, not dozens. */
+private const val SEEN_GATHER_MS = 1_500L
 
 /**
  * The Wi-Fi Lounge on this phone: a public channel between the LANDrops on this Wi-Fi, which belongs to none of them.
@@ -409,16 +421,72 @@ class Lounge(
         while (coroutineContext.isActive) {
             val started = System.currentTimeMillis()
             runCatching {
-                Net.follow(url, "${Routes.LOUNGE_LIVE}?files=1") { line ->
+                // Who saw what comes too, each marked `event: seen`; a laptop from before sends only messages.
+                var event = ""
+                Net.follow(url, "${Routes.LOUNGE_LIVE}?files=1&seen=1") { line ->
                     val data = line.removePrefix("data:").trim()
-                    // Anything else is a comment keeping the connection open.
-                    if (line.startsWith("data:") && data.isNotEmpty()) {
-                        receive(listOf(wire.decodeFromString(LoungeMessage.serializer(), data)))
+                    when {
+                        line.startsWith("event:") -> event = line.removePrefix("event:").trim()
+                        // Anything else is a comment keeping the connection open.
+                        line.startsWith("data:") && data.isNotEmpty() -> {
+                            if (event == "seen") runCatching { heardSeen(wire.decodeFromString(LoungeSeen.serializer(), data).seen) }
+                            else receive(listOf(wire.decodeFromString(LoungeMessage.serializer(), data)))
+                        }
+                        line.isEmpty() -> event = ""
                     }
                 }
             }
             wait = if (System.currentTimeMillis() - started >= FOLLOW_LASTED_MS) FOLLOW_AGAIN_MS else minOf(wait * 2, FOLLOW_AGAIN_MAX_MS)
             delay(wait)
+        }
+    }
+
+    // ---------- Seen ----------
+
+    private val seenWaiting = mutableSetOf<String>()
+    private var seenJob: Job? = null
+
+    /**
+     * Others' messages on screen in the Lounge now: after a moment, every LANDrop heard here is told this phone saw the
+     * ones it hadn't said yet, in one note. Their sender's LANDrop keeps it for its Message info; the rest ignore it.
+     * Said once each; one nobody heard stays unsaid, to try again next time it's on screen.
+     */
+    fun seen(ids: Collection<String>) {
+        if (ids.isEmpty()) return
+        synchronized(seenWaiting) {
+            seenWaiting += ids
+            if (seenJob?.isActive == true) return
+            seenJob = scope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                delay(SEEN_GATHER_MS)
+                val batch = synchronized(seenWaiting) { seenWaiting.toList().also { seenWaiting.clear() } }
+                runCatching { tellSeen(batch) }
+            }
+        }
+    }
+
+    private suspend fun tellSeen(ids: List<String>) {
+        val untold = store.seenUntold(ids).take(BATCH)
+        val peers = peers().toList()
+        if (untold.isEmpty() || peers.isEmpty()) return
+        val now = System.currentTimeMillis()
+        val body = wire.encodeToString(LoungeSeen.serializer(), LoungeSeen(untold.map { LoungeSeenNote(it, store.identity.id, selfName(), now) }))
+        val heard = kotlinx.coroutines.coroutineScope {
+            peers.map { peer -> async { runCatching { Net.post<Unit>(peer.url, Routes.LOUNGE_SEEN, body, null, 5_000) }.isSuccess } }.awaitAll()
+        }
+        if (heard.any { it }) store.markSeenTold(untold)
+    }
+
+    /**
+     * Another LANDrop says who there saw Lounge messages: kept for this phone's own only. One claiming to be this phone
+     * is refused: only this phone says what it saw.
+     */
+    fun heardSeen(notes: List<LoungeSeenNote>) {
+        val now = System.currentTimeMillis()
+        for (n in notes.take(BATCH)) {
+            val name = n.viewerName.trim().take(64)
+            if (n.viewerId.isEmpty() || n.viewerId.length > 64 || n.viewerId == store.identity.id || name.isEmpty() || n.messageId.length > 64) continue
+            val m = store.message(n.messageId)?.takeIf { it.chatId == LOUNGE_CHAT_ID && it.senderId == "self" && !it.deleted } ?: continue
+            store.addSeen(m.id, n.viewerId, name, n.at.coerceIn(m.createdAt, maxOf(now, m.createdAt)))
         }
     }
 

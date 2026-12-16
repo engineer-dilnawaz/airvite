@@ -17,6 +17,9 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -163,11 +166,13 @@ private fun AttachOption(o: AttachChoice, order: Int, onClick: () -> Unit) {
 
 /**
  * Message info: the message, then the device on the other side with where it got to (read, delivered, or not yet) and
- * whether they copied it, how often and when last. Copies show only for your own messages.
+ * whether they copied it, how often and when last. Copies show only for your own messages. Your own in the Wi-Fi Lounge
+ * (`viewers` set): who on other LANDrops has seen it, and when.
  */
 @Composable
 fun MessageInfoSheet(
-    m: Message, device: PairedDevice?, theyRead: Long, attach: Attach?, failed: Boolean, copies: Pair<Int, Long>?, onDismiss: () -> Unit,
+    m: Message, device: PairedDevice?, theyRead: Long, attach: Attach?, failed: Boolean, copies: Pair<Int, Long>?,
+    viewers: List<io.github.engineerdilnawaz.landrop.core.LoungeViewer>? = null, onDismiss: () -> Unit,
 ) = Sheet(onDismiss, "Message info") {
     val mine = m.senderId == "self"
     // The message itself, exactly as it sits in the chat (photos, files, audio, code, all of it), on a piece of the
@@ -185,6 +190,33 @@ fun MessageInfoSheet(
         if (mine) "Sent ${chatInfoTime(m.createdAt)}" else "Sent by ${m.senderName}, ${chatInfoTime(m.createdAt)}",
         Modifier.padding(horizontal = 24.dp, vertical = 8.dp), fontSize = 13.sp, color = colors.muted,
     )
+    if (mine && viewers != null) {
+        SectionLabel("SEEN BY", Modifier.padding(start = 24.dp, top = 12.dp))
+        if (viewers.isEmpty()) Text(
+            "Nobody on another LANDrop has seen it yet.",
+            Modifier.padding(horizontal = 24.dp, vertical = 10.dp), fontSize = 14.sp, color = colors.muted,
+        )
+        Column(Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState())) {
+            for (v in viewers) Row(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                Avatar(v.name, v.id, 44.dp, deviceId = v.id)
+                Spacer(Modifier.width(14.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(v.name, fontSize = 15.5.sp, fontWeight = FontWeight.Medium, color = colors.foreground, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Ico.Ticks, null, Modifier.size(15.dp), tint = colors.tick)
+                        Spacer(Modifier.width(5.dp))
+                        Text("Seen ${chatInfoTime(v.at)}", fontSize = 13.sp, color = colors.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            }
+        }
+        Text(
+            "Seen means it was on their screen. Only you see who.",
+            Modifier.padding(horizontal = 24.dp, vertical = 8.dp), fontSize = 12.sp, color = colors.muted,
+        )
+        Spacer(Modifier.height(4.dp))
+        return@Sheet
+    }
     if (!mine || device == null) {
         Spacer(Modifier.height(12.dp))
         return@Sheet

@@ -118,6 +118,7 @@ import io.github.engineerdilnawaz.landrop.core.LOUNGE_FILE_DEFAULT_MS
 import io.github.engineerdilnawaz.landrop.core.loungeFilter
 import io.github.engineerdilnawaz.landrop.core.loungeNetworkLabel
 import androidx.compose.foundation.horizontalScroll
+import androidx.lifecycle.compose.currentStateAsState
 import androidx.compose.foundation.rememberScrollState
 import io.github.engineerdilnawaz.landrop.core.Message
 import io.github.engineerdilnawaz.landrop.core.Paired
@@ -383,6 +384,16 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
     val events = query(node, emptyList(), chatId) { if (many) emptyList() else node.store.chatEvents(deviceId) }
     val rows = remember(newestFirst, allLoaded, events) { lines(newestFirst, allLoaded, events) }
     val byId = remember(messages) { messages.associateBy { it.id } }
+    // In the Lounge, others' messages on screen with the app in front are said to be seen (gathered, once each): their
+    // sender sees who in Message info. Albums count for every photo in them.
+    val resumed = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle.currentStateAsState().value
+        .isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)
+    LaunchedEffect(list, rows, resumed) {
+        if (!lounge || !resumed) return@LaunchedEffect
+        snapshotFlow {
+            list.layoutInfo.visibleItemsInfo.mapNotNull { (rows.getOrNull(it.index) as? Line.Msg)?.m?.takeIf { m -> m.senderId != "self" && !m.deleted }?.id }
+        }.collect { ids -> node.lounge.seen(folded.expand(ids)) }
+    }
     // A note landing below the newest message (a history request answered, say) comes into view if you were at the bottom.
     val bottomKey = rows.firstOrNull()?.key
     LaunchedEffect(bottomKey) { if (rows.firstOrNull() is Line.Event && wasAtEnd) list.animateScrollToItem(0) }
@@ -1033,8 +1044,13 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
     info?.let { m ->
         CompositionLocalProvider(LocalPlayer provides player) {
             val copies = remember(m.id, version) { node.store.copiesOf(m.id) }
+            // Your own in the Lounge: who on other LANDrops has seen it, kept current while the sheet is open.
+            val viewers = query(node, emptyList<io.github.engineerdilnawaz.landrop.core.LoungeViewer>(), m.id) {
+                if (lounge && m.senderId == "self") node.store.seenBy(m.id) else emptyList()
+            }
             MessageInfoSheet(
                 m, device, theyRead, attachments.get(m.id), failed = false, copies = copies,
+                viewers = viewers.takeIf { lounge && m.senderId == "self" },
             ) { info = null }
         }
     }

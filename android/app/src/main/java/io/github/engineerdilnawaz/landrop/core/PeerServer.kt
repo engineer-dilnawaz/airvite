@@ -101,6 +101,14 @@ class PeerServer(
                 lounge.receive(parse(LoungeMessages.serializer(), body).messages)
             }
         }
+        // Who saw which Lounge messages: kept only for this phone's own, and only ever in the Lounge.
+        post(Routes.LOUNGE_SEEN) {
+            val body = call.text()
+            call.answer<Unit>(null) {
+                if (body.length > 256 * 1024) throw PeerError(413, "Too much at once")
+                lounge.heardSeen(parse(LoungeSeen.serializer(), body).seen)
+            }
+        }
         get(Routes.LOUNGE) {
             val since = call.request.queryParameters["since"]?.toLongOrNull() ?: 0L
             val files = call.request.queryParameters["files"] != null

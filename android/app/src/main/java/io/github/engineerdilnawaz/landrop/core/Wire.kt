@@ -33,6 +33,8 @@ object Routes {
     const val LOUNGE = "$API/lounge"
     /** The Lounge as it happens, for a LANDrop this phone can reach but which can't reach back. */
     const val LOUNGE_LIVE = "$API/lounge/live"
+    /** Who has seen which Lounge messages, from the LANDrop they saw them on: the laptops' routes.loungeSeen. */
+    const val LOUNGE_SEEN = "$API/lounge/seen"
     fun peerFile(id: String) = "$API/peer/files/$id"
     /** A Lounge file's bytes, from the LANDrop holding it, to any that asks while it's offered. Ranges resume. */
     fun loungeFile(id: String) = "$API/lounge/files/$id"
