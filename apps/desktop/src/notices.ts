@@ -26,8 +26,6 @@ export interface Release {
   installerUrl?: string;
   /** SHA-256 of that installer, when GitHub lists it, so a download can be checked. */
   installerDigest?: string;
-  /** The release notes boiled down to a short list of what changed. */
-  highlights: string[];
 }
 
 /** The installer a release attaches for this computer, named like LANDrop-mac-arm64.dmg. */
@@ -37,25 +35,8 @@ function installerName(platform: NodeJS.Platform, arch: string): string | undefi
   return undefined;
 }
 
-/** Turns GitHub release notes into plain bullet points: drops headings, authors, links and the changelog footer. */
-export function highlightsOf(notes: string | null | undefined): string[] {
-  return (notes ?? "")
-    .split("\n")
-    .map((line) => line.trim())
-    .filter((line) => /^[*-]\s/.test(line))
-    .map((line) =>
-      line
-        .replace(/^[*-]\s+/, "")
-        .replace(/\s+by @\S+ in \S+$/, "")
-        .replace(/\*\*/g, "")
-        .trim(),
-    )
-    .filter(Boolean)
-    .slice(0, 8);
-}
-
 export function releaseFrom(
-  json: { tag_name: string; html_url: string; body?: string | null; assets?: { name: string; browser_download_url: string; digest?: string }[] },
+  json: { tag_name: string; html_url: string; assets?: { name: string; browser_download_url: string; digest?: string }[] },
   platform: NodeJS.Platform = process.platform,
   arch: string = process.arch,
 ): Release {
@@ -66,7 +47,6 @@ export function releaseFrom(
     url: json.html_url,
     installerUrl: installer?.browser_download_url,
     installerDigest: installer?.digest,
-    highlights: highlightsOf(json.body),
   };
 }
 

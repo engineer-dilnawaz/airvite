@@ -620,7 +620,7 @@ async function checkForUpdates({ quiet = false } = {}) {
   settings.announcedVersion = latest.version;
   saveSettings();
   if (!Notification.isSupported()) return void showUpdate(latest);
-  const notification = new Notification({ title: `LANDrop ${latest.version} is available`, body: "Click to see what's new." });
+  const notification = new Notification({ title: `LANDrop ${latest.version} is available`, body: "Click to update." });
   notification.on("click", () => void showUpdate(latest));
   notification.show();
 }
@@ -901,20 +901,9 @@ function setUpdateState(next: UpdateState) {
 }
 
 /**
- * The release notes, kept short enough that the update dialog fits on screen with its buttons: a native dialog
- * can't scroll, and each note is a whole commit message. Each keeps its first sentence, cut at about 100 characters,
- * and only the first few are listed; the rest are on the release page.
+ * Offers a release to download and install right here. The words are always the same, never the release's own
+ * notes: a native window can't scroll, and What's new in the app tells it better (it opens after the update).
  */
-function shortHighlights(highlights: string[], most = 5): string[] {
-  const lines = highlights.slice(0, most).map((line) => {
-    const first = line.split(/(?<=[.!?])\s/)[0];
-    return `•  ${first.length > 100 ? `${first.slice(0, 100).replace(/\s+\S*$/, "")}…` : first}`;
-  });
-  if (highlights.length > most) lines.push("…and more on the release page.");
-  return lines;
-}
-
-/** Shows what's new in a release and offers to download and install it right here. */
 async function showUpdate(release: Release) {
   if (updateState.phase === "downloading") return openChat();
   if (updateState.phase === "ready") return void installDownloadedUpdate();
@@ -922,7 +911,8 @@ async function showUpdate(release: Release) {
     message: `LANDrop ${release.version} is available`,
     detail: [
       `You have ${app.getVersion()}.`,
-      ...(release.highlights.length ? ["", "What's new:", ...shortHighlights(release.highlights)] : []),
+      "",
+      "See what's new in LANDrop after it updates: it opens on its own, and stays in Settings → About LANDrop → What's new.",
       "",
       release.installerUrl
         ? "LANDrop downloads it here, then restarts into the new version."
