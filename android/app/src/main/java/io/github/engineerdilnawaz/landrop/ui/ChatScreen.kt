@@ -1374,35 +1374,9 @@ private fun Composer(
     // Kept while it fades out, so the card doesn't empty first.
     var shown by remember { mutableStateOf(matches) }
     if (matches.isNotEmpty()) shown = matches
-    // Floats over the messages just above the message box, like WhatsApp's: it takes no room of its own, so the box
-    // and the messages behind it don't move.
-    Box(Modifier.fillMaxWidth().layout { measurable, constraints ->
-        val list = measurable.measure(constraints.copy(minHeight = 0, maxHeight = Constraints.Infinity))
-        layout(list.width, 0) { list.place(0, -list.height) }
-    }) {
-        androidx.compose.animation.AnimatedVisibility(matches.isNotEmpty(), enter = fadeIn(tween(140)), exit = fadeOut(tween(100))) {
-            Column(
-                // About four and a half rows, then it scrolls.
-                Modifier.fillMaxWidth().padding(horizontal = 12.dp).padding(bottom = 6.dp).heightIn(max = 224.dp).clip(Squircle(20.dp))
-                    .background(if (colors.dark) colors.field else colors.panel).verticalScroll(rememberScrollState()).padding(vertical = 4.dp),
-            ) {
-                for (who in shown) Row(
-                    Modifier.fillMaxWidth().clickable {
-                        val end = field.selection.end
-                        val at = field.text.lastIndexOf('@', end - 1)
-                        if (at >= 0) field.edit { replace(at, end, "@${who.name} ") }
-                    }.padding(horizontal = 14.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Avatar(who.name, who.id, 28.dp, deviceId = who.id)
-                    Spacer(Modifier.width(12.dp))
-                    Text(who.name, fontSize = 15.sp, color = colors.foreground, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-            }
-        }
-    }
     // Just copied something: one tap pastes it, like WhatsApp's suggestion over the keyboard.
-    AnimatedVisibility(paste != null, enter = fadeIn(tween(160)) + expandVertically(tween(200)), exit = fadeOut(tween(120)) + shrinkVertically(tween(160))) {
+    // Out of the way while the @ list is up, which floats where it was; it comes back after.
+    AnimatedVisibility(paste != null && matches.isEmpty(), enter = fadeIn(tween(160)) + expandVertically(tween(200)), exit = fadeOut(tween(120)) + shrinkVertically(tween(160))) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp).padding(top = 6.dp)) {
             Row(
                 Modifier.clip(Squircle(18.dp)).background(if (colors.dark) colors.field else colors.panel).clickable(onClick = onPaste)
@@ -1430,6 +1404,33 @@ private fun Composer(
                 }
                 Spacer(Modifier.width(4.dp))
                 IconButton(onClick = onSkipPaste, Modifier.size(36.dp)) { Icon(Ico.Close, "Not now", Modifier.size(16.dp), tint = colors.muted) }
+            }
+        }
+    }
+    // Floats over the messages just above the message box, like WhatsApp's: it takes no room of its own, so the box
+    // and the messages behind it don't move. After the paste suggestion, so it covers that too.
+    Box(Modifier.fillMaxWidth().layout { measurable, constraints ->
+        val list = measurable.measure(constraints.copy(minHeight = 0, maxHeight = Constraints.Infinity))
+        layout(list.width, 0) { list.place(0, -list.height) }
+    }) {
+        androidx.compose.animation.AnimatedVisibility(matches.isNotEmpty(), enter = fadeIn(tween(140)), exit = fadeOut(tween(100))) {
+            Column(
+                // About four and a half rows, then it scrolls.
+                Modifier.fillMaxWidth().padding(horizontal = 12.dp).padding(bottom = 6.dp).heightIn(max = 224.dp).clip(Squircle(20.dp))
+                    .background(if (colors.dark) colors.field else colors.panel).verticalScroll(rememberScrollState()).padding(vertical = 4.dp),
+            ) {
+                for (who in shown) Row(
+                    Modifier.fillMaxWidth().clickable {
+                        val end = field.selection.end
+                        val at = field.text.lastIndexOf('@', end - 1)
+                        if (at >= 0) field.edit { replace(at, end, "@${who.name} ") }
+                    }.padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Avatar(who.name, who.id, 28.dp, deviceId = who.id)
+                    Spacer(Modifier.width(12.dp))
+                    Text(who.name, fontSize = 15.sp, color = colors.foreground, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
             }
         }
     }
