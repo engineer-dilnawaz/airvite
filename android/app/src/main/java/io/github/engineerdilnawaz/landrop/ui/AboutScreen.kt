@@ -1,6 +1,7 @@
 package io.github.engineerdilnawaz.landrop.ui
 
 import io.github.engineerdilnawaz.landrop.core.copyText
+import android.content.Intent
 import android.os.Build
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.foundation.shape.CircleShape
@@ -154,6 +155,20 @@ fun AboutScreen(node: Node, go: Go) {
         }
     }
 
+    // Share LANDrop: a laptop here's Get LANDrop page when one has it, else GitHub; finding out takes a moment.
+    var sharing by remember { mutableStateOf(false) }
+    fun shareApp() {
+        if (sharing) return
+        sharing = true
+        scope.launch {
+            try {
+                val url = Updates.sharePage(here.values)
+                val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, "Get LANDrop: $url")
+                runCatching { context.startActivity(Intent.createChooser(send, "Share LANDrop")) }.onFailure { toaster.show("Couldn't share", alert = true) }
+            } finally { sharing = false }
+        }
+    }
+
     Column(Modifier.fillMaxSize().background(colors.panel)) {
         Header("About LANDrop", back = { go.back() })
         Box(
@@ -225,6 +240,22 @@ fun AboutScreen(node: Node, go: Go) {
                         Text("What's new in this version", fontSize = 15.5.sp, fontWeight = FontWeight.SemiBold, color = colors.foreground)
                         Text(
                             current?.let { "${things(it.features.size)} in ${it.version}" } ?: "No notes for this version",
+                            fontSize = 13.5.sp, color = colors.muted,
+                        )
+                    }
+                    Icon(Ico.ArrowRight, null, Modifier.size(18.dp), tint = colors.muted)
+                }
+                InfoDivider()
+                Row(
+                    Modifier.fillMaxWidth().clickable(enabled = !sharing) { shareApp() }.padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    TileIcon(Ico.Share, Color(0xFF2563EB))
+                    Spacer(Modifier.width(14.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text("Share LANDrop", fontSize = 15.5.sp, fontWeight = FontWeight.SemiBold, color = colors.foreground)
+                        Text(
+                            if (sharing) "Looking for a laptop here…" else "Send a friend the link. From a laptop here, it needs no internet.",
                             fontSize = 13.5.sp, color = colors.muted,
                         )
                     }

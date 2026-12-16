@@ -12,6 +12,7 @@ import android.os.Build
 import androidx.core.content.ContextCompat
 import io.github.engineerdilnawaz.landrop.BuildConfig
 import io.ktor.client.plugins.timeout
+import io.ktor.client.request.head
 import io.ktor.client.request.prepareGet
 import io.ktor.client.statement.bodyAsChannel
 import io.ktor.http.contentLength
@@ -46,6 +47,10 @@ fun best(offers: List<Offer>, mine: Int): Offer? = offers.filter { it.versionCod
 
 private const val APK_PATH = "/LANDrop.apk"
 private const val VERSION_PATH = "/LANDrop-version.json"
+/** A laptop's Get LANDrop page (apps/lan-server/src/installers.ts): every installer it has, no internet needed. */
+private const val GET_PATH = "/get"
+/** Where LANDrop is when no laptop here has the page. */
+private const val RELEASES_PAGE = "https://github.com/engineer-dilnawaz/landrop/releases/latest"
 /** Far bigger than LANDrop's app ever is: a laptop sending more isn't sending LANDrop, and it won't fill the phone. */
 private const val MAX_APK_BYTES = 300L * 1024 * 1024
 
@@ -53,6 +58,19 @@ object Updates {
     /** Asks every LANDrop here whether it serves a newer app, all at once; phones serve none, so they just say no. */
     suspend fun check(here: Collection<Seen>): Offer? = coroutineScope {
         here.distinctBy { it.url }.map { async { ask(it) } }.awaitAll().filterNotNull().let { best(it, BuildConfig.VERSION_CODE) }
+    }
+
+    /**
+     * The link to share LANDrop with: a laptop here's Get LANDrop page, which works without the internet, else GitHub.
+     * Each LANDrop here is asked at once; phones and laptops from before the page say no.
+     */
+    suspend fun sharePage(here: Collection<Seen>): String = coroutineScope {
+        here.distinctBy { it.url }.map { seen ->
+            async {
+                val ok = runCatching { Net.client.head(seen.url + GET_PATH) { timeout { requestTimeoutMillis = 2_000 } }.status.isSuccess() }.getOrDefault(false)
+                if (ok) seen.url + GET_PATH else null
+            }
+        }.awaitAll().firstNotNullOfOrNull { it } ?: RELEASES_PAGE
     }
 
     private suspend fun ask(seen: Seen): Offer? = runCatching {
