@@ -51,6 +51,8 @@ class Paired(
     var onLoungeFile: (String) -> Unit = {},
     /** A paired laptop's guest said something to this phone, through that laptop. */
     private val onRelayMessage: (Message) -> Unit = {},
+    /** A member said something in a group. */
+    private val onGroupMessage: (Message, Group) -> Unit = { _, _ -> },
 ) {
     private val self get() = store.identity
     /** The one thread the store's news is handled on, as the laptops' server handles it. */
@@ -105,6 +107,8 @@ class Paired(
                 // Refused for what it says (not who sent it): dropping it lets the rest through rather than blocking forever.
                 // Another device at that address answers 421, so it waits for the right one.
                 if (status !in 200..299 && status != 400) return onUnreachable(id)
+                // A laptop, or a phone on an older LANDrop, refuses a group's news: noted, so the group can say it can't join.
+                if (next.event.aboutGroups) canDoGroups(id, status != 400)
                 // Only the device itself can sign for what it got. Without that, whoever answered isn't it (once it has
                 // signed before; one that never has is on an older LANDrop), and the news waits for the real one.
                 val signedFor = PairCrypto.receiptValid(keyFor(device), headers.getValue("x-landrop-nonce"), receipt)
@@ -153,7 +157,8 @@ class Paired(
             // Files still to come, from devices this phone knows where to reach.
             var files = false
             for (d in store.paired()) if (!d.unpaired && d.url != null) {
-                files = files || store.waitingFiles(pairChatId(d.id)).any { it.senderId == d.id }
+                files = files || store.waitingFiles(pairChatId(d.id)).any { it.senderId == d.id } ||
+                    store.groups().any { g -> g.has(d.id) && store.waitingFiles(g.id).any { it.senderId == d.id } }
                 fetchWaiting(d)
             }
             wait = if (news.isNotEmpty() || files) RETRY_MS else minOf(wait * 2, IDLE_RETRY_MS)
@@ -176,6 +181,7 @@ class Paired(
     private fun audience(chatId: String): List<PairedDevice> = when {
         chatId == MINE_CHAT_ID || chatId == LOUNGE_CHAT_ID -> emptyList()
         chatMembers(chatId) != null -> listOfNotNull(guest(chatId)?.laptop)
+        isGroupId(chatId) -> store.group(chatId)?.let { Groups.audience(it, self.id, store::byId) }.orEmpty()
         else -> listOf(device(chatId)).filter { !it.unpaired }
     }
 
@@ -214,13 +220,17 @@ class Paired(
 
     fun sendText(chatId: String, text: String, replyToId: String? = null, at: Long = System.currentTimeMillis()) = scope.launch {
         val devices = audience(chatId)
-        if (chatId != MINE_CHAT_ID && devices.isEmpty()) return@launch
+        // A group keeps what its members say even while none of the others can be reached, as long as this phone is in it.
+        val group = isGroupId(chatId)
+        if (group && store.group(chatId)?.has(self.id) != true) return@launch
+        if (chatId != MINE_CHAT_ID && !group && devices.isEmpty()) return@launch
         val original = replyToId?.let(store::message)?.takeIf { it.chatId == chatId }
         val replyTo = original?.let { ReplyTo(it.id, it.senderId, it.senderName, (it.text ?: "📄 Attachment").take(120)) }
         val message = Message(UUID.randomUUID().toString(), chatId, "self", selfName(), at, text, replyTo, delivered = false)
         store.addMessage(message)
         // On the wire, "self" is this phone's long-term id, which is who the other device knows.
         val wireReply = replyTo?.let { if (it.senderId == "self") it.copy(senderId = self.id) else it }
+        if (group) return@launch toMembers(chatId, devices, PeerEvent.GroupMessage(PeerMessage(message.id, chatId, message.createdAt, text = text, replyTo = wireReply)), message.id)
         for (device in devices) tell(
             device.id,
             // To a guest, through the laptop that passes it on.
@@ -240,8 +250,8 @@ class Paired(
      * never queued: late news of typing is wrong news.
      */
     fun sendTyping(chatId: String, typing: Boolean, draft: String?) = scope.launch {
-        // A laptop doesn't pass typing on to its guests yet.
-        if (chatId == MINE_CHAT_ID || chatMembers(chatId) != null) return@launch
+        // A laptop doesn't pass typing on to its guests yet, and groups don't show it yet.
+        if (chatId == MINE_CHAT_ID || chatMembers(chatId) != null || isGroupId(chatId)) return@launch
         val device = device(chatId)
         val url = device.url ?: return@launch
         if (device.unpaired) return@launch
@@ -268,6 +278,8 @@ class Paired(
         store.markRead(chatId, "self", upTo)
         // Nobody else reads the chat with yourself.
         if (chatId == MINE_CHAT_ID) return@launch
+        // In a group, every member this phone reaches hears how far it read.
+        if (isGroupId(chatId)) return@launch toMembers(chatId, audience(chatId), PeerEvent.GroupRead(chatId, upTo))
         // A guest's ticks turn through the laptop that passes the chat on.
         if (chatMembers(chatId) != null) {
             guest(chatId)?.let { tell(it.laptop.id, PeerEvent.RelayRead(chatId, upTo)) }
@@ -330,7 +342,8 @@ class Paired(
      * whenever the other device is here; it goes to them once it's all here, with its checksum.
      */
     fun sendFiles(chatId: String, picks: List<Pick>, caption: String, expiresAt: Long? = null, replyToId: String? = null) = scope.launch {
-        if (chatId != MINE_CHAT_ID && chatId != LOUNGE_CHAT_ID && audience(chatId).isEmpty()) return@launch
+        if (isGroupId(chatId)) { if (store.group(chatId)?.has(self.id) != true) return@launch }
+        else if (chatId != MINE_CHAT_ID && chatId != LOUNGE_CHAT_ID && audience(chatId).isEmpty()) return@launch
         val now = System.currentTimeMillis()
         // A reply (a voice note, say) quotes the message on the first file, as words do.
         val original = replyToId?.let(store::message)?.takeIf { it.chatId == chatId }
@@ -402,6 +415,10 @@ class Paired(
                 if (message.chatId == LOUNGE_CHAT_ID) return@withContext onLoungeFile(message.id)
                 val file = WireAttachment(ready.name, size, ready.mimeType, sha256)
                 val wireReply = message.replyTo?.let { if (it.senderId == "self") it.copy(senderId = self.id) else it }
+                if (isGroupId(message.chatId)) return@withContext toMembers(
+                    message.chatId, audience(message.chatId),
+                    PeerEvent.GroupMessage(PeerMessage(message.id, message.chatId, message.createdAt, attachment = file, replyTo = wireReply)), message.id,
+                )
                 for (device in audience(message.chatId)) tell(
                     device.id,
                     // To a guest, through the laptop that passes it on; it fetches the file from here, as a paired device does.
@@ -459,12 +476,14 @@ class Paired(
         for (m in store.waitingFiles(pairChatId(device.id))) if (m.senderId == device.id) fetchFile(device, m)
         // Its guests' files, which it keeps for this phone.
         for (g in guests()) if (g.laptop.id == device.id) for (m in store.waitingFiles(guestChat(g.id))) if (m.senderId == g.id) fetchFile(device, m)
+        // What it sent in the groups the two of you share, fetched from it as in your own chat.
+        for (g in store.groups()) if (g.has(device.id)) for (m in store.waitingFiles(g.id)) if (m.senderId == device.id) fetchFile(device, m)
     }
 
     /** This phone's own files whose copying was cut short when the app last ended: copied again from where they were picked. */
     fun resumeFiles() = scope.launch {
         letGo()
-        val chats = store.paired().map { pairChatId(it.id) } + MINE_CHAT_ID + LOUNGE_CHAT_ID + store.relayChats()
+        val chats = store.paired().map { pairChatId(it.id) } + MINE_CHAT_ID + LOUNGE_CHAT_ID + store.relayChats() + store.groups().map { it.id }
         for (chatId in chats) for (m in store.waitingFiles(chatId)) if (m.senderId == "self") copyIn(m)
     }
 
@@ -482,7 +501,9 @@ class Paired(
         val message = store.message(id)
         // Any file of the chat between the two of them, or of a chat with one of its guests it passes on, once it's all here.
         if (message == null || message.attachment?.ready != true) throw PeerError(404, "No such file")
-        if (message.chatId != pairChatId(device.id) && guest(message.chatId)?.laptop?.id != device.id) throw PeerError(404, "No such file")
+        // In a group: only to a device that's in it now.
+        val member = isGroupId(message.chatId) && store.group(message.chatId)?.has(device.id) == true
+        if (message.chatId != pairChatId(device.id) && guest(message.chatId)?.laptop?.id != device.id && !member) throw PeerError(404, "No such file")
         val a = message.attachment
         val file = store.file(id)
         val mine = message.senderId == "self"
@@ -805,10 +826,11 @@ class Paired(
                     fetchFile(device, message)
                 }
             }
-            is PeerEvent.Delete -> store.message(event.messageId)?.takeIf { it.chatId == chatId && it.senderId == device.id }?.let { store.deleteMessage(it.id) }
+            // Its own message in your chat, or in a group you share: a group's go as these too.
+            is PeerEvent.Delete -> store.message(event.messageId)?.takeIf { (it.chatId == chatId || isGroupId(it.chatId)) && it.senderId == device.id }?.let { store.deleteMessage(it.id) }
             // Only its sender changes what a message says, and only a text that still says something.
             is PeerEvent.Edit -> store.message(event.messageId)
-                ?.takeIf { it.chatId == chatId && it.senderId == device.id && it.text != null && it.attachment == null && event.text.isNotBlank() && event.text.length <= MAX_TEXT_LENGTH }
+                ?.takeIf { (it.chatId == chatId || isGroupId(it.chatId)) && it.senderId == device.id && it.text != null && it.attachment == null && event.text.isNotBlank() && event.text.length <= MAX_TEXT_LENGTH }
                 ?.let { store.editMessage(it.id, event.text, System.currentTimeMillis(), event.vouch) }
             is PeerEvent.Read -> store.markRead(chatId, device.id, event.upTo)
             // Only one of this phone's own messages in the chat with them counts.
@@ -879,7 +901,114 @@ class Paired(
                 val guestId = guestIn(event.chatId) ?: return
                 if (guest(event.chatId)?.laptop?.id == device.id) store.markRead(event.chatId, guestId, event.upTo)
             }
+            // A group made or changed by one of its members; or this phone was put in one.
+            is PeerEvent.Group -> {
+                canDoGroups(device.id, true)
+                val here = store.group(event.group.id)
+                val merged = Groups.merge(here, event.group, event.added.orEmpty(), device.id, self.id) ?: return
+                if (merged != here) store.saveGroup(merged)
+            }
+            // Heard only from a member, in a group this phone is in.
+            is PeerEvent.GroupMessage -> {
+                canDoGroups(device.id, true)
+                val m = event.message
+                val group = store.group(m.chatId)?.takeIf { it.has(self.id) && it.has(device.id) } ?: return
+                if (!UUID_PATTERN.matches(m.id)) return
+                val attachment = incoming(m.attachment)
+                if (m.text == null && attachment == null) return
+                val replyTo = m.replyTo?.let { if (it.senderId == self.id) it.copy(senderId = "self") else it }
+                val message = Message(m.id, group.id, device.id, device.name, arrived(m.createdAt), m.text, replyTo, delivered = true, attachment = attachment)
+                if (store.addMessage(message)) {
+                    onGroupMessage(message, group)
+                    fetchFile(device, message)
+                }
+            }
+            is PeerEvent.GroupRead -> store.group(event.chatId)?.takeIf { it.has(device.id) }?.let { store.markRead(it.id, device.id, event.upTo) }
+            // Only a device itself leaves; from then on it hears nothing more of the group.
+            is PeerEvent.GroupLeave -> store.group(event.groupId)
+                ?.let { Groups.leave(it, device.id, minOf(event.at, System.currentTimeMillis())) }
+                ?.let(store::saveGroup)
         }
+    }
+
+    // ---------- Groups ----------
+
+    /**
+     * Groups of paired devices, kept by their members with no laptop in the middle (see [Groups]). Everything about a
+     * group goes over the paired channel this phone has with each member, sealed for that member alone, so it's
+     * end-to-end encrypted between the two; a member this phone isn't paired with doesn't hear from it at all.
+     */
+    private fun toMembers(groupId: String, devices: List<PairedDevice>, event: PeerEvent, messageId: String? = null) {
+        for (d in devices) {
+            // One that refused groups before (an older LANDrop since updated, say) gets the group first, so it knows it.
+            if (store.setting("no_groups:${d.id}") != null) store.group(groupId)?.let { tell(d.id, PeerEvent.Group(it.toWire())) }
+            tell(d.id, event, messageId)
+        }
+    }
+
+    /** Whether a device took a group's news, or refused it (a laptop, or an older LANDrop): the group says who can't join. */
+    private fun canDoGroups(id: String, can: Boolean) {
+        val noted = store.setting("no_groups:$id") != null
+        if (can && noted) store.clearSetting("no_groups:$id") else if (!can && !noted) store.setSetting("no_groups:$id", "1")
+    }
+
+    /** A paired device refused a group's news: a laptop, or a phone on an older LANDrop. */
+    fun cantDoGroups(id: String) = store.setting("no_groups:$id") != null
+
+    /** How far every member this phone reaches read a group: its own messages' ticks turn when all of them have. */
+    fun groupReadUpTo(groupId: String): Long =
+        audience(groupId).filter { !cantDoGroups(it.id) }.minOfOrNull { store.readUpTo(groupId, it.id) } ?: 0L
+
+    /** A new group of this phone and `members`, told to each of them; its id, to open it at once. */
+    fun createGroup(name: String, icon: String?, members: List<PairedDevice>): String {
+        val id = Groups.newId()
+        scope.launch {
+            val now = System.currentTimeMillis()
+            val ids = (listOf(self.id) + members.filter { !it.unpaired }.map { it.id }).distinct().take(Groups.MAX_MEMBERS)
+            val names = members.associate { it.id to it.name } + (self.id to selfName())
+            val group = Group(id, name.trim().take(Groups.MAX_NAME).ifEmpty { "New group" }, icon, self.id, now, now, ids, names.filterKeys { it in ids })
+            store.saveGroup(group)
+            toMembers(id, Groups.audience(group, self.id, store::byId), PeerEvent.Group(group.toWire(), added = ids))
+        }
+        return id
+    }
+
+    /** Any member renames a group or gives it a new icon; every member it reaches hears. */
+    fun updateGroup(id: String, name: String? = null, icon: String? = null) = scope.launch {
+        val group = store.group(id)?.takeIf { it.has(self.id) } ?: return@launch
+        val newName = name?.trim()?.take(Groups.MAX_NAME)?.takeIf { it.isNotEmpty() } ?: group.name
+        if (newName == group.name && (icon == null || icon == group.icon)) return@launch
+        // Later than any change heard so far, even with this phone's clock behind, so it wins everywhere.
+        val changed = group.copy(name = newName, icon = icon ?: group.icon, updatedAt = maxOf(System.currentTimeMillis(), group.updatedAt + 1))
+        store.saveGroup(changed)
+        toMembers(id, Groups.audience(changed, self.id, store::byId), PeerEvent.Group(changed.toWire()))
+    }
+
+    /** Any member adds devices. Those added see what's said from now on, not what was said before, as on the laptops. */
+    fun addToGroup(id: String, devices: List<PairedDevice>) = scope.launch {
+        val group = store.group(id)?.takeIf { it.has(self.id) } ?: return@launch
+        val added = devices.filter { !it.unpaired && !group.has(it.id) }.map { it.id }.take(Groups.MAX_MEMBERS - group.members.size)
+        if (added.isEmpty()) return@launch
+        val changed = group.copy(
+            members = group.members + added, left = group.left - added.toSet(),
+            names = group.names + devices.filter { it.id in added }.associate { it.id to it.name } + (self.id to selfName()),
+            updatedAt = maxOf(System.currentTimeMillis(), group.updatedAt + 1),
+        )
+        store.saveGroup(changed)
+        toMembers(id, Groups.audience(changed, self.id, store::byId), PeerEvent.Group(changed.toWire(), added = added))
+    }
+
+    /**
+     * This phone leaves a group: the others hear, and its messages and files go from this phone. It's remembered as
+     * left, so it only comes back if someone adds it again.
+     */
+    fun leaveGroup(id: String) = scope.launch {
+        val group = store.group(id)?.takeIf { it.has(self.id) } ?: return@launch
+        val now = System.currentTimeMillis()
+        toMembers(id, Groups.audience(group, self.id, store::byId), PeerEvent.GroupLeave(id, now))
+        Groups.leave(group, self.id, now)?.let(store::saveGroup)
+        store.clearChat(id)
+        store.setList("pinned_chats", store.list("pinned_chats") - id)
     }
 
     companion object {

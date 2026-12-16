@@ -179,6 +179,7 @@ class Node(private val context: Context, private val notify: Notifier) {
         urlOf = { peers.here.value[it]?.url },
         onHint = { id, url -> scope.launch { peers.hinted(id, url) } },
         onRelayMessage = notify::relayMessage,
+        onGroupMessage = notify::groupMessage,
     )
     /** The Wi-Fi Lounge: the public channel this phone shares with every LANDrop on this Wi-Fi. */
     val lounge = Lounge(
@@ -422,6 +423,8 @@ interface Notifier {
     fun message(message: Message, from: PairedDevice)
     /** A paired laptop's guest said something to this phone, through that laptop. */
     fun relayMessage(message: Message)
+    /** A member said something in a group. */
+    fun groupMessage(message: Message, group: Group)
     /** Someone said something in the Wi-Fi Lounge, which belongs to no device. */
     fun loungeMessage(message: Message)
     fun pairRequest(view: PairView)

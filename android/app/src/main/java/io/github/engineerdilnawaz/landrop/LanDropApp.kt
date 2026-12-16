@@ -66,6 +66,8 @@ class LanDropApp : Application(), Notifier {
 
     override fun relayMessage(message: Message) = said(message, message.senderName)
 
+    override fun groupMessage(message: Message, group: io.github.engineerdilnawaz.landrop.core.Group) = said(message, "${group.name} · ${message.senderName}")
+
     override fun loungeMessage(message: Message) = said(message, "$LOUNGE_NAME · ${message.senderName}")
 
     /** A message arrived in a chat that isn't the one on screen: who wrote, and their words unless they're kept back. */

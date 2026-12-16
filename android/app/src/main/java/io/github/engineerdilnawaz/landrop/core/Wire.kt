@@ -49,6 +49,9 @@ fun privateChatId(a: String, b: String) = listOf(a, b).sorted().let { (first, se
 fun chatMembers(chatId: String): Pair<String, String>? =
     Regex("^dm:([0-9a-f]{32}):([0-9a-f]{32})$").matchEntire(chatId)?.destructured?.let { (a, b) -> if (a < b) a to b else null }
 
+/** A group's id, which is also its chat id: the laptops' isGroupId. */
+fun isGroupId(id: String) = Regex("^grp:[0-9a-f]{32}$").matches(id)
+
 /** The chat with yourself: kept on this phone, never sent anywhere. The laptops' MINE_CHAT_ID. */
 const val MINE_CHAT_ID = "mine"
 
@@ -112,6 +115,20 @@ val wire = Json {
     val replyTo: ReplyTo? = null,
     val senderName: String? = null,
 )
+/**
+ * A group of paired devices as its members tell each other of it: the laptops' Group, plus the names the sender knows
+ * its members by, so a member this phone isn't paired with still has a name. Phones only, for now (see [Groups]).
+ */
+@Serializable data class WireGroup(
+    val id: String,
+    val name: String,
+    val icon: String? = null,
+    val members: List<String>,
+    val createdBy: String,
+    val createdAt: Long,
+    val updatedAt: Long,
+    val names: Map<String, String>? = null,
+)
 /** A message of a restored history: either side may have sent it, so it says who, by long-term device id. */
 @Serializable data class HistoryMessage(
     val id: String,
@@ -150,4 +167,15 @@ val wire = Json {
     @Serializable @SerialName("relay") data class Relay(val message: RelayMessage) : PeerEvent
     /** This phone, or the guest the laptop speaks for, read a relayed chat up to `upTo`. */
     @Serializable @SerialName("relay:read") data class RelayRead(val chatId: String, val upTo: Long) : PeerEvent
+    /**
+     * Groups of paired devices, which phones keep among themselves (see [Groups]): new types of their own, so a laptop or
+     * an older phone refuses them (400) instead of filing a group's words in the chat with the sender. A group's state,
+     * sent when it's made or changed, with the devices just `added`; a message in it, whose chatId is the group's id;
+     * how far the sender read it; and that the sender left it. Deletes and edits of a group's messages go as the paired
+     * chats' own, which only ever touch the sender's own message.
+     */
+    @Serializable @SerialName("group") data class Group(val group: WireGroup, val added: List<String>? = null) : PeerEvent
+    @Serializable @SerialName("group:message") data class GroupMessage(val message: PeerMessage) : PeerEvent
+    @Serializable @SerialName("group:read") data class GroupRead(val chatId: String, val upTo: Long) : PeerEvent
+    @Serializable @SerialName("group:leave") data class GroupLeave(val groupId: String, val at: Long) : PeerEvent
 }

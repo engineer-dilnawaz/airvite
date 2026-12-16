@@ -100,7 +100,7 @@ data class ChatEvent(val kind: String, val at: Long, val count: Int? = null)
  * chats, the outbox of news still to deliver, and what's been read. The phone's own counterpart of a laptop's
  * contacts.db. Every change bumps `changes`, which the screens watch to read again.
  */
-class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 12), PeerStore {
+class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 13), PeerStore {
     /** Where the chats' files are kept, one per message, named by its id: Documents/LANDrop/Files (see [Backup]). */
     val filesDir = Backup.filesDir(context)
     private val oldFiles = java.io.File(context.filesDir, "chat-files")
@@ -142,6 +142,7 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 12
         addCopies(db)
         addLoungeNetworkColumn(db)
         addLoungeSeen(db)
+        addGroups(db)
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
@@ -162,6 +163,20 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 12
         // Existing Lounge messages stay, untagged: they show under All only.
         if (oldVersion < 11) addLoungeNetworkColumn(db)
         if (oldVersion < 12) addLoungeSeen(db)
+        // Only new tables: every chat, message and pairing from before stays as it was.
+        if (oldVersion < 13) addGroups(db)
+    }
+
+    /** Groups of paired devices (see [Groups]): each group, and everyone who's in it or left it. */
+    private fun addGroups(db: SQLiteDatabase) {
+        db.execSQL(
+            """CREATE TABLE groups (id TEXT PRIMARY KEY, name TEXT NOT NULL, icon TEXT, created_by TEXT NOT NULL,
+               created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL)""",
+        )
+        db.execSQL(
+            """CREATE TABLE group_members (group_id TEXT NOT NULL, device_id TEXT NOT NULL, name TEXT, left_at INTEGER,
+               PRIMARY KEY (group_id, device_id))""",
+        )
     }
 
     /**
@@ -355,6 +370,58 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 12
         readableDatabase.rawQuery("SELECT kind, at, count FROM chat_events WHERE device_id = ? ORDER BY at", arrayOf(deviceId)).use { c ->
             buildList { while (c.moveToNext()) add(ChatEvent(c.getString(0), c.getLong(1), if (c.isNull(2)) null else c.getInt(2))) }
         }
+
+    // ---------- Groups ----------
+
+    /** Every group this phone knows, including ones it left (kept so news of them can't bring it back in). */
+    fun groups(): List<Group> =
+        readableDatabase.rawQuery("SELECT id FROM groups ORDER BY created_at", null).use { c -> buildList { while (c.moveToNext()) add(c.getString(0)) } }
+            .mapNotNull(::group)
+
+    fun group(id: String): Group? {
+        val row = readableDatabase.rawQuery("SELECT name, icon, created_by, created_at, updated_at FROM groups WHERE id = ?", arrayOf(id)).use {
+            if (it.moveToFirst()) Group(id, it.getString(0), it.getString(1), it.getString(2), it.getLong(3), it.getLong(4), emptyList()) else null
+        } ?: return null
+        val members = mutableListOf<String>()
+        val names = mutableMapOf<String, String>()
+        val left = mutableMapOf<String, Long>()
+        readableDatabase.rawQuery("SELECT device_id, name, left_at FROM group_members WHERE group_id = ? ORDER BY device_id", arrayOf(id)).use { c ->
+            while (c.moveToNext()) {
+                val device = c.getString(0)
+                c.getString(1)?.let { names[device] = it }
+                if (c.isNull(2)) members += device else left[device] = c.getLong(2)
+            }
+        }
+        return row.copy(members = members, names = names, left = left)
+    }
+
+    /** Keeps a group as it is now, whole. */
+    fun saveGroup(g: Group) {
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            db.insertWithOnConflict(
+                "groups", null,
+                ContentValues().apply {
+                    put("id", g.id); put("name", g.name); put("icon", g.icon); put("created_by", g.createdBy)
+                    put("created_at", g.createdAt); put("updated_at", g.updatedAt)
+                },
+                SQLiteDatabase.CONFLICT_REPLACE,
+            )
+            db.delete("group_members", "group_id = ?", arrayOf(g.id))
+            for (device in (g.members + g.left.keys).distinct()) db.insert(
+                "group_members", null,
+                ContentValues().apply {
+                    put("group_id", g.id); put("device_id", device); put("name", g.names[device])
+                    if (device !in g.members) put("left_at", g.left[device])
+                },
+            )
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+        changed()
+    }
 
     // ---------- Messages ----------
 
@@ -665,10 +732,12 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 12
         readableDatabase.rawQuery("SELECT seq, event, message_id FROM outbox WHERE device_id = ? ORDER BY seq LIMIT 1", arrayOf(deviceId))
             .use { if (it.moveToFirst()) Outgoing(it.getLong(0), wire.decodeFromString(it.getString(1)), it.getString(2)) else null }
 
-    /** It was heard: off the outbox, and its message shows as delivered. */
+    /** It was heard: off the outbox, and its message shows as delivered once every device it went to has it (a group's). */
     fun done(item: Outgoing) {
         writableDatabase.delete("outbox", "seq = ?", arrayOf(item.seq.toString()))
-        if (item.messageId != null) {
+        val stillGoing = item.messageId != null &&
+            readableDatabase.rawQuery("SELECT 1 FROM outbox WHERE message_id = ? LIMIT 1", arrayOf(item.messageId)).use { it.moveToFirst() }
+        if (item.messageId != null && !stillGoing) {
             writableDatabase.update("messages", ContentValues().apply { put("delivered", 1) }, "id = ?", arrayOf(item.messageId))
             changed()
         }
