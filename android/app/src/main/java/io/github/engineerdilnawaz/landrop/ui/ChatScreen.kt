@@ -115,6 +115,10 @@ import io.github.engineerdilnawaz.landrop.core.MINE_CHAT_ID
 import io.github.engineerdilnawaz.landrop.core.MAX_TEXT_LENGTH
 import io.github.engineerdilnawaz.landrop.core.LOUNGE_NAME
 import io.github.engineerdilnawaz.landrop.core.LOUNGE_FILE_DEFAULT_MS
+import io.github.engineerdilnawaz.landrop.core.loungeFilter
+import io.github.engineerdilnawaz.landrop.core.loungeNetworkLabel
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import io.github.engineerdilnawaz.landrop.core.Message
 import io.github.engineerdilnawaz.landrop.core.Paired
 import kotlinx.coroutines.launch
@@ -157,6 +161,9 @@ private fun lines(newestFirst: List<Message>, allLoaded: Boolean, events: List<i
 /** What a confirm sheet is asking. */
 private enum class Ask { Clear, Unpair, Remove }
 
+/** A Wi-Fi's filter chip in the Lounge: its id, what it's called, and whether this phone is on it now. */
+private data class NetChip(val id: String, val label: String, val here: Boolean)
+
 /** One paired chat: its messages over the wallpaper, search, picking, and the composer. */
 @Composable
 fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
@@ -180,7 +187,21 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
     var limit by rememberSaveable(chatId) { mutableIntStateOf(PAGE) }
     var page by remember(chatId) { mutableStateOf<List<Message>?>(null) }
     val version by node.store.changes.collectAsStateWithLifecycle()
-    LaunchedEffect(chatId, version, limit) { page = withContext(Dispatchers.IO) { node.store.newestMessages(chatId, limit) } }
+    // The Lounge across Wi-Fis: one chip per Wi-Fi it has messages from (the one this phone is on marked), All first.
+    // The pick is remembered; read with the page, so the chat never opens on All and then jumps to the pick.
+    val netChips = query(node, emptyList<NetChip>(), chatId) {
+        if (!lounge) emptyList() else {
+            val here = node.loungeNetwork()
+            node.store.loungeNetworks().map { NetChip(it, loungeNetworkLabel(it, node.store.networkName(it)), it == here) }
+        }
+    }
+    val netFilter = query(node, null as String?, chatId) { if (lounge) loungeFilter(node.store.setting("lounge_network"), node.store.loungeNetworks()) else null }
+    LaunchedEffect(chatId, version, limit) {
+        page = withContext(Dispatchers.IO) {
+            val network = if (lounge) loungeFilter(node.store.setting("lounge_network"), node.store.loungeNetworks()) else null
+            node.store.newestMessages(chatId, limit, network)
+        }
+    }
     val stored = page.orEmpty()
     val allLoaded = page != null && stored.size < limit
     val theyRead = query(node, 0L, chatId) { node.store.readUpTo(chatId, deviceId) }
@@ -634,6 +655,17 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
                 }
             }
             NoticeBanner(notices)
+            // Only once the Lounge has messages from more than one Wi-Fi: with one, All and it are the same.
+            if (lounge && picked.isEmpty() && !searching && (netChips.size > 1 || netFilter != null)) Row(
+                Modifier.fillMaxWidth().background(colors.panel).horizontalScroll(rememberScrollState())
+                    .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                FilterChip("All", netFilter == null) { node.scope.launch { node.store.clearSetting("lounge_network") } }
+                for (c in netChips) FilterChip(if (c.here) "${c.label} · here" else c.label, netFilter == c.id) {
+                    node.scope.launch { node.store.setSetting("lounge_network", c.id) }
+                }
+            }
 
             Box(Modifier.weight(1f).fillMaxWidth()) {
             LazyColumn(

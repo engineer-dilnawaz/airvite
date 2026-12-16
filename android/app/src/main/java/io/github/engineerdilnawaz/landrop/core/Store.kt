@@ -42,6 +42,11 @@ data class Message(
     val deleted: Boolean = false,
     /** Its sender changed what it says, last at this time: it shows "Edited". */
     val editedAt: Long? = null,
+    /**
+     * The Wi-Fi Lounge: which Wi-Fi it was said or heard on (its router's address and size, or "hotspot"), for the
+     * Lounge's filter chips. Null for one from before they were kept, and for every other chat.
+     */
+    val network: String? = null,
 )
 
 /**
@@ -92,7 +97,7 @@ data class ChatEvent(val kind: String, val at: Long, val count: Int? = null)
  * chats, the outbox of news still to deliver, and what's been read. The phone's own counterpart of a laptop's
  * contacts.db. Every change bumps `changes`, which the screens watch to read again.
  */
-class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 10), PeerStore {
+class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 11), PeerStore {
     /** Where the chats' files are kept, one per message, named by its id: Documents/LANDrop/Files (see [Backup]). */
     val filesDir = Backup.filesDir(context)
     private val oldFiles = java.io.File(context.filesDir, "chat-files")
@@ -132,6 +137,7 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 10
         addLoungeFileColumns(db)
         addThumbColumn(db)
         addCopies(db)
+        addLoungeNetworkColumn(db)
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
@@ -149,7 +155,15 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 10
         if (oldVersion < 8) addLoungeFileColumns(db)
         if (oldVersion < 9) addThumbColumn(db)
         if (oldVersion < 10) addCopies(db)
+        // Existing Lounge messages stay, untagged: they show under All only.
+        if (oldVersion < 11) addLoungeNetworkColumn(db)
     }
+
+    /** Which Wi-Fi a Lounge message was said or heard on. */
+    private fun addLoungeNetworkColumn(db: SQLiteDatabase) = db.execSQL("ALTER TABLE messages ADD COLUMN lounge_network TEXT")
+
+    /** Which Wi-Fi this phone is on now, as Lounge messages are tagged with; null when it can't tell. Set by Node. */
+    @Volatile var loungeNetwork: () -> String? = { null }
 
     /**
      * A Wi-Fi Lounge file: when its sender stops offering it, the LANDrop that holds it (unset: this phone), whether
@@ -341,11 +355,12 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 10
         ),
         deleted = getInt(16) == 1,
         editedAt = if (isNull(17) || getInt(16) == 1) null else getLong(17),
+        network = getString(23),
     )
 
     private val messageColumns = "id, chat_id, sender_id, sender_name, created_at, text, reply_to, delivered, " +
         "att_name, att_size, att_mime, att_sha256, att_status, att_source, att_ratio, att_seconds, deleted, edited_at, " +
-        "att_expires_at, lounge_holder, att_wanted, lounge_stopped, att_thumb"
+        "att_expires_at, lounge_holder, att_wanted, lounge_stopped, att_thumb, lounge_network"
 
     private fun ContentValues.attachment(a: Attachment?) {
         put("att_name", a?.name); put("att_size", a?.size); put("att_mime", a?.mimeType); put("att_sha256", a?.sha256)
@@ -359,11 +374,29 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 10
         readableDatabase.rawQuery("SELECT $messageColumns FROM messages WHERE chat_id = ? ORDER BY created_at, rowid", arrayOf(chatId))
             .use { c -> buildList { while (c.moveToNext()) add(c.message()) } }
 
-    /** The newest `limit` messages of a chat, oldest first: a chat opens on a page of these, not on all of them. */
-    fun newestMessages(chatId: String, limit: Int): List<Message> =
+    /**
+     * The newest `limit` messages of a chat, oldest first: a chat opens on a page of these, not on all of them. In the
+     * Lounge, `network` keeps to those said or heard on one Wi-Fi.
+     */
+    fun newestMessages(chatId: String, limit: Int, network: String? = null): List<Message> =
         readableDatabase.rawQuery(
-            "SELECT $messageColumns FROM messages WHERE chat_id = ? ORDER BY created_at DESC, rowid DESC LIMIT ?", arrayOf(chatId, "$limit"),
+            "SELECT $messageColumns FROM messages WHERE chat_id = ?" + (if (network != null) " AND lounge_network = ?" else "") +
+                " ORDER BY created_at DESC, rowid DESC LIMIT ?",
+            listOfNotNull(chatId, network, "$limit").toTypedArray(),
         ).use { c -> buildList { while (c.moveToNext()) add(c.message()) }.asReversed() }
+
+    /** The Wi-Fis the Lounge has messages from, most recently used first: one filter chip each. */
+    fun loungeNetworks(): List<String> =
+        readableDatabase.rawQuery(
+            "SELECT lounge_network FROM messages WHERE chat_id = ? AND lounge_network IS NOT NULL GROUP BY lounge_network ORDER BY MAX(created_at) DESC",
+            arrayOf(LOUNGE_CHAT_ID),
+        ).use { c -> buildList { while (c.moveToNext()) add(c.getString(0)) } }
+
+    /** A Wi-Fi's name as last seen on it, for its chip; Android only tells it with the location permission. */
+    fun networkName(network: String): String? = get("network_name.$network")
+    fun setNetworkName(network: String, name: String) {
+        if (networkName(network) != name) put("network_name.$network", name).also { changed() }
+    }
 
     /** Ids and times of a chat's messages whose words contain `q` (any case), newest first, for search in a chat. */
     fun chatMatches(chatId: String, q: String, limit: Int = 500): List<Pair<String, Long>> {
@@ -404,6 +437,8 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 10
             put("created_at", m.createdAt); put("text", m.text); put("reply_to", m.replyTo?.let { wire.encodeToString(it) })
             put("delivered", if (m.delivered) 1 else 0); put("vouch", vouch); put("vouch_sent_at", vouchSentAt); put("edited_at", m.editedAt)
             attachment(m.attachment)
+            // A Lounge message is tagged with the Wi-Fi it's said or heard on, whichever way it comes in.
+            if (m.chatId == LOUNGE_CHAT_ID) put("lounge_network", m.network ?: runCatching { loungeNetwork() }.getOrNull())
         }
         val added = writableDatabase.insertWithOnConflict("messages", null, values, SQLiteDatabase.CONFLICT_IGNORE) != -1L
         if (added) changed()

@@ -189,6 +189,7 @@ class Node(private val context: Context, private val notify: Notifier) {
         moved = paired::moved,
     )
     init {
+        store.loungeNetwork = ::loungeNetwork
         // What survives Clear storage: files from before move to Documents/LANDrop, and the copy there is rewritten a
         // few seconds after things change (see Backup).
         scope.launch(Dispatchers.IO) { Backup.moveOldFiles(context, store.filesDir) }
@@ -379,6 +380,15 @@ class Node(private val context: Context, private val notify: Notifier) {
         val ip = NetWatch.localIp() ?: return null
         return "http://${ip.hostAddress}:$port"
     }
+
+    /**
+     * Which Wi-Fi the Lounge's messages are tagged with now: "hotspot" for one this phone gives out, else the router's
+     * address and size. Its name is kept for the filter chip when Android tells it (only with the location permission).
+     */
+    fun loungeNetwork(): String? = runCatching {
+        if (net.onHotspot()) return@runCatching LOUNGE_HOTSPOT
+        network().takeIf { it != "unknown" }?.also { id -> net.wifiName()?.let { store.setNetworkName(id, it) } }
+    }.getOrNull()
 
     /**
      * Which Wi-Fi this is, to rank each device's addresses by where they were found: its router's address and the

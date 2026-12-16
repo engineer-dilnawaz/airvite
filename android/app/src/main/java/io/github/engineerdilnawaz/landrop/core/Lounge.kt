@@ -15,6 +15,19 @@ const val LOUNGE_CHAT_ID = "group"
 /** What the Lounge is called wherever it's shown. */
 const val LOUNGE_NAME = "Wi-Fi Lounge"
 
+/** The network id the Lounge tags messages with on a hotspot this phone gives out. */
+const val LOUNGE_HOTSPOT = "hotspot"
+
+/** A Wi-Fi's filter chip in the Lounge: its name when Android told it, else its router's address. */
+fun loungeNetworkLabel(network: String, name: String?): String = when {
+    network == LOUNGE_HOTSPOT -> "Your hotspot"
+    !name.isNullOrBlank() -> name
+    else -> "Wi-Fi ${network.substringBefore('/')}"
+}
+
+/** The Lounge's remembered filter, or All (null) once that Wi-Fi has no messages left here. */
+fun loungeFilter(saved: String?, networks: Collection<String>): String? = saved?.takeIf { it in networks }
+
 /** How far back a LANDrop catches up on the Lounge when it finds another, as the laptops' LOUNGE_CATCH_UP_MS. */
 private const val CATCH_UP_MS = 7 * 86_400_000L
 
@@ -162,12 +175,14 @@ class Lounge(
 
     /**
      * The Lounge kept here since `since`, the newest 200, oldest first: for another LANDrop catching up. Files' cards
-     * only for one that knows them (`files`), so an older one still gets the words.
+     * only for one that knows them (`files`), so an older one still gets the words. Only what was said or heard on this
+     * Wi-Fi: what the Lounge said at home isn't handed to the office.
      */
     fun kept(since: Long, files: Boolean): LoungeMessages {
         val from = maxOf(since, System.currentTimeMillis() - CATCH_UP_MS)
+        val here = store.loungeNetwork()
         val messages = store.messages(LOUNGE_CHAT_ID)
-            .filter { it.createdAt > from && !it.deleted }
+            .filter { it.createdAt > from && !it.deleted && it.network == here }
             .mapNotNull(::card)
             .filter { files || it.file == null }
             .takeLast(BATCH)
