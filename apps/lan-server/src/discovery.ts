@@ -44,7 +44,9 @@ const SERVICE_TYPE = "landrop";
 
 /** Bonjour (mDNS), which macOS, Windows and Android all speak. */
 export function bonjourDiscovery(): Discovery {
-  const bonjour = new Bonjour();
+  // A reply sent as the network changes (joining a hotspot, Wi-Fi dropping) can fail with EADDRNOTAVAIL: the address it
+  // was for is gone. The library throws that by default, which crashed the app; the next announcement goes out anyway.
+  const bonjour = new Bonjour({}, () => {});
   let mine: string | undefined;
   let published: Service | undefined;
   let last: string | undefined;
