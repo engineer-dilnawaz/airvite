@@ -18,6 +18,52 @@ import kotlinx.serialization.builtins.ListSerializer
 /** Where copied pictures are kept. */
 fun copiedDir(context: Context) = java.io.File(context.filesDir, "copied").apply { mkdirs() }
 
+/** Where shared clipboard pictures are kept, one per clip id: this phone's own, and those paired devices shared. */
+fun clipsDir(context: Context) = java.io.File(context.filesDir, "clips").apply { mkdirs() }
+
+/**
+ * Puts a picture on the clipboard for any app to paste (they're let read it through this app's file provider). It's
+ * labelled as LANDrop's, so the Copied list doesn't note it again, and nothing is read back, so Android shows no
+ * "pasted" notice. False when it couldn't.
+ */
+fun copyPicture(context: Context, file: java.io.File): Boolean = runCatching {
+    val uri = androidx.core.content.FileProvider.getUriForFile(context, "${context.packageName}.files", file)
+    val manager = context.getSystemService(ClipboardManager::class.java) ?: return false
+    manager.setPrimaryClip(android.content.ClipData.newUri(context.contentResolver, INCOMING_LABEL, uri))
+    true
+}.getOrDefault(false)
+
+/** The biggest side a picture made smaller to share keeps, as on the laptops. */
+private const val MAX_PICTURE_SIDE = 4096
+
+/**
+ * A copied picture ready to share, with its kind: as it is when it's a PNG or JPEG of at most MAX_CLIP_PICTURE_BYTES,
+ * else decoded smaller (no side over MAX_PICTURE_SIDE) and saved as a JPEG. Null when it can't be read, or still
+ * doesn't fit. Slow for a big picture: call it off the main thread.
+ */
+fun shareablePicture(file: java.io.File): Pair<ByteArray, String>? = runCatching {
+    val head = ByteArray(8).let { b -> b.copyOf(file.inputStream().use { it.read(b) }.coerceAtLeast(0)) }
+    val png = head.size == 8 && head[0] == 0x89.toByte() && head[1] == 'P'.code.toByte() && head[2] == 'N'.code.toByte() && head[3] == 'G'.code.toByte()
+    val jpeg = head.size >= 3 && head[0] == 0xFF.toByte() && head[1] == 0xD8.toByte() && head[2] == 0xFF.toByte()
+    if ((png || jpeg) && file.length() <= MAX_CLIP_PICTURE_BYTES) return@runCatching file.readBytes() to (if (png) "image/png" else "image/jpeg")
+    val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    android.graphics.BitmapFactory.decodeFile(file.path, bounds)
+    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@runCatching null
+    var sample = 1
+    while (maxOf(bounds.outWidth, bounds.outHeight) / sample > MAX_PICTURE_SIDE) sample *= 2
+    val bitmap = android.graphics.BitmapFactory.decodeFile(file.path, android.graphics.BitmapFactory.Options().apply { inSampleSize = sample }) ?: return@runCatching null
+    try {
+        for (quality in listOf(85, 60)) {
+            val out = java.io.ByteArrayOutputStream()
+            bitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG, quality, out)
+            if (out.size() <= MAX_CLIP_PICTURE_BYTES) return@runCatching out.toByteArray() to "image/jpeg"
+        }
+        null
+    } finally {
+        bitmap.recycle()
+    }
+}.getOrNull()
+
 private const val MAX_IMAGE = 25L * 1024 * 1024
 
 private const val KEY = "copied_history"

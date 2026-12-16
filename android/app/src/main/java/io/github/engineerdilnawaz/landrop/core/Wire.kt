@@ -36,6 +36,8 @@ object Routes {
     /** Who has seen which Lounge messages, from the LANDrop they saw them on: the laptops' routes.loungeSeen. */
     const val LOUNGE_SEEN = "$API/lounge/seen"
     fun peerFile(id: String) = "$API/peer/files/$id"
+    /** A picture a paired device shared through the clipboard, sealed for the device asking: the laptops' routes.peerClip. */
+    fun peerClip(id: String) = "$API/peer/clips/$id"
     /** A Lounge file's bytes, from the LANDrop holding it, to any that asks while it's offered. Ranges resume. */
     fun loungeFile(id: String) = "$API/lounge/files/$id"
 }
@@ -100,6 +102,11 @@ val wire = Json {
     val vouch: String? = null,
 )
 @Serializable data class WireClip(val id: String, val text: String, val at: Long)
+/** A shared clipboard picture's kind ("image/png" or "image/jpeg"), size and checksum: its bytes are fetched apart. */
+@Serializable data class WireClipImage(val mimeType: String, val size: Long, val sha256: String)
+@Serializable data class WirePictureClip(val id: String, val at: Long, val image: WireClipImage)
+/** The biggest picture shared through the clipboard, as the laptops' MAX_CLIP_PICTURE_BYTES. */
+const val MAX_CLIP_PICTURE_BYTES = 10L * 1024 * 1024
 /** One of a paired laptop's guests: a browser that joined it, which this phone chats with through that laptop. */
 @Serializable data class Guest(val id: String, val name: String, val online: Boolean, val lastSeen: Long)
 /**
@@ -154,6 +161,11 @@ val wire = Json {
     @Serializable @SerialName("copied") data class Copied(val messageId: String) : PeerEvent
     @Serializable @SerialName("typing") data class Typing(val typing: Boolean, val draft: String? = null, val attachments: String? = null) : PeerEvent
     @Serializable @SerialName("clip:share") data class ClipShare(val clip: WireClip) : PeerEvent
+    /**
+     * A shared picture: a type of its own, so an older LANDrop refuses it (400) rather than showing an empty entry. Its
+     * bytes are fetched next from [Routes.peerClip], sealed, and kept only if they match its checksum.
+     */
+    @Serializable @SerialName("clip:picture") data class ClipPicture(val clip: WirePictureClip) : PeerEvent
     @Serializable @SerialName("clip:unshare") data class ClipUnshare(val id: String) : PeerEvent
     @Serializable @SerialName("clip:copied") data class ClipCopied(val id: String, val at: Long) : PeerEvent
     @Serializable @SerialName("unpair") data object Unpair : PeerEvent

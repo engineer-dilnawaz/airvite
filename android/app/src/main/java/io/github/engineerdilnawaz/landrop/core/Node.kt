@@ -161,11 +161,14 @@ class Node(private val context: Context, private val notify: Notifier) {
         context, store, scope,
         selfName = ::selfName,
         onMessage = notify::message,
-        // What a paired device shares lands on this phone's clipboard, ready to paste.
+        // What a paired device shares lands on this phone's clipboard, ready to paste: words, or a picture any app can paste.
         onClip = { clip ->
             android.os.Handler(android.os.Looper.getMainLooper()).post {
-                context.getSystemService(android.content.ClipboardManager::class.java)
-                    .setPrimaryClip(android.content.ClipData.newPlainText("LANDrop", clip.text))
+                runCatching {
+                    if (clip.image != null) copyPicture(context, java.io.File(clipsDir(context), clip.id))
+                    else context.getSystemService(android.content.ClipboardManager::class.java)
+                        ?.setPrimaryClip(android.content.ClipData.newPlainText(INCOMING_LABEL, clip.text))
+                }
             }
         },
         onUnreachable = { scope.launch { peers.failed(it, "couldn't deliver") } },

@@ -1,5 +1,7 @@
 package io.github.engineerdilnawaz.landrop.ui
 
+import io.github.engineerdilnawaz.landrop.core.clipsDir
+import io.github.engineerdilnawaz.landrop.core.copyPicture
 import io.github.engineerdilnawaz.landrop.core.copyText
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -72,6 +74,12 @@ fun ClipboardScreen(node: Node, go: Go, modifier: Modifier) {
     val clips = query(node, null as List<Clip>?) { node.store.clips() }
     val grid = query(node, false) { node.store.setting("clipboard_view") == "grid" }
     val copiedList = query(node, null as List<Copied>?) { node.store.copied() }
+    /** Copied pictures this phone shared that are still shared, by Copied id. */
+    val picturesShared = query(node, emptySet<String>()) {
+        val mine = node.store.clips().filter { it.deviceId == "self" && it.image != null }.map { it.id }.toSet()
+        node.store.copied().filter { it.image != null && node.store.setting("clip_of:${it.id}") in mine }.map { it.id }.toSet()
+    }
+    val ui = androidx.compose.runtime.rememberCoroutineScope()
     val copies by node.paired.copies.collectAsStateWithLifecycle()
     val selfId = node.store.identity.id
     val toaster = LocalToaster.current
@@ -90,7 +98,7 @@ fun ClipboardScreen(node: Node, go: Go, modifier: Modifier) {
     fun mine(c: Clip) = c.deviceId == selfId || c.deviceId == "self"
     val sharedTexts = clips.orEmpty().filter(::mine).map { it.text }.toSet()
     val copiedShown = copiedList.orEmpty().filter { q.isEmpty() || it.text.lowercase().contains(q) || (it.image != null && "picture image photo".contains(q)) }
-    val sharedShown = clips.orEmpty().filter { q.isEmpty() || it.text.lowercase().contains(q) }
+    val sharedShown = clips.orEmpty().filter { q.isEmpty() || it.text.lowercase().contains(q) || (it.image != null && "picture image photo".contains(q)) }
 
     // Who copied a clip of yours.
     fun copiersOf(c: Clip): List<Pair<String, Long>> = copies[c.id].orEmpty()
@@ -98,14 +106,22 @@ fun ClipboardScreen(node: Node, go: Go, modifier: Modifier) {
     // A picture goes back on the clipboard from this app's copy; labelled as LANDrop's so it isn't noted again.
     fun copyImage(c: Copied) {
         val file = java.io.File(io.github.engineerdilnawaz.landrop.core.copiedDir(context), c.image ?: return)
-        val uri = androidx.core.content.FileProvider.getUriForFile(context, "${context.packageName}.files", file)
-        context.getSystemService(android.content.ClipboardManager::class.java)
-            ?.setPrimaryClip(android.content.ClipData.newUri(context.contentResolver, io.github.engineerdilnawaz.landrop.core.INCOMING_LABEL, uri))
+        if (!copyPicture(context, file)) toaster.show("Couldn't copy that picture")
     }
     fun imageOf(c: Copied) = c.image?.let { android.net.Uri.fromFile(java.io.File(io.github.engineerdilnawaz.landrop.core.copiedDir(context), it)).toString() }
+    fun clipFile(c: Clip) = java.io.File(clipsDir(context), c.id)
+    /** A shared picture, once it's on this phone. */
+    fun imageOf(c: Clip) = c.image?.let { android.net.Uri.fromFile(clipFile(c)).toString() }
     fun copyShared(c: Clip) {
-        copy(c.text)
+        if (c.image != null) {
+            if (!copyPicture(context, clipFile(c))) return toaster.show("Couldn't copy that picture")
+        } else copy(c.text)
         if (!mine(c)) node.paired.copiedClip(c)
+    }
+    fun sharePicture(c: Copied) {
+        if (c.id in picturesShared) return toaster.show("Already shared with your paired devices")
+        val file = java.io.File(io.github.engineerdilnawaz.landrop.core.copiedDir(context), c.image ?: return)
+        ui.launch { toaster.show(node.paired.shareClipPicture(file, c.id) ?: "Shared with your paired devices") }
     }
     fun unshare(c: Clip) {
         node.paired.unshareClip(c)
@@ -128,7 +144,7 @@ fun ClipboardScreen(node: Node, go: Go, modifier: Modifier) {
                 listOf(TabItem("copied", "Copied", copiedList.orEmpty().size, Ico.Copy), TabItem("shared", "Shared", clips.orEmpty().size, Ico.Share)),
                 tab, Modifier.padding(horizontal = 8.dp),
             ) { tab = it }
-            SearchField(search, { search = it }, if (tab == "copied") "Search what you copied" else "Search shared text", Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 8.dp))
+            SearchField(search, { search = it }, if (tab == "copied") "Search what you copied" else "Search what’s shared", Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 8.dp))
         }) {
             val list = androidx.compose.foundation.lazy.grid.rememberLazyGridState()
             ToTopOnRetap(go, Tab.Clipboard) { list.animateScrollToItem(0) }
@@ -146,7 +162,7 @@ fun ClipboardScreen(node: Node, go: Go, modifier: Modifier) {
                         else EmptyState(EmptyKind.Clipboard, "Nothing copied yet", "Copy text in any app, then open LANDrop: it’s kept here, on this phone only. Share any of it with one tap.")
                     }
                     itemsIndexed(copiedShown, key = { _, c -> c.id }) { i, c ->
-                        val shared = c.text in sharedTexts
+                        val shared = if (c.image != null) c.id in picturesShared else c.text in sharedTexts
                         val picture = imageOf(c)
                         ClipItem(
                             grid, if (picture != null) "Picture" else c.text, divider = i < copiedShown.lastIndex,
@@ -155,26 +171,29 @@ fun ClipboardScreen(node: Node, go: Go, modifier: Modifier) {
                             picture = picture,
                             onCopy = { if (picture != null) copyImage(c) else copy(c.text) }, onHold = { holding = c },
                         ) {
-                            if (picture != null) RoundAction(Ico.Share, "Share with paired devices", onCard = grid) { toaster.show("Sharing pictures with paired devices is coming soon") }
+                            if (picture != null) RoundAction(if (shared) Ico.Tick else Ico.Share, if (shared) "Shared" else "Share with paired devices", on = shared, onCard = grid) { sharePicture(c) }
                             else RoundAction(if (shared) Ico.Tick else Ico.Share, if (shared) "Shared" else "Share with paired devices", on = shared, onCard = grid) { share(c) }
                         }
                     }
                 } else {
                     if (clips != null && sharedShown.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
-                        if (q.isNotEmpty()) EmptyState(EmptyKind.Search, "Nothing found", "No shared text matches “$search”.")
+                        if (q.isNotEmpty()) EmptyState(EmptyKind.Search, "Nothing found", "Nothing shared matches “$search”.")
                         else EmptyState(EmptyKind.Shared, "Nothing shared yet", "Share something from Copied, or wait for a paired device to share. It shows up here.")
                     }
                     itemsIndexed(sharedShown, key = { _, c -> c.deviceId + c.id }) { i, c ->
                         val own = mine(c)
                         val who = if (own) "You" else names[c.deviceId] ?: "A paired device"
                         val by = copiersOf(c)
+                        val picture = imageOf(c)
                         ClipItem(
-                            grid, c.text, divider = i < sharedShown.lastIndex,
+                            grid, if (picture != null) "Picture" else c.text, divider = i < sharedShown.lastIndex,
                             lead = {
                                 val size = if (grid) 32.dp else 44.dp
-                                if (own) SelfAvatar(node, size) else Avatar(who, c.deviceId, size, deviceId = c.deviceId)
+                                if (picture != null && !grid) ClipPicture(picture, Modifier.size(44.dp))
+                                else if (own) SelfAvatar(node, size) else Avatar(who, c.deviceId, size, deviceId = c.deviceId)
                             },
                             meta = "$who · ${ago(c.at)}",
+                            picture = picture,
                             onCopy = { copyShared(c) }, onHold = { holding = c },
                             below = if (own) ({ CopiedBy(by, names) { whoCopied = c } }) else null,
                         ) {
@@ -194,6 +213,8 @@ fun ClipboardScreen(node: Node, go: Go, modifier: Modifier) {
                 Spacer(Modifier.height(8.dp))
                 SheetItem("View in full", Ico.FullScreen) { holding = null; full = h }
                 SheetItem("Copy", Ico.Copy) { holding = null; copyImage(h); toaster.show("Copied") }
+                val shared = h.id in picturesShared
+                SheetItem(if (shared) "Shared with your paired devices" else "Share with paired devices", Ico.Share, enabled = !shared) { holding = null; sharePicture(h) }
                 SheetItem("Remove from this phone", Ico.Trash, danger = true) { holding = null; removing = h }
                 return@Sheet
             }
@@ -205,7 +226,11 @@ fun ClipboardScreen(node: Node, go: Go, modifier: Modifier) {
             SheetItem("Remove from this phone", Ico.Trash, danger = true) { holding = null; removing = h }
         }
         is Clip -> Sheet(onDismiss = { holding = null }, title = if (mine(h)) "You shared" else "${names[h.deviceId] ?: "A paired device"} shared") {
-            Quote(h.text) { holding = null; full = h }
+            val picture = imageOf(h)
+            if (picture != null) {
+                ClipPicture(picture, Modifier.padding(horizontal = 24.dp).fillMaxWidth().height(200.dp).clickable { holding = null; full = h })
+                Spacer(Modifier.height(8.dp))
+            } else Quote(h.text) { holding = null; full = h }
             SheetItem("View in full", Ico.FullScreen) { holding = null; full = h }
             SheetItem("Copy", Ico.Copy) { holding = null; copyShared(h); toaster.show("Copied") }
             if (mine(h)) {
@@ -217,7 +242,7 @@ fun ClipboardScreen(node: Node, go: Go, modifier: Modifier) {
 
     when (val f = full) {
         is Copied -> ClipFull("Copied", f.text, imageOf(f), onCopy = { if (f.image != null) copyImage(f) else copy(f.text) }) { full = null }
-        is Clip -> ClipFull(if (mine(f)) "You shared" else "${names[f.deviceId] ?: "A paired device"} shared", f.text, null, onCopy = { copyShared(f) }) { full = null }
+        is Clip -> ClipFull(if (mine(f)) "You shared" else "${names[f.deviceId] ?: "A paired device"} shared", f.text, imageOf(f), onCopy = { copyShared(f) }) { full = null }
     }
 
     if (settingsOpen) ClipboardSettingsSheet(
@@ -247,7 +272,9 @@ fun ClipboardScreen(node: Node, go: Go, modifier: Modifier) {
 
     whoCopied?.let { c ->
         Sheet(onDismiss = { whoCopied = null }, title = "Who copied it") {
-            Quote(c.text)
+            val picture = imageOf(c)
+            if (picture != null) ClipPicture(picture, Modifier.padding(horizontal = 24.dp, vertical = 4.dp).fillMaxWidth().height(160.dp))
+            else Quote(c.text)
             val who = copiersOf(c)
             if (who.isEmpty()) Text("No one has copied it yet. Devices show up here as soon as they do.", Modifier.padding(24.dp), fontSize = 14.sp, color = colors.muted)
             else {

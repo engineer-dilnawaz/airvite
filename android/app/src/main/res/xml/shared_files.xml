@@ -4,6 +4,8 @@
     <cache-path name="camera" path="camera/" />
     <!-- Pictures from the Clipboard tab's Copied list, put back on the clipboard. -->
     <files-path name="copied" path="copied/" />
+    <!-- Shared clipboard pictures, this phone's own and paired devices', put on the clipboard for other apps to paste. -->
+    <files-path name="clips" path="clips/" />
     <!-- A chat's picture under its own name, for the clipboard: a chat file is kept under its id, which says nothing. -->
     <cache-path name="pictures" path="share/" />
 </paths>

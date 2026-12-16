@@ -166,6 +166,24 @@ class PeerServer(
             val request = SignedRequest(call.request.httpMethod.value, call.request.path(), body, { headers[it] }, call.address)
             call.answer(Sealed.serializer()) { paired.where(request) }
         }
+        // A picture this phone shared through the clipboard, sealed for the paired device asking.
+        get(Routes.peerClip("{id}")) {
+            val headers = call.request.headers
+            val request = SignedRequest(call.request.httpMethod.value, call.request.path(), "", { headers[it] }, call.address)
+            val id = call.parameters["id"].orEmpty()
+            val served = try {
+                withContext(loop) { paired.servedClip(request, id) }
+            } catch (e: Exception) {
+                return@get call.answer<Unit>(null) { throw e }
+            }
+            call.respond(object : OutgoingContent.WriteChannelContent() {
+                override val contentType = ContentType.Application.OctetStream
+                override val contentLength = served.length
+                override suspend fun writeTo(channel: ByteWriteChannel) {
+                    withContext(Dispatchers.IO) { channel.toOutputStream().use { served.write(it) } }
+                }
+            })
+        }
         // The bytes of a file of the chat with the paired device asking, sealed for it, once it's all here.
         get(Routes.peerFile("{id}")) {
             val headers = call.request.headers

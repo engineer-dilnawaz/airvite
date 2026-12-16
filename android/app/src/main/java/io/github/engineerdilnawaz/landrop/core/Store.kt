@@ -87,7 +87,8 @@ data class LoungeViewer(val id: String, val name: String, val at: Long)
 /** A file kept on this phone, as Settings → Storage lists it. */
 data class StoredFile(val messageId: String, val chatId: String, val name: String, val mimeType: String, val size: Long, val createdAt: Long)
 
-data class Clip(val id: String, val text: String, val at: Long, val deviceId: String)
+/** A shared clip: words, or a picture ([image], with empty text) kept under clipsDir by its id once it's here. */
+data class Clip(val id: String, val text: String, val at: Long, val deviceId: String, val image: WireClipImage? = null)
 
 /**
  * A pairing starting or ending, or a request for chat history, as the chat shows it among the messages; the same kinds
@@ -100,7 +101,7 @@ data class ChatEvent(val kind: String, val at: Long, val count: Int? = null)
  * chats, the outbox of news still to deliver, and what's been read. The phone's own counterpart of a laptop's
  * contacts.db. Every change bumps `changes`, which the screens watch to read again.
  */
-class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 13), PeerStore {
+class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 14), PeerStore {
     /** Where the chats' files are kept, one per message, named by its id: Documents/LANDrop/Files (see [Backup]). */
     val filesDir = Backup.filesDir(context)
     private val oldFiles = java.io.File(context.filesDir, "chat-files")
@@ -143,6 +144,7 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 13
         addLoungeNetworkColumn(db)
         addLoungeSeen(db)
         addGroups(db)
+        addClipPictures(db)
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
@@ -165,6 +167,14 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 13
         if (oldVersion < 12) addLoungeSeen(db)
         // Only new tables: every chat, message and pairing from before stays as it was.
         if (oldVersion < 13) addGroups(db)
+        if (oldVersion < 14) addClipPictures(db)
+    }
+
+    /** A shared picture's kind, size and checksum; text clips leave them empty. */
+    private fun addClipPictures(db: SQLiteDatabase) {
+        db.execSQL("ALTER TABLE clips ADD COLUMN image_type TEXT")
+        db.execSQL("ALTER TABLE clips ADD COLUMN image_size INTEGER")
+        db.execSQL("ALTER TABLE clips ADD COLUMN image_sha256 TEXT")
     }
 
     /** Groups of paired devices (see [Groups]): each group, and everyone who's in it or left it. */
@@ -757,16 +767,26 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 13
     // ---------- Clipboard ----------
 
     fun addClip(clip: Clip): Boolean {
-        val values = ContentValues().apply { put("id", clip.id); put("text", clip.text); put("at", clip.at); put("device_id", clip.deviceId) }
+        val values = ContentValues().apply {
+            put("id", clip.id); put("text", clip.text); put("at", clip.at); put("device_id", clip.deviceId)
+            clip.image?.let { put("image_type", it.mimeType); put("image_size", it.size); put("image_sha256", it.sha256) }
+        }
         return (writableDatabase.insertWithOnConflict("clips", null, values, SQLiteDatabase.CONFLICT_IGNORE) != -1L).also { if (it) changed() }
     }
 
     /** Every shared clip, newest first. */
     fun clips(): List<Clip> =
-        readableDatabase.rawQuery("SELECT id, text, at, device_id FROM clips ORDER BY at DESC", null)
-            .use { c -> buildList { while (c.moveToNext()) add(Clip(c.getString(0), c.getString(1), c.getLong(2), c.getString(3))) } }
+        readableDatabase.rawQuery("SELECT id, text, at, device_id, image_type, image_size, image_sha256 FROM clips ORDER BY at DESC", null)
+            .use { c ->
+                buildList {
+                    while (c.moveToNext()) {
+                        val image = if (c.isNull(4)) null else WireClipImage(c.getString(4), c.getLong(5), c.getString(6))
+                        add(Clip(c.getString(0), c.getString(1), c.getLong(2), c.getString(3), image))
+                    }
+                }
+            }
 
-    fun removeClip(id: String, deviceId: String) {
-        if (writableDatabase.delete("clips", "id = ? AND device_id = ?", arrayOf(id, deviceId)) > 0) changed()
-    }
+    /** True when it was here (and its picture, if any, should go too). */
+    fun removeClip(id: String, deviceId: String): Boolean =
+        (writableDatabase.delete("clips", "id = ? AND device_id = ?", arrayOf(id, deviceId)) > 0).also { if (it) changed() }
 }

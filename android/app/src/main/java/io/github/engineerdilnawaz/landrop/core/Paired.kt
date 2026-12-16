@@ -302,10 +302,85 @@ class Paired(
         for (d in store.paired()) if (!d.unpaired) tell(d.id, PeerEvent.ClipShare(WireClip(clip.id, clip.text, clip.at)))
     }
 
-    /** Takes a clip away: this phone's own goes from every paired device; another's only from here. */
+    /**
+     * Shares a copied picture: made ready (smaller if it's over the limit), kept, and every paired device fetches it from
+     * this phone, now or when it's back. [copiedId] notes which Copied entry it came from, so that one shows it's shared.
+     * Null once it's shared, else why not, in words.
+     */
+    suspend fun shareClipPicture(source: java.io.File, copiedId: String): String? {
+        if (!source.exists()) return "That picture is no longer on this phone"
+        val (bytes, type) = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { shareablePicture(source) }
+            ?: return "That picture is too big to share, even made smaller: over 10 MB"
+        val sha = PairCrypto.hex(java.security.MessageDigest.getInstance("SHA-256").digest(bytes))
+        return kotlinx.coroutines.withContext(loop) {
+            store.clips().firstOrNull { it.deviceId == "self" && it.image?.sha256 == sha }?.let {
+                store.setSetting("clip_of:$copiedId", it.id)
+                return@withContext "Already shared with your paired devices"
+            }
+            val clip = Clip(UUID.randomUUID().toString(), "", System.currentTimeMillis(), "self", WireClipImage(type, bytes.size.toLong(), sha))
+            val kept = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { runCatching { java.io.File(clipsDir(context), clip.id).writeBytes(bytes) }.isSuccess }
+            if (!kept) return@withContext "Couldn't keep that picture to share. Is the phone full?"
+            store.addClip(clip)
+            store.setSetting("clip_of:$copiedId", clip.id)
+            for (d in store.paired()) if (!d.unpaired) tell(d.id, PeerEvent.ClipPicture(WirePictureClip(clip.id, clip.at, clip.image!!)))
+            null
+        }
+    }
+
+    /** Takes a clip away: this phone's own goes from every paired device; another's only from here. A picture's file goes too. */
     fun unshareClip(clip: Clip) = scope.launch {
-        store.removeClip(clip.id, clip.deviceId)
+        if (store.removeClip(clip.id, clip.deviceId) && clip.image != null) java.io.File(clipsDir(context), clip.id).delete()
         if (clip.deviceId == "self") for (d in store.paired()) if (!d.unpaired) tell(d.id, PeerEvent.ClipUnshare(clip.id))
+    }
+
+    /**
+     * Pictures paired devices shared whose bytes haven't come yet, by clip id. Listed only once they're here, and fetched
+     * again whenever their sharer is; taken back before then, they're dropped. Kept while the app runs.
+     */
+    private val pictures = mutableMapOf<String, Clip>()
+
+    /** Fetches a paired device's shared picture, keeping it only if it's the picture it said; then it's on the clipboard. */
+    private fun fetchPicture(device: PairedDevice, clip: Clip) {
+        val image = clip.image ?: return
+        val url = device.url ?: return
+        if (!fetching.add(clip.id)) return
+        val path = Routes.peerClip(clip.id)
+        val headers = signed(device, "GET", path, "")
+        val key = keyFor(device)
+        scope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            val file = java.io.File(clipsDir(context), clip.id)
+            val part = java.io.File(clipsDir(context), "${clip.id}.part")
+            val sha256 = runCatching {
+                Net.getStream(url, path, headers) { input ->
+                    val digest = java.security.MessageDigest.getInstance("SHA-256")
+                    java.security.DigestOutputStream(part.outputStream().buffered(), digest).use { out ->
+                        PairCrypto.openFile(key, "landrop-clip:${clip.id}", image.size, input, out)
+                    }
+                    PairCrypto.hex(digest.digest())
+                }
+            }.getOrNull()
+            val kept = sha256 == image.sha256 && part.length() == image.size && part.renameTo(file)
+            if (!kept) part.delete()
+            kotlinx.coroutines.withContext(loop) {
+                fetching.remove(clip.id)
+                if (!kept) return@withContext
+                // Taken back while it was coming: not kept.
+                if (pictures[clip.id] !== clip) return@withContext run { file.delete(); Unit }
+                pictures.remove(clip.id)
+                if (store.addClip(clip)) onClip(clip) else file.delete()
+            }
+        }
+    }
+
+    /** A picture this phone shared through the clipboard, for the paired device asking, signed by it: sealed for it. */
+    fun servedClip(r: SignedRequest, id: String): ServedFile {
+        val device = fromPaired(r)
+        val image = store.clips().firstOrNull { it.id == id && it.deviceId == "self" }?.image ?: throw PeerError(404, "No such picture")
+        val file = java.io.File(clipsDir(context), id)
+        if (!file.isFile) throw PeerError(404, "No such picture")
+        return ServedFile(PairCrypto.sealedSize(image.size)) { out ->
+            file.inputStream().buffered().use { PairCrypto.sealFile(keyFor(device), "landrop-clip:$id", image.size, it, out) }
+        }
     }
 
     /** This phone's user copied a paired device's clip: that device hears so. */
@@ -474,6 +549,8 @@ class Paired(
     /** Files from a paired device that haven't arrived yet: tried again whenever it's here. */
     private fun fetchWaiting(device: PairedDevice) {
         for (m in store.waitingFiles(pairChatId(device.id))) if (m.senderId == device.id) fetchFile(device, m)
+        // Pictures it shared through the clipboard that haven't come yet.
+        for (c in pictures.values.toList()) if (c.deviceId == device.id) fetchPicture(device, c)
         // Its guests' files, which it keeps for this phone.
         for (g in guests()) if (g.laptop.id == device.id) for (m in store.waitingFiles(guestChat(g.id))) if (m.senderId == g.id) fetchFile(device, m)
         // What it sent in the groups the two of you share, fetched from it as in your own chat.
@@ -840,7 +917,22 @@ class Paired(
             // Their draft shows only if this phone has Live typing on too.
             is PeerEvent.Typing -> heardTyping(chatId, if (event.typing) Typist(event.draft?.takeIf { store.switch("live_typing", true) }) else null)
             is PeerEvent.ClipShare -> Clip(event.clip.id, event.clip.text, event.clip.at, device.id).let { if (store.addClip(it)) onClip(it) }
-            is PeerEvent.ClipUnshare -> store.removeClip(event.id, device.id)
+            is PeerEvent.ClipPicture -> {
+                val c = event.clip
+                // Its id names its file here: only a real id, and only a picture every app can paste, at most the limit.
+                val fits = runCatching { java.util.UUID.fromString(c.id).toString() == c.id.lowercase() }.getOrDefault(false) &&
+                    c.image.mimeType in setOf("image/png", "image/jpeg") && c.image.size in 1..MAX_CLIP_PICTURE_BYTES &&
+                    Regex("^[0-9a-f]{64}$").matches(c.image.sha256)
+                if (!fits) throw PeerError(400, "Not a picture this phone takes")
+                if (pictures.containsKey(c.id) || store.clips().any { it.id == c.id }) return
+                val clip = Clip(c.id, "", c.at, device.id, c.image)
+                pictures[c.id] = clip
+                fetchPicture(device, clip)
+            }
+            is PeerEvent.ClipUnshare -> {
+                if (pictures[event.id]?.deviceId == device.id) pictures.remove(event.id)
+                if (store.removeClip(event.id, device.id)) java.io.File(clipsDir(context), event.id).takeIf { it.isFile }?.delete()
+            }
             is PeerEvent.ClipCopied -> _copies.update { it + (event.id to (it[event.id].orEmpty() + (device.id to event.at))) }
             PeerEvent.Unpair -> {
                 store.unpair(device.id)
