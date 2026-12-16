@@ -297,8 +297,30 @@ fun PickedViewer(items: List<Picked>, at: Int, onDismiss: () -> Unit) {
 }
 
 /**
- * Everything picked, full screen, three across: a tap opens one (photos, videos and what LANDrop can show here, else in its own app), Add more
- * opens the photo picker, and Select (or press and hold one) marks some to remove, All marking them all and Cancel none.
+ * One picked item in the grid, a rounded square: a photo or video fills it, any other file shows its type in its colour
+ * with its name and size under it. Its own ✕ removes it at once; while picking, a mark shows instead.
+ */
+@Composable
+private fun PickedTile(p: Picked, mark: Boolean?, onRemove: () -> Unit, onTap: () -> Unit, onLong: () -> Unit) {
+    Box(Modifier.aspectRatio(1f).clip(Squircle(16.dp)).combinedClickable(onLongClick = onLong, onClick = onTap)) {
+        if (p.picture) PickedFace(p, Modifier.matchParentSize())
+        else Column(Modifier.matchParentSize().background(if (colors.dark) colors.panel else colors.field).padding(start = 8.dp, end = 8.dp, bottom = 10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            PickedFace(p, Modifier.weight(1f).fillMaxWidth())
+            Text(p.name, fontSize = 12.sp, fontWeight = FontWeight.Medium, color = colors.foreground, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(p.folderFiles?.let { "$it ${if (it == 1) "file" else "files"} · ${bytes(p.size)}" } ?: bytes(p.size), fontSize = 11.sp, color = colors.muted, maxLines = 1)
+        }
+        if (mark != null) PickMark(mark, Modifier.align(Alignment.TopEnd).padding(6.dp))
+        else Box(
+            Modifier.align(Alignment.TopEnd).padding(6.dp).size(26.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.55f)).clickable(onClick = onRemove),
+            contentAlignment = Alignment.Center,
+        ) { Icon(Ico.Close, "Remove ${p.name}", Modifier.size(14.dp), tint = Color.White) }
+    }
+}
+
+/**
+ * Everything picked, full screen, three across: a tap opens one (photos, videos and what LANDrop can show here, else in its own app), each
+ * tile's ✕ removes it, Add more opens the photo picker, and Select (or press and hold one) marks some to remove, All marking them all and
+ * Cancel none.
  */
 @Composable
 fun PickedGrid(items: List<Picked>, onRemove: (Set<Int>) -> Unit, onAdd: () -> Unit, onPreview: (Picked, Preview) -> Unit, onDismiss: () -> Unit) {
@@ -339,19 +361,16 @@ fun PickedGrid(items: List<Picked>, onRemove: (Set<Int>) -> Unit, onAdd: () -> U
         }
         LazyVerticalGrid(
             GridCells.Fixed(3), Modifier.weight(1f).fillMaxWidth(),
-            contentPadding = PaddingValues(2.dp),
-            horizontalArrangement = Arrangement.spacedBy(2.dp), verticalArrangement = Arrangement.spacedBy(2.dp),
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             items(items.size, key = { "${items[it].uri}#$it" }) { i ->
-                val on = p?.contains(i) == true
-                Box(Modifier.aspectRatio(1f).combinedClickable(onLongClick = { if (picked == null) picked = setOf(i) else toggle(i) }) { if (picked != null) toggle(i) else open(i) }) {
-                    PickedFace(items[i], Modifier.matchParentSize())
-                    if (!items[i].picture) Text(
-                        items[i].name, Modifier.align(Alignment.BottomCenter).padding(6.dp),
-                        fontSize = 11.5.sp, color = colors.muted, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    )
-                    if (p != null) PickMark(on, Modifier.align(Alignment.TopEnd).padding(6.dp))
-                }
+                PickedTile(
+                    items[i], mark = p?.contains(i),
+                    onRemove = { onRemove(setOf(i)) },
+                    onTap = { if (picked != null) toggle(i) else open(i) },
+                    onLong = { if (picked == null) picked = setOf(i) else toggle(i) },
+                )
             }
         }
         Row(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp, vertical = 10.dp), horizontalArrangement = Arrangement.Center) {
