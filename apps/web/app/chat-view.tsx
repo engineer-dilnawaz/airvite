@@ -9,6 +9,8 @@ import { groupAlbums, tileKind } from "./albums";
 import { ChatAvatar, type ChatKind } from "./chat-list";
 import { canOpenFile } from "./file-viewer";
 import { PickedTray } from "./picked-tray";
+import { MentionSuggestions, Mentions, mentionMatches, type MentionsHere } from "./mentions";
+import { mentionTyped, type Mentionable } from "@landrop/protocol/mentions";
 import type { Receipt } from "./receipts";
 import { SelectionBar, type SelectionActions } from "./selection";
 import type { Progress, ReadingFolder } from "./landrop";
@@ -167,6 +169,7 @@ export function ChatView({
   chatPinned,
   onTogglePinChat,
   onRename,
+  mentions,
 }: {
   chat: OpenChat;
   /** Others' live drafts (with Live typing on) and what they've picked to send, as they change. */
@@ -248,6 +251,8 @@ export function ChatView({
   onTogglePinChat: () => void;
   /** Names the shared chat; only that chat has it. */
   onRename: () => void;
+  /** A group's or the Lounge's @mentions; absent in other chats. Kept the same object while nothing in it changes. */
+  mentions?: MentionsHere;
   /** Set while messages are picked: which are, and what can be done with them. */
   selection?: SelectionActions & {
     ids: ReadonlySet<string>;
@@ -265,6 +270,21 @@ export function ChatView({
   const { text, files, replyTo, editing } = composer;
   const fieldRef = useRef<HTMLTextAreaElement>(null);
   const touch = () => matchMedia("(pointer: coarse)").matches;
+  /** Where the cursor is in the message box, for the "@" being typed before it. */
+  const [cursor, setCursor] = useState(0);
+  const mentionChoices = mentions ? mentionMatches(mentions.people, mentionTyped(text, cursor)) : [];
+  /** Puts the picked person's name in place of the "@" being typed, and the cursor after it. */
+  function pickMention(who: Mentionable) {
+    const at = text.lastIndexOf("@", cursor - 1);
+    if (at < 0) return;
+    const name = `@${who.name} `;
+    composer.setText(text.slice(0, at) + name + text.slice(cursor));
+    setCursor(at + name.length);
+    requestAnimationFrame(() => {
+      fieldRef.current?.focus();
+      fieldRef.current?.setSelectionRange(at + name.length, at + name.length);
+    });
+  }
 
   /**
    * Search in this chat: what's typed, what was last searched for (Enter or the search button; typing alone
@@ -480,6 +500,7 @@ export function ChatView({
   }
 
   return (
+    <Mentions.Provider value={mentions}>
     <div className="flex min-h-0 flex-1 flex-col" onPaste={attachPasted}>
       {longPaste !== undefined && (
         <LongPasteSheet
@@ -815,6 +836,7 @@ export function ChatView({
               <PickedTray files={files} streams={composer.streams} mustStream={composer.mustStream} canStream={composer.canStream} setStreams={composer.setStreams} removeFile={composer.removeFile} expiry={composer.expiry} />
             </div>
           )}
+          <MentionSuggestions matches={mentionChoices} onPick={pickMention} />
           <div className="flex items-end gap-1.5">
                 <AttachMenu onFiles={composer.chooseFiles} onFolder={composer.pickFolder} onDropFolder={composer.dropFolder} />
                 {/* The reply sits inside the field, on top of what you type, so it lines up with it exactly. */}
@@ -833,8 +855,17 @@ export function ChatView({
                   <textarea
                     ref={fieldRef}
                     value={text}
-                    onChange={(e) => composer.setText(e.target.value)}
+                    onChange={(e) => {
+                      composer.setText(e.target.value);
+                      setCursor(e.target.selectionEnd);
+                    }}
+                    onSelect={(e) => setCursor(e.currentTarget.selectionEnd)}
                     onKeyDown={(e) => {
+                      // Someone to mention is showing: Tab or Enter puts the first one in, rather than sending "@Sa".
+                      if ((e.key === "Tab" || (e.key === "Enter" && !e.shiftKey && !touch())) && mentionChoices.length) {
+                        e.preventDefault();
+                        return pickMention(mentionChoices[0]);
+                      }
                       // On phones Return adds a line, like WhatsApp; on computers Enter sends.
                       if (e.key === "Enter" && !e.shiftKey && !touch()) {
                         e.preventDefault();
@@ -861,6 +892,7 @@ export function ChatView({
       </footer>
       )}
     </div>
+    </Mentions.Provider>
   );
 }
 

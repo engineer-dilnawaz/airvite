@@ -14,6 +14,7 @@ import type { z } from "zod";
 import {
   ClientMessageSchema,
   GROUP_CHAT_ID,
+  isGroupId,
   CreateGroupRequestSchema,
   CreateMessageRequestSchema,
   LoungeShareRequestSchema,
@@ -66,6 +67,7 @@ import {
   type NetworkDevice,
   type ServerEvent,
 } from "@landrop/protocol";
+import { mentionsMe } from "@landrop/protocol/mentions";
 import { ChatStore, HttpError, imageType, machineId, platformOf, type GuestPlatform, type StorageProblem } from "./chat.js";
 export type { StorageProblem } from "./chat.js";
 import { LiveFiles, type TabKey } from "./live.js";
@@ -119,9 +121,10 @@ export interface AppOptions {
   /**
    * Called for each message a device other than the host sends to a chat the host takes part in,
    * so the host app can tell its user about it. `groupName` is set when the chat is a group. `again` is
-   * set when it's a streamed file that went offline and is being shared again.
+   * set when it's a streamed file that went offline and is being shared again. `mentioned` is set when it names
+   * the host's user with an @mention in a group or the Wi-Fi Lounge; `groupName` is then the Lounge's name there.
    */
-  onMessage?: (event: { message: Message; groupName?: string; again?: true }) => void;
+  onMessage?: (event: { message: Message; groupName?: string; again?: true; mentioned?: true }) => void;
   /**
    * Passes a device's feedback on to the developer; true if it was sent. Without it (tests, a development build),
    * the feedback route answers that it is not available.
@@ -1162,7 +1165,14 @@ export async function buildApp({
     if (!onMessage || fromHostMachine) return;
     const members = store.members(event.message.chatId);
     if (members === "everyone" || (members && members.some((id) => hostDeviceIds.has(id)))) {
-      onMessage({ ...event, groupName: store.groupName(event.message.chatId) });
+      const { chatId, text } = event.message;
+      const mentioned = (members === "everyone" || isGroupId(chatId)) && mentionsMe(text, selfName());
+      const loungeName = () => store.metaFor("").find((m) => m.chatId === GROUP_CHAT_ID)?.name ?? "Wi-Fi Lounge";
+      onMessage({
+        ...event,
+        groupName: store.groupName(chatId) ?? (mentioned && chatId === GROUP_CHAT_ID ? loungeName() : undefined),
+        ...(mentioned && { mentioned: true as const }),
+      });
     }
   };
   // ---------- The Wi-Fi Lounge between LANDrops ----------

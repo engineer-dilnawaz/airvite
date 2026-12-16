@@ -2249,7 +2249,7 @@ describe("host message hook", () => {
   // to the host, and never echo the host's own messages or leak chats the host isn't part of.
   async function startWithHook(liveGraceMs?: number) {
     await app.close();
-    const seen: { message: Message; groupName?: string; again?: true }[] = [];
+    const seen: { message: Message; groupName?: string; again?: true; mentioned?: true }[] = [];
     let fromHost = false;
     app = await buildApp({ dataDir, isHost: () => fromHost, onMessage: (e) => seen.push(e), liveGraceMs });
     await app.listen({ host: "127.0.0.1", port: 0 });
@@ -2295,6 +2295,23 @@ describe("host message hook", () => {
     await post(host, GROUP_CHAT_ID, "hello guests");
     asHost(false);
     expect(seen).toHaveLength(1);
+  });
+
+  // Why: in a busy Lounge or group, a message naming the host's user is the one they must not miss; the notification
+  // says so only when it's really their name after an "@", not an email address or someone else's name.
+  it("marks a Lounge message that @mentions the host's user, and names the Lounge for it", async () => {
+    const { seen, asHost } = await startWithHook();
+    asHost(true);
+    await join_("Host Mac");
+    asHost(false);
+    const guest = await join_("Guest");
+
+    await post(guest, GROUP_CHAT_ID, "hi @host mac, lunch?");
+    await post(guest, GROUP_CHAT_ID, "mail me at me@Host Mac or @Hosting");
+    expect(seen.map((e) => [e.mentioned, e.groupName])).toEqual([
+      [true, "Wi-Fi Lounge"],
+      [undefined, undefined],
+    ]);
   });
 
   it("stays quiet about private chats the host isn't in", async () => {

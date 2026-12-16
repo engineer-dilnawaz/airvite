@@ -2,10 +2,11 @@ import type { Message } from "@landrop/protocol";
 
 /** What a new-message notification says. `preview: false` hides the message itself, for shared screens. */
 export function describeMessage(
-  { message, groupName, again }: { message: Message; groupName?: string; again?: true },
+  { message, groupName, again, mentioned }: { message: Message; groupName?: string; again?: true; mentioned?: true },
   preview: boolean,
 ): { title: string; body: string } {
-  const title = groupName ? `${message.senderName} in ${groupName}` : message.senderName;
+  // Named with an @mention: the title says so, so it isn't lost among the chat's others.
+  const title = groupName && mentioned ? `${groupName} · ${message.senderName} mentioned you` : groupName ? `${message.senderName} in ${groupName}` : message.senderName;
   const { attachment, text } = message;
   if (again && attachment) return { title, body: preview ? `Shared “${attachment.name}” again` : "Shared a file again" };
   if (!preview) return { title, body: "New message" };

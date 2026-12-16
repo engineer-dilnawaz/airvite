@@ -5,7 +5,9 @@ import { Add, ArrowDown2, Edit2, User, ArrowLeft, Back, Camera, ClipboardText, C
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { MAX_DEVICE_NAME_LENGTH } from "@landrop/protocol";
+import { findMentions } from "@landrop/protocol/mentions";
 import type { Progress } from "./landrop";
+import type { MentionsHere } from "./mentions";
 
 /** Open dialogs, oldest first: Escape closes only the newest, the one on top. */
 const escapeStack: { current: () => void }[] = [];
@@ -574,8 +576,55 @@ export function formatDay(at: number): string {
 /** A run of emoji, with skin tones, flags and joined sequences kept whole. */
 const EMOJI_RUN = /((?:\p{Extended_Pictographic}|\p{Regional_Indicator})(?:\p{Extended_Pictographic}|\p{Regional_Indicator}|\p{Emoji_Modifier}|\u200d|\ufe0f|\u20e3)*)/u;
 
-/** Turns links into links, and sets emoji a little bigger than the text around them, like WhatsApp. */
-export function linkify(text: string, own: boolean, biggerEmoji = true) {
+/**
+ * Turns links into links, and sets emoji a little bigger than the text around them, like WhatsApp. In a group or the
+ * Lounge, a known name after "@" is bold and opens that person; a mention of you sits on a soft wash.
+ */
+export function linkify(text: string, own: boolean, biggerEmoji = true, mentions?: MentionsHere) {
+  const plain = (part: string, key: string) =>
+    biggerEmoji
+      ? part.split(EMOJI_RUN).map((piece, j) =>
+          j % 2 === 1 ? (
+            <span key={`${key}-${j}`} className="align-[-0.08em] text-[1.3em] leading-none">
+              {piece}
+            </span>
+          ) : (
+            piece
+          ),
+        )
+      : part;
+  const words = (part: string, key: string) => {
+    const found = mentions ? findMentions(part, mentions.people, mentions.selfName) : [];
+    if (!found.length) return plain(part, key);
+    const out: ReactNode[] = [];
+    let from = 0;
+    for (const f of found) {
+      out.push(plain(part.slice(from, f.start), `${key}-${from}`));
+      const said = part.slice(f.start, f.end);
+      const who = f.who;
+      out.push(
+        f.self ? (
+          <span key={`${key}-m${f.start}`} className={`rounded px-0.5 font-semibold ${own ? "bg-black/10 dark:bg-white/15" : "bg-chip-on text-chip-on-ink"}`}>
+            {said}
+          </span>
+        ) : who ? (
+          <button
+            key={`${key}-m${f.start}`}
+            onClick={() => mentions!.onTap(who)}
+            title={who.name}
+            className={`font-semibold hover:underline ${own ? "" : "text-[#027eb5] dark:text-[#53bdeb]"}`}
+          >
+            {said}
+          </button>
+        ) : (
+          said
+        ),
+      );
+      from = f.end;
+    }
+    out.push(plain(part.slice(from), `${key}-${from}`));
+    return out;
+  };
   return text.split(/(https?:\/\/[^\s]+)/g).map((part, i) =>
     i % 2 === 1 ? (
       <a
@@ -587,18 +636,8 @@ export function linkify(text: string, own: boolean, biggerEmoji = true) {
       >
         {part}
       </a>
-    ) : biggerEmoji ? (
-      part.split(EMOJI_RUN).map((piece, j) =>
-        j % 2 === 1 ? (
-          <span key={`${i}-${j}`} className="align-[-0.08em] text-[1.3em] leading-none">
-            {piece}
-          </span>
-        ) : (
-          piece
-        ),
-      )
     ) : (
-      part
+      words(part, `${i}`)
     ),
   );
 }

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { isAvailable, previewKind, type Attachment, type Message } from "@landrop/protocol";
 import type { Progress } from "./landrop";
 // Live files used to twinkle; kept for a special case later.
@@ -13,6 +13,7 @@ import { SnippetViewer } from "./snippet-viewer";
 import { StreamInfo } from "./stream-info";
 import { AlbumTiles, type AlbumTileData } from "./album";
 import { canCopyPictures, copyPicture } from "./copy-picture";
+import { Mentions } from "./mentions";
 import {
   AlertIcon,
   ChevronIcon,
@@ -48,6 +49,12 @@ const VideoIcon = () => (
     <path d="M3 7a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Zm14 3.2 4-2.7v9l-4-2.7Z" />
   </svg>
 );
+
+/** A message's words, with links, and in a group or the Lounge @names to tap, unless the press was a long press or swipe. */
+function MessageWords({ text, own, biggerEmoji, allow }: { text: string; own: boolean; biggerEmoji: boolean; allow: () => boolean }) {
+  const mentions = useContext(Mentions);
+  return linkify(text, own, biggerEmoji, mentions && { ...mentions, onTap: (who) => allow() && mentions.onTap(who) });
+}
 
 /** A file card's icon and name: a button that opens the file when LANDrop can show it. */
 function FileCardBody({ open, children }: { open?: () => void; children: ReactNode }) {
@@ -330,7 +337,7 @@ export function Bubble({
           // Under a photo the bubble's edge is only the frame's 3px, so a caption holds its time inside it (flow-root,
           // no overhang) with a little room below, rather than letting it sit on the edge.
           <p className={`whitespace-pre-wrap wrap-break-word ${media ? "flow-root px-1.5 pb-1 pt-1" : ""} ${emojiSize}`}>
-            {linkify(shortText ?? message.text, own, emojis === 0)}
+            <MessageWords text={shortText ?? message.text} own={own} biggerEmoji={emojis === 0} allow={() => !gestureConsumedClick.current} />
             {longText !== undefined && (
               <>
                 {expanded ? " " : "… "}

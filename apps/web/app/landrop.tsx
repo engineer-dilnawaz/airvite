@@ -1,7 +1,7 @@
 "use client";
 
 import { createSHA256 } from "hash-wasm";
-import { useCallback, useEffect, useReducer, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import {
   DEFAULT_LAN_PORT,
   GROUP_CHAT_ID,
@@ -47,6 +47,8 @@ import { useInstallApp } from "./install-app";
 import { parseJson } from "./json-viewer";
 import { smallPreview } from "./thumb";
 import { ChatView, type OpenChat } from "./chat-view";
+import { PersonSheet, type MentionsHere } from "./mentions";
+import type { Mentionable } from "@landrop/protocol/mentions";
 import { guessDeviceName } from "./device-name";
 import { claimHandover, finishPasskey, moveToLocalName, passkeyLabel, shouldTryLocalName, startPasskey, takeArrival, type Arrival } from "./device-move";
 import { DevicePicker, JoinLinkPane, type PickableDevice } from "./device-picker";
@@ -609,6 +611,8 @@ export default function LanDrop() {
   /** The laptop being paired with from this one, and its request once sent. */
   const [pairingWith, setPairingWith] = useState<{ id: string; name: string; requestId?: string }>();
   const [unpairing, setUnpairing] = useState<KnownDevice>();
+  /** Someone @mentioned whom you have no chat with: who they are, and how to reach them. */
+  const [mentioned, setMentioned] = useState<Mentionable>();
   /** A paired laptop whose security code is showing. */
   const [checkingCode, setCheckingCode] = useState<KnownDevice>();
   const [askingHistory, setAskingHistory] = useState<KnownDevice>();
@@ -1619,6 +1623,47 @@ export default function LanDrop() {
   // Those whose draft shows above the box don't need a "typing…" line too.
   if (activeChat) activeChat.typing = typingLabel(activeChat.kind, activeTypists.filter((t) => !t.draft && !t.attachments));
   const chatMessages = activeChat ? state.messages.filter((m) => activeChat.chatIds.includes(m.chatId)) : [];
+
+  // ---------- @mentions ----------
+
+  /** Opens your chat with whoever sent a message. */
+  function openSender(deviceId: string) {
+    if (!selfId || deviceId === selfId) return;
+    // A LANDrop this one is paired with speaks in the Lounge as itself: its face opens your chat with it.
+    const pairedDevice = state.devices[deviceId];
+    if (pairedDevice?.paired && !pairedDevice.unpaired) return openChat(pairChatId(deviceId));
+    // Their phone or computer as a whole, talking to whichever of its browsers is open now.
+    openChat(people.find((p) => p.deviceIds.includes(deviceId))?.id ?? privateChatId(selfId, deviceId));
+  }
+  // Presence carries the latest name, including renames made in another tab of this browser.
+  const selfName = (selfId && state.devices[selfId]?.name) || state.self?.name;
+  // Who can be @mentioned here: a group's members, or whoever has spoken in the Lounge; never you.
+  const mentionGroup = activeChat?.kind === "group" ? state.groups[activeChat.id] : undefined;
+  const mentionPeople: Mentionable[] | undefined = !selfId
+    ? undefined
+    : mentionGroup
+      ? mentionGroup.members.filter((id) => id !== selfId).map((id) => ({ id, name: nameOf(id, "") }))
+      : activeChat?.kind === "everyone"
+        ? [...new Map(chatMessages.filter((m) => m.senderId && m.senderId !== selfId).map((m) => [m.senderId!, nameOf(m.senderId, m.senderName)])).entries()].map(([id, name]) => ({ id, name }))
+        : undefined;
+  // Kept the same object while nothing in it changes, so the chat's messages aren't all redrawn on every update.
+  const mentionsKey = mentionPeople && JSON.stringify({ people: mentionPeople.filter((p) => p.name.trim()), selfName: selfName ?? "" });
+  const tapMention = useRef<(who: Mentionable) => void>(() => {});
+  useEffect(() => {
+    // A paired LANDrop, or someone you already talk to: that chat. Anyone else: who they are, to connect.
+    tapMention.current = (who) => {
+      if (!selfId || who.id === selfId) return;
+      const device = state.devices[who.id];
+      if (device?.paired && !device.unpaired) return openChat(pairChatId(who.id));
+      const person = people.find((p) => p.deviceIds.includes(who.id));
+      if (person && state.messages.some((m) => person.chatIds.includes(m.chatId))) return openChat(person.id);
+      setMentioned(who);
+    };
+  });
+  const mentions = useMemo<MentionsHere | undefined>(
+    () => (mentionsKey ? { ...(JSON.parse(mentionsKey) as Omit<MentionsHere, "onTap">), onTap: (who) => tapMention.current(who) } : undefined),
+    [mentionsKey],
+  );
   // A file removed while it's open closes its viewer.
   const readingMessage = reading ? chatMessages.find((m) => m.id === reading) : undefined;
 
@@ -2048,8 +2093,6 @@ export default function LanDrop() {
     }
   }
 
-  // Presence carries the latest name, including renames made in another tab of this browser.
-  const selfName = (selfId && state.devices[selfId]?.name) || state.self?.name;
   const totalUnread = chats.reduce((sum, c) => sum + c.unread, 0);
 
   return (
@@ -2314,14 +2357,8 @@ export default function LanDrop() {
                 history.replaceState(history.state, "", `#/chat/${encodeURIComponent(activeChat.id)}`);
               }}
               receiptOf={(m) => (activeChat.kind === "mine" ? undefined : receiptOf(m, receiptContext))}
-              onOpenSender={(deviceId) => {
-                if (!selfId || deviceId === selfId) return;
-                // A LANDrop this one is paired with speaks in the Lounge as itself: its face opens your chat with it.
-                const pairedDevice = state.devices[deviceId];
-                if (pairedDevice?.paired && !pairedDevice.unpaired) return openChat(pairChatId(deviceId));
-                // Their phone or computer as a whole, talking to whichever of its browsers is open now.
-                openChat(people.find((p) => p.deviceIds.includes(deviceId))?.id ?? privateChatId(selfId, deviceId));
-              }}
+              onOpenSender={openSender}
+              mentions={mentions}
               onReply={setReplyTo}
               onLongPress={(m) => holdMessages([m])}
               onOpenAlbum={(ms, id) => setOpenAlbum({ ids: ms.map((m) => m.id), startId: id })}
@@ -2529,6 +2566,44 @@ export default function LanDrop() {
           />
         )}
 
+        {mentioned && selfId && (() => {
+          const device = state.devices[mentioned.id];
+          const heard = networkDevices?.find((d) => d.landrop?.id === mentioned.id)?.landrop;
+          const here = isOnline(mentioned.id) || !!device?.here || !!heard;
+          const inLounge = state.messages.some((m) => m.chatId === GROUP_CHAT_ID && m.senderId === mentioned.id);
+          const close = () => setMentioned(undefined);
+          return (
+            <PersonSheet
+              who={mentioned}
+              here={here}
+              common={[
+                ...(inLounge ? [{ id: GROUP_CHAT_ID, name: loungeName, lounge: true as const }] : []),
+                ...Object.values(state.groups)
+                  .filter((g) => g.members.includes(mentioned.id) && g.members.includes(selfId))
+                  .map((g) => ({ id: g.id, name: g.name })),
+              ]}
+              onOpen={(id) => {
+                close();
+                openChat(id);
+              }}
+              // As tapping their face does: a device on this host opens your chat with it; another LANDrop is paired with.
+              onConnect={
+                device && !device.paired
+                  ? () => {
+                      close();
+                      openSender(mentioned.id);
+                    }
+                  : state.isHost && (heard || device?.paired)
+                    ? () => {
+                        close();
+                        setPairingWith({ id: mentioned.id, name: mentioned.name });
+                      }
+                    : undefined
+              }
+              onClose={close}
+            />
+          );
+        })()}
         {pairingWith && (
           <PairSheet
             name={pairingWith.name}
