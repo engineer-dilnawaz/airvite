@@ -2,19 +2,17 @@ import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { createReadStream, createWriteStream } from "node:fs";
 import { access, constants, mkdir, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 
-/** Where updates are kept until they are installed. */
-const UPDATE_DIR = join(tmpdir(), "landrop-update");
-
 /**
- * Downloads an installer, reporting how far it got, and checks it against the release's checksum when GitHub
- * gives one. A partial or altered file is deleted rather than ever being run.
+ * Downloads an installer into `dir`, reporting how far it got, and checks it against the release's checksum when
+ * GitHub gives one. A partial or altered file is deleted rather than ever being run. The folder holds only the newest
+ * installer, kept after installing so Get LANDrop can hand it to others on the Wi-Fi.
  */
 export async function downloadInstaller(
+  dir: string,
   url: string,
   sha256: string | undefined,
   onProgress: (received: number, total: number) => void,
@@ -23,9 +21,9 @@ export async function downloadInstaller(
   const response = await fetch(url, { signal });
   if (!response.ok || !response.body) throw new Error(`The download failed (${response.status})`);
   const total = Number(response.headers.get("content-length")) || 0;
-  await rm(UPDATE_DIR, { recursive: true, force: true });
-  await mkdir(UPDATE_DIR, { recursive: true });
-  const file = join(UPDATE_DIR, basename(new URL(url).pathname));
+  await rm(dir, { recursive: true, force: true });
+  await mkdir(dir, { recursive: true });
+  const file = join(dir, basename(new URL(url).pathname));
   const hash = createHash("sha256");
   let received = 0;
   let lastReport = 0;
@@ -81,7 +79,8 @@ export async function canReplaceInPlace(bundle: string): Promise<boolean> {
 
 // Waits for LANDrop to exit, copies the app out of the disk image over the old one, and opens it. The
 // downloaded file never had the browser's quarantine mark, so macOS doesn't ask about it again. If any
-// step fails the old app is left alone and the disk image is opened for a manual drag.
+// step fails the old app is left alone and the disk image is opened for a manual drag. The disk image
+// is kept: Get LANDrop offers it to others on the Wi-Fi.
 const MAC_INSTALL = `
 dmg="$1"; target="$2"; pid="$3"
 while kill -0 "$pid" 2>/dev/null; do sleep 0.3; done
@@ -89,7 +88,7 @@ mnt=$(mktemp -d /tmp/landrop-mnt.XXXXXX)
 if hdiutil attach -nobrowse -readonly -noverify -mountpoint "$mnt" "$dmg" >/dev/null 2>&1; then
   src=$(ls -d "$mnt"/*.app 2>/dev/null | head -1)
   if [ -n "$src" ] && rm -rf "$target.new" && ditto "$src" "$target.new" && rm -rf "$target" && mv "$target.new" "$target"; then
-    hdiutil detach "$mnt" -quiet; rmdir "$mnt"; rm -f "$dmg"; open "$target"; exit 0
+    hdiutil detach "$mnt" -quiet; rmdir "$mnt"; open "$target"; exit 0
   fi
   hdiutil detach "$mnt" -quiet
 fi

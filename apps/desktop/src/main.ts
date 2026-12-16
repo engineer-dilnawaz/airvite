@@ -82,6 +82,8 @@ type UpdateState =
   | { phase: "failed"; version: string; message: string };
 
 const settingsFile = () => join(app.getPath("userData"), "settings.json");
+/** The installer LANDrop last updated with, kept for Get LANDrop to offer to others on the Wi-Fi. */
+const installersDir = () => join(app.getPath("userData"), "installers");
 const DEFAULT_SETTINGS: Settings = { askedAboutLogin: false, keepAwake: false, notifications: true, previews: true, usage: true, autoUpdate: true, clipboard: DEFAULT_CLIPBOARD_SETTINGS };
 let settings: Settings = { ...DEFAULT_SETTINGS };
 let availableUpdate: Release | undefined;
@@ -187,6 +189,7 @@ async function start() {
       },
       appVersion: app.getVersion(),
       webDir: existsSync(join(WEB_DIR, "index.html")) ? WEB_DIR : undefined,
+      installersDir: installersDir(),
       onMessage: notifyMessage,
       onNotification: notifyUpdate,
       onStorageProblem: (problem) => {
@@ -844,6 +847,7 @@ async function downloadUpdate(release: Release, installerUrl: string, { backgrou
   setUpdateState({ phase: "downloading", version: release.version, received: 0, total: 0 });
   try {
     downloadedInstaller = await downloadInstaller(
+      installersDir(),
       installerUrl,
       checksumOf(release.installerDigest),
       (received, total) => setUpdateState({ phase: "downloading", version: release.version, received, total }),
