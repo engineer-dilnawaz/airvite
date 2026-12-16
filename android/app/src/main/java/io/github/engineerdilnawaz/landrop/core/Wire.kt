@@ -80,6 +80,8 @@ val wire = Json {
     val name: String? = null, val face: String? = null, val avatarAt: Long? = null,
     /** Its signature over the challenge it was asked to prove itself with (PairCrypto.proveHealth). */
     val proof: String? = null,
+    /** "phone" from the Android app, which serves no page: a laptop's browser guests message it, never open it. */
+    val kind: String? = null,
     /** A laptop's LANDrop version, like "0.2.19": shown when it offers a newer app. */
     val version: String? = null,
 )
