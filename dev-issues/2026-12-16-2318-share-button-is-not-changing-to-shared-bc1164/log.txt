@@ -1,0 +1,2 @@
+2026-12-16T18:16:57.788Z Developer mode on: LANDrop 0.2.22 on Mac Mac16,8, macOS 27.2.1 (Apple silicon)
+2026-12-16T18:18:49.499Z issue written: Share button is not changing to shared
