@@ -42,6 +42,12 @@ export const RELEASES: { version: string; features: Feature[] }[] = [
         tryIt: "Turn on a VPN and open the laptop's QR code.",
       },
       {
+        title: "Share LANDrop without the internet",
+        description:
+          "A friend on your Wi-Fi can install LANDrop straight from your laptop: the Android app, and the Mac or Windows installer your laptop last updated with. Anything it doesn't have links to GitHub.",
+        tryIt: "Open Add a device, choose Get LANDrop, and have a friend scan the code.",
+      },
+      {
         title: "Fixes",
         description:
           "Only whoever shared a clipboard entry can stop sharing it. Mark all read in Notifications sticks. The Mac's update window fits on screen. An Android phone opening LANDrop in its browser is pointed to the app.",

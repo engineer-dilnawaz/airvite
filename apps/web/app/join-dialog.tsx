@@ -1,5 +1,6 @@
 "use client";
 
+import { routes } from "@landrop/protocol";
 import QRCode from "qrcode";
 import { useEffect, useState } from "react";
 import { BackIcon, ICON_BUTTON, SaveIcon, ShareIcon, copyText } from "./ui";
@@ -79,7 +80,8 @@ async function qrPng(svg: string): Promise<string> {
 /**
  * The join screen: a QR code other devices scan, and how many times it has been. A page opened by
  * its network address shares that address; one opened as "localhost" on the host asks the server
- * for its network addresses, since "localhost" means nothing to a phone.
+ * for its network addresses, since "localhost" means nothing to a phone. "Get LANDrop" shares the
+ * host's download page instead, so a friend installs LANDrop from it without the internet.
  */
 export function JoinPane({
   networkAddresses,
@@ -97,7 +99,9 @@ export function JoinPane({
   const [svg, setSvg] = useState<string>();
   const [png, setPng] = useState<string>();
   const [copied, setCopied] = useState(false);
-  const url = urls?.[chosen];
+  const [getApp, setGetApp] = useState(false);
+  const address = urls?.[chosen];
+  const url = address && (getApp ? address + routes.getLanDrop : address);
 
   useEffect(() => {
     let cancelled = false;
@@ -114,13 +118,14 @@ export function JoinPane({
     if (!url) return;
     let cancelled = false;
     const accent = getComputedStyle(document.documentElement).getPropertyValue("--accent-fill").trim() || "#04855d";
+    const text = getApp ? url : scanUrl(url);
     // eslint-disable-next-line react-hooks/set-state-in-effect -- the code depends on the address just found
-    setSvg(qrSvg(scanUrl(url), "var(--accent-fill)", true));
-    qrPng(qrSvg(scanUrl(url), accent, false)).then((data) => !cancelled && setPng(data));
+    setSvg(qrSvg(text, "var(--accent-fill)", true));
+    qrPng(qrSvg(text, accent, false)).then((data) => !cancelled && setPng(data));
     return () => {
       cancelled = true;
     };
-  }, [url]);
+  }, [url, getApp]);
 
   return (
     <div className="flex min-h-0 flex-1 flex-col bg-panel md:bg-bar">
@@ -134,10 +139,27 @@ export function JoinPane({
       </header>
       <div className="min-h-0 flex-1 overflow-y-auto">
         <div className="page-in mx-auto flex w-full max-w-md flex-col items-center px-6 pb-10 pt-2 text-center" aria-labelledby="join-title">
-          <p className="text-[14px] text-muted">Scan with a phone camera. It must be on the same Wi-Fi.</p>
+          <div className="mb-4 flex gap-1.5">
+            {[false, true].map((on) => (
+              <button
+                key={String(on)}
+                onClick={() => {
+                  setGetApp(on);
+                  setCopied(false);
+                }}
+                aria-pressed={getApp === on}
+                className={`rounded-full px-3.5 py-1.5 text-[13px] ${getApp === on ? "bg-chip-on font-medium text-chip-on-ink" : "text-muted hover:bg-hover"}`}
+              >
+                {on ? "Get LANDrop" : "Join"}
+              </button>
+            ))}
+          </div>
+          <p className="text-[14px] text-muted">
+            {getApp ? "A friend scans this to download LANDrop from this computer. No internet needed." : "Scan with a phone camera. It must be on the same Wi-Fi."}
+          </p>
 
           <div className="relative mt-6">
-            <ScanRipple scans={scans} />
+            {!getApp && <ScanRipple scans={scans} />}
             {/* Always dark on white: cameras read QR codes best that way, in light or dark mode. */}
             <div className="relative flex size-72 items-center justify-center rounded-[28px] bg-white p-3">
               {svg && url ? (
@@ -148,7 +170,7 @@ export function JoinPane({
             </div>
           </div>
 
-          <ScanCount scans={scans} />
+          {getApp ? <p className="mt-6 text-[14px] text-muted">Android, Mac and Windows. iPhones just use the browser.</p> : <ScanCount scans={scans} />}
 
           {url && (
             <button
@@ -179,7 +201,7 @@ export function JoinPane({
               ))}
             </div>
           )}
-          {url && png && <ShareActions url={url} qr={png} />}
+          {url && png && <ShareActions url={url} qr={png} getApp={getApp} />}
         </div>
       </div>
     </div>
@@ -213,29 +235,30 @@ const ACTION = "flex flex-1 flex-col items-center gap-1.5 rounded-xl bg-field px
  * on secure pages (LANDrop opened as localhost); phones reach LANDrop over plain http, so they get
  * links that hand the address to WhatsApp, Messages or email instead.
  */
-function ShareActions({ url, qr }: { url: string; qr: string }) {
-  const text = `Join LANDrop on our Wi-Fi: ${url}`;
+function ShareActions({ url, qr, getApp }: { url: string; qr: string; getApp: boolean }) {
+  const title = getApp ? "Get LANDrop" : "Join LANDrop";
+  const text = `${title} on our Wi-Fi: ${url}`;
   const [file, setFile] = useState<File>();
   useEffect(() => {
     let cancelled = false;
     fetch(qr)
       .then((r) => r.blob())
-      .then((blob) => new File([blob], "Join LANDrop.png", { type: "image/png" }))
+      .then((blob) => new File([blob], `${title}.png`, { type: "image/png" }))
       .then((f) => !cancelled && navigator.canShare?.({ files: [f] }) && setFile(f));
     return () => {
       cancelled = true;
     };
-  }, [qr]);
+  }, [qr, title]);
 
   return (
     <div className="mt-6 flex w-full gap-2">
-      <a href={qr} download="Join LANDrop.png" className={ACTION}>
+      <a href={qr} download={`${title}.png`} className={ACTION}>
         <SaveIcon size={22} />
         Save image
       </a>
       {file ? (
         <button
-          onClick={() => navigator.share({ files: [file], title: "Join LANDrop", text }).catch(() => {})}
+          onClick={() => navigator.share({ files: [file], title, text }).catch(() => {})}
           className={ACTION}
         >
           <ShareIcon size={22} />
@@ -251,7 +274,7 @@ function ShareActions({ url, qr }: { url: string; qr: string }) {
             <ShareIcon size={22} />
             Messages
           </a>
-          <a href={`mailto:?subject=${encodeURIComponent("Join LANDrop")}&body=${encodeURIComponent(text)}`} className={ACTION}>
+          <a href={`mailto:?subject=${encodeURIComponent(title)}&body=${encodeURIComponent(text)}`} className={ACTION}>
             <ShareIcon size={22} />
             Email
           </a>
