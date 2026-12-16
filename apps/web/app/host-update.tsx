@@ -48,6 +48,7 @@ export interface DevIssue {
   title: string;
   points: string[];
   shots: string[];
+  video?: string;
   at: number;
   uploaded: boolean;
   folder?: string;
@@ -118,7 +119,13 @@ declare global {
         capture(): Promise<DevShot | undefined>;
         attach(bytes: Uint8Array): Promise<DevShot | undefined>;
         shot(name: string): Promise<string | undefined>;
-        save(issue: { id?: string; title: string; points: string[]; shots: string[] }): Promise<void>;
+        /** Words saying why it can't be kept (too big to send), or nothing once it's kept. */
+        save(issue: { id?: string; title: string; points: string[]; shots: string[]; video?: string }): Promise<string | undefined>;
+        /** The window as it is now, a JPEG, for a screen recording. */
+        frame(): Promise<Uint8Array | undefined>;
+        /** Keeps a screen recording; its name, or nothing when it's too big. */
+        keepVideo(bytes: Uint8Array): Promise<string | undefined>;
+        video(name: string): Promise<Uint8Array | undefined>;
         discard(names: string[]): Promise<void>;
         remove(id: string): Promise<void>;
         retry(): Promise<void>;

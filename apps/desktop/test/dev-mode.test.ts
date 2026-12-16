@@ -2,7 +2,7 @@ import { existsSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { LOG_KEEP, devMode, folderFor, issueFiles, rollingLog, type DevState, type Post } from "../src/dev-mode";
+import { LOG_KEEP, MAX_VIDEO, devMode, folderFor, issueFiles, rollingLog, type DevState, type Post } from "../src/dev-mode";
 
 // What api/devissue.js accepts. If the laptop's folders or file names drift from these, the website turns every issue away.
 const FOLDER = /^dev-issues\/[0-9]{4}-[0-9]{2}-[0-9]{2}-[0-9]{4}-[a-z0-9-]{0,40}-[0-9a-f]{6}$/;
@@ -113,6 +113,31 @@ describe("the queue of issues", () => {
     expect(folders[1]).toBe(folders[0]);
     expect(dev.state().issues).toHaveLength(1);
     expect(dev.state().issues[0]).toMatchObject({ title: "Better words", uploaded: true });
+  });
+
+  it("sends a screen recording as the website's video-1.mp4, and refuses one bigger than the website takes", async () => {
+    const bodies: Parameters<Post>[0][] = [];
+    const { dev } = setup(async (body) => void bodies.push(body));
+    dev.start();
+    expect(dev.keepVideo(Buffer.alloc(MAX_VIDEO + 1))).toBeUndefined();
+    const video = dev.keepVideo(Buffer.alloc(MAX_VIDEO, 7))!;
+    expect(dev.write({ title: "Scroll jumps", points: [], shots: [], video })).toBeUndefined();
+    await dev.settle();
+    const files = bodies[0]!.files;
+    // api/devissue.js turns away a video over 2.7M base64 characters.
+    expect(files["video-1.mp4"]!.length).toBeLessThanOrEqual(2_700_000);
+    expect(JSON.parse(decode(files["issue.json"]!)).video).toBe(1);
+  });
+
+  it("won't keep an issue too big for the website to take, and says what to take out", async () => {
+    const { dev } = setup(async () => undefined);
+    dev.start();
+    const video = dev.keepVideo(Buffer.alloc(MAX_VIDEO))!;
+    const shots = Array.from({ length: 4 }, () => dev.keepShot(Buffer.alloc(800_000))!);
+    expect(dev.write({ title: "Too much", points: [], shots, video })).toMatch(/take out a screenshot/);
+    expect(dev.state().issues).toEqual([]);
+    expect(dev.write({ title: "Fits", points: [], shots: shots.slice(0, 1), video })).toBeUndefined();
+    expect(dev.state().issues).toHaveLength(1);
   });
 
   it("writes the same crash down once a run, not once per repeat", async () => {

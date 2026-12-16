@@ -806,6 +806,19 @@ function ipcDevMode(fromChat: (event: Electron.IpcMainInvokeEvent) => boolean) {
     "dev:attach",
     guard((bytes: unknown) => (bytes instanceof Uint8Array && bytes.length < 40_000_000 ? keepShot(nativeImage.createFromBuffer(Buffer.from(bytes))) : undefined)),
   );
+  // A screen recording is made in the window from these frames: no screen-recording permission is needed for its own window.
+  ipcMain.handle(
+    "dev:frame",
+    guard(async () => {
+      if (!chatWindow) return undefined;
+      const image = await chatWindow.webContents.capturePage();
+      const { width, height } = image.getSize();
+      const scale = 1280 / Math.max(width, height);
+      return (scale < 1 ? image.resize({ width: Math.round(width * scale), height: Math.round(height * scale) }) : image).toJPEG(60);
+    }),
+  );
+  ipcMain.handle("dev:keepVideo", guard((bytes: unknown) => (bytes instanceof Uint8Array ? dev!.keepVideo(Buffer.from(bytes)) : undefined)));
+  ipcMain.handle("dev:video", guard((name: unknown) => (typeof name === "string" && name.endsWith(".mp4") ? dev!.shot(name) : undefined)));
   ipcMain.handle(
     "dev:shot",
     guard((name: unknown) => {
@@ -815,10 +828,16 @@ function ipcDevMode(fromChat: (event: Electron.IpcMainInvokeEvent) => boolean) {
   );
   ipcMain.handle(
     "dev:save",
-    guard((issue: { id?: unknown; title?: unknown; points?: unknown; shots?: unknown }) => {
+    guard((issue: { id?: unknown; title?: unknown; points?: unknown; shots?: unknown; video?: unknown }) => {
       const strings = (list: unknown) => (Array.isArray(list) ? list.filter((s): s is string => typeof s === "string") : []);
       if (typeof issue?.title !== "string") return;
-      dev!.write({ id: typeof issue.id === "string" ? issue.id : undefined, title: issue.title, points: strings(issue.points), shots: strings(issue.shots) });
+      return dev!.write({
+        id: typeof issue.id === "string" ? issue.id : undefined,
+        title: issue.title,
+        points: strings(issue.points),
+        shots: strings(issue.shots),
+        video: typeof issue.video === "string" ? issue.video : undefined,
+      });
     }),
   );
   ipcMain.handle("dev:discard", guard((names: unknown) => dev!.discard(Array.isArray(names) ? names.filter((s): s is string => typeof s === "string") : [])));

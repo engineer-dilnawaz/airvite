@@ -26,7 +26,7 @@ export const RELEASES: { version: string; features: Feature[] }[] = [
       {
         title: "Developer mode on laptops, for testing",
         description:
-          "As on Android: Settings → About LANDrop → Developer mode keeps the app's log, writes down crashes, and adds a floating button to report a problem point by point with a screenshot of the window. Reports go to LANDrop's public GitHub repo, so only turn it on if you're helping test.",
+          "As on Android: Settings → About LANDrop → Developer mode keeps the app's log, writes down crashes, and adds a floating button to report a problem point by point with a screenshot of the window, or a recording of it of up to a minute. Reports go to LANDrop's public GitHub repo, so only turn it on if you're helping test.",
         tryIt: "Turn on Developer mode in About LANDrop and click the floating button.",
       },
       {

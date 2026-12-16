@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 /** The website's function that commits issues to GitHub (api/devissue.js): it holds the token, so the app needs none. */
@@ -8,6 +8,10 @@ export const ISSUES_URL = process.env.LANDROP_ISSUES_URL ?? "https://landdrop.ve
 export const LOG_KEEP = 400_000;
 /** The website takes six screenshots an issue. */
 export const MAX_SHOTS = 6;
+/** A screen recording, at most: the website takes about 2 MB (video-1.mp4). */
+export const MAX_VIDEO = 1_950_000;
+/** The website's requests stop at 4.5 MB, base64 and all; an issue bigger than this can never go. */
+const MAX_BODY = 4_300_000;
 
 /** One problem written down in Developer mode, as kept on this computer. */
 export interface DevIssue {
@@ -16,6 +20,8 @@ export interface DevIssue {
   points: string[];
   /** Screenshot file names in the shots folder. */
   shots: string[];
+  /** Its screen recording's file name in the shots folder, if it has one. */
+  video?: string;
   at: number;
   uploaded: boolean;
   /** Its folder in the repo, once it's been uploaded. */
@@ -75,10 +81,10 @@ export function folderFor(issue: Pick<DevIssue, "id" | "title" | "at">): string 
 }
 
 /** What goes into the folder, base64 as the website takes it: the issue to read on GitHub, its log, and its screenshots. */
-export function issueFiles(issue: DevIssue, machine: DevMachine, log: string, shots: Buffer[]): Record<string, string> {
+export function issueFiles(issue: DevIssue, machine: DevMachine, log: string, shots: Buffer[], video?: Buffer): Record<string, string> {
   const b64 = (text: string) => Buffer.from(text, "utf8").toString("base64");
   // The Android app reads issue.json back; its "android" field is the system line on a laptop.
-  const about = { id: issue.id, title: issue.title, points: issue.points, shots: shots.length, at: issue.at, device: machine.device, android: machine.system, version: machine.version, video: 0 };
+  const about = { id: issue.id, title: issue.title, points: issue.points, shots: shots.length, at: issue.at, device: machine.device, android: machine.system, version: machine.version, video: video ? 1 : 0 };
   const stamp = new Date(issue.at).toLocaleString("en-US", { day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit" });
   const md = [
     `# ${issue.title}`,
@@ -90,11 +96,13 @@ export function issueFiles(issue: DevIssue, machine: DevMachine, log: string, sh
     "",
     ...shots.map((_, i) => `<img src="shot-${i + 1}.jpg" width="480">`),
     "",
+    ...(video ? ["[The screen recording](video-1.mp4)", ""] : []),
     "[The app's log when this was written](log.txt)",
     "",
   ].join("\n");
   const files: Record<string, string> = { "issue.md": b64(md), "issue.json": b64(JSON.stringify(about)), "log.txt": b64(log.slice(-LOG_KEEP)) };
   shots.slice(0, MAX_SHOTS).forEach((shot, i) => (files[`shot-${i + 1}.jpg`] = shot.toString("base64")));
+  if (video) files["video-1.mp4"] = video.toString("base64");
   return files;
 }
 
@@ -217,7 +225,8 @@ export function devMode({
         try {
           const shots = issue.shots.filter((s) => existsSync(shotPath(s))).map((s) => readFileSync(shotPath(s)));
           const text = existsSync(logOf(issue.id)) ? readFileSync(logOf(issue.id), "utf8") : "";
-          said = await post({ folder, message: `${issue.folder ? "Updated" : "New"} issue: ${issue.title}`.slice(0, 200), files: issueFiles(issue, machine, text, shots) });
+          const video = issue.video && existsSync(shotPath(issue.video)) ? readFileSync(shotPath(issue.video)) : undefined;
+          said = await post({ folder, message: `${issue.folder ? "Updated" : "New"} issue: ${issue.title}`.slice(0, 200), files: issueFiles(issue, machine, text, shots, video) });
         } catch (err) {
           said = `Couldn't send it: ${err instanceof Error ? err.message : String(err)}`;
         }
@@ -322,6 +331,17 @@ export function devMode({
         return undefined;
       }
     },
+    /** Keeps a screen recording (already an MP4 small enough to send) and returns its name. */
+    keepVideo(mp4: Buffer): string | undefined {
+      if (!on || mp4.length > MAX_VIDEO) return undefined;
+      const name = `${randomUUID()}.mp4`;
+      try {
+        writeFileSync(shotPath(name), mp4);
+        return name;
+      } catch {
+        return undefined;
+      }
+    },
     shot(name: string): Buffer | undefined {
       try {
         return readFileSync(shotPath(name));
@@ -331,27 +351,35 @@ export function devMode({
     },
     /** Screenshots taken for an issue that was then cancelled. */
     discard(names: string[]) {
-      for (const name of names) if (!issues.some((i) => i.shots.includes(name))) quietly(() => unlinkSync(shotPath(name)));
+      for (const name of names) if (!issues.some((i) => i.shots.includes(name) || i.video === name)) quietly(() => unlinkSync(shotPath(name)));
     },
-    /** A new issue, kept with the log as it is now; or saved changes to one, which go up again into the same folder. */
-    write({ id, title, points, shots }: { id?: string; title: string; points: string[]; shots: string[] }) {
-      if (!on) return;
-      const clean = { title: title.trim().slice(0, 200) || "Untitled", points: points.map((p) => p.trim()).filter(Boolean), shots: shots.slice(0, MAX_SHOTS) };
+    /**
+     * A new issue, kept with the log as it is now; or saved changes to one, which go up again into the same folder.
+     * Words saying why not when its pictures and recording together are more than the website takes; it isn't kept then.
+     */
+    write({ id, title, points, shots, video }: { id?: string; title: string; points: string[]; shots: string[]; video?: string }): string | undefined {
+      if (!on) return undefined;
+      const clean = { title: title.trim().slice(0, 200) || "Untitled", points: points.map((p) => p.trim()).filter(Boolean), shots: shots.slice(0, MAX_SHOTS), video };
+      // Base64 makes each file a third bigger; the log goes too, at most LOG_KEEP.
+      const size = (name: string) => (existsSync(shotPath(name)) ? statSync(shotPath(name)).size : 0);
+      const body = ([...clean.shots, ...(video ? [video] : [])].reduce((sum, name) => sum + size(name), 0) * 4) / 3 + LOG_KEEP * 1.4;
+      if (body > MAX_BODY) return video ? "Too big to send with the recording: take out a screenshot or two." : "Too big to send: take out a screenshot or two.";
       const old = id ? issues.find((i) => i.id === id) : undefined;
       if (old) {
-        api.discard(old.shots.filter((s) => !clean.shots.includes(s)));
+        api.discard([...old.shots.filter((s) => !clean.shots.includes(s)), ...(old.video && old.video !== video ? [old.video] : [])]);
         save(issues.map((i) => (i.id === id ? { ...i, ...clean, uploaded: false } : i)));
         upload();
-        return;
+        return undefined;
       }
       api.note(`issue written: ${clean.title}`);
       add({ id: randomUUID(), ...clean, at: Date.now(), uploaded: false }, log.text());
+      return undefined;
     },
     delete(id: string) {
       const issue = issues.find((i) => i.id === id);
       if (!issue) return;
       save(issues.filter((i) => i.id !== id));
-      api.discard(issue.shots);
+      api.discard([...issue.shots, ...(issue.video ? [issue.video] : [])]);
       quietly(() => unlinkSync(logOf(id)));
     },
     /** Tries what's waiting again: on a network change, a timer, or the window asking. */

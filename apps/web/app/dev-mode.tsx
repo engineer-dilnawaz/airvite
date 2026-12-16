@@ -2,9 +2,60 @@
 
 import { useEffect, useRef, useState } from "react";
 import type { DevIssue, DevShot, DevState } from "./host-update";
-import { CloseIcon, FILLED_BUTTON, ImageIcon, NewChatIcon, Sheet, TEXT_BUTTON } from "./ui";
+import { CloseIcon, FILLED_BUTTON, ImageIcon, NewChatIcon, Sheet, TEXT_BUTTON, VideoIcon } from "./ui";
 
 const MAX_SHOTS = 6;
+const VIDEO_TYPE = "video/mp4;codecs=avc1";
+/** A minute at this rate is about 1.5 MB, under the 2 MB the website takes for a recording. */
+const RECORD_SECONDS = 60;
+
+type Dev = NonNullable<NonNullable<Window["landrop"]>["dev"]>;
+
+/**
+ * Records the window as an MP4 from its own pictures, five a second, until stopped or a minute is up. The host app
+ * takes each picture, so no screen-recording permission is needed. Undefined if no picture came.
+ */
+function recordWindow(dev: Dev, onSeconds: (seconds: number) => void) {
+  let stopped = false;
+  const done = (async () => {
+    const canvas = document.createElement("canvas");
+    const parts: Blob[] = [];
+    let recorder: MediaRecorder | undefined;
+    let track: CanvasCaptureMediaStreamTrack | undefined;
+    const started = Date.now();
+    while (!stopped && Date.now() - started < RECORD_SECONDS * 1000) {
+      const at = Date.now();
+      const jpeg = await dev.frame().catch(() => undefined);
+      const bitmap = jpeg && (await createImageBitmap(new Blob([jpeg as BlobPart], { type: "image/jpeg" })).catch(() => undefined));
+      if (bitmap) {
+        if (!recorder) {
+          // The video's size is the first picture's, even for the encoder.
+          canvas.width = Math.max(2, bitmap.width & ~1);
+          canvas.height = Math.max(2, bitmap.height & ~1);
+          const stream = canvas.captureStream(0);
+          track = stream.getVideoTracks()[0] as CanvasCaptureMediaStreamTrack;
+          recorder = new MediaRecorder(stream, { mimeType: VIDEO_TYPE, videoBitsPerSecond: 200_000 });
+          recorder.ondataavailable = (e) => void (e.data.size && parts.push(e.data));
+          recorder.start(1000);
+        }
+        canvas.getContext("2d")?.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+        bitmap.close();
+        track?.requestFrame();
+      }
+      onSeconds(Math.floor((Date.now() - started) / 1000));
+      await new Promise((next) => setTimeout(next, Math.max(0, 200 - (Date.now() - at))));
+    }
+    if (!recorder) return undefined;
+    const ended = new Promise((end) => (recorder.onstop = end));
+    recorder.stop();
+    await ended;
+    return new Blob(parts, { type: "video/mp4" });
+  })().catch(() => undefined);
+  return { stop: () => void (stopped = true), done };
+}
+
+const canRecord = () => typeof MediaRecorder !== "undefined" && MediaRecorder.isTypeSupported(VIDEO_TYPE) && !!window.landrop?.dev?.frame;
+const clock = (seconds: number) => `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
 
 /** Developer mode's state from the host app, kept up to date; undefined outside the laptop's own window. */
 export function useDevMode(): DevState | undefined {
@@ -46,6 +97,9 @@ export function DevBubble() {
   const [open, setOpen] = useState(false);
   const [shot, setShot] = useState<DevShot>();
   const [editing, setEditing] = useState<DevIssue | "new">();
+  const [recording, setRecording] = useState<{ stop: () => void; seconds: number }>();
+  const [video, setVideo] = useState<DevShot>();
+  const [note, setNote] = useState<string>();
 
   useEffect(() => {
     const dev = window.landrop?.dev;
@@ -78,8 +132,30 @@ export function DevBubble() {
     setShot(taken);
     setOpen(true);
   };
+  const record = () => {
+    if (!dev) return;
+    setNote(undefined);
+    setOpen(false);
+    const recorder = recordWindow(dev, (seconds) => setRecording((now) => now && { ...now, seconds }));
+    setRecording({ stop: recorder.stop, seconds: 0 });
+    void recorder.done.then(async (blob) => {
+      const name = blob && (await dev.keepVideo(new Uint8Array(await blob.arrayBuffer())).catch(() => undefined));
+      if (blob && name) setVideo({ name, url: URL.createObjectURL(blob) });
+      else setNote(blob ? "The recording was too big to send. Try a shorter one." : "Couldn't record the window.");
+      setRecording(undefined);
+      setOpen(true);
+    });
+  };
+  const dropVideo = () => {
+    if (!video) return;
+    void dev?.discard([video.name]).catch(() => {});
+    URL.revokeObjectURL(video.url);
+    setVideo(undefined);
+  };
   const close = () => {
     if (shot) void dev?.discard([shot.name]).catch(() => {});
+    dropVideo();
+    setNote(undefined);
     setShot(undefined);
     setEditing(undefined);
     setOpen(false);
@@ -87,7 +163,17 @@ export function DevBubble() {
 
   return (
     <>
-      {!hidden && !open && (
+      {recording && (
+        <button
+          onClick={recording.stop}
+          aria-label="Stop recording"
+          className="fixed right-3 top-[38%] z-40 flex h-12 items-center gap-2 rounded-full bg-foreground px-4 text-panel transition-transform active:scale-95"
+        >
+          <span className="size-2.5 animate-pulse rounded-full bg-danger" />
+          <span className="text-[14px] font-semibold tabular-nums">Stop · {clock(recording.seconds)}</span>
+        </button>
+      )}
+      {!hidden && !open && !recording && (
         <button
           onClick={() => void capture()}
           aria-label={waiting ? `Write an issue (${waiting} waiting to send)` : "Write an issue"}
@@ -103,8 +189,10 @@ export function DevBubble() {
           <IssueEditor
             issue={editing === "new" ? undefined : editing}
             firstShot={editing === "new" ? shot : undefined}
-            onDone={(usedShot) => {
+            firstVideo={editing === "new" ? video : undefined}
+            onDone={(usedShot, usedVideo) => {
               if (usedShot) setShot(undefined);
+              if (usedVideo) setVideo(undefined);
               setEditing(undefined);
             }}
           />
@@ -126,9 +214,20 @@ export function DevBubble() {
             )}
             <div className="px-6 pb-3">
               <button onClick={() => setEditing("new")} className={`${FILLED_BUTTON} w-full`}>
-                Write an issue{shot ? " with this screenshot" : ""}
+                Write an issue{video ? " with this recording" : shot ? " with this screenshot" : ""}
               </button>
-              {shot && <img src={shot.url} alt="The window as it was" className="mt-3 max-h-40 w-full rounded-xl bg-field object-contain" />}
+              {video ? (
+                <video src={video.url} controls className="mt-3 max-h-48 w-full rounded-xl bg-field" />
+              ) : (
+                shot && <img src={shot.url} alt="The window as it was" className="mt-3 max-h-40 w-full rounded-xl bg-field object-contain" />
+              )}
+              {note && <p className="pt-2 text-[13px] text-danger">{note}</p>}
+              {canRecord() && (
+                <button onClick={record} className={`${TEXT_BUTTON} mt-1 flex w-full items-center justify-center gap-2`}>
+                  <VideoIcon size={20} />
+                  {video ? "Record again" : "Record the window (up to a minute)"}
+                </button>
+              )}
             </div>
             {state.issues.length === 0 ? (
               <p className="px-6 py-4 text-center text-[14px] text-muted">No issues yet. Crashes are written down here on their own.</p>
@@ -143,6 +242,7 @@ export function DevBubble() {
                         <span className="flex flex-wrap items-center gap-2 text-[12.5px] text-muted">
                           <span>{day(issue.at)}</span>
                           {issue.shots.length > 0 && <span>· {issue.shots.length === 1 ? "1 screenshot" : `${issue.shots.length} screenshots`}</span>}
+                          {issue.video && <span>· recording</span>}
                           <span className={status.done ? "rounded-full bg-chip-on px-2 py-0.5 font-medium text-chip-on-ink" : ""}>· {status.text}</span>
                         </span>
                       </button>
@@ -158,11 +258,13 @@ export function DevBubble() {
 }
 
 /** Writing an issue, or changing one: a title, what happened line by line, and screenshots. Save sends it. */
-function IssueEditor({ issue, firstShot, onDone }: { issue?: DevIssue; firstShot?: DevShot; onDone: (usedShot: boolean) => void }) {
+function IssueEditor({ issue, firstShot, firstVideo, onDone }: { issue?: DevIssue; firstShot?: DevShot; firstVideo?: DevShot; onDone: (usedShot: boolean, usedVideo: boolean) => void }) {
   const dev = window.landrop?.dev;
   const [title, setTitle] = useState(issue?.title ?? "");
   const [points, setPoints] = useState(issue?.points.join("\n") ?? "");
   const [shots, setShots] = useState<DevShot[]>(issue ? issue.shots.map((name) => ({ name, url: "" })) : firstShot ? [firstShot] : []);
+  const [video, setVideo] = useState<DevShot | undefined>(issue?.video ? { name: issue.video, url: "" } : firstVideo);
+  const [problem, setProblem] = useState<string>();
   const [adding, setAdding] = useState(false);
   /** Pictures added while this was open: dropped again if it's cancelled. */
   const added = useRef<string[]>([]);
@@ -178,7 +280,20 @@ function IssueEditor({ issue, firstShot, onDone }: { issue?: DevIssue; firstShot
         .then((url) => live && url && setShots((list) => list.map((s) => (s.name === name ? { name, url } : s))))
         .catch(() => {});
     }
-    return () => void (live = false);
+    let url = "";
+    if (issue.video)
+      void dev
+        .video(issue.video)
+        .then((bytes) => {
+          if (!live || !bytes) return;
+          url = URL.createObjectURL(new Blob([bytes as BlobPart], { type: "video/mp4" }));
+          setVideo((v) => v && { ...v, url });
+        })
+        .catch(() => {});
+    return () => {
+      live = false;
+      if (url) URL.revokeObjectURL(url);
+    };
   }, [issue, dev]);
 
   const attach = async (files: FileList | null) => {
@@ -194,18 +309,19 @@ function IssueEditor({ issue, firstShot, onDone }: { issue?: DevIssue; firstShot
     setAdding(false);
   };
   const keptNames = shots.map((s) => s.name);
-  const save = () => {
-    void dev?.save({ id: issue?.id, title, points: points.split("\n"), shots: keptNames }).catch(() => {});
-    onDone(!!firstShot && keptNames.includes(firstShot.name));
+  const save = async () => {
+    const said = await dev?.save({ id: issue?.id, title, points: points.split("\n"), shots: keptNames, video: video?.name }).catch(() => undefined);
+    if (said) return setProblem(said);
+    onDone(!!firstShot && keptNames.includes(firstShot.name), !!firstVideo && video?.name === firstVideo.name);
   };
   const cancel = () => {
     void dev?.discard(added.current).catch(() => {});
-    onDone(false);
+    onDone(false, false);
   };
   const remove = () => {
     if (!issue) return;
     void dev?.remove(issue.id).catch(() => {});
-    onDone(false);
+    onDone(false, false);
   };
 
   return (
@@ -246,6 +362,18 @@ function IssueEditor({ issue, firstShot, onDone }: { issue?: DevIssue; firstShot
             ))}
           </div>
         )}
+        {video && (
+          <div className="relative mt-3 overflow-hidden rounded-xl bg-field">
+            {video.url && <video src={video.url} controls aria-label="Screen recording" className="max-h-48 w-full" />}
+            <button
+              onClick={() => setVideo(undefined)}
+              aria-label="Remove the screen recording"
+              className="absolute right-1 top-1 flex size-7 items-center justify-center rounded-full bg-foreground text-panel"
+            >
+              <CloseIcon size={16} />
+            </button>
+          </div>
+        )}
         {shots.length < MAX_SHOTS && (
           <button onClick={() => picker.current?.click()} disabled={adding} className={`${TEXT_BUTTON} mt-2 flex items-center gap-2 !px-0`}>
             <ImageIcon size={20} />
@@ -255,7 +383,8 @@ function IssueEditor({ issue, firstShot, onDone }: { issue?: DevIssue; firstShot
         <input ref={picker} type="file" accept="image/*" multiple hidden onChange={(e) => void attach(e.target.files).then(() => (e.target.value = ""))} />
       </div>
       <div className="mt-4 flex flex-col gap-1 px-6">
-        <button onClick={save} disabled={!title.trim() || adding} className={`${FILLED_BUTTON} w-full`}>
+        {problem && <p className="pb-1 text-[13px] text-danger">{problem}</p>}
+        <button onClick={() => void save()} disabled={!title.trim() || adding} className={`${FILLED_BUTTON} w-full`}>
           {issue ? "Save" : "Save and send"}
         </button>
         <button onClick={cancel} className={`${TEXT_BUTTON} w-full`}>
