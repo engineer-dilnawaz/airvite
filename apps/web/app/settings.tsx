@@ -110,7 +110,7 @@ const THEMES = [
 const useTheme = () => useSyncExternalStore(subscribe, readTheme, (): Theme => "system");
 
 /** WhatsApp-style settings, shown in the list column. Sections get added here as features land. */
-export type SettingsPage = "profile" | "appearance" | "chats" | "notifications" | "storage" | "peers" | "feedback" | "about";
+export type SettingsPage = "profile" | "appearance" | "chats" | "notifications" | "storage" | "peers" | "feedback" | "developer" | "about";
 
 const PAGES: { id: SettingsPage; label: string; hint: string; icon: ReactNode }[] = [
   { id: "profile", label: "Profile", hint: "Your name and avatar", icon: <PeopleIcon /> },
@@ -120,11 +120,14 @@ const PAGES: { id: SettingsPage; label: string; hint: string; icon: ReactNode }[
   { id: "storage", label: "Storage", hint: "What LANDrop keeps, and freeing up space", icon: <StorageIcon /> },
   { id: "peers", label: "Diagnostics", hint: "Other LANDrops this computer knows, and how it reaches them", icon: <WifiIcon /> },
   { id: "feedback", label: "Send feedback", hint: "Report a problem or suggest an idea", icon: <NewChatIcon /> },
+  { id: "developer", label: "Developer mode", hint: "For testing: the log, crashes and issues", icon: <NewChatIcon /> },
   { id: "about", label: "About LANDrop", hint: "Version, what's new and updates", icon: <InfoIcon size={24} /> },
 ];
 
 /** Pop-up alerts come from the host app, so only its own window has that page. */
 const inHostApp = () => typeof window !== "undefined" && !!window.landrop?.notifications;
+/** Developer mode lives in the laptop's own app, as a page of its own like on Android. */
+const inHostDev = () => typeof window !== "undefined" && !!window.landrop?.dev;
 
 /** The list of settings on the left: your profile, then each group of options. The details open beside it. */
 export function Settings({
@@ -177,7 +180,7 @@ export function Settings({
           </span>
         </button>
         <div className="pt-1">
-          {PAGES.filter((p) => p.id !== "profile" && (p.id !== "notifications" || inHostApp()) && (p.id !== "peers" || isHost)).map((p) => row(p.id, p.label, p.hint, p.icon))}
+          {PAGES.filter((p) => p.id !== "profile" && (p.id !== "notifications" || inHostApp()) && (p.id !== "peers" || isHost) && (p.id !== "developer" || inHostDev())).map((p) => row(p.id, p.label, p.hint, p.icon))}
           {app.kind !== "none" && (
             <button onClick={app.install} className="flex w-full items-center gap-4 px-5 py-3 text-left hover:bg-hover">
               <span className="flex size-10 shrink-0 items-center justify-center text-muted">
@@ -263,6 +266,7 @@ export function SettingsDetail({
           {page === "storage" && <StoragePage {...storage} />}
           {page === "peers" && peers && <PeerDiagnostics {...peers} />}
           {page === "feedback" && <FeedbackPage onSend={onFeedback} />}
+          {page === "developer" && <DevModeSetting />}
           {page === "about" && <AboutPage onHostVersion={onHostVersion} />}
         </div>
       </div>
@@ -1373,7 +1377,6 @@ function AboutPage({ onHostVersion }: { onHostVersion: () => Promise<string | un
           </UpdateRow>
         )}
       </div>
-      <DevModeSetting />
       {update && auto !== undefined && (
         <div className="px-1">
           <SwitchRow
@@ -1399,7 +1402,7 @@ function DevModeSetting() {
   const [on, setOn] = useState<boolean>();
   if (!dev || !state) return null;
   return (
-    <div className="px-1">
+    <div className="px-5 pb-8 pt-2 md:px-8">
       <SwitchRow
         label="Developer mode"
         hint="For testing: keeps this app's log, writes crashes down, and adds a button to send issues with screenshots and the log to LANDrop's developer. Off deletes what it kept here."
