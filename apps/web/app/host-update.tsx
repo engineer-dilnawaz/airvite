@@ -67,9 +67,9 @@ declare global {
         clear(): Promise<void>;
         onState(listener: (state: CopiedHistory) => void): () => void;
       };
-      /** The Wi-Fi's name, on a Mac: `ask` asks macOS for Location first (once); "" when it's hidden. */
+      /** The Wi-Fi's name, on a Mac; "" while macOS hides it (no Location access), undefined where it can't be read. */
       wifi?: {
-        name(ask: boolean): Promise<string | undefined>;
+        name(): Promise<string | undefined>;
         openSettings(): Promise<void>;
       };
       /** What the host app keeps besides the chats: its clipboard history and its cache. */

@@ -295,14 +295,16 @@ async function start() {
     if (fromChat(event)) copied.clear();
   });
   // Settings → Storage: what this app keeps besides the chats, which the host measures itself.
-  // The Wi-Fi's name: "" while macOS hides it, undefined where it can't be read at all. Asking waits for the answer.
-  ipcMain.handle("wifi:name", (event, ask: unknown) =>
-    !fromChat(event) || !MAC || !existsSync(WIFI_HELPER)
-      ? undefined
-      : new Promise<string>((done) =>
-          execFile(WIFI_HELPER, ask === true ? ["ask"] : [], { timeout: ask === true ? 130_000 : 5_000 }, (err, out) => done(err ? "" : String(out).trim())),
-        ),
-  );
+  // The Wi-Fi's name: "" while macOS hides it, undefined where it can't be read at all. Only reads: the window asks
+  // for Location itself, as macOS asks only for an app. One read at a time, however often the window asks.
+  let readingWifi: Promise<string> | undefined;
+  ipcMain.handle("wifi:name", (event) => {
+    if (!fromChat(event) || !MAC || !existsSync(WIFI_HELPER)) return undefined;
+    readingWifi ??= new Promise<string>((done) => execFile(WIFI_HELPER, [], { timeout: 5_000 }, (err, out) => done(err ? "" : String(out).trim()))).finally(
+      () => (readingWifi = undefined),
+    );
+    return readingWifi;
+  });
   ipcMain.handle("wifi:settings", (event) => {
     if (fromChat(event) && MAC) void shell.openExternal("x-apple.systempreferences:com.apple.preference.security?Privacy_LocationServices");
   });

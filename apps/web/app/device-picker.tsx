@@ -679,12 +679,12 @@ function NameDeviceSheet({ device, onSave, onClose }: { device: NetworkDevice; o
 function WifiTitle() {
   const wifi = typeof window === "undefined" ? undefined : window.landrop?.wifi;
   const [name, setName] = useState<string | undefined>();
-  const [state, setState] = useState<"reading" | "hidden" | "asked">("reading");
+  const [state, setState] = useState<"reading" | "hidden" | "asking" | "asked">("reading");
   useEffect(() => {
     if (!wifi) return;
     let live = true;
     // Undefined: no way to read it here (Windows, or no helper), so the title stays Devices.
-    const read = () => void wifi.name(false).then((n) => live && (n ? setName(n) : n === "" && setState((s) => (s === "reading" ? "hidden" : s))));
+    const read = () => void wifi.name().then((n) => live && (n ? setName(n) : n === "" && setState((s) => (s === "reading" ? "hidden" : s))));
     read();
     // Another Wi-Fi, or Location allowed in System Settings meanwhile: seen when the window is next looked at.
     window.addEventListener("focus", read);
@@ -702,11 +702,15 @@ function WifiTitle() {
         <p className="truncate text-[13px] text-muted">Pick one to start a private chat</p>
       </>
     );
-  const ask = async () => {
+  const ask = () => {
+    if (state === "asking") return;
     if (state === "asked") return void wifi.openSettings();
-    const n = await wifi.name(true);
-    if (n) setName(n);
-    else setState("asked");
+    setState("asking");
+    // macOS asks for Location only for an app, so LANDrop's own window asks; whatever position comes back is
+    // thrown away. Once allowed (or turned down), the helper reads the name, or still can't.
+    const then = () => void wifi.name().then((n) => (n ? setName(n) : setState("asked")));
+    if (!navigator.geolocation) return then();
+    navigator.geolocation.getCurrentPosition(then, then, { timeout: 120_000, maximumAge: Infinity });
   };
   return (
     <button type="button" onClick={name ? undefined : ask} className={`flex min-w-0 max-w-full items-center gap-2 text-left ${name ? "cursor-default" : ""}`}>
@@ -718,7 +722,13 @@ function WifiTitle() {
           {name ?? "Wi-Fi"}
         </h1>
         <span className={`block truncate text-[13px] ${name ? "text-muted" : "font-semibold text-chip-on-ink"}`}>
-          {name ? "Pick one to start a private chat" : state === "asked" ? "Allow Location for LANDrop in System Settings" : "Click to show its name"}
+          {name
+            ? "Pick one to start a private chat"
+            : state === "asked"
+              ? "Allow Location for LANDrop in System Settings"
+              : state === "asking"
+                ? "Waiting for macOS…"
+                : "Click to show its name"}
         </span>
       </span>
     </button>
