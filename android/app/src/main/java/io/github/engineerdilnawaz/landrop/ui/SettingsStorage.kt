@@ -32,6 +32,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -49,14 +50,16 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** The bar's parts, as the laptops' Settings → Storage colours them. Only fills: every word stays in the page's own ink. */
-private val PARTS: List<Triple<String, Color?, (StorageUse) -> Long>> = listOf(
-    Triple("Photos & videos", null, StorageUse::photosVideos),
-    Triple("Documents & other files", Color(0xFF6366F1), StorageUse::documents),
-    Triple("Chats", Color(0xFFF59E0B), StorageUse::chats),
-    Triple("Clipboard", Color(0xFFEC4899), StorageUse::clipboard),
-    Triple("Profile photos", Color(0xFF14B8A6), StorageUse::profilePhotos),
-    Triple("Cache", Color(0xFF94A3B8), StorageUse::cache),
+/** The bar's parts, as the laptops' Settings → Storage colours them, each with its icon. Only fills: every word stays in the page's own ink. */
+private class Part(val label: String, val color: Color?, val icon: @Composable () -> ImageVector, val size: (StorageUse) -> Long)
+
+private val PARTS: List<Part> = listOf(
+    Part("Photos & videos", null, { Ico.Gallery }, StorageUse::photosVideos),
+    Part("Documents & other files", Color(0xFF6366F1), { Ico.Document }, StorageUse::documents),
+    Part("Chats", Color(0xFFF59E0B), { Ico.Chats }, StorageUse::chats),
+    Part("Clipboard", Color(0xFFEC4899), { Ico.Clipboard }, StorageUse::clipboard),
+    Part("Profile photos", Color(0xFF14B8A6), { Ico.User }, StorageUse::profilePhotos),
+    Part("Cache", Color(0xFF94A3B8), { Ico.Storage }, StorageUse::cache),
 )
 
 /** One confirm: what it says will happen, and doing it. */
@@ -96,37 +99,58 @@ fun StoragePage(node: Node, go: Go) {
         return
     }
 
-    Column(Modifier.padding(horizontal = 24.dp, vertical = 8.dp)) {
-        Text(bytes(u.total), fontSize = 28.sp, fontWeight = FontWeight.SemiBold, color = colors.foreground)
-        Text("used by LANDrop on this phone", fontSize = 13.sp, color = colors.muted)
-        Spacer(Modifier.height(16.dp))
-        Row(Modifier.fillMaxWidth().height(12.dp).clip(CircleShape).background(colors.field)) {
-            for ((_, color, size) in PARTS) {
-                val share = if (u.total > 0) size(u).toFloat() / u.total else 0f
-                if (share > 0f) Box(Modifier.weight(share).fillMaxHeight().background(color ?: colors.accentFill))
+    // The total on top, with a bar of what makes it up: rounded parts with small gaps, the smallest still a sliver.
+    Card(Modifier.padding(top = 4.dp)) {
+        Column(Modifier.padding(20.dp)) {
+            Text("On this phone", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = colors.muted)
+            Spacer(Modifier.height(4.dp))
+            Text(bytes(u.total), fontSize = 34.sp, fontWeight = FontWeight.SemiBold, color = colors.foreground)
+            Text("used by LANDrop", fontSize = 14.sp, color = colors.muted)
+            Spacer(Modifier.height(18.dp))
+            Row(Modifier.fillMaxWidth().height(12.dp), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                val shown = PARTS.filter { it.size(u) > 0 }
+                if (shown.isEmpty()) Box(Modifier.weight(1f).fillMaxHeight().clip(Pill).background(colors.field))
+                for (part in shown) {
+                    val share = (part.size(u).toFloat() / u.total).coerceAtLeast(0.02f)
+                    Box(Modifier.weight(share).fillMaxHeight().clip(Pill).background(part.color ?: colors.accentFill))
+                }
             }
         }
-        Spacer(Modifier.height(16.dp))
-        for ((label, color, size) in PARTS) {
-            Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(10.dp).clip(CircleShape).background(color ?: colors.accentFill))
+    }
+
+    GroupLabel("What's using it")
+    Card {
+        PARTS.forEachIndexed { i, part ->
+            if (i > 0) InfoDivider()
+            val size = part.size(u)
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                TileIcon(part.icon(), part.color ?: colors.accentFill)
+                Spacer(Modifier.width(14.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(part.label, fontSize = 15.sp, color = colors.foreground, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(if (size > 0 && u.total > 0) "${share(size, u.total)} of the total" else "Nothing yet", fontSize = 13.sp, color = colors.muted)
+                }
                 Spacer(Modifier.width(12.dp))
-                Text(label, Modifier.weight(1f), fontSize = 14.sp, color = colors.foreground)
-                Text(bytes(size(u)), fontSize = 14.sp, color = colors.muted)
+                Text(bytes(size), fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = if (size > 0) colors.foreground else colors.muted)
             }
         }
     }
 
-    GroupLabel("Chats", Modifier.padding(top = 4.dp))
-    if (u.byChat.isEmpty()) {
-        Text("No files are kept on this phone.", Modifier.padding(horizontal = 24.dp), fontSize = 14.sp, color = colors.muted)
-    }
-    for ((chatId, files, size) in u.byChat) {
-        StorageRow(chatTitle(node, chatId), if (files == 1) "1 file" else "$files files", size) { openChat = chatId }
+    // Chats with files kept here, biggest first, each with a small bar against the biggest; tap one to pick what to remove.
+    GroupLabel("Chats")
+    Card {
+        if (u.byChat.isEmpty()) {
+            Text("No files are kept on this phone.", Modifier.padding(18.dp), fontSize = 14.sp, color = colors.muted)
+        }
+        val biggest = u.byChat.maxOfOrNull { it.third } ?: 0L
+        u.byChat.forEachIndexed { i, (chatId, files, size) ->
+            if (i > 0) InfoDivider()
+            ChatStorageRow(node, chatId, if (files == 1) "1 file" else "$files files", size, if (biggest > 0) size.toFloat() / biggest else 0f) { openChat = chatId }
+        }
     }
 
-    GroupLabel("Free up space", Modifier.padding(top = 4.dp))
-    StorageRow("Clear cache", "Safe: nothing is lost, pictures just load a little slower once", u.cache, enabled = u.cache > 0) {
+    GroupLabel("Free up space")
+    FreeCard(Ico.Refresh, Color(0xFF475569), "Clear cache", "Safe: nothing is lost, pictures just load a little slower once", u.cache, enabled = u.cache > 0) {
         ask = StorageAsk("Clear cache?", "This frees ${bytes(u.cache)}. Nothing is lost: chats and files stay.", "Clear cache") {
             clearCache(context)
             toaster.show("Freed ${bytes(u.cache)}")
@@ -134,7 +158,8 @@ fun StoragePage(node: Node, go: Go) {
         }
     }
     for ((days, files, size) in u.olderThan) {
-        StorageRow(
+        FreeCard(
+            Ico.Trash, Color(0xFFDC2626),
             "Delete files older than $days days",
             if (files == 0) "None that old" else "${if (files == 1) "1 file" else "$files files"}, from this phone",
             size, enabled = files > 0,
@@ -146,7 +171,7 @@ fun StoragePage(node: Node, go: Go) {
             ) { freed(withContext(Dispatchers.IO) { node.store.removeFiles(node.store.storedOlderThan(days)) }) }
         }
     }
-    StorageRow("Clipboard history", "Clear it in Clipboard settings", u.clipboard) { go.back(); go.tab(Tab.Clipboard) }
+    FreeCard(Ico.Clipboard, Color(0xFFEC4899), "Clipboard history", "Clear it in Clipboard settings", u.clipboard, opens = true) { go.back(); go.tab(Tab.Clipboard) }
     Spacer(Modifier.height(12.dp))
 
     ask?.let { a ->
@@ -263,17 +288,69 @@ private fun chatTitle(node: Node, chatId: String): String =
     if (chatId == LOUNGE_CHAT_ID) LOUNGE_NAME
     else node.store.byId(chatId.removePrefix("pair:"))?.name ?: node.paired.guest(chatId)?.name ?: node.store.group(chatId)?.name ?: "Chat"
 
+/** "42%", or "<1%" for a sliver. */
+private fun share(part: Long, total: Long): String {
+    val pct = part * 100.0 / total
+    return if (pct < 1) "<1%" else "${pct.toInt()}%"
+}
+
+/** A chat with files kept here: its face, name and how many, its size, and a small bar of its share against the biggest. */
 @Composable
-private fun StorageRow(title: String, hint: String, size: Long, enabled: Boolean = true, onClick: () -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().alpha(if (enabled) 1f else 0.5f).clickable(enabled = enabled, onClick = onClick).padding(horizontal = 24.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(Modifier.weight(1f)) {
-            Text(title, fontSize = 15.sp, color = colors.foreground, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(hint, fontSize = 13.sp, color = colors.muted)
+private fun ChatStorageRow(node: Node, chatId: String, hint: String, size: Long, fraction: Float, onClick: () -> Unit) {
+    val title = remember(chatId) { chatTitle(node, chatId) }
+    val group = remember(chatId) { node.store.group(chatId) }
+    Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        when {
+            chatId == LOUNGE_CHAT_ID -> LoungeMark(44.dp)
+            group != null -> GroupIconArt(group.icon, Modifier.size(44.dp))
+            else -> chatId.removePrefix("pair:").let { id -> Avatar(title, node.paired.guest(chatId)?.id ?: id, 44.dp, deviceId = id) }
         }
-        Spacer(Modifier.width(12.dp))
-        Text(bytes(size), fontSize = 14.sp, color = colors.muted)
+        Spacer(Modifier.width(14.dp))
+        Column(Modifier.weight(1f)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(title, Modifier.weight(1f), fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = colors.foreground, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Spacer(Modifier.width(8.dp))
+                Text(bytes(size), fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = colors.foreground)
+            }
+            Text(hint, fontSize = 13.sp, color = colors.muted)
+            Spacer(Modifier.height(8.dp))
+            Box(Modifier.fillMaxWidth().height(4.dp).clip(Pill).background(colors.field)) {
+                Box(Modifier.fillMaxWidth(fraction.coerceIn(0.03f, 1f)).fillMaxHeight().clip(Pill).background(colors.accentFill))
+            }
+        }
+        Spacer(Modifier.width(10.dp))
+        Icon(Ico.ArrowRight, null, Modifier.size(18.dp), tint = colors.muted)
+    }
+}
+
+/**
+ * One way to free space, as its own card: what it does, and what it would free in a pill on the right (the size alone
+ * for one that only leads elsewhere). Dimmed when there's nothing to free.
+ */
+@Composable
+private fun FreeCard(icon: ImageVector, tint: Color, title: String, hint: String, size: Long, enabled: Boolean = true, opens: Boolean = false, onClick: () -> Unit) {
+    Card {
+        Row(
+            Modifier.fillMaxWidth().alpha(if (enabled) 1f else 0.5f).clickable(enabled = enabled, onClick = onClick).padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            TileIcon(icon, tint)
+            Spacer(Modifier.width(14.dp))
+            Column(Modifier.weight(1f)) {
+                Text(title, fontSize = 15.5.sp, fontWeight = FontWeight.SemiBold, color = colors.foreground)
+                Text(hint, fontSize = 13.5.sp, lineHeight = 19.sp, color = colors.muted)
+            }
+            Spacer(Modifier.width(12.dp))
+            if (opens) {
+                Text(bytes(size), fontSize = 14.sp, color = colors.muted)
+                Spacer(Modifier.width(6.dp))
+                Icon(Ico.ArrowRight, null, Modifier.size(18.dp), tint = colors.muted)
+            } else if (enabled) {
+                Text(
+                    "Frees ${bytes(size)}", Modifier.clip(Pill).background(colors.chipOn).padding(horizontal = 12.dp, vertical = 6.dp),
+                    fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = colors.chipOnInk, maxLines = 1,
+                )
+            } else Text(bytes(size), fontSize = 14.sp, color = colors.muted)
+        }
     }
 }
