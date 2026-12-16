@@ -2,6 +2,8 @@ package io.github.engineerdilnawaz.landrop.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -171,9 +173,9 @@ private fun ChatFilesToFree(node: Node, chatId: String, title: String, onBack: (
     val list = files.orEmpty()
     val chosen = list.filter { it.messageId in picked }
     val size = chosen.sumOf { it.size }
-    Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 12.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        Icon(Ico.Back, "Back to storage", Modifier.size(40.dp).clip(CircleShape).clickable(onClick = onBack).padding(8.dp), tint = colors.foreground)
-        Text(title, Modifier.weight(1f).padding(start = 4.dp), fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = colors.foreground, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    // The page's own header already has the back arrow: this row just names the chat (a second arrow was one too many).
+    Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 12.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(title, Modifier.weight(1f), fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = colors.foreground, maxLines = 1, overflow = TextOverflow.Ellipsis)
         if (list.isNotEmpty()) {
             val all = chosen.size == list.size
             TextAction(if (all) "Select none" else "Select all") { picked = if (all) emptySet() else list.map { it.messageId }.toSet() }
@@ -181,19 +183,45 @@ private fun ChatFilesToFree(node: Node, chatId: String, title: String, onBack: (
     }
     if (files == null) Text("Loading files…", Modifier.padding(20.dp), fontSize = 14.sp, color = colors.muted)
     else if (list.isEmpty()) Text("No files are kept on this phone for this chat.", Modifier.padding(20.dp), fontSize = 14.sp, color = colors.muted)
-    for (f in list) {
+    fun toggle(id: String) { picked = if (id in picked) picked - id else picked + id }
+    // Photos and videos as pictures, three across, so you can see what you're removing; a tick on the picked ones.
+    val media = list.filter { it.mimeType.startsWith("image/") || it.mimeType.startsWith("video/") }
+    for (row in media.chunked(3)) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            for (f in row) {
+                val on = f.messageId in picked
+                Box(Modifier.weight(1f).aspectRatio(1f).clip(Squircle(12.dp)).clickable { toggle(f.messageId) }) {
+                    Picture(f.messageId.hashCode(), null, Modifier.matchParentSize(), shape = Squircle(12.dp), uri = android.net.Uri.fromFile(node.store.file(f.messageId)).toString())
+                    if (f.mimeType.startsWith("video/")) Icon(Ico.PlayBold, null, Modifier.align(Alignment.Center).size(28.dp), tint = Color.White)
+                    if (on) Box(Modifier.matchParentSize().background(Color.Black.copy(alpha = 0.35f)))
+                    Box(
+                        Modifier.align(Alignment.TopEnd).padding(6.dp).size(24.dp).clip(CircleShape)
+                            .background(if (on) colors.accentFill else Color.Black.copy(alpha = 0.3f)),
+                        contentAlignment = Alignment.Center,
+                    ) { if (on) Icon(Ico.Tick, null, Modifier.size(16.dp), tint = Color.White) }
+                    Text(bytes(f.size), Modifier.align(Alignment.BottomStart).padding(6.dp).clip(Pill).background(Color.Black.copy(alpha = 0.5f)).padding(horizontal = 7.dp, vertical = 2.dp), fontSize = 11.sp, color = Color.White)
+                }
+            }
+            repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
+        }
+    }
+    // Other files as rows: their type in its colour, name, day and size.
+    for (f in list - media.toSet()) {
         val on = f.messageId in picked
+        val ext = f.name.substringAfterLast('.', "").uppercase().take(4).ifEmpty { "FILE" }
         Row(
-            Modifier.fillMaxWidth().clickable { picked = if (on) picked - f.messageId else picked + f.messageId }.padding(horizontal = 12.dp, vertical = 4.dp),
+            Modifier.fillMaxWidth().clickable { toggle(f.messageId) }.padding(horizontal = 20.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Checkbox(on, { picked = if (on) picked - f.messageId else picked + f.messageId }, colors = CheckboxDefaults.colors(checkedColor = colors.accentFill, uncheckedColor = colors.muted))
+            Box(Modifier.size(40.dp).clip(Squircle(10.dp)).background(extColour(ext)), contentAlignment = Alignment.Center) {
+                Text(ext, fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color.White)
+            }
+            Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 Text(f.name, fontSize = 15.sp, color = colors.foreground, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(chatDay(f.createdAt), fontSize = 13.sp, color = colors.muted)
+                Text("${chatDay(f.createdAt)} · ${bytes(f.size)}", fontSize = 13.sp, color = colors.muted)
             }
-            Spacer(Modifier.width(8.dp))
-            Text(bytes(f.size), fontSize = 14.sp, color = colors.muted)
+            Checkbox(on, { toggle(f.messageId) }, colors = CheckboxDefaults.colors(checkedColor = colors.accentFill, uncheckedColor = colors.muted))
         }
     }
     if (chosen.isNotEmpty()) {
