@@ -45,6 +45,13 @@ const val REMOTE = "repo:"
 private const val ISSUES_URL = "https://landdrop.vercel.app/api/devissue"
 /** How much log each issue keeps: the end of it, where the trouble is. */
 private const val LOG_KEEP = 400_000
+/**
+ * What one issue's files may add up to. The website takes 4.5 MB a request and each file goes as base64, a third
+ * bigger, so this leaves room for that and the log.
+ */
+private const val ISSUE_MAX_BYTES = 3_200_000L
+/** A screen recording's most, after it's shrunk. The website takes a little more, for base64. */
+const val VIDEO_MAX_BYTES = 2_000_000L
 
 /** One problem written down in Developer mode: a title, what happened point by point, screenshots and the log then. */
 @Serializable
@@ -59,6 +66,8 @@ data class DevIssue(
     val status: String? = null,
     val fixedIn: String? = null,
     val fixNote: String? = null,
+    /** Its screen recording, if it has one: a file on this phone, or a [REMOTE] path in the repo. */
+    val video: String? = null,
 )
 
 /**
@@ -77,7 +86,11 @@ fun fixLabel(status: String?, fixedIn: String?): String? = when (status) {
 
 /** What each issue's folder says about it, so any phone reading the repo can list it. */
 @Serializable
-private data class DevIssueFile(val id: String, val title: String, val points: List<String>, val shots: Int, val at: Long, val device: String, val android: String, val version: String)
+private data class DevIssueFile(
+    val id: String, val title: String, val points: List<String>, val shots: Int, val at: Long, val device: String, val android: String, val version: String,
+    /** The screen recording's size in bytes, 0 when there's none. */
+    val video: Long = 0,
+)
 
 /**
  * Developer mode, for testing on a real phone: while it's on, this app's own log is kept in a file (with notes of every
@@ -109,6 +122,7 @@ object DevLog {
 
     private val issuesFile get() = File(dir, "issues.json")
     fun shot(name: String) = File(dir, "shots/$name")
+    fun video(name: String) = File(dir, "videos/$name")
     private fun logOf(id: String) = File(dir, "logs/$id.log")
 
     @Synchronized
@@ -233,11 +247,11 @@ object DevLog {
     }
 
     /** A new issue, kept with the log as it is now. */
-    fun write(title: String, points: List<String>, shots: List<String>) {
+    fun write(title: String, points: List<String>, shots: List<String>, video: String?) {
         val id = UUID.randomUUID().toString()
         Log.i(TAG, "issue written: $title")
         logOf(id).writeText(logNow())
-        add(DevIssue(id, title, points, shots, System.currentTimeMillis()))
+        add(DevIssue(id, title, points, shots, System.currentTimeMillis(), video = video))
         uploadPending()
     }
 
@@ -251,6 +265,7 @@ object DevLog {
 
     fun delete(issue: DevIssue) {
         issue.shots.forEach { shot(it).delete() }
+        issue.video?.let { video(it).delete() }
         logOf(issue.id).delete()
         save(_issues.value.filter { it.id != issue.id })
     }
@@ -276,6 +291,13 @@ object DevLog {
     fun keepShot(context: Context, uri: android.net.Uri): String? = runCatching {
         context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it) }?.let { keepShot(it) }
     }.getOrNull()
+
+    /**
+     * How many more bytes these screenshots and recording leave for the issue, with its log counted at its most;
+     * below 0 it's too big for the website to take.
+     */
+    fun room(shots: List<String>, video: String?): Long =
+        ISSUE_MAX_BYTES - LOG_KEEP - shots.sumOf { shot(it).length() } - (video?.let { video(it).length() } ?: 0L)
 
     /** Uploads every issue not in GitHub yet, one at a time; one that can't go waits for the next save or network. */
     fun uploadPending() {
@@ -308,7 +330,11 @@ object DevLog {
     /** What goes into the folder: the issue to read on GitHub, its log, and its screenshots. */
     private fun files(issue: DevIssue): Map<String, ByteArray> {
         val shots = issue.shots.filter { shot(it).exists() }
-        val about = DevIssueFile(issue.id, issue.title, issue.points, shots.size, issue.at, "${Build.MANUFACTURER} ${Build.MODEL}", Build.VERSION.RELEASE, BuildConfig.VERSION_NAME)
+        val recording = issue.video?.let { video(it) }?.takeIf { it.exists() }
+        val about = DevIssueFile(
+            issue.id, issue.title, issue.points, shots.size, issue.at, "${Build.MANUFACTURER} ${Build.MODEL}", Build.VERSION.RELEASE, BuildConfig.VERSION_NAME,
+            video = recording?.length() ?: 0,
+        )
         val stamp = java.text.SimpleDateFormat("d MMM yyyy, h:mm a", java.util.Locale.US).format(java.util.Date(issue.at))
         val md = buildString {
             appendLine("# ${issue.title}")
@@ -320,6 +346,10 @@ object DevLog {
             appendLine()
             shots.indices.forEach { appendLine("<img src=\"shot-${it + 1}.jpg\" width=\"280\">") }
             appendLine()
+            if (recording != null) {
+                appendLine("[Screen recording](video-1.mp4)")
+                appendLine()
+            }
             appendLine("[The app's log when this was written](log.txt)")
         }
         return buildMap {
@@ -327,6 +357,7 @@ object DevLog {
             put("issue.json", wire.encodeToString(DevIssueFile.serializer(), about).encodeToByteArray())
             put("log.txt", (logOf(issue.id).takeIf { it.exists() }?.readText().orEmpty()).encodeToByteArray())
             shots.forEachIndexed { i, name -> put("shot-${i + 1}.jpg", shot(name).readBytes()) }
+            recording?.let { put("video-1.mp4", it.readBytes()) }
         }
     }
 
@@ -346,6 +377,7 @@ object DevLog {
                 DevIssue(
                     f.id, f.title, f.points, (1..f.shots).map { "$REMOTE$folder/shot-$it.jpg" }, f.at, uploaded = true, folder = folder, device = f.device,
                     status = text("status"), fixedIn = text("fixedIn"), fixNote = text("fixNote"),
+                    video = if (f.video > 0) "$REMOTE$folder/video-1.mp4" else null,
                 )
             }.sortedByDescending { it.at }
         }.onFailure { Log.i(TAG, "couldn't read the issues: ${it.message}") }
@@ -357,15 +389,21 @@ object DevLog {
             put("folder", folder)
             put("message", message)
             put("files", buildJsonObject { files.forEach { (name, bytes) -> put(name, Base64.encodeToString(bytes, Base64.NO_WRAP)) } })
-        }
+        }.toString()
+        // Over what the website takes it would only be turned away, again and again.
+        if (body.length > 4_400_000) return "This issue is too big to send. Edit it and take out a screenshot or the screen recording."
         val res = Net.client.post(ISSUES_URL) {
             timeout { requestTimeoutMillis = 90_000; connectTimeoutMillis = 10_000 }
-            setBody(Net.body(body.toString()))
+            setBody(Net.body(body))
         }
         if (res.status.value == 200) return null
         val said = runCatching { ((Json.parseToJsonElement(res.bodyAsText()) as JsonObject)["message"] as JsonPrimitive).contentOrNull }.getOrNull()
         return (said ?: "The website answered ${res.status.value}.") + " It tries again on the next save."
     }
+
+    /** A screen recording's file: this phone's own, or the repo's, fetched once and kept in the cache. */
+    suspend fun videoFile(context: Context, name: String): File? =
+        if (name.startsWith(REMOTE)) shotFile(context, name) else video(name).takeIf { it.exists() }
 
     /** A screenshot's file: this phone's own, or one from the repo, fetched once and kept in the cache. */
     suspend fun shotFile(context: Context, name: String): File? {

@@ -77,6 +77,8 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.engineerdilnawaz.landrop.core.DevIssue
 import io.github.engineerdilnawaz.landrop.core.DevLog
+import io.github.engineerdilnawaz.landrop.core.VIDEO_MAX_BYTES
+import io.github.engineerdilnawaz.landrop.core.keepVideo
 import io.github.engineerdilnawaz.landrop.core.fixLabel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -282,13 +284,14 @@ private fun IssueCard(issue: DevIssue, uploading: Boolean, own: Boolean, onOpen:
         if (issue.points.isNotEmpty()) Spacer(Modifier.height(6.dp))
         issue.points.take(3).forEach { Bullet(it, maxLines = 1) }
         if (issue.points.size > 3) Text("+${issue.points.size - 3} more", Modifier.padding(start = 16.dp, top = 2.dp), fontSize = 12.5.sp, color = colors.muted)
-        if (issue.shots.isNotEmpty()) {
+        if (issue.shots.isNotEmpty() || issue.video != null) {
             Spacer(Modifier.height(10.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 issue.shots.take(4).forEach { Thumb(it, Modifier.size(56.dp, 96.dp)) }
                 if (issue.shots.size > 4) Box(Modifier.size(56.dp, 96.dp).clip(squircle(12.dp)).background(colors.field), contentAlignment = Alignment.Center) {
                     Text("+${issue.shots.size - 4}", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = colors.muted)
                 }
+                if (issue.video != null) VideoTile(Modifier.size(56.dp, 96.dp))
             }
         }
     }
@@ -307,6 +310,7 @@ private fun Bullet(text: String, maxLines: Int = Int.MAX_VALUE) {
 private fun IssueDetail(issue: DevIssue, uploading: Boolean, onEdit: (() -> Unit)?, onBack: () -> Unit) {
     val links = androidx.compose.ui.platform.LocalUriHandler.current
     var viewing by remember { mutableStateOf<Int?>(null) }
+    var playing by remember { mutableStateOf(false) }
     BackHandler(onBack = onBack)
     Column(Modifier.fillMaxSize().background(colors.panel)) {
         Header("Issue", back = onBack) {
@@ -335,6 +339,13 @@ private fun IssueDetail(issue: DevIssue, uploading: Boolean, onEdit: (() -> Unit
                     }
                 }
             }
+            issue.video?.let { name ->
+                Spacer(Modifier.height(10.dp))
+                Text("SCREEN RECORDING", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.8.sp, color = colors.muted)
+                Spacer(Modifier.height(10.dp))
+                VideoRow(name, onPlay = { playing = true })
+                Spacer(Modifier.height(10.dp))
+            }
             issue.folder?.let { folder ->
                 TextAction("Open in GitHub", Modifier.padding(vertical = 8.dp)) { links.openUri(DevLog.webLink(folder)) }
             }
@@ -342,6 +353,63 @@ private fun IssueDetail(issue: DevIssue, uploading: Boolean, onEdit: (() -> Unit
         }
     }
     viewing?.let { start -> ShotsViewer(issue.id, issue.shots, issue.device, issue.at, start) { viewing = null } }
+    if (playing) issue.video?.let { VideoViewer(it, issue.device, issue.at) { playing = false } }
+}
+
+/** An issue's screen recording full screen, fetched from the repo first when it's another phone's. */
+@Composable
+private fun VideoViewer(name: String, device: String?, at: Long, onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    val toaster = LocalToaster.current
+    val item by produceState<MediaItem?>(null, name) {
+        value = withContext(Dispatchers.IO) {
+            runCatching {
+                DevLog.videoFile(context, name)?.let { file ->
+                    val uri = android.net.Uri.fromFile(file)
+                    val measured = io.github.engineerdilnawaz.landrop.core.measure(context, uri, "video/mp4")
+                    MediaItem("video:$name", name.hashCode(), measured.ratio ?: (9f / 20f), measured.seconds ?: 0, false, device ?: "This phone", at, "Screen recording", uri.toString())
+                }
+            }.getOrNull()
+        }
+        if (value == null) { toaster.show("Couldn't open the recording", alert = true); onDismiss() }
+    }
+    BackHandler(onBack = onDismiss)
+    item?.let { MediaViewer(listOf(it), 0, canSave = false, onDismiss = onDismiss) }
+        ?: Box(Modifier.fillMaxSize().background(colors.panel), contentAlignment = Alignment.Center) {
+            Text("Opening the recording…", fontSize = 14.sp, color = colors.muted)
+        }
+}
+
+/** A screen recording's stand-in picture: a play mark on a tile. */
+@Composable
+private fun VideoTile(modifier: Modifier) {
+    Box(modifier.clip(squircle(12.dp)).background(colors.field), contentAlignment = Alignment.Center) {
+        Box(Modifier.size(32.dp).clip(CircleShape).background(colors.foreground.copy(alpha = 0.7f)), contentAlignment = Alignment.Center) {
+            Icon(Ico.PlayBold, null, Modifier.size(14.dp), tint = colors.panel)
+        }
+    }
+}
+
+/** The screen recording as a full-width card: its size when it's on this phone; a tap plays it. */
+@Composable
+private fun VideoRow(name: String, onPlay: () -> Unit, onRemove: (() -> Unit)? = null) {
+    val size by produceState<Long?>(null, name) {
+        value = if (name.startsWith(io.github.engineerdilnawaz.landrop.core.REMOTE)) null
+        else withContext(Dispatchers.IO) { runCatching { DevLog.video(name).length() }.getOrNull() }
+    }
+    Row(
+        Modifier.fillMaxWidth().clip(squircle(18.dp)).background(colors.bar).clickable(onClick = onPlay).padding(10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        VideoTile(Modifier.size(64.dp, 112.dp))
+        Column(Modifier.weight(1f).padding(horizontal = 14.dp)) {
+            Text("Screen recording", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = colors.foreground)
+            Text(size?.let { "${bytes(it)} · Tap to play" } ?: "Tap to play", fontSize = 13.sp, color = colors.muted)
+        }
+        if (onRemove != null) Box(Modifier.size(40.dp).clip(CircleShape).clickable(onClick = onRemove), contentAlignment = Alignment.Center) {
+            Icon(Ico.Close, "Remove screen recording", Modifier.size(18.dp), tint = colors.muted)
+        }
+    }
 }
 
 /** An issue's screenshots full screen, from the one tapped. */
@@ -368,6 +436,31 @@ private fun IssueEditor(issue: DevIssue, onDone: () -> Unit) {
     val added = remember { mutableStateListOf<String>() }
     val toaster = LocalToaster.current
     var viewing by remember { mutableStateOf<Int?>(null) }
+    var video by remember { mutableStateOf(issue.video) }
+    // Recordings picked while editing, deleted again on Cancel; and how far the one being shrunk has got.
+    val addedVideos = remember { mutableStateListOf<String>() }
+    var shrinking by remember { mutableStateOf<Float?>(null) }
+    var shrinkJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    var playing by remember { mutableStateOf(false) }
+    // What's left of what the website takes, with the screenshots and recording as they are now.
+    val room by produceState(0L, shots.toList(), video) { value = withContext(Dispatchers.IO) { runCatching { DevLog.room(shots.toList(), video) }.getOrDefault(0L) } }
+    val recordings = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        shrinkJob = scope.launch {
+            try {
+                shrinking = 0f
+                // A recording takes what the screenshots leave, up to its own most.
+                val max = withContext(Dispatchers.IO) { runCatching { DevLog.room(shots.toList(), null) }.getOrDefault(0L) }.coerceAtMost(VIDEO_MAX_BYTES)
+                if (max < 300_000) { toaster.show("No room for a recording. Take out a screenshot first.", alert = true); return@launch }
+                keepVideo(context, uri, max) { shrinking = it }
+                    .onSuccess { name -> video = name; addedVideos.add(name) }
+                    .onFailure { toaster.show(it.message ?: "Couldn't add that video", alert = true) }
+            } finally {
+                shrinking = null
+                shrinkJob = null
+            }
+        }
+    }
     fun keep(names: List<String>) {
         // The website takes six screenshots an issue; any over that are dropped here rather than refused there.
         val room = names.take((MAX_SHOTS - shots.size).coerceAtLeast(0))
@@ -400,6 +493,8 @@ private fun IssueEditor(issue: DevIssue, onDone: () -> Unit) {
     }
     fun cancel() {
         added.forEach { DevLog.shot(it).delete() }
+        shrinkJob?.cancel()
+        addedVideos.forEach { DevLog.video(it).delete() }
         onDone()
     }
     BackHandler { cancel() }
@@ -443,18 +538,35 @@ private fun IssueEditor(issue: DevIssue, onDone: () -> Unit) {
                     if (canPaste) AddShotRow(Ico.Copy, "Paste picture") { paste() }
                 }
             }
+            Spacer(Modifier.height(16.dp))
+            GroupLabel("Screen recording")
+            Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                val progress = shrinking
+                val current = video
+                when {
+                    progress != null -> ShrinkingRow(progress) { shrinkJob?.cancel() }
+                    current != null -> VideoRow(current, onPlay = { playing = true }, onRemove = { video = null })
+                    else -> AddShotRow(Ico.Gallery, "Add screen recording") { recordings.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)) }
+                }
+            }
+            Text(
+                if (room < 0) "Too big to send together. Take out a screenshot or the recording."
+                else "Record with Android's screen recorder, then pick it here. It's made smaller to send, up to about a minute and a half, without sound.",
+                Modifier.padding(horizontal = 24.dp, vertical = 6.dp), fontSize = 12.sp, lineHeight = 17.sp, color = if (room < 0) colors.danger else colors.muted,
+            )
             Spacer(Modifier.height(24.dp))
         }
         // Pinned at the foot: the keyboard covers them rather than pushing them up.
         Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            BigButton("Save", enabled = title.isNotBlank()) {
+            BigButton("Save", enabled = title.isNotBlank() && shrinking == null && room >= 0) {
                 val kept = described.text.lines().map { it.removePrefix(BULLET.trim()).trim() }.filter { it.isNotEmpty() }
-                // Screenshots taken out of the issue are deleted with it.
+                // Screenshots and recordings taken out of the issue are deleted with it.
                 (issue.shots - shots.toSet()).forEach { DevLog.shot(it).delete() }
+                (addedVideos + listOfNotNull(issue.video)).filter { it != video }.forEach { DevLog.video(it).delete() }
                 scope.launch {
                     withContext(Dispatchers.IO) {
-                        if (issue.id == "") DevLog.write(title.trim(), kept, shots.toList())
-                        else DevLog.change(issue.copy(title = title.trim(), points = kept, shots = shots.toList()))
+                        if (issue.id == "") DevLog.write(title.trim(), kept, shots.toList(), video)
+                        else DevLog.change(issue.copy(title = title.trim(), points = kept, shots = shots.toList(), video = video))
                     }
                     onDone()
                 }
@@ -463,6 +575,27 @@ private fun IssueEditor(issue: DevIssue, onDone: () -> Unit) {
         }
     }
     viewing?.let { start -> ShotsViewer(issue.id.ifEmpty { "new" }, shots.toList(), null, issue.at.takeIf { it > 0 } ?: System.currentTimeMillis(), start) { viewing = null } }
+    if (playing) video?.let { VideoViewer(it, null, issue.at.takeIf { at -> at > 0 } ?: System.currentTimeMillis()) { playing = false } }
+}
+
+/** A picked recording while it's made smaller: how far it's got, and a way to stop. */
+@Composable
+private fun ShrinkingRow(progress: Float, onStop: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().height(56.dp).clip(squircle(18.dp)).background(colors.bar).padding(start = 16.dp, end = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text("Making the recording smaller… ${(progress * 100).roundToInt()}%", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = colors.foreground)
+            Spacer(Modifier.height(6.dp))
+            Box(Modifier.fillMaxWidth().height(4.dp).clip(CircleShape).background(colors.field)) {
+                Box(Modifier.fillMaxWidth(progress.coerceIn(0f, 1f)).height(4.dp).clip(CircleShape).background(colors.chipOnInk))
+            }
+        }
+        Box(Modifier.size(40.dp).clip(CircleShape).clickable(onClick = onStop), contentAlignment = Alignment.Center) {
+            Icon(Ico.Close, "Stop", Modifier.size(18.dp), tint = colors.muted)
+        }
+    }
 }
 
 /** A way to add a screenshot, as a full-width card under the ones added. */
