@@ -551,14 +551,24 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
     val loungePeople = remember(stored) { if (lounge) stored.filter { it.senderId != "self" }.associate { it.senderId to it.senderName }.map { Mentionable(it.key, it.value) } else emptyList() }
     val selfName = remember { runCatching { node.selfName() }.getOrDefault("") }
     var person by remember { mutableStateOf<Mentionable?>(null) }
+    // A tapped name two or more here share: who they are, to pick one.
+    var choosing by remember { mutableStateOf<List<Mentionable>?>(null) }
+    fun openMentioned(who: Mentionable) {
+        scope.launch {
+            val pairedWith = withContext(Dispatchers.IO) { runCatching { node.store.paired() }.getOrDefault(emptyList()) }.any { it.id == who.id && !it.unpaired }
+            if (pairedWith) go.chat(pairChatId(who.id)) else person = who
+        }
+    }
     val mentions = remember(groupPeople, loungePeople, selfName) {
-        if (!lounge && !inGroup) null else Mentions(if (lounge) loungePeople else groupPeople, selfName, selfId) { who ->
-            scope.launch {
-                val pairedWith = withContext(Dispatchers.IO) { node.store.paired() }.any { it.id == who.id && !it.unpaired }
-                if (pairedWith) go.chat(pairChatId(who.id)) else person = who
+        if (!lounge && !inGroup) null else {
+            val here = if (lounge) loungePeople else groupPeople
+            Mentions(here, selfName) { who ->
+                val same = here.filter { sameName(it.name, who.name) }
+                if (same.size > 1) choosing = same else openMentioned(who)
             }
         }
     }
+    choosing?.let { same -> MentionChooser(same, onPick = { choosing = null; openMentioned(it) }) { choosing = null } }
     person?.let { who -> PersonSheet(node, who, go, onConnect = {
         person = null
         scope.launch { try { node.pairing.start(who.id) } catch (e: PeerError) { toaster.show(e.message, alert = true) } }
@@ -1343,8 +1353,19 @@ private fun Composer(
     val follow by androidx.compose.runtime.rememberUpdatedState(onDraft)
     LaunchedEffect(field) { snapshotFlow { field.text.toString() }.collect { follow(it) } }
     Column(Modifier.fillMaxWidth().navigationBarsPadding().imePadding()) {
-    // Typing "@" in a group or the Lounge: who it could be, to tap in. Two with the same name show the start of
-    // their device id, which goes into the message too, so a tap on the mention opens the right one.
+    val mentionInk = colors.mention
+    val tint = LocalMentions.current?.let { here ->
+        remember(here, mentionInk) {
+            androidx.compose.foundation.text.input.OutputTransformation {
+                val words = asCharSequence().toString()
+                for (f in findMentions(words, here.people, here.selfName)) if (f.who != null && f.range.last < length) {
+                    addStyle(androidx.compose.ui.text.SpanStyle(color = mentionInk), f.range.first, f.range.last + 1)
+                }
+            }
+        }
+    }
+    // Typing "@" in a group or the Lounge: who it could be, to tap in. Two with the same name are told apart by their
+    // pictures; the message says just the name, and a tap on it asks which one.
     val mentions = LocalMentions.current
     val typed = mentions?.let { mentionTyped(field.text.toString(), field.selection.end) }
     val matches = if (typed == null || mentions == null) emptyList() else mentions.people
@@ -1369,13 +1390,13 @@ private fun Composer(
                     Modifier.fillMaxWidth().clickable {
                         val end = field.selection.end
                         val at = field.text.lastIndexOf('@', end - 1)
-                        if (at >= 0) field.edit { replace(at, end, "@${mentionLabel(who, mentions?.people.orEmpty())} ") }
+                        if (at >= 0) field.edit { replace(at, end, "@${who.name} ") }
                     }.padding(horizontal = 14.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Avatar(who.name, who.id, 28.dp, deviceId = who.id)
                     Spacer(Modifier.width(12.dp))
-                    Text(mentionLabel(who, mentions?.people.orEmpty()), fontSize = 15.sp, color = colors.foreground, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(who.name, fontSize = 15.sp, color = colors.foreground, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
         }
@@ -1447,6 +1468,9 @@ private fun Composer(
                             content.consume { item -> item.uri?.let { uris += it } != null }.also { if (uris.isNotEmpty()) onImages(uris) }
                         },
                     textStyle = chatText.copy(color = colors.foreground), cursorBrush = SolidColor(colors.accent),
+                    // A whole "@Name" of someone here shows in the mention colour as it's typed, as in WhatsApp; the
+                    // words themselves don't change, and a name cut short goes back to plain.
+                    outputTransformation = tint,
                     lineLimits = androidx.compose.foundation.text.input.TextFieldLineLimits.MultiLine(maxHeightInLines = 6),
                     keyboardOptions = KeyboardOptions(capitalization = androidx.compose.ui.text.input.KeyboardCapitalization.Sentences),
                 )

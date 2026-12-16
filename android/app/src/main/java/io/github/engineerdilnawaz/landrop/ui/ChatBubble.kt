@@ -165,7 +165,7 @@ private fun richText(text: String, query: String, own: Boolean): AnnotatedString
             var at = 0
             fun words(until: Int) {
                 val part = text.substring(at, until)
-                val found = mentions?.let { findMentions(part, it.people, it.selfName, it.selfId) }.orEmpty()
+                val found = mentions?.let { findMentions(part, it.people, it.selfName) }.orEmpty()
                 var from = 0
                 for (f in found) {
                     plain(part.substring(from, f.range.first), query, mark)

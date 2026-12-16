@@ -1,6 +1,9 @@
 package io.github.engineerdilnawaz.landrop.ui
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -14,6 +17,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.material3.Text
@@ -29,8 +33,8 @@ import kotlinx.coroutines.withContext
  */
 data class Mentionable(val id: String, val name: String)
 
-/** Who can be mentioned in the open chat, this phone's own name and id (its mentions stand out), and what a tap on one does. */
-class Mentions(val people: List<Mentionable>, val selfName: String, val selfId: String, val onTap: (Mentionable) -> Unit)
+/** Who can be mentioned in the open chat, this phone's own name (its mentions stand out), and what a tap on one does. */
+class Mentions(val people: List<Mentionable>, val selfName: String, val onTap: (Mentionable) -> Unit)
 
 /** Set by a group's or the Lounge's chat; null elsewhere, where "@" is just a character. */
 val LocalMentions = staticCompositionLocalOf<Mentions?> { null }
@@ -38,26 +42,17 @@ val LocalMentions = staticCompositionLocalOf<Mentions?> { null }
 /** One mention in some words: where it sits (the "@" included) and who. `self` is this phone's own name. */
 data class Found(val range: IntRange, val who: Mentionable?, val self: Boolean)
 
-/**
- * A name as it's put in a mention: just the name, or, when someone else in the chat has the same one, the name and the
- * start of their device id, "Sam (3f2a)", so the mention says which Sam. Still plain words, so older apps just show it.
- */
-fun mentionLabel(who: Mentionable, people: List<Mentionable>): String =
-    if (people.any { it.id != who.id && it.name.trim().equals(who.name.trim(), ignoreCase = true) }) labelled(who.name, who.id) else who.name
-
-private fun labelled(name: String, id: String) = "$name (${id.filter { it.isLetterOrDigit() }.take(4)})"
+/** Whether two names are the same name, as a mention reads them: the case and the spaces around don't count. */
+fun sameName(a: String, b: String) = a.trim().equals(b.trim(), ignoreCase = true)
 
 /**
- * The mentions in `text`: "@" at the start or after a space, then a known name, ending the word. Longer names are
- * matched first, so "@Sam Lee" isn't read as "@Sam", and "@Sam (3f2a)" finds that Sam even when there are two.
- * With `selfId`, a mention of this phone's name labelled that way is this phone too.
+ * The mentions in `text`: "@" at the start or after a space, then a known name in full, ending the word. Longer names
+ * are matched first, so "@Sam Lee" isn't read as "@Sam"; a name cut short ("@Sam Le") is no mention, just words. With
+ * two people of the same name, `who` is the first; a tap then asks which one (see `sameName`).
  */
-fun findMentions(text: String, people: List<Mentionable>, selfName: String, selfId: String? = null): List<Found> {
+fun findMentions(text: String, people: List<Mentionable>, selfName: String): List<Found> {
     if ('@' !in text) return emptyList()
-    val names = (
-        people.flatMap { listOf(it.name to it, labelled(it.name, it.id) to it) } + (selfName to null) +
-            listOfNotNull(selfId?.takeIf { selfName.isNotBlank() }?.let { labelled(selfName, it) to null })
-        )
+    val names = (people.map { it.name to it } + (selfName to null))
         .filter { it.first.isNotBlank() && !it.first.startsWith(' ') }.sortedByDescending { it.first.length }
     val found = mutableListOf<Found>()
     var i = text.indexOf('@')
@@ -86,6 +81,21 @@ fun mentionTyped(text: String, cursor: Int): String? {
     if (at < 0 || (at > 0 && !text[at - 1].isWhitespace())) return null
     val typed = text.substring(at + 1, cursor)
     return typed.takeIf { it.length <= 30 && '\n' !in it && '@' !in it && !it.startsWith(' ') }
+}
+
+/** Two or more in the chat with the name that was tapped: which one, by their picture. */
+@Composable
+fun MentionChooser(people: List<Mentionable>, onPick: (Mentionable) -> Unit, onDismiss: () -> Unit) {
+    Sheet(onDismiss = onDismiss, title = "Which one?") {
+        for (who in people) Row(
+            Modifier.fillMaxWidth().clickable { onPick(who) }.padding(horizontal = 24.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Avatar(who.name, who.id, 36.dp, deviceId = who.id)
+            Spacer(Modifier.width(16.dp))
+            Text(who.name, fontSize = 15.sp, color = colors.foreground, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
 }
 
 /**
