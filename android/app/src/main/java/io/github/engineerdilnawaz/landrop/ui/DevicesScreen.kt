@@ -121,7 +121,7 @@ fun DevicesScreen(node: Node, incoming: List<PairView>, go: Go, modifier: Modifi
     val pairedIds = paired.map { it.id }.toSet()
     val nearby = heard.values.filter { it.id !in pairedIds }.sortedBy { it.name.lowercase() }
     val here = paired.filter { heard.containsKey(it.id) }.sortedBy { it.name.lowercase() }
-    val gone = paired.filter { !heard.containsKey(it.id) }.sortedByDescending { it.lastSeen ?: 0 }
+    val gone = paired.filter { !heard.containsKey(it.id) }.sortedByDescending { it.lastSeen ?: 0L }
     // Not seen for days: folded away at the foot, so the ones in use stay in view.
     val lately = System.currentTimeMillis() - NOT_SEEN_LATELY_MS
     val away = gone.filter { (it.lastSeen ?: it.pairedAt) >= lately }
