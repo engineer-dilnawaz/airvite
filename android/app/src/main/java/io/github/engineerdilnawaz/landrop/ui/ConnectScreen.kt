@@ -10,6 +10,7 @@ import android.net.Uri
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.camera.core.FocusMeteringAction
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.view.PreviewView
 import androidx.compose.animation.core.LinearEasing
@@ -44,6 +45,8 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -400,7 +403,8 @@ private fun Viewfinder(modifier: Modifier, lift: Float, captured: Boolean) {
 /**
  * The back camera's picture. Each frame's brightness goes to the QR reader off the main thread, cropped to the
  * scanning square: CameraX maps the frame onto this view, so the square on screen is exactly what's read. A code
- * found comes with the picture as it was then; while [paused], frames are skipped.
+ * found comes with the picture as it was then; while [paused], frames are skipped. A tap focuses on that spot, and
+ * reading goes on throughout, so a code that was blurry is caught as soon as it's sharp.
  */
 @Composable
 private fun CameraScanner(lift: Float, paused: Boolean, onCode: (String, Bitmap?) -> Unit, modifier: Modifier) {
@@ -411,6 +415,12 @@ private fun CameraScanner(lift: Float, paused: Boolean, onCode: (String, Bitmap?
     val view = remember { PreviewView(context).apply { scaleType = PreviewView.ScaleType.FILL_CENTER } }
     // A small spinner on the black until the camera's first picture is on screen.
     var streaming by remember { mutableStateOf(false) }
+    var camera by remember { mutableStateOf<LifecycleCameraController?>(null) }
+    // Where the last tap was, shown as a soft dot that fades while the camera focuses there.
+    var tapped by remember { mutableStateOf<androidx.compose.ui.geometry.Offset?>(null) }
+    var taps by remember { mutableIntStateOf(0) }
+    val tapFade = remember { androidx.compose.animation.core.Animatable(0f) }
+    LaunchedEffect(taps) { if (tapped != null) { tapFade.snapTo(1f); tapFade.animateTo(0f, androidx.compose.animation.core.tween(900)) } }
     DisposableEffect(owner) {
         val stream = androidx.lifecycle.Observer<PreviewView.StreamState> { streaming = it == PreviewView.StreamState.STREAMING }
         view.previewStreamState.observe(owner, stream)
@@ -442,7 +452,9 @@ private fun CameraScanner(lift: Float, paused: Boolean, onCode: (String, Bitmap?
         })
         controller.bindToLifecycle(owner)
         view.controller = controller
+        camera = controller
         onDispose {
+            camera = null
             view.previewStreamState.removeObserver(stream)
             controller.unbind()
             view.controller = null
@@ -451,6 +463,24 @@ private fun CameraScanner(lift: Float, paused: Boolean, onCode: (String, Bitmap?
     }
     Box(modifier, contentAlignment = Alignment.Center) {
         AndroidView({ view }, Modifier.fillMaxSize())
+        // Over the picture, so the tap is ours: focus and exposure move to that spot.
+        Box(
+            Modifier.fillMaxSize().pointerInput(Unit) {
+                detectTapGestures { at ->
+                    runCatching {
+                        val point = view.meteringPointFactory.createPoint(at.x, at.y)
+                        camera?.cameraControl?.startFocusAndMetering(FocusMeteringAction.Builder(point, FocusMeteringAction.FLAG_AF or FocusMeteringAction.FLAG_AE).build())
+                        tapped = at
+                        taps++
+                    }
+                }
+            },
+        ) {
+            tapped?.let { at ->
+                val r = with(LocalDensity.current) { 28.dp.toPx() }
+                androidx.compose.foundation.Canvas(Modifier.fillMaxSize()) { drawCircle(Color.White.copy(alpha = 0.35f * tapFade.value), r, at) }
+            }
+        }
         if (!streaming) CircularProgressIndicator(Modifier.size(28.dp), color = Color.White, strokeWidth = 2.5.dp)
     }
 }
