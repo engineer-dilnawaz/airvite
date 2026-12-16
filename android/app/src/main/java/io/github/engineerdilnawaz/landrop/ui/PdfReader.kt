@@ -36,6 +36,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -69,7 +70,16 @@ private class Pdf(file: File) {
     private val renderer = PdfRenderer(fd)
     private val lock = Mutex()
     val count = renderer.pageCount
-    val ratios: List<Float> = List(count) { i -> renderer.openPage(i).use { it.width.toFloat() / it.height } }
+    /** Each page's shape, A4 until it's measured: opening every page up front froze the screen on a long PDF. */
+    val ratios = androidx.compose.runtime.mutableStateListOf<Float>().apply { repeat(count) { add(1f / 1.414f) } }
+
+    /** Measures every page's shape off the main thread, a page at a time between drawings. */
+    suspend fun measure() {
+        for (i in 0 until count) {
+            val r = lock.withLock { withContext(Dispatchers.IO) { runCatching { renderer.openPage(i).use { it.width.toFloat() / it.height } }.getOrNull() } }
+            if (r != null && r > 0f) ratios[i] = r
+        }
+    }
 
     /** Page `i` drawn `width` pixels across, on white, off the main thread. */
     suspend fun page(i: Int, width: Int): Bitmap = lock.withLock {
@@ -100,6 +110,10 @@ fun PdfReader(
     BackHandler(onBack = onDismiss)
     val pdf = remember(file) { file?.let { runCatching { Pdf(it) }.getOrNull() } }
     DisposableEffect(pdf) { onDispose { pdf?.close() } }
+    LaunchedEffect(pdf) { runCatching { pdf?.measure() } }
+    // A tap hides the bar for reading, and brings it back.
+    var chrome by remember { mutableStateOf(true) }
+    var jumping by remember { mutableStateOf(false) }
     val list = rememberLazyListState()
     val scope = rememberCoroutineScope()
     val page = list.firstVisibleItemIndex + 1
@@ -119,8 +133,10 @@ fun PdfReader(
     }
 
     Column(Modifier.fillMaxSize().background(colors.panel).clickable(enabled = false) {}) {
-        Header(name, subtitle = pdf?.let { if (it.count == 1) "1 page" else "${it.count} pages" } ?: if (file == null) "Opening…" else "Couldn't open it", back = onDismiss) {
-            if (canShare) IconButton(onClick = { onSoon("Sharing files") }) { Icon(Ico.Share, "Share", Modifier.size(22.dp), tint = colors.muted) }
+        AnimatedVisibility(chrome, enter = androidx.compose.animation.expandVertically() + fadeIn(), exit = androidx.compose.animation.shrinkVertically() + fadeOut()) {
+            Header(name, subtitle = pdf?.let { if (it.count == 1) "1 page" else "${it.count} pages" } ?: if (file == null) "Opening…" else "Couldn't open it", back = onDismiss) {
+                if (canShare) IconButton(onClick = { onSoon("Sharing files") }) { Icon(Ico.Share, "Share", Modifier.size(22.dp), tint = colors.muted) }
+            }
         }
         Box(Modifier.fillMaxSize().background(colors.field)) {
             when {
@@ -129,7 +145,7 @@ fun PdfReader(
                 else -> LazyColumn(
                     Modifier.fillMaxSize()
                         .pointerInput(Unit) {
-                            detectTapGestures(onDoubleTap = {
+                            detectTapGestures(onTap = { chrome = !chrome }, onDoubleTap = {
                                 scope.launch { if (zoom.value > 1.01f) { shiftX = 0f; zoom.animateTo(1f, spring(0.85f)) } else zoom.animateTo(2f, spring(0.85f)) }
                             })
                         }
@@ -144,17 +160,48 @@ fun PdfReader(
                     item { Spacer(Modifier.navigationBarsPadding()) }
                 }
             }
-            if (pdf != null) PagePill(pill, "$page / ${pdf.count}", Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 20.dp))
+            // With the bar up the pill stays, to tap and jump to a page; while reading it shows only as you scroll.
+            if (pdf != null) PagePill(pill || (chrome && pdf.count > 1), "$page / ${pdf.count}", Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 20.dp)) {
+                if (pdf.count > 1) jumping = true
+            }
+        }
+    }
+    if (jumping && pdf != null) JumpSheet(pdf.count, page, { jumping = false }) { to ->
+        jumping = false
+        scope.launch { shiftX = 0f; zoom.snapTo(1f); list.scrollToItem(to - 1) }
+    }
+}
+
+/** Go to a page: its number typed, Go on the keyboard or the button. */
+@Composable
+private fun JumpSheet(count: Int, current: Int, onDismiss: () -> Unit, onGo: (Int) -> Unit) {
+    var typed by remember { mutableStateOf("") }
+    val to = typed.toIntOrNull()?.takeIf { it in 1..count }
+    val focus = remember { androidx.compose.ui.focus.FocusRequester() }
+    LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
+    Sheet(onDismiss, "Go to page", "1 to $count · you're on $current") {
+        Column(Modifier.padding(horizontal = 24.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            androidx.compose.foundation.text.BasicTextField(
+                typed, { v -> typed = v.filter(Char::isDigit).take(count.toString().length) },
+                Modifier.fillMaxWidth().clip(Squircle(18.dp)).background(colors.field).padding(horizontal = 20.dp, vertical = 16.dp).focusRequester(focus),
+                textStyle = androidx.compose.ui.text.TextStyle(fontSize = 22.sp, fontWeight = FontWeight.SemiBold, color = colors.foreground),
+                singleLine = true,
+                cursorBrush = androidx.compose.ui.graphics.SolidColor(colors.accent),
+                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number, imeAction = androidx.compose.ui.text.input.ImeAction.Go),
+                keyboardActions = androidx.compose.foundation.text.KeyboardActions(onGo = { to?.let(onGo) }),
+                decorationBox = { inner -> Box { if (typed.isEmpty()) Text("Page number", fontSize = 22.sp, color = colors.muted); inner() } },
+            )
+            BigButton("Go", enabled = to != null) { to?.let(onGo) }
         }
     }
 }
 
 /** Which page you're on, in a dark pill that fades in while you scroll. */
 @Composable
-private fun PagePill(visible: Boolean, text: String, modifier: Modifier) {
+private fun PagePill(visible: Boolean, text: String, modifier: Modifier, onClick: () -> Unit) {
     AnimatedVisibility(visible, modifier, enter = fadeIn(), exit = fadeOut()) {
         Text(
-            text, Modifier.clip(Pill).background(Color.Black.copy(alpha = 0.65f)).padding(horizontal = 14.dp, vertical = 7.dp),
+            text, Modifier.clip(Pill).background(Color.Black.copy(alpha = 0.65f)).clickable(onClick = onClick).padding(horizontal = 14.dp, vertical = 7.dp),
             fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Color.White,
         )
     }
@@ -163,8 +210,10 @@ private fun PagePill(visible: Boolean, text: String, modifier: Modifier) {
 /** One page: white at its own shape at once, the drawing filling in when the renderer has it. */
 @Composable
 private fun PdfPage(pdf: Pdf, i: Int) {
-    val width = with(LocalDensity.current) { (LocalConfiguration.current.screenWidthDp.dp - 24.dp).toPx() }.toInt() * 2
-    val bitmap by produceState<Bitmap?>(null, pdf, i) { value = pdf.page(i, width.coerceAtMost(2400)) }
+    // A little over the screen's width, sharp enough to zoom into: at twice it, a page took ~30 MB and a long PDF
+    // could run the app out of memory.
+    val width = (with(LocalDensity.current) { (LocalConfiguration.current.screenWidthDp.dp - 24.dp).toPx() } * 1.5f).toInt()
+    val bitmap by produceState<Bitmap?>(null, pdf, i) { value = runCatching { pdf.page(i, width.coerceAtMost(1800)) }.getOrNull() }
     Box(Modifier.fillMaxWidth().aspectRatio(pdf.ratios[i]).clip(Squircle(6.dp)).background(Color.White)) {
         bitmap?.let { Image(it.asImageBitmap(), "Page ${i + 1}", Modifier.fillMaxSize()) }
     }
