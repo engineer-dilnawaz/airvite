@@ -42,6 +42,24 @@ export const RELEASES: { version: string; features: Feature[] }[] = [
         tryIt: "Turn on a VPN and open the laptop's QR code.",
       },
       {
+        title: "Group chats on Android",
+        description:
+          "Make a group of paired phones, no laptop needed. Each message is sealed for each member, so everyone in the group should be paired with each other. Group info shows who's in, and lets you rename, add devices or leave.",
+        tryIt: "In Chats, tap New group, pick two paired phones and create it.",
+      },
+      {
+        title: "Save many files at once",
+        description:
+          "On a laptop, Save puts every file straight into Downloads, or into one folder you can name, with no dialog per file. On Android, select files and tap Download.",
+        tryIt: "Select a few photos in a chat, tap Save and choose In one folder.",
+      },
+      {
+        title: "Know when the laptop's Wi-Fi drops",
+        description:
+          "The laptop's window shows a slim pill while it switches networks or has no Wi-Fi, and says when it's back. On a Mac sharing its internet as a hotspot, the QR window has a code for phones on the hotspot.",
+        tryIt: "Turn the laptop's Wi-Fi off for a moment.",
+      },
+      {
         title: "Share LANDrop without the internet",
         description:
           "A friend on your Wi-Fi can install LANDrop straight from your laptop: the Android app, and the Mac or Windows installer your laptop last updated with. Anything it doesn't have links to GitHub.",
