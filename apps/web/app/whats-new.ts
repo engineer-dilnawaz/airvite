@@ -15,7 +15,7 @@ export interface Feature {
  */
 export const RELEASES: { version: string; required?: boolean; features: Feature[] }[] = [
   {
-    version: "0.2.21",
+    version: "0.2.22",
     features: [
       {
         title: "Android updates itself from the internet too",
@@ -37,11 +37,6 @@ export const RELEASES: { version: string; required?: boolean; features: Feature[
           "What's new opens full screen, a card for each new thing with its own icon and a line on it. Tap one for the whole story and how to try it. A newer version is offered on its own a few seconds after the app opens.",
         tryIt: "Open Settings → About LANDrop → What's new in this version.",
       },
-    ],
-  },
-  {
-    version: "0.2.20",
-    features: [
       {
         title: "@mentions in groups and the Wi-Fi Lounge",
         description:
@@ -122,17 +117,6 @@ export const RELEASES: { version: string; required?: boolean; features: Feature[
         tryIt: "Open Add a device, choose Get LANDrop, and have a friend scan the code.",
       },
       {
-        title: "Fixes",
-        description:
-          "Only whoever shared a clipboard entry can stop sharing it. Mark all read in Notifications sticks. The Mac's update window fits on screen. An Android phone opening LANDrop in its browser is pointed to the app.",
-        tryIt: "Share something to the clipboard from one device and look at it on another.",
-      },
-    ],
-  },
-  {
-    version: "0.2.19",
-    features: [
-      {
         title: "Your chats survive Clear storage on the phone",
         on: "android",
         description:
@@ -163,7 +147,7 @@ export const RELEASES: { version: string; required?: boolean; features: Feature[
       {
         title: "Fixes",
         description:
-          "No crash after a change of Wi-Fi or a hotspot, or when Nearby devices is turned down. An error in the app's background work no longer closes it. No burst of Lounge notifications after a restore.",
+          "No crash after a change of Wi-Fi or a hotspot, or when Nearby devices is turned down. An error in the app's background work no longer closes it. No burst of Lounge notifications after a restore. Only whoever shared a clipboard entry can stop sharing it. Mark all read in Notifications sticks. A laptop's update window keeps to a few lines. An Android phone opening LANDrop in its browser is pointed to the app. On the phone, something you copied is offered as a small Tap to paste pill, once per copy.",
         tryIt: "Switch Wi-Fi networks with the app open.",
       },
     ],

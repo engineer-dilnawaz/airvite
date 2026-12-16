@@ -16,9 +16,9 @@ describe("release notes for the Android app", () => {
 // Each app shows what's new in it: an Android-only change in a laptop's notes would send people looking for it there.
 describe("laptop release notes", () => {
   it("leave out what's new only on Android, and releases left with nothing", () => {
-    const shown = releasesSince("0.2.16", "0.2.21");
+    const shown = releasesSince("0.2.16", "0.2.22");
     expect(shown.flatMap((r) => r.features).some((f) => f.on === "android")).toBe(false);
     expect(shown.every((r) => r.features.length)).toBe(true);
-    expect(releaseFor("0.2.21")?.features.some((f) => f.on === "laptop")).toBe(true);
+    expect(releaseFor("0.2.22")?.features.some((f) => f.on === "laptop")).toBe(true);
   });
 });
