@@ -32,6 +32,10 @@ contextBridge.exposeInMainWorld("landrop", {
     shared: (id: string): Promise<void> => ipcRenderer.invoke("clipboard:shared", id),
     remove: (id: string): Promise<void> => ipcRenderer.invoke("clipboard:remove", id),
     clear: (): Promise<void> => ipcRenderer.invoke("clipboard:clear"),
+    /** A copied picture's PNG or JPEG bytes. */
+    picture: (id: string): Promise<Uint8Array | undefined> => ipcRenderer.invoke("clipboard:picture", id),
+    /** Puts a picture on this computer's clipboard; false when it isn't one. */
+    writePicture: (data: Uint8Array): Promise<boolean> => ipcRenderer.invoke("clipboard:write-picture", data),
     onState: (listener: (state: unknown) => void): (() => void) => {
       const handler = (_event: unknown, state: unknown) => listener(state);
       ipcRenderer.on("clipboard:state", handler);

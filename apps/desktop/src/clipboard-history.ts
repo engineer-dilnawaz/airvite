@@ -1,14 +1,21 @@
-import { randomUUID } from "node:crypto";
-import { readFileSync, writeFileSync } from "node:fs";
-import { clipboard, powerMonitor } from "electron";
+import { createHash, randomUUID } from "node:crypto";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { readFile, rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { MAX_CLIP_PICTURE_BYTES } from "@landrop/protocol";
+import { ClipboardItem, clipboard, nativeImage, powerMonitor } from "electron";
 
 /** One thing copied on this computer. Kept on this computer only; nothing here is sent anywhere. */
 export interface Copied {
   id: string;
+  /** Empty for a picture. */
   text: string;
   at: number;
   /** Matched one of the user's "share automatically" rules; the chat window shares it, then clears this. */
   autoShare?: true;
+  /** A copied picture: its file in the pictures folder, PNG or JPEG, and that file's checksum. */
+  image?: string;
+  sha256?: string;
 }
 
 /** Kinds of text the user can choose to share as soon as it's copied. All off unless turned on. */
@@ -128,6 +135,62 @@ const SECRET_FORMATS = [
   "ExcludeClipboardContentFromMonitorProcessing",
 ];
 
+/**
+ * A copied picture is kept, and shared, as a PNG or JPEG of at most this much. A bigger one is made smaller (no side
+ * over MAX_PICTURE_SIDE, then JPEG); one that still doesn't fit isn't kept.
+ */
+const MAX_PICTURE_BYTES = MAX_CLIP_PICTURE_BYTES;
+const MAX_PICTURE_SIDE = 4096;
+/**
+ * A picture the system keeps only as a bitmap is turned into a PNG each time it's read (off the main thread), so while
+ * one stays on the clipboard it's looked at again this often at most rather than every second.
+ */
+const PICTURE_LOOK_MS = 3000;
+
+const sha256 = (data: Buffer) => createHash("sha256").update(data).digest("hex");
+/** PNG or JPEG, from its first bytes. */
+const pictureType = (data: Buffer): "png" | "jpg" | undefined =>
+  data.length > 8 && data[0] === 0x89 && data.toString("latin1", 1, 4) === "PNG" ? "png" : data.length > 3 && data[0] === 0xff && data[1] === 0xd8 && data[2] === 0xff ? "jpg" : undefined;
+
+/** The picture on the clipboard now, as a PNG, if there is one; read without blocking. Never throws. */
+async function pictureOnClipboard(): Promise<Buffer | undefined> {
+  try {
+    if (!(await clipboard.has("image/png"))) return undefined;
+    for (const item of await clipboard.read()) {
+      if (!item.types.includes("image/png")) continue;
+      const blob = await item.getType("image/png");
+      const data = Buffer.from(await blob.arrayBuffer());
+      return pictureType(data) ? data : undefined;
+    }
+    return undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * A picture as it's kept: as it is when it's small enough, else made smaller (no side over MAX_PICTURE_SIDE), as a PNG
+ * or, failing that, a JPEG. Undefined when even that doesn't fit. Only a huge copy is decoded, once.
+ */
+function keepable(copied: Buffer): { data: Buffer; ext: "png" | "jpg" } | undefined {
+  try {
+    if (copied.length <= MAX_PICTURE_BYTES) return { data: copied, ext: "png" };
+    let image = nativeImage.createFromBuffer(copied);
+    if (image.isEmpty()) return undefined;
+    const { width, height } = image.getSize();
+    if (Math.max(width, height) > MAX_PICTURE_SIDE) image = image.resize(width >= height ? { width: MAX_PICTURE_SIDE, quality: "good" } : { height: MAX_PICTURE_SIDE, quality: "good" });
+    const png = image.toPNG();
+    if (png.length <= MAX_PICTURE_BYTES) return { data: png, ext: "png" };
+    for (const quality of [85, 60]) {
+      const jpeg = image.toJPEG(quality);
+      if (jpeg.length <= MAX_PICTURE_BYTES) return { data: jpeg, ext: "jpg" };
+    }
+    return undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /** Electron's way to ask about a raw system format rather than a web MIME type. */
 const raw = (format: string) => `electron application/osclipboard;format="${format}"`;
 const isSecret = async () => (await Promise.all(SECRET_FORMATS.map((format) => clipboard.has(raw(format)).catch(() => false)))).some(Boolean);
@@ -136,26 +199,41 @@ const isSecret = async () => (await Promise.all(SECRET_FORMATS.map((format) => c
  * Remembers text copied on this computer, newest first. Only the host's own chat window can read it. Entries reach
  * other devices only when the user shares one, or turned on a "share automatically" rule it matches.
  */
-export function clipboardHistory(file: string, initial: ClipboardSettings, onChange: (state: ClipboardState) => void) {
+export function clipboardHistory(file: string, picturesDir: string, initial: ClipboardSettings, onChange: (state: ClipboardState) => void) {
   let settings = initial;
   let items: Copied[] = [];
   try {
+    mkdirSync(picturesDir, { recursive: true, mode: 0o700 });
+  } catch {
+    // Pictures can't be kept, then; text still is.
+  }
+  try {
     const saved = JSON.parse(readFileSync(file, "utf8")) as Copied[];
-    if (Array.isArray(saved)) items = saved.filter((c) => typeof c?.id === "string" && typeof c.text === "string" && typeof c.at === "number");
+    if (Array.isArray(saved))
+      items = saved.filter((c) => typeof c?.id === "string" && typeof c.text === "string" && typeof c.at === "number" && (c.image === undefined || /^[\w-]+\.(png|jpg)$/.test(c.image)));
   } catch {
     // No history yet, or an unreadable file: start empty.
   }
-  /** The clipboard's text at the last look; what was there before recording started isn't recorded. */
+  /**
+   * What was on the clipboard at the last look: its text, or a picture's checksum; what was there before recording
+   * started isn't recorded.
+   */
   let last: string | undefined;
+  let lastPictureLook = 0;
   let timer: NodeJS.Timeout | undefined;
   let reading = false;
   let locked = false;
 
   const state = (): ClipboardState => ({ on: settings.on, items, settings });
+  const forget = (gone: Copied[]) => {
+    for (const c of gone) if (c.image) void rm(join(picturesDir, c.image), { force: true }).catch(() => undefined);
+  };
   const changed = () => {
     const now = Date.now();
+    const before = items;
     items =
       settings.keepBy === "days" ? items.filter((c) => now - c.at < settings.keepDays * DAY_MS).slice(0, MAX_ENTRIES) : items.slice(0, settings.keepItems);
+    if (items.length < before.length) forget(before.filter((c) => !items.includes(c)));
     try {
       writeFileSync(file, JSON.stringify(items), { mode: 0o600 });
     } catch {
@@ -164,19 +242,57 @@ export function clipboardHistory(file: string, initial: ClipboardSettings, onCha
     onChange(state());
   };
 
+  /**
+   * What's on the clipboard now, as compared with the last look: text, or a picture when there's no text. "same" when
+   * a picture that can only be told apart by decoding it was looked at too recently to look again.
+   */
+  const look = async (): Promise<{ key: string; text: string; picture?: Buffer } | "same"> => {
+    const text = await clipboard.readText().catch(() => "");
+    if (text.trim()) return { key: text, text };
+    if (last?.startsWith("picture:") && Date.now() - lastPictureLook < PICTURE_LOOK_MS) return "same";
+    lastPictureLook = Date.now();
+    const picture = await pictureOnClipboard();
+    return picture ? { key: `picture:${sha256(picture)}`, text: "", picture } : { key: text, text };
+  };
+
   const poll = async () => {
     if (reading || powerMonitor.getSystemIdleTime() >= IDLE_SECONDS) return;
     reading = true;
     try {
-      const text = await clipboard.readText().catch(() => "");
-      if (text === last) return;
+      const now = await look();
+      if (now === "same" || now.key === last) return;
       const first = last === undefined;
-      last = text;
-      if (first || !text.trim() || text.length > MAX_CHARS || (await isSecret())) return;
-      record(text);
+      last = now.key;
+      if (first || (await isSecret())) return;
+      if (now.picture) return await recordPicture(now.picture);
+      if (!now.text.trim() || now.text.length > MAX_CHARS) return;
+      record(now.text);
+    } catch {
+      // Something the clipboard couldn't give: the next look tries again.
     } finally {
       reading = false;
     }
+  };
+
+  const recordPicture = async (picture: Buffer) => {
+    const kept = keepable(picture);
+    if (!kept) return;
+    const sha = sha256(kept.data);
+    const same = items.find((c) => c.sha256 === sha);
+    // Copying the same picture again moves it to the top, as text does.
+    if (same) {
+      items = [{ ...same, at: Date.now() }, ...items.filter((c) => c !== same)];
+      return changed();
+    }
+    const id = randomUUID();
+    const name = `${id}.${kept.ext}`;
+    try {
+      await writeFile(join(picturesDir, name), kept.data, { mode: 0o600 });
+    } catch {
+      return;
+    }
+    items = [{ id, text: "", at: Date.now(), image: name, sha256: sha }, ...items];
+    changed();
   };
 
   const record = (text: string) => {
@@ -220,12 +336,39 @@ export function clipboardHistory(file: string, initial: ClipboardSettings, onCha
       changed();
     },
     remove(id: string) {
+      forget(items.filter((c) => c.id === id));
       items = items.filter((c) => c.id !== id);
       changed();
     },
     clear() {
+      forget(items);
       items = [];
       changed();
+    },
+    /** A copied picture's bytes, for the chat window to show or share. */
+    async picture(id: string): Promise<Buffer | undefined> {
+      const entry = items.find((c) => c.id === id);
+      return entry?.image ? readFile(join(picturesDir, entry.image)).catch(() => undefined) : undefined;
+    },
+    /**
+     * Puts a picture on this computer's clipboard. It's what was just looked at, so it isn't recorded again as a new
+     * copy. False when it isn't a picture.
+     */
+    async writePicture(data: Buffer): Promise<boolean> {
+      try {
+        const type = pictureType(data);
+        if (!type) return false;
+        // The clipboard takes PNG; a JPEG is turned into one.
+        const png = type === "png" ? data : nativeImage.createFromBuffer(data).toPNG();
+        if (!png.length) return false;
+        await clipboard.write([new ClipboardItem({ "image/png": new Blob([new Uint8Array(png)], { type: "image/png" }) })]);
+        lastPictureLook = 0;
+        const now = await look();
+        if (now !== "same") last = now.key;
+        return true;
+      } catch {
+        return false;
+      }
     },
     /** The chat window shared an auto-share entry; don't share it again. */
     shared(id: string) {

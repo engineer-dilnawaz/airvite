@@ -1,7 +1,7 @@
 import { execFile, execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { stat, writeFile } from "node:fs/promises";
+import { readdir, stat, writeFile } from "node:fs/promises";
 import { homedir, networkInterfaces, release, tmpdir } from "node:os";
 import { join } from "node:path";
 import { format } from "node:util";
@@ -9,7 +9,7 @@ import { hotspotBridges, joinUrls, vmBridge, type StorageProblem } from "@landro
 import { helperRadio } from "@landrop/lan-server/bluetooth";
 import { startHost } from "@landrop/lan-server/host";
 import { isAllowedOrigin } from "@landrop/lan-server/origin";
-import { DEFAULT_LAN_PORT, routes } from "@landrop/protocol";
+import { DEFAULT_LAN_PORT, MAX_CLIP_PICTURE_BYTES, routes } from "@landrop/protocol";
 import { BrowserWindow, WebContentsView, Menu, Notification, Tray, app, nativeImage, clipboard, dialog, ipcMain, powerMonitor, powerSaveBlocker, session, shell, ShareMenu, type MenuItemConstructorOptions } from "electron";
 import QRCode from "qrcode";
 import { DEFAULT_CLIPBOARD_SETTINGS, cleanSettings, clipboardHistory, type ClipboardSettings } from "./clipboard-history";
@@ -335,7 +335,8 @@ async function start() {
   // The clipboard history is private to this computer: only its own chat window can read or change it.
   settings.clipboard = cleanSettings(settings.clipboard, DEFAULT_CLIPBOARD_SETTINGS);
   perf = perfRecorder(join(app.getPath("userData"), "perf.json"), () => settings.usage, () => !!chatWindow);
-  const copied = clipboardHistory(join(app.getPath("userData"), "clipboard.json"), settings.clipboard, (state) =>
+  const copiedPictures = join(app.getPath("userData"), "clipboard-pictures");
+  const copied = clipboardHistory(join(app.getPath("userData"), "clipboard.json"), copiedPictures, settings.clipboard, (state) =>
     chatWindow?.webContents.send("clipboard:state", state),
   );
   ipcMain.handle("clipboard:get", (event) => (fromChat(event) ? copied.state() : undefined));
@@ -354,6 +355,11 @@ async function start() {
   ipcMain.handle("clipboard:clear", (event) => {
     if (fromChat(event)) copied.clear();
   });
+  // A copied picture's bytes, to show or share; and a picture to put on this computer's clipboard.
+  ipcMain.handle("clipboard:picture", async (event, id: unknown) => (fromChat(event) && typeof id === "string" ? copied.picture(id) : undefined));
+  ipcMain.handle("clipboard:write-picture", async (event, data: unknown) =>
+    fromChat(event) && data instanceof Uint8Array && data.length <= MAX_CLIP_PICTURE_BYTES ? copied.writePicture(Buffer.from(data)) : false,
+  );
   // Settings → Storage: what this app keeps besides the chats, which the host measures itself.
   // The Wi-Fi's name: "" while macOS hides it, undefined where it can't be read at all. Only reads: the window asks
   // for Location itself, as macOS asks only for an app. One read at a time, however often the window asks.
@@ -373,7 +379,9 @@ async function start() {
   });
   ipcMain.handle("storage:get", async (event) => {
     if (!fromChat(event)) return undefined;
-    const clipboard = await stat(join(app.getPath("userData"), "clipboard.json")).then((s) => s.size, () => 0);
+    const pictures = await readdir(copiedPictures).catch(() => [] as string[]);
+    const sizes = await Promise.all(["clipboard.json", ...pictures.map((p) => join("clipboard-pictures", p))].map((f) => stat(join(app.getPath("userData"), f)).then((s) => s.size, () => 0)));
+    const clipboard = sizes.reduce((a, b) => a + b, 0);
     return { clipboard, cache: await session.defaultSession.getCacheSize() };
   });
   ipcMain.handle("storage:clear-cache", async (event) => {
