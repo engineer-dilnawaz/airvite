@@ -1,6 +1,6 @@
 # Notification screen UI
 
-**Status:** to discuss  
+**Status:** fixed · next release (not out yet) (ce562fc)  
 15 Dec 2026, 8:17 PM · LANDrop 0.2.18 · samsung SM-S731B · Android 17
 
 - this screen UI needs to be update for premium looking screen

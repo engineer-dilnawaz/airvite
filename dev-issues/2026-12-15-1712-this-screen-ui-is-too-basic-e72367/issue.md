@@ -1,6 +1,6 @@
 # this screen ui is too basic
 
-**Status:** to discuss  
+**Status:** fixed · next release (not out yet) (636f774)  
 15 Dec 2026, 5:12 PM · LANDrop 0.2.18 · samsung SM-G556B · Android 16
 
 - Make sure the videos or images or files previewable so that user can decide which to remove

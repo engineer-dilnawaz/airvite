@@ -1,6 +1,6 @@
 # Scanner take time to open camera
 
-**Status:** to discuss  
+**Status:** fixed · next release (not out yet) (8e33c34 324b1a3)  
 15 Dec 2026, 8:12 PM · LANDrop 0.2.18 · samsung SM-S731B · Android 17
 
 - show some loader while it takes time so the user is aware

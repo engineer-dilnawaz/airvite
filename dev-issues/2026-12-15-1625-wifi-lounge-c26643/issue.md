@@ -1,6 +1,6 @@
 # Wifi Lounge
 
-**Status:** to discuss  
+**Status:** fixed · next release (not out yet) (787c330 46d39c6 0b57b7a)  
 15 Dec 2026, 4:25 PM · LANDrop 0.2.18 · samsung SM-S731B · Android 17
 
 - expired images are shown and which is not okay the expired images or media thumbnail should be removed

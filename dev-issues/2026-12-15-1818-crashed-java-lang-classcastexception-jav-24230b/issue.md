@@ -1,6 +1,6 @@
 # Crashed: java.lang.ClassCastException: java.lang.Integer cannot be cast to java.lang.Long
 
-**Status:** to discuss  
+**Status:** fixed · next release (not out yet) (40e49e8)  
 15 Dec 2026, 6:18 PM · LANDrop 0.2.18 · samsung SM-G556B · Android 16
 
 - Written down by Developer mode as the app crashed

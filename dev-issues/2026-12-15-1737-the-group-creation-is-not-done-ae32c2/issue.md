@@ -1,6 +1,6 @@
 # The group creation is not done
 
-**Status:** to discuss  
+**Status:** fixed · next release (not out yet) (639d471 0af192f)  
 15 Dec 2026, 5:37 PM · LANDrop 0.2.18 · samsung SM-G556B · Android 16
 
 - android app group creation is not working too

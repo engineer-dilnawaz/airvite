@@ -1,6 +1,6 @@
 # New issue reporting
 
-**Status:** to discuss  
+**Status:** fixed · next release (not out yet) (4e4e8f9 8f35f27)  
 15 Dec 2026, 7:52 PM · LANDrop 0.2.18 · samsung SM-S731B · Android 17
 
 - it should have feature for uploading video too and pasting images should be allowed

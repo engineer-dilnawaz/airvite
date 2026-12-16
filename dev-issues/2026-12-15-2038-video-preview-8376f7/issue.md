@@ -1,6 +1,6 @@
 # Video Preview
 
-**Status:** to discuss  
+**Status:** fixed · next release (not out yet) (e07ade5)  
 15 Dec 2026, 8:38 PM · LANDrop 0.2.18 · samsung SM-S731B · Android 17
 
 - volume should have ability to increase or decrease volume

@@ -1,6 +1,6 @@
 # The header button for download and select
 
-**Status:** to discuss  
+**Status:** fixed · next release (not out yet) (4235802 5fd4cc2)  
 15 Dec 2026, 8:24 PM · LANDrop 0.2.18 · samsung SM-S731B · Android 17
 
 - the ui inconsistent
