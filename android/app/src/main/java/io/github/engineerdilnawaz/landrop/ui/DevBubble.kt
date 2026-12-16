@@ -274,34 +274,15 @@ private fun IssuesPanel(screen: String?, onDismiss: () -> Unit) {
     }
 }
 
-/** Where an issue stands: uploading, waiting for internet, or in GitHub. */
+/** Its fix, when marked: which release (the pill already says how it stands), then the owner's note on what was done. */
 @Composable
-private fun StatusChip(issue: DevIssue, uploading: Boolean) {
-    val (label, on) = when { uploading -> "Uploading…" to false; issue.uploaded -> "In GitHub" to true; else -> "Waiting to upload" to false }
-    Text(
-        label, Modifier.clip(CircleShape).background(if (on) colors.chipOn else colors.field).padding(horizontal = 10.dp, vertical = 4.dp),
-        fontSize = 12.sp, fontWeight = FontWeight.Medium, color = if (on) colors.chipOnInk else colors.muted,
-    )
-}
-
-/** How the owner marked it once looked at, when they have. */
-@Composable
-private fun FixChip(issue: DevIssue) {
+private fun FixLine(issue: DevIssue) {
     val label = fixLabel(issue.status, issue.fixedIn) ?: return
-    val done = issue.status == "fixed"
-    Text(
-        label, Modifier.clip(CircleShape).background(if (done) colors.chipOn else colors.field).padding(horizontal = 10.dp, vertical = 4.dp),
-        fontSize = 12.sp, fontWeight = FontWeight.Medium, color = if (done) colors.chipOnInk else colors.foreground,
-    )
-}
-
-/** Its fix, when marked: the chip, then the owner's note on what was done. */
-@Composable
-private fun FixLine(issue: DevIssue, noteLines: Int = Int.MAX_VALUE) {
-    if (fixLabel(issue.status, issue.fixedIn) == null) return
+    val note = issue.fixNote?.takeIf { it.isNotBlank() }
+    if (note == null && " · " !in label) return
     Spacer(Modifier.height(8.dp))
-    FixChip(issue)
-    issue.fixNote?.let { Text(it, Modifier.padding(top = 6.dp), fontSize = 13.5.sp, lineHeight = 19.sp, color = colors.muted, maxLines = noteLines, overflow = TextOverflow.Ellipsis) }
+    if (" · " in label) Text(label, fontSize = 13.sp, fontWeight = FontWeight.Medium, color = colors.muted)
+    note?.let { Text(it, Modifier.padding(top = 4.dp), fontSize = 13.5.sp, lineHeight = 19.sp, color = colors.muted) }
 }
 
 /** Which phone wrote it and when, in a line. */
@@ -449,7 +430,7 @@ private fun IssueDetail(issue: DevIssue, uploading: Boolean, onEdit: (() -> Unit
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 20.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(byline(issue, onEdit != null), Modifier.weight(1f), fontSize = 13.sp, color = colors.muted)
-                StatusChip(issue, uploading)
+                StatusPill(issue, uploading)
             }
             Spacer(Modifier.height(10.dp))
             Text(issue.title, fontSize = 22.sp, fontWeight = FontWeight.Bold, lineHeight = 28.sp, color = colors.foreground)
