@@ -990,7 +990,6 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
         onFiles = { go.files(chatId) },
         onAskHistory = askHistory,
         onPin = ::togglePinChat,
-        onClose = { go.back() },
         onClear = { ask = Ask.Clear },
         onUnpair = { ask = Ask.Unpair },
         onSecurityCode = device?.let { { securityCode = true } },
