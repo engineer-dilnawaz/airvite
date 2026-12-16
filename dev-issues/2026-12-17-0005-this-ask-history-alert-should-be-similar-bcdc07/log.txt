@@ -1,0 +1,30 @@
+--- previous run ---
+2026-12-16T18:16:57.788Z Developer mode on: LANDrop 0.2.22 on Mac Mac16,8, macOS 27.2.1 (Apple silicon)
+2026-12-16T18:18:49.499Z issue written: Share button is not changing to shared
+2026-12-16T18:21:00.915Z issue written: The image of clipboard sucks
+2026-12-16T18:28:53.482Z error Error: send EADDRNOTAVAIL 224.0.0.251:5353
+    at doSend (node:dgram:881:16)
+    at defaultTriggerAsyncIdScope (node:internal/async_hooks:473:18)
+    at afterDns (node:dgram:820:5)
+    at process.processTicksAndRejections (node:internal/process/task_queues:91:21) {
+  errno: -49,
+  code: 'EADDRNOTAVAIL',
+  syscall: 'send',
+  address: '224.0.0.251',
+  port: 5353
+}
+2026-12-16T18:28:53.482Z Crashed: Error: send EADDRNOTAVAIL 224.0.0.251:5353
+at doSend (node:dgram:881:16)
+at defaultTriggerAsyncIdScope (node:internal/async_hooks:473:18)
+at afterDns (node:dgram:820:5)
+at process.processTicksAndRejections (node:internal/process/task_queues:91:21)
+2026-12-16T18:29:06.412Z network switching: en0 10.246.52.70
+2026-12-16T18:29:06.458Z network changed to 10-246-52-82
+2026-12-16T18:29:10.414Z network local: en0 10.246.52.70
+2026-12-16T18:30:07.116Z issue written: Check this issue idk
+2026-12-16T18:30:31.490Z network switching: en0 192.168.0.153
+2026-12-16T18:30:31.517Z network changed to 192-168-0-1
+2026-12-16T18:30:35.492Z network local: en0 192.168.0.153
+--- this run ---
+2026-12-16T18:58:30.202Z Developer mode on: LANDrop 0.2.22 on Mac Mac16,8, macOS 27.2.1 (Apple silicon)
+2026-12-16T19:05:04.090Z issue written: This ask history alert should be similar to android
