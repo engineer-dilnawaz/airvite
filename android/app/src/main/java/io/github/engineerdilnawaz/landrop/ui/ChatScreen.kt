@@ -17,6 +17,9 @@ import io.github.engineerdilnawaz.landrop.crypto.PairCrypto
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
 import java.util.Date
 import java.util.Locale
 import java.text.SimpleDateFormat
@@ -249,6 +252,8 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
     val list = remember(chatId) { androidx.compose.foundation.lazy.LazyListState() }
     // How tall the floating composer is, so the messages leave room for it.
     var footer by remember { mutableStateOf(0) }
+    // The paste pill's share of it: the newest-messages arrow stays by the message box, beside the centred pill.
+    var pasteStrip by remember { mutableStateOf(0) }
     val opened = remember { System.currentTimeMillis() }
     // Nothing shows until the page and the device are both in, so the chat opens once, already at its newest message,
     // instead of growing and sliding down as each arrives.
@@ -312,12 +317,11 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
     val system = remember { context.getSystemService(android.content.ClipboardManager::class.java) }
     var composerFocused by remember { mutableStateOf(false) }
     var offer by remember { mutableStateOf<String?>(null) }
-    var pastedAt by remember { mutableStateOf(0L) }
     fun checkClip() {
         val d = system?.primaryClipDescription
         val at = d?.timestamp ?: 0L
         offer = when {
-            d == null || at == pastedAt || System.currentTimeMillis() - at > 3 * 60_000 -> null
+            d == null || at == PasteOffer.handled || System.currentTimeMillis() - at > 3 * 60_000 -> null
             d.hasMimeType("image/gif") -> "gif"
             d.hasMimeType("image/*") -> "image"
             d.hasMimeType("text/*") -> "text"
@@ -332,16 +336,15 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
     LaunchedEffect(composerFocused) { if (composerFocused) checkClip() }
     // Back from copying in another app, still typing here: look again, since focus never changed.
     androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_RESUME) { if (composerFocused) checkClip() }
-    // A copied picture is shown in the suggestion, so you see what would go. Reading it is what Android announces
-    // as a paste, so it's read only while you're typing here, once per copy.
-    var offerUri by remember { mutableStateOf<String?>(null) }
+    // A copied picture is offered only when it can be opened. Reading it is what Android announces as a paste, so
+    // it's looked at only while you're typing here, once per copy.
     LaunchedEffect(offer, composerFocused) {
-        if (!composerFocused || (offer != "image" && offer != "gif")) { offerUri = null; return@LaunchedEffect }
+        if (!composerFocused || (offer != "image" && offer != "gif")) return@LaunchedEffect
         val uri = runCatching { system?.primaryClip?.getItemAt(0)?.uri }.getOrNull()
         // Some apps (Chrome) don't let others open what they copy; then there's nothing to offer here, and the
         // keyboard's own clipboard, which can, is the way to paste it.
         val readable = uri != null && withContext(Dispatchers.IO) { runCatching { context.contentResolver.openInputStream(uri)?.close() }.isSuccess }
-        if (readable) offerUri = uri.toString() else { offerUri = null; pastedAt = system?.primaryClipDescription?.timestamp ?: 0L; offer = null }
+        if (!readable) { PasteOffer.handled = system?.primaryClipDescription?.timestamp ?: 0L; offer = null }
     }
     // Picked to send, shown over the composer until sent or removed.
     var tray by remember(chatId) { mutableStateOf(listOf<Picked>()) }
@@ -353,7 +356,7 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
     LaunchedEffect(tray.isEmpty()) { if (tray.isEmpty()) trayAll = false }
     fun pasteOffer() {
         val clip = system?.primaryClip ?: return
-        pastedAt = system.primaryClipDescription?.timestamp ?: 0L
+        PasteOffer.handled = system.primaryClipDescription?.timestamp ?: 0L
         val item = clip.getItemAt(0)
         if (offer == "image" || offer == "gif") item.uri?.let(pickers.adopt)
         else item.coerceToText(context)?.toString()?.takeIf { it.isNotBlank() }?.let { draft = if (draft.isBlank()) it else "$draft $it" }
@@ -858,7 +861,7 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
             }
 
             // Bottom right, over the messages: the playing audio once it's out of sight, then the way back to the newest.
-            Column(Modifier.align(Alignment.BottomEnd).padding(end = 12.dp, bottom = 4.dp + with(LocalDensity.current) { footer.toDp() }), horizontalAlignment = Alignment.End) {
+            Column(Modifier.align(Alignment.BottomEnd).padding(end = 12.dp, bottom = 4.dp + with(LocalDensity.current) { (footer - pasteStrip).coerceAtLeast(0).toDp() }), horizontalAlignment = Alignment.End) {
                 androidx.compose.animation.AnimatedVisibility(
                     offScreen,
                     enter = fadeIn(tween(200)) + scaleIn(tween(200), initialScale = 0.9f), exit = fadeOut(tween(160)) + scaleOut(tween(160), targetScale = 0.9f),
@@ -905,10 +908,10 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
                     onViewAllPicked = { trayAll = true },
                     expiry = if (lounge) (loungeUntil ?: (System.currentTimeMillis() + LOUNGE_FILE_DEFAULT_MS)) to { t: Long -> loungeUntil = t } else null,
                     paste = offer.takeIf { composerFocused },
-                    pasteUri = offerUri,
                     onPaste = ::pasteOffer,
                     onImages = { uris -> uris.forEach(pickers.adopt) },
-                    onSkipPaste = { pastedAt = system?.primaryClipDescription?.timestamp ?: 0L; offer = null },
+                    onPasteHeight = { pasteStrip = it },
+                    onSkipPaste = { PasteOffer.handled = system?.primaryClipDescription?.timestamp ?: 0L; offer = null },
                     onFocus = { composerFocused = it },
                     onDraft = { draft = it },
                     replyTo = editing ?: replyTo,
@@ -1343,7 +1346,7 @@ internal fun TypingBubble(draft: String?, start: androidx.compose.ui.unit.Dp = 5
 private fun Composer(
     voice: VoiceState?,
     draft: String, picked: List<Picked>, onRemovePicked: (Int) -> Unit, onClearPicked: () -> Unit, onOpenPicked: (Int) -> Unit, onViewAllPicked: () -> Unit, expiry: Pair<Long, (Long) -> Unit>?,
-    paste: String?, pasteUri: String?, onPaste: () -> Unit, onImages: (List<android.net.Uri>) -> Unit, onSkipPaste: () -> Unit, onFocus: (Boolean) -> Unit,
+    paste: String?, onPaste: () -> Unit, onImages: (List<android.net.Uri>) -> Unit, onSkipPaste: () -> Unit, onPasteHeight: (Int) -> Unit, onFocus: (Boolean) -> Unit,
     onDraft: (String) -> Unit, replyTo: Message?, editing: Boolean, replyPreview: String, onCancelReply: () -> Unit, onAttach: () -> Unit, focusRequester: FocusRequester, onSend: () -> Unit) {
     val canSend = draft.isNotBlank() || picked.isNotEmpty()
     // The field keeps its own state (that's what lets the keyboard hand it pictures); the draft follows it, and a
@@ -1374,36 +1377,33 @@ private fun Composer(
     // Kept while it fades out, so the card doesn't empty first.
     var shown by remember { mutableStateOf(matches) }
     if (matches.isNotEmpty()) shown = matches
-    // Just copied something: one tap pastes it, like WhatsApp's suggestion over the keyboard.
+    // Just copied something: a small pill over the message box, tap to paste it, drag it down to leave it be.
     // Out of the way while the @ list is up, which floats where it was; it comes back after.
     AnimatedVisibility(paste != null && matches.isEmpty(), enter = fadeIn(tween(160)) + expandVertically(tween(200)), exit = fadeOut(tween(120)) + shrinkVertically(tween(160))) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp).padding(top = 6.dp)) {
+        val scope = rememberCoroutineScope()
+        val drag = remember { androidx.compose.animation.core.Animatable(0f) }
+        val away = with(androidx.compose.ui.platform.LocalDensity.current) { 32.dp.toPx() }
+        DisposableEffect(Unit) { onDispose { onPasteHeight(0) } }
+        Box(Modifier.fillMaxWidth().onSizeChanged { onPasteHeight(it.height) }.padding(top = 6.dp), contentAlignment = Alignment.Center) {
             Row(
-                Modifier.clip(Squircle(18.dp)).background(if (colors.dark) colors.field else colors.panel).clickable(onClick = onPaste)
-                    .padding(start = 6.dp, top = 6.dp, bottom = 6.dp, end = 4.dp),
+                Modifier.offset { androidx.compose.ui.unit.IntOffset(0, drag.value.toInt()) }
+                    .graphicsLayer { alpha = 1f - (drag.value / (away * 2)).coerceIn(0f, 0.8f) }
+                    .draggable(
+                        rememberDraggableState { scope.launch { drag.snapTo((drag.value + it).coerceAtLeast(0f)) } },
+                        Orientation.Vertical,
+                        onDragStopped = { if (drag.value > away) onSkipPaste() else drag.animateTo(0f) },
+                    )
+                    .clip(Pill).background(if (colors.dark) colors.field else colors.panel).clickable(onClick = onPaste)
+                    .padding(start = 12.dp, end = 16.dp, top = 9.dp, bottom = 9.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 val picture = paste == "image" || paste == "gif"
-                // The copied picture itself (a GIF plays), else the clipboard's mark.
-                Box(Modifier.size(44.dp).clip(Squircle(12.dp)).background(colors.chipOn), contentAlignment = Alignment.Center) {
-                    val moving = if (paste == "gif" && pasteUri != null) rememberAnimated(pasteUri) else null
-                    val still = if (picture && pasteUri != null && moving == null) rememberThumbnail(pasteUri, 200) else null
-                    when {
-                        moving != null -> Animated(moving, Modifier.fillMaxSize())
-                        still != null -> androidx.compose.foundation.Image(still, null, Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
-                        else -> Icon(if (picture) Ico.Gallery else Ico.Clipboard, null, Modifier.size(20.dp), tint = colors.chipOnInk)
-                    }
-                }
-                Spacer(Modifier.width(12.dp))
-                Column {
-                    Text(
-                        when (paste) { "gif" -> "Paste the GIF you copied"; "image" -> "Paste the image you copied"; else -> "Paste what you copied" },
-                        fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = colors.foreground,
-                    )
-                    Text("Tap to add it", fontSize = 12.5.sp, color = colors.muted)
-                }
-                Spacer(Modifier.width(4.dp))
-                IconButton(onClick = onSkipPaste, Modifier.size(36.dp)) { Icon(Ico.Close, "Not now", Modifier.size(16.dp), tint = colors.muted) }
+                Icon(if (picture) Ico.Gallery else Ico.Clipboard, null, Modifier.size(18.dp), tint = colors.chipOnInk)
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    when (paste) { "gif" -> "Tap to paste GIF"; "image" -> "Tap to paste image"; else -> "Tap to paste text" },
+                    fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = colors.foreground,
+                )
             }
         }
     }
@@ -1563,3 +1563,5 @@ private fun ToNewest(count: Int, onClick: () -> Unit) {
     }
 }
 
+/** The copy last pasted or put aside (its clipboard time), in any chat: it isn't offered again until something new is copied. */
+private object PasteOffer { var handled = 0L }
