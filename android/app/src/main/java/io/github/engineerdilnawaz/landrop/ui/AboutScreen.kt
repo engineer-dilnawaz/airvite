@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -58,6 +59,14 @@ import androidx.compose.ui.unit.sp
 import io.github.engineerdilnawaz.landrop.BuildConfig
 import io.github.engineerdilnawaz.landrop.R
 import io.github.engineerdilnawaz.landrop.core.Node
+import io.github.engineerdilnawaz.landrop.core.Offer
+import io.github.engineerdilnawaz.landrop.core.Updates
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 
 /**
  * About LANDrop: the app's card on top, which folds down to a slim bar as you scroll so the rest has room, then updates
@@ -104,10 +113,46 @@ fun AboutScreen(node: Node, go: Go) {
     // 1 when open, 0 when folded.
     val open = if (height.isNaN() || full <= slim) 1f else ((height - slim) / (full - slim)).coerceIn(0f, 1f)
     var point by remember { mutableStateOf<Int?>(null) }
-    // This build's notes, and a newer build a laptop nearby offers: none until they're wired up.
+    // This build's notes: none until they're wired up.
     val current: Release? = null
-    val update: Update? = null
     var notes by remember { mutableStateOf<Release?>(null) }
+
+    // A newer app a laptop here serves: asked again whenever who's here changes, or Check now is tapped. Laptops don't
+    // share their release notes, so an update shows its version alone.
+    val here by node.peers.here.collectAsStateWithLifecycle()
+    var offer by remember { mutableStateOf<Offer?>(null) }
+    var checking by remember { mutableStateOf(false) }
+    var asks by remember { mutableStateOf(0) }
+    LaunchedEffect(here.keys, asks) {
+        checking = true
+        try { offer = Updates.check(here.values) } finally { checking = false }
+    }
+    val update = offer?.let { Update(Release(it.version, emptyList()), it.from) }
+    // Downloading: how far (0 to 1, or -1 when the size isn't known). On this screen's scope, so leaving stops it.
+    var progress by remember { mutableStateOf<Float?>(null) }
+    var askAllow by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    var job by remember { mutableStateOf<Job?>(null) }
+    fun startUpdate() {
+        val o = offer ?: return
+        if (job?.isActive == true) return
+        if (!Updates.allowed(context)) { askAllow = true; return }
+        job = scope.launch {
+            progress = 0f
+            try {
+                val file = Updates.download(context, o) { progress = it }
+                val refused = Updates.verify(context, file)
+                if (refused != null) {
+                    file.parentFile?.deleteRecursively()
+                    toaster.show(refused, alert = true)
+                } else Updates.install(context, file) { toaster.show(it, alert = true) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                toaster.show("Couldn't get the update from ${o.from}", alert = true)
+            } finally { progress = null }
+        }
+    }
 
     Column(Modifier.fillMaxSize().background(colors.panel)) {
         Header("About LANDrop", back = { go.back() })
@@ -167,7 +212,7 @@ fun AboutScreen(node: Node, go: Go) {
         Column(Modifier.fillMaxSize().nestedScroll(fold).verticalScroll(rememberScrollState())) {
             GroupLabel("Updates")
             Card {
-                UpdateBlock(update, onUpdate = { toaster.show("A sample update: nothing to install yet") }) { notes = update?.release }
+                UpdateBlock(update, checking, progress, onCheck = { asks++ }, onUpdate = ::startUpdate) { notes = update?.release }
                 InfoDivider()
                 Row(
                     Modifier.fillMaxWidth().clickable(enabled = current != null) { notes = current }.padding(horizontal = 16.dp, vertical = 14.dp)
@@ -227,7 +272,17 @@ fun AboutScreen(node: Node, go: Go) {
         val upcoming = r == update?.release
         ReleaseNotesSheet(r, upcoming, onDismiss = { notes = null }) {
             notes = null
-            toaster.show("A sample update: nothing to install yet")
+            startUpdate()
+        }
+    }
+    if (askAllow) Sheet(
+        onDismiss = { askAllow = false },
+        title = "Allow LANDrop to update itself",
+        subtitle = "Android asks you to turn on Install unknown apps for LANDrop once. Then come back and tap Update.",
+    ) {
+        SheetButtons("Open settings", onCancel = { askAllow = false }) {
+            askAllow = false
+            runCatching { context.startActivity(Updates.allowIntent(context)) }.onFailure { toaster.show("Couldn't open settings", alert = true) }
         }
     }
 }
@@ -246,7 +301,8 @@ private fun things(n: Int) = if (n == 1) "1 new thing" else "$n new things"
  * one, the same card waits with Update dimmed, so it's clear where an update will show.
  */
 @Composable
-private fun UpdateBlock(update: Update?, onUpdate: () -> Unit, onNotes: () -> Unit) {
+private fun UpdateBlock(update: Update?, checking: Boolean, progress: Float?, onCheck: () -> Unit, onUpdate: () -> Unit, onNotes: () -> Unit) {
+    val notes = update != null && update.release.features.isNotEmpty()
     Column(Modifier.fillMaxWidth().padding(16.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box {
@@ -260,7 +316,11 @@ private fun UpdateBlock(update: Update?, onUpdate: () -> Unit, onNotes: () -> Un
                     fontSize = 15.5.sp, fontWeight = FontWeight.SemiBold, color = colors.foreground,
                 )
                 Text(
-                    if (update != null) "On ${update.from} · ${things(update.release.features.size)}" else "A laptop with a newer LANDrop offers it here.",
+                    when {
+                        update == null -> "A laptop with a newer LANDrop offers it here."
+                        notes -> "On ${update.from} · ${things(update.release.features.size)}"
+                        else -> "On ${update.from}"
+                    },
                     fontSize = 13.5.sp, lineHeight = 19.sp, color = colors.muted,
                 )
             }
@@ -270,12 +330,27 @@ private fun UpdateBlock(update: Update?, onUpdate: () -> Unit, onNotes: () -> Un
             Box(
                 Modifier.weight(1f).height(46.dp).clip(Pill)
                     .background(if (update != null) colors.accentFill else lerp(colors.bar, colors.muted, 0.18f))
-                    .clickable(enabled = update != null, onClick = onUpdate),
+                    .clickable(enabled = update != null && progress == null, onClick = onUpdate),
                 contentAlignment = Alignment.Center,
             ) {
-                Text("Update", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = if (update != null) Color.White else colors.muted)
+                // While downloading, the button fills from the left as it goes.
+                if (progress != null && progress > 0f) Box(Modifier.align(Alignment.CenterStart).fillMaxHeight().fillMaxWidth(progress).background(Color.White.copy(alpha = 0.18f)))
+                Text(
+                    when {
+                        progress == null -> "Update"
+                        progress < 0f -> "Downloading…"
+                        else -> "Downloading ${(progress * 100).toInt()}%"
+                    },
+                    fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = if (update != null) Color.White else colors.muted,
+                )
             }
-            if (update != null) {
+            if (update == null) {
+                Spacer(Modifier.width(8.dp))
+                Box(
+                    Modifier.height(46.dp).clip(Pill).background(colors.chipOn).clickable(enabled = !checking, onClick = onCheck).padding(horizontal = 18.dp),
+                    contentAlignment = Alignment.Center,
+                ) { Text(if (checking) "Checking…" else "Check now", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = colors.chipOnInk) }
+            } else if (notes) {
                 Spacer(Modifier.width(8.dp))
                 Box(
                     Modifier.height(46.dp).clip(Pill).background(colors.chipOn).clickable(onClick = onNotes).padding(horizontal = 18.dp),
