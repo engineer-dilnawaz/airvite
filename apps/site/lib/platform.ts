@@ -11,6 +11,8 @@ export const DOWNLOADS = {
   "mac-arm64": { file: "LANDrop-mac-arm64.dmg", label: "Download for Mac", short: "Mac (Apple silicon)", os: "mac" },
   "mac-x64": { file: "LANDrop-mac-x64.dmg", label: "Download for Mac (Intel)", short: "Mac (Intel)", os: "mac" },
   "win-x64": { file: "LANDrop-win-x64.exe", label: "Download for Windows", short: "Windows", os: "win" },
+  // The Android app talks to other phones and computers on its own; its setup steps are the computers' (os: null).
+  android: { file: "LANDrop.apk", label: "Download for Android", short: "Android", os: null },
 } as const;
 
 export type DownloadKey = keyof typeof DOWNLOADS;
@@ -39,6 +41,7 @@ function askArchitecture() {
 
 function recommended(): DownloadKey {
   const ua = navigator.userAgent;
+  if (/Android/i.test(ua)) return "android";
   if (/Windows/i.test(ua)) return "win-x64";
   if (/Macintosh|Mac OS X/i.test(ua) && !/iPhone|iPad/i.test(ua)) {
     askArchitecture();
@@ -52,5 +55,5 @@ const subscribe = (listener: () => void) => {
   return () => listeners.delete(listener);
 };
 
-/** The installer that fits this computer: Mac (Apple silicon or Intel) or Windows. */
+/** The installer that fits this device: Mac (Apple silicon or Intel), Windows or Android. */
 export const useRecommended = (): DownloadKey => useSyncExternalStore(subscribe, recommended, () => "mac-arm64");

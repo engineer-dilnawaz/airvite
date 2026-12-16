@@ -12,7 +12,7 @@ const GuideContext = createContext<Guide>({ os: "mac", setOs: () => {} });
 
 /** Which computer the setup steps and help answers are for: the visitor's own until they pick the other. */
 export function GuideProvider({ children }: { children: ReactNode }) {
-  const detected = DOWNLOADS[useRecommended()].os;
+  const detected = DOWNLOADS[useRecommended()].os ?? "mac";
   const [chosen, setOs] = useState<Os>();
   return <GuideContext.Provider value={{ os: chosen ?? detected, setOs }}>{children}</GuideContext.Provider>;
 }
