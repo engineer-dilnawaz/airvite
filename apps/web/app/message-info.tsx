@@ -8,7 +8,8 @@ import { Avatar, ClockIcon, CopyIcon, DoubleTickIcon, Sheet, formatBytes, format
 
 /**
  * Message info: the message, then everyone it went to, each with where it got to (read and when, delivered, or not yet)
- * and, for your own messages, whether they copied it and how often.
+ * and, for your own messages, whether they copied it and how often. Your own in the Wi-Fi Lounge: who on the other
+ * LANDrops has seen it, and when.
  */
 export function MessageInfoSheet({
   message,
@@ -156,8 +157,34 @@ export function MessageInfoSheet({
               )}
             </>
           )}
-          {others.length === 0 && (
+          {others.length === 0 && !info?.seen && (
             <p className="px-6 py-8 text-center text-[14px] text-muted">Nobody else is in this chat, apart from your own devices.</p>
+          )}
+          {info?.seen && (
+            <>
+              <h3 className="px-6 pb-1 pt-3 text-[11px] font-semibold uppercase tracking-wider text-muted">Seen on other LANDrops</h3>
+              {info.seen.length > 0 ? (
+                <ul>
+                  {info.seen.map((s) => (
+                    <li key={s.id} className="mx-3 flex items-center gap-3.5 rounded-2xl px-3 py-2.5">
+                      <Avatar name={s.name} seed={s.id} />
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate text-[15.5px] font-medium">{s.name}</p>
+                        <p className="mt-0.5 flex items-center gap-1.5 text-[13px] text-muted">
+                          <span className="flex shrink-0 text-[#0e7fb5] dark:text-[#53bdeb]">
+                            <DoubleTickIcon />
+                          </span>
+                          <span className="truncate tabular-nums">Seen {when(s.at)}</span>
+                        </p>
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="px-6 py-2 text-[14px] text-muted">Nobody on another LANDrop has seen it yet.</p>
+              )}
+              <p className="px-6 pb-1 pt-3 text-[12px] leading-snug text-muted">Seen means it was on their screen. Only you see who.</p>
+            </>
           )}
         </div>
       )}
