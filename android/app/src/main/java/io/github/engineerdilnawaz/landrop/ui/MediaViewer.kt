@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -59,6 +60,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -78,6 +80,7 @@ import androidx.core.view.WindowCompat
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
 /** One photo or video in a chat, as the viewers show it. `video` is its length in seconds, null for a photo. */
 data class MediaItem(val key: String, val seed: Int, val ratio: Float, val video: Int?, val gif: Boolean, val from: String, val at: Long, val name: String, val uri: String? = null)
@@ -235,14 +238,21 @@ private fun ZoomablePhoto(item: MediaItem, current: Boolean, onZoom: (Boolean) -
 }
 
 /** How long the controls stay up once the video plays. */
-private const val HIDE_AFTER_MS = 2500L
+private const val HIDE_AFTER_MS = 3000L
 private const val SKIP_SECONDS = 10
+/** How often the time is read from the player; the bar glides between reads. */
+private const val POLL_MS = 250L
+
+/** A double-tap's skip, shown on the side it was tapped: which side, how far so far, and where the finger was. */
+private data class Skip(val ahead: Boolean, val seconds: Int, val at: Offset, val n: Int)
 
 /**
- * The laptop's video player: a big play button, then along the bottom a seek bar in the accent, play, back and ahead
- * ten seconds, the time, sound and full screen. A tap anywhere plays or pauses; the controls step aside while it plays.
- * The video itself plays in Android's own VideoView; its still picture shows until it starts, and stays while the file
- * is still on its way.
+ * The laptop's video player: a big play button, then along the bottom the time either side of a seek bar in the
+ * accent, play, back and ahead ten seconds, sound with its volume, and full screen. A tap shows or hides the
+ * controls, which step aside on their own while it plays; a double-tap on the right skips ahead ten seconds and on
+ * the left goes back, as on YouTube. The video itself plays in Android's own VideoView; its still picture shows until
+ * it starts, and stays while the file is still on its way. Every call to the player is guarded: VideoView throws when
+ * asked at the wrong moment, and a video must never take the app down.
  */
 @Composable
 private fun VideoPlayer(item: MediaItem, current: Boolean, fullScreen: Boolean, onFullScreen: () -> Unit) {
@@ -255,49 +265,84 @@ private fun VideoPlayer(item: MediaItem, current: Boolean, fullScreen: Boolean, 
     var shown by remember { mutableStateOf(true) }
     var wakeAt by remember { mutableLongStateOf(0L) }
     var at by remember { mutableFloatStateOf(0f) }
+    var scrubbing by remember { mutableStateOf(false) }
+    var skip by remember { mutableStateOf<Skip?>(null) }
     var sound by remember { mutableStateOf<android.media.MediaPlayer?>(null) }
+    // Volume is the phone's own media volume, so the slider and the side buttons move the same thing.
+    val audio = remember { context.getSystemService(android.content.Context.AUDIO_SERVICE) as? android.media.AudioManager }
+    val maxVolume = remember { audio?.runCatching { getStreamMaxVolume(android.media.AudioManager.STREAM_MUSIC) }?.getOrNull()?.coerceAtLeast(1) ?: 1 }
+    fun deviceVolume() = audio?.runCatching { getStreamVolume(android.media.AudioManager.STREAM_MUSIC).toFloat() / maxVolume }?.getOrNull() ?: 1f
+    var volume by remember { mutableFloatStateOf(deviceVolume()) }
     val view = remember(item.uri) {
         item.uri?.let { uri ->
-            android.widget.VideoView(context).apply {
-                setVideoURI(android.net.Uri.parse(uri))
-                setOnPreparedListener { mp ->
-                    sound = mp
-                    if (mp.duration > 0) lengthMs = mp.duration.toLong()
-                    // Paused on its first frame, so there's a picture, not black.
-                    seekTo(1)
+            runCatching {
+                android.widget.VideoView(context).apply {
+                    setVideoURI(android.net.Uri.parse(uri))
+                    setOnPreparedListener { mp ->
+                        sound = mp
+                        runCatching { if (mp.duration > 0) lengthMs = mp.duration.toLong() }
+                        // Paused on its first frame, so there's a picture, not black.
+                        runCatching { seekTo(1) }
+                    }
+                    setOnCompletionListener { playing = false; shown = true; at = 1f }
+                    // A file it can't play stays as its still picture rather than Android's "Can't play" dialog.
+                    setOnErrorListener { _, _, _ -> playing = false; shown = true; true }
                 }
-                setOnCompletionListener { playing = false; shown = true; at = 1f }
-            }
+            }.getOrNull()
         }
     }
-    DisposableEffect(view) { onDispose { view?.stopPlayback() } }
+    DisposableEffect(view) { onDispose { sound = null; view?.runCatching { stopPlayback() } } }
     fun wake() { shown = true; wakeAt = System.nanoTime() }
     fun toggle() { playing = !playing; wake() }
     fun seek(f: Float) {
         val to = f.coerceIn(0f, 1f)
         at = to
-        view?.seekTo((to * lengthMs).toInt())
+        view?.runCatching { seekTo((to * lengthMs).toInt()) }
     }
+    val length = (lengthMs / 1000).toInt().coerceAtLeast(1)
+    fun skipBy(seconds: Int) = seek(at + seconds.toFloat() / length)
     LaunchedEffect(current) { if (!current) playing = false }
     LaunchedEffect(playing) {
         val v = view ?: return@LaunchedEffect
-        if (!playing) { v.pause(); return@LaunchedEffect }
+        if (!playing) { v.runCatching { pause() }; return@LaunchedEffect }
         if (at >= 0.999f) seek(0f)
-        v.start()
+        if (v.runCatching { start() }.isFailure) { playing = false; return@LaunchedEffect }
         started = true
-        // The time follows the video, frame by frame.
+        // The real time is read four times a second; in between the bar moves on by the clock, so it glides.
+        var read = 0f
+        var readAt = 0L
         while (playing) {
-            androidx.compose.runtime.withFrameMillis { }
-            if (lengthMs > 0) at = (v.currentPosition.toFloat() / lengthMs).coerceIn(0f, 1f)
+            val now = androidx.compose.runtime.withFrameMillis { it }
+            if (now - readAt >= POLL_MS) {
+                readAt = now
+                read = v.runCatching { currentPosition.toFloat() }.getOrNull() ?: read
+                volume = deviceVolume()
+            }
+            if (!scrubbing && lengthMs > 0) at = ((read + (now - readAt)) / lengthMs).coerceIn(0f, 1f)
         }
     }
     LaunchedEffect(muted, sound) { sound?.runCatching { if (muted) setVolume(0f, 0f) else setVolume(1f, 1f) } }
-    LaunchedEffect(playing, wakeAt) { if (playing) { delay(HIDE_AFTER_MS); shown = false } }
-    val controls = shown || !playing
-    val length = (lengthMs / 1000).toInt().coerceAtLeast(1)
+    LaunchedEffect(playing, wakeAt, shown) { if (playing && shown) { delay(HIDE_AFTER_MS); shown = false } }
+    LaunchedEffect(skip?.n) { if (skip != null) { delay(700); skip = null } }
+    fun changeVolume(f: Float) {
+        volume = f
+        muted = f <= 0.01f
+        if (!muted) audio?.runCatching { setStreamVolume(android.media.AudioManager.STREAM_MUSIC, (f * maxVolume).roundToInt().coerceAtLeast(1), 0) }
+    }
 
     Box(
-        Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { toggle() } },
+        Modifier.fillMaxSize().pointerInput(Unit) {
+            detectTapGestures(
+                onTap = { if (shown) shown = false else wake() },
+                onDoubleTap = { p ->
+                    val ahead = p.x > size.width / 2f
+                    // Taps on the same side keep adding up while the last one is still showing: +10, +20…
+                    val was = skip?.takeIf { it.ahead == ahead }
+                    skip = Skip(ahead, (was?.seconds ?: 0) + SKIP_SECONDS, p, (skip?.n ?: 0) + 1)
+                    skipBy(if (ahead) SKIP_SECONDS else -SKIP_SECONDS)
+                },
+            )
+        },
         contentAlignment = Alignment.Center,
     ) {
         if (view != null) androidx.compose.ui.viewinterop.AndroidView({ view }, Modifier.fillMaxSize())
@@ -305,32 +350,83 @@ private fun VideoPlayer(item: MediaItem, current: Boolean, fullScreen: Boolean, 
         if (view == null || !started) {
             Picture(item.seed, item.ratio, shape = if (fullScreen) RectangleShape else RoundedCornerShape(4.dp), uri = item.uri)
         }
-        val big by animateFloatAsState(if (controls) 1f else 0f, tween(200), label = "play")
+        SkipFeedback(skip, Modifier.matchParentSize())
+        val big by animateFloatAsState(if (shown) 1f else 0f, tween(200), label = "play")
         if (big > 0.01f) {
             Box(
                 Modifier.graphicsLayer { alpha = big }.size(64.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.45f)).clickable { toggle() },
                 contentAlignment = Alignment.Center,
             ) { Icon(if (playing) Ico.PauseBold else Ico.PlayBold, if (playing) "Pause" else "Play", Modifier.size(32.dp), tint = Color.White) }
         }
-        AnimatedVisibility(controls, Modifier.align(Alignment.BottomCenter), enter = fadeIn(tween(200)), exit = fadeOut(tween(200))) {
+        AnimatedVisibility(shown, Modifier.align(Alignment.BottomCenter), enter = fadeIn(tween(200)), exit = fadeOut(tween(200))) {
             Column(
-                Modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.7f))))
+                Modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.75f))))
                     .then(if (fullScreen) Modifier.navigationBarsPadding() else Modifier).padding(start = 12.dp, end = 12.dp, top = 40.dp, bottom = 8.dp),
             ) {
-                // The file is all here, so all of it has loaded.
-                SeekBar(at, if (view != null) 1f else 0f, onScrub = { f -> wake(); seek(f) }, onSeek = ::seek)
-                Row(Modifier.padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    PlayerButton(if (playing) Ico.PauseBold else Ico.PlayBold, if (playing) "Pause" else "Play") { toggle() }
-                    PlayerButton(Ico.Back10, "Back 10 seconds") { seek(at - SKIP_SECONDS.toFloat() / length); wake() }
-                    PlayerButton(Ico.Ahead10, "Ahead 10 seconds") { seek(at + SKIP_SECONDS.toFloat() / length); wake() }
-                    Text(
-                        "${clock((at * length).toInt())} / ${clock(length)}",
-                        Modifier.padding(horizontal = 8.dp), fontSize = 13.sp, color = Color.White.copy(alpha = 0.9f),
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    TimeLabel(clock((at * length).toInt()))
+                    // The file is all here, so all of it has loaded.
+                    SeekBar(
+                        at, if (view != null) 1f else 0f, Modifier.weight(1f).padding(horizontal = 10.dp),
+                        onScrub = { f -> scrubbing = true; wake(); seek(f) }, onSeek = { f -> seek(f); scrubbing = false },
                     )
+                    TimeLabel(clock(length))
+                }
+                Row(Modifier.padding(top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                    PlayerButton(if (playing) Ico.PauseBold else Ico.PlayBold, if (playing) "Pause" else "Play") { toggle() }
+                    PlayerButton(Ico.Back10, "Back 10 seconds") { skipBy(-SKIP_SECONDS); wake() }
+                    PlayerButton(Ico.Ahead10, "Ahead 10 seconds") { skipBy(SKIP_SECONDS); wake() }
                     Spacer(Modifier.weight(1f))
-                    PlayerButton(if (muted) Ico.Muted else Ico.Sound, if (muted) "Sound on" else "Mute") { muted = !muted; wake() }
+                    PlayerButton(if (muted) Ico.Muted else Ico.Sound, if (muted) "Sound on" else "Mute") {
+                        // Unmuting at no volume would stay silent, so it comes back at a low level.
+                        if (muted && volume <= 0.01f) changeVolume(0.3f) else muted = !muted
+                        wake()
+                    }
+                    SeekBar(
+                        if (muted) 0f else volume, 0f, Modifier.width(84.dp).padding(end = 6.dp),
+                        onScrub = { f -> wake(); changeVolume(f) }, onSeek = { f -> changeVolume(f) },
+                    )
                     PlayerButton(if (fullScreen) Ico.Shrink else Ico.FullScreen, if (fullScreen) "Leave full screen" else "Full screen") { onFullScreen(); wake() }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TimeLabel(text: String) {
+    Text(text, fontSize = 12.sp, fontWeight = FontWeight.Medium, color = Color.White, maxLines = 1)
+}
+
+/**
+ * A double-tap's answer, on the side it was tapped: a soft half-oval with a ripple spreading from the finger, and
+ * "+10" or "−10" with the skip icon. It fades as the skip lets go.
+ */
+@Composable
+private fun SkipFeedback(skip: Skip?, modifier: Modifier) {
+    // Kept after it clears, so it can fade out where it was.
+    var last by remember { mutableStateOf<Skip?>(null) }
+    if (skip != null) last = skip
+    val s = last ?: return
+    val alpha by animateFloatAsState(if (skip != null) 1f else 0f, tween(if (skip != null) 120 else 300), label = "skip")
+    val ripple = remember { Animatable(0f) }
+    LaunchedEffect(skip?.n) { if (skip != null) { ripple.snapTo(0f); ripple.animateTo(1f, tween(450)) } }
+    if (alpha < 0.01f) return
+    Box(modifier.graphicsLayer { this.alpha = alpha }) {
+        val half = if (s.ahead) RoundedCornerShape(topStartPercent = 50, bottomStartPercent = 50) else RoundedCornerShape(topEndPercent = 50, bottomEndPercent = 50)
+        Box(
+            Modifier.align(if (s.ahead) Alignment.CenterEnd else Alignment.CenterStart).fillMaxHeight().fillMaxWidth(0.4f)
+                .clip(half).background(Color.Black.copy(alpha = 0.25f))
+                .drawBehind {
+                    // The ripple, from where the finger was in this half's own coordinates.
+                    val x = if (s.ahead) s.at.x - (size.width / 0.4f - size.width) else s.at.x
+                    drawCircle(Color.White.copy(alpha = 0.18f * (1f - ripple.value)), radius = size.maxDimension * ripple.value, center = Offset(x, s.at.y))
+                },
+            contentAlignment = Alignment.Center,
+        ) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Icon(if (s.ahead) Ico.Ahead10 else Ico.Back10, null, Modifier.size(28.dp), tint = Color.White)
+                Text((if (s.ahead) "+" else "−") + "${s.seconds}", Modifier.padding(top = 4.dp), fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
             }
         }
     }
@@ -343,40 +439,44 @@ private fun PlayerButton(icon: ImageVector, label: String, onClick: () -> Unit) 
     }
 }
 
-/** The played part in the accent, what has loaded behind it in soft white, and a handle that grows while held. */
+/**
+ * A slim bar: the played part in the accent, what has loaded behind it in soft white, and a small handle that grows
+ * (with the track) while held. Taps jump, drags scrub; `onSeek` always follows once the finger lifts or is taken away.
+ */
 @Composable
-private fun SeekBar(value: Float, loaded: Float, onScrub: (Float) -> Unit, onSeek: (Float) -> Unit) {
+private fun SeekBar(value: Float, loaded: Float, modifier: Modifier = Modifier, onScrub: (Float) -> Unit, onSeek: (Float) -> Unit) {
     var width by remember { mutableFloatStateOf(1f) }
     var held by remember { mutableStateOf(false) }
-    val thumb by animateFloatAsState(if (held) 18f else 14f, label = "thumb")
-    val track by animateFloatAsState(if (held) 6f else 4f, label = "track")
+    val thumb by animateFloatAsState(if (held) 16f else 10f, spring(0.7f, 600f), label = "thumb")
+    val track by animateFloatAsState(if (held) 5f else 3f, label = "track")
     val accent = colors.accentFill
     val density = LocalDensity.current
     Box(
-        Modifier.fillMaxWidth().height(28.dp)
+        modifier.height(28.dp)
             .onSizeChanged { width = it.width.toFloat().coerceAtLeast(1f) }
             .pointerInput(Unit) {
                 detectTapGestures(onPress = {
-                    held = true; onScrub((it.x / width).coerceIn(0f, 1f))
-                    val up = tryAwaitRelease(); held = false
-                    if (up) onSeek((it.x / width).coerceIn(0f, 1f))
+                    val f = (it.x / width).coerceIn(0f, 1f)
+                    held = true; onScrub(f)
+                    tryAwaitRelease(); held = false
+                    onSeek(f)
                 })
             }
             .pointerInput(Unit) {
                 var last = 0f
                 detectHorizontalDragGestures(
                     onDragStart = { held = true; last = (it.x / width).coerceIn(0f, 1f) },
-                    onDragEnd = { held = false; onSeek(last) }, onDragCancel = { held = false },
+                    onDragEnd = { held = false; onSeek(last) }, onDragCancel = { held = false; onSeek(last) },
                 ) { change: PointerInputChange, _: Float -> last = (change.position.x / width).coerceIn(0f, 1f); onScrub(last) }
             },
         contentAlignment = Alignment.CenterStart,
     ) {
         Box(Modifier.fillMaxWidth().height(track.dp).clip(Pill).background(Color.White.copy(alpha = 0.25f))) {
             Box(Modifier.fillMaxWidth(loaded.coerceIn(0f, 1f)).height(track.dp).background(Color.White.copy(alpha = 0.4f)))
-            Box(Modifier.fillMaxWidth(value.coerceIn(0f, 1f)).height(track.dp).background(accent))
+            Box(Modifier.fillMaxWidth(value.coerceIn(0f, 1f)).height(track.dp).clip(Pill).background(accent))
         }
         Box(
-            Modifier.graphicsLayer { translationX = value * width - with(density) { thumb.dp.toPx() } / 2 }.size(thumb.dp).clip(CircleShape).background(accent),
+            Modifier.graphicsLayer { translationX = value.coerceIn(0f, 1f) * width - with(density) { thumb.dp.toPx() } / 2 }.size(thumb.dp).clip(CircleShape).background(Color.White),
         )
     }
 }
