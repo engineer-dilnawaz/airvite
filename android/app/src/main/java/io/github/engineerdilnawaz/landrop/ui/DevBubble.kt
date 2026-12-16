@@ -77,6 +77,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.engineerdilnawaz.landrop.core.DevIssue
 import io.github.engineerdilnawaz.landrop.core.DevLog
+import io.github.engineerdilnawaz.landrop.core.fixLabel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -242,6 +243,26 @@ private fun StatusChip(issue: DevIssue, uploading: Boolean) {
     )
 }
 
+/** How the owner marked it once looked at, when they have. */
+@Composable
+private fun FixChip(issue: DevIssue) {
+    val label = fixLabel(issue.status, issue.fixedIn) ?: return
+    val done = issue.status == "fixed"
+    Text(
+        label, Modifier.clip(CircleShape).background(if (done) colors.chipOn else colors.field).padding(horizontal = 10.dp, vertical = 4.dp),
+        fontSize = 12.sp, fontWeight = FontWeight.Medium, color = if (done) colors.chipOnInk else colors.foreground,
+    )
+}
+
+/** Its fix, when marked: the chip, then the owner's note on what was done. */
+@Composable
+private fun FixLine(issue: DevIssue, noteLines: Int = Int.MAX_VALUE) {
+    if (fixLabel(issue.status, issue.fixedIn) == null) return
+    Spacer(Modifier.height(8.dp))
+    FixChip(issue)
+    issue.fixNote?.let { Text(it, Modifier.padding(top = 6.dp), fontSize = 13.5.sp, lineHeight = 19.sp, color = colors.muted, maxLines = noteLines, overflow = TextOverflow.Ellipsis) }
+}
+
 /** Which phone wrote it and when, in a line. */
 private fun byline(issue: DevIssue, own: Boolean): String {
     val day = java.text.SimpleDateFormat("d MMM, h:mm a", java.util.Locale.US).format(java.util.Date(issue.at))
@@ -257,6 +278,7 @@ private fun IssueCard(issue: DevIssue, uploading: Boolean, own: Boolean, onOpen:
         }
         Spacer(Modifier.height(8.dp))
         Text(issue.title, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, lineHeight = 21.sp, color = colors.foreground, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        FixLine(issue, noteLines = 2)
         if (issue.points.isNotEmpty()) Spacer(Modifier.height(6.dp))
         issue.points.take(3).forEach { Bullet(it, maxLines = 1) }
         if (issue.points.size > 3) Text("+${issue.points.size - 3} more", Modifier.padding(start = 16.dp, top = 2.dp), fontSize = 12.5.sp, color = colors.muted)
@@ -297,6 +319,7 @@ private fun IssueDetail(issue: DevIssue, uploading: Boolean, onEdit: (() -> Unit
             }
             Spacer(Modifier.height(10.dp))
             Text(issue.title, fontSize = 22.sp, fontWeight = FontWeight.Bold, lineHeight = 28.sp, color = colors.foreground)
+            FixLine(issue)
             Spacer(Modifier.height(14.dp))
             issue.points.forEach { Bullet(it) }
             if (issue.shots.isNotEmpty()) {

@@ -55,7 +55,25 @@ data class DevIssue(
     val folder: String? = null,
     /** The phone it was written on, for issues read back from the repo; null for this phone's own. */
     val device: String? = null,
+    /** What the owner marked it in the repo once looked at ("fixed", "partly" or "closed"), in which release, and how. */
+    val status: String? = null,
+    val fixedIn: String? = null,
+    val fixNote: String? = null,
 )
+
+/**
+ * The few words an issue's fix is shown with: "Fixed · next release", "Fixed · v0.2.19", "Partly fixed", "Closed".
+ * Null when it hasn't been marked, or is marked something this version doesn't know.
+ */
+fun fixLabel(status: String?, fixedIn: String?): String? = when (status) {
+    "fixed" -> {
+        val release = fixedIn?.replace("(not out yet)", "")?.trim().orEmpty()
+        if (release.isEmpty()) "Fixed" else "Fixed · $release"
+    }
+    "partly" -> "Partly fixed"
+    "closed" -> "Closed"
+    else -> null
+}
 
 /** What each issue's folder says about it, so any phone reading the repo can list it. */
 @Serializable
@@ -323,7 +341,12 @@ object DevLog {
             _shared.value = items.mapNotNull { item ->
                 val folder = ((item as JsonObject)["folder"] as? JsonPrimitive)?.contentOrNull ?: return@mapNotNull null
                 val f = runCatching { wire.decodeFromJsonElement(DevIssueFile.serializer(), item) }.getOrNull() ?: return@mapNotNull null
-                DevIssue(f.id, f.title, f.points, (1..f.shots).map { "$REMOTE$folder/shot-$it.jpg" }, f.at, uploaded = true, folder = folder, device = f.device)
+                // Added by the owner once it's looked at; read one by one, so an odd value only loses itself.
+                fun text(key: String) = (item[key] as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull?.takeIf { it.isNotBlank() }
+                DevIssue(
+                    f.id, f.title, f.points, (1..f.shots).map { "$REMOTE$folder/shot-$it.jpg" }, f.at, uploaded = true, folder = folder, device = f.device,
+                    status = text("status"), fixedIn = text("fixedIn"), fixNote = text("fixNote"),
+                )
             }.sortedByDescending { it.at }
         }.onFailure { Log.i(TAG, "couldn't read the issues: ${it.message}") }
     }
