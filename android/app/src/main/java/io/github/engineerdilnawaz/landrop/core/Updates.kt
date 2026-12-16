@@ -1,0 +1,191 @@
+package io.github.engineerdilnawaz.landrop.core
+
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.PackageInfo
+import android.content.pm.PackageInstaller
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.core.content.ContextCompat
+import io.github.engineerdilnawaz.landrop.BuildConfig
+import io.ktor.client.plugins.timeout
+import io.ktor.client.request.prepareGet
+import io.ktor.client.statement.bodyAsChannel
+import io.ktor.http.contentLength
+import io.ktor.http.isSuccess
+import io.ktor.utils.io.jvm.javaio.toInputStream
+import java.io.File
+import java.security.MessageDigest
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.Serializable
+
+/**
+ * Updating the app from a laptop nearby. Every laptop's LANDrop serves the Android app it was released with at
+ * /LANDrop.apk, and beside it /LANDrop-version.json with that app's build number (release.yml puts both in), so a
+ * laptop with a newer LANDrop can hand it over without the internet.
+ */
+
+/** A newer app a laptop serves: its build number, the version people see, the laptop's name, and where it is. */
+data class Offer(val versionCode: Int, val version: String, val from: String, val url: String)
+
+/**
+ * The offer to show: the highest build newer than this one. Build numbers, not version names, decide: they're what
+ * Android itself compares, and it refuses to install a lower one.
+ */
+fun best(offers: List<Offer>, mine: Int): Offer? = offers.filter { it.versionCode > mine }.maxByOrNull { it.versionCode }
+
+@Serializable private data class ApkVersion(val versionCode: Int)
+
+private const val APK_PATH = "/LANDrop.apk"
+private const val VERSION_PATH = "/LANDrop-version.json"
+/** Far bigger than LANDrop's app ever is: a laptop sending more isn't sending LANDrop, and it won't fill the phone. */
+private const val MAX_APK_BYTES = 300L * 1024 * 1024
+
+object Updates {
+    /** Asks every LANDrop here whether it serves a newer app, all at once; phones serve none, so they just say no. */
+    suspend fun check(here: Collection<Seen>): Offer? = coroutineScope {
+        here.distinctBy { it.url }.map { async { ask(it) } }.awaitAll().filterNotNull().let { best(it, BuildConfig.VERSION_CODE) }
+    }
+
+    private suspend fun ask(seen: Seen): Offer? = runCatching {
+        val code = Net.get(seen.url, VERSION_PATH, ApkVersion.serializer(), timeoutMs = 3_000).versionCode
+        // The laptop's own version is the app's (both come from one release); an older laptop may not say it.
+        val name = Net.health(seen.url)?.version ?: "build $code"
+        Offer(code, name, seen.name, seen.url)
+    }.getOrNull()
+
+    /**
+     * Downloads the offered app into the cache, telling `progress` how far along it is (0 to 1, or -1 when the laptop
+     * doesn't say how big it is). Off the main thread; stops at once when the caller is cancelled. Throws on failure.
+     */
+    suspend fun download(context: Context, offer: Offer, progress: (Float) -> Unit): File = withContext(Dispatchers.IO) {
+        val dir = File(context.cacheDir, "update").apply { deleteRecursively(); mkdirs() }
+        val file = File(dir, "LANDrop.apk")
+        Net.client.prepareGet(offer.url + APK_PATH) {
+            timeout { connectTimeoutMillis = 8_000; socketTimeoutMillis = 30_000; requestTimeoutMillis = Long.MAX_VALUE }
+        }.execute { res ->
+            if (!res.status.isSuccess()) throw PeerError(res.status.value, "${offer.from} didn't send the update")
+            val total = res.contentLength() ?: -1L
+            if (total > MAX_APK_BYTES) throw IllegalStateException("too big")
+            res.bodyAsChannel().toInputStream().use { input ->
+                file.outputStream().use { out ->
+                    val buffer = ByteArray(64 * 1024)
+                    var done = 0L
+                    var shown = -1
+                    while (true) {
+                        ensureActive()
+                        val n = input.read(buffer)
+                        if (n < 0) break
+                        out.write(buffer, 0, n)
+                        done += n
+                        if (done > MAX_APK_BYTES) throw IllegalStateException("too big")
+                        // Only whole percents, so the screen isn't asked to redraw for every 64 KB.
+                        val percent = if (total > 0) (done * 100 / total).toInt() else -1
+                        if (percent != shown) { shown = percent; progress(if (total > 0) percent / 100f else -1f) }
+                    }
+                }
+            }
+        }
+        file
+    }
+
+    /**
+     * Whether the downloaded file is a newer LANDrop made by whoever made this one: null when it is, else why not, in
+     * words for people. Its package name must be ours, its build higher, and every certificate it's signed with one
+     * this installed app is signed with, so a laptop (or anyone answering as one) can't hand over another app.
+     */
+    fun verify(context: Context, file: File): String? = runCatching {
+        val pm = context.packageManager
+        val info = archive(pm, file.path, PackageManager.GET_SIGNING_CERTIFICATES) ?: return "That download isn't a working app"
+        if (info.packageName != context.packageName) return "That download isn't LANDrop"
+        if (info.longVersionCode <= BuildConfig.VERSION_CODE) return "That download isn't newer than this version"
+        // Some Android versions leave a file's signing info out; the older way still reads it.
+        @Suppress("DEPRECATION")
+        val signers = info.signingInfo?.apkContentsSigners?.toList()
+            ?: archive(pm, file.path, PackageManager.GET_SIGNATURES)?.signatures?.toList().orEmpty()
+        if (signers.isEmpty()) return "Couldn't tell who made that download"
+        val ours = signers.all { pm.hasSigningCertificate(context.packageName, sha256(it.toByteArray()), PackageManager.CERT_INPUT_SHA256) }
+        if (!ours) return "That update is signed differently from this app, so it wasn't installed"
+        null
+    }.getOrElse { "Couldn't check that download" }
+
+    private fun archive(pm: PackageManager, path: String, flags: Int): PackageInfo? =
+        if (Build.VERSION.SDK_INT >= 33) pm.getPackageArchiveInfo(path, PackageManager.PackageInfoFlags.of(flags.toLong()))
+        else @Suppress("DEPRECATION") pm.getPackageArchiveInfo(path, flags)
+
+    private fun sha256(bytes: ByteArray) = MessageDigest.getInstance("SHA-256").digest(bytes)
+
+    /** Android lets this app install others only once "Install unknown apps" is on for it. */
+    fun allowed(context: Context) = runCatching { context.packageManager.canRequestPackageInstalls() }.getOrDefault(false)
+
+    /** Where "Install unknown apps" is turned on for LANDrop. */
+    fun allowIntent(context: Context) =
+        Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, android.net.Uri.parse("package:${context.packageName}"))
+
+    /**
+     * Hands the verified file to Android's installer, which asks the person to confirm. `failed` hears why it didn't
+     * install, if it didn't; when it does, Android replaces this app and restarts it, so there's nothing to hear.
+     */
+    suspend fun install(context: Context, file: File, failed: (String) -> Unit) {
+        val app = context.applicationContext
+        val action = "${app.packageName}.UPDATE_STATUS"
+        val installer = app.packageManager.packageInstaller
+        val id = withContext(Dispatchers.IO) {
+            val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
+                setAppPackageName(app.packageName)
+                setSize(file.length())
+            }
+            val id = installer.createSession(params)
+            runCatching {
+                installer.openSession(id).use { session ->
+                    session.openWrite("LANDrop.apk", 0, file.length()).use { out ->
+                        file.inputStream().use { it.copyTo(out) }
+                        session.fsync(out)
+                    }
+                }
+            }.onFailure { installer.abandonSession(id); throw it }
+            id
+        }
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(c: Context, intent: Intent) {
+                when (val status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)) {
+                    // Android's own "Do you want to update this app?": shown over LANDrop, which is open.
+                    PackageInstaller.STATUS_PENDING_USER_ACTION -> {
+                        val confirm = if (Build.VERSION.SDK_INT >= 33) intent.getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java)
+                        else @Suppress("DEPRECATION") intent.getParcelableExtra(Intent.EXTRA_INTENT)
+                        runCatching { c.startActivity(confirm!!.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                            .onFailure { done(c); failed("Couldn't open the installer") }
+                    }
+                    PackageInstaller.STATUS_SUCCESS -> done(c)
+                    else -> {
+                        done(c)
+                        failed(if (status == PackageInstaller.STATUS_FAILURE_ABORTED) "Update cancelled" else "Android didn't install the update")
+                    }
+                }
+            }
+
+            private fun done(c: Context) {
+                runCatching { c.applicationContext.unregisterReceiver(this) }
+                file.parentFile?.deleteRecursively()
+            }
+        }
+        ContextCompat.registerReceiver(app, receiver, IntentFilter(action), ContextCompat.RECEIVER_NOT_EXPORTED)
+        runCatching {
+            // Mutable so the installer can add its answer; aimed at this app alone, as Android requires of that.
+            val sender = PendingIntent.getBroadcast(app, id, Intent(action).setPackage(app.packageName), PendingIntent.FLAG_UPDATE_CURRENT or (if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0))
+            installer.openSession(id).use { it.commit(sender.intentSender) }
+        }.onFailure {
+            runCatching { app.unregisterReceiver(receiver) }
+            runCatching { installer.abandonSession(id) }
+            throw it
+        }
+    }
+}
