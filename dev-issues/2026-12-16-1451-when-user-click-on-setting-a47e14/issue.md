@@ -1,6 +1,6 @@
 # when user click on setting
 
-**Status:** to discuss  
+**Status:** fixed · next release (not out yet) (03be222 5c98fc5)  
 16 Dec 2026, 2:51 PM · LANDrop 0.2.18 · samsung SM-G556B · Android 16
 
 - When user go to setting and allow from there then there in scanner the view should update and camera should start if there loading is required show shimmers

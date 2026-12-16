@@ -1,6 +1,6 @@
 # MacBook on install
 
-**Status:** to discuss  
+**Status:** closed · no change  
 15 Dec 2026, 4:22 PM · LANDrop 0.2.18 · samsung SM-G556B · Android 16
 
 - the drag and drop shows strange files above why is that and how can we fix it
