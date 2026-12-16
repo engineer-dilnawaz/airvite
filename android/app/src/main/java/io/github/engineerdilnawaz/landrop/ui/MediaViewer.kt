@@ -55,6 +55,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -483,7 +484,8 @@ private fun SeekBar(value: Float, loaded: Float, modifier: Modifier = Modifier, 
 
 /**
  * An album's every photo and video, as on the laptop: a grid three across, Select to pick some (or press and hold
- * one), and Download all floating at the foot. A tap opens one full screen.
+ * one), and Download all floating at the foot. A tap opens one full screen. The filter in the header shows only
+ * photos, videos or files, newest or oldest first; picking and Download all act on what's shown.
  */
 @Composable
 fun AlbumGrid(
@@ -496,8 +498,19 @@ fun AlbumGrid(
     val context = androidx.compose.ui.platform.LocalContext.current
     val toaster = LocalToaster.current
     var picked by remember { mutableStateOf<Set<String>?>(null) }
+    var show by rememberSaveable { mutableStateOf("all") }
+    var newest by rememberSaveable { mutableStateOf(false) }
+    var filtering by remember { mutableStateOf(false) }
     BackHandler { if (picked != null) picked = null else onDismiss() }
     fun toggle(key: String) { picked = picked.orEmpty().let { if (key in it) it - key else it + key } }
+    // What the grid shows, each with where it sits in the album, which is what opening one goes by.
+    val shown = remember(items, show, newest) {
+        items.withIndex().filter { (_, m) ->
+            when (show) { "photos" -> m.video == null; "videos" -> m.video != null; "files" -> false; else -> true }
+        }.let { if (newest) it.reversed() else it }
+    }
+    val shownFiles = if (show == "all" || show == "files") files.let { if (newest) it.reversed() else it } else emptyList()
+    val shownMedia = shown.map { it.value }
     Column(Modifier.fillMaxSize().background(colors.panel).clickable(enabled = false) {}) {
         val videos = items.count { it.video != null }
         val photos = items.size - videos
@@ -510,19 +523,23 @@ fun AlbumGrid(
         if (p != null) {
             Header(if (p.isEmpty()) "Select items" else "${p.size} selected", back = { picked = null }) {
                 Text(
-                    if (p.size == items.size) "None" else "All",
-                    Modifier.clip(Pill).clickable { picked = if (p.size == items.size) emptySet() else items.map { it.key }.toSet() }.padding(horizontal = 12.dp, vertical = 8.dp),
+                    if (p.size == shown.size) "None" else "All",
+                    Modifier.clip(Pill).clickable { picked = if (p.size == shown.size) emptySet() else shownMedia.map { it.key }.toSet() }.padding(horizontal = 12.dp, vertical = 8.dp),
                     fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = colors.link,
                 )
-                IconButton(onClick = { scope.launch { saveMediaToGallery(context, toaster, items.filter { it.key in p }); picked = null } }, enabled = p.isNotEmpty()) {
+                IconButton(onClick = { scope.launch { saveMediaToGallery(context, toaster, shownMedia.filter { it.key in p }); picked = null } }, enabled = p.isNotEmpty()) {
                     Icon(Ico.Save, "Save selected", Modifier.size(22.dp), tint = if (p.isNotEmpty()) colors.foreground else colors.muted.copy(alpha = 0.4f))
                 }
             }
         } else {
             Header("Album", subtitle = (listOf(from) + parts).joinToString(" · "), back = onDismiss) {
+                // In the accent while a filter or the newest-first order is on, so a shorter grid is never a surprise.
+                IconButton(onClick = { filtering = true }) {
+                    Icon(Ico.Sliders, "Filter and sort", Modifier.size(22.dp), tint = if (show != "all" || newest) colors.chipOnInk else colors.foreground)
+                }
                 Text(
-                    "Select", Modifier.clip(Pill).clickable { picked = emptySet() }.padding(horizontal = 10.dp, vertical = 8.dp),
-                    fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = colors.foreground,
+                    "Select", Modifier.clip(Pill).clickable(enabled = shown.isNotEmpty()) { picked = emptySet() }.padding(horizontal = 10.dp, vertical = 8.dp),
+                    fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = if (shown.isNotEmpty()) colors.foreground else colors.muted,
                 )
             }
         }
@@ -533,19 +550,23 @@ fun AlbumGrid(
             contentPadding = PaddingValues(start = 2.dp, top = 2.dp, end = 2.dp, bottom = if (p == null) 88.dp else 2.dp),
             horizontalArrangement = Arrangement.spacedBy(2.dp), verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
-            items(items.size, key = { items[it].key }) { i ->
-                AlbumTile(items[i], picked, Modifier.aspectRatio(1f), onLong = { if (picked == null) picked = setOf(items[i].key) else toggle(items[i].key) }) {
-                    if (picked != null) toggle(items[i].key) else onOpen(i)
+            items(shown.size, key = { shown[it].value.key }) { n ->
+                val (i, item) = shown[n]
+                AlbumTile(item, picked, Modifier.aspectRatio(1f), onLong = { if (picked == null) picked = setOf(item.key) else toggle(item.key) }) {
+                    if (picked != null) toggle(item.key) else onOpen(i)
                 }
             }
-            if (files.isNotEmpty()) item(span = { GridItemSpan(maxLineSpan) }) { AlbumFiles(files, onFile) }
+            if (shownFiles.isNotEmpty()) item(span = { GridItemSpan(maxLineSpan) }) { AlbumFiles(shownFiles, onFile) }
+            if (shown.isEmpty() && shownFiles.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
+                Text("Nothing like that in this album", Modifier.fillMaxWidth().padding(vertical = 48.dp), fontSize = 14.sp, color = colors.muted, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+            }
             item { Spacer(Modifier.navigationBarsPadding()) }
         }
-        if (p == null) Row(
+        if (p == null && (shown.isNotEmpty() || shownFiles.isNotEmpty())) Row(
             Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 16.dp).clip(Pill).background(colors.accentFill).clickable {
                 scope.launch {
-                    saveMediaToGallery(context, toaster, items)
-                    if (files.isNotEmpty()) {
+                    if (shownMedia.isNotEmpty()) saveMediaToGallery(context, toaster, shownMedia)
+                    if (shownFiles.isNotEmpty()) {
                         val saved = onSaveFiles()
                         toaster.show(if (saved == files.size) "Saved ${if (saved == 1) "1 file" else "$saved files"} to Downloads" else "Couldn't save ${files.size - saved} of ${files.size} files", alert = saved != files.size)
                     }
@@ -558,6 +579,20 @@ fun AlbumGrid(
             Text("Download all", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
         }
         }
+    }
+    if (filtering) Sheet({ filtering = false }, "Show") {
+        // Only the kinds this album has.
+        val kinds = listOfNotNull(
+            "all" to "All",
+            ("photos" to "Photos").takeIf { items.any { it.video == null } },
+            ("videos" to "Videos").takeIf { items.any { it.video != null } },
+            ("files" to "Files").takeIf { files.isNotEmpty() },
+        )
+        Segmented(kinds, show, Modifier.padding(horizontal = 24.dp)) { show = it }
+        GroupLabel("Sort")
+        Segmented(listOf("newest" to "Newest", "oldest" to "Oldest"), if (newest) "newest" else "oldest", Modifier.padding(horizontal = 24.dp)) { newest = it == "newest" }
+        Spacer(Modifier.height(24.dp))
+        Box(Modifier.padding(horizontal = 24.dp)) { BigButton("Done") { filtering = false } }
     }
 }
 
