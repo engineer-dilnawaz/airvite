@@ -52,6 +52,7 @@ const ICONS: Record<string, string> = {
   people: "People",
   refresh: "Refresh",
   filter: "Setting4",
+  download: "Import",
   reply: "Back",
   scan: "Scan",
   search: "SearchNormal1",

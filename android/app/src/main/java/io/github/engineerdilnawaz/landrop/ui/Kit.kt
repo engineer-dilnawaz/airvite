@@ -234,7 +234,9 @@ fun Sheet(onDismiss: () -> Unit, title: String? = null, subtitle: String? = null
         tonalElevation = 0.dp,
         shape = Squircle(28.dp, 28.dp, 0.dp, 0.dp),
         scrimColor = if (colors.dark) Color.Black.copy(alpha = 0.6f) else Color(0xFF0B141A).copy(alpha = 0.5f),
-        dragHandle = { BottomSheetDefaults.DragHandle(width = 36.dp, height = 4.dp, color = colors.divider) },
+        // Not dismissable: it doesn't move under a finger either, and has no handle saying it would.
+        sheetGesturesEnabled = dismissable,
+        dragHandle = if (dismissable) ({ BottomSheetDefaults.DragHandle(width = 36.dp, height = 4.dp, color = colors.divider) }) else ({ Spacer(Modifier.height(24.dp)) }),
     ) {
         Column(Modifier.navigationBarsPadding().padding(bottom = 8.dp)) {
             if (title != null) {

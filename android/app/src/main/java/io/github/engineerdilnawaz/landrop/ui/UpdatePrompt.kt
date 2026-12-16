@@ -20,7 +20,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -134,22 +133,30 @@ fun UpdatePrompt(node: Node) {
 }
 
 /**
- * The update sheet: an animated picture of the app rising to its new version, what's new by name, and Update now. A
- * hard update says why it's needed and can't be put off; a soft one has Later.
+ * The update sheet: the app's icon with a download mark, the version and where it's from, a line on it, See what's new,
+ * and Update now. A hard update says why it's needed, in red, and can't be put off; a soft one has Later.
  */
 @Composable
 fun UpdateSheet(version: String, from: String, release: Release?, hard: Boolean, progress: Float?, onUpdate: () -> Unit, onNotes: () -> Unit, onLater: () -> Unit) {
     Sheet(onDismiss = onLater, dismissable = !hard) {
-        UpdateArt(hard, Modifier.padding(horizontal = 16.dp))
-        Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp).padding(top = 20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp).padding(top = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Box {
+                Box(Modifier.size(80.dp).clip(Squircle(24.dp)).background(colors.accentFill)) {
+                    androidx.compose.foundation.Image(androidx.compose.ui.res.painterResource(io.github.engineerdilnawaz.landrop.R.drawable.ic_launcher_foreground), null, Modifier.fillMaxSize())
+                }
+                Box(
+                    Modifier.align(Alignment.BottomEnd).offset(x = 10.dp, y = 10.dp).size(34.dp).clip(Pill).background(colors.panel).padding(3.dp)
+                        .clip(Pill).background(if (hard) colors.danger else colors.foreground),
+                    contentAlignment = Alignment.Center,
+                ) { Icon(if (hard) Ico.Danger else Ico.Download, null, Modifier.size(17.dp), tint = if (hard) Color.White else colors.panel) }
+            }
             Text(
-                if (hard) "Update needed" else "A new LANDrop is here", fontSize = 24.sp, fontWeight = FontWeight.Bold, color = colors.foreground,
-                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                if (hard) "Update needed" else "A new LANDrop is here", Modifier.padding(top = 22.dp),
+                fontSize = 24.sp, fontWeight = FontWeight.Bold, color = colors.foreground,
             )
             Text(
-                "Version $version · ${where(from)}", Modifier.padding(top = 6.dp).clip(Pill).background(if (hard) colors.danger.copy(alpha = 0.12f) else colors.chipOn)
-                    .padding(horizontal = 12.dp, vertical = 5.dp),
-                fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = if (hard) colors.danger else colors.chipOnInk,
+                "Version $version · ${where(from)}", Modifier.padding(top = 4.dp),
+                fontSize = 14.sp, fontWeight = FontWeight.Medium, color = if (hard) colors.danger else colors.muted,
             )
             Text(
                 if (hard) "This version can't keep up with the others any more. Update to carry on; your chats and files stay as they are."
@@ -157,28 +164,13 @@ fun UpdateSheet(version: String, from: String, release: Release?, hard: Boolean,
                 Modifier.padding(top = 14.dp), fontSize = 15.sp, lineHeight = 22.sp, color = colors.muted,
                 textAlign = androidx.compose.ui.text.style.TextAlign.Center,
             )
-        }
-        // The new things by name, each a line with its icon, so it's clear what's in it before reading the notes.
-        val features = release?.features.orEmpty()
-        if (features.isNotEmpty()) Column(
-            Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 18.dp).clip(Squircle(22.dp)).background(colors.bar).padding(vertical = 6.dp),
-        ) {
-            features.take(3).forEach { f ->
-                val (icon, tint) = noteIcon(f.title)
-                Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    TileIcon(icon, tint)
-                    Spacer(Modifier.width(12.dp))
-                    Text(f.title, Modifier.weight(1f), fontSize = 14.5.sp, fontWeight = FontWeight.Medium, color = colors.foreground, maxLines = 2)
-                }
-            }
-            Text(
-                if (features.size > 3) "See all ${features.size} new things" else "See what's new",
-                Modifier.fillMaxWidth().clickable(onClick = onNotes).padding(horizontal = 14.dp, vertical = 12.dp),
-                fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = colors.chipOnInk,
+            if (release != null && release.features.isNotEmpty()) Text(
+                "See what's new", Modifier.padding(top = 10.dp).clip(Pill).clickable(onClick = onNotes).padding(horizontal = 12.dp, vertical = 8.dp),
+                fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = colors.chipOnInk,
             )
         }
         Box(
-            Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 20.dp).height(52.dp).clip(Pill)
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 18.dp).height(52.dp).clip(Pill)
                 .background(colors.accentFill).clickable(enabled = progress == null, onClick = onUpdate),
             contentAlignment = Alignment.Center,
         ) {
@@ -197,43 +189,5 @@ fun UpdateSheet(version: String, from: String, release: Release?, hard: Boolean,
             contentAlignment = Alignment.Center,
         ) { Text("Later", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = colors.muted) }
         else Spacer(Modifier.height(14.dp))
-    }
-}
-
-/**
- * The picture at the top of the update sheet: LANDrop's icon floating in a soft panel while rings ripple out from it,
- * with an arrow bobbing up at its corner (a warning sign for a hard update).
- */
-@Composable
-private fun UpdateArt(hard: Boolean, modifier: Modifier = Modifier) {
-    val motion = androidx.compose.animation.core.rememberInfiniteTransition(label = "update")
-    val ripple by motion.animateFloat(
-        0f, 1f, androidx.compose.animation.core.infiniteRepeatable(androidx.compose.animation.core.tween(2400, easing = androidx.compose.animation.core.LinearEasing)), label = "ripple",
-    )
-    val float by motion.animateFloat(
-        -4f, 4f, androidx.compose.animation.core.infiniteRepeatable(androidx.compose.animation.core.tween(1600, easing = androidx.compose.animation.core.FastOutSlowInEasing), androidx.compose.animation.core.RepeatMode.Reverse), label = "float",
-    )
-    val bob by motion.animateFloat(
-        3f, -5f, androidx.compose.animation.core.infiniteRepeatable(androidx.compose.animation.core.tween(700, easing = androidx.compose.animation.core.FastOutSlowInEasing), androidx.compose.animation.core.RepeatMode.Reverse), label = "bob",
-    )
-    val ink = if (hard) colors.danger else colors.chipOnInk
-    val panel = if (hard) colors.danger.copy(alpha = 0.10f) else colors.chipOn
-    Box(modifier.fillMaxWidth().height(176.dp).clip(Squircle(28.dp)).background(panel), contentAlignment = Alignment.Center) {
-        androidx.compose.foundation.Canvas(Modifier.fillMaxSize()) {
-            // Three rings, a third of the way apart, each growing and fading as it goes.
-            for (k in 0 until 3) {
-                val t = (ripple + k / 3f) % 1f
-                drawCircle(ink.copy(alpha = 0.28f * (1f - t)), radius = 44.dp.toPx() + t * 70.dp.toPx(), style = androidx.compose.ui.graphics.drawscope.Stroke(2.dp.toPx()))
-            }
-        }
-        Box(Modifier.offset(y = float.dp)) {
-            Box(Modifier.size(76.dp).clip(Squircle(22.dp)).background(colors.accentFill)) {
-                androidx.compose.foundation.Image(androidx.compose.ui.res.painterResource(io.github.engineerdilnawaz.landrop.R.drawable.ic_launcher_foreground), null, Modifier.fillMaxSize())
-            }
-            Box(
-                Modifier.align(Alignment.BottomEnd).offset(x = 10.dp, y = (8 + bob).dp).size(32.dp).clip(Pill).background(colors.panel).padding(3.dp).clip(Pill).background(if (hard) colors.danger else colors.accentFill),
-                contentAlignment = Alignment.Center,
-            ) { Icon(if (hard) Ico.Danger else Ico.ArrowUp, null, Modifier.size(16.dp), tint = Color.White) }
-        }
     }
 }

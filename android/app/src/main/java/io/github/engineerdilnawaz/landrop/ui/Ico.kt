@@ -51,6 +51,7 @@ object Ico {
     val People: ImageVector @Composable get() = ImageVector.vectorResource(R.drawable.sax_people)
     val PinBold: ImageVector @Composable get() = ImageVector.vectorResource(R.drawable.sax_pin_bold)
     val Pin: ImageVector @Composable get() = ImageVector.vectorResource(R.drawable.sax_pin)
+    val Download: ImageVector @Composable get() = ImageVector.vectorResource(R.drawable.sax_download)
     val Filter: ImageVector @Composable get() = ImageVector.vectorResource(R.drawable.sax_filter)
     val Refresh: ImageVector @Composable get() = ImageVector.vectorResource(R.drawable.sax_refresh)
     val Reply: ImageVector @Composable get() = ImageVector.vectorResource(R.drawable.sax_reply)
