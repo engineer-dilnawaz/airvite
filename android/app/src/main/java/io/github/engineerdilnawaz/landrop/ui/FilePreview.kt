@@ -214,16 +214,25 @@ suspend fun textAsFile(context: Context, text: String): Paired.Pick = withContex
  */
 suspend fun copyPicture(context: Context, id: String, uri: String, mime: String?, name: String?): Boolean = withContext(Dispatchers.IO) {
     runCatching {
-        val type = mime?.takeIf { it.startsWith("image/") } ?: "image/jpeg"
-        val ext = when (type) {
+        // Types every app can read go as they are. Anything else (HEIC, AVIF, an unknown type) becomes a real JPEG:
+        // named .jpg but not one inside, WhatsApp turns it down as "not a photo".
+        val ext = when (mime?.lowercase()) {
+            "image/jpeg", "image/jpg" -> "jpg"
             "image/png" -> "png"
             "image/gif" -> "gif"
             "image/webp" -> "webp"
-            else -> "jpg"
+            else -> null
         }
         val dir = File(File(context.cacheDir, "share"), id).apply { mkdirs() }
-        val file = File(dir, "${name?.substringBeforeLast('.')?.ifBlank { null } ?: "Picture"}.$ext")
-        context.contentResolver.openInputStream(Uri.parse(uri))!!.use { from -> file.outputStream().use { from.copyTo(it) } }
+        val file = File(dir, "${name?.substringBeforeLast('.')?.ifBlank { null } ?: "Picture"}.${ext ?: "jpg"}")
+        if (ext != null) context.contentResolver.openInputStream(Uri.parse(uri))!!.use { from -> file.outputStream().use { from.copyTo(it) } }
+        else {
+            val bitmap = android.graphics.ImageDecoder.decodeBitmap(android.graphics.ImageDecoder.createSource(context.contentResolver, Uri.parse(uri))) { d, _, _ ->
+                d.allocator = android.graphics.ImageDecoder.ALLOCATOR_SOFTWARE
+            }
+            file.outputStream().use { bitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG, 92, it) }
+            bitmap.recycle()
+        }
         val shared = androidx.core.content.FileProvider.getUriForFile(context, "${context.packageName}.files", file)
         val clips = context.getSystemService(android.content.ClipboardManager::class.java)!!
         clips.setPrimaryClip(android.content.ClipData.newUri(context.contentResolver, file.name, shared))
