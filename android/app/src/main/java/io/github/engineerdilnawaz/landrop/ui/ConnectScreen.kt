@@ -260,12 +260,17 @@ private fun ScanCode(node: Node, onFound: (String) -> Unit) {
     var settingsSheet by remember { mutableStateOf(false) }
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted = it; asked = true; if (!it) refusals++ }
     LaunchedEffect(Unit) { if (!granted) ask.launch(Manifest.permission.CAMERA) }
-    // Back from the app's settings with the camera allowed: the picture starts without another tap.
+    var fromSettings by remember { mutableStateOf(false) }
+    // Back from the app's settings with the camera allowed: the picture starts without another tap. Set to "Ask every
+    // time" there, Android still says no until asked, so it's asked once.
     LifecycleResumeEffect(Unit) {
         granted = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+        if (fromSettings && !granted) runCatching { ask.launch(Manifest.permission.CAMERA) }
+        fromSettings = false
         onPauseOrDispose {}
     }
     fun openSettings() {
+        fromSettings = true
         runCatching { context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null))) }
     }
     if (settingsSheet) Sheet(
