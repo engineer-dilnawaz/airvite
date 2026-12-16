@@ -1251,6 +1251,11 @@ export const routes = {
    * with ?seen=1 also brings these, as `event: seen`.
    */
   loungeSeen: `${API_PREFIX}/lounge/seen`,
+  /**
+   * A page, not the API: "Get LANDrop", where anyone on the Wi-Fi installs LANDrop from this laptop, no internet
+   * needed. /get/<installer> serves the installers the laptop keeps.
+   */
+  getLanDrop: "/get",
   /** GET → { urls: string[] }: addresses other devices on the network can open to join. */
   join: `${API_PREFIX}/join`,
   /** GET (host machine only) → { devices, messages, files }: totals for the last 24 hours, for the anonymous usage ping. Never content. */

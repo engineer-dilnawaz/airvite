@@ -80,6 +80,7 @@ import { computerName } from "./computer-name.js";
 import { registerPairing } from "./pairing.js";
 import { bluetoothFinder, type Radio } from "./bluetooth.js";
 import { registerStorage } from "./storage.js";
+import { registerInstallers } from "./installers.js";
 import { PEER_CONTENT_TYPE, registerPaired } from "./paired.js";
 import { relayGuests } from "./relay.js";
 
@@ -100,6 +101,8 @@ export interface AppOptions {
   networkId?: string;
   /** The built web app. Served at "/", so devices open one address for both the app and the API. */
   webDir?: string;
+  /** Where the host app keeps the installer it updated with, offered on routes.getLanDrop; none in tests and the terminal server. */
+  installersDir?: string;
   /** Lists the other devices on the host's network, checking each for LANDrop on this port; tests substitute their own. */
   scanNetwork?: (port: number) => Promise<ScannedDevice[]>;
   /** This laptop's addresses on the Wi-Fi, as it tells a paired device over Bluetooth; tests substitute their own. */
@@ -188,6 +191,7 @@ export async function buildApp({
   appVersion,
   networkId,
   webDir,
+  installersDir,
   scanNetwork = scanHostNetwork,
   neighboursReadable = hostNeighboursReadable,
   machineOf = async (address) => (isHost(address) ? "host" : hardwareAddressOf(address)),
@@ -371,6 +375,7 @@ export async function buildApp({
       },
     });
   }
+  registerInstallers(app, { installersDir, webDir });
 
   // News from a paired laptop is kept as its exact text, so its signature can be checked over it.
   app.addContentTypeParser(PEER_CONTENT_TYPE, { parseAs: "string" }, (_request, body, done) => done(null, body));
