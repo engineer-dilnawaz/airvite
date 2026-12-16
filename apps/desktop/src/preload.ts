@@ -36,6 +36,8 @@ contextBridge.exposeInMainWorld("landrop", {
     picture: (id: string): Promise<Uint8Array | undefined> => ipcRenderer.invoke("clipboard:picture", id),
     /** Puts a picture on this computer's clipboard; false when it isn't one. */
     writePicture: (data: Uint8Array): Promise<boolean> => ipcRenderer.invoke("clipboard:write-picture", data),
+    /** The window just copied a shared entry: it's recorded as a copy made here, even when it was on the clipboard already. */
+    copied: (): Promise<void> => ipcRenderer.invoke("clipboard:copied"),
     onState: (listener: (state: unknown) => void): (() => void) => {
       const handler = (_event: unknown, state: unknown) => listener(state);
       ipcRenderer.on("clipboard:state", handler);

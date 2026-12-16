@@ -220,6 +220,8 @@ export function clipboardHistory(file: string, picturesDir: string, initial: Cli
    */
   let last: string | undefined;
   let lastPictureLook = 0;
+  /** The picture the chat window last put on the clipboard, as it gave it: recorded as is, it matches the entry it came from. */
+  let written: Buffer | undefined;
   let timer: NodeJS.Timeout | undefined;
   let reading = false;
   let locked = false;
@@ -364,12 +366,36 @@ export function clipboardHistory(file: string, picturesDir: string, initial: Cli
         const png = type === "png" ? data : nativeImage.createFromBuffer(data).toPNG();
         if (!png.length) return false;
         await clipboard.write([new ClipboardItem({ "image/png": new Blob([new Uint8Array(png)], { type: "image/png" }) })]);
+        written = png;
         lastPictureLook = 0;
         const now = await look();
         if (now !== "same") last = now.key;
         return true;
       } catch {
         return false;
+      }
+    },
+    /**
+     * The chat window just copied a shared entry: what's on the clipboard now is recorded at once, as a copy made here,
+     * even when it's what was there already, which polling alone skips (and a picture the window puts there it skips
+     * on purpose). Already in the history, it moves to the top. Nothing while the history is paused. Never throws.
+     */
+    async copied() {
+      if (!settings.on) return;
+      // One look at a time: a poll halfway through would record the same thing twice.
+      while (reading) await new Promise((resolve) => setTimeout(resolve, 50));
+      reading = true;
+      try {
+        lastPictureLook = 0;
+        const now = await look();
+        if (now === "same") return;
+        last = now.key;
+        if (now.picture) return await recordPicture(written ?? now.picture);
+        if (now.text.trim() && now.text.length <= MAX_CHARS) record(now.text);
+      } catch {
+        // Not recorded; nothing else is affected.
+      } finally {
+        reading = false;
       }
     },
     /** The chat window shared an auto-share entry; don't share it again. */

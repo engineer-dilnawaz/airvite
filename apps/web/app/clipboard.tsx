@@ -15,7 +15,6 @@ import {
   CopyIcon,
   EyeIcon,
   FILLED_BUTTON,
-  FullScreenIcon,
   GridViewIcon,
   ICON_BUTTON,
   ListViewIcon,
@@ -96,7 +95,7 @@ export function useAutoShare(connected: boolean, clips: SharedClip[], selfId: st
     const run = (state: CopiedHistory) => {
       for (const entry of state.items.filter((c) => c.autoShare && !c.image)) {
         const { clips, selfId, share } = latest.current;
-        if (!clips.some((c) => c.deviceId === selfId && c.text === entry.text)) share(entry.text);
+        if (!clips.some((c) => c.deviceId === selfId && c.text === entry.text.trim())) share(entry.text);
         void bridge.shared(entry.id);
       }
     };
@@ -266,9 +265,20 @@ export function ClipboardPanel({
   /** Your shared entry whose "who copied it" sheet is open, by id so it stays live as copies come in. */
   const [watching, setWatching] = useState<string>();
   const watched = clips.find((c) => c.id === watching);
-  /** Your own shares, by text (a picture by its checksum), so an entry copied here shows it's already shared. */
-  const sharedByMe = new Map(clips.filter((c) => c.deviceId === selfId).map((c) => [c.image ? `sha:${c.image.sha256}` : c.text, c.id]));
-  const shareKey = (c: { text: string; image?: string; sha256?: string }) => (c.image ? `sha:${c.sha256}` : c.text);
+  /**
+   * Your own shares, by text (a picture by its checksum), so an entry copied here shows it's already shared. The host
+   * keeps shared text trimmed, so "Hello " copied here matches the "Hello" it shared.
+   */
+  const sharedByMe = new Map(clips.filter((c) => c.deviceId === selfId).map((c) => [c.image ? `sha:${c.image.sha256}` : c.text.trim(), c.id]));
+  const shareKey = (c: { text: string; image?: string; sha256?: string }) => (c.image ? `sha:${c.sha256}` : c.text.trim());
+  /**
+   * A shared entry was copied here: it goes into Copied here like any other copy (to the top if it's there already),
+   * and someone else's sharer is told who copied it.
+   */
+  const copiedShared = (c: SharedClip) => {
+    void bridge?.copied?.().catch(() => undefined);
+    if (c.deviceId !== selfId) onCopiedShared(c.id);
+  };
 
   return (
     <div className="flex min-h-0 flex-1 flex-col bg-panel">
@@ -475,8 +485,8 @@ export function ClipboardPanel({
                         title={c.deviceId === selfId ? "You shared" : `${nameOf(c.deviceId)} shared`}
                         onCopy={() =>
                           c.image
-                            ? void copyPictureOf(`picture:${c.id}`, sharedBytes(c.id), pictureUrl(c.id)).then((ok) => ok && c.deviceId !== selfId && onCopiedShared(c.id))
-                            : copy(c.text) && c.deviceId !== selfId && onCopiedShared(c.id)
+                            ? void copyPictureOf(`picture:${c.id}`, sharedBytes(c.id), pictureUrl(c.id)).then((ok) => ok && copiedShared(c))
+                            : copy(c.text) && copiedShared(c)
                         }
                         below={c.deviceId === selfId && <CopiedBy copies={c.copies ?? []} nameOf={nameOf} />}
                         copyOff={(c.image ? `picture:${c.id}` : c.text) === copying}
@@ -527,7 +537,8 @@ const LIST: Record<View, string> = {
 };
 
 /**
- * One entry: the text (press to copy), then its time with its actions, so the text gets the full width.
+ * One entry: the text or picture (press to open it in full, with Copy there), then its time with its actions, so the
+ * text gets the full width.
  * In a list, a hairline (a 1px fill, not a border) separates rows; in a grid, each entry is a card.
  */
 function ClipRow({
@@ -558,17 +569,7 @@ function ClipRow({
   /** Under the time and actions: who copied your shared entry. */
   below?: React.ReactNode;
 }) {
-  // Cut short to a few lines: then a button opens all of it. Measured, so it follows the view and the window's width.
-  const textRef = useRef<HTMLSpanElement>(null);
-  const [clipped, setClipped] = useState(false);
   const [full, setFull] = useState(false);
-  useEffect(() => {
-    const el = textRef.current;
-    if (!el) return;
-    const observer = new ResizeObserver(() => setClipped(el.scrollHeight > el.clientHeight + 1));
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, [text, view]);
   const [rowRef, historyUrl] = useHistoryPicture(picture && "from" in picture ? picture.from : "", !!picture && "from" in picture, picture && "from" in picture ? picture.bridge : undefined);
   const pictureUrl = picture && ("url" in picture ? picture.url : historyUrl);
   const save = !!picture && "save" in picture && picture.save;
@@ -582,30 +583,33 @@ function ClipRow({
       }
     >
       <button
-        onClick={onCopy}
-        disabled={copyOff}
-        title="Copy"
-        className={`flex w-full items-start text-left active:opacity-70 disabled:active:opacity-100 ${view === "grid" ? "min-h-[100px] flex-1" : ""}`}
+        onClick={() => setFull(true)}
+        title={picture ? "View the picture" : "View in full"}
+        className={`flex w-full items-start text-left active:opacity-70 ${view === "grid" ? "min-h-[100px] flex-1" : ""}`}
       >
         {picture ? (
-          // A picture fills the card, or a strip of the row, on the field colour while it loads.
-          <span className={`block w-full overflow-hidden rounded-xl bg-field ${view === "grid" ? "h-[120px]" : "h-28"}`}>
-            {/* eslint-disable-next-line @next/next/no-img-element -- served by the LAN host or read from this computer */}
-            {pictureUrl && <img src={pictureUrl} alt="Copied picture" draggable={false} className="size-full object-cover" />}
-          </span>
+          pictureUrl ? (
+            // The whole picture at its own shape, up to a few lines tall: a tall screenshot cropped to a strip of its
+            // middle showed only a grey blur.
+            // eslint-disable-next-line @next/next/no-img-element -- served by the LAN host or read from this computer
+            <img
+              src={pictureUrl}
+              alt="Copied picture"
+              draggable={false}
+              className={`block h-auto w-auto max-w-full rounded-xl ${view === "grid" ? "mx-auto max-h-[140px]" : "max-h-60"}`}
+            />
+          ) : (
+            // The field colour holds its place while it loads.
+            <span className={`block w-full rounded-xl bg-field ${view === "grid" ? "h-[120px]" : "h-28"}`} />
+          )
         ) : (
-          <span ref={textRef} className={`${view === "grid" ? "line-clamp-5" : "line-clamp-3"} whitespace-pre-wrap break-words text-[14.5px] leading-5`}>{text}</span>
+          <span className={`${view === "grid" ? "line-clamp-5" : "line-clamp-3"} whitespace-pre-wrap break-words text-[14.5px] leading-5`}>{text}</span>
         )}
       </button>
       {/* A grid card is narrow: the time gets its own line, so the buttons never squeeze it away. */}
       {view === "grid" && <p className="mt-1.5 truncate text-[12px] text-muted">{meta}</p>}
       <div className={`flex items-center gap-1 ${view === "grid" ? "mt-0.5 justify-end" : "mt-1.5"}`}>
         {view !== "grid" && <span className="min-w-0 flex-1 truncate text-[12px] text-muted">{meta}</span>}
-        {(clipped || (picture && pictureUrl)) && (
-          <button onClick={() => setFull(true)} className={ROW_ICON} aria-label="View in full" title="View in full">
-            <FullScreenIcon size={17} />
-          </button>
-        )}
         {save && pictureUrl ? (
           // This browser can't put a picture on the clipboard: it can keep it instead.
           <a href={pictureUrl} download="Picture" className={ROW_ICON} aria-label="Save picture" title="This browser can't copy pictures here. Save it instead">

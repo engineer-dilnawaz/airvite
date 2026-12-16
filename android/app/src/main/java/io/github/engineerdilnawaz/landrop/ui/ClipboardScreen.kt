@@ -169,7 +169,7 @@ fun ClipboardScreen(node: Node, go: Go, modifier: Modifier) {
                             lead = { if (picture != null && !grid) ClipPicture(picture, Modifier.size(44.dp)) else KindTile(c.text, if (grid) 32.dp else 44.dp, onCard = grid, picture = picture != null) },
                             meta = if (shared) "Shared · ${ago(c.at)}" else ago(c.at), metaAccent = shared,
                             picture = picture,
-                            onCopy = { if (picture != null) copyImage(c) else copy(c.text) }, onHold = { holding = c },
+                            onOpen = { full = c }, onCopy = { if (picture != null) copyImage(c) else copy(c.text) }, onHold = { holding = c },
                         ) {
                             if (picture != null) RoundAction(if (shared) Ico.Tick else Ico.Share, if (shared) "Shared" else "Share with paired devices", on = shared, onCard = grid) { sharePicture(c) }
                             else RoundAction(if (shared) Ico.Tick else Ico.Share, if (shared) "Shared" else "Share with paired devices", on = shared, onCard = grid) { share(c) }
@@ -194,7 +194,7 @@ fun ClipboardScreen(node: Node, go: Go, modifier: Modifier) {
                             },
                             meta = "$who · ${ago(c.at)}",
                             picture = picture,
-                            onCopy = { copyShared(c) }, onHold = { holding = c },
+                            onOpen = { full = c }, onCopy = { copyShared(c) }, onHold = { holding = c },
                             below = if (own) ({ CopiedBy(by, names) { whoCopied = c } }) else null,
                         ) {
                             if (own) RoundAction(Ico.LinkOff, "Stop sharing", onCard = grid) { unshare(c) }
@@ -360,18 +360,19 @@ private fun RoundAction(icon: ImageVector, label: String, on: Boolean = false, o
 
 /**
  * One clip, as a list row (lead, words, when, actions, a hairline under it) or a square grid card (lead and when on
- * top, words in the middle, actions at the foot). Tapping copies it, with the copy button's tick; holding opens more.
+ * top, words in the middle, actions at the foot). Tapping opens it in full, with Copy there; the copy button copies it
+ * at once, with its tick; holding opens more.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ClipItem(
     grid: Boolean, text: String, divider: Boolean, lead: @Composable () -> Unit, meta: String, metaAccent: Boolean = false,
     picture: String? = null,
-    onCopy: () -> Unit, onHold: () -> Unit, below: (@Composable () -> Unit)? = null, actions: @Composable () -> Unit = {},
+    onOpen: () -> Unit, onCopy: () -> Unit, onHold: () -> Unit, below: (@Composable () -> Unit)? = null, actions: @Composable () -> Unit = {},
 ) {
     val haptics = LocalHapticFeedback.current
     var copied by rememberCopied()
-    val press = Modifier.combinedClickable(onLongClick = { haptics.performHapticFeedback(HapticFeedbackType.LongPress); onHold() }) { onCopy(); copied = true }
+    val press = Modifier.combinedClickable(onLongClick = { haptics.performHapticFeedback(HapticFeedbackType.LongPress); onHold() }, onClick = onOpen)
     val host = linkHost(text)
     val words = @Composable { lines: Int, modifier: Modifier ->
         Text(text, modifier, fontSize = 15.sp, lineHeight = 21.sp, color = if (host != null) colors.link else colors.foreground, maxLines = lines, overflow = TextOverflow.Ellipsis)

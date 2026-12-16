@@ -106,6 +106,8 @@ declare global {
         picture?(id: string): Promise<Uint8Array | undefined>;
         /** Puts a picture on this computer's clipboard; older apps don't have it. */
         writePicture?(data: Uint8Array): Promise<boolean>;
+        /** Records what this window just put on the clipboard, even when it was there already; older apps don't have it. */
+        copied?(): Promise<void>;
       };
       /** This computer's own network, as the host sees it; older apps don't have it. */
       network?: {

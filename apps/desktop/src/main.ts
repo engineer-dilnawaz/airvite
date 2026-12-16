@@ -363,6 +363,9 @@ async function start() {
   ipcMain.handle("clipboard:write-picture", async (event, data: unknown) =>
     fromChat(event) && data instanceof Uint8Array && data.length <= MAX_CLIP_PICTURE_BYTES ? copied.writePicture(Buffer.from(data)) : false,
   );
+  ipcMain.handle("clipboard:copied", async (event) => {
+    if (fromChat(event)) await copied.copied();
+  });
   ipcDevMode(fromChat);
   // This computer's own network, for the pill at the top of its window: a window opened mid-change asks once.
   ipcMain.handle("network:get", (event) => (fromChat(event) ? server.networkState() : undefined));
