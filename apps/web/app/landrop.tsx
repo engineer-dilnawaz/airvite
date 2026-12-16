@@ -88,7 +88,7 @@ import { removedText } from "./bubble";
 import { Settings, SettingsDetail, liveTyping, uploadsUnderCap, type SettingsPage } from "./settings";
 import { TYPING_SHOWS_MS, typingLabel, useTypingSender, type Typist } from "./typing";
 import { Sidebar } from "./sidebar";
-import { ConnectionBar, VpnBar } from "./connection-bar";
+import { ConnectionBar, NetPill, VpnBar } from "./connection-bar";
 import { WelcomeStats } from "./welcome-stats";
 import {
   AvatarPhotos,
@@ -2044,6 +2044,7 @@ export default function LanDrop() {
       >
         <UpdateBar />
         <ConnectionBar connection={state.connection} onRetry={() => reconnectRef.current()} />
+        <NetPill />
         <VpnBar on={state.vpn && !vpnSeen} onDismiss={() => setVpnSeen(true)} />
         <WhatsNew />
         <div className="relative flex min-h-0 flex-1">

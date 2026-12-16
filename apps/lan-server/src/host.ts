@@ -8,6 +8,7 @@ import { buildApp, type AppOptions } from "./app.js";
 import { ContactsStore } from "./contacts.js";
 import { bonjourDiscovery, type Discovery } from "./discovery.js";
 import { currentNetwork, type Network } from "./network.js";
+import { netSettler, type NetState } from "./net-state.js";
 import { cleanStart } from "./reset.js";
 
 /** How often the host looks whether this computer has moved to another network: soon enough to feel instant, as on the phones. */
@@ -41,6 +42,8 @@ type HostOptions = Omit<AppOptions, "dataDir" | "paired"> & {
   readNetwork?: () => Promise<Network | undefined>;
   checkMs?: number;
   onNetworkChange?: (networkId: string) => void;
+  /** What the host's own window shows about this computer's network: its server stays up on localhost, so it can't tell by itself. */
+  onNetworkState?: (state: NetState) => void;
   /** The host app's own files that a clean start clears too (its settings, clipboard history). */
   extraResetFiles?: string[];
   /** Called when this start cleared an older LANDrop's data, so the app can tell its user once. */
@@ -59,6 +62,7 @@ export async function startHost({
   readNetwork = currentNetwork,
   checkMs = NETWORK_CHECK_MS,
   onNetworkChange,
+  onNetworkState,
   extraResetFiles = [],
   onReset,
   discovery = bonjourDiscovery(),
@@ -78,6 +82,7 @@ export async function startHost({
   const paired = { contacts, discovery, bluetooth, ...(broadcast && { broadcast: broadcastFinder }) };
   let network = await readNetwork();
   let current = network ? idOf(network) : NO_NETWORK;
+  const settler = netSettler(network && current, (state) => onNetworkState?.(state));
   const open = async (id: string) => {
     if (network) await adoptHistoryByAddress(dataDir, network);
     const app = await buildApp({ ...options, dataDir: join(dataDir, "networks", id), networkId: id, paired, takeResetNote });
@@ -94,6 +99,7 @@ export async function startHost({
     const seen = await readNetwork();
     // Briefly losing Wi-Fi isn't joining another network; wait to see where the computer ends up.
     if (!seen) {
+      settler.seen(undefined);
       lost = true;
       // The addresses may come back before the router does: it's read again at the next look, not minutes later.
       addresses = "";
@@ -102,6 +108,7 @@ export async function startHost({
     // Nor is a moment when the router's hardware address can't be read, while its address is unchanged.
     const sameRouter = !seen.router && network?.router && seen.gateway === network.gateway;
     const next = sameRouter ? current : idOf(seen);
+    settler.seen(next);
     if (next === current && app) {
       // Back on the same Wi-Fi, or on it at a new address: what waits goes now, and those away are tried at once.
       if (lost || moved) app.networkBack();
@@ -138,8 +145,10 @@ export async function startHost({
 
   return {
     networkId: () => current,
+    networkState: settler.state,
     async close() {
       clearInterval(timer);
+      settler.close();
       await switching;
       await app?.close();
       await discovery.stop();

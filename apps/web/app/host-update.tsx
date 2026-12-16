@@ -13,6 +13,9 @@ export type UpdateState =
   | { phase: "ready"; version: string }
   | { phase: "failed"; version: string; message: string };
 
+/** Where the host computer is: on a network, between two, or on none (see net-state.ts in the LAN server). */
+export type HostNetwork = "local" | "switching" | "none";
+
 /** The host app's clipboard history: whether it's recording, and what it has, newest first. */
 export interface CopiedHistory {
   on: boolean;
@@ -71,6 +74,11 @@ declare global {
       wifi?: {
         name(): Promise<string | undefined>;
         openSettings(): Promise<void>;
+      };
+      /** This computer's own network, as the host sees it; older apps don't have it. */
+      network?: {
+        get(): Promise<HostNetwork | undefined>;
+        onState(listener: (state: HostNetwork) => void): () => void;
       };
       /** What the host app keeps besides the chats: its clipboard history and its cache. */
       storage?: {

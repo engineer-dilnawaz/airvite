@@ -43,6 +43,15 @@ contextBridge.exposeInMainWorld("landrop", {
     name: (): Promise<string | undefined> => ipcRenderer.invoke("wifi:name"),
     openSettings: (): Promise<void> => ipcRenderer.invoke("wifi:settings"),
   },
+  /** This computer's own network ("local", "switching", "none"): its window can't tell, as its server stays up on localhost. */
+  network: {
+    get: (): Promise<string | undefined> => ipcRenderer.invoke("network:get"),
+    onState: (listener: (state: string) => void): (() => void) => {
+      const handler = (_event: unknown, state: string) => listener(state);
+      ipcRenderer.on("network:state", handler);
+      return () => void ipcRenderer.removeListener("network:state", handler);
+    },
+  },
   /** What this app keeps besides the chats: its clipboard history and cache, in bytes. The main process answers only the chat window. */
   storage: {
     get: (): Promise<{ clipboard: number; cache: number } | undefined> => ipcRenderer.invoke("storage:get"),

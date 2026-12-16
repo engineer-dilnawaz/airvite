@@ -192,6 +192,7 @@ async function start() {
       installersDir: installersDir(),
       onMessage: notifyMessage,
       onNotification: notifyUpdate,
+      onNetworkState: (state) => chatWindow?.webContents.send("network:state", state),
       onStorageProblem: (problem) => {
         const error = new Error(`History file ${problem.kind}: ${problem.error}`);
         void reportCrash("storage", error, problem.kind);
@@ -327,6 +328,8 @@ async function start() {
     );
     return readingWifi;
   });
+  // This computer's own network, for the pill at the top of its window: a window opened mid-change asks once.
+  ipcMain.handle("network:get", (event) => (fromChat(event) ? server.networkState() : undefined));
   ipcMain.handle("wifi:settings", (event) => {
     if (fromChat(event) && MAC) void shell.openExternal("x-apple.systempreferences:com.apple.preference.security?Privacy_LocationServices");
   });

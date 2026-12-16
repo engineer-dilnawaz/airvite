@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Spinner, TEXT_BUTTON, WifiIcon, WifiSignal } from "./ui";
+import type { HostNetwork } from "./host-update";
+import { Spinner, TEXT_BUTTON, TickIcon, WifiIcon, WifiSignal } from "./ui";
 
 /** Android Chrome says whether the phone is on Wi-Fi or mobile data; other browsers don't. */
 type NetworkInfo = EventTarget & { type?: string };
@@ -78,6 +79,85 @@ export function ConnectionBar({ connection, onRetry }: { connection: "connecting
           Try again
         </button>
       )}
+    </div>
+  );
+}
+
+/** What the network pill says, if anything. */
+export type NetPillShow = "switching" | "none" | "back";
+
+/** How long "Back on Wi-Fi" stays before the pill slides away, as on the phones. */
+const BACK_MS = 2_000;
+
+/** The pill for a change of the host's network: nothing while it's on one, except "back" right after being off it. */
+export function netPillAfter(before: HostNetwork, now: HostNetwork): NetPillShow | undefined {
+  if (now !== "local") return now;
+  return before === "local" ? undefined : "back";
+}
+
+const NET_PILL: Record<NetPillShow, { text: string; className: string }> = {
+  switching: { text: "Switching networks…", className: "bg-bar text-foreground" },
+  none: { text: "No Wi-Fi · messages will wait", className: "bg-banner text-banner-ink" },
+  back: { text: "Back on Wi-Fi", className: "bg-accent-fill text-white" },
+};
+
+/**
+ * The laptop's own window, when the laptop itself loses its Wi-Fi or moves to another: its server stays up on
+ * localhost, so the connection bar never sees it. A slim pill at the top, like the Android app's; the row opens and
+ * closes smoothly, so the screen under it slides rather than jumps. Only the host app has `window.landrop.network`.
+ */
+export function NetPill() {
+  const [show, setShow] = useState<NetPillShow>();
+  // Kept while the pill slides away, so its words don't vanish before it does.
+  const [last, setLast] = useState<NetPillShow>("back");
+
+  useEffect(() => {
+    const network = window.landrop?.network;
+    if (!network) return;
+    let before: HostNetwork = "local";
+    let backTimer: ReturnType<typeof setTimeout> | undefined;
+    const apply = (now: HostNetwork) => {
+      const next = netPillAfter(before, now);
+      before = now;
+      clearTimeout(backTimer);
+      setShow(next);
+      if (next) setLast(next);
+      if (next === "back") backTimer = setTimeout(() => setShow(undefined), BACK_MS);
+    };
+    const stop = network.onState(apply);
+    // A window opened mid-change; a quiet start is "local" and shows nothing.
+    void network
+      .get()
+      .then((now) => now && now !== "local" && apply(now))
+      .catch(() => {});
+    return () => {
+      stop();
+      clearTimeout(backTimer);
+    };
+  }, []);
+
+  const { text, className } = NET_PILL[last];
+  return (
+    <div
+      aria-hidden={!show}
+      className={`grid shrink-0 transition-[grid-template-rows,opacity] duration-300 ease-out motion-reduce:transition-none ${
+        show ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0"
+      }`}
+    >
+      <div className="min-h-0 overflow-hidden">
+        <div className="flex justify-center pt-[max(0.375rem,env(safe-area-inset-top))] pb-1">
+          <div
+            role="status"
+            aria-live="polite"
+            className={`flex items-center gap-2.5 rounded-full py-1.5 pl-1.5 pr-4 text-[13.5px] font-semibold leading-5 transition-colors duration-300 ${className}`}
+          >
+            <span key={last} className="pop-in flex size-[26px] shrink-0 items-center justify-center rounded-full bg-current/15">
+              {last === "switching" ? <Spinner size={14} className="text-accent" /> : last === "back" ? <TickIcon /> : <WifiIcon size={15} />}
+            </span>
+            {text}
+          </div>
+        </div>
+      </div>
     </div>
   );
 }
