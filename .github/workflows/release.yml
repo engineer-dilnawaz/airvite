@@ -14,7 +14,8 @@ env:
 concurrency: release
 
 jobs:
-  # The Android app, built first: every computer's LANDrop serves it to phones at /LANDrop.apk, so it goes in the web app's files.
+  # The Android app: every computer's LANDrop serves it to phones at /LANDrop.apk, so it goes in the web app's files.
+  # The computers' jobs start alongside it and wait for it only just before packaging (see "Wait for the Android app").
   # Signed with the one release key kept in secrets: Android only installs updates signed with the same key,
   # and the app's fixed device id depends on it, so a build without it fails rather than ship another key.
   android:
@@ -47,20 +48,35 @@ jobs:
             LANDrop-version.json
 
   windows:
-    needs: [android]
     runs-on: windows-latest
+    permissions: { contents: read, actions: read }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
-      - uses: actions/download-artifact@v4
-        with: { name: installers-android, path: apps/web/public }
       # Builds the Bluetooth helper (apps/desktop/native/win).
       - uses: actions/setup-dotnet@v4
         with: { dotnet-version: 8.0.x }
       - run: npm ci
       - run: npm pkg set version=$VERSION --workspace @landrop/desktop
         shell: bash
+      - run: npx turbo run build --filter=@landrop/desktop...
+      # Everything up to packaging runs while the Android app builds; the installers need it inside, so wait for it here.
+      - name: Wait for the Android app
+        shell: bash
+        run: |
+          for i in $(seq 1 120); do
+            have=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts" --jq '[.artifacts[] | select(.name == "installers-android")] | length')
+            [ "$have" = "1" ] && exit 0
+            failed=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs" --jq '[.jobs[] | select(.name == "android" and (.conclusion == "failure" or .conclusion == "cancelled"))] | length')
+            [ "$failed" = "0" ] || { echo "::error::The Android build failed"; exit 1; }
+            sleep 15
+          done
+          echo "::error::The Android app didn't come within 30 minutes"; exit 1
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - uses: actions/download-artifact@v4
+        with: { name: installers-android, path: apps/web/public }
       - run: npm run dist:win
       - uses: actions/upload-artifact@v4
         with:
@@ -68,16 +84,31 @@ jobs:
           path: apps/desktop/release/LANDrop-win-x64.exe
 
   mac:
-    needs: [android]
     runs-on: macos-latest
+    permissions: { contents: read, actions: read }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
-      - uses: actions/download-artifact@v4
-        with: { name: installers-android, path: apps/web/public }
       - run: npm ci
       - run: npm pkg set version=$VERSION --workspace @landrop/desktop
+      - run: npx turbo run build --filter=@landrop/desktop...
+      # Everything up to packaging runs while the Android app builds; the installers need it inside, so wait for it here.
+      - name: Wait for the Android app
+        shell: bash
+        run: |
+          for i in $(seq 1 120); do
+            have=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts" --jq '[.artifacts[] | select(.name == "installers-android")] | length')
+            [ "$have" = "1" ] && exit 0
+            failed=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs" --jq '[.jobs[] | select(.name == "android" and (.conclusion == "failure" or .conclusion == "cancelled"))] | length')
+            [ "$failed" = "0" ] || { echo "::error::The Android build failed"; exit 1; }
+            sleep 15
+          done
+          echo "::error::The Android app didn't come within 30 minutes"; exit 1
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - uses: actions/download-artifact@v4
+        with: { name: installers-android, path: apps/web/public }
       - run: npm run dist:mac && npm run dist:mac-intel
       - uses: actions/upload-artifact@v4
         with:
