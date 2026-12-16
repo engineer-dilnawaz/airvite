@@ -10,8 +10,8 @@ import { bonjourDiscovery, type Discovery } from "./discovery.js";
 import { currentNetwork, type Network } from "./network.js";
 import { cleanStart } from "./reset.js";
 
-/** How often the host looks whether this computer has moved to another network. */
-const NETWORK_CHECK_MS = 10_000;
+/** How often the host looks whether this computer has moved to another network: soon enough to feel instant, as on the phones. */
+const NETWORK_CHECK_MS = 3_000;
 /**
  * Reading the router takes two system commands, so a look only compares this computer's own addresses, which costs
  * nothing, and reads the router when they changed. Two Wi-Fis can hand out the same address, so it's read this often
