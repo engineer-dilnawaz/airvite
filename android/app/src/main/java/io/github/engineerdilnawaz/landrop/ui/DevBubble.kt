@@ -224,14 +224,10 @@ private fun IssuesPanel(screen: String?, onDismiss: () -> Unit) {
                 items(issues, key = { it.id }) { issue -> IssueCard(issue, uploading == issue.id, own = mine.any { it.id == issue.id }) { reading = issue.id } }
             }
         }
-        Row(
-            Modifier.fillMaxWidth().navigationBarsPadding().padding(16.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically,
-        ) {
+        Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            BigButton("New issue") { editing = DevIssue("", "", emptyList(), emptyList(), 0) }
             // Off the phone only: GitHub keeps them, and they still show here from there.
-            if (mine.any { it.uploaded }) TextAction("Clear from phone") { scope.launch(Dispatchers.IO) { DevLog.clearUploaded() } }
-            Spacer(Modifier.weight(1f))
-            FilledAction("New issue") { editing = DevIssue("", "", emptyList(), emptyList(), 0) }
+            if (mine.any { it.uploaded }) BigButton("Clear from phone", secondary = true) { scope.launch(Dispatchers.IO) { DevLog.clearUploaded() } }
         }
     }
 }
@@ -287,7 +283,6 @@ private fun Bullet(text: String, maxLines: Int = Int.MAX_VALUE) {
 /** One issue to read: who wrote it, its points and its screenshots large; a screenshot opens full screen. */
 @Composable
 private fun IssueDetail(issue: DevIssue, uploading: Boolean, onEdit: (() -> Unit)?, onBack: () -> Unit) {
-    val context = LocalContext.current
     val links = androidx.compose.ui.platform.LocalUriHandler.current
     var viewing by remember { mutableStateOf<Int?>(null) }
     BackHandler(onBack = onBack)
@@ -323,12 +318,17 @@ private fun IssueDetail(issue: DevIssue, uploading: Boolean, onEdit: (() -> Unit
             Spacer(Modifier.navigationBarsPadding().height(24.dp))
         }
     }
-    viewing?.let { start ->
-        // The full-size files, fetched from the repo first when they're another phone's.
-        val files by produceState<List<java.io.File?>?>(null, issue.id) { value = withContext(Dispatchers.IO) { issue.shots.map { DevLog.shotFile(context, it) } } }
-        val items = files?.mapIndexedNotNull { i, f -> f?.let { MediaItem("${issue.id}#$i", it.hashCode(), shape(it), null, false, issue.device ?: "This phone", issue.at, "Screenshot ${i + 1}", android.net.Uri.fromFile(it).toString()) } }
-        if (items != null) MediaViewer(items, start.coerceAtMost(items.lastIndex.coerceAtLeast(0)), canSave = false, onDismiss = { viewing = null })
-    }
+    viewing?.let { start -> ShotsViewer(issue.id, issue.shots, issue.device, issue.at, start) { viewing = null } }
+}
+
+/** An issue's screenshots full screen, from the one tapped. */
+@Composable
+private fun ShotsViewer(id: String, shots: List<String>, device: String?, at: Long, start: Int, onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    // The full-size files, fetched from the repo first when they're another phone's.
+    val files by produceState<List<java.io.File?>?>(null, id, shots) { value = withContext(Dispatchers.IO) { shots.map { DevLog.shotFile(context, it) } } }
+    val items = files?.mapIndexedNotNull { i, f -> f?.let { MediaItem("$id#$i", it.hashCode(), shape(it), null, false, device ?: "This phone", at, "Screenshot ${i + 1}", android.net.Uri.fromFile(it).toString()) } }
+    if (items != null) MediaViewer(items, start.coerceAtMost(items.lastIndex.coerceAtLeast(0)), canSave = false, onDismiss = onDismiss)
 }
 
 /** One issue being written: its title, what happened point by point, and its screenshots. */
@@ -343,11 +343,36 @@ private fun IssueEditor(issue: DevIssue, onDone: () -> Unit) {
     }
     val shots = remember { mutableStateListOf<String>().apply { addAll(issue.shots) } }
     val added = remember { mutableStateListOf<String>() }
-    val gallery = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(6)) { uris ->
+    val toaster = LocalToaster.current
+    var viewing by remember { mutableStateOf<Int?>(null) }
+    fun keep(names: List<String>) {
+        // The website takes six screenshots an issue; any over that are dropped here rather than refused there.
+        val room = names.take((MAX_SHOTS - shots.size).coerceAtLeast(0))
+        (names - room.toSet()).forEach { DevLog.shot(it).delete() }
+        shots.addAll(room)
+        added.addAll(room)
+    }
+    val gallery = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(MAX_SHOTS)) { uris ->
+        scope.launch { keep(withContext(Dispatchers.IO) { uris.mapNotNull { DevLog.keepShot(context, it) } }) }
+    }
+    // A copied picture can be pasted in. Until then only the clipboard's kind is looked at, which Android doesn't
+    // announce as a paste.
+    val clipboard = remember { context.getSystemService(android.content.ClipboardManager::class.java) }
+    var canPaste by remember { mutableStateOf(false) }
+    fun checkClip() { canPaste = runCatching { clipboard?.primaryClipDescription?.hasMimeType("image/*") == true }.getOrDefault(false) }
+    androidx.compose.runtime.DisposableEffect(clipboard) {
+        checkClip()
+        val listener = android.content.ClipboardManager.OnPrimaryClipChangedListener { checkClip() }
+        runCatching { clipboard?.addPrimaryClipChangedListener(listener) }
+        onDispose { runCatching { clipboard?.removePrimaryClipChangedListener(listener) } }
+    }
+    androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_RESUME) { checkClip() }
+    fun paste() {
+        val uri = runCatching { clipboard?.primaryClip?.getItemAt(0)?.uri }.getOrNull()
         scope.launch {
-            val names = withContext(Dispatchers.IO) { uris.mapNotNull { DevLog.keepShot(context, it) } }
-            shots.addAll(names)
-            added.addAll(names)
+            val name = uri?.let { withContext(Dispatchers.IO) { DevLog.keepShot(context, it) } }
+            // Some apps don't let others open what they copy.
+            if (name == null) toaster.show("Couldn't read that picture", alert = true) else keep(listOf(name))
         }
     }
     fun cancel() {
@@ -372,32 +397,34 @@ private fun IssueEditor(issue: DevIssue, onDone: () -> Unit) {
             }
             Text("Enter starts the next point.", Modifier.padding(horizontal = 24.dp, vertical = 6.dp), fontSize = 12.sp, color = colors.muted)
             Spacer(Modifier.height(12.dp))
-            GroupLabel("Screenshots")
-            Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                shots.forEach { name ->
-                    Box {
-                        Thumb(name, Modifier.size(90.dp, 160.dp))
-                        Box(
-                            Modifier.align(Alignment.TopEnd).padding(4.dp).size(26.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.6f)).clickable { shots.remove(name) },
-                            contentAlignment = Alignment.Center,
-                        ) { Icon(Ico.Close, "Remove screenshot", Modifier.size(14.dp), tint = Color.White) }
+            GroupLabel("Screenshots · ${shots.size} of $MAX_SHOTS")
+            Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                shots.forEachIndexed { i, name ->
+                    // Each one a full-width card; a tap opens it full screen.
+                    Row(
+                        Modifier.fillMaxWidth().clip(squircle(18.dp)).background(colors.bar).clickable { viewing = i }.padding(10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Thumb(name, Modifier.size(64.dp, 112.dp))
+                        Column(Modifier.weight(1f).padding(horizontal = 14.dp)) {
+                            Text("Screenshot ${i + 1}", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = colors.foreground)
+                            Text("Tap to view", fontSize = 13.sp, color = colors.muted)
+                        }
+                        Box(Modifier.size(40.dp).clip(CircleShape).clickable { shots.remove(name) }, contentAlignment = Alignment.Center) {
+                            Icon(Ico.Close, "Remove screenshot", Modifier.size(18.dp), tint = colors.muted)
+                        }
                     }
                 }
-                Column(
-                    Modifier.size(90.dp, 160.dp).clip(squircle(14.dp)).background(colors.bar)
-                        .clickable { gallery.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
-                    horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
-                ) {
-                    Icon(Ico.Gallery, null, Modifier.size(22.dp), tint = colors.chipOnInk)
-                    Spacer(Modifier.height(6.dp))
-                    Text("From gallery", fontSize = 12.sp, color = colors.chipOnInk)
+                if (shots.size < MAX_SHOTS) {
+                    AddShotRow(Ico.Gallery, "From gallery") { gallery.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
+                    if (canPaste) AddShotRow(Ico.Copy, "Paste picture") { paste() }
                 }
             }
             Spacer(Modifier.height(24.dp))
         }
-        Row(Modifier.fillMaxWidth().navigationBarsPadding().imePadding().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
-            TextAction("Cancel") { cancel() }
-            FilledAction("Save", enabled = title.isNotBlank()) {
+        // Pinned at the foot: the keyboard covers them rather than pushing them up.
+        Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            BigButton("Save", enabled = title.isNotBlank()) {
                 val kept = described.text.lines().map { it.removePrefix(BULLET.trim()).trim() }.filter { it.isNotEmpty() }
                 // Screenshots taken out of the issue are deleted with it.
                 (issue.shots - shots.toSet()).forEach { DevLog.shot(it).delete() }
@@ -409,7 +436,22 @@ private fun IssueEditor(issue: DevIssue, onDone: () -> Unit) {
                     onDone()
                 }
             }
+            BigButton("Cancel", secondary = true) { cancel() }
         }
+    }
+    viewing?.let { start -> ShotsViewer(issue.id.ifEmpty { "new" }, shots.toList(), null, issue.at.takeIf { it > 0 } ?: System.currentTimeMillis(), start) { viewing = null } }
+}
+
+/** A way to add a screenshot, as a full-width card under the ones added. */
+@Composable
+private fun AddShotRow(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, onClick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().height(56.dp).clip(squircle(18.dp)).background(colors.bar).clickable(onClick = onClick).padding(horizontal = 16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(icon, null, Modifier.size(20.dp), tint = colors.chipOnInk)
+        Spacer(Modifier.width(12.dp))
+        Text(label, fontSize = 15.sp, fontWeight = FontWeight.Medium, color = colors.chipOnInk)
     }
 }
 
@@ -437,6 +479,8 @@ private fun shape(file: java.io.File): Float {
 }
 
 private const val BULLET = "• "
+/** As many screenshots as the website takes for one issue. */
+private const val MAX_SHOTS = 6
 
 /** Typing in the description: a new line starts with a bullet, so Enter is all it takes to begin the next point. */
 private fun bulleted(old: TextFieldValue, new: TextFieldValue): TextFieldValue {
