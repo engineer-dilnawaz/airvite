@@ -30,16 +30,6 @@ export function saveChoice(choice: SaveChoice) {
   }
 }
 
-/** `name`, or `name (2)`, `name (3)`… before its extension when taken. `taken` holds lowercased names; the one returned is added. */
-export function uniqueName(name: string, taken: Set<string>): string {
-  const dot = name.lastIndexOf(".");
-  const [stem, ext] = dot > 0 ? [name.slice(0, dot), name.slice(dot)] : [name, ""];
-  let candidate = name;
-  for (let n = 2; taken.has(candidate.toLowerCase()); n++) candidate = `${stem} (${n})${ext}`;
-  taken.add(candidate.toLowerCase());
-  return candidate;
-}
-
 const dayOf = (at: number) => new Date(at).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
 
 /** "Sam · 4 Dec 2026" when one person sent them all on one day, else "LANDrop · <the newest one's day>". */
@@ -65,68 +55,3 @@ export function pickSavable(messages: Message[]): { savable: Message[]; unavaila
 
 /** More than one zip link can name. */
 export const zipTooBig = (count: number) => count > MAX_ZIP_ITEMS;
-
-/** One file to save: its name and where its original bytes are. */
-export interface SaveFile {
-  name: string;
-  url: string;
-  size: number;
-}
-
-/** A save that stopped part-way: which file, and why. What was saved before it stays. */
-export class SaveError extends Error {
-  constructor(
-    readonly file: string,
-    readonly cause: unknown,
-  ) {
-    super(`Couldn't save ${file}`);
-  }
-}
-
-/**
- * Streams each file into `dir` (inside a new or existing `folder` there, if given) straight from the host
- * to disk, never whole in memory. Names already there get " (2)", never overwritten. A file that fails
- * part-way is removed, so no half-written file is left looking complete.
- */
-export async function saveToDirectory(
-  dir: FileSystemDirectoryHandle,
-  files: SaveFile[],
-  folder: string | undefined,
-  signal: AbortSignal,
-  onBytes: (bytes: number) => void,
-): Promise<void> {
-  const target = folder ? await dir.getDirectoryHandle(folder, { create: true }) : dir;
-  const taken = new Set<string>();
-  for await (const name of (target as DirectoryWithKeys).keys()) taken.add(name.toLowerCase());
-  for (const file of files) {
-    const name = uniqueName(file.name, taken);
-    try {
-      const response = await fetch(file.url, { signal });
-      if (!response.ok || !response.body) throw new Error(`The host answered ${response.status}`);
-      const writable = await (await target.getFileHandle(name, { create: true })).createWritable();
-      await response.body.pipeThrough(counter(onBytes)).pipeTo(writable, { signal });
-    } catch (error) {
-      await target.removeEntry(name).catch(() => {});
-      throw new SaveError(file.name, error);
-    }
-  }
-}
-
-/** Saves one download (a zip) to a file the user picked, streamed the same way. */
-export async function saveToFile(file: FileSystemFileHandle, url: string, signal: AbortSignal, onBytes: (bytes: number) => void): Promise<void> {
-  const response = await fetch(url, { signal });
-  if (!response.ok || !response.body) throw new Error(`The host answered ${response.status}`);
-  await response.body.pipeThrough(counter(onBytes)).pipeTo(await file.createWritable(), { signal });
-}
-
-/** Passes bytes through, telling `onBytes` how many each time. */
-const counter = (onBytes: (bytes: number) => void) =>
-  new TransformStream<Uint8Array, Uint8Array>({
-    transform(chunk, controller) {
-      onBytes(chunk.byteLength);
-      controller.enqueue(chunk);
-    },
-  });
-
-/** Not yet in TypeScript's DOM types. */
-type DirectoryWithKeys = FileSystemDirectoryHandle & { keys(): AsyncIterable<string> };
