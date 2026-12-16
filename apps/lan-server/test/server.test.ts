@@ -2129,6 +2129,12 @@ describe("finding other LANDrop computers", () => {
     }
   });
 
+  // The Android app serves no page: a browser guest given Join for it would open a blank one.
+  it("knows the Android app as a phone from its health answer", async () => {
+    const port = await serve((_req, res) => res.writeHead(200, { "content-type": "application/json" }).end('{"ok":true,"host":"Pixel","id":"p1","kind":"phone"}'));
+    expect(await probeLanDrop("127.0.0.1", port)).toEqual({ name: "Pixel", url: `http://127.0.0.1:${port}`, id: "p1", phone: true });
+  });
+
   it("ignores a web server that isn't LANDrop", async () => {
     const port = await serve((_req, res) => res.writeHead(200, { "content-type": "application/json" }).end('{"hello":1}'));
     expect(await probeLanDrop("127.0.0.1", port)).toBeUndefined();

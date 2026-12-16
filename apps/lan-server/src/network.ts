@@ -72,7 +72,9 @@ async function describe(
       const ask = !discovered || known!.open.has(address);
       const [routerName, landrop, [bonjour, netbios]] = await Promise.all([nameOf(address), ask ? probeLanDrop(address, port) : undefined, answers]);
       const name = bonjour.get(address) ?? netbios.get(address) ?? routerName;
-      return { address, mac, name, kind: kindOf({ address, mac, name }, gateway), landrop };
+      // What a LANDrop says it is beats a guess from its name or address.
+      const kind = landrop ? (landrop.phone ? "phone" : "computer") : kindOf({ address, mac, name }, gateway);
+      return { address, mac, name, kind, landrop: landrop && { name: landrop.name, url: landrop.url, ...(landrop.id && { id: landrop.id }) } };
     }),
   );
 }
@@ -81,13 +83,14 @@ async function describe(
  * Whether another computer at this address is running LANDrop on the same port, and its name.
  * Only `ok` and `host` of the health answer are needed, which every released version sends; `id` comes with pairing.
  */
-export async function probeLanDrop(address: string, port: number, timeoutMs = 1000): Promise<{ name: string; url: string; id?: string } | undefined> {
+export async function probeLanDrop(address: string, port: number, timeoutMs = 1000): Promise<{ name: string; url: string; id?: string; phone?: true } | undefined> {
   const url = `http://${address}:${port}`;
   try {
     const res = await fetch(url + routes.health, { signal: AbortSignal.timeout(timeoutMs) });
-    const body = (await res.json()) as { ok?: unknown; host?: unknown; id?: unknown };
+    const body = (await res.json()) as { ok?: unknown; host?: unknown; id?: unknown; kind?: unknown };
     if (body.ok !== true || typeof body.host !== "string") return undefined;
-    return { name: body.host.replace(/\.local$/, ""), url, ...(typeof body.id === "string" && { id: body.id }) };
+    // The Android app says it's a phone: it serves no page to open, only messages.
+    return { name: body.host.replace(/\.local$/, ""), url, ...(typeof body.id === "string" && { id: body.id }), ...(body.kind === "phone" && { phone: true as const }) };
   } catch {
     return undefined; // nothing listening, not LANDrop, or too slow
   }

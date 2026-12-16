@@ -139,7 +139,7 @@ export function DevicePicker({
                 </button>
               </div>
             )}
-            <LanDropSection devices={otherLanDrops} loading={network === undefined || !!scanning} onPair={onPair} paired={paired} onUnpair={onUnpair} />
+            <LanDropSection devices={otherLanDrops} loading={network === undefined || !!scanning} onPair={onPair} paired={paired} onUnpair={onUnpair} chats={devices} onPick={onPick} />
             {onLanDrop.length === 0 && otherLanDrops.length === 0 && network !== undefined && !scanning && (
               <EmptyState kind="devices" title="No other devices yet">
                 Show the QR code to let a phone or computer on this Wi-Fi join: it’s on the left, or at the top of Chats on a phone.
@@ -268,8 +268,13 @@ function LanDropSection({
   onPair,
   paired,
   onUnpair,
+  chats,
+  onPick,
 }: {
   devices: NetworkDevice[];
+  /** The devices this one can already message: a phone the laptop passes messages to opens its chat from here. */
+  chats: PickableDevice[];
+  onPick: (chatId: string) => void;
   /** The Wi-Fi is still being searched: placeholders shaped like the rows, so nothing moves when they come. */
   loading: boolean;
   onPair?: (device: { id: string; name: string }) => void;
@@ -294,7 +299,11 @@ function LanDropSection({
           // Found on this Wi-Fi, so online, unless the directory says a paired one isn't answering yet.
           const online = !isPaired || !!pairedDevice.here;
           const connecting = isPaired && !online && pairedDevice.state === "reaching";
-          const status = !isPaired ? (pairedDevice ? "Unpaired" : "Available") : online ? "Paired · online" : connecting ? "Paired · connecting…" : "Paired · offline";
+          // A phone runs the app, with no page for a browser to open: it's messaged through this laptop once they're
+          // paired, so Join would only open a blank page.
+          const phone = d.kind === "phone" && !onPair;
+          const chat = phone && id ? chats.find((c) => c.deviceIds.includes(id)) : undefined;
+          const status = phone && !chat ? "Pair it with this laptop to talk here" : !isPaired ? (pairedDevice ? "Unpaired" : "Available") : online ? "Paired · online" : connecting ? "Paired · connecting…" : "Paired · offline";
           return (
             <li key={d.address + url} className="flex h-[68px] items-center gap-3.5 rounded-2xl px-3">
               {/* It runs LANDrop, so it has a face: the same one its chat shows. The plain icon is for what doesn't. */}
@@ -318,7 +327,16 @@ function LanDropSection({
                   Unpair
                 </button>
               )}
-              {!isPaired && (
+              {chat && (
+                <button
+                  onClick={() => onPick(chat.chatId)}
+                  aria-label={`Message ${name}`}
+                  className="shrink-0 rounded-lg bg-chip-on px-3.5 py-1.5 text-[13.5px] font-medium text-chip-on-ink transition-[filter] hover:brightness-95 active:scale-95"
+                >
+                  Message
+                </button>
+              )}
+              {!isPaired && !phone && (
                 <button
                   onClick={() => (onPair && id ? onPair({ id, name }) : void window.open(url, "_blank"))}
                   aria-label={onPair && id ? `Connect with ${name}` : `Join ${name}'s LANDrop`}
