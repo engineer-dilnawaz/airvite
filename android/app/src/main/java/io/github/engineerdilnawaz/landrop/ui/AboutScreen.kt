@@ -60,8 +60,16 @@ import androidx.compose.ui.unit.sp
 import io.github.engineerdilnawaz.landrop.BuildConfig
 import io.github.engineerdilnawaz.landrop.R
 import io.github.engineerdilnawaz.landrop.core.Node
+import androidx.compose.animation.animateContentSize
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.foundation.layout.Arrangement
+import io.github.engineerdilnawaz.landrop.core.GITHUB
 import io.github.engineerdilnawaz.landrop.core.Offer
+import io.github.engineerdilnawaz.landrop.core.ReleaseNotes
 import io.github.engineerdilnawaz.landrop.core.Updates
+import androidx.compose.runtime.produceState
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -114,12 +122,12 @@ fun AboutScreen(node: Node, go: Go) {
     // 1 when open, 0 when folded.
     val open = if (height.isNaN() || full <= slim) 1f else ((height - slim) / (full - slim)).coerceIn(0f, 1f)
     var point by remember { mutableStateOf<Int?>(null) }
-    // This build's notes: none until they're wired up.
-    val current: Release? = null
+    // This version's notes, which come with the app (What's new, as the laptops show it).
+    val current by produceState<Release?>(null) { value = withContext(Dispatchers.IO) { Updates.mine(context)?.toRelease() } }
     var notes by remember { mutableStateOf<Release?>(null) }
 
-    // A newer app a laptop here serves: asked again whenever who's here changes, or Check now is tapped. Laptops don't
-    // share their release notes, so an update shows its version alone.
+    // A newer app, from a laptop here or GitHub: asked again whenever who's here changes, or Check now is tapped. Its
+    // notes come from the same place, once it's found; until then it shows its version alone.
     val here by node.peers.here.collectAsStateWithLifecycle()
     var offer by remember { mutableStateOf<Offer?>(null) }
     var checking by remember { mutableStateOf(false) }
@@ -128,7 +136,8 @@ fun AboutScreen(node: Node, go: Go) {
         checking = true
         try { offer = Updates.check(here.values) } finally { checking = false }
     }
-    val update = offer?.let { Update(Release(it.version, emptyList()), it.from) }
+    val offered by produceState<Release?>(null, offer) { value = offer?.let { Updates.notes(it)?.toRelease() } }
+    val update = offer?.let { Update(offered ?: Release(it.version, emptyList()), it.from) }
     // Downloading: how far (0 to 1, or -1 when the size isn't known). On this screen's scope, so leaving stops it.
     var progress by remember { mutableStateOf<Float?>(null) }
     var askAllow by remember { mutableStateOf(false) }
@@ -322,10 +331,15 @@ fun AboutScreen(node: Node, go: Go) {
 data class Release(val version: String, val features: List<Feature>)
 data class Feature(val title: String, val description: String, val tryIt: String)
 
-/** A newer build than this one, and the laptop offering it. */
+private fun ReleaseNotes.toRelease() = Release(version, features.map { Feature(it.title, it.description, it.tryIt) })
+
+/** A newer build than this one, and the laptop offering it, or GitHub. */
 data class Update(val release: Release, val from: String)
 
 private fun things(n: Int) = if (n == 1) "1 new thing" else "$n new things"
+
+/** Where an update comes from, in a few words. */
+private fun where(from: String) = if (from == GITHUB) "From GitHub" else "On $from"
 
 /**
  * The newer version when a laptop has one: its number, where it is, and Update, with its notes a tap away. Without
@@ -343,14 +357,14 @@ private fun UpdateBlock(update: Update?, checking: Boolean, progress: Float?, on
             Spacer(Modifier.width(14.dp))
             Column(Modifier.weight(1f)) {
                 Text(
-                    if (update != null) "LANDrop ${update.release.version} is ready" else "No newer version nearby",
+                    if (update != null) "LANDrop ${update.release.version} is ready" else "You're up to date",
                     fontSize = 15.5.sp, fontWeight = FontWeight.SemiBold, color = colors.foreground,
                 )
                 Text(
                     when {
-                        update == null -> "A laptop with a newer LANDrop offers it here."
-                        notes -> "On ${update.from} · ${things(update.release.features.size)}"
-                        else -> "On ${update.from}"
+                        update == null -> "Checked GitHub and the laptops here. A newer LANDrop shows up here."
+                        notes -> "${where(update.from)} · ${things(update.release.features.size)}"
+                        else -> where(update.from)
                     },
                     fontSize = 13.5.sp, lineHeight = 19.sp, color = colors.muted,
                 )
@@ -392,40 +406,87 @@ private fun UpdateBlock(update: Update?, checking: Boolean, progress: Float?, on
     }
 }
 
-/** A release's notes in a sheet: each new thing numbered, with a "Try it" line; an upcoming one ends with Update. */
+/**
+ * A release's notes in a sheet, easy to take in: the version and how many new things, then one card each, with an icon
+ * for what it's about, its name, and a line on it. A tap opens the whole story and how to try it; the first is open.
+ * An upcoming release ends with Update now.
+ */
 @Composable
 private fun ReleaseNotesSheet(release: Release, upcoming: Boolean, onDismiss: () -> Unit, onUpdate: () -> Unit) {
-    Sheet(
-        onDismiss = onDismiss,
-        title = "What's new in ${release.version}",
-        subtitle = if (upcoming) "Coming with the update · ${things(release.features.size)}" else "In the version you have · ${things(release.features.size)}",
-    ) {
-        Column(Modifier.heightIn(max = 520.dp).verticalScroll(rememberScrollState())) {
-            release.features.forEachIndexed { i, f ->
-                Row(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 10.dp), verticalAlignment = Alignment.Top) {
-                    Box(Modifier.size(28.dp).clip(CircleShape).background(colors.chipOn), contentAlignment = Alignment.Center) {
-                        Text("${i + 1}", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = colors.chipOnInk)
-                    }
-                    Spacer(Modifier.width(14.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text(f.title, Modifier.padding(top = 3.dp), fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = colors.foreground)
-                        Spacer(Modifier.height(4.dp))
-                        Text(f.description, fontSize = 14.sp, lineHeight = 20.sp, color = colors.muted)
-                        Spacer(Modifier.height(10.dp))
-                        Row(Modifier.fillMaxWidth().clip(Squircle(14.dp)).background(colors.bar).padding(12.dp), verticalAlignment = Alignment.Top) {
-                            Icon(Ico.Magic, null, Modifier.size(16.dp), tint = colors.chipOnInk)
-                            Spacer(Modifier.width(8.dp))
-                            Text(f.tryIt, fontSize = 13.5.sp, lineHeight = 19.sp, color = colors.foreground)
-                        }
-                    }
-                }
-            }
+    var open by remember(release) { mutableStateOf(0) }
+    Sheet(onDismiss = onDismiss) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp).padding(top = 4.dp, bottom = 12.dp)) {
+            Text(
+                "Version ${release.version}", Modifier.clip(Pill).background(colors.chipOn).padding(horizontal = 10.dp, vertical = 4.dp),
+                fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = colors.chipOnInk,
+            )
+            Spacer(Modifier.height(10.dp))
+            Text("What's new", fontSize = 26.sp, fontWeight = FontWeight.Bold, color = colors.foreground)
+            Text(
+                "${things(release.features.size)} ${if (upcoming) "coming with the update" else "in the version you have"}",
+                Modifier.padding(top = 2.dp), fontSize = 14.sp, color = colors.muted,
+            )
+        }
+        Column(
+            Modifier.heightIn(max = 520.dp).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            release.features.forEachIndexed { i, f -> NoteCard(f, open == i) { open = if (open == i) -1 else i } }
         }
         Box(
             Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 12.dp).height(50.dp).clip(Pill)
                 .background(colors.accentFill).clickable(onClick = if (upcoming) onUpdate else onDismiss),
             contentAlignment = Alignment.Center,
         ) { Text(if (upcoming) "Update now" else "Done", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Color.White) }
+    }
+}
+
+/** One new thing: folded, its name and the start of what it does; open, all of it and a "Try it" step. */
+@Composable
+private fun NoteCard(f: Feature, open: Boolean, onToggle: () -> Unit) {
+    val (icon, tint) = noteIcon(f.title)
+    val turn by animateFloatAsState(if (open) 180f else 0f, label = "note")
+    Column(Modifier.fillMaxWidth().clip(Squircle(22.dp)).background(colors.bar).clickable(onClick = onToggle).padding(14.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            TileIcon(icon, tint)
+            Spacer(Modifier.width(12.dp))
+            Text(f.title, Modifier.weight(1f), fontSize = 15.5.sp, fontWeight = FontWeight.SemiBold, lineHeight = 20.sp, color = colors.foreground)
+            Spacer(Modifier.width(8.dp))
+            Icon(Ico.ArrowDown, if (open) "Less" else "More", Modifier.size(18.dp).rotate(turn), tint = colors.muted)
+        }
+        Text(
+            f.description, Modifier.padding(top = 10.dp).animateContentSize(),
+            fontSize = 14.sp, lineHeight = 20.sp, color = colors.muted,
+            maxLines = if (open) Int.MAX_VALUE else 2, overflow = TextOverflow.Ellipsis,
+        )
+        AnimatedVisibility(open) {
+            Row(Modifier.padding(top = 12.dp).fillMaxWidth().clip(Squircle(14.dp)).background(colors.panel).padding(12.dp), verticalAlignment = Alignment.Top) {
+                Text("TRY IT", Modifier.padding(top = 2.dp), fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.8.sp, color = colors.chipOnInk)
+                Spacer(Modifier.width(10.dp))
+                Text(f.tryIt, fontSize = 13.5.sp, lineHeight = 19.sp, color = colors.foreground)
+            }
+        }
+    }
+}
+
+/** An icon and colour for what a new thing is about, from its name; a spark for anything else. */
+@Composable
+private fun noteIcon(title: String): Pair<ImageVector, Color> {
+    val t = title.lowercase()
+    fun has(vararg words: String) = words.any { it in t }
+    return when {
+        has("mention", "group", "people") -> (Ico.People to Color(0xFF7C3AED))
+        has("clipboard", "cop") -> (Ico.Clipboard to Color(0xFF2563EB))
+        has("wi-fi", "network", "hotspot") -> (Ico.Wifi to Color(0xFF059669))
+        has("developer", "issue", "feedback", "crash") -> (Ico.Feedback to Color(0xFFEA580C))
+        has("typing", "chat", "message", "reply") -> (Ico.Chats to Color(0xFF0D9488))
+        has("photo", "picture", "image", "album", "video") -> (Ico.Gallery to Color(0xFFDB2777))
+        has("file", "pdf", "download") -> (Ico.Folder to Color(0xFFD97706))
+        has("voice", "record") -> (Ico.Mic to Color(0xFFDC2626))
+        has("pair", "private", "lock", "secure") -> (Ico.Lock to Color(0xFF4F46E5))
+        has("update") -> (Ico.Refresh to Color(0xFF475569))
+        has("scan", "qr", "camera") -> (Ico.Scan to Color(0xFF0891B2))
+        else -> (Ico.Magic to Color(0xFFD97706))
     }
 }
 

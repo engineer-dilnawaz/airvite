@@ -2,6 +2,7 @@ package io.github.engineerdilnawaz.landrop.core
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
@@ -26,5 +27,30 @@ class UpdatesTest {
         val misleading = Offer(9, "0.2.9", "Mac", "http://a")
         val real = Offer(10, "0.2.10", "PC", "http://b")
         assertEquals(real, best(listOf(misleading, real), mine = 8))
+    }
+
+    @Test fun aLaptopHereWinsATieWithGitHub() {
+        // Both have the same release: the laptop is quicker and needs no internet.
+        val github = Offer(22, "0.2.22", GITHUB, "https://github.com/x/LANDrop.apk")
+        assertEquals(offer(22, "Studio"), best(listOf(github, offer(22, "Studio")), mine = 19))
+        // GitHub still wins when it has the newer one.
+        assertEquals(github, best(listOf(offer(21, "Studio"), github), mine = 19))
+    }
+
+    @Test fun aReleaseTagGivesItsBuildNumber() {
+        // release.yml tags v0.2.<run> and builds the app with versionCode <run>: the tag is how GitHub's release is compared.
+        assertEquals(20, buildOf("v0.2.20"))
+        assertEquals(7, buildOf("0.2.7"))
+        assertNull(buildOf("v0.2.20-beta"))
+        assertNull(buildOf("nightly"))
+    }
+
+    @Test fun notesAreThoseOfTheVersionAsked() {
+        val json = """[{"version":"0.2.20","features":[{"title":"A","description":"a","tryIt":"t"}]},{"version":"0.2.19","features":[]}]"""
+        assertEquals("A", notesFor(json, "0.2.20")!!.features.single().title)
+        assertTrue(notesFor(json, "0.2.19")!!.features.isEmpty())
+        // A version without notes, or a file that isn't What's new, shows none rather than another version's.
+        assertNull(notesFor(json, "0.2.18"))
+        assertNull(notesFor("not json", "0.2.20"))
     }
 }

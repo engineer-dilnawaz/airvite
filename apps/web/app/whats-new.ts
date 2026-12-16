@@ -9,6 +9,22 @@ export interface Feature {
 /** What each release added, newest first. Add an entry here when a release ships something people will notice. */
 export const RELEASES: { version: string; features: Feature[] }[] = [
   {
+    version: "0.2.21",
+    features: [
+      {
+        title: "Android updates itself from the internet too",
+        description:
+          "About LANDrop on the phone now finds a newer version on GitHub as well as on a laptop nearby, downloads it and installs it, with what's new in it a tap away. A laptop here is still used first: it's quicker and needs no internet.",
+        tryIt: "On the phone, open Settings → About LANDrop.",
+      },
+      {
+        title: "Release notes that are easy to read",
+        description: "What's new on the phone is a card for each new thing: its name and a line on it, with the whole story and how to try it a tap away.",
+        tryIt: "On the phone, open About LANDrop → What's new in this version.",
+      },
+    ],
+  },
+  {
     version: "0.2.20",
     features: [
       {

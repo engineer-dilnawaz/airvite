@@ -12,7 +12,10 @@ import android.os.Build
 import androidx.core.content.ContextCompat
 import io.github.engineerdilnawaz.landrop.BuildConfig
 import io.ktor.client.plugins.timeout
+import io.ktor.client.request.get
 import io.ktor.client.request.head
+import io.ktor.client.request.header
+import io.ktor.client.statement.bodyAsText
 import io.ktor.client.request.prepareGet
 import io.ktor.client.statement.bodyAsChannel
 import io.ktor.http.contentLength
@@ -34,19 +37,46 @@ import kotlinx.serialization.Serializable
  * laptop with a newer LANDrop can hand it over without the internet.
  */
 
-/** A newer app a laptop serves: its build number, the version people see, the laptop's name, and where it is. */
-data class Offer(val versionCode: Int, val version: String, val from: String, val url: String)
+/**
+ * A newer app: its build number, the version people see, where it's from (a laptop's name, or GitHub), the app's
+ * address and its release notes' (What's new as JSON, see apps/web/scripts/release-notes.mts) when they're known.
+ */
+data class Offer(val versionCode: Int, val version: String, val from: String, val apk: String, val notes: String? = null)
+
+/** What an offer from the internet says it's from. */
+const val GITHUB = "GitHub"
 
 /**
  * The offer to show: the highest build newer than this one. Build numbers, not version names, decide: they're what
- * Android itself compares, and it refuses to install a lower one.
+ * Android itself compares, and it refuses to install a lower one. On a tie a laptop here wins over GitHub: it's quicker,
+ * and needs no internet.
  */
-fun best(offers: List<Offer>, mine: Int): Offer? = offers.filter { it.versionCode > mine }.maxByOrNull { it.versionCode }
+fun best(offers: List<Offer>, mine: Int): Offer? =
+    offers.filter { it.versionCode > mine }.maxWithOrNull(compareBy<Offer>({ it.versionCode }, { it.from != GITHUB }))
+
+/** One release's notes, as What's new on the laptops has them. */
+@Serializable data class NoteFeature(val title: String, val description: String, val tryIt: String)
+@Serializable data class ReleaseNotes(val version: String, val features: List<NoteFeature>)
+
+/** A version's notes from What's new as JSON; none when it isn't there or can't be read. */
+fun notesFor(json: String, version: String): ReleaseNotes? =
+    runCatching { wire.decodeFromString(kotlinx.serialization.builtins.ListSerializer(ReleaseNotes.serializer()), json) }
+        .getOrNull()?.firstOrNull { it.version == version }
+
+/** The build number in a release's tag: "v0.2.20" is 20, as release.yml makes both from one run number. */
+fun buildOf(tag: String): Int? = Regex("""^v?\d+\.\d+\.(\d+)$""").find(tag.trim())?.groupValues?.get(1)?.toIntOrNull()
+
+@Serializable private data class GhAsset(val name: String, @kotlinx.serialization.SerialName("browser_download_url") val url: String)
+@Serializable private data class GhRelease(@kotlinx.serialization.SerialName("tag_name") val tag: String, val assets: List<GhAsset> = emptyList())
 
 @Serializable private data class ApkVersion(val versionCode: Int)
 
 private const val APK_PATH = "/LANDrop.apk"
 private const val VERSION_PATH = "/LANDrop-version.json"
+/** What's new as JSON, which a laptop serves from its web app's files. */
+private const val NOTES_PATH = "/whats-new.json"
+/** The newest release, read without signing in; GitHub allows a phone 60 such reads an hour. */
+private const val LATEST_RELEASE = "https://api.github.com/repos/engineer-dilnawaz/landrop/releases/latest"
 /** A laptop's Get LANDrop page (apps/lan-server/src/installers.ts): every installer it has, no internet needed. */
 private const val GET_PATH = "/get"
 /** Where LANDrop is when no laptop here has the page. */
@@ -55,9 +85,41 @@ private const val RELEASES_PAGE = "https://github.com/engineer-dilnawaz/landrop/
 private const val MAX_APK_BYTES = 300L * 1024 * 1024
 
 object Updates {
-    /** Asks every LANDrop here whether it serves a newer app, all at once; phones serve none, so they just say no. */
+    /**
+     * Asks every LANDrop here whether it serves a newer app, and GitHub for the newest release, all at once; phones
+     * serve none, so they just say no, and without the internet GitHub just doesn't answer.
+     */
     suspend fun check(here: Collection<Seen>): Offer? = coroutineScope {
-        here.distinctBy { it.url }.map { async { ask(it) } }.awaitAll().filterNotNull().let { best(it, BuildConfig.VERSION_CODE) }
+        val github = async { latest() }
+        (here.distinctBy { it.url }.map { async { ask(it) } }.awaitAll() + github.await()).filterNotNull().let { best(it, BuildConfig.VERSION_CODE) }
+    }
+
+    /** The newest release on GitHub, when it has the Android app. */
+    private suspend fun latest(): Offer? = runCatching {
+        val res = Net.client.get(LATEST_RELEASE) {
+            header("Accept", "application/vnd.github+json")
+            timeout { requestTimeoutMillis = 8_000; connectTimeoutMillis = 5_000 }
+        }
+        if (!res.status.isSuccess()) return null
+        val release = wire.decodeFromString(GhRelease.serializer(), res.bodyAsText())
+        val code = buildOf(release.tag) ?: return null
+        val apk = release.assets.firstOrNull { it.name == "LANDrop.apk" }?.url ?: return null
+        Offer(code, release.tag.removePrefix("v"), GITHUB, apk, release.assets.firstOrNull { it.name == "whats-new.json" }?.url)
+    }.getOrNull()
+
+    /** An offer's notes for its version, from where it's from; none when they can't be had. */
+    suspend fun notes(offer: Offer): ReleaseNotes? = offer.notes?.let { url ->
+        runCatching {
+            val res = Net.client.get(url) { timeout { requestTimeoutMillis = 8_000 } }
+            if (res.status.isSuccess()) notesFor(res.bodyAsText(), offer.version) else null
+        }.getOrNull()
+    }
+
+    /** This version's own notes, which come with the app; a local build (0.0.0) shows the newest, to see how they look. */
+    fun mine(context: Context): ReleaseNotes? {
+        val json = runCatching { context.assets.open("whats-new.json").bufferedReader().use { it.readText() } }.getOrNull() ?: return null
+        return notesFor(json, BuildConfig.VERSION_NAME)
+            ?: if (BuildConfig.VERSION_NAME == "0.0.0") runCatching { wire.decodeFromString(kotlinx.serialization.builtins.ListSerializer(ReleaseNotes.serializer()), json).firstOrNull() }.getOrNull() else null
     }
 
     /**
@@ -77,7 +139,7 @@ object Updates {
         val code = Net.get(seen.url, VERSION_PATH, ApkVersion.serializer(), timeoutMs = 3_000).versionCode
         // The laptop's own version is the app's (both come from one release); an older laptop may not say it.
         val name = Net.health(seen.url)?.version ?: "build $code"
-        Offer(code, name, seen.name, seen.url)
+        Offer(code, name, seen.name, seen.url + APK_PATH, seen.url + NOTES_PATH)
     }.getOrNull()
 
     /**
@@ -87,7 +149,7 @@ object Updates {
     suspend fun download(context: Context, offer: Offer, progress: (Float) -> Unit): File = withContext(Dispatchers.IO) {
         val dir = File(context.cacheDir, "update").apply { deleteRecursively(); mkdirs() }
         val file = File(dir, "LANDrop.apk")
-        Net.client.prepareGet(offer.url + APK_PATH) {
+        Net.client.prepareGet(offer.apk) {
             timeout { connectTimeoutMillis = 8_000; socketTimeoutMillis = 30_000; requestTimeoutMillis = Long.MAX_VALUE }
         }.execute { res ->
             if (!res.status.isSuccess()) throw PeerError(res.status.value, "${offer.from} didn't send the update")
