@@ -59,8 +59,8 @@ private const val MAX_GROUP_NAME = 64
 
 /**
  * A new group, full screen, in the laptops' two steps: pick its devices (only they see what's shared there), then give
- * it an icon and a name with a preview. Who you've picked rides along the top, a tap to take one out. Groups aren't
- * stored or sent yet, so creating one only says so.
+ * it an icon and a name with a preview. Who you've picked rides along the top, a tap to take one out. Created, it's
+ * kept here and told to each device picked (see core/Groups.kt).
  */
 @Composable
 fun NewGroupScreen(
@@ -73,6 +73,8 @@ fun NewGroupScreen(
     var chosenIcon by rememberSaveable { mutableStateOf<String?>(null) }
     var q by rememberSaveable { mutableStateOf("") }
     val picked = remember { mutableStateListOf<String>() }
+    // A second tap while the screen closes would make the group twice.
+    var made by remember { mutableStateOf(false) }
     // Online first, then by name; the search narrows by name.
     val sorted = remember(devices, online) { devices.sortedWith(compareBy<PairedDevice> { it.id !in online }.thenBy { it.name.lowercase() }) }
     val shown = remember(sorted, q) { sorted.filter { q.isBlank() || it.name.contains(q.trim(), ignoreCase = true) } }
@@ -177,7 +179,7 @@ fun NewGroupScreen(
                 Spacer(Modifier.height(8.dp))
             }
             Box(Modifier.fillMaxWidth().background(colors.panel).padding(horizontal = 16.dp, vertical = 12.dp).navigationBarsPadding()) {
-                FilledAction("Create group", Modifier.fillMaxWidth()) { onCreate(finalName, icon, chosen) }
+                FilledAction("Create group", Modifier.fillMaxWidth(), enabled = !made) { made = true; onCreate(finalName, icon, chosen) }
             }
         }
     }

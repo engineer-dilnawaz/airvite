@@ -58,7 +58,10 @@ fun ChatMenuSheet(
     onUnpair: () -> Unit,
     /** A paired device: shows the security code both can compare. */
     onSecurityCode: (() -> Unit)? = null,
+    /** A group: its members, name and the way out. */
+    onGroupInfo: (() -> Unit)? = null,
 ) = Sheet(onDismiss, name) {
+    onGroupInfo?.let { SheetItem("Group info", Ico.People) { onDismiss(); it() } }
     if (!lounge) SheetItem("Media and files", Ico.Gallery) { onDismiss(); onFiles() }
     if (!unpaired && !many) SheetItem("Ask $name for history", Ico.History) { onDismiss(); onAskHistory() }
     onSecurityCode?.let { SheetItem("Security code", Ico.Lock) { onDismiss(); it() } }

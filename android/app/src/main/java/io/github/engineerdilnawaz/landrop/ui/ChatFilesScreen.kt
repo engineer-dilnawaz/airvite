@@ -54,6 +54,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.engineerdilnawaz.landrop.core.Node
 import io.github.engineerdilnawaz.landrop.core.MINE_CHAT_ID
+import io.github.engineerdilnawaz.landrop.core.isGroupId
 import kotlinx.coroutines.launch
 
 /**
@@ -75,7 +76,10 @@ fun ChatFilesScreen(node: Node, chatId: String, go: Go) {
     val guest = query(node, null, chatId, heard.keys) { if (guestId != null) node.paired.guest(chatId) else null }
     // My devices: no one device behind it.
     val mine = chatId == MINE_CHAT_ID
-    val name = if (mine) mineName(node) else if (guestId != null) guest?.name ?: stored.lastOrNull { it.senderId == guestId }?.senderName ?: "Someone" else device?.name.orEmpty()
+    // A group: no one device behind it either, and no pairing of its own to end or history to ask for.
+    val group = query(node, null as io.github.engineerdilnawaz.landrop.core.Group?, chatId) { if (isGroupId(chatId)) node.store.group(chatId) else null }
+    val inGroup = isGroupId(chatId)
+    val name = if (mine) mineName(node) else if (inGroup) group?.name.orEmpty() else if (guestId != null) guest?.name ?: stored.lastOrNull { it.senderId == guestId }?.senderName ?: "Someone" else device?.name.orEmpty()
     val unpaired = device?.unpaired == true
     val here = if (guestId != null) guest?.online == true else heard.containsKey(deviceId)
     val messages = stored
@@ -91,6 +95,7 @@ fun ChatFilesScreen(node: Node, chatId: String, go: Go) {
 
     val status = when {
         mine -> "Message yourself"
+        inGroup -> "Group · ${group?.members?.size ?: 0} devices"
         guestId != null -> guest?.let { g -> (if (g.online) "Online" else "Last seen ${lastHere(g.lastSeen)}") + " · via ${g.laptop.name}" } ?: "In a browser"
         unpaired -> "No longer paired"
         here -> "Online"
@@ -120,7 +125,7 @@ fun ChatFilesScreen(node: Node, chatId: String, go: Go) {
             Spacer(Modifier.statusBarsPadding().height(64.dp))
             // You, them: the face, the name, whether they're here.
             Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                if (mine) SelfAvatar(node, 112.dp) else OnlineAvatar(name, device?.face ?: deviceId, deviceId, here && !unpaired, 112.dp)
+                if (mine) SelfAvatar(node, 112.dp) else if (inGroup) GroupIconArt(group?.icon, Modifier.size(112.dp)) else OnlineAvatar(name, device?.face ?: deviceId, deviceId, here && !unpaired, 112.dp)
                 Spacer(Modifier.height(16.dp))
                 Text(name, fontSize = 24.sp, fontWeight = FontWeight.Bold, color = colors.foreground, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 Spacer(Modifier.height(6.dp))
@@ -226,7 +231,7 @@ fun ChatFilesScreen(node: Node, chatId: String, go: Go) {
             // The ones you can't take back, at the bottom, in red, each asking first.
             Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 24.dp).fillMaxWidth().clip(Squircle(24.dp)).background(colors.bar)) {
                 DangerRow(Ico.Trash, "Clear chat") { ask = "clear" }
-                if (!unpaired && !mine && guestId == null) { InfoDivider(); DangerRow(Ico.LinkOff, "Unpair $name") { ask = "unpair" } }
+                if (!unpaired && !mine && !inGroup && guestId == null) { InfoDivider(); DangerRow(Ico.LinkOff, "Unpair $name") { ask = "unpair" } }
             }
             Spacer(Modifier.navigationBarsPadding().height(32.dp))
         }
@@ -266,7 +271,7 @@ fun ChatFilesScreen(node: Node, chatId: String, go: Go) {
             else node.scope.launch { node.store.setList("pinned_chats", if (pinned) pinnedChats - chatId else pinnedChats + chatId) }
         }
         if (!mine) {
-            if (guestId == null) SheetItem("Ask for message history", Ico.History, enabled = !unpaired) {
+            if (guestId == null && !inGroup) SheetItem("Ask for message history", Ico.History, enabled = !unpaired) {
                 more = false; historyChoice = true
             }
             SheetItem("Copy device id", Ico.Copy) { more = false; copyText(context, deviceId); toaster.show("Device id copied") }
@@ -274,7 +279,7 @@ fun ChatFilesScreen(node: Node, chatId: String, go: Go) {
     }
 
     when (ask) {
-        "clear" -> ChatConfirmSheet("Clear $name?", if (mine) "All messages so far are removed. This can't be undone." else "All messages so far are removed from this device. $name keeps theirs.", "Clear chat", onDismiss = { ask = null }) {
+        "clear" -> ChatConfirmSheet("Clear $name?", if (mine) "All messages so far are removed. This can't be undone." else "All messages so far are removed from this device. ${if (inGroup) "Everyone else in the group" else name} keeps theirs.", "Clear chat", onDismiss = { ask = null }) {
             node.scope.launch { node.store.clearChat(chatId) }
         }
         "unpair" -> ChatConfirmSheet("Unpair $name?", "Neither of you can send anything more until you pair again. This chat's history stays on both.", "Unpair", onDismiss = { ask = null }) {

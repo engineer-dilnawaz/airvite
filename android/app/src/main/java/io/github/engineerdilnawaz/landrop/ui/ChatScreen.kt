@@ -28,6 +28,9 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.animation.core.FastOutSlowInEasing
 import io.github.engineerdilnawaz.landrop.core.pairChatId
+import io.github.engineerdilnawaz.landrop.core.Group
+import io.github.engineerdilnawaz.landrop.core.Groups
+import io.github.engineerdilnawaz.landrop.core.isGroupId
 import io.github.engineerdilnawaz.landrop.core.PeerError
 import androidx.compose.animation.animateContentSize
 import kotlinx.coroutines.delay
@@ -181,8 +184,20 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
     val lounge = chatId == LOUNGE_CHAT_ID
     // The chat with yourself: kept on this phone, files and all, and never sent anywhere.
     val mine = chatId == MINE_CHAT_ID
-    val many = lounge || mine
+    // A group of paired devices: each message says who wrote it, and what's said goes to every member this phone is
+    // paired with, sealed for each (see core/Groups.kt). No typing or history yet.
+    val inGroup = isGroupId(chatId)
+    val many = lounge || mine || inGroup
     val device = query(node, null, chatId) { if (many || relayed) null else node.store.byId(deviceId) }
+    val group = query(node, null as Group?, chatId) { if (inGroup) node.store.group(chatId) else null }
+    val selfId = remember { node.store.identity.id }
+    // Who's in it, for the header: the others by name, then you.
+    val groupLine = query(node, "", chatId) {
+        val g = if (inGroup) node.store.group(chatId) else null
+        g?.let { (it.members.filter { m -> m != selfId }.map { m -> Groups.nameOf(it, m, node.store::byId) } + "You").joinToString(", ") }.orEmpty()
+    }
+    // This phone left (from group info, say): there's nothing here for it any more.
+    LaunchedEffect(group) { if (group != null && !group.has(selfId)) go.back() }
     // A page of the newest messages, growing as you scroll back; null until the first page is read, so the chat
     // appears already at its newest message instead of scrolling there. A bigger page keeps the one before on screen.
     var limit by rememberSaveable(chatId) { mutableIntStateOf(PAGE) }
@@ -205,7 +220,7 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
     }
     val stored = page.orEmpty()
     val allLoaded = page != null && stored.size < limit
-    val theyRead = query(node, 0L, chatId) { node.store.readUpTo(chatId, deviceId) }
+    val theyRead = query(node, 0L, chatId) { if (inGroup) node.paired.groupReadUpTo(chatId) else node.store.readUpTo(chatId, deviceId) }
     val pinnedChats = query(node, emptyList()) { node.store.list("pinned_chats") }
     val pinnedIds = query(node, emptyList(), chatId) { node.store.list("pinned_messages:$chatId") }
     val others = query(node, emptyList(), chatId) { node.store.paired().filter { it.id != deviceId && !it.unpaired } }
@@ -221,6 +236,7 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
     val name = when {
         lounge -> LOUNGE_NAME
         mine -> mineName(node)
+        inGroup -> group?.name.orEmpty()
         relayed -> guest?.name ?: stored.lastOrNull { it.senderId == deviceId }?.senderName ?: "Someone"
         else -> device?.name.orEmpty()
     }
@@ -279,6 +295,7 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
     var flash by remember { mutableStateOf<String?>(null) }
     var menu by remember { mutableStateOf(false) }
     var securityCode by remember { mutableStateOf(false) }
+    var groupInfo by remember { mutableStateOf(false) }
     var actions by remember { mutableStateOf(false) }
     // The message swiped left: its actions open straight away, without picking (marking) it.
     var swiped by remember { mutableStateOf<String?>(null) }
@@ -617,10 +634,12 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
                 else -> ChatBar(
                     name = name, seed = if (lounge) LOUNGE_CHAT_ID else device?.face ?: deviceId, deviceId = deviceId,
                     here = !many && (if (relayed) guest?.online == true else heard.containsKey(deviceId)), unpaired = unpaired, lounge = lounge, self = if (mine) node else null,
+                    groupIcon = if (inGroup) group?.icon ?: GROUP_ICONS[0].id else null,
                     status = when {
                         // However many are here, the Lounge is the whole Wi-Fi, so that's what it says.
                         lounge -> "Everyone on this Wi-Fi"
                         mine -> "Message yourself"
+                        inGroup -> groupLine
                         relayed -> guest?.let { g -> if (g.online) "online · via ${g.laptop.name}" else "last seen ${lastHere(g.lastSeen)} · via ${g.laptop.name}" } ?: "In a browser"
                         chatId in typing -> "typing…"
                         unpaired -> "Unpaired"
@@ -629,7 +648,7 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
                     },
                     typing = !many && chatId in typing,
                     onBack = { calm(); go.back() },
-                    onTitle = { if (!lounge) { calm(); go.files(chatId) } },
+                    onTitle = { calm(); if (inGroup) groupInfo = true else if (!lounge) go.files(chatId) },
                     onSearch = { searching = true },
                     onMore = { calm(); menu = true },
                 )
@@ -727,11 +746,12 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
                             onCopied = { node.paired.copied(row.m) },
                             avatar = { ChatFace(row.m, many, name, device?.face ?: deviceId, deviceId, ::openSender) },
                             sender = if (many) row.m.senderName else null,
-                            ticks = !many,
+                            // In a group, they turn once every member this phone reaches has it, and has read it.
+                            ticks = !many || inGroup,
                         )
                         is Line.Day -> DayChip(row.at)
                         is Line.Event -> EventChip(row.e, name)
-                        Line.Scope -> if (lounge) LoungeScopeCard() else if (mine) MineScopeCard() else if (relayed) RelayScopeCard(name, guest?.laptop?.name) else ScopeCard(
+                        Line.Scope -> if (lounge) LoungeScopeCard() else if (mine) MineScopeCard() else if (inGroup) GroupScopeCard { calm(); groupInfo = true } else if (relayed) RelayScopeCard(name, guest?.laptop?.name) else ScopeCard(
                             name, waiting = asked != null, canAsk = messages.isNotEmpty() && !unpaired, onAsk = askHistory,
                             onStop = { node.paired.stopWaiting(chatId); toaster.show("Stopped waiting for $name") },
                         )
@@ -916,6 +936,14 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
         onClear = { ask = Ask.Clear },
         onUnpair = { ask = Ask.Unpair },
         onSecurityCode = device?.let { { securityCode = true } },
+        onGroupInfo = if (inGroup) ({ groupInfo = true }) else null,
+    )
+    if (groupInfo) GroupInfoScreen(
+        node, chatId,
+        onFiles = { groupInfo = false; go.files(chatId) },
+        onOpenChat = { groupInfo = false; go.chat(pairChatId(it)) },
+        onLeft = { groupInfo = false; go.back() },
+        onDismiss = { groupInfo = false },
     )
     if (securityCode) device?.let { d ->
         Sheet(
@@ -1097,7 +1125,7 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
     }
     when (ask) {
         Ask.Clear -> ChatConfirmSheet(
-            "Clear $name?", "All messages so far are removed from this device. $name keeps theirs.", "Clear chat",
+            "Clear $name?", "All messages so far are removed from this device. ${if (inGroup) "Everyone else in the group" else name} keeps theirs.", "Clear chat",
             onDismiss = { ask = null },
         ) { node.scope.launch { node.store.clearChat(chatId) } }
         Ask.Unpair -> ChatConfirmSheet(
@@ -1139,14 +1167,14 @@ private fun ChatFace(m: Message, many: Boolean, name: String, seed: String, devi
 
 /** The header: back, who it is and whether they're here, search and the menu. */
 @Composable
-private fun ChatBar(name: String, seed: String, deviceId: String, here: Boolean, unpaired: Boolean, lounge: Boolean, self: io.github.engineerdilnawaz.landrop.core.Node?, status: String?, typing: Boolean, onBack: () -> Unit, onTitle: () -> Unit, onSearch: () -> Unit, onMore: () -> Unit) {
+private fun ChatBar(name: String, seed: String, deviceId: String, here: Boolean, unpaired: Boolean, lounge: Boolean, self: io.github.engineerdilnawaz.landrop.core.Node?, groupIcon: String? = null, status: String?, typing: Boolean, onBack: () -> Unit, onTitle: () -> Unit, onSearch: () -> Unit, onMore: () -> Unit) {
     Row(
         Modifier.fillMaxWidth().background(colors.panel).statusBarsPadding().height(64.dp).padding(start = 4.dp, end = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         IconButton(onClick = onBack) { Icon(Ico.Back, "Back", tint = colors.foreground) }
         Row(Modifier.weight(1f).clip(Squircle(14.dp)).clickable(onClick = onTitle).padding(vertical = 6.dp, horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (self != null) SelfAvatar(self, 40.dp) else if (lounge) LoungeMark(40.dp) else OnlineAvatar(name, seed, deviceId, here, 40.dp, away = !unpaired)
+            if (self != null) SelfAvatar(self, 40.dp) else if (lounge) LoungeMark(40.dp) else if (groupIcon != null) GroupIconArt(groupIcon, Modifier.size(40.dp)) else OnlineAvatar(name, seed, deviceId, here, 40.dp, away = !unpaired)
             Spacer(Modifier.width(12.dp))
             Column {
                 Text(name, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = colors.foreground, maxLines = 1, overflow = TextOverflow.Ellipsis)

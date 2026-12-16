@@ -67,6 +67,8 @@ private data class ChatRow(
     /** A chat with a paired laptop's guest, which that laptop passes on: the guest, while the laptop still names them. */
     val guest: io.github.engineerdilnawaz.landrop.core.Paired.RelayGuest? = null,
     val relayed: Boolean = false,
+    /** A group of paired devices this phone is in. */
+    val group: io.github.engineerdilnawaz.landrop.core.Group? = null,
 ) {
     val lounge get() = chatId == LOUNGE_CHAT_ID
     /** My devices: notes for this person's own devices. */
@@ -100,10 +102,14 @@ fun ChatsScreen(node: Node, incoming: List<PairView>, go: Go, modifier: Modifier
             val name = g?.name ?: last[chatId]?.takeIf { it.senderId == guestId }?.senderName ?: "Someone"
             ChatRow(chatId, name, guestId, null, last[chatId], node.store.unread(chatId), node.store.readUpTo(chatId, guestId), 0L, guest = g, relayed = true)
         }
+        // Groups this phone is in; one it left is kept only to remember that, and isn't listed.
+        val groups = node.store.groups().filter { it.has(node.store.identity.id) }.map { g ->
+            ChatRow(g.id, g.name, g.id, null, last[g.id], node.store.unread(g.id), node.paired.groupReadUpTo(g.id), g.createdAt, group = g)
+        }
         listOf(lounge, mine) + node.store.paired().map { d ->
             val chatId = pairChatId(d.id)
             ChatRow(chatId, d.name, d.face ?: d.id, d, last[chatId], node.store.unread(chatId), node.store.readUpTo(chatId, d.id), d.pairedAt)
-        } + relayed
+        } + relayed + groups
     }
     val pins = query(node, emptyList()) { node.store.list("pinned_chats") }
     val heard by node.peers.here.collectAsStateWithLifecycle()
@@ -208,6 +214,7 @@ fun ChatsScreen(node: Node, incoming: List<PairView>, go: Go, modifier: Modifier
         val subtitle =
             if (row.mine) "All messages are removed from this phone. This can't be undone."
             else if (row.lounge) "All messages are removed from this phone. Everyone else on the Wi-Fi keeps theirs."
+            else if (row.group != null) "All messages are removed from this phone. Everyone else in the group keeps theirs."
             else "All messages are removed from this device. $name keeps their copy."
         Sheet(onDismiss = { deleting = null }, title = title, subtitle = subtitle) {
             SheetButtons(if (row.many) "Clear chat" else "Delete chat", danger = true, onCancel = { deleting = null }) {
@@ -235,7 +242,7 @@ private fun ChatListRow(node: Node, row: ChatRow, here: Boolean, typing: Boolean
             .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (row.mine) SelfAvatar(node, 49.dp) else if (row.lounge) LoungeMark() else OnlineAvatar(row.name, row.seed, row.device?.id ?: row.seed, here, away = row.device?.unpaired != true)
+        if (row.mine) SelfAvatar(node, 49.dp) else if (row.lounge) LoungeMark() else if (row.group != null) GroupIconArt(row.group.icon, Modifier.size(49.dp)) else OnlineAvatar(row.name, row.seed, row.device?.id ?: row.seed, here, away = row.device?.unpaired != true)
         Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {

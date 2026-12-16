@@ -258,9 +258,10 @@ private fun describeFiles(files: List<StoredFile>): String {
     return if (words.size > 1) words.dropLast(1).joinToString(", ") + " and " + words.last() else words.firstOrNull() ?: "nothing"
 }
 
-/** A chat's name as its list shows it: the Lounge, the paired device's name, or a paired laptop's guest's. */
+/** A chat's name as its list shows it: the Lounge, the paired device's name, a paired laptop's guest's, or a group's. */
 private fun chatTitle(node: Node, chatId: String): String =
-    if (chatId == LOUNGE_CHAT_ID) LOUNGE_NAME else node.store.byId(chatId.removePrefix("pair:"))?.name ?: node.paired.guest(chatId)?.name ?: "Chat"
+    if (chatId == LOUNGE_CHAT_ID) LOUNGE_NAME
+    else node.store.byId(chatId.removePrefix("pair:"))?.name ?: node.paired.guest(chatId)?.name ?: node.store.group(chatId)?.name ?: "Chat"
 
 @Composable
 private fun StorageRow(title: String, hint: String, size: Long, enabled: Boolean = true, onClick: () -> Unit) {

@@ -125,7 +125,10 @@ fun App(app: LanDropApp, route: MutableState<String?>, shared: MutableState<Shar
     val incoming = views.values.filter { it.stage == PairView.Stage.Incoming }
     val asks by node.paired.asks.collectAsStateWithLifecycle()
     go.alerts = incoming.size + asks.size
-    val unread = query(node, 0) { (node.store.paired().map { pairChatId(it.id) } + node.store.relayChats()).sumOf { node.store.unread(it) } }
+    val unread = query(node, 0) {
+        val groups = node.store.groups().filter { it.has(node.store.identity.id) }.map { it.id }
+        (node.store.paired().map { pairChatId(it.id) } + node.store.relayChats() + groups).sumOf { node.store.unread(it) }
+    }
 
     // What this phone copies is noted for the Clipboard tab: on coming to the front, and while open.
     val context = androidx.compose.ui.platform.LocalContext.current
@@ -223,11 +226,13 @@ fun App(app: LanDropApp, route: MutableState<String?>, shared: MutableState<Shar
                 }
                 composable("connect") { ConnectScreen(node, go) }
                 composable("group/new") {
-                    val toaster = LocalToaster.current
                     val devices = query(node, emptyList()) { node.store.paired().filter { !it.unpaired } }
                     val heard by node.peers.here.collectAsStateWithLifecycle()
-                    NewGroupScreen(devices, heard.keys, onFindDevices = { go.back(); go.tab(Tab.Devices) }, onDismiss = { go.back() }) { _, _, _ ->
-                        toaster.show("Groups are coming soon")
+                    NewGroupScreen(devices, heard.keys, onFindDevices = { go.back(); go.tab(Tab.Devices) }, onDismiss = { go.back() }) { name, icon, members ->
+                        // Straight into the new group, as on the laptops; the members hear of it as they're reached.
+                        val id = node.paired.createGroup(name, icon, members)
+                        go.back()
+                        go.chat(id)
                     }
                 }
                 composable("notifications") { NotificationsScreen(node, incoming, asks.values.toList(), go) }

@@ -626,6 +626,29 @@ fun MineScopeCard() {
 }
 
 /**
+ * At the top of a group: who can read it. Each message goes from this phone to each member it's paired with, sealed
+ * for that member alone, so it's end-to-end encrypted; a member it isn't paired with doesn't get it from here.
+ */
+@Composable
+fun GroupScopeCard(onInfo: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 12.dp)
+            .clip(Squircle(22.dp)).background(colors.panel.copy(alpha = 0.94f)).clickable(onClick = onInfo).padding(14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        IconTile(Ico.Lock, background = colors.chipOn, tint = colors.chipOnInk, size = 40)
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text("Just the devices in this group", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = colors.foreground)
+            Text(
+                "Sealed for each member you're paired with, and never off this Wi-Fi. Members you aren't paired with don't get your messages.",
+                fontSize = 13.sp, lineHeight = 18.sp, color = colors.muted,
+            )
+        }
+    }
+}
+
+/**
  * At the top of a chat with someone using LANDrop in a browser on a paired laptop: that laptop passes it on and can
  * read it, so it isn't end-to-end encrypted, whatever the paired chats are. `laptop` is unknown once it no longer
  * names them.
