@@ -92,8 +92,8 @@ fun SelectionSheet(
     /** One of your own texts: its words can be changed. */
     canEdit: Boolean = false,
     onEdit: () -> Unit = {},
-    /** Your own Wi-Fi Lounge file, still offered: stop offering it. */
-    onStopSharing: (() -> Unit)? = null,
+    /** Your own Wi-Fi Lounge file, not removed yet: removed for everyone (it stops being shared), after a confirm. */
+    onRemoveForEveryone: (() -> Unit)? = null,
     /** Your own Wi-Fi Lounge file, stopped or ended but still here: offer it again. */
     onShareAgain: (() -> Unit)? = null,
     onDismiss: () -> Unit,
@@ -107,13 +107,13 @@ fun SelectionSheet(
         if (full) SheetItem("Info", Ico.Info) { onDismiss(); onInfo() }
         if (canEdit) SheetItem("Edit", Ico.Edit) { onDismiss(); onEdit() }
         SheetItem("Reply", Ico.Reply) { onDismiss(); onReply() }
-        if (onStopSharing != null) SheetItem("Stop sharing", Ico.Close) { onDismiss(); onStopSharing() }
         if (onShareAgain != null) SheetItem("Share again", Ico.Forward) { onDismiss(); onShareAgain() }
     }
     if (full) SheetItem("Forward", Ico.Forward) { onDismiss(); onForward() }
     if (hasText) SheetItem("Copy", Ico.Copy) { onDismiss(); onCopy() }
     if (fetchable > 0) SheetItem(if (fetchable == 1) "Download" else "Download $fetchable", Ico.ArrowDown, hint = "From the Wi-Fi Lounge to this phone") { onDismiss(); onFetch() }
     if (saveable > 0) SheetItem(if (saveable == 1) "Save" else "Save all", Ico.Save, hint = "Photos and videos to Gallery, files to Downloads") { onDismiss(); onSave() }
+    if (count == 1 && onRemoveForEveryone != null) SheetItem("Remove for everyone", Ico.Trash, danger = true) { onDismiss(); onRemoveForEveryone() }
     if (canRemove) SheetItem(if (self) "Delete" else if (forMe) "Delete for me" else "Remove for everyone", Ico.Trash, danger = true) { onDismiss(); onRemove() }
 }
 

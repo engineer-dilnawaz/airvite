@@ -34,7 +34,7 @@ fun attachOf(m: Message, file: (String) -> java.io.File, progress: Float?, here:
     }
     // This phone's own Lounge file: how long it's offered.
     val note = if (mine && a.expiresAt != null) when {
-        a.stopped -> "you stopped sharing it"
+        a.stopped -> "removed for everyone"
         a.ended -> "no longer offered"
         else -> "shared until ${untilText(a.expiresAt)}"
     } else null

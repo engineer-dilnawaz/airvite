@@ -315,6 +315,8 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
         offer = null
     }
     var info by remember { mutableStateOf<Message?>(null) }
+    /** Your own Lounge file, asked to be removed for everyone: confirmed in a sheet first. */
+    var unsharing by remember { mutableStateOf<String?>(null) }
     var ask by remember { mutableStateOf<Ask?>(null) }
     var snippet by remember { mutableStateOf<Snippet?>(null) }
     // What's open full screen over the chat: photos and videos, an album's grid, or a PDF.
@@ -648,7 +650,7 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
             ) {
                 items(rows.size, key = { rows[it].key }, contentType = { rows[it]::class }) { i ->
                     when (val row = rows[i]) {
-                        is Line.Msg -> if (row.m.deleted || row.m.attachment?.removed == true) DeletedBubble(row.m, row.first) { ChatFace(row.m, many, name, device?.face ?: deviceId, deviceId, ::openSender) } else ChatBubble(
+                        is Line.Msg -> if (row.m.deleted || row.m.attachment?.removed == true || loungeRemoved(row.m)) DeletedBubble(row.m, row.first) { ChatFace(row.m, many, name, device?.face ?: deviceId, deviceId, ::openSender) } else ChatBubble(
                             m = row.m,
                             theyRead = theyRead,
                             first = row.first,
@@ -929,8 +931,8 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
             onFetch = { done(); toFetch.forEach(node.lounge::want); toaster.show(if (toFetch.size == 1) "Downloading" else "Downloading ${toFetch.size} files") },
             canEdit = chosen.size == 1 && chosen[0].let { it.senderId == "self" && !it.text.isNullOrEmpty() && it.attachment == null && !it.deleted } && !unpaired && !relayed,
             onEdit = { done(); calm(); replyTo = null; editing = chosen.firstOrNull(); draft = editing?.text.orEmpty() },
-            onStopSharing = chosen.singleOrNull()?.takeIf { lounge && it.senderId == "self" && it.attachment?.expiresAt != null && it.attachment.ended.not() }
-                ?.let { m -> { done(); node.lounge.stopSharing(m.id) } },
+            onRemoveForEveryone = chosen.singleOrNull()?.takeIf { lounge && it.senderId == "self" && it.attachment?.expiresAt != null && !it.attachment.stopped }
+                ?.let { m -> { done(); unsharing = m.id } },
             onShareAgain = chosen.singleOrNull()?.takeIf { lounge && it.senderId == "self" && it.attachment?.expiresAt != null && it.attachment.ready && it.attachment.ended }
                 ?.let { m -> { done(); node.lounge.shareAgain(m.id) } },
             onDismiss = { actions = false },
@@ -1032,6 +1034,19 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
     }
     folder?.let { f -> FolderBrowser(f.uri!!, f.name) { folder = null } }
     audio?.let { (m, a) -> CompositionLocalProvider(LocalPlayer provides player) { AudioScreen(m, a) { audio = null } } }
+    // Removing your own Lounge file stops sharing it: the others' cards say Removed. A copy someone already fetched stays theirs.
+    unsharing?.let { id ->
+        Sheet(
+            onDismiss = { unsharing = null }, title = "Remove for everyone?",
+            subtitle = "It shows as Removed on every LANDrop on this Wi-Fi. Anyone who already downloaded it keeps their copy.",
+        ) {
+            Column(Modifier.padding(horizontal = 24.dp, vertical = 12.dp)) {
+                BigButton("Remove", danger = true) { unsharing = null; node.lounge.stopSharing(id) }
+                Spacer(Modifier.height(10.dp))
+                BigButton("Cancel", secondary = true) { unsharing = null }
+            }
+        }
+    }
     when (ask) {
         Ask.Clear -> ChatConfirmSheet(
             "Clear $name?", "All messages so far are removed from this device. $name keeps theirs.", "Clear chat",
