@@ -29,6 +29,17 @@ export interface DevIssue {
   /** From the repo's issue.json: "fixed", "partly" or "closed" once the developer marks it. */
   status?: string;
   fixedIn?: string;
+  /** The developer's note on what was done, from the repo's issue.json. */
+  fixNote?: string;
+}
+
+/** An issue as the website lists it, from any device: its pictures and recording are paths in the repo. */
+export interface SharedIssue extends DevIssue {
+  folder: string;
+  /** The device's model, e.g. "Samsung SM-S721B" or "Mac MacBookPro18,3". */
+  device: string;
+  /** Its LANDrop device name, when the app that wrote it sends one. */
+  name?: string;
 }
 
 /** What the laptop's window is shown. */
@@ -128,23 +139,75 @@ export const postToWebsite: Post = async (body) => {
 };
 
 /** Each uploaded issue's status in the repo, by folder; undefined when it couldn't be read. */
-export type ReadStatus = () => Promise<Record<string, { status?: string; fixedIn?: string }> | undefined>;
+export type ReadStatus = () => Promise<Record<string, { status?: string; fixedIn?: string; fixNote?: string }> | undefined>;
 
 export const readFromWebsite: ReadStatus = async () => {
   try {
     const response = await fetch(ISSUES_URL, { signal: AbortSignal.timeout(30_000) });
     if (!response.ok) return undefined;
-    const { items } = (await response.json()) as { items?: { folder?: unknown; status?: unknown; fixedIn?: unknown }[] };
-    const out: Record<string, { status?: string; fixedIn?: string }> = {};
+    const { items } = (await response.json()) as { items?: { folder?: unknown; status?: unknown; fixedIn?: unknown; fixNote?: unknown }[] };
+    const out: Record<string, { status?: string; fixedIn?: string; fixNote?: string }> = {};
     for (const item of items ?? []) {
       if (typeof item.folder !== "string") continue;
-      out[item.folder] = { status: typeof item.status === "string" ? item.status : undefined, fixedIn: typeof item.fixedIn === "string" ? item.fixedIn : undefined };
+      out[item.folder] = { status: text(item.status), fixedIn: text(item.fixedIn), fixNote: text(item.fixNote) };
     }
     return out;
   } catch {
     return undefined;
   }
 };
+
+/** A field from the website that should be words: undefined when it's anything else, or blank. */
+const text = (value: unknown) => (typeof value === "string" && value.trim() ? value : undefined);
+
+/** Every issue on the website, from every device, newest first; undefined when it couldn't be read. Odd items are skipped. */
+export async function readShared(): Promise<SharedIssue[] | undefined> {
+  try {
+    const response = await fetch(ISSUES_URL, { signal: AbortSignal.timeout(30_000) });
+    if (!response.ok) return undefined;
+    const { items } = (await response.json()) as { items?: Record<string, unknown>[] };
+    const out: SharedIssue[] = [];
+    for (const item of Array.isArray(items) ? items : []) {
+      const folder = text(item?.folder);
+      const id = text(item?.id);
+      const at = Number(item?.at);
+      if (!folder || !id || !Number.isFinite(at)) continue;
+      const shots = Math.max(0, Math.min(MAX_SHOTS, Math.floor(Number(item.shots) || 0)));
+      out.push({
+        id,
+        title: text(item.title) ?? "Untitled",
+        points: Array.isArray(item.points) ? item.points.filter((p): p is string => typeof p === "string") : [],
+        shots: Array.from({ length: shots }, (_, i) => `${folder}/shot-${i + 1}.jpg`),
+        video: Number(item.video) > 0 ? `${folder}/video-1.mp4` : undefined,
+        at,
+        uploaded: true,
+        folder,
+        device: text(item.device) ?? "Another device",
+        name: text(item.name),
+        status: text(item.status),
+        fixedIn: text(item.fixedIn),
+        fixNote: text(item.fixNote),
+      });
+    }
+    return out.sort((a, b) => b.at - a.at);
+  } catch {
+    return undefined;
+  }
+}
+
+/** Only a screenshot or the recording in an issue's folder can be fetched, as the website allows. */
+const REMOTE_FILE = /^dev-issues\/[a-z0-9-]+\/(shot-[1-6]\.jpg|video-1\.mp4)$/;
+
+/** Another device's screenshot or recording, from the website; undefined when it can't be had. */
+export async function readRemoteFile(path: string): Promise<Buffer | undefined> {
+  if (!REMOTE_FILE.test(path)) return undefined;
+  try {
+    const response = await fetch(`${ISSUES_URL}?file=${encodeURIComponent(path)}`, { signal: AbortSignal.timeout(60_000) });
+    return response.ok ? Buffer.from(await response.arrayBuffer()) : undefined;
+  } catch {
+    return undefined;
+  }
+}
 
 /**
  * Developer mode on a laptop, like the Android app's: while it's on, the app's log (with every network change) is kept,

@@ -54,6 +54,10 @@ export interface DevIssue {
   folder?: string;
   status?: string;
   fixedIn?: string;
+  fixNote?: string;
+  /** Only on issues from the website: the device's model, and its LANDrop name when it sent one. */
+  device?: string;
+  name?: string;
 }
 
 export interface DevState {
@@ -129,6 +133,10 @@ declare global {
         discard(names: string[]): Promise<void>;
         remove(id: string): Promise<void>;
         retry(): Promise<void>;
+        /** Every device's issues on the website, newest first; screenshots and recordings are repo paths. Older apps don't have it. */
+        shared?(): Promise<DevIssue[] | undefined>;
+        /** One of those repo paths' bytes, fetched by the host app. */
+        remote?(path: string): Promise<Uint8Array | undefined>;
         error(error: { message: string; stack?: string }): Promise<void>;
         onState(listener: (state: DevState) => void): () => void;
       };

@@ -75,6 +75,8 @@ contextBridge.exposeInMainWorld("landrop", {
     discard: (names: string[]): Promise<void> => ipcRenderer.invoke("dev:discard", names),
     remove: (id: string): Promise<void> => ipcRenderer.invoke("dev:delete", id),
     retry: (): Promise<void> => ipcRenderer.invoke("dev:retry"),
+    shared: (): Promise<unknown> => ipcRenderer.invoke("dev:shared"),
+    remote: (path: string): Promise<unknown> => ipcRenderer.invoke("dev:remote", path),
     error: (error: { message: string; stack?: string }): Promise<void> => ipcRenderer.invoke("dev:error", error),
     onState: (listener: (state: unknown) => void): (() => void) => {
       const handler = (_event: unknown, state: unknown) => listener(state);

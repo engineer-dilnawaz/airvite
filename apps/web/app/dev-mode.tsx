@@ -1,13 +1,16 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import type { DevIssue, DevShot, DevState } from "./host-update";
-import { CloseIcon, FILLED_BUTTON, ImageIcon, NewChatIcon, Sheet, TEXT_BUTTON, VideoIcon } from "./ui";
+import { AlertIcon, BackIcon, CloseIcon, FILLED_BUTTON, ImageIcon, NewChatIcon, RestartIcon, TEXT_BUTTON, Toast, VideoIcon, toastMs, useEscape, type ToastNotice } from "./ui";
 
 const MAX_SHOTS = 6;
 const VIDEO_TYPE = "video/mp4;codecs=avc1";
 /** A minute at this rate is about 1.5 MB, under the 2 MB the website takes for a recording. */
 const RECORD_SECONDS = 60;
+const BULLET = "• ";
+const REPO_TREE = "https://github.com/engineer-dilnawaz/landrop/tree/dev-issues/";
 
 type Dev = NonNullable<NonNullable<Window["landrop"]>["dev"]>;
 
@@ -72,34 +75,156 @@ export function useDevMode(): DevState | undefined {
   return state;
 }
 
-/** Where an issue is, in a few words. */
-function statusOf(issue: DevIssue, uploading?: string): { text: string; done?: boolean } {
-  if (issue.status === "fixed") {
-    const release = (issue.fixedIn ?? "").replace("(not out yet)", "").trim();
-    return { text: release ? `Fixed · ${release}` : "Fixed", done: true };
-  }
-  if (issue.status === "partly") return { text: "Partly fixed", done: true };
-  if (issue.status === "closed") return { text: "Closed", done: true };
-  if (issue.id === uploading) return { text: "Sending…" };
-  return { text: issue.uploaded ? "Sent" : "Waiting to send" };
-}
-
-const day = (at: number) => new Date(at).toLocaleString(undefined, { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
+// ---------- Pictures and recordings ----------
 
 /**
- * Developer mode's floating button in the laptop's window, as on the Android app: it takes a picture of the window and
- * opens the issues, to write one down with it. While Developer mode is on, the window's own errors are written down too.
+ * Screenshots and recordings as URLs to show, kept while the app is open. A name with a "/" is a path in the repo
+ * (another device's, or this computer's once sent), fetched through the host app; anything else is on this computer.
+ * Four at a time, so a long list doesn't send dozens of requests at once.
+ */
+const media = new Map<string, Promise<string | undefined>>();
+let fetching = 0;
+const waitingToFetch: (() => void)[] = [];
+
+function mediaUrl(name: string): Promise<string | undefined> {
+  const known = media.get(name);
+  if (known) return known;
+  const dev = window.landrop?.dev;
+  const load = async () => {
+    if (!dev) return undefined;
+    if (name.endsWith(".jpg") && !name.includes("/")) return dev.shot(name);
+    const bytes = name.includes("/") ? await dev.remote?.(name) : await dev.video(name);
+    return bytes ? URL.createObjectURL(new Blob([bytes as BlobPart], { type: name.endsWith(".mp4") ? "video/mp4" : "image/jpeg" })) : undefined;
+  };
+  const queued = (async () => {
+    if (fetching >= 4) await new Promise<void>((go) => waitingToFetch.push(go));
+    fetching++;
+    try {
+      return await load();
+    } catch {
+      return undefined;
+    } finally {
+      fetching--;
+      waitingToFetch.shift()?.();
+    }
+  })();
+  media.set(name, queued);
+  // Not kept when it failed, so it's tried again next time it's shown.
+  void queued.then((url) => url || media.delete(name));
+  return queued;
+}
+
+/** A picture or recording already in hand, such as one just taken. */
+const knownMedia = (name: string, url: string) => void media.set(name, Promise.resolve(url));
+
+function useMedia(name: string | undefined) {
+  const [url, setUrl] = useState<string>();
+  useEffect(() => {
+    if (!name) return;
+    let live = true;
+    void mediaUrl(name).then((u) => live && setUrl(u));
+    return () => {
+      live = false;
+      setUrl(undefined);
+    };
+  }, [name]);
+  return url;
+}
+
+// ---------- Where an issue stands, and the filters ----------
+
+type Status = "All" | "Open" | "Fixed" | "Partly" | "Closed";
+const STATUSES: { key: Status; none: string }[] = [
+  { key: "All", none: "No issues" },
+  { key: "Open", none: "No open issues" },
+  { key: "Fixed", none: "No fixed issues" },
+  { key: "Partly", none: "No partly fixed issues" },
+  { key: "Closed", none: "No closed issues" },
+];
+/** Unmarked, or marked something this version doesn't know, is open. */
+const statusOf = (issue: DevIssue): Status => (issue.status === "fixed" ? "Fixed" : issue.status === "partly" ? "Partly" : issue.status === "closed" ? "Closed" : "Open");
+
+type When = "Any" | "Today" | "Week" | "Older";
+const WHENS: { key: When; chip: string; none: string }[] = [
+  { key: "Any", chip: "Any time", none: "" },
+  { key: "Today", chip: "Today", none: " today" },
+  { key: "Week", chip: "Last 7 days", none: " in the last 7 days" },
+  { key: "Older", chip: "Older", none: " older than a week" },
+];
+const DAY = 86_400_000;
+const startOfDay = (at: number) => new Date(at).setHours(0, 0, 0, 0);
+/** By calendar day here: the last 7 days are today and the six before it. A clock ahead of this one's counts as today. */
+function inWhen(when: When, at: number, today: number) {
+  const day = startOfDay(at);
+  if (when === "Today") return day >= today;
+  if (when === "Week") return day > today - 7 * DAY;
+  if (when === "Older") return day <= today - 7 * DAY;
+  return true;
+}
+
+const ALL_DEVICES = "All devices";
+const THIS_COMPUTER = "This computer";
+/** Which device wrote it: this computer, or the LANDrop name the other device sent, else its model. */
+const deviceOf = (issue: DevIssue, own: boolean) => (own ? THIS_COMPUTER : (issue.name ?? issue.device ?? "Another device"));
+
+/** The filters' last picks, kept while the app is open, as the Android app keeps them. */
+let keptStatus: Status = "Open";
+let keptWhen: When = "Any";
+let keptDevice = ALL_DEVICES;
+/** The website's list from the last time it was read, so the list opens with it at once. */
+let keptShared: DevIssue[] = [];
+
+/** "Fixed · next release", "Fixed · v0.2.19", "Partly fixed", "Closed"; undefined when it isn't marked. */
+function fixLabel(issue: DevIssue) {
+  if (issue.status === "fixed") {
+    const release = (issue.fixedIn ?? "").replace("(not out yet)", "").trim();
+    return release ? `Fixed · ${release}` : "Fixed";
+  }
+  if (issue.status === "partly") return "Partly fixed";
+  if (issue.status === "closed") return "Closed";
+  return undefined;
+}
+
+/** Issues by day, newest first, each day labelled Today, Yesterday, "14 Dec" or "14 Dec 2025". */
+function byDay(issues: DevIssue[], today: number) {
+  const days: { key: number; label: string; issues: DevIssue[] }[] = [];
+  for (const issue of [...issues].sort((a, b) => b.at - a.at)) {
+    const key = startOfDay(issue.at);
+    let day = days.at(-1);
+    if (day?.key !== key) {
+      const d = new Date(key);
+      const label =
+        key >= today
+          ? "Today"
+          : key === startOfDay(today - DAY / 2)
+            ? "Yesterday"
+            : d.toLocaleDateString("en-GB", { day: "numeric", month: "short", ...(d.getFullYear() === new Date(today).getFullYear() ? {} : { year: "numeric" }) });
+      day = { key, label, issues: [] };
+      days.push(day);
+    }
+    day.issues.push(issue);
+  }
+  return days;
+}
+
+const timeOf = (at: number) => new Date(at).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
+const dayAndTime = (at: number) => `${new Date(at).toLocaleDateString("en-GB", { day: "numeric", month: "short" })}, ${timeOf(at)}`;
+
+// ---------- The floating button ----------
+
+/**
+ * Developer mode's floating button in the laptop's window, as on the Android app: it can be dragged anywhere and rests
+ * against the nearer side. A click takes a picture of the window and opens a new issue with it; the issues from every
+ * device are a step back from there. While Developer mode is on, the window's own errors are written down too.
  */
 export function DevBubble() {
   const state = useDevMode();
   const on = !!state?.on;
-  const [hidden, setHidden] = useState(false);
+  const [taking, setTaking] = useState(false);
   const [open, setOpen] = useState(false);
-  const [shot, setShot] = useState<DevShot>();
-  const [editing, setEditing] = useState<DevIssue | "new">();
+  const [screen, setScreen] = useState<DevShot>();
   const [recording, setRecording] = useState<{ stop: () => void; seconds: number }>();
-  const [video, setVideo] = useState<DevShot>();
-  const [note, setNote] = useState<string>();
+  const [toast, setToast] = useState<ToastNotice>();
 
   useEffect(() => {
     const dev = window.landrop?.dev;
@@ -119,46 +244,41 @@ export function DevBubble() {
     };
   }, [on]);
 
+  useEffect(() => {
+    if (!toast) return;
+    const timer = setTimeout(() => setToast(undefined), toastMs(toast.text));
+    return () => clearTimeout(timer);
+  }, [toast]);
+
   if (!state?.on) return null;
   const dev = window.landrop?.dev;
   const waiting = state.issues.filter((i) => !i.uploaded).length;
 
   const capture = async () => {
     // Two frames without the button, then the window's picture.
-    setHidden(true);
+    setTaking(true);
     await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
     const taken = await dev?.capture().catch(() => undefined);
-    setHidden(false);
-    setShot(taken);
+    if (taken) knownMedia(taken.name, taken.url);
+    setTaking(false);
+    setScreen(taken);
     setOpen(true);
   };
-  const record = () => {
-    if (!dev) return;
-    setNote(undefined);
-    setOpen(false);
+  /** Records the window with the issues out of the way; the recording's name once it's kept. */
+  const record = (): Promise<string | undefined> => {
+    if (!dev) return Promise.resolve(undefined);
     const recorder = recordWindow(dev, (seconds) => setRecording((now) => now && { ...now, seconds }));
     setRecording({ stop: recorder.stop, seconds: 0 });
-    void recorder.done.then(async (blob) => {
+    return recorder.done.then(async (blob) => {
       const name = blob && (await dev.keepVideo(new Uint8Array(await blob.arrayBuffer())).catch(() => undefined));
-      if (blob && name) setVideo({ name, url: URL.createObjectURL(blob) });
-      else setNote(blob ? "The recording was too big to send. Try a shorter one." : "Couldn't record the window.");
       setRecording(undefined);
-      setOpen(true);
+      if (blob && name) {
+        knownMedia(name, URL.createObjectURL(blob));
+        return name;
+      }
+      setToast({ text: blob ? "The recording was too big to send. Try a shorter one." : "Couldn't record the window.", n: Date.now() });
+      return undefined;
     });
-  };
-  const dropVideo = () => {
-    if (!video) return;
-    void dev?.discard([video.name]).catch(() => {});
-    URL.revokeObjectURL(video.url);
-    setVideo(undefined);
-  };
-  const close = () => {
-    if (shot) void dev?.discard([shot.name]).catch(() => {});
-    dropVideo();
-    setNote(undefined);
-    setShot(undefined);
-    setEditing(undefined);
-    setOpen(false);
   };
 
   return (
@@ -167,235 +287,768 @@ export function DevBubble() {
         <button
           onClick={recording.stop}
           aria-label="Stop recording"
-          className="fixed right-3 top-[38%] z-40 flex h-12 items-center gap-2 rounded-full bg-foreground px-4 text-panel transition-transform active:scale-95"
+          className="fixed right-3 top-[38%] z-[60] flex h-12 items-center gap-2 rounded-full bg-foreground px-4 text-panel transition-transform active:scale-95"
         >
           <span className="size-2.5 animate-pulse rounded-full bg-danger" />
           <span className="text-[14px] font-semibold tabular-nums">Stop · {clock(recording.seconds)}</span>
         </button>
       )}
-      {!hidden && !open && !recording && (
-        <button
-          onClick={() => void capture()}
-          aria-label={waiting ? `Write an issue (${waiting} waiting to send)` : "Write an issue"}
-          title="Developer mode: write an issue"
-          className="fixed right-3 top-[38%] z-40 flex h-12 min-w-12 items-center justify-center gap-1.5 rounded-full bg-foreground px-3.5 text-panel transition-transform active:scale-95"
-        >
-          <NewChatIcon size={22} />
-          {waiting > 0 && <span className="text-[14px] font-semibold tabular-nums">{waiting}</span>}
-        </button>
+      {!taking && !open && !recording && <Bubble waiting={waiting} onOpen={() => void capture()} />}
+      {open && (
+        <IssuesPanel
+          state={state}
+          screen={screen}
+          recording={!!recording}
+          record={record}
+          onClose={() => {
+            setScreen(undefined);
+            setOpen(false);
+          }}
+        />
       )}
-      {open &&
-        (editing ? (
-          <IssueEditor
-            issue={editing === "new" ? undefined : editing}
-            firstShot={editing === "new" ? shot : undefined}
-            firstVideo={editing === "new" ? video : undefined}
-            onDone={(usedShot, usedVideo) => {
-              if (usedShot) setShot(undefined);
-              if (usedVideo) setVideo(undefined);
-              setEditing(undefined);
-            }}
-          />
-        ) : (
-          <Sheet label="Developer mode issues" onClose={close}>
-            <div className="flex items-center gap-3 px-6 pb-2 pt-3">
-              <h2 className="flex-1 text-[18px] font-semibold">Issues</h2>
-              <button onClick={close} aria-label="Close" className="flex size-9 items-center justify-center rounded-full text-muted hover:bg-hover">
-                <CloseIcon size={20} />
-              </button>
-            </div>
-            {state.problem && (
-              <p className="px-6 pb-2 text-[13px] text-danger">
-                {state.problem}{" "}
-                <button onClick={() => void dev?.retry()} className="font-medium underline">
-                  Try now
-                </button>
-              </p>
-            )}
-            <div className="px-6 pb-3">
-              <button onClick={() => setEditing("new")} className={`${FILLED_BUTTON} w-full`}>
-                Write an issue{video ? " with this recording" : shot ? " with this screenshot" : ""}
-              </button>
-              {video ? (
-                <video src={video.url} controls className="mt-3 max-h-48 w-full rounded-xl bg-field" />
-              ) : (
-                shot && <img src={shot.url} alt="The window as it was" className="mt-3 max-h-40 w-full rounded-xl bg-field object-contain" />
-              )}
-              {note && <p className="pt-2 text-[13px] text-danger">{note}</p>}
-              {canRecord() && (
-                <button onClick={record} className={`${TEXT_BUTTON} mt-1 flex w-full items-center justify-center gap-2`}>
-                  <VideoIcon size={20} />
-                  {video ? "Record again" : "Record the window (up to a minute)"}
-                </button>
-              )}
-            </div>
-            {state.issues.length === 0 ? (
-              <p className="px-6 py-4 text-center text-[14px] text-muted">No issues yet. Crashes are written down here on their own.</p>
-            ) : (
-              <ul>
-                {state.issues.map((issue) => {
-                  const status = statusOf(issue, state.uploading);
-                  return (
-                    <li key={issue.id}>
-                      <button onClick={() => setEditing(issue)} className="flex w-full flex-col gap-0.5 px-6 py-3 text-left hover:bg-hover">
-                        <span className="line-clamp-2 text-[15px] font-medium">{issue.title}</span>
-                        <span className="flex flex-wrap items-center gap-2 text-[12.5px] text-muted">
-                          <span>{day(issue.at)}</span>
-                          {issue.shots.length > 0 && <span>· {issue.shots.length === 1 ? "1 screenshot" : `${issue.shots.length} screenshots`}</span>}
-                          {issue.video && <span>· recording</span>}
-                          <span className={status.done ? "rounded-full bg-chip-on px-2 py-0.5 font-medium text-chip-on-ink" : ""}>· {status.text}</span>
-                        </span>
-                      </button>
-                    </li>
-                  );
-                })}
-              </ul>
-            )}
-          </Sheet>
-        ))}
+      <Toast notice={toast} onGone={() => setToast(undefined)} />
     </>
   );
 }
 
-/** Writing an issue, or changing one: a title, what happened line by line, and screenshots. Save sends it. */
-function IssueEditor({ issue, firstShot, firstVideo, onDone }: { issue?: DevIssue; firstShot?: DevShot; firstVideo?: DevShot; onDone: (usedShot: boolean, usedVideo: boolean) => void }) {
+const BUBBLE = 52;
+const EDGE = 12;
+const SPOT_KEY = "landrop.devBubble";
+
+/** Where the button rests: which side, and how far down. */
+function readSpot(): { right: boolean; y: number } {
+  try {
+    const kept = JSON.parse(localStorage.getItem(SPOT_KEY) ?? "null") as { right?: unknown; y?: unknown } | null;
+    if (kept && typeof kept.right === "boolean" && typeof kept.y === "number") return { right: kept.right, y: kept.y };
+  } catch {
+    // No storage, or something odd in it: the button starts on the right.
+  }
+  return { right: true, y: 160 };
+}
+
+/** The button itself, with how many issues wait to send. Dragged, it follows; let go, it slides to the nearer side. */
+function Bubble({ waiting, onOpen }: { waiting: number; onOpen: () => void }) {
+  const [spot, setSpot] = useState(readSpot);
+  const [drag, setDrag] = useState<{ x: number; y: number }>();
+  const [, setSize] = useState(0);
+  const start = useRef<{ px: number; py: number; x: number; y: number; moved: boolean }>(undefined);
+  const dragged = useRef(false);
+  useEffect(() => {
+    const resized = () => setSize(window.innerWidth * 10_000 + window.innerHeight);
+    window.addEventListener("resize", resized);
+    return () => window.removeEventListener("resize", resized);
+  }, []);
+  const w = window.innerWidth;
+  const h = window.innerHeight;
+  const clamp = (n: number, max: number) => Math.min(Math.max(n, 0), Math.max(0, max));
+  const rest = { x: spot.right ? w - BUBBLE - EDGE : EDGE, y: clamp(spot.y, h - BUBBLE - EDGE) };
+  const at = drag ?? rest;
+
+  return (
+    <button
+      aria-label={waiting ? `Write an issue (${waiting} waiting to send)` : "Write an issue"}
+      title="Developer mode: write an issue. Drag to move."
+      style={{ left: at.x, top: at.y }}
+      className={`fixed z-40 flex size-[52px] touch-none items-center justify-center rounded-full bg-danger text-panel ${drag ? "cursor-grabbing" : "transition-[left,top] duration-300 ease-[cubic-bezier(0.34,1.4,0.64,1)]"}`}
+      onPointerDown={(e) => {
+        dragged.current = false;
+        e.currentTarget.setPointerCapture(e.pointerId);
+        start.current = { px: e.clientX, py: e.clientY, ...rest, moved: false };
+      }}
+      onPointerMove={(e) => {
+        const s = start.current;
+        if (!s) return;
+        const dx = e.clientX - s.px;
+        const dy = e.clientY - s.py;
+        if (!s.moved && Math.hypot(dx, dy) < 5) return;
+        s.moved = true;
+        setDrag({ x: clamp(s.x + dx, w - BUBBLE), y: clamp(s.y + dy, h - BUBBLE) });
+      }}
+      onPointerUp={() => {
+        const moved = start.current?.moved;
+        start.current = undefined;
+        if (!moved || !drag) return;
+        dragged.current = true;
+        const next = { right: drag.x + BUBBLE / 2 > w / 2, y: drag.y };
+        setDrag(undefined);
+        setSpot(next);
+        try {
+          localStorage.setItem(SPOT_KEY, JSON.stringify(next));
+        } catch {
+          // Not kept: it starts on the right next time.
+        }
+      }}
+      onPointerCancel={() => {
+        start.current = undefined;
+        setDrag(undefined);
+      }}
+      onClick={() => {
+        // The click that ends a drag doesn't open it.
+        if (dragged.current) dragged.current = false;
+        else onOpen();
+      }}
+    >
+      <NewChatIcon size={24} />
+      {waiting > 0 && (
+        <span className="absolute -right-1.5 -top-1.5 flex h-5 min-w-5 items-center justify-center rounded-full bg-foreground px-1 text-[11px] font-bold tabular-nums text-panel">
+          {waiting}
+        </span>
+      )}
+    </button>
+  );
+}
+
+// ---------- The screens ----------
+
+/** One full-window screen over the app, like the Android app's: a back button, a title, and what's on it. */
+function Screen({
+  title,
+  subtitle,
+  onBack,
+  action,
+  footer,
+  hidden = false,
+  children,
+}: {
+  title: string;
+  subtitle?: string;
+  onBack: () => void;
+  action?: ReactNode;
+  footer?: ReactNode;
+  hidden?: boolean;
+  children: ReactNode;
+}) {
+  useEscape(() => !hidden && onBack());
+  return createPortal(
+    <div role="dialog" aria-modal="true" aria-label={title} className={`fixed inset-0 z-50 flex flex-col bg-panel text-foreground ${hidden ? "hidden" : ""}`}>
+      <div className="flex h-16 shrink-0 items-center gap-1 px-2">
+        <button onClick={onBack} aria-label="Back" title="Back" className="flex size-11 items-center justify-center rounded-full hover:bg-hover">
+          <BackIcon size={24} />
+        </button>
+        <div className="min-w-0 flex-1">
+          <h2 className="truncate text-[22px] font-bold leading-7">{title}</h2>
+          {subtitle && <p className="truncate text-[13px] text-muted">{subtitle}</p>}
+        </div>
+        {action}
+      </div>
+      <div className="min-h-0 flex-1 overflow-y-auto">
+        <div className="mx-auto w-full max-w-2xl">{children}</div>
+      </div>
+      {footer && <div className="mx-auto flex w-full max-w-2xl shrink-0 flex-col gap-2 p-4">{footer}</div>}
+    </div>,
+    document.body,
+  );
+}
+
+/** Every issue on the website, from every device, with this computer's own not yet sent among them; click one to read it. */
+function IssuesPanel({
+  state,
+  screen,
+  recording,
+  record,
+  onClose,
+}: {
+  state: DevState;
+  screen?: DevShot;
+  recording: boolean;
+  record: () => Promise<string | undefined>;
+  onClose: () => void;
+}) {
+  const dev = window.landrop?.dev;
+  const mine = state.issues;
+  const [shared, setShared] = useState(keptShared);
+  // A new issue opens straight away when there's a fresh picture of the window to go with it.
+  const [editing, setEditing] = useState<DevIssue | "new" | undefined>(screen ? "new" : undefined);
+  const [fresh, setFresh] = useState(screen?.name);
+  const [reading, setReading] = useState<string>();
+
+  const refresh = () => {
+    void dev
+      ?.shared?.()
+      .then((list) => {
+        if (!list) return;
+        keptShared = list;
+        setShared(list);
+      })
+      .catch(() => {});
+  };
+  useEffect(refresh, [dev]);
+
+  // This computer's copy wins: it has the newest words while they send, and only it can be changed.
+  const issues = [...mine, ...shared.filter((s) => !mine.some((m) => m.id === s.id))].sort((a, b) => b.at - a.at);
+  const own = (issue: DevIssue) => mine.some((m) => m.id === issue.id);
+
+  if (editing) {
+    return (
+      <IssueEditor
+        issue={editing === "new" ? undefined : editing}
+        firstShot={editing === "new" ? fresh : undefined}
+        hidden={recording}
+        record={record}
+        onDone={() => {
+          setFresh(undefined);
+          setEditing(undefined);
+        }}
+      />
+    );
+  }
+  const open = issues.find((i) => i.id === reading);
+  if (open) {
+    return <IssueDetail issue={open} own={own(open)} uploading={state.uploading === open.id} onEdit={() => setEditing(open)} onBack={() => setReading(undefined)} />;
+  }
+  return (
+    <IssuesList
+      issues={issues}
+      own={own}
+      uploading={state.uploading}
+      problem={state.problem}
+      canClear={mine.some((i) => i.uploaded)}
+      onRefresh={() => {
+        refresh();
+        void dev?.retry().catch(() => {});
+      }}
+      onOpen={setReading}
+      onNew={() => setEditing("new")}
+      onClear={() => {
+        for (const issue of mine.filter((i) => i.uploaded)) void dev?.remove(issue.id).catch(() => {});
+      }}
+      onClose={() => {
+        // A picture of the window that went into no issue is thrown away.
+        if (fresh) void dev?.discard([fresh]).catch(() => {});
+        onClose();
+      }}
+    />
+  );
+}
+
+function IssuesList({
+  issues,
+  own,
+  uploading,
+  problem,
+  canClear,
+  onRefresh,
+  onOpen,
+  onNew,
+  onClear,
+  onClose,
+}: {
+  issues: DevIssue[];
+  own: (issue: DevIssue) => boolean;
+  uploading?: string;
+  problem?: string;
+  canClear: boolean;
+  onRefresh: () => void;
+  onOpen: (id: string) => void;
+  onNew: () => void;
+  onClear: () => void;
+  onClose: () => void;
+}) {
+  const [status, setStatus] = useState(keptStatus);
+  const [when, setWhen] = useState(keptWhen);
+  const [device, setDevice] = useState(keptDevice);
+  const today = startOfDay(Date.now());
+  const devices = [...new Set(issues.map((i) => deviceOf(i, own(i))))].sort((a, b) => (a === THIS_COMPUTER ? -1 : b === THIS_COMPUTER ? 1 : a.localeCompare(b)));
+  // A device picked before whose issues are all gone shows them all again.
+  const from = devices.includes(device) ? device : ALL_DEVICES;
+  const inView = issues.filter((i) => inWhen(when, i.at, today) && (from === ALL_DEVICES || deviceOf(i, own(i)) === from));
+  const count = (s: Status) => (s === "All" ? inView.length : inView.filter((i) => statusOf(i) === s).length);
+  const days = byDay(
+    inView.filter((i) => status === "All" || statusOf(i) === status),
+    today,
+  );
+  const pick = (next: { status?: Status; when?: When; device?: string }) => {
+    if (next.status) setStatus((keptStatus = next.status));
+    if (next.when) setWhen((keptWhen = next.when));
+    if (next.device) setDevice((keptDevice = next.device));
+  };
+
+  return (
+    <Screen
+      title="Issues"
+      subtitle="From every device using this repo"
+      onBack={onClose}
+      action={
+        <button onClick={onRefresh} aria-label="Refresh" title="Refresh" className="flex size-11 items-center justify-center rounded-full hover:bg-hover">
+          <RestartIcon size={22} />
+        </button>
+      }
+      footer={
+        <>
+          <button onClick={onNew} className={`${FILLED_BUTTON} h-12 w-full text-[15px]`}>
+            New issue
+          </button>
+          {/* Off this computer only: the repo keeps them, and they still show here from there. */}
+          {canClear && (
+            <button onClick={onClear} className={`${TEXT_BUTTON} h-12 w-full bg-field text-[15px]`}>
+              Clear from this computer
+            </button>
+          )}
+        </>
+      }
+    >
+      {problem && (
+        <div className="mx-4 my-1 flex items-center gap-2 rounded-2xl bg-bar py-1 pl-3.5 pr-1">
+          <span className="shrink-0 text-danger">
+            <AlertIcon size={18} />
+          </span>
+          <p className="min-w-0 flex-1 py-2 text-[13px] leading-[18px]">{problem}</p>
+          <button onClick={onRefresh} className={TEXT_BUTTON}>
+            Try again
+          </button>
+        </div>
+      )}
+      {issues.length === 0 ? (
+        <div className="flex flex-col items-center px-8 py-16 text-center">
+          <span className="text-muted">
+            <NewChatIcon size={40} />
+          </span>
+          <p className="mt-3 text-[17px] font-semibold">No issues yet</p>
+          <p className="mt-1.5 text-[14px] leading-5 text-muted">Write down what went wrong, point by point, with screenshots. Each one keeps the app&apos;s log from when it was written.</p>
+        </div>
+      ) : (
+        <>
+          <Chips>
+            {STATUSES.map((s) => (
+              <Chip key={s.key} label={s.key} count={count(s.key)} on={status === s.key} onClick={() => pick({ status: s.key })} />
+            ))}
+          </Chips>
+          <Chips>
+            {WHENS.map((w) => (
+              <Chip key={w.key} label={w.chip} on={when === w.key} onClick={() => pick({ when: w.key })} />
+            ))}
+          </Chips>
+          {devices.length > 1 && (
+            <Chips>
+              {[ALL_DEVICES, ...devices].map((d) => (
+                <Chip key={d} label={d} on={from === d} onClick={() => pick({ device: d })} />
+              ))}
+            </Chips>
+          )}
+          {days.length === 0 ? (
+            <div className="flex flex-col items-center px-8 py-16 text-center">
+              <p className="text-[17px] font-semibold">
+                {STATUSES.find((s) => s.key === status)!.none}
+                {WHENS.find((w) => w.key === when)!.none}
+                {from !== ALL_DEVICES ? ` from ${from}` : ""}
+              </p>
+              {(status !== "All" || when !== "Any" || from !== ALL_DEVICES) && (
+                <button onClick={() => pick({ status: "All", when: "Any", device: ALL_DEVICES })} className={`${TEXT_BUTTON} mt-1`}>
+                  Show all
+                </button>
+              )}
+            </div>
+          ) : (
+            <div className="px-4 pb-4">
+              {days.map((day) => (
+                <section key={day.key}>
+                  <h3 className="px-1.5 pb-2 pt-[18px] text-[11px] font-semibold uppercase tracking-[0.08em] text-muted">{day.label}</h3>
+                  {day.issues.map((issue) => (
+                    <IssueCard key={issue.id} issue={issue} own={own(issue)} uploading={uploading === issue.id} onOpen={() => onOpen(issue.id)} />
+                  ))}
+                </section>
+              ))}
+            </div>
+          )}
+        </>
+      )}
+    </Screen>
+  );
+}
+
+function Chips({ children }: { children: ReactNode }) {
+  return <div className="flex gap-2 overflow-x-auto px-4 pt-2 [scrollbar-width:none]">{children}</div>;
+}
+
+/** A filter, with how many it holds when that helps, the count a little bolder than the name. */
+function Chip({ label, count, on, onClick }: { label: string; count?: number; on: boolean; onClick: () => void }) {
+  return (
+    <button
+      onClick={onClick}
+      aria-pressed={on}
+      className={`flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-2xl px-3 text-[13px] font-medium transition-colors ${on ? "bg-foreground text-panel" : "bg-field text-muted hover:bg-hover"}`}
+    >
+      {label}
+      {count !== undefined && <span className="font-semibold tabular-nums">{count}</span>}
+    </button>
+  );
+}
+
+/**
+ * Where an issue stands, in one pill: sending or waiting to send while it's only on this computer, then open, fixed
+ * (the accent), partly fixed (amber) or closed. Each ink is 4.5:1 or more on its tint in both themes.
+ */
+function StatusPill({ issue, uploading }: { issue: DevIssue; uploading: boolean }) {
+  const [label, look] = uploading
+    ? ["Sending…", "bg-field text-muted"]
+    : !issue.uploaded
+      ? ["Waiting to send", "bg-field text-muted"]
+      : {
+          Fixed: ["Fixed", "bg-chip-on text-chip-on-ink"],
+          Partly: ["Partly fixed", "bg-banner text-banner-ink"],
+          Closed: ["Closed", "bg-field text-muted"],
+          Open: ["Open", "bg-field text-foreground"],
+          All: ["Open", "bg-field text-foreground"],
+        }[statusOf(issue)];
+  return <span className={`shrink-0 whitespace-nowrap rounded-full px-2.5 py-1 text-[12px] font-medium ${look}`}>{label}</span>;
+}
+
+/** One issue in the list: its title, one pill for where it stands, then who and when, the fix, two points and the pictures. */
+function IssueCard({ issue, own, uploading, onOpen }: { issue: DevIssue; own: boolean; uploading: boolean; onOpen: () => void }) {
+  const fix = fixLabel(issue);
+  const note = issue.fixNote?.trim();
+  return (
+    <button onClick={onOpen} className="mb-2.5 flex w-full flex-col rounded-[22px] bg-bar p-4 text-left transition-colors hover:bg-hover">
+      <span className="flex w-full items-start gap-2.5">
+        <span className="line-clamp-2 min-w-0 flex-1 text-[16px] font-semibold leading-[21px]">{issue.title}</span>
+        <StatusPill issue={issue} uploading={uploading} />
+      </span>
+      <span className="mt-1 truncate text-[12.5px] text-muted">
+        {deviceOf(issue, own)} · {timeOf(issue.at)}
+      </span>
+      {fix && (note || fix.includes(" · ")) && <span className="mt-2 w-full truncate text-[13px] leading-[18px] text-muted">{[fix, note].filter(Boolean).join(" — ")}</span>}
+      {issue.points.length > 0 && (
+        <span className="mt-2 block w-full">
+          {issue.points.slice(0, 2).map((p, i) => (
+            <Bullet key={i} text={p} oneLine />
+          ))}
+          {issue.points.length > 2 && <span className="block pl-[17px] pt-0.5 text-[12.5px] text-muted">+{issue.points.length - 2} more</span>}
+        </span>
+      )}
+      {(issue.shots.length > 0 || issue.video) && (
+        <span className="mt-2.5 flex gap-1.5">
+          {issue.shots.slice(0, 4).map((name) => (
+            <Thumb key={name} name={name} className="size-14" />
+          ))}
+          {issue.shots.length > 4 && <span className="flex size-14 items-center justify-center rounded-xl bg-field text-[13px] font-semibold text-muted">+{issue.shots.length - 4}</span>}
+          {issue.video && (
+            <span className="flex size-14 items-center justify-center rounded-xl bg-field text-muted">
+              <VideoIcon size={22} />
+            </span>
+          )}
+        </span>
+      )}
+    </button>
+  );
+}
+
+function Bullet({ text, oneLine = false }: { text: string; oneLine?: boolean }) {
+  return (
+    <span className="flex w-full py-0.5">
+      <span className="mr-2.5 ml-0.5 mt-2 size-[5px] shrink-0 rounded-full bg-chip-on-ink" />
+      <span className={`min-w-0 text-[14px] leading-5 text-foreground/85 ${oneLine ? "truncate" : "whitespace-pre-wrap break-words"}`}>{text}</span>
+    </span>
+  );
+}
+
+/** A screenshot, cropped to fill its tile; or whole, at its own shape. */
+function Thumb({ name, className, whole = false }: { name: string; className: string; whole?: boolean }) {
+  const url = useMedia(name);
+  return (
+    <span className={`block shrink-0 overflow-hidden rounded-xl bg-field ${whole && url ? "" : className}`}>
+      {/* eslint-disable-next-line @next/next/no-img-element -- a data or blob URL from the host app */}
+      {url && <img src={url} alt="" className={whole ? "block w-full" : "size-full object-cover"} />}
+    </span>
+  );
+}
+
+/** One issue to read: who wrote it, its points, its screenshots large and its recording. A screenshot opens full size. */
+function IssueDetail({ issue, own, uploading, onEdit, onBack }: { issue: DevIssue; own: boolean; uploading: boolean; onEdit: () => void; onBack: () => void }) {
+  const [viewing, setViewing] = useState<string>();
+  const video = useMedia(issue.video);
+  const fix = fixLabel(issue);
+  const note = issue.fixNote?.trim();
+  return (
+    <Screen
+      title="Issue"
+      onBack={onBack}
+      hidden={!!viewing}
+      action={
+        own && (
+          <button onClick={onEdit} className={TEXT_BUTTON}>
+            Edit
+          </button>
+        )
+      }
+    >
+      <div className="px-5 pb-8">
+        <div className="flex items-center gap-2">
+          <p className="min-w-0 flex-1 truncate text-[13px] text-muted">
+            {deviceOf(issue, own)} · {dayAndTime(issue.at)}
+          </p>
+          <StatusPill issue={issue} uploading={uploading} />
+        </div>
+        <h3 className="mt-2.5 break-words text-[22px] font-bold leading-7">{issue.title}</h3>
+        {/* The fix: which release (the pill already says how it stands), then the developer's note on what was done. */}
+        {fix?.includes(" · ") && <p className="mt-2 text-[13px] font-medium text-muted">{fix}</p>}
+        {fix && note && <p className="mt-1 whitespace-pre-wrap text-[13.5px] leading-[19px] text-muted">{note}</p>}
+        <div className="mt-3.5">
+          {issue.points.map((p, i) => (
+            <Bullet key={i} text={p} />
+          ))}
+        </div>
+        {issue.shots.length > 0 && (
+          <>
+            <Label>Screenshots</Label>
+            <div className="grid grid-cols-2 gap-2.5">
+              {issue.shots.map((name, i) => (
+                <button key={name} onClick={() => setViewing(name)} aria-label={`Screenshot ${i + 1}, full size`} className="self-start">
+                  <Thumb name={name} className="aspect-[4/3] w-full" whole />
+                </button>
+              ))}
+            </div>
+          </>
+        )}
+        {issue.video && (
+          <>
+            <Label>Screen recording</Label>
+            {video ? (
+              <video src={video} controls aria-label="Screen recording" className="max-h-[60vh] w-full rounded-2xl bg-field" />
+            ) : (
+              <p className="flex h-24 items-center justify-center rounded-2xl bg-bar text-[14px] text-muted">Opening the recording…</p>
+            )}
+          </>
+        )}
+        {issue.folder && (
+          <a href={REPO_TREE + issue.folder} target="_blank" rel="noreferrer" className={`${TEXT_BUTTON} -ml-4 mt-4 inline-block`}>
+            Open in GitHub
+          </a>
+        )}
+      </div>
+      {viewing && <ShotViewer name={viewing} onClose={() => setViewing(undefined)} />}
+    </Screen>
+  );
+}
+
+const Label = ({ children }: { children: ReactNode }) => <p className="pb-2.5 pt-5 text-[11px] font-semibold uppercase tracking-[0.08em] text-muted">{children}</p>;
+
+/** A screenshot at full size over everything; a click or Escape closes it. */
+function ShotViewer({ name, onClose }: { name: string; onClose: () => void }) {
+  const url = useMedia(name);
+  useEscape(onClose);
+  return createPortal(
+    <div role="dialog" aria-modal="true" aria-label="Screenshot" onClick={onClose} className="fixed inset-0 z-[55] flex items-center justify-center bg-black p-6">
+      {/* eslint-disable-next-line @next/next/no-img-element -- a data or blob URL from the host app */}
+      {url && <img src={url} alt="Screenshot" className="max-h-full max-w-full object-contain" />}
+      <button onClick={onClose} aria-label="Close" className="absolute right-3 top-3 flex size-11 items-center justify-center rounded-full text-white hover:bg-white/15">
+        <CloseIcon size={24} />
+      </button>
+    </div>,
+    document.body,
+  );
+}
+
+/** Writing an issue, or changing one: a title, what happened point by point, screenshots and a recording. Save sends it. */
+function IssueEditor({
+  issue,
+  firstShot,
+  hidden,
+  record,
+  onDone,
+}: {
+  issue?: DevIssue;
+  firstShot?: string;
+  hidden: boolean;
+  record: () => Promise<string | undefined>;
+  onDone: () => void;
+}) {
   const dev = window.landrop?.dev;
   const [title, setTitle] = useState(issue?.title ?? "");
-  const [points, setPoints] = useState(issue?.points.join("\n") ?? "");
-  const [shots, setShots] = useState<DevShot[]>(issue ? issue.shots.map((name) => ({ name, url: "" })) : firstShot ? [firstShot] : []);
-  const [video, setVideo] = useState<DevShot | undefined>(issue?.video ? { name: issue.video, url: "" } : firstVideo);
+  const [points, setPoints] = useState(issue?.points.length ? issue.points.map((p) => BULLET + p).join("\n") : BULLET);
+  const [shots, setShots] = useState<string[]>(issue ? issue.shots : firstShot ? [firstShot] : []);
+  const [video, setVideo] = useState(issue?.video);
   const [problem, setProblem] = useState<string>();
   const [adding, setAdding] = useState(false);
-  /** Pictures added while this was open: dropped again if it's cancelled. */
-  const added = useRef<string[]>([]);
+  const [viewing, setViewing] = useState<string>();
+  /** Pictures and recordings added while this was open: dropped again if it's cancelled. */
+  const added = useRef<string[]>(firstShot ? [firstShot] : []);
   const picker = useRef<HTMLInputElement>(null);
+  const described = useRef<HTMLTextAreaElement>(null);
 
-  useEffect(() => {
-    // An issue's own screenshots load after it opens, so it opens at once.
-    if (!issue || !dev) return;
-    let live = true;
-    for (const name of issue.shots) {
-      void dev
-        .shot(name)
-        .then((url) => live && url && setShots((list) => list.map((s) => (s.name === name ? { name, url } : s))))
-        .catch(() => {});
-    }
-    let url = "";
-    if (issue.video)
-      void dev
-        .video(issue.video)
-        .then((bytes) => {
-          if (!live || !bytes) return;
-          url = URL.createObjectURL(new Blob([bytes as BlobPart], { type: "video/mp4" }));
-          setVideo((v) => v && { ...v, url });
-        })
-        .catch(() => {});
-    return () => {
-      live = false;
-      if (url) URL.revokeObjectURL(url);
-    };
-  }, [issue, dev]);
-
-  const attach = async (files: FileList | null) => {
-    if (!files || !dev) return;
+  const attach = async (files: File[]) => {
+    if (!dev || !files.length) return;
     setAdding(true);
-    for (const file of Array.from(files).slice(0, MAX_SHOTS - shots.length)) {
+    let room = MAX_SHOTS - shots.length;
+    for (const file of files) {
+      if (room <= 0) break;
       const kept = await dev.attach(new Uint8Array(await file.arrayBuffer())).catch(() => undefined);
-      if (kept) {
-        added.current.push(kept.name);
-        setShots((list) => [...list, kept].slice(0, MAX_SHOTS));
-      }
+      if (!kept) continue;
+      room--;
+      knownMedia(kept.name, kept.url);
+      added.current.push(kept.name);
+      setShots((list) => [...list, kept.name].slice(0, MAX_SHOTS));
     }
     setAdding(false);
   };
-  const keptNames = shots.map((s) => s.name);
+  const recordAgain = async () => {
+    const name = await record();
+    if (!name) return;
+    added.current.push(name);
+    setVideo(name);
+  };
   const save = async () => {
-    const said = await dev?.save({ id: issue?.id, title, points: points.split("\n"), shots: keptNames, video: video?.name }).catch(() => undefined);
+    const kept = points
+      .split("\n")
+      .map((line) => line.replace(/^•\s?/, "").trim())
+      .filter(Boolean);
+    const said = await dev?.save({ id: issue?.id, title, points: kept, shots, video }).catch(() => "Couldn't save it. Try again.");
     if (said) return setProblem(said);
-    onDone(!!firstShot && keptNames.includes(firstShot.name), !!firstVideo && video?.name === firstVideo.name);
+    // Anything added and then taken out again goes.
+    const unused = added.current.filter((n) => !shots.includes(n) && n !== video);
+    if (unused.length) void dev?.discard(unused).catch(() => {});
+    onDone();
   };
   const cancel = () => {
     void dev?.discard(added.current).catch(() => {});
-    onDone(false, false);
+    onDone();
   };
   const remove = () => {
     if (!issue) return;
     void dev?.remove(issue.id).catch(() => {});
-    onDone(false, false);
+    onDone();
+  };
+  /** Enter starts the next point with its bullet. */
+  const nextPoint = (e: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (e.key !== "Enter" || e.shiftKey || e.nativeEvent.isComposing) return;
+    e.preventDefault();
+    const el = e.currentTarget;
+    const at = el.selectionStart;
+    const next = points.slice(0, at) + "\n" + BULLET + points.slice(el.selectionEnd);
+    setPoints(next);
+    requestAnimationFrame(() => described.current?.setSelectionRange(at + 1 + BULLET.length, at + 1 + BULLET.length));
   };
 
   return (
-    <Sheet label={issue ? "Change the issue" : "Write an issue"} onClose={cancel}>
-      <div className="px-6 pt-3">
-        <h2 className="pb-3 text-[18px] font-semibold">{issue ? "Change the issue" : "Write an issue"}</h2>
+    <Screen
+      title={issue ? "Edit issue" : "New issue"}
+      onBack={cancel}
+      hidden={hidden || !!viewing}
+      footer={
+        <>
+          {problem && <p className="pb-1 text-[13px] text-danger">{problem}</p>}
+          <button onClick={() => void save()} disabled={!title.trim() || adding} className={`${FILLED_BUTTON} h-12 w-full text-[15px]`}>
+            Save
+          </button>
+          <button onClick={cancel} className={`${TEXT_BUTTON} h-12 w-full bg-field text-[15px]`}>
+            Cancel
+          </button>
+          {issue && (
+            <button onClick={remove} className={`${TEXT_BUTTON} w-full !text-danger`}>
+              Delete from this computer
+            </button>
+          )}
+        </>
+      }
+    >
+      <div
+        className="px-4 pb-6"
+        onPaste={(e) => {
+          // A copied picture can be pasted in, as on the Android app.
+          const pictures = Array.from(e.clipboardData.files).filter((f) => f.type.startsWith("image/"));
+          if (!pictures.length) return;
+          e.preventDefault();
+          void attach(pictures);
+        }}
+      >
+        <Group>What went wrong</Group>
         <input
           value={title}
           onChange={(e) => setTitle(e.target.value)}
-          maxLength={200}
+          maxLength={120}
           autoFocus
           aria-label="Title"
-          placeholder="What went wrong, in a line"
+          placeholder="A short title"
           className="h-12 w-full rounded-2xl bg-field px-4 text-[16px] outline-none transition-colors placeholder:text-muted focus:bg-hover"
         />
-        <textarea
-          value={points}
-          onChange={(e) => setPoints(e.target.value)}
-          rows={5}
-          aria-label="What happened, point by point"
-          placeholder="What happened, one point a line"
-          className="mt-3 w-full resize-none rounded-2xl bg-field p-4 text-[15px] outline-none transition-colors placeholder:text-muted focus:bg-hover"
+        <Group>What happened, point by point</Group>
+        <div className="relative">
+          {points === BULLET && <span className="pointer-events-none absolute left-4 top-3.5 text-[15px] leading-[22px] text-muted">{BULLET}e.g. Switched to my hotspot</span>}
+          <textarea
+            ref={described}
+            value={points}
+            onChange={(e) => setPoints(e.target.value || BULLET)}
+            onKeyDown={nextPoint}
+            rows={6}
+            aria-label="What happened, point by point"
+            className="block w-full resize-none rounded-2xl bg-field px-4 py-3.5 text-[15px] leading-[22px] outline-none transition-colors focus:bg-hover"
+          />
+        </div>
+        <p className="px-2 pt-1.5 text-[12px] text-muted">Enter starts the next point. The app&apos;s log of this moment goes with it.</p>
+
+        <Group>
+          Screenshots · {shots.length} of {MAX_SHOTS}
+        </Group>
+        <div className="flex flex-col gap-2">
+          {shots.map((name, i) => (
+            <div key={name} className="flex items-center rounded-[18px] bg-bar p-2.5">
+              <button onClick={() => setViewing(name)} className="flex min-w-0 flex-1 items-center text-left">
+                <Thumb name={name} className="h-16 w-24" />
+                <span className="min-w-0 px-3.5">
+                  <span className="block text-[15px] font-semibold">Screenshot {i + 1}</span>
+                  <span className="block text-[13px] text-muted">Click to view</span>
+                </span>
+              </button>
+              <button
+                onClick={() => setShots((list) => list.filter((s) => s !== name))}
+                aria-label={`Remove screenshot ${i + 1}`}
+                className="flex size-10 shrink-0 items-center justify-center rounded-full text-muted hover:bg-hover"
+              >
+                <CloseIcon size={18} />
+              </button>
+            </div>
+          ))}
+          {shots.length < MAX_SHOTS && (
+            <AddRow icon={<ImageIcon size={20} />} onClick={() => picker.current?.click()} disabled={adding}>
+              {adding ? "Adding…" : "Add a picture"}
+            </AddRow>
+          )}
+        </div>
+        <p className="px-2 pt-1.5 text-[12px] text-muted">A copied picture can be pasted here too.</p>
+        <input
+          ref={picker}
+          type="file"
+          accept="image/*"
+          multiple
+          hidden
+          onChange={(e) => {
+            const files = Array.from(e.target.files ?? []);
+            e.target.value = "";
+            void attach(files);
+          }}
         />
-        <p className="pt-1 text-[12px] text-muted">Each line is a point. The log of this moment goes with it.</p>
-        {shots.length > 0 && (
-          <div className="mt-3 grid grid-cols-3 gap-2">
-            {shots.map((s, i) => (
-              <div key={s.name} className="relative aspect-[4/3] overflow-hidden rounded-xl bg-field">
-                {s.url && <img src={s.url} alt={`Screenshot ${i + 1}`} className="size-full object-cover" />}
-                <button
-                  onClick={() => setShots((list) => list.filter((x) => x.name !== s.name))}
-                  aria-label={`Remove screenshot ${i + 1}`}
-                  className="absolute right-1 top-1 flex size-7 items-center justify-center rounded-full bg-foreground text-panel"
-                >
-                  <CloseIcon size={16} />
-                </button>
-              </div>
-            ))}
-          </div>
-        )}
-        {video && (
-          <div className="relative mt-3 overflow-hidden rounded-xl bg-field">
-            {video.url && <video src={video.url} controls aria-label="Screen recording" className="max-h-48 w-full" />}
-            <button
-              onClick={() => setVideo(undefined)}
-              aria-label="Remove the screen recording"
-              className="absolute right-1 top-1 flex size-7 items-center justify-center rounded-full bg-foreground text-panel"
-            >
-              <CloseIcon size={16} />
-            </button>
-          </div>
-        )}
-        {shots.length < MAX_SHOTS && (
-          <button onClick={() => picker.current?.click()} disabled={adding} className={`${TEXT_BUTTON} mt-2 flex items-center gap-2 !px-0`}>
-            <ImageIcon size={20} />
-            {adding ? "Adding…" : "Add a picture"}
-          </button>
-        )}
-        <input ref={picker} type="file" accept="image/*" multiple hidden onChange={(e) => void attach(e.target.files).then(() => (e.target.value = ""))} />
+
+        <Group>Screen recording</Group>
+        {video ? <VideoRow name={video} onRemove={() => setVideo(undefined)} /> : canRecord() && <AddRow icon={<VideoIcon size={20} />} onClick={() => void recordAgain()}>Record the window</AddRow>}
+        <p className="px-2 pt-1.5 text-[12px] leading-[17px] text-muted">
+          {video ? "To record again, remove this one first." : "Records only LANDrop's window, up to a minute, without sound. These screens step aside while it records; press Stop when you're done."}
+        </p>
       </div>
-      <div className="mt-4 flex flex-col gap-1 px-6">
-        {problem && <p className="pb-1 text-[13px] text-danger">{problem}</p>}
-        <button onClick={() => void save()} disabled={!title.trim() || adding} className={`${FILLED_BUTTON} w-full`}>
-          {issue ? "Save" : "Save and send"}
-        </button>
-        <button onClick={cancel} className={`${TEXT_BUTTON} w-full`}>
-          Cancel
-        </button>
-        {issue && (
-          <button onClick={remove} className={`${TEXT_BUTTON} w-full !text-danger`}>
-            Delete from this computer
-          </button>
-        )}
-      </div>
-    </Sheet>
+      {viewing && <ShotViewer name={viewing} onClose={() => setViewing(undefined)} />}
+    </Screen>
+  );
+}
+
+const Group = ({ children }: { children: ReactNode }) => <p className="px-2 pb-2 pt-5 text-[13px] font-semibold text-muted">{children}</p>;
+
+/** A way to add something, as a full-width card under what's been added. */
+function AddRow({ icon, onClick, disabled = false, children }: { icon: ReactNode; onClick: () => void; disabled?: boolean; children: ReactNode }) {
+  return (
+    <button onClick={onClick} disabled={disabled} className="flex h-14 w-full items-center gap-3 rounded-[18px] bg-bar px-4 text-[15px] font-medium text-chip-on-ink transition-colors hover:bg-hover disabled:opacity-40">
+      {icon}
+      {children}
+    </button>
+  );
+}
+
+/** The issue's recording, playable where it is, with a way to take it out. */
+function VideoRow({ name, onRemove }: { name: string; onRemove: () => void }) {
+  const url = useMedia(name);
+  return (
+    <div className="relative overflow-hidden rounded-[18px] bg-bar">
+      {url ? <video src={url} controls aria-label="Screen recording" className="max-h-72 w-full" /> : <p className="flex h-24 items-center justify-center text-[14px] text-muted">Opening the recording…</p>}
+      <button onClick={onRemove} aria-label="Remove the screen recording" className="absolute right-2 top-2 flex size-9 items-center justify-center rounded-full bg-foreground text-panel">
+        <CloseIcon size={16} />
+      </button>
+    </div>
   );
 }

@@ -13,7 +13,7 @@ import { DEFAULT_LAN_PORT, MAX_CLIP_PICTURE_BYTES, routes } from "@landrop/proto
 import { BrowserWindow, WebContentsView, Menu, Notification, Tray, app, nativeImage, clipboard, dialog, ipcMain, powerMonitor, powerSaveBlocker, session, shell, ShareMenu, type MenuItemConstructorOptions } from "electron";
 import QRCode from "qrcode";
 import { DEFAULT_CLIPBOARD_SETTINGS, cleanSettings, clipboardHistory, type ClipboardSettings } from "./clipboard-history";
-import { devMode } from "./dev-mode";
+import { devMode, readRemoteFile, readShared } from "./dev-mode";
 import { describeMessage, isNewer, releaseFrom, type Release } from "./notices";
 import { perfRecorder } from "./perf";
 import { sendFeedback, sendUsagePing, type UsagePing } from "./usage";
@@ -848,6 +848,9 @@ function ipcDevMode(fromChat: (event: Electron.IpcMainInvokeEvent) => boolean) {
   ipcMain.handle("dev:discard", guard((names: unknown) => dev!.discard(Array.isArray(names) ? names.filter((s): s is string => typeof s === "string") : [])));
   ipcMain.handle("dev:delete", guard((id: unknown) => typeof id === "string" && dev!.delete(id)));
   ipcMain.handle("dev:retry", guard(() => dev!.retry()));
+  // Every device's issues, and their pictures and recordings, from the website: the window can't fetch it across origins.
+  ipcMain.handle("dev:shared", guard(() => (dev!.on ? readShared() : undefined)));
+  ipcMain.handle("dev:remote", guard((path: unknown) => (dev!.on && typeof path === "string" ? readRemoteFile(path) : undefined)));
   ipcMain.handle(
     "dev:error",
     guard((error: { message?: unknown; stack?: unknown }) => {
