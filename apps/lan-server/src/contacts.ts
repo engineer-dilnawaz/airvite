@@ -1,4 +1,4 @@
-import { readFile, rm, writeFile } from "node:fs/promises";
+import { copyFile, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { MAX_SHARED_CLIPS, type ChatRead, type HistoryLog, type Message, type PairEvent, type PairedSettings, type PeerEvent, type PeerRoute, type PeerRouteSource, type SharedClip } from "@landrop/protocol";
@@ -94,6 +94,8 @@ function setUpContacts(db: DatabaseSync): void {
   if (!pairedColumns.includes("photo_at")) db.exec("ALTER TABLE paired ADD COLUMN photo_at INTEGER");
   if (!pairedColumns.includes("kind")) db.exec("ALTER TABLE paired ADD COLUMN kind TEXT");
   if (!pairedColumns.includes("proves")) db.exec("ALTER TABLE paired ADD COLUMN proves INTEGER NOT NULL DEFAULT 0");
+  // Paired devices' shared pictures whose bytes haven't come yet: fetched whenever their sharer is reachable, after a restart too.
+  db.exec("CREATE TABLE IF NOT EXISTS pending_clips (id TEXT PRIMARY KEY, device_id TEXT NOT NULL, at INTEGER NOT NULL, image_type TEXT NOT NULL, image_size INTEGER NOT NULL, image_sha256 TEXT NOT NULL)");
   // A shared picture: its kind, size and checksum; its bytes are kept in contacts/clips, under the clip's id.
   const clipColumns = (db.prepare("PRAGMA table_info(clips)").all() as { name: string }[]).map((c) => c.name);
   if (!clipColumns.includes("image_type")) db.exec("ALTER TABLE clips ADD COLUMN image_type TEXT");
@@ -387,6 +389,67 @@ export class ContactsStore {
     this.db.prepare("DELETE FROM clips WHERE id NOT IN (SELECT id FROM clips ORDER BY at DESC LIMIT ?)").run(MAX_SHARED_CLIPS);
     for (const { id } of old) void rm(this.clipPath(id), { force: true }).catch(() => undefined);
     return added;
+  }
+
+  // ---------- Paired devices' pictures still to come ----------
+
+  /** Newest first. */
+  pendingClips(): SharedClip[] {
+    return (this.db.prepare(`SELECT id, '' AS text, device_id AS deviceId, at, image_type AS imageType, image_size AS imageSize, image_sha256 AS imageSha256 FROM pending_clips ORDER BY at DESC`).all() as unknown as ClipRow[]).map(toClip);
+  }
+
+  /** False when it's already waiting, or here. */
+  addPendingClip(clip: SharedClip): boolean {
+    if (!clip.image || this.clip(clip.id)) return false;
+    return (
+      this.db
+        .prepare("INSERT INTO pending_clips (id, device_id, at, image_type, image_size, image_sha256) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO NOTHING")
+        .run(clip.id, clip.deviceId, clip.at, clip.image.mimeType, clip.image.size, clip.image.sha256).changes > 0
+    );
+  }
+
+  isPendingClip(id: string): boolean {
+    return !!this.db.prepare("SELECT 1 FROM pending_clips WHERE id = ?").get(id);
+  }
+
+  /** Only `deviceId`'s, when given. True when it was waiting. */
+  removePendingClip(id: string, deviceId?: string): boolean {
+    return deviceId
+      ? this.db.prepare("DELETE FROM pending_clips WHERE id = ? AND device_id = ?").run(id, deviceId).changes > 0
+      : this.db.prepare("DELETE FROM pending_clips WHERE id = ?").run(id).changes > 0;
+  }
+
+  // ---------- This laptop's own shared pictures ----------
+
+  /**
+   * Keeps a copy of a picture this laptop's user shared, for paired devices to fetch whichever Wi-Fi the laptop is on
+   * by then: each Wi-Fi's history is kept apart, but paired devices follow the laptop. The newest MAX_SHARED_CLIPS stay.
+   */
+  async keepOwnClipPicture(id: string, from: string): Promise<void> {
+    await copyFile(from, this.ownClipPath(id));
+    const own = await readdir(this.clipsDir).then((names) => names.filter((n) => n.startsWith("own-")), () => [] as string[]);
+    if (own.length <= MAX_SHARED_CLIPS) return;
+    const dated = await Promise.all(own.map(async (n) => ({ n, at: await stat(join(this.clipsDir, n)).then((s) => s.mtimeMs, () => 0) })));
+    dated.sort((a, b) => b.at - a.at);
+    await Promise.all(dated.slice(MAX_SHARED_CLIPS).map(({ n }) => rm(join(this.clipsDir, n), { force: true })));
+  }
+
+  /** That copy's file and size, while it's kept. */
+  async ownClipPicture(id: string): Promise<{ path: string; size: number } | undefined> {
+    const path = this.ownClipPath(id);
+    return stat(path).then(
+      (s) => (s.isFile() ? { path, size: s.size } : undefined),
+      () => undefined,
+    );
+  }
+
+  async dropOwnClipPicture(id: string): Promise<void> {
+    await rm(this.ownClipPath(id), { force: true });
+  }
+
+  /** Clip ids are UUIDs (the protocol checks), so they can't name anything outside the folder. */
+  private ownClipPath(id: string): string {
+    return join(this.clipsDir, `own-${id}`);
   }
 
   /** Removes a clip (its picture too), only if `deviceId` (when given) shared it. True when it was here. */

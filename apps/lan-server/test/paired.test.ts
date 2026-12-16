@@ -458,6 +458,67 @@ describe("talking to a paired laptop", () => {
     guest.close();
   });
 
+  const sharePicture = async (l: Laptop, bytes: Buffer) => {
+    const res = await fetch(l.base + routes.clipPictures, {
+      method: "POST",
+      headers: { authorization: `Bearer ${l.window.token}`, "content-type": "image/jpeg" },
+      body: new Uint8Array(bytes),
+    });
+    expect(res.status).toBe(200);
+    return (await res.json()) as { id: string; at: number; image: { mimeType: "image/jpeg"; size: number; sha256: string } };
+  };
+  const reopen = async (bus: ReturnType<typeof fakeDiscovery.bus>, l: Laptop, network = "home") => {
+    await l.close();
+    open.splice(open.indexOf(l), 1);
+    const back = await laptop(bus, l.name, l.dataDir, network);
+    open.push(back);
+    return back;
+  };
+
+  // Each Wi-Fi keeps its own history, but John follows my laptop: what I shared at home must still reach him once I'm
+  // at the office, or he waits forever for a picture my laptop says it shared.
+  it("still gives the paired laptop a picture shared on another Wi-Fi", async () => {
+    const { bus, me, john } = await laptops();
+    const away = await reopen(bus, john);
+    await away.close();
+    open.splice(open.indexOf(away), 1);
+    const bytes = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), randomBytes(20_000)]);
+    const clip = await sharePicture(me, bytes);
+    const meAtOffice = await reopen(bus, me, "office");
+    const back = await laptop(bus, john.name, john.dataDir);
+    open.push(back);
+    await until(() => !!back.contacts.clip(clip.id));
+    const got = await fetch(`${back.base}${routes.clipPicture(clip.id)}?token=${back.window.token}`);
+    expect(Buffer.from(await got.arrayBuffer())).toEqual(bytes);
+    // The copy for paired devices is kept with the contacts, not with any one Wi-Fi.
+    expect(await meAtOffice.contacts.ownClipPicture(clip.id)).toBeDefined();
+  });
+
+  // A picture John was told about while my laptop couldn't be reached must not be forgotten when his laptop restarts.
+  it("fetches a picture it was told about after a restart, once the sharer is back", async () => {
+    const { bus, me, john } = await laptops();
+    await john.close();
+    open.splice(open.indexOf(john), 1);
+    const bytes = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), randomBytes(20_000)]);
+    const clip = await sharePicture(me, bytes);
+    const meDir = me.dataDir;
+    await me.close();
+    open.splice(open.indexOf(me), 1);
+    let johnNow = await laptop(bus, john.name, john.dataDir);
+    open.push(johnNow);
+    // Told while my laptop is off: it can't be fetched yet, so it waits.
+    expect((await forge(me, johnNow, { type: "clip:picture", clip: { id: clip.id, at: clip.at, image: clip.image } })).status).toBe(204);
+    expect(johnNow.contacts.isPendingClip(clip.id)).toBe(true);
+    johnNow = await reopen(bus, johnNow);
+    expect(johnNow.contacts.isPendingClip(clip.id)).toBe(true);
+    const meBack = await laptop(bus, me.name, meDir);
+    open.push(meBack);
+    await until(() => !!johnNow.contacts.clip(clip.id), 8000);
+    expect(johnNow.contacts.isPendingClip(clip.id)).toBe(false);
+    const got = await fetch(`${johnNow.base}${routes.clipPicture(clip.id)}?token=${johnNow.window.token}`);
+    expect(Buffer.from(await got.arrayBuffer())).toEqual(bytes);
+  });
+
   // A phone copying what I shared leaves a note in Notifications; the paired laptop copying it must too, by its name,
   // or I only learn it if I happen to look at the clip.
   it("tells me in Notifications, by the laptop's name, when the paired laptop copies what I shared", async () => {

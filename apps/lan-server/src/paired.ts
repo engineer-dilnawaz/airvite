@@ -185,9 +185,9 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
 
   /**
    * Pictures paired devices shared through the clipboard whose bytes haven't come yet, by clip id. Listed only once
-   * they're here, and fetched again whenever their sharer is reachable; taken back before then, they're dropped.
+   * they're here, and fetched again whenever their sharer is reachable, after a restart too (kept in the contacts);
+   * taken back before then, they're dropped.
    */
-  const pictures = new Map<string, SharedClip & { image: NonNullable<SharedClip["image"]> }>();
   const clipLabel = (id: string) => `landrop-clip:${id}`;
   async function fetchPicture(device: PairedDevice, clip: SharedClip & { image: NonNullable<SharedClip["image"]> }): Promise<void> {
     const url = ctx.urlOf(device.id);
@@ -212,9 +212,9 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
       await pipeline(Readable.fromWeb(res.body as never), openStream(keyFor(device), clipLabel(clip.id), clip.image.size), meter, createWriteStream(partial));
       if (received !== clip.image.size || hash.digest("hex") !== clip.image.sha256) throw new Error("Not the picture it said");
       // Taken back while it was coming: not kept.
-      if (pictures.get(clip.id) !== clip) throw new Error("No longer shared");
+      if (!contacts.isPendingClip(clip.id)) throw new Error("No longer shared");
       await rename(partial, path);
-      pictures.delete(clip.id);
+      contacts.removePendingClip(clip.id);
       if (contacts.addClip(clip)) ctx.tellWindow(() => ({ type: "clip:shared", clip: { ...clip, copies: [] } }));
     } catch (err) {
       app.log.debug(err, "couldn't fetch a clipboard picture from a paired device");
@@ -224,7 +224,7 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
     }
   }
   const fetchPictures = (device: PairedDevice) => {
-    for (const clip of pictures.values()) if (clip.deviceId === device.id) void fetchPicture(device, clip);
+    for (const clip of contacts.pendingClips()) if (clip.deviceId === device.id && clip.image) void fetchPicture(device, { ...clip, image: clip.image });
   };
 
   const otherOf = (chatId: string): PairedDevice => {
@@ -594,13 +594,12 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
       }
       case "clip:picture": {
         const clip = { ...event.clip, text: "", deviceId: device.id };
-        if (contacts.clip(clip.id) || pictures.has(clip.id)) break;
-        pictures.set(clip.id, clip);
+        if (!contacts.addPendingClip(clip)) break;
         void fetchPicture(device, clip);
         break;
       }
       case "clip:unshare": {
-        if (pictures.get(event.id)?.deviceId === device.id) pictures.delete(event.id);
+        contacts.removePendingClip(event.id, device.id);
         if (contacts.removeClip(event.id, device.id)) ctx.tellWindow(() => ({ type: "clip:unshared", id: event.id }));
         break;
       }
@@ -702,7 +701,11 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
   // A picture this laptop's user shared through the clipboard, sealed for the paired device asking.
   app.get<{ Params: { id: string } }>(routes.peerClip(":id"), async (request, reply) => {
     const device = fromPaired(request, reply);
-    const picture = ctx.ownClipPicture?.(request.params.id);
+    const { id } = request.params;
+    if (!/^[0-9a-f-]{36}$/.test(id)) throw new HttpError(404, "No such picture");
+    // Kept apart from each Wi-Fi's history, so it's here whichever Wi-Fi the laptop is on now; one shared before
+    // that copy was kept comes from this Wi-Fi's history.
+    const picture = (await contacts.ownClipPicture(id)) ?? ctx.ownClipPicture?.(id);
     if (!picture) throw new HttpError(404, "No such picture");
     return reply
       .header("content-type", "application/octet-stream")
@@ -965,7 +968,11 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
     /** This laptop's user took their own clip back: it goes from every paired device. */
     unshareClip(id: string) {
       for (const d of contacts.paired()) if (!d.unpaired) tell(d.id, { type: "clip:unshare", id });
+      void contacts.dropOwnClipPicture(id).catch(() => undefined);
     },
+
+    /** Keeps this laptop's user's shared picture where paired devices can fetch it whatever Wi-Fi the laptop is on. */
+    keepOwnClipPicture: (id: string, from: string) => contacts.keepOwnClipPicture(id, from),
 
     /** This laptop's user copied a clip; if a paired device shared it, that device hears so. True when it was theirs. */
     copiedClip(id: string): boolean {

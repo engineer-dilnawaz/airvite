@@ -1504,7 +1504,12 @@ export async function buildApp({
     const clip = await store.shareClipPicture(session.device.id, Buffer.concat(chunks));
     if (!clip) return reply.code(409).send({ message: "You've already shared this picture" });
     broadcast({ type: "clip:shared", clip });
-    if (session.host) pairedChat?.shareClip(clip);
+    if (session.host && pairedChat) {
+      // Kept first, so a paired device that fetches it at once finds it; without the copy, this Wi-Fi's still serves.
+      const picture = store.clipPicture(clip.id);
+      if (picture) await pairedChat.keepOwnClipPicture(clip.id, picture.path).catch((err) => app.log.warn(err, "couldn't keep a shared picture for paired devices"));
+      pairedChat.shareClip(clip);
+    }
     return clip;
   });
 
