@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { ClipboardText, Folder2, Gallery, type Icon, Lock1, MagicStar, MessageQuestion, Messages1, Microphone2, People, Refresh, Scan, Wifi } from "iconsax-react";
 import { BackIcon, CloseIcon, FILLED_BUTTON, ICON_BUTTON, InstallIcon, Logo, RestartIcon, useEscape } from "./ui";
-import { RELEASES, releasesSince } from "./whats-new";
+import { forLaptop, RELEASES, releasesSince } from "./whats-new";
 
 /** Where an update is, as the host app reports it. */
 export type UpdateState =
@@ -232,7 +232,7 @@ export function WhatsNew() {
   const [shown, setShown] = useState<ReturnType<typeof releasesSince>>();
   useEffect(() => {
     // Dev only: `?whatsnew` shows the last two releases' notes in a browser, where there is no host app.
-    if (process.env.NODE_ENV !== "production" && new URLSearchParams(location.search).has("whatsnew")) return setShown(RELEASES.slice(0, 2));
+    if (process.env.NODE_ENV !== "production" && new URLSearchParams(location.search).has("whatsnew")) return setShown(RELEASES.slice(0, 2).map(forLaptop));
     void window.landrop?.app?.info().then((info) => {
       if (!info?.previous) return;
       const releases = releasesSince(info.previous, info.version);

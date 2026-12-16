@@ -55,7 +55,8 @@ fun best(offers: List<Offer>, mine: Int): Offer? =
     offers.filter { it.versionCode > mine }.maxWithOrNull(compareBy<Offer>({ it.versionCode }, { it.from != GITHUB }))
 
 /** One release's notes, as What's new on the laptops has them. */
-@Serializable data class NoteFeature(val title: String, val description: String, val tryIt: String)
+/** `on`: "android" or "laptop" when it's new in only that app; the phone shows its own and those new in both. */
+@Serializable data class NoteFeature(val title: String, val description: String, val tryIt: String, val on: String? = null)
 /** `required`: a hard update, which an older app must take before it's used again (set on the release in What's new). */
 @Serializable data class ReleaseNotes(val version: String, val features: List<NoteFeature>, val required: Boolean = false)
 
@@ -63,7 +64,8 @@ private fun allNotes(json: String): List<ReleaseNotes>? =
     runCatching { wire.decodeFromString(kotlinx.serialization.builtins.ListSerializer(ReleaseNotes.serializer()), json) }.getOrNull()
 
 /** A version's notes from What's new as JSON; none when it isn't there or can't be read. */
-fun notesFor(json: String, version: String): ReleaseNotes? = allNotes(json)?.firstOrNull { it.version == version }
+fun notesFor(json: String, version: String): ReleaseNotes? =
+    allNotes(json)?.firstOrNull { it.version == version }?.let { r -> r.copy(features = r.features.filter { it.on != "laptop" }) }
 
 /**
  * Whether updating from build `mine` to build `to` is a hard update: any release after this one, up to the offered

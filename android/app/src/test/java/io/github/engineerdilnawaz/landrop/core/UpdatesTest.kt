@@ -54,6 +54,12 @@ class UpdatesTest {
         assertNull(notesFor("not json", "0.2.20"))
     }
 
+    @Test fun thePhoneLeavesOutWhatsNewOnlyOnLaptops() {
+        // Each app shows what's new in it: a laptop-only change would send people looking for it on the phone.
+        val json = """[{"version":"0.2.21","features":[{"title":"Both","description":"","tryIt":""},{"title":"Phone","description":"","tryIt":"","on":"android"},{"title":"Laptop","description":"","tryIt":"","on":"laptop"}]}]"""
+        assertEquals(listOf("Both", "Phone"), notesFor(json, "0.2.21")!!.features.map { it.title })
+    }
+
     @Test fun aRequiredReleaseInBetweenMakesItAHardUpdate() {
         // From 18 to 22, skipping 20, which older apps can't work past: the update must be taken.
         val json = """[{"version":"0.2.22","features":[]},{"version":"0.2.20","required":true,"features":[]},{"version":"0.2.17","required":true,"features":[]}]"""

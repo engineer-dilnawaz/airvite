@@ -4,6 +4,8 @@ export interface Feature {
   description: string;
   /** What to do to see it working. */
   tryIt: string;
+  /** Shown only in that app's notes; without it, in both. */
+  on?: "android" | "laptop";
 }
 
 /** What each release added, newest first. Add an entry here when a release ships something people will notice. */
@@ -17,15 +19,23 @@ export const RELEASES: { version: string; required?: boolean; features: Feature[
     features: [
       {
         title: "Android updates itself from the internet too",
+        on: "android",
         description:
           "About LANDrop on the phone now finds a newer version on GitHub as well as on a laptop nearby, downloads it and installs it, with what's new in it a tap away. A laptop here is still used first: it's quicker and needs no internet.",
         tryIt: "On the phone, open Settings → About LANDrop.",
       },
       {
         title: "Release notes that are easy to read",
-        description:
-          "What's new is a list of new things by name, each with its own icon. Pick one to see what it does and how to try it. On the phone each is a card that opens with a tap.",
+        on: "laptop",
+        description: "What's new lists the new things by name, each with its own icon. Pick one to see what it does and how to try it.",
         tryIt: "On a laptop, open Settings → About LANDrop → What's new.",
+      },
+      {
+        title: "What's new, easy to read",
+        on: "android",
+        description:
+          "What's new opens full screen, a card for each new thing with its own icon and a line on it. Tap one for the whole story and how to try it. A newer version is offered on its own a few seconds after the app opens.",
+        tryIt: "Open Settings → About LANDrop → What's new in this version.",
       },
     ],
   },
@@ -46,6 +56,7 @@ export const RELEASES: { version: string; required?: boolean; features: Feature[
       },
       {
         title: "Developer mode on laptops, for testing",
+        on: "laptop",
         description:
           "As on Android: Settings → Developer mode keeps the app's log, writes down crashes, and adds a floating button, which you can drag to either side, to report a problem point by point with a screenshot of the window, or a recording of it of up to half a minute. The issues list shows every device's reports, with filters for where each stands, when it was written and which device wrote it. Reports go to LANDrop's public GitHub repo, so only turn it on if you're helping test.",
         tryIt: "Turn on Developer mode in Settings and click the floating button.",
@@ -64,24 +75,28 @@ export const RELEASES: { version: string; required?: boolean; features: Feature[
       },
       {
         title: "A tidier Devices list on the phone",
+        on: "android",
         description:
           "Hold a device to remove it; its chat stays in Chats. Devices not seen for two days fold into Not seen lately, and nobody shows online after you change Wi-Fi unless they answer where you are now.",
         tryIt: "Open Devices and hold a device.",
       },
       {
         title: "Smoother on Android",
+        on: "android",
         description:
           "Photos load on a soft shimmer and stay ready while the app is open. Swiping back closes a screen at once, and search and filters stay put while the list scrolls under them.",
         tryIt: "Open a chat with photos, go back, and open it again.",
       },
       {
         title: "Laptops on a VPN or back on Wi-Fi",
+        on: "laptop",
         description:
           "With a VPN on, the QR code and link show the laptop's Wi-Fi address, which phones can reach. Waiting messages go the moment the laptop is back on Wi-Fi.",
         tryIt: "Turn on a VPN and open the laptop's QR code.",
       },
       {
         title: "Group chats on Android",
+        on: "android",
         description:
           "Make a group of paired phones, no laptop needed. Each message is sealed for each member, so everyone in the group should be paired with each other. Group info shows who's in, and lets you rename, add devices or leave.",
         tryIt: "In Chats, tap New group, pick two paired phones and create it.",
@@ -94,12 +109,14 @@ export const RELEASES: { version: string; required?: boolean; features: Feature[
       },
       {
         title: "Know when the laptop's Wi-Fi drops",
+        on: "laptop",
         description:
           "The laptop's window shows a slim pill while it switches networks or has no Wi-Fi, and says when it's back. On a Mac sharing its internet as a hotspot, the QR window has a code for phones on the hotspot.",
         tryIt: "Turn the laptop's Wi-Fi off for a moment.",
       },
       {
         title: "Share LANDrop without the internet",
+        on: "laptop",
         description:
           "A friend on your Wi-Fi can install LANDrop straight from your laptop: the Android app, and the Mac or Windows installer your laptop last updated with. Anything it doesn't have links to GitHub.",
         tryIt: "Open Add a device, choose Get LANDrop, and have a friend scan the code.",
@@ -117,24 +134,28 @@ export const RELEASES: { version: string; required?: boolean; features: Feature[
     features: [
       {
         title: "Your chats survive Clear storage on the phone",
+        on: "android",
         description:
           "The Android app keeps an encrypted backup in Documents/LANDrop, one file per phone. After Clear storage or a reinstall, a Restore screen offers your chats back, or a fresh start. Restoring opens Android's folder picker at LANDrop's own folder; the app reads nothing else.",
         tryIt: "Clear LANDrop's storage in the phone's Settings, open it, and tap Restore my chats.",
       },
       {
         title: "Backup lock",
+        on: "android",
         description:
           "Lock the backup with a recovery key only you keep. Nothing goes online: lose the key and the backup can't be opened. Showing the key again or turning the lock off asks for your fingerprint or screen lock.",
         tryIt: "Open Settings → Backup lock on the phone.",
       },
       {
         title: "A network pill on the phone",
+        on: "android",
         description:
           "A slim pill at the top says when the Wi-Fi is switching, when there's no Wi-Fi or only mobile data, and when you're back. Messages written meanwhile wait and go on their own once you're back on Wi-Fi, even with the app closed.",
         tryIt: "Turn the phone's Wi-Fi off, send a message, and turn it back on.",
       },
       {
         title: "Chat over your phone's hotspot",
+        on: "android",
         description:
           "Turn on the phone's hotspot and another phone or a laptop can join it and use LANDrop just like on a Wi-Fi: paired chats carry on and the Wi-Fi Lounge works.",
         tryIt: "Turn on your phone's hotspot, join it from another device, and send a message.",
@@ -152,6 +173,7 @@ export const RELEASES: { version: string; required?: boolean; features: Feature[
     features: [
       {
         title: "Chat between your phone and a laptop's browser guests",
+        on: "android",
         description:
           "Someone using LANDrop in a browser on a laptop, from its QR code say, can now chat with a phone paired with that laptop: texts, replies, files and voice notes, both ways. The laptop passes them on, so these chats are not end-to-end encrypted, and both sides are told so.",
         tryIt: "Scan a laptop's QR code with another phone's browser, then open Devices on your paired Android phone and find them under Via your laptop.",
@@ -164,6 +186,7 @@ export const RELEASES: { version: string; required?: boolean; features: Feature[
       },
       {
         title: "Picking files on the phone",
+        on: "android",
         description:
           "Pick as many photos as the phone allows. A long row shows the first few and a View all card that opens them in a grid, where you can preview, add more, or select some to remove. Picked text, code, PDFs and zips open in LANDrop's own viewer.",
         tryIt: "Attach lots of photos in a chat on the phone and tap View all.",
@@ -176,6 +199,7 @@ export const RELEASES: { version: string; required?: boolean; features: Feature[
       },
       {
         title: "Developer mode on Android, for testing",
+        on: "android",
         description:
           "Settings → Developer mode keeps the app's log, writes down crashes, and adds a floating button to report a problem point by point with screenshots. Reports go to LANDrop's public GitHub repo, so only turn it on if you're helping test.",
         tryIt: "Turn on Developer mode in the phone's Settings and tap the floating button.",
@@ -187,18 +211,21 @@ export const RELEASES: { version: string; required?: boolean; features: Feature[
     features: [
       {
         title: "A camera of LANDrop's own on Android",
+        on: "android",
         description:
           "Attach, then Camera, opens LANDrop's own camera: switch between Photo and Video, flip to the front camera, and selfies come out the way you saw them, not flipped.",
         tryIt: "Open a chat on the phone, tap + then Camera, and take a selfie.",
       },
       {
         title: "Videos play on the phone",
+        on: "android",
         description:
           "Videos open in the phone's player and really play, with seeking, skipping and sound, and every video shows its own picture in the chat instead of a stand-in.",
         tryIt: "Send yourself a video on the phone and tap it.",
       },
       {
         title: "Your phone listed once, and the app offered right away",
+        on: "laptop",
         description:
           "Opening LANDrop in an Android browser, from the QR code say, offers the Android app straight away. Once that phone's app is paired, a computer lists the phone once, as the app, not again as its browser. The Android app is also much smaller to download.",
         tryIt: "Scan the computer's QR code with an Android phone.",
@@ -216,6 +243,7 @@ export const RELEASES: { version: string; required?: boolean; features: Feature[
       },
       {
         title: "LANDrop for Android, rebuilt as a real app",
+        on: "android",
         description:
           "The Android app is now a LANDrop of its own, not a web page: it pairs with laptops and phones, keeps its own chats, shares the clipboard, joins the Wi-Fi Lounge, notifies you while closed, and records voice notes: hold the mic to record, slide up to lock, slide left to throw it away. Photos and videos save straight to the Gallery.",
         tryIt: "Take the update the app offers, open a paired chat and hold the mic.",
@@ -544,11 +572,19 @@ function newer(a: string, b: string): boolean {
 }
 
 /** The notes for this version: its own entry, or the newest one before it when it added nothing people would notice. */
+/** A release with only what's new on laptops (and in their browsers): the Android app shows its own. */
+export function forLaptop(release: (typeof RELEASES)[number]) {
+  return { ...release, features: release.features.filter((f) => f.on !== "android") };
+}
+
 export function releaseFor(version: string) {
-  return RELEASES.find((r) => !newer(r.version, version));
+  const release = RELEASES.find((r) => !newer(r.version, version));
+  return release && forLaptop(release);
 }
 
 /** Everything added after `previous` up to `current`, newest release first. */
 export function releasesSince(previous: string, current: string) {
-  return RELEASES.filter((r) => newer(r.version, previous) && !newer(r.version, current));
+  return RELEASES.filter((r) => newer(r.version, previous) && !newer(r.version, current))
+    .map(forLaptop)
+    .filter((r) => r.features.length);
 }
