@@ -29,8 +29,8 @@ import kotlinx.coroutines.withContext
  */
 data class Mentionable(val id: String, val name: String)
 
-/** Who can be mentioned in the open chat, this phone's own name (its mentions stand out), and what a tap on one does. */
-class Mentions(val people: List<Mentionable>, val selfName: String, val onTap: (Mentionable) -> Unit)
+/** Who can be mentioned in the open chat, this phone's own name and id (its mentions stand out), and what a tap on one does. */
+class Mentions(val people: List<Mentionable>, val selfName: String, val selfId: String, val onTap: (Mentionable) -> Unit)
 
 /** Set by a group's or the Lounge's chat; null elsewhere, where "@" is just a character. */
 val LocalMentions = staticCompositionLocalOf<Mentions?> { null }
@@ -39,12 +39,26 @@ val LocalMentions = staticCompositionLocalOf<Mentions?> { null }
 data class Found(val range: IntRange, val who: Mentionable?, val self: Boolean)
 
 /**
- * The mentions in `text`: "@" at the start or after a space, then a known name, ending the word. Longer names are
- * matched first, so "@Sam Lee" isn't read as "@Sam".
+ * A name as it's put in a mention: just the name, or, when someone else in the chat has the same one, the name and the
+ * start of their device id, "Sam (3f2a)", so the mention says which Sam. Still plain words, so older apps just show it.
  */
-fun findMentions(text: String, people: List<Mentionable>, selfName: String): List<Found> {
+fun mentionLabel(who: Mentionable, people: List<Mentionable>): String =
+    if (people.any { it.id != who.id && it.name.trim().equals(who.name.trim(), ignoreCase = true) }) labelled(who.name, who.id) else who.name
+
+private fun labelled(name: String, id: String) = "$name (${id.filter { it.isLetterOrDigit() }.take(4)})"
+
+/**
+ * The mentions in `text`: "@" at the start or after a space, then a known name, ending the word. Longer names are
+ * matched first, so "@Sam Lee" isn't read as "@Sam", and "@Sam (3f2a)" finds that Sam even when there are two.
+ * With `selfId`, a mention of this phone's name labelled that way is this phone too.
+ */
+fun findMentions(text: String, people: List<Mentionable>, selfName: String, selfId: String? = null): List<Found> {
     if ('@' !in text) return emptyList()
-    val names = (people.map { it.name to it } + (selfName to null)).filter { it.first.isNotBlank() }.sortedByDescending { it.first.length }
+    val names = (
+        people.flatMap { listOf(it.name to it, labelled(it.name, it.id) to it) } + (selfName to null) +
+            listOfNotNull(selfId?.takeIf { selfName.isNotBlank() }?.let { labelled(selfName, it) to null })
+        )
+        .filter { it.first.isNotBlank() && !it.first.startsWith(' ') }.sortedByDescending { it.first.length }
     val found = mutableListOf<Found>()
     var i = text.indexOf('@')
     while (i >= 0) {

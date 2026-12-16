@@ -6,6 +6,9 @@ import androidx.compose.foundation.content.hasMediaType
 import androidx.compose.foundation.content.consume
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.animation.shrinkVertically
@@ -549,7 +552,7 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
     val selfName = remember { runCatching { node.selfName() }.getOrDefault("") }
     var person by remember { mutableStateOf<Mentionable?>(null) }
     val mentions = remember(groupPeople, loungePeople, selfName) {
-        if (!lounge && !inGroup) null else Mentions(if (lounge) loungePeople else groupPeople, selfName) { who ->
+        if (!lounge && !inGroup) null else Mentions(if (lounge) loungePeople else groupPeople, selfName, selfId) { who ->
             scope.launch {
                 val pairedWith = withContext(Dispatchers.IO) { node.store.paired() }.any { it.id == who.id && !it.unpaired }
                 if (pairedWith) go.chat(pairChatId(who.id)) else person = who
@@ -1340,30 +1343,40 @@ private fun Composer(
     val follow by androidx.compose.runtime.rememberUpdatedState(onDraft)
     LaunchedEffect(field) { snapshotFlow { field.text.toString() }.collect { follow(it) } }
     Column(Modifier.fillMaxWidth().navigationBarsPadding().imePadding()) {
-    // Typing "@" in a group or the Lounge: who it could be, to tap in.
+    // Typing "@" in a group or the Lounge: who it could be, to tap in. Two with the same name show the start of
+    // their device id, which goes into the message too, so a tap on the mention opens the right one.
     val mentions = LocalMentions.current
     val typed = mentions?.let { mentionTyped(field.text.toString(), field.selection.end) }
     val matches = if (typed == null || mentions == null) emptyList() else mentions.people
         .filter { it.name.contains(typed, ignoreCase = true) }
-        .sortedBy { if (it.name.startsWith(typed, ignoreCase = true)) 0 else 1 }.take(5)
-    AnimatedVisibility(matches.isNotEmpty(), enter = fadeIn(tween(140)) + expandVertically(tween(180)), exit = fadeOut(tween(100)) + shrinkVertically(tween(140))) {
-        Column(
-            Modifier.fillMaxWidth().padding(horizontal = 12.dp).padding(top = 6.dp).clip(Squircle(20.dp))
-                .background(if (colors.dark) colors.field else colors.panel).padding(vertical = 4.dp),
-        ) {
-            for (who in matches) Row(
-                Modifier.fillMaxWidth().clickable {
-                    val end = field.selection.end
-                    val at = field.text.lastIndexOf('@', end - 1)
-                    if (at >= 0) field.edit { replace(at, end, "@${who.name} ") }
-                }.padding(horizontal = 14.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
+        .sortedBy { if (it.name.startsWith(typed, ignoreCase = true)) 0 else 1 }
+    // Kept while it fades out, so the card doesn't empty first.
+    var shown by remember { mutableStateOf(matches) }
+    if (matches.isNotEmpty()) shown = matches
+    // Floats over the messages just above the message box, like WhatsApp's: it takes no room of its own, so the box
+    // and the messages behind it don't move.
+    Box(Modifier.fillMaxWidth().layout { measurable, constraints ->
+        val list = measurable.measure(constraints.copy(minHeight = 0, maxHeight = Constraints.Infinity))
+        layout(list.width, 0) { list.place(0, -list.height) }
+    }) {
+        androidx.compose.animation.AnimatedVisibility(matches.isNotEmpty(), enter = fadeIn(tween(140)), exit = fadeOut(tween(100))) {
+            Column(
+                // About four and a half rows, then it scrolls.
+                Modifier.fillMaxWidth().padding(horizontal = 12.dp).padding(bottom = 6.dp).heightIn(max = 224.dp).clip(Squircle(20.dp))
+                    .background(if (colors.dark) colors.field else colors.panel).verticalScroll(rememberScrollState()).padding(vertical = 4.dp),
             ) {
-                Box(Modifier.size(28.dp).clip(CircleShape).background(nameColour(who.id).copy(alpha = 0.18f)), contentAlignment = Alignment.Center) {
-                    Text(who.name.take(1).uppercase(), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = colors.foreground)
+                for (who in shown) Row(
+                    Modifier.fillMaxWidth().clickable {
+                        val end = field.selection.end
+                        val at = field.text.lastIndexOf('@', end - 1)
+                        if (at >= 0) field.edit { replace(at, end, "@${mentionLabel(who, mentions?.people.orEmpty())} ") }
+                    }.padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Avatar(who.name, who.id, 28.dp, deviceId = who.id)
+                    Spacer(Modifier.width(12.dp))
+                    Text(mentionLabel(who, mentions?.people.orEmpty()), fontSize = 15.sp, color = colors.foreground, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
-                Spacer(Modifier.width(12.dp))
-                Text(who.name, fontSize = 15.sp, color = colors.foreground, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
     }

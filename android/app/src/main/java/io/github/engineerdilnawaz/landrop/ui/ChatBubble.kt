@@ -156,22 +156,23 @@ private fun richText(text: String, query: String, own: Boolean): AnnotatedString
     val link = if (own) Color.Unspecified else colors.link
     val mark = if (own) Color.White.copy(alpha = 0.35f) else colors.accent.copy(alpha = 0.3f)
     val mentions = LocalMentions.current
-    // A mention of you stands out on a soft wash; anyone else's is a bold name to tap.
+    // A mention of you stands out on a soft wash; anyone else's is a bold name in the mention colour, to tap.
     val you = if (own) Color.White.copy(alpha = 0.25f) else colors.chipOn
     val youInk = if (own) Color.Unspecified else colors.chipOnInk
-    return remember(text, query, link, mentions) {
+    val named = if (own) colors.mentionOnBubble else colors.mention
+    return remember(text, query, link, named, mentions) {
         buildAnnotatedString {
             var at = 0
             fun words(until: Int) {
                 val part = text.substring(at, until)
-                val found = mentions?.let { findMentions(part, it.people, it.selfName) }.orEmpty()
+                val found = mentions?.let { findMentions(part, it.people, it.selfName, it.selfId) }.orEmpty()
                 var from = 0
                 for (f in found) {
                     plain(part.substring(from, f.range.first), query, mark)
                     val said = part.substring(f.range.first, f.range.last + 1)
                     when {
                         f.self -> withStyle(SpanStyle(fontWeight = FontWeight.SemiBold, background = you, color = youInk)) { append(said) }
-                        f.who != null -> withLink(LinkAnnotation.Clickable("mention:${f.who.id}", TextLinkStyles(SpanStyle(color = link, fontWeight = FontWeight.SemiBold))) { mentions?.onTap?.invoke(f.who) }) { append(said) }
+                        f.who != null -> withLink(LinkAnnotation.Clickable("mention:${f.who.id}", TextLinkStyles(SpanStyle(color = named, fontWeight = FontWeight.SemiBold))) { mentions?.onTap?.invoke(f.who) }) { append(said) }
                         else -> append(said)
                     }
                     from = f.range.last + 1

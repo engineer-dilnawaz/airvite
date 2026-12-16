@@ -33,6 +33,22 @@ class MentionsTest {
     }
 
     @Test
+    fun twoWithTheSameNameAreToldApartByTheStartOfTheirIdSoATapOpensTheRightOne() {
+        val first = Mentionable("3f2a-01", "Sam")
+        val second = Mentionable("9c1d-02", "sam")
+        val people = listOf(first, second, samLee)
+        // Only a clash is labelled; anyone else is mentioned by name alone.
+        assertEquals("Sam (3f2a)", mentionLabel(first, people))
+        assertEquals("sam (9c1d)", mentionLabel(second, people))
+        assertEquals("Sam Lee", mentionLabel(samLee, people))
+        val found = findMentions("@Sam (9c1d) and @sam (3f2a)!", people, "Me")
+        assertEquals(listOf("9c1d-02", "3f2a-01"), found.map { it.who?.id })
+        assertEquals(0..10, found[0].range)
+        // You, by your labelled name, are still you.
+        assertTrue(findMentions("hi @Sam (77ab)", people, "Sam", "77ab-me").single().self)
+    }
+
+    @Test
     fun suggestionsFollowWhatIsTypedAfterTheAtUpToTheCursor() {
         assertEquals("Sa", mentionTyped("hello @Sa", 9))
         assertEquals("", mentionTyped("@", 1))

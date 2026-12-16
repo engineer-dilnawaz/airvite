@@ -51,6 +51,12 @@ data class LanDropColors(
      * every accent (nothing set apart from white reaches 4.5:1 on them; white itself only just does).
      */
     val tickOnBubble: Color = Color(0xFFB5EAFF),
+    /**
+     * An @mentioned name in message text: violet, the laptop's --mention, whatever the accent. 4.5:1 or more on both
+     * bubbles with every accent; in your own solid bubble in light it's a pale violet, as nothing darker reaches that.
+     */
+    val mention: Color = if (dark) Color(0xFFD8CCFF) else Color(0xFF5B3CC4),
+    val mentionOnBubble: Color = if (dark) Color(0xFFD8CCFF) else Color(0xFFEDE7FF),
     /** The online dot: green whatever the accent, since green is what "online" looks like everywhere. 3:1 on the panel. */
     val online: Color = if (dark) Color(0xFF22C55E) else Color(0xFF16A34A),
     /** The dot while connecting: orange, 3:1 on the panel. */
