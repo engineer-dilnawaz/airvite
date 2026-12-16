@@ -133,7 +133,9 @@ private fun Store.setCopied(items: List<Copied>, dir: java.io.File? = null) {
     val s = clipboardSettings()
     val now = System.currentTimeMillis()
     val kept = (if (s.keepBy == "days") items.filter { now - it.at < s.keepDays * DAY_MS } else items.take(s.keepItems)).take(MAX_COPIED)
-    if (dir != null) (items - kept.toSet()).forEach { c -> c.image?.let { java.io.File(dir, it).delete() } }
+    val dropped = items - kept.toSet()
+    if (dir != null) dropped.forEach { c -> c.image?.let { java.io.File(dir, it).delete() } }
+    forgetShares(dropped)
     setSetting(KEY, wire.encodeToString(listOf, kept))
 }
 
@@ -148,11 +150,20 @@ fun Store.addCopied(text: String) {
 fun Store.addCopiedImage(file: String) =
     setCopied(listOf(Copied(UUID.randomUUID().toString(), "", System.currentTimeMillis(), file)) + copied())
 
-fun Store.removeCopied(id: String) = setCopied(copied().filter { it.id != id })
+fun Store.removeCopied(id: String) {
+    forgetShares(copied().filter { it.id == id })
+    setCopied(copied().filter { it.id != id })
+}
+
+/** Which shared picture each Copied picture became (see Paired.shareClipPicture): gone with the entry. What's shared stays. */
+private fun Store.forgetShares(gone: List<Copied>) {
+    for (c in gone) if (c.image != null) clearSetting("clip_of:${c.id}")
+}
 
 /** Clears the whole Copied list, pictures' files with it. */
 fun Store.clearCopied(dir: java.io.File) {
     copied().forEach { c -> c.image?.let { java.io.File(dir, it).delete() } }
+    forgetShares(copied())
     setSetting(KEY, wire.encodeToString(listOf, emptyList()))
 }
 

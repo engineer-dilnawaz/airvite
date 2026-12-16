@@ -214,9 +214,9 @@ object Backup {
                         zip.closeEntry()
                     }
                     put(DB, snapshot)
-                    // Profile photos and clipboard pictures, under files/ as they are in the app's own folder.
-                    listOf("avatar.jpg", "avatars", "copied").map { File(context.filesDir, it) }.filter { it.exists() }.forEach { top ->
-                        top.walkTopDown().filter { it.isFile }.forEach { put("files/" + it.relativeTo(context.filesDir).path, it) }
+                    // Profile photos, copied and shared clipboard pictures (not half-fetched ones), under files/ as they are in the app's own folder.
+                    listOf("avatar.jpg", "avatars", "copied", "clips").map { File(context.filesDir, it) }.filter { it.exists() }.forEach { top ->
+                        top.walkTopDown().filter { it.isFile && !it.name.endsWith(".part") }.forEach { put("files/" + it.relativeTo(context.filesDir).path, it) }
                     }
                 }
             }

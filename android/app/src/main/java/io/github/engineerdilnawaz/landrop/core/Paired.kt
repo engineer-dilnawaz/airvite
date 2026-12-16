@@ -24,6 +24,10 @@ class SignedRequest(val method: String, val path: String, val body: String, val 
  * once, whenever it's reachable. Everything travels sealed under the key only the two of them can work out, and
  * every request is signed.
  */
+/** A paired device's shared picture whose bytes haven't come yet, as kept across restarts. */
+@Serializable data class PendingPicture(val deviceId: String, val clip: WirePictureClip)
+private const val PENDING_PICTURES = "pending_clip_pictures"
+
 class Paired(
     private val context: android.content.Context,
     private val store: Store,
@@ -335,9 +339,15 @@ class Paired(
 
     /**
      * Pictures paired devices shared whose bytes haven't come yet, by clip id. Listed only once they're here, and fetched
-     * again whenever their sharer is; taken back before then, they're dropped. Kept while the app runs.
+     * again whenever their sharer is, after a restart too; taken back before then, they're dropped.
      */
-    private val pictures = mutableMapOf<String, Clip>()
+    private val pictures: MutableMap<String, Clip> by lazy {
+        val saved = store.setting(PENDING_PICTURES)?.let { runCatching { wire.decodeFromString(pendingList, it) }.getOrNull() }.orEmpty()
+        saved.associateTo(mutableMapOf()) { p -> p.clip.id to Clip(p.clip.id, "", p.clip.at, p.deviceId, p.clip.image) }
+    }
+    private val pendingList = kotlinx.serialization.builtins.ListSerializer(PendingPicture.serializer())
+    /** Notes the pictures still to come, so a restart doesn't lose them. */
+    private fun keepPictures() = store.setSetting(PENDING_PICTURES, wire.encodeToString(pendingList, pictures.values.map { PendingPicture(it.deviceId, WirePictureClip(it.id, it.at, it.image!!)) }))
 
     /** Fetches a paired device's shared picture, keeping it only if it's the picture it said; then it's on the clipboard. */
     private fun fetchPicture(device: PairedDevice, clip: Clip) {
@@ -367,6 +377,7 @@ class Paired(
                 // Taken back while it was coming: not kept.
                 if (pictures[clip.id] !== clip) return@withContext run { file.delete(); Unit }
                 pictures.remove(clip.id)
+                keepPictures()
                 if (store.addClip(clip)) onClip(clip) else file.delete()
             }
         }
@@ -927,10 +938,11 @@ class Paired(
                 if (pictures.containsKey(c.id) || store.clips().any { it.id == c.id }) return
                 val clip = Clip(c.id, "", c.at, device.id, c.image)
                 pictures[c.id] = clip
+                keepPictures()
                 fetchPicture(device, clip)
             }
             is PeerEvent.ClipUnshare -> {
-                if (pictures[event.id]?.deviceId == device.id) pictures.remove(event.id)
+                if (pictures[event.id]?.deviceId == device.id) pictures.remove(event.id).also { keepPictures() }
                 if (store.removeClip(event.id, device.id)) java.io.File(clipsDir(context), event.id).takeIf { it.isFile }?.delete()
             }
             is PeerEvent.ClipCopied -> _copies.update { it + (event.id to (it[event.id].orEmpty() + (device.id to event.at))) }
