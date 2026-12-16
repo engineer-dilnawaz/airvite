@@ -9,6 +9,7 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.core.FocusMeteringAction
 import androidx.camera.core.ImageAnalysis
@@ -107,6 +108,7 @@ import com.google.zxing.qrcode.decoder.ErrorCorrectionLevel
 import io.github.engineerdilnawaz.landrop.core.Node
 import io.github.engineerdilnawaz.landrop.core.PeerError
 import io.github.engineerdilnawaz.landrop.core.decodeQr
+import io.github.engineerdilnawaz.landrop.core.decodeQrPixels
 import io.github.engineerdilnawaz.landrop.core.landropAddress
 import io.github.engineerdilnawaz.landrop.core.pairChatId
 import java.util.concurrent.Executors
@@ -116,7 +118,8 @@ import kotlinx.coroutines.withContext
 
 /**
  * Connecting by QR code, both ways. My code shows this phone's code and address for another device to scan; Scan reads
- * another's code with the camera and joins it, then pairs (or opens the chat when they're already paired).
+ * another's code with the camera (or from a picture in the gallery), shows who it is, then pairs (or opens the chat when
+ * they're already paired).
  */
 @Composable
 fun ConnectScreen(node: Node, go: Go) {
@@ -216,13 +219,35 @@ private fun finderRect(w: Float, h: Float, lift: Float): Rect {
     return Rect(left, top, left + side, top + side)
 }
 
+/** Who a scanned code belongs to, once it has answered: shown on the result sheet before anything happens. */
+private data class Scanned(val id: String, val name: String, val seed: String, val host: String)
+
 /**
- * The camera, filling the page, reading QR codes inside the square only. A LANDrop's code is captured first: the
- * picture holds still with the square lit, then after a moment it connects. Anything else is said so and it goes on.
+ * The QR code in a picture from the gallery, read off the main thread, with the picture to hold on screen. Big photos
+ * are read at most 1600 pixels a side, which keeps a code sharp and the phone quick. Null text when none was found.
+ */
+private suspend fun qrInPicture(context: android.content.Context, uri: Uri): Pair<String?, Bitmap?> = withContext(Dispatchers.IO) {
+    runCatching {
+        val source = android.graphics.ImageDecoder.createSource(context.contentResolver, uri)
+        val bitmap = android.graphics.ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
+            decoder.allocator = android.graphics.ImageDecoder.ALLOCATOR_SOFTWARE
+            val side = maxOf(info.size.width, info.size.height)
+            if (side > 1600) decoder.setTargetSize(info.size.width * 1600 / side, info.size.height * 1600 / side)
+        }
+        val pixels = IntArray(bitmap.width * bitmap.height).also { bitmap.getPixels(it, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height) }
+        decodeQrPixels(pixels, bitmap.width, bitmap.height) to bitmap
+    }.getOrDefault(null to null)
+}
+
+/**
+ * The camera, filling the page, reading QR codes inside the square only, or a picture picked from the gallery. A
+ * LANDrop's code is captured first: the picture holds still with the square lit, then it connects and a sheet shows
+ * who it is, to pair or chat with or not. Anything else is said so and it goes on.
  */
 @Composable
 private fun ScanCode(node: Node, onFound: (String) -> Unit) {
     val context = LocalContext.current
+    val toaster = LocalToaster.current
     val scope = rememberCoroutineScope()
     var granted by remember { mutableStateOf(ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) }
     var asked by remember { mutableStateOf(false) }
@@ -253,43 +278,91 @@ private fun ScanCode(node: Node, onFound: (String) -> Unit) {
     // The held picture while a captured code is being joined; null while the camera is live.
     var still by remember { mutableStateOf<ImageBitmap?>(null) }
     var captured by remember { mutableStateOf(false) }
+    // A picture from the gallery is shown whole rather than filling the box like the camera's.
+    var fromGallery by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf<String?>(null) }
     var problem by remember { mutableStateOf<String?>(null) }
+    var result by remember { mutableStateOf<Scanned?>(null) }
     // The camera reads a code many times a second: the same one is tried again only after a pause.
     var last by remember { mutableStateOf("" to 0L) }
 
-    fun read(text: String, picture: Bitmap?) {
+    // Without the camera the pill over the picture isn't there, so a problem is said in a toast instead.
+    fun fail(message: String) {
+        problem = message
+        if (!granted) toaster.show(message, alert = true)
+    }
+
+    fun resume() {
+        result = null
+        still = null
+        fromGallery = false
+        captured = false
+        // The camera may still be on the same code: a moment's grace before it's caught again.
+        last = last.first to System.currentTimeMillis()
+    }
+
+    fun read(text: String, picture: Bitmap?, picked: Boolean = false) {
         val now = System.currentTimeMillis()
-        if (captured || (text == last.first && now - last.second < 3_000)) return
+        if (captured || (!picked && text == last.first && now - last.second < 3_000)) return
         last = text to now
-        val address = landropAddress(text) ?: run { problem = "That’s not a LANDrop code"; return }
+        val address = landropAddress(text) ?: return fail("That’s not a LANDrop code")
         problem = null
         captured = true
+        fromGallery = picked
         still = picture?.asImageBitmap()
         scope.launch {
             // A beat to see what was caught before it connects.
             delay(700)
-            busy = address.substringAfter("://")
-            val id = withContext(Dispatchers.IO) { node.addByAddress(address) }
+            val host = address.substringAfter("://")
+            busy = host
+            val id = withContext(Dispatchers.IO) { runCatching { node.addByAddress(address) }.getOrNull() }
             busy = null
             when (id) {
-                null -> problem = "No LANDrop answered at ${address.substringAfter("://")}"
-                node.store.identity.id -> problem = "That’s this phone’s own code"
-                else -> return@launch onFound(id)
+                null -> fail("No LANDrop answered at $host")
+                node.store.identity.id -> fail("That’s this phone’s own code")
+                else -> {
+                    val seen = node.peers.here.value[id]
+                    result = Scanned(id, seen?.name ?: host, seen?.face ?: id, host)
+                    return@launch
+                }
             }
             // Didn't work: back to the live picture to try again.
-            still = null
-            captured = false
+            resume()
+        }
+    }
+
+    val gallery = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri == null || captured) return@rememberLauncherForActivityResult
+        scope.launch {
+            val (text, picture) = qrInPicture(context, uri)
+            if (text == null) fail("No QR code in that picture") else read(text, picture, picked = true)
+        }
+    }
+
+    result?.let { found ->
+        val paired = node.store.paired().any { it.id == found.id && !it.unpaired }
+        Sheet(onDismiss = ::resume) {
+            Column(Modifier.fillMaxWidth().padding(start = 24.dp, end = 24.dp, bottom = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                Avatar(found.name, found.seed, 80.dp, deviceId = found.id)
+                Spacer(Modifier.height(14.dp))
+                Text(found.name, fontSize = 20.sp, fontWeight = FontWeight.Bold, color = colors.foreground, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Spacer(Modifier.height(4.dp))
+                Text(if (paired) "Paired · ${found.host}" else found.host, fontSize = 14.sp, color = colors.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Spacer(Modifier.height(24.dp))
+                BigButton(if (paired) "Chat now" else "Pair") { result = null; onFound(found.id) }
+                Spacer(Modifier.height(10.dp))
+                BigButton("Cancel", secondary = true, onClick = ::resume)
+            }
         }
     }
 
     Column(Modifier.fillMaxSize().padding(start = 16.dp, end = 16.dp, bottom = 12.dp)) {
-        Box(Modifier.weight(1f).fillMaxWidth().clip(Squircle(32.dp)).background(if (granted) Color.Black else colors.field), contentAlignment = Alignment.Center) {
-            if (granted) {
+        Box(Modifier.weight(1f).fillMaxWidth().clip(Squircle(32.dp)).background(if (granted || still != null) Color.Black else colors.field), contentAlignment = Alignment.Center) {
+            if (granted || still != null) {
                 val lift = with(LocalDensity.current) { 24.dp.toPx() }
-                CameraScanner(lift, paused = captured, onCode = ::read, modifier = Modifier.fillMaxSize())
-                still?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
-                Viewfinder(Modifier.fillMaxSize(), lift, captured)
+                if (granted) CameraScanner(lift, paused = captured, onCode = { text, picture -> read(text, picture) }, modifier = Modifier.fillMaxSize())
+                still?.let { Image(it, null, Modifier.fillMaxSize().background(Color.Black), contentScale = if (fromGallery) ContentScale.Fit else ContentScale.Crop) }
+                if (!fromGallery) Viewfinder(Modifier.fillMaxSize(), lift, captured)
                 // What's happening, on a dark pill over the picture so it reads on anything the camera sees.
                 Row(
                     Modifier.align(Alignment.BottomCenter).padding(20.dp).clip(Pill).background(Color.Black.copy(alpha = 0.6f)).padding(horizontal = 18.dp, vertical = 11.dp),
@@ -339,6 +412,12 @@ private fun ScanCode(node: Node, onFound: (String) -> Unit) {
             "Scan the code on a laptop or phone running LANDrop. Both need to be on the same Wi-Fi.",
             Modifier.fillMaxWidth().padding(horizontal = 16.dp), fontSize = 13.5.sp, color = colors.muted, textAlign = TextAlign.Center,
         )
+        Spacer(Modifier.height(14.dp))
+        // A screenshot of the code, sent over or saved earlier, reads just as well as the camera.
+        BigButton("Scan from Gallery", enabled = !captured, secondary = true) {
+            runCatching { gallery.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
+                .onFailure { toaster.show("Couldn’t open the gallery", alert = true) }
+        }
     }
 }
 

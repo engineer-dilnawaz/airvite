@@ -38,6 +38,25 @@ class QrScanTest {
         assertEquals("http://192.168.0.42:4545", decodeQr(bytes, stride, size, size, left = 0, top = 0, cropHeight = size))
     }
 
+    // Scan from Gallery: a screenshot of a laptop's code, with the rest of its screen around it, is read like the camera's.
+    @Test fun readsACodeFromAPickedPicture() {
+        val matrix = QRCodeWriter().encode("http://192.168.0.42:4545/?via=qr", BarcodeFormat.QR_CODE, 0, 0)
+        val scale = 5
+        val width = 600
+        val height = 900
+        val pixels = IntArray(width * height) { 0xFF202428.toInt() }
+        // A white card holding the code, part way down a dark screen.
+        val left = 100
+        val top = 300
+        val side = (matrix.width + 8) * scale
+        for (y in 0 until side) for (x in 0 until side) pixels[(top + y) * width + left + x] = 0xFFFFFFFF.toInt()
+        for (y in 0 until matrix.height * scale) for (x in 0 until matrix.width * scale) {
+            if (matrix[x / scale, y / scale]) pixels[(top + 4 * scale + y) * width + left + 4 * scale + x] = 0xFF111317.toInt()
+        }
+        assertEquals("http://192.168.0.42:4545/?via=qr", decodeQrPixels(pixels, width, height))
+        assertNull(decodeQrPixels(IntArray(width * height) { 0xFF808080.toInt() }, width, height))
+    }
+
     @Test fun aFrameWithNoCodeReadsAsNothing() {
         assertNull(decodeQr(ByteArray(200 * 200) { 0x80.toByte() }, 200, 200, 200))
     }

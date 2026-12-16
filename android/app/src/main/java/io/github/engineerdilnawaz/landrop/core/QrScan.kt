@@ -3,6 +3,7 @@ package io.github.engineerdilnawaz.landrop.core
 import com.google.zxing.BinaryBitmap
 import com.google.zxing.DecodeHintType
 import com.google.zxing.PlanarYUVLuminanceSource
+import com.google.zxing.RGBLuminanceSource
 import com.google.zxing.ReaderException
 import com.google.zxing.common.HybridBinarizer
 import com.google.zxing.qrcode.QRCodeReader
@@ -16,6 +17,16 @@ import java.net.URI
 fun decodeQr(luminance: ByteArray, rowStride: Int, width: Int, height: Int, left: Int = 0, top: Int = 0, cropHeight: Int = height): String? = try {
     val source = PlanarYUVLuminanceSource(luminance, rowStride, top + cropHeight, left, top, width, cropHeight, false)
     QRCodeReader().decode(BinaryBitmap(HybridBinarizer(source)), mapOf(DecodeHintType.TRY_HARDER to true)).text
+} catch (_: ReaderException) {
+    null
+}
+
+/**
+ * The text of a QR code anywhere in a still picture ([pixels] as ARGB, [width] by [height]), such as a screenshot of
+ * another device's code picked from the gallery; null when there's none it can read.
+ */
+fun decodeQrPixels(pixels: IntArray, width: Int, height: Int): String? = try {
+    QRCodeReader().decode(BinaryBitmap(HybridBinarizer(RGBLuminanceSource(width, height, pixels))), mapOf(DecodeHintType.TRY_HARDER to true)).text
 } catch (_: ReaderException) {
     null
 }
