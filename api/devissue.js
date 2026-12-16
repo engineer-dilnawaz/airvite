@@ -6,8 +6,9 @@ const API = process.env.GITHUB_API || "https://api.github.com";
 const REPO = process.env.DEV_ISSUES_REPO || "engineer-dilnawaz/landrop";
 const BRANCH = "dev-issues";
 const FOLDER = /^dev-issues\/[0-9]{4}-[0-9]{2}-[0-9]{2}-[0-9]{4}-[a-z0-9-]{0,40}-[0-9a-f]{6}$/;
-const NAMES = /^(issue\.md|issue\.json|log\.txt|shot-[1-6]\.jpg)$/;
+const NAMES = /^(issue\.md|issue\.json|log\.txt|shot-[1-6]\.jpg|video-1\.mp4)$/;
 const MAX_FILE = 1_200_000; // base64 characters
+const MAX_VIDEO = 2_700_000; // base64 characters: the app shrinks a screen recording to 2 MB; requests stop at 4.5 MB
 const PER_HOUR = 120; // uploads across everyone, a ceiling against floods
 
 async function gh(method, path, body, accept = "application/vnd.github+json") {
@@ -56,7 +57,7 @@ async function put(folder, files, message) {
 
 /**
  * POST { folder, message, files: { name: base64 } } saves an issue. GET lists every issue (each folder's issue.json);
- * GET ?file=<folder>/shot-1.jpg gives one screenshot. Only the dev-issues folder on the dev-issues branch is touched.
+ * GET ?file=<folder>/shot-1.jpg gives one screenshot, ?file=<folder>/video-1.mp4 the screen recording. Only the dev-issues folder on the dev-issues branch is touched.
  */
 module.exports = async function handler(request, response) {
   response.setHeader("Cache-Control", "no-store");
@@ -66,10 +67,11 @@ module.exports = async function handler(request, response) {
       const file = typeof request.query.file === "string" ? request.query.file : undefined;
       if (file) {
         const folder = file.slice(0, file.lastIndexOf("/"));
-        if (!FOLDER.test(folder) || !/^shot-[1-6]\.jpg$/.test(file.slice(folder.length + 1))) return response.status(400).end();
+        const name = file.slice(folder.length + 1);
+        if (!FOLDER.test(folder) || !/^(shot-[1-6]\.jpg|video-1\.mp4)$/.test(name)) return response.status(400).end();
         const r = await gh("GET", `/contents/${file}?ref=${BRANCH}`, undefined, "application/vnd.github.raw+json");
         if (!r.ok) return response.status(r.status === 404 ? 404 : 502).end();
-        response.setHeader("Content-Type", "image/jpeg");
+        response.setHeader("Content-Type", name.endsWith(".mp4") ? "video/mp4" : "image/jpeg");
         response.setHeader("Cache-Control", "public, max-age=86400, immutable");
         return response.status(200).end(Buffer.from(await r.arrayBuffer()));
       }
@@ -91,8 +93,8 @@ module.exports = async function handler(request, response) {
     const names = Object.keys(files);
     const ok =
       typeof body.folder === "string" && FOLDER.test(body.folder) &&
-      names.includes("issue.md") && names.includes("issue.json") && names.length <= 9 &&
-      names.every((n) => NAMES.test(n) && typeof files[n] === "string" && files[n].length <= MAX_FILE && /^[A-Za-z0-9+/=]*$/.test(files[n]));
+      names.includes("issue.md") && names.includes("issue.json") && names.length <= 10 &&
+      names.every((n) => NAMES.test(n) && typeof files[n] === "string" && files[n].length <= (n === "video-1.mp4" ? MAX_VIDEO : MAX_FILE) && /^[A-Za-z0-9+/=]*$/.test(files[n]));
     if (!ok) return response.status(400).json({ message: "That issue doesn't look right" });
     if (store.configured) {
       const hour = Math.floor(Date.now() / 3_600_000);
