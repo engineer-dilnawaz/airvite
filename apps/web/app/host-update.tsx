@@ -20,7 +20,8 @@ export type HostNetwork = "local" | "switching" | "none";
 export interface CopiedHistory {
   on: boolean;
   /** `autoShare`: matched a "share automatically" rule and still has to be shared. */
-  items: { id: string; text: string; at: number; autoShare?: true }[];
+  /** `image`: a copied picture (its text is empty), with its file's checksum, to tell whether it's shared. */
+  items: { id: string; text: string; at: number; autoShare?: true; image?: string; sha256?: string }[];
   settings: ClipboardSettings;
 }
 
@@ -95,6 +96,10 @@ declare global {
         remove(id: string): Promise<void>;
         clear(): Promise<void>;
         onState(listener: (state: CopiedHistory) => void): () => void;
+        /** A copied picture's bytes; older apps don't have it. */
+        picture?(id: string): Promise<Uint8Array | undefined>;
+        /** Puts a picture on this computer's clipboard; older apps don't have it. */
+        writePicture?(data: Uint8Array): Promise<boolean>;
       };
       /** The Wi-Fi's name, on a Mac; "" while macOS hides it (no Location access), undefined where it can't be read. */
       wifi?: {

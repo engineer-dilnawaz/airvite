@@ -6,6 +6,7 @@ import type { ClipCopy, SharedClip } from "@landrop/protocol";
 import { EmptyState } from "./empty-state";
 import type { CopiedHistory } from "./host-update";
 import { ClipboardSettingsSheet } from "./clipboard-settings";
+import { canCopyPictures, copyPicture } from "./copy-picture";
 import {
   Avatar,
   BackIcon,
@@ -21,6 +22,7 @@ import {
   LockIcon,
   SearchIcon,
   SettingsIcon,
+  SaveIcon,
   ShareIcon,
   Sheet,
   TEXT_BUTTON,
@@ -92,7 +94,7 @@ export function useAutoShare(connected: boolean, clips: SharedClip[], selfId: st
   useEffect(() => {
     if (!bridge || !connected) return;
     const run = (state: CopiedHistory) => {
-      for (const entry of state.items.filter((c) => c.autoShare)) {
+      for (const entry of state.items.filter((c) => c.autoShare && !c.image)) {
         const { clips, selfId, share } = latest.current;
         if (!clips.some((c) => c.deviceId === selfId && c.text === entry.text)) share(entry.text);
         void bridge.shared(entry.id);
@@ -101,6 +103,56 @@ export function useAutoShare(connected: boolean, clips: SharedClip[], selfId: st
     void bridge.get().then((state) => state && run(state));
     return bridge.onState(run);
   }, [bridge, connected]);
+}
+
+/** Searching for one of these words finds pictures, which have no words of their own. */
+const PICTURE_WORDS = "picture image photo screenshot";
+
+/**
+ * A copied picture of this computer's history, as a link the page can show: read from the host app once its row
+ * scrolls into view, and let go when the row goes.
+ */
+function useHistoryPicture(id: string, wanted: boolean, bridge: NonNullable<Window["landrop"]>["clipboard"] | undefined) {
+  const ref = useRef<HTMLLIElement>(null);
+  const [url, setUrl] = useState<string>();
+  useEffect(() => {
+    const el = ref.current;
+    if (!wanted || !el || !bridge?.picture) return;
+    let gone = false;
+    let made: string | undefined;
+    const observer = new IntersectionObserver((entries) => {
+      if (!entries.some((e) => e.isIntersecting)) return;
+      observer.disconnect();
+      void bridge.picture!(id)
+        .then((data) => {
+          if (gone || !data) return;
+          made = URL.createObjectURL(new Blob([new Uint8Array(data)]));
+          setUrl(made);
+        })
+        .catch(() => undefined);
+    }, { rootMargin: "400px" });
+    observer.observe(el);
+    return () => {
+      gone = true;
+      observer.disconnect();
+      if (made) URL.revokeObjectURL(made);
+    };
+  }, [id, wanted, bridge]);
+  return [ref, url] as const;
+}
+
+/** Whether this page can put a picture on the clipboard: the host's window always can; a browser only on a secure page. */
+function usePictureCopying(bridge: NonNullable<Window["landrop"]>["clipboard"] | undefined): boolean {
+  const [can, setCan] = useState(!!bridge?.writePicture);
+  useEffect(() => {
+    if (bridge?.writePicture) return;
+    let gone = false;
+    void canCopyPictures().then((ok) => !gone && setCan(ok));
+    return () => {
+      gone = true;
+    };
+  }, [bridge]);
+  return can;
 }
 
 type Tab = "here" | "shared";
@@ -139,6 +191,9 @@ export function ClipboardPanel({
   selfId,
   nameOf,
   onShare,
+  onSharePicture,
+  pictureUrl,
+  onProblem,
   onUnshare,
   copying,
   onCopied,
@@ -149,6 +204,12 @@ export function ClipboardPanel({
   selfId?: string;
   nameOf: (deviceId: string) => string;
   onShare: (text: string) => void;
+  /** Shares a copied picture's PNG or JPEG bytes. */
+  onSharePicture: (data: Uint8Array) => void;
+  /** Where a shared picture is fetched from. */
+  pictureUrl: (id: string) => string;
+  /** Something went wrong, in words. */
+  onProblem: (text: string) => void;
   onUnshare: (id: string) => void;
   /** The entry whose "Copied" toast is showing; copying it again waits until the toast is gone. */
   copying?: string;
@@ -166,25 +227,55 @@ export function ClipboardPanel({
   const now = useNow();
   const showing: Tab = bridge ? tab : "shared";
   const q = query.trim().toLowerCase();
-  const matches = (text: string) => !q || text.toLowerCase().includes(q);
+  const matches = (text: string, picture?: boolean) => !q || text.toLowerCase().includes(q) || (!!picture && PICTURE_WORDS.includes(q));
   const copy = (text: string) => {
     if (text === copying || !copyText(text)) return false;
     onCopied(text);
     return true;
   };
+  const canCopyPicture = usePictureCopying(bridge);
+  /**
+   * Puts a picture on the clipboard: through the host app in its own window, else as the browser allows. `key` stands
+   * for it in the "Copied" toast, as an entry's text does.
+   */
+  const copyPictureOf = async (key: string, bytes: () => Promise<Uint8Array | undefined>, url?: string) => {
+    if (key === copying) return false;
+    let ok = false;
+    if (bridge?.writePicture) {
+      const data = await bytes().catch(() => undefined);
+      ok = !!data && (await bridge.writePicture(data).catch(() => false));
+    } else if (url) ok = await copyPicture(url);
+    if (!ok) {
+      onProblem("Couldn't copy that picture");
+      return false;
+    }
+    onCopied(key);
+    return true;
+  };
+  const sharedBytes = (id: string) => () =>
+    fetch(pictureUrl(id))
+      .then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(new Error(String(r.status)))))
+      .then((b) => new Uint8Array(b));
+  const sharePicture = async (id: string) => {
+    const data = await bridge?.picture?.(id).catch(() => undefined);
+    if (!data) return onProblem("That picture is no longer on this computer");
+    onSharePicture(data);
+  };
   /** The entry waiting for "Delete it?" to be answered. */
-  const [deleting, setDeleting] = useState<{ id: string; text: string }>();
+  const [deleting, setDeleting] = useState<{ id: string; text: string; image?: string; sha256?: string }>();
   /** Your shared entry whose "who copied it" sheet is open, by id so it stays live as copies come in. */
   const [watching, setWatching] = useState<string>();
   const watched = clips.find((c) => c.id === watching);
-  /** Your own shares, by text, so an entry copied here shows it's already shared. */
-  const sharedByMe = new Map(clips.filter((c) => c.deviceId === selfId).map((c) => [c.text, c.id]));
+  /** Your own shares, by text (a picture by its checksum), so an entry copied here shows it's already shared. */
+  const sharedByMe = new Map(clips.filter((c) => c.deviceId === selfId).map((c) => [c.image ? `sha:${c.image.sha256}` : c.text, c.id]));
+  const shareKey = (c: { text: string; image?: string; sha256?: string }) => (c.image ? `sha:${c.sha256}` : c.text);
 
   return (
     <div className="flex min-h-0 flex-1 flex-col bg-panel">
       {watched && (
         <CopiedBySheet
           clip={watched}
+          picture={watched.image && pictureUrl(watched.id)}
           nameOf={nameOf}
           now={now}
           onMessage={(deviceId) => {
@@ -197,7 +288,8 @@ export function ClipboardPanel({
       {deleting && (
         <DeleteSheet
           text={deleting.text}
-          shared={sharedByMe.has(deleting.text)}
+          picture={!!deleting.image}
+          shared={sharedByMe.has(shareKey(deleting))}
           onDelete={() => {
             void bridge?.remove(deleting.id);
             setDeleting(undefined);
@@ -253,7 +345,7 @@ export function ClipboardPanel({
           <input
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search copied text"
+            placeholder="Search the clipboard"
             aria-label="Search clipboard"
             className="min-w-0 flex-1 bg-transparent text-[15px] text-foreground outline-none placeholder:text-muted select-text [-webkit-user-select:text]"
           />
@@ -298,7 +390,7 @@ export function ClipboardPanel({
                 <span className="mt-px shrink-0">
                   <LockIcon size={14} />
                 </span>
-                Only on this computer. Passwords are skipped. Share an entry to send it to other devices.
+                Only on this computer. Passwords are skipped. Share an entry, text or picture, to send it to other devices.
               </p>
               {!history.on ? (
                 <EmptyState
@@ -312,23 +404,25 @@ export function ClipboardPanel({
                 />
               ) : !history.items.length ? (
                 <EmptyState kind="clipboard" title="Nothing copied yet">
-                  Copy some text on this computer and it shows up here.
+                  Copy some text or a picture on this computer and it shows up here.
                 </EmptyState>
               ) : null}
               <ul className={LIST[view]}>
                 {history.items
-                  .filter((c) => matches(c.text))
+                  .filter((c) => matches(c.text, !!c.image))
                   .map((c) => {
-                    const sharedId = sharedByMe.get(c.text);
+                    const sharedId = sharedByMe.get(shareKey(c));
+                    const key = c.image ? `picture:${c.id}` : c.text;
                     return (
                       <ClipRow
                         view={view}
                         key={c.id}
                         text={c.text}
+                        picture={c.image ? { from: c.id, bridge } : undefined}
                         meta={ago(c.at, now)}
                         title="Copied"
-                        onCopy={() => copy(c.text)}
-                        copyOff={c.text === copying}
+                        onCopy={() => (c.image ? void copyPictureOf(key, () => bridge!.picture!(c.id)) : copy(c.text))}
+                        copyOff={key === copying}
                         actions={
                           <>
                             {sharedId ? (
@@ -340,7 +434,11 @@ export function ClipboardPanel({
                                 Shared
                               </button>
                             ) : (
-                              <button onClick={() => onShare(c.text)} className={SMALL_BUTTON} title="Share with every device on this Wi-Fi">
+                              <button
+                                onClick={() => (c.image ? void sharePicture(c.id) : onShare(c.text))}
+                                className={SMALL_BUTTON}
+                                title="Share with every device on this Wi-Fi"
+                              >
                                 <ShareIcon size={15} />
                                 Share
                               </button>
@@ -366,17 +464,22 @@ export function ClipboardPanel({
               ) : (
                 <ul className={LIST[view]}>
                   {clips
-                    .filter((c) => matches(c.text))
+                    .filter((c) => matches(c.text, !!c.image))
                     .map((c) => (
                       <ClipRow
                         view={view}
                         key={c.id}
                         text={c.text}
+                        picture={c.image ? { url: pictureUrl(c.id), save: !canCopyPicture } : undefined}
                         meta={`${c.deviceId === selfId ? "You" : nameOf(c.deviceId)} · ${ago(c.at, now)}`}
                         title={c.deviceId === selfId ? "You shared" : `${nameOf(c.deviceId)} shared`}
-                        onCopy={() => copy(c.text) && c.deviceId !== selfId && onCopiedShared(c.id)}
+                        onCopy={() =>
+                          c.image
+                            ? void copyPictureOf(`picture:${c.id}`, sharedBytes(c.id), pictureUrl(c.id)).then((ok) => ok && c.deviceId !== selfId && onCopiedShared(c.id))
+                            : copy(c.text) && c.deviceId !== selfId && onCopiedShared(c.id)
+                        }
                         below={c.deviceId === selfId && <CopiedBy copies={c.copies ?? []} nameOf={nameOf} />}
-                        copyOff={c.text === copying}
+                        copyOff={(c.image ? `picture:${c.id}` : c.text) === copying}
                         actions={
                           <>
                             {c.deviceId === selfId && (
@@ -430,6 +533,7 @@ const LIST: Record<View, string> = {
 function ClipRow({
   view,
   text,
+  picture,
   meta,
   title,
   onCopy,
@@ -439,6 +543,11 @@ function ClipRow({
 }: {
   view: View;
   text: string;
+  /**
+   * A picture in place of words: this computer's copy (`from`, read through the host app) or a shared one (`url`).
+   * `save`: this browser can't put a picture on the clipboard, so it offers to save it instead.
+   */
+  picture?: { from: string; bridge: NonNullable<Window["landrop"]>["clipboard"] | undefined } | { url: string; save: boolean };
   meta: string;
   /** What the full view is headed. */
   title: string;
@@ -460,8 +569,12 @@ function ClipRow({
     observer.observe(el);
     return () => observer.disconnect();
   }, [text, view]);
+  const [rowRef, historyUrl] = useHistoryPicture(picture && "from" in picture ? picture.from : "", !!picture && "from" in picture, picture && "from" in picture ? picture.bridge : undefined);
+  const pictureUrl = picture && ("url" in picture ? picture.url : historyUrl);
+  const save = !!picture && "save" in picture && picture.save;
   return (
     <li
+      ref={rowRef}
       className={
         view === "grid"
           ? "flex flex-col rounded-2xl bg-field px-3.5 py-3 transition-colors [&_.chip]:bg-panel [&_.chip:hover]:bg-hover"
@@ -474,36 +587,51 @@ function ClipRow({
         title="Copy"
         className={`flex w-full items-start text-left active:opacity-70 disabled:active:opacity-100 ${view === "grid" ? "min-h-[100px] flex-1" : ""}`}
       >
-        <span ref={textRef} className={`${view === "grid" ? "line-clamp-5" : "line-clamp-3"} whitespace-pre-wrap break-words text-[14.5px] leading-5`}>{text}</span>
+        {picture ? (
+          // A picture fills the card, or a strip of the row, on the field colour while it loads.
+          <span className={`block w-full overflow-hidden rounded-xl bg-field ${view === "grid" ? "h-[120px]" : "h-28"}`}>
+            {/* eslint-disable-next-line @next/next/no-img-element -- served by the LAN host or read from this computer */}
+            {pictureUrl && <img src={pictureUrl} alt="Copied picture" draggable={false} className="size-full object-cover" />}
+          </span>
+        ) : (
+          <span ref={textRef} className={`${view === "grid" ? "line-clamp-5" : "line-clamp-3"} whitespace-pre-wrap break-words text-[14.5px] leading-5`}>{text}</span>
+        )}
       </button>
       {/* A grid card is narrow: the time gets its own line, so the buttons never squeeze it away. */}
       {view === "grid" && <p className="mt-1.5 truncate text-[12px] text-muted">{meta}</p>}
       <div className={`flex items-center gap-1 ${view === "grid" ? "mt-0.5 justify-end" : "mt-1.5"}`}>
         {view !== "grid" && <span className="min-w-0 flex-1 truncate text-[12px] text-muted">{meta}</span>}
-        {clipped && (
+        {(clipped || (picture && pictureUrl)) && (
           <button onClick={() => setFull(true)} className={ROW_ICON} aria-label="View in full" title="View in full">
             <FullScreenIcon size={17} />
           </button>
         )}
-        <button
-          onClick={onCopy}
-          disabled={copyOff}
-          className={`${ROW_ICON} disabled:pointer-events-none disabled:opacity-40`}
-          aria-label="Copy"
-          title="Copy"
-        >
-          <CopyIcon size={17} />
-        </button>
+        {save && pictureUrl ? (
+          // This browser can't put a picture on the clipboard: it can keep it instead.
+          <a href={pictureUrl} download="Picture" className={ROW_ICON} aria-label="Save picture" title="This browser can't copy pictures here. Save it instead">
+            <SaveIcon size={17} />
+          </a>
+        ) : (
+          <button
+            onClick={onCopy}
+            disabled={copyOff}
+            className={`${ROW_ICON} disabled:pointer-events-none disabled:opacity-40`}
+            aria-label="Copy"
+            title="Copy"
+          >
+            <CopyIcon size={17} />
+          </button>
+        )}
         {actions}
       </div>
       {below}
-      {full && <ClipFull title={title} text={text} onCopy={onCopy} onClose={() => setFull(false)} />}
+      {full && <ClipFull title={title} text={text} picture={pictureUrl} onCopy={save ? undefined : onCopy} onClose={() => setFull(false)} />}
     </li>
   );
 }
 
 /** An entry full screen, all of it, to read and select, with Copy. Escape or back closes it. */
-function ClipFull({ title, text, onCopy, onClose }: { title: string; text: string; onCopy: () => void; onClose: () => void }) {
+function ClipFull({ title, text, picture, onCopy, onClose }: { title: string; text: string; picture?: string; onCopy?: () => void; onClose: () => void }) {
   const [copied, setCopied] = useState(false);
   useEscape(onClose);
   return createPortal(
@@ -514,23 +642,32 @@ function ClipFull({ title, text, onCopy, onClose }: { title: string; text: strin
         </button>
         <div className="min-w-0 flex-1 px-1">
           <p className="truncate text-[17px] font-medium">{title}</p>
-          <p className="truncate text-[13px] text-muted">{text.length.toLocaleString()} characters</p>
+          <p className="truncate text-[13px] text-muted">{picture ? "Picture" : `${text.length.toLocaleString()} characters`}</p>
         </div>
-        <button
-          onClick={() => {
-            onCopy();
-            setCopied(true);
-          }}
-          className="flex size-10 shrink-0 items-center justify-center rounded-full transition-colors hover:bg-hover"
-          aria-label={copied ? "Copied" : "Copy"}
-          title="Copy"
-        >
-          {copied ? <TickIcon /> : <CopyIcon size={20} />}
-        </button>
+        {onCopy && (
+          <button
+            onClick={() => {
+              onCopy();
+              setCopied(true);
+            }}
+            className="flex size-10 shrink-0 items-center justify-center rounded-full transition-colors hover:bg-hover"
+            aria-label={copied ? "Copied" : "Copy"}
+            title="Copy"
+          >
+            {copied ? <TickIcon /> : <CopyIcon size={20} />}
+          </button>
+        )}
       </header>
-      <div className="flex-1 overflow-y-auto">
-        <p className="mx-auto max-w-3xl whitespace-pre-wrap break-words px-5 py-5 text-[16px] leading-7 select-text [-webkit-user-select:text]">{text}</p>
-      </div>
+      {picture ? (
+        <div className="flex min-h-0 flex-1 items-center justify-center p-4">
+          {/* eslint-disable-next-line @next/next/no-img-element -- served by the LAN host or read from this computer */}
+          <img src={picture} alt="The copied picture" className="max-h-full max-w-full object-contain" />
+        </div>
+      ) : (
+        <div className="flex-1 overflow-y-auto">
+          <p className="mx-auto max-w-3xl whitespace-pre-wrap break-words px-5 py-5 text-[16px] leading-7 select-text [-webkit-user-select:text]">{text}</p>
+        </div>
+      )}
     </div>,
     document.body,
   );
@@ -554,12 +691,14 @@ function CopiedBy({ copies, nameOf }: { copies: ClipCopy[]; nameOf: (deviceId: s
  */
 function CopiedBySheet({
   clip,
+  picture,
   nameOf,
   now,
   onMessage,
   onClose,
 }: {
   clip: SharedClip;
+  picture?: string;
   nameOf: (deviceId: string) => string;
   now: number;
   onMessage: (deviceId: string) => void;
@@ -570,7 +709,12 @@ function CopiedBySheet({
     <Sheet label="Who copied it" onClose={onClose}>
       <div className="px-6 pb-2 pt-2">
         <h2 className="text-[17px] font-medium">Who copied it</h2>
-        <p className="mt-3 line-clamp-3 whitespace-pre-wrap break-words rounded-xl bg-field px-3 py-2 text-[14px]">{clip.text}</p>
+        {picture ? (
+          // eslint-disable-next-line @next/next/no-img-element -- served by the LAN host
+          <img src={picture} alt="Your shared picture" className="mt-3 h-24 rounded-xl bg-field object-cover" />
+        ) : (
+          <p className="mt-3 line-clamp-3 whitespace-pre-wrap break-words rounded-xl bg-field px-3 py-2 text-[14px]">{clip.text}</p>
+        )}
       </div>
       {!copies.length ? (
         <p className="px-6 pb-4 pt-2 text-[14px] text-muted">No one has copied it yet. Devices show up here as soon as they do.</p>
@@ -596,12 +740,12 @@ function CopiedBySheet({
 }
 
 /** Deleting an entry can't be undone, so it asks first, like clearing the whole history. */
-function DeleteSheet({ text, shared, onDelete, onClose }: { text: string; shared: boolean; onDelete: () => void; onClose: () => void }) {
+function DeleteSheet({ text, picture, shared, onDelete, onClose }: { text: string; picture: boolean; shared: boolean; onDelete: () => void; onClose: () => void }) {
   return (
     <Sheet label="Delete entry" onClose={onClose}>
       <div className="px-6 pb-2 pt-2">
         <h2 className="text-[17px] font-medium">Delete this entry?</h2>
-        <p className="mt-3 line-clamp-3 whitespace-pre-wrap break-words rounded-xl bg-field px-3 py-2 text-[14px]">{text}</p>
+        <p className="mt-3 line-clamp-3 whitespace-pre-wrap break-words rounded-xl bg-field px-3 py-2 text-[14px]">{picture ? "A copied picture" : text}</p>
         <p className="mt-3 text-[14px] text-muted">
           It&apos;s removed from this computer&apos;s history. {shared && "It stays shared until you stop sharing it. "}This can&apos;t be undone.
         </p>

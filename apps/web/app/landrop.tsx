@@ -1194,6 +1194,22 @@ export default function LanDrop() {
     socketRef.current?.send(JSON.stringify(update));
   }
 
+  /** Shares a copied picture with every device; the host says why when it can't (too big, say). */
+  async function sharePicture(data: Uint8Array) {
+    try {
+      const type = data[0] === 0xff ? "image/jpeg" : "image/png";
+      const res = await fetch(serverBase() + routes.clipPictures, {
+        method: "POST",
+        headers: { authorization: `Bearer ${tokenRef.current}`, "content-type": type },
+        body: new Blob([new Uint8Array(data)], { type }),
+      });
+      // Already shared: a double press.
+      if (!res.ok && res.status !== 409) throw new Error(((await res.json().catch(() => ({}))) as { message?: string }).message ?? "Couldn't share that picture");
+    } catch (err) {
+      dispatch({ type: "notice", notice: err instanceof TypeError ? "Couldn't share that picture. Check the connection and try again." : (err as Error).message });
+    }
+  }
+
   /** Sets this device's profile photo (a square JPEG made by Settings), or removes it with undefined. */
   async function setPhoto(photo: Blob | undefined) {
     if (!selfId) return;
@@ -2186,6 +2202,9 @@ export default function LanDrop() {
                 selfId={selfId}
                 nameOf={(id) => nameOf(id, "A device")}
                 onShare={(text) => sendMessage({ type: "clip:share", text })}
+                onSharePicture={(data) => void sharePicture(data)}
+                pictureUrl={(id) => `${serverBase()}${routes.clipPicture(id)}?token=${state.token}`}
+                onProblem={(notice) => dispatch({ type: "notice", notice })}
                 onUnshare={(id) => sendMessage({ type: "clip:unshare", id })}
                 copying={copied?.source}
                 onCopied={(text) => showCopied("Copied", text)}
