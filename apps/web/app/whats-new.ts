@@ -12,6 +12,12 @@ export const RELEASES: { version: string; features: Feature[] }[] = [
     version: "0.2.20",
     features: [
       {
+        title: "Share copied pictures through the clipboard",
+        description:
+          "Copy a picture or a screenshot and it's kept in Clipboard history on your laptop or phone, next to copied text. Share it, and every device you share text with gets the picture itself, ready to paste anywhere. Between paired devices it travels sealed. Pictures over 10 MB are made smaller first.",
+        tryIt: "Take a screenshot to the clipboard, open Clipboard and press Share on it.",
+      },
+      {
         title: "Developer mode on laptops, for testing",
         description:
           "As on Android: Settings → About LANDrop → Developer mode keeps the app's log, writes down crashes, and adds a floating button to report a problem point by point with a screenshot of the window. Reports go to LANDrop's public GitHub repo, so only turn it on if you're helping test.",
