@@ -819,7 +819,7 @@ function ipcDevMode(fromChat: (event: Electron.IpcMainInvokeEvent) => boolean) {
       const image = await chatWindow.webContents.capturePage();
       const { width, height } = image.getSize();
       const scale = 1280 / Math.max(width, height);
-      return (scale < 1 ? image.resize({ width: Math.round(width * scale), height: Math.round(height * scale) }) : image).toJPEG(60);
+      return (scale < 1 ? image.resize({ width: Math.round(width * scale), height: Math.round(height * scale), quality: "best" }) : image).toJPEG(85);
     }),
   );
   ipcMain.handle("dev:keepVideo", guard((bytes: unknown) => (bytes instanceof Uint8Array ? dev!.keepVideo(Buffer.from(bytes)) : undefined)));

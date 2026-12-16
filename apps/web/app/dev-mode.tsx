@@ -7,15 +7,22 @@ import { AlertIcon, BackIcon, CloseIcon, FILLED_BUTTON, ImageIcon, NewChatIcon, 
 
 const MAX_SHOTS = 6;
 const VIDEO_TYPE = "video/mp4;codecs=avc1";
-/** A minute at this rate is about 1.5 MB, under the 2 MB the website takes for a recording. */
-const RECORD_SECONDS = 60;
+/**
+ * Half a minute at this rate came to about 1.4 MB for a busy window, under the 2 MB the website takes: sharp enough to
+ * read the window's words, where a whole minute at a fifth of the rate came out blocky. A recording that still nears the
+ * limit stops there.
+ */
+const RECORD_SECONDS = 30;
+const RECORD_BITS = 900_000;
+const RECORD_MAX_BYTES = 1_800_000;
+const FRAME_MS = 100;
 const BULLET = "• ";
 const REPO_TREE = "https://github.com/engineer-dilnawaz/landrop/tree/dev-issues/";
 
 type Dev = NonNullable<NonNullable<Window["landrop"]>["dev"]>;
 
 /**
- * Records the window as an MP4 from its own pictures, five a second, until stopped or a minute is up. The host app
+ * Records the window as an MP4 from its own pictures, ten a second, until stopped or half a minute is up. The host app
  * takes each picture, so no screen-recording permission is needed. Undefined if no picture came.
  */
 function recordWindow(dev: Dev, onSeconds: (seconds: number) => void) {
@@ -26,7 +33,8 @@ function recordWindow(dev: Dev, onSeconds: (seconds: number) => void) {
     let recorder: MediaRecorder | undefined;
     let track: CanvasCaptureMediaStreamTrack | undefined;
     const started = Date.now();
-    while (!stopped && Date.now() - started < RECORD_SECONDS * 1000) {
+    let bytes = 0;
+    while (!stopped && Date.now() - started < RECORD_SECONDS * 1000 && bytes < RECORD_MAX_BYTES) {
       const at = Date.now();
       const jpeg = await dev.frame().catch(() => undefined);
       const bitmap = jpeg && (await createImageBitmap(new Blob([jpeg as BlobPart], { type: "image/jpeg" })).catch(() => undefined));
@@ -37,16 +45,28 @@ function recordWindow(dev: Dev, onSeconds: (seconds: number) => void) {
           canvas.height = Math.max(2, bitmap.height & ~1);
           const stream = canvas.captureStream(0);
           track = stream.getVideoTracks()[0] as CanvasCaptureMediaStreamTrack;
-          recorder = new MediaRecorder(stream, { mimeType: VIDEO_TYPE, videoBitsPerSecond: 200_000 });
-          recorder.ondataavailable = (e) => void (e.data.size && parts.push(e.data));
+          recorder = new MediaRecorder(stream, { mimeType: VIDEO_TYPE, videoBitsPerSecond: RECORD_BITS });
+          recorder.ondataavailable = (e) => {
+            if (!e.data.size) return;
+            parts.push(e.data);
+            bytes += e.data.size;
+          };
           recorder.start(1000);
         }
-        canvas.getContext("2d")?.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+        // A window resized meanwhile keeps its shape, centred, rather than being stretched to the first size.
+        const g = canvas.getContext("2d");
+        const fit = Math.min(canvas.width / bitmap.width, canvas.height / bitmap.height);
+        const w = bitmap.width * fit;
+        const h = bitmap.height * fit;
+        if (g) {
+          if (w < canvas.width || h < canvas.height) g.clearRect(0, 0, canvas.width, canvas.height);
+          g.drawImage(bitmap, (canvas.width - w) / 2, (canvas.height - h) / 2, w, h);
+        }
         bitmap.close();
         track?.requestFrame();
       }
       onSeconds(Math.floor((Date.now() - started) / 1000));
-      await new Promise((next) => setTimeout(next, Math.max(0, 200 - (Date.now() - at))));
+      await new Promise((next) => setTimeout(next, Math.max(0, FRAME_MS - (Date.now() - at))));
     }
     if (!recorder) return undefined;
     const ended = new Promise((end) => (recorder.onstop = end));
@@ -1020,7 +1040,7 @@ function IssueEditor({
         <Group>Screen recording</Group>
         {video ? <VideoRow name={video} onRemove={() => setVideo(undefined)} /> : canRecord() && <AddRow icon={<VideoIcon size={20} />} onClick={() => void recordAgain()}>Record the window</AddRow>}
         <p className="px-2 pt-1.5 text-[12px] leading-[17px] text-muted">
-          {video ? "To record again, remove this one first." : "Records only LANDrop's window, up to a minute, without sound. These screens step aside while it records; press Stop when you're done."}
+          {video ? "To record again, remove this one first." : "Records only LANDrop's window, up to half a minute, without sound. These screens step aside while it records; press Stop when you're done."}
         </p>
       </div>
       {viewing && <ShotViewer name={viewing} onClose={() => setViewing(undefined)} />}
