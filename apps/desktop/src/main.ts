@@ -175,6 +175,11 @@ async function start() {
     dir: join(app.getPath("userData"), "devmode"),
     machine: { version: app.getVersion(), device: MAC ? `Mac ${machineModel() ?? ""}`.trim() : "Windows PC", system: systemLine() },
     onState: (state) => chatWindow?.webContents.send("dev:state", state),
+    // The name this computer goes by in LANDrop, as its own server tells every device.
+    nameNow: async () => {
+      const health = (await fetch(`http://127.0.0.1:${PORT}${routes.health}`, { signal: AbortSignal.timeout(3_000) }).then((r) => r.json())) as { name?: unknown };
+      return typeof health.name === "string" && health.name.trim() ? health.name.trim().slice(0, 80) : undefined;
+    },
   });
   if (settings.devMode) dev.start();
   // What waits is tried again now and then, besides on every save and whenever the network comes back.

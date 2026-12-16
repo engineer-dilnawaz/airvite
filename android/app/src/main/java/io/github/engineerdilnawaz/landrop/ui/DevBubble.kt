@@ -226,9 +226,13 @@ private fun IssuesPanel(screen: String?, onDismiss: () -> Unit) {
             // The filters stay above the list as it scrolls; the last ones picked are kept while the app is open.
             var status by remember { mutableStateOf(keptStatus) }
             var time by remember { mutableStateOf(keptWhen) }
+            var from by remember { mutableStateOf(keptFrom) }
+            val devices = remember(issues, mine) { issues.map { deviceOf(it, mine.any { m -> m.id == it.id }) }.distinct().sorted() }
             val zone = remember { java.time.ZoneId.systemDefault() }
             val today = remember(issues) { java.time.LocalDate.now(zone) }
-            val inTime = remember(issues, time, today) { issues.filter { time.has(it.at, today, zone) } }
+            val inTime = remember(issues, mine, time, today, from) {
+                issues.filter { time.has(it.at, today, zone) && (from == null || deviceOf(it, mine.any { m -> m.id == it.id }) == from) }
+            }
             val counts = remember(inTime) { inTime.groupingBy { statusOf(it) }.eachCount() }
             val days = remember(inTime, status, today) { issueDays(inTime.filter { status == IssueStatus.All || statusOf(it) == status }, today, zone) }
             Row(
@@ -243,11 +247,19 @@ private fun IssuesPanel(screen: String?, onDismiss: () -> Unit) {
             ) {
                 for (w in IssueWhen.entries) FilterChip(w.chip, time == w) { time = w; keptWhen = w }
             }
+            // Which device wrote it, once there's more than one: the developer's way to look at one phone or laptop.
+            if (devices.size > 1 || from != null) Row(
+                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                FilterChip("Every device", from == null) { from = null; keptFrom = null }
+                for (d in devices) FilterChip(d, from == d) { from = d; keptFrom = d }
+            }
             if (days.isEmpty()) {
                 Column(Modifier.weight(1f).fillMaxWidth().padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
                     Text(status.none + time.none, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = colors.foreground, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-                    if (status != IssueStatus.All || time != IssueWhen.Any) TextAction("Show all", Modifier.padding(top = 4.dp)) {
-                        status = IssueStatus.All; time = IssueWhen.Any; keptStatus = status; keptWhen = time
+                    if (status != IssueStatus.All || time != IssueWhen.Any || from != null) TextAction("Show all", Modifier.padding(top = 4.dp)) {
+                        status = IssueStatus.All; time = IssueWhen.Any; from = null; keptStatus = status; keptWhen = time; keptFrom = null
                     }
                 }
             } else {
@@ -288,8 +300,11 @@ private fun FixLine(issue: DevIssue) {
 /** Which phone wrote it and when, in a line. */
 private fun byline(issue: DevIssue, own: Boolean): String {
     val day = java.text.SimpleDateFormat("d MMM, h:mm a", java.util.Locale.US).format(java.util.Date(issue.at))
-    return "${if (own) "This phone" else issue.device ?: "Another phone"} · $day"
+    return "${deviceOf(issue, own)} · $day"
 }
+
+/** The device that wrote it: its LANDrop name, or its model for issues sent before names went with them. */
+private fun deviceOf(issue: DevIssue, own: Boolean) = if (own) "This phone" else issue.device ?: "Another device"
 
 /** One issue in the list: its title first, one pill for where it stands, then who and when, the fix, two points and the pictures. */
 @Composable
@@ -300,7 +315,7 @@ private fun IssueCard(issue: DevIssue, uploading: Boolean, own: Boolean, modifie
             StatusPill(issue, uploading)
         }
         val time = java.text.SimpleDateFormat("h:mm a", java.util.Locale.US).format(java.util.Date(issue.at))
-        Text("${if (own) "This phone" else issue.device ?: "Another phone"} · $time", Modifier.padding(top = 4.dp), fontSize = 12.5.sp, color = colors.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text("${deviceOf(issue, own)} · $time", Modifier.padding(top = 4.dp), fontSize = 12.5.sp, color = colors.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
         // The fix in one line, led by how it was marked, e.g. "Fixed · v0.2.19 — reconnects after a hotspot switch".
         val label = fixLabel(issue.status, issue.fixedIn)
         val note = issue.fixNote?.takeIf { it.isNotBlank() }
@@ -362,6 +377,7 @@ private fun CountChip(text: String, count: Int, selected: Boolean, onClick: () -
 /** The status filter's last pick and the date filter's, kept while the app is open. */
 private var keptStatus = IssueStatus.Open
 private var keptWhen = IssueWhen.Any
+private var keptFrom: String? = null
 
 /** Where an issue stands for the filters. Unmarked, or marked something this version doesn't know, is open. */
 internal enum class IssueStatus(val chip: String, val none: String) {

@@ -46,6 +46,8 @@ export interface DevMachine {
   device: string;
   /** For example "macOS 15.2 (Apple silicon)". */
   system: string;
+  /** This computer's LANDrop name, so the developer can tell whose issue it is and filter by it. */
+  name?: string;
 }
 
 /**
@@ -84,13 +86,13 @@ export function folderFor(issue: Pick<DevIssue, "id" | "title" | "at">): string 
 export function issueFiles(issue: DevIssue, machine: DevMachine, log: string, shots: Buffer[], video?: Buffer): Record<string, string> {
   const b64 = (text: string) => Buffer.from(text, "utf8").toString("base64");
   // The Android app reads issue.json back; its "android" field is the system line on a laptop.
-  const about = { id: issue.id, title: issue.title, points: issue.points, shots: shots.length, at: issue.at, device: machine.device, android: machine.system, version: machine.version, video: video ? 1 : 0 };
+  const about = { id: issue.id, title: issue.title, points: issue.points, shots: shots.length, at: issue.at, device: machine.device, android: machine.system, version: machine.version, video: video ? 1 : 0, ...(machine.name && { name: machine.name }) };
   const stamp = new Date(issue.at).toLocaleString("en-US", { day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit" });
   const md = [
     `# ${issue.title}`,
     "",
     "**Status:** to discuss  ",
-    `${stamp} · LANDrop ${machine.version} · ${machine.device} · ${machine.system}`,
+    `${stamp} · LANDrop ${machine.version} · ${machine.name ? `${machine.name} · ` : ""}${machine.device} · ${machine.system}`,
     "",
     ...issue.points.map((p) => `- ${p}`),
     "",
@@ -156,9 +158,12 @@ export function devMode({
   onState,
   post = postToWebsite,
   readStatus = readFromWebsite,
+  nameNow = async () => undefined,
 }: {
   dir: string;
   machine: DevMachine;
+  /** This computer's LANDrop name as it is now: it can be changed any time. */
+  nameNow?: () => Promise<string | undefined>;
   onState: (state: DevState) => void;
   post?: Post;
   readStatus?: ReadStatus;
@@ -216,6 +221,8 @@ export function devMode({
       return;
     }
     busy = (async () => {
+      const name = await nameNow().catch(() => undefined);
+      const by = name ? { ...machine, name } : machine;
       for (const issue of issues.filter((i) => !i.uploaded)) {
         if (!on) return;
         uploading = issue.id;
@@ -226,7 +233,7 @@ export function devMode({
           const shots = issue.shots.filter((s) => existsSync(shotPath(s))).map((s) => readFileSync(shotPath(s)));
           const text = existsSync(logOf(issue.id)) ? readFileSync(logOf(issue.id), "utf8") : "";
           const video = issue.video && existsSync(shotPath(issue.video)) ? readFileSync(shotPath(issue.video)) : undefined;
-          said = await post({ folder, message: `${issue.folder ? "Updated" : "New"} issue: ${issue.title}`.slice(0, 200), files: issueFiles(issue, machine, text, shots, video) });
+          said = await post({ folder, message: `${issue.folder ? "Updated" : "New"} issue: ${issue.title}`.slice(0, 200), files: issueFiles(issue, by, text, shots, video) });
         } catch (err) {
           said = `Couldn't send it: ${err instanceof Error ? err.message : String(err)}`;
         }

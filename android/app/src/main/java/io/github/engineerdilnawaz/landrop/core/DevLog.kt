@@ -90,6 +90,8 @@ private data class DevIssueFile(
     val id: String, val title: String, val points: List<String>, val shots: Int, val at: Long, val device: String, val android: String, val version: String,
     /** The screen recording's size in bytes, 0 when there's none. */
     val video: Long = 0,
+    /** The device's LANDrop name, for telling whose issue it is; `device` is its model. */
+    val name: String? = null,
 )
 
 /**
@@ -99,6 +101,8 @@ private data class DevIssueFile(
  * and the files on the phone are deleted; what's in GitHub stays.
  */
 object DevLog {
+    /** This phone's LANDrop name, set by the app: each issue carries it, so the developer can filter by device. */
+    var name: () -> String? = { null }
     private lateinit var dir: File
     private var logcat: Process? = null
     private var watcher: ConnectivityManager.NetworkCallback? = null
@@ -334,13 +338,14 @@ object DevLog {
         val about = DevIssueFile(
             issue.id, issue.title, issue.points, shots.size, issue.at, "${Build.MANUFACTURER} ${Build.MODEL}", Build.VERSION.RELEASE, BuildConfig.VERSION_NAME,
             video = recording?.length() ?: 0,
+            name = runCatching { name() }.getOrNull()?.takeIf { it.isNotBlank() },
         )
         val stamp = java.text.SimpleDateFormat("d MMM yyyy, h:mm a", java.util.Locale.US).format(java.util.Date(issue.at))
         val md = buildString {
             appendLine("# ${issue.title}")
             appendLine()
             appendLine("**Status:** to discuss  ")
-            appendLine("$stamp · LANDrop ${BuildConfig.VERSION_NAME} · ${Build.MANUFACTURER} ${Build.MODEL} · Android ${Build.VERSION.RELEASE}")
+            appendLine("$stamp · LANDrop ${BuildConfig.VERSION_NAME} · ${listOfNotNull(about.name, "${Build.MANUFACTURER} ${Build.MODEL}").joinToString(" · ")} · Android ${Build.VERSION.RELEASE}")
             appendLine()
             issue.points.forEach { appendLine("- $it") }
             appendLine()
@@ -375,7 +380,7 @@ object DevLog {
                 // Added by the owner once it's looked at; read one by one, so an odd value only loses itself.
                 fun text(key: String) = (item[key] as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull?.takeIf { it.isNotBlank() }
                 DevIssue(
-                    f.id, f.title, f.points, (1..f.shots).map { "$REMOTE$folder/shot-$it.jpg" }, f.at, uploaded = true, folder = folder, device = f.device,
+                    f.id, f.title, f.points, (1..f.shots).map { "$REMOTE$folder/shot-$it.jpg" }, f.at, uploaded = true, folder = folder, device = f.name ?: f.device,
                     status = text("status"), fixedIn = text("fixedIn"), fixNote = text("fixNote"),
                     video = if (f.video > 0) "$REMOTE$folder/video-1.mp4" else null,
                 )

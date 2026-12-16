@@ -140,6 +140,16 @@ describe("the queue of issues", () => {
     expect(dev.state().issues).toHaveLength(1);
   });
 
+  it("names the computer in each issue by its LANDrop name, so the developer can filter issues by device", async () => {
+    const bodies: Parameters<Post>[0][] = [];
+    const dir = join(mkdtempSync(join(tmpdir(), "landrop-dev-")), "devmode");
+    const dev = devMode({ dir, machine, post: async (b) => void bodies.push(b), readStatus: async () => ({}), onState: () => {}, nameNow: async () => "Waseem's MacBook Pro" });
+    dev.start();
+    dev.write({ title: "x", points: [], shots: [] });
+    await dev.settle();
+    expect(JSON.parse(decode(bodies[0]!.files["issue.json"]!))).toMatchObject({ name: "Waseem's MacBook Pro", device: machine.device });
+  });
+
   it("writes the same crash down once a run, not once per repeat", async () => {
     const { dev } = setup(async () => undefined);
     dev.start();
