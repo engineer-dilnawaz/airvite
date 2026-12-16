@@ -40,6 +40,7 @@ import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import io.github.engineerdilnawaz.landrop.core.storedOlderThan
 import io.github.engineerdilnawaz.landrop.core.Message
 import io.github.engineerdilnawaz.landrop.core.Node
 import androidx.compose.animation.core.animateFloatAsState
@@ -252,6 +253,17 @@ fun ChatsSettingsPage(node: Node) {
             node.save {
                 store.setSetting("lounge_clean", days)
                 days.toInt().takeIf { it > 0 }?.let { lounge.clean(System.currentTimeMillis() - it * 86_400_000L) }
+            }
+        }
+    }
+
+    // Auto-clean for chats: files older than this go from this phone; the messages stay and say so.
+    val files = query(node, "0") { node.store.setting("files_clean") ?: "0" }
+    CardSection("Remove old files", "Photos, videos and files in your chats go from this phone after this long. The messages stay, and the laptops in your chats keep their copies.") {
+        Segmented(listOf("0" to "Never", "30" to "30 days", "90" to "90 days", "180" to "180 days"), files, Modifier.fillMaxWidth()) { days ->
+            node.save {
+                store.setSetting("files_clean", days)
+                days.toInt().takeIf { it > 0 }?.let { store.removeFiles(store.storedOlderThan(it)) }
             }
         }
     }

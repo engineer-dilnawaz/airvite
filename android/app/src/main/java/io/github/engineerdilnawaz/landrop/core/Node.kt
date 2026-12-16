@@ -197,11 +197,13 @@ class Node(private val context: Context, private val notify: Notifier) {
         scope.launch(Dispatchers.IO) { store.changes.debounce(3_000).collect { if (store.setting("restore_offer") != "pending") Backup.write(context, store) } }
         // This phone's own Lounge files are offered once they're copied in.
         paired.onLoungeFile = { lounge.offer(it) }
-        // Auto-clean: the Lounge keeps only as many days as it's set to, checked now and every hour.
+        // Auto-clean: the Lounge keeps only as many days as it's set to, and chats' files too, checked now and every hour.
         scope.launch {
             while (true) {
                 val days = store.setting("lounge_clean")?.toIntOrNull() ?: 0
                 if (days > 0) lounge.clean(System.currentTimeMillis() - days * 86_400_000L)
+                val fileDays = store.setting("files_clean")?.toIntOrNull() ?: 0
+                if (fileDays > 0) runCatching { withContext(Dispatchers.IO) { store.removeFiles(store.storedOlderThan(fileDays)) } }
                 kotlinx.coroutines.delay(3_600_000)
             }
         }
