@@ -57,6 +57,8 @@ import {
   type KnownDevice,
   type LoungeMessage,
   LoungeMessagesSchema,
+  LoungeSeenSchema,
+  type LoungeSeen,
   LOUNGE_CATCH_UP_MS,
   type Message,
   type NetworkDevice,
@@ -1162,10 +1164,34 @@ export async function buildApp({
    * LANDrops that can't be reached back follow the Lounge here instead: each is sent what this one learns. Files'
    * cards only to those that said they know them.
    */
-  const loungeFollowers = new Set<{ files: boolean; send: (m: LoungeMessage) => void }>();
+  const loungeFollowers = new Set<{ files: boolean; seen: boolean; send: (m: LoungeMessage) => void; sendSeen: (s: LoungeSeen) => void }>();
   /** A Lounge message learned here, to everyone following this LANDrop. */
   function toFollowers(m: LoungeMessage) {
     for (const f of loungeFollowers) if (f.files || !m.file) f.send(m);
+  }
+  /**
+   * Who has seen Lounge messages, to every other LANDrop found here and every one following this one that asked for
+   * it: the sender's LANDrop keeps it, the rest ignore it. Lounge only; a private chat is never said to be seen here.
+   */
+  function seenToLounge(seen: LoungeSeen["seen"]) {
+    if (!seen.length) return;
+    for (const f of loungeFollowers) if (f.seen) f.sendSeen({ seen });
+    const body = JSON.stringify({ seen });
+    for (const d of loungePeers()) {
+      void fetch(d.url + routes.loungeSeen, { method: "POST", headers: { "content-type": "application/json" }, body, signal: AbortSignal.timeout(5000) }).catch(() => {});
+    }
+  }
+  /**
+   * A device here read the Lounge up to `upTo`: the other LANDrops' messages it hadn't been said to have seen are said
+   * now, in one note, as said by this LANDrop for its own windows (as they speak in the Lounge) and by name for a guest.
+   */
+  function seenByDevice(device: Device, upTo: number) {
+    const ids = store.loungeSeenToTell(device.id, upTo);
+    if (!ids.length) return;
+    const viewerId = store.hostDevices().has(device.id) ? loungeId() : device.id;
+    if (!viewerId) return;
+    const at = Date.now();
+    seenToLounge(ids.map((messageId) => ({ messageId, viewerId, viewerName: device.name, at })));
   }
   /**
    * Something said in the Lounge here goes to every other LANDrop found on this Wi-Fi, which keeps its own copy: words,
@@ -1211,12 +1237,26 @@ export async function buildApp({
     fromLounge(parse(LoungeMessagesSchema, request.body).messages);
     return reply.code(204).send();
   });
-  // A LANDrop that can't be reached back follows the Lounge here: everything this one learns, as it happens.
-  app.get<{ Querystring: { files?: string } }>(routes.loungeLive, async (request, reply) => {
+  // Who saw which Lounge messages, from the LANDrop they saw them on: kept for those said here, and passed on to whoever
+  // follows this LANDrop (they may not have been told themselves). Open to anyone on the Wi-Fi, as the Lounge is.
+  app.post(routes.loungeSeen, async (request, reply) => {
+    const { seen } = parse(LoungeSeenSchema, request.body);
+    store.loungeSeen(seen, loungeId());
+    for (const f of loungeFollowers) if (f.seen) f.sendSeen({ seen });
+    return reply.code(204).send();
+  });
+  // A LANDrop that can't be reached back follows the Lounge here: everything this one learns, as it happens. Who saw
+  // what only for one that asks (?seen=1): an older one would take it for a message.
+  app.get<{ Querystring: { files?: string; seen?: string } }>(routes.loungeLive, async (request, reply) => {
     reply.hijack();
     reply.raw.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive" });
     reply.raw.write(": following\n\n");
-    const send = { files: !!request.query.files, send: (m: LoungeMessage) => reply.raw.write(`data: ${JSON.stringify(m)}\n\n`) };
+    const send = {
+      files: !!request.query.files,
+      seen: !!request.query.seen,
+      send: (m: LoungeMessage) => reply.raw.write(`data: ${JSON.stringify(m)}\n\n`),
+      sendSeen: (s: LoungeSeen) => reply.raw.write(`event: seen\ndata: ${JSON.stringify(s)}\n\n`),
+    };
     loungeFollowers.add(send);
     // A quiet Lounge still says something now and then, so a connection nothing passes through isn't dropped.
     const beat = setInterval(() => reply.raw.write(": still here\n\n"), 25_000);
@@ -1366,6 +1406,8 @@ export async function buildApp({
     // Everyone in the chat updates their ticks, including this device's other tabs.
     if (read) broadcast({ type: "chat:read", read }, read.chatId);
     if (read) relay?.readByGuest(read);
+    // In the Lounge, the other LANDrops whose messages it now read hear who saw them.
+    if (read && read.chatId === GROUP_CHAT_ID) seenByDevice(device, read.upTo);
     return reply.code(204).send();
   });
 

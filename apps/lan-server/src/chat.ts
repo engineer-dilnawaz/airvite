@@ -8,6 +8,7 @@ import { pipeline } from "node:stream/promises";
 import {
   MINE_CHAT_ID,
   GROUP_CHAT_ID,
+  LOUNGE_CATCH_UP_MS,
   LOUNGE_FILE_DEFAULT_MS,
   LOUNGE_FILE_MAX_MS,
   routes,
@@ -29,6 +30,7 @@ import {
   type Group,
   type KnownDevice,
   type LoungeMessage,
+  type LoungeSeen,
   type Message,
   type MessageInfo,
   type SharedClip,
@@ -72,6 +74,15 @@ function setUpSchema(db: DatabaseSync): void {
   if (!notificationColumns.includes("count")) db.exec("ALTER TABLE notifications ADD COLUMN count INTEGER");
   // Lounge messages a device deleted: for it alone, since the Lounge belongs to no one.
   db.exec("CREATE TABLE IF NOT EXISTS message_hides (device_id TEXT NOT NULL, message_id TEXT NOT NULL, PRIMARY KEY (device_id, message_id))");
+  // Who on other LANDrops had a Lounge message said here on screen, and when first: for its sender's Message info.
+  db.exec("CREATE TABLE IF NOT EXISTS lounge_seen (message_id TEXT NOT NULL, viewer_id TEXT NOT NULL, viewer_name TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (message_id, viewer_id))");
+  // Which other LANDrops' Lounge messages each device here was already said to have seen, so it's said once.
+  db.exec("CREATE TABLE IF NOT EXISTS lounge_seen_told (message_id TEXT NOT NULL, device_id TEXT NOT NULL, PRIMARY KEY (message_id, device_id))");
+  // However a Lounge message goes (deleted, auto-cleaned), who saw it goes with it.
+  db.exec(`CREATE TRIGGER IF NOT EXISTS lounge_seen_cleanup AFTER DELETE ON messages BEGIN
+    DELETE FROM lounge_seen WHERE message_id = old.id;
+    DELETE FROM lounge_seen_told WHERE message_id = old.id;
+  END`);
 }
 
 /** What went wrong with the database file, if it's something outside LANDrop that it can recover from. */
@@ -809,7 +820,12 @@ export class ChatStore {
     const copies = this.db
       .prepare("SELECT device_id AS deviceId, COUNT(*) AS count, MAX(at) AS last FROM message_copies WHERE message_id = ? GROUP BY device_id")
       .all(id) as unknown as NonNullable<MessageInfo["copies"]>;
-    return { reads, copies };
+    if (message.chatId !== GROUP_CHAT_ID) return { reads, copies };
+    // The Wi-Fi Lounge: who on other LANDrops has seen it.
+    const seen = this.db
+      .prepare("SELECT viewer_id AS id, viewer_name AS name, at FROM lounge_seen WHERE message_id = ? ORDER BY at")
+      .all(id) as unknown as NonNullable<MessageInfo["seen"]>;
+    return { reads, copies, seen };
   }
 
   /**
@@ -1053,6 +1069,49 @@ export class ChatStore {
     const message = this.get(id);
     if (!message || message.chatId !== GROUP_CHAT_ID) throw new HttpError(404, "Message not found");
     this.db.prepare("INSERT INTO message_hides (device_id, message_id) VALUES (?, ?) ON CONFLICT DO NOTHING").run(deviceId, id);
+  }
+
+  /**
+   * Another LANDrop says who there has seen Lounge messages. Kept only for one said by a device on this computer, and
+   * never in a private chat. A viewer claiming to be this LANDrop (`self`) or a device here is refused: those read
+   * here, and their reads are their own to tell. Returns the senders of the messages it kept a note for.
+   */
+  loungeSeen(notes: LoungeSeen["seen"], self: string): Set<string> {
+    const senders = new Set<string>();
+    const now = this.clock();
+    for (const n of notes) {
+      const message = this.get(n.messageId);
+      if (!message || message.chatId !== GROUP_CHAT_ID || message.deleted || !message.senderId || !this.hasDevice(message.senderId)) continue;
+      if (n.viewerId === self || this.hasDevice(n.viewerId)) continue;
+      // The first time stays; a later name is how they're called now. Never in the future, whatever their clock says.
+      const added = this.db
+        .prepare(
+          `INSERT INTO lounge_seen (message_id, viewer_id, viewer_name, at) VALUES (?, ?, ?, ?)
+           ON CONFLICT (message_id, viewer_id) DO UPDATE SET viewer_name = excluded.viewer_name`,
+        )
+        .run(n.messageId, n.viewerId, n.viewerName, Math.max(Math.min(n.at, now), message.createdAt));
+      if (added.changes) senders.add(message.senderId);
+    }
+    return senders;
+  }
+
+  /**
+   * The other LANDrops' Lounge messages a device here has now read (up to `upTo`) and hasn't yet been said to have
+   * seen: each is noted as said, so a device says it once. The newest 200 of the last week.
+   */
+  loungeSeenToTell(deviceId: string, upTo: number): string[] {
+    const rows = this.db
+      .prepare(
+        `SELECT id FROM messages WHERE chat_id = ? AND deleted IS NULL AND created_at <= ? AND created_at > ?
+           AND sender_id IS NOT NULL AND sender_id NOT IN (SELECT id FROM devices)
+           AND id NOT IN (SELECT message_id FROM message_hides WHERE device_id = ?)
+           AND id NOT IN (SELECT message_id FROM lounge_seen_told WHERE device_id = ?)
+         ORDER BY created_at DESC LIMIT 200`,
+      )
+      .all(GROUP_CHAT_ID, upTo, this.clock() - LOUNGE_CATCH_UP_MS, deviceId, deviceId) as { id: string }[];
+    const told = this.db.prepare("INSERT INTO lounge_seen_told (message_id, device_id) VALUES (?, ?) ON CONFLICT DO NOTHING");
+    for (const r of rows) told.run(r.id, deviceId);
+    return rows.map((r) => r.id);
   }
 
   /** Whether a message is in the Wi-Fi Lounge, where deleting is for the one deleting only. */

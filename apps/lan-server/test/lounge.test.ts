@@ -1,5 +1,5 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { GROUP_CHAT_ID, MAX_ATTACHMENT_BYTES, MINE_CHAT_ID, routes, type LoungeMessage, type Message } from "@landrop/protocol";
+import { GROUP_CHAT_ID, MAX_ATTACHMENT_BYTES, MINE_CHAT_ID, routes, type LoungeMessage, type Message, type MessageInfo } from "@landrop/protocol";
 import { afterEach, describe, expect, it } from "vitest";
 import { fakeDiscovery } from "../src/discovery.js";
 import { laptop, type Laptop } from "./peers.js";
@@ -208,5 +208,80 @@ describe("files in the Wi-Fi Lounge", () => {
     expect((await john.window.api("POST", routes.loungeWant(sent.id))).status).toBe(204);
     await john.window.waitFor("message:updated", (e) => e.message.id === sent.id && e.message.attachment?.status === "ready");
     expect((await bytesOf(john, sent.id)).equals(bytes)).toBe(true);
+  });
+});
+
+// "Who viewed my message": in the Lounge, which anyone on the Wi-Fi can read, its sender sees who on the other LANDrops
+// had it on screen, and when. Only ever the Lounge: nothing here may say who saw a private message.
+describe("who has seen a Lounge message", () => {
+  const info = async (l: Laptop, id: string) => (await (await l.window.api("GET", routes.messageInfo(id))).json()) as MessageInfo;
+  const seenNote = (messageId: string, viewerId: string, viewerName: string) => ({ seen: [{ messageId, viewerId, viewerName, at: Date.now() }] });
+  const postSeen = (l: Laptop, body: unknown) =>
+    fetch(l.base + routes.loungeSeen, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+
+  // Reading the Lounge on one laptop is what tells the sender's laptop: nobody has to do anything more.
+  it("shows the sender who on another LANDrop read it, and when", async () => {
+    const bus = fakeDiscovery.bus();
+    const me = await onWifi(bus, "Sayyam's Mac");
+    const john = await onWifi(bus, "John's MacBook");
+    const sent = await say(me, "Anyone for coffee?");
+    const arrived = await john.window.waitFor("message:created", (e) => e.message.id === sent.id);
+    expect((await john.window.api("POST", routes.chatRead(GROUP_CHAT_ID), { upTo: arrived.message.createdAt })).status).toBe(204);
+    await until(async () => ((await info(me, sent.id)).seen ?? []).length > 0);
+    const [seen] = (await info(me, sent.id)).seen!;
+    // His laptop's own window speaks as his LANDrop, so it's that he's known by, as in the Lounge itself.
+    expect(seen).toMatchObject({ id: john.id, name: "John's MacBook" });
+    expect(seen!.at).toBeGreaterThanOrEqual(sent.createdAt);
+    expect(seen!.at).toBeLessThanOrEqual(Date.now());
+    // Only its sender sees who: to anyone else it's just the message.
+    expect((await info(john, sent.id)).seen).toBeUndefined();
+  });
+
+  // Each device says it once, not every time it opens the Lounge, so a busy Lounge doesn't flood the Wi-Fi.
+  it("says each message was seen once per device", async () => {
+    const bus = fakeDiscovery.bus();
+    const me = await onWifi(bus, "Sayyam's Mac");
+    const john = await onWifi(bus, "John's MacBook");
+    const sent = await say(me, "Once is enough");
+    const arrived = await john.window.waitFor("message:created", (e) => e.message.id === sent.id);
+    await john.window.api("POST", routes.chatRead(GROUP_CHAT_ID), { upTo: arrived.message.createdAt });
+    await until(async () => ((await info(me, sent.id)).seen ?? []).length > 0);
+    const first = (await info(me, sent.id)).seen![0]!.at;
+    // Read further later (something newer came): this one isn't said again, so its time stays the first.
+    await new Promise((r) => setTimeout(r, 20));
+    await say(me, "Something newer");
+    await john.window.api("POST", routes.chatRead(GROUP_CHAT_ID), { upTo: Date.now() });
+    await new Promise((r) => setTimeout(r, 200));
+    expect((await info(me, sent.id)).seen).toEqual([expect.objectContaining({ at: first })]);
+  });
+
+  // Anyone on the Wi-Fi can post a note, so it must never reach a private chat's message, nor speak for a device here.
+  it("ignores notes about private messages and notes claiming to be from here", async () => {
+    const bus = fakeDiscovery.bus();
+    const me = await onWifi(bus, "Sayyam's Mac");
+    const res = await me.window.api("POST", routes.messages, { chatId: MINE_CHAT_ID, text: "Note to self" });
+    const secret = (await res.json()) as Message;
+    expect((await postSeen(me, seenNote(secret.id, randomUUID(), "Snoop"))).status).toBe(204);
+    expect((await info(me, secret.id)).seen).toBeUndefined();
+    const sent = await say(me, "Public words");
+    await postSeen(me, seenNote(sent.id, me.id, "Not really me"));
+    await postSeen(me, seenNote(sent.id, me.window.self, "Not really my window"));
+    expect((await info(me, sent.id)).seen).toEqual([]);
+  });
+
+  // A phone following this laptop (it can't always be reached back) learns who saw its messages through it, but only
+  // when it asked: an older phone would take the note for a message.
+  it("passes notes on to followers that asked for them", async () => {
+    const bus = fakeDiscovery.bus();
+    const me = await onWifi(bus, "Sayyam's Mac");
+    const ctrl = new AbortController();
+    const res = await fetch(me.base + routes.loungeLive + "?files=1&seen=1", { signal: ctrl.signal });
+    const reader = res.body!.getReader();
+    const note = seenNote(randomUUID(), randomUUID(), "Ana's phone");
+    await postSeen(me, note);
+    let text = "";
+    for (const end = Date.now() + 4000; !text.includes("event: seen") && Date.now() < end; ) text += new TextDecoder().decode((await reader.read()).value);
+    ctrl.abort();
+    expect(text).toContain(`event: seen\ndata: ${JSON.stringify(note)}`);
   });
 });

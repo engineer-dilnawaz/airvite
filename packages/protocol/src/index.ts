@@ -488,6 +488,25 @@ export const LoungeMessageSchema = z.object({
 export type LoungeMessage = z.infer<typeof LoungeMessageSchema>;
 /** Lounge messages said on the LANDrop sending them, or kept there (a catch-up answer). */
 export const LoungeMessagesSchema = z.object({ messages: z.array(LoungeMessageSchema).max(200) });
+/**
+ * Who has seen a Wi-Fi Lounge message: a LANDrop whose person had it on screen tells the others, and the sender's
+ * LANDrop keeps who and when for its Message info. Only ever for the Lounge, which anyone on the Wi-Fi can read; never
+ * for a private chat. Not signed, like the Lounge itself: a viewer's name is only what it says it is. A LANDrop from
+ * before this doesn't have routes.loungeSeen, and nothing else changes for it.
+ */
+export const LoungeSeenSchema = z.object({
+  seen: z
+    .array(
+      z.object({
+        messageId: z.string().uuid(),
+        viewerId: z.string().min(1).max(64),
+        viewerName: z.string().trim().min(1).max(MAX_DEVICE_NAME_LENGTH),
+        at: z.number().int().positive(),
+      }),
+    )
+    .max(200),
+});
+export type LoungeSeen = z.infer<typeof LoungeSeenSchema>;
 /** How far back a LANDrop catches up on the Lounge when it finds another. */
 export const LOUNGE_CATCH_UP_MS = 7 * 86_400_000;
 /** How long a file shared in the Lounge stays offered unless its sender picks otherwise, and the longest they can. */
@@ -582,6 +601,11 @@ export interface MessageInfo {
    * read, or the chat with yourself.
    */
   copies?: { deviceId: string; count: number; last: number }[];
+  /**
+   * The Wi-Fi Lounge: who on other LANDrops had it on screen, and when first. Only for its sender; anyone on this
+   * LANDrop who read it is in `reads`.
+   */
+  seen?: { id: string; name: string; at: number }[];
 }
 
 // ---------- Messages ----------
@@ -1222,6 +1246,11 @@ export const routes = {
   loungeStop: (id: string) => `${API_PREFIX}/lounge/files/${id}/stop`,
   /** Its sender shares a Lounge file again, after stopping or once it ended: { expiresAt? }, a day by default. */
   loungeShare: (id: string) => `${API_PREFIX}/lounge/files/${id}/share`,
+  /**
+   * Who has seen which Lounge messages (LoungeSeenSchema), from the LANDrop they saw them on. Following routes.loungeLive
+   * with ?seen=1 also brings these, as `event: seen`.
+   */
+  loungeSeen: `${API_PREFIX}/lounge/seen`,
   /** GET → { urls: string[] }: addresses other devices on the network can open to join. */
   join: `${API_PREFIX}/join`,
   /** GET (host machine only) → { devices, messages, files }: totals for the last 24 hours, for the anonymous usage ping. Never content. */
