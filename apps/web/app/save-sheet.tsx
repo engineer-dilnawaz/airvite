@@ -68,18 +68,21 @@ export function SaveSheet({
     setError(undefined);
     const name = choice.layout === "folder" ? folder : undefined;
     const ids = savable.map((m) => m.id);
-    if (!picker) {
-      // No choosing where: the browser's own downloads, which show their own progress.
+    // No choosing where: the browser's own downloads, which show their own progress.
+    const downloads = () => {
       if (zip) download(zipUrl(ids, name), `${name ?? "LANDrop"}.zip`);
       else savable.forEach((m, i) => setTimeout(() => download(downloadUrl(m.id), m.attachment!.name), i * 500));
       onDone(zip ? `Saving one zip to ${onIPhone() ? "Files" : "Downloads"}` : `Saving ${savable.length} files to ${onIPhone() ? "Files" : "Downloads"}`);
-      return;
-    }
+    };
+    if (!picker) return downloads();
     let target = dir;
     try {
       if (!target || !(await allowed(target))) target = await chooseDir(target);
-    } catch {
-      return; // The picker was closed: nothing to do.
+    } catch (e) {
+      // Closed without picking: nothing to do. Anything else (a browser that has the picker but refuses it): the
+      // usual downloads, rather than a Save that silently does nothing.
+      if (e instanceof DOMException && e.name === "AbortError") return;
+      return downloads();
     }
     setDir(target);
     const files: SaveFile[] = zip
@@ -193,8 +196,8 @@ type Picker = (o: { mode: "readwrite"; startIn?: FileSystemDirectoryHandle | "do
 
 /** Asks for the folder to save into, starting where the last one was; remembered for next time. */
 async function chooseDir(current?: FileSystemDirectoryHandle): Promise<FileSystemDirectoryHandle> {
-  const pick = (window as unknown as { showDirectoryPicker: Picker }).showDirectoryPicker;
-  const dir = await pick({ mode: "readwrite", startIn: current ?? "downloads" });
+  // Called on window, not taken off it: the browser refuses a detached call ("Illegal invocation"), and Save did nothing.
+  const dir = await (window as unknown as { showDirectoryPicker: Picker }).showDirectoryPicker({ mode: "readwrite", startIn: current ?? "downloads" });
   void keepDir(dir);
   return dir;
 }
