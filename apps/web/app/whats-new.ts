@@ -12,6 +12,12 @@ export const RELEASES: { version: string; features: Feature[] }[] = [
     version: "0.2.20",
     features: [
       {
+        title: "Developer mode on laptops, for testing",
+        description:
+          "As on Android: Settings → About LANDrop → Developer mode keeps the app's log, writes down crashes, and adds a floating button to report a problem point by point with a screenshot of the window. Reports go to LANDrop's public GitHub repo, so only turn it on if you're helping test.",
+        tryIt: "Turn on Developer mode in About LANDrop and click the floating button.",
+      },
+      {
         title: "See which Wi-Fi you're on",
         description:
           "Devices is titled with the Wi-Fi you're on, on the phone and the Mac, so you can tell at a glance whether a device is on the same network. Your phone's hotspot and no Wi-Fi show too.",

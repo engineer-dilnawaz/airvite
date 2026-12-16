@@ -41,6 +41,32 @@ export interface ClipboardSettings {
   autoShare: AutoShareRules;
 }
 
+/** One issue written in Developer mode, as the host app keeps it. */
+export interface DevIssue {
+  id: string;
+  title: string;
+  points: string[];
+  shots: string[];
+  at: number;
+  uploaded: boolean;
+  folder?: string;
+  status?: string;
+  fixedIn?: string;
+}
+
+export interface DevState {
+  on: boolean;
+  issues: DevIssue[];
+  uploading?: string;
+  problem?: string;
+}
+
+/** A screenshot the host app kept: its name there, and a picture to show. */
+export interface DevShot {
+  name: string;
+  url: string;
+}
+
 declare global {
   interface Window {
     /** Present only in the LANDrop app on the host computer, not in a browser. */
@@ -79,6 +105,20 @@ declare global {
       network?: {
         get(): Promise<HostNetwork | undefined>;
         onState(listener: (state: HostNetwork) => void): () => void;
+      };
+      /** Developer mode, in the host app's own window (see dev-mode.tsx); older apps don't have it. */
+      dev?: {
+        get(): Promise<DevState | undefined>;
+        set(on: boolean): Promise<DevState | undefined>;
+        capture(): Promise<DevShot | undefined>;
+        attach(bytes: Uint8Array): Promise<DevShot | undefined>;
+        shot(name: string): Promise<string | undefined>;
+        save(issue: { id?: string; title: string; points: string[]; shots: string[] }): Promise<void>;
+        discard(names: string[]): Promise<void>;
+        remove(id: string): Promise<void>;
+        retry(): Promise<void>;
+        error(error: { message: string; stack?: string }): Promise<void>;
+        onState(listener: (state: DevState) => void): () => void;
       };
       /** What the host app keeps besides the chats: its clipboard history and its cache. */
       storage?: {

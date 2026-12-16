@@ -78,6 +78,7 @@ import { BottomTabs, Rail, type Panel } from "./nav";
 import { ClipboardPanel, useAutoShare } from "./clipboard";
 import { NotificationsPanel } from "./notifications";
 import { UpdateBar, WhatsNew } from "./host-update";
+import { DevBubble } from "./dev-mode";
 import { DEFAULT_LOUNGE_NAME } from "./lounge";
 import { RenameChatSheet } from "./rename-chat";
 import { MAX_PINNED_CHATS, pinChat, unpinChat, usePins } from "./pins";
@@ -2043,6 +2044,7 @@ export default function LanDrop() {
         className="relative flex h-[var(--vvh,100svh)] flex-col bg-app select-none [-webkit-touch-callout:none] [-webkit-user-select:none]"
       >
         <UpdateBar />
+        <DevBubble />
         <ConnectionBar connection={state.connection} onRetry={() => reconnectRef.current()} />
         <NetPill />
         <VpnBar on={state.vpn && !vpnSeen} onDismiss={() => setVpnSeen(true)} />

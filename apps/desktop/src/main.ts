@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { stat, writeFile } from "node:fs/promises";
 import { homedir, networkInterfaces, release, tmpdir } from "node:os";
 import { join } from "node:path";
+import { format } from "node:util";
 import { hotspotBridges, joinUrls, vmBridge, type StorageProblem } from "@landrop/lan-server/app";
 import { helperRadio } from "@landrop/lan-server/bluetooth";
 import { startHost } from "@landrop/lan-server/host";
@@ -12,6 +13,7 @@ import { DEFAULT_LAN_PORT, routes } from "@landrop/protocol";
 import { BrowserWindow, WebContentsView, Menu, Notification, Tray, app, nativeImage, clipboard, dialog, ipcMain, powerMonitor, powerSaveBlocker, session, shell, ShareMenu, type MenuItemConstructorOptions } from "electron";
 import QRCode from "qrcode";
 import { DEFAULT_CLIPBOARD_SETTINGS, cleanSettings, clipboardHistory, type ClipboardSettings } from "./clipboard-history";
+import { devMode } from "./dev-mode";
 import { describeMessage, isNewer, releaseFrom, type Release } from "./notices";
 import { perfRecorder } from "./perf";
 import { sendFeedback, sendUsagePing, type UsagePing } from "./usage";
@@ -71,6 +73,8 @@ interface Settings {
   pendingUpdate?: { version: string; file: string; sha256?: string };
   /** Clipboard history: on or paused, how much to keep, and what to share as soon as it's copied (nothing unless chosen). */
   clipboard: ClipboardSettings;
+  /** Developer mode (see dev-mode.ts): records the log and sends issues to LANDrop's repo. Off unless turned on in Settings. */
+  devMode: boolean;
 }
 
 /** Where an update is: shown in the chat window's header and the menus. */
@@ -84,7 +88,7 @@ type UpdateState =
 const settingsFile = () => join(app.getPath("userData"), "settings.json");
 /** The installer LANDrop last updated with, kept for Get LANDrop to offer to others on the Wi-Fi. */
 const installersDir = () => join(app.getPath("userData"), "installers");
-const DEFAULT_SETTINGS: Settings = { askedAboutLogin: false, keepAwake: false, notifications: true, previews: true, usage: true, autoUpdate: true, clipboard: DEFAULT_CLIPBOARD_SETTINGS };
+const DEFAULT_SETTINGS: Settings = { askedAboutLogin: false, keepAwake: false, notifications: true, previews: true, usage: true, autoUpdate: true, clipboard: DEFAULT_CLIPBOARD_SETTINGS, devMode: false };
 let settings: Settings = { ...DEFAULT_SETTINGS };
 let availableUpdate: Release | undefined;
 let updateState: UpdateState = { phase: "idle" };
@@ -99,6 +103,21 @@ let perf: ReturnType<typeof perfRecorder> | undefined;
 /** Another computer's LANDrop, shown inside the chat window under a bar that leads back. */
 let guest: { page: WebContentsView; bar: WebContentsView } | undefined;
 let awakeBlocker: number | undefined;
+/** Developer mode; made once the app is ready, recording only while it's on. */
+let dev: ReturnType<typeof devMode> | undefined;
+
+// Everything LANDrop and its server write to the console also goes into Developer mode's log while it's on.
+for (const level of ["log", "info", "warn", "error"] as const) {
+  const original = console[level].bind(console);
+  console[level] = (...args: unknown[]) => {
+    original(...args);
+    try {
+      if (dev?.on) dev.note(`${level} ${format(...args)}`);
+    } catch {
+      // The log is never worth a crash.
+    }
+  };
+}
 
 // Settings and the chat window's storage live in "Application Support/LANDrop", not under the package's name.
 // A development build gets its own, so it doesn't share settings or the single-instance lock with the installed app.
@@ -114,6 +133,7 @@ if (process.platform === "win32") app.setAppUserModelId(app.isPackaged ? "app.la
 // Every crash is reported (while usage sharing is on), so it can be fixed without anyone writing in.
 process.on("uncaughtException", (err) => {
   console.error(err);
+  dev?.failed("Crashed", err);
   void reportCrash("main", err);
   void explainProblem("main", err, {
     message: "LANDrop hit a problem",
@@ -122,12 +142,15 @@ process.on("uncaughtException", (err) => {
 });
 process.on("unhandledRejection", (reason) => {
   console.error(reason);
+  dev?.failed("Crashed", reason);
   void reportCrash("main", reason);
 });
 app.on("render-process-gone", (_event, _contents, details) => {
+  if (details.reason !== "clean-exit") dev?.failed("Window stopped", new Error(`A window's page stopped: ${details.reason} (exit code ${details.exitCode})`));
   if (details.reason !== "clean-exit") void reportCrash("renderer", new Error(`A window's page stopped: ${details.reason} (exit code ${details.exitCode})`), details.reason);
 });
 app.on("child-process-gone", (_event, details) => {
+  if (details.reason !== "clean-exit") dev?.failed("Crashed", new Error(`${details.name ?? details.type} stopped: ${details.reason} (exit code ${details.exitCode})`));
   if (details.reason !== "clean-exit") void reportCrash("process", new Error(`${details.name ?? details.type} stopped: ${details.reason} (exit code ${details.exitCode})`), details.reason);
 });
 
@@ -148,6 +171,14 @@ async function start() {
     // First run: defaults.
   }
   if (await installPendingUpdate()) return;
+  dev = devMode({
+    dir: join(app.getPath("userData"), "devmode"),
+    machine: { version: app.getVersion(), device: MAC ? `Mac ${machineModel() ?? ""}`.trim() : "Windows PC", system: systemLine() },
+    onState: (state) => chatWindow?.webContents.send("dev:state", state),
+  });
+  if (settings.devMode) dev.start();
+  // What waits is tried again now and then, besides on every save and whenever the network comes back.
+  setInterval(() => dev?.retry(), 10 * 60 * 1000).unref();
   // Shared files used to be cached by the chat window too, a second copy of what the host keeps; the host now
   // says not to, so this drops what earlier versions left behind. Nothing else is worth keeping: LANDrop's own
   // pages load from this computer.
@@ -192,7 +223,13 @@ async function start() {
       installersDir: installersDir(),
       onMessage: notifyMessage,
       onNotification: notifyUpdate,
-      onNetworkState: (state) => chatWindow?.webContents.send("network:state", state),
+      onNetworkState: (state) => {
+        chatWindow?.webContents.send("network:state", state);
+        if (!dev?.on) return;
+        dev.note(`network ${state}: ${ownAddressesLine()}`);
+        if (state === "local") dev.retry();
+      },
+      onNetworkChange: (id) => dev?.note(`network changed to ${id}`),
       onStorageProblem: (problem) => {
         const error = new Error(`History file ${problem.kind}: ${problem.error}`);
         void reportCrash("storage", error, problem.kind);
@@ -321,6 +358,7 @@ async function start() {
   // The Wi-Fi's name: "" while macOS hides it, undefined where it can't be read at all. Only reads: the window asks
   // for Location itself, as macOS asks only for an app. One read at a time, however often the window asks.
   let readingWifi: Promise<string> | undefined;
+  ipcDevMode(fromChat);
   ipcMain.handle("wifi:name", (event) => {
     if (!fromChat(event) || !MAC || !existsSync(WIFI_HELPER)) return undefined;
     readingWifi ??= new Promise<string>((done) => execFile(WIFI_HELPER, [], { timeout: 5_000 }, (err, out) => done(err ? "" : String(out).trim()))).finally(
@@ -705,6 +743,87 @@ function machineModel(): string | undefined {
   } catch {
     return undefined;
   }
+}
+
+/** This computer's IPv4 addresses, for Developer mode's notes of each network change. */
+function ownAddressesLine(): string {
+  return (
+    Object.entries(networkInterfaces())
+      .flatMap(([name, list]) => (list ?? []).filter((n) => n.family === "IPv4" && !n.internal).map((n) => `${name} ${n.address}`))
+      .join(", ") || "no addresses"
+  );
+}
+
+/** A screenshot made small enough to send: at most 1280 on its long side, as a JPEG, kept by Developer mode. */
+function keepShot(image: Electron.NativeImage): { name: string; url: string } | undefined {
+  if (!dev?.on || image.isEmpty()) return undefined;
+  const { width, height } = image.getSize();
+  const scale = 1280 / Math.max(width, height);
+  const small = scale < 1 ? image.resize({ width: Math.round(width * scale), height: Math.round(height * scale), quality: "good" }) : image;
+  // The website takes about 900 KB a file; a busy screen at 70% is far under that, but a photo may not be.
+  let jpeg = small.toJPEG(70);
+  for (let quality = 55; jpeg.length > 850_000 && quality >= 25; quality -= 15) jpeg = small.toJPEG(quality);
+  if (jpeg.length > 850_000) return undefined;
+  const name = dev.keepShot(jpeg);
+  return name ? { name, url: `data:image/jpeg;base64,${jpeg.toString("base64")}` } : undefined;
+}
+
+/** Developer mode's calls from the chat window, the only window that may make them. Nothing here may throw into the app. */
+function ipcDevMode(fromChat: (event: Electron.IpcMainInvokeEvent) => boolean) {
+  const guard =
+    <A extends unknown[], R>(work: (...args: A) => R) =>
+    async (event: Electron.IpcMainInvokeEvent, ...args: A) => {
+      if (!fromChat(event) || !dev) return undefined;
+      try {
+        return await work(...args);
+      } catch (err) {
+        console.error("Developer mode:", err);
+        return undefined;
+      }
+    };
+  ipcMain.handle("dev:get", guard(() => dev!.state()));
+  ipcMain.handle(
+    "dev:set",
+    guard((on: unknown) => {
+      if (typeof on !== "boolean") return dev!.state();
+      settings.devMode = on;
+      saveSettings();
+      if (on) dev!.start();
+      else dev!.stop();
+      return dev!.state();
+    }),
+  );
+  ipcMain.handle("dev:capture", guard(async () => (chatWindow ? keepShot(await chatWindow.webContents.capturePage()) : undefined)));
+  ipcMain.handle(
+    "dev:attach",
+    guard((bytes: unknown) => (bytes instanceof Uint8Array && bytes.length < 40_000_000 ? keepShot(nativeImage.createFromBuffer(Buffer.from(bytes))) : undefined)),
+  );
+  ipcMain.handle(
+    "dev:shot",
+    guard((name: unknown) => {
+      const jpeg = typeof name === "string" ? dev!.shot(name) : undefined;
+      return jpeg && `data:image/jpeg;base64,${jpeg.toString("base64")}`;
+    }),
+  );
+  ipcMain.handle(
+    "dev:save",
+    guard((issue: { id?: unknown; title?: unknown; points?: unknown; shots?: unknown }) => {
+      const strings = (list: unknown) => (Array.isArray(list) ? list.filter((s): s is string => typeof s === "string") : []);
+      if (typeof issue?.title !== "string") return;
+      dev!.write({ id: typeof issue.id === "string" ? issue.id : undefined, title: issue.title, points: strings(issue.points), shots: strings(issue.shots) });
+    }),
+  );
+  ipcMain.handle("dev:discard", guard((names: unknown) => dev!.discard(Array.isArray(names) ? names.filter((s): s is string => typeof s === "string") : [])));
+  ipcMain.handle("dev:delete", guard((id: unknown) => typeof id === "string" && dev!.delete(id)));
+  ipcMain.handle("dev:retry", guard(() => dev!.retry()));
+  ipcMain.handle(
+    "dev:error",
+    guard((error: { message?: unknown; stack?: unknown }) => {
+      const err = new Error(typeof error?.message === "string" ? error.message.slice(0, 500) : "Unknown error");
+      if (typeof error?.stack === "string") err.stack = error.stack.slice(0, 4000);
+      dev!.failed("Window error", err);
+    }),
+  );
 }
 
 /** This computer as shown to the person sending feedback, for example "macOS 15.2 (Apple silicon)". */

@@ -10,6 +10,7 @@
     "start": "electron .",
     "dist": "npm run build:bluetooth && electron-builder --mac",
     "typecheck": "tsc -p .",
+    "test": "vitest run",
     "icons": "electron scripts/make-icons.cjs",
     "dist:mac-intel": "npm run build:bluetooth && electron-builder --mac --x64",
     "dist:win": "npm run build:bluetooth:win && electron-builder --win --x64",

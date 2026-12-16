@@ -57,6 +57,24 @@ contextBridge.exposeInMainWorld("landrop", {
     get: (): Promise<{ clipboard: number; cache: number } | undefined> => ipcRenderer.invoke("storage:get"),
     clearCache: (): Promise<void> => ipcRenderer.invoke("storage:clear-cache"),
   },
+  /** Developer mode: the log, crashes written down as issues, and issues sent to LANDrop's repo. The chat window only. */
+  dev: {
+    get: (): Promise<unknown> => ipcRenderer.invoke("dev:get"),
+    set: (on: boolean): Promise<unknown> => ipcRenderer.invoke("dev:set", on),
+    capture: (): Promise<unknown> => ipcRenderer.invoke("dev:capture"),
+    attach: (bytes: Uint8Array): Promise<unknown> => ipcRenderer.invoke("dev:attach", bytes),
+    shot: (name: string): Promise<unknown> => ipcRenderer.invoke("dev:shot", name),
+    save: (issue: unknown): Promise<void> => ipcRenderer.invoke("dev:save", issue),
+    discard: (names: string[]): Promise<void> => ipcRenderer.invoke("dev:discard", names),
+    remove: (id: string): Promise<void> => ipcRenderer.invoke("dev:delete", id),
+    retry: (): Promise<void> => ipcRenderer.invoke("dev:retry"),
+    error: (error: { message: string; stack?: string }): Promise<void> => ipcRenderer.invoke("dev:error", error),
+    onState: (listener: (state: unknown) => void): (() => void) => {
+      const handler = (_event: unknown, state: unknown) => listener(state);
+      ipcRenderer.on("dev:state", handler);
+      return () => void ipcRenderer.removeListener("dev:state", handler);
+    },
+  },
   // Only the host's own chat window gets these; guests' browsers have no `window.landrop`.
   notifications: {
     get: (): Promise<{ notifications: boolean; previews: boolean }> => ipcRenderer.invoke("notifications:get"),

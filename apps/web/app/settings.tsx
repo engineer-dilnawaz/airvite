@@ -26,6 +26,7 @@ import { guessDeviceName, suggestNames } from "./device-name";
 import { Avatar, BackIcon, BellIcon, CameraIcon, ChatsIcon, ChevronIcon, CloseIcon, DoubleTickIcon, FILLED_BUTTON, formatBytes, ICON_BUTTON, ImageIcon, InfoIcon, InstallIcon, Logo, NewChatIcon, PeopleIcon, RestartIcon, SearchIcon, Segmented, StorageIcon, Sheet, Spinner, SunIcon, TEXT_BUTTON, TickIcon, UserIcon, useEscape, WifiIcon } from "./ui";
 import { ReleaseNotes, type UpdateState } from "./host-update";
 import { releaseFor } from "./whats-new";
+import { useDevMode } from "./dev-mode";
 import { StoragePage } from "./storage";
 import { PeerDiagnostics } from "./peer-diagnostics";
 
@@ -1372,6 +1373,7 @@ function AboutPage({ onHostVersion }: { onHostVersion: () => Promise<string | un
           </UpdateRow>
         )}
       </div>
+      <DevModeSetting />
       {update && auto !== undefined && (
         <div className="px-1">
           <SwitchRow
@@ -1386,6 +1388,30 @@ function AboutPage({ onHostVersion }: { onHostVersion: () => Promise<string | un
           />
         </div>
       )}
+    </div>
+  );
+}
+
+/** Developer mode, in the laptop's own window only: records the log and sends issues to LANDrop's developer. */
+function DevModeSetting() {
+  const state = useDevMode();
+  const dev = typeof window !== "undefined" ? window.landrop?.dev : undefined;
+  const [on, setOn] = useState<boolean>();
+  if (!dev || !state) return null;
+  return (
+    <div className="px-1">
+      <SwitchRow
+        label="Developer mode"
+        hint="For testing: keeps this app's log, writes crashes down, and adds a button to send issues with screenshots and the log to LANDrop's developer. Off deletes what it kept here."
+        checked={on ?? state.on}
+        onChange={(next) => {
+          setOn(next);
+          void dev
+            .set(next)
+            .catch(() => undefined)
+            .then(() => setOn(undefined));
+        }}
+      />
     </div>
   );
 }
