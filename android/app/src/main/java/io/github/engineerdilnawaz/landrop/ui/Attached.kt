@@ -8,7 +8,7 @@ import io.github.engineerdilnawaz.landrop.core.Message
  * phone's own from where it was picked, until it's copied in), audio to play, else its card, saying how far it's got.
  * `progress` is how far it's copied in, sent or fetched now; `here` is whether its sender is on this Wi-Fi now.
  */
-fun attachOf(m: Message, file: (String) -> java.io.File, progress: Float?, here: Boolean): Attach? {
+fun attachOf(m: Message, file: (String) -> java.io.File, progress: Float?, here: Boolean, holderAt: (String) -> String? = { null }): Attach? {
     val a = m.attachment?.takeUnless { it.removed } ?: return null
     val mine = m.senderId == "self"
     val uri = when {
@@ -30,6 +30,7 @@ fun attachOf(m: Message, file: (String) -> java.io.File, progress: Float?, here:
             a.name, a.size, state, progress ?: 0f, null, note = note, download = state == FileState.Remote && !a.wanted && !a.ended,
             // Gone from its sender: no preview of what can no longer be had.
             thumb = a.thumb.takeUnless { a.ended }, video = a.mimeType.startsWith("video/"),
+            stream = holderAt(a.holder).takeUnless { a.ended || a.stopped }?.let { it + io.github.engineerdilnawaz.landrop.core.Routes.loungeFile(m.id) },
         )
     }
     // This phone's own Lounge file: how long it's offered.

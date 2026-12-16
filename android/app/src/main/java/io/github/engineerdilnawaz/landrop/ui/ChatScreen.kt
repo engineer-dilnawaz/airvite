@@ -89,6 +89,7 @@ import androidx.compose.runtime.snapshotFlow
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -252,8 +253,10 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
     // What's on its way, and whether they're here: a file that hasn't come yet waits for them (a guest's, for their laptop).
     val progress by node.paired.progress.collectAsStateWithLifecycle()
     val here = heard.containsKey(guest?.laptop?.id ?: deviceId)
-    val folded = remember(ready, page, progress, here) {
-        if (!ready) Folded.EMPTY else fold(stored) { attachOf(it, node.store::file, progress[it.id], here) }
+    // Where each Lounge file's sender is now, so a video plays straight from them.
+    val holders = if (lounge) heard.mapValues { it.value.url } else emptyMap()
+    val folded = remember(ready, page, progress, here, holders) {
+        if (!ready) Folded.EMPTY else fold(stored) { attachOf(it, node.store::file, progress[it.id], here, holders::get) }
     }
     val messages = folded.messages
     val attachments = folded.attachments
@@ -537,9 +540,20 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
             }
         }
     }
+    val openWhenHere = remember { mutableStateListOf<String>() }
     fun openAttachment(m: Message, a: Attach) {
-        // A Lounge file on its sender's LANDrop: asking for it fetches it, now or once they're back.
-        if (a is Attach.File && a.state == FileState.Remote) { if (a.download) node.lounge.want(m.id); return }
+        // A Lounge video whose sender is here plays straight from them; anything else on its sender's LANDrop is
+        // fetched, now or once they're back, and opens by itself when it comes while this chat is open.
+        if (a is Attach.File && a.state == FileState.Remote) {
+            if (a.video && a.stream != null) {
+                val at = m.attachment
+                media = listOf(MediaItem(m.id, m.id.hashCode(), at?.ratio ?: (16f / 10f), at?.seconds ?: 0, false, whoSent(m.senderId, m.senderName), m.createdAt, a.name, a.stream)) to 0
+                return
+            }
+            if (a.download) node.lounge.want(m.id)
+            if (a.stream != null) openWhenHere += m.id
+            return
+        }
         // An album with Lounge photos still to fetch: the tap fetches them; opened once they're here.
         if (a is Attach.Album && a.fetch.isNotEmpty()) { a.fetch.forEach(node.lounge::want); return }
         when (a) {
@@ -554,6 +568,14 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
                 else -> if (a.uri != null) { previewingPicked = false; preview = Triple(a.name, a.uri, kind) } else notYet()
             }
             else -> Unit
+        }
+    }
+    // Fetched while the chat is open: it opens, as the tap asked.
+    LaunchedEffect(attachments) {
+        for (id in openWhenHere.toList()) {
+            val came = attachments[id]?.takeIf { it is Attach.Photo || it is Attach.Video || (it is Attach.File && it.state == FileState.Ready) } ?: continue
+            openWhenHere -= id
+            messages.firstOrNull { it.id == id }?.let { openAttachment(it, came) }
         }
     }
     var historyChoice by remember { mutableStateOf(false) }
