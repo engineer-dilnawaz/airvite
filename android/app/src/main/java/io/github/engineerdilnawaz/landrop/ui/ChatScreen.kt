@@ -540,6 +540,26 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
             }
         }
     }
+    // @mentions here: the group's members or whoever has spoken in the Lounge. A tap opens your chat with someone
+    // you're paired with; anyone else shows who they are, to connect, and the groups you share.
+    val groupPeople = query(node, emptyList<Mentionable>(), chatId, group) {
+        group?.let { g -> g.members.filter { it != selfId }.map { Mentionable(it, Groups.nameOf(g, it, node.store::byId)) } }.orEmpty()
+    }
+    val loungePeople = remember(stored) { if (lounge) stored.filter { it.senderId != "self" }.associate { it.senderId to it.senderName }.map { Mentionable(it.key, it.value) } else emptyList() }
+    val selfName = remember { runCatching { node.selfName() }.getOrDefault("") }
+    var person by remember { mutableStateOf<Mentionable?>(null) }
+    val mentions = remember(groupPeople, loungePeople, selfName) {
+        if (!lounge && !inGroup) null else Mentions(if (lounge) loungePeople else groupPeople, selfName) { who ->
+            scope.launch {
+                val pairedWith = withContext(Dispatchers.IO) { node.store.paired() }.any { it.id == who.id && !it.unpaired }
+                if (pairedWith) go.chat(pairChatId(who.id)) else person = who
+            }
+        }
+    }
+    person?.let { who -> PersonSheet(node, who, go, onConnect = {
+        person = null
+        scope.launch { try { node.pairing.start(who.id) } catch (e: PeerError) { toaster.show(e.message, alert = true) } }
+    }) { person = null } }
     val openWhenHere = remember { mutableStateListOf<String>() }
     fun openAttachment(m: Message, a: Attach) {
         // A Lounge video whose sender is here plays straight from them; anything else on its sender's LANDrop is
@@ -630,7 +650,7 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
     var showDay by remember { mutableStateOf(false) }
     LaunchedEffect(list.isScrollInProgress) { if (list.isScrollInProgress) showDay = true else { delay(1200); showDay = false } }
 
-    CompositionLocalProvider(LocalPlayer provides player) {
+    CompositionLocalProvider(LocalPlayer provides player, LocalMentions provides mentions) {
     Box(Modifier.fillMaxSize()) {
         ChatWallpaper(LocalLook.current.wallpaper, Modifier.fillMaxSize())
         Column(Modifier.fillMaxSize()) {
@@ -1320,6 +1340,33 @@ private fun Composer(
     val follow by androidx.compose.runtime.rememberUpdatedState(onDraft)
     LaunchedEffect(field) { snapshotFlow { field.text.toString() }.collect { follow(it) } }
     Column(Modifier.fillMaxWidth().navigationBarsPadding().imePadding()) {
+    // Typing "@" in a group or the Lounge: who it could be, to tap in.
+    val mentions = LocalMentions.current
+    val typed = mentions?.let { mentionTyped(field.text.toString(), field.selection.end) }
+    val matches = if (typed == null || mentions == null) emptyList() else mentions.people
+        .filter { it.name.contains(typed, ignoreCase = true) }
+        .sortedBy { if (it.name.startsWith(typed, ignoreCase = true)) 0 else 1 }.take(5)
+    AnimatedVisibility(matches.isNotEmpty(), enter = fadeIn(tween(140)) + expandVertically(tween(180)), exit = fadeOut(tween(100)) + shrinkVertically(tween(140))) {
+        Column(
+            Modifier.fillMaxWidth().padding(horizontal = 12.dp).padding(top = 6.dp).clip(Squircle(20.dp))
+                .background(if (colors.dark) colors.field else colors.panel).padding(vertical = 4.dp),
+        ) {
+            for (who in matches) Row(
+                Modifier.fillMaxWidth().clickable {
+                    val end = field.selection.end
+                    val at = field.text.lastIndexOf('@', end - 1)
+                    if (at >= 0) field.edit { replace(at, end, "@${who.name} ") }
+                }.padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(Modifier.size(28.dp).clip(CircleShape).background(nameColour(who.id).copy(alpha = 0.18f)), contentAlignment = Alignment.Center) {
+                    Text(who.name.take(1).uppercase(), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = colors.foreground)
+                }
+                Spacer(Modifier.width(12.dp))
+                Text(who.name, fontSize = 15.sp, color = colors.foreground, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+    }
     // Just copied something: one tap pastes it, like WhatsApp's suggestion over the keyboard.
     AnimatedVisibility(paste != null, enter = fadeIn(tween(160)) + expandVertically(tween(200)), exit = fadeOut(tween(120)) + shrinkVertically(tween(160))) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp).padding(top = 6.dp)) {

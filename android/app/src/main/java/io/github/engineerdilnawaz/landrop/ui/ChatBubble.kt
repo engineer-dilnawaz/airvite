@@ -149,22 +149,43 @@ private fun emojiOnly(text: String): Int {
 
 internal val urlPattern = Regex("""(https?://|www\.)[^\s<>"]+[^\s<>".,;:!?)\]]""")
 
-/** The message text with links, and any search matches marked. */
+/** The message text with links and @mentions, and any search matches marked. */
 @Composable
 private fun richText(text: String, query: String, own: Boolean): AnnotatedString {
     // As the laptop's: underlined always; blue in theirs, your own bubble's ink in yours.
     val link = if (own) Color.Unspecified else colors.link
     val mark = if (own) Color.White.copy(alpha = 0.35f) else colors.accent.copy(alpha = 0.3f)
-    return remember(text, query, link) {
+    val mentions = LocalMentions.current
+    // A mention of you stands out on a soft wash; anyone else's is a bold name to tap.
+    val you = if (own) Color.White.copy(alpha = 0.25f) else colors.chipOn
+    val youInk = if (own) Color.Unspecified else colors.chipOnInk
+    return remember(text, query, link, mentions) {
         buildAnnotatedString {
             var at = 0
+            fun words(until: Int) {
+                val part = text.substring(at, until)
+                val found = mentions?.let { findMentions(part, it.people, it.selfName) }.orEmpty()
+                var from = 0
+                for (f in found) {
+                    plain(part.substring(from, f.range.first), query, mark)
+                    val said = part.substring(f.range.first, f.range.last + 1)
+                    when {
+                        f.self -> withStyle(SpanStyle(fontWeight = FontWeight.SemiBold, background = you, color = youInk)) { append(said) }
+                        f.who != null -> withLink(LinkAnnotation.Clickable("mention:${f.who.id}", TextLinkStyles(SpanStyle(color = link, fontWeight = FontWeight.SemiBold))) { mentions?.onTap?.invoke(f.who) }) { append(said) }
+                        else -> append(said)
+                    }
+                    from = f.range.last + 1
+                }
+                plain(part.substring(from), query, mark)
+                at = until
+            }
             for (m in urlPattern.findAll(text)) {
-                plain(text.substring(at, m.range.first), query, mark)
+                words(m.range.first)
                 val url = m.value.let { if (it.startsWith("www.")) "https://$it" else it }
                 withLink(LinkAnnotation.Url(url, TextLinkStyles(SpanStyle(color = link, textDecoration = androidx.compose.ui.text.style.TextDecoration.Underline)))) { append(m.value) }
                 at = m.range.last + 1
             }
-            plain(text.substring(at), query, mark)
+            words(text.length)
         }
     }
 }

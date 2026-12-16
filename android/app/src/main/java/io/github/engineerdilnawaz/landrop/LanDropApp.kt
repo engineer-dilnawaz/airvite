@@ -66,9 +66,13 @@ class LanDropApp : Application(), Notifier {
 
     override fun relayMessage(message: Message) = said(message, message.senderName)
 
-    override fun groupMessage(message: Message, group: io.github.engineerdilnawaz.landrop.core.Group) = said(message, "${group.name} · ${message.senderName}")
+    override fun groupMessage(message: Message, group: io.github.engineerdilnawaz.landrop.core.Group) = said(message, "${group.name} · ${message.senderName}${mentioned(message)}")
 
-    override fun loungeMessage(message: Message) = said(message, "$LOUNGE_NAME · ${message.senderName}")
+    override fun loungeMessage(message: Message) = said(message, "$LOUNGE_NAME · ${message.senderName}${mentioned(message)}")
+
+    /** Named with an @mention: the notification says so, so it isn't lost among the group's others. */
+    private fun mentioned(message: Message) =
+        if (runCatching { io.github.engineerdilnawaz.landrop.ui.mentionsMe(message.text, node.selfName()) }.getOrDefault(false)) " mentioned you" else ""
 
     /** A message arrived in a chat that isn't the one on screen: who wrote, and their words unless they're kept back. */
     private fun said(message: Message, title: String) {
