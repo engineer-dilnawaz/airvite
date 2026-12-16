@@ -198,12 +198,35 @@ private fun IssuesPanel(screen: String?, onDismiss: () -> Unit) {
         return
     }
     BackHandler { close() }
+    // The filters, picked in a sheet from the header; the last ones are kept while the app is open.
+    var status by remember { mutableStateOf(keptStatus) }
+    var time by remember { mutableStateOf(keptWhen) }
+    var from by remember { mutableStateOf(keptFrom) }
+    var filtering by remember { mutableStateOf(false) }
+    val zone = remember { java.time.ZoneId.systemDefault() }
+    val today = remember(issues) { java.time.LocalDate.now(zone) }
+    val inTime = remember(issues, mine, time, today, from) {
+        issues.filter { time.has(it.at, today, zone) && (from == IssueFrom.All || platformOf(it, mine.any { m -> m.id == it.id }) == from) }
+    }
+    val counts = remember(inTime) { inTime.groupingBy { statusOf(it) }.eachCount() }
+    val days = remember(inTime, status, today) { issueDays(inTime.filter { status == IssueStatus.All || statusOf(it) == status }, today, zone) }
+    val filtered = status != IssueStatus.Open || time != IssueWhen.Any || from != IssueFrom.All
     Column(Modifier.fillMaxSize().background(colors.panel)) {
-        Header("Issues", subtitle = "From every phone using this repo", back = { close() }) {
+        Header("Issues", subtitle = "From every device using this repo", back = { close() }) {
+            Box(Modifier.size(44.dp).clip(CircleShape).clickable { filtering = true }, contentAlignment = Alignment.Center) {
+                Icon(Ico.Filter, "Filters", Modifier.size(22.dp), tint = colors.foreground)
+                // Something other than the usual open issues is showing.
+                if (filtered) Box(Modifier.align(Alignment.TopEnd).padding(top = 10.dp, end = 10.dp).size(8.dp).clip(CircleShape).background(colors.accent))
+            }
             Box(Modifier.size(44.dp).clip(CircleShape).clickable { DevLog.refresh(); DevLog.uploadPending() }, contentAlignment = Alignment.Center) {
                 Icon(Ico.Refresh, "Refresh", Modifier.size(22.dp), tint = colors.foreground)
             }
         }
+        if (filtering) IssueFilters(
+            status, counts, inTime.size, time, from,
+            onStatus = { status = it; keptStatus = it }, onTime = { time = it; keptWhen = it }, onFrom = { from = it; keptFrom = it },
+            onDismiss = { filtering = false },
+        )
         problem?.let {
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).clip(squircle(16.dp)).background(colors.bar).padding(start = 14.dp), verticalAlignment = Alignment.CenterVertically) {
                 Icon(Ico.Danger, null, Modifier.size(18.dp), tint = colors.danger)
@@ -223,43 +246,11 @@ private fun IssuesPanel(screen: String?, onDismiss: () -> Unit) {
                 )
             }
         } else {
-            // The filters stay above the list as it scrolls; the last ones picked are kept while the app is open.
-            var status by remember { mutableStateOf(keptStatus) }
-            var time by remember { mutableStateOf(keptWhen) }
-            var from by remember { mutableStateOf(keptFrom) }
-            val devices = remember(issues, mine) { issues.map { deviceOf(it, mine.any { m -> m.id == it.id }) }.distinct().sorted() }
-            val zone = remember { java.time.ZoneId.systemDefault() }
-            val today = remember(issues) { java.time.LocalDate.now(zone) }
-            val inTime = remember(issues, mine, time, today, from) {
-                issues.filter { time.has(it.at, today, zone) && (from == null || deviceOf(it, mine.any { m -> m.id == it.id }) == from) }
-            }
-            val counts = remember(inTime) { inTime.groupingBy { statusOf(it) }.eachCount() }
-            val days = remember(inTime, status, today) { issueDays(inTime.filter { status == IssueStatus.All || statusOf(it) == status }, today, zone) }
-            Row(
-                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, top = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                for (s in IssueStatus.entries) CountChip(s.chip, if (s == IssueStatus.All) inTime.size else counts[s] ?: 0, status == s) { status = s; keptStatus = s }
-            }
-            Row(
-                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                for (w in IssueWhen.entries) FilterChip(w.chip, time == w) { time = w; keptWhen = w }
-            }
-            // Which device wrote it, once there's more than one: the developer's way to look at one phone or laptop.
-            if (devices.size > 1 || from != null) Row(
-                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                FilterChip("Every device", from == null) { from = null; keptFrom = null }
-                for (d in devices) FilterChip(d, from == d) { from = d; keptFrom = d }
-            }
             if (days.isEmpty()) {
                 Column(Modifier.weight(1f).fillMaxWidth().padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
                     Text(status.none + time.none, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = colors.foreground, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-                    if (status != IssueStatus.All || time != IssueWhen.Any || from != null) TextAction("Show all", Modifier.padding(top = 4.dp)) {
-                        status = IssueStatus.All; time = IssueWhen.Any; from = null; keptStatus = status; keptWhen = time; keptFrom = null
+                    if (status != IssueStatus.All || time != IssueWhen.Any || from != IssueFrom.All) TextAction("Show all", Modifier.padding(top = 4.dp)) {
+                        status = IssueStatus.All; time = IssueWhen.Any; from = IssueFrom.All; keptStatus = status; keptWhen = time; keptFrom = from
                     }
                 }
             } else {
@@ -377,7 +368,36 @@ private fun CountChip(text: String, count: Int, selected: Boolean, onClick: () -
 /** The status filter's last pick and the date filter's, kept while the app is open. */
 private var keptStatus = IssueStatus.Open
 private var keptWhen = IssueWhen.Any
-private var keptFrom: String? = null
+private var keptFrom = IssueFrom.All
+
+/** Which kind of device wrote it: the developer's way to look at the phones or the laptops. */
+internal enum class IssueFrom(val chip: String) { All("All"), Android("Android"), Mac("Mac"), Windows("Windows") }
+
+private fun platformOf(issue: DevIssue, own: Boolean): IssueFrom =
+    if (own) IssueFrom.Android else IssueFrom.entries.firstOrNull { it.chip == issue.platform } ?: IssueFrom.Android
+
+/** The filters in groups, each a row of choices: where it stands (with how many), when it was written, and on what. */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+private fun IssueFilters(
+    status: IssueStatus, counts: Map<IssueStatus, Int>, all: Int, time: IssueWhen, from: IssueFrom,
+    onStatus: (IssueStatus) -> Unit, onTime: (IssueWhen) -> Unit, onFrom: (IssueFrom) -> Unit, onDismiss: () -> Unit,
+) {
+    Sheet(onDismiss = onDismiss, title = "Filters") {
+        @Composable
+        fun Group(title: String, chips: @Composable () -> Unit) {
+            Text(title.uppercase(), Modifier.padding(start = 24.dp, top = 12.dp, bottom = 8.dp), fontSize = 11.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.8.sp, color = colors.muted)
+            androidx.compose.foundation.layout.FlowRow(
+                Modifier.fillMaxWidth().padding(horizontal = 24.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) { chips() }
+        }
+        Group("Status") { for (s in IssueStatus.entries) CountChip(s.chip, if (s == IssueStatus.All) all else counts[s] ?: 0, status == s) { onStatus(s) } }
+        Group("Time") { for (w in IssueWhen.entries) FilterChip(w.chip, time == w) { onTime(w) } }
+        Group("Device") { for (f in IssueFrom.entries) FilterChip(f.chip, from == f) { onFrom(f) } }
+        Spacer(Modifier.height(16.dp))
+    }
+}
 
 /** Where an issue stands for the filters. Unmarked, or marked something this version doesn't know, is open. */
 internal enum class IssueStatus(val chip: String, val none: String) {

@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { Setting4 } from "iconsax-react";
 import { createPortal } from "react-dom";
 import type { DevIssue, DevShot, DevState } from "./host-update";
 import { AlertIcon, BackIcon, CloseIcon, FILLED_BUTTON, ImageIcon, NewChatIcon, RestartIcon, TEXT_BUTTON, Toast, VideoIcon, toastMs, useEscape, type ToastNotice } from "./ui";
@@ -182,15 +183,22 @@ function inWhen(when: When, at: number, today: number) {
   return true;
 }
 
-const ALL_DEVICES = "All devices";
 const THIS_COMPUTER = "This computer";
+/** Which kind of device wrote it: the developer's way to look at the phones, the Macs or the Windows PCs. */
+type From = "All" | "Android" | "Mac" | "Windows";
+const FROMS: From[] = ["All", "Android", "Mac", "Windows"];
+/** A laptop's model reads "Mac …" or "Windows PC"; a phone's is its maker and model. */
+const platformOf = (issue: DevIssue, own: boolean): From => {
+  const device = own ? (navigator.userAgent.includes("Mac") ? "Mac" : "Windows") : (issue.device ?? "");
+  return device.startsWith("Mac") ? "Mac" : device.startsWith("Windows") ? "Windows" : "Android";
+};
 /** Which device wrote it: this computer, or the LANDrop name the other device sent, else its model. */
 const deviceOf = (issue: DevIssue, own: boolean) => (own ? THIS_COMPUTER : (issue.name ?? issue.device ?? "Another device"));
 
 /** The filters' last picks, kept while the app is open, as the Android app keeps them. */
 let keptStatus: Status = "Open";
 let keptWhen: When = "Any";
-let keptDevice = ALL_DEVICES;
+let keptFrom: From = "All";
 /** The website's list from the last time it was read, so the list opens with it at once. */
 let keptShared: DevIssue[] = [];
 
@@ -566,22 +574,22 @@ function IssuesList({
 }) {
   const [status, setStatus] = useState(keptStatus);
   const [when, setWhen] = useState(keptWhen);
-  const [device, setDevice] = useState(keptDevice);
+  const [from, setFrom] = useState(keptFrom);
+  const [filtering, setFiltering] = useState(false);
   const today = startOfDay(Date.now());
-  const devices = [...new Set(issues.map((i) => deviceOf(i, own(i))))].sort((a, b) => (a === THIS_COMPUTER ? -1 : b === THIS_COMPUTER ? 1 : a.localeCompare(b)));
-  // A device picked before whose issues are all gone shows them all again.
-  const from = devices.includes(device) ? device : ALL_DEVICES;
-  const inView = issues.filter((i) => inWhen(when, i.at, today) && (from === ALL_DEVICES || deviceOf(i, own(i)) === from));
+  const inView = issues.filter((i) => inWhen(when, i.at, today) && (from === "All" || platformOf(i, own(i)) === from));
   const count = (s: Status) => (s === "All" ? inView.length : inView.filter((i) => statusOf(i) === s).length);
   const days = byDay(
     inView.filter((i) => status === "All" || statusOf(i) === status),
     today,
   );
-  const pick = (next: { status?: Status; when?: When; device?: string }) => {
+  const pick = (next: { status?: Status; when?: When; from?: From }) => {
     if (next.status) setStatus((keptStatus = next.status));
     if (next.when) setWhen((keptWhen = next.when));
-    if (next.device) setDevice((keptDevice = next.device));
+    if (next.from) setFrom((keptFrom = next.from));
   };
+  // Something other than the usual open issues is showing.
+  const filtered = status !== "Open" || when !== "Any" || from !== "All";
 
   return (
     <Screen
@@ -589,9 +597,45 @@ function IssuesList({
       subtitle="From every device using this repo"
       onBack={onClose}
       action={
-        <button onClick={onRefresh} aria-label="Refresh" title="Refresh" className="flex size-11 items-center justify-center rounded-full hover:bg-hover">
-          <RestartIcon size={22} />
-        </button>
+        <>
+          <div className="relative">
+            <button
+              onClick={() => setFiltering((on) => !on)}
+              aria-label="Filters"
+              aria-expanded={filtering}
+              title="Filters"
+              className={`relative flex size-11 items-center justify-center rounded-full hover:bg-hover ${filtering ? "bg-hover" : ""}`}
+            >
+              <Setting4 size={22} color="currentColor" variant="Linear" aria-hidden />
+              {filtered && <span className="absolute right-2.5 top-2.5 size-2 rounded-full bg-accent" />}
+            </button>
+            {filtering && (
+              <>
+                <div className="fixed inset-0 z-10" onClick={() => setFiltering(false)} aria-hidden />
+                <div className="absolute right-0 top-12 z-20 w-[min(22rem,calc(100vw-2rem))] rounded-2xl bg-bar p-4">
+                  <FilterGroup title="Status">
+                    {STATUSES.map((s) => (
+                      <Chip key={s.key} label={s.key} count={count(s.key)} on={status === s.key} onClick={() => pick({ status: s.key })} />
+                    ))}
+                  </FilterGroup>
+                  <FilterGroup title="Time">
+                    {WHENS.map((w) => (
+                      <Chip key={w.key} label={w.chip} on={when === w.key} onClick={() => pick({ when: w.key })} />
+                    ))}
+                  </FilterGroup>
+                  <FilterGroup title="Device">
+                    {FROMS.map((f) => (
+                      <Chip key={f} label={f} on={from === f} onClick={() => pick({ from: f })} />
+                    ))}
+                  </FilterGroup>
+                </div>
+              </>
+            )}
+          </div>
+          <button onClick={onRefresh} aria-label="Refresh" title="Refresh" className="flex size-11 items-center justify-center rounded-full hover:bg-hover">
+            <RestartIcon size={22} />
+          </button>
+        </>
       }
       footer={
         <>
@@ -628,32 +672,15 @@ function IssuesList({
         </div>
       ) : (
         <>
-          <Chips>
-            {STATUSES.map((s) => (
-              <Chip key={s.key} label={s.key} count={count(s.key)} on={status === s.key} onClick={() => pick({ status: s.key })} />
-            ))}
-          </Chips>
-          <Chips>
-            {WHENS.map((w) => (
-              <Chip key={w.key} label={w.chip} on={when === w.key} onClick={() => pick({ when: w.key })} />
-            ))}
-          </Chips>
-          {devices.length > 1 && (
-            <Chips>
-              {[ALL_DEVICES, ...devices].map((d) => (
-                <Chip key={d} label={d} on={from === d} onClick={() => pick({ device: d })} />
-              ))}
-            </Chips>
-          )}
           {days.length === 0 ? (
             <div className="flex flex-col items-center px-8 py-16 text-center">
               <p className="text-[17px] font-semibold">
                 {STATUSES.find((s) => s.key === status)!.none}
                 {WHENS.find((w) => w.key === when)!.none}
-                {from !== ALL_DEVICES ? ` from ${from}` : ""}
+                {from !== "All" ? ` from ${from === "Android" ? "phones" : `${from}s`}` : ""}
               </p>
-              {(status !== "All" || when !== "Any" || from !== ALL_DEVICES) && (
-                <button onClick={() => pick({ status: "All", when: "Any", device: ALL_DEVICES })} className={`${TEXT_BUTTON} mt-1`}>
+              {(status !== "All" || when !== "Any" || from !== "All") && (
+                <button onClick={() => pick({ status: "All", when: "Any", from: "All" })} className={`${TEXT_BUTTON} mt-1`}>
                   Show all
                 </button>
               )}
@@ -676,8 +703,14 @@ function IssuesList({
   );
 }
 
-function Chips({ children }: { children: ReactNode }) {
-  return <div className="flex gap-2 overflow-x-auto px-4 pt-2 [scrollbar-width:none]">{children}</div>;
+/** One group of filters in the filter panel: its name, then its choices, wrapping. */
+function FilterGroup({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <div className="pb-3 last:pb-0">
+      <h3 className="pb-2 text-[11px] font-semibold uppercase tracking-[0.08em] text-muted">{title}</h3>
+      <div className="flex flex-wrap gap-2">{children}</div>
+    </div>
+  );
 }
 
 /** A filter, with how many it holds when that helps, the count a little bolder than the name. */

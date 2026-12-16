@@ -68,6 +68,8 @@ data class DevIssue(
     val fixNote: String? = null,
     /** Its screen recording, if it has one: a file on this phone, or a [REMOTE] path in the repo. */
     val video: String? = null,
+    /** "Android", "Mac" or "Windows", for issues read back from the repo; null for this phone's own. */
+    val platform: String? = null,
 )
 
 /**
@@ -383,6 +385,8 @@ object DevLog {
                     f.id, f.title, f.points, (1..f.shots).map { "$REMOTE$folder/shot-$it.jpg" }, f.at, uploaded = true, folder = folder, device = f.name ?: f.device,
                     status = text("status"), fixedIn = text("fixedIn"), fixNote = text("fixNote"),
                     video = if (f.video > 0) "$REMOTE$folder/video-1.mp4" else null,
+                    // A laptop's model reads "Mac …" or "Windows PC"; a phone's is its maker and model.
+                    platform = when { f.device.startsWith("Mac") -> "Mac"; f.device.startsWith("Windows") -> "Windows"; else -> "Android" },
                 )
             }.sortedByDescending { it.at }
         }.onFailure { Log.i(TAG, "couldn't read the issues: ${it.message}") }

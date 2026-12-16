@@ -51,6 +51,7 @@ const ICONS: Record<string, string> = {
   new_chat: "MessageAdd1",
   people: "People",
   refresh: "Refresh",
+  filter: "Setting4",
   reply: "Back",
   scan: "Scan",
   search: "SearchNormal1",
