@@ -13,7 +13,7 @@ import kotlinx.serialization.builtins.ListSerializer
  * picture keeps its own copy in this app's files (`image`, a name under [copiedDir]); the app it came from only lends
  * it for a moment.
  */
-@Serializable data class Copied(val id: String, val text: String, val at: Long, val image: String? = null)
+@Serializable data class Copied(val id: String, val text: String, val at: Long, val image: String? = null, val sha256: String? = null)
 
 /** Where copied pictures are kept. */
 fun copiedDir(context: Context) = java.io.File(context.filesDir, "copied").apply { mkdirs() }
@@ -146,9 +146,24 @@ fun Store.addCopied(text: String) {
     setCopied(listOf(Copied(UUID.randomUUID().toString(), text, System.currentTimeMillis())) + now.filter { it.text != text })
 }
 
-/** Adds a picture (already saved under [copiedDir]) to the top. */
-fun Store.addCopiedImage(file: String) =
-    setCopied(listOf(Copied(UUID.randomUUID().toString(), "", System.currentTimeMillis(), file)) + copied())
+/** Adds a picture (already saved under [copiedDir]) to the top; copying the same picture again just moves it up, as on the laptops. */
+fun Store.addCopiedImage(file: java.io.File) {
+    val sha = runCatching {
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+        file.inputStream().use { input ->
+            val buffer = ByteArray(64 * 1024)
+            while (true) { val n = input.read(buffer); if (n < 0) break; digest.update(buffer, 0, n) }
+        }
+        io.github.engineerdilnawaz.landrop.crypto.PairCrypto.hex(digest.digest())
+    }.getOrNull()
+    val now = copied()
+    val same = sha?.let { s -> now.firstOrNull { it.sha256 == s } }
+    if (same != null) {
+        file.delete()
+        return setCopied(listOf(same.copy(at = System.currentTimeMillis())) + (now - same))
+    }
+    setCopied(listOf(Copied(UUID.randomUUID().toString(), "", System.currentTimeMillis(), file.name, sha)) + now)
+}
 
 fun Store.removeCopied(id: String) {
     forgetShares(copied().filter { it.id == id })
@@ -204,7 +219,7 @@ fun captureClipboard(context: Context, store: Store): String? {
                     }
                 }
             }
-            store.addCopiedImage(file.name)
+            store.addCopiedImage(file)
         }
         return null
     }

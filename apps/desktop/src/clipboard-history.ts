@@ -297,9 +297,11 @@ export function clipboardHistory(file: string, picturesDir: string, initial: Cli
 
   const record = (text: string) => {
     // Copying something again moves it to the top rather than listing it twice.
-    const entry: Copied = { id: items.find((c) => c.text === text)?.id ?? randomUUID(), text, at: Date.now() };
+    // Only a trailing newline or space apart is the same thing copied again.
+    const same = (c: Copied) => !c.image && c.text.trim() === text.trim();
+    const entry: Copied = { id: items.find(same)?.id ?? randomUUID(), text, at: Date.now() };
     if (shouldAutoShare(text, settings.autoShare)) entry.autoShare = true;
-    items = [entry, ...items.filter((c) => c.text !== text)];
+    items = [entry, ...items.filter((c) => !same(c))];
     changed();
   };
 
