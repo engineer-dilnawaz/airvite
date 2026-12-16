@@ -129,11 +129,21 @@ jobs:
         with:
           pattern: installers-*
           merge-multiple: true
-      # The notes are the commit messages since the last release, one bullet each; the app shows them
-      # as "What's new" when it tells people an update is available.
+      # The notes are the laptop's new things by name from What's new, one bullet each, for every version since the
+      # last release: an installed app, however old, lists these bullets in its "is available" window.
       - run: |
           previous=$(git describe --tags --abbrev=0 2>/dev/null || true)
-          git log ${previous:+$previous..}HEAD --no-merges --pretty='- %s' > notes.md
+          python3 - "${previous#v}" > notes.md <<'PY'
+          import json, sys
+          since, seen = [int(n) for n in (sys.argv[1] or "0").split(".")], set()
+          for r in json.load(open("apps/web/public/whats-new.json")):
+              if [int(n) for n in r["version"].split(".")] > since:
+                  for f in r["features"]:
+                      if f.get("on") != "android" and f["title"] not in seen:
+                          seen.add(f["title"])
+                          print("- " + f["title"])
+          PY
+          if [ -n "$previous" ]; then printf '\nEvery change: https://github.com/%s/compare/%s...v%s\n' "$GITHUB_REPOSITORY" "$previous" "$VERSION" >> notes.md; fi
           gh release create "v$VERSION" LANDrop-*.dmg LANDrop-*.exe LANDrop.apk apps/web/public/whats-new.json --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "LANDrop $VERSION" --notes-file notes.md
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
