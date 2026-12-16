@@ -223,8 +223,47 @@ private fun IssuesPanel(screen: String?, onDismiss: () -> Unit) {
                 )
             }
         } else {
-            LazyColumn(Modifier.weight(1f), contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                items(issues, key = { it.id }) { issue -> IssueCard(issue, uploading == issue.id, own = mine.any { it.id == issue.id }) { reading = issue.id } }
+            // The filters stay above the list as it scrolls; the last ones picked are kept while the app is open.
+            var status by remember { mutableStateOf(keptStatus) }
+            var time by remember { mutableStateOf(keptWhen) }
+            val zone = remember { java.time.ZoneId.systemDefault() }
+            val today = remember(issues) { java.time.LocalDate.now(zone) }
+            val inTime = remember(issues, time, today) { issues.filter { time.has(it.at, today, zone) } }
+            val counts = remember(inTime) { inTime.groupingBy { statusOf(it) }.eachCount() }
+            val days = remember(inTime, status, today) { issueDays(inTime.filter { status == IssueStatus.All || statusOf(it) == status }, today, zone) }
+            Row(
+                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, top = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                for (s in IssueStatus.entries) CountChip(s.chip, if (s == IssueStatus.All) inTime.size else counts[s] ?: 0, status == s) { status = s; keptStatus = s }
+            }
+            Row(
+                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                for (w in IssueWhen.entries) FilterChip(w.chip, time == w) { time = w; keptWhen = w }
+            }
+            if (days.isEmpty()) {
+                Column(Modifier.weight(1f).fillMaxWidth().padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                    Text(status.none + time.none, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = colors.foreground, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                    if (status != IssueStatus.All || time != IssueWhen.Any) TextAction("Show all", Modifier.padding(top = 4.dp)) {
+                        status = IssueStatus.All; time = IssueWhen.Any; keptStatus = status; keptWhen = time
+                    }
+                }
+            } else {
+                LazyColumn(Modifier.weight(1f), contentPadding = androidx.compose.foundation.layout.PaddingValues(start = 16.dp, end = 16.dp, bottom = 16.dp)) {
+                    days.forEach { day ->
+                        item(key = "day:${day.key}") {
+                            Text(
+                                day.label.uppercase(), Modifier.padding(start = 6.dp, top = 18.dp, bottom = 8.dp),
+                                fontSize = 11.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.8.sp, color = colors.muted,
+                            )
+                        }
+                        items(day.issues, key = { it.id }) { issue ->
+                            IssueCard(issue, uploading == issue.id, own = mine.any { it.id == issue.id }, Modifier.padding(bottom = 10.dp)) { reading = issue.id }
+                        }
+                    }
+                }
             }
         }
         Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -271,31 +310,122 @@ private fun byline(issue: DevIssue, own: Boolean): String {
     return "${if (own) "This phone" else issue.device ?: "Another phone"} · $day"
 }
 
+/** One issue in the list: its title first, one pill for where it stands, then who and when, the fix, two points and the pictures. */
 @Composable
-private fun IssueCard(issue: DevIssue, uploading: Boolean, own: Boolean, onOpen: () -> Unit) {
-    Column(Modifier.fillMaxWidth().clip(squircle(22.dp)).background(colors.bar).clickable(onClick = onOpen).padding(16.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(byline(issue, own), Modifier.weight(1f), fontSize = 12.5.sp, color = colors.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            StatusChip(issue, uploading)
+private fun IssueCard(issue: DevIssue, uploading: Boolean, own: Boolean, modifier: Modifier = Modifier, onOpen: () -> Unit) {
+    Column(modifier.fillMaxWidth().clip(squircle(22.dp)).background(colors.bar).clickable(onClick = onOpen).padding(16.dp)) {
+        Row(verticalAlignment = Alignment.Top) {
+            Text(issue.title, Modifier.weight(1f).padding(end = 10.dp), fontSize = 16.sp, fontWeight = FontWeight.SemiBold, lineHeight = 21.sp, color = colors.foreground, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            StatusPill(issue, uploading)
         }
-        Spacer(Modifier.height(8.dp))
-        Text(issue.title, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, lineHeight = 21.sp, color = colors.foreground, maxLines = 2, overflow = TextOverflow.Ellipsis)
-        FixLine(issue, noteLines = 2)
-        if (issue.points.isNotEmpty()) Spacer(Modifier.height(6.dp))
-        issue.points.take(3).forEach { Bullet(it, maxLines = 1) }
-        if (issue.points.size > 3) Text("+${issue.points.size - 3} more", Modifier.padding(start = 16.dp, top = 2.dp), fontSize = 12.5.sp, color = colors.muted)
+        val time = java.text.SimpleDateFormat("h:mm a", java.util.Locale.US).format(java.util.Date(issue.at))
+        Text("${if (own) "This phone" else issue.device ?: "Another phone"} · $time", Modifier.padding(top = 4.dp), fontSize = 12.5.sp, color = colors.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        // The fix in one line, led by how it was marked, e.g. "Fixed · v0.2.19 — reconnects after a hotspot switch".
+        val label = fixLabel(issue.status, issue.fixedIn)
+        val note = issue.fixNote?.takeIf { it.isNotBlank() }
+        if (label != null && (note != null || label.contains(" · "))) {
+            Text(listOfNotNull(label, note).joinToString(" — "), Modifier.padding(top = 8.dp), fontSize = 13.sp, lineHeight = 18.sp, color = colors.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        if (issue.points.isNotEmpty()) Spacer(Modifier.height(8.dp))
+        issue.points.take(2).forEach { Bullet(it, maxLines = 1) }
+        if (issue.points.size > 2) Text("+${issue.points.size - 2} more", Modifier.padding(start = 17.dp, top = 2.dp), fontSize = 12.5.sp, color = colors.muted)
         if (issue.shots.isNotEmpty() || issue.video != null) {
             Spacer(Modifier.height(10.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                issue.shots.take(4).forEach { Thumb(it, Modifier.size(56.dp, 96.dp)) }
-                if (issue.shots.size > 4) Box(Modifier.size(56.dp, 96.dp).clip(squircle(12.dp)).background(colors.field), contentAlignment = Alignment.Center) {
-                    Text("+${issue.shots.size - 4}", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = colors.muted)
+                issue.shots.take(4).forEach { Thumb(it, Modifier.size(40.dp, 68.dp)) }
+                if (issue.shots.size > 4) Box(Modifier.size(40.dp, 68.dp).clip(squircle(12.dp)).background(colors.field), contentAlignment = Alignment.Center) {
+                    Text("+${issue.shots.size - 4}", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = colors.muted)
                 }
-                if (issue.video != null) VideoTile(Modifier.size(56.dp, 96.dp))
+                if (issue.video != null) VideoTile(Modifier.size(40.dp, 68.dp), small = true)
             }
         }
     }
 }
+
+/**
+ * Where an issue stands, in one pill: sending or waiting to send while it's only on this phone, then open (neutral),
+ * fixed (the accent), partly fixed (amber) or closed (grey). Each ink is 4.5:1 or more on its tint in both themes.
+ */
+@Composable
+private fun StatusPill(issue: DevIssue, uploading: Boolean) {
+    val (label, tint, ink) = when {
+        uploading -> Triple("Sending…", colors.field, colors.muted)
+        !issue.uploaded -> Triple("Waiting to send", colors.field, colors.muted)
+        else -> when (statusOf(issue)) {
+            IssueStatus.Fixed -> Triple("Fixed", colors.chipOn, colors.chipOnInk)
+            IssueStatus.Partly -> Triple("Partly fixed", colors.banner, colors.bannerInk)
+            IssueStatus.Closed -> Triple("Closed", colors.field, colors.muted)
+            else -> Triple("Open", colors.field, colors.foreground)
+        }
+    }
+    Text(
+        label, Modifier.clip(CircleShape).background(tint).padding(horizontal = 10.dp, vertical = 4.dp),
+        fontSize = 12.sp, fontWeight = FontWeight.Medium, color = ink, maxLines = 1,
+    )
+}
+
+/** A filter chip with how many it holds, the count a little quieter than the name. */
+@Composable
+private fun CountChip(text: String, count: Int, selected: Boolean, onClick: () -> Unit) {
+    val ink = if (selected) colors.panel else colors.muted
+    Row(
+        Modifier.height(32.dp).clip(squircle(16.dp)).background(if (selected) colors.foreground else colors.field).clickable(onClick = onClick).padding(horizontal = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(text, fontSize = 13.sp, fontWeight = FontWeight.Medium, color = ink)
+        Spacer(Modifier.width(6.dp))
+        Text("$count", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = ink)
+    }
+}
+
+/** The status filter's last pick and the date filter's, kept while the app is open. */
+private var keptStatus = IssueStatus.Open
+private var keptWhen = IssueWhen.Any
+
+/** Where an issue stands for the filters. Unmarked, or marked something this version doesn't know, is open. */
+internal enum class IssueStatus(val chip: String, val none: String) {
+    All("All", "No issues"), Open("Open", "No open issues"), Fixed("Fixed", "No fixed issues"),
+    Partly("Partly", "No partly fixed issues"), Closed("Closed", "No closed issues"),
+}
+
+internal fun statusOf(issue: DevIssue) = when (issue.status) {
+    "fixed" -> IssueStatus.Fixed
+    "partly" -> IssueStatus.Partly
+    "closed" -> IssueStatus.Closed
+    else -> IssueStatus.Open
+}
+
+/** The date filter, by calendar day here: the last 7 days are today and the six before it; older is anything before. */
+internal enum class IssueWhen(val chip: String, val none: String) {
+    Any("Any time", ""), Today("Today", " today"), Week("Last 7 days", " in the last 7 days"), Older("Older", " older than a week");
+
+    fun has(at: Long, today: java.time.LocalDate, zone: java.time.ZoneId): Boolean {
+        val day = java.time.Instant.ofEpochMilli(at).atZone(zone).toLocalDate()
+        // A clock ahead of this phone's counts as today rather than vanishing from every filter but Any.
+        return when (this) {
+            Any -> true
+            Today -> day >= today
+            Week -> day > today.minusDays(7)
+            Older -> day <= today.minusDays(7)
+        }
+    }
+}
+
+/** One day's issues under its header. */
+internal class IssueDay(val key: String, val label: String, val issues: List<DevIssue>)
+
+/** Issues by day, newest day and newest issue first, each day labelled Today, Yesterday, "14 Dec" or "14 Dec 2025". */
+internal fun issueDays(issues: List<DevIssue>, today: java.time.LocalDate, zone: java.time.ZoneId): List<IssueDay> =
+    issues.sortedByDescending { it.at }
+        .groupBy { java.time.Instant.ofEpochMilli(it.at).atZone(zone).toLocalDate() }
+        .map { (day, list) ->
+            val label = when {
+                day >= today -> "Today"
+                day == today.minusDays(1) -> "Yesterday"
+                else -> day.format(java.time.format.DateTimeFormatter.ofPattern(if (day.year == today.year) "d MMM" else "d MMM yyyy", java.util.Locale.US))
+            }
+            IssueDay(day.toString(), label, list)
+        }
 
 @Composable
 private fun Bullet(text: String, maxLines: Int = Int.MAX_VALUE) {
@@ -382,10 +512,10 @@ private fun VideoViewer(name: String, device: String?, at: Long, onDismiss: () -
 
 /** A screen recording's stand-in picture: a play mark on a tile. */
 @Composable
-private fun VideoTile(modifier: Modifier) {
+private fun VideoTile(modifier: Modifier, small: Boolean = false) {
     Box(modifier.clip(squircle(12.dp)).background(colors.field), contentAlignment = Alignment.Center) {
-        Box(Modifier.size(32.dp).clip(CircleShape).background(colors.foreground.copy(alpha = 0.7f)), contentAlignment = Alignment.Center) {
-            Icon(Ico.PlayBold, null, Modifier.size(14.dp), tint = colors.panel)
+        Box(Modifier.size(if (small) 24.dp else 32.dp).clip(CircleShape).background(colors.foreground.copy(alpha = 0.7f)), contentAlignment = Alignment.Center) {
+            Icon(Ico.PlayBold, null, Modifier.size(if (small) 11.dp else 14.dp), tint = colors.panel)
         }
     }
 }
