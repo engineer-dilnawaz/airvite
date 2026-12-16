@@ -127,6 +127,8 @@ fun shouldAutoShare(text: String, rules: AutoShare): Boolean {
 
 /** What this phone copied, newest first. */
 fun Store.copied(): List<Copied> = setting(KEY)?.let { runCatching { wire.decodeFromString(listOf, it) }.getOrNull() }.orEmpty()
+    // A recovery key is never kept, even one noted before this rule: it's gone the next time the list is saved.
+    .filter { BackupLock.findKey(it.text) == null }
 
 /** Keeps what the settings say (by age or by count); a dropped picture's file goes too when [dir] is given. */
 private fun Store.setCopied(items: List<Copied>, dir: java.io.File? = null) {
@@ -200,7 +202,7 @@ fun captureClipboard(context: Context, store: Store): String? {
     // Marked sensitive (a password, a recovery key): never kept. Read on older Android too, for LANDrop's own copies.
     if (description.extras?.getBoolean("android.content.extra.IS_SENSITIVE") == true) return null
     // Copied in LANDrop: its words are in the description, so the clipboard itself is never read.
-    description.extras?.getString(OWN_TEXT)?.trim()?.takeIf { it.isNotEmpty() }?.let { store.addCopied(it); return it }
+    description.extras?.getString(OWN_TEXT)?.trim()?.takeIf { it.isNotEmpty() }?.let { if (BackupLock.findKey(it) != null) return null; store.addCopied(it); return it }
     val item = manager.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0) ?: return null
     // A picture: a copy of it is kept here (up to 25 MB), since the app that copied it may not lend it again.
     if (description.hasMimeType("image/*")) {
@@ -225,6 +227,8 @@ fun captureClipboard(context: Context, store: Store): String? {
     }
     val text = item.coerceToText(context)?.toString()?.trim()
     if (text.isNullOrEmpty()) return null
+    // A backup's recovery key (copied back from where it was saved, not marked sensitive there): never kept.
+    if (BackupLock.findKey(text) != null) return null
     store.addCopied(text)
     return text
 }

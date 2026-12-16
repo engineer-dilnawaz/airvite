@@ -33,6 +33,14 @@ object BackupLock {
     /** The key as typed back: case, spaces and dashes don't matter. */
     fun normalize(typed: String): String = typed.uppercase().filter { it in ALPHABET }
 
+    /**
+     * A recovery key in any text, as its 32 characters: the key itself, or the message it was saved or shared in
+     * ("LANDrop recovery key (SM-S731B): A57V-…"), whose other letters would otherwise be taken as part of it.
+     */
+    fun findKey(text: String): String? = KEY_IN_TEXT.find(text.uppercase())?.value?.let(::normalize)
+
+    private val KEY_IN_TEXT = Regex("[A-HJ-NP-Z2-9]{4}(?:[- ]?[A-HJ-NP-Z2-9]{4}){7}")
+
     /** The encryption key a recovery key stands for. */
     fun keyFor(recovery: String): SecretKeySpec =
         SecretKeySpec(MessageDigest.getInstance("SHA-256").digest("LANDrop backup lock 1:${normalize(recovery)}".toByteArray()), "AES")

@@ -264,13 +264,23 @@ internal fun BigButton(text: String, enabled: Boolean = true, secondary: Boolean
 private fun RecoveryField(value: String, onDone: () -> Unit, onChange: (String) -> Unit) {
     val focus = remember { androidx.compose.ui.focus.FocusRequester() }
     androidx.compose.runtime.LaunchedEffect(Unit) { focus.requestFocus() }
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val clipboard = remember { context.getSystemService(android.content.ClipboardManager::class.java) }
+    val toaster = LocalToaster.current
+    /** Takes the key out of text pasted or copied (the key alone, or the whole message it was saved in), then clears it from the clipboard. */
+    fun take(text: String): Boolean {
+        val key = io.github.engineerdilnawaz.landrop.core.BackupLock.findKey(text) ?: return false
+        onChange(key)
+        runCatching { if (io.github.engineerdilnawaz.landrop.core.BackupLock.findKey(clipboard?.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty()) == key) clipboard?.clearPrimaryClip() }
+        return true
+    }
     Box(Modifier.fillMaxWidth().clip(Squircle(18.dp)).background(colors.field).padding(horizontal = 16.dp, vertical = 16.dp), contentAlignment = Alignment.Center) {
         if (value.isEmpty()) Text(
             "XXXX XXXX XXXX XXXX\nXXXX XXXX XXXX XXXX", fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
             fontSize = 18.sp, lineHeight = 28.sp, fontWeight = FontWeight.SemiBold, color = colors.muted.copy(alpha = 0.5f), textAlign = TextAlign.Center,
         )
         androidx.compose.foundation.text.BasicTextField(
-            value, { onChange(io.github.engineerdilnawaz.landrop.core.BackupLock.normalize(it).take(32)) },
+            value, { if (!take(it)) onChange(io.github.engineerdilnawaz.landrop.core.BackupLock.normalize(it).take(32)) },
             Modifier.fillMaxWidth().focusRequester(focus),
             textStyle = androidx.compose.ui.text.TextStyle(
                 fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace, fontSize = 18.sp, lineHeight = 28.sp,
@@ -284,6 +294,18 @@ private fun RecoveryField(value: String, onDone: () -> Unit, onChange: (String) 
             ),
             keyboardActions = androidx.compose.foundation.text.KeyboardActions(onDone = { onDone() }),
         )
+    }
+    // Something copied that may be the key: one tap pastes it (only what kind it is is looked at until then).
+    if (value.isEmpty() && clipboard?.primaryClipDescription?.hasMimeType("text/*") == true) Row(
+        Modifier.padding(top = 12.dp).clip(Pill).background(colors.chipOn).clickable {
+            val text = runCatching { clipboard.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString() }.getOrNull().orEmpty()
+            if (!take(text)) toaster.show("What you copied isn't a recovery key", alert = true)
+        }.padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(Ico.Clipboard, null, Modifier.size(18.dp), tint = colors.chipOnInk)
+        Spacer(Modifier.width(8.dp))
+        Text("Paste recovery key", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = colors.chipOnInk)
     }
 }
 

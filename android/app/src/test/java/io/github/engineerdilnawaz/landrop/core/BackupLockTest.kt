@@ -30,4 +30,22 @@ class BackupLockTest {
         assertEquals(32, BackupLock.normalize(key).length)
         assertFalse(key.any { it in "0O1I" })
     }
+
+    // Save and share sends the key inside a message; pasting that whole message back must still unlock the backup,
+    // not take "LANDROPRECOVERYKEY…" as the key (an owner's report from 0.2.22).
+    @Test
+    fun theKeyIsFoundInTheMessageItWasSharedIn() {
+        val key = BackupLock.newRecoveryKey()
+        val shared = "LANDrop recovery key (SM-S731B): $key\nNeeded to restore a locked LANDrop backup."
+        assertEquals(BackupLock.normalize(key), BackupLock.findKey(shared))
+        assertEquals(BackupLock.normalize(key), BackupLock.findKey(key.lowercase().replace("-", " ")))
+        assertEquals(BackupLock.normalize(key), BackupLock.findKey(BackupLock.normalize(key)))
+    }
+
+    // Anything else copied isn't mistaken for a key, so the clipboard history keeps it.
+    @Test
+    fun ordinaryTextHasNoKey() {
+        assertEquals(null, BackupLock.findKey("Meeting at 3 in room B, bring the slides"))
+        assertEquals(null, BackupLock.findKey("A57V-RDM2-QNWS"))
+    }
 }
