@@ -42,11 +42,6 @@ contextBridge.exposeInMainWorld("landrop", {
       return () => void ipcRenderer.removeListener("clipboard:state", handler);
     },
   },
-  /** The Wi-Fi's name on a Mac (native/mac/wifi), once LANDrop has Location access. The chat window only. */
-  wifi: {
-    name: (): Promise<string | undefined> => ipcRenderer.invoke("wifi:name"),
-    openSettings: (): Promise<void> => ipcRenderer.invoke("wifi:settings"),
-  },
   /** This computer's own network ("local", "switching", "none"): its window can't tell, as its server stays up on localhost. */
   network: {
     get: (): Promise<string | undefined> => ipcRenderer.invoke("network:get"),

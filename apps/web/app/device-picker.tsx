@@ -690,28 +690,24 @@ function NameDeviceSheet({ device, onSave, onClose }: { device: NetworkDevice; o
 }
 
 /**
- * The Devices title. In the LANDrop app on a Mac it's the Wi-Fi this computer is on, so you can tell at a glance
- * whether a device is on the same one. macOS hides a Wi-Fi's name without Location access, so that's asked for only
- * when the title is clicked. Elsewhere (a browser, Windows) it stays Devices.
+ * The Devices title. In the LANDrop app on a Mac it says whether this computer is on a Wi-Fi, from its own network
+ * state: macOS gives a Wi-Fi's name only to apps it lets read location, and not to LANDrop's helper, so no name.
+ * Elsewhere (a browser, Windows) it stays Devices.
  */
 function WifiTitle() {
-  const wifi = typeof window === "undefined" ? undefined : window.landrop?.wifi;
-  const [name, setName] = useState<string | undefined>();
-  const [state, setState] = useState<"reading" | "hidden" | "asking" | "asked">("reading");
+  const network = typeof window === "undefined" ? undefined : window.landrop?.network;
+  const mac = typeof navigator !== "undefined" && navigator.userAgent.includes("Mac");
+  const [state, setState] = useState<string>("local");
   useEffect(() => {
-    if (!wifi) return;
-    let live = true;
-    // Undefined: no way to read it here (Windows, or no helper), so the title stays Devices.
-    const read = () => void wifi.name().then((n) => live && (n ? setName(n) : n === "" && setState((s) => (s === "reading" ? "hidden" : s))));
-    read();
-    // Another Wi-Fi, or Location allowed in System Settings meanwhile: seen when the window is next looked at.
-    window.addEventListener("focus", read);
-    return () => {
-      live = false;
-      window.removeEventListener("focus", read);
-    };
-  }, [wifi]);
-  if (!wifi || (!name && state === "reading"))
+    if (!network || !mac) return;
+    const stop = network.onState(setState);
+    void network
+      .get()
+      .then((now) => now && setState(now))
+      .catch(() => {});
+    return stop;
+  }, [network, mac]);
+  if (!network || !mac)
     return (
       <>
         <h1 id="devices-title" className="text-[20px] font-semibold leading-tight tracking-tight">
@@ -720,38 +716,19 @@ function WifiTitle() {
         <p className="truncate text-[13px] text-muted">Pick one to start a private chat</p>
       </>
     );
-  const ask = () => {
-    if (state === "asking") return;
-    if (state === "asked") return void wifi.openSettings();
-    setState("asking");
-    // macOS asks for Location only for an app, so LANDrop's own window asks; whatever position comes back is
-    // thrown away. Once allowed (or turned down), the helper reads the name, or still can't.
-    const then = () => void wifi.name().then((n) => (n ? setName(n) : setState("asked")));
-    if (!navigator.geolocation) return then();
-    // The timeout runs once macOS has answered, and an app without Location (or a dev copy macOS never asks for)
-    // never answers at all: either way it moves on to saying where to allow it, rather than waiting.
-    navigator.geolocation.getCurrentPosition(then, then, { timeout: 10_000, maximumAge: Infinity });
-    setTimeout(() => setState((s) => (s === "asking" ? "asked" : s)), 30_000);
-  };
   return (
-    <button type="button" onClick={name ? undefined : ask} className={`flex min-w-0 max-w-full items-center gap-2 text-left ${name ? "cursor-default" : ""}`}>
-      <span className="shrink-0 text-chip-on-ink">
+    <div className="flex min-w-0 max-w-full items-center gap-2">
+      <span className={`shrink-0 ${state === "none" ? "text-muted" : "text-chip-on-ink"}`}>
         <WifiIcon />
       </span>
       <span className="min-w-0">
-        <h1 id="devices-title" className="truncate text-[20px] font-semibold leading-tight tracking-tight text-chip-on-ink">
-          {name ?? "Wi-Fi"}
+        <h1 id="devices-title" className={`truncate text-[20px] font-semibold leading-tight tracking-tight ${state === "none" ? "" : "text-chip-on-ink"}`}>
+          {state === "none" ? "No Wi-Fi" : "Wi-Fi"}
         </h1>
-        <span className={`block truncate text-[13px] ${name ? "text-muted" : "font-semibold text-chip-on-ink"}`}>
-          {name
-            ? "Pick one to start a private chat"
-            : state === "asked"
-              ? "Allow Location for LANDrop in System Settings"
-              : state === "asking"
-                ? "Waiting for macOS…"
-                : "Click to show its name"}
+        <span className="block truncate text-[13px] text-muted">
+          {state === "none" ? "Join a Wi-Fi to find devices" : state === "switching" ? "Moving to the new Wi-Fi…" : "Pick one to start a private chat"}
         </span>
       </span>
-    </button>
+    </div>
   );
 }

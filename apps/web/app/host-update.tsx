@@ -106,11 +106,6 @@ declare global {
         /** Puts a picture on this computer's clipboard; older apps don't have it. */
         writePicture?(data: Uint8Array): Promise<boolean>;
       };
-      /** The Wi-Fi's name, on a Mac; "" while macOS hides it (no Location access), undefined where it can't be read. */
-      wifi?: {
-        name(): Promise<string | undefined>;
-        openSettings(): Promise<void>;
-      };
       /** This computer's own network, as the host sees it; older apps don't have it. */
       network?: {
         get(): Promise<HostNetwork | undefined>;

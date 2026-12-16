@@ -32,8 +32,8 @@ export const RELEASES: { version: string; features: Feature[] }[] = [
       {
         title: "See which Wi-Fi you're on",
         description:
-          "Devices is titled with the Wi-Fi you're on, on the phone and the Mac, so you can tell at a glance whether a device is on the same network. Your phone's hotspot and no Wi-Fi show too.",
-        tryIt: "Open Devices. On a Mac, click the title once to allow it.",
+          "On the phone, Devices is titled with the Wi-Fi you're on, so you can tell at a glance whether a device is on the same network; your hotspot and no Wi-Fi show too. On a Mac it says whether you're on a Wi-Fi.",
+        tryIt: "Open Devices.",
       },
       {
         title: "Live typing is on",

@@ -32,8 +32,6 @@ const DATA_DIR = process.env.LANDROP_DATA_DIR ?? join(homedir(), ".landrop");
 const WEB_DIR = app.isPackaged ? join(process.resourcesPath, "web") : join(__dirname, "../../web/out");
 const MAC = process.platform === "darwin";
 /** The Bluetooth helper built for this computer (native/): finds paired devices nearby where the Wi-Fi hides them. */
-/** The Wi-Fi helper for Macs (native/mac/wifi): the Wi-Fi's name, which macOS gives only with Location access. */
-const WIFI_HELPER = join(app.isPackaged ? join(process.resourcesPath, "wifi") : join(__dirname, "../native/bin"), "landrop-wifi");
 const BLUETOOTH_HELPER = join(app.isPackaged ? join(process.resourcesPath, "bluetooth") : join(__dirname, "../native/bin"), MAC ? "landrop-bluetooth" : "landrop-bluetooth.exe");
 // The Mac menu bar tints a template image to match; the Windows tray needs the full-colour icon.
 const ICON = MAC ? join(__dirname, "../assets/trayTemplate.png") : nativeImage.createFromPath(join(__dirname, "../assets/icon.png")).resize({ width: 32, height: 32 });
@@ -365,23 +363,10 @@ async function start() {
   ipcMain.handle("clipboard:write-picture", async (event, data: unknown) =>
     fromChat(event) && data instanceof Uint8Array && data.length <= MAX_CLIP_PICTURE_BYTES ? copied.writePicture(Buffer.from(data)) : false,
   );
-  // Settings → Storage: what this app keeps besides the chats, which the host measures itself.
-  // The Wi-Fi's name: "" while macOS hides it, undefined where it can't be read at all. Only reads: the window asks
-  // for Location itself, as macOS asks only for an app. One read at a time, however often the window asks.
-  let readingWifi: Promise<string> | undefined;
   ipcDevMode(fromChat);
-  ipcMain.handle("wifi:name", (event) => {
-    if (!fromChat(event) || !MAC || !existsSync(WIFI_HELPER)) return undefined;
-    readingWifi ??= new Promise<string>((done) => execFile(WIFI_HELPER, [], { timeout: 5_000 }, (err, out) => done(err ? "" : String(out).trim()))).finally(
-      () => (readingWifi = undefined),
-    );
-    return readingWifi;
-  });
   // This computer's own network, for the pill at the top of its window: a window opened mid-change asks once.
   ipcMain.handle("network:get", (event) => (fromChat(event) ? server.networkState() : undefined));
-  ipcMain.handle("wifi:settings", (event) => {
-    if (fromChat(event) && MAC) void shell.openExternal("x-apple.systempreferences:com.apple.preference.security?Privacy_LocationServices");
-  });
+  // Settings → Storage: what this app keeps besides the chats, which the host measures itself.
   ipcMain.handle("storage:get", async (event) => {
     if (!fromChat(event)) return undefined;
     const pictures = await readdir(copiedPictures).catch(() => [] as string[]);
