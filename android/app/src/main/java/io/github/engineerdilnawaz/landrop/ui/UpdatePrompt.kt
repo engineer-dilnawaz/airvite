@@ -8,6 +8,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -18,6 +20,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -121,50 +124,62 @@ fun UpdatePrompt(node: Node) {
     }
     val (offer, details) = found ?: return
     val release = details.notes?.toRelease()
-    val hard = details.required
-    if (notes && release != null) {
-        ReleaseNotesSheet(release, upcoming = true, onDismiss = { notes = false }) { notes = false; updater.start(offer) }
-        return
-    }
-    Sheet(onDismiss = {
+    fun later() {
         node.store.setSetting("update_later", "${offer.versionCode}:${System.currentTimeMillis()}")
         found = null
-    }, dismissable = !hard) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp).padding(bottom = 4.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                TileIcon(Ico.Refresh, if (hard) colors.danger else colors.accentFill)
-                Spacer(Modifier.width(14.dp))
-                Column(Modifier.weight(1f)) {
-                    Text(if (hard) "Update needed" else "LANDrop ${offer.version} is ready", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = colors.foreground)
-                    Text(
-                        if (release != null && release.features.isNotEmpty()) "${where(offer.from)} · ${things(release.features.size)}" else where(offer.from),
-                        fontSize = 13.5.sp, color = colors.muted,
-                    )
-                }
-            }
-            Spacer(Modifier.height(14.dp))
+    }
+    if (notes && release != null) ReleaseNotesSheet(release, upcoming = true, onDismiss = { notes = false }) { notes = false; updater.start(offer) }
+    UpdateSheet(offer.version, offer.from, release, details.required, updater.progress, onUpdate = { updater.start(offer) }, onNotes = { notes = true }, onLater = ::later)
+    AllowInstallSheet(updater)
+}
+
+/**
+ * The update sheet: an animated picture of the app rising to its new version, what's new by name, and Update now. A
+ * hard update says why it's needed and can't be put off; a soft one has Later.
+ */
+@Composable
+fun UpdateSheet(version: String, from: String, release: Release?, hard: Boolean, progress: Float?, onUpdate: () -> Unit, onNotes: () -> Unit, onLater: () -> Unit) {
+    Sheet(onDismiss = onLater, dismissable = !hard) {
+        UpdateArt(hard, Modifier.padding(horizontal = 16.dp))
+        Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp).padding(top = 20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Text(
-                if (hard) "This version can't keep up with the others any more. Update to ${offer.version} to carry on; your chats and files stay as they are."
-                else "A newer LANDrop is out. Update now, or later from Settings → About LANDrop.",
-                fontSize = 14.5.sp, lineHeight = 21.sp, color = colors.foreground,
+                if (hard) "Update needed" else "A new LANDrop is here", fontSize = 24.sp, fontWeight = FontWeight.Bold, color = colors.foreground,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
             )
-            // The new things by name, so it's clear what's in it before reading the notes.
-            release?.features?.take(3)?.forEach { f ->
-                Row(Modifier.padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.size(6.dp).clip(Pill).background(colors.chipOnInk))
-                    Spacer(Modifier.width(10.dp))
-                    Text(f.title, fontSize = 14.sp, fontWeight = FontWeight.Medium, color = colors.foreground)
+            Text(
+                "Version $version · ${where(from)}", Modifier.padding(top = 6.dp).clip(Pill).background(if (hard) colors.danger.copy(alpha = 0.12f) else colors.chipOn)
+                    .padding(horizontal = 12.dp, vertical = 5.dp),
+                fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = if (hard) colors.danger else colors.chipOnInk,
+            )
+            Text(
+                if (hard) "This version can't keep up with the others any more. Update to carry on; your chats and files stay as they are."
+                else "Update now to get what's new. It takes a moment, and your chats and files stay as they are.",
+                Modifier.padding(top = 14.dp), fontSize = 15.sp, lineHeight = 22.sp, color = colors.muted,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+            )
+        }
+        // The new things by name, each a line with its icon, so it's clear what's in it before reading the notes.
+        val features = release?.features.orEmpty()
+        if (features.isNotEmpty()) Column(
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 18.dp).clip(Squircle(22.dp)).background(colors.bar).padding(vertical = 6.dp),
+        ) {
+            features.take(3).forEach { f ->
+                val (icon, tint) = noteIcon(f.title)
+                Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    TileIcon(icon, tint)
+                    Spacer(Modifier.width(12.dp))
+                    Text(f.title, Modifier.weight(1f), fontSize = 14.5.sp, fontWeight = FontWeight.Medium, color = colors.foreground, maxLines = 2)
                 }
             }
-            if (release != null && release.features.isNotEmpty()) Text(
-                "See what's new", Modifier.padding(top = 12.dp).clip(Pill).clickable { notes = true }.padding(vertical = 4.dp),
+            Text(
+                if (features.size > 3) "See all ${features.size} new things" else "See what's new",
+                Modifier.fillMaxWidth().clickable(onClick = onNotes).padding(horizontal = 14.dp, vertical = 12.dp),
                 fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = colors.chipOnInk,
             )
         }
-        val progress = updater.progress
         Box(
-            Modifier.fillMaxWidth().padding(horizontal = 24.dp).padding(top = 16.dp).height(50.dp).clip(Pill)
-                .background(colors.accentFill).clickable(enabled = progress == null) { updater.start(offer) },
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 20.dp).height(52.dp).clip(Pill)
+                .background(colors.accentFill).clickable(enabled = progress == null, onClick = onUpdate),
             contentAlignment = Alignment.Center,
         ) {
             if (progress != null && progress > 0f) Box(Modifier.align(Alignment.CenterStart).fillMaxHeight().fillMaxWidth(progress).background(Color.White.copy(alpha = 0.18f)))
@@ -174,17 +189,51 @@ fun UpdatePrompt(node: Node) {
                     progress < 0f -> "Downloading…"
                     else -> "Downloading ${(progress * 100).toInt()}%"
                 },
-                fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Color.White,
+                fontSize = 15.5.sp, fontWeight = FontWeight.SemiBold, color = Color.White,
             )
         }
         if (!hard) Box(
-            Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 6.dp).height(46.dp).clip(Pill).clickable {
-                node.store.setSetting("update_later", "${offer.versionCode}:${System.currentTimeMillis()}")
-                found = null
-            },
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp).height(48.dp).clip(Pill).clickable(onClick = onLater),
             contentAlignment = Alignment.Center,
         ) { Text("Later", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = colors.muted) }
-        else Spacer(Modifier.height(12.dp))
+        else Spacer(Modifier.height(14.dp))
     }
-    AllowInstallSheet(updater)
+}
+
+/**
+ * The picture at the top of the update sheet: LANDrop's icon floating in a soft panel while rings ripple out from it,
+ * with an arrow bobbing up at its corner (a warning sign for a hard update).
+ */
+@Composable
+private fun UpdateArt(hard: Boolean, modifier: Modifier = Modifier) {
+    val motion = androidx.compose.animation.core.rememberInfiniteTransition(label = "update")
+    val ripple by motion.animateFloat(
+        0f, 1f, androidx.compose.animation.core.infiniteRepeatable(androidx.compose.animation.core.tween(2400, easing = androidx.compose.animation.core.LinearEasing)), label = "ripple",
+    )
+    val float by motion.animateFloat(
+        -4f, 4f, androidx.compose.animation.core.infiniteRepeatable(androidx.compose.animation.core.tween(1600, easing = androidx.compose.animation.core.FastOutSlowInEasing), androidx.compose.animation.core.RepeatMode.Reverse), label = "float",
+    )
+    val bob by motion.animateFloat(
+        3f, -5f, androidx.compose.animation.core.infiniteRepeatable(androidx.compose.animation.core.tween(700, easing = androidx.compose.animation.core.FastOutSlowInEasing), androidx.compose.animation.core.RepeatMode.Reverse), label = "bob",
+    )
+    val ink = if (hard) colors.danger else colors.chipOnInk
+    val panel = if (hard) colors.danger.copy(alpha = 0.10f) else colors.chipOn
+    Box(modifier.fillMaxWidth().height(176.dp).clip(Squircle(28.dp)).background(panel), contentAlignment = Alignment.Center) {
+        androidx.compose.foundation.Canvas(Modifier.fillMaxSize()) {
+            // Three rings, a third of the way apart, each growing and fading as it goes.
+            for (k in 0 until 3) {
+                val t = (ripple + k / 3f) % 1f
+                drawCircle(ink.copy(alpha = 0.28f * (1f - t)), radius = 44.dp.toPx() + t * 70.dp.toPx(), style = androidx.compose.ui.graphics.drawscope.Stroke(2.dp.toPx()))
+            }
+        }
+        Box(Modifier.offset(y = float.dp)) {
+            Box(Modifier.size(76.dp).clip(Squircle(22.dp)).background(colors.accentFill)) {
+                androidx.compose.foundation.Image(androidx.compose.ui.res.painterResource(io.github.engineerdilnawaz.landrop.R.drawable.ic_launcher_foreground), null, Modifier.fillMaxSize())
+            }
+            Box(
+                Modifier.align(Alignment.BottomEnd).offset(x = 10.dp, y = (8 + bob).dp).size(32.dp).clip(Pill).background(colors.panel).padding(3.dp).clip(Pill).background(if (hard) colors.danger else colors.accentFill),
+                contentAlignment = Alignment.Center,
+            ) { Icon(if (hard) Ico.Danger else Ico.ArrowUp, null, Modifier.size(16.dp), tint = Color.White) }
+        }
+    }
 }

@@ -125,6 +125,10 @@ fun AboutScreen(node: Node, go: Go) {
     // This version's notes, which come with the app (What's new, as the laptops show it).
     val current by produceState<Release?>(null) { value = withContext(Dispatchers.IO) { Updates.mine(context)?.toRelease() } }
     var notes by remember { mutableStateOf<Release?>(null) }
+    // Developer mode's previews of the update sheet: soft (false) or hard (true).
+    val devOn by io.github.engineerdilnawaz.landrop.core.DevLog.on.collectAsStateWithLifecycle()
+    var preview by remember { mutableStateOf<Boolean?>(null) }
+    var previewNotes by remember { mutableStateOf(false) }
 
     // A newer app, from a laptop here or GitHub: asked again whenever who's here changes, or Check now is tapped. Its
     // notes come from the same place, once it's found; until then it shows its version alone.
@@ -251,6 +255,18 @@ fun AboutScreen(node: Node, go: Go) {
                     Icon(Ico.ArrowRight, null, Modifier.size(18.dp), tint = colors.muted)
                 }
             }
+            // For testing: the update sheets as they'd look, without a newer version anywhere.
+            if (devOn || BuildConfig.DEBUG) {
+                GroupLabel("Developer")
+                Card {
+                    Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        for ((label, hard) in listOf("Soft update" to false, "Hard update" to true)) Box(
+                            Modifier.weight(1f).height(46.dp).clip(Pill).background(colors.chipOn).clickable { preview = hard },
+                            contentAlignment = Alignment.Center,
+                        ) { Text(label, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = colors.chipOnInk) }
+                    }
+                }
+            }
             GroupLabel("This phone")
             Card {
                 Row(
@@ -296,6 +312,15 @@ fun AboutScreen(node: Node, go: Go) {
         }
     }
     AllowInstallSheet(updater)
+    preview?.let { hard ->
+        UpdateSheet(
+            "0.2.99", GITHUB, current, hard, null,
+            onUpdate = { preview = null; toaster.show("Just a preview: there's nothing to install") },
+            onNotes = { previewNotes = true },
+            onLater = { preview = null },
+        )
+        if (previewNotes) current?.let { ReleaseNotesSheet(it, upcoming = true, onDismiss = { previewNotes = false }) { previewNotes = false; preview = null } }
+    }
 }
 
 /** One release's notes: what each new thing is, and how to try it. */
@@ -378,37 +403,51 @@ private fun UpdateBlock(update: Update?, checking: Boolean, progress: Float?, on
 }
 
 /**
- * A release's notes in a sheet, easy to take in: the version and how many new things, then one card each, with an icon
- * for what it's about, its name, and a line on it. A tap opens the whole story and how to try it; the first is open.
- * An upcoming release ends with Update now.
+ * A release's notes, full screen and easy to take in: the version and how many new things, then one card each, with an
+ * icon for what it's about, its name, and a line on it. A tap opens the whole story and how to try it; the first is
+ * open. An upcoming release ends with Update now, pinned at the foot.
  */
 @Composable
 internal fun ReleaseNotesSheet(release: Release, upcoming: Boolean, onDismiss: () -> Unit, onUpdate: () -> Unit) {
-    var open by remember(release) { mutableStateOf(0) }
-    Sheet(onDismiss = onDismiss) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp).padding(top = 4.dp, bottom = 12.dp)) {
-            Text(
-                "Version ${release.version}", Modifier.clip(Pill).background(colors.chipOn).padding(horizontal = 10.dp, vertical = 4.dp),
-                fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = colors.chipOnInk,
-            )
-            Spacer(Modifier.height(10.dp))
-            Text("What's new", fontSize = 26.sp, fontWeight = FontWeight.Bold, color = colors.foreground)
-            Text(
-                "${things(release.features.size)} ${if (upcoming) "coming with the update" else "in the version you have"}",
-                Modifier.padding(top = 2.dp), fontSize = 14.sp, color = colors.muted,
-            )
+    androidx.compose.ui.window.Dialog(
+        onDismiss,
+        androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
+    ) {
+        var open by remember(release) { mutableStateOf(0) }
+        // A dialog has a window of its own: its status bar icons follow the theme, as the app's do.
+        val view = androidx.compose.ui.platform.LocalView.current
+        val dark = colors.dark
+        androidx.compose.runtime.SideEffect {
+            (view.parent as? androidx.compose.ui.window.DialogWindowProvider)?.window?.let {
+                androidx.core.view.WindowCompat.getInsetsController(it, view).apply { isAppearanceLightStatusBars = !dark; isAppearanceLightNavigationBars = !dark }
+            }
         }
-        Column(
-            Modifier.heightIn(max = 520.dp).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            release.features.forEachIndexed { i, f -> NoteCard(f, open == i) { open = if (open == i) -1 else i } }
+        Column(Modifier.fillMaxSize().background(colors.panel)) {
+            Header("", back = onDismiss)
+            Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+                Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp).padding(top = 4.dp, bottom = 20.dp)) {
+                    Text(
+                        "Version ${release.version}", Modifier.clip(Pill).background(colors.chipOn).padding(horizontal = 12.dp, vertical = 5.dp),
+                        fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = colors.chipOnInk,
+                    )
+                    Spacer(Modifier.height(14.dp))
+                    Text("What's new", fontSize = 34.sp, lineHeight = 38.sp, fontWeight = FontWeight.Bold, color = colors.foreground)
+                    Text(
+                        "${things(release.features.size)} ${if (upcoming) "coming with the update" else "in the version you have"}",
+                        Modifier.padding(top = 6.dp), fontSize = 15.sp, color = colors.muted,
+                    )
+                }
+                Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    release.features.forEachIndexed { i, f -> NoteCard(f, open == i) { open = if (open == i) -1 else i } }
+                }
+                Spacer(Modifier.height(16.dp))
+            }
+            Box(
+                Modifier.navigationBarsPadding().fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp).height(52.dp).clip(Pill)
+                    .background(colors.accentFill).clickable(onClick = if (upcoming) onUpdate else onDismiss),
+                contentAlignment = Alignment.Center,
+            ) { Text(if (upcoming) "Update now" else "Done", fontSize = 15.5.sp, fontWeight = FontWeight.SemiBold, color = Color.White) }
         }
-        Box(
-            Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 12.dp).height(50.dp).clip(Pill)
-                .background(colors.accentFill).clickable(onClick = if (upcoming) onUpdate else onDismiss),
-            contentAlignment = Alignment.Center,
-        ) { Text(if (upcoming) "Update now" else "Done", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Color.White) }
     }
 }
 
@@ -442,7 +481,7 @@ private fun NoteCard(f: Feature, open: Boolean, onToggle: () -> Unit) {
 
 /** An icon and colour for what a new thing is about, from its name; a spark for anything else. */
 @Composable
-private fun noteIcon(title: String): Pair<ImageVector, Color> {
+internal fun noteIcon(title: String): Pair<ImageVector, Color> {
     val t = title.lowercase()
     fun has(vararg words: String) = words.any { it in t }
     return when {
