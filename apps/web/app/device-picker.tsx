@@ -728,7 +728,10 @@ function WifiTitle() {
     // thrown away. Once allowed (or turned down), the helper reads the name, or still can't.
     const then = () => void wifi.name().then((n) => (n ? setName(n) : setState("asked")));
     if (!navigator.geolocation) return then();
-    navigator.geolocation.getCurrentPosition(then, then, { timeout: 120_000, maximumAge: Infinity });
+    // The timeout runs once macOS has answered, and an app without Location (or a dev copy macOS never asks for)
+    // never answers at all: either way it moves on to saying where to allow it, rather than waiting.
+    navigator.geolocation.getCurrentPosition(then, then, { timeout: 10_000, maximumAge: Infinity });
+    setTimeout(() => setState((s) => (s === "asking" ? "asked" : s)), 30_000);
   };
   return (
     <button type="button" onClick={name ? undefined : ask} className={`flex min-w-0 max-w-full items-center gap-2 text-left ${name ? "cursor-default" : ""}`}>
