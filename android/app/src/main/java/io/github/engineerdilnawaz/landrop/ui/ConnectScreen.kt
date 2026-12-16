@@ -78,6 +78,10 @@ import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.graphics.drawscope.withTransform
 import kotlin.math.hypot
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.sin
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -429,7 +433,10 @@ private fun ScanCode(node: Node, onFound: (String) -> Unit) {
 private fun Viewfinder(modifier: Modifier, lift: Float, captured: Boolean) {
     val accent = colors.accent
     val transition = rememberInfiniteTransition(label = "sweep")
-    val sweep by transition.animateFloat(0f, 1f, infiniteRepeatable(tween(2200, easing = LinearEasing), RepeatMode.Reverse), label = "line")
+    // One turn down and back up. Where the line is and which way its glow trails both come from this one value, so
+    // they never disagree: the line eases to a stop at each end, and the glow shrinks to nothing there and grows
+    // back on the other side, never jumping across.
+    val phase by transition.animateFloat(0f, 1f, infiniteRepeatable(tween(4400, easing = LinearEasing), RepeatMode.Restart), label = "line")
     val snap by animateFloatAsState(if (captured) 1f else 0f, spring(dampingRatio = 0.55f, stiffness = Spring.StiffnessMediumLow), label = "snap")
     val flash = remember { Animatable(0f) }
     LaunchedEffect(captured) {
@@ -468,11 +475,13 @@ private fun Viewfinder(modifier: Modifier, lift: Float, captured: Boolean) {
         }
         if (!captured) {
             val pad = 18.dp.toPx()
-            val y = full.top + pad + (full.height - 2 * pad) * sweep
-            val glow = 40.dp.toPx()
-            drawRect(
+            val turn = phase * 2 * PI.toFloat()
+            val y = full.top + pad + (full.height - 2 * pad) * (1 - cos(turn)) / 2
+            // Above the line while it goes down, below while it goes up, longer the faster the line moves.
+            val glow = 40.dp.toPx() * sin(turn)
+            if (abs(glow) > 0.5f) drawRect(
                 Brush.verticalGradient(listOf(Color.Transparent, accent.copy(alpha = 0.3f)), startY = y - glow, endY = y),
-                Offset(full.left + pad, y - glow), Size(full.width - 2 * pad, glow),
+                Offset(full.left + pad, minOf(y, y - glow)), Size(full.width - 2 * pad, abs(glow)),
             )
             drawLine(accent, Offset(full.left + pad, y), Offset(full.right - pad, y), 2.5.dp.toPx(), StrokeCap.Round)
         }
@@ -492,7 +501,7 @@ private fun CameraScanner(lift: Float, paused: Boolean, onCode: (String, Bitmap?
     val latest by rememberUpdatedState(onCode)
     val hold by rememberUpdatedState(paused)
     val view = remember { PreviewView(context).apply { scaleType = PreviewView.ScaleType.FILL_CENTER } }
-    // A small spinner on the black until the camera's first picture is on screen.
+    // A soft grey shimmer until the camera's first picture is on screen.
     var streaming by remember { mutableStateOf(false) }
     var camera by remember { mutableStateOf<LifecycleCameraController?>(null) }
     // Where the last tap was, shown as a soft dot that fades while the camera focuses there.
@@ -529,9 +538,12 @@ private fun CameraScanner(lift: Float, paused: Boolean, onCode: (String, Bitmap?
                 }
             }
         })
-        controller.bindToLifecycle(owner)
-        view.controller = controller
-        camera = controller
+        // A camera that won't start leaves the shimmer showing rather than taking the app down.
+        runCatching {
+            controller.bindToLifecycle(owner)
+            view.controller = controller
+            camera = controller
+        }
         onDispose {
             camera = null
             view.previewStreamState.removeObserver(stream)
@@ -560,7 +572,15 @@ private fun CameraScanner(lift: Float, paused: Boolean, onCode: (String, Bitmap?
                 androidx.compose.foundation.Canvas(Modifier.fillMaxSize()) { drawCircle(Color.White.copy(alpha = 0.35f * tapFade.value), r, at) }
             }
         }
-        if (!streaming) CircularProgressIndicator(Modifier.size(28.dp), color = Color.White, strokeWidth = 2.5.dp)
+        if (!streaming) {
+            val shimmer by rememberInfiniteTransition(label = "starting")
+                .animateFloat(-1f, 2f, infiniteRepeatable(tween(1400, easing = LinearEasing)), label = "shimmer")
+            Canvas(Modifier.fillMaxSize()) {
+                drawRect(Color(0xFF1C1C1E))
+                val x = size.width * shimmer
+                drawRect(Brush.linearGradient(listOf(Color.Transparent, Color.White.copy(alpha = 0.08f), Color.Transparent), start = Offset(x - size.width / 2, 0f), end = Offset(x + size.width / 2, size.height)))
+            }
+        }
     }
 }
 
