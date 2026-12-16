@@ -53,4 +53,13 @@ class UpdatesTest {
         assertNull(notesFor(json, "0.2.18"))
         assertNull(notesFor("not json", "0.2.20"))
     }
+
+    @Test fun aRequiredReleaseInBetweenMakesItAHardUpdate() {
+        // From 18 to 22, skipping 20, which older apps can't work past: the update must be taken.
+        val json = """[{"version":"0.2.22","features":[]},{"version":"0.2.20","required":true,"features":[]},{"version":"0.2.17","required":true,"features":[]}]"""
+        assertTrue(requiredBetween(json, mine = 18, to = 22))
+        // Already past it, or the required one is older than this app: a soft update.
+        assertEquals(false, requiredBetween(json, mine = 20, to = 22))
+        assertEquals(false, requiredBetween("""[{"version":"0.2.22","features":[]}]""", mine = 18, to = 22))
+    }
 }

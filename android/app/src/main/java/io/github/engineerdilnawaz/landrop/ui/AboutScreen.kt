@@ -136,33 +136,13 @@ fun AboutScreen(node: Node, go: Go) {
         checking = true
         try { offer = Updates.check(here.values) } finally { checking = false }
     }
-    val offered by produceState<Release?>(null, offer) { value = offer?.let { Updates.notes(it)?.toRelease() } }
+    val offered by produceState<Release?>(null, offer) { value = offer?.let { Updates.details(it).notes?.toRelease() } }
     val update = offer?.let { Update(offered ?: Release(it.version, emptyList()), it.from) }
-    // Downloading: how far (0 to 1, or -1 when the size isn't known). On this screen's scope, so leaving stops it.
-    var progress by remember { mutableStateOf<Float?>(null) }
-    var askAllow by remember { mutableStateOf(false) }
+    // Downloading and installing it, shared with the update sheet that offers it on its own.
+    val updater = rememberUpdater()
+    val progress = updater.progress
+    fun startUpdate() { offer?.let(updater::start) }
     val scope = rememberCoroutineScope()
-    var job by remember { mutableStateOf<Job?>(null) }
-    fun startUpdate() {
-        val o = offer ?: return
-        if (job?.isActive == true) return
-        if (!Updates.allowed(context)) { askAllow = true; return }
-        job = scope.launch {
-            progress = 0f
-            try {
-                val file = Updates.download(context, o) { progress = it }
-                val refused = Updates.verify(context, file)
-                if (refused != null) {
-                    file.parentFile?.deleteRecursively()
-                    toaster.show(refused, alert = true)
-                } else Updates.install(context, file) { toaster.show(it, alert = true) }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Throwable) {
-                toaster.show("Couldn't get the update from ${o.from}", alert = true)
-            } finally { progress = null }
-        }
-    }
 
     // Share LANDrop: a laptop here's Get LANDrop page when one has it, else GitHub; finding out takes a moment.
     var sharing by remember { mutableStateOf(false) }
@@ -315,31 +295,22 @@ fun AboutScreen(node: Node, go: Go) {
             startUpdate()
         }
     }
-    if (askAllow) Sheet(
-        onDismiss = { askAllow = false },
-        title = "Allow LANDrop to update itself",
-        subtitle = "Android asks you to turn on Install unknown apps for LANDrop once. Then come back and tap Update.",
-    ) {
-        SheetButtons("Open settings", onCancel = { askAllow = false }) {
-            askAllow = false
-            runCatching { context.startActivity(Updates.allowIntent(context)) }.onFailure { toaster.show("Couldn't open settings", alert = true) }
-        }
-    }
+    AllowInstallSheet(updater)
 }
 
 /** One release's notes: what each new thing is, and how to try it. */
 data class Release(val version: String, val features: List<Feature>)
 data class Feature(val title: String, val description: String, val tryIt: String)
 
-private fun ReleaseNotes.toRelease() = Release(version, features.map { Feature(it.title, it.description, it.tryIt) })
+internal fun ReleaseNotes.toRelease() = Release(version, features.map { Feature(it.title, it.description, it.tryIt) })
 
 /** A newer build than this one, and the laptop offering it, or GitHub. */
 data class Update(val release: Release, val from: String)
 
-private fun things(n: Int) = if (n == 1) "1 new thing" else "$n new things"
+internal fun things(n: Int) = if (n == 1) "1 new thing" else "$n new things"
 
 /** Where an update comes from, in a few words. */
-private fun where(from: String) = if (from == GITHUB) "From GitHub" else "On $from"
+internal fun where(from: String) = if (from == GITHUB) "From GitHub" else "On $from"
 
 /**
  * The newer version when a laptop has one: its number, where it is, and Update, with its notes a tap away. Without
@@ -412,7 +383,7 @@ private fun UpdateBlock(update: Update?, checking: Boolean, progress: Float?, on
  * An upcoming release ends with Update now.
  */
 @Composable
-private fun ReleaseNotesSheet(release: Release, upcoming: Boolean, onDismiss: () -> Unit, onUpdate: () -> Unit) {
+internal fun ReleaseNotesSheet(release: Release, upcoming: Boolean, onDismiss: () -> Unit, onUpdate: () -> Unit) {
     var open by remember(release) { mutableStateOf(0) }
     Sheet(onDismiss = onDismiss) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp).padding(top = 4.dp, bottom = 12.dp)) {

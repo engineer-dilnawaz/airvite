@@ -7,7 +7,11 @@ export interface Feature {
 }
 
 /** What each release added, newest first. Add an entry here when a release ships something people will notice. */
-export const RELEASES: { version: string; features: Feature[] }[] = [
+/**
+ * `required`: a hard update. The Android app on an older version asks for it and can't be used until it's installed;
+ * any other update it offers softly, with Later. Set it only for a release older apps can't work with.
+ */
+export const RELEASES: { version: string; required?: boolean; features: Feature[] }[] = [
   {
     version: "0.2.21",
     features: [

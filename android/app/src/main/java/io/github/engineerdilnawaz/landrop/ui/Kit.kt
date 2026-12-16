@@ -225,10 +225,11 @@ fun AlertDot(size: Dp = 22.dp, modifier: Modifier = Modifier) {
 /** A sheet from the bottom with a grab handle, for every menu, choice and confirm. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun Sheet(onDismiss: () -> Unit, title: String? = null, subtitle: String? = null, content: @Composable ColumnScope.() -> Unit) {
+fun Sheet(onDismiss: () -> Unit, title: String? = null, subtitle: String? = null, dismissable: Boolean = true, content: @Composable ColumnScope.() -> Unit) {
     ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        // Not dismissable: a swipe, a tap outside and Back all leave it up, for what must be answered first.
+        onDismissRequest = { if (dismissable) onDismiss() },
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true, confirmValueChange = { dismissable || it != androidx.compose.material3.SheetValue.Hidden }),
         containerColor = colors.panel,
         tonalElevation = 0.dp,
         shape = Squircle(28.dp, 28.dp, 0.dp, 0.dp),

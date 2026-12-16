@@ -56,12 +56,24 @@ fun best(offers: List<Offer>, mine: Int): Offer? =
 
 /** One release's notes, as What's new on the laptops has them. */
 @Serializable data class NoteFeature(val title: String, val description: String, val tryIt: String)
-@Serializable data class ReleaseNotes(val version: String, val features: List<NoteFeature>)
+/** `required`: a hard update, which an older app must take before it's used again (set on the release in What's new). */
+@Serializable data class ReleaseNotes(val version: String, val features: List<NoteFeature>, val required: Boolean = false)
+
+private fun allNotes(json: String): List<ReleaseNotes>? =
+    runCatching { wire.decodeFromString(kotlinx.serialization.builtins.ListSerializer(ReleaseNotes.serializer()), json) }.getOrNull()
 
 /** A version's notes from What's new as JSON; none when it isn't there or can't be read. */
-fun notesFor(json: String, version: String): ReleaseNotes? =
-    runCatching { wire.decodeFromString(kotlinx.serialization.builtins.ListSerializer(ReleaseNotes.serializer()), json) }
-        .getOrNull()?.firstOrNull { it.version == version }
+fun notesFor(json: String, version: String): ReleaseNotes? = allNotes(json)?.firstOrNull { it.version == version }
+
+/**
+ * Whether updating from build `mine` to build `to` is a hard update: any release after this one, up to the offered
+ * one, says it's required. Skipping several releases still catches one in the middle that was.
+ */
+fun requiredBetween(json: String, mine: Int, to: Int): Boolean =
+    allNotes(json).orEmpty().any { r -> r.required && (buildOf(r.version) ?: 0).let { it in (mine + 1)..to } }
+
+/** What an offer comes with: its notes, and whether it must be taken. */
+data class Details(val notes: ReleaseNotes?, val required: Boolean)
 
 /** The build number in a release's tag: "v0.2.20" is 20, as release.yml makes both from one run number. */
 fun buildOf(tag: String): Int? = Regex("""^v?\d+\.\d+\.(\d+)$""").find(tag.trim())?.groupValues?.get(1)?.toIntOrNull()
@@ -107,13 +119,15 @@ object Updates {
         Offer(code, release.tag.removePrefix("v"), GITHUB, apk, release.assets.firstOrNull { it.name == "whats-new.json" }?.url)
     }.getOrNull()
 
-    /** An offer's notes for its version, from where it's from; none when they can't be had. */
-    suspend fun notes(offer: Offer): ReleaseNotes? = offer.notes?.let { url ->
+    /** An offer's notes for its version, and whether it's a hard update, from where it's from; neither when they can't be had. */
+    suspend fun details(offer: Offer): Details = offer.notes?.let { url ->
         runCatching {
             val res = Net.client.get(url) { timeout { requestTimeoutMillis = 8_000 } }
-            if (res.status.isSuccess()) notesFor(res.bodyAsText(), offer.version) else null
+            if (!res.status.isSuccess()) return@runCatching null
+            val json = res.bodyAsText()
+            Details(notesFor(json, offer.version), requiredBetween(json, BuildConfig.VERSION_CODE, offer.versionCode))
         }.getOrNull()
-    }
+    } ?: Details(null, false)
 
     /** This version's own notes, which come with the app; a local build (0.0.0) shows the newest, to see how they look. */
     fun mine(context: Context): ReleaseNotes? {
