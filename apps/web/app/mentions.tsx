@@ -1,7 +1,7 @@
 "use client";
 
-import { createContext } from "react";
-import { mentionLabel, type Mentionable } from "@landrop/protocol/mentions";
+import { createContext, type ReactNode } from "react";
+import { findMentions, type Mentionable } from "@landrop/protocol/mentions";
 import { Avatar, FILLED_BUTTON, PeopleIcon, SHEET_ITEM, Sheet, WifiIcon } from "./ui";
 
 /**
@@ -11,8 +11,7 @@ import { Avatar, FILLED_BUTTON, PeopleIcon, SHEET_ITEM, Sheet, WifiIcon } from "
 export interface MentionsHere {
   people: Mentionable[];
   selfName: string;
-  /** Your device id, so a mention of you labelled with it ("Sam (3f2a)") is you too. */
-  selfId: string;
+  /** A tap on a mention; with two or more people of that name, it asks which one first. */
   onTap: (who: Mentionable) => void;
 }
 
@@ -23,7 +22,7 @@ export function mentionMatches(people: readonly Mentionable[], typed: string | u
   if (typed === undefined) return [];
   const q = typed.toLowerCase();
   // Just picked, with its space after: done, even if a longer name starts the same way.
-  if (q.endsWith(" ") && people.some((p) => mentionLabel(p, people).toLowerCase() === q.trimEnd())) return [];
+  if (q.endsWith(" ") && people.some((p) => p.name.toLowerCase() === q.trimEnd())) return [];
   return people
     .filter((p) => p.name.toLowerCase().includes(q))
     .sort((a, b) => Number(!a.name.toLowerCase().startsWith(q)) - Number(!b.name.toLowerCase().startsWith(q)));
@@ -31,9 +30,9 @@ export function mentionMatches(people: readonly Mentionable[], typed: string | u
 
 /**
  * Floating over the messages just above the message box while an "@" is typed, like WhatsApp's: who it could be, to
- * tap in. It takes no room of its own, so nothing moves. Two with the same name show the start of their device id.
+ * tap in. It takes no room of its own, so nothing moves. Two with the same name are told apart by their pictures.
  */
-export function MentionSuggestions({ matches, people, onPick }: { matches: Mentionable[]; people: readonly Mentionable[]; onPick: (who: Mentionable) => void }) {
+export function MentionSuggestions({ matches, onPick }: { matches: Mentionable[]; onPick: (who: Mentionable) => void }) {
   if (!matches.length) return null;
   return (
     // About four and a half rows, then it scrolls.
@@ -51,11 +50,51 @@ export function MentionSuggestions({ matches, people, onPick }: { matches: Menti
             className="flex w-full items-center gap-3 px-3.5 py-2 text-left text-[15px] transition-colors hover:bg-hover active:bg-hover"
           >
             <Avatar name={who.name} seed={who.id} />
-            <span className="truncate">{mentionLabel(who, people)}</span>
+            <span className="truncate">{who.name}</span>
           </button>
         </li>
       ))}
     </ul>
+  );
+}
+
+/**
+ * The message box's words drawn behind it, a whole "@Name" of someone in the chat in the mention colour, as in WhatsApp.
+ * The box's own text goes clear over it (see `ChatView`), so this must wrap exactly as it does: same font, padding and
+ * width, and scrolled with it. Not bold, which would make it wider than the words in the box. Undefined when there's no
+ * mention to colour, and the box shows its own text.
+ */
+export function composerMentions(text: string, mentions: MentionsHere | undefined): ReactNode[] | undefined {
+  const found = mentions ? findMentions(text, mentions.people, mentions.selfName).filter((f) => f.who) : [];
+  if (!found.length) return undefined;
+  const out: ReactNode[] = [];
+  let from = 0;
+  for (const f of found) {
+    out.push(text.slice(from, f.start));
+    out.push(
+      <span key={f.start} className="text-mention">
+        {text.slice(f.start, f.end)}
+      </span>,
+    );
+    from = f.end;
+  }
+  // A last empty line still takes its height, as in the box.
+  out.push(text.slice(from) + "\u200b");
+  return out;
+}
+
+/** Two or more in the chat with the name that was tapped: which one, by their picture. */
+export function MentionChooser({ people, onPick, onClose }: { people: Mentionable[]; onPick: (who: Mentionable) => void; onClose: () => void }) {
+  return (
+    <Sheet label={`Which ${people[0]?.name ?? ""}?`} onClose={onClose}>
+      <h2 className="truncate px-6 pb-1 pt-3 text-[13px] font-semibold uppercase tracking-wide text-muted">Which one?</h2>
+      {people.map((who) => (
+        <button key={who.id} onClick={() => onPick(who)} className={SHEET_ITEM}>
+          <Avatar name={who.name} seed={who.id} />
+          <span className="truncate">{who.name}</span>
+        </button>
+      ))}
+    </Sheet>
   );
 }
 

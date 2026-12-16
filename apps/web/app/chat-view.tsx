@@ -9,8 +9,8 @@ import { groupAlbums, tileKind } from "./albums";
 import { ChatAvatar, type ChatKind } from "./chat-list";
 import { canOpenFile } from "./file-viewer";
 import { PickedTray } from "./picked-tray";
-import { MentionSuggestions, Mentions, mentionMatches, type MentionsHere } from "./mentions";
-import { mentionLabel, mentionTyped, type Mentionable } from "@landrop/protocol/mentions";
+import { MentionSuggestions, Mentions, composerMentions, mentionMatches, type MentionsHere } from "./mentions";
+import { mentionTyped, type Mentionable } from "@landrop/protocol/mentions";
 import type { Receipt } from "./receipts";
 import { SelectionBar, type SelectionActions } from "./selection";
 import type { Progress, ReadingFolder } from "./landrop";
@@ -273,11 +273,18 @@ export function ChatView({
   /** Where the cursor is in the message box, for the "@" being typed before it. */
   const [cursor, setCursor] = useState(0);
   const mentionChoices = mentions ? mentionMatches(mentions.people, mentionTyped(text, cursor)) : [];
+  /** The message box's words with each whole "@Name" coloured, drawn behind its clear text; undefined with none. */
+  const tinted = composerMentions(text, mentions);
+  const tintRef = useRef<HTMLDivElement>(null);
+  // Scrolled with the box, also when the colour first shows on a box already scrolled down.
+  useLayoutEffect(() => {
+    if (tintRef.current && fieldRef.current) tintRef.current.scrollTop = fieldRef.current.scrollTop;
+  });
   /** Puts the picked person's name in place of the "@" being typed, and the cursor after it. */
   function pickMention(who: Mentionable) {
     const at = text.lastIndexOf("@", cursor - 1);
     if (at < 0) return;
-    const name = `@${mentionLabel(who, mentions?.people ?? [])} `;
+    const name = `@${who.name} `;
     composer.setText(text.slice(0, at) + name + text.slice(cursor));
     setCursor(at + name.length);
     requestAnimationFrame(() => {
@@ -802,7 +809,7 @@ export function ChatView({
         </footer>
       ) : (
       <footer className="relative z-10 bg-bar px-2 pt-1.5 pb-[max(0.375rem,env(safe-area-inset-bottom))] md:px-4">
-        <MentionSuggestions matches={mentionChoices} people={mentions?.people ?? []} onPick={pickMention} />
+        <MentionSuggestions matches={mentionChoices} onPick={pickMention} />
         <div className="flex flex-col gap-1.5">
           {composer.readingFolders.length > 0 && (
             <ul className="flex flex-wrap gap-1.5 md:mx-24">
@@ -851,7 +858,17 @@ export function ChatView({
                       onCancel={composer.cancelReply}
                     />
                   )}
-                <div className="flex min-h-[42px] items-end px-3">
+                <div className="relative flex min-h-[42px] items-end px-3">
+                  {tinted && (
+                    // Same box as the textarea (padding, font, wrapping, scroll), so each letter sits under its own.
+                    <div
+                      ref={tintRef}
+                      aria-hidden
+                      className="pointer-events-none absolute inset-y-0 left-3 right-3 overflow-y-auto whitespace-pre-wrap break-words py-[11px] text-[15px] leading-5 [scrollbar-color:transparent_transparent]"
+                    >
+                      {tinted}
+                    </div>
+                  )}
                   <textarea
                     ref={fieldRef}
                     value={text}
@@ -860,6 +877,9 @@ export function ChatView({
                       setCursor(e.target.selectionEnd);
                     }}
                     onSelect={(e) => setCursor(e.currentTarget.selectionEnd)}
+                    onScroll={(e) => {
+                      if (tintRef.current) tintRef.current.scrollTop = e.currentTarget.scrollTop;
+                    }}
                     onKeyDown={(e) => {
                       // Someone to mention is showing: Tab or Enter puts the first one in, rather than sending "@Sa".
                       if ((e.key === "Tab" || (e.key === "Enter" && !e.shiftKey && !touch())) && mentionChoices.length) {
@@ -875,7 +895,7 @@ export function ChatView({
                     rows={1}
                     placeholder="Type a message"
                     aria-label="Message"
-                    className="max-h-36 min-h-[42px] min-w-0 max-w-full flex-1 resize-none bg-transparent py-[11px] text-[15px] leading-5 outline-none placeholder:text-muted select-text [-webkit-user-select:text] [field-sizing:content]"
+                    className={`relative max-h-36 min-h-[42px] min-w-0 max-w-full flex-1 resize-none bg-transparent py-[11px] text-[15px] leading-5 outline-none placeholder:text-muted select-text [-webkit-user-select:text] [field-sizing:content] ${tinted ? "text-transparent caret-foreground" : ""}`}
                   />
                 </div>
                 </div>

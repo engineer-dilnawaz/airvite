@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { findMentions, mentionLabel, mentionTyped, mentionsMe } from "@landrop/protocol/mentions";
+import { findMentions, mentionTyped, mentionsMe, sameName } from "@landrop/protocol/mentions";
 
 /**
  * A mention travels as plain "@Name" in the words, so recognising it is all a device has: the wrong person tapped, or
@@ -25,19 +25,32 @@ describe("mentions", () => {
     expect(findMentions("@brave panda", [sam], "Brave Panda")).toEqual([{ start: 0, end: 12, self: true }]);
   });
 
-  it("tells two people with the same name apart by the start of their id, so a tap opens the right one", () => {
+  it("reads two people with the same name as one plain @Name, with no id, so a tap asks which one", () => {
     const first = { id: "3f2a-01", name: "Sam" };
     const second = { id: "9c1d-02", name: "sam" };
     const people = [first, second, samLee];
-    // Only a clash is labelled; anyone else is mentioned by name alone.
-    expect(mentionLabel(first, people)).toBe("Sam (3f2a)");
-    expect(mentionLabel(second, people)).toBe("sam (9c1d)");
-    expect(mentionLabel(samLee, people)).toBe("Sam Lee");
-    const found = findMentions("@Sam (9c1d) and @sam (3f2a)!", people, "Me");
-    expect(found.map((f) => f.who?.id)).toEqual(["9c1d-02", "3f2a-01"]);
-    expect([found[0].start, found[0].end]).toEqual([0, 11]);
-    // You, by your labelled name, are still you.
-    expect(findMentions("hi @Sam (77ab)", people, "Sam", "77ab-me")).toEqual([{ start: 3, end: 14, self: true }]);
+    const found = findMentions("@Sam and @sam!", people, "Me");
+    expect(found.map((f) => [f.start, f.end])).toEqual([[0, 4], [9, 13]]);
+    // Both are that name; the chooser lists every one of them.
+    expect(people.filter((p) => sameName(p.name, found[0].who!.name)).map((p) => p.id)).toEqual(["3f2a-01", "9c1d-02"]);
+    // An old id suffix is just words after the name.
+    expect(findMentions("@Sam (3f2a)", people, "Me")[0].end).toBe(4);
+  });
+
+  it("makes a name cut short plain words, so a mention backspaced into is no mention", () => {
+    const mac = { id: "m", name: "Dilnawaz's Macbook Pro" };
+    // Only the full name, ending the word, is a mention.
+    expect(findMentions("@Dilnawaz's Mac", [mac], "Me")).toEqual([]);
+    expect(findMentions("@Dilnawaz's Macbook Pr", [mac], "Me")).toEqual([]);
+    expect(findMentions("@Dilnawaz's Macbook Prox", [mac], "Me")).toEqual([]);
+    expect(findMentions("hi @Dilnawaz's Macbook Pro!", [mac], "Me").map((f) => [f.start, f.end, f.who?.id])).toEqual([[3, 26, "m"]]);
+    // A shorter name in the chat matches only where it is said in full, and never takes a cut-short longer one's place.
+    const short = { id: "d", name: "Dilnawaz" };
+    expect(findMentions("@Dilnawaz's Macbook Pro", [mac, short], "Me")[0].who?.id).toBe("m");
+    expect(findMentions("@Dilnaw", [mac, short], "Me")).toEqual([]);
+    expect(findMentions("@Dilnawaz hi", [mac, short], "Me")[0].who?.id).toBe("d");
+    // Your own name cut short isn't you either.
+    expect(mentionsMe("@Brave Pand", "Brave Panda")).toBe(false);
   });
 
   it("suggests from what's typed after the @ up to the cursor", () => {

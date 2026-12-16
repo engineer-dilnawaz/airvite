@@ -14,7 +14,7 @@ export const RELEASES: { version: string; features: Feature[] }[] = [
       {
         title: "@mentions in groups and the Wi-Fi Lounge",
         description:
-          "Type @ to pick someone from who's in the chat, with their picture, from a list that floats over the messages. Two people with the same name show the start of their device id, so you pick the right one. Their name shows in its own colour in the message, and a mention of you stands out, with a notification that says you were mentioned. Tap a name to open your chat with them, or see who they are, connect while they're on your Wi-Fi, and the groups you share.",
+          "Type @ to pick someone from who's in the chat, with their picture, from a list that floats over the messages. Two people with the same name are told apart by their pictures. Their name shows in its own colour as you type it and in the message, and a mention of you stands out, with a notification that says you were mentioned. Tap a name to open your chat with them (if two share it, pick which one), or see who they are, connect while they're on your Wi-Fi, and the groups you share.",
         tryIt: "In a group, type @ and pick a name.",
       },
       {

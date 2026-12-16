@@ -47,8 +47,8 @@ import { useInstallApp } from "./install-app";
 import { parseJson } from "./json-viewer";
 import { smallPreview } from "./thumb";
 import { ChatView, type OpenChat } from "./chat-view";
-import { PersonSheet, type MentionsHere } from "./mentions";
-import type { Mentionable } from "@landrop/protocol/mentions";
+import { MentionChooser, PersonSheet, type MentionsHere } from "./mentions";
+import { sameName, type Mentionable } from "@landrop/protocol/mentions";
 import { guessDeviceName } from "./device-name";
 import { claimHandover, finishPasskey, moveToLocalName, passkeyLabel, shouldTryLocalName, startPasskey, takeArrival, type Arrival } from "./device-move";
 import { DevicePicker, JoinLinkPane, type PickableDevice } from "./device-picker";
@@ -613,6 +613,8 @@ export default function LanDrop() {
   const [unpairing, setUnpairing] = useState<KnownDevice>();
   /** Someone @mentioned whom you have no chat with: who they are, and how to reach them. */
   const [mentioned, setMentioned] = useState<Mentionable>();
+  /** A tapped mention's name that two or more in the chat share: who they are, to pick one. */
+  const [mentionChoice, setMentionChoice] = useState<Mentionable[]>();
   /** A paired laptop whose security code is showing. */
   const [checkingCode, setCheckingCode] = useState<KnownDevice>();
   const [askingHistory, setAskingHistory] = useState<KnownDevice>();
@@ -1647,7 +1649,7 @@ export default function LanDrop() {
         ? [...new Map(chatMessages.filter((m) => m.senderId && m.senderId !== selfId).map((m) => [m.senderId!, nameOf(m.senderId, m.senderName)])).entries()].map(([id, name]) => ({ id, name }))
         : undefined;
   // Kept the same object while nothing in it changes, so the chat's messages aren't all redrawn on every update.
-  const mentionsKey = mentionPeople && JSON.stringify({ people: mentionPeople.filter((p) => p.name.trim()), selfName: selfName ?? "", selfId });
+  const mentionsKey = mentionPeople && JSON.stringify({ people: mentionPeople.filter((p) => p.name.trim()), selfName: selfName ?? "" });
   const tapMention = useRef<(who: Mentionable) => void>(() => {});
   useEffect(() => {
     // A paired LANDrop, or someone you already talk to: that chat. Anyone else: who they are, to connect.
@@ -1661,7 +1663,18 @@ export default function LanDrop() {
     };
   });
   const mentions = useMemo<MentionsHere | undefined>(
-    () => (mentionsKey ? { ...(JSON.parse(mentionsKey) as Omit<MentionsHere, "onTap">), onTap: (who) => tapMention.current(who) } : undefined),
+    () => {
+      if (!mentionsKey) return undefined;
+      const here = JSON.parse(mentionsKey) as Omit<MentionsHere, "onTap">;
+      return {
+        ...here,
+        onTap: (who) => {
+          const same = here.people.filter((p) => sameName(p.name, who.name));
+          if (same.length > 1) setMentionChoice(same);
+          else tapMention.current(who);
+        },
+      };
+    },
     [mentionsKey],
   );
   // A file removed while it's open closes its viewer.
@@ -2566,6 +2579,16 @@ export default function LanDrop() {
           />
         )}
 
+        {mentionChoice && (
+          <MentionChooser
+            people={mentionChoice}
+            onClose={() => setMentionChoice(undefined)}
+            onPick={(who) => {
+              setMentionChoice(undefined);
+              tapMention.current(who);
+            }}
+          />
+        )}
         {mentioned && selfId && (() => {
           const device = state.devices[mentioned.id];
           const heard = networkDevices?.find((d) => d.landrop?.id === mentioned.id)?.landrop;

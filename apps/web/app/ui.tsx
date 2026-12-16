@@ -594,7 +594,7 @@ export function linkify(text: string, own: boolean, biggerEmoji = true, mentions
         )
       : part;
   const words = (part: string, key: string) => {
-    const found = mentions ? findMentions(part, mentions.people, mentions.selfName, mentions.selfId) : [];
+    const found = mentions ? findMentions(part, mentions.people, mentions.selfName) : [];
     if (!found.length) return plain(part, key);
     const out: ReactNode[] = [];
     let from = 0;
