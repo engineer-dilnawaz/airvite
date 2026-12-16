@@ -256,8 +256,14 @@ class Node(private val context: Context, private val notify: Notifier) {
             net.state.collect { now ->
                 // Off the local network, or onto another: who was here was heard on the last one.
                 val network = network()
-                if (network != on || (before == NetWatch.Net.Local && now != NetWatch.Net.Local)) peers.networkChanged()
+                val moved = network != on
+                if (moved || (before == NetWatch.Net.Local && now != NetWatch.Net.Local)) peers.networkChanged()
                 on = network
+                if (now == NetWatch.Net.Local && (before != NetWatch.Net.Local || moved)) {
+                    // Asked who's here afresh: a device the router gave a new address is found without waiting.
+                    discovery.rescan()
+                    launch(Dispatchers.IO) { askWhoIsHere() }
+                }
                 if (now == NetWatch.Net.Local && before != NetWatch.Net.Local) {
                     peers.reconnect()
                     for (id in store.withNews()) paired.reachable(id)

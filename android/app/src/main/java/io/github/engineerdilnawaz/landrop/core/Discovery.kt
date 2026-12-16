@@ -37,6 +37,7 @@ class Discovery(context: Context) {
      */
     val blocked: StateFlow<Boolean> = _blocked
     private var browsingOn = false
+    private var restarting = false
 
     /** Announcing again with something new replaces the last announcement. */
     @Synchronized
@@ -94,7 +95,12 @@ class Discovery(context: Context) {
         }
         override fun onStopDiscoveryFailed(type: String, code: Int) {}
         override fun onDiscoveryStarted(type: String) {}
-        override fun onDiscoveryStopped(type: String) {}
+        override fun onDiscoveryStopped(type: String) {
+            synchronized(this@Discovery) {
+                browsingOn = false
+                if (restarting) { restarting = false; start() }
+            }
+        }
         override fun onServiceFound(info: NsdServiceInfo) = resolve(info)
         override fun onServiceLost(info: NsdServiceInfo) = lost(info.serviceName)
     }
@@ -104,6 +110,14 @@ class Discovery(context: Context) {
     fun start() {
         if (browsingOn) return
         browsingOn = allowedTo { nsd.discoverServices(TYPE, NsdManager.PROTOCOL_DNS_SD, browsing) }
+    }
+
+    /** Listens afresh, as after a change of Wi-Fi Android can leave browsing on the network that was. */
+    @Synchronized
+    fun rescan() {
+        if (!browsingOn || restarting) return start()
+        restarting = true
+        if (runCatching { nsd.stopServiceDiscovery(browsing) }.isFailure) { restarting = false; browsingOn = false; start() }
     }
 
     /** Takes in a resolved service: its TXT says who it is, its address where. */
