@@ -9,3 +9,8 @@
 <img src="shot-1.jpg" width="280">
 
 [The app's log when this was written](log.txt)
+
+---
+**Status:** fixed · in next release (not out yet) · `b6f8134`
+
+Photos already loaded stay in memory while the app is open; grids reopen instantly.

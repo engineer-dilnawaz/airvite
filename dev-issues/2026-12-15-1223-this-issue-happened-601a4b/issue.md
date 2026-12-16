@@ -8,3 +8,8 @@
 <img src="shot-1.jpg" width="280">
 
 [The app's log when this was written](log.txt)
+
+---
+**Status:** fixed · in next release (not out yet) · `a80d941`
+
+It was macOS's "hostname in use" alert: LANDrop now announces under its own name.

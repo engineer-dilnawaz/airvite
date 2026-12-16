@@ -7,3 +7,8 @@
 
 
 [The app's log when this was written](log.txt)
+
+---
+**Status:** fixed · in next release (not out yet) · `bfa7bf3`
+
+LANDrop is in the Android share sheet: share to any paired chat.

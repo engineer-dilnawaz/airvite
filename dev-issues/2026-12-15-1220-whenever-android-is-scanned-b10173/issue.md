@@ -11,4 +11,4 @@
 ---
 **Status:** fixed · in next release (not out yet) · `972d930`
 
-The page tells Android phones plainly to use the app; the browser is for iPhones.
+The page tells Android phones plainly to use the app.

@@ -9,3 +9,8 @@
 <img src="shot-2.jpg" width="280">
 
 [The app's log when this was written](log.txt)
+
+---
+**Status:** fixed · in next release (not out yet) · `dfe110b`
+
+No double-tap zoom; pinch works over messages. Please retest on iPhone.

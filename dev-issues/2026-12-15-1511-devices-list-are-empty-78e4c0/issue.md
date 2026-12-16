@@ -13,6 +13,6 @@
 [The app's log when this was written](log.txt)
 
 ---
-**Status:** fixed · in next release (not out yet) · `4c8c92d`
+**Status:** fixed · in next release (not out yet) · `4c8c92d bbbaca7`
 
-Not a bug (different Wi-Fi). Devices is now titled with the Wi-Fi name.
+Devices is titled with the Wi-Fi name on Android and Mac.

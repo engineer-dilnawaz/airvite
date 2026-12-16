@@ -12,6 +12,6 @@
 [The app's log when this was written](log.txt)
 
 ---
-**Status:** partly · in next release (not out yet) · `e3f92a2`
+**Status:** fixed · in next release (not out yet) · `e3f92a2 6535f5b`
 
-Placeholder is now a soft shimmer. Open: WhatsApp paste error.
+Soft shimmer placeholder; pictures copy as a real JPEG/PNG so WhatsApp accepts the paste. Please retest.
