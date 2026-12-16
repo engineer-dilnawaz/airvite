@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
-import { MINE_CHAT_ID, pairChatId, PeerEventSchema, routes, SealedPeerEventSchema, WhereAnswerSchema, WhereAskSchema, type Attachment, type ChatRead, type HistoryMessage, type Message, type MessageInfo, type PeerEvent, type ServerEvent } from "@landrop/protocol";
+import { MINE_CHAT_ID, pairChatId, PeerEventSchema, type SharedClip, routes, SealedPeerEventSchema, WhereAnswerSchema, WhereAskSchema, type Attachment, type ChatRead, type HistoryMessage, type Message, type MessageInfo, type PeerEvent, type ServerEvent } from "@landrop/protocol";
 import { HttpError } from "./chat.js";
 import type { ContactsStore, PairedDevice } from "./contacts.js";
 import { deliveryReceipt, open, openStream, ownMessageKey, receiptValid, seal, timeTold, toldTime, sealedSize, sealStream, sharedKey, signedHeaders, verify, vouch } from "./pair-crypto.js";
@@ -73,6 +73,8 @@ export interface PairedContext {
   onRelay?(device: PairedDevice, event: Extract<PeerEvent, { type: "relay" | "relay:read" }>): Promise<void>;
   /** A file of a chat this laptop passes on, which that paired phone may fetch: its size and bytes. */
   relayedFile?(device: PairedDevice, id: string): { size: number; open(): Readable } | undefined;
+  /** A picture this laptop's user shared through the clipboard, which every paired device may fetch: its file and size. */
+  ownClipPicture?(id: string): { path: string; size: number } | undefined;
 }
 
 /**
@@ -179,6 +181,50 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
       // A checksum means it's stored on the other side: sent by it, or restored from its copy.
       if (m.attachment?.sha256 && m.attachment.status === "uploading") void fetchFile(device, m);
     }
+  };
+
+  /**
+   * Pictures paired devices shared through the clipboard whose bytes haven't come yet, by clip id. Listed only once
+   * they're here, and fetched again whenever their sharer is reachable; taken back before then, they're dropped.
+   */
+  const pictures = new Map<string, SharedClip & { image: NonNullable<SharedClip["image"]> }>();
+  const clipLabel = (id: string) => `landrop-clip:${id}`;
+  async function fetchPicture(device: PairedDevice, clip: SharedClip & { image: NonNullable<SharedClip["image"]> }): Promise<void> {
+    const url = ctx.urlOf(device.id);
+    if (!url || fetching.has(clip.id)) return;
+    fetching.add(clip.id);
+    const path = contacts.clipPath(clip.id);
+    const partial = `${path}.part`;
+    try {
+      const route = routes.peerClip(clip.id);
+      const res = await fetch(url + route, { headers: signFor(device, "GET", route, "") });
+      if (!res.ok || !res.body) return;
+      const hash = createHash("sha256");
+      let received = 0;
+      const meter = new Transform({
+        transform(chunk: Buffer, _encoding, callback) {
+          received += chunk.length;
+          if (received > clip.image.size) return callback(new Error("More than it said"));
+          hash.update(chunk);
+          callback(null, chunk);
+        },
+      });
+      await pipeline(Readable.fromWeb(res.body as never), openStream(keyFor(device), clipLabel(clip.id), clip.image.size), meter, createWriteStream(partial));
+      if (received !== clip.image.size || hash.digest("hex") !== clip.image.sha256) throw new Error("Not the picture it said");
+      // Taken back while it was coming: not kept.
+      if (pictures.get(clip.id) !== clip) throw new Error("No longer shared");
+      await rename(partial, path);
+      pictures.delete(clip.id);
+      if (contacts.addClip(clip)) ctx.tellWindow(() => ({ type: "clip:shared", clip: { ...clip, copies: [] } }));
+    } catch (err) {
+      app.log.debug(err, "couldn't fetch a clipboard picture from a paired device");
+    } finally {
+      await rm(partial, { force: true }).catch(() => undefined);
+      fetching.delete(clip.id);
+    }
+  }
+  const fetchPictures = (device: PairedDevice) => {
+    for (const clip of pictures.values()) if (clip.deviceId === device.id) void fetchPicture(device, clip);
   };
 
   const otherOf = (chatId: string): PairedDevice => {
@@ -546,7 +592,15 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
         if (contacts.addClip(clip)) ctx.tellWindow(() => ({ type: "clip:shared", clip: { ...clip, copies: [] } }));
         break;
       }
+      case "clip:picture": {
+        const clip = { ...event.clip, text: "", deviceId: device.id };
+        if (contacts.clip(clip.id) || pictures.has(clip.id)) break;
+        pictures.set(clip.id, clip);
+        void fetchPicture(device, clip);
+        break;
+      }
       case "clip:unshare": {
+        if (pictures.get(event.id)?.deviceId === device.id) pictures.delete(event.id);
         if (contacts.removeClip(event.id, device.id)) ctx.tellWindow(() => ({ type: "clip:unshared", id: event.id }));
         break;
       }
@@ -645,6 +699,17 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
       .send(createReadStream(filePath(message.id)).pipe(sealStream(keyFor(device), fileLabel(message.id))));
   });
 
+  // A picture this laptop's user shared through the clipboard, sealed for the paired device asking.
+  app.get<{ Params: { id: string } }>(routes.peerClip(":id"), async (request, reply) => {
+    const device = fromPaired(request, reply);
+    const picture = ctx.ownClipPicture?.(request.params.id);
+    if (!picture) throw new HttpError(404, "No such picture");
+    return reply
+      .header("content-type", "application/octet-stream")
+      .header("content-length", sealedSize(picture.size))
+      .send(createReadStream(picture.path).pipe(sealStream(keyFor(device), clipLabel(request.params.id))));
+  });
+
   // ---------- From this laptop's window ----------
 
   return {
@@ -653,6 +718,7 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
       void flush(id);
       const device = contacts.byId(id);
       if (device) fetchWaiting(device);
+      if (device) fetchPictures(device);
     },
 
     /** A file for a paired chat: uploaded here first, then sent once its checksum matches. */
@@ -888,9 +954,12 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
       ctx.onUnpaired(id, false);
     },
 
-    /** This laptop's user shared a clip: every paired device gets it, now or when it's back. */
-    shareClip(clip: { id: string; text: string; at: number }) {
-      for (const d of contacts.paired()) if (!d.unpaired) tell(d.id, { type: "clip:share", clip: { id: clip.id, text: clip.text, at: clip.at } });
+    /** This laptop's user shared a clip: every paired device gets it, now or when it's back. A picture's they fetch. */
+    shareClip(clip: SharedClip) {
+      const event: PeerEvent = clip.image
+        ? { type: "clip:picture", clip: { id: clip.id, at: clip.at, image: clip.image } }
+        : { type: "clip:share", clip: { id: clip.id, text: clip.text, at: clip.at } };
+      for (const d of contacts.paired()) if (!d.unpaired) tell(d.id, event);
     },
 
     /** This laptop's user took their own clip back: it goes from every paired device. */
@@ -908,6 +977,12 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
     },
 
     clips: () => contacts.clips().map((c) => ({ ...c, copies: [] })),
+
+    /** A paired device's shared picture, once it's here: its file, kind and size. */
+    clipPicture(id: string) {
+      const clip = contacts.clip(id);
+      return clip?.image && { path: contacts.clipPath(id), mimeType: clip.image.mimeType, size: clip.image.size };
+    },
 
     /** This laptop's paired chats as one window tab sees them: only this Wi-Fi's messages when set per Wi-Fi. */
     history(window: { id: string; name: string }): Message[] {

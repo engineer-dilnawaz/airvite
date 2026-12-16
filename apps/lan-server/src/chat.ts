@@ -16,6 +16,7 @@ import {
   MAX_GROUP_MEMBERS,
   MAX_NOTIFICATIONS,
   MAX_SHARED_CLIPS,
+  MAX_CLIP_PICTURE_BYTES,
   chatMembers,
   isAvailable,
   isGroupId,
@@ -35,6 +36,7 @@ import {
   type MessageInfo,
   type SharedClip,
   type ClipCopy,
+  type ClipPictureType,
   type StorageFile,
   type ServerEvent,
   type UpdateChatMetaRequest,
@@ -66,6 +68,11 @@ function setUpSchema(db: DatabaseSync): void {
   // Clipboard entries a device chose to share with everyone, one at a time. Private clipboard history never comes here.
   db.exec("CREATE TABLE IF NOT EXISTS shared_clips (id TEXT PRIMARY KEY, text TEXT NOT NULL, device_id TEXT NOT NULL, at INTEGER NOT NULL)");
   // Who copied each shared entry: one row per device, its latest copy.
+  // A shared picture: its kind, size and checksum; its bytes are kept in clips/, under the entry's id.
+  const clipColumns = (db.prepare("PRAGMA table_info(shared_clips)").all() as { name: string }[]).map((c) => c.name);
+  if (!clipColumns.includes("image_type")) db.exec("ALTER TABLE shared_clips ADD COLUMN image_type TEXT");
+  if (!clipColumns.includes("image_size")) db.exec("ALTER TABLE shared_clips ADD COLUMN image_size INTEGER");
+  if (!clipColumns.includes("image_sha256")) db.exec("ALTER TABLE shared_clips ADD COLUMN image_sha256 TEXT");
   db.exec("CREATE TABLE IF NOT EXISTS clip_copies (clip_id TEXT NOT NULL, device_id TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (clip_id, device_id))");
   // Each device's Notifications tab, newest kept; a device that was away sees what it missed.
   db.exec("CREATE TABLE IF NOT EXISTS notifications (id TEXT PRIMARY KEY, device_id TEXT NOT NULL, at INTEGER NOT NULL, kind TEXT NOT NULL, about TEXT NOT NULL, excerpt TEXT, link TEXT NOT NULL, read INTEGER NOT NULL DEFAULT 0)");
@@ -122,7 +129,7 @@ export class StoreDatabase {
     private readonly kind: { file: string; schema: (db: DatabaseSync) => void; dirs: string[] } = {
       file: "landrop.db",
       schema: setUpSchema,
-      dirs: ["files", "avatars"],
+      dirs: ["files", "avatars", "clips"],
     },
   ) {
     this.db = this.connect();
@@ -387,12 +394,14 @@ export class ChatStore {
     private readonly filesDir: string,
     private readonly avatarsDir: string,
     private readonly broadcast: Broadcast,
+    /** Shared clipboard pictures, one per entry id. */
+    private readonly clipsDir: string,
   ) {}
 
   static async open(dataDir: string, broadcast: Broadcast, onStorageProblem?: (problem: StorageProblem) => void): Promise<ChatStore> {
     const filesDir = join(dataDir, "files");
     const db = new StoreDatabase(dataDir, onStorageProblem);
-    const store = new ChatStore(db, filesDir, join(dataDir, "avatars"), broadcast);
+    const store = new ChatStore(db, filesDir, join(dataDir, "avatars"), broadcast, join(dataDir, "clips"));
     await store.failInterruptedUploads();
     // Live files exist only in their senders' tabs, which a restart has disconnected.
     store.forgetLiveFiles();
@@ -623,7 +632,7 @@ export class ChatStore {
   /** Clipboard entries shared with every device, newest first. */
   /** Shared entries, newest first. Who copied each is only filled in for the ones `forDevice` shared. */
   clips(forDevice: string): SharedClip[] {
-    const clips = this.db.prepare("SELECT id, text, device_id AS deviceId, at FROM shared_clips ORDER BY at DESC LIMIT ?").all(MAX_SHARED_CLIPS) as unknown as SharedClip[];
+    const clips = (this.db.prepare(`SELECT ${CLIP_COLUMNS} FROM shared_clips ORDER BY at DESC LIMIT ?`).all(MAX_SHARED_CLIPS) as unknown as ClipRow[]).map(toClip);
     const copies = this.db
       .prepare("SELECT c.clip_id AS clipId, c.device_id AS deviceId, c.at FROM clip_copies c JOIN shared_clips s ON s.id = c.clip_id WHERE s.device_id = ? ORDER BY c.at DESC")
       .all(forDevice) as unknown as (ClipCopy & { clipId: string })[];
@@ -635,12 +644,45 @@ export class ChatStore {
    * click, say) adds nothing: undefined, as it's already shared.
    */
   shareClip(deviceId: string, text: string): SharedClip | undefined {
-    if (this.db.prepare("SELECT 1 FROM shared_clips WHERE device_id = ? AND text = ?").get(deviceId, text)) return undefined;
+    if (this.db.prepare("SELECT 1 FROM shared_clips WHERE device_id = ? AND text = ? AND image_type IS NULL").get(deviceId, text)) return undefined;
     const clip: SharedClip = { id: randomUUID(), text, deviceId, at: Date.now() };
     this.db.prepare("INSERT INTO shared_clips (id, text, device_id, at) VALUES (?, ?, ?, ?)").run(clip.id, clip.text, clip.deviceId, clip.at);
+    this.dropOldClips();
+    return { ...clip, copies: [] };
+  }
+
+  /**
+   * Shares a copied picture, as shareClip does text: only a real PNG or JPEG of at most MAX_CLIP_PICTURE_BYTES, whatever
+   * it's labelled. The same picture shared again by the same device adds nothing: undefined.
+   */
+  async shareClipPicture(deviceId: string, data: Buffer): Promise<SharedClip | undefined> {
+    if (data.length > MAX_CLIP_PICTURE_BYTES) throw new HttpError(413, "That picture is too big to share: over 10 MB");
+    const mimeType = imageType(data);
+    if (mimeType !== "image/png" && mimeType !== "image/jpeg") throw new HttpError(415, "Only PNG and JPEG pictures can be shared");
+    const sha256 = createHash("sha256").update(data).digest("hex");
+    if (this.db.prepare("SELECT 1 FROM shared_clips WHERE device_id = ? AND image_sha256 = ?").get(deviceId, sha256)) return undefined;
+    const clip: SharedClip = { id: randomUUID(), text: "", deviceId, at: Date.now(), image: { mimeType, size: data.length, sha256 } };
+    // The bytes first: an entry is never listed without its picture.
+    await writeFile(join(this.clipsDir, clip.id), data);
+    this.db
+      .prepare("INSERT INTO shared_clips (id, text, device_id, at, image_type, image_size, image_sha256) VALUES (?, ?, ?, ?, ?, ?, ?)")
+      .run(clip.id, "", deviceId, clip.at, mimeType, data.length, sha256);
+    this.dropOldClips();
+    return { ...clip, copies: [] };
+  }
+
+  /** The oldest entries beyond the limit drop off, pictures' files with them. */
+  private dropOldClips(): void {
+    const old = this.db.prepare("SELECT id FROM shared_clips WHERE id NOT IN (SELECT id FROM shared_clips ORDER BY at DESC LIMIT ?) AND image_type IS NOT NULL").all(MAX_SHARED_CLIPS) as { id: string }[];
     this.db.prepare("DELETE FROM shared_clips WHERE id NOT IN (SELECT id FROM shared_clips ORDER BY at DESC LIMIT ?)").run(MAX_SHARED_CLIPS);
     this.db.prepare("DELETE FROM clip_copies WHERE clip_id NOT IN (SELECT id FROM shared_clips)").run();
-    return { ...clip, copies: [] };
+    for (const { id } of old) void rm(join(this.clipsDir, id), { force: true }).catch(() => undefined);
+  }
+
+  /** A shared picture's file, kind and size, while it's shared. */
+  clipPicture(id: string): { path: string; mimeType: ClipPictureType; size: number } | undefined {
+    const clip = this.sharedClip(id);
+    return clip?.image && { path: join(this.clipsDir, id), mimeType: clip.image.mimeType, size: clip.image.size };
   }
 
   /**
@@ -653,6 +695,7 @@ export class ChatStore {
     if (row.device_id !== deviceId) return "denied";
     this.db.prepare("DELETE FROM shared_clips WHERE id = ?").run(id);
     this.db.prepare("DELETE FROM clip_copies WHERE clip_id = ?").run(id);
+    void rm(join(this.clipsDir, id), { force: true }).catch(() => undefined);
     return "removed";
   }
 
@@ -668,9 +711,10 @@ export class ChatStore {
     return { sharer: row.device_id, copy };
   }
 
-  /** A shared clipboard entry's text and sharer, while it's shared. */
-  sharedClip(id: string): { text: string; deviceId: string } | undefined {
-    return this.db.prepare("SELECT text, device_id AS deviceId FROM shared_clips WHERE id = ?").get(id) as { text: string; deviceId: string } | undefined;
+  /** A shared clipboard entry, while it's shared. */
+  sharedClip(id: string): SharedClip | undefined {
+    const row = this.db.prepare(`SELECT ${CLIP_COLUMNS} FROM shared_clips WHERE id = ?`).get(id) as ClipRow | undefined;
+    return row && toClip(row);
   }
 
   /** Keeps a notification for one device; its oldest beyond the limit drop off. */
@@ -1786,6 +1830,21 @@ function toMessage(row: MessageRow): Message {
     ...(row.deleted && { deleted: true as const }),
     ...(row.edited_at !== null && !row.deleted && { editedAt: row.edited_at }),
   };
+}
+
+/** A shared clip as kept, the same in this store and the paired contacts'. */
+export const CLIP_COLUMNS = "id, text, device_id AS deviceId, at, image_type AS imageType, image_size AS imageSize, image_sha256 AS imageSha256";
+export interface ClipRow {
+  id: string;
+  text: string;
+  deviceId: string;
+  at: number;
+  imageType: ClipPictureType | null;
+  imageSize: number | null;
+  imageSha256: string | null;
+}
+export function toClip({ imageType, imageSize, imageSha256, ...clip }: ClipRow): SharedClip {
+  return { ...clip, ...(imageType && { image: { mimeType: imageType, size: imageSize ?? 0, sha256: imageSha256 ?? "" } }) };
 }
 
 /** What an image really is, from its first bytes: JPEG, PNG or WebP, else undefined. */

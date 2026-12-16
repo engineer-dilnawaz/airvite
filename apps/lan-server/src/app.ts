@@ -1,5 +1,6 @@
 import type { Broadcaster } from "./broadcast.js";
 import { createHash, randomBytes } from "node:crypto";
+import { createReadStream } from "node:fs";
 import { hostname, networkInterfaces, platform, type NetworkInterfaceInfo } from "node:os";
 import type { Socket } from "node:net";
 import { PassThrough, Readable } from "node:stream";
@@ -19,6 +20,7 @@ import {
   ForwardMessageRequestSchema,
   HISTORY_LIMIT,
   MAX_AVATAR_BYTES,
+  MAX_CLIP_PICTURE_BYTES,
   MAX_FOLDER_LIST_BYTES,
   MAX_TEXT_LENGTH,
   MarkReadRequestSchema,
@@ -613,6 +615,12 @@ export async function buildApp({
       },
       onRelay: async (device, event) => relay?.received(device, event),
       relayedFile: (device, id) => relay?.servedFile(device, id),
+      // Only what this computer's own window shared goes to paired devices; a guest's stays on this Wi-Fi.
+      ownClipPicture: (id) => {
+        const clip = store.sharedClip(id);
+        const picture = store.clipPicture(id);
+        return clip && picture && (hostDeviceIds.has(clip.deviceId) || store.hostDevice() === clip.deviceId) ? picture : undefined;
+      },
     });
   if (paired && pairedChat) {
     relay = relayGuests({
@@ -1467,6 +1475,44 @@ export async function buildApp({
     const { device } = authenticate(request);
     await store.leaveGroup(request.params.id, device.id);
     return reply.code(204).send();
+  });
+
+  // ---------- Clipboard pictures ----------
+
+  app.post(routes.clipPictures, async (request, reply) => {
+    const session = authenticate(request);
+    const declared = Number(request.headers["content-length"] ?? 0);
+    if (declared > MAX_CLIP_PICTURE_BYTES) throw new HttpError(413, "That picture is too big to share: over 10 MB");
+    const chunks: Buffer[] = [];
+    let size = 0;
+    for await (const chunk of request.raw as AsyncIterable<Buffer>) {
+      size += chunk.length;
+      // Stop reading early rather than buffer an oversized body.
+      if (size > MAX_CLIP_PICTURE_BYTES) throw new HttpError(413, "That picture is too big to share: over 10 MB");
+      chunks.push(chunk);
+    }
+    const clip = await store.shareClipPicture(session.device.id, Buffer.concat(chunks));
+    if (!clip) return reply.code(409).send({ message: "You've already shared this picture" });
+    broadcast({ type: "clip:shared", clip });
+    if (session.host) pairedChat?.shareClip(clip);
+    return clip;
+  });
+
+  app.get<{ Params: MessageParams }>(routes.clipPicture(":id"), async (request, reply) => {
+    const session = authenticate(request, true);
+    // Everyone's shared on this Wi-Fi; a paired device's only for this computer's own window, as its clips are.
+    const own = store.clipPicture(request.params.id);
+    const theirs = !own && session.host ? pairedChat?.clipPicture(request.params.id) : undefined;
+    const picture = own ?? theirs;
+    if (!picture) throw new HttpError(404, "No such picture");
+    // An entry's picture never changes: its id names it.
+    return reply
+      .header("content-type", picture.mimeType)
+      .header("content-length", picture.size)
+      .header("x-content-type-options", "nosniff")
+      .header("content-security-policy", "default-src 'none'; sandbox")
+      .header("cache-control", "private, max-age=31536000, immutable")
+      .send(createReadStream(picture.path));
   });
 
   // ---------- Profile photos ----------

@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { PROTOCOL_VERSION, pairChatId, routes, type HistoryLog, type Message, type MessageInfo, type PeersReport, type ServerEvent } from "@landrop/protocol";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { mkdtemp } from "node:fs/promises";
@@ -427,6 +427,34 @@ describe("talking to a paired laptop", () => {
     me.window.send({ type: "clip:unshare", id: shared.clip.id });
     await john.window.waitFor("clip:unshared", (e) => e.id === shared.clip.id);
     expect(guest.events.some((e) => e.type === "clip:shared" || e.type === "clip:unshared")).toBe(false);
+    guest.close();
+  });
+
+  // A copied picture must reach the paired laptop byte for byte, sealed between the two, and only its window may see it.
+  it("shares a copied picture with the paired laptop, which fetches it sealed and drops it when it's taken back", async () => {
+    const { me, john } = await laptops();
+    john.flags.guests = true;
+    const guest = await connect(john.base, "Guest phone");
+    john.flags.guests = false;
+    const bytes = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), randomBytes(50_000)]);
+    const res = await fetch(me.base + routes.clipPictures, {
+      method: "POST",
+      headers: { authorization: `Bearer ${me.window.token}`, "content-type": "image/jpeg" },
+      body: new Uint8Array(bytes),
+    });
+    expect(res.status).toBe(200);
+    const shared = await john.window.waitFor("clip:shared", (e) => !!e.clip.image);
+    expect(shared.clip).toMatchObject({ text: "", deviceId: me.id, image: { mimeType: "image/jpeg", size: bytes.length } });
+    const got = await fetch(`${john.base}${routes.clipPicture(shared.clip.id)}?token=${john.window.token}`);
+    expect(Buffer.from(await got.arrayBuffer())).toEqual(bytes);
+    // John's guests never see what my laptop shares with John's.
+    expect((await fetch(`${john.base}${routes.clipPicture(shared.clip.id)}?token=${guest.token}`)).status).toBe(404);
+    // Only a paired laptop that signs for it gets the bytes, never someone just asking.
+    expect((await fetch(me.base + routes.peerClip(shared.clip.id))).status).toBeGreaterThanOrEqual(400);
+    me.window.send({ type: "clip:unshare", id: shared.clip.id });
+    await john.window.waitFor("clip:unshared", (e) => e.id === shared.clip.id);
+    expect((await fetch(`${john.base}${routes.clipPicture(shared.clip.id)}?token=${john.window.token}`)).status).toBe(404);
+    expect(guest.events.some((e) => e.type === "clip:shared")).toBe(false);
     guest.close();
   });
 

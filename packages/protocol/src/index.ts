@@ -44,6 +44,14 @@ export const MAX_ZIP_ITEMS = 300;
  * 130 bytes a file, so millions of files) so one request can't exhaust the host's memory.
  */
 export const MAX_FOLDER_LIST_BYTES = 256 * 1024 * 1024;
+/**
+ * The biggest picture shared through the clipboard. Bigger ones are made smaller first (a picture this size is
+ * already some 4000 pixels across); one that still doesn't fit isn't shared, and its sharer is told why.
+ */
+export const MAX_CLIP_PICTURE_BYTES = 10 * 1024 * 1024;
+/** What a shared clipboard picture may be: what every clipboard takes. */
+export const CLIP_PICTURE_TYPES = ["image/png", "image/jpeg"] as const;
+export type ClipPictureType = (typeof CLIP_PICTURE_TYPES)[number];
 /** Longest "/"-separated path of a file inside a shared folder. */
 export const MAX_FOLDER_PATH_LENGTH = 1024;
 export const MAX_FILE_NAME_LENGTH = 255;
@@ -828,6 +836,23 @@ export const PeerEventSchema = z.union([
   z.object({ type: z.literal("typing"), typing: z.boolean(), draft: z.string().max(MAX_LIVE_DRAFT).optional(), attachments: z.string().max(200).optional() }),
   /** Its user shared a clipboard entry, kept here under the same id so copies and take-backs match. */
   z.object({ type: z.literal("clip:share"), clip: z.object({ id: z.string().uuid(), text: z.string().min(1).max(MAX_TEXT_LENGTH), at: z.number().int().nonnegative() }) }),
+  /**
+   * Its user shared a copied picture. A type of its own, so an older LANDrop refuses it (400) rather than showing an
+   * empty entry. Its bytes are fetched next from routes.peerClip, sealed like a chat's file, and kept only if they
+   * match `sha256`; un-sharing and copies go as a text clip's do, by id.
+   */
+  z.object({
+    type: z.literal("clip:picture"),
+    clip: z.object({
+      id: z.string().uuid(),
+      at: z.number().int().nonnegative(),
+      image: z.object({
+        mimeType: z.enum(CLIP_PICTURE_TYPES),
+        size: z.number().int().positive().max(MAX_CLIP_PICTURE_BYTES),
+        sha256: z.string().regex(/^[0-9a-f]{64}$/),
+      }),
+    }),
+  }),
   /** Its user took back an entry they shared. */
   z.object({ type: z.literal("clip:unshare"), id: z.string().uuid() }),
   /** Its user copied an entry this computer's user shared. */
@@ -950,7 +975,10 @@ export type ClientMessage = z.infer<typeof ClientMessageSchema>;
 /** A clipboard entry its owner chose to share with every device on the Wi-Fi. */
 export interface SharedClip {
   id: string;
+  /** Empty for a picture. */
   text: string;
+  /** A copied picture, fetched from routes.clipPicture; its checksum tells it apart from others. */
+  image?: { mimeType: ClipPictureType; size: number; sha256: string };
   /** The device that shared it. */
   deviceId: string;
   at: number;
@@ -1304,6 +1332,8 @@ export const routes = {
    * reached now, of those both are paired with. Sealed for the two of them, the answer under the request's nonce.
    */
   peerWhere: `${API_PREFIX}/peer/where`,
+  /** GET, signed by a paired device → the bytes of a picture this LANDrop shared through the clipboard, sealed. */
+  peerClip: (id: string) => `${API_PREFIX}/peer/clips/${id}`,
   /** GET, signed by a paired device (and optionally Range) → the bytes of a file in the chat with it. */
   peerFile: (id: string) => `${API_PREFIX}/peer/files/${id}`,
   /** This laptop's own profile photo, for the LANDrops that hear it. */
@@ -1336,6 +1366,13 @@ export const routes = {
   chat: (id: string) => `${API_PREFIX}/chats/${id}`,
   /** POST MarkReadRequest: this device has read the chat up to then. */
   chatRead: (id: string) => `${API_PREFIX}/chats/${id}/read`,
+  /**
+   * POST a PNG or JPEG (at most MAX_CLIP_PICTURE_BYTES) → SharedClip: shares a copied picture with every device, as
+   * clip:share does text. 413 when it's too big; the same picture shared again by the same device answers 409.
+   */
+  clipPictures: `${API_PREFIX}/clips/pictures`,
+  /** GET (with ?token=) → a shared clipboard picture's bytes. */
+  clipPicture: (id: string) => `${API_PREFIX}/clips/${id}/picture`,
   /** GET (with ?token=) → the device's profile photo. PUT a JPEG, PNG or WebP (yours only); DELETE removes it. */
   deviceAvatar: (id: string) => `${API_PREFIX}/devices/${id}/avatar`,
   /** POST MergeDevicesRequest (host only) → { devices: KnownDevice[] }: from now on these are shown as one device. */

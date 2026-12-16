@@ -11,6 +11,7 @@ import {
   GROUP_CHAT_ID,
   MINE_CHAT_ID,
   MAX_AVATAR_BYTES,
+  MAX_CLIP_PICTURE_BYTES,
   MAX_ATTACHMENT_BYTES,
   MAX_FOLDER_LIST_BYTES,
   MAX_FOLDER_UPLOAD_BYTES,
@@ -257,6 +258,63 @@ describe("shared clipboard", () => {
     expect(events.filter((e) => e.type === "clip:shared")).toHaveLength(1);
     expect(events.filter((e) => e.type === "clip:unshared")).toHaveLength(1);
     expect(errors).toEqual([]);
+    for (const c of [laptop, phone]) c.socket.close();
+  });
+
+  const png = (fill: number, size = 2048) => Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(size - 8, fill)]);
+  const sharePicture = (client: Client, data: Buffer, type = "image/png") =>
+    fetch(base + routes.clipPictures, { method: "POST", headers: { authorization: `Bearer ${client.token}`, "content-type": type }, body: new Uint8Array(data) });
+  const pictureOf = (client: Client, id: string) => fetch(`${base}${routes.clipPicture(id)}?token=${client.token}`);
+
+  it("shares a copied picture with every device, which fetches it exactly as it was shared", async () => {
+    // A picture copied on the laptop must arrive byte for byte on the phone, or pasting it there pastes something else.
+    const laptop = await join_("Laptop");
+    const phone = await join_("Phone");
+    const bytes = png(7);
+    const res = await sharePicture(laptop, bytes);
+    expect(res.status).toBe(200);
+    const { clip } = await phone.waitFor("clip:shared");
+    expect(clip).toMatchObject({ text: "", deviceId: laptop.welcome.self.id, image: { mimeType: "image/png", size: bytes.length, sha256: createHash("sha256").update(bytes).digest("hex") } });
+    const got = await pictureOf(phone, clip.id);
+    expect(got.status).toBe(200);
+    expect(got.headers.get("content-type")).toBe("image/png");
+    expect(Buffer.from(await got.arrayBuffer())).toEqual(bytes);
+    // A device that joins later is handed it too, and nobody without a session can fetch it.
+    const later = await join_("Tablet");
+    expect(later.welcome.clips.find((c) => c.id === clip.id)?.image?.sha256).toBe(clip.image!.sha256);
+    expect((await fetch(base + routes.clipPicture(clip.id))).status).toBe(401);
+    for (const c of [laptop, phone, later]) c.socket.close();
+  });
+
+  it("refuses a picture that is too big, or isn't really a PNG or JPEG, and says why", async () => {
+    // A size cap protects the host's disk and every phone's data; the sharer must be told, not left waiting.
+    const laptop = await join_("Laptop");
+    const tooBig = await sharePicture(laptop, png(1, MAX_CLIP_PICTURE_BYTES + 1));
+    expect(tooBig.status).toBe(413);
+    expect(((await tooBig.json()) as { message: string }).message).toMatch(/too big/);
+    // Labelled a picture, but it's a script: the bytes decide, never the label.
+    expect((await sharePicture(laptop, Buffer.from("<svg onload=alert(1)>"), "image/png")).status).toBe(415);
+    // Exactly at the cap is fine.
+    expect((await sharePicture(laptop, png(2, MAX_CLIP_PICTURE_BYTES))).status).toBe(200);
+    laptop.socket.close();
+  });
+
+  it("lists the same picture once per sharer, and only its sharer can take it back, its file with it", async () => {
+    // Double-pressing Share must not list a picture twice; taking it back must delete it from the host, not just hide it.
+    const laptop = await join_("Laptop");
+    const phone = await join_("Phone");
+    const bytes = png(3);
+    expect((await sharePicture(laptop, bytes)).status).toBe(200);
+    expect((await sharePicture(laptop, bytes)).status).toBe(409);
+    const { clip } = await phone.waitFor("clip:shared");
+    phone.socket.send(JSON.stringify({ type: "clip:unshare", id: clip.id }));
+    await phone.waitFor("error");
+    expect((await pictureOf(phone, clip.id)).status).toBe(200);
+    laptop.socket.send(JSON.stringify({ type: "clip:unshare", id: clip.id }));
+    await phone.waitFor("clip:unshared", (e) => e.id === clip.id);
+    expect((await pictureOf(phone, clip.id)).status).toBe(404);
+    for (let i = 0; i < 50 && existsSync(join(dataDir, "clips", clip.id)); i++) await new Promise((r) => setTimeout(r, 20));
+    expect(existsSync(join(dataDir, "clips", clip.id))).toBe(false);
     for (const c of [laptop, phone]) c.socket.close();
   });
 });

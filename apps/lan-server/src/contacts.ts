@@ -2,7 +2,7 @@ import { readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { MAX_SHARED_CLIPS, type ChatRead, type HistoryLog, type Message, type PairEvent, type PairedSettings, type PeerEvent, type PeerRoute, type PeerRouteSource, type SharedClip } from "@landrop/protocol";
-import { StoreDatabase, type StorageProblem } from "./chat.js";
+import { CLIP_COLUMNS, StoreDatabase, toClip, type ClipRow, type StorageProblem } from "./chat.js";
 import { exportPrivateKey, importIdentity, newIdentity, type Identity } from "./pair-crypto.js";
 
 /** A device this laptop's user paired with, as this laptop knows it. */
@@ -94,6 +94,11 @@ function setUpContacts(db: DatabaseSync): void {
   if (!pairedColumns.includes("photo_at")) db.exec("ALTER TABLE paired ADD COLUMN photo_at INTEGER");
   if (!pairedColumns.includes("kind")) db.exec("ALTER TABLE paired ADD COLUMN kind TEXT");
   if (!pairedColumns.includes("proves")) db.exec("ALTER TABLE paired ADD COLUMN proves INTEGER NOT NULL DEFAULT 0");
+  // A shared picture: its kind, size and checksum; its bytes are kept in contacts/clips, under the clip's id.
+  const clipColumns = (db.prepare("PRAGMA table_info(clips)").all() as { name: string }[]).map((c) => c.name);
+  if (!clipColumns.includes("image_type")) db.exec("ALTER TABLE clips ADD COLUMN image_type TEXT");
+  if (!clipColumns.includes("image_size")) db.exec("ALTER TABLE clips ADD COLUMN image_size INTEGER");
+  if (!clipColumns.includes("image_sha256")) db.exec("ALTER TABLE clips ADD COLUMN image_sha256 TEXT");
   // When the sender said it sent a message, if that was later than it got here: its word that it sent it covers that time.
   const vouchColumns = (db.prepare("PRAGMA table_info(vouches)").all() as { name: string }[]).map((c) => c.name);
   if (!vouchColumns.includes("sent_at")) db.exec("ALTER TABLE vouches ADD COLUMN sent_at INTEGER");
@@ -111,10 +116,12 @@ export class ContactsStore {
     readonly filesDir: string,
     /** Paired laptops' photos, one per device id. */
     private readonly photosDir: string,
+    /** Pictures paired devices shared through the clipboard, one per clip id. */
+    private readonly clipsDir: string,
   ) {}
 
   static async open(dataDir: string, onProblem?: (problem: StorageProblem) => void): Promise<ContactsStore> {
-    const db = new StoreDatabase(dataDir, onProblem, { file: "contacts.db", schema: setUpContacts, dirs: ["contacts/files", "contacts/photos"] });
+    const db = new StoreDatabase(dataDir, onProblem, { file: "contacts.db", schema: setUpContacts, dirs: ["contacts/files", "contacts/photos", "contacts/clips"] });
     const row = db.prepare("SELECT private_key FROM identity").get() as { private_key: string } | undefined;
     let self: Identity;
     if (row) self = importIdentity(row.private_key);
@@ -122,7 +129,7 @@ export class ContactsStore {
       self = newIdentity();
       db.prepare("INSERT INTO identity (private_key) VALUES (?)").run(exportPrivateKey(self.privateKey));
     }
-    return new ContactsStore(db, self, join(dataDir, "contacts", "files"), join(dataDir, "contacts", "photos"));
+    return new ContactsStore(db, self, join(dataDir, "contacts", "files"), join(dataDir, "contacts", "photos"), join(dataDir, "contacts", "clips"));
   }
 
   identity(): Identity {
@@ -357,24 +364,38 @@ export class ContactsStore {
 
   /** Newest first. */
   clips(): SharedClip[] {
-    return this.db.prepare("SELECT id, text, device_id AS deviceId, at FROM clips ORDER BY at DESC").all() as unknown as SharedClip[];
+    return (this.db.prepare(`SELECT ${CLIP_COLUMNS} FROM clips ORDER BY at DESC`).all() as unknown as ClipRow[]).map(toClip);
   }
 
   clip(id: string): SharedClip | undefined {
-    return this.db.prepare("SELECT id, text, device_id AS deviceId, at FROM clips WHERE id = ?").get(id) as SharedClip | undefined;
+    const row = this.db.prepare(`SELECT ${CLIP_COLUMNS} FROM clips WHERE id = ?`).get(id) as ClipRow | undefined;
+    return row && toClip(row);
   }
 
-  /** False when it's already here (heard twice). The oldest beyond the limit drop off. */
+  /** Where a paired device's shared picture is kept, once it's here. */
+  clipPath(id: string): string {
+    return join(this.clipsDir, id);
+  }
+
+  /** False when it's already here (heard twice). The oldest beyond the limit drop off, pictures' files with them. */
   addClip(clip: SharedClip): boolean {
-    const added = this.db.prepare("INSERT INTO clips (id, text, device_id, at) VALUES (?, ?, ?, ?) ON CONFLICT (id) DO NOTHING").run(clip.id, clip.text, clip.deviceId, clip.at).changes > 0;
+    const added =
+      this.db
+        .prepare("INSERT INTO clips (id, text, device_id, at, image_type, image_size, image_sha256) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO NOTHING")
+        .run(clip.id, clip.text, clip.deviceId, clip.at, clip.image?.mimeType ?? null, clip.image?.size ?? null, clip.image?.sha256 ?? null).changes > 0;
+    const old = this.db.prepare("SELECT id FROM clips WHERE id NOT IN (SELECT id FROM clips ORDER BY at DESC LIMIT ?) AND image_type IS NOT NULL").all(MAX_SHARED_CLIPS) as { id: string }[];
     this.db.prepare("DELETE FROM clips WHERE id NOT IN (SELECT id FROM clips ORDER BY at DESC LIMIT ?)").run(MAX_SHARED_CLIPS);
+    for (const { id } of old) void rm(this.clipPath(id), { force: true }).catch(() => undefined);
     return added;
   }
 
-  /** Removes a clip, only if `deviceId` (when given) shared it. True when it was here. */
+  /** Removes a clip (its picture too), only if `deviceId` (when given) shared it. True when it was here. */
   removeClip(id: string, deviceId?: string): boolean {
-    if (deviceId) return this.db.prepare("DELETE FROM clips WHERE id = ? AND device_id = ?").run(id, deviceId).changes > 0;
-    return this.db.prepare("DELETE FROM clips WHERE id = ?").run(id).changes > 0;
+    const removed = deviceId
+      ? this.db.prepare("DELETE FROM clips WHERE id = ? AND device_id = ?").run(id, deviceId).changes > 0
+      : this.db.prepare("DELETE FROM clips WHERE id = ?").run(id).changes > 0;
+    if (removed) void rm(this.clipPath(id), { force: true }).catch(() => undefined);
+    return removed;
   }
 
   // ---------- Outbox ----------
