@@ -86,6 +86,9 @@ fun SelectionSheet(
     /** Photos, videos and files among them that are on this phone: Save (one) or Save all puts them away. */
     saveable: Int = 0,
     onSave: () -> Unit = {},
+    /** Wi-Fi Lounge files among them still on their sender's device: Download fetches them all at once. */
+    fetchable: Int = 0,
+    onFetch: () -> Unit = {},
     /** One of your own texts: its words can be changed. */
     canEdit: Boolean = false,
     onEdit: () -> Unit = {},
@@ -109,6 +112,7 @@ fun SelectionSheet(
     }
     if (full) SheetItem("Forward", Ico.Forward) { onDismiss(); onForward() }
     if (hasText) SheetItem("Copy", Ico.Copy) { onDismiss(); onCopy() }
+    if (fetchable > 0) SheetItem(if (fetchable == 1) "Download" else "Download $fetchable", Ico.ArrowDown, hint = "From the Wi-Fi Lounge to this phone") { onDismiss(); onFetch() }
     if (saveable > 0) SheetItem(if (saveable == 1) "Save" else "Save all", Ico.Save, hint = "Photos and videos to Gallery, files to Downloads") { onDismiss(); onSave() }
     if (canRemove) SheetItem(if (self) "Delete" else if (forMe) "Delete for me" else "Remove for everyone", Ico.Trash, danger = true) { onDismiss(); onRemove() }
 }

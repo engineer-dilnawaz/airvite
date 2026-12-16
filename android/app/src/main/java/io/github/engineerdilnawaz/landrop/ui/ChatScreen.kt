@@ -894,6 +894,14 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
         // What Save puts away: photos and videos for the Gallery, other files for Downloads; albums opened up.
         val toGallery = mutableListOf<MediaItem>()
         val toDownloads = mutableListOf<Pair<String, String>>()
+        // Lounge files still on their sender's device, albums opened up: what Download fetches.
+        val toFetch = chosen.flatMap { m ->
+            when (val a = attachments[m.id]) {
+                is Attach.File -> listOfNotNull(m.id.takeIf { a.download })
+                is Attach.Album -> a.fetch
+                else -> emptyList()
+            }
+        }
         for (m in chosen) when (val a = attachments[m.id]) {
             is Attach.Photo -> a.uri?.let { toGallery += MediaItem(m.id, 0, 1f, null, a.gif, "", m.createdAt, m.attachment?.name ?: "Photo.jpg", it) }
             is Attach.Video -> a.uri?.let { toGallery += MediaItem(m.id, 0, 1f, a.seconds, false, "", m.createdAt, m.attachment?.name ?: "Video.mp4", it) }
@@ -917,6 +925,8 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
             hasText = chosen.any { !it.text.isNullOrEmpty() },
             saveable = toGallery.size + toDownloads.size,
             onSave = { done(); scope.launch { saveMediaToGallery(context, toaster, toGallery, toDownloads) } },
+            fetchable = toFetch.size,
+            onFetch = { done(); toFetch.forEach(node.lounge::want); toaster.show(if (toFetch.size == 1) "Downloading" else "Downloading ${toFetch.size} files") },
             canEdit = chosen.size == 1 && chosen[0].let { it.senderId == "self" && !it.text.isNullOrEmpty() && it.attachment == null && !it.deleted } && !unpaired && !relayed,
             onEdit = { done(); calm(); replyTo = null; editing = chosen.firstOrNull(); draft = editing?.text.orEmpty() },
             onStopSharing = chosen.singleOrNull()?.takeIf { lounge && it.senderId == "self" && it.attachment?.expiresAt != null && it.attachment.ended.not() }
