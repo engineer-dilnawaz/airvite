@@ -77,36 +77,29 @@ private data class Note(
 /** What happened, after the device's name. */
 private fun Note.what(): String = when (kind) {
     // Live, it waits for your answer; kept after, it says what was asked.
-    Kind.PairRequest -> if (source != null) "wants to pair with this phone. Waiting for your answer" else "asked to pair with this phone"
-    Kind.PairAsked -> "was asked to pair. Waiting for them to accept"
-    Kind.Paired -> "is paired with this phone"
-    Kind.PairDeclined -> "asked to pair. You declined"
-    Kind.PairRefused -> "declined to pair"
-    Kind.PairEnded -> "pairing didn't finish. It was cancelled or ran out of time"
-    Kind.Unpaired -> "unpaired. Your chat stays to read"
-    Kind.HistoryRequest -> if (source != null) "asks for your chat history" else "asked for your chat history"
-    Kind.HistoryRefused -> "asked for your chat history. You declined"
-    Kind.HistoryAsked -> "got your request for your chat history. Waiting for their answer"
-    Kind.HistoryEmpty -> "has no chat history to send"
-    Kind.HistoryAllowed -> "is sending your chat history"
-    Kind.HistoryDeclined -> "declined to send your chat history"
+    Kind.PairRequest -> if (source != null) "Wants to pair · waiting for you" else "Asked to pair"
+    Kind.PairAsked -> "Asked to pair · waiting for them"
+    Kind.Paired -> "Paired with this phone"
+    Kind.PairDeclined -> "Asked to pair · you declined"
+    Kind.PairRefused -> "Declined to pair"
+    Kind.PairEnded -> "Pairing didn't finish"
+    Kind.Unpaired -> "Unpaired · your chat stays"
+    Kind.HistoryRequest -> if (source != null) "Asks for your chat history" else "Asked for your chat history"
+    Kind.HistoryRefused -> "Asked for your history · you declined"
+    Kind.HistoryAsked -> "Got your history request · waiting"
+    Kind.HistoryEmpty -> "Has no chat history to send"
+    Kind.HistoryAllowed -> "Sending your chat history"
+    Kind.HistoryDeclined -> "Declined to send your history"
     Kind.HistoryRestored -> when (total) {
-        null -> "sent your chat history back. It's all here"
-        0 -> "sent your chat history back. Nothing was missing"
-        1 -> "sent your chat history back. 1 message restored"
-        else -> "sent your chat history back. $total messages restored"
+        null -> "Sent your history back"
+        0 -> "Sent your history back · nothing missing"
+        1 -> "Sent your history back · 1 restored"
+        else -> "Sent your history back · $total restored"
     }
-    Kind.HistorySent -> "has your chat history now"
-    Kind.ClipCopied -> "copied what you shared"
-    Kind.ClipUnshared -> "stopped sharing a clipboard entry"
-    Kind.Joined -> "joined LANDrop on this Wi-Fi"
-}
-
-private fun Kind.label() = when {
-    filter == Filter.Clipboard -> "Clipboard"
-    this == Kind.Joined -> "New device"
-    this == Kind.PairRequest || filter == Filter.Devices -> "Pairing"
-    else -> "Chat history"
+    Kind.HistorySent -> "Has your chat history now"
+    Kind.ClipCopied -> "Copied what you shared"
+    Kind.ClipUnshared -> "Stopped sharing a clip"
+    Kind.Joined -> "Joined LANDrop on this Wi-Fi"
 }
 
 @Composable
@@ -215,12 +208,15 @@ fun NotificationsScreen(node: Node, incoming: List<PairView>, asks: List<Paired.
                 }
                 shown.filter { it.source == null }.groupBy { dayLabel(it.at) }.forEach { (day, notes) ->
                     stickyHeader(key = "d$day") { DayLabel(day) }
+                    // A day's rows make one rounded card, a sliver of the panel between them.
                     itemsIndexed(notes, key = { _, it -> it.key }) { i, note ->
-                        Column(Modifier.animateItem()) {
-                            NoteRow(note, Modifier) { open(note) }
-                            // A hairline from where the words start, between rows of a day but not after its last.
-                            if (i < notes.lastIndex) Box(Modifier.fillMaxWidth().padding(start = 84.dp, end = 16.dp).height(1.dp).background(colors.divider))
-                        }
+                        val big = 22.dp
+                        val small = 6.dp
+                        val shape = androidx.compose.foundation.shape.RoundedCornerShape(
+                            topStart = if (i == 0) big else small, topEnd = if (i == 0) big else small,
+                            bottomStart = if (i == notes.lastIndex) big else small, bottomEnd = if (i == notes.lastIndex) big else small,
+                        )
+                        NoteRow(note, Modifier.animateItem().padding(horizontal = 12.dp).padding(bottom = 3.dp).clip(shape)) { open(note) }
                     }
                 }
             }
@@ -237,11 +233,11 @@ private fun DayLabel(text: String) = Text(
 
 /** A face with the kind's small badge in a disc of the panel's colour, so it reads on any face without a border. */
 @Composable
-private fun BadgedFace(note: Note, size: Int) {
+private fun BadgedFace(note: Note, size: Int, ring: Color = colors.panel) {
     Box {
         Avatar(note.name, note.deviceId, size.dp, deviceId = note.deviceId)
         Box(
-            Modifier.align(Alignment.BottomEnd).offset(4.dp, 4.dp).size(24.dp).clip(CircleShape).background(colors.panel).padding(2.dp)
+            Modifier.align(Alignment.BottomEnd).offset(4.dp, 4.dp).size(24.dp).clip(CircleShape).background(ring).padding(2.dp)
                 .clip(CircleShape).background(note.kind.tint()),
             contentAlignment = Alignment.Center,
         ) { Icon(note.kind.icon(), null, Modifier.size(12.dp), tint = Color.White) }
@@ -261,7 +257,7 @@ private fun RequestCard(note: Note, modifier: Modifier, onDecline: () -> Unit, o
     }
     Column(modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp).clip(Squircle(24.dp)).background(colors.field).padding(16.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            BadgedFace(note, 52)
+            BadgedFace(note, 52, ring = colors.field)
             Spacer(Modifier.width(16.dp))
             Column(Modifier.weight(1f)) {
                 Text(note.name, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = colors.foreground, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -282,37 +278,41 @@ private fun RequestCard(note: Note, modifier: Modifier, onDecline: () -> Unit, o
     }
 }
 
-/** Anything else: the face, the name in bold leading what happened, a quote of the clip when there is one, then when. */
+/**
+ * Anything else, as a chat in the list: the face, the name in bold with when at the right, what happened beneath, and a
+ * quote of the clip when there is one. New ones sit on a soft wash of the accent, with its dot.
+ */
 @Composable
 private fun NoteRow(note: Note, modifier: Modifier, onClick: () -> Unit) {
     Row(
-        modifier.fillMaxWidth().clickable(onClick = onClick).padding(start = 20.dp, end = 16.dp, top = 12.dp, bottom = 12.dp),
+        modifier.fillMaxWidth().background(if (note.fresh) colors.chipOn else colors.field).clickable(onClick = onClick)
+            .padding(start = 14.dp, end = 16.dp, top = 14.dp, bottom = 14.dp),
         verticalAlignment = Alignment.Top,
     ) {
-        BadgedFace(note, 48)
-        Spacer(Modifier.width(16.dp))
+        BadgedFace(note, 46, ring = if (note.fresh) colors.chipOn else colors.field)
+        Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
-            Text(
-                buildAnnotatedString {
-                    withStyle(SpanStyle(fontWeight = if (note.fresh) FontWeight.Bold else FontWeight.SemiBold)) { append(note.name) }
-                    append(" ")
-                    append(note.what())
-                },
-                fontSize = 14.5.sp, lineHeight = 20.sp, color = if (note.fresh) colors.foreground else colors.muted,
-                maxLines = 2, overflow = TextOverflow.Ellipsis,
-            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    note.name, Modifier.weight(1f), fontSize = 15.5.sp, fontWeight = FontWeight.SemiBold, color = colors.foreground,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(noteTime(note.at), fontSize = 12.5.sp, color = if (note.fresh) colors.chipOnInk else colors.muted, fontWeight = if (note.fresh) FontWeight.SemiBold else FontWeight.Normal)
+            }
+            Spacer(Modifier.height(3.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(note.what(), Modifier.weight(1f), fontSize = 14.sp, lineHeight = 19.sp, color = if (note.fresh) colors.foreground else colors.muted, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                // The new dot keeps its place on every row, so the words don't shift when it's read.
+                Box(Modifier.padding(start = 10.dp).size(9.dp).clip(CircleShape).background(if (note.fresh) colors.accentFill else Color.Transparent))
+            }
             if (note.excerpt != null) {
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    "“${note.excerpt}”", Modifier.clip(Squircle(14.dp)).background(colors.field).padding(horizontal = 12.dp, vertical = 8.dp),
+                    "“${note.excerpt}”", Modifier.clip(Squircle(14.dp)).background(colors.panel).padding(horizontal = 12.dp, vertical = 8.dp),
                     fontSize = 13.5.sp, color = colors.foreground, maxLines = 2, overflow = TextOverflow.Ellipsis,
                 )
             }
-            Spacer(Modifier.height(6.dp))
-            Text("${note.kind.label()} · ${noteTime(note.at)}", fontSize = 12.5.sp, color = colors.muted)
         }
-        // The new dot keeps its place on every row, so a row doesn't shift when it's read.
-        Box(Modifier.padding(start = 12.dp, top = 20.dp).size(9.dp).clip(CircleShape).background(if (note.fresh) colors.accentFill else Color.Transparent))
     }
 }
-
