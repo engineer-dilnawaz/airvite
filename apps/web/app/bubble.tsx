@@ -232,9 +232,12 @@ export function Bubble({
     },
   };
 
+  // Someone's Wi-Fi Lounge file they removed for everyone (stopped sharing) before it was fetched here: no name or
+  // preview of what can no longer be had. One already fetched stays as it is.
+  const loungeRemoved = !own && !!a?.stopped && a.status !== "ready";
   // Removed for everyone, or its file removed by the host to free up space: only that it was there stays, with
   // nothing to reply to, copy or open.
-  if (message.deleted || message.removed) {
+  if (message.deleted || message.removed || loungeRemoved) {
     return (
       <div id={`message-${message.id}`} className={`relative flex items-center gap-2 ${own ? "flex-row-reverse justify-start" : "justify-start"}`}>
         {avatar && <span className="shrink-0 self-start">{avatar}</span>}
@@ -247,7 +250,9 @@ export function Bubble({
           <span className="italic">
             {message.removed
               ? removedText(message.removed, nameOf(message.removed.by, "the host"))
-              : own
+              : loungeRemoved
+                ? "Removed"
+                : own
                 ? "You deleted this message"
                 : "This message was deleted"}
           </span>
@@ -729,7 +734,7 @@ function Meta({
 /** What a Wi-Fi Lounge file's card says of it: where it is for others, or how long it's offered for its sender. */
 function loungeStatus(a: Attachment, own: boolean, senderName: string, ended: boolean): string | undefined {
   if (!a.expiresAt && !a.stopped && a.status !== "remote") return undefined;
-  if (own) return a.stopped ? "you stopped sharing it" : ended ? "no longer offered" : `shared until ${formatUntil(a.expiresAt!)}`;
+  if (own) return a.stopped ? "removed for everyone" : ended ? "no longer offered" : `shared until ${formatUntil(a.expiresAt!)}`;
   if (a.status === "ready" || a.status === "uploading") return undefined;
   if (a.stopped) return "no longer shared";
   if (ended) return "expired";

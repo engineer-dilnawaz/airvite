@@ -100,6 +100,29 @@ export function ForwardSheet({ chats, count, onPick, onClose }: { chats: ChatSum
 
 /** Removing messages is for everyone and can't be undone, so it asks first. */
 /** Removing picked messages: for everyone in a chat, or (`forMe`, the Lounge) from this device's chat only. */
+/**
+ * Removing your own Wi-Fi Lounge file for everyone: it stops being shared, and the other LANDrops' cards say Removed.
+ * A copy someone already fetched stays theirs, so the sheet says so.
+ */
+export function ConfirmUnshareSheet({ onConfirm, onClose }: { onConfirm: () => void; onClose: () => void }) {
+  return (
+    <Sheet label="Remove for everyone" onClose={onClose}>
+      <div className="px-6 pb-2 pt-2">
+        <h2 className="text-[17px] font-medium">Remove for everyone?</h2>
+        <p className="mt-1 text-[14px] text-muted">It shows as Removed on every LANDrop on this Wi-Fi. Anyone who already downloaded it keeps their copy.</p>
+      </div>
+      <div className="flex justify-end gap-2 px-4 pt-2">
+        <button onClick={onClose} className={TEXT_BUTTON} autoFocus>
+          Cancel
+        </button>
+        <button onClick={onConfirm} className={`${FILLED_BUTTON} !bg-danger !text-panel`}>
+          Remove
+        </button>
+      </div>
+    </Sheet>
+  );
+}
+
 export function ConfirmRemoveSheet({
   count,
   forMe,

@@ -81,7 +81,7 @@ import { UpdateBar, WhatsNew } from "./host-update";
 import { DEFAULT_LOUNGE_NAME } from "./lounge";
 import { RenameChatSheet } from "./rename-chat";
 import { MAX_PINNED_CHATS, pinChat, unpinChat, usePins } from "./pins";
-import { ConfirmRemoveSheet, ForwardSheet, SelectionBar, type FilterChip, type SelectionActions } from "./selection";
+import { ConfirmRemoveSheet, ConfirmUnshareSheet, ForwardSheet, SelectionBar, type FilterChip, type SelectionActions } from "./selection";
 import { activeFilters, pickWith, selectFilters } from "./select-filters";
 import { groupAlbums, tileKind } from "./albums";
 import { removedText } from "./bubble";
@@ -99,7 +99,6 @@ import {
   TEXT_BUTTON,
   Toast,
   toastMs,
-  CloseIcon,
   RestartIcon,
   CopyIcon,
   ForwardIcon,
@@ -581,6 +580,8 @@ export default function LanDrop() {
   /** Picking where to forward: the picked messages, or the one whose menu was open (nothing stays picked after). */
   const [forwarding, setForwarding] = useState<"picked" | "single">();
   const [confirmingRemove, setConfirmingRemove] = useState(false);
+  /** Your own Lounge file, asked to be removed for everyone: confirmed first. */
+  const [unsharing, setUnsharing] = useState<string>();
   /** The shared folder open in the folder browser, by message id. */
   const [openFolder, setOpenFolder] = useState<string>();
   /** The open chat's Media and files screen is showing. */
@@ -1771,13 +1772,6 @@ export default function LanDrop() {
         : []),
       ...(picked.some(canSaveMessage) ? [{ label: picked.filter(canSaveMessage).length === 1 ? "Save" : "Save all", icon: <SaveIcon size={22} />, onSelect: savePicked }] : []),
       ...(picked.some((m) => m.text) ? [{ label: "Copy", icon: <CopyIcon size={22} />, onSelect: copyPicked }] : []),
-      // Your own Wi-Fi Lounge file, still offered: no other LANDrop can fetch it from now on.
-      ...(pickedOne && pickedOne.senderId === selfId && pickedOne.attachment?.expiresAt && !pickedOne.attachment.stopped && pickedOne.attachment.expiresAt > Date.now()
-        ? [{ label: "Stop sharing", icon: <CloseIcon size={22} />, onSelect: () => {
-              void api(routes.loungeStop(pickedOne.id), "POST").catch((err: Error) => dispatch({ type: "notice", notice: `Couldn't stop sharing it: ${err.message}` }));
-              setSelection(undefined);
-            } }]
-        : []),
       // Your own Wi-Fi Lounge file, stopped or ended but still here: offered again, for a day.
       ...(pickedOne && pickedOne.senderId === selfId && pickedOne.attachment?.expiresAt && pickedOne.attachment.status === "ready" &&
       (pickedOne.attachment.stopped || pickedOne.attachment.expiresAt <= Date.now())
@@ -1785,6 +1779,10 @@ export default function LanDrop() {
               void api(routes.loungeShare(pickedOne.id), "POST", {}).catch((err: Error) => dispatch({ type: "notice", notice: `Couldn't share it again: ${err.message}` }));
               setSelection(undefined);
             } }]
+        : []),
+      // Your own Wi-Fi Lounge file, not removed yet: no other LANDrop can fetch it from now on, and theirs say Removed.
+      ...(pickedOne && !pickedAlbum && pickedOne.senderId === selfId && pickedOne.attachment?.expiresAt && !pickedOne.attachment.stopped
+        ? [{ label: "Remove for everyone", icon: <TrashIcon />, danger: true, onSelect: () => setUnsharing(pickedOne.id) }]
         : []),
       ...(picked.length > 0 && picked.every(canRemoveMessage)
         ? [{ label: removingFromSelf ? "Delete" : removingForMe ? "Delete for me" : "Remove for everyone", icon: <TrashIcon />, danger: true, onSelect: () => setConfirmingRemove(true) }]
@@ -2681,6 +2679,16 @@ export default function LanDrop() {
               if (forwarding === "single") setSelection(undefined);
               setForwarding(undefined);
             }}
+          />
+        )}
+        {unsharing && (
+          <ConfirmUnshareSheet
+            onConfirm={() => {
+              void api(routes.loungeStop(unsharing), "POST").catch((err: Error) => dispatch({ type: "notice", notice: `Couldn't remove it: ${err.message}` }));
+              setUnsharing(undefined);
+              setSelection(undefined);
+            }}
+            onClose={() => setUnsharing(undefined)}
           />
         )}
         {confirmingRemove && picked.length > 0 && <ConfirmRemoveSheet count={picked.length} forMe={removingForMe} self={removingFromSelf} onConfirm={() => void removePicked()} onClose={() => setConfirmingRemove(false)} />}
