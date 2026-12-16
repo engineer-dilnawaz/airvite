@@ -1,6 +1,6 @@
 import { execFile, execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { stat, writeFile } from "node:fs/promises";
 import { homedir, release, tmpdir } from "node:os";
 import { join } from "node:path";
@@ -150,6 +150,25 @@ async function start() {
   // says not to, so this drops what earlier versions left behind. Nothing else is worth keeping: LANDrop's own
   // pages load from this computer.
   void session.defaultSession.clearCache();
+  // Saving from the chat window goes straight into Downloads, no dialog per file; into a folder of that name when
+  // the window asks (?saveIn=, from its Save sheet). A name already there gets " (2)", as the browser would.
+  session.defaultSession.on("will-download", (_event, item, contents) => {
+    if (contents !== chatWindow?.webContents) return;
+    try {
+      const asked = new URL(item.getURL()).searchParams.get("saveIn") ?? "";
+      const folder = asked.replace(/[\\/:*?"<>|]/g, "_").replace(/[\u0000-\u001f\u007f]/g, "").replace(/^\.+/, "").trim().slice(0, 120);
+      const dir = folder ? join(app.getPath("downloads"), folder) : app.getPath("downloads");
+      mkdirSync(dir, { recursive: true });
+      const name = item.getFilename() || "download";
+      const dot = name.lastIndexOf(".");
+      const [stem, ext] = dot > 0 ? [name.slice(0, dot), name.slice(dot)] : [name, ""];
+      let path = join(dir, name);
+      for (let n = 2; existsSync(path); n++) path = join(dir, `${stem} (${n})${ext}`);
+      item.setSavePath(path);
+    } catch {
+      // Anything odd: Electron asks where to save it, as before.
+    }
+  });
 
   let server: Awaited<ReturnType<typeof startHost>>;
   let bluetooth: ReturnType<typeof helperRadio> | undefined;

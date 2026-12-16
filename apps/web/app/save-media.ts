@@ -9,17 +9,17 @@ export interface SaveChoice {
 const CHOICE_KEY = "landrop.save";
 
 /**
- * Last time's choice on this device. The first time: separate files, zipped only where a location can't be
- * chosen, since there each file would otherwise be its own browser download.
+ * Last time's choice on this device. The first time: separate files, zipped only in a browser, where each file
+ * would otherwise be its own download (the LANDrop app saves them straight into Downloads).
  */
-export function loadChoice(canPick: boolean): SaveChoice {
+export function loadChoice(inApp: boolean): SaveChoice {
   try {
     const kept = JSON.parse(localStorage.getItem(CHOICE_KEY) ?? "null") as SaveChoice | null;
     if (kept && (kept.layout === "files" || kept.layout === "folder") && typeof kept.zip === "boolean") return kept;
   } catch {
     // Unreadable: start over.
   }
-  return { layout: "files", zip: !canPick };
+  return { layout: "files", zip: !inApp };
 }
 
 export function saveChoice(choice: SaveChoice) {
