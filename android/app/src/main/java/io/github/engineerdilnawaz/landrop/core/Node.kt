@@ -41,6 +41,15 @@ class Node(private val context: Context, private val notify: Notifier) {
         }
     }
     /** Asked while a paired device is away: on start, and whenever who's here changes. */
+    /** Pulled down on Devices: Bonjour listens afresh, the Wi-Fi is asked who's here, and paired devices are tried again. */
+    suspend fun lookAgain() {
+        if (net.state.value != NetWatch.Net.Local) return
+        discovery.rescan()
+        kotlinx.coroutines.withContext(Dispatchers.IO) { askWhoIsHere() }
+        peers.reconnect()
+        for (id in store.withNews()) paired.reachable(id)
+    }
+
     private fun askWhoIsHere() {
         if (store.paired().any { !it.unpaired && it.id !in peers.here.value }) broadcast.ask()
     }

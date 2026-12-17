@@ -150,7 +150,8 @@ fun DevicesScreen(node: Node, incoming: List<PairView>, go: Go, modifier: Modifi
             IconButton(onClick = { joining = true }) { Icon(Ico.Link, "Join with a link", tint = colors.foreground) }
             IconButton(onClick = go::connect) { Icon(Ico.Scan, "Connect by QR code", tint = colors.foreground) }
         }
-        HidingBarList(Modifier.weight(1f), bar = {
+        // The tabs stay put, as on Clipboard; the list scrolls under them.
+        HidingBarList(Modifier.weight(1f), sticky = true, bar = {
             Tabs(
                 listOf(TabItem("paired", "On LANDrop", paired.size, Ico.Devices), TabItem("nearby", "Nearby", nearby.size.takeIf { it > 0 }, Ico.Wifi)),
                 tab, Modifier.padding(start = 8.dp, end = 8.dp, bottom = 4.dp),
@@ -158,6 +159,36 @@ fun DevicesScreen(node: Node, incoming: List<PairView>, go: Go, modifier: Modifi
         }) {
             val list = androidx.compose.foundation.lazy.rememberLazyListState()
             ToTopOnRetap(go, Tab.Devices) { list.animateScrollToItem(0) }
+            // Pulled down, in either tab: looks for devices again, turning at least a moment so it's seen to.
+            var refreshing by remember { mutableStateOf(false) }
+            val pull = androidx.compose.material3.pulltorefresh.rememberPullToRefreshState()
+            val scope = androidx.compose.runtime.rememberCoroutineScope()
+            androidx.compose.material3.pulltorefresh.PullToRefreshBox(
+                refreshing,
+                onRefresh = {
+                    refreshing = true
+                    scope.launch {
+                        val started = System.currentTimeMillis()
+                        runCatching { node.lookAgain() }
+                        kotlinx.coroutines.delay((800 - (System.currentTimeMillis() - started)).coerceAtLeast(0))
+                        refreshing = false
+                    }
+                },
+                Modifier.fillMaxSize(),
+                state = pull,
+                indicator = {
+                    // Flat: no shadow under the circle.
+                    androidx.compose.material3.pulltorefresh.PullToRefreshDefaults.IndicatorBox(
+                        state = pull, isRefreshing = refreshing, modifier = Modifier.align(Alignment.TopCenter),
+                        containerColor = colors.bar, elevation = 0.dp,
+                    ) {
+                        if (refreshing) androidx.compose.material3.CircularProgressIndicator(Modifier.size(22.dp), color = colors.accent, strokeWidth = 2.5.dp)
+                        else androidx.compose.material3.CircularProgressIndicator(
+                            progress = { pull.distanceFraction }, modifier = Modifier.size(22.dp), color = colors.accent, strokeWidth = 2.5.dp,
+                        )
+                    }
+                },
+            ) {
             LazyColumn(Modifier.fillMaxSize().swipeTabs(listOf("paired", "nearby"), tab) { tab = it }, state = list, contentPadding = PaddingValues(bottom = BarSpace)) {
                 items(incoming, key = { it.requestId }) { IncomingCard(node, it) }
                 item(key = "bluetooth") { BluetoothCard(node) }
@@ -216,6 +247,7 @@ fun DevicesScreen(node: Node, incoming: List<PairView>, go: Go, modifier: Modifi
                     }
                     item(key = "link") { JoinRow { joining = true } }
                 }
+            }
             }
         }
     }
