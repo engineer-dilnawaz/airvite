@@ -108,13 +108,13 @@ fun SelectionSheet(
     onRemove: () -> Unit,
 ) = Sheet(onDismiss, if (count == 1) "1 message" else "$count messages") {
     if (count == 1) {
-        if (full) SheetItem("Info", Ico.Info) { onDismiss(); onInfo() }
+        SheetItem("Info", Ico.Info) { onDismiss(); onInfo() }
         if (canEdit) SheetItem("Edit", Ico.Edit) { onDismiss(); onEdit() }
         SheetItem("Reply", Ico.Reply) { onDismiss(); onReply() }
         if (onShareAgain != null) SheetItem("Share again", Ico.Forward) { onDismiss(); onShareAgain() }
     }
     if (full) SheetItem("Forward", Ico.Forward) { onDismiss(); onForward() }
-    if (hasText) SheetItem("Copy", Ico.Copy) { onDismiss(); onCopy() }
+    if (full && hasText) SheetItem("Copy", Ico.Copy) { onDismiss(); onCopy() }
     if (fetchable > 0) SheetItem(if (fetchable == 1) "Download" else "Download $fetchable", Ico.ArrowDown, hint = "From the Wi-Fi Lounge to this phone") { onDismiss(); onFetch() }
     if (saveable > 0) SheetItem(if (saveable == 1) "Save" else "Save all", Ico.Save, hint = "Photos and videos to Gallery, files to Downloads") { onDismiss(); onSave() }
     if (count == 1 && onRemoveForEveryone != null) SheetItem("Remove for everyone", Ico.Trash, danger = true) { onDismiss(); onRemoveForEveryone() }

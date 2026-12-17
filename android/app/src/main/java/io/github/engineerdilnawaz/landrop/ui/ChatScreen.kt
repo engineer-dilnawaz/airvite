@@ -321,6 +321,8 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
     var securityCode by remember { mutableStateOf(false) }
     var groupInfo by remember { mutableStateOf(false) }
     var actions by remember { mutableStateOf(false) }
+    /** Copy in the header: the picked words are copied, or saved as a .txt to attach where pasting that much isn't allowed. */
+    var copying by remember { mutableStateOf(false) }
     // The message swiped left: its actions open straight away, without picking (marking) it.
     var swiped by remember { mutableStateOf<String?>(null) }
     var attach by remember { mutableStateOf(false) }
@@ -689,7 +691,7 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
                     pinned = picked.size == 1 && picked.first() in pinnedIds,
                     onCancel = { picked = emptySet() },
                     onPin = if (picked.size == 1) ({ togglePinMessage(picked.first()); picked = emptySet() }) else null,
-                    onInfo = if (picked.size == 1) ({ calm(); info = messages.firstOrNull { it.id == picked.first() }; picked = emptySet() }) else null,
+                    onCopy = if (messages.any { it.id in picked && !it.text.isNullOrEmpty() }) ({ calm(); copying = true }) else null,
                     onForward = { calm(); forward = true },
                     onMore = { calm(); actions = true },
                 )
@@ -1017,6 +1019,31 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
     // What the actions sheet and what follows it act on: the swiped message, else those picked.
     val target = swiped?.let { setOf(it) } ?: picked
     fun done() { picked = emptySet(); swiped = null }
+    /** The picked words, each with who wrote it when there are several. */
+    fun wordsOf(chosen: List<Message>): String = if (chosen.size == 1) chosen[0].text.orEmpty()
+        else chosen.joinToString("\n") { "${whoSent(it.senderId, it.senderName)}: ${it.text}" }
+    fun copyWords(chosen: List<Message>) {
+        copyText(context, wordsOf(chosen))
+        chosen.forEach { node.paired.copied(it) }
+        toaster.show(if (chosen.size == 1) "Copied" else "Copied ${chosen.size} messages")
+        done()
+    }
+    if (copying) {
+        val chosen = messages.filter { it.id in target && !it.text.isNullOrEmpty() }
+        Sheet({ copying = false }, if (chosen.size == 1) "1 message" else "${chosen.size} messages") {
+            SheetItem("Copy text", Ico.Copy) { copying = false; copyWords(chosen) }
+            SheetItem("Save as .txt", Ico.Save, hint = "To Downloads, to attach where pasting this much isn't allowed") {
+                copying = false
+                val words = wordsOf(chosen)
+                val name = textFileName(chosen.firstOrNull()?.createdAt ?: System.currentTimeMillis())
+                done()
+                scope.launch {
+                    val ok = saveTextToDownloads(context, words, name)
+                    toaster.show(if (ok) "Saved to Downloads" else "Couldn't save it", alert = !ok)
+                }
+            }
+        }
+    }
     if (actions) {
         val chosen = messages.filter { it.id in target }
         // What Save puts away: photos and videos for the Gallery, other files for Downloads; albums opened up.
@@ -1043,7 +1070,7 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
         }
         SelectionSheet(
             count = chosen.size,
-            // From the header, Info and Forward are already up there; a swipe's sheet has everything.
+            // From the header, Copy and Forward are already up there; a swipe's sheet has everything.
             full = swiped != null,
             // In the Lounge anyone may delete anything, for themselves alone; elsewhere only your own go, for both.
             // With a guest too, for now: their laptop doesn't pass deletes on yet.
@@ -1065,14 +1092,7 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
             onInfo = { info = chosen.firstOrNull(); done() },
             onReply = { done(); startReply(chosen.firstOrNull()) },
             onForward = { forward = true },
-            onCopy = {
-                val text = if (chosen.size == 1) chosen[0].text.orEmpty()
-                else chosen.filter { !it.text.isNullOrEmpty() }.joinToString("\n") { "${whoSent(it.senderId, it.senderName)}: ${it.text}" }
-                copyText(context, text)
-                chosen.filter { !it.text.isNullOrEmpty() }.forEach { node.paired.copied(it) }
-                toaster.show(if (chosen.size == 1) "Copied" else "Copied ${chosen.size} messages")
-                done()
-            },
+            onCopy = { copyWords(chosen.filter { !it.text.isNullOrEmpty() }) },
             onRemove = { ask = Ask.Remove },
         )
     }
@@ -1247,7 +1267,7 @@ private fun ChatBar(name: String, seed: String, deviceId: String, here: Boolean,
 
 /** While picking: how many, pin when it's one, and the rest under ⋮. */
 @Composable
-private fun PickingBar(count: Int, pinned: Boolean, onCancel: () -> Unit, onPin: (() -> Unit)?, onInfo: (() -> Unit)?, onForward: () -> Unit, onMore: () -> Unit) {
+private fun PickingBar(count: Int, pinned: Boolean, onCancel: () -> Unit, onPin: (() -> Unit)?, onCopy: (() -> Unit)?, onForward: () -> Unit, onMore: () -> Unit) {
     Row(
         Modifier.fillMaxWidth().background(colors.panel).statusBarsPadding().height(64.dp).padding(horizontal = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -1257,7 +1277,7 @@ private fun PickingBar(count: Int, pinned: Boolean, onCancel: () -> Unit, onPin:
         if (onPin != null) IconButton(onClick = onPin) {
             Icon(Ico.Pin, if (pinned) "Unpin" else "Pin", tint = if (pinned) colors.accent else colors.foreground)
         }
-        if (onInfo != null) IconButton(onClick = onInfo) { Icon(Ico.Info, "Info", tint = colors.foreground) }
+        if (onCopy != null) IconButton(onClick = onCopy) { Icon(Ico.Copy, "Copy", tint = colors.foreground) }
         IconButton(onClick = onForward) { Icon(Ico.Forward, "Forward", tint = colors.foreground) }
         IconButton(onClick = onMore) { Icon(Ico.More, "More actions", tint = colors.foreground) }
     }

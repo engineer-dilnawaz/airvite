@@ -99,6 +99,7 @@ import {
   ChatSheet,
   FILLED_BUTTON,
   Sheet,
+  SHEET_ITEM,
   TEXT_BUTTON,
   Toast,
   toastMs,
@@ -620,6 +621,8 @@ function LanDropPage() {
   /** The laptop being paired with from this one, and its request once sent. */
   const [pairingWith, setPairingWith] = useState<{ id: string; name: string; requestId?: string }>();
   const [unpairing, setUnpairing] = useState<KnownDevice>();
+  /** Picked messages whose words are being copied or saved as a .txt, from the bar's Copy. */
+  const [copying, setCopying] = useState<Message[]>();
   /** Someone @mentioned whom you have no chat with: who they are, and how to reach them. */
   const [mentioned, setMentioned] = useState<Mentionable>();
   /** A tapped mention's name that two or more in the chat share: who they are, to pick one. */
@@ -1818,7 +1821,6 @@ function LanDropPage() {
             {
               label: "Info",
               icon: <InfoIcon size={22} />,
-              inBar: true,
               onSelect: () => {
                 setInfoFor({ id: pickedOne.id, album: pickedAlbum ? picked.filter((m) => m.attachment).map((m) => m.id) : undefined });
                 setSelection(undefined);
@@ -1858,7 +1860,12 @@ function LanDropPage() {
             } }]
         : []),
       ...(picked.some(canSaveMessage) ? [{ label: picked.filter(canSaveMessage).length === 1 ? "Save" : "Save all", icon: <SaveIcon size={22} />, inBar: true, onSelect: savePicked }] : []),
-      ...(picked.some((m) => m.text) ? [{ label: "Copy", icon: <CopyIcon size={22} />, onSelect: copyPicked }] : []),
+      ...(picked.some((m) => m.text)
+        ? [{ label: "Copy", icon: <CopyIcon size={22} />, inBar: true, onSelect: () => {
+              setCopying(picked.filter((m) => m.text));
+              setSelection(undefined);
+            } }]
+        : []),
       // Your own Wi-Fi Lounge file, stopped or ended but still here: offered again, for a day.
       ...(pickedOne && pickedOne.senderId === selfId && pickedOne.attachment?.expiresAt && pickedOne.attachment.status === "ready" &&
       (pickedOne.attachment.stopped || pickedOne.attachment.expiresAt <= Date.now())
@@ -1924,13 +1931,32 @@ function LanDropPage() {
     setSelection({ chatId: activeChat.id, ids: ms.map((m) => m.id) });
   }
 
-  function copyPicked() {
-    const lines = picked.filter((m) => m.text).map((m) => (picked.length > 1 ? `${m.senderId === selfId ? "You" : nameOf(m.senderId, m.senderName)}: ${m.text}` : m.text!));
-    if (lines.length && copyText(lines.join("\n"))) {
-      showCopied(lines.length === 1 ? "Copied" : `Copied ${lines.length} messages`);
-      picked.filter((m) => m.text).forEach(reportCopy);
+  /** The words of picked messages, each with who wrote it when there are several. */
+  function wordsOf(ms: Message[]) {
+    return ms.map((m) => (ms.length > 1 ? `${m.senderId === selfId ? "You" : nameOf(m.senderId, m.senderName)}: ${m.text}` : m.text!)).join("\n");
+  }
+
+  function copyPicked(ms: Message[]) {
+    if (ms.length && copyText(wordsOf(ms))) {
+      showCopied(ms.length === 1 ? "Copied" : `Copied ${ms.length} messages`);
+      ms.forEach(reportCopy);
     }
-    setSelection(undefined);
+    setCopying(undefined);
+  }
+
+  /** Saves picked words as "LANDrop message 2026-12-17 21.05.txt", to attach where pasting that much isn't allowed. */
+  function savePickedText(ms: Message[]) {
+    const d = new Date(ms[0]?.createdAt ?? Date.now());
+    const two = (n: number) => String(n).padStart(2, "0");
+    const url = URL.createObjectURL(new Blob([wordsOf(ms)], { type: "text/plain;charset=utf-8" }));
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `LANDrop message ${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}.${two(d.getMinutes())}.txt`;
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    setCopying(undefined);
   }
 
   /**
@@ -2702,6 +2728,20 @@ function LanDropPage() {
                   Unpair
                 </button>
               </div>
+            </div>
+          </Sheet>
+        )}
+        {copying && (
+          <Sheet label={copying.length === 1 ? "Copy message" : `Copy ${copying.length} messages`} onClose={() => setCopying(undefined)}>
+            <div className="py-2">
+              <button onClick={() => copyPicked(copying)} className={SHEET_ITEM}>
+                <CopyIcon size={22} />
+                Copy text
+              </button>
+              <button onClick={() => savePickedText(copying)} className={SHEET_ITEM}>
+                <SaveIcon size={22} />
+                Save as .txt
+              </button>
             </div>
           </Sheet>
         )}
