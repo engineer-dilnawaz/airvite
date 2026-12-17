@@ -143,13 +143,30 @@ process.on("unhandledRejection", (reason) => {
   dev?.failed("Crashed", reason);
   void reportCrash("main", reason);
 });
+/** Set once LANDrop starts quitting: its window and helper processes stopping then is the quit, not a crash. */
+let quitting = false;
+app.on("before-quit", () => {
+  quitting = true;
+});
+// Asked to close by the system or a terminal (logout, restart, kill): closed the same way as Quit LANDrop.
+for (const signal of ["SIGTERM", "SIGINT", "SIGHUP"] as const) {
+  process.on(signal, () => {
+    quitting = true;
+    app.quit();
+  });
+}
+/** A process that stopped because LANDrop or the system was closing it: SIGTERM can reach the helpers before the app hears it. */
+const closedNormally = (details: { reason: string; exitCode: number }) =>
+  details.reason === "clean-exit" || quitting || (details.reason === "killed" && details.exitCode === 15);
 app.on("render-process-gone", (_event, _contents, details) => {
-  if (details.reason !== "clean-exit") dev?.failed("Window stopped", new Error(`A window's page stopped: ${details.reason} (exit code ${details.exitCode})`));
-  if (details.reason !== "clean-exit") void reportCrash("renderer", new Error(`A window's page stopped: ${details.reason} (exit code ${details.exitCode})`), details.reason);
+  if (closedNormally(details)) return;
+  dev?.failed("Window stopped", new Error(`A window's page stopped: ${details.reason} (exit code ${details.exitCode})`));
+  void reportCrash("renderer", new Error(`A window's page stopped: ${details.reason} (exit code ${details.exitCode})`), details.reason);
 });
 app.on("child-process-gone", (_event, details) => {
-  if (details.reason !== "clean-exit") dev?.failed("Crashed", new Error(`${details.name ?? details.type} stopped: ${details.reason} (exit code ${details.exitCode})`));
-  if (details.reason !== "clean-exit") void reportCrash("process", new Error(`${details.name ?? details.type} stopped: ${details.reason} (exit code ${details.exitCode})`), details.reason);
+  if (closedNormally(details)) return;
+  dev?.failed("Crashed", new Error(`${details.name ?? details.type} stopped: ${details.reason} (exit code ${details.exitCode})`));
+  void reportCrash("process", new Error(`${details.name ?? details.type} stopped: ${details.reason} (exit code ${details.exitCode})`), details.reason);
 });
 
 if (!app.requestSingleInstanceLock()) {
@@ -257,9 +274,15 @@ async function start() {
     );
     return app.exit(1);
   }
-  app.on("will-quit", () => {
-    void server.close();
-    void bluetooth?.stop();
+  // Quitting waits for the server to close: devices are told it's gone, its history files are closed and the port
+  // is free for the next start. A close that hangs never keeps LANDrop open past 3 seconds.
+  let closed = false;
+  app.on("will-quit", (event) => {
+    if (closed) return;
+    closed = true;
+    event.preventDefault();
+    const closing = Promise.allSettled([server.close(), bluetooth?.stop()]);
+    void Promise.race([closing, new Promise((resolve) => setTimeout(resolve, 3_000))]).then(() => app.exit(0));
   });
   // The window's own storage keeps its name and identity: cleared before any window opens, so it starts from nothing.
   if (wiped) await session.defaultSession.clearStorageData();
