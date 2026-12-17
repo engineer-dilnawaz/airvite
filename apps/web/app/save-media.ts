@@ -1,25 +1,24 @@
 import { MAX_ZIP_ITEMS, isAvailable, type Message } from "@landrop/protocol";
 
-/** How several files are saved: loose or in one folder, and whether as one zip. */
+/** How several files are saved: each loose in Downloads, or in one folder, which comes as one zip of that name. */
 export interface SaveChoice {
   layout: "files" | "folder";
-  zip: boolean;
 }
 
 const CHOICE_KEY = "landrop.save";
 
 /**
- * Last time's choice on this device. The first time: separate files, zipped only in a browser, where each file
- * would otherwise be its own download (the LANDrop app saves them straight into Downloads).
+ * Last time's choice on this device. The first time: separate files in the LANDrop app, which saves them straight
+ * into Downloads; one folder (one zip) in a browser, where each file would otherwise be its own download.
  */
 export function loadChoice(inApp: boolean): SaveChoice {
   try {
     const kept = JSON.parse(localStorage.getItem(CHOICE_KEY) ?? "null") as SaveChoice | null;
-    if (kept && (kept.layout === "files" || kept.layout === "folder") && typeof kept.zip === "boolean") return kept;
+    if (kept && (kept.layout === "files" || kept.layout === "folder")) return { layout: kept.layout };
   } catch {
     // Unreadable: start over.
   }
-  return { layout: "files", zip: !inApp };
+  return { layout: inApp ? "files" : "folder" };
 }
 
 export function saveChoice(choice: SaveChoice) {

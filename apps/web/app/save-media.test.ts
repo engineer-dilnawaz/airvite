@@ -56,20 +56,26 @@ describe("saving several files", () => {
       } as Storage;
     });
 
-    // Where a location can't be chosen, one zip is the only way that isn't a download per file.
-    it("starts as separate files, zipped only where no location can be chosen", () => {
-      expect(loadChoice(false)).toEqual({ layout: "files", zip: true });
-      expect(loadChoice(true)).toEqual({ layout: "files", zip: false });
+    // In a browser each loose file is its own download, so one folder (one zip) is where it starts there.
+    it("starts as separate files in the app, one folder in a browser", () => {
+      expect(loadChoice(false)).toEqual({ layout: "folder" });
+      expect(loadChoice(true)).toEqual({ layout: "files" });
     });
 
     it("keeps what was picked last time on this device", () => {
-      saveChoice({ layout: "folder", zip: false });
-      expect(loadChoice(false)).toEqual({ layout: "folder", zip: false });
+      saveChoice({ layout: "files" });
+      expect(loadChoice(false)).toEqual({ layout: "files" });
+    });
+
+    // A choice kept before the zip box went away still opens with its layout.
+    it("reads a choice kept with the old zip box", () => {
+      localStorage.setItem("landrop.save", JSON.stringify({ layout: "folder", zip: false }));
+      expect(loadChoice(true)).toEqual({ layout: "folder" });
     });
 
     it("starts over when what was kept is unreadable", () => {
       localStorage.setItem("landrop.save", "{nope");
-      expect(loadChoice(true)).toEqual({ layout: "files", zip: false });
+      expect(loadChoice(true)).toEqual({ layout: "files" });
     });
   });
 });
