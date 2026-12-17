@@ -38,7 +38,15 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import io.github.engineerdilnawaz.landrop.core.Fit
+import io.github.engineerdilnawaz.landrop.core.KeptFile
 import io.github.engineerdilnawaz.landrop.core.LOUNGE_CHAT_ID
+import io.github.engineerdilnawaz.landrop.core.STORAGE_CAPS
+import io.github.engineerdilnawaz.landrop.core.STORAGE_CAP_SETTING
+import io.github.engineerdilnawaz.landrop.core.fitUnderCap
+import io.github.engineerdilnawaz.landrop.core.storageCap
+import io.github.engineerdilnawaz.landrop.core.storageCapLabel
+import io.github.engineerdilnawaz.landrop.core.storageCapSetting
 import io.github.engineerdilnawaz.landrop.core.LOUNGE_NAME
 import io.github.engineerdilnawaz.landrop.core.STORAGE_AGES
 import io.github.engineerdilnawaz.landrop.core.Node
@@ -152,6 +160,50 @@ fun StoragePage(node: Node, go: Go) {
         u.byChat.forEachIndexed { i, (chatId, files, size) ->
             if (i > 0) InfoDivider()
             ChatStorageRow(node, chatId, if (files == 1) "1 file" else "$files files", size, if (biggest > 0) size.toFloat() / biggest else 0f) { openChat = chatId }
+        }
+    }
+
+    // Keep at most: what others sent (photos, videos, zips) kept here against the cap. Past it, the oldest go first.
+    val cap = query(node, storageCap(null)) { node.store.storageCap() }
+    val kept = query(node, emptyList<KeptFile>()) { node.store.keptFromOthers() }
+    val keptSize = kept.sumOf { it.size }
+    CardSection(
+        "Keep at most",
+        "Photos, videos and zip files others send you. Past this, the oldest go from this phone first; their messages stay and say so. Pinned ones stay.",
+    ) {
+        Text(
+            "${bytes(keptSize)}${cap?.let { " of ${storageCapLabel(it)}" }.orEmpty()} kept from others",
+            fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = colors.foreground,
+        )
+        if (cap != null) {
+            Spacer(Modifier.height(8.dp))
+            Box(Modifier.fillMaxWidth().height(6.dp).clip(Pill).background(colors.field)) {
+                if (keptSize > 0) Box(Modifier.fillMaxWidth((keptSize.toFloat() / cap).coerceIn(0.02f, 1f)).fillMaxHeight().clip(Pill).background(colors.accentFill))
+            }
+        }
+        Spacer(Modifier.height(14.dp))
+        Segmented(STORAGE_CAPS.map { storageCapSetting(it) to storageCapLabel(it) }, storageCapSetting(cap), Modifier.fillMaxWidth()) { picked ->
+            val next = storageCap(picked)
+            val going = (fitUnderCap(kept, 0, next) as? Fit.Remove)?.ids.orEmpty().toSet()
+            if (going.isEmpty()) node.save { store.setSetting(STORAGE_CAP_SETTING, picked) }
+            else {
+                // Lowering it removes files now: say how much first.
+                val size = kept.filter { it.id in going }.sumOf { it.size }
+                ask = StorageAsk(
+                    "Remove ${if (going.size == 1) "1 file" else "${going.size} files"} (${bytes(size)}) from this phone?",
+                    "To keep at most ${storageCapLabel(next)}, the oldest photos, videos and zip files others sent you are removed from this phone. Their messages stay and say Removed to save space.",
+                    "Remove",
+                ) {
+                    val removed = withContext(Dispatchers.IO) {
+                        node.store.setSetting(STORAGE_CAP_SETTING, picked)
+                        val now = node.store.keptFromOthers()
+                        val ids = (fitUnderCap(now, 0, next) as? Fit.Remove)?.ids.orEmpty()
+                        node.store.evict(ids)
+                        now.filter { it.id in ids }.sumOf { it.size }
+                    }
+                    freed(removed)
+                }
+            }
         }
     }
 

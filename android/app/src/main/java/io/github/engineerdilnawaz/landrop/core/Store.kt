@@ -53,7 +53,8 @@ data class Message(
  * A message's file, as the laptops keep one: "uploading" until its bytes are here and match `sha256` (this phone's
  * own: until they're copied in), then "ready"; "failed" when this phone's own couldn't be read. `source` is where this
  * phone's own came from, to try again; `ratio` and `seconds` are worked out here, for drawing it, and never sent.
- * "removed" when it was removed from this phone to free up space: its name and type stay, its bytes are gone.
+ * "removed" when it was removed from this phone to free up space: its name and type stay, its bytes are gone;
+ * "evicted" the same, done to stay under Settings → Storage → Keep at most.
  */
 /** A chat's messages, and how many are photos, videos and other files. */
 data class ChatCounts(val messages: Int, val photos: Int, val videos: Int, val files: Int)
@@ -81,7 +82,9 @@ data class Attachment(
     val ready get() = status == "ready"
     /** A Lounge file no longer offered: stopped, or past its end. */
     val ended get() = stopped || (expiresAt != null && expiresAt <= System.currentTimeMillis())
-    val removed get() = status == "removed"
+    /** Removed from this phone: by its person to free up space, or "evicted" to stay under Keep at most. */
+    val removed get() = status == "removed" || status == "evicted"
+    val evicted get() = status == "evicted"
 }
 
 /** Someone on another LANDrop who saw one of this phone's own Lounge messages: their id, their name, and when first. */
@@ -531,9 +534,9 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 16
     fun counts(chatId: String): ChatCounts =
         readableDatabase.rawQuery(
             "SELECT COUNT(*), " +
-                "SUM(att_name IS NOT NULL AND COALESCE(att_status, '') != 'removed' AND att_mime LIKE 'image/%'), " +
-                "SUM(att_name IS NOT NULL AND COALESCE(att_status, '') != 'removed' AND att_mime LIKE 'video/%'), " +
-                "SUM(att_name IS NOT NULL AND COALESCE(att_status, '') != 'removed' AND COALESCE(att_mime, '') NOT LIKE 'image/%' AND COALESCE(att_mime, '') NOT LIKE 'video/%') " +
+                "SUM(att_name IS NOT NULL AND COALESCE(att_status, '') NOT IN ('removed', 'evicted') AND att_mime LIKE 'image/%'), " +
+                "SUM(att_name IS NOT NULL AND COALESCE(att_status, '') NOT IN ('removed', 'evicted') AND att_mime LIKE 'video/%'), " +
+                "SUM(att_name IS NOT NULL AND COALESCE(att_status, '') NOT IN ('removed', 'evicted') AND COALESCE(att_mime, '') NOT LIKE 'image/%' AND COALESCE(att_mime, '') NOT LIKE 'video/%') " +
                 "FROM messages WHERE chat_id = ? AND deleted = 0",
             arrayOf(chatId),
         ).use { if (it.moveToFirst()) ChatCounts(it.getInt(0), it.getInt(1), it.getInt(2), it.getInt(3)) else ChatCounts(0, 0, 0, 0) }
@@ -708,6 +711,71 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 16
         }
         if (freed > 0 || ids.isNotEmpty()) changed()
         return freed
+    }
+
+    // ---------- Keep at most (see StorageCap) ----------
+
+    fun storageCap(): Long? = storageCap(setting(STORAGE_CAP_SETTING))
+
+    private val _storageNews = kotlinx.coroutines.flow.MutableSharedFlow<String>(extraBufferCapacity = 4)
+    /** Why a file from someone else wasn't kept: the app shows it as a toast. */
+    val storageNews: kotlinx.coroutines.flow.SharedFlow<String> = _storageNews
+
+    /**
+     * The photos, videos and zip files others sent that are kept here, with when each came (its file's time, as it was
+     * written when it arrived). Pinned messages' files and the one open in a viewer are protected.
+     */
+    fun keptFromOthers(): List<KeptFile> {
+        val pinned = readableDatabase.rawQuery("SELECT value FROM kv WHERE key LIKE 'setting.pinned_messages:%'", null)
+            .use { c -> buildSet { while (c.moveToNext()) addAll(c.getString(0).split('\n')) } }
+        return readableDatabase.rawQuery(
+            "SELECT id, sender_id, att_mime, att_name, att_size, created_at FROM messages WHERE att_status = 'ready' AND deleted = 0 AND sender_id != 'self'",
+            null,
+        ).use { c ->
+            buildList {
+                while (c.moveToNext()) {
+                    if (!countsTowardCap(c.getString(1), c.getString(2) ?: "", c.getString(3) ?: "")) continue
+                    val id = c.getString(0)
+                    val at = file(id).lastModified().takeIf { it > 0 } ?: c.getLong(5)
+                    add(KeptFile(id, c.getLong(4), at, id in pinned || id in OpenNow.ids))
+                }
+            }
+        }
+    }
+
+    /**
+     * Before fetching a counted file from someone else: false, and the person told why, when it's bigger than the cap on
+     * its own. It isn't fetched: the Lounge's waits to be asked for again, any other says it was removed to save space.
+     */
+    fun allowedBySize(m: Message): Boolean {
+        val a = m.attachment ?: return true
+        val cap = storageCap() ?: return true
+        if (!countsTowardCap(m.senderId, a.mimeType, a.name) || a.size <= cap) return true
+        setAttachment(m.id, if (a.holder != null) a.copy(wanted = false) else a.copy(status = "evicted"))
+        _storageNews.tryEmit("Too big for your storage limit (${storageCapLabel(cap)}). Change it in Settings → Storage.")
+        return false
+    }
+
+    /** A counted file from someone else is all here and about to be kept: the oldest kept go until it fits. */
+    @Synchronized
+    fun makeRoom(m: Message) {
+        val a = m.attachment ?: return
+        if (!countsTowardCap(m.senderId, a.mimeType, a.name)) return
+        val fit = fitUnderCap(keptFromOthers().filter { it.id != m.id }, a.size, storageCap())
+        if (fit is Fit.Remove) evict(fit.ids)
+    }
+
+    /**
+     * Removes files kept from others to stay under the cap; the messages stay. A Lounge file its sender still offers
+     * goes back to waiting to be fetched, so tapping it gets it again; any other says "Removed to save space".
+     */
+    @Synchronized
+    fun evict(ids: Collection<String>) {
+        for (id in ids) {
+            val a = message(id)?.attachment?.takeIf { it.ready } ?: continue
+            setAttachment(id, if (a.holder != null && !a.ended) a.copy(status = "remote", wanted = false) else a.copy(status = "evicted"))
+            deleteFile(id)
+        }
     }
 
     /** Removes this chat's messages, and their files, from this phone only; the other side keeps its copy. */

@@ -531,7 +531,10 @@ class Paired(
     private fun fetchFile(device: PairedDevice, message: Message) {
         val a = message.attachment ?: return
         val url = device.url ?: return
-        if (a.sha256 == null || a.status != "uploading" || !fetching.add(message.id)) return
+        if (a.sha256 == null || a.status != "uploading" || message.id in fetching) return
+        // Bigger than Keep at most on its own: not fetched, and the person is told why.
+        if (!store.allowedBySize(message)) return
+        fetching.add(message.id)
         val path = Routes.peerFile(message.id)
         val headers = signed(device, "GET", path, "")
         val key = keyFor(device)
@@ -556,6 +559,8 @@ class Paired(
                 if (!kept) return@withContext
                 // Deleted while it was coming: don't keep it.
                 if (store.message(message.id)?.deleted != false) return@withContext run { store.file(message.id).delete(); Unit }
+                // The oldest photos, videos and zips from others go, if this one would take them past Keep at most.
+                store.makeRoom(message)
                 store.setAttachment(message.id, a.copy(status = "ready", ratio = measured?.ratio, seconds = measured?.seconds))
             }
         }

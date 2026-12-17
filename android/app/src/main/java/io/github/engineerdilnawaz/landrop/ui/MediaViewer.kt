@@ -121,6 +121,12 @@ fun MediaViewer(
     val drag = remember { Animatable(0f) }
     val fade = (1f - abs(drag.value) / 900f).coerceIn(0f, 1f)
     val current = items.getOrNull(pager.currentPage)
+    // The one on screen is never removed to make room under Keep at most (a kept file is named by its message's id).
+    val openId = current?.uri?.takeIf { it.startsWith("file:") }?.let { android.net.Uri.parse(it).lastPathSegment }
+    DisposableEffect(openId) {
+        openId?.let(io.github.engineerdilnawaz.landrop.core.OpenNow.ids::add)
+        onDispose { openId?.let(io.github.engineerdilnawaz.landrop.core.OpenNow.ids::remove) }
+    }
     // The viewer follows the app's theme, so its status bar icons do too; only a video's full screen is black.
     if (fullScreen) LightStatusIcons()
 

@@ -813,7 +813,8 @@ fun DeletedBubble(m: Message, first: Boolean, avatar: (@Composable () -> Unit)? 
                 .padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 6.dp),
         ) {
             Text(
-                m.attachment?.takeIf { it.removed }?.let { "${removedWhat(it)} removed from this phone to free up space" }
+                m.attachment?.takeIf { it.evicted }?.let { "Removed to save space" }
+                    ?: m.attachment?.takeIf { it.removed }?.let { "${removedWhat(it)} removed from this phone to free up space" }
                     ?: if (loungeRemoved(m)) "Removed"
                     else if (mine) "You deleted this message" else "This message was deleted",
                 Modifier.padding(end = room),

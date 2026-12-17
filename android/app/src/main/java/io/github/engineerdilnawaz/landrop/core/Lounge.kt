@@ -455,6 +455,8 @@ class Lounge(
         pulls[id] = scope.launch(kotlinx.coroutines.Dispatchers.IO) {
             val m = store.message(id) ?: return@launch
             val a = m.attachment?.takeIf { it.status == "remote" && it.wanted && !it.stopped } ?: return@launch
+            // Bigger than Keep at most on its own: not fetched, and the person is told why.
+            if (!store.allowedBySize(m)) return@launch
             val part = java.io.File(store.filesDir, "$id.part")
             var start = if (part.length() in 1..a.size) part.length() else 0L
             moved(id, if (a.size > 0) start.toFloat() / a.size else 0f)
@@ -485,6 +487,8 @@ class Lounge(
             moved(id, null)
             val now = store.message(id)?.attachment ?: return@launch
             outcome.onSuccess { sha256 ->
+                // The oldest photos, videos and zips from others go, if this one would take them past Keep at most.
+                store.makeRoom(m)
                 if (!part.renameTo(store.file(id))) return@onSuccess
                 val measured = runCatching { measure(context, android.net.Uri.fromFile(store.file(id)), a.mimeType) }.getOrNull()
                 store.setAttachment(id, now.copy(status = "ready", sha256 = sha256, wanted = false, ratio = measured?.ratio, seconds = measured?.seconds))

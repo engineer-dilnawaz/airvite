@@ -147,6 +147,7 @@ fun App(app: LanDropApp, route: MutableState<String?>, shared: MutableState<Shar
 
     // How a history this phone asked for ended.
     LaunchedEffect(Unit) { node.paired.historyNews.collect { toaster.show(it.text, alert = it.alert) } }
+    LaunchedEffect(Unit) { node.store.storageNews.collect { toaster.show(it, alert = true) } }
 
     // Developer mode notes each screen opened, so a log reads as the steps taken.
     DisposableEffect(nav) {
