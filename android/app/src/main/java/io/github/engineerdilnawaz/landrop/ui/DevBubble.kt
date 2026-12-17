@@ -264,11 +264,19 @@ private fun IssuesPanel(screen: String?, onDismiss: () -> Unit) {
     var status by remember { mutableStateOf(keptStatus) }
     var time by remember { mutableStateOf(keptWhen) }
     var from by remember { mutableStateOf(keptFrom) }
+    var query by remember { mutableStateOf(keptQuery) }
     var filtering by remember { mutableStateOf(false) }
     val zone = remember { java.time.ZoneId.systemDefault() }
     val today = remember(issues) { java.time.LocalDate.now(zone) }
-    val inTime = remember(issues, mine, time, today, from) {
-        issues.filter { time.has(it.at, today, zone) && (from == IssueFrom.All || platformOf(it, mine.any { m -> m.id == it.id }) == from) }
+    // Each issue's words in lower case, made once per list rather than on every key.
+    val texts = remember(issues) { issues.associate { it.id to (listOf(it.title) + it.points + listOfNotNull(it.fixNote)).joinToString("\n").lowercase() } }
+    // Every word typed must be in the title, the points or the fix note, in any order.
+    val words = remember(query) { query.lowercase().split(Regex("\\s+")).filter { it.isNotEmpty() } }
+    val inTime = remember(issues, mine, time, today, from, words) {
+        issues.filter {
+            time.has(it.at, today, zone) && (from == IssueFrom.All || platformOf(it, mine.any { m -> m.id == it.id }) == from) &&
+                words.all { w -> texts[it.id].orEmpty().contains(w) }
+        }
     }
     val counts = remember(inTime) { inTime.groupingBy { statusOf(it) }.eachCount() }
     val days = remember(inTime, status, today) { issueDays(inTime.filter { status == IssueStatus.All || statusOf(it) == status }, today, zone) }
@@ -291,6 +299,8 @@ private fun IssuesPanel(screen: String?, onDismiss: () -> Unit) {
             onStatus = { status = it; keptStatus = it }, onTime = { time = it; keptWhen = it }, onFrom = { from = it; keptFrom = it },
             onDismiss = { filtering = false },
         )
+        // Outside the list, so it stays put while the list scrolls.
+        if (issues.isNotEmpty()) SearchField(query, { query = it; keptQuery = it }, "Search issues", Modifier.padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 4.dp))
         problem?.let {
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).clip(squircle(16.dp)).background(colors.bar).padding(start = 14.dp), verticalAlignment = Alignment.CenterVertically) {
                 Icon(Ico.Danger, null, Modifier.size(18.dp), tint = colors.danger)
@@ -312,8 +322,13 @@ private fun IssuesPanel(screen: String?, onDismiss: () -> Unit) {
         } else {
             if (days.isEmpty()) {
                 Column(Modifier.weight(1f).fillMaxWidth().padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-                    Text(status.none + time.none, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = colors.foreground, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-                    if (status != IssueStatus.All || time != IssueWhen.Any || from != IssueFrom.All) TextAction("Show all", Modifier.padding(top = 4.dp)) {
+                    val narrowed = status != IssueStatus.All || time != IssueWhen.Any || from != IssueFrom.All
+                    Text(
+                        if (words.isNotEmpty()) "No issues match “${query.trim()}”${if (narrowed) " with these filters" else ""}" else status.none + time.none,
+                        fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = colors.foreground, textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                    )
+                    if (words.isNotEmpty()) TextAction("Clear search", Modifier.padding(top = 4.dp)) { query = ""; keptQuery = "" }
+                    else if (narrowed) TextAction("Show all", Modifier.padding(top = 4.dp)) {
                         status = IssueStatus.All; time = IssueWhen.Any; from = IssueFrom.All; keptStatus = status; keptWhen = time; keptFrom = from
                     }
                 }
@@ -433,6 +448,7 @@ private fun CountChip(text: String, count: Int, selected: Boolean, onClick: () -
 private var keptStatus = IssueStatus.Open
 private var keptWhen = IssueWhen.Any
 private var keptFrom = IssueFrom.All
+private var keptQuery = ""
 
 /** Which kind of device wrote it: the developer's way to look at the phones or the laptops. */
 internal enum class IssueFrom(val chip: String) { All("All"), Android("Android"), Mac("Mac"), Windows("Windows") }

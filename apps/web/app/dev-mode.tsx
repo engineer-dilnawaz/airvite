@@ -1,10 +1,10 @@
 "use client";
 
-import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { Setting4 } from "iconsax-react";
 import { createPortal } from "react-dom";
 import type { DevIssue, DevShot, DevState } from "./host-update";
-import { AlertIcon, BackIcon, CloseIcon, FILLED_BUTTON, ImageIcon, NewChatIcon, RestartIcon, TEXT_BUTTON, Toast, VideoIcon, toastMs, useEscape, type ToastNotice } from "./ui";
+import { AlertIcon, BackIcon, CloseIcon, FILLED_BUTTON, ImageIcon, NewChatIcon, RestartIcon, SearchIcon, TEXT_BUTTON, Toast, VideoIcon, toastMs, useEscape, type ToastNotice } from "./ui";
 
 const MAX_SHOTS = 6;
 const VIDEO_TYPE = "video/mp4;codecs=avc1";
@@ -199,6 +199,7 @@ const deviceOf = (issue: DevIssue, own: boolean) => (own ? THIS_COMPUTER : (issu
 let keptStatus: Status = "Open";
 let keptWhen: When = "Any";
 let keptFrom: From = "All";
+let keptQuery = "";
 /** The website's list from the last time it was read, so the list opens with it at once. */
 let keptShared: DevIssue[] = [];
 
@@ -575,9 +576,16 @@ function IssuesList({
   const [status, setStatus] = useState(keptStatus);
   const [when, setWhen] = useState(keptWhen);
   const [from, setFrom] = useState(keptFrom);
+  const [query, setQuery] = useState(keptQuery);
   const [filtering, setFiltering] = useState(false);
+  // Each issue's words in lower case, made once per list rather than on every key.
+  const texts = useMemo(() => new Map(issues.map((i) => [i, [i.title, ...i.points, i.fixNote ?? ""].join("\n").toLowerCase()])), [issues]);
+  // Every word typed must be in the title, the points or the fix note, in any order.
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
   const today = startOfDay(Date.now());
-  const inView = issues.filter((i) => inWhen(when, i.at, today) && (from === "All" || platformOf(i, own(i)) === from));
+  const inView = issues.filter(
+    (i) => inWhen(when, i.at, today) && (from === "All" || platformOf(i, own(i)) === from) && words.every((w) => texts.get(i)!.includes(w)),
+  );
   const count = (s: Status) => (s === "All" ? inView.length : inView.filter((i) => statusOf(i) === s).length);
   const days = byDay(
     inView.filter((i) => status === "All" || statusOf(i) === status),
@@ -588,6 +596,7 @@ function IssuesList({
     if (next.when) setWhen((keptWhen = next.when));
     if (next.from) setFrom((keptFrom = next.from));
   };
+  const search = (text: string) => setQuery((keptQuery = text));
   // How many the list shows now, filters and all.
   const shown = days.reduce((sum, day) => sum + day.issues.length, 0);
   // Something other than the usual open issues is showing.
@@ -653,6 +662,31 @@ function IssuesList({
         </>
       }
     >
+      {/* Stays at the top while the list scrolls under it. */}
+      {issues.length > 0 && (
+        <div className="sticky top-0 z-[1] bg-panel px-4 pb-1 pt-1">
+          <label className="flex h-10 items-center gap-2.5 rounded-xl bg-field px-3 text-muted transition-colors focus-within:bg-hover">
+            <SearchIcon size={18} />
+            <input
+              value={query}
+              onChange={(e) => search(e.target.value)}
+              placeholder="Search issues"
+              aria-label="Search issues"
+              className="min-w-0 flex-1 bg-transparent text-[15px] text-foreground outline-none placeholder:text-muted select-text [-webkit-user-select:text]"
+            />
+            {query && (
+              <button
+                onClick={() => search("")}
+                aria-label="Clear search"
+                title="Clear"
+                className="flex size-6 shrink-0 items-center justify-center rounded-lg text-muted transition-colors hover:bg-panel hover:text-foreground"
+              >
+                <CloseIcon size={14} />
+              </button>
+            )}
+          </label>
+        </div>
+      )}
       {problem && (
         <div className="mx-4 my-1 flex items-center gap-2 rounded-2xl bg-bar py-1 pl-3.5 pr-1">
           <span className="shrink-0 text-danger">
@@ -677,11 +711,21 @@ function IssuesList({
           {days.length === 0 ? (
             <div className="flex flex-col items-center px-8 py-16 text-center">
               <p className="text-[17px] font-semibold">
-                {STATUSES.find((s) => s.key === status)!.none}
-                {WHENS.find((w) => w.key === when)!.none}
-                {from !== "All" ? ` from ${from === "Android" ? "phones" : `${from}s`}` : ""}
+                {words.length > 0 ? (
+                  `No issues match “${query.trim()}”${status !== "All" || when !== "Any" || from !== "All" ? " with these filters" : ""}`
+                ) : (
+                  <>
+                    {STATUSES.find((s) => s.key === status)!.none}
+                    {WHENS.find((w) => w.key === when)!.none}
+                    {from !== "All" ? ` from ${from === "Android" ? "phones" : `${from}s`}` : ""}
+                  </>
+                )}
               </p>
-              {(status !== "All" || when !== "Any" || from !== "All") && (
+              {words.length > 0 ? (
+                <button onClick={() => search("")} className={`${TEXT_BUTTON} mt-1`}>
+                  Clear search
+                </button>
+              ) : (status !== "All" || when !== "Any" || from !== "All") && (
                 <button onClick={() => pick({ status: "All", when: "Any", from: "All" })} className={`${TEXT_BUTTON} mt-1`}>
                   Show all
                 </button>
