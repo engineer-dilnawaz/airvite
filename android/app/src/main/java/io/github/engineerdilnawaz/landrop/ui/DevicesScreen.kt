@@ -507,10 +507,12 @@ private fun JoinSheet(node: Node, close: () -> Unit) {
             Box(Modifier.weight(1f)) {
                 if (address.isEmpty()) Text("192.168.0.42:4545", color = colors.muted.copy(alpha = 0.6f), fontSize = 15.sp)
                 BasicTextField(
-                    address, { address = it.removePrefix("http://"); error = null },
+                    // The number pad has no colon: a dot after a whole address starts its port.
+                    address, { address = it.removePrefix("http://").replace(Regex("^(\\d+\\.\\d+\\.\\d+\\.\\d+)\\."), "$1:"); error = null },
                     singleLine = true, cursorBrush = SolidColor(colors.accent),
                     textStyle = MaterialTheme.typography.bodyLarge.copy(color = colors.foreground, fontSize = 15.sp),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go),
+                    // Addresses are numbers and dots, so the number pad; a link still pastes whole.
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Go),
                     keyboardActions = androidx.compose.foundation.text.KeyboardActions(onGo = { if (!busy) join() }),
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -519,6 +521,10 @@ private fun JoinSheet(node: Node, close: () -> Unit) {
         AnimatedVisibility(error != null) {
             Text(error.orEmpty(), Modifier.padding(horizontal = 24.dp, vertical = 4.dp), color = colors.danger, fontSize = 13.sp)
         }
+        if (error == null) Text(
+            "For the port, type another dot: 192.168.0.42.4545 becomes 192.168.0.42:4545.",
+            Modifier.padding(horizontal = 24.dp, vertical = 4.dp), color = colors.muted, fontSize = 13.sp,
+        )
         SheetButtons(if (busy) "Checking…" else "Join", enabled = address.isNotBlank() && !busy, onCancel = close) { join() }
     }
 }
