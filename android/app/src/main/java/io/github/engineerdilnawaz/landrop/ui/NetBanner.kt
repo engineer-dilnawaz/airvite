@@ -59,12 +59,13 @@ import io.github.engineerdilnawaz.landrop.core.Node
 import kotlinx.coroutines.delay
 
 /** What the network strip says, if anything. */
-enum class NetShow { Switching, NoWifi, Data, Back }
+enum class NetShow { Switching, NoWifi, Data, DataFirst, Back }
 
 /** The strip for this moment: nothing on a local network, except a short "Back on Wi-Fi" after being off one. */
 @Composable
 fun netShow(node: Node): NetShow? {
     val net by node.net.state.collectAsStateWithLifecycle()
+    val dataFirst by node.net.dataFirst.collectAsStateWithLifecycle()
     var back by remember { mutableStateOf(false) }
     var before by remember { mutableStateOf(net) }
     LaunchedEffect(net) {
@@ -80,7 +81,7 @@ fun netShow(node: Node): NetShow? {
         Net.Switching -> NetShow.Switching
         Net.None -> NetShow.NoWifi
         Net.Data -> NetShow.Data
-        Net.Local -> if (back) NetShow.Back else null
+        Net.Local -> if (dataFirst) NetShow.DataFirst else if (back) NetShow.Back else null
     }
 }
 
@@ -107,7 +108,7 @@ fun NetBanner(show: NetShow?, underStatusBar: Boolean): Boolean {
         enter = expandVertically(size, expandFrom = Alignment.Top) + fadeIn(tween(320)),
         exit = shrinkVertically(size, shrinkTowards = Alignment.Top) + fadeOut(tween(220)),
     ) {
-        Box(Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 4.dp), contentAlignment = Alignment.Center) {
+        Box(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 4.dp), contentAlignment = Alignment.Center) {
             val fill by animateColorAsState(
                 when (last) { NetShow.Back -> colors.accentFill; NetShow.Switching -> colors.bar; else -> colors.banner }, tween(350), label = "fill",
             )
@@ -134,9 +135,11 @@ fun NetBanner(show: NetShow?, underStatusBar: Boolean): Boolean {
                                 NetShow.Switching -> "Switching networks…"
                                 NetShow.NoWifi -> "No Wi-Fi · messages will wait"
                                 NetShow.Data -> "On mobile data · messages wait for Wi-Fi"
+                                NetShow.DataFirst -> "Mobile data is on: it can keep LANDrop from reaching devices on this Wi-Fi. Turn it off if messages don't go through."
                                 NetShow.Back -> "Back on Wi-Fi"
                             },
-                            color = ink, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
+                            // Only the mobile data warning is long enough to need more than one line.
+                            color = ink, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, maxLines = if (state == NetShow.DataFirst) 3 else 1,
                         )
                     }
                 }
@@ -153,7 +156,7 @@ private fun Mark(state: NetShow, ink: Color) {
     val halo by breath.animateFloat(0.14f, 0.30f, infiniteRepeatable(tween(1100), RepeatMode.Reverse), label = "halo")
     val pop = remember { Animatable(if (state == NetShow.Back) 0f else 1f) }
     LaunchedEffect(state) { if (state == NetShow.Back) pop.animateTo(1f, spring(dampingRatio = 0.45f, stiffness = Spring.StiffnessMedium)) }
-    val warn = state == NetShow.NoWifi || state == NetShow.Data
+    val warn = state == NetShow.NoWifi || state == NetShow.Data || state == NetShow.DataFirst
     Box(
         Modifier.size(26.dp).clip(CircleShape).background(ink.copy(alpha = if (warn) halo else 0.16f)),
         contentAlignment = Alignment.Center,
@@ -162,7 +165,7 @@ private fun Mark(state: NetShow, ink: Color) {
             NetShow.Switching -> CircularProgressIndicator(Modifier.size(14.dp), color = colors.accent, strokeWidth = 2.dp)
             NetShow.Back -> Icon(Ico.Tick, null, Modifier.size(15.dp).scale(pop.value), tint = ink)
             NetShow.NoWifi -> Icon(Ico.Wifi, null, Modifier.size(15.dp), tint = ink)
-            NetShow.Data -> Icon(Ico.Mobile, null, Modifier.size(15.dp), tint = ink)
+            NetShow.Data, NetShow.DataFirst -> Icon(Ico.Mobile, null, Modifier.size(15.dp), tint = ink)
         }
     }
 }
