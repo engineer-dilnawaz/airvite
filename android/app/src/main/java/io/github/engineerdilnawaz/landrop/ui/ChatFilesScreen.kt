@@ -267,7 +267,7 @@ fun ChatFilesScreen(node: Node, chatId: String, go: Go) {
             // The ones you can't take back, at the bottom, in red, each asking first.
             Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 24.dp).fillMaxWidth().clip(Squircle(24.dp)).background(colors.bar)) {
                 DangerRow(Ico.Trash, "Clear chat") { ask = "clear" }
-                if (!unpaired && !mine && !inGroup && guestId == null) { InfoDivider(); DangerRow(Ico.LinkOff, "Unpair $name") { ask = "unpair" } }
+                if (!unpaired && !mine && !inGroup && !lounge && guestId == null) { InfoDivider(); DangerRow(Ico.LinkOff, "Unpair $name") { ask = "unpair" } }
             }
             Spacer(Modifier.navigationBarsPadding().height(32.dp))
         }
