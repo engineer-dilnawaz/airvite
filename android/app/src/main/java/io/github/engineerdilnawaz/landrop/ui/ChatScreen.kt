@@ -714,14 +714,14 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
                         // However many are here, the Lounge is the whole Wi-Fi, so that's what it says.
                         lounge -> "Everyone on this Wi-Fi"
                         mine -> "Message yourself"
-                        inGroup -> groupLine
+                        inGroup -> typing[chatId]?.who?.let { "$it is typing…" } ?: groupLine
                         relayed -> guest?.let { g -> if (g.online) "online · via ${g.laptop.name}" else "last seen ${lastHere(g.lastSeen)} · via ${g.laptop.name}" } ?: "In a browser"
                         chatId in typing -> "typing…"
                         unpaired -> "Unpaired"
                         heard.containsKey(deviceId) -> "online"
                         else -> offlineStatus(offline[deviceId], device?.lastSeen)
                     },
-                    typing = !many && chatId in typing,
+                    typing = (!many || inGroup) && chatId in typing,
                     onBack = { calm(); go.back() },
                     onTitle = { calm(); if (inGroup) groupInfo = true else if (!lounge) go.files(chatId) },
                     onSearch = { searching = true },
@@ -1178,9 +1178,14 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
             val viewers = query(node, emptyList<io.github.engineerdilnawaz.landrop.core.LoungeViewer>(), m.id) {
                 if (lounge && m.senderId == "self") node.store.seenBy(m.id) else emptyList()
             }
+            // Your own in a group: each member, and whether they've read it.
+            val readers = query(node, emptyList<Pair<io.github.engineerdilnawaz.landrop.core.PairedDevice, Long>>(), m.id) {
+                if (inGroup && m.senderId == "self") node.paired.groupReaders(chatId) else emptyList()
+            }
             MessageInfoSheet(
                 m, device, theyRead, attachments.get(m.id), failed = false, copies = copies,
                 viewers = viewers.takeIf { lounge && m.senderId == "self" },
+                readers = readers.takeIf { inGroup && m.senderId == "self" },
             ) { info = null }
         }
     }

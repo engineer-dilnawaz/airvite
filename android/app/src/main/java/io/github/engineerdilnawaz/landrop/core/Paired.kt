@@ -67,7 +67,8 @@ class Paired(
         wire.encodeToString(Sealed(PairCrypto.seal(keyFor(device), wire.encodeToString<PeerEvent>(event).encodeToByteArray(), "landrop-event:${self.id}")))
 
     /** Someone typing: their live draft if both sides have Live typing on. */
-    data class Typist(val draft: String? = null)
+    /** `who`: in a group, which member is typing. */
+    data class Typist(val draft: String? = null, val who: String? = null)
 
     private val _typing = MutableStateFlow<Map<String, Typist>>(emptyMap())
     /** The paired chats whose other person is typing now, by chat id. */
@@ -258,12 +259,21 @@ class Paired(
      * never queued: late news of typing is wrong news.
      */
     fun sendTyping(chatId: String, typing: Boolean, draft: String?) = scope.launch {
-        // A laptop doesn't pass typing on to its guests yet, and groups don't show it yet.
-        if (chatId == MINE_CHAT_ID || chatMembers(chatId) != null || isGroupId(chatId)) return@launch
-        val device = device(chatId)
-        val url = device.url ?: return@launch
-        if (device.unpaired) return@launch
-        val body = sealedBody(device, PeerEvent.Typing(typing, draft?.takeLast(MAX_LIVE_DRAFT)))
+        // A laptop doesn't pass typing on to its guests yet.
+        if (chatId == MINE_CHAT_ID || chatMembers(chatId) != null) return@launch
+        // In a group, each member this phone reaches hears it at once, side by side; one too old for it just refuses.
+        if (isGroupId(chatId)) {
+            if (store.group(chatId)?.has(self.id) != true) return@launch
+            for (d in audience(chatId)) if (!cantDoGroups(d.id)) launch { postTyping(d, PeerEvent.GroupTyping(chatId, typing)) }
+            return@launch
+        }
+        postTyping(device(chatId), PeerEvent.Typing(typing, draft?.takeLast(MAX_LIVE_DRAFT)))
+    }
+
+    private suspend fun postTyping(device: PairedDevice, event: PeerEvent) {
+        val url = device.url ?: return
+        if (device.unpaired) return
+        val body = sealedBody(device, event)
         try {
             Net.postSigned(url, Routes.PEER_EVENTS, body, signed(device, "POST", Routes.PEER_EVENTS, body) + (TO_HEADER to device.id), TYPING_TIMEOUT_MS)
         } catch (_: Exception) {}
@@ -1040,11 +1050,14 @@ class Paired(
                 val replyTo = m.replyTo?.let { if (it.senderId == self.id) it.copy(senderId = "self") else it }
                 val message = Message(m.id, group.id, device.id, device.name, arrived(m.createdAt), m.text, replyTo, delivered = true, attachment = attachment)
                 if (store.addMessage(message)) {
+                    heardTyping(group.id, null)
                     onGroupMessage(message, group)
                     fetchFile(device, message)
                 }
             }
             is PeerEvent.GroupRead -> store.group(event.chatId)?.takeIf { it.has(device.id) }?.let { store.markRead(it.id, device.id, event.upTo) }
+            is PeerEvent.GroupTyping -> store.group(event.chatId)?.takeIf { it.has(self.id) && it.has(device.id) }
+                ?.let { heardTyping(it.id, if (event.typing) Typist(who = device.name) else null) }
             // Only a device itself leaves; from then on it hears nothing more of the group.
             is PeerEvent.GroupLeave -> store.group(event.groupId)
                 ?.let { Groups.leave(it, device.id, minOf(event.at, System.currentTimeMillis())) }
@@ -1075,6 +1088,10 @@ class Paired(
 
     /** A paired device refused a group's news: a laptop, or a phone on an older LANDrop. */
     fun cantDoGroups(id: String) = store.setting("no_groups:$id") != null
+
+    /** Each member this phone reaches in a group, with how far they read it: for a message's info. */
+    fun groupReaders(groupId: String): List<Pair<PairedDevice, Long>> =
+        audience(groupId).filter { !cantDoGroups(it.id) }.map { it to store.readUpTo(groupId, it.id) }
 
     /** How far every member this phone reaches read a group: its own messages' ticks turn when all of them have. */
     fun groupReadUpTo(groupId: String): Long =

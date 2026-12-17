@@ -176,7 +176,9 @@ private fun AttachOption(o: AttachChoice, order: Int, onClick: () -> Unit) {
 @Composable
 fun MessageInfoSheet(
     m: Message, device: PairedDevice?, theyRead: Long, attach: Attach?, failed: Boolean, copies: Pair<Int, Long>?,
-    viewers: List<io.github.engineerdilnawaz.landrop.core.LoungeViewer>? = null, onDismiss: () -> Unit,
+    viewers: List<io.github.engineerdilnawaz.landrop.core.LoungeViewer>? = null,
+    /** Your own in a group: each member this phone reaches, with how far they read the group. */
+    readers: List<Pair<PairedDevice, Long>>? = null, onDismiss: () -> Unit,
 ) = Sheet(onDismiss, "Message info") {
     val mine = m.senderId == "self"
     // The message itself, exactly as it sits in the chat (photos, files, audio, code, all of it), on a piece of the
@@ -186,7 +188,7 @@ fun MessageInfoSheet(
             m = m, theyRead = theyRead, first = true, last = true, pinned = false, picked = false, picking = false,
             highlighted = false, query = "", animate = false, onReply = {}, onPick = {}, onQuote = {}, failed = failed, attach = attach, copyable = false,
             // No one on the other side (the chat with yourself, the Lounge): no ticks.
-            ticks = device != null,
+            ticks = device != null || readers != null,
         )
         Box(Modifier.matchParentSize().clickable(interactionSource = null, indication = null) {})
     }
@@ -219,6 +221,29 @@ fun MessageInfoSheet(
             Modifier.padding(horizontal = 24.dp, vertical = 8.dp), fontSize = 12.sp, color = colors.muted,
         )
         Spacer(Modifier.height(4.dp))
+        return@Sheet
+    }
+    if (mine && readers != null) {
+        // Read first, then the rest; a member only counts as delivered once the message has reached every one.
+        val sorted = readers.sortedByDescending { it.second >= m.createdAt }
+        for ((label, rows) in listOf("READ BY" to sorted.filter { it.second >= m.createdAt }, (if (m.delivered) "DELIVERED TO" else "WAITING FOR") to sorted.filter { it.second < m.createdAt })) {
+            if (rows.isEmpty()) continue
+            SectionLabel(label, Modifier.padding(start = 24.dp, top = 12.dp))
+            for ((d, upTo) in rows) Row(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                Avatar(d.name, d.face ?: d.id, 44.dp, deviceId = d.id)
+                Spacer(Modifier.width(14.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(d.name, fontSize = 15.5.sp, fontWeight = FontWeight.Medium, color = colors.foreground, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    val read = upTo >= m.createdAt
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(if (read || m.delivered) Ico.Ticks else Ico.Clock, null, Modifier.size(15.dp), tint = if (read) colors.tick else colors.muted)
+                        Spacer(Modifier.width(5.dp))
+                        Text(if (read) "Read" else if (m.delivered) "Delivered, not opened yet" else "Not delivered to everyone yet", fontSize = 13.sp, color = colors.muted, maxLines = 1)
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.height(12.dp))
         return@Sheet
     }
     if (!mine || device == null) {
