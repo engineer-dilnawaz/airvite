@@ -132,8 +132,7 @@ fun AttachSheet(name: String, onDismiss: () -> Unit, onPick: (String) -> Unit) =
         val options = listOf(
             AttachChoice("Photos & videos", "From your gallery, at full quality", Ico.Gallery, Color(0xFF007BFC)),
             AttachChoice("Camera", "Take a photo or record a video", Ico.Camera, Color(0xFFFF2E74)),
-            AttachChoice("Files", "Documents, audio, anything on this phone", Ico.Document, Color(0xFF7F66FF)),
-            AttachChoice("Folder", "A whole folder, as it is", Ico.Folder, Color(0xFFD97706)),
+            AttachChoice("Files", "Documents, audio, anything; zip a folder to send it", Ico.Document, Color(0xFF7F66FF)),
         )
         Column(Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, bottom = 12.dp)) {
             options.forEachIndexed { i, o -> AttachOption(o, i) { onDismiss(); onPick(o.label) } }

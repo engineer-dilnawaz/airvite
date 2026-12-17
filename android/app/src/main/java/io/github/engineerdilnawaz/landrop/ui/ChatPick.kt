@@ -60,7 +60,7 @@ import java.io.File
 
 /**
  * Something picked to send, read once when it's picked: its name, size and type, and for pictures their shape, for
- * videos and audio their length, for a folder how many files it holds.
+ * videos and audio their length.
  */
 data class Picked(
     val uri: String,
@@ -69,7 +69,6 @@ data class Picked(
     val mime: String,
     val ratio: Float = 4f / 3f,
     val seconds: Int = 0,
-    val folderFiles: Int? = null,
 ) {
     val image get() = mime.startsWith("image/")
     val video get() = mime.startsWith("video/")
@@ -77,13 +76,12 @@ data class Picked(
     val picture get() = image || video
 }
 
-/** The ways to pick: the gallery, the camera (photo or video), the file manager, a folder. */
+/** The ways to pick: the gallery, the camera (photo or video), the file manager. */
 class Pickers(
     val gallery: () -> Unit,
     val photo: () -> Unit,
     val video: () -> Unit,
     val files: () -> Unit,
-    val folder: () -> Unit,
     /** Something already on this phone (a copied image): described and added like a pick. */
     val adopt: (Uri) -> Unit,
 )
@@ -93,10 +91,10 @@ class Pickers(
 fun rememberPickers(onPicked: (List<Picked>) -> Unit, onFail: (String) -> Unit): Pickers {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    fun describe(uris: List<Uri>, folder: Boolean = false, pasted: Boolean = false) {
+    fun describe(uris: List<Uri>, pasted: Boolean = false) {
         if (uris.isEmpty()) return
         scope.launch {
-            val picked = withContext(Dispatchers.IO) { uris.mapNotNull { if (folder) describeFolder(context, it) else describeFile(context, it) } }
+            val picked = withContext(Dispatchers.IO) { uris.mapNotNull { describeFile(context, it) } }
                 // A paste comes with whatever name the other app gave its copy (often a long number): name it plainly.
                 .map { p -> if (!pasted) p else p.copy(name = (if (p.mime == "image/gif") "Pasted GIF" else "Pasted image") + p.name.substringAfterLast('.', "").let { if (it.isEmpty()) "" else ".$it" }) }
             if (picked.isEmpty()) onFail("Couldn't read that") else onPicked(picked)
@@ -105,7 +103,6 @@ fun rememberPickers(onPicked: (List<Picked>) -> Unit, onFail: (String) -> Unit):
     // As many as the phone's picker allows (Android's photo picker: usually 100); Files has no limit.
     val gallery = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia()) { describe(it) }
     val files = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { describe(it) }
-    val folder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { it?.let { u -> describe(listOf(u), folder = true) } }
     // LANDrop's own camera, which saves selfies as they were seen; it gives back the file it took, or nothing.
     val camera = rememberLauncherForActivityResult(CameraActivity.Take()) { uri -> uri?.let { describe(listOf(it)) } }
     // It needs the camera; a video also wants the microphone for its sound, and goes silent without it.
@@ -126,12 +123,12 @@ fun rememberPickers(onPicked: (List<Picked>) -> Unit, onFail: (String) -> Unit):
             photo = { withCamera(video = false) { camera.launch(false) } },
             video = { withCamera(video = true) { camera.launch(true) } },
             files = { files.launch(arrayOf("*/*")) },
-            folder = { folder.launch(null) },
             adopt = { describe(listOf(it), pasted = true) },
         )
     }
 }
 
+/** A file to send; a folder (only zipped ones go) is left out. */
 internal fun describeFile(context: Context, uri: Uri): Picked? = runCatching {
     val resolver = context.contentResolver
     var name = uri.lastPathSegment ?: "File"
@@ -143,30 +140,9 @@ internal fun describeFile(context: Context, uri: Uri): Picked? = runCatching {
         }
     }
     val mime = resolver.getType(uri) ?: android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(name.substringAfterLast('.', "").lowercase()) ?: "application/octet-stream"
+    if (mime == DocumentsContract.Document.MIME_TYPE_DIR) return@runCatching null
     val measured = io.github.engineerdilnawaz.landrop.core.measure(context, uri, mime)
     Picked(uri.toString(), name, size, mime, measured.ratio ?: 4f / 3f, measured.seconds ?: 0)
-}.getOrNull()
-
-/** A folder: its name, and how many files it holds and how big they are, counted through it (up to 10,000). */
-private fun describeFolder(context: Context, tree: Uri): Picked? = runCatching {
-    val resolver = context.contentResolver
-    val root = DocumentsContract.getTreeDocumentId(tree)
-    var name = root.substringAfterLast(':').substringAfterLast('/').ifEmpty { "Folder" }
-    resolver.query(DocumentsContract.buildDocumentUriUsingTree(tree, root), arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME), null, null, null)
-        ?.use { if (it.moveToFirst()) it.getString(0)?.let { n -> name = n } }
-    var files = 0
-    var size = 0L
-    val queue = ArrayDeque(listOf(root))
-    while (queue.isNotEmpty() && files < 10_000) {
-        val children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, queue.removeFirst())
-        resolver.query(children, arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID, DocumentsContract.Document.COLUMN_MIME_TYPE, DocumentsContract.Document.COLUMN_SIZE), null, null, null)?.use { c ->
-            while (c.moveToNext()) {
-                if (c.getString(1) == DocumentsContract.Document.MIME_TYPE_DIR) queue.add(c.getString(0))
-                else { files++; if (!c.isNull(2)) size += c.getLong(2) }
-            }
-        }
-    }
-    Picked(tree.toString(), name, size, DocumentsContract.Document.MIME_TYPE_DIR, folderFiles = files)
 }.getOrNull()
 
 /** How many cards a long tray shows before View all. */
@@ -239,9 +215,6 @@ private fun PickedFace(p: Picked, modifier: Modifier) {
                 }
                 if (p.video) Badge(clock(p.seconds), Modifier.align(Alignment.BottomStart).padding(4.dp))
             }
-            p.folderFiles != null -> Box(Modifier.align(Alignment.Center).size(40.dp).clip(Squircle(11.dp)).background(Color(0xFFF59E0B)), contentAlignment = Alignment.Center) {
-                Icon(Ico.Folder, null, Modifier.size(20.dp), tint = Color.White)
-            }
             else -> {
                 val ext = p.name.substringAfterLast('.', "").uppercase().take(4).ifEmpty { "FILE" }
                 Box(Modifier.align(Alignment.Center).size(40.dp).clip(Squircle(11.dp)).background(extColour(ext)), contentAlignment = Alignment.Center) {
@@ -280,7 +253,7 @@ fun openPicked(context: Context, items: List<Picked>, i: Int, onFail: (String) -
     val kind = previewOf(p.name)
     when {
         p.picture -> view()
-        kind != null && p.folderFiles == null -> preview(p, kind)
+        kind != null -> preview(p, kind)
         else -> openOutside(context, p.uri, p.mime, onFail)
     }
 }
@@ -307,7 +280,7 @@ private fun PickedTile(p: Picked, mark: Boolean?, onRemove: () -> Unit, onTap: (
         else Column(Modifier.matchParentSize().background(if (colors.dark) colors.panel else colors.field).padding(start = 8.dp, end = 8.dp, bottom = 10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             PickedFace(p, Modifier.weight(1f).fillMaxWidth())
             Text(p.name, fontSize = 12.sp, fontWeight = FontWeight.Medium, color = colors.foreground, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(p.folderFiles?.let { "$it ${if (it == 1) "file" else "files"} · ${bytes(p.size)}" } ?: bytes(p.size), fontSize = 11.sp, color = colors.muted, maxLines = 1)
+            Text(bytes(p.size), fontSize = 11.sp, color = colors.muted, maxLines = 1)
         }
         if (mark != null) PickMark(mark, Modifier.align(Alignment.TopEnd).padding(6.dp))
         else Box(

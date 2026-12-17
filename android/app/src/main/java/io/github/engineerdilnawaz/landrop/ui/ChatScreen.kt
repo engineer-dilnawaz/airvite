@@ -952,21 +952,14 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
                         // Picked things go with the words as their caption; words alone go to the other device.
                         if (lounge && tray.isNotEmpty()) {
                             // Each file's card goes to everyone once it's copied in; the bytes stay here until someone asks.
-                            if (tray.any { it.folderFiles != null }) toaster.show("Folders can't be shared in the Lounge yet", alert = true)
-                            val files = tray.filter { it.folderFiles == null }
                             val until = maxOf(loungeUntil ?: (System.currentTimeMillis() + LOUNGE_FILE_DEFAULT_MS), System.currentTimeMillis() + 60_000)
-                            if (files.isNotEmpty()) node.paired.sendFiles(chatId, files.map { Paired.Pick(it.uri, it.name, it.size, it.mime, it.ratio, it.seconds) }, "", until)
+                            node.paired.sendFiles(chatId, tray.map { Paired.Pick(it.uri, it.name, it.size, it.mime, it.ratio, it.seconds) }, "", until)
                             if (draft.isNotBlank()) node.lounge.say(draft.trim(), replyTo?.id)
                             tray = emptyList()
                             loungeUntil = null
                         }
                         else if (tray.isNotEmpty()) {
-                            // As on the laptops, folders can't go to a paired device yet.
-                            if (tray.any { it.folderFiles != null }) toaster.show("Folders can't be sent to paired devices yet", alert = true)
-                            val files = tray.filter { it.folderFiles == null }
-                            if (files.isNotEmpty() || draft.isNotBlank()) {
-                                node.paired.sendFiles(chatId, files.map { Paired.Pick(it.uri, it.name, it.size, it.mime, it.ratio, it.seconds) }, draft.trim())
-                            }
+                            node.paired.sendFiles(chatId, tray.map { Paired.Pick(it.uri, it.name, it.size, it.mime, it.ratio, it.seconds) }, draft.trim())
                             tray = emptyList()
                         }
                         else if (lounge) node.lounge.say(draft.trim(), replyTo?.id)
@@ -1119,8 +1112,7 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
         when (what) {
             "Photos & videos" -> pickers.gallery()
             "Camera" -> camera = true
-            "Files" -> pickers.files()
-            else -> pickers.folder()
+            else -> pickers.files()
         }
     }
     // Someone in the Lounge who joined a laptop's LANDrop from a browser: the phone can't reach them yet.
