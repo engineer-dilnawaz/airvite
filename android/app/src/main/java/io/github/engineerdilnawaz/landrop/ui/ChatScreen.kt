@@ -134,12 +134,16 @@ import io.github.engineerdilnawaz.landrop.core.Message
 import io.github.engineerdilnawaz.landrop.core.Paired
 import kotlinx.coroutines.launch
 
-/** A row of the message list, newest first: a message with its place in its run, a day chip, or the card at the top. */
+/**
+ * A row of the message list, newest first: a message with its place in its run, a day chip, the notes between two
+ * messages (oldest first), the invitation to say hi under notes in a chat with no messages, or the card at the top.
+ */
 private sealed interface Line {
     val key: String
     class Msg(val m: Message, val first: Boolean, val last: Boolean) : Line { override val key = m.id }
     class Day(val at: Long, id: String) : Line { override val key = "day:$id" }
-    class Event(val e: io.github.engineerdilnawaz.landrop.core.ChatEvent) : Line { override val key = "event:${e.kind}:${e.at}" }
+    class Event(val es: List<io.github.engineerdilnawaz.landrop.core.ChatEvent>) : Line { override val key = "event:${es.last().kind}:${es.last().at}" }
+    object Hi : Line { override val key = "hi" }
     object Scope : Line { override val key = "scope" }
 }
 
@@ -155,7 +159,12 @@ private const val PAGE = 200
 /** Each pairing, unpairing and history request sits just before the first message after it, as on the laptops. */
 private fun lines(newestFirst: List<Message>, allLoaded: Boolean, events: List<io.github.engineerdilnawaz.landrop.core.ChatEvent>): List<Line> = buildList {
     var next = events.size - 1
-    fun eventsAfter(at: Long) { while (next >= 0 && events[next].at > at) add(Line.Event(events[next--])) }
+    // Notes with no message between them are one row, so a run of them can fold into one line.
+    fun eventsAfter(at: Long) {
+        val run = mutableListOf<io.github.engineerdilnawaz.landrop.core.ChatEvent>()
+        while (next >= 0 && events[next].at > at) run.add(0, events[next--])
+        if (run.isNotEmpty()) add(Line.Event(run))
+    }
     for ((i, m) in newestFirst.withIndex()) {
         val newer = newestFirst.getOrNull(i - 1)
         val older = newestFirst.getOrNull(i + 1)
@@ -165,7 +174,11 @@ private fun lines(newestFirst: List<Message>, allLoaded: Boolean, events: List<i
         if (older != null || allLoaded) eventsAfter(older?.createdAt ?: Long.MIN_VALUE)
         if (older == null || !chatSameDay(older.createdAt, m.createdAt)) add(Line.Day(m.createdAt, m.id))
     }
-    if (newestFirst.isEmpty() && allLoaded) eventsAfter(Long.MIN_VALUE)
+    if (newestFirst.isEmpty() && allLoaded) {
+        eventsAfter(Long.MIN_VALUE)
+        // Under the notes, not over them.
+        if (isNotEmpty()) add(0, Line.Hi)
+    }
     if (allLoaded) add(Line.Scope)
 }
 
@@ -808,7 +821,8 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
                             ticks = !many || inGroup,
                         )
                         is Line.Day -> DayChip(row.at)
-                        is Line.Event -> EventChip(row.e, name)
+                        is Line.Event -> EventChips(row.es, name)
+                        Line.Hi -> if (!unpaired) SayHi(lounge, mine, name, Modifier.fillMaxWidth().padding(vertical = 24.dp)) { calm(); if (lounge) node.lounge.say("👋") else node.paired.sendText(chatId, "👋") }
                         Line.Scope -> if (lounge) LoungeScopeCard() else if (mine) MineScopeCard() else if (inGroup) GroupScopeCard(node.store.group(chatId)?.members.orEmpty().filter { node.paired.cantDoGroups(it) }.mapNotNull { node.store.byId(it)?.name }) { calm(); groupInfo = true } else if (relayed) RelayScopeCard(name, guest?.laptop?.name) else ScopeCard(
                             name, waiting = asked != null, canAsk = messages.isNotEmpty() && !unpaired, onAsk = askHistory,
                             onStop = { node.paired.stopWaiting(chatId); toaster.show("Stopped waiting for $name") },
@@ -817,26 +831,10 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
                 }
             }
 
-            // Nothing said yet: a quiet nudge in the middle, with a wave to start it.
-            if (ready && messages.isEmpty() && !unpaired) Column(
-                Modifier.align(Alignment.Center).padding(horizontal = 40.dp, vertical = 24.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                Text("👋", fontSize = 48.sp)
-                Spacer(Modifier.height(12.dp))
-                Text("No messages yet", fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = colors.foreground)
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    if (lounge) "Say hi to everyone on this Wi-Fi" else if (mine) "Keep notes, links and files for yourself. They stay on this phone." else "Say hi to $name",
-                    fontSize = 14.sp, color = colors.muted, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis,
-                )
-                Spacer(Modifier.height(16.dp))
-                if (!mine) Text(
-                    "Say hi 👋",
-                    Modifier.clip(Pill).background(colors.chipOn).clickable { calm(); if (lounge) node.lounge.say("👋") else node.paired.sendText(chatId, "👋") }.padding(horizontal = 20.dp, vertical = 10.dp),
-                    fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = colors.chipOnInk,
-                )
-            }
+            // Nothing said yet: a quiet nudge in the middle, with a wave to start it; below the notes when there are some.
+            if (ready && messages.isEmpty() && !unpaired && rows.firstOrNull() != Line.Hi) SayHi(
+                lounge, mine, name, Modifier.align(Alignment.Center).padding(vertical = 24.dp),
+            ) { calm(); if (lounge) node.lounge.say("👋") else node.paired.sendText(chatId, "👋") }
 
             // While scrolling, the day of the topmost message floats at the top, then fades once you stop.
             androidx.compose.animation.AnimatedVisibility(
@@ -1564,3 +1562,25 @@ private fun ToNewest(count: Int, onClick: () -> Unit) {
 
 /** The copy last pasted or put aside (its clipboard time), in any chat: it isn't offered again until something new is copied. */
 private object PasteOffer { var handled = 0L }
+
+/** Nothing said yet: a wave, "No messages yet", and a button that says hi. */
+@Composable
+private fun SayHi(lounge: Boolean, mine: Boolean, name: String, modifier: Modifier, onWave: () -> Unit) {
+    Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
+        Text("👋", fontSize = 48.sp)
+        Spacer(Modifier.height(12.dp))
+        Text("No messages yet", fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = colors.foreground)
+        Spacer(Modifier.height(4.dp))
+        Text(
+            if (lounge) "Say hi to everyone on this Wi-Fi" else if (mine) "Keep notes, links and files for yourself. They stay on this phone." else "Say hi to $name",
+            Modifier.padding(horizontal = 40.dp),
+            fontSize = 14.sp, color = colors.muted, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis,
+        )
+        Spacer(Modifier.height(16.dp))
+        if (!mine) Text(
+            "Say hi 👋",
+            Modifier.clip(Pill).background(colors.chipOn).clickable(onClick = onWave).padding(horizontal = 20.dp, vertical = 10.dp),
+            fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = colors.chipOnInk,
+        )
+    }
+}

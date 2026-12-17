@@ -569,11 +569,10 @@ fun DayChip(at: Long, top: Dp = 16.dp) {
     }
 }
 
-/** A pairing, unpairing or history request among the messages, said as the laptops say it; [name] is the other device. */
-@Composable
-fun EventChip(e: io.github.engineerdilnawaz.landrop.core.ChatEvent, name: String) {
+/** A pairing, unpairing or history request, said as the laptops say it; [name] is the other device. Null for one this phone doesn't know. */
+private fun eventText(e: io.github.engineerdilnawaz.landrop.core.ChatEvent, name: String): String? {
     val messages = { n: Int? -> "${n ?: 0} message${if (n == 1) "" else "s"}" }
-    val text = when (e.kind) {
+    return when (e.kind) {
         "paired" -> "Paired with $name"
         "unpaired" -> "Unpaired"
         "history-asked" -> "You asked $name for your chat history"
@@ -584,8 +583,35 @@ fun EventChip(e: io.github.engineerdilnawaz.landrop.core.ChatEvent, name: String
         "history-asked-by" -> "$name asked for your chat history"
         "history-sent" -> "You sent your chat history to $name · ${messages(e.count)}"
         "history-refused" -> "You declined $name's history request"
-        else -> return
+        else -> null
     }
+}
+
+/**
+ * Notes in a row among the messages (pairing, unpairing, history requests), oldest first. One shows as it is; more
+ * fold into the newest with "and N more", so asking again and again never crowds out the messages. A tap unfolds them.
+ */
+@Composable
+fun EventChips(events: List<io.github.engineerdilnawaz.landrop.core.ChatEvent>, name: String) {
+    val shown = events.mapNotNull { e -> eventText(e, name)?.let { e to it } }
+    if (shown.isEmpty()) return
+    var open by rememberSaveable { mutableStateOf(false) }
+    if (shown.size == 1 || open) Column(if (shown.size > 1) Modifier.clickable { open = false } else Modifier) {
+        for ((e, text) in shown) EventChip(e, text)
+        if (shown.size > 1) Box(Modifier.fillMaxWidth().padding(bottom = 6.dp), contentAlignment = Alignment.Center) {
+            Text(
+                "Show less", Modifier.clip(Pill).background(colors.panel.copy(alpha = 0.85f)).padding(horizontal = 12.dp, vertical = 5.dp),
+                fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = colors.chipOnInk,
+            )
+        }
+    } else {
+        val (e, text) = shown.last()
+        EventChip(e, text, more = shown.size - 1, onClick = { open = true })
+    }
+}
+
+@Composable
+private fun EventChip(e: io.github.engineerdilnawaz.landrop.core.ChatEvent, text: String, more: Int = 0, onClick: (() -> Unit)? = null) {
     val icon = when {
         e.kind.startsWith("history") -> Ico.History
         e.kind == "paired" -> Ico.Link
@@ -593,14 +619,20 @@ fun EventChip(e: io.github.engineerdilnawaz.landrop.core.ChatEvent, name: String
     }
     Box(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 6.dp), contentAlignment = Alignment.Center) {
         Row(
-            Modifier.clip(Pill).background(colors.panel.copy(alpha = 0.85f)).padding(horizontal = 12.dp, vertical = 5.dp),
+            Modifier.clip(Pill).background(colors.panel.copy(alpha = 0.85f))
+                .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+                .padding(horizontal = 12.dp, vertical = 5.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Icon(icon, null, Modifier.size(13.dp), tint = colors.muted)
             Spacer(Modifier.width(6.dp))
+            val ink = colors.chipOnInk
             Text(
                 modifier = Modifier.weight(1f, fill = false),
-                text = "$text · ${chatDay(e.at)}, ${chatTime(e.at)}",
+                text = buildAnnotatedString {
+                    append("$text · ${chatDay(e.at)}, ${chatTime(e.at)}")
+                    if (more > 0) withStyle(SpanStyle(color = ink, fontWeight = FontWeight.SemiBold)) { append(" · and $more more") }
+                },
                 fontSize = 12.sp, lineHeight = 16.sp, color = colors.muted, textAlign = androidx.compose.ui.text.style.TextAlign.Center,
             )
         }
