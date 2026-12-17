@@ -1,6 +1,6 @@
 # This entire UI and UX
 
-**Status:** to discuss  
+**Status:** fixed · next release (not out yet) (0d6612c 7504f4d)  
 15 Dec 2026, 5:14 PM · LANDrop 0.2.18 · samsung SM-G556B · Android 16
 
 - you should redesign and make it premium looking
