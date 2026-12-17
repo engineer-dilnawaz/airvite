@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Icon
@@ -337,8 +338,12 @@ private fun NetworkHeader(node: Node, actions: @Composable androidx.compose.foun
         else -> { { open(android.provider.Settings.ACTION_LOCATION_SOURCE_SETTINGS) } }
     }
     // As the app's Header, with the network's name for its title and a Wi-Fi mark before it.
+    // A long name: a size smaller over two lines, never three; one that still doesn't fit gets a chevron for the whole name.
+    var long by remember(text) { mutableStateOf(false) }
+    var cut by remember(text) { mutableStateOf(false) }
+    var whole by remember { mutableStateOf(false) }
     Row(
-        Modifier.fillMaxWidth().background(colors.panel).statusBarsPadding().height(64.dp).padding(start = 16.dp, end = 8.dp),
+        Modifier.fillMaxWidth().background(colors.panel).statusBarsPadding().heightIn(min = 64.dp).padding(start = 16.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Row(
@@ -347,14 +352,24 @@ private fun NetworkHeader(node: Node, actions: @Composable androidx.compose.foun
         ) {
             Icon(Ico.Wifi, null, Modifier.size(22.dp), tint = if (state == io.github.engineerdilnawaz.landrop.core.NetWatch.Net.Local) colors.chipOnInk else colors.muted)
             Spacer(Modifier.width(10.dp))
-            Column {
+            Column(Modifier.weight(1f, fill = false)) {
                 // The accent's ink, not the accent itself: at least 5.3:1 on the panel for every accent in both themes.
                 val ink = if (state == io.github.engineerdilnawaz.landrop.core.NetWatch.Net.Local) colors.chipOnInk else colors.foreground
-                Text(text, fontSize = 22.sp, fontWeight = FontWeight.Bold, color = ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(
+                    text, fontSize = if (long) 17.sp else 22.sp, lineHeight = if (long) 21.sp else 28.sp, fontWeight = FontWeight.Bold, color = ink,
+                    maxLines = if (long) 2 else 1, overflow = TextOverflow.Ellipsis,
+                    onTextLayout = { if (it.hasVisualOverflow) { if (!long) long = true else cut = true } },
+                )
                 if (hint != null) Text(hint, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = colors.chipOnInk, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            if (cut) Box(Modifier.size(32.dp).clip(CircleShape).clickable { whole = true }, contentAlignment = Alignment.Center) {
+                Icon(Ico.ArrowDown, "Show the whole name", Modifier.size(18.dp), tint = colors.muted)
             }
         }
         actions()
+    }
+    if (whole) Sheet({ whole = false }, "Wi-Fi network") {
+        Text(text, Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 12.dp), fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = colors.foreground)
     }
 }
 
