@@ -98,6 +98,15 @@ fun fold(messages: List<Message>, attachOf: (Message) -> Attach?): Folded {
     var i = 0
     while (i < messages.size) {
         var end = i + 1
+        // An album deleted for everyone would leave a deleted line per photo: a run of them shows as one.
+        if (messages[i].deleted) {
+            while (end < messages.size && messages[end].deleted && messages[end].senderId == messages[i].senderId &&
+                messages[end].createdAt - messages[end - 1].createdAt <= ALBUM_GAP_MS && chatSameDay(messages[end - 1].createdAt, messages[end].createdAt)) end++
+            if (end - i > 1) members[messages[i].id] = messages.subList(i, end).map { it.id }
+            shown += messages[end - 1].copy(id = messages[i].id)
+            i = end
+            continue
+        }
         if (albumMedia(messages[i])) while (end < messages.size && joins(messages[end - 1], messages[end])) end++
         val run = messages.subList(i, end)
         if (run.size < 2 || run.none(::picture)) { shown += messages[i]; i++; continue }

@@ -791,7 +791,7 @@ fun loungeRemoved(m: Message) = m.senderId != "self" && m.attachment?.let { it.h
  * removed for everyone says just Removed.
  */
 @Composable
-fun DeletedBubble(m: Message, first: Boolean, avatar: (@Composable () -> Unit)? = null) {
+fun DeletedBubble(m: Message, first: Boolean, count: Int = 1, avatar: (@Composable () -> Unit)? = null) {
     val mine = m.senderId == "self"
     val tail = 6.dp
     val round = 20.dp
@@ -815,6 +815,7 @@ fun DeletedBubble(m: Message, first: Boolean, avatar: (@Composable () -> Unit)? 
             Text(
                 m.attachment?.takeIf { it.removed }?.let { "${removedWhat(it)} removed from this phone to free up space" }
                     ?: if (loungeRemoved(m)) "Removed"
+                    else if (count > 1) (if (mine) "You deleted $count messages" else "$count messages were deleted")
                     else if (mine) "You deleted this message" else "This message was deleted",
                 Modifier.padding(end = room),
                 style = chatText, fontStyle = FontStyle.Italic, color = ink,
