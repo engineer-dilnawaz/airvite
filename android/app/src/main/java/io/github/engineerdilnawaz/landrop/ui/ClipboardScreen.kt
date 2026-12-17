@@ -9,7 +9,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -98,19 +97,19 @@ fun ClipboardScreen(node: Node, go: Go, modifier: Modifier) {
     fun mine(c: Clip) = c.deviceId == selfId || c.deviceId == "self"
     val sharedTexts = clips.orEmpty().filter(::mine).map { it.text }.toSet()
     // Filters beside the search: what kind, when, and (shared) who; none picked means all.
-    var kinds by remember { mutableStateOf(emptySet<ClipKind>()) }
+    var kind by remember { mutableStateOf<ClipKind?>(null) }
     var since by remember { mutableStateOf(ClipSince.Any) }
-    var who by remember { mutableStateOf(emptySet<String>()) }
+    var who by remember { mutableStateOf<String?>(null) }
     var filtering by remember { mutableStateOf(false) }
     val sinceAt = since.from()
     fun kept(text: String, picture: Boolean, at: Long) =
-        (kinds.isEmpty() || ClipKind.of(text, picture) in kinds) && at >= sinceAt
+        (kind == null || ClipKind.of(text, picture) == kind) && at >= sinceAt
     fun whoOf(c: Clip) = if (mine(c)) "self" else c.deviceId
     val copiedShown = copiedList.orEmpty().filter { q.isEmpty() || it.text.lowercase().contains(q) || (it.image != null && "picture image photo".contains(q)) }
         .filter { kept(it.text, it.image != null, it.at) }
     val sharedShown = clips.orEmpty().filter { q.isEmpty() || it.text.lowercase().contains(q) || (it.image != null && "picture image photo".contains(q)) }
-        .filter { kept(it.text, it.image != null, it.at) && (who.isEmpty() || whoOf(it) in who) }
-    val filtered = kinds.isNotEmpty() || since != ClipSince.Any || (tab == "shared" && who.isNotEmpty())
+        .filter { kept(it.text, it.image != null, it.at) && (who == null || whoOf(it) == who) }
+    val filtered = kind != null || since != ClipSince.Any || (tab == "shared" && who != null)
 
     // Who copied a clip of yours.
     fun copiersOf(c: Clip): List<Pair<String, Long>> = copies[c.id].orEmpty()
@@ -235,30 +234,18 @@ fun ClipboardScreen(node: Node, go: Go, modifier: Modifier) {
         }
     }
 
+    // One row per filter, each showing its choice and opening a short list: one pick each.
     if (filtering) Sheet({ filtering = false }, "Filter") {
-        @Composable
-        fun Chips(content: @Composable () -> Unit) = Row(
-            Modifier.fillMaxWidth().horizontalScroll(androidx.compose.foundation.rememberScrollState()).padding(horizontal = 24.dp, vertical = 6.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) { content() }
-        SectionLabel("TYPE", Modifier.padding(start = 24.dp, top = 4.dp))
-        Chips {
-            for (k in ClipKind.entries) FilterChip(k.label, k in kinds) { kinds = if (k in kinds) kinds - k else kinds + k }
-        }
+        DropdownRow("Type", listOf(null to "Everything") + ClipKind.entries.map { it to it.label }, kind) { kind = it }
         if (tab == "shared") {
             // You first, then each device that shared something here.
-            val sharers = listOf("self" to "You") + clips.orEmpty().filterNot(::mine).map { it.deviceId }.distinct().map { it to (names[it] ?: "A paired device") }
-            SectionLabel("SHARED BY", Modifier.padding(start = 24.dp, top = 12.dp))
-            Chips {
-                for ((id, label) in sharers) FilterChip(label, id in who) { who = if (id in who) who - id else who + id }
-            }
+            val sharers = listOf<Pair<String?, String>>(null to "Everyone", "self" to "You") +
+                clips.orEmpty().filterNot(::mine).map { it.deviceId }.distinct().map { it to (names[it] ?: "A paired device") }
+            DropdownRow("Shared by", sharers, who) { who = it }
         }
-        SectionLabel("WHEN", Modifier.padding(start = 24.dp, top = 12.dp))
-        Chips {
-            for (s in ClipSince.entries) FilterChip(s.label, since == s) { since = s }
-        }
-        Spacer(Modifier.height(12.dp))
-        SheetButtons("Done", cancel = "Clear all", onCancel = { kinds = emptySet(); since = ClipSince.Any; who = emptySet() }) { filtering = false }
+        DropdownRow("When", ClipSince.entries.map { it to it.label }, since) { since = it }
+        Spacer(Modifier.height(4.dp))
+        SheetButtons("Done", cancel = "Clear all", onCancel = { kind = null; since = ClipSince.Any; who = null }) { filtering = false }
     }
 
     when (val h = holding) {
@@ -557,5 +544,34 @@ private enum class ClipSince(val label: String, val days: Int?) {
             set(java.util.Calendar.HOUR_OF_DAY, 0); set(java.util.Calendar.MINUTE, 0); set(java.util.Calendar.SECOND, 0); set(java.util.Calendar.MILLISECOND, 0)
             add(java.util.Calendar.DAY_OF_YEAR, -d)
         }.timeInMillis
+    }
+}
+
+/** A setting with a few choices: its name, the choice now on the right, and a short list to pick from on a tap. */
+@Composable
+private fun <T> DropdownRow(label: String, options: List<Pair<T, String>>, selected: T, onSelect: (T) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Box(Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
+        Row(
+            Modifier.fillMaxWidth().clip(Squircle(16.dp)).background(colors.field).clickable { open = true }.padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(label, Modifier.weight(1f), fontSize = 15.sp, color = colors.foreground)
+            Text(options.firstOrNull { it.first == selected }?.second.orEmpty(), fontSize = 14.sp, fontWeight = FontWeight.Medium, color = if (selected == options.first().first) colors.muted else colors.chipOnInk, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Spacer(Modifier.width(6.dp))
+            Icon(Ico.ArrowDown, null, Modifier.size(16.dp), tint = colors.muted)
+        }
+        // Flat, as everything here: no shadow under the list.
+        androidx.compose.material3.DropdownMenu(
+            open, { open = false }, Modifier.background(colors.bar),
+            shape = Squircle(16.dp), containerColor = colors.bar, tonalElevation = 0.dp, shadowElevation = 0.dp,
+            offset = androidx.compose.ui.unit.DpOffset(0.dp, 4.dp),
+        ) {
+            for ((value, text) in options) androidx.compose.material3.DropdownMenuItem(
+                text = { Text(text, fontSize = 15.sp, color = colors.foreground) },
+                trailingIcon = if (value == selected) ({ Icon(Ico.Tick, null, Modifier.size(16.dp), tint = colors.accent) }) else null,
+                onClick = { open = false; onSelect(value) },
+            )
+        }
     }
 }
