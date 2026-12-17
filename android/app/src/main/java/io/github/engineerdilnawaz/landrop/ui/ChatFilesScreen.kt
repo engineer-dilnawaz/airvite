@@ -228,11 +228,6 @@ fun ChatFilesScreen(node: Node, chatId: String, go: Go) {
                 }
             }
 
-            // The ones you can't take back, at the bottom, in red, each asking first.
-            Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 24.dp).fillMaxWidth().clip(Squircle(24.dp)).background(colors.bar)) {
-                DangerRow(Ico.Trash, "Clear chat") { ask = "clear" }
-                if (!unpaired && !mine && !inGroup && guestId == null) { InfoDivider(); DangerRow(Ico.LinkOff, "Unpair $name") { ask = "unpair" } }
-            }
             Spacer(Modifier.navigationBarsPadding().height(32.dp))
         }
 
@@ -276,6 +271,9 @@ fun ChatFilesScreen(node: Node, chatId: String, go: Go) {
             }
             SheetItem("Copy device id", Ico.Copy) { more = false; copyText(context, deviceId); toaster.show("Device id copied") }
         }
+        // The ones you can't take back, last, in red, each asking first.
+        SheetItem("Clear chat", Ico.Trash, danger = true) { more = false; ask = "clear" }
+        if (!unpaired && !mine && !inGroup && guestId == null) SheetItem("Unpair $name", Ico.LinkOff, danger = true) { more = false; ask = "unpair" }
     }
 
     when (ask) {
@@ -290,7 +288,7 @@ fun ChatFilesScreen(node: Node, chatId: String, go: Go) {
 
 @Composable
 private fun Empty(icon: ImageVector, text: String) {
-    Column(Modifier.fillMaxWidth().padding(vertical = 28.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+    Column(Modifier.fillMaxWidth().padding(vertical = 72.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Box(Modifier.size(56.dp).clip(CircleShape).background(colors.chipOn), contentAlignment = Alignment.Center) {
             Icon(icon, null, Modifier.size(26.dp), tint = colors.chipOnInk)
         }
@@ -299,11 +297,3 @@ private fun Empty(icon: ImageVector, text: String) {
     }
 }
 
-@Composable
-private fun DangerRow(icon: ImageVector, label: String, onClick: () -> Unit) {
-    Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 18.dp, vertical = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-        Icon(icon, null, Modifier.size(22.dp), tint = colors.danger)
-        Spacer(Modifier.width(14.dp))
-        Text(label, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = colors.danger, maxLines = 1, overflow = TextOverflow.Ellipsis)
-    }
-}
