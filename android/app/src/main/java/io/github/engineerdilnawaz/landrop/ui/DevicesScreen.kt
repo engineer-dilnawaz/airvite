@@ -477,7 +477,9 @@ private val addressPattern = Regex("^(https?://)?([a-zA-Z0-9-]+(\\.[a-zA-Z0-9-]+
 /** Join a LANDrop by its link or address, for a Wi-Fi where devices can't find each other by themselves. */
 @Composable
 private fun JoinSheet(node: Node, close: () -> Unit) {
-    var address by remember { mutableStateOf("") }
+    // Kept with its cursor, so the : button can leave the cursor after it.
+    var field by remember { mutableStateOf(androidx.compose.ui.text.input.TextFieldValue("")) }
+    val address = field.text
     var error by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
@@ -507,8 +509,7 @@ private fun JoinSheet(node: Node, close: () -> Unit) {
             Box(Modifier.weight(1f)) {
                 if (address.isEmpty()) Text("192.168.0.42:4545", color = colors.muted.copy(alpha = 0.6f), fontSize = 15.sp)
                 BasicTextField(
-                    // The number pad has no colon: a dot after a whole address starts its port.
-                    address, { address = it.removePrefix("http://").replace(Regex("^(\\d+\\.\\d+\\.\\d+\\.\\d+)\\."), "$1:"); error = null },
+                    field, { field = it.copy(text = it.text.removePrefix("http://")); error = null },
                     singleLine = true, cursorBrush = SolidColor(colors.accent),
                     textStyle = MaterialTheme.typography.bodyLarge.copy(color = colors.foreground, fontSize = 15.sp),
                     // Addresses are numbers and dots, so the number pad; a link still pastes whole.
@@ -517,12 +518,19 @@ private fun JoinSheet(node: Node, close: () -> Unit) {
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
+            // The number pad has no colon: one tap adds it, for a port other than LANDrop's usual 4545.
+            if (address.isNotEmpty() && ':' !in address) Box(
+                Modifier.clip(Squircle(10.dp)).background(colors.panel).clickable {
+                    val text = "$address:"
+                    field = androidx.compose.ui.text.input.TextFieldValue(text, androidx.compose.ui.text.TextRange(text.length)); error = null
+                }.padding(horizontal = 14.dp, vertical = 6.dp),
+            ) { Text(":", fontSize = 18.sp, fontWeight = FontWeight.SemiBold, color = colors.foreground) }
         }
         AnimatedVisibility(error != null) {
             Text(error.orEmpty(), Modifier.padding(horizontal = 24.dp, vertical = 4.dp), color = colors.danger, fontSize = 13.sp)
         }
         if (error == null) Text(
-            "For the port, type another dot: 192.168.0.42.4545 becomes 192.168.0.42:4545.",
+            "The port is 4545 unless the other device shows another; tap : to add one.",
             Modifier.padding(horizontal = 24.dp, vertical = 4.dp), color = colors.muted, fontSize = 13.sp,
         )
         SheetButtons(if (busy) "Checking…" else "Join", enabled = address.isNotBlank() && !busy, onCancel = close) { join() }
