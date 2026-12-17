@@ -1,1 +1,18 @@
-{"id":"f227088a-9d02-4845-859d-e5a44c664957","title":"Group filter show My person chal","points":["filter chip should only show what's relevant"],"shots":1,"at":1797511469084,"device":"samsung SM-S731B","android":"17","version":"0.2.23"}
+{
+  "id": "f227088a-9d02-4845-859d-e5a44c664957",
+  "title": "Group filter show My person chal",
+  "points": [
+    "filter chip should only show what's relevant"
+  ],
+  "shots": 1,
+  "at": 1797511469084,
+  "device": "samsung SM-S731B",
+  "android": "17",
+  "version": "0.2.23",
+  "status": "fixed",
+  "fixedIn": "next release",
+  "commits": [
+    "df4c878"
+  ],
+  "fixNote": "The chat with yourself is listed under Private and no longer under Groups. Groups shows the Wi-Fi Lounge and your groups."
+}
