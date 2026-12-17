@@ -12,7 +12,7 @@
   "status": "fixed",
   "fixedIn": "next release",
   "commits": [
-    "2f76a66"
+    "e00847f"
   ],
-  "fixNote": "The address field opens the number pad. The pad has no colon, so a dot typed after a whole address becomes the port's colon (192.168.0.42.4545 \u2192 192.168.0.42:4545), with a hint saying so. A pasted link still works."
+  "fixNote": "Join with a link uses LANDrop's own keypad instead of the phone keyboard: digits, colon and dot, Delete (hold to clear), Paste (takes a copied LANDrop link, refuses anything else) and Join."
 }
