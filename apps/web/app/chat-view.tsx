@@ -158,6 +158,7 @@ export function ChatView({
   onShareAgain,
   onWant,
   onCopied,
+  onCopyChoice,
   localPreviews,
   focusId,
   onFocused,
@@ -231,6 +232,8 @@ export function ChatView({
   /** Fetches a Wi-Fi Lounge file from its sender's LANDrop: now, or the moment they're back. */
   onWant: (message: Message) => void;
   onCopied: (message: Message) => void;
+  /** The copy beside a message's words: the same Copy text or Save as .txt choice the selection bar's Copy gives. */
+  onCopyChoice: (message: Message) => void;
   /** Your own photos and videos, from this device, by message: shown while they upload. */
   localPreviews: Record<string, string>;
   /** A message to bring into view and flash, once it's here: one a notification or link points at. */
@@ -369,7 +372,7 @@ export function ChatView({
   const handlers = useRef<RowActions>(undefined!);
   const loadOlder = useRef<() => void>(undefined);
   useLayoutEffect(() => {
-    handlers.current = { onOpenMedia, onOpenFolder, onOpenFile, onShareAgain, onWant, onCopied, onReply, onLongPress, onOpenSender, onToggle: (m) => selection?.onToggle(m), onOpenAlbum, onLongPressAlbum, onToggleMany: (ms) => selection?.onToggleMany(ms), showMessage };
+    handlers.current = { onOpenMedia, onOpenFolder, onOpenFile, onShareAgain, onWant, onCopied, onCopyChoice, onReply, onLongPress, onOpenSender, onToggle: (m) => selection?.onToggle(m), onOpenAlbum, onLongPressAlbum, onToggleMany: (ms) => selection?.onToggleMany(ms), showMessage };
     loadOlder.current = () => {
       const top = messages[first];
       const el = top && document.getElementById(`message-${top.id}`);
@@ -385,6 +388,7 @@ export function ChatView({
     onShareAgain: (m) => handlers.current.onShareAgain(m),
     onWant: (m) => handlers.current.onWant(m),
     onCopied: (m) => handlers.current.onCopied(m),
+    onCopyChoice: (m) => handlers.current.onCopyChoice(m),
     onReply: (m) => handlers.current.onReply(m),
     onLongPress: (m) => handlers.current.onLongPress(m),
     onOpenSender: (id) => handlers.current.onOpenSender(id),
@@ -1153,6 +1157,7 @@ interface RowActions {
   onWant: (message: Message) => void;
   /** Its words or picture were copied from the bubble: its sender may hear so. */
   onCopied: (message: Message) => void;
+  onCopyChoice: (message: Message) => void;
   onReply: (message: Message) => void;
   onLongPress: (message: Message) => void;
   onOpenSender: (deviceId: string) => void;
@@ -1229,6 +1234,7 @@ const MessageRow = memo(function MessageRow({
         onShareAgain={own && m.attachment?.status === "offline" && !m.attachment.folder ? () => actions.onShareAgain(m) : undefined}
         onWant={m.attachment?.status === "remote" && !m.attachment.wanted ? () => actions.onWant(m) : undefined}
         onCopied={() => actions.onCopied(m)}
+        onCopyChoice={() => actions.onCopyChoice(m)}
         onReply={() => actions.onReply(m)}
         onLongPress={() => {
           // iOS may already have started selecting under the finger; clear it before the menu opens.

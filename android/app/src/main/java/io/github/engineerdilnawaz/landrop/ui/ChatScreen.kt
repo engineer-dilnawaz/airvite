@@ -839,6 +839,7 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
                             onSave = { calm(); attachments[row.m.id]?.let { save(it, row.m.attachment?.name) } },
                             onCopyPicture = (attachments[row.m.id] as? Attach.Photo)?.uri?.let { uri -> { calm(); putPictureOnClipboard(row.m, uri) } },
                             onCopied = { node.paired.copied(row.m) },
+                            onCopyChoice = { calm(); swiped = row.m.id; copying = true },
                             avatar = { ChatFace(row.m, many, name, device?.face ?: deviceId, deviceId, ::openSender) },
                             sender = if (many) row.m.senderName else null,
                             // In a group, they turn once every member this phone reaches has it, and has read it.
@@ -1052,7 +1053,7 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
     }
     if (copying) {
         val chosen = messages.filter { it.id in target && !it.text.isNullOrEmpty() }
-        Sheet({ copying = false }, if (chosen.size == 1) "1 message" else "${chosen.size} messages") {
+        Sheet({ copying = false; swiped = null }, if (chosen.size == 1) "1 message" else "${chosen.size} messages") {
             SheetItem("Copy text", Ico.Copy) { copying = false; copyWords(chosen) }
             SheetItem("Save as .txt", Ico.Save, hint = "To Downloads, to attach where pasting this much isn't allowed") {
                 copying = false

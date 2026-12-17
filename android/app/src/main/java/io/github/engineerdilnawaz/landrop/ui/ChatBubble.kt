@@ -266,6 +266,8 @@ fun ChatBubble(
     onCopyPicture: (() -> Unit)? = null,
     /** Its words were copied here: its sender may hear so. */
     onCopied: () -> Unit = {},
+    /** The copy beside words: the same Copy text or Save as .txt choice the header's Copy gives. */
+    onCopyChoice: (() -> Unit)? = null,
     attach: Attach? = null,
     onSoon: (String) -> Unit = {},
     onOpen: () -> Unit = {},
@@ -378,6 +380,7 @@ fun ChatBubble(
                             when {
                                 saves != null && (text.isNotEmpty() || copiesPicture) -> SideButton(Ico.Save, "Save or copy") { choose = true }
                                 saves != null -> SideButton(Ico.Save, saves, onSave)
+                                text.isNotEmpty() && onCopyChoice != null -> SideButton(Ico.Copy, "Copy or save", onCopyChoice)
                                 text.isNotEmpty() -> CopyButton(text, onCopied)
                             }
                             if (choose && saves != null) Sheet({ choose = false }) {

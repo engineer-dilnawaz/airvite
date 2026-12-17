@@ -110,6 +110,7 @@ export function Bubble({
   onShareAgain,
   onWant,
   onCopied,
+  onCopyChoice,
   avatar,
   receipt,
   pinned = false,
@@ -137,6 +138,8 @@ export function Bubble({
   onWant?: () => void;
   /** Its words or picture were copied here. */
   onCopied?: () => void;
+  /** The copy beside the words opens the Copy text or Save as .txt choice instead of copying at once. */
+  onCopyChoice?: () => void;
   onReply: () => void;
   /** Press and hold, right-click, or the ⌄ button: the message's actions. */
   onLongPress: () => void;
@@ -552,6 +555,7 @@ export function Bubble({
         save={a && isAvailable(a) ? { url: downloadUrl, name: a.name } : undefined}
         upload={uploading && preview ? { size: a!.size, progress } : undefined}
         onCopied={onCopied}
+        onCopyChoice={onCopyChoice}
       />
       {/* Outside the bubble: React passes a portal's events up through its parents, and the bubble's would start a long press. */}
       {viewingJson && json !== undefined && <JsonViewer json={json} onClose={() => setViewingJson(false)} />}
@@ -591,12 +595,14 @@ function QuickActions({
   save,
   upload,
   onCopied,
+  onCopyChoice,
 }: {
   text?: string;
   picture?: string;
   save?: { url: string; name: string };
   upload?: { size: number; progress?: Progress };
   onCopied?: () => void;
+  onCopyChoice?: () => void;
 }) {
   const [copied, setCopied] = useState(false);
   const [copiedPicture, setCopiedPicture] = useState(false);
@@ -629,6 +635,7 @@ function QuickActions({
       {text && (
         <button
           onClick={() => {
+            if (onCopyChoice) return onCopyChoice();
             if (!copyText(text)) return;
             onCopied?.();
             setCopied(true);

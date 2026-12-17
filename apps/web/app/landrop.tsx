@@ -2393,6 +2393,7 @@ function LanDropPage() {
               onOpenFile={(m) => setReading(m.id)}
               onShareAgain={shareAgain}
               onCopied={reportCopy}
+              onCopyChoice={(m) => setCopying([m])}
               onWant={(m) =>
                 void api(routes.loungeWant(m.id), "POST").catch((err: Error) => dispatch({ type: "notice", notice: `Couldn't get “${m.attachment!.name}”: ${err.message}` }))
               }
