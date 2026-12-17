@@ -131,17 +131,16 @@ fun DevicesScreen(node: Node, incoming: List<PairView>, go: Go, modifier: Modifi
     var removing by remember { mutableStateOf<io.github.engineerdilnawaz.landrop.core.PairedDevice?>(null) }
     // People using LANDrop in a browser on a paired laptop, by laptop: chatted with through it. Online only while it's here.
     val guests = query(node, emptyList(), heard.keys) { node.paired.guests() }.groupBy { it.laptop.id }
-    var error by remember { mutableStateOf<String?>(null) }
     var joining by remember { mutableStateOf(false) }
     var tab by rememberSaveable { mutableStateOf("paired") }
 
     fun pair(deviceId: String) {
-        error = null
         node.scope.launch {
             try {
                 node.pairing.start(deviceId)
             } catch (e: PeerError) {
-                error = e.message
+                // As on the laptops: said in the toast, not left in the list.
+                toaster.show(e.message ?: "Couldn't connect", alert = true)
             }
         }
     }
@@ -203,7 +202,6 @@ fun DevicesScreen(node: Node, incoming: List<PairView>, go: Go, modifier: Modifi
                     }
                 } else {
                     item(key = "me") { ThisPhone(node) { go.editProfile() } }
-                    error?.let { item { Text(it, Modifier.padding(horizontal = 20.dp, vertical = 6.dp), color = colors.danger, fontSize = 13.5.sp) } }
                     if (nearby.isEmpty()) item(key = "looking") { Looking() }
                     else {
                         item(key = "wifi") { GroupLabel("On this Wi-Fi", nearby.size) }
