@@ -1,6 +1,6 @@
 # Laptop Wifi Router
 
-**Status:** to discuss  
+**Status:** fixed (next release)  
 Dec 17, 2026, 6:15 PM · LANDrop 0.2.24 · Dilnawaz’s Mac · Mac Mac16,8 · macOS 27.2.1 (Apple silicon)
 
 - Separation like android is missing

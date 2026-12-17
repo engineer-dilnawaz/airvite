@@ -1,1 +1,20 @@
-{"id":"b3c64b8c-ea1c-4996-a2de-6bc3901f04c9","title":"Laptop Wifi Router","points":["Separation like android is missing"],"shots":1,"at":1797513346698,"device":"Mac Mac16,8","android":"macOS 27.2.1 (Apple silicon)","version":"0.2.24","video":0,"name":"Dilnawaz’s Mac"}
+{
+  "id": "b3c64b8c-ea1c-4996-a2de-6bc3901f04c9",
+  "title": "Laptop Wifi Router",
+  "points": [
+    "Separation like android is missing"
+  ],
+  "shots": 1,
+  "at": 1797513346698,
+  "device": "Mac Mac16,8",
+  "android": "macOS 27.2.1 (Apple silicon)",
+  "version": "0.2.24",
+  "video": 0,
+  "name": "Dilnawaz\u2019s Mac",
+  "status": "fixed",
+  "fixedIn": "next release",
+  "commits": [
+    "d891c585"
+  ],
+  "fixNote": "The Lounge on the laptop shows a pill with the Wi-Fi's name (\u00b7 this Wi-Fi). Tapping it opens Show messages from: this Wi-Fi, then past ones; a past one's Lounge shows read only. Only the laptop's own window can see past Wi-Fis, not guests. The name falls back to the router address where macOS/Windows won't give it without location access."
+}
