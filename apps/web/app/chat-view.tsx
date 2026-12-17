@@ -13,7 +13,7 @@ import { MentionSuggestions, Mentions, composerMentions, mentionMatches, type Me
 import { mentionTyped, type Mentionable } from "@landrop/protocol/mentions";
 import type { Receipt } from "./receipts";
 import { SelectionBar, type SelectionActions } from "./selection";
-import type { Progress, ReadingFolder } from "./landrop";
+import type { Progress } from "./landrop";
 import {
   Avatar,
   BackIcon,
@@ -23,7 +23,6 @@ import {
   DropdownMenu,
   FILLED_BUTTON,
   FileIcon,
-  FolderIcon,
   ICON_BUTTON,
   ImageIcon,
   LockIcon,
@@ -202,11 +201,6 @@ export function ChatView({
     /** In the Wi-Fi Lounge: how long picked files stay offered to the other LANDrops. */
     expiry?: { at: number; set: (at: number) => void };
     chooseFiles: (files: File[]) => void;
-    /** What a folder picker returned: the folder's files with their paths. */
-    pickFolder: (list: FileList) => void;
-    /** A folder dropped in; it's listed file by file, shown in `readingFolders` until it's ready. */
-    dropFolder: (entry: FileSystemDirectoryEntry) => void;
-    readingFolders: ReadingFolder[];
     cancelReply: () => void;
     /** Sends what's typed and picked, plus `extra` files (a voice message). */
     send: (extra?: File[]) => void;
@@ -817,33 +811,6 @@ export function ChatView({
       <footer className="relative z-10 bg-bar px-2 pt-1.5 pb-[max(0.375rem,env(safe-area-inset-bottom))] md:px-4">
         <MentionSuggestions matches={mentionChoices} onPick={pickMention} />
         <div className="flex flex-col gap-1.5">
-          {composer.readingFolders.length > 0 && (
-            <ul className="flex flex-wrap gap-1.5 md:mx-24">
-              {composer.readingFolders.map((r) => (
-                <li key={r.id} className="flex min-w-60 flex-col gap-1.5 rounded-lg bg-panel py-2 pl-3 pr-1.5 text-[13px]" aria-live="polite">
-                  <div className="flex items-center gap-2">
-                    <Spinner size={16} className="text-[#ffbc38]" />
-                    <span className="max-w-44 truncate">{r.name}</span>
-                    <span className="flex-1 text-muted">
-                      {r.read.toLocaleString()} of {r.found.toLocaleString()} files
-                      {r.scanning ? ", finding more…" : `, ${(r.found - r.read).toLocaleString()} left`}
-                    </span>
-                    <button
-                      aria-label={`Stop adding ${r.name}`}
-                      title="Stop"
-                      className="flex size-6 items-center justify-center rounded-full text-muted hover:bg-hover"
-                      onClick={r.stop}
-                    >
-                      <CloseIcon size={16} />
-                    </button>
-                  </div>
-                  <span className="mr-1.5 h-1 overflow-hidden rounded-full bg-field">
-                    <span className="block h-full rounded-full bg-[#ffbc38] transition-[width]" style={{ width: `${r.found ? (r.read / r.found) * 100 : 0}%` }} />
-                  </span>
-                </li>
-              ))}
-            </ul>
-          )}
           {files.length > 0 && (
             // In line with the message box: the attach and send buttons' width in from either side.
             <div className="mx-12">
@@ -851,7 +818,7 @@ export function ChatView({
             </div>
           )}
           <div className="flex items-end gap-1.5">
-                <AttachMenu onFiles={composer.chooseFiles} onFolder={composer.pickFolder} onDropFolder={composer.dropFolder} />
+                <AttachMenu onFiles={composer.chooseFiles} />
                 {/* The reply sits inside the field, on top of what you type, so it lines up with it exactly. */}
                 <div className={`flex min-w-0 flex-1 flex-col bg-panel md:bg-field dark:bg-field ${replyTo || editing ? "rounded-2xl" : "rounded-lg"}`}>
                   {editing && <ReplyCard key={editing.id} reply={editing} sender="Edit message" cancelLabel="Cancel edit" onCancel={composer.cancelEdit} />}
@@ -958,118 +925,16 @@ function ReplyCard({ reply, sender, thumbnail, onCancel, cancelLabel = "Cancel r
   );
 }
 
-/** iPhones and iPads can't pick folders in the browser; they can still open folders others share. */
-const canPickFolders = () =>
-  typeof navigator !== "undefined" && !/iP(hone|ad|od)/.test(navigator.userAgent) && !(/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
-/** The LANDrop Mac app picks folders with the Mac's own picker, which asks nothing more. */
-const inMacApp = () => typeof navigator !== "undefined" && /Electron\//.test(navigator.userAgent);
-
-type FolderHandler = (list: FileList) => void;
-
-/** A file input that picks a whole folder, each file with its path inside it. */
-function FolderInput({ onFolder, inputRef }: { onFolder: FolderHandler; inputRef?: React.Ref<HTMLInputElement> }) {
-  return (
-    <input
-      ref={inputRef}
-      type="file"
-      className="hidden"
-      // Not in React's types.
-      {...{ webkitdirectory: "" }}
-      onChange={(e) => {
-        if (e.target.files?.length) onFolder(e.target.files);
-        e.target.value = "";
-      }}
-    />
-  );
-}
-
-/**
- * Sending a folder from a browser. Dropping one in needs no more questions; choosing one makes the
- * browser ask first ("Upload … files to this site?"), a prompt no website can replace, so this says so.
- */
-function FolderSheet({
-  onFolder,
-  onDropFolder,
-  onFiles,
-  onClose,
-}: {
-  onFolder: FolderHandler;
-  onDropFolder: (entry: FileSystemDirectoryEntry) => void;
-  onFiles: (files: File[]) => void;
-  onClose: () => void;
-}) {
-  const [over, setOver] = useState(false);
-  // The chat behind has its own drop handling; this sheet keeps its drags to itself.
-  const drag = (e: React.DragEvent, entering: boolean) => {
-    e.preventDefault();
-    e.stopPropagation();
-    setOver(entering);
-  };
-  return (
-    <Sheet labelledBy="folder-sheet-title" onClose={onClose}>
-      <div className="px-6 pb-2 pt-2">
-        <h2 id="folder-sheet-title" className="text-[19px] font-medium">
-          Send a folder
-        </h2>
-        <p className="mt-1 text-[14px] text-muted">It’s added straight away, whatever its size, and opens for others the moment you send it.</p>
-        <div
-          onDragEnter={(e) => drag(e, true)}
-          onDragOver={(e) => drag(e, true)}
-          onDragLeave={(e) => drag(e, false)}
-          onDrop={(e) => {
-            drag(e, false);
-            // Folders are added as folders; any plain files dropped with them go in as files.
-            const items = [...e.dataTransfer.items].filter((item) => item.kind === "file");
-            const entries = items.map((item) => item.webkitGetAsEntry());
-            onFiles(items.filter((_, i) => !entries[i]?.isDirectory).map((item) => item.getAsFile()!).filter(Boolean));
-            for (const entry of entries) if (entry?.isDirectory) onDropFolder(entry as FileSystemDirectoryEntry);
-            onClose();
-          }}
-          className={`mt-5 flex flex-col items-center gap-2 rounded-2xl px-6 py-8 text-center transition-colors pointer-coarse:hidden ${
-            over ? "bg-accent/10" : "bg-field"
-          }`}
-        >
-          <span className="flex size-14 items-center justify-center rounded-2xl bg-[#ffbc38] text-white">
-            <FolderIcon size={30} />
-          </span>
-          <p className="text-[16px] font-medium">Drop a folder here</p>
-          <p className="text-[13px] text-muted">From Finder or File Explorer</p>
-        </div>
-        <label className={`${FILLED_BUTTON} mt-5 flex cursor-pointer justify-center`}>
-          Choose folder…
-          <FolderInput
-            onFolder={(list) => {
-              onFolder(list);
-              onClose();
-            }}
-          />
-        </label>
-        <p className="mt-2 text-center text-[12.5px] text-muted">Your browser asks you to confirm before it shares a folder.</p>
-      </div>
-    </Sheet>
-  );
-}
-
 /**
  * WhatsApp's "+" button: a sheet of things to attach. Choosing one closes the sheet at once and opens
  * the file picker for its kind. The pickers stay mounted outside the sheet, so a phone's picker or
  * camera can finish and deliver the files after the sheet is gone.
  */
-function AttachMenu({
-  onFiles,
-  onFolder,
-  onDropFolder,
-}: {
-  onFiles: (files: File[]) => void;
-  onFolder: FolderHandler;
-  onDropFolder: (entry: FileSystemDirectoryEntry) => void;
-}) {
+function AttachMenu({ onFiles }: { onFiles: (files: File[]) => void }) {
   const [open, setOpen] = useState(false);
-  const [folderSheet, setFolderSheet] = useState(false);
   const documentRef = useRef<HTMLInputElement>(null);
   const mediaRef = useRef<HTMLInputElement>(null);
   const cameraRef = useRef<HTMLInputElement>(null);
-  const folderRef = useRef<HTMLInputElement>(null);
   const choose = (input: React.RefObject<HTMLInputElement | null>) => {
     setOpen(false);
     input.current?.click();
@@ -1078,23 +943,18 @@ function AttachMenu({
     onFiles([...(e.target.files ?? [])]);
     e.target.value = "";
   };
-  const item = (label: string, icon: ReactNode, colour: string, input: React.RefObject<HTMLInputElement | null>, extra = "") => (
+  const item = (label: string, icon: ReactNode, colour: string, input: React.RefObject<HTMLInputElement | null>, extra = "", hint = "") => (
     <button onClick={() => choose(input)} className={`${SHEET_ITEM} ${extra}`}>
       <span style={{ color: colour }}>{icon}</span>
       {label}
+      {hint && <span className="ml-auto text-[12px] text-muted">{hint}</span>}
     </button>
-  );
-  const folderIcon = (
-    <span className="text-[#ffbc38]">
-      <FolderIcon />
-    </span>
   );
   return (
     <>
       <input ref={documentRef} type="file" multiple className="hidden" onChange={received} />
       <input ref={mediaRef} type="file" multiple accept="image/*,video/*" className="hidden" onChange={received} />
       <input ref={cameraRef} type="file" accept="image/*,video/*" capture="environment" className="hidden" onChange={received} />
-      <FolderInput inputRef={folderRef} onFolder={onFolder} />
       <button
         onClick={() => setOpen(true)}
         aria-label="Attach"
@@ -1107,31 +967,11 @@ function AttachMenu({
       </button>
       {open && (
         <Sheet label="Attach" onClose={() => setOpen(false)}>
-          {item("Document", <FileIcon />, "#7f66ff", documentRef)}
+          {item("Document", <FileIcon />, "#7f66ff", documentRef, "", "To send a folder, zip it")}
           {item("Photos & videos", <ImageIcon />, "#007bfc", mediaRef)}
           {item("Camera", <CameraIcon />, "#ff2e74", cameraRef, "md:hidden")}
-          {!canPickFolders() ? (
-            <div className={`${SHEET_ITEM} cursor-default opacity-50 hover:bg-transparent`} aria-disabled="true">
-              {folderIcon}
-              Folder
-              <span className="ml-auto text-[12px] text-muted">Not on iPhone or iPad</span>
-            </div>
-          ) : (
-            <button
-              className={SHEET_ITEM}
-              onClick={() => {
-                setOpen(false);
-                if (inMacApp()) folderRef.current?.click();
-                else setFolderSheet(true);
-              }}
-            >
-              {folderIcon}
-              Folder
-            </button>
-          )}
         </Sheet>
       )}
-      {folderSheet && <FolderSheet onFolder={onFolder} onDropFolder={onDropFolder} onFiles={onFiles} onClose={() => setFolderSheet(false)} />}
     </>
   );
 }

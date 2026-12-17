@@ -7,7 +7,6 @@ import {
   GROUP_CHAT_ID,
   LOUNGE_FILE_DEFAULT_MS,
   MAX_ATTACHMENT_BYTES,
-  MAX_FOLDER_UPLOAD_BYTES,
   PROTOCOL_VERSION,
   chatMembers,
   isAvailable,
@@ -58,16 +57,6 @@ import { PairRequestSheet } from "./pair-card";
 import { HistoryLogSheet } from "./history-log";
 import { pairFailedText } from "./pair-code";
 import { PairSheet, type Pairing } from "./pair-sheet";
-import {
-  FolderArchive,
-  archiveFolder,
-  folderAnnouncement,
-  folderFromDrop,
-  folderFromPicker,
-  pickedFolderName,
-  type FolderReading,
-  type PickedFolder,
-} from "./folder";
 import { FolderBrowser } from "./folder-browser";
 import { MediaViewer, type MediaItem } from "./media-viewer";
 import { AlbumView } from "./album";
@@ -159,13 +148,6 @@ const PING_TIMEOUT_MS = 4000;
 const PING_EVERY_MS = 25_000;
 const IDENTITY_KEY = "landrop.identity";
 const READ_KEY = "landrop.read";
-
-/** A dropped folder still being read, shown in the composer until it's ready. */
-export interface ReadingFolder extends FolderReading {
-  id: string;
-  name: string;
-  stop: () => void;
-}
 
 export interface Progress {
   bytesReceived: number;
@@ -575,7 +557,6 @@ function LanDropPage() {
   /** Unsent text per chat, like WhatsApp drafts. */
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [files, setFiles] = useState<File[]>([]);
-  const [readingFolders, setReadingFolders] = useState<ReadingFolder[]>([]);
   const [replyTo, setReplyTo] = useState<Message>();
   /** One of your own messages being changed: its words are in the box, and sending saves them instead. */
   const [editing, setEditing] = useState<Message>();
@@ -1248,34 +1229,12 @@ function LanDropPage() {
    * Adds a picked or dropped folder to the message. Listing a big folder takes a while, so it shows
    * in the composer with its progress, and can be stopped, until it's ready.
    */
-  async function addFolder(name: string, read: (onProgress: (reading: FolderReading) => void, signal: AbortSignal) => Promise<PickedFolder>) {
-    const id = randomHex(8);
-    const controller = new AbortController();
-    setReadingFolders((all) => [...all, { id, name, read: 0, found: 0, scanning: true, stop: () => controller.abort() }]);
-    let shownAt = 0;
-    const onProgress = (reading: FolderReading) => {
-      // A few times a second is plenty, and keeps a huge folder from re-rendering per file.
-      if (performance.now() - shownAt < 100) return;
-      shownAt = performance.now();
-      setReadingFolders((all) => all.map((r) => (r.id === id ? { ...r, ...reading } : r)));
-    };
-    try {
-      chooseFiles([await archiveFolder(await read(onProgress, controller.signal), controller.signal)]);
-    } catch (err) {
-      if ((err as Error).name !== "AbortError") dispatch({ type: "notice", notice: (err as Error).message });
-    } finally {
-      setReadingFolders((all) => all.filter((r) => r.id !== id));
-    }
-  }
-  const pickFolder = (list: FileList) => void addFolder(pickedFolderName(list), (onProgress, signal) => folderFromPicker(list, onProgress, signal));
-  const dropFolder = (entry: FileSystemDirectoryEntry) => void addFolder(entry.name, (onProgress, signal) => folderFromDrop(entry, onProgress, signal));
-
   /** Files whose stream-or-upload the user chose in the composer, against what Settings would do. */
   const [streamChoice, setStreamChoice] = useState(new Map<File, boolean>());
   /** How long files shared in the Wi-Fi Lounge stay offered: an hour from now, a day, or the time picked. Unset: a day. */
   const [loungeExpiry, setLoungeExpiry] = useState<number>();
   /** Too big to upload: it can only stream. */
-  const mustStream = (file: File) => file.size > (file instanceof FolderArchive ? MAX_FOLDER_UPLOAD_BYTES : MAX_ATTACHMENT_BYTES);
+  const mustStream = (file: File) => file.size > MAX_ATTACHMENT_BYTES;
   /** Whether a file streams from this device rather than being uploaded, when sent to `chatId`. */
   const streams = (file: File, chatId: string) => {
     // The Wi-Fi Lounge keeps every file on this LANDrop, whatever its size, and each one there pulls it when they ask:
@@ -1373,10 +1332,8 @@ function LanDropPage() {
       try {
         for (const file of toUpload) {
           // Over the cap, the file isn't uploaded: it stays on this device and is streamed to whoever opens it.
-          // Folders have a higher cap, and their sender serves them while they upload, so they open at once.
-          const folder = file instanceof FolderArchive ? file : undefined;
           const live = streams(file, chatId);
-          const expiresAt = chatId === GROUP_CHAT_ID && !folder ? Math.max(loungeExpiry ?? Date.now() + LOUNGE_FILE_DEFAULT_MS, Date.now() + 60_000) : undefined;
+          const expiresAt = chatId === GROUP_CHAT_ID ? Math.max(loungeExpiry ?? Date.now() + LOUNGE_FILE_DEFAULT_MS, Date.now() + 60_000) : undefined;
           // A Lounge photo or video takes its small preview along, so everyone sees it before fetching it.
           const thumb = expiresAt ? await smallPreview(file) : undefined;
           const request = {
@@ -1384,17 +1341,14 @@ function LanDropPage() {
             replyToId,
             attachment: { name: file.name, size: file.size, mimeType: file.type || "application/octet-stream", live, ...(expiresAt && { expiresAt }), ...(thumb && { thumb }) },
           };
-          // A folder's list of files can be huge, so it's written out without freezing the page.
-          const announcement = folder
-            ? folderAnnouncement(request, folder.files).then((body) => api<Message>(routes.messages, "POST", body))
-            : api<Message>(routes.messages, "POST", request);
-          if (live || folder) liveAnnouncementsRef.current.add(announcement);
+          const announcement = api<Message>(routes.messages, "POST", request);
+          if (live) liveAnnouncementsRef.current.add(announcement);
           const message = await announcement.finally(() => liveAnnouncementsRef.current.delete(announcement));
           announced++;
           replyToId = undefined;
-          if (live || folder) liveFilesRef.current.set(message.id, file);
+          if (live) liveFilesRef.current.set(message.id, file);
           // Your own photos show from the file here at once, streamed or not, instead of loading back.
-          const kind = !folder && message.attachment ? previewKind(message.attachment) : undefined;
+          const kind = message.attachment ? previewKind(message.attachment) : undefined;
           if (kind === "image" || kind === "video") {
             const url = URL.createObjectURL(file);
             setLocalPreviews((all) => ({ ...all, [message.id]: url }));
@@ -2028,12 +1982,12 @@ function LanDropPage() {
       e.preventDefault();
       dragDepth.current = 0;
       setDragging(false);
-      // Folders arrive as directory entries to walk; everything else as files.
+      // Folders aren't sent, only files: a folder goes as a .zip.
       const items = [...e.dataTransfer.items].filter((item) => item.kind === "file");
       const entries = items.map((item) => item.webkitGetAsEntry());
       const dropped = items.filter((_, i) => !entries[i]?.isDirectory).map((item) => item.getAsFile()!);
       chooseFiles(dropped.filter(Boolean));
-      for (const entry of entries) if (entry?.isDirectory) dropFolder(entry as FileSystemDirectoryEntry);
+      if (entries.some((entry) => entry?.isDirectory)) dispatch({ type: "notice", notice: "Folders can’t be sent. Zip it and send the .zip." });
     },
   };
   // ---------- Pairing with other laptops ----------
@@ -2366,9 +2320,6 @@ function LanDropPage() {
                 setStreams: (file, on) => setStreamChoice((all) => new Map(all).set(file, on)),
                 ...(activeChat.id === GROUP_CHAT_ID && { expiry: { at: loungeExpiry ?? Date.now() + LOUNGE_FILE_DEFAULT_MS, set: setLoungeExpiry } }),
                 chooseFiles,
-                pickFolder,
-                dropFolder,
-                readingFolders,
                 cancelReply: () => setReplyTo(undefined),
                 send: (extra) => void send(extra),
                 notice: (notice) => dispatch({ type: "notice", notice }),

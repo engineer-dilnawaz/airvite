@@ -2,16 +2,15 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { MediaViewer, type MediaItem } from "./media-viewer";
-import { FolderArchive } from "./folder";
 import { formatUntil } from "./bubble";
 import { LOUNGE_FILE_MAX_MS } from "@landrop/protocol";
-import { ClockIcon, CloseIcon, FILLED_BUTTON, FileIcon, FolderIcon, PlayIcon, SHEET_ITEM, Sheet, StreamIcon, TEXT_BUTTON, formatBytes } from "./ui";
+import { ClockIcon, CloseIcon, FILLED_BUTTON, FileIcon, PlayIcon, SHEET_ITEM, Sheet, StreamIcon, TEXT_BUTTON, formatBytes } from "./ui";
 
 /** Photos this big aren't drawn as thumbnails: decoding them would stall the page. */
 const MAX_THUMB_BYTES = 30 * 1024 * 1024;
 
 /** A photo or video that can be looked at full screen before it's sent. */
-const viewable = (f: File) => !(f instanceof FolderArchive) && (f.type.startsWith("image/") || f.type.startsWith("video/"));
+const viewable = (f: File) => (f.type.startsWith("image/") || f.type.startsWith("video/"));
 
 /**
  * What's picked to send, as one row of small cards that scrolls sideways, like WhatsApp's tray: however
@@ -59,18 +58,17 @@ export function PickedTray({
       {/* As many equal cards as the tray's width holds; it scrolls a card at a time and always stops on whole ones. */}
       <ul className="grid snap-x snap-mandatory auto-cols-[calc((100%-(var(--n)-1)*0.5rem)/var(--n))] grid-flow-col gap-2 overflow-x-auto pt-1 [--n:4] [scrollbar-width:thin] @sm:[--n:5] @lg:[--n:6] @2xl:[--n:8] @4xl:[--n:10]">
         {files.map((f, i) => {
-          const folder = f instanceof FolderArchive;
-          const name = folder ? f.name.replace(/\.zip$/, "") : f.name;
+          const name = f.name;
           const on = streams(f);
           return (
             <li key={`${f.name}-${f.size}-${i}`} className="flex min-w-0 snap-start flex-col gap-0.5">
               <div className="relative aspect-square overflow-hidden rounded-lg bg-field">
                 {viewable(f) ? (
                   <button onClick={() => setViewing(i)} aria-label={`Look at ${name}`} className="block size-full cursor-zoom-in">
-                    <Thumb file={f} folder={folder} />
+                    <Thumb file={f} />
                   </button>
                 ) : (
-                  <Thumb file={f} folder={folder} />
+                  <Thumb file={f} />
                 )}
                 <button
                   aria-label={`Remove ${name}`}
@@ -105,7 +103,7 @@ export function PickedTray({
                 {name}
               </span>
               <span className="truncate text-[11px] leading-4 text-muted">
-                {f instanceof FolderArchive ? `${f.files.length.toLocaleString()} files` : formatBytes(f.size)}
+                {formatBytes(f.size)}
               </span>
             </li>
           );
@@ -140,8 +138,8 @@ function PickedViewer({ files, start, onRemove, onClose }: { files: File[]; star
 }
 
 /** A photo's own picture; for anything else, what kind of file it is. */
-function Thumb({ file, folder }: { file: File; folder: boolean }) {
-  const image = !folder && file.type.startsWith("image/") && file.size <= MAX_THUMB_BYTES;
+function Thumb({ file }: { file: File }) {
+  const image = file.type.startsWith("image/") && file.size <= MAX_THUMB_BYTES;
   const url = useMemo(() => (image ? URL.createObjectURL(file) : undefined), [file, image]);
   useEffect(() => () => void (url && URL.revokeObjectURL(url)), [url]);
 
@@ -149,14 +147,10 @@ function Thumb({ file, folder }: { file: File; folder: boolean }) {
     // eslint-disable-next-line @next/next/no-img-element -- a local file, not optimisable by Next
     return <img src={url} alt="" decoding="async" loading="lazy" draggable={false} className="size-full object-cover" />;
   }
-  const ext = folder ? "Folder" : (file.name.match(/\.([a-z0-9]{1,5})$/i)?.[1] ?? "File").toUpperCase();
+  const ext = (file.name.match(/\.([a-z0-9]{1,5})$/i)?.[1] ?? "File").toUpperCase();
   return (
     <span className="flex size-full flex-col items-center justify-center gap-1 text-muted">
-      {folder ? (
-        <span className="text-[#ffbc38]">
-          <FolderIcon size={26} />
-        </span>
-      ) : file.type.startsWith("video/") ? (
+      {file.type.startsWith("video/") ? (
         <PlayIcon size={24} />
       ) : (
         <FileIcon size={24} />
