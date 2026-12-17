@@ -1,1 +1,18 @@
-{"id":"9c50cc27-ece8-4ff0-b749-73e7cfb9fe76","title":"Icon container","points":["make sure the icon container is same for every possible entry i am happy with text container"],"shots":1,"at":1797519370512,"device":"samsung SM-S731B","android":"17","version":"0.2.24"}
+{
+  "id": "9c50cc27-ece8-4ff0-b749-73e7cfb9fe76",
+  "title": "Icon container",
+  "points": [
+    "make sure the icon container is same for every possible entry i am happy with text container"
+  ],
+  "shots": 1,
+  "at": 1797519370512,
+  "device": "samsung SM-S731B",
+  "android": "17",
+  "version": "0.2.24",
+  "status": "fixed",
+  "fixedIn": "next release",
+  "commits": [
+    "33bd40e"
+  ],
+  "fixNote": "Every clipboard entry's icon sits in the same grey box as the text one; links no longer use green."
+}

@@ -1,1 +1,18 @@
-{"id":"9a0850d5-1060-4724-9214-f6d3373551af","title":"in chat item","points":["emoji is used to show deleted msg or image or video idk if emoji or something use proper icon"],"shots":1,"at":1797520775928,"device":"samsung SM-S731B","android":"17","version":"0.2.24"}
+{
+  "id": "9a0850d5-1060-4724-9214-f6d3373551af",
+  "title": "in chat item",
+  "points": [
+    "emoji is used to show deleted msg or image or video idk if emoji or something use proper icon"
+  ],
+  "shots": 1,
+  "at": 1797520775928,
+  "device": "samsung SM-S731B",
+  "android": "17",
+  "version": "0.2.24",
+  "status": "fixed",
+  "fixedIn": "next release",
+  "commits": [
+    "d713b87"
+  ],
+  "fixNote": "The chat list shows icons (deleted, photo, video, voice, music, file, folder) instead of emoji."
+}

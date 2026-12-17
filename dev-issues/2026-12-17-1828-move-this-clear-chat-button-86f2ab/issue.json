@@ -1,1 +1,18 @@
-{"id":"86f2ab71-8383-4494-9acb-d35bef219ae7","title":"move this clear chat button","points":["in the vertical dots options and use entire remaining space for media"],"shots":1,"at":1797514097572,"device":"samsung SM-S731B","android":"17","version":"0.2.24"}
+{
+  "id": "86f2ab71-8383-4494-9acb-d35bef219ae7",
+  "title": "move this clear chat button",
+  "points": [
+    "in the vertical dots options and use entire remaining space for media"
+  ],
+  "shots": 1,
+  "at": 1797514097572,
+  "device": "samsung SM-S731B",
+  "android": "17",
+  "version": "0.2.24",
+  "status": "fixed",
+  "fixedIn": "next release",
+  "commits": [
+    "ede141a"
+  ],
+  "fixNote": "Clear chat and Unpair moved under the \u22ee menu in chat info; the page is left to media, files and links."
+}

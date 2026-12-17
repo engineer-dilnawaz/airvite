@@ -1,1 +1,18 @@
-{"id":"72fc1cf7-b2db-4a7f-9b49-028ce7ed3f49","title":"Router detection","points":["whenever there is no router connected we should see no router instead of keep last connected as is"],"shots":1,"at":1797515484364,"device":"samsung SM-S731B","android":"17","version":"0.2.24"}
+{
+  "id": "72fc1cf7-b2db-4a7f-9b49-028ce7ed3f49",
+  "title": "Router detection",
+  "points": [
+    "whenever there is no router connected we should see no router instead of keep last connected as is"
+  ],
+  "shots": 1,
+  "at": 1797515484364,
+  "device": "samsung SM-S731B",
+  "android": "17",
+  "version": "0.2.24",
+  "status": "fixed",
+  "fixedIn": "next release",
+  "commits": [
+    "8a903c3"
+  ],
+  "fixNote": "On mobile data the Lounge no longer takes the carrier's network for a Wi-Fi, so no old router name shows as this Wi-Fi."
+}

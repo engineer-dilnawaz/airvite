@@ -1,1 +1,18 @@
-{"id":"8e2fd856-2e8b-4ef8-a5ec-e5ce77380847","title":"Error shown is bad","points":["make sure to show the errror in app toast like laptops we have"],"shots":1,"at":1797518973420,"device":"samsung SM-S731B","android":"17","version":"0.2.24"}
+{
+  "id": "8e2fd856-2e8b-4ef8-a5ec-e5ce77380847",
+  "title": "Error shown is bad",
+  "points": [
+    "make sure to show the errror in app toast like laptops we have"
+  ],
+  "shots": 1,
+  "at": 1797518973420,
+  "device": "samsung SM-S731B",
+  "android": "17",
+  "version": "0.2.24",
+  "status": "fixed",
+  "fixedIn": "next release",
+  "commits": [
+    "6811d38"
+  ],
+  "fixNote": "Connect errors show in the app's toast, as on the laptops, instead of red text in the list."
+}

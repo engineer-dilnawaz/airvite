@@ -1,1 +1,19 @@
-{"id":"8770832b-0c89-4408-9b48-e6edf6fe2620","title":"Router name","points":["when there is Data connected then show Data","if nothing then show this current one"],"shots":1,"at":1797515746238,"device":"samsung SM-S731B","android":"17","version":"0.2.24"}
+{
+  "id": "8770832b-0c89-4408-9b48-e6edf6fe2620",
+  "title": "Router name",
+  "points": [
+    "when there is Data connected then show Data",
+    "if nothing then show this current one"
+  ],
+  "shots": 1,
+  "at": 1797515746238,
+  "device": "samsung SM-S731B",
+  "android": "17",
+  "version": "0.2.24",
+  "status": "fixed",
+  "fixedIn": "next release",
+  "commits": [
+    "8a903c3"
+  ],
+  "fixNote": "The Devices title says Mobile data, with a phone icon, when only data is on; Not on Wi-Fi when nothing is."
+}

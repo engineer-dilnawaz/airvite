@@ -1,1 +1,19 @@
-{"id":"ecbc7587-6730-45c8-b95a-12f361d453a0","title":"in this a shared item","points":["make sure the share and unshare can be done from same tab and same item","use share and unshare nice icon"],"shots":1,"at":1797519092971,"device":"samsung SM-S731B","android":"17","version":"0.2.24"}
+{
+  "id": "ecbc7587-6730-45c8-b95a-12f361d453a0",
+  "title": "in this a shared item",
+  "points": [
+    "make sure the share and unshare can be done from same tab and same item",
+    "use share and unshare nice icon"
+  ],
+  "shots": 1,
+  "at": 1797519092971,
+  "device": "samsung SM-S731B",
+  "android": "17",
+  "version": "0.2.24",
+  "status": "fixed",
+  "fixedIn": "next release",
+  "commits": [
+    "33bd40e"
+  ],
+  "fixNote": "The share button on a copied entry stops sharing when tapped again, with a new unshare icon; Stop sharing uses it too."
+}

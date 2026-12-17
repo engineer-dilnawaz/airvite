@@ -1,1 +1,18 @@
-{"id":"b8abe32f-b32e-46ea-bdb2-7869ba652e97","title":"if a msg is not sent","points":["if a msg is not sent but pending to be sent then instead of treating it a normal msg user should be able to cancel sending instead of deleting and introducing a bubble with deleted text on it"],"shots":1,"at":1797520697409,"device":"samsung SM-S731B","android":"17","version":"0.2.24"}
+{
+  "id": "b8abe32f-b32e-46ea-bdb2-7869ba652e97",
+  "title": "if a msg is not sent",
+  "points": [
+    "if a msg is not sent but pending to be sent then instead of treating it a normal msg user should be able to cancel sending instead of deleting and introducing a bubble with deleted text on it"
+  ],
+  "shots": 1,
+  "at": 1797520697409,
+  "device": "samsung SM-S731B",
+  "android": "17",
+  "version": "0.2.24",
+  "status": "fixed",
+  "fixedIn": "next release",
+  "commits": [
+    "77ecd03"
+  ],
+  "fixNote": "A message of yours not delivered yet offers Cancel sending instead of Delete: it's taken off the queue and off the phone, so no deleted bubble is left."
+}

@@ -1,6 +1,6 @@
 # in this a shared item
 
-**Status:** to discuss  
+**Status:** fixed (next release)  
 17 Dec 2026, 7:51 PM · LANDrop 0.2.24 · samsung SM-S731B · Android 17
 
 - make sure the share and unshare can be done from same tab and same item

@@ -1,1 +1,18 @@
-{"id":"f0bad0ed-a432-458a-af7f-ba8d091da097","title":"Profile avatar","points":["the tap should show the image full screen"],"shots":1,"at":1797518899657,"device":"samsung SM-S731B","android":"17","version":"0.2.24"}
+{
+  "id": "f0bad0ed-a432-458a-af7f-ba8d091da097",
+  "title": "Profile avatar",
+  "points": [
+    "the tap should show the image full screen"
+  ],
+  "shots": 1,
+  "at": 1797518899657,
+  "device": "samsung SM-S731B",
+  "android": "17",
+  "version": "0.2.24",
+  "status": "fixed",
+  "fixedIn": "next release",
+  "commits": [
+    "79a5f2b"
+  ],
+  "fixNote": "Tapping the profile picture shows it full screen on Profile, Edit profile and a chat's info. The camera badge and Use a photo still change it."
+}

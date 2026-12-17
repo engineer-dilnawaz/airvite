@@ -1,1 +1,19 @@
-{"id":"89e29d24-3b95-4b79-bbea-28bed75c3cb3","title":"my own device is being shown","points":["my own device gets in list because I changed the router and switch to B router and then come back to router A since I have my own device id why am I being shown","Fix it priority 1"],"shots":1,"at":1797518134600,"device":"samsung SM-S731B","android":"17","version":"0.2.24"}
+{
+  "id": "89e29d24-3b95-4b79-bbea-28bed75c3cb3",
+  "title": "my own device is being shown",
+  "points": [
+    "my own device gets in list because I changed the router and switch to B router and then come back to router A since I have my own device id why am I being shown",
+    "Fix it priority 1"
+  ],
+  "shots": 1,
+  "at": 1797518134600,
+  "device": "samsung SM-S731B",
+  "android": "17",
+  "version": "0.2.24",
+  "status": "fixed",
+  "fixedIn": "next release",
+  "commits": [
+    "5c62b90"
+  ],
+  "fixNote": "The phone's own id is never added to its list of devices, whichever way it is heard of (Bluetooth, hints, a typed address), not only Bonjour."
+}

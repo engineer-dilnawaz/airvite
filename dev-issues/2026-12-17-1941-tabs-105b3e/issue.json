@@ -1,1 +1,18 @@
-{"id":"105b3e57-1763-4a56-9e1c-60b9acc18398","title":"Tabs","points":["on scroll keep the tabs showing just like clipboard tabs has"],"shots":1,"at":1797518483673,"device":"samsung SM-S731B","android":"17","version":"0.2.24"}
+{
+  "id": "105b3e57-1763-4a56-9e1c-60b9acc18398",
+  "title": "Tabs",
+  "points": [
+    "on scroll keep the tabs showing just like clipboard tabs has"
+  ],
+  "shots": 1,
+  "at": 1797518483673,
+  "device": "samsung SM-S731B",
+  "android": "17",
+  "version": "0.2.24",
+  "status": "fixed",
+  "fixedIn": "next release",
+  "commits": [
+    "bea74a5"
+  ],
+  "fixNote": "Devices tabs stay in place while the list scrolls, as on Clipboard."
+}
