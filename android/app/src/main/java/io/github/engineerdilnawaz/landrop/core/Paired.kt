@@ -632,6 +632,19 @@ class Paired(
         for (device in audience(message.chatId)) tell(device.id, PeerEvent.Delete(messageId))
     }
 
+    /**
+     * One of this phone's own, not delivered yet: off the outbox and off this phone, so it never goes. In a group some
+     * may have it already (it counts as delivered once all do): they're told to delete it; the rest ignore that.
+     */
+    fun cancelSend(messageId: String) = scope.launch {
+        val message = store.message(messageId) ?: return@launch
+        if (message.senderId != "self" || message.delivered) return@launch
+        val audience = audience(message.chatId)
+        store.unqueue(messageId)
+        store.forgetMessage(messageId)
+        if (isGroupId(message.chatId)) for (device in audience) tell(device.id, PeerEvent.Delete(messageId))
+    }
+
     fun unpair(id: String) = scope.launch {
         store.unpair(id)
         tell(id, PeerEvent.Unpair)

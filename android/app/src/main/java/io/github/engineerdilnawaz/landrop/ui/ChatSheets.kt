@@ -100,6 +100,8 @@ fun SelectionSheet(
     onRemoveForEveryone: (() -> Unit)? = null,
     /** Your own Wi-Fi Lounge file, stopped or ended but still here: offer it again. */
     onShareAgain: (() -> Unit)? = null,
+    /** Your own, none sent yet: taken off the queue and off this phone, instead of deleted. */
+    onCancelSend: (() -> Unit)? = null,
     onDismiss: () -> Unit,
     onInfo: () -> Unit,
     onReply: () -> Unit,
@@ -118,6 +120,7 @@ fun SelectionSheet(
     if (fetchable > 0) SheetItem(if (fetchable == 1) "Download" else "Download $fetchable", Ico.ArrowDown, hint = "From the Wi-Fi Lounge to this phone") { onDismiss(); onFetch() }
     if (saveable > 0) SheetItem(if (saveable == 1) "Save" else "Save all", Ico.Save, hint = "Photos and videos to Gallery, files to Downloads") { onDismiss(); onSave() }
     if (count == 1 && onRemoveForEveryone != null) SheetItem("Remove for everyone", Ico.Trash, danger = true) { onDismiss(); onRemoveForEveryone() }
+    if (onCancelSend != null) SheetItem("Cancel sending", Ico.Close, danger = true) { onDismiss(); onCancelSend() }
     if (canRemove) SheetItem(if (self) "Delete" else if (forMe) "Delete for me" else "Remove for everyone", Ico.Trash, danger = true) { onDismiss(); onRemove() }
 }
 

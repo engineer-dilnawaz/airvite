@@ -733,6 +733,11 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 14
 
     data class Outgoing(val seq: Long, val event: PeerEvent, val messageId: String?)
 
+    /** Everything still waiting to go for one message, dropped: it's no longer to be sent. */
+    fun unqueue(messageId: String) {
+        writableDatabase.delete("outbox", "message_id = ?", arrayOf(messageId))
+    }
+
     fun enqueue(deviceId: String, event: PeerEvent, messageId: String? = null) {
         writableDatabase.insert("outbox", null, ContentValues().apply {
             put("device_id", deviceId); put("event", wire.encodeToString<PeerEvent>(event)); put("message_id", messageId)

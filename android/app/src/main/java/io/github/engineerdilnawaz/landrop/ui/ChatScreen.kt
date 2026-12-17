@@ -1091,13 +1091,16 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
             }
             else -> Unit
         }
+        // Your own still waiting to go: taken back before they're sent, so no one is told one was deleted.
+        val unsent = !lounge && !relayed && !mine && chosen.isNotEmpty() && chosen.all { it.senderId == "self" && !it.delivered && !it.deleted }
         SelectionSheet(
             count = chosen.size,
             // From the header, Copy and Forward are already up there; a swipe's sheet has everything.
             full = swiped != null,
             // In the Lounge anyone may delete anything, for themselves alone; elsewhere only your own go, for both.
             // With a guest too, for now: their laptop doesn't pass deletes on yet.
-            canRemove = chosen.isNotEmpty() && (lounge || relayed || chosen.all { it.senderId == "self" }),
+            canRemove = !unsent && chosen.isNotEmpty() && (lounge || relayed || chosen.all { it.senderId == "self" }),
+            onCancelSend = if (unsent) { { done(); folded.expand(chosen.map { it.id }.toSet()).forEach(node.paired::cancelSend) } } else null,
             forMe = lounge || relayed,
             self = mine,
             hasText = chosen.any { !it.text.isNullOrEmpty() },
