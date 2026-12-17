@@ -315,7 +315,7 @@ export function DevBubble() {
         <button
           onClick={recording.stop}
           aria-label="Stop recording"
-          className="fixed right-3 top-[38%] z-[60] flex h-12 items-center gap-2 rounded-full bg-foreground px-4 text-panel transition-transform active:scale-95"
+          className="fixed right-3 top-[38%] z-[100] flex h-12 items-center gap-2 rounded-full bg-foreground px-4 text-panel transition-transform active:scale-95"
         >
           <span className="size-2.5 animate-pulse rounded-full bg-danger" />
           <span className="text-[14px] font-semibold tabular-nums">Stop · {clock(recording.seconds)}</span>
@@ -377,7 +377,7 @@ function Bubble({ waiting, onOpen }: { waiting: number; onOpen: () => void }) {
       aria-label={waiting ? `Write an issue (${waiting} waiting to send)` : "Write an issue"}
       title="Developer mode: write an issue. Drag to move."
       style={{ left: at.x, top: at.y }}
-      className={`fixed z-40 flex size-[52px] touch-none items-center justify-center rounded-full bg-danger text-panel ${drag ? "cursor-grabbing" : "transition-[left,top] duration-300 ease-[cubic-bezier(0.34,1.4,0.64,1)]"}`}
+      className={`fixed z-[100] flex size-[52px] touch-none items-center justify-center rounded-full bg-danger text-panel ${drag ? "cursor-grabbing" : "transition-[left,top] duration-300 ease-[cubic-bezier(0.34,1.4,0.64,1)]"}`}
       onPointerDown={(e) => {
         dragged.current = false;
         e.currentTarget.setPointerCapture(e.pointerId);
@@ -448,7 +448,7 @@ function Screen({
 }) {
   useEscape(() => !hidden && onBack());
   return createPortal(
-    <div role="dialog" aria-modal="true" aria-label={title} className={`fixed inset-0 z-50 flex flex-col bg-panel text-foreground ${hidden ? "hidden" : ""}`}>
+    <div role="dialog" aria-modal="true" aria-label={title} className={`fixed inset-0 z-[65] flex flex-col bg-panel text-foreground ${hidden ? "hidden" : ""}`}>
       <div className="flex h-16 shrink-0 items-center gap-1 px-2">
         <button onClick={onBack} aria-label="Back" title="Back" className="flex size-11 items-center justify-center rounded-full hover:bg-hover">
           <BackIcon size={24} />
@@ -882,7 +882,7 @@ function ShotViewer({ name, onClose }: { name: string; onClose: () => void }) {
   const url = useMedia(name);
   useEscape(onClose);
   return createPortal(
-    <div role="dialog" aria-modal="true" aria-label="Screenshot" onClick={onClose} className="fixed inset-0 z-[55] flex items-center justify-center bg-black p-6">
+    <div role="dialog" aria-modal="true" aria-label="Screenshot" onClick={onClose} className="fixed inset-0 z-[66] flex items-center justify-center bg-black p-6">
       {/* eslint-disable-next-line @next/next/no-img-element -- a data or blob URL from the host app */}
       {url && <img src={url} alt="Screenshot" className="max-h-full max-w-full object-contain" />}
       <button onClick={onClose} aria-label="Close" className="absolute right-3 top-3 flex size-11 items-center justify-center rounded-full text-white hover:bg-white/15">
