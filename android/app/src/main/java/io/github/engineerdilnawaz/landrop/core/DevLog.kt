@@ -404,6 +404,9 @@ object DevLog {
                     platform = when { f.device.startsWith("Mac") -> "Mac"; f.device.startsWith("Windows") -> "Windows"; else -> "Android" },
                 )
             }.sortedByDescending { it.at }
+            // This phone's own copies of issues the repo now has go: the repo's copy carries the status added there.
+            val there = _shared.value.mapTo(HashSet()) { it.id }
+            _issues.value.filter { it.uploaded && it.id in there }.forEach(::delete)
         }.onFailure { Log.i(TAG, "couldn't read the issues: ${it.message}") }
     }
 

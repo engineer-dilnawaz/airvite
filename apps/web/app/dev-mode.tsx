@@ -504,6 +504,8 @@ function IssuesPanel({
         if (!list) return;
         keptShared = list;
         setShared(list);
+        // This computer's copies of issues the repo now has go: the repo's copy carries the status added there.
+        for (const issue of mine) if (issue.uploaded && list.some((s) => s.id === issue.id)) void dev?.remove(issue.id).catch(() => {});
       })
       .catch(() => {})
       .finally(() => void turn.then(() => setRefreshing(false)));
