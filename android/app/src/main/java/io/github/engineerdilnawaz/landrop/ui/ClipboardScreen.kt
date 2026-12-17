@@ -74,10 +74,10 @@ fun ClipboardScreen(node: Node, go: Go, modifier: Modifier) {
     val clips = query(node, null as List<Clip>?) { node.store.clips() }
     val grid = query(node, false) { node.store.setting("clipboard_view") == "grid" }
     val copiedList = query(node, null as List<Copied>?) { node.store.copied() }
-    /** Copied pictures this phone shared that are still shared, by Copied id. */
-    val picturesShared = query(node, emptySet<String>()) {
+    /** Copied pictures this phone shared that are still shared: Copied id to the shared clip's id. */
+    val picturesShared = query(node, emptyMap<String, String>()) {
         val mine = node.store.clips().filter { it.deviceId == "self" && it.image != null }.map { it.id }.toSet()
-        node.store.copied().filter { it.image != null && node.store.setting("clip_of:${it.id}") in mine }.map { it.id }.toSet()
+        node.store.copied().filter { it.image != null }.mapNotNull { c -> node.store.setting("clip_of:${c.id}")?.takeIf { it in mine }?.let { c.id to it } }.toMap()
     }
     val ui = androidx.compose.runtime.rememberCoroutineScope()
     val copies by node.paired.copies.collectAsStateWithLifecycle()
@@ -119,10 +119,14 @@ fun ClipboardScreen(node: Node, go: Go, modifier: Modifier) {
         if (!mine(c)) node.paired.copiedClip(c)
     }
     fun sharePicture(c: Copied) {
-        if (c.id in picturesShared) return toaster.show("Already shared with your paired devices")
+        if (c.id in picturesShared.keys) return toaster.show("Already shared with your paired devices")
         val file = java.io.File(io.github.engineerdilnawaz.landrop.core.copiedDir(context), c.image ?: return)
         ui.launch { toaster.show(node.paired.shareClipPicture(file, c.id) ?: "Shared with your paired devices") }
     }
+    /** This phone's shared clip that a copied entry went out as, while it's still shared. */
+    fun sharedClipOf(c: Copied): Clip? =
+        if (c.image != null) picturesShared[c.id]?.let { id -> clips.orEmpty().firstOrNull { it.id == id } }
+        else clips.orEmpty().firstOrNull { mine(it) && it.image == null && it.text == c.text }
     fun unshare(c: Clip) {
         node.paired.unshareClip(c)
         toaster.show("Stopped sharing")
@@ -165,7 +169,7 @@ fun ClipboardScreen(node: Node, go: Go, modifier: Modifier) {
                         else EmptyState(EmptyKind.Clipboard, "Nothing copied yet", "Copy text in any app, then open LANDrop: it’s kept here, on this phone only. Share any of it with one tap.")
                     }
                     itemsIndexed(copiedShown, key = { _, c -> c.id }) { i, c ->
-                        val shared = if (c.image != null) c.id in picturesShared else c.text in sharedTexts
+                        val shared = if (c.image != null) c.id in picturesShared.keys else c.text in sharedTexts
                         val picture = imageOf(c)
                         ClipItem(
                             grid, if (picture != null) "Picture" else c.text, divider = i < copiedShown.lastIndex,
@@ -174,8 +178,10 @@ fun ClipboardScreen(node: Node, go: Go, modifier: Modifier) {
                             picture = picture,
                             onOpen = { full = c }, onCopy = { if (picture != null) copyImage(c) else copy(c.text) }, onHold = { holding = c },
                         ) {
-                            if (picture != null) RoundAction(if (shared) Ico.Tick else Ico.Share, if (shared) "Shared" else "Share with paired devices", on = shared, onCard = grid) { sharePicture(c) }
-                            else RoundAction(if (shared) Ico.Tick else Ico.Share, if (shared) "Shared" else "Share with paired devices", on = shared, onCard = grid) { share(c) }
+                            // One button both ways: share it, or stop sharing it once it is.
+                            RoundAction(if (shared) Ico.Unshare else Ico.Share, if (shared) "Stop sharing" else "Share with paired devices", on = shared, onCard = grid) {
+                                if (shared) sharedClipOf(c)?.let(::unshare) else if (picture != null) sharePicture(c) else share(c)
+                            }
                         }
                     }
                 } else {
@@ -200,7 +206,7 @@ fun ClipboardScreen(node: Node, go: Go, modifier: Modifier) {
                             onOpen = { full = c }, onCopy = { copyShared(c) }, onHold = { holding = c },
                             below = if (own) ({ CopiedBy(by, names) { whoCopied = c } }) else null,
                         ) {
-                            if (own) RoundAction(Ico.LinkOff, "Stop sharing", onCard = grid) { unshare(c) }
+                            if (own) RoundAction(Ico.Unshare, "Stop sharing", on = true, onCard = grid) { unshare(c) }
                         }
                     }
                 }
@@ -239,7 +245,7 @@ fun ClipboardScreen(node: Node, go: Go, modifier: Modifier) {
             SheetItem("Copy", Ico.Copy) { holding = null; copyShared(h); toaster.show("Copied") }
             if (mine(h)) {
                 SheetItem("See who copied it", Ico.Eye) { holding = null; whoCopied = h }
-                SheetItem("Stop sharing", Ico.LinkOff, danger = true) { holding = null; unshare(h) }
+                SheetItem("Stop sharing", Ico.Unshare, danger = true) { holding = null; unshare(h) }
             }
         }
     }
@@ -349,8 +355,9 @@ private fun linkHost(text: String): String? {
 @Composable
 private fun KindTile(text: String, size: Dp, onCard: Boolean, picture: Boolean = false) {
     val link = linkHost(text) != null
-    Box(Modifier.size(size).clip(Squircle(size / 3)).background(if (link) colors.chipOn else if (onCard) colors.panel else colors.field), contentAlignment = Alignment.Center) {
-        Icon(if (picture) Ico.Gallery else if (link) Ico.Link else Ico.Document, null, Modifier.size(size * 0.45f), tint = if (link) colors.chipOnInk else colors.muted)
+    // One look for every kind, as the text one: only the mark inside differs.
+    Box(Modifier.size(size).clip(Squircle(size / 3)).background(if (onCard) colors.panel else colors.field), contentAlignment = Alignment.Center) {
+        Icon(if (picture) Ico.Gallery else if (link) Ico.Link else Ico.Document, null, Modifier.size(size * 0.45f), tint = colors.muted)
     }
 }
 
