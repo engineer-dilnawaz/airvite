@@ -277,6 +277,8 @@ fun ChatBubble(
     ticks: Boolean = true,
     /** Only to look at (Deleted for me): no swipe to reply or for its actions, and a photo or video shown whole. */
     browse: Boolean = false,
+    /** Said before its time, inside the bubble: how long Deleted for me keeps it ("21 days left"). */
+    left: String? = null,
 ) {
     val mine = m.senderId == "self"
     var choose by remember { mutableStateOf(false) }
@@ -403,7 +405,8 @@ fun ChatBubble(
                             .background(if (emoji > 0) Color.Transparent else if (mine) colors.bubbleOut else colors.bubbleIn)
                             .padding(if (media) PaddingValues(4.dp) else PaddingValues(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 6.dp)),
                     ) {
-                        val meta = @Composable { tint: Color -> BubbleMeta(m, theyRead, pinned, mine && ticks, failed, tint) }
+                        val stamp = left?.let { "$it · ${bubbleTime(m)}" } ?: bubbleTime(m)
+                        val meta = @Composable { tint: Color -> BubbleMeta(m, stamp, theyRead, pinned, mine && ticks, failed, tint) }
                         // Who wrote, over their first bubble, in the colour their name keeps everywhere.
                         if (sender != null && !mine && first) {
                             Text(sender, color = nameColour(m.senderId), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -454,7 +457,8 @@ fun ChatBubble(
                                 }
                                 val measurer = rememberTextMeasurer()
                                 val room = with(LocalDensity.current) {
-                                    val time = measurer.measure(bubbleTime(m), TextStyle(fontSize = 11.sp)).size.width.toDp()
+                                    // Measured as the time is drawn (the theme's letter spacing too), or long ones crowd the words.
+                                    val time = measurer.measure(stamp, androidx.compose.material3.LocalTextStyle.current.merge(fontSize = 11.sp)).size.width.toDp()
                                     (time + 12.dp + (if (mine) 18.dp else 0.dp) + (if (pinned) 15.dp else 0.dp)).toSp()
                                 }
                                 Text(
@@ -477,13 +481,13 @@ fun ChatBubble(
 
 /** Pinned, the time and, on your own, the ticks: in the bubble's corner. */
 @Composable
-private fun BubbleMeta(m: Message, theyRead: Long, pinned: Boolean, mine: Boolean, failed: Boolean, tint: Color) {
+private fun BubbleMeta(m: Message, time: String, theyRead: Long, pinned: Boolean, mine: Boolean, failed: Boolean, tint: Color) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         if (pinned) {
             Icon(Ico.Pin, "Pinned", Modifier.size(12.dp), tint = tint)
             Spacer(Modifier.width(3.dp))
         }
-        Text(bubbleTime(m), fontSize = 11.sp, color = tint)
+        Text(time, fontSize = 11.sp, color = tint)
         if (mine) {
             Spacer(Modifier.width(3.dp))
             // A send that stopped part way claims no ticks; its red "!" sits beside the bubble.
@@ -799,6 +803,8 @@ fun DeletedBubble(
     m: Message, first: Boolean,
     /** Its row lit when picked (Deleted for me), evenly above and below like a picked bubble. */
     highlight: Color = Color.Transparent,
+    /** Said before its time, as in ChatBubble. */
+    left: String? = null,
     avatar: (@Composable () -> Unit)? = null,
 ) {
     val mine = m.senderId == "self"
@@ -815,8 +821,8 @@ fun DeletedBubble(
             Spacer(Modifier.width(8.dp))
         }
         // The time sits where every bubble's does: bottom right, just below the words' line, with its room kept after them.
-        val time = bubbleTime(m)
-        val room = with(LocalDensity.current) { rememberTextMeasurer().measure(time, TextStyle(fontSize = 11.sp)).size.width.toDp() + 12.dp }
+        val time = left?.let { "$it · ${bubbleTime(m)}" } ?: bubbleTime(m)
+        val room = with(LocalDensity.current) { rememberTextMeasurer().measure(time, androidx.compose.material3.LocalTextStyle.current.merge(fontSize = 11.sp)).size.width.toDp() + 12.dp }
         Box(
             Modifier.widthIn(max = 320.dp).clip(shape).background(if (mine) colors.bubbleOut else colors.bubbleIn)
                 .padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 6.dp),
