@@ -105,21 +105,22 @@ private const val LATER_MS = 24 * 60 * 60 * 1000L
 /**
  * A newer version, offered on its own a few seconds after the app opens, from a laptop here or GitHub. A soft update
  * has Later, which keeps that version quiet for a day; a hard one (a release marked required in What's new) stays
- * up until it's installed, since this version can't be used with the others any more.
+ * up until it's installed, since this version can't be used with the others any more. `asked` goes up with each tap
+ * on the update notification, which looks again at once and shows it even when put off with Later.
  */
 @Composable
-fun UpdatePrompt(node: Node) {
+fun UpdatePrompt(node: Node, asked: Int = 0) {
     val updater = rememberUpdater()
     var found by remember { mutableStateOf<Pair<Offer, Details>?>(null) }
     var notes by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) {
+    LaunchedEffect(asked) {
         // Long enough for the laptops here to be found.
-        delay(5_000)
+        if (asked == 0) delay(5_000)
         val offer = runCatching { Updates.check(node.peers.here.value.values) }.getOrNull() ?: return@LaunchedEffect
         val details = Updates.details(offer)
         val later = node.store.setting("update_later")?.split(":")
         val snoozed = later?.getOrNull(0) == "${offer.versionCode}" && (later.getOrNull(1)?.toLongOrNull() ?: 0) > System.currentTimeMillis() - LATER_MS
-        if (details.required || !snoozed) found = offer to details
+        if (details.required || asked > 0 || !snoozed) found = offer to details
     }
     val (offer, details) = found ?: return
     val release = details.notes?.toRelease()

@@ -158,6 +158,8 @@ fun App(app: LanDropApp, route: MutableState<String?>, shared: MutableState<Shar
     }
     LaunchedEffect(tab) { io.github.engineerdilnawaz.landrop.core.DevLog.note("tab ${tab.label}") }
 
+    // Counts taps on the update notification, each opening the update sheet.
+    var updateAsked by remember { mutableIntStateOf(0) }
     // A notification's destination.
     LaunchedEffect(route.value) {
         val to = route.value ?: return@LaunchedEffect
@@ -165,6 +167,7 @@ fun App(app: LanDropApp, route: MutableState<String?>, shared: MutableState<Shar
         when {
             to == "devices" -> tab = Tab.Devices
             to == "notifications" -> go.notifications()
+            to == "update" -> updateAsked++
             to.startsWith("chat/") -> nav.navigate(to) { launchSingleTop = true }
         }
     }
@@ -275,7 +278,7 @@ fun App(app: LanDropApp, route: MutableState<String?>, shared: MutableState<Shar
             }
             PairSheet(node, views.values.filter { it.stage != PairView.Stage.Incoming }, go::chat)
             RestoreOffer(node)
-            UpdatePrompt(node)
+            UpdatePrompt(node, updateAsked)
             DevBubble()
             ToastHost(toaster, Modifier.align(Alignment.BottomCenter))
         }

@@ -84,6 +84,8 @@ dependencies {
     // Shrinks a screen recording small enough to send with a Developer mode issue.
     implementation("androidx.media3:media3-transformer:1.11.1")
     implementation("androidx.media3:media3-effect:1.11.1")
+    // Looks for a newer LANDrop every few hours, even with the app closed (UpdateCheck).
+    implementation("androidx.work:work-runtime-ktx:2.11.2")
 
     testImplementation("junit:junit:4.13.2")
 }

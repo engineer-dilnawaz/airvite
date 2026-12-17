@@ -32,6 +32,7 @@ class LanDropApp : Application(), Notifier {
         manager.createNotificationChannel(NotificationChannel(PAIRING, "Pairing", NotificationManager.IMPORTANCE_HIGH))
         manager.createNotificationChannel(NotificationChannel(HISTORY, "Chat history", NotificationManager.IMPORTANCE_HIGH))
         manager.createNotificationChannel(NotificationChannel(NETWORK, "Network", NotificationManager.IMPORTANCE_DEFAULT))
+        manager.createNotificationChannel(NotificationChannel(UPDATES, "Updates", NotificationManager.IMPORTANCE_LOW))
         forgetWebApp(manager)
         // Chats restored from Documents/LANDrop wait to be swapped in here, before the database opens.
         io.github.engineerdilnawaz.landrop.core.Backup.swapInRestored(this)
@@ -39,6 +40,7 @@ class LanDropApp : Application(), Notifier {
         node = Node(this, this)
         io.github.engineerdilnawaz.landrop.core.DevLog.name = { node.store.name() }
         if (node.store.switch("dev_mode", false)) io.github.engineerdilnawaz.landrop.core.DevLog.start(this)
+        io.github.engineerdilnawaz.landrop.core.UpdateCheck.schedule(this)
     }
 
     /**
@@ -190,11 +192,31 @@ class LanDropApp : Application(), Notifier {
         )
     }
 
+    /**
+     * A newer LANDrop, found with the app closed: one quiet notification, replaced by a newer one, that opens the
+     * update sheet. False when notifications aren't allowed, so it's told again once they are.
+     */
+    fun updateOut(version: String, hard: Boolean): Boolean {
+        if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return false
+        post(
+            "update".hashCode(),
+            NotificationCompat.Builder(this, UPDATES)
+                .setSmallIcon(R.drawable.ic_notify)
+                .setContentTitle("LANDrop $version is out")
+                .setContentText(if (hard) "This update is needed to keep using LANDrop with others" else "Tap to update")
+                .setContentIntent(open("update"))
+                .setAutoCancel(true)
+                .build(),
+        )
+        return true
+    }
+
     companion object {
         const val ON = "on"
         const val MESSAGES = "messages"
         const val PAIRING = "pairing"
         const val HISTORY = "history"
         const val NETWORK = "network"
+        const val UPDATES = "updates"
     }
 }
