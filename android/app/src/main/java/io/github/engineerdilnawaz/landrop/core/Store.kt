@@ -104,7 +104,7 @@ data class ChatEvent(val kind: String, val at: Long, val count: Int? = null)
  * chats, the outbox of news still to deliver, and what's been read. The phone's own counterpart of a laptop's
  * contacts.db. Every change bumps `changes`, which the screens watch to read again.
  */
-class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 15), PeerStore {
+class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 16), PeerStore {
     /** Where the chats' files are kept, one per message, named by its id: Documents/LANDrop/Files (see [Backup]). */
     val filesDir = Backup.filesDir(context)
     private val oldFiles = java.io.File(context.filesDir, "chat-files")
@@ -149,6 +149,7 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 15
         addGroups(db)
         addClipPictures(db)
         addLoungeSigned(db)
+        addForgotten(db)
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
@@ -174,6 +175,12 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 15
         if (oldVersion < 14) addClipPictures(db)
         // New columns and a new table only: every Lounge message from before stays, unsigned, as it was.
         if (oldVersion < 15) addLoungeSigned(db)
+        if (oldVersion < 16) addForgotten(db)
+    }
+
+    /** Messages this phone's person deleted for themselves in a chat: a resend or a history can't bring them back. */
+    private fun addForgotten(db: SQLiteDatabase) {
+        db.execSQL("CREATE TABLE forgotten (id TEXT PRIMARY KEY)")
     }
 
     /**
@@ -551,6 +558,7 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 15
 
     /** Adds a message unless one with its id is already here; true when it's new. */
     fun addMessage(m: Message, vouch: String? = null, vouchSentAt: Long? = null): Boolean {
+        if (readableDatabase.rawQuery("SELECT 1 FROM forgotten WHERE id = ?", arrayOf(m.id)).use { it.moveToFirst() }) return false
         val values = ContentValues().apply {
             put("id", m.id); put("chat_id", m.chatId); put("sender_id", m.senderId); put("sender_name", m.senderName)
             put("created_at", m.createdAt); put("text", m.text); put("reply_to", m.replyTo?.let { wire.encodeToString(it) })
@@ -657,6 +665,12 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 15
             .use { it.moveToFirst() }
 
     /** A Lounge message deleted for this phone alone: gone, and remembered so it isn't taken again. A month is kept. */
+    /** "Delete for me" in a chat: gone from this phone alone, and remembered so it can't come back. */
+    fun forgetForMe(id: String) {
+        writableDatabase.insertWithOnConflict("forgotten", null, ContentValues().apply { put("id", id) }, SQLiteDatabase.CONFLICT_IGNORE)
+        forgetMessage(id)
+    }
+
     fun forgetLounge(id: String, createdAt: Long) {
         writableDatabase.insertWithOnConflict("lounge_forgotten", null, ContentValues().apply { put("id", id); put("at", createdAt) }, SQLiteDatabase.CONFLICT_REPLACE)
         writableDatabase.delete("lounge_forgotten", "at < ?", arrayOf("${System.currentTimeMillis() - 30 * 86_400_000L}"))

@@ -334,6 +334,12 @@ export class ContactsStore {
     return message;
   }
 
+  /** Removes this laptop's copy of a message ("Delete for me"); remembered as deleted, so nothing brings it back. */
+  forgetMessage(id: string): void {
+    this.db.prepare("DELETE FROM messages WHERE id = ?").run(id);
+    this.db.prepare("INSERT INTO deleted (id) VALUES (?) ON CONFLICT (id) DO NOTHING").run(id);
+  }
+
   /** Deletes this laptop's copy of a chat; the other side keeps theirs. */
   clearChat(chatId: string): void {
     this.db.prepare("DELETE FROM messages WHERE chat_id = ?").run(chatId);

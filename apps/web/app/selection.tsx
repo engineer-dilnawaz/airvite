@@ -98,17 +98,15 @@ export function ForwardSheet({ chats, count, onPick, onClose }: { chats: ChatSum
   );
 }
 
-/** Removing messages is for everyone and can't be undone, so it asks first. */
-/** Removing picked messages: for everyone in a chat, or (`forMe`, the Lounge) from this device's chat only. */
 /**
- * Removing your own Wi-Fi Lounge file for everyone: it stops being shared, and the other LANDrops' cards say Removed.
+ * Stopping sharing your own Wi-Fi Lounge file: it stops being shared, and the other LANDrops' cards say Removed.
  * A copy someone already fetched stays theirs, so the sheet says so.
  */
 export function ConfirmUnshareSheet({ onConfirm, onClose }: { onConfirm: () => void; onClose: () => void }) {
   return (
-    <Sheet label="Remove for everyone" onClose={onClose}>
+    <Sheet label="Stop sharing" onClose={onClose}>
       <div className="px-6 pb-2 pt-2">
-        <h2 className="text-[17px] font-medium">Remove for everyone?</h2>
+        <h2 className="text-[17px] font-medium">Stop sharing?</h2>
         <p className="mt-1 text-[14px] text-muted">It shows as Removed on every LANDrop on this Wi-Fi. Anyone who already downloaded it keeps their copy.</p>
       </div>
       <div className="flex justify-end gap-2 px-4 pt-2">
@@ -116,43 +114,56 @@ export function ConfirmUnshareSheet({ onConfirm, onClose }: { onConfirm: () => v
           Cancel
         </button>
         <button onClick={onConfirm} className={`${FILLED_BUTTON} !bg-danger !text-panel`}>
-          Remove
+          Stop sharing
         </button>
       </div>
     </Sheet>
   );
 }
 
+/**
+ * Deleting picked messages, as WhatsApp asks: for everyone (your own, sent within DELETE_FOR_EVERYONE_MS) or for you
+ * alone. The chat with yourself (`self`) is on this device only, so there it's a plain delete.
+ */
 export function ConfirmRemoveSheet({
   count,
-  forMe,
   self,
-  onConfirm,
+  onForEveryone,
+  onForMe,
   onClose,
 }: {
   count: number;
-  forMe?: boolean;
-  /** In the chat with yourself: kept on this device only, so a plain delete. */
   self?: boolean;
-  onConfirm: () => void;
+  /** Offered only when every picked message may still be deleted for everyone. */
+  onForEveryone?: () => void;
+  onForMe: () => void;
   onClose: () => void;
 }) {
-  const what = count === 1 ? "this message" : `${count} messages`;
   return (
-    <Sheet label="Remove messages" onClose={onClose}>
+    <Sheet label="Delete messages" onClose={onClose}>
       <div className="px-6 pb-2 pt-2">
-        <h2 className="text-[17px] font-medium">{self ? `Delete ${what}?` : forMe ? `Delete ${what} for you?` : `Remove ${what} for everyone?`}</h2>
+        <h2 className="text-[17px] font-medium">{count === 1 ? "Delete message?" : `Delete ${count} messages?`}</h2>
         <p className="mt-1 text-[14px] text-muted">
-          {self ? "It's gone from this device." : forMe ? "The Lounge belongs to everyone on the Wi-Fi: they keep their copy." : "They disappear from every device in this chat."} This can&apos;t be undone.
+          {self
+            ? "It's gone from this device."
+            : onForEveryone
+              ? "For everyone, it disappears from every device in this chat. For you, only from this device."
+              : "It's gone from this device; the others keep their copy."}{" "}
+          This can&apos;t be undone.
         </p>
       </div>
-      <div className="flex justify-end gap-2 px-4 pt-2">
+      <div className="flex flex-wrap justify-end gap-2 px-4 pt-2">
         <button onClick={onClose} className={TEXT_BUTTON} autoFocus>
           Cancel
         </button>
-        <button onClick={onConfirm} className={`${FILLED_BUTTON} !bg-danger !text-panel`}>
-          {self || forMe ? "Delete" : "Remove"}
+        <button onClick={onForMe} className={onForEveryone ? `${TEXT_BUTTON} !text-danger` : `${FILLED_BUTTON} !bg-danger !text-panel`}>
+          {self ? "Delete" : "Delete for me"}
         </button>
+        {onForEveryone && (
+          <button onClick={onForEveryone} className={`${FILLED_BUTTON} !bg-danger !text-panel`}>
+            Delete for everyone
+          </button>
+        )}
       </div>
     </Sheet>
   );

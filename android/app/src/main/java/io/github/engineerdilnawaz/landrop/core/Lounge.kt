@@ -213,11 +213,12 @@ class Lounge(
 
     /**
      * Deletes one of this phone's own Lounge messages for everyone: emptied here, its file gone, and a deletion signed by
-     * this phone handed to every LANDrop heard on this Wi-Fi, and to any that catches up later. No time limit here: the
-     * screen offers it for DELETE_FOR_EVERYONE_MS.
+     * this phone handed to every LANDrop heard on this Wi-Fi, and to any that catches up later. Only for
+     * DELETE_FOR_EVERYONE_MS after sending, as the screen offers it.
      */
     fun deleteForEveryone(messageId: String) = scope.launch {
         val m = store.message(messageId)?.takeIf { it.chatId == LOUNGE_CHAT_ID && it.senderId == "self" && !it.deleted } ?: return@launch
+        if (System.currentTimeMillis() - m.createdAt > DELETE_FOR_EVERYONE_MS) return@launch
         val at = System.currentTimeMillis()
         pulls.remove(m.id)?.cancel()
         store.deleteMessage(m.id, at)

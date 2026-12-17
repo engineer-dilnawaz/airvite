@@ -628,6 +628,8 @@ class Paired(
         val message = store.message(messageId) ?: return@launch
         // Nor deletes: in a chat with a guest, deleting is for this phone alone (see the chat's Remove).
         if (message.senderId != "self" || chatMembers(message.chatId) != null) return@launch
+        // Only for DELETE_FOR_EVERYONE_MS after sending; the screen offers Delete for me after that.
+        if (message.chatId != MINE_CHAT_ID && System.currentTimeMillis() - message.createdAt > DELETE_FOR_EVERYONE_MS) return@launch
         store.deleteMessage(messageId)
         for (device in audience(message.chatId)) tell(device.id, PeerEvent.Delete(messageId))
     }

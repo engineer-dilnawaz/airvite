@@ -1416,12 +1416,21 @@ export async function buildApp({
     return edited;
   });
 
-  app.delete<{ Params: MessageParams }>(routes.message(":id"), async (request, reply) => {
+  // `?for=me` deletes it for this device alone; otherwise for everyone (only your own, within DELETE_FOR_EVERYONE_MS).
+  app.delete<{ Params: MessageParams; Querystring: { for?: string } }>(routes.message(":id"), async (request, reply) => {
+    const forMe = request.query.for === "me";
     if (pairedChat?.owns(request.params.id)) {
-      windowSession(request).chat.deleteMessage(request.params.id);
+      const { chat } = windowSession(request);
+      if (forMe) chat.forgetMessage(request.params.id);
+      else chat.deleteMessage(request.params.id);
       return reply.code(204).send();
     }
     const { device } = authenticate(request);
+    if (forMe && !store.inLounge(request.params.id)) {
+      const chatId = store.hide(request.params.id, device.id);
+      sendToDevice(device.id, { type: "message:hidden", messageId: request.params.id, chatId });
+      return reply.code(204).send();
+    }
     // The Wi-Fi Lounge belongs to no one: deleting there is for this device alone, whoever sent it.
     if (store.inLounge(request.params.id)) {
       store.hide(request.params.id, device.id);

@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
-import { MINE_CHAT_ID, pairChatId, PeerEventSchema, type SharedClip, routes, SealedPeerEventSchema, WhereAnswerSchema, WhereAskSchema, type Attachment, type ChatRead, type HistoryMessage, type Message, type MessageInfo, type PeerEvent, type ServerEvent } from "@landrop/protocol";
+import { DELETE_FOR_EVERYONE_MS, MINE_CHAT_ID, pairChatId, PeerEventSchema, type SharedClip, routes, SealedPeerEventSchema, WhereAnswerSchema, WhereAskSchema, type Attachment, type ChatRead, type HistoryMessage, type Message, type MessageInfo, type PeerEvent, type ServerEvent } from "@landrop/protocol";
 import { HttpError } from "./chat.js";
 import type { ContactsStore, PairedDevice } from "./contacts.js";
 import { deliveryReceipt, open, openStream, ownMessageKey, receiptValid, seal, timeTold, toldTime, sealedSize, sealStream, sharedKey, signedHeaders, verify, vouch } from "./pair-crypto.js";
@@ -857,10 +857,21 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
     deleteMessage(messageId: string) {
       const message = contacts.message(messageId)!;
       if (message.senderId !== "self") throw new HttpError(403, "Only messages you sent can be deleted for both");
+      if (message.chatId !== MINE_CHAT_ID && Date.now() - message.createdAt > DELETE_FOR_EVERYONE_MS) {
+        throw new HttpError(403, "Messages older than 2 days can only be deleted for you");
+      }
       contacts.deleteMessage(messageId);
       void rm(filePath(messageId), { force: true });
       ctx.tellWindow(() => ({ type: "message:deleted", messageId, chatId: message.chatId }));
       if (message.chatId !== MINE_CHAT_ID) tell(otherOf(message.chatId).id, { type: "delete", messageId });
+    },
+
+    /** "Delete for me": gone from this laptop only, and the other side isn't told. */
+    forgetMessage(messageId: string) {
+      const message = contacts.message(messageId)!;
+      contacts.forgetMessage(messageId);
+      void rm(filePath(messageId), { force: true });
+      ctx.tellWindow(() => ({ type: "message:hidden", messageId, chatId: message.chatId }));
     },
 
     /** This laptop's user copied the other side's message: they hear so, sealed like everything between you. */

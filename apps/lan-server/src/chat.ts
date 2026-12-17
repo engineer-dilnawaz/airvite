@@ -10,6 +10,7 @@ import {
   MINE_CHAT_ID,
   GROUP_CHAT_ID,
   LOUNGE_CATCH_UP_MS,
+  DELETE_FOR_EVERYONE_MS,
   LOUNGE_FILE_DEFAULT_MS,
   LOUNGE_DELETED_TEXT,
   fetchedAtOnce,
@@ -1117,11 +1118,12 @@ export class ChatStore {
     for (const { id } of rows) await this.fail(id);
   }
 
-  /** Deletes a Wi-Fi Lounge message for one device: it leaves that device's chat, and stays on everyone else's. */
-  hide(id: string, deviceId: string): void {
+  /** Deletes a message for one device ("Delete for me"): it leaves that device's chat, and stays on everyone else's. */
+  hide(id: string, deviceId: string): string {
     const message = this.get(id);
-    if (!message || message.chatId !== GROUP_CHAT_ID) throw new HttpError(404, "Message not found");
+    if (!message || !this.canSee(message.chatId, deviceId)) throw new HttpError(404, "Message not found");
     this.db.prepare("INSERT INTO message_hides (device_id, message_id) VALUES (?, ?) ON CONFLICT DO NOTHING").run(deviceId, id);
+    return message.chatId;
   }
 
   /**
@@ -1204,8 +1206,14 @@ export class ChatStore {
     const message = this.get(id);
     if (!message || message.chatId !== GROUP_CHAT_ID || message.deleted) throw new HttpError(404, "Message not found");
     if (message.senderId !== deviceId) throw new HttpError(403, "Only its sender can delete it for everyone");
+    this.mayDeleteForEveryone(message);
     await this.wipeLounge(id, this.clock());
     return this.get(id)!;
+  }
+
+  /** Deleting for everyone is only for DELETE_FOR_EVERYONE_MS after sending; older ones can only be deleted for you. */
+  private mayDeleteForEveryone(message: Message): void {
+    if (message.chatId !== MINE_CHAT_ID && this.clock() - message.createdAt > DELETE_FOR_EVERYONE_MS) throw new HttpError(403, "Messages older than 2 days can only be deleted for you");
   }
 
   /** Empties a Lounge message for everyone, at `at`, stops any fetch of its file and removes its bytes. */
@@ -1495,6 +1503,7 @@ export class ChatStore {
     if (!message || !this.canSee(message.chatId, deviceId)) throw new HttpError(404, "Message not found");
     const moderating = isHost && this.members(message.chatId) === "everyone";
     if (message.senderId !== deviceId && !moderating) throw new HttpError(403, "You can only remove your own messages");
+    this.mayDeleteForEveryone(message);
     this.uploads.get(id)?.controller.abort();
     this.uploads.delete(id);
     this.db

@@ -81,11 +81,8 @@ fun ChatConfirmSheet(title: String, body: String, confirm: String, onDismiss: ()
 fun SelectionSheet(
     count: Int,
     full: Boolean,
+    /** Delete: its sheet asks whether for everyone or for you. */
     canRemove: Boolean,
-    /** In the Lounge anyone may delete anything, for themselves alone. */
-    forMe: Boolean = false,
-    /** The chat with yourself: kept on this phone only, so a plain delete. */
-    self: Boolean = false,
     hasText: Boolean,
     /** Photos, videos and files among them that are on this phone: Save (one) or Save all puts them away. */
     saveable: Int = 0,
@@ -96,8 +93,8 @@ fun SelectionSheet(
     /** One of your own texts: its words can be changed. */
     canEdit: Boolean = false,
     onEdit: () -> Unit = {},
-    /** Your own Wi-Fi Lounge file, not removed yet: removed for everyone (it stops being shared), after a confirm. */
-    onRemoveForEveryone: (() -> Unit)? = null,
+    /** Your own Wi-Fi Lounge file, not removed yet: it stops being shared, after a confirm. */
+    onStopSharing: (() -> Unit)? = null,
     /** Your own Wi-Fi Lounge file, stopped or ended but still here: offer it again. */
     onShareAgain: (() -> Unit)? = null,
     onDismiss: () -> Unit,
@@ -117,8 +114,8 @@ fun SelectionSheet(
     if (full && hasText) SheetItem("Copy", Ico.Copy) { onDismiss(); onCopy() }
     if (fetchable > 0) SheetItem(if (fetchable == 1) "Download" else "Download $fetchable", Ico.ArrowDown, hint = "From the Wi-Fi Lounge to this phone") { onDismiss(); onFetch() }
     if (saveable > 0) SheetItem(if (saveable == 1) "Save" else "Save all", Ico.Save, hint = "Photos and videos to Gallery, files to Downloads") { onDismiss(); onSave() }
-    if (count == 1 && onRemoveForEveryone != null) SheetItem("Remove for everyone", Ico.Trash, danger = true) { onDismiss(); onRemoveForEveryone() }
-    if (canRemove) SheetItem(if (self) "Delete" else if (forMe) "Delete for me" else "Remove for everyone", Ico.Trash, danger = true) { onDismiss(); onRemove() }
+    if (count == 1 && onStopSharing != null) SheetItem("Stop sharing", Ico.Trash, danger = true) { onDismiss(); onStopSharing() }
+    if (canRemove) SheetItem("Delete", Ico.Trash, danger = true) { onDismiss(); onRemove() }
 }
 
 /** The + menu: what can be attached. */

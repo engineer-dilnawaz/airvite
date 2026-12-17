@@ -14,6 +14,7 @@ import {
   isPairChat,
   isPairedChat,
   MINE_CHAT_ID,
+  DELETE_FOR_EVERYONE_MS,
   pairChatId,
   previewKind,
   privateChatId,
@@ -424,7 +425,7 @@ function reducer(state: State, action: Action): State {
       const changed = new Map(e.messages.map((m) => [m.id, m]));
       return { ...state, messages: state.messages.map((m) => changed.get(m.id) ?? m) };
     }
-    // Deleted for this device only (the Lounge): it simply leaves this chat.
+    // Deleted for this device only: it simply leaves this chat.
     case "message:hidden":
       return { ...state, messages: state.messages.filter((m) => m.id !== e.messageId) };
     case "message:deleted": {
@@ -1458,14 +1459,17 @@ function LanDropPage() {
     }
   }
 
-  async function removeMessage(message: Message) {
+  /** Deletes a message for everyone (the Lounge's own route there), or with `forMe` from this device alone. */
+  async function removeMessage(message: Message, forMe: boolean) {
     const upload = uploadsRef.current.get(message.id);
     if (upload) {
       upload.stopped = true;
       upload.xhr?.abort();
     }
     try {
-      await api(routes.message(message.id), "DELETE");
+      if (forMe) await api(`${routes.message(message.id)}?for=me`, "DELETE");
+      else if (message.chatId === GROUP_CHAT_ID) await api(routes.loungeDelete(message.id), "POST");
+      else await api(routes.message(message.id), "DELETE");
     } catch (err) {
       dispatch({ type: "notice", notice: `Couldn't remove: ${(err as Error).message}` });
     }
@@ -1802,11 +1806,17 @@ function LanDropPage() {
   // ---------- Picking several messages ----------
 
   const picked = selection && activeChat?.id === selection.chatId ? chatMessages.filter((m) => selection.ids.includes(m.id)) : [];
-  // In the Lounge anyone deletes anything, for themselves only; elsewhere a sender removes their own for everyone.
-  // The chat with yourself is on this device alone, so there it's a plain delete.
-  const canRemoveMessage = (m: Message) => m.senderId === selfId || m.chatId === GROUP_CHAT_ID;
+  // Anything can be deleted for you. Your own, sent within DELETE_FOR_EVERYONE_MS, also for everyone, except with a
+  // phone a laptop relays for you: that laptop doesn't pass deletes on. The chat with yourself is on this device
+  // alone, so there it's a plain delete.
+  const relayedChat = (chatId: string) => {
+    const members = chatMembers(chatId);
+    return Array.isArray(members) && members.some((id) => state.devices[id]?.relayedBy);
+  };
+  const canDeleteForEveryone = (m: Message) =>
+    m.senderId === selfId && !m.deleted && Date.now() - m.createdAt <= DELETE_FOR_EVERYONE_MS && !relayedChat(m.chatId);
   const removingFromSelf = picked.length > 0 && picked.every((m) => m.chatId === MINE_CHAT_ID);
-  const removingForMe = picked.length > 0 && picked.every((m) => m.chatId === GROUP_CHAT_ID);
+  const removingForEveryone = !removingFromSelf && picked.length > 0 && picked.every(canDeleteForEveryone);
   /** Only files the host holds can be copied to another chat; live or still-uploading ones aren't there to copy. */
   const canForwardMessage = (m: Message) => !m.attachment || m.attachment.status === "ready";
   const canSaveMessage = (m: Message) => !!m.attachment && isAvailable(m.attachment);
@@ -1893,11 +1903,9 @@ function LanDropPage() {
         : []),
       // Your own Wi-Fi Lounge file, not removed yet: no other LANDrop can fetch it from now on, and theirs say Removed.
       ...(pickedOne && !pickedAlbum && pickedOne.senderId === selfId && pickedOne.attachment?.expiresAt && !pickedOne.attachment.stopped
-        ? [{ label: "Remove for everyone", icon: <TrashIcon />, danger: true, onSelect: () => setUnsharing(pickedOne.id) }]
+        ? [{ label: "Stop sharing", icon: <TrashIcon />, danger: true, onSelect: () => setUnsharing(pickedOne.id) }]
         : []),
-      ...(picked.length > 0 && picked.every(canRemoveMessage)
-        ? [{ label: removingFromSelf ? "Delete" : removingForMe ? "Delete for me" : "Remove for everyone", icon: <TrashIcon />, danger: true, onSelect: () => setConfirmingRemove(true) }]
-        : []),
+      ...(picked.length > 0 ? [{ label: "Delete", icon: <TrashIcon />, danger: true, onSelect: () => setConfirmingRemove(true) }] : []),
     ],
   };
   /**
@@ -2015,11 +2023,12 @@ function LanDropPage() {
     });
   }
 
-  async function removePicked() {
+  async function removePicked(forMe: boolean) {
     setConfirmingRemove(false);
     const removing = picked;
     setSelection(undefined);
-    for (const m of removing) await removeMessage(m);
+    // The chat with yourself has no one else: its plain delete is the everyone route.
+    for (const m of removing) await removeMessage(m, forMe && m.chatId !== MINE_CHAT_ID);
   }
 
   const isFileDrag = (e: React.DragEvent) => e.dataTransfer.types.includes("Files");
@@ -2922,14 +2931,22 @@ function LanDropPage() {
         {unsharing && (
           <ConfirmUnshareSheet
             onConfirm={() => {
-              void api(routes.loungeStop(unsharing), "POST").catch((err: Error) => dispatch({ type: "notice", notice: `Couldn't remove it: ${err.message}` }));
+              void api(routes.loungeStop(unsharing), "POST").catch((err: Error) => dispatch({ type: "notice", notice: `Couldn't stop sharing it: ${err.message}` }));
               setUnsharing(undefined);
               setSelection(undefined);
             }}
             onClose={() => setUnsharing(undefined)}
           />
         )}
-        {confirmingRemove && picked.length > 0 && <ConfirmRemoveSheet count={picked.length} forMe={removingForMe} self={removingFromSelf} onConfirm={() => void removePicked()} onClose={() => setConfirmingRemove(false)} />}
+        {confirmingRemove && picked.length > 0 && (
+          <ConfirmRemoveSheet
+            count={picked.length}
+            self={removingFromSelf}
+            onForEveryone={removingForEveryone ? () => void removePicked(false) : undefined}
+            onForMe={() => void removePicked(true)}
+            onClose={() => setConfirmingRemove(false)}
+          />
+        )}
         {infoMessage && (
           <MessageInfoSheet
             message={infoMessage}

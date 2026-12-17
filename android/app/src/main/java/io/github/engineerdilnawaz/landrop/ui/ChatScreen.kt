@@ -120,6 +120,7 @@ import io.github.engineerdilnawaz.landrop.BuildConfig
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.gestures.detectTapGestures
+import io.github.engineerdilnawaz.landrop.core.DELETE_FOR_EVERYONE_MS
 import io.github.engineerdilnawaz.landrop.core.LOUNGE_CHAT_ID
 import io.github.engineerdilnawaz.landrop.core.MINE_CHAT_ID
 import io.github.engineerdilnawaz.landrop.core.MAX_TEXT_LENGTH
@@ -1095,11 +1096,8 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
             count = chosen.size,
             // From the header, Copy and Forward are already up there; a swipe's sheet has everything.
             full = swiped != null,
-            // In the Lounge anyone may delete anything, for themselves alone; elsewhere only your own go, for both.
-            // With a guest too, for now: their laptop doesn't pass deletes on yet.
-            canRemove = chosen.isNotEmpty() && (lounge || relayed || chosen.all { it.senderId == "self" }),
-            forMe = lounge || relayed,
-            self = mine,
+            // Anything can be deleted for you; its sheet also offers for everyone when they all qualify (forEveryone).
+            canRemove = chosen.isNotEmpty(),
             hasText = chosen.any { !it.text.isNullOrEmpty() },
             saveable = toGallery.size + toDownloads.size,
             onSave = { done(); scope.launch { saveMediaToGallery(context, toaster, toGallery, toDownloads) } },
@@ -1107,7 +1105,7 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
             onFetch = { done(); toFetch.forEach(node.lounge::want); toaster.show(if (toFetch.size == 1) "Downloading" else "Downloading ${toFetch.size} files") },
             canEdit = chosen.size == 1 && chosen[0].let { it.senderId == "self" && !it.text.isNullOrEmpty() && it.attachment == null && !it.deleted } && !unpaired && !relayed,
             onEdit = { done(); calm(); replyTo = null; editing = chosen.firstOrNull(); draft = editing?.text.orEmpty() },
-            onRemoveForEveryone = chosen.singleOrNull()?.takeIf { lounge && it.senderId == "self" && it.attachment?.expiresAt != null && !it.attachment.stopped }
+            onStopSharing = chosen.singleOrNull()?.takeIf { lounge && it.senderId == "self" && it.attachment?.expiresAt != null && !it.attachment.stopped }
                 ?.let { m -> { done(); unsharing = m.id } },
             onShareAgain = chosen.singleOrNull()?.takeIf { lounge && it.senderId == "self" && it.attachment?.expiresAt != null && it.attachment.ready && it.attachment.ended }
                 ?.let { m -> { done(); node.lounge.shareAgain(m.id) } },
@@ -1207,14 +1205,14 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
     }
     folder?.let { f -> FolderBrowser(f.uri!!, f.name) { folder = null } }
     audio?.let { (m, a) -> CompositionLocalProvider(LocalPlayer provides player) { AudioScreen(m, a) { audio = null } } }
-    // Removing your own Lounge file stops sharing it: the others' cards say Removed. A copy someone already fetched stays theirs.
+    // Stopping sharing your own Lounge file: the others' cards say Removed. A copy someone already fetched stays theirs.
     unsharing?.let { id ->
         Sheet(
-            onDismiss = { unsharing = null }, title = "Remove for everyone?",
+            onDismiss = { unsharing = null }, title = "Stop sharing?",
             subtitle = "It shows as Removed on every LANDrop on this Wi-Fi. Anyone who already downloaded it keeps their copy.",
         ) {
             Column(Modifier.padding(horizontal = 24.dp, vertical = 12.dp)) {
-                BigButton("Remove", danger = true) { unsharing = null; node.lounge.stopSharing(id) }
+                BigButton("Stop sharing", danger = true) { unsharing = null; node.lounge.stopSharing(id) }
                 Spacer(Modifier.height(10.dp))
                 BigButton("Cancel", secondary = true) { unsharing = null }
             }
@@ -1229,27 +1227,41 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
             "Unpair $name?", "Neither of you can send anything more until you pair again. This chat's history stays on both.", "Unpair",
             onDismiss = { ask = null },
         ) { node.paired.unpair(deviceId) }
-        Ask.Remove -> ChatConfirmSheet(
-            when {
-                mine && target.size == 1 -> "Delete this message?"
-                mine -> "Delete ${target.size} messages?"
-                (lounge || relayed) && target.size == 1 -> "Delete this message for you?"
-                lounge || relayed -> "Delete ${target.size} messages for you?"
-                target.size == 1 -> "Remove this message for everyone?"
-                else -> "Remove ${target.size} messages for everyone?"
-            },
-            if (mine) "It's gone from this phone. This can't be undone."
-            else if (lounge) "The Lounge belongs to everyone on the Wi-Fi: they keep their copy. This can't be undone."
-            else if (relayed) "$name keeps their copy. This can't be undone."
-            else "They disappear from every device in this chat. This can't be undone.",
-            if (lounge || mine || relayed) "Delete" else "Remove",
-            onDismiss = { ask = null },
-        ) {
+        Ask.Remove -> {
+            // Your own, sent within DELETE_FOR_EVERYONE_MS, can also go for everyone; never with a guest (their laptop
+            // doesn't pass deletes on) nor once unpaired. The chat with yourself is on this phone alone: a plain delete.
+            val now = System.currentTimeMillis()
             val ids = folded.expand(target)
-            if (lounge) node.lounge.forget(ids)
-            else if (relayed) node.scope.launch { ids.forEach(node.store::forgetMessage) }
-            else for (id in ids) node.paired.deleteForBoth(id)
-            done()
+            val chosen = stored.filter { it.id in ids }
+            val forEveryone = !mine && !relayed && !unpaired && chosen.isNotEmpty() &&
+                chosen.all { it.senderId == "self" && !it.deleted && now - it.createdAt <= DELETE_FOR_EVERYONE_MS }
+            val close = { ask = null; done() }
+            Sheet(
+                onDismiss = { ask = null }, title = if (target.size == 1) "Delete message?" else "Delete ${target.size} messages?",
+                subtitle = when {
+                    mine -> "It's gone from this phone."
+                    forEveryone -> "For everyone, it disappears from every device in this chat. For you, only from this phone."
+                    else -> "It's gone from this phone; the others keep their copy."
+                } + " This can't be undone.",
+            ) {
+                Column(Modifier.padding(horizontal = 24.dp, vertical = 12.dp)) {
+                    if (forEveryone) {
+                        BigButton("Delete for everyone", danger = true) {
+                            close()
+                            if (lounge) ids.forEach(node.lounge::deleteForEveryone) else for (id in ids) node.paired.deleteForBoth(id)
+                        }
+                        Spacer(Modifier.height(10.dp))
+                    }
+                    BigButton(if (mine) "Delete" else "Delete for me", danger = !forEveryone, secondary = forEveryone) {
+                        close()
+                        if (mine) for (id in ids) node.paired.deleteForBoth(id)
+                        else if (lounge) node.lounge.forget(ids)
+                        else node.scope.launch { ids.forEach(node.store::forgetForMe) }
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    BigButton("Cancel", secondary = true) { ask = null }
+                }
+            }
         }
         null -> {}
     }
