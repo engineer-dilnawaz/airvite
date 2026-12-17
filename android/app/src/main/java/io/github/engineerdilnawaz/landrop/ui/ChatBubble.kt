@@ -275,6 +275,8 @@ fun ChatBubble(
     sender: String? = null,
     /** Whether this phone's own carry ticks: in the Lounge, where nobody answers for the others, they don't. */
     ticks: Boolean = true,
+    /** Only to look at (Deleted for me): no swipe to reply or for its actions, and a photo or video shown whole. */
+    browse: Boolean = false,
 ) {
     val mine = m.senderId == "self"
     var choose by remember { mutableStateOf(false) }
@@ -321,8 +323,8 @@ fun ChatBubble(
                     onLongClick = { haptics.performHapticFeedback(HapticFeedbackType.LongPress); onPick() },
                 )
                 .padding(vertical = 2.dp)
-                .pointerInput(picking) {
-                    if (picking) return@pointerInput
+                .pointerInput(picking, browse) {
+                    if (picking || browse) return@pointerInput
                     detectHorizontalDragGestures(
                         onDragEnd = {
                             if (swipe.value >= trigger) onReply() else if (swipe.value <= -trigger) onActions()
@@ -413,7 +415,7 @@ fun ChatBubble(
                         }
                         if (attach != null) {
                             Box {
-                                AttachView(m.id, attach, mine, ink, m.senderName, onOpen, onSoon)
+                                AttachView(m.id, attach, mine, ink, m.senderName, onOpen, onSoon, whole = browse)
                                 // A picture with no words: its time sits over its corner, light on a dark wash.
                                 if (media && text.isEmpty()) Box(
                                     Modifier.align(Alignment.BottomEnd).padding(8.dp).clip(Pill).background(Color.Black.copy(alpha = 0.45f))

@@ -41,7 +41,8 @@ import kotlinx.coroutines.launch
 /**
  * A chat's messages deleted for me, kept a while on this phone only, drawn as the chat draws them (its wallpaper, its
  * bar, albums as grids). As in the chat, a tap opens (a photo full screen, a video or voice note plays, a file in its
- * viewer) and a hold picks; Restore puts the picked back where they were. Only to look at: no copy, save or share here.
+ * viewer) and a hold picks, as does a tap once Restore in the bar starts picking; Restore then puts the picked back where
+ * they were. Only to look at: no swipe, copy, save or share here, and pictures show whole.
  */
 @Composable
 fun TrashScreen(node: Node, chatId: String, go: Go) {
@@ -57,8 +58,12 @@ fun TrashScreen(node: Node, chatId: String, go: Go) {
     }
     val folded = remember(trashed) { fold(trashed) { attachOf(it, node.store::trashFile, null, false) } }
     var picked by remember { mutableStateOf(emptySet<String>()) }
+    // Picking stays on, even with nothing picked, until ✕, back or Restore.
+    var picking by remember { mutableStateOf(false) }
     val many = chatId == LOUNGE_CHAT_ID || isGroupId(chatId)
-    fun toggle(id: String) { picked = if (id in picked) picked - id else picked + id }
+    fun toggle(id: String) { picking = true; picked = if (id in picked) picked - id else picked + id }
+    fun stopPicking() { picking = false; picked = emptySet() }
+    androidx.activity.compose.BackHandler(picking) { stopPicking() }
     val context = androidx.compose.ui.platform.LocalContext.current
     val player = remember { Player(context.applicationContext) }
     androidx.compose.runtime.DisposableEffect(player) { onDispose { player.stop() } }
@@ -92,7 +97,7 @@ fun TrashScreen(node: Node, chatId: String, go: Go) {
                 Modifier.fillMaxWidth().background(colors.panel).statusBarsPadding().height(64.dp).padding(horizontal = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                if (picked.isEmpty()) {
+                if (!picking) {
                     IconButton(onClick = { go.back() }) { Icon(Ico.Back, "Back", tint = colors.foreground) }
                     Column(Modifier.weight(1f).padding(start = 8.dp)) {
                         Text("Deleted for me", fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = colors.foreground, maxLines = 1)
@@ -101,12 +106,18 @@ fun TrashScreen(node: Node, chatId: String, go: Go) {
                             fontSize = 13.sp, color = colors.muted, maxLines = 1, overflow = TextOverflow.Ellipsis,
                         )
                     }
+                    if (folded.messages.isNotEmpty()) TextAction("Restore", Modifier.padding(end = 8.dp)) { picking = true }
                 } else {
-                    IconButton(onClick = { picked = emptySet() }) { Icon(Ico.Close, "Cancel selection", tint = colors.foreground) }
-                    Text("${picked.size} selected", Modifier.weight(1f).padding(start = 8.dp), fontSize = 17.sp, fontWeight = FontWeight.Medium, color = colors.foreground)
-                    TextAction("Restore", Modifier.padding(end = 8.dp)) {
+                    IconButton(onClick = { stopPicking() }) { Icon(Ico.Close, "Cancel selection", tint = colors.foreground) }
+                    Text(
+                        if (picked.isEmpty()) "Pick to restore" else "${picked.size} selected",
+                        Modifier.weight(1f).padding(start = 8.dp), fontSize = 17.sp, fontWeight = FontWeight.Medium, color = colors.foreground,
+                    )
+                    // Nothing picked yet: Restore waits, dimmed.
+                    TextAction("Restore", Modifier.padding(end = 8.dp), color = if (picked.isEmpty()) colors.muted else colors.chipOnInk) {
+                        if (picked.isEmpty()) return@TextAction
                         val ids = folded.expand(picked)
-                        picked = emptySet()
+                        stopPicking()
                         node.scope.launch {
                             ids.forEach(node.store::restore)
                             toaster.show(if (ids.size == 1) "Message restored" else "${ids.size} messages restored")
@@ -130,7 +141,7 @@ fun TrashScreen(node: Node, chatId: String, go: Go) {
             ) {
                 item(key = "how") {
                     Text(
-                        "Hold a message to pick it, then Restore.",
+                        "Tap Restore, or hold a message, to pick what to put back.",
                         Modifier.fillMaxWidth().padding(vertical = 8.dp), color = colors.muted, fontSize = 13.sp, textAlign = TextAlign.Center,
                     )
                 }
@@ -146,11 +157,11 @@ fun TrashScreen(node: Node, chatId: String, go: Go) {
                         if (m.deleted) Box(
                             Modifier.fillMaxWidth().combinedClickable(
                                 interactionSource = null, indication = null,
-                                onClick = { if (picked.isNotEmpty()) toggle(m.id) }, onLongClick = { toggle(m.id) },
+                                onClick = { if (picking) toggle(m.id) }, onLongClick = { toggle(m.id) },
                             ),
                         ) {
                             DeletedBubble(m, true, if (m.id in picked) colors.accent.copy(alpha = 0.15f) else androidx.compose.ui.graphics.Color.Transparent, face)
-                            if (picked.isNotEmpty()) Box(Modifier.matchParentSize().padding(top = 8.dp)) {
+                            if (picking) Box(Modifier.matchParentSize().padding(top = 8.dp)) {
                                 PickMark(m.id in picked, Modifier.align(if (m.senderId == "self") Alignment.CenterStart else Alignment.CenterEnd).padding(horizontal = 16.dp))
                             }
                         } else ChatBubble(
@@ -160,7 +171,7 @@ fun TrashScreen(node: Node, chatId: String, go: Go) {
                             last = true,
                             pinned = false,
                             picked = m.id in picked,
-                            picking = picked.isNotEmpty(),
+                            picking = picking,
                             highlighted = false,
                             query = "",
                             animate = false,
@@ -174,6 +185,7 @@ fun TrashScreen(node: Node, chatId: String, go: Go) {
                             sender = if (many && m.senderId != "self") m.senderName else null,
                             // As in the chat: in the Lounge nobody answers for the others, so no ticks.
                             ticks = chatId != LOUNGE_CHAT_ID,
+                            browse = true,
                         )
                     }
                 }

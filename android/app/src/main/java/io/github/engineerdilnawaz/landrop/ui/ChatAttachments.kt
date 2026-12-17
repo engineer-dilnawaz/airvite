@@ -137,12 +137,14 @@ val Attach.media get() = this is Attach.Photo || this is Attach.Video || this is
 
 /** The attachment itself, inside its bubble. `ink` is the bubble's text colour, `name` who sent it. */
 @Composable
-fun AttachView(id: String, a: Attach, mine: Boolean, ink: Color, name: String, onOpen: () -> Unit, onSoon: (String) -> Unit) {
+fun AttachView(id: String, a: Attach, mine: Boolean, ink: Color, name: String, onOpen: () -> Unit, onSoon: (String) -> Unit, whole: Boolean = false) {
+    // `whole`: a tall photo or video at its own shape, not cut to the chat's.
+    val tallest = if (whole) 0f else 0.8f
     when (a) {
-        is Attach.Photo -> Picture(a.seed, a.ratio, Modifier.bubbleTap(onClick = onOpen), uri = a.uri, gif = a.gif) {
+        is Attach.Photo -> Picture(a.seed, a.ratio, Modifier.bubbleTap(onClick = onOpen), tallest = tallest, uri = a.uri, gif = a.gif) {
             if (a.gif) Badge("GIF", Modifier.align(Alignment.TopStart).padding(8.dp))
         }
-        is Attach.Video -> Picture(a.seed, a.ratio, Modifier.bubbleTap(onClick = onOpen), uri = a.uri) {
+        is Attach.Video -> Picture(a.seed, a.ratio, Modifier.bubbleTap(onClick = onOpen), tallest = tallest, uri = a.uri) {
             Box(Modifier.align(Alignment.Center).size(54.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.45f)), contentAlignment = Alignment.Center) {
                 PlayMark(playing = false, Color.White, 22.dp)
             }
