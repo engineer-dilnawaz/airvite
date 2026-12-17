@@ -36,7 +36,7 @@ export const RELEASES: { version: string; required?: boolean; features: Feature[
       },
       {
         title: "Fixes",
-        description: "A Mac no longer shows \"LANDrop hit a problem\" when it changes network or joins a hotspot. Copying from Shared shows in Copied here. On the phone, the chat menu no longer has Close chat (the back arrow does the same).",
+        description: "A Mac no longer shows \"LANDrop hit a problem\" when it changes network or joins a hotspot. Copying from Shared shows in Copied here. On the phone, the chat menu no longer has Close chat (the back arrow does the same). The phone's QR scanner shows the camera and reads codes again on phones where it stayed black. A group says plainly when a member, such as a laptop, can't join groups yet.",
         tryIt: "Join a hotspot from the Mac with LANDrop open.",
       },
     ],
