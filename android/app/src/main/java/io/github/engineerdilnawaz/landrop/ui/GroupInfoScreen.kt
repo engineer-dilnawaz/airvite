@@ -135,7 +135,7 @@ fun GroupInfoScreen(node: Node, groupId: String, onFiles: () -> Unit, onOpenChat
 
 /** A member: face, name and how they're doing; a tap opens your own chat with them, when there is one. */
 @Composable
-private fun MemberRow(name: String, seed: String, deviceId: String, status: String, onClick: (() -> Unit)?, selfAvatar: Node? = null) {
+fun MemberRow(name: String, seed: String, deviceId: String, status: String, onClick: (() -> Unit)?, selfAvatar: Node? = null) {
     Row(
         Modifier.fillMaxWidth().then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier).padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,

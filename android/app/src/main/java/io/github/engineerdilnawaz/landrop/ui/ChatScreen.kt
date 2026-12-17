@@ -182,6 +182,12 @@ private fun lines(newestFirst: List<Message>, allLoaded: Boolean, events: List<i
     if (allLoaded) add(Line.Scope)
 }
 
+/** How long "X joined" stays under the Lounge's header. */
+private const val JOINED_SHOWN_MS = 4_000L
+
+/** A Lounge file no longer shared and never fetched here: what Hide expired files leaves out. */
+private fun expiredElsewhere(m: Message) = m.attachment?.let { it.holder != null && it.ended && !it.ready } == true
+
 /** What a confirm sheet is asking. */
 private enum class Ask { Clear, Unpair, Remove }
 
@@ -222,6 +228,8 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
     // appears already at its newest message instead of scrolling there. A bigger page keeps the one before on screen.
     var limit by rememberSaveable(chatId) { mutableIntStateOf(PAGE) }
     var page by remember(chatId) { mutableStateOf<List<Message>?>(null) }
+    // The Lounge's Hide expired files (its info's setting), read with the page so nothing shows and then goes.
+    var hideExpired by remember(chatId) { mutableStateOf(false) }
     val version by node.store.changes.collectAsStateWithLifecycle()
     // The Lounge across Wi-Fis: one chip per Wi-Fi it has messages from (the one this phone is on marked), All first.
     // The pick is remembered; read with the page, so the chat never opens on All and then jumps to the pick.
@@ -235,11 +243,12 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
     LaunchedEffect(chatId, version, limit) {
         page = withContext(Dispatchers.IO) {
             val network = if (lounge) loungeFilter(node.store.setting("lounge_network"), node.store.loungeNetworks()) else null
+            hideExpired = lounge && node.store.switch("lounge_hide_expired", false)
             node.store.newestMessages(chatId, limit, network)
         }
     }
-    val stored = page.orEmpty()
-    val allLoaded = page != null && stored.size < limit
+    val stored = remember(page, hideExpired) { page.orEmpty().let { p -> if (hideExpired) p.filterNot(::expiredElsewhere) else p } }
+    val allLoaded = page != null && page.orEmpty().size < limit
     val theyRead = query(node, 0L, chatId) { if (inGroup) node.paired.groupReadUpTo(chatId) else node.store.readUpTo(chatId, deviceId) }
     val pinnedChats = query(node, emptyList()) { node.store.list("pinned_chats") }
     val pinnedIds = query(node, emptyList(), chatId) { node.store.list("pinned_messages:$chatId") }
@@ -441,7 +450,7 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
     // Near the oldest loaded message, the next page is read before you reach it, so scrolling back never hits an end.
     LaunchedEffect(list, page, ready) {
         snapshotFlow { list.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0 }
-            .collect { last -> if (ready && !allLoaded && last >= rows.size - PAGE / 4) limit = stored.size + PAGE }
+            .collect { last -> if (ready && !allLoaded && last >= rows.size - PAGE / 4) limit = page.orEmpty().size + PAGE }
     }
     // Search reads the whole chat in the database, not just what's loaded.
     val found = query(node, emptyList<Pair<String, Long>>(), chatId, search) {
@@ -591,6 +600,18 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
         person = null
         scope.launch { try { node.pairing.start(who.id) } catch (e: PeerError) { toaster.show(e.message, alert = true) } }
     }) { person = null } }
+    // Who came into the Lounge while it's open, each said under the header for a few seconds, one at a time. Those here
+    // already when it opened aren't news; the Lounge leaves out reconnects and this phone itself.
+    val joining = remember(chatId) { mutableStateListOf<io.github.engineerdilnawaz.landrop.core.Seen>() }
+    LaunchedEffect(chatId) {
+        if (lounge) node.lounge.joined.collect { who -> if (joining.none { it.id == who.id }) joining.add(who) }
+    }
+    val showing = joining.firstOrNull()
+    LaunchedEffect(showing) {
+        if (showing == null) return@LaunchedEffect
+        delay(JOINED_SHOWN_MS)
+        joining.remove(showing)
+    }
     val openWhenHere = remember { mutableStateListOf<String>() }
     fun openAttachment(m: Message, a: Attach) {
         // A Lounge video whose sender is here plays straight from them; anything else on its sender's LANDrop is
@@ -721,14 +742,20 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
                     },
                     typing = !many && chatId in typing,
                     onBack = { calm(); go.back() },
-                    onTitle = { calm(); if (inGroup) groupInfo = true else if (!lounge) go.files(chatId) },
+                    onTitle = { calm(); if (inGroup) groupInfo = true else go.files(chatId) },
                     onSearch = { searching = true },
                     onMore = { calm(); menu = true },
                 )
             }
 
-            // Under the header, one at a time: the history on its way, the pinned message.
+            // Under the header, one at a time: who just came into the Lounge, the history on its way, the pinned message.
             val notices = buildList {
+                joining.firstOrNull()?.let { who ->
+                    val named = who.name.ifBlank { "Someone" }
+                    add(Notice(key = "joined:${who.id}", icon = Ico.People, title = LOUNGE_NAME, body = "$named joined") {
+                        calm(); joining.remove(who); openMentioned(Mentionable(who.id, named))
+                    })
+                }
                 // The last way left, offered only when every other has failed: never reached on this Wi-Fi, and not
                 // being tried now. Scanning its code finds it, and it finds this phone from there.
                 val lost = offline[deviceId]?.let { !it.connecting && it.why == io.github.engineerdilnawaz.landrop.core.AwayReason.Elsewhere } == true

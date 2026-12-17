@@ -54,12 +54,17 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.engineerdilnawaz.landrop.core.Node
 import io.github.engineerdilnawaz.landrop.core.MINE_CHAT_ID
+import io.github.engineerdilnawaz.landrop.core.LOUNGE_CHAT_ID
+import io.github.engineerdilnawaz.landrop.core.LOUNGE_NAME
+import io.github.engineerdilnawaz.landrop.core.ChatCounts
+import io.github.engineerdilnawaz.landrop.core.PeerError
 import io.github.engineerdilnawaz.landrop.core.isGroupId
 import kotlinx.coroutines.launch
 
 /**
  * Who a chat is with, opened from its name: their face and whether they're here, a few quick actions, the photos,
  * files and links sent in it (each opening in its viewer), how the chat stays private, then clearing and unpairing.
+ * The Wi-Fi Lounge's: who's in it now, what it holds here, and its own settings.
  */
 @Composable
 fun ChatFilesScreen(node: Node, chatId: String, go: Go) {
@@ -79,7 +84,16 @@ fun ChatFilesScreen(node: Node, chatId: String, go: Go) {
     // A group: no one device behind it either, and no pairing of its own to end or history to ask for.
     val group = query(node, null as io.github.engineerdilnawaz.landrop.core.Group?, chatId) { if (isGroupId(chatId)) node.store.group(chatId) else null }
     val inGroup = isGroupId(chatId)
-    val name = if (mine) mineName(node) else if (inGroup) group?.name.orEmpty() else if (guestId != null) guest?.name ?: stored.lastOrNull { it.senderId == guestId }?.senderName ?: "Someone" else device?.name.orEmpty()
+    // The Wi-Fi Lounge: no one device behind it; its members are the LANDrops heard here now, and you.
+    val lounge = chatId == LOUNGE_CHAT_ID
+    val counts = query(node, null as ChatCounts?, chatId) { if (lounge) node.store.counts(chatId) else null }
+    val hideExpired = switchSetting(node, "lounge_hide_expired", false)
+    val people = remember(heard) { heard.values.sortedBy { it.name.lowercase() } }
+    var members by remember { mutableStateOf(false) }
+    var person by remember { mutableStateOf<Mentionable?>(null) }
+    val selfId = remember { node.store.identity.id }
+    val selfName = query(node, "You") { node.store.name() ?: "You" }
+    val name = if (lounge) LOUNGE_NAME else if (mine) mineName(node) else if (inGroup) group?.name.orEmpty() else if (guestId != null) guest?.name ?: stored.lastOrNull { it.senderId == guestId }?.senderName ?: "Someone" else device?.name.orEmpty()
     val unpaired = device?.unpaired == true
     val here = if (guestId != null) guest?.online == true else heard.containsKey(deviceId)
     val messages = stored
@@ -94,6 +108,7 @@ fun ChatFilesScreen(node: Node, chatId: String, go: Go) {
     }
 
     val status = when {
+        lounge -> "Everyone on this Wi-Fi"
         mine -> "Message yourself"
         inGroup -> "Group · ${group?.members?.size ?: 0} devices"
         guestId != null -> guest?.let { g -> (if (g.online) "Online" else "Last seen ${lastHere(g.lastSeen)}") + " · via ${g.laptop.name}" } ?: "In a browser"
@@ -125,11 +140,23 @@ fun ChatFilesScreen(node: Node, chatId: String, go: Go) {
             Spacer(Modifier.statusBarsPadding().height(64.dp))
             // You, them: the face, the name, whether they're here.
             Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                if (mine) SelfAvatar(node, 112.dp) else if (inGroup) GroupIconArt(group?.icon, Modifier.size(112.dp)) else OnlineAvatar(name, device?.face ?: deviceId, deviceId, here && !unpaired, 112.dp)
+                if (lounge) LoungeMark(112.dp) else if (mine) SelfAvatar(node, 112.dp) else if (inGroup) GroupIconArt(group?.icon, Modifier.size(112.dp)) else OnlineAvatar(name, device?.face ?: deviceId, deviceId, here && !unpaired, 112.dp)
                 Spacer(Modifier.height(16.dp))
                 Text(name, fontSize = 24.sp, fontWeight = FontWeight.Bold, color = colors.foreground, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 Spacer(Modifier.height(6.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                if (lounge) {
+                    val n = people.size + 1
+                    Text(
+                        "%,d %s".format(n, if (n == 1) "member" else "members"),
+                        Modifier.clip(Squircle(10.dp)).clickable { members = true }.padding(horizontal = 8.dp, vertical = 2.dp),
+                        fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = colors.link,
+                    )
+                    counts?.let { c ->
+                        val line = listOf(c.messages to "message", c.photos to "photo", c.videos to "video", c.files to "file")
+                            .filter { it.first > 0 }.joinToString(" · ") { (k, what) -> "%,d %s".format(k, if (k == 1) what else "${what}s") }
+                        if (line.isNotEmpty()) Text(line, Modifier.padding(top = 4.dp), fontSize = 13.5.sp, color = colors.muted, textAlign = TextAlign.Center)
+                    }
+                } else Row(verticalAlignment = Alignment.CenterVertically) {
                     if (here && !unpaired) { Pulse(10.dp); Spacer(Modifier.width(6.dp)) }
                     Text(
                         status,
@@ -228,6 +255,15 @@ fun ChatFilesScreen(node: Node, chatId: String, go: Go) {
                 }
             }
 
+            if (lounge) {
+                GroupLabel("Settings for this Lounge", Modifier.padding(top = 8.dp))
+                Column(Modifier.padding(horizontal = 16.dp).fillMaxWidth().clip(Squircle(24.dp)).background(colors.bar)) {
+                    SwitchRow(
+                        "Hide expired files", "Files no longer shared, and never downloaded here, leave the Lounge on this phone. Everyone else still sees them.", hideExpired,
+                    ) { on -> node.save { setSwitch("lounge_hide_expired", on) } }
+                }
+            }
+
             // The ones you can't take back, at the bottom, in red, each asking first.
             Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 24.dp).fillMaxWidth().clip(Squircle(24.dp)).background(colors.bar)) {
                 DangerRow(Ico.Trash, "Clear chat") { ask = "clear" }
@@ -243,7 +279,7 @@ fun ChatFilesScreen(node: Node, chatId: String, go: Go) {
         ) {
             IconButton(onClick = { go.back() }) { Icon(Ico.Back, "Back", tint = colors.foreground) }
             Row(Modifier.weight(1f).graphicsLayer { alpha = folded; translationY = (1f - folded) * 12f }, verticalAlignment = Alignment.CenterVertically) {
-                Avatar(name, device?.face ?: deviceId, 36.dp, deviceId = deviceId)
+                if (lounge) LoungeMark(36.dp) else Avatar(name, device?.face ?: deviceId, 36.dp, deviceId = deviceId)
                 Spacer(Modifier.width(12.dp))
                 Column {
                     Text(name, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = colors.foreground, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -270,7 +306,7 @@ fun ChatFilesScreen(node: Node, chatId: String, go: Go) {
             if (!pinned && pinnedChats.size >= 2) toaster.show("You can pin up to 2 chats. Unpin one first.", alert = true)
             else node.scope.launch { node.store.setList("pinned_chats", if (pinned) pinnedChats - chatId else pinnedChats + chatId) }
         }
-        if (!mine) {
+        if (!mine && !lounge) {
             if (guestId == null && !inGroup) SheetItem("Ask for message history", Ico.History, enabled = !unpaired) {
                 more = false; historyChoice = true
             }
@@ -278,8 +314,29 @@ fun ChatFilesScreen(node: Node, chatId: String, go: Go) {
         }
     }
 
+    // Who's in the Lounge now: you, then each LANDrop heard here. A tap opens your chat with one you're paired with,
+    // or who they are, to connect, as tapping their @name does.
+    if (members) Sheet({ members = false }, "In the Lounge now") {
+        MemberRow(selfName, selfId, selfId, "You", onClick = null, selfAvatar = node)
+        for (p in people) {
+            val who = Mentionable(p.id, p.name.ifBlank { "Someone" })
+            MemberRow(who.name, p.face ?: p.id, p.id, "On this Wi-Fi now", onClick = {
+                members = false
+                scope.launch {
+                    val pairedWith = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { runCatching { node.store.paired() }.getOrDefault(emptyList()) }.any { it.id == who.id && !it.unpaired }
+                    if (pairedWith) go.chat(io.github.engineerdilnawaz.landrop.core.pairChatId(who.id)) else person = who
+                }
+            })
+        }
+        Spacer(Modifier.height(12.dp))
+    }
+    person?.let { who -> PersonSheet(node, who, go, onConnect = {
+        person = null
+        scope.launch { try { node.pairing.start(who.id) } catch (e: PeerError) { toaster.show(e.message, alert = true) } }
+    }) { person = null } }
+
     when (ask) {
-        "clear" -> ChatConfirmSheet("Clear $name?", if (mine) "All messages so far are removed. This can't be undone." else "All messages so far are removed from this device. ${if (inGroup) "Everyone else in the group" else name} keeps theirs.", "Clear chat", onDismiss = { ask = null }) {
+        "clear" -> ChatConfirmSheet("Clear $name?", if (mine) "All messages so far are removed. This can't be undone." else "All messages so far are removed from this device. ${if (inGroup) "Everyone else in the group" else if (lounge) "Everyone else on the Wi-Fi" else name} keeps theirs.", "Clear chat", onDismiss = { ask = null }) {
             node.scope.launch { node.store.clearChat(chatId) }
         }
         "unpair" -> ChatConfirmSheet("Unpair $name?", "Neither of you can send anything more until you pair again. This chat's history stays on both.", "Unpair", onDismiss = { ask = null }) {

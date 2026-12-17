@@ -5,6 +5,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlin.coroutines.coroutineContext
@@ -44,6 +46,11 @@ private const val BATCH = 200
 private const val FOLLOW_AGAIN_MS = 5_000L
 private const val FOLLOW_AGAIN_MAX_MS = 120_000L
 private const val FOLLOW_LASTED_MS = 30_000L
+
+/** A LANDrop heard in the Lounge within this long isn't said to have joined again: a reconnect or Wi-Fi blip isn't news. */
+private const val JOINED_AGAIN_AFTER_MS = 30 * 60_000L
+/** Those heard this soon after the phone's LANDrop starts were already here, not joining. */
+private const val JOINED_SETTLE_MS = 10_000L
 
 /** How long a file shared in the Lounge stays offered unless its sender picks otherwise, and the longest, as on the laptops. */
 const val LOUNGE_FILE_DEFAULT_MS = 86_400_000L
@@ -405,8 +412,26 @@ class Lounge(
      */
     private val following = mutableMapOf<String, Pair<String, Job>>()
 
+    private val started = System.currentTimeMillis()
+    /** When each LANDrop was last heard here: still here now, or when it went. */
+    private val heardAt = mutableMapOf<String, Long>()
+    private var heardNow = emptySet<String>()
+    private val _joined = MutableSharedFlow<Seen>(extraBufferCapacity = 16)
+    /** A LANDrop that came into the Lounge, as it comes: only one not heard here in the last half hour, never this phone. */
+    val joined: SharedFlow<Seen> = _joined
+
     /** Follows every LANDrop heard now, drops those that have gone, and starts again where one has moved. */
     fun follow(heard: Map<String, Seen>) {
+        val at = System.currentTimeMillis()
+        val self = store.identity.id
+        for (id in heardNow - heard.keys) heardAt[id] = at
+        for ((id, seen) in heard) {
+            if (id == self || id in heardNow) continue
+            val last = heardAt[id]
+            if (at - started >= JOINED_SETTLE_MS && (last == null || at - last > JOINED_AGAIN_AFTER_MS)) _joined.tryEmit(seen)
+        }
+        for (id in heard.keys) heardAt[id] = at
+        heardNow = heard.keys.toSet()
         for ((id, at) in following.toList()) {
             if (heard[id]?.url == at.first) continue
             at.second.cancel()

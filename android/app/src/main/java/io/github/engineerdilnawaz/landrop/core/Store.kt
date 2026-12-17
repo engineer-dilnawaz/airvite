@@ -55,6 +55,9 @@ data class Message(
  * phone's own came from, to try again; `ratio` and `seconds` are worked out here, for drawing it, and never sent.
  * "removed" when it was removed from this phone to free up space: its name and type stay, its bytes are gone.
  */
+/** A chat's messages, and how many are photos, videos and other files. */
+data class ChatCounts(val messages: Int, val photos: Int, val videos: Int, val files: Int)
+
 data class Attachment(
     val name: String,
     val size: Long,
@@ -502,6 +505,17 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 14
     fun countSince(chatId: String, at: Long): Int =
         readableDatabase.rawQuery("SELECT COUNT(*) FROM messages WHERE chat_id = ? AND created_at >= ?", arrayOf(chatId, "$at"))
             .use { if (it.moveToFirst()) it.getInt(0) else 0 }
+
+    /** What a chat holds on this phone, for its info: messages, and how many of them are photos, videos and other files. */
+    fun counts(chatId: String): ChatCounts =
+        readableDatabase.rawQuery(
+            "SELECT COUNT(*), " +
+                "SUM(att_name IS NOT NULL AND COALESCE(att_status, '') != 'removed' AND att_mime LIKE 'image/%'), " +
+                "SUM(att_name IS NOT NULL AND COALESCE(att_status, '') != 'removed' AND att_mime LIKE 'video/%'), " +
+                "SUM(att_name IS NOT NULL AND COALESCE(att_status, '') != 'removed' AND COALESCE(att_mime, '') NOT LIKE 'image/%' AND COALESCE(att_mime, '') NOT LIKE 'video/%') " +
+                "FROM messages WHERE chat_id = ? AND deleted = 0",
+            arrayOf(chatId),
+        ).use { if (it.moveToFirst()) ChatCounts(it.getInt(0), it.getInt(1), it.getInt(2), it.getInt(3)) else ChatCounts(0, 0, 0, 0) }
 
     fun message(id: String): Message? =
         readableDatabase.rawQuery("SELECT $messageColumns FROM messages WHERE id = ?", arrayOf(id)).use { if (it.moveToFirst()) it.message() else null }
