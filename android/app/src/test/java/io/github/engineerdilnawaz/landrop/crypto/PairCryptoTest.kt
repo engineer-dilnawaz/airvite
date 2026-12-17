@@ -1,5 +1,9 @@
 package io.github.engineerdilnawaz.landrop.crypto
 
+import io.github.engineerdilnawaz.landrop.core.LOUNGE_BAD_SIGNATURE
+import io.github.engineerdilnawaz.landrop.core.LoungeMessage
+import io.github.engineerdilnawaz.landrop.core.loungeSigner
+import io.github.engineerdilnawaz.landrop.core.wire
 import io.github.engineerdilnawaz.landrop.crypto.PairCrypto as C
 import java.io.File
 import kotlinx.serialization.json.Json
@@ -102,5 +106,28 @@ class PairCryptoTest {
         assertTrue(runCatching { open(sealed + 0) }.isFailure)
         // Under another message's label, the pieces can't be passed off as that file.
         assertTrue(runCatching { C.openFile(key, "landrop-file:other", size, sealed.inputStream(), java.io.ByteArrayOutputStream()) }.isFailure)
+    }
+
+    /**
+     * A Lounge card's signature is checked by phones and laptops alike: both must build the very same bytes from a card,
+     * or one side would drop the other's messages as forged.
+     */
+    @Test
+    fun loungeCardsSignedByALaptopCheckHereAndTheirBytesMatch() {
+        val cards = v["loungeCards"]!!.jsonArray
+        val bytes = v["loungeBytes"]!!.jsonArray
+        cards.forEachIndexed { i, json ->
+            val card = wire.decodeFromJsonElement(LoungeMessage.serializer(), json)
+            assertEquals(bytes[i].jsonPrimitive.content, C.hex(C.loungeSignedBytes(card.signedFields())))
+            assertEquals(a.id, loungeSigner(card))
+            // Changed after signing, or passed off under another key: refused.
+            assertEquals(LOUNGE_BAD_SIGNATURE, loungeSigner(card.copy(senderId = b.id)))
+            assertEquals(LOUNGE_BAD_SIGNATURE, loungeSigner(card.copy(key = b.publicKey)))
+            assertEquals(LOUNGE_BAD_SIGNATURE, loungeSigner(card.copy(sig = null)))
+            // Signed here, it checks as this phone's, in the laptops' r‖s format.
+            val mine = card.copy(senderId = b.id).signedBy(b)
+            assertEquals(86, mine.sig!!.length)
+            assertEquals(b.id, loungeSigner(mine))
+        }
     }
 }

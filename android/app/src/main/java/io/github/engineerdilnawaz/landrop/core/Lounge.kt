@@ -10,6 +10,7 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlin.coroutines.coroutineContext
+import io.github.engineerdilnawaz.landrop.crypto.PairCrypto
 import kotlinx.serialization.Serializable
 import java.util.UUID
 
@@ -34,6 +35,11 @@ fun loungeFilter(saved: String?, networks: Collection<String>): String? = saved?
 
 /** How far back a LANDrop catches up on the Lounge when it finds another, as the laptops' LOUNGE_CATCH_UP_MS. */
 private const val CATCH_UP_MS = 7 * 86_400_000L
+
+/** How long after saying it a sender may still delete a Lounge message for everyone, as the laptops' DELETE_FOR_EVERYONE_MS. */
+const val DELETE_FOR_EVERYONE_MS = 2 * 24 * 60 * 60 * 1000L
+/** What a Lounge message deleted for everyone says on the wire, for LANDrops from before deleting for everyone. */
+const val LOUNGE_DELETED_TEXT = "This message was deleted"
 
 /** At most this many messages travel in one hand-over or catch-up, as the laptops cap them. */
 private const val BATCH = 200
@@ -83,7 +89,9 @@ fun validThumb(t: String?) = t?.takeIf { it.length <= MAX_THUMB_LENGTH && THUMB.
 
 /**
  * A Wi-Fi Lounge message as LANDrops pass it to one another: the laptops' LoungeMessageSchema. Words, or a file's
- * card. Not sealed or signed — anyone on the Wi-Fi can read the Lounge, and a sender's name is only what it says it is.
+ * card. Never sealed — anyone on the Wi-Fi can read the Lounge. Signed (`key`, `sig`) by LANDrops from 0.2.23 on, over
+ * [signedFields] (not the sender's name or a reply's quote): only its signer may change or delete it afterwards. A
+ * sender's name is still only what it says it is; an unsigned card is an older LANDrop's.
  */
 @Serializable
 data class LoungeMessage(
@@ -98,7 +106,55 @@ data class LoungeMessage(
     val file: LoungeFile? = null,
     /** Its sender stopped sharing the file: a LANDrop that hasn't fetched it yet won't. */
     val stopped: Boolean? = null,
-)
+    /** Its sender deleted it for everyone, at `editedAt`; `text` is then LOUNGE_DELETED_TEXT, for older LANDrops. */
+    val deleted: Boolean? = null,
+    /** The signer's public key (uncompressed P-256, base64url); its id is deviceIdOf(key). */
+    val key: String? = null,
+    /** ECDSA P-256 SHA-256 over [signedFields], r‖s, base64url. */
+    val sig: String? = null,
+) {
+    /** What the signature covers, in this order, exactly as the laptops' loungeSignedBytes. Numbers in decimal, true as "1". */
+    fun signedFields(): List<String?> = listOf(
+        "landrop-lounge-v1", id, senderId, createdAt.toString(), text,
+        file?.name, file?.size?.toString(), file?.mimeType, file?.sha256, file?.holder, file?.expiresAt?.toString(), file?.thumb,
+        replyTo?.id, editedAt?.toString(), if (stopped == true) "1" else null, if (deleted == true) "1" else null,
+    )
+
+    /** This card signed by `identity`, anything signed before replaced. */
+    fun signedBy(identity: PairCrypto.Identity): LoungeMessage =
+        copy(key = identity.publicKey, sig = PairCrypto.signLounge(identity, PairCrypto.loungeSignedBytes(signedFields())))
+}
+
+/** loungeSigner's answer for a card that's half signed or whose signature doesn't check. */
+const val LOUNGE_BAD_SIGNATURE = ""
+
+/** Who signed a Lounge card: their id; null when it isn't signed; LOUNGE_BAD_SIGNATURE when it's forged or half signed. */
+fun loungeSigner(m: LoungeMessage): String? {
+    if (m.key == null && m.sig == null) return null
+    val key = m.key ?: return LOUNGE_BAD_SIGNATURE
+    val sig = m.sig ?: return LOUNGE_BAD_SIGNATURE
+    if (!PairCrypto.loungeSignatureValid(key, PairCrypto.loungeSignedBytes(m.signedFields()), sig)) return LOUNGE_BAD_SIGNATURE
+    return PairCrypto.deviceIdOf(key)
+}
+
+/**
+ * Whether a Lounge card may be kept: the laptops' loungeCardAllowed (chat.ts), the same rule. `signer` is loungeSigner's
+ * answer; `kept` whether a copy is already here and `keptSigner` who signed it (null: nobody, an older LANDrop's);
+ * `senderSelfSigned` whether its sender already signed one of their own here with their own key.
+ * - A signature that doesn't check: refused.
+ * - Signed by a key that isn't the sender's, for a sender known here to sign for themselves: refused. A laptop signing
+ *   for its browser guests is allowed.
+ * - Already here and signed: any change or deletion only from that same signer.
+ * - Already here unsigned: changed as before (same senderId), never deleted for everyone.
+ * - Not here: kept; a deletion only when signed, and then remembered so the message can't turn up later.
+ */
+fun loungeCardAllowed(m: LoungeMessage, signer: String?, kept: Boolean, keptSigner: String?, senderSelfSigned: Boolean): Boolean {
+    if (signer == LOUNGE_BAD_SIGNATURE) return false
+    if (signer != null && signer != m.senderId && senderSelfSigned) return false
+    if (!kept) return m.deleted != true || signer != null
+    if (keptSigner != null) return signer == keptSigner
+    return m.deleted != true
+}
 
 /** Lounge messages said on the LANDrop sending them, or kept there (a catch-up answer). */
 @Serializable data class LoungeMessages(val messages: List<LoungeMessage>)
@@ -140,8 +196,9 @@ class Lounge(
             createdAt = System.currentTimeMillis(), text = words, replyTo = replyTo, delivered = true,
         )
         store.addMessage(message)
-        // This phone's own long-term id travels with it, so the others can tell its messages apart and refuse fakes.
-        hand(LoungeMessage(message.id, store.identity.id, message.senderName, message.createdAt, words, replyTo))
+        // This phone's own long-term id travels with it, signed by its key, so the others can tell its messages apart
+        // and refuse fakes, and only this phone can change or delete them.
+        hand(LoungeMessage(message.id, store.identity.id, message.senderName, message.createdAt, words, replyTo).signedBy(store.identity))
     }
 
     /** New words for one of this phone's own Lounge messages: here, then on every LANDrop heard on this Wi-Fi. */
@@ -151,7 +208,20 @@ class Lounge(
         if (words.isEmpty() || words == m.text) return@launch
         val at = System.currentTimeMillis()
         store.editMessage(m.id, words, at)
-        hand(LoungeMessage(m.id, store.identity.id, whoWrote(m), m.createdAt, words, m.replyTo, at))
+        hand(LoungeMessage(m.id, store.identity.id, whoWrote(m), m.createdAt, words, m.replyTo, at).signedBy(store.identity))
+    }
+
+    /**
+     * Deletes one of this phone's own Lounge messages for everyone: emptied here, its file gone, and a deletion signed by
+     * this phone handed to every LANDrop heard on this Wi-Fi, and to any that catches up later. No time limit here: the
+     * screen offers it for DELETE_FOR_EVERYONE_MS.
+     */
+    fun deleteForEveryone(messageId: String) = scope.launch {
+        val m = store.message(messageId)?.takeIf { it.chatId == LOUNGE_CHAT_ID && it.senderId == "self" && !it.deleted } ?: return@launch
+        val at = System.currentTimeMillis()
+        pulls.remove(m.id)?.cancel()
+        store.deleteMessage(m.id, at)
+        card(m.copy(text = null, replyTo = null, attachment = null, deleted = true, editedAt = at))?.let(::hand)
     }
 
     /** A reply's quote carries the name others see, never "You". */
@@ -172,16 +242,33 @@ class Lounge(
     fun receive(messages: List<LoungeMessage>) {
         for (m in messages.take(BATCH)) {
             if (m.senderId == store.identity.id || m.senderId.isEmpty() || m.senderId.length > 64) continue
-            if (m.file != null) { receiveFile(m, m.file); continue }
+            // Deleted here by this phone's person: it stays gone, whoever hands it over again.
+            if (store.loungeForgotten(m.id)) continue
+            val kept = store.message(m.id)
+            // An id taken outside the Lounge is never the Lounge's to change.
+            if (kept != null && kept.chatId != LOUNGE_CHAT_ID) continue
+            // Signed: kept only if the signature checks, and only its signer may change or delete it later.
+            val signer = loungeSigner(m)
+            if (!loungeCardAllowed(m, signer, kept != null, kept?.let { store.loungeSigned(it.id)?.first }, store.loungeSelfSigned(m.senderId))) continue
+            // A preview the laptops wouldn't take can't be passed on as signed: refused, as they refuse it.
+            if (signer != null && m.file?.thumb?.let { validThumb(it) == null } == true) continue
+            val signed = { id: String ->
+                // The card as signed goes on as it is. Its name (not signed) as kept here, and only true or nothing for
+                // the flags, as the laptops take them.
+                val card = m.copy(senderName = m.senderName.trim().take(64), stopped = m.stopped?.takeIf { it }, deleted = m.deleted?.takeIf { it })
+                if (signer != null) store.setLoungeSigned(id, signer, wire.encodeToString(LoungeMessage.serializer(), card))
+            }
+            if (m.deleted == true) { receiveDeleted(m, kept)?.let(signed); continue }
+            if (m.file != null) { if (receiveFile(m, m.file)) signed(m.id); continue }
             val text = m.text?.trim().orEmpty()
             val name = m.senderName.trim().take(64)
             if (text.isEmpty() || text.length > MAX_TEXT_LENGTH || name.isEmpty() || m.id.isEmpty() || m.id.length > 64) continue
             val editedAt = m.editedAt?.let { minOf(it, System.currentTimeMillis()) }
-            val kept = store.message(m.id)
             if (kept != null) {
                 // Already here: newer words from the same sender replace the old ones. Anyone else's say is ignored.
-                if (editedAt != null && kept.chatId == LOUNGE_CHAT_ID && kept.senderId == m.senderId && (kept.editedAt ?: 0) < editedAt) {
+                if (editedAt != null && !kept.deleted && kept.senderId == m.senderId && (kept.editedAt ?: 0) < editedAt) {
                     store.editMessage(kept.id, text, editedAt)
+                    signed(kept.id)
                 }
                 continue
             }
@@ -191,8 +278,31 @@ class Lounge(
                 createdAt = minOf(m.createdAt, System.currentTimeMillis()), text = text,
                 replyTo = m.replyTo, delivered = true, editedAt = editedAt,
             )
-            if (store.addMessage(message)) onMessage(message)
+            if (store.addMessage(message)) { signed(message.id); onMessage(message) }
         }
+    }
+
+    /**
+     * Its sender deleted it for everyone (allowed by loungeCardAllowed): emptied here, its file gone. One not here yet is
+     * kept as deleted, so it can't turn up later. The id of what changed, or null.
+     */
+    private fun receiveDeleted(m: LoungeMessage, kept: Message?): String? {
+        val now = System.currentTimeMillis()
+        val at = minOf(m.editedAt ?: now, now)
+        if (kept != null) {
+            if (kept.deleted || kept.senderId != m.senderId) return null
+            pulls.remove(kept.id)?.cancel()
+            moved(kept.id, null)
+            store.deleteMessage(kept.id, at)
+            return kept.id
+        }
+        val name = m.senderName.trim().take(64)
+        if (name.isEmpty() || m.id.isEmpty() || m.id.length > 64) return null
+        val gone = Message(
+            id = m.id, chatId = LOUNGE_CHAT_ID, senderId = m.senderId, senderName = name, createdAt = minOf(m.createdAt, now),
+            text = null, replyTo = null, delivered = true, deleted = true, editedAt = at,
+        )
+        return m.id.takeIf { store.addMessage(gone) }
     }
 
     /**
@@ -204,7 +314,8 @@ class Lounge(
         val from = maxOf(since, System.currentTimeMillis() - CATCH_UP_MS)
         val here = store.loungeNetwork()
         val messages = store.messages(LOUNGE_CHAT_ID)
-            .filter { it.createdAt > from && !it.deleted && it.network == here }
+            // Deleted ones too, as signed deletions (card), so a LANDrop that was away hears of them.
+            .filter { it.createdAt > from && it.network == here }
             .mapNotNull(::card)
             .filter { files || it.file == null }
             .takeLast(BATCH)
@@ -216,16 +327,25 @@ class Lounge(
      * naming this phone as where to fetch it). Null when it can't go (yet).
      */
     private fun card(m: Message): LoungeMessage? {
-        val sender = if (m.senderId == "self") store.identity.id else m.senderId
-        val a = m.attachment
-        if (a == null) return m.text?.takeIf { it.isNotEmpty() }?.let { LoungeMessage(m.id, sender, whoWrote(m), m.createdAt, it, m.replyTo, m.editedAt) }
         val own = m.senderId == "self"
+        // Signed by another LANDrop: passed on exactly as signed, so every LANDrop can check it.
+        if (!own) store.loungeSigned(m.id)?.let { (_, card) -> return runCatching { wire.decodeFromString(LoungeMessage.serializer(), card) }.getOrNull() }
+        // This phone's own go signed by it; anyone else's unsigned ones go as they came.
+        val sign = { c: LoungeMessage -> if (own) c.signedBy(store.identity) else c }
+        val sender = if (own) store.identity.id else m.senderId
+        if (m.deleted) {
+            // Only a signed deletion goes: one nobody can check would be refused, or taken for words by an older LANDrop.
+            val at = m.editedAt?.takeIf { own } ?: return null
+            return sign(LoungeMessage(m.id, sender, whoWrote(m), m.createdAt, LOUNGE_DELETED_TEXT, editedAt = at, deleted = true))
+        }
+        val a = m.attachment
+        if (a == null) return m.text?.takeIf { it.isNotEmpty() }?.let { sign(LoungeMessage(m.id, sender, whoWrote(m), m.createdAt, it, m.replyTo, m.editedAt)) }
         if (own && !a.ready && !a.stopped) return null
-        return LoungeMessage(
+        return sign(LoungeMessage(
             m.id, sender, whoWrote(m), m.createdAt, replyTo = m.replyTo,
             file = LoungeFile(a.name, a.size, a.mimeType, a.holder ?: store.identity.id, a.sha256, a.expiresAt ?: m.createdAt + LOUNGE_FILE_DEFAULT_MS, a.thumb),
             stopped = if (a.stopped) true else null,
-        )
+        ))
     }
 
     // ---------- Files ----------
@@ -279,28 +399,28 @@ class Lounge(
 
     /**
      * A file's card from another LANDrop: kept to fetch on asking. Stopped: one not fetched yet never will be. Shared
-     * again, or for longer: one not here yet can be fetched once more.
+     * again, or for longer: one not here yet can be fetched once more. True when it was taken.
      */
-    private fun receiveFile(m: LoungeMessage, f: LoungeFile) {
+    private fun receiveFile(m: LoungeMessage, f: LoungeFile): Boolean {
         val kept = store.message(m.id)
         if (kept != null) {
-            val a = kept.attachment ?: return
-            if (kept.senderId != m.senderId || a.ready) return
+            val a = kept.attachment ?: return false
+            if (kept.senderId != m.senderId || a.ready) return false
             if (m.stopped != true) {
-                if (!a.stopped && a.expiresAt == f.expiresAt) return
+                if (!a.stopped && a.expiresAt == f.expiresAt) return false
                 store.setAttachment(m.id, a.copy(status = "remote", stopped = false, expiresAt = f.expiresAt))
-                return
+                return true
             }
-            if (a.stopped) return
+            if (a.stopped) return false
             pulls.remove(m.id)?.cancel()
             moved(m.id, null)
             store.setAttachment(m.id, a.copy(status = "failed", stopped = true, wanted = false))
             java.io.File(store.filesDir, "${m.id}.part").delete()
-            return
+            return true
         }
         val name = m.senderName.trim().take(64)
-        if (m.stopped == true || name.isEmpty() || m.id.isEmpty() || m.id.length > 64 || f.holder.isEmpty() || f.holder.length > 64) return
-        if (f.size < 0 || f.name.isBlank() || f.sha256?.matches(Regex("^[0-9a-f]{64}$")) == false) return
+        if (m.stopped == true || name.isEmpty() || m.id.isEmpty() || m.id.length > 64 || f.holder.isEmpty() || f.holder.length > 64) return false
+        if (f.size < 0 || f.name.isBlank() || f.sha256?.matches(Regex("^[0-9a-f]{64}$")) == false) return false
         val message = Message(
             id = m.id, chatId = LOUNGE_CHAT_ID, senderId = m.senderId, senderName = name,
             createdAt = minOf(m.createdAt, System.currentTimeMillis()), text = null, replyTo = m.replyTo, delivered = true,
@@ -309,9 +429,10 @@ class Lounge(
                 expiresAt = f.expiresAt, holder = f.holder, thumb = validThumb(f.thumb), wanted = fetchedAtOnce(f),
             ),
         )
-        if (!store.addMessage(message)) return
+        if (!store.addMessage(message)) return false
         onMessage(message)
         if (fetchedAtOnce(f)) peers().firstOrNull { it.id == f.holder }?.let { pull(m.id, it.url) }
+        return true
     }
 
     private val pulls = mutableMapOf<String, Job>()
@@ -529,6 +650,15 @@ class Lounge(
         if (upTo > store.readUpTo(LOUNGE_CHAT_ID, "self")) store.markRead(LOUNGE_CHAT_ID, "self", upTo)
     }
 
-    /** Deleting in the Lounge is for this phone alone: the message leaves here and stays on every other LANDrop. */
-    fun forget(ids: Collection<String>) = scope.launch { ids.forEach(store::forgetMessage) }
+    /**
+     * Deleting in the Lounge is for this phone alone: the message leaves here and stays on every other LANDrop. It's
+     * remembered, so a LANDrop handing it over again (catching up, or passing it on) doesn't bring it back.
+     */
+    fun forget(ids: Collection<String>) = scope.launch {
+        for (id in ids) {
+            val m = store.message(id)?.takeIf { it.chatId == LOUNGE_CHAT_ID } ?: continue
+            pulls.remove(id)?.cancel()
+            store.forgetLounge(id, m.createdAt)
+        }
+    }
 }

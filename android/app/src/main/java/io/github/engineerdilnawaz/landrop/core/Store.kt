@@ -104,7 +104,7 @@ data class ChatEvent(val kind: String, val at: Long, val count: Int? = null)
  * chats, the outbox of news still to deliver, and what's been read. The phone's own counterpart of a laptop's
  * contacts.db. Every change bumps `changes`, which the screens watch to read again.
  */
-class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 14), PeerStore {
+class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 15), PeerStore {
     /** Where the chats' files are kept, one per message, named by its id: Documents/LANDrop/Files (see [Backup]). */
     val filesDir = Backup.filesDir(context)
     private val oldFiles = java.io.File(context.filesDir, "chat-files")
@@ -148,6 +148,7 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 14
         addLoungeSeen(db)
         addGroups(db)
         addClipPictures(db)
+        addLoungeSigned(db)
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
@@ -171,6 +172,19 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 14
         // Only new tables: every chat, message and pairing from before stays as it was.
         if (oldVersion < 13) addGroups(db)
         if (oldVersion < 14) addClipPictures(db)
+        // New columns and a new table only: every Lounge message from before stays, unsigned, as it was.
+        if (oldVersion < 15) addLoungeSigned(db)
+    }
+
+    /**
+     * A Lounge message heard from another LANDrop, signed: who signed it (only they may change or delete it), and the
+     * card as last signed, passed on as it is so every LANDrop can check it. And the Lounge messages this phone's person
+     * deleted for themselves, so another LANDrop handing them over again doesn't bring them back.
+     */
+    private fun addLoungeSigned(db: SQLiteDatabase) {
+        db.execSQL("ALTER TABLE messages ADD COLUMN lounge_signer TEXT")
+        db.execSQL("ALTER TABLE messages ADD COLUMN lounge_card TEXT")
+        db.execSQL("CREATE TABLE lounge_forgotten (id TEXT PRIMARY KEY, at INTEGER NOT NULL)")
     }
 
     /** A shared picture's kind, size and checksum; text clips leave them empty. */
@@ -541,6 +555,7 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 14
             put("id", m.id); put("chat_id", m.chatId); put("sender_id", m.senderId); put("sender_name", m.senderName)
             put("created_at", m.createdAt); put("text", m.text); put("reply_to", m.replyTo?.let { wire.encodeToString(it) })
             put("delivered", if (m.delivered) 1 else 0); put("vouch", vouch); put("vouch_sent_at", vouchSentAt); put("edited_at", m.editedAt)
+            if (m.deleted) put("deleted", 1)
             attachment(m.attachment)
             // A Lounge message is tagged with the Wi-Fi it's said or heard on, whichever way it comes in.
             if (m.chatId == LOUNGE_CHAT_ID) put("lounge_network", m.network ?: runCatching { loungeNetwork() }.getOrNull())
@@ -607,9 +622,12 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 14
     private fun seenEdits(): Map<String, Long> =
         get("seen_edits")?.let { runCatching { wire.decodeFromString<Map<String, Long>>(it) }.getOrNull() }.orEmpty()
 
-    /** Leaves only who sent it and when, so the chat can say it was deleted; its file goes. */
-    fun deleteMessage(id: String) {
-        val emptied = ContentValues().apply { putNull("text"); putNull("reply_to"); putNull("vouch"); attachment(null); put("deleted", 1) }
+    /** Leaves only who sent it and when, so the chat can say it was deleted; its file goes. `at`: when, in the Lounge. */
+    fun deleteMessage(id: String, at: Long? = null) {
+        val emptied = ContentValues().apply {
+            putNull("text"); putNull("reply_to"); putNull("vouch"); attachment(null); put("deleted", 1)
+            if (at != null) put("edited_at", at)
+        }
         writableDatabase.update("messages", emptied, "id = ?", arrayOf(id))
         deleteFile(id)
         changed()
@@ -621,6 +639,32 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 14
         deleteFile(id)
         changed()
     }
+
+    // ---------- Signed in the Lounge ----------
+
+    /** Who signed a Lounge message heard from another LANDrop, and its card as last signed; null when it wasn't signed. */
+    fun loungeSigned(id: String): Pair<String, String>? =
+        readableDatabase.rawQuery("SELECT lounge_signer, lounge_card FROM messages WHERE id = ? AND lounge_signer IS NOT NULL AND lounge_card IS NOT NULL", arrayOf(id))
+            .use { if (it.moveToFirst()) it.getString(0) to it.getString(1) else null }
+
+    fun setLoungeSigned(id: String, signer: String, card: String) {
+        writableDatabase.update("messages", ContentValues().apply { put("lounge_signer", signer); put("lounge_card", card) }, "id = ?", arrayOf(id))
+    }
+
+    /** Whether `senderId` signed one of their own Lounge messages here with their own key. */
+    fun loungeSelfSigned(senderId: String): Boolean =
+        readableDatabase.rawQuery("SELECT 1 FROM messages WHERE chat_id = ? AND sender_id = ? AND lounge_signer = ? LIMIT 1", arrayOf(LOUNGE_CHAT_ID, senderId, senderId))
+            .use { it.moveToFirst() }
+
+    /** A Lounge message deleted for this phone alone: gone, and remembered so it isn't taken again. A month is kept. */
+    fun forgetLounge(id: String, createdAt: Long) {
+        writableDatabase.insertWithOnConflict("lounge_forgotten", null, ContentValues().apply { put("id", id); put("at", createdAt) }, SQLiteDatabase.CONFLICT_REPLACE)
+        writableDatabase.delete("lounge_forgotten", "at < ?", arrayOf("${System.currentTimeMillis() - 30 * 86_400_000L}"))
+        forgetMessage(id)
+    }
+
+    fun loungeForgotten(id: String): Boolean =
+        readableDatabase.rawQuery("SELECT 1 FROM lounge_forgotten WHERE id = ?", arrayOf(id)).use { it.moveToFirst() }
 
     private fun deleteFile(id: String) {
         file(id).delete()

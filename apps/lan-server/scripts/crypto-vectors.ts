@@ -3,7 +3,8 @@
 // Run: npx tsx scripts/crypto-vectors.ts
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { bluetoothHint, bluetoothLabel, commit, deviceIdOf, digits, securityCode, exportPrivateKey, newIdentity, ownMessageKey, passkeyCommit, seal, sealStream, sharedKey, sign, vouch } from "../src/pair-crypto.js";
+import { LOUNGE_DELETED_TEXT } from "@landrop/protocol";
+import { bluetoothHint, bluetoothLabel, commit, deviceIdOf, digits, securityCode, exportPrivateKey, loungeSignedBytes, newIdentity, ownMessageKey, passkeyCommit, seal, sealStream, sharedKey, sign, signLounge, vouch } from "../src/pair-crypto.js";
 
 const a = newIdentity();
 const b = newIdentity();
@@ -20,6 +21,20 @@ const sealedFile: Buffer[] = [];
 sealer.on("data", (chunk: Buffer) => sealedFile.push(chunk));
 sealer.end(file);
 await new Promise((resolve) => sealer.on("end", resolve));
+// Signed Wi-Fi Lounge cards: a file's (every file field, a reply, stopped), words edited, and a deletion for everyone.
+const loungeCards = [
+  {
+    id: "3a1f6c2e-9b4d-4e7a-8c5f-2d1e0b9a8c7d",
+    senderId: a.id,
+    senderName: "Sayyam's Mac",
+    createdAt: 1796486853010,
+    file: { name: "Résumé — final 👋.pdf", size: 70_000, mimeType: "application/pdf", holder: a.id, sha256: "cd".repeat(32), expiresAt: 1796573253010, thumb: "data:image/jpeg;base64,/9j/4AAQ" },
+    replyTo: { id: "0b6e1f2a-3c4d-4e5f-8a9b-0c1d2e3f4a5b", senderId: b.id, senderName: "Pixel", preview: "Send it over" },
+    stopped: true as const,
+  },
+  { id: "7c2d4e6f-1a3b-4c5d-9e8f-0a1b2c3d4e5f", senderId: a.id, senderName: "Sayyam's Mac", createdAt: 1796486853010, text: "Hi Lounge — ünïcode 👋", editedAt: 1796486860000 },
+  { id: "7c2d4e6f-1a3b-4c5d-9e8f-0a1b2c3d4e5f", senderId: a.id, senderName: "Sayyam's Mac", createdAt: 1796486853010, text: LOUNGE_DELETED_TEXT, editedAt: 1796486900000, deleted: true as const },
+].map((card) => signLounge(a, card));
 const event = JSON.stringify({ type: "message", message: { ...message, chatId: `pair:${a.id}` } });
 
 const vectors = {
@@ -49,5 +64,8 @@ const vectors = {
   /** Bytes i % 251 for i below fileSize, sealed by A with the label "landrop-file:<message id>". */
   fileSize: file.length,
   sealedFileByA: Buffer.concat(sealedFile).toString("base64url"),
+  /** Lounge cards signed by A, and the exact bytes each signature covers (hex). */
+  loungeCards,
+  loungeBytes: loungeCards.map((card) => loungeSignedBytes(card).toString("hex")),
 };
 writeFileSync(join(import.meta.dirname, "../../../packages/protocol/fixtures/crypto-vectors.json"), JSON.stringify(vectors, null, 2) + "\n");

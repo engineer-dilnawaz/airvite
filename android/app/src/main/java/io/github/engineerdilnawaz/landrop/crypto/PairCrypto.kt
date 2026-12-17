@@ -147,6 +147,45 @@ object PairCrypto {
         false
     }
 
+    // ---------- Signed Wi-Fi Lounge cards, as on the laptops (pair-crypto.ts) ----------
+
+    /**
+     * The exact bytes a Lounge card's signature covers, as the laptops' loungeSignedBytes: each field 0x00 when absent,
+     * or 0x01, its UTF-8 length as 4 bytes big-endian, then its UTF-8 bytes. Which fields, in which order, is
+     * LoungeMessage.signedFields (Lounge.kt).
+     */
+    fun loungeSignedBytes(fields: List<String?>): ByteArray {
+        val out = java.io.ByteArrayOutputStream()
+        for (f in fields) {
+            if (f == null) { out.write(0); continue }
+            val bytes = f.toByteArray(Charsets.UTF_8)
+            out.write(1)
+            out.write(java.nio.ByteBuffer.allocate(4).putInt(bytes.size).array())
+            out.write(bytes)
+        }
+        return out.toByteArray()
+    }
+
+    /** ECDSA P-256 SHA-256 over `bytes`, r‖s, base64url: a Lounge card's `sig`. */
+    fun signLounge(identity: Identity, bytes: ByteArray): String {
+        val der = Signature.getInstance("SHA256withECDSA").run {
+            initSign(identity.privateKey)
+            update(bytes)
+            sign()
+        }
+        return b64(derToRaw(der))
+    }
+
+    fun loungeSignatureValid(publicKey: String, bytes: ByteArray, signature: String): Boolean = try {
+        Signature.getInstance("SHA256withECDSA").run {
+            initVerify(publicKeyOf(publicKey))
+            update(bytes)
+            verify(rawToDer(unb64(signature)))
+        }
+    } catch (e: Exception) {
+        false
+    }
+
     // ---------- Proving who answers, as on the laptops (pair-crypto.ts) ----------
 
     /** This device's answer to a health check's challenge: its signature over the challenge and its id. */

@@ -5,11 +5,13 @@ import { join } from "node:path";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
+import { loungeSigner, signLounge, type Identity } from "./pair-crypto.js";
 import {
   MINE_CHAT_ID,
   GROUP_CHAT_ID,
   LOUNGE_CATCH_UP_MS,
   LOUNGE_FILE_DEFAULT_MS,
+  LOUNGE_DELETED_TEXT,
   fetchedAtOnce,
   LOUNGE_FILE_MAX_MS,
   routes,
@@ -236,6 +238,8 @@ interface MessageRow {
   att_thumb: string | null;
   att_wanted: number | null;
   lounge_stopped: number | null;
+  lounge_signer: string | null;
+  lounge_card: string | null;
 }
 
 interface Upload {
@@ -350,6 +354,10 @@ const ADDED_COLUMNS = [
   "att_thumb TEXT",
   "att_wanted INTEGER",
   "lounge_stopped INTEGER",
+  // A Lounge message heard from another LANDrop, signed: who signed it (only they may change or delete it), and the
+  // card as last signed, passed on as it is so every LANDrop can check it. Unset for unsigned ones and this LANDrop's own.
+  "lounge_signer TEXT",
+  "lounge_card TEXT",
 ];
 
 /** The kinds of device counted in the anonymous usage totals. */
@@ -1168,21 +1176,54 @@ export class ChatStore {
    * The Lounge kept here since `since`, the newest 200, oldest first: for another LANDrop catching up. Its files' cards
    * only for a LANDrop that knows them (`files`), so an older one still gets the words. `holder` is this LANDrop's id.
    */
-  loungeSince(since: number, holder: string, files: boolean): LoungeMessage[] {
+  loungeSince(since: number, holder: string, files: boolean, identity?: Identity): LoungeMessage[] {
+    // Deleted ones too, as signed deletions, so a LANDrop that was away hears of them.
     const rows = this.db
       .prepare(
-        `SELECT * FROM (SELECT * FROM messages WHERE chat_id = ? AND (text IS NOT NULL OR att_name IS NOT NULL) AND deleted IS NULL AND created_at > ?
+        `SELECT * FROM (SELECT * FROM messages WHERE chat_id = ? AND created_at > ?
+           AND (((text IS NOT NULL OR att_name IS NOT NULL) AND deleted IS NULL) OR (deleted = 1 AND (lounge_card IS NOT NULL OR edited_at IS NOT NULL)))
          ORDER BY created_at DESC LIMIT 200) ORDER BY created_at`,
       )
       .all(GROUP_CHAT_ID, since) as unknown as MessageRow[];
     const hostWindows = this.hostDevices();
-    return rows.map((row) => loungeOf(row, holder, hostWindows)).filter((m): m is LoungeMessage => !!m && (files || !m.file));
+    const local = (id: string) => this.hasDevice(id);
+    return rows.map((row) => loungeOf(row, holder, hostWindows, local, identity)).filter((m): m is LoungeMessage => !!m && (files || !m.file));
   }
 
   /** A Lounge message as it goes to other LANDrops, or undefined if it can't go (yet): see loungeOf. */
-  loungeMessage(id: string, holder: string): LoungeMessage | undefined {
+  loungeMessage(id: string, holder: string, identity?: Identity): LoungeMessage | undefined {
     const row = this.db.prepare("SELECT * FROM messages WHERE id = ? AND chat_id = ?").get(id, GROUP_CHAT_ID) as unknown as MessageRow | undefined;
-    return row && loungeOf(row, holder, this.hostDevices());
+    return row && loungeOf(row, holder, this.hostDevices(), (id) => this.hasDevice(id), identity);
+  }
+
+  /**
+   * Its sender deletes their Lounge message for everyone: emptied here like any deleted message, its file gone, and
+   * marked with when, which the signed deletion handed to the other LANDrops carries. Only the device that said it.
+   */
+  async deleteLounge(id: string, deviceId: string): Promise<Message> {
+    const message = this.get(id);
+    if (!message || message.chatId !== GROUP_CHAT_ID || message.deleted) throw new HttpError(404, "Message not found");
+    if (message.senderId !== deviceId) throw new HttpError(403, "Only its sender can delete it for everyone");
+    await this.wipeLounge(id, this.clock());
+    return this.get(id)!;
+  }
+
+  /** Empties a Lounge message for everyone, at `at`, stops any fetch of its file and removes its bytes. */
+  private async wipeLounge(id: string, at: number, card?: string): Promise<void> {
+    this.pulls.get(id)?.abort();
+    this.uploads.get(id)?.controller.abort();
+    this.uploads.delete(id);
+    this.db
+      .prepare(
+        `UPDATE messages SET deleted = 1, removed_by = NULL, text = NULL, att_name = NULL, att_size = NULL, att_mime = NULL, att_status = NULL, att_sha256 = NULL,
+         att_folder_files = NULL, reply_to_id = NULL, reply_sender_id = NULL, reply_sender_name = NULL, reply_preview = NULL, att_expires_at = NULL,
+         lounge_holder = NULL, lounge_sha256 = NULL, att_thumb = NULL, att_wanted = NULL, lounge_stopped = NULL, edited_at = ?,
+         lounge_card = COALESCE(?, lounge_card) WHERE id = ?`,
+      )
+      .run(at, card ?? null, id);
+    this.broadcast({ type: "message:deleted", messageId: id, chatId: GROUP_CHAT_ID }, GROUP_CHAT_ID);
+    await rm(this.filePath(id), { force: true });
+    await rm(`${this.filePath(id)}.part`, { force: true });
   }
 
   /** This computer's own windows: what they say in the Lounge, the computer says, and they're nobody's guests. */
@@ -1336,12 +1377,42 @@ export class ChatStore {
   }
 
   /**
-   * Keeps a Lounge message another LANDrop handed over, once; returns it if it's new here. One claiming to be from a
-   * device on this computer is refused: only that device, signed in here, speaks for it.
+   * Keeps a Lounge message another LANDrop handed over, once; returns it if it's new here or changed. One claiming to be
+   * from a device on this computer is refused: only that device, signed in here, speaks for it. A signed one is kept only
+   * if its signature checks, and only its signer may change or delete it later (see loungeCardAllowed).
    */
   receiveLounge(m: LoungeMessage): Message | undefined {
     if (this.hasDevice(m.senderId)) return undefined;
+    const row = this.db.prepare("SELECT chat_id, lounge_signer FROM messages WHERE id = ?").get(m.id) as { chat_id: string; lounge_signer: string | null } | undefined;
+    // An id taken outside the Lounge is never the Lounge's to change.
+    if (row && row.chat_id !== GROUP_CHAT_ID) return undefined;
+    const signer = loungeSigner(m);
+    const selfSigned = !!this.db.prepare("SELECT 1 FROM messages WHERE chat_id = ? AND sender_id = ? AND lounge_signer = ?").get(GROUP_CHAT_ID, m.senderId, m.senderId);
+    if (!loungeCardAllowed(m, signer, row && { signer: row.lounge_signer }, selfSigned)) return undefined;
+    // Signed: the card as signed is kept with it, to pass on, whenever it's taken.
+    const card = signer ? JSON.stringify(m) : undefined;
+    const signed = (message: Message | undefined) => {
+      if (message && card) this.db.prepare("UPDATE messages SET lounge_signer = ?, lounge_card = ? WHERE id = ?").run(signer as string, card, message.id);
+      return message;
+    };
     const kept = this.get(m.id);
+    if (m.deleted) {
+      if (kept?.deleted) return undefined;
+      if (kept) {
+        if (kept.senderId !== m.senderId) return undefined;
+        void this.wipeLounge(m.id, Math.min(m.editedAt ?? this.clock(), this.clock()), card).catch(() => {});
+        return this.get(m.id);
+      }
+      // Deleted before it got here: remembered as deleted, so it can't turn up later.
+      this.insert({ id: m.id, chatId: GROUP_CHAT_ID, senderId: m.senderId, senderName: m.senderName, createdAt: Math.min(m.createdAt, this.clock()) });
+      this.db.prepare("UPDATE messages SET deleted = 1, edited_at = ? WHERE id = ?").run(Math.min(m.editedAt ?? this.clock(), this.clock()), m.id);
+      return signed(this.get(m.id));
+    }
+    return signed(this.takeLounge(m, kept));
+  }
+
+  /** Keeps or applies a Lounge card that may be kept (receiveLounge): what changed here, if anything. */
+  private takeLounge(m: LoungeMessage, kept: Message | undefined): Message | undefined {
     if (kept && m.file) {
       const a = kept.attachment;
       if (kept.senderId !== m.senderId || !a || a.status === "ready") return undefined;
@@ -1862,27 +1933,66 @@ export function imageType(data: Buffer): string | undefined {
  * of one kept on another LANDrop names that one, and this LANDrop's own files name `holder`, its id. What this computer's
  * own windows (`hostWindows`) said goes as said by `holder`, so the others know it's this LANDrop and can open its chat.
  */
-function loungeOf(row: MessageRow, holder: string, hostWindows: ReadonlySet<string>): LoungeMessage | undefined {
+function loungeOf(row: MessageRow, holder: string, hostWindows: ReadonlySet<string>, local: (id: string) => boolean, identity?: Identity): LoungeMessage | undefined {
+  // Signed by another LANDrop: passed on exactly as signed, so every LANDrop can check it.
+  if (row.lounge_card !== null) {
+    try {
+      return JSON.parse(row.lounge_card) as LoungeMessage;
+    } catch {
+      return undefined;
+    }
+  }
   const m = toMessage(row);
-  if (m.deleted) return undefined;
+  // Said on this computer (its windows or its guests): signed by it as it goes. Anyone else's goes as it came, unsigned.
+  const ours = !!m.senderId && local(m.senderId);
+  const sign = (card: LoungeMessage) => (ours && identity ? signLounge(identity, card) : card);
   const base = {
     id: m.id,
     senderId: m.senderId && hostWindows.has(m.senderId) ? holder : m.senderId,
     senderName: m.senderName,
     createdAt: m.createdAt,
-    ...(m.replyTo && { replyTo: { ...m.replyTo, preview: m.replyTo.preview.slice(0, 200) } }),
   };
+  if (m.deleted) {
+    // Only a signed deletion goes: one nobody can check would be refused, or taken for words by an older LANDrop.
+    if (!ours || !identity || row.edited_at === null) return undefined;
+    return sign({ ...base, text: LOUNGE_DELETED_TEXT, editedAt: row.edited_at, deleted: true });
+  }
+  const said = { ...base, ...(m.replyTo && { replyTo: { ...m.replyTo, preview: m.replyTo.preview.slice(0, 200) } }) };
   const a = m.attachment;
-  if (!a) return m.text ? { ...base, text: m.text, ...(m.editedAt && { editedAt: m.editedAt }) } : undefined;
+  if (!a) return m.text ? sign({ ...said, text: m.text, ...(m.editedAt && { editedAt: m.editedAt }) }) : undefined;
   if (a.folder) return undefined;
   const own = row.lounge_holder === null;
   if (own && a.status !== "ready" && a.status !== "live" && !a.stopped) return undefined;
   const sha256 = own ? row.att_sha256 : row.lounge_sha256;
   // One shared before files had an end ends a day after it was sent.
   const expiresAt = a.expiresAt ?? (own ? m.createdAt + LOUNGE_FILE_DEFAULT_MS : undefined);
-  return {
-    ...base,
+  return sign({
+    ...said,
     file: { name: a.name, size: a.size, mimeType: a.mimeType, holder: row.lounge_holder ?? holder, ...(sha256 && { sha256 }), ...(expiresAt && { expiresAt }), ...(a.thumb && { thumb: a.thumb }) },
     ...(a.stopped && { stopped: true as const }),
-  };
+  });
+}
+
+/**
+ * Whether a Lounge card may be kept, the same rule as the Android app's (loungeCardAllowed in Lounge.kt). `signer` is
+ * loungeSigner's answer; `kept` the copy already here, if any, and who signed it (null: nobody, it came from an older
+ * LANDrop); `senderSelfSigned` whether its sender already signed one of their own messages here with their own key.
+ * - A signature that doesn't check: refused.
+ * - Signed by a key that isn't the sender's, for a sender known here to sign for themselves: refused (one LANDrop
+ *   speaking for a phone or laptop that speaks for itself). A laptop signing for its browser guests is allowed.
+ * - Already here and signed: any change or deletion only from that same signer.
+ * - Already here unsigned: changed as before (same senderId), never deleted for everyone.
+ * - Not here: kept; a deletion only when signed, and then remembered so the message can't turn up later.
+ */
+export function loungeCardAllowed(
+  m: { senderId: string; deleted?: true },
+  signer: string | undefined | false,
+  kept: { signer: string | null } | undefined,
+  senderSelfSigned: boolean,
+): boolean {
+  if (signer === false) return false;
+  if (signer !== undefined && signer !== m.senderId && senderSelfSigned) return false;
+  if (!kept) return !m.deleted || signer !== undefined;
+  if (kept.signer !== null) return signer === kept.signer;
+  return !m.deleted;
 }

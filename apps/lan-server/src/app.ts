@@ -1199,6 +1199,8 @@ export async function buildApp({
   }
   /** This LANDrop's id, which its own Lounge files' cards name as where to fetch them. */
   const loungeId = () => paired?.contacts.identity().id ?? "";
+  /** What this LANDrop signs its own Lounge cards with, and its guests': its pair identity. */
+  const loungeIdentity = () => paired?.contacts.identity();
   /**
    * LANDrops that can't be reached back follow the Lounge here instead: each is sent what this one learns. Files'
    * cards only to those that said they know them.
@@ -1238,7 +1240,7 @@ export async function buildApp({
    */
   function toLounge(message: Message) {
     if (message.chatId !== GROUP_CHAT_ID) return;
-    const m = store.loungeMessage(message.id, loungeId());
+    const m = store.loungeMessage(message.id, loungeId(), loungeIdentity());
     if (!m) return;
     toFollowers(m);
     const body = JSON.stringify({ messages: [m] });
@@ -1254,15 +1256,15 @@ export async function buildApp({
       const known = store.inLounge(m.id);
       const message = store.receiveLounge(m);
       if (!message) continue;
-      // An edit isn't news to be told of again.
-      if (!known) tellHostOf({ message }, false);
+      // An edit isn't news to be told of again, nor a deletion.
+      if (!known && !message.deleted) tellHostOf({ message }, false);
       // A voice note comes at once, like words; its sender's LANDrop is usually the one handing it over.
       if (!known && message.attachment?.status === "remote" && message.attachment.wanted && m.file) {
         const at = loungePeers().find((d) => d.id === m.file!.holder);
         if (at) void store.pullLounge(message.id, at.url);
       }
       // On to whoever follows this LANDrop: they may not have been handed it themselves.
-      const card = store.loungeMessage(message.id, loungeId());
+      const card = store.loungeMessage(message.id, loungeId(), loungeIdentity());
       if (card) toFollowers(card);
     }
   }
@@ -1313,7 +1315,7 @@ export async function buildApp({
   });
   app.get<{ Querystring: { since?: string; files?: string } }>(routes.lounge, async (request) => {
     const since = Math.max(Number(request.query.since) || 0, Date.now() - LOUNGE_CATCH_UP_MS);
-    return { messages: store.loungeSince(since, loungeId(), !!request.query.files) };
+    return { messages: store.loungeSince(since, loungeId(), !!request.query.files, loungeIdentity()) };
   });
   // A file shared in the Lounge here, to any LANDrop that asks while it's offered, as the Lounge is open to all on this
   // Wi-Fi. Only this LANDrop's own, never one it fetched; always as a download, never shown inline. Ranges resume.
@@ -1334,6 +1336,12 @@ export async function buildApp({
   app.post<{ Params: MessageParams }>(routes.loungeStop(":id"), async (request, reply) => {
     const { device } = authenticate(request);
     toLounge(store.stopSharing(request.params.id, device.id));
+    return reply.code(204).send();
+  });
+  // Its sender deletes their Lounge message for everyone: this LANDrop signs the deletion and every LANDrop hears it.
+  app.post<{ Params: MessageParams }>(routes.loungeDelete(":id"), async (request, reply) => {
+    const { device } = authenticate(request);
+    toLounge(await store.deleteLounge(request.params.id, device.id));
     return reply.code(204).send();
   });
   // Its sender shares their Lounge file again: every LANDrop hears it can be fetched once more.

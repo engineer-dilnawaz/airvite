@@ -1,8 +1,9 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { GROUP_CHAT_ID, MAX_ATTACHMENT_BYTES, MINE_CHAT_ID, routes, type LoungeMessage, type Message, type MessageInfo } from "@landrop/protocol";
+import { GROUP_CHAT_ID, LOUNGE_DELETED_TEXT, MAX_ATTACHMENT_BYTES, MINE_CHAT_ID, routes, type LoungeMessage, type Message, type MessageInfo } from "@landrop/protocol";
 import { afterEach, describe, expect, it } from "vitest";
 import { fakeDiscovery } from "../src/discovery.js";
-import { laptop, type Laptop } from "./peers.js";
+import { newIdentity, signLounge } from "../src/pair-crypto.js";
+import { connect, laptop, type Laptop } from "./peers.js";
 
 const open: Laptop[] = [];
 afterEach(async () => {
@@ -90,6 +91,70 @@ describe("the Wi-Fi Lounge between LANDrops", () => {
     // Even its sender only deletes their own copy.
     expect((await me.window.api("DELETE", routes.message(sent.id))).status).toBe(204);
     expect((await kept(john)).some((m) => m.id === sent.id)).toBe(true);
+  });
+});
+
+// Each LANDrop signs what's said on it, so a message can only be changed or deleted by whoever signed it, while words
+// from LANDrops from before signing still come through as they did.
+describe("signed Lounge messages", () => {
+  const post = (l: Laptop, m: LoungeMessage) =>
+    fetch(l.base + routes.lounge, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ messages: [m] }) });
+  const find = async (l: Laptop, id: string) => (await kept(l)).find((m) => m.id === id);
+  /** The message as a window opened on the laptop now shows it. */
+  const shown = async (l: Laptop, id: string) => {
+    const w = await connect(l.base, "Looking");
+    const { messages } = await w.waitFor("session:welcome");
+    w.close();
+    return messages.find((m) => m.id === id);
+  };
+
+  // Anyone on the Wi-Fi can post a card: an edit or deletion signed by another key, or not signed, must not touch a
+  // phone's signed message.
+  it("refuses an edit or deletion not signed by whoever signed the message, and takes theirs", async () => {
+    const john = await onWifi(fakeDiscovery.bus(), "John's MacBook");
+    const [phone, other] = [newIdentity(), newIdentity()];
+    const said = signLounge(phone, { id: randomUUID(), senderId: phone.id, senderName: "Pixel", createdAt: Date.now() - 1000, text: "Meet at 5" });
+    await post(john, said);
+    const edit = { id: said.id, senderId: phone.id, senderName: "Pixel", createdAt: said.createdAt, text: "Meet at 6", editedAt: Date.now() };
+    const deletion = { ...edit, text: LOUNGE_DELETED_TEXT, deleted: true as const };
+    await post(john, signLounge(other, edit));
+    await post(john, edit);
+    await post(john, signLounge(other, deletion));
+    await post(john, { ...signLounge(phone, deletion), text: "tampered" });
+    expect(await shown(john, said.id)).toMatchObject({ text: "Meet at 5" });
+    expect(await find(john, said.id)).toMatchObject({ text: "Meet at 5", key: phone.publicKey });
+    await post(john, signLounge(phone, deletion));
+    expect(await shown(john, said.id)).toMatchObject({ deleted: true });
+    expect(await find(john, said.id)).toMatchObject({ deleted: true, key: phone.publicKey });
+  });
+
+  // A 0.2.22 LANDrop signs nothing: its words and edits keep coming through, but nobody may delete them for everyone.
+  it("keeps unsigned cards as before, and never deletes for an unsigned one", async () => {
+    const john = await onWifi(fakeDiscovery.bus(), "John's MacBook");
+    const old: LoungeMessage = { id: randomUUID(), senderId: randomBytes(16).toString("hex"), senderName: "Old Mac", createdAt: Date.now() - 1000, text: "Hello" };
+    await post(john, old);
+    await post(john, { ...old, text: "Hello all", editedAt: Date.now() });
+    expect(await shown(john, old.id)).toMatchObject({ text: "Hello all" });
+    await post(john, signLounge(newIdentity(), { ...old, text: LOUNGE_DELETED_TEXT, editedAt: Date.now() + 1, deleted: true }));
+    expect(await shown(john, old.id)).toMatchObject({ text: "Hello all" });
+    expect((await shown(john, old.id))?.deleted).toBeUndefined();
+  });
+
+  // Delete for everyone: only its sender asks, their laptop signs it, and a LANDrop that was away hears it too.
+  it("deletes a message for everyone from its sender, also on a LANDrop arriving later", async () => {
+    const bus = fakeDiscovery.bus();
+    const me = await onWifi(bus, "Sayyam's Mac");
+    const john = await onWifi(bus, "John's MacBook");
+    const sent = await say(me, "Wrong chat, sorry");
+    await john.window.waitFor("message:created", (e) => e.message.id === sent.id);
+    expect((await john.window.api("POST", routes.loungeDelete(sent.id))).status).toBe(403);
+    expect((await me.window.api("POST", routes.loungeDelete(sent.id))).status).toBe(204);
+    await john.window.waitFor("message:deleted", (e) => e.messageId === sent.id);
+    const paul = await onWifi(bus, "Paul's laptop");
+    await until(async () => (await find(paul, sent.id))?.deleted === true);
+    // Handed the words again later (an old copy), it stays deleted.
+    await post(paul, { id: sent.id, senderId: me.id, senderName: "Sayyam's Mac", createdAt: sent.createdAt, text: "Wrong chat, sorry" });
+    expect(await find(paul, sent.id)).toMatchObject({ deleted: true, text: LOUNGE_DELETED_TEXT });
   });
 });
 

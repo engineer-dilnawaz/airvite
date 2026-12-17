@@ -138,6 +138,78 @@ export function verify(publicKey: string, request: SignedRequest, signature: str
   }
 }
 
+// ---------- Signed Wi-Fi Lounge cards ----------
+
+/** What a Lounge card's signature covers: the card as LoungeMessageSchema has it, and `key`/`sig` once signed. */
+export interface LoungeCard {
+  id: string;
+  senderId: string;
+  createdAt: number;
+  text?: string;
+  file?: { name: string; size: number; mimeType: string; holder: string; sha256?: string; expiresAt?: number; thumb?: string };
+  replyTo?: { id: string };
+  editedAt?: number;
+  stopped?: true;
+  deleted?: true;
+  key?: string;
+  sig?: string;
+}
+
+/**
+ * The exact bytes a Lounge card's signature covers, the same in the Android app (PairCrypto.loungeSignedBytes): a fixed
+ * list of fields, each 0x00 when absent, or 0x01, its UTF-8 length as 4 bytes big-endian, then its UTF-8 bytes.
+ * Numbers are written in decimal, true as "1". Not JSON, which two languages needn't write alike.
+ */
+export function loungeSignedBytes(m: LoungeCard): Buffer {
+  const fields = [
+    "landrop-lounge-v1",
+    m.id,
+    m.senderId,
+    String(m.createdAt),
+    m.text,
+    m.file?.name,
+    m.file && String(m.file.size),
+    m.file?.mimeType,
+    m.file?.sha256,
+    m.file?.holder,
+    m.file?.expiresAt === undefined ? undefined : String(m.file.expiresAt),
+    m.file?.thumb,
+    m.replyTo?.id,
+    m.editedAt === undefined ? undefined : String(m.editedAt),
+    m.stopped ? "1" : undefined,
+    m.deleted ? "1" : undefined,
+  ];
+  return Buffer.concat(
+    fields.map((f) => {
+      if (f === undefined) return Buffer.from([0]);
+      const bytes = Buffer.from(f, "utf8");
+      const head = Buffer.alloc(5);
+      head[0] = 1;
+      head.writeUInt32BE(bytes.length, 1);
+      return Buffer.concat([head, bytes]);
+    }),
+  );
+}
+
+/** The card as signed by `identity`: its key and signature added, anything signed before replaced. */
+export function signLounge<T extends LoungeCard>(identity: Identity, m: T): T {
+  const { key: _key, sig: _sig, ...card } = m;
+  const sig = signData("sha256", loungeSignedBytes(card), { key: identity.privateKey, dsaEncoding: "ieee-p1363" }).toString("base64url");
+  return { ...card, key: identity.publicKey, sig } as T;
+}
+
+/** Who signed a Lounge card: their id; undefined when it isn't signed; false when it's half signed or doesn't check. */
+export function loungeSigner(m: LoungeCard): string | undefined | false {
+  if (m.key === undefined && m.sig === undefined) return undefined;
+  if (m.key === undefined || m.sig === undefined || Buffer.from(m.key, "base64url")[0] !== 4) return false;
+  try {
+    const ok = verifyData("sha256", loungeSignedBytes(m), { key: publicKeyObject(m.key), dsaEncoding: "ieee-p1363" }, Buffer.from(m.sig, "base64url"));
+    return ok ? deviceIdOf(m.key) : false;
+  } catch {
+    return false;
+  }
+}
+
 // ---------- Proving who answers ----------
 
 /**

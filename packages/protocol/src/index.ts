@@ -485,8 +485,11 @@ export type LoungeFile = z.infer<typeof LoungeFileSchema>;
 
 /**
  * A Wi-Fi Lounge message as LANDrops pass it to one another. The Lounge belongs to no one: each LANDrop keeps its own
- * copy and sends what's said on it to the others it finds, which keep theirs. Words, or a file's card. Not sealed or
- * signed: anyone on the Wi-Fi can read the Lounge, and a sender's name is only what it says it is.
+ * copy and sends what's said on it to the others it finds, which keep theirs. Words, or a file's card. Never sealed:
+ * anyone on the Wi-Fi can read the Lounge. Signed (`key`, `sig`) by LANDrops from 0.2.23 on: a phone signs its own, a
+ * laptop its own windows' and its guests'. The signature binds what the card says (see loungeSignedBytes in
+ * pair-crypto.ts, not its senderName or reply's quote) to the signer's key, and only that signer may change or delete
+ * it afterwards. A sender's name is still only what it says it is; an unsigned card is an older LANDrop's.
  */
 export const LoungeMessageSchema = z.object({
   id: z.string().uuid(),
@@ -502,6 +505,15 @@ export const LoungeMessageSchema = z.object({
     .optional(),
   /** Its sender changed the text, last at this time: a LANDrop that has it takes the newer words. */
   editedAt: z.number().int().positive().optional(),
+  /**
+   * Its sender deleted it for everyone, at `editedAt`. Only kept when signed by whoever signed the message. It also
+   * carries `text` LOUNGE_DELETED_TEXT, so a LANDrop from before this shows it as an edit rather than refusing the card.
+   */
+  deleted: z.literal(true).optional(),
+  /** The signer's public key (uncompressed P-256, base64url); its id is deviceIdOf(key). */
+  key: PublicKeySchema.optional(),
+  /** ECDSA P-256 SHA-256 over loungeSignedBytes, r‖s, base64url. */
+  sig: z.string().regex(/^[A-Za-z0-9_-]{86}$/).optional(),
 }).refine((m) => !!m.text !== !!m.file, "Words or a file");
 export type LoungeMessage = z.infer<typeof LoungeMessageSchema>;
 /** Lounge messages said on the LANDrop sending them, or kept there (a catch-up answer). */
@@ -527,6 +539,10 @@ export const LoungeSeenSchema = z.object({
 export type LoungeSeen = z.infer<typeof LoungeSeenSchema>;
 /** How far back a LANDrop catches up on the Lounge when it finds another. */
 export const LOUNGE_CATCH_UP_MS = 7 * 86_400_000;
+/** How long after saying it a sender may still delete a Lounge message for everyone (checked where it's offered). */
+export const DELETE_FOR_EVERYONE_MS = 2 * 24 * 60 * 60 * 1000;
+/** What a Lounge message deleted for everyone says on the wire, for LANDrops from before deleting for everyone. */
+export const LOUNGE_DELETED_TEXT = "This message was deleted";
 /** How long a file shared in the Lounge stays offered unless its sender picks otherwise, and the longest they can. */
 /** Sharing a Lounge file again: until when; a day from now when left out. */
 export const LoungeShareRequestSchema = z.object({ expiresAt: z.number().int().positive().optional() });
@@ -1292,6 +1308,11 @@ export const routes = {
   loungeStop: (id: string) => `${API_PREFIX}/lounge/files/${id}/stop`,
   /** Its sender shares a Lounge file again, after stopping or once it ended: { expiresAt? }, a day by default. */
   loungeShare: (id: string) => `${API_PREFIX}/lounge/files/${id}/share`,
+  /**
+   * Its sender deletes their Lounge message for everyone: this LANDrop signs the deletion and hands it to the others.
+   * Only for the device that said it here.
+   */
+  loungeDelete: (id: string) => `${API_PREFIX}/lounge/messages/${id}/delete`,
   /**
    * Who has seen which Lounge messages (LoungeSeenSchema), from the LANDrop they saw them on. Following routes.loungeLive
    * with ?seen=1 also brings these, as `event: seen`.
