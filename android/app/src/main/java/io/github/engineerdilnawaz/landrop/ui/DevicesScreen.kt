@@ -314,6 +314,7 @@ private fun NetworkHeader(node: Node, actions: @Composable androidx.compose.foun
     val name = remember(state, granted, back) { if (granted) node.net.wifiName() else null }
     val (text, hint) = when {
         state == io.github.engineerdilnawaz.landrop.core.NetWatch.Net.Switching -> "Switching…" to null
+        state == io.github.engineerdilnawaz.landrop.core.NetWatch.Net.Data -> "Mobile data" to null
         state != io.github.engineerdilnawaz.landrop.core.NetWatch.Net.Local -> "Not on Wi-Fi" to null
         hotspot -> "Your hotspot" to null
         name != null -> name to null
@@ -350,7 +351,7 @@ private fun NetworkHeader(node: Node, actions: @Composable androidx.compose.foun
             Modifier.weight(1f).clip(Squircle(12.dp)).let { if (onTap != null) it.clickable(onClick = onTap) else it },
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Icon(Ico.Wifi, null, Modifier.size(22.dp), tint = if (state == io.github.engineerdilnawaz.landrop.core.NetWatch.Net.Local) colors.chipOnInk else colors.muted)
+            Icon(if (state == io.github.engineerdilnawaz.landrop.core.NetWatch.Net.Data) Ico.Mobile else Ico.Wifi, null, Modifier.size(22.dp), tint = if (state == io.github.engineerdilnawaz.landrop.core.NetWatch.Net.Local) colors.chipOnInk else colors.muted)
             Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f, fill = false)) {
                 // The accent's ink, not the accent itself: at least 5.3:1 on the panel for every accent in both themes.

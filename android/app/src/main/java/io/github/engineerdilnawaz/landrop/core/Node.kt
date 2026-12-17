@@ -396,6 +396,8 @@ class Node(private val context: Context, private val notify: Notifier) {
      * address and size. Its name is kept for the filter chip when Android tells it (only with the location permission).
      */
     fun loungeNetwork(): String? = runCatching {
+        // On mobile data the carrier's router isn't a Wi-Fi: no Lounge network here, rather than one named after it.
+        if (net.state.value != io.github.engineerdilnawaz.landrop.core.NetWatch.Net.Local) return@runCatching null
         if (net.onHotspot()) return@runCatching LOUNGE_HOTSPOT
         network().takeIf { it != "unknown" }?.also { id -> net.wifiName()?.let { store.setNetworkName(id, it) } }
     }.getOrNull()
