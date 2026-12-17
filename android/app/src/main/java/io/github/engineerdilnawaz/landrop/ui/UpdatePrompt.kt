@@ -114,6 +114,8 @@ fun UpdatePrompt(node: Node, asked: Int = 0) {
     var found by remember { mutableStateOf<Pair<Offer, Details>?>(null) }
     var notes by remember { mutableStateOf(false) }
     LaunchedEffect(asked) {
+        // A debug build is always older than every release, so it's offered only from the notification.
+        if (asked == 0 && io.github.engineerdilnawaz.landrop.BuildConfig.DEBUG) return@LaunchedEffect
         // Long enough for the laptops here to be found.
         if (asked == 0) delay(5_000)
         val offer = runCatching { Updates.check(node.peers.here.value.values) }.getOrNull() ?: return@LaunchedEffect
