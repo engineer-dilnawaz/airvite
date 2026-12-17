@@ -66,6 +66,7 @@ import {
   type Message,
   type NetworkDevice,
   type ServerEvent,
+  type WifiNetwork,
 } from "@landrop/protocol";
 import { mentionsMe } from "@landrop/protocol/mentions";
 import { ChatStore, HttpError, imageType, machineId, platformOf, type GuestPlatform, type StorageProblem } from "./chat.js";
@@ -145,6 +146,14 @@ export interface AppOptions {
   onNotification?: (notification: { text: string; link: string }) => void;
   /** True the first time it's asked after a start that cleared an older LANDrop's data, so the window says so once. */
   takeResetNote?: () => boolean;
+  /**
+   * The other Wi-Fis this computer kept a history for, and their Lounges read only: startHost's, which keeps them.
+   * Only ever answered to this computer's own window. Without it (the terminal server, most tests) there are none.
+   */
+  wifis?: {
+    list: () => { current: WifiNetwork; past: WifiNetwork[] };
+    lounge: (id: string) => { messages: Message[]; mine: string[] } | undefined;
+  };
 }
 
 interface Session {
@@ -209,6 +218,7 @@ export async function buildApp({
   clock,
   takeResetNote,
   ownUrls = joinUrls,
+  wifis,
 }: AppOptions) {
   const app = Fastify({
     // Shutdown must not wait on a client that never finishes reading a response (e.g. a sleeping phone).
@@ -867,6 +877,21 @@ export async function buildApp({
     const known = id ? store.directory().find((d) => d.id === id) : undefined;
     return known && { id: known.id, name: known.name };
   }
+
+  // Other Wi-Fis' history is this computer's user's alone: a guest on this Wi-Fi must never read what was said on another.
+  const onlyOwnWindow = (request: FastifyRequest) => {
+    if (!authenticate(request).host || !isHost(request.socket.remoteAddress)) throw new HttpError(403, "Only this computer's own LANDrop can see other Wi-Fis");
+  };
+  app.get(routes.wifis, async (request) => {
+    onlyOwnWindow(request);
+    return wifis?.list() ?? { current: { id: networkId ?? "", name: routerAddress() ?? "This Wi-Fi", lastUsed: Date.now() }, past: [] };
+  });
+  app.get<{ Params: { id: string } }>(routes.wifiLounge(":id"), async (request) => {
+    onlyOwnWindow(request);
+    const lounge = wifis?.lounge(request.params.id);
+    if (!lounge) throw new HttpError(404, "No Lounge kept for that Wi-Fi");
+    return lounge;
+  });
 
   let networkScan: { at: number; devices: Promise<ScannedDevice[]> } | undefined;
   app.get(routes.network, async (request) => {

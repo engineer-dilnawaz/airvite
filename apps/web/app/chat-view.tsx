@@ -42,6 +42,7 @@ import {
   formatTime,
   textAsFile,
   EditIcon,
+  WifiIcon,
 } from "./ui";
 import { useSeenEdits } from "./seen-edits";
 import { HistoryBanner } from "./pair-card";
@@ -174,6 +175,7 @@ export function ChatView({
   onTogglePinChat,
   onRename,
   mentions,
+  wifi,
 }: {
   chat: OpenChat;
   /** Others' live drafts (with Live typing on) and what they've picked to send, as they change. */
@@ -259,6 +261,11 @@ export function ChatView({
   onRename: () => void;
   /** A group's or the Lounge's @mentions; absent in other chats. Kept the same object while nothing in it changes. */
   mentions?: MentionsHere;
+  /**
+   * The Wi-Fi Lounge on this computer's own window: whose Wi-Fi's messages show, and the pick of another. Another
+   * Wi-Fi's (`current` false) is read only: no box to write in.
+   */
+  wifi?: { name: string; current: boolean; loading?: boolean; onOpen: () => void };
   /** Set while messages are picked: which are, and what can be done with them. */
   selection?: SelectionActions & {
     ids: ReadonlySet<string>;
@@ -600,7 +607,10 @@ export function ChatView({
         </button>
         <DropdownMenu
           label="Chat menu"
-          items={[
+          items={wifi && !wifi.current ? [
+            // A past Wi-Fi's Lounge is only to read: what the menu does would act on this Wi-Fi's.
+            { label: "Close chat", onSelect: onBack },
+          ] : [
             ...(chat.kind === "group" ? [{ label: "Group info", onSelect: onGroupInfo }] : []),
             { label: "Media and files", onSelect: onShowFiles },
             ...(chat.paired && !chat.paired.unpaired ? [{ label: `Ask ${chat.title} for history`, onSelect: chat.paired.onAskHistory }] : []),
@@ -614,6 +624,27 @@ export function ChatView({
           ]}
         />
       </header>
+      )}
+
+      {wifi && !selection && (
+        <div className="z-10 flex shrink-0 justify-center bg-bar px-3 pb-2">
+          <button
+            onClick={wifi.onOpen}
+            aria-label={`Messages from ${wifi.name}${wifi.current ? ", this Wi-Fi" : ""}. Show another Wi-Fi’s`}
+            className="flex min-w-0 max-w-full items-center gap-1.5 rounded-full bg-field px-3 py-1 text-[13px] transition-colors hover:bg-hover"
+          >
+            <span className="shrink-0 text-muted">
+              <WifiIcon size={14} />
+            </span>
+            <span className="truncate">
+              {wifi.name}
+              {wifi.current && <span className="text-muted"> · this Wi-Fi</span>}
+            </span>
+            <span className="shrink-0 text-muted">
+              <ChevronIcon size={14} />
+            </span>
+          </button>
+        </div>
       )}
 
       {pinned && !selection && (
@@ -813,7 +844,12 @@ export function ChatView({
           </button>
         </p>
       )}
-      {chat.paired?.unpaired ? (
+      {wifi && !wifi.current ? (
+        <footer role="status" className="z-10 flex items-center justify-center gap-2 bg-bar px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] text-center text-[14px] text-muted">
+          {wifi.loading && <Spinner size={12} />}
+          These messages are from {wifi.name}. You’re not on that Wi-Fi, so you can only read them.
+        </footer>
+      ) : chat.paired?.unpaired ? (
         <footer className="z-10 flex items-center justify-center gap-3 bg-bar px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
           <p className="text-[14px] text-muted">
             {chat.paired.here ? `You’re no longer paired with ${chat.title}.` : `Unpaired. ${chat.title} is offline now.`}
