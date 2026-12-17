@@ -114,6 +114,7 @@ export function Bubble({
   receipt,
   pinned = false,
   album,
+  deletedCount = 1,
 }: {
   /** An album's first message; its reply quote and sender show, and swiping replies to it. */
   message: Message;
@@ -148,6 +149,8 @@ export function Bubble({
   pinned?: boolean;
   /** Photos and videos sent together: drawn as tiles, with the last one's time and ticks. */
   album?: { tiles: AlbumTileData[]; onOpen: (id: string) => void };
+  /** Messages deleted for everyone together (an album), drawn as this one deleted line. */
+  deletedCount?: number;
 }) {
   const a = album ? undefined : message.attachment;
   const senderName = nameOf(message.senderId, message.senderName);
@@ -259,6 +262,10 @@ export function Bubble({
               ? removedText(message.removed, nameOf(message.removed.by, "the host"))
               : loungeRemoved
                 ? "Removed"
+                : deletedCount > 1
+                ? own
+                  ? `You deleted ${deletedCount} messages`
+                  : `${deletedCount} messages were deleted`
                 : own
                 ? "You deleted this message"
                 : "This message was deleted"}
