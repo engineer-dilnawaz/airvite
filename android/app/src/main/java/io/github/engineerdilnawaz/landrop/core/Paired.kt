@@ -1120,19 +1120,28 @@ class Paired(
     }
 
     /**
-     * This phone leaves a group: the others hear, and its messages and files go from this phone. It's remembered as
-     * left, so it only comes back if someone adds it again.
+     * This phone leaves a group: the others hear, and nothing more goes either way. What was said stays here, read
+     * only, until it's deleted (deleteLeftGroup). It's remembered as left, so it only comes back if someone adds it again.
      */
     fun leaveGroup(id: String) = scope.launch {
         val group = store.group(id)?.takeIf { it.has(self.id) } ?: return@launch
         val now = System.currentTimeMillis()
         toMembers(id, Groups.audience(group, self.id, store::byId), PeerEvent.GroupLeave(id, now))
         Groups.leave(group, self.id, now)?.let(store::saveGroup)
+        store.setList(DELETED_GROUPS, store.list(DELETED_GROUPS) - id)
+    }
+
+    /** A group this phone left, deleted from it: its messages and files go, and it's off the chat list. */
+    fun deleteLeftGroup(id: String) = scope.launch {
+        if (store.group(id)?.has(self.id) != false) return@launch
         store.clearChat(id)
         store.setList("pinned_chats", store.list("pinned_chats") - id)
+        store.setList(DELETED_GROUPS, store.list(DELETED_GROUPS) + id)
     }
 
     companion object {
+        /** Groups this phone left and then deleted: no longer listed. */
+        const val DELETED_GROUPS = "deleted_groups"
         private const val TO_HEADER = "x-landrop-to"
         private const val MAX_CLOCK_SKEW_MS = 2 * 60 * 1000L
         private const val RETRY_MS = 15_000L

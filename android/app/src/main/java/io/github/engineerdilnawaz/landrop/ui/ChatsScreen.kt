@@ -102,8 +102,10 @@ fun ChatsScreen(node: Node, incoming: List<PairView>, go: Go, modifier: Modifier
             val name = g?.name ?: last[chatId]?.takeIf { it.senderId == guestId }?.senderName ?: "Someone"
             ChatRow(chatId, name, guestId, null, last[chatId], node.store.unread(chatId), node.store.readUpTo(chatId, guestId), 0L, guest = g, relayed = true)
         }
-        // Groups this phone is in; one it left is kept only to remember that, and isn't listed.
-        val groups = node.store.groups().filter { it.has(node.store.identity.id) }.map { g ->
+        // Groups this phone is in, and those it left until they're deleted: read only, with what was said.
+        val deleted = node.store.list(io.github.engineerdilnawaz.landrop.core.Paired.DELETED_GROUPS).toSet()
+        val selfId = node.store.identity.id
+        val groups = node.store.groups().filter { it.has(selfId) || (selfId in it.left && it.id !in deleted) }.map { g ->
             ChatRow(g.id, g.name, g.id, null, last[g.id], node.store.unread(g.id), node.paired.groupReadUpTo(g.id), g.createdAt, group = g)
         }
         listOf(lounge, mine) + node.store.paired().map { d ->

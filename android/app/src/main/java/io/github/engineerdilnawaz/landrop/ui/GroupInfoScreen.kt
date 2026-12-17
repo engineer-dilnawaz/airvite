@@ -75,8 +75,10 @@ fun GroupInfoScreen(node: Node, groupId: String, onFiles: () -> Unit, onOpenChat
                 Spacer(Modifier.height(2.dp))
                 Text("Group · ${members.size + 1} devices", fontSize = 14.sp, color = colors.muted)
             }
-            SheetItem("Rename", Ico.Edit) { renaming = true }
-            SheetItem("Add devices", Ico.Add) { adding = true }
+            // One left can still look, but changes nothing.
+            val member = group?.has(selfId) == true
+            if (member) SheetItem("Rename", Ico.Edit) { renaming = true }
+            if (member) SheetItem("Add devices", Ico.Add) { adding = true }
             SheetItem("Media and files", Ico.Gallery, onClick = onFiles)
 
             GroupLabel("${members.size + 1} MEMBERS", Modifier.padding(top = 16.dp))
@@ -96,7 +98,7 @@ fun GroupInfoScreen(node: Node, groupId: String, onFiles: () -> Unit, onOpenChat
                 Modifier.padding(horizontal = 24.dp, vertical = 8.dp), fontSize = 13.sp, lineHeight = 18.sp, color = colors.muted,
             )
             Spacer(Modifier.height(12.dp))
-            SheetItem("Leave group", Ico.LinkOff, danger = true) { leaving = true }
+            if (member) SheetItem("Leave group", Ico.LinkOff, danger = true) { leaving = true }
             Spacer(Modifier.height(24.dp))
         }
     }
@@ -125,7 +127,7 @@ fun GroupInfoScreen(node: Node, groupId: String, onFiles: () -> Unit, onOpenChat
         Spacer(Modifier.height(12.dp))
     }
     if (leaving) ChatConfirmSheet(
-        "Leave $name?", "You stop getting its messages, and what's here is removed from this phone. The others keep theirs.", "Leave",
+        "Leave $name?", "You stop sending and getting its messages. What was said stays on this phone until you delete it.", "Leave",
         onDismiss = { leaving = false },
     ) {
         node.paired.leaveGroup(groupId)

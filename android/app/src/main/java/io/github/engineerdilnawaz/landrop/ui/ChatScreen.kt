@@ -184,7 +184,7 @@ private fun lines(newestFirst: List<Message>, allLoaded: Boolean, events: List<i
 }
 
 /** What a confirm sheet is asking. */
-private enum class Ask { Clear, Unpair, Remove }
+private enum class Ask { Clear, Unpair, Remove, DeleteGroup }
 
 /** A Wi-Fi's filter chip in the Lounge: its id, what it's called, and whether this phone is on it now. */
 private data class NetChip(val id: String, val label: String, val here: Boolean)
@@ -217,8 +217,8 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
         val g = if (inGroup) node.store.group(chatId) else null
         g?.let { (it.members.filter { m -> m != selfId }.map { m -> Groups.nameOf(it, m, node.store::byId) } + "You").joinToString(", ") }.orEmpty()
     }
-    // This phone left (from group info, say): there's nothing here for it any more.
-    LaunchedEffect(group) { if (group != null && !group.has(selfId)) go.back() }
+    // This phone left: what was said stays to read, and nothing more can be sent.
+    val leftGroup = group != null && !group.has(selfId)
     // A page of the newest messages, growing as you scroll back; null until the first page is read, so the chat
     // appears already at its newest message instead of scrolling there. A bigger page keeps the one before on screen.
     var limit by rememberSaveable(chatId) { mutableIntStateOf(PAGE) }
@@ -915,6 +915,7 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
                 AnimatedVisibility(chatId in typing, enter = fadeIn(), exit = fadeOut()) { TypingBubble(typing[chatId]?.draft) }
 
                 if (unpaired) UnpairedFooter(name) { go.back(); go.tab(Tab.Devices) }
+                else if (leftGroup) LeftGroupFooter { ask = Ask.DeleteGroup }
                 else {
                 // A voice note goes like any picked audio file: the chat copies it in and sends it on.
                 val voice = rememberVoice { f, ms ->
@@ -1022,7 +1023,7 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
         node, chatId,
         onFiles = { groupInfo = false; go.files(chatId) },
         onOpenChat = { groupInfo = false; go.chat(pairChatId(it)) },
-        onLeft = { groupInfo = false; go.back() },
+        onLeft = { groupInfo = false },
         onDismiss = { groupInfo = false },
     )
     if (securityCode) device?.let { d ->
@@ -1099,16 +1100,16 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
             full = swiped != null,
             // In the Lounge anyone may delete anything, for themselves alone; elsewhere only your own go, for both.
             // With a guest too, for now: their laptop doesn't pass deletes on yet.
-            canRemove = !unsent && chosen.isNotEmpty() && (lounge || relayed || chosen.all { it.senderId == "self" }),
+            canRemove = !unsent && chosen.isNotEmpty() && (lounge || relayed || leftGroup || chosen.all { it.senderId == "self" }),
             onCancelSend = if (unsent) { { done(); folded.expand(chosen.map { it.id }.toSet()).forEach(node.paired::cancelSend) } } else null,
-            forMe = lounge || relayed,
+            forMe = lounge || relayed || leftGroup,
             self = mine,
             hasText = chosen.any { !it.text.isNullOrEmpty() },
             saveable = toGallery.size + toDownloads.size,
             onSave = { done(); scope.launch { saveMediaToGallery(context, toaster, toGallery, toDownloads) } },
             fetchable = toFetch.size,
             onFetch = { done(); toFetch.forEach(node.lounge::want); toaster.show(if (toFetch.size == 1) "Downloading" else "Downloading ${toFetch.size} files") },
-            canEdit = chosen.size == 1 && chosen[0].let { it.senderId == "self" && !it.text.isNullOrEmpty() && it.attachment == null && !it.deleted } && !unpaired && !relayed,
+            canEdit = chosen.size == 1 && chosen[0].let { it.senderId == "self" && !it.text.isNullOrEmpty() && it.attachment == null && !it.deleted } && !unpaired && !relayed && !leftGroup,
             onEdit = { done(); calm(); replyTo = null; editing = chosen.firstOrNull(); draft = editing?.text.orEmpty() },
             onRemoveForEveryone = chosen.singleOrNull()?.takeIf { lounge && it.senderId == "self" && it.attachment?.expiresAt != null && !it.attachment.stopped }
                 ?.let { m -> { done(); unsharing = m.id } },
@@ -1225,6 +1226,10 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
         }
     }
     when (ask) {
+        Ask.DeleteGroup -> ChatConfirmSheet(
+            "Delete $name?", "Its messages and files go from this phone, and it leaves your chats. This can't be undone.", "Delete",
+            onDismiss = { ask = null },
+        ) { node.paired.deleteLeftGroup(chatId); go.back() }
         Ask.Clear -> ChatConfirmSheet(
             "Clear $name?", "All messages so far are removed from this device. ${if (inGroup) "Everyone else in the group" else name} keeps theirs.", "Clear chat",
             onDismiss = { ask = null },
@@ -1237,21 +1242,22 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
             when {
                 mine && target.size == 1 -> "Delete this message?"
                 mine -> "Delete ${target.size} messages?"
-                (lounge || relayed) && target.size == 1 -> "Delete this message for you?"
-                lounge || relayed -> "Delete ${target.size} messages for you?"
+                (lounge || relayed || leftGroup) && target.size == 1 -> "Delete this message for you?"
+                lounge || relayed || leftGroup -> "Delete ${target.size} messages for you?"
                 target.size == 1 -> "Remove this message for everyone?"
                 else -> "Remove ${target.size} messages for everyone?"
             },
             if (mine) "It's gone from this phone. This can't be undone."
             else if (lounge) "The Lounge belongs to everyone on the Wi-Fi: they keep their copy. This can't be undone."
-            else if (relayed) "$name keeps their copy. This can't be undone."
+            else if (relayed || leftGroup) "${if (leftGroup) "The others keep theirs" else "$name keeps their copy"}. This can't be undone."
             else "They disappear from every device in this chat. This can't be undone.",
-            if (lounge || mine || relayed) "Delete" else "Remove",
+            if (lounge || mine || relayed || leftGroup) "Delete" else "Remove",
             onDismiss = { ask = null },
         ) {
             val ids = folded.expand(target)
             if (lounge) node.lounge.forget(ids)
-            else if (relayed) node.scope.launch { ids.forEach(node.store::forgetMessage) }
+            // A group you left can't be told: deleting there is for this phone alone.
+            else if (relayed || leftGroup) node.scope.launch { ids.forEach(node.store::forgetMessage) }
             else for (id in ids) node.paired.deleteForBoth(id)
             done()
         }
@@ -1553,6 +1559,24 @@ private fun UnpairedFooter(name: String, onPairAgain: () -> Unit) {
         )
         Spacer(Modifier.height(12.dp))
         FilledAction("Connect again", Modifier.fillMaxWidth(), onClick = onPairAgain)
+    }
+}
+
+/** Where you'd write, in a group you left: said plainly, with the way to delete it. */
+@Composable
+private fun LeftGroupFooter(onDelete: () -> Unit) {
+    Column(
+        Modifier.fillMaxWidth().background(colors.panel).navigationBarsPadding().padding(start = 24.dp, end = 24.dp, top = 18.dp, bottom = 14.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text("You left this group", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = colors.foreground)
+        Spacer(Modifier.height(4.dp))
+        Text(
+            "You can't send or get messages here. What was said stays until you delete it.",
+            fontSize = 13.sp, lineHeight = 18.sp, color = colors.muted, textAlign = TextAlign.Center, maxLines = 3, overflow = TextOverflow.Ellipsis,
+        )
+        Spacer(Modifier.height(12.dp))
+        BigButton("Delete chat", danger = true, onClick = onDelete)
     }
 }
 

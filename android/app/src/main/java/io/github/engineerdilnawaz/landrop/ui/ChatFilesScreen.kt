@@ -279,13 +279,21 @@ fun ChatFilesScreen(node: Node, chatId: String, go: Go) {
             SheetItem("Copy device id", Ico.Copy) { more = false; copyText(context, deviceId); toaster.show("Device id copied") }
         }
         // The ones you can't take back, last, in red, each asking first.
-        SheetItem("Clear chat", Ico.Trash, danger = true) { more = false; ask = "clear" }
+        if (inGroup && group?.has(node.store.identity.id) == true) SheetItem("Leave group", Ico.LinkOff, danger = true) { more = false; ask = "leave" }
+        if (inGroup && group?.has(node.store.identity.id) == false) SheetItem("Delete chat", Ico.Trash, danger = true) { more = false; ask = "deleteGroup" }
+        else SheetItem("Clear chat", Ico.Trash, danger = true) { more = false; ask = "clear" }
         if (!unpaired && !mine && !inGroup && guestId == null) SheetItem("Unpair $name", Ico.LinkOff, danger = true) { more = false; ask = "unpair" }
     }
 
     when (ask) {
         "clear" -> ChatConfirmSheet("Clear $name?", if (mine) "All messages so far are removed. This can't be undone." else "All messages so far are removed from this device. ${if (inGroup) "Everyone else in the group" else name} keeps theirs.", "Clear chat", onDismiss = { ask = null }) {
             node.scope.launch { node.store.clearChat(chatId) }
+        }
+        "leave" -> ChatConfirmSheet("Leave $name?", "You stop sending and getting its messages. What was said stays on this phone until you delete it.", "Leave", onDismiss = { ask = null }) {
+            node.paired.leaveGroup(chatId)
+        }
+        "deleteGroup" -> ChatConfirmSheet("Delete $name?", "Its messages and files go from this phone, and it leaves your chats. This can't be undone.", "Delete", onDismiss = { ask = null }) {
+            node.paired.deleteLeftGroup(chatId); go.back(); go.back()
         }
         "unpair" -> ChatConfirmSheet("Unpair $name?", "Neither of you can send anything more until you pair again. This chat's history stays on both.", "Unpair", onDismiss = { ask = null }) {
             node.paired.unpair(deviceId)
