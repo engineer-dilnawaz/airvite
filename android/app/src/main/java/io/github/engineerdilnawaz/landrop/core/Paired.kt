@@ -490,6 +490,8 @@ class Paired(
                 size to PairCrypto.hex(digest.digest())
             }
             moved(message.id, null)
+            // A photo or video takes its small preview along, so the other side shows it before the file arrives.
+            val thumb = if (result.isSuccess && a.thumb == null && isMedia(a.mimeType)) smallPreview(store.file(message.id), a.mimeType) else a.thumb
             kotlinx.coroutines.withContext(loop) {
                 copying.remove(message.id)
                 // Deleted while it was copying: nothing to send.
@@ -498,12 +500,12 @@ class Paired(
                     part.delete()
                     return@withContext store.setAttachment(message.id, a.copy(status = "failed"))
                 }
-                val ready = a.copy(size = size, sha256 = sha256, status = "ready")
+                val ready = a.copy(size = size, sha256 = sha256, status = "ready", thumb = thumb)
                 store.setAttachment(message.id, ready)
                 letGo()
                 // A file shared in the Wi-Fi Lounge is offered to every LANDrop once it's all here.
                 if (message.chatId == LOUNGE_CHAT_ID) return@withContext onLoungeFile(message.id)
-                val file = WireAttachment(ready.name, size, ready.mimeType, sha256)
+                val file = WireAttachment(ready.name, size, ready.mimeType, sha256, thumb)
                 val wireReply = message.replyTo?.let { if (it.senderId == "self") it.copy(senderId = self.id) else it }
                 if (isGroupId(message.chatId)) return@withContext toMembers(
                     message.chatId, audience(message.chatId),
@@ -740,7 +742,7 @@ class Paired(
             HistoryMessage(
                 // Their own go back at the time they said, which their word covers, not the time they got here.
                 id = m.id, senderId = theirId(m.senderId)!!, createdAt = theirVouch?.sentAt ?: m.createdAt, text = text,
-                attachment = file?.let { WireAttachment(it.name, it.size, it.mimeType, it.sha256) },
+                attachment = file?.let { WireAttachment(it.name, it.size, it.mimeType, it.sha256, it.thumb) },
                 replyTo = m.replyTo?.let { it.copy(senderId = theirId(it.senderId)) },
                 vouch = theirVouch?.vouch,
                 fileSha256 = m.attachment?.sha256.takeIf { file == null && theirVouch != null },
@@ -810,7 +812,7 @@ class Paired(
     /** A file announced by a paired device, as this phone keeps it until its bytes arrive: only stored files, with a checksum. */
     private fun incoming(a: WireAttachment?): Attachment? =
         a?.takeIf { it.sha256 != null && SHA256.matches(it.sha256) && it.size in 0..MAX_FILE_BYTES && it.name.isNotEmpty() }
-            ?.let { Attachment(shortName(it.name), it.size, it.mimeType.take(255), it.sha256, "uploading") }
+            ?.let { Attachment(shortName(it.name), it.size, it.mimeType.take(255), it.sha256, "uploading", thumb = validThumb(it.thumb)?.takeIf { _ -> isMedia(it.mimeType) }) }
 
     private fun historyNews(text: String, alert: Boolean = false) = _historyNews.tryEmit(HistoryNews(text, alert))
 
@@ -1169,3 +1171,6 @@ class Paired(
         }
     }
 }
+
+/** A photo or video: what gets a small preview, drawn until the file itself is here. */
+fun isMedia(mime: String) = mime.startsWith("image/") || mime.startsWith("video/")

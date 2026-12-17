@@ -1365,8 +1365,8 @@ function LanDropPage() {
           // Over the cap, the file isn't uploaded: it stays on this device and is streamed to whoever opens it.
           const live = streams(file, chatId);
           const expiresAt = chatId === GROUP_CHAT_ID ? Math.max(loungeExpiry ?? Date.now() + LOUNGE_FILE_DEFAULT_MS, Date.now() + 60_000) : undefined;
-          // A Lounge photo or video takes its small preview along, so everyone sees it before fetching it.
-          const thumb = expiresAt ? await smallPreview(file) : undefined;
+          // A photo or video takes its small preview along, so the others see it before the file arrives.
+          const thumb = await smallPreview(file);
           const request = {
             chatId,
             replyToId,

@@ -83,7 +83,7 @@ sealed interface Attach {
     /** `note` says more of where it is (a Lounge file); `download` offers to fetch it here. */
     data class File(val name: String, val size: Long, val state: FileState = FileState.Ready, val progress: Float = 0f, val uri: String? = null,
                     val note: String? = null, val download: Boolean = false,
-                    /** A Lounge photo's or video's small preview from its sender, until it's fetched. */
+                    /** A photo's or video's small preview from its sender, until it's here. */
                     val thumb: String? = null, val video: Boolean = false,
                     /** Where its sender, here now, serves it: a video plays from there without being fetched first. */
                     val stream: String? = null) : Attach
@@ -97,7 +97,7 @@ sealed interface Attach {
 
 /** One of an album's tiles: a photo, a video (`seconds` long), or a file's card (`file` is its name). */
 data class Tile(val seed: Int, val seconds: Int? = null, val file: String? = null, val uri: String? = null,
-                /** A Lounge photo's or video's small preview from its sender, until it's fetched. */
+                /** A photo's or video's small preview from its sender, until it's here. */
                 val thumb: String? = null) {
     val picture get() = file == null
 }
@@ -558,7 +558,7 @@ private fun FileCard(f: Attach.File, mine: Boolean, ink: Color, name: String, on
     val tint = if (mine) Color.White.copy(alpha = 0.22f) else extColour(ext)
     val bar = if (mine) ink else tint
     val card = if (colors.dark || mine) Color.Black.copy(alpha = 0.08f) else colors.field
-    // A Lounge photo or video not fetched yet shows as one, from its sender's small preview.
+    // A photo or video not here yet shows as one, from its sender's small preview.
     val preview = rememberPreview(f.thumb)
     if (preview != null) return RemoteMedia(f, preview, name, onOpen)
     Column(Modifier.fillMaxWidth().clip(Squircle(14.dp)).background(card)) {
@@ -622,13 +622,14 @@ private fun FileCard(f: Attach.File, mine: Boolean, ink: Color, name: String, on
 }
 
 /**
- * A Lounge photo or video still on its sender's LANDrop, drawn like one that's here: its preview fills the bubble at
- * its own shape (a tall screenshot is cut to 3:4), its size in a corner. With its sender here a tap opens it (a video
- * plays straight from them); with them gone it's just the preview, and a tap asks for it once they're back.
+ * A photo or video not here yet, drawn like one that is: its sender's preview fills the bubble at the shape the
+ * picture will have (as Picture: a tall one is cut to 4:5), so nothing moves when it lands, with a ring while it comes.
+ * A Lounge one still on its sender's LANDrop: with them here a tap opens it (a video plays straight from them); with
+ * them gone it's just the preview, and a tap asks for it once they're back.
  */
 @Composable
 private fun RemoteMedia(f: Attach.File, preview: ImageBitmap, name: String, onOpen: () -> Unit) {
-    val ratio = (preview.width.toFloat() / preview.height.coerceAtLeast(1)).coerceIn(3f / 4f, 16f / 9f)
+    val ratio = (preview.width.toFloat() / preview.height.coerceAtLeast(1)).coerceAtLeast(0.8f)
     val fetching = f.state == FileState.Sending
     val waiting = f.note?.startsWith("waiting") == true
     Box(Modifier.fillMaxWidth().aspectRatio(ratio).clip(Squircle(14.dp)).bubbleTap(enabled = f.download || (!fetching && f.stream != null), onClick = onOpen)) {

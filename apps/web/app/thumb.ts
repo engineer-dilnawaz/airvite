@@ -1,13 +1,13 @@
 import { MAX_THUMB_LENGTH } from "@landrop/protocol";
 
-/** Long side of a Lounge preview, in pixels: enough to know the photo at a glance, small enough to travel in its card. */
+/** Long side of a preview, in pixels: enough to know the photo at a glance, small enough to travel with its message. */
 const SIDE = 160;
 /** Photos bigger than this aren't decoded for a preview: it would take too long. */
 const MAX_DECODE_BYTES = 40 * 1024 * 1024;
 
 /**
- * A photo's or video's small preview, as a JPEG data URL of at most MAX_THUMB_LENGTH characters, for its Lounge card.
- * Undefined when it can't be made in a few seconds: the card then just shows the file.
+ * A photo's or video's small preview, as a JPEG data URL of at most MAX_THUMB_LENGTH characters, sent with its message.
+ * Undefined when it can't be made in a few seconds: the others then see the file's card until it arrives.
  */
 export async function smallPreview(file: File): Promise<string | undefined> {
   const work = file.type.startsWith("image/") ? fromImage(file) : file.type.startsWith("video/") ? fromVideo(file) : undefined;

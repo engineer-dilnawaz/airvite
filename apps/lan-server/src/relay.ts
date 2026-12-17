@@ -1,6 +1,6 @@
 import type { Readable } from "node:stream";
 import type { FastifyBaseLogger } from "fastify";
-import { chatMembers, MAX_RELAYED_GUESTS, type ChatRead, type Message, type PeerEvent, type ServerEvent } from "@landrop/protocol";
+import { chatMembers, isMedia, MAX_RELAYED_GUESTS, type ChatRead, type Message, type PeerEvent, type ServerEvent } from "@landrop/protocol";
 import type { ChatStore } from "./chat.js";
 import type { ContactsStore, PairedDevice } from "./contacts.js";
 
@@ -145,7 +145,7 @@ export function relayGuests(ctx: RelayContext) {
           createdAt: message.createdAt,
           senderName: message.senderName,
           ...(message.text && { text: message.text }),
-          ...(a && { attachment: { name: a.name, size: a.size, mimeType: a.mimeType, sha256: a.sha256 } }),
+          ...(a && { attachment: { name: a.name, size: a.size, mimeType: a.mimeType, sha256: a.sha256, ...(a.thumb && { thumb: a.thumb }) } }),
           ...(message.replyTo && { replyTo: { ...message.replyTo, preview: message.replyTo.preview.slice(0, 200) } }),
         },
       });
@@ -171,7 +171,10 @@ export function relayGuests(ctx: RelayContext) {
       // Sent again after a lost answer: already here.
       if (store.chatOf(m.id)) return;
       // Only stored files travel from the phone; it's fetched next and kept if its checksum matches.
-      const file = m.attachment?.sha256 ? { name: m.attachment.name, size: m.attachment.size, mimeType: m.attachment.mimeType || "application/octet-stream" } : undefined;
+      const a = m.attachment;
+      const file = a?.sha256
+        ? { name: a.name, size: a.size, mimeType: a.mimeType || "application/octet-stream", ...(a.thumb && isMedia(a.mimeType) && { thumb: a.thumb }) }
+        : undefined;
       if (!m.text && !file) return;
       store.receiveRelayed({ id: device.id, name: device.name }, { id: m.id, chatId, createdAt: m.createdAt, text: m.text, attachment: file, replyToId: m.replyTo?.id });
       if (file) void fetchFile(device, m.id, file.size, m.attachment!.sha256!);

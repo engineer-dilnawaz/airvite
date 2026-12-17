@@ -25,6 +25,7 @@ import {
   chatMembers,
   isAvailable,
   isGroupId,
+  isMedia,
   privateChatId,
   type AppNotification,
   type Attachment,
@@ -933,7 +934,7 @@ export class ChatStore {
    */
   receiveRelayed(
     sender: Device,
-    m: { id: string; chatId: string; createdAt: number; text?: string; attachment?: { name: string; size: number; mimeType: string }; replyToId?: string },
+    m: { id: string; chatId: string; createdAt: number; text?: string; attachment?: { name: string; size: number; mimeType: string; thumb?: string }; replyToId?: string },
   ): Message {
     this.assertCanPost(m.chatId, sender.id);
     // A reply to something no longer here still arrives, without its quote.
@@ -985,11 +986,11 @@ export class ChatStore {
             folder: { files: folder.files.length },
             status: live ? "live" : "uploading",
           }
-        : { ...file, status: live ? "live" : "uploading", ...(ends && { expiresAt: ends }), ...(ends && thumb && { thumb }) },
+        : { ...file, status: live ? "live" : "uploading", ...(ends && { expiresAt: ends }), ...(thumb && isMedia(file.mimeType) && { thumb }) },
       ...this.replyTo(replyToId, chatId),
     };
     this.insert(message);
-    if (ends) this.db.prepare("UPDATE messages SET att_expires_at = ?, att_thumb = ? WHERE id = ?").run(ends, thumb ?? null, message.id);
+    if (ends) this.db.prepare("UPDATE messages SET att_expires_at = ? WHERE id = ?").run(ends, message.id);
     if (folder) this.db.prepare("INSERT INTO folder_lists (message_id, files) VALUES (?, ?)").run(message.id, JSON.stringify(folder.files));
     this.broadcast({ type: "message:created", message }, chatId);
     return message;
@@ -1908,8 +1909,8 @@ export class ChatStore {
     this.db
       .prepare(
         `INSERT INTO messages (id, chat_id, sender_id, sender_name, created_at, text, att_name, att_size, att_mime, att_status,
-                               att_folder_files, reply_to_id, reply_sender_id, reply_sender_name, reply_preview)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                               att_folder_files, att_thumb, reply_to_id, reply_sender_id, reply_sender_name, reply_preview)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         m.id,
@@ -1923,6 +1924,7 @@ export class ChatStore {
         m.attachment?.mimeType ?? null,
         m.attachment?.status ?? null,
         m.attachment?.folder?.files ?? null,
+        m.attachment?.thumb ?? null,
         m.replyTo?.id ?? null,
         m.replyTo?.senderId ?? null,
         m.replyTo?.senderName ?? null,

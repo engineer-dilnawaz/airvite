@@ -185,8 +185,10 @@ export function Bubble({
   const lounge = a && loungeStatus(a, own, senderName, ended);
   const preview = a && (isAvailable(a) || uploading) && !previewFailed ? previewKind(a) : undefined;
   const mediaUrl = localPreview ?? previewUrl;
+  // Someone else's photo or video on its way (a Lounge one keeps its own card): its sender's small preview, then the picture.
+  const arriving = !!a && !!a.thumb && !preview && !a.expiresAt && (a.status === "uploading" || a.status === "offline");
   /** Photos and videos fill the bubble; voice messages sit inside it like text. */
-  const media = !!album || preview === "image" || preview === "video";
+  const media = !!album || preview === "image" || preview === "video" || arriving;
   const meta = <Meta at={message.createdAt} own={own} status={a?.status} receipt={receipt} pinned={pinned} edited={!!message.editedAt} />;
 
   // Swipe right to reply; swipe left, or press and hold, for the actions. Vertical drags stay with the page scroll.
@@ -449,7 +451,27 @@ export function Bubble({
             {!message.text && <div className="-mt-4 flex justify-end">{meta}</div>}
           </div>
         )}
-        {a && !preview && (
+        {a && arriving && (
+          // The picture's own shape at the width it will have, so nothing moves when it lands.
+          <div className="relative w-[330px] max-w-full">
+            {/* eslint-disable-next-line @next/next/no-img-element -- a data URL that came with the message */}
+            <img src={a.thumb} alt={a.name} draggable={false} className="block max-h-80 min-h-24 w-full rounded-(--media-radius) bg-black/10 object-cover" />
+            <span className="absolute inset-0 flex items-center justify-center">
+              {a.status === "offline" ? (
+                <span className="rounded-full bg-black/55 px-2.5 py-1 text-[12px] font-medium text-white">Comes when {senderName} is back</span>
+              ) : (
+                <UploadRing size={a.size} progress={progress} label="Arriving" />
+              )}
+            </span>
+            {a.mimeType.startsWith("video/") && <span className={`${BADGE} left-2 top-2`}>Video</span>}
+            {!message.text && (
+              <span className="pointer-events-none absolute inset-x-0 bottom-0 flex h-9 items-end justify-end rounded-b-(--media-radius) bg-linear-to-b from-transparent to-black/45 px-2 pb-1 text-white">
+                <Meta at={message.createdAt} own={own} status={a.status} receipt={receipt} pinned={pinned} onMedia />
+              </span>
+            )}
+          </div>
+        )}
+        {a && !preview && !arriving && (
           <div
             // Its own comfortable width, but never wider than the bubble: a narrow chat column shrinks it.
             className={`flex w-60 max-w-full flex-col gap-1 md:w-72 ${message.text ? "mb-1" : ""}`}
@@ -655,7 +677,7 @@ function QuickActions({
 }
 
 /** How much of an upload the host has, as a ring with the percentage inside. */
-function UploadRing({ size, progress }: { size: number; progress?: Progress }) {
+function UploadRing({ size, progress, label = "Uploading" }: { size: number; progress?: Progress; label?: string }) {
   const fraction = size > 0 ? Math.min(1, (progress?.bytesReceived ?? 0) / size) : 0;
   const percent = Math.floor(fraction * 100);
   const r = 17;
@@ -663,11 +685,11 @@ function UploadRing({ size, progress }: { size: number; progress?: Progress }) {
   return (
     <span
       role="progressbar"
-      aria-label="Uploading"
+      aria-label={label}
       aria-valuemin={0}
       aria-valuemax={100}
       aria-valuenow={percent}
-      title={percent >= 100 ? "Verifying…" : `Uploading: ${percent}%`}
+      title={percent >= 100 ? "Verifying…" : `${label}: ${percent}%`}
       className="relative flex size-10 items-center justify-center rounded-full bg-panel/90 text-foreground"
     >
       <svg viewBox="0 0 40 40" className="absolute inset-0 -rotate-90" aria-hidden>

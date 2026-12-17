@@ -52,7 +52,11 @@ fun attachOf(m: Message, file: (String) -> java.io.File, progress: Float?, here:
         uri != null && state != FileState.Failed && mime.startsWith("image/") -> Attach.Photo(seed, a.ratio ?: (4f / 3f), mime == "image/gif", uri)
         uri != null && state != FileState.Failed && mime.startsWith("video/") -> Attach.Video(seed, a.seconds ?: 0, uri, a.ratio ?: (16f / 10f))
         a.ready && mime.startsWith("audio/") -> Attach.Audio(a.name, a.seconds ?: 0, a.size, uri)
-        else -> Attach.File(a.name, a.size, state, progress ?: 0f, uri.takeIf { a.ready }, note = note)
+        // A photo or video on its way shows its sender's small preview, with a ring, until it's here.
+        else -> Attach.File(
+            a.name, a.size, state, progress ?: 0f, uri.takeIf { a.ready }, note = note,
+            thumb = a.thumb.takeIf { !a.ready && state != FileState.Failed }, video = mime.startsWith("video/"),
+        )
     }
 }
 
@@ -107,7 +111,7 @@ fun fold(messages: List<Message>, attachOf: (Message) -> Attach?): Folded {
             val kind = attachments[m.id]
             when {
                 picture(m) -> Tile(m.id.hashCode(), (kind as? Attach.Video)?.seconds ?: if (m.attachment!!.mimeType.startsWith("video/")) m.attachment.seconds ?: 0 else null,
-                    uri = (kind as? Attach.Photo)?.uri ?: (kind as? Attach.Video)?.uri, thumb = m.attachment!!.thumb.takeIf { remote(m) })
+                    uri = (kind as? Attach.Photo)?.uri ?: (kind as? Attach.Video)?.uri, thumb = m.attachment!!.thumb.takeIf { !m.attachment.ready })
                 else -> Tile(m.id.hashCode(), file = m.attachment!!.name)
             }
         }

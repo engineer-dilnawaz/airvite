@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
-import { DELETE_FOR_EVERYONE_MS, isPairChat, isPhoneGroupChat, MINE_CHAT_ID, pairChatId, PeerEventSchema, phoneGroupChatId, type SharedClip, routes, SealedPeerEventSchema, WhereAnswerSchema, WhereAskSchema, type Attachment, type ChatRead, type Group, type HistoryMessage, type Message, type MessageInfo, type PeerEvent, type ServerEvent } from "@landrop/protocol";
+import { DELETE_FOR_EVERYONE_MS, isMedia, isPairChat, isPhoneGroupChat, MINE_CHAT_ID, pairChatId, PeerEventSchema, phoneGroupChatId, type SharedClip, routes, SealedPeerEventSchema, WhereAnswerSchema, WhereAskSchema, type Attachment, type ChatRead, type Group, type HistoryMessage, type Message, type MessageInfo, type PeerEvent, type ServerEvent } from "@landrop/protocol";
 import { HttpError } from "./chat.js";
 import type { ContactsStore, PairedDevice } from "./contacts.js";
 import { leaveGroup, mergeGroup, toWire, type PhoneGroup } from "./phone-groups.js";
@@ -319,7 +319,14 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
     ...(m.text && { text: m.text }),
     // Only stored files travel between paired devices; it's fetched next and kept if its checksum matches.
     ...(m.attachment?.sha256 && {
-      attachment: { name: m.attachment.name, size: m.attachment.size, mimeType: m.attachment.mimeType, sha256: m.attachment.sha256, status: "uploading" as const },
+      attachment: {
+        name: m.attachment.name,
+        size: m.attachment.size,
+        mimeType: m.attachment.mimeType,
+        sha256: m.attachment.sha256,
+        status: "uploading" as const,
+        ...(m.attachment.thumb && isMedia(m.attachment.mimeType) && { thumb: m.attachment.thumb }),
+      },
     }),
     ...(m.replyTo && { replyTo: { ...m.replyTo, senderId: m.replyTo.senderId === self.id ? "self" : m.replyTo.senderId } }),
   });
@@ -452,7 +459,7 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
           ...(theirVouch && { vouch: theirVouch.vouch }),
           ...(theirVouch && leftOut && { fileSha256: leftOut }),
           ...(m.text && { text: m.text }),
-          ...(file && { attachment: { name: file.name, size: file.size, mimeType: file.mimeType, sha256: file.sha256 } }),
+          ...(file && { attachment: { name: file.name, size: file.size, mimeType: file.mimeType, sha256: file.sha256, ...(file.thumb && { thumb: file.thumb }) } }),
           ...(m.replyTo && { replyTo: { ...m.replyTo, senderId: theirId(m.replyTo.senderId) } }),
         },
       ];
@@ -483,7 +490,14 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
         ...(m.text && { text: m.text }),
         ...(wantFiles &&
           m.attachment?.sha256 && {
-            attachment: { name: m.attachment.name, size: m.attachment.size, mimeType: m.attachment.mimeType, sha256: m.attachment.sha256, status: "uploading" as const },
+            attachment: {
+        name: m.attachment.name,
+        size: m.attachment.size,
+        mimeType: m.attachment.mimeType,
+        sha256: m.attachment.sha256,
+        status: "uploading" as const,
+        ...(m.attachment.thumb && isMedia(m.attachment.mimeType) && { thumb: m.attachment.thumb }),
+      },
           }),
         ...(m.replyTo && { replyTo: { ...m.replyTo, senderId: ours(m.replyTo.senderId) } }),
       };
@@ -850,7 +864,7 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
     createAttachment(
       window: { id: string; name: string },
       chatId: string,
-      attachment: { name: string; size: number; mimeType: string; live: boolean; folder?: unknown },
+      attachment: { name: string; size: number; mimeType: string; live: boolean; folder?: unknown; thumb?: string },
     ): Message {
       audience(chatId);
       if (attachment.live || attachment.folder) throw new HttpError(400, "Paired devices get files themselves: folders and streamed files can't be sent to them yet");
@@ -860,7 +874,13 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
         senderId: "self",
         senderName: window.name,
         createdAt: now(),
-        attachment: { name: attachment.name, size: attachment.size, mimeType: attachment.mimeType, status: "uploading" },
+        attachment: {
+          name: attachment.name,
+          size: attachment.size,
+          mimeType: attachment.mimeType,
+          status: "uploading",
+          ...(attachment.thumb && isMedia(attachment.mimeType) && { thumb: attachment.thumb }),
+        },
       };
       contacts.addMessage(message, ctx.networkId);
       ctx.tellWindow((w) => ({ type: "message:created", message: shown(message, w.device) }));
@@ -888,11 +908,11 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
       uploaded.delete(id);
       const ready: Message = { ...message, attachment: { ...message.attachment, status: "ready", sha256 } };
       updated(ready);
-      const { name, size, mimeType } = ready.attachment!;
+      const { name, size, mimeType, thumb } = ready.attachment!;
       const event = outgoing(ready.chatId, {
         id,
         createdAt: ready.createdAt,
-        attachment: { name, size, mimeType, sha256 },
+        attachment: { name, size, mimeType, sha256, ...(thumb && { thumb }) },
         vouch: vouch(ownKey, { id, createdAt: ready.createdAt, sha256 }),
       });
       for (const device of audience(ready.chatId)) tell(device.id, event);

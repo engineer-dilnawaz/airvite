@@ -1,4 +1,4 @@
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { DEFAULT_STORAGE_CAP_BYTES, PROTOCOL_VERSION, pairChatId, routes, type HistoryLog, type Message, type MessageInfo, type PeersReport, type ServerEvent } from "@landrop/protocol";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { mkdtemp } from "node:fs/promises";
@@ -348,10 +348,10 @@ describe("talking to a paired laptop", () => {
   });
 
   /** Sends a file the way the web app does: say what it is, upload its bytes, then the checksum. */
-  async function sendFile(from: Laptop, to: Laptop, name: string, bytes: Buffer) {
+  async function sendFile(from: Laptop, to: Laptop, name: string, bytes: Buffer, more: { mimeType?: string; thumb?: string } = {}) {
     const res = await from.window.api("POST", routes.messages, {
       chatId: pairChatId(to.id),
-      attachment: { name, size: bytes.length, mimeType: "application/pdf" },
+      attachment: { name, size: bytes.length, mimeType: "application/pdf", ...more },
     });
     expect(res.status).toBe(201);
     const message = (await res.json()) as Message;
@@ -379,6 +379,29 @@ describe("talking to a paired laptop", () => {
     expect(ready.message.attachment).toMatchObject({ name: "notes.pdf", size: bytes.length });
     expect(await download(john, sent.id)).toEqual({ status: 200, bytes });
     expect(await download(me, sent.id)).toEqual({ status: 200, bytes });
+  });
+
+  // A photo shows on the other side at once, from the small preview its message carries, while its bytes come.
+  // Only a small JPEG is taken, and only for a photo or video: anything else is dropped, never the message.
+  it("sends a photo's small preview with its message, and drops one that isn't a small JPEG", async () => {
+    const { me, john } = await laptops();
+    const thumb = `data:image/jpeg;base64,${randomBytes(600).toString("base64")}`;
+    const sent = await sendFile(me, john, "team.jpg", randomBytes(5_000), { mimeType: "image/jpeg", thumb });
+    const ready = await john.window.waitFor("message:updated", (e) => e.message.id === sent.id && e.message.attachment?.status === "ready");
+    expect(ready.message.attachment?.thumb).toBe(thumb);
+    // A PDF's "preview" isn't kept: only pictures are drawn from one.
+    const pdf = await sendFile(me, john, "notes.pdf", randomBytes(5_000), { thumb });
+    await until(() => john.contacts.message(pdf.id)?.attachment?.status === "ready");
+    expect(john.contacts.message(pdf.id)?.attachment?.thumb).toBeUndefined();
+    // From a buggy or older sender: an SVG or an oversized preview is dropped and the photo still arrives.
+    for (const bad of ["data:image/svg+xml;base64,PHN2Zz4=", `data:image/jpeg;base64,${"A".repeat(20_000)}`]) {
+      const id = randomUUID();
+      const attachment = { name: "x.jpg", size: 10, mimeType: "image/jpeg", sha256: "0".repeat(64), thumb: bad };
+      const res = await forge(me, john, { type: "message", message: { id, chatId: pairChatId(me.id), createdAt: Date.now(), attachment } });
+      expect(res.status).toBe(204);
+      await until(() => !!john.contacts.message(id));
+      expect(john.contacts.message(id)?.attachment?.thumb).toBeUndefined();
+    }
   });
 
   it("zips files from a paired chat for this laptop's window only", async () => {

@@ -95,7 +95,14 @@ val wire = Json {
 @Serializable data class WhereAnswer(val found: List<WhereFound>)
 
 @Serializable data class ReplyTo(val id: String, val senderId: String? = null, val senderName: String, val preview: String)
-@Serializable data class WireAttachment(val name: String, val size: Long, val mimeType: String, val sha256: String? = null)
+@Serializable data class WireAttachment(
+    val name: String,
+    val size: Long,
+    val mimeType: String,
+    val sha256: String? = null,
+    /** A photo's or video's small preview (validThumb's shape), shown until the file is here. Older apps ignore it. */
+    val thumb: String? = null,
+)
 @Serializable data class PeerMessage(
     val id: String,
     val chatId: String,

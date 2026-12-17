@@ -496,6 +496,10 @@ export const MAX_LOUNGE_NAME_LENGTH = 40;
  * from other devices, so it's only ever drawn as a picture, and only this shape is taken.
  */
 export const MAX_THUMB_LENGTH = 16_000;
+/** A photo or video: what gets a small preview, drawn until the file itself is here. */
+export function isMedia(mimeType: string): boolean {
+  return mimeType.startsWith("image/") || mimeType.startsWith("video/");
+}
 export const ThumbSchema = z.string().max(MAX_THUMB_LENGTH).regex(/^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/);
 
 export const LoungeFileSchema = z.object({
@@ -714,7 +718,7 @@ export interface Attachment {
   wanted?: true;
   /** A Lounge file its sender stopped sharing: no LANDrop can fetch it any more. */
   stopped?: true;
-  /** A Lounge photo's or video's small preview (ThumbSchema), shown until it's fetched. */
+  /** A photo's or video's small preview from its sender (ThumbSchema), shown until the file is here. */
   thumb?: string;
   /** A Lounge file removed here to stay within the storage limit: "remote" again, so it can be fetched once more. */
   evicted?: true;
@@ -790,7 +794,7 @@ export const CreateMessageRequestSchema = z.union([
         live: z.boolean().default(false),
         /** In the Wi-Fi Lounge: when the other LANDrops can no longer fetch it. Default LOUNGE_FILE_DEFAULT_MS from now. */
         expiresAt: z.number().int().positive().optional(),
-        /** In the Wi-Fi Lounge: a photo's or video's small preview, which goes with its card. */
+        /** A photo's or video's small preview, which goes with its message so others see it before the file. */
         thumb: ThumbSchema.optional(),
         /** What's in a folder, in the order its bytes are sent. */
         folder: z.object({ files: z.array(FolderFileSchema).min(1) }).optional(),
@@ -829,6 +833,9 @@ const PeerMessageSchema = z.object({
           sha256: z.string().regex(/^[0-9a-f]{64}$/).optional(),
           /** Streamed from the sender's device through its computer whenever it's opened; never stored here. */
           live: z.literal(true).optional(),
+          /** A photo's or video's small preview, shown until the file is here. Older apps drop it, and so does this one when it's
+           *  not a small JPEG: the message still arrives, just without it. */
+          thumb: ThumbSchema.optional().catch(undefined),
           folder: z.object({ files: z.array(FolderFileSchema).min(1) }).optional(),
         })
         .refine((a) => !!a.sha256 !== !!a.live, "A file is either stored or streamed")

@@ -356,29 +356,13 @@ class Lounge(
         var m = store.message(messageId) ?: return@launch
         // A photo or video takes its small preview along, so everyone sees it before fetching it.
         val a = m.attachment
-        if (a != null && a.thumb == null && a.ready && (a.mimeType.startsWith("image/") || a.mimeType.startsWith("video/"))) {
+        if (a != null && a.thumb == null && a.ready && isMedia(a.mimeType)) {
             smallPreview(store.file(m.id), a.mimeType)?.let { thumb ->
                 store.setAttachment(m.id, a.copy(thumb = thumb))
                 m = m.copy(attachment = a.copy(thumb = thumb))
             }
         }
         card(m)?.let(::hand)
-    }
-
-    /** A JPEG of at most 160 pixels a side, as a data URL short enough for a card; null when it can't be made. */
-    private suspend fun smallPreview(file: java.io.File, mime: String): String? = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-        runCatching {
-            val size = android.util.Size(160, 160)
-            val bitmap = if (mime.startsWith("video/")) android.media.ThumbnailUtils.createVideoThumbnail(file, size, null)
-            else android.media.ThumbnailUtils.createImageThumbnail(file, size, null)
-            try {
-                listOf(70, 55, 40, 25).firstNotNullOfOrNull { quality ->
-                    val out = java.io.ByteArrayOutputStream()
-                    bitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG, quality, out)
-                    validThumb("data:image/jpeg;base64," + android.util.Base64.encodeToString(out.toByteArray(), android.util.Base64.NO_WRAP))
-                }
-            } finally { bitmap.recycle() }
-        }.getOrNull()
     }
 
     /** Its sender stops sharing their file: every LANDrop hears so, and none can fetch it from here any more. */

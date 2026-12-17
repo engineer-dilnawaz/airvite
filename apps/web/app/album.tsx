@@ -185,6 +185,13 @@ function Tile({
             )
           )}
         </button>
+      ) : a.thumb && a.status !== "failed" ? (
+        // On its way from someone else: its sender's small preview until the picture is here.
+        <>
+          {/* eslint-disable-next-line @next/next/no-img-element -- a data URL that came with the message */}
+          <img src={a.thumb} alt="" draggable={false} className="size-full object-cover" />
+          {a.status === "offline" && <span className="absolute bottom-1 left-1 rounded-full bg-black/55 px-1.5 text-[11px] text-white">Offline</span>}
+        </>
       ) : (
         <span className="flex h-full w-full items-center justify-center p-2 text-center text-[12px] leading-4 text-white">
           {a.status === "offline" ? "Offline" : a.status === "failed" ? "Didn't finish sending" : "Sending…"}
