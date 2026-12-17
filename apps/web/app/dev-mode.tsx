@@ -490,16 +490,23 @@ function IssuesPanel({
   const [editing, setEditing] = useState<DevIssue | "new" | undefined>(screen ? "new" : undefined);
   const [fresh, setFresh] = useState(screen?.name);
   const [reading, setReading] = useState<string>();
+  /** While the issues are being read again: the Refresh button turns. */
+  const [refreshing, setRefreshing] = useState(false);
 
   const refresh = () => {
-    void dev
-      ?.shared?.()
+    const read = dev?.shared?.();
+    if (!read) return;
+    setRefreshing(true);
+    // At least a turn, so a quick answer still shows it happened.
+    const turn = new Promise((done) => setTimeout(done, 600));
+    void read
       .then((list) => {
         if (!list) return;
         keptShared = list;
         setShared(list);
       })
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => void turn.then(() => setRefreshing(false)));
   };
   useEffect(refresh, [dev]);
 
@@ -532,6 +539,7 @@ function IssuesPanel({
       uploading={state.uploading}
       problem={state.problem}
       canClear={mine.some((i) => i.uploaded)}
+      refreshing={refreshing}
       onRefresh={() => {
         refresh();
         void dev?.retry().catch(() => {});
@@ -556,6 +564,7 @@ function IssuesList({
   uploading,
   problem,
   canClear,
+  refreshing,
   onRefresh,
   onOpen,
   onNew,
@@ -567,6 +576,7 @@ function IssuesList({
   uploading?: string;
   problem?: string;
   canClear: boolean;
+  refreshing: boolean;
   onRefresh: () => void;
   onOpen: (id: string) => void;
   onNew: () => void;
@@ -643,8 +653,16 @@ function IssuesList({
               </>
             )}
           </div>
-          <button onClick={onRefresh} aria-label="Refresh" title="Refresh" className="flex size-11 items-center justify-center rounded-full hover:bg-hover">
-            <RestartIcon size={22} />
+          <button
+            onClick={onRefresh}
+            disabled={refreshing}
+            aria-label={refreshing ? "Refreshing" : "Refresh"}
+            title="Refresh"
+            className={`flex size-11 items-center justify-center rounded-full hover:bg-hover ${refreshing ? "text-accent" : ""}`}
+          >
+            <span className={`flex ${refreshing ? "animate-spin motion-reduce:animate-none" : ""}`}>
+              <RestartIcon size={22} />
+            </span>
           </button>
         </>
       }

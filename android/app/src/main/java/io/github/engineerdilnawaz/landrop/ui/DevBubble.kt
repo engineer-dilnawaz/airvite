@@ -1,5 +1,7 @@
 package io.github.engineerdilnawaz.landrop.ui
 
+import androidx.compose.ui.draw.rotate
+import androidx.compose.animation.core.animateFloat
 import android.app.Activity
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -290,8 +292,12 @@ private fun IssuesPanel(screen: String?, onDismiss: () -> Unit) {
                 // Something other than the usual open issues is showing.
                 if (filtered) Box(Modifier.align(Alignment.TopEnd).padding(top = 10.dp, end = 10.dp).size(8.dp).clip(CircleShape).background(colors.accent))
             }
-            Box(Modifier.size(44.dp).clip(CircleShape).clickable { DevLog.refresh(); DevLog.uploadPending() }, contentAlignment = Alignment.Center) {
-                Icon(Ico.Refresh, "Refresh", Modifier.size(22.dp), tint = colors.foreground)
+            val refreshing by DevLog.refreshing.collectAsStateWithLifecycle()
+            // Turns round and round while the list is read again.
+            val turn = androidx.compose.animation.core.rememberInfiniteTransition(label = "refresh")
+            val angle by turn.animateFloat(0f, 360f, androidx.compose.animation.core.infiniteRepeatable(androidx.compose.animation.core.tween(800, easing = androidx.compose.animation.core.LinearEasing)), label = "angle")
+            Box(Modifier.size(44.dp).clip(CircleShape).clickable(enabled = !refreshing) { DevLog.refresh(); DevLog.uploadPending() }, contentAlignment = Alignment.Center) {
+                Icon(Ico.Refresh, if (refreshing) "Refreshing" else "Refresh", Modifier.size(22.dp).rotate(if (refreshing) angle else 0f), tint = if (refreshing) colors.accent else colors.foreground)
             }
         }
         if (filtering) IssueFilters(
