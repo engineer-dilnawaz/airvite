@@ -257,8 +257,16 @@ export function isPairChat(chatId: string): boolean {
  */
 export const MINE_CHAT_ID = "mine";
 
-/** A chat only this computer's own window has: with one paired device, or with yourself. */
-export const isPairedChat = (chatId: string) => isPairChat(chatId) || chatId === MINE_CHAT_ID;
+/**
+ * A group made on a paired phone that this computer is in, as its own window names it. Phones call it `grp:<hex>`
+ * between themselves, the same form as this computer's own groups, so here it's kept apart as `pgrp:<hex>`: news
+ * from a phone can never land in one of this computer's own groups, whatever id it names.
+ */
+export const phoneGroupChatId = (groupId: string) => `p${groupId}`;
+export const isPhoneGroupChat = (chatId: string) => /^pgrp:[0-9a-f]{32}$/.test(chatId);
+
+/** A chat only this computer's own window has: with one paired device, a group made on paired phones, or with yourself. */
+export const isPairedChat = (chatId: string) => isPairChat(chatId) || isPhoneGroupChat(chatId) || chatId === MINE_CHAT_ID;
 
 /** "everyone" for the group, the two device ids for a private chat, undefined for anything malformed. */
 export function chatMembers(chatId: string): "everyone" | [string, string] | undefined {
@@ -287,6 +295,8 @@ export interface Group {
   members: string[];
   createdBy: string;
   createdAt: number;
+  /** A group made on paired phones: names its members passed on, for those this computer isn't paired with. */
+  names?: Record<string, string>;
 }
 
 const DeviceIdSchema = z.string().regex(/^[0-9a-f]{32}$/);
@@ -874,6 +884,19 @@ const RelayMessageSchema = PeerMessageSchema.omit({ chatId: true, vouch: true })
   senderName: DeviceNameSchema.optional(),
 });
 
+/** A group of paired devices as its members tell each other of it: a Group, when it last changed, and members' names. */
+const WireGroupSchema = z.object({
+  id: z.string().max(200),
+  name: z.string().min(1).max(200),
+  icon: z.string().max(64).optional(),
+  members: z.array(z.string().max(64)).max(MAX_GROUP_MEMBERS),
+  createdBy: z.string().max(64),
+  createdAt: z.number().int().nonnegative(),
+  updatedAt: z.number().int().nonnegative(),
+  names: z.record(z.string().max(64), z.string().max(200)).optional(),
+});
+export type WireGroup = z.infer<typeof WireGroupSchema>;
+
 export const PeerEventSchema = z.union([
   z.object({ type: z.literal("message"), message: PeerMessageSchema }),
   z.object({ type: z.literal("delete"), messageId: z.string().uuid() }),
@@ -943,6 +966,18 @@ export const PeerEventSchema = z.union([
   z.object({ type: z.literal("relay"), message: RelayMessageSchema }),
   /** The phone, or the guest the laptop speaks for, read a relayed chat up to `upTo`. */
   z.object({ type: z.literal("relay:read"), chatId: TwoMemberChatIdSchema, upTo: z.number().int().nonnegative() }),
+  /**
+   * Groups of paired devices, made on phones, which every member keeps its own copy of (the Android app's Groups.kt).
+   * Each goes to each member separately, sealed for that member like everything else here. A group's state, sent
+   * when it's made or changed, with the devices just `added`; a message in it, whose chatId is the group's id; how
+   * far the sender read it; and that the sender left it. Deletes and edits of a group's messages go as "delete" and
+   * "edit", which only ever touch the sender's own message. Lenient on purpose: a refusal (400) tells the phone this
+   * computer can't join groups.
+   */
+  z.object({ type: z.literal("group"), group: WireGroupSchema, added: z.array(z.string().max(64)).max(MAX_GROUP_MEMBERS).optional() }),
+  z.object({ type: z.literal("group:message"), message: PeerMessageSchema }),
+  z.object({ type: z.literal("group:read"), chatId: z.string().max(200), upTo: z.number().int().nonnegative() }),
+  z.object({ type: z.literal("group:leave"), groupId: z.string().max(200), at: z.number().int().nonnegative() }),
 ]);
 export type PeerEvent = z.infer<typeof PeerEventSchema>;
 

@@ -27,7 +27,7 @@ class Node(private val context: Context, private val notify: Notifier) {
     val store = Store(context)
     val discovery = Discovery(context)
     /** Every other LANDrop by who it is, and whether it's here: what every screen reads, never Bonjour directly. */
-    val peers = PeerDirectory(store, scope, network = ::network)
+    val peers: PeerDirectory = PeerDirectory(store, scope, network = ::network, onHealth = { id, health -> paired.heardHealth(id, health) })
     val avatars = Avatars(context)
     /** Finds paired devices nearby where the Wi-Fi hides them, and swaps addresses with them. */
     /**

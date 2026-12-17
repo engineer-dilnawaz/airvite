@@ -52,6 +52,7 @@ import {
   privateChatId,
   pairChatId,
   isPairedChat,
+  isPhoneGroupChat,
   EditMessageRequestSchema,
   routes,
   type Attachment,
@@ -409,6 +410,8 @@ export async function buildApp({
     // Lets a network scan recognise a paired laptop when Bonjour can't be heard on this Wi-Fi, and show it as
     // Bonjour would: its name, the id its default face is drawn from, and when its photo last changed.
     ...(paired && { id: paired.contacts.identity().id, ...announcedFace() }),
+    // It can be put in groups made on paired phones: a phone that once heard it couldn't stops greying it out.
+    ...(paired && { groups: true }),
     // Asked to prove it's this laptop (peers.ts probeHealth): signed, so nobody else can answer as it.
     ...(paired && typeof request.query.challenge === "string" && request.query.challenge.length >= 16 && request.query.challenge.length <= 64 && {
       proof: proveHealth(paired.contacts.identity(), request.query.challenge),
@@ -591,7 +594,10 @@ export async function buildApp({
           if (event) socket.send(JSON.stringify(event));
         }
       },
-      onMessage: (message) => onMessage?.({ message }),
+      onMessage: (message, groupName) => {
+        const mentioned = !!groupName && mentionsMe(message.text, selfName());
+        onMessage?.({ message, ...(groupName && { groupName }), ...(mentioned && { mentioned: true as const }) });
+      },
       onHistoryNews: (kind, device, requestId) => {
         for (const id of hostDeviceIds) notifyDevice(id, { kind, deviceId: device.id, excerpt: device.name, link: `#/history/${encodeURIComponent(requestId)}` });
         tellWindow({ type: "device:updated", device: listed(device) });
@@ -1150,7 +1156,7 @@ export async function buildApp({
             messages: session.background
               ? []
               : [...store.history(session.device.id, HISTORY_LIMIT), ...(session.host && pairedChat ? pairedChat.history(session.device) : [])],
-            groups: store.groupsOf(session.device.id),
+            groups: [...store.groupsOf(session.device.id), ...(session.host && pairedChat ? pairedChat.groups(session.device) : [])],
             reads: [...store.readsFor(session.device.id), ...(session.host && pairedChat ? pairedChat.reads(session.device) : [])],
             chatMeta: store.metaFor(session.device.id),
             isHost: isHost(request.socket.remoteAddress),
@@ -1644,6 +1650,10 @@ export async function buildApp({
   });
 
   app.patch<{ Params: MessageParams }>(routes.group(":id"), async (request) => {
+    if (isPhoneGroupChat(request.params.id)) {
+      const { session, chat } = windowSession(request);
+      return chat.updateGroup(session.device, request.params.id, parse(UpdateGroupRequestSchema, request.body));
+    }
     const { device } = authenticate(request);
     return store.updateGroup(request.params.id, device.id, parse(UpdateGroupRequestSchema, request.body));
   });
@@ -1654,6 +1664,10 @@ export async function buildApp({
   });
 
   app.post<{ Params: MessageParams }>(routes.leaveGroup(":id"), async (request, reply) => {
+    if (isPhoneGroupChat(request.params.id)) {
+      await windowSession(request).chat.leaveGroup(request.params.id);
+      return reply.code(204).send();
+    }
     const { device } = authenticate(request);
     await store.leaveGroup(request.params.id, device.id);
     return reply.code(204).send();

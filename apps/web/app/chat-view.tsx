@@ -2,7 +2,7 @@
 
 import { parseJson } from "./json-viewer";
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { MAX_ATTACHMENT_BYTES, MAX_TEXT_LENGTH, isAvailable, previewKind, type Message, type PairEvent } from "@landrop/protocol";
+import { MAX_ATTACHMENT_BYTES, MAX_TEXT_LENGTH, isAvailable, isPhoneGroupChat, previewKind, type Message, type PairEvent } from "@landrop/protocol";
 import { Bubble, LONG_PRESS_MS, TIME_GAP_MS } from "./bubble";
 import type { AlbumTileData } from "./album";
 import { groupAlbums, tileKind } from "./albums";
@@ -673,6 +673,8 @@ export function ChatView({
                 <p className="text-[12.5px] leading-[18px] text-muted">
                   {chat.kind === "everyone"
                     ? "Messages here go to everyone on this Wi-Fi who opens LANDrop. Nothing goes to the internet."
+                    : chat.kind === "group" && isPhoneGroupChat(chat.id)
+                      ? "Made on a phone. Messages and files are sealed between each two members, so only they can read them. Only members your laptop is paired with get what you send here. Nothing goes to the internet."
                     : chat.kind === "group"
                       ? "Only the devices in this group see its messages and files. They stay on this Wi-Fi."
                       : chat.kind === "mine"

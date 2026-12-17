@@ -4,6 +4,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { DEFAULT_STORAGE_CAP_BYTES, MAX_SHARED_CLIPS, STORAGE_CAP_CHOICES, countsTowardStorageCap, type StorageCap, type ChatRead, type HistoryLog, type Message, type PairEvent, type PairedSettings, type PeerEvent, type PeerRoute, type PeerRouteSource, type SharedClip } from "@landrop/protocol";
 import { CLIP_COLUMNS, StoreDatabase, toClip, type ClipRow, type StorageProblem } from "./chat.js";
 import { exportPrivateKey, importIdentity, newIdentity, type Identity } from "./pair-crypto.js";
+import type { PhoneGroup } from "./phone-groups.js";
 
 /** A device this laptop's user paired with, as this laptop knows it. */
 export interface PairedDevice {
@@ -101,6 +102,8 @@ function setUpContacts(db: DatabaseSync): void {
   if (!clipColumns.includes("image_type")) db.exec("ALTER TABLE clips ADD COLUMN image_type TEXT");
   if (!clipColumns.includes("image_size")) db.exec("ALTER TABLE clips ADD COLUMN image_size INTEGER");
   if (!clipColumns.includes("image_sha256")) db.exec("ALTER TABLE clips ADD COLUMN image_sha256 TEXT");
+  // Groups made on paired phones that this laptop was put in, by the phones' own group id (phone-groups.ts).
+  db.exec("CREATE TABLE IF NOT EXISTS phone_groups (id TEXT PRIMARY KEY, json TEXT NOT NULL)");
   // When the sender said it sent a message, if that was later than it got here: its word that it sent it covers that time.
   const vouchColumns = (db.prepare("PRAGMA table_info(vouches)").all() as { name: string }[]).map((c) => c.name);
   if (!vouchColumns.includes("sent_at")) db.exec("ALTER TABLE vouches ADD COLUMN sent_at INTEGER");
@@ -465,6 +468,22 @@ export class ContactsStore {
       : this.db.prepare("DELETE FROM clips WHERE id = ?").run(id).changes > 0;
     if (removed) void rm(this.clipPath(id), { force: true }).catch(() => undefined);
     return removed;
+  }
+
+  // ---------- Groups made on paired phones ----------
+
+  phoneGroups(): PhoneGroup[] {
+    return (this.db.prepare("SELECT json FROM phone_groups ORDER BY rowid").all() as { json: string }[]).map((r) => JSON.parse(r.json) as PhoneGroup);
+  }
+
+  /** By the phones' id for it, `grp:<hex>`. */
+  phoneGroup(id: string): PhoneGroup | undefined {
+    const row = this.db.prepare("SELECT json FROM phone_groups WHERE id = ?").get(id) as { json: string } | undefined;
+    return row && (JSON.parse(row.json) as PhoneGroup);
+  }
+
+  savePhoneGroup(group: PhoneGroup): void {
+    this.db.prepare("INSERT INTO phone_groups (id, json) VALUES (?, ?) ON CONFLICT (id) DO UPDATE SET json = excluded.json").run(group.id, JSON.stringify(group));
   }
 
   // ---------- Outbox ----------

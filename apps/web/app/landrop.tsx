@@ -13,6 +13,7 @@ import {
   isGroupId,
   isPairChat,
   isPairedChat,
+  isPhoneGroupChat,
   MINE_CHAT_ID,
   DELETE_FOR_EVERYONE_MS,
   pairChatId,
@@ -1565,7 +1566,7 @@ function LanDropPage() {
     if (!chatId || !selfId) return undefined;
     const group = state.groups[chatId];
     if (group) {
-      const names = group.members.filter((id) => id !== selfId).map((id) => nameOf(id, "Unknown device"));
+      const names = group.members.filter((id) => id !== selfId).map((id) => nameOf(id, group.names?.[id] ?? "Unknown device"));
       return { id: chatId, chatIds: [chatId], title: group.name, kind: "group", icon: group.icon, online: false, subtitle: [...names, "You"].join(", ") };
     }
     if (chatId === MINE_CHAT_ID) return { id: chatId, chatIds: [chatId], title: youTitle, kind: "mine", online: false, subtitle: "Message yourself" };
@@ -1691,7 +1692,7 @@ function LanDropPage() {
   const mentionPeople: Mentionable[] | undefined = !selfId
     ? undefined
     : mentionGroup
-      ? mentionGroup.members.filter((id) => id !== selfId).map((id) => ({ id, name: nameOf(id, "") }))
+      ? mentionGroup.members.filter((id) => id !== selfId).map((id) => ({ id, name: nameOf(id, mentionGroup.names?.[id] ?? "") }))
       : activeChat?.kind === "everyone"
         ? [...new Map(chatMessages.filter((m) => m.senderId && m.senderId !== selfId).map((m) => [m.senderId!, nameOf(m.senderId, m.senderName)])).entries()].map(([id, name]) => ({ id, name }))
         : undefined;
@@ -2921,9 +2922,10 @@ function LanDropPage() {
           <GroupInfoSheet
             group={openGroup}
             selfId={selfId}
-            nameOf={(id) => nameOf(id, "Unknown device")}
+            nameOf={(id) => nameOf(id, openGroup.names?.[id] ?? "Unknown device")}
             isOnline={isOnline}
-            canAdd={people.some((p) => !p.deviceIds.some((id) => openGroup.members.includes(id)))}
+            // A group made on phones gains devices from a phone in it: this computer can't add any.
+            canAdd={!isPhoneGroupChat(openGroup.id) && people.some((p) => !p.deviceIds.some((id) => openGroup.members.includes(id)))}
             onRename={(name) => updateGroup(openGroup.id, { name })}
             onIcon={(icon) => updateGroup(openGroup.id, { icon })}
             onAdd={() => setGroupPicker("add")}

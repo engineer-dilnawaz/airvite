@@ -1070,6 +1070,14 @@ class Paired(
     /** A paired device refused a group's news: a laptop, or a phone on an older LANDrop. */
     fun cantDoGroups(id: String) = store.setting("no_groups:$id") != null
 
+    /**
+     * A paired device answered as itself: a laptop updated to one that can be put in groups says so, and stops being
+     * greyed out. One that doesn't say so (an older laptop) stays as it was, refusing until it's updated.
+     */
+    fun heardHealth(id: String, health: Health) {
+        if (health.groups == true && store.byId(id) != null) canDoGroups(id, true)
+    }
+
     /** How far every member this phone reaches read a group: its own messages' ticks turn when all of them have. */
     fun groupReadUpTo(groupId: String): Long =
         audience(groupId).filter { !cantDoGroups(it.id) }.minOfOrNull { store.readUpTo(groupId, it.id) } ?: 0L

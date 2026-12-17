@@ -132,6 +132,8 @@ class PeerDirectory(
     private val scope: CoroutineScope,
     private val network: () -> String,
     private val probe: suspend (url: String, challenge: String) -> Health? = { url, challenge -> Net.health(url, PROBE_TIMEOUT_MS, challenge) },
+    /** A paired device answered as itself, with what its health says (whether it can join groups, say). */
+    private val onHealth: (id: String, health: Health) -> Unit = { _, _ -> },
     private val graceMs: Long = PEER_GRACE_MS,
     private val retryMs: List<Long> = RETRY_AWAY_MS,
     private val now: () -> Long = System::currentTimeMillis,
@@ -260,6 +262,7 @@ class PeerDirectory(
             val i = answers.indexOfFirst { it is Health }
             if (i >= 0) {
                 val health = answers[i] as Health
+                onHealth(id, health)
                 val worked = routes[i]
                 // One that answered at an address found on another Wi-Fi is reachable there on this one too.
                 val peer = routed(id, worked.url, worked.source, null, now()).copy(

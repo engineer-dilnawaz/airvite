@@ -84,6 +84,8 @@ val wire = Json {
     val kind: String? = null,
     /** A laptop's LANDrop version, like "0.2.19": shown when it offers a newer app. */
     val version: String? = null,
+    /** A laptop that can be put in groups made on phones; older laptops say nothing, and refuse a group's news. */
+    val groups: Boolean? = null,
 )
 @Serializable data class ErrorBody(val message: String)
 @Serializable data class Sealed(val sealed: String)
@@ -126,7 +128,7 @@ const val MAX_CLIP_PICTURE_BYTES = 10L * 1024 * 1024
 )
 /**
  * A group of paired devices as its members tell each other of it: the laptops' Group, plus the names the sender knows
- * its members by, so a member this phone isn't paired with still has a name. Phones only, for now (see [Groups]).
+ * its members by, so a member this phone isn't paired with still has a name. Phones keep them, and laptops that can (Health.groups).
  */
 @Serializable data class WireGroup(
     val id: String,
@@ -182,8 +184,8 @@ const val MAX_CLIP_PICTURE_BYTES = 10L * 1024 * 1024
     /** This phone, or the guest the laptop speaks for, read a relayed chat up to `upTo`. */
     @Serializable @SerialName("relay:read") data class RelayRead(val chatId: String, val upTo: Long) : PeerEvent
     /**
-     * Groups of paired devices, which phones keep among themselves (see [Groups]): new types of their own, so a laptop or
-     * an older phone refuses them (400) instead of filing a group's words in the chat with the sender. A group's state,
+     * Groups of paired devices, which phones keep among themselves (see [Groups]): new types of their own, so an older laptop or
+     * phone refuses them (400) instead of filing a group's words in the chat with the sender. A group's state,
      * sent when it's made or changed, with the devices just `added`; a message in it, whose chatId is the group's id;
      * how far the sender read it; and that the sender left it. Deletes and edits of a group's messages go as the paired
      * chats' own, which only ever touch the sender's own message.

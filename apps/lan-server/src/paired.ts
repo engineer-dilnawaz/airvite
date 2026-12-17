@@ -5,9 +5,10 @@ import { join } from "node:path";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
-import { DELETE_FOR_EVERYONE_MS, MINE_CHAT_ID, pairChatId, PeerEventSchema, type SharedClip, routes, SealedPeerEventSchema, WhereAnswerSchema, WhereAskSchema, type Attachment, type ChatRead, type HistoryMessage, type Message, type MessageInfo, type PeerEvent, type ServerEvent } from "@landrop/protocol";
+import { DELETE_FOR_EVERYONE_MS, isPairChat, isPhoneGroupChat, MINE_CHAT_ID, pairChatId, PeerEventSchema, phoneGroupChatId, type SharedClip, routes, SealedPeerEventSchema, WhereAnswerSchema, WhereAskSchema, type Attachment, type ChatRead, type Group, type HistoryMessage, type Message, type MessageInfo, type PeerEvent, type ServerEvent } from "@landrop/protocol";
 import { HttpError } from "./chat.js";
 import type { ContactsStore, PairedDevice } from "./contacts.js";
+import { leaveGroup, mergeGroup, toWire, type PhoneGroup } from "./phone-groups.js";
 import { deliveryReceipt, open, openStream, ownMessageKey, receiptValid, seal, timeTold, toldTime, sealedSize, sealStream, sharedKey, signedHeaders, verify, vouch } from "./pair-crypto.js";
 
 /** Requests between paired laptops carry their exact bytes, so the signature can be checked over them. */
@@ -46,8 +47,8 @@ export interface PairedContext {
   networkId: string;
   /** Sends to each tab of this laptop's own window what `event` makes for it; undefined sends nothing. */
   tellWindow(event: (window: WindowSession) => ServerEvent | undefined): void;
-  /** A paired device's message arrived, for the host app's notification. */
-  onMessage(message: Message): void;
+  /** A paired device's message arrived, for the host app's notification; in a group made on phones, with its name. */
+  onMessage(message: Message, groupName?: string): void;
   /** Where a paired device is reached now: its best route in the peer directory. */
   urlOf(id: string): string | undefined;
   /** A request to it at `url` worked. */
@@ -201,6 +202,13 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
       // A checksum means it's stored on the other side: sent by it, or restored from its copy.
       if (m.attachment?.sha256 && m.attachment.status === "uploading") void fetchFile(device, m);
     }
+    // What it sent in the phone groups the two of you share, fetched from it as in your own chat.
+    for (const g of contacts.phoneGroups()) {
+      if (!g.members.includes(device.id)) continue;
+      for (const m of contacts.messages(phoneGroupChatId(g.id))) {
+        if (m.senderId === device.id && m.attachment?.sha256 && m.attachment.status === "uploading") void fetchFile(device, m);
+      }
+    }
   };
 
   /**
@@ -252,13 +260,69 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
     if (!device) throw new HttpError(404, "Unknown chat");
     return device;
   };
-  /** Who hears what's said in a chat: the paired device, or no one in the chat with yourself. */
-  const audience = (chatId: string): PairedDevice[] => {
-    if (chatId === MINE_CHAT_ID) return [];
-    const device = otherOf(chatId);
-    if (device.unpaired) throw new HttpError(403, "You're no longer paired with that device. Pair again to send.");
-    return [device];
+  /** A group made on paired phones, by this window's chat id for it, while this laptop is in it. */
+  const groupOf = (chatId: string): PhoneGroup | undefined => {
+    const group = isPhoneGroupChat(chatId) ? contacts.phoneGroup(chatId.slice("p".length)) : undefined;
+    return group?.members.includes(self.id) ? group : undefined;
   };
+  /**
+   * Who hears what's said in a chat now: the paired device while still paired; in a group made on phones, every
+   * other member this laptop is paired with (one it isn't paired with can't be reached from here at all); no one in
+   * the chat with yourself.
+   */
+  const hearers = (chatId: string): PairedDevice[] => {
+    if (chatId === MINE_CHAT_ID) return [];
+    if (isPhoneGroupChat(chatId)) {
+      return (groupOf(chatId)?.members ?? []).flatMap((id) => {
+        const device = id !== self.id ? contacts.byId(id) : undefined;
+        return device && !device.unpaired ? [device] : [];
+      });
+    }
+    const device = otherOf(chatId);
+    return device.unpaired ? [] : [device];
+  };
+  /** Who hears what this laptop's user says in a chat, which they must still be able to say things in. */
+  const audience = (chatId: string): PairedDevice[] => {
+    // A group keeps what's said even while none of the others can be reached, as long as this laptop is in it.
+    if (isPhoneGroupChat(chatId) && !groupOf(chatId)) throw new HttpError(403, "You're no longer in this group");
+    if (isPairChat(chatId) && otherOf(chatId).unpaired) throw new HttpError(403, "You're no longer paired with that device. Pair again to send.");
+    return hearers(chatId);
+  };
+  /** A message of this laptop's user as the devices that hear it get it: in a group, as a group's. */
+  const outgoing = (chatId: string, message: Omit<Extract<PeerEvent, { type: "message" }>["message"], "chatId">): PeerEvent => {
+    if (!isPhoneGroupChat(chatId)) return { type: "message", message: { ...message, chatId: pairChatId(self.id) } };
+    // Groups carry no vouch: their messages are never given back with a history.
+    const { vouch: _unused, ...rest } = message;
+    return { type: "group:message", message: { ...rest, chatId: chatId.slice("p".length) } };
+  };
+  /** A group made on phones as one window tab sees it: "self" is that window's device. */
+  const shownGroup = (g: PhoneGroup, window: { id: string; name: string }): Group => {
+    const mine = (id: string) => (id === self.id ? window.id : id);
+    const names = Object.fromEntries(Object.entries(g.names).filter(([id]) => id !== self.id && g.members.includes(id)));
+    return {
+      id: phoneGroupChatId(g.id),
+      name: g.name,
+      ...(g.icon && { icon: g.icon }),
+      members: g.members.map(mine),
+      createdBy: mine(g.createdBy),
+      createdAt: g.createdAt,
+      ...(Object.keys(names).length && { names }),
+    };
+  };
+  /** A message from a paired device as kept here, in chat `chatId`. */
+  const received = (device: PairedDevice, m: Extract<PeerEvent, { type: "message" }>["message"], chatId: string): Message => ({
+    id: m.id,
+    chatId,
+    senderId: device.id,
+    senderName: device.name,
+    createdAt: arrived(m.createdAt),
+    ...(m.text && { text: m.text }),
+    // Only stored files travel between paired devices; it's fetched next and kept if its checksum matches.
+    ...(m.attachment?.sha256 && {
+      attachment: { name: m.attachment.name, size: m.attachment.size, mimeType: m.attachment.mimeType, sha256: m.attachment.sha256, status: "uploading" as const },
+    }),
+    ...(m.replyTo && { replyTo: { ...m.replyTo, senderId: m.replyTo.senderId === self.id ? "self" : m.replyTo.senderId } }),
+  });
 
   /** A stored message as one window tab sees it: "self" is that window's device. */
   const shown = (m: Message, window: { id: string; name: string } | undefined): Message => {
@@ -550,19 +614,7 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
     switch (event.type) {
       case "message": {
         const m = event.message;
-        const message: Message = {
-          id: m.id,
-          chatId,
-          senderId: device.id,
-          senderName: device.name,
-          createdAt: arrived(m.createdAt),
-          ...(m.text && { text: m.text }),
-          // Only stored files travel between paired laptops; it's fetched next and kept if its checksum matches.
-          ...(m.attachment?.sha256 && {
-            attachment: { name: m.attachment.name, size: m.attachment.size, mimeType: m.attachment.mimeType, sha256: m.attachment.sha256, status: "uploading" as const },
-          }),
-          ...(m.replyTo && { replyTo: { ...m.replyTo, senderId: m.replyTo.senderId === self.id ? "self" : m.replyTo.senderId } }),
-        };
+        const message = received(device, m, chatId);
         if (!message.text && !message.attachment) break;
         if (m.vouch) contacts.keepVouch(m.id, m.vouch, moved(m.createdAt, message));
         if (contacts.addMessage(message, ctx.networkId)) {
@@ -573,11 +625,12 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
         break;
       }
       case "delete": {
+        // Its own message in your chat, or in a group made on phones you share.
         const message = contacts.message(event.messageId);
-        if (message?.chatId === chatId && message.senderId === device.id) {
+        if ((message?.chatId === chatId || (message && isPhoneGroupChat(message.chatId))) && message.senderId === device.id) {
           contacts.deleteMessage(message.id);
           await rm(filePath(message.id), { force: true });
-          ctx.tellWindow(() => ({ type: "message:deleted", messageId: message.id, chatId }));
+          ctx.tellWindow(() => ({ type: "message:deleted", messageId: message.id, chatId: message.chatId }));
         }
         break;
       }
@@ -632,7 +685,8 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
       case "edit": {
         // Only its sender changes what a message says, and only while it still says something.
         const message = contacts.message(event.messageId);
-        if (message?.chatId !== chatId || message.senderId !== device.id || message.deleted || message.text === undefined || message.attachment) break;
+        if (!message || (message.chatId !== chatId && !isPhoneGroupChat(message.chatId))) break;
+        if (message.senderId !== device.id || message.deleted || message.text === undefined || message.attachment) break;
         // Their word that the new words are theirs, so a history given back still proves it.
         contacts.replaceVouch(message.id, event.vouch);
         updated({ ...message, text: event.text, editedAt: now() });
@@ -690,6 +744,46 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
       case "relay:read":
         await ctx.onRelay?.(device, event);
         break;
+      // A group made on phones, or changed by one of its members; or this laptop was put in one.
+      case "group": {
+        const here = contacts.phoneGroup(event.group.id);
+        const merged = mergeGroup(here, event.group, event.added ?? [], device.id, self.id);
+        if (!merged || JSON.stringify(merged) === JSON.stringify(here)) break;
+        contacts.savePhoneGroup(merged);
+        ctx.tellWindow((w) => ({ type: "group:updated", group: shownGroup(merged, w.device) }));
+        break;
+      }
+      // Heard only from a member, in a group this laptop is in; anything else is dropped, never filed elsewhere.
+      case "group:message": {
+        const m = event.message;
+        const group = contacts.phoneGroup(m.chatId);
+        if (!group?.members.includes(self.id) || !group.members.includes(device.id)) break;
+        const message = received(device, m, phoneGroupChatId(group.id));
+        if (!message.text && !message.attachment) break;
+        if (contacts.addMessage(message, ctx.networkId)) {
+          ctx.tellWindow((w) => ({ type: "message:created", message: shown(message, w.device) }));
+          ctx.onMessage(message, group.name);
+          void fetchFile(device, message);
+        }
+        break;
+      }
+      case "group:read": {
+        const group = contacts.phoneGroup(event.chatId);
+        if (!group?.members.includes(device.id)) break;
+        const read = { chatId: phoneGroupChatId(group.id), deviceId: device.id, upTo: event.upTo };
+        contacts.markRead(read.chatId, device.id, event.upTo);
+        ctx.tellWindow(() => ({ type: "chat:read", read }));
+        break;
+      }
+      // Only a device itself leaves; from then on it hears nothing more of the group.
+      case "group:leave": {
+        const group = contacts.phoneGroup(event.groupId);
+        const left = group && leaveGroup(group, device.id, Math.min(event.at, now()));
+        if (!left) break;
+        contacts.savePhoneGroup(left);
+        if (left.members.includes(self.id)) ctx.tellWindow((w) => ({ type: "group:updated", group: shownGroup(left, w.device) }));
+        break;
+      }
       default:
         break;
     }
@@ -708,8 +802,10 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
         .header("content-length", sealedSize(relayed.size))
         .send(relayed.open().pipe(sealStream(keyFor(device), fileLabel(request.params.id))));
     }
-    // Any file of the chat between the two of them: its own, or one this laptop gives back with a history.
-    if (!message || message.chatId !== pairChatId(device.id) || message.attachment?.status !== "ready") {
+    // Any file of the chat between the two of them: its own, or one this laptop gives back with a history. In a group
+    // made on phones, only to a device that's in it now.
+    const inGroup = !!message && !!groupOf(message.chatId)?.members.includes(device.id);
+    if (!message || (message.chatId !== pairChatId(device.id) && !inGroup) || message.attachment?.status !== "ready") {
       throw new HttpError(404, "No such file");
     }
     return reply
@@ -793,18 +889,13 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
       const ready: Message = { ...message, attachment: { ...message.attachment, status: "ready", sha256 } };
       updated(ready);
       const { name, size, mimeType } = ready.attachment!;
-      for (const device of audience(ready.chatId)) {
-        tell(device.id, {
-          type: "message",
-          message: {
-            id,
-            chatId: pairChatId(self.id),
-            createdAt: ready.createdAt,
-            attachment: { name, size, mimeType, sha256 },
-            vouch: vouch(ownKey, { id, createdAt: ready.createdAt, sha256 }),
-          },
-        });
-      }
+      const event = outgoing(ready.chatId, {
+        id,
+        createdAt: ready.createdAt,
+        attachment: { name, size, mimeType, sha256 },
+        vouch: vouch(ownKey, { id, createdAt: ready.createdAt, sha256 }),
+      });
+      for (const device of audience(ready.chatId)) tell(device.id, event);
       return shown(ready, window);
     },
 
@@ -844,19 +935,14 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
       ctx.tellWindow((w) => ({ type: "message:created", message: shown(message, w.device) }));
       // On the wire, "self" is this laptop's long-term id, which is who the other laptop knows.
       const wireReply = message.replyTo && { ...message.replyTo, senderId: message.replyTo.senderId === "self" ? self.id : message.replyTo.senderId };
-      for (const device of devices) {
-        tell(device.id, {
-          type: "message",
-          message: {
-            id: message.id,
-            chatId: pairChatId(self.id),
-            createdAt: message.createdAt,
-            text,
-            ...(wireReply && { replyTo: wireReply }),
-            vouch: vouch(ownKey, { id: message.id, createdAt: message.createdAt, text }),
-          },
-        });
-      }
+      const event = outgoing(chatId, {
+        id: message.id,
+        createdAt: message.createdAt,
+        text,
+        ...(wireReply && { replyTo: wireReply }),
+        vouch: vouch(ownKey, { id: message.id, createdAt: message.createdAt, text }),
+      });
+      for (const device of devices) tell(device.id, event);
       return shown(message, window);
     },
 
@@ -868,10 +954,8 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
       if (message.deleted || message.text === undefined || message.attachment) throw new HttpError(409, "Only text messages can be edited");
       const edited: Message = { ...message, text, editedAt: now() };
       updated(edited);
-      if (message.chatId !== MINE_CHAT_ID) {
-        const device = otherOf(message.chatId);
-        if (!device.unpaired) tell(device.id, { type: "edit", messageId: id, text, vouch: vouch(ownKey, { id, createdAt: message.createdAt, text }) });
-      }
+      const word = vouch(ownKey, { id, createdAt: message.createdAt, text });
+      for (const device of hearers(message.chatId)) tell(device.id, { type: "edit", messageId: id, text, vouch: word });
       return shown(edited, window);
     },
 
@@ -889,7 +973,7 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
       contacts.deleteMessage(messageId);
       void rm(filePath(messageId), { force: true });
       ctx.tellWindow(() => ({ type: "message:deleted", messageId, chatId: message.chatId }));
-      if (message.chatId !== MINE_CHAT_ID) tell(otherOf(message.chatId).id, { type: "delete", messageId });
+      for (const device of hearers(message.chatId)) tell(device.id, { type: "delete", messageId });
     },
 
     /** "Delete for me": gone from this laptop only, and the other side isn't told. */
@@ -903,7 +987,8 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
     /** This laptop's user copied the other side's message: they hear so, sealed like everything between you. */
     copied(messageId: string) {
       const message = contacts.message(messageId)!;
-      if (message.chatId === MINE_CHAT_ID || message.senderId === "self" || message.deleted) return;
+      // Not in groups, as on the phones.
+      if (!isPairChat(message.chatId) || message.senderId === "self" || message.deleted) return;
       const device = otherOf(message.chatId);
       if (!device.unpaired) tell(device.id, { type: "copied", messageId });
     },
@@ -912,6 +997,10 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
     info(messageId: string): MessageInfo {
       const message = contacts.message(messageId)!;
       if (message.chatId === MINE_CHAT_ID || message.senderId !== "self") return { reads: [] };
+      if (isPhoneGroupChat(message.chatId)) {
+        const reads = contacts.reads().filter((r) => r.chatId === message.chatId && r.deviceId !== "self" && r.upTo >= message.createdAt);
+        return { reads: reads.map((r) => ({ deviceId: r.deviceId })) };
+      }
       const other = otherOf(message.chatId);
       const read = contacts.reads().some((r) => r.chatId === message.chatId && r.deviceId === other.id && r.upTo >= message.createdAt);
       return { reads: read ? [{ deviceId: other.id }] : [], copies: contacts.copiesOf(messageId) };
@@ -922,19 +1011,25 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
       ctx.tellWindow(() => ({ type: "chat:read", read: { chatId, deviceId: window.id, upTo } }));
       // Nobody else reads the chat with yourself.
       if (chatId === MINE_CHAT_ID) return;
+      // In a group made on phones, every member this laptop reaches hears how far it read.
+      if (isPhoneGroupChat(chatId)) {
+        for (const device of hearers(chatId)) tell(device.id, { type: "group:read", chatId: chatId.slice("p".length), upTo });
+        return;
+      }
       const device = otherOf(chatId);
       if (!device.unpaired) tell(device.id, { type: "read", chatId: pairChatId(self.id), upTo: contacts.readUpToTheirs(chatId, upTo) });
     },
 
     clear(chatId: string) {
-      if (chatId !== MINE_CHAT_ID) otherOf(chatId);
+      if (isPairChat(chatId)) otherOf(chatId);
       contacts.clearChat(chatId);
       const before = Date.now();
       ctx.tellWindow(() => ({ type: "chat:cleared", chatId, before }));
     },
 
     typing(chatId: string, typing: boolean, draft: string | undefined, attachments: string | undefined) {
-      if (chatId === MINE_CHAT_ID) return;
+      // Groups made on phones don't show typing yet, as on the phones.
+      if (!isPairChat(chatId)) return;
       const device = contacts.byId(chatId.slice("pair:".length));
       if (device) typingTo(device, { type: "typing", typing, ...(draft !== undefined && { draft }), ...(attachments && { attachments }) });
     },
@@ -1031,10 +1126,50 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
     /** This laptop's paired chats as one window tab sees them: only this Wi-Fi's messages when set per Wi-Fi. */
     history(window: { id: string; name: string }): Message[] {
       const filter = contacts.pairedHistory() === "perWifi" ? { network: ctx.networkId } : {};
-      const chats = [...contacts.paired().map((d) => pairChatId(d.id)), MINE_CHAT_ID];
+      const groups = contacts.phoneGroups().filter((g) => g.members.includes(self.id));
+      const chats = [...contacts.paired().map((d) => pairChatId(d.id)), ...groups.map((g) => phoneGroupChatId(g.id)), MINE_CHAT_ID];
       return chats.flatMap((chatId) => contacts.messages(chatId, filter).map((m) => shown(m, window)));
     },
 
+
+    /** The groups made on phones that this laptop is in, as one window tab sees them. */
+    groups(window: { id: string; name: string }): Group[] {
+      return contacts.phoneGroups().flatMap((g) => (g.members.includes(self.id) ? [shownGroup(g, window)] : []));
+    },
+
+    /**
+     * This laptop's user renames a group made on phones, or gives it a new icon; every member it reaches hears. Devices
+     * are added from a phone in it: this laptop can't add one it isn't paired with, nor make groups yet.
+     */
+    updateGroup(window: { id: string; name: string }, chatId: string, change: { name?: string; icon?: string; addMembers?: string[] }): Group {
+      const group = groupOf(chatId);
+      if (!group) throw new HttpError(404, "Group not found");
+      if (change.addMembers) throw new HttpError(400, "Add devices to this group from a phone in it");
+      const changed: PhoneGroup = {
+        ...group,
+        name: change.name ?? group.name,
+        ...(change.icon && { icon: change.icon }),
+        names: { ...group.names, [self.id]: window.name },
+        // Later than any change heard so far, even with this laptop's clock behind, so it wins everywhere.
+        updatedAt: Math.max(now(), group.updatedAt + 1),
+      };
+      contacts.savePhoneGroup(changed);
+      for (const device of hearers(chatId)) tell(device.id, { type: "group", group: toWire(changed) });
+      ctx.tellWindow((w) => ({ type: "group:updated", group: shownGroup(changed, w.device) }));
+      return shownGroup(changed, window);
+    },
+
+    /** This laptop leaves a group made on phones: the others hear, and its messages and files go from this laptop. */
+    async leaveGroup(chatId: string): Promise<void> {
+      const group = groupOf(chatId);
+      if (!group) throw new HttpError(404, "Group not found");
+      const at = now();
+      for (const device of hearers(chatId)) tell(device.id, { type: "group:leave", groupId: group.id, at });
+      contacts.savePhoneGroup(leaveGroup(group, self.id, at)!);
+      for (const m of contacts.messages(chatId)) if (m.attachment) await rm(filePath(m.id), { force: true });
+      contacts.clearChat(chatId);
+      ctx.tellWindow(() => ({ type: "group:left", groupId: chatId }));
+    },
 
     /** How far each side read each paired chat, with "self" as this window tab's device. */
     reads(window: { id: string }): ChatRead[] {
