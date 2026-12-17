@@ -5,9 +5,12 @@ import androidx.compose.animation.core.animateFloat
 import android.app.Activity
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
 import android.os.Handler
 import android.os.Looper
 import android.view.PixelCopy
+import android.view.WindowManager
+import android.view.inspector.WindowInspector
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -222,12 +225,33 @@ private suspend fun shoot(activity: Activity, over: Boolean) {
     Bubble.open = true
 }
 
-/** The app's window as it's drawn now. Sheets are windows of their own, so they aren't in it. */
-private suspend fun capture(activity: Activity): Bitmap? = suspendCancellableCoroutine { done ->
-    val view = activity.window.decorView
-    if (view.width == 0 || view.height == 0) return@suspendCancellableCoroutine done.resume(null)
-    val bitmap = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
-    PixelCopy.request(activity.window, bitmap, { result -> done.resume(if (result == PixelCopy.SUCCESS) bitmap else null) }, Handler(Looper.getMainLooper()))
+/** The app as it's drawn now: its window, then each sheet, dialog or menu open over it, each a window of its own. */
+private suspend fun capture(activity: Activity): Bitmap? {
+    val base = activity.window.decorView
+    val bitmap = suspendCancellableCoroutine<Bitmap?> { done ->
+        if (base.width == 0 || base.height == 0) return@suspendCancellableCoroutine done.resume(null)
+        val bitmap = Bitmap.createBitmap(base.width, base.height, Bitmap.Config.ARGB_8888)
+        PixelCopy.request(activity.window, bitmap, { result -> done.resume(if (result == PixelCopy.SUCCESS) bitmap else null) }, Handler(Looper.getMainLooper()))
+    } ?: return null
+    // A window that can't be drawn this way is left out rather than losing the whole picture.
+    runCatching {
+        val canvas = Canvas(bitmap)
+        val origin = IntArray(2).also { base.getLocationOnScreen(it) }
+        WindowInspector.getGlobalWindowViews().filter { it !== base && it.isShown && it.width > 0 && it.height > 0 }.forEach { view ->
+            runCatching {
+                val params = view.layoutParams as? WindowManager.LayoutParams
+                if (params != null && params.flags and WindowManager.LayoutParams.FLAG_DIM_BEHIND != 0) {
+                    canvas.drawColor(android.graphics.Color.argb((params.dimAmount * 255).roundToInt(), 0, 0, 0))
+                }
+                val at = IntArray(2).also { view.getLocationOnScreen(it) }
+                canvas.save()
+                canvas.translate((at[0] - origin[0]).toFloat(), (at[1] - origin[1]).toFloat())
+                view.draw(canvas)
+                canvas.restore()
+            }
+        }
+    }
+    return bitmap
 }
 
 /** Every issue in the repo, from every phone, with this phone's own not yet uploaded on top; tap one to read it. */
