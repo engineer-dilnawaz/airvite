@@ -399,8 +399,12 @@ fun ChatBubble(
                         Box(Modifier.size(32.dp).align(Alignment.Top)) { if (first) avatar() }
                         Spacer(Modifier.width(8.dp))
                     }
+                    // Words alone (a name or a quote over them maybe): as wide as its widest line, so its time can sit at
+                    // the bubble's right edge, not just after the words.
+                    val words = attach == null && snippet == null
                     Column(
                         Modifier.widthIn(min = 76.dp, max = widest)
+                            .then(if (words) Modifier.width(IntrinsicSize.Max) else Modifier)
                             .clip(shape)
                             .background(if (emoji > 0) Color.Transparent else if (mine) colors.bubbleOut else colors.bubbleIn)
                             .padding(if (media) PaddingValues(4.dp) else PaddingValues(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 6.dp)),
@@ -433,7 +437,7 @@ fun ChatBubble(
                             Box(Modifier.align(Alignment.End)) { meta(metaInk) }
                         } else if (text.isNotEmpty()) // Under a picture or a file card the caption spans the bubble, so the time sits in its corner, not against the words.
                             Box(
-                                when { media -> Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, top = 6.dp, bottom = 4.dp); attach != null -> Modifier.fillMaxWidth().padding(start = 2.dp, top = 8.dp); else -> Modifier },
+                                when { media -> Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, top = 6.dp, bottom = 4.dp); attach != null -> Modifier.fillMaxWidth().padding(start = 2.dp, top = 8.dp); else -> Modifier.fillMaxWidth() },
                             ) {
                             if (emoji > 0) {
                                 Text(text, fontSize = when (emoji) { 1 -> 48.sp; 2 -> 40.sp; else -> 34.sp }, lineHeight = 56.sp, modifier = Modifier.padding(bottom = 14.dp))
