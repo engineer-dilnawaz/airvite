@@ -148,6 +148,7 @@ export function ChatView({
   composer,
   onBack,
   onGroupInfo,
+  onLoungeInfo,
   onShowFiles,
   onLeaveGroup,
   onClearChat,
@@ -171,6 +172,7 @@ export function ChatView({
   chatPinned,
   onTogglePinChat,
   onRename,
+  joined,
   mentions,
 }: {
   chat: OpenChat;
@@ -210,6 +212,8 @@ export function ChatView({
   onBack: () => void;
   /** A group's members, name and settings. */
   onGroupInfo: () => void;
+  /** The Wi-Fi Lounge's name, members, media and settings. */
+  onLoungeInfo: () => void;
   /** Everything shared in the chat: photos, videos and files. */
   onShowFiles: () => void;
   /** Asks first. */
@@ -248,6 +252,8 @@ export function ChatView({
   onTogglePinChat: () => void;
   /** Names the shared chat; only that chat has it. */
   onRename: () => void;
+  /** In the Wi-Fi Lounge: someone who just came, shown under the header for a few seconds; it opens their profile. */
+  joined?: { id: string; name: string; onOpen: () => void };
   /** A group's or the Lounge's @mentions; absent in other chats. Kept the same object while nothing in it changes. */
   mentions?: MentionsHere;
   /** Set while messages are picked: which are, and what can be done with them. */
@@ -571,11 +577,11 @@ export function ChatView({
         <button onClick={onBack} className={`${ICON_BUTTON} text-foreground md:hidden`} aria-label="Back to chats">
           <BackIcon />
         </button>
-        {/* Like WhatsApp, a group's name opens its info; any other chat's, what's been shared in it. */}
+        {/* Like WhatsApp, a group's or the Lounge's name opens its info; any other chat's, what's been shared in it. */}
         <button
-          onClick={chat.kind === "group" ? onGroupInfo : onShowFiles}
+          onClick={chat.kind === "group" ? onGroupInfo : chat.kind === "everyone" ? onLoungeInfo : onShowFiles}
           className="flex min-w-0 flex-1 items-center gap-3 text-left"
-          aria-label={chat.kind === "group" ? `${chat.title}: group info` : `${chat.title}: media and files`}
+          aria-label={chat.kind === "group" ? `${chat.title}: group info` : chat.kind === "everyone" ? `${chat.title}: info` : `${chat.title}: media and files`}
         >
           <ChatAvatar chat={chat} size="header" />
           <span className="min-w-0 flex-1 pl-2 md:pl-0">
@@ -590,6 +596,7 @@ export function ChatView({
           label="Chat menu"
           items={[
             ...(chat.kind === "group" ? [{ label: "Group info", onSelect: onGroupInfo }] : []),
+            ...(chat.kind === "everyone" ? [{ label: "Lounge info", onSelect: onLoungeInfo }] : []),
             { label: "Media and files", onSelect: onShowFiles },
             ...(chat.paired && !chat.paired.unpaired ? [{ label: `Ask ${chat.title} for history`, onSelect: chat.paired.onAskHistory }] : []),
             ...(chat.paired ? [{ label: "Security code", onSelect: chat.paired.onSecurityCode }] : []),
@@ -623,6 +630,20 @@ export function ChatView({
             <CloseIcon size={16} />
           </button>
         </div>
+      )}
+
+      {joined && !selection && (
+        <button
+          key={joined.id}
+          onClick={joined.onOpen}
+          aria-live="polite"
+          className="page-in z-10 flex shrink-0 items-center gap-3 bg-bar px-5 py-2 text-left transition-colors hover:bg-hover"
+        >
+          <Avatar name={joined.name} seed={joined.id} />
+          <span className="min-w-0 truncate text-[14px]">
+            <span className="font-medium">{joined.name}</span> joined
+          </span>
+        </button>
       )}
 
       <div className="wallpaper flex min-h-0 flex-1 flex-col">

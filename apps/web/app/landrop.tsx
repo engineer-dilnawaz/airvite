@@ -31,6 +31,7 @@ import {
   type Group,
   type HistoryLog,
   type KnownDevice,
+  type LoungePeer,
   type PairEvent,
   type Message,
   type MessageInfo,
@@ -70,7 +71,8 @@ import { ClipboardPanel, useAutoShare } from "./clipboard";
 import { NotificationsPanel } from "./notifications";
 import { UpdateBar, WhatsNew } from "./host-update";
 import { DevBubble } from "./dev-mode";
-import { DEFAULT_LOUNGE_NAME } from "./lounge";
+import { DEFAULT_LOUNGE_NAME, JOINED_AGAIN_AFTER_MS, endedHere, hidesEndedFiles, keepLoungeSeen, readLoungeSeen, setHidesEndedFiles } from "./lounge";
+import { LoungeIntro, LoungeMembersSheet, loungeCounts } from "./lounge-info";
 import { RenameChatSheet } from "./rename-chat";
 import { MAX_PINNED_CHATS, pinChat, unpinChat, usePins } from "./pins";
 import { ConfirmRemoveSheet, ConfirmUnshareSheet, ForwardSheet, SelectionBar, type FilterChip, type SelectionActions } from "./selection";
@@ -168,6 +170,8 @@ interface State {
   /** The host machine is on a VPN: devices may stop finding each other while it is. */
   vpn: boolean;
   online: Device[];
+  /** The other LANDrops the host hears on the Wi-Fi now: in the Lounge with us. */
+  lounge: LoungePeer[];
   /** Every known device by id with its current name, so renames apply to earlier messages too. */
   devices: Record<string, KnownDevice>;
   messages: Message[];
@@ -218,7 +222,7 @@ type Action =
   | { type: "pairing"; requestId: string; patch?: Partial<Pairing> }
   | { type: "historyAnswered"; requestId: string };
 
-const initialState: State = { connection: "connecting", isHost: false, vpn: false, online: [], devices: {}, messages: [], groups: {}, progress: {}, reads: {}, copied: {}, meta: {}, qrScans: 0, clips: [], typing: {}, notifications: [], pairings: {}, historyAsks: [], restoring: {} };
+const initialState: State = { connection: "connecting", isHost: false, vpn: false, online: [], lounge: [], devices: {}, messages: [], groups: {}, progress: {}, reads: {}, copied: {}, meta: {}, qrScans: 0, clips: [], typing: {}, notifications: [], pairings: {}, historyAsks: [], restoring: {} };
 
 function upsert(messages: Message[], message: Message): Message[] {
   const index = messages.findIndex((m) => m.id === message.id);
@@ -278,8 +282,13 @@ function withTypist(typing: State["typing"], chatId: string, deviceId: string, t
   return next;
 }
 
+/** Those the Lounge finds until this long after the page first connects were already there when it opened. */
+const LOUNGE_SETTLES_MS = 10_000;
+/** How long "… joined" shows under the Lounge's header. */
+const JOINED_SHOWS_MS = 4_000;
+
 function reducer(state: State, action: Action): State {
-  if (action.type === "disconnected") return { ...state, connection: "offline", online: [], token: undefined, typing: {} };
+  if (action.type === "disconnected") return { ...state, connection: "offline", online: [], lounge: [], token: undefined, typing: {} };
   if (action.type === "typingExpired") {
     let typing = state.typing;
     for (const [chatId, chat] of Object.entries(state.typing)) {
@@ -323,6 +332,7 @@ function reducer(state: State, action: Action): State {
         // A host from before this was sent says nothing, which is the same as no VPN.
         vpn: e.vpn ?? false,
         online: e.online,
+        lounge: e.lounge ?? [],
         devices: withPresence(Object.fromEntries(e.directory.map((d) => [d.id, d])), [], e.online),
         messages: e.messages,
         groups: Object.fromEntries(e.groups.map((g) => [g.id, g])),
@@ -380,7 +390,7 @@ function reducer(state: State, action: Action): State {
     case "message:copied":
       return { ...state, copied: { ...state.copied, [e.messageId]: (state.copied[e.messageId] ?? 0) + 1 } };
     case "presence:update":
-      return { ...state, online: e.online, devices: withPresence(state.devices, state.online, e.online) };
+      return { ...state, online: e.online, lounge: e.lounge ?? [], devices: withPresence(state.devices, state.online, e.online) };
     case "group:updated":
       return { ...state, groups: { ...state.groups, [e.group.id]: e.group } };
     case "group:left": {
@@ -580,6 +590,11 @@ function LanDropPage() {
   const [openFolder, setOpenFolder] = useState<string>();
   /** The open chat's Media and files screen is showing. */
   const [showingFiles, setShowingFiles] = useState(false);
+  /** The Wi-Fi Lounge's info: its name, members, media and settings. */
+  const [showingLoungeInfo, setShowingLoungeInfo] = useState(false);
+  const [showingLoungeMembers, setShowingLoungeMembers] = useState(false);
+  /** Lounge files that ended before they were fetched here are left out of the chat, on this device only. */
+  const [hideEnded, setHideEnded] = useState(hidesEndedFiles);
   /** The message whose info (who has read it) is open. */
   /** The message whose info is open, and the album it stands for when it's one. */
   const [infoFor, setInfoFor] = useState<{ id: string; album?: string[] }>();
@@ -1008,6 +1023,8 @@ function LanDropPage() {
       const id = chatIdFromHash();
       chatIdRef.current = id;
       setChatId(id);
+      // Left the Lounge: those still waiting to be shown as joining aren't news by the time it's opened again.
+      if (id !== GROUP_CHAT_ID) setJoinedQueue((q) => (q.length ? [] : q));
       setFocusId(id && messageIdFromHash());
       if (id) dispatch({ type: "read", chatId: id });
     };
@@ -1100,6 +1117,7 @@ function LanDropPage() {
     setFiles([]);
     setSelection(undefined);
     setShowingFiles(false);
+    setShowingLoungeInfo(false);
     if (id) {
       // Marked as opened from inside LANDrop, so closing can go back to the list. Like WhatsApp, only one
       // chat sits above the list: switching chats replaces it, so Back always returns to the list.
@@ -1468,7 +1486,7 @@ function LanDropPage() {
     const id = seed === MINE_CHAT_ID ? selfId : isPairChat(seed) ? seed.slice("pair:".length) : Array.isArray(members) ? members.find((m) => m !== selfId) : seed;
     const device = id ? state.devices[id] : undefined;
     // Another LANDrop laptop: the face its owner has there. Its photo comes through this computer's host.
-    const heard = id ? networkDevices?.find((d) => d.landrop?.id === id)?.landrop : undefined;
+    const heard = id ? (networkDevices?.find((d) => d.landrop?.id === id)?.landrop ?? state.lounge.find((p) => p.id === id)) : undefined;
     const art = device?.face ?? heard?.face;
     const at = device?.avatarAt ?? heard?.avatarAt;
     if (!device || device.paired) return { art, photo: at ? `${serverBase()}${routes.deviceAvatar(id!)}?token=${state.token}&v=${at}` : undefined };
@@ -1594,6 +1612,51 @@ function LanDropPage() {
   // Those whose draft shows above the box don't need a "typing…" line too.
   if (activeChat) activeChat.typing = typingLabel(activeChat.kind, activeTypists.filter((t) => !t.draft && !t.attachments));
   const chatMessages = activeChat ? state.messages.filter((m) => activeChat.chatIds.includes(m.chatId)) : [];
+  // With Hide expired files on, the Lounge leaves out others' files that ended before they were fetched here.
+  const shownMessages = hideEnded && activeChat?.id === GROUP_CHAT_ID ? chatMessages.filter((m) => !endedHere(m)) : chatMessages;
+
+  // ---------- Who's in the Wi-Fi Lounge ----------
+
+  /**
+   * Who's in the Lounge now besides you: the other LANDrops the host hears on this Wi-Fi, and the browsers connected to
+   * it. One phone or computer counts once; your own other browsers don't count.
+   */
+  const loungeMembers: Mentionable[] = [];
+  const countedMembers = new Set<string>();
+  for (const d of [...state.lounge, ...state.online]) {
+    const machine = state.devices[d.id]?.machine;
+    if (d.id === selfId || (machine && machine === selfMachine) || countedMembers.has(d.id) || (machine && countedMembers.has(machine))) continue;
+    countedMembers.add(d.id);
+    if (machine) countedMembers.add(machine);
+    loungeMembers.push({ id: d.id, name: nameOf(d.id, d.name) });
+  }
+  /** Who came into the Lounge while it was open, oldest first: each shows under its header for a moment, one at a time. */
+  const [joinedQueue, setJoinedQueue] = useState<Mentionable[]>([]);
+  /** When each one was last in the Lounge, so coming back after a Wi-Fi blip isn't joining. */
+  const loungeSeen = useRef<Map<string, number>>(undefined);
+  const loungeHere = useRef(new Set<string>());
+  /** Those found until a moment after this page first connects were already there, not joining. */
+  const loungeSettledAt = useRef<number>(undefined);
+  const loungeKey = state.connection === "online" ? JSON.stringify(loungeMembers) : "";
+  useEffect(() => {
+    const now = Date.now();
+    const seen = (loungeSeen.current ??= readLoungeSeen());
+    const members = loungeKey ? (JSON.parse(loungeKey) as Mentionable[]) : [];
+    // Whoever was here until now, gone or not, was last seen now.
+    for (const id of loungeHere.current) seen.set(id, now);
+    if (loungeKey) loungeSettledAt.current ??= now + LOUNGE_SETTLES_MS;
+    const arrived = members.filter((m) => !loungeHere.current.has(m.id) && now - (seen.get(m.id) ?? 0) > JOINED_AGAIN_AFTER_MS);
+    for (const m of members) seen.set(m.id, now);
+    loungeHere.current = new Set(members.map((m) => m.id));
+    keepLoungeSeen(seen);
+    if (arrived.length && now >= loungeSettledAt.current! && chatIdRef.current === GROUP_CHAT_ID) setJoinedQueue((q) => [...q, ...arrived]);
+  }, [loungeKey]);
+  const joinedNow = activeChat?.id === GROUP_CHAT_ID ? joinedQueue[0] : undefined;
+  useEffect(() => {
+    if (!joinedNow) return;
+    const timer = setTimeout(() => setJoinedQueue((q) => q.slice(1)), JOINED_SHOWS_MS);
+    return () => clearTimeout(timer);
+  }, [joinedNow]);
 
   // ---------- @mentions ----------
 
@@ -2298,7 +2361,7 @@ function LanDropPage() {
             <ChatView
               chat={activeChat}
               liveDrafts={activeTypists.filter((t) => t.draft || t.attachments)}
-              messages={chatMessages}
+              messages={shownMessages}
               selfId={selfId}
               nameOf={nameOf}
               progress={state.progress}
@@ -2326,6 +2389,7 @@ function LanDropPage() {
               }}
               onBack={() => openChat(undefined)}
               onGroupInfo={() => setGroupInfo(true)}
+              onLoungeInfo={() => setShowingLoungeInfo(true)}
               onShowFiles={() => setShowingFiles(true)}
               onLeaveGroup={() => setLeaving(openGroup)}
               onClearChat={() =>
@@ -2363,6 +2427,15 @@ function LanDropPage() {
               onLongPressAlbum={holdMessages}
               chatPinned={pins.chats.includes(activeChat.id)}
               onRename={() => setRenamingLounge(true)}
+              joined={
+                joinedNow && {
+                  ...joinedNow,
+                  onOpen: () => {
+                    setJoinedQueue((q) => q.slice(1));
+                    setMentioned(joinedNow);
+                  },
+                }
+              }
               onTogglePinChat={() => togglePinChat(activeChat.id)}
               pinned={
                 pinnedMessage && {
@@ -2520,6 +2593,47 @@ function LanDropPage() {
             onClose={() => setShowingFiles(false)}
           />
         )}
+        {showingLoungeInfo && activeChat?.id === GROUP_CHAT_ID && (
+          <ChatFiles
+            title={activeChat.title}
+            subtitle="Lounge info"
+            intro={
+              <LoungeIntro
+                name={loungeName}
+                members={loungeMembers.length + 1}
+                counts={loungeCounts(chatMessages)}
+                hideEnded={hideEnded}
+                onHideEnded={(on) => {
+                  setHidesEndedFiles(on);
+                  setHideEnded(on);
+                }}
+                onRename={() => setRenamingLounge(true)}
+                onMembers={() => setShowingLoungeMembers(true)}
+              />
+            }
+            messages={chatMessages}
+            selfId={selfId}
+            nameOf={nameOf}
+            urls={urls}
+            onOpenMedia={(m) => setViewing(m.id)}
+            onOpenFile={(m) => setReading(m.id)}
+            onOpenFolder={(m) => setOpenFolder(m.id)}
+            onShowMessage={(m) => openChat(m.chatId, m.id)}
+            onClose={() => setShowingLoungeInfo(false)}
+          />
+        )}
+        {showingLoungeMembers && selfId && (
+          <LoungeMembersSheet
+            selfId={selfId}
+            selfName={selfName ?? "You"}
+            members={loungeMembers}
+            onOpen={(who) => {
+              setShowingLoungeMembers(false);
+              setMentioned(who);
+            }}
+            onClose={() => setShowingLoungeMembers(false)}
+          />
+        )}
         {readingMessage?.attachment && (
           <FileViewer
             name={readingMessage.attachment.name}
@@ -2576,7 +2690,7 @@ function LanDropPage() {
         )}
         {mentioned && selfId && (() => {
           const device = state.devices[mentioned.id];
-          const heard = networkDevices?.find((d) => d.landrop?.id === mentioned.id)?.landrop;
+          const heard = networkDevices?.find((d) => d.landrop?.id === mentioned.id)?.landrop ?? state.lounge.find((p) => p.id === mentioned.id);
           const here = isOnline(mentioned.id) || !!device?.here || !!heard;
           const inLounge = state.messages.some((m) => m.chatId === GROUP_CHAT_ID && m.senderId === mentioned.id);
           const close = () => setMentioned(undefined);
@@ -2596,7 +2710,12 @@ function LanDropPage() {
               }}
               // As tapping their face does: a device on this host opens your chat with it; another LANDrop is paired with.
               onConnect={
-                device && !device.paired
+                device?.paired && !device.unpaired
+                  ? () => {
+                      close();
+                      openChat(pairChatId(mentioned.id));
+                    }
+                  : device && !device.paired
                   ? () => {
                       close();
                       openSender(mentioned.id);

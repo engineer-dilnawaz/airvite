@@ -66,6 +66,7 @@ import {
   type Message,
   type NetworkDevice,
   type ServerEvent,
+  type LoungePeer,
 } from "@landrop/protocol";
 import { mentionsMe } from "@landrop/protocol/mentions";
 import { ChatStore, HttpError, imageType, machineId, platformOf, type GuestPlatform, type StorageProblem } from "./chat.js";
@@ -237,6 +238,10 @@ export async function buildApp({
     // Pages still closing as the app shuts down needn't hear of phones: their contacts may be closed by then.
     ...((!shuttingDown && relay?.phones().filter((d) => peers?.here(d.id)).map((d) => ({ id: d.id, name: d.name }))) || []),
   ];
+  /** The other LANDrops heard on this Wi-Fi now: every page lists them among the Wi-Fi Lounge's members. */
+  const loungeHere = (): LoungePeer[] =>
+    shuttingDown ? [] : (peers?.hereNow() ?? []).map((p) => ({ id: p.id, name: p.name, ...(p.avatarAt && { avatarAt: p.avatarAt }), ...(p.face && { face: p.face }) }));
+  const presence = (): ServerEvent => ({ type: "presence:update", online: online(), lounge: loungeHere() });
   const sendToDevice = (deviceId: string, event: ServerEvent) => {
     const data = JSON.stringify(event);
     for (const [socket, s] of sessions) if (s.device.id === deviceId && socket.readyState === socket.OPEN) socket.send(data);
@@ -543,7 +548,7 @@ export async function buildApp({
         const phone = relay?.phones().find((d) => d.id === device.id);
         if (phone) {
           tellGuests({ type: "device:updated", device: relayListed(phone) });
-          broadcast({ type: "presence:update", online: online() });
+          broadcast(presence());
           relay!.reachable(phone.id);
         }
       },
@@ -587,7 +592,7 @@ export async function buildApp({
         const device = paired!.contacts.byId(id);
         if (device) tellWindow({ type: "device:updated", device: listed(device) });
         // Guests here can't reach it any more: it shows as offline to them.
-        if (device?.kind === "phone") broadcast({ type: "presence:update", online: online() });
+        if (device?.kind === "phone") broadcast(presence());
         if (device && byThem) {
           for (const host of hostDeviceIds) notifyDevice(host, { kind: "pair-unpaired", deviceId: id, excerpt: device.name, link: `#/chat/${encodeURIComponent(pairChatId(id))}` });
         }
@@ -723,6 +728,14 @@ export async function buildApp({
   };
   /** What the window was last told of each peer, so it hears only of what it shows changing. */
   const told = new Map<string, { state: string; why?: string; url?: string; name: string; a?: number; f?: string }>();
+  /** The Lounge's members changed: every page hears once, a moment later, however many changed together. */
+  let loungeSoon: ReturnType<typeof setTimeout> | undefined;
+  const loungeChanged = () => {
+    clearTimeout(loungeSoon);
+    loungeSoon = setTimeout(() => broadcast(presence()), 250);
+    loungeSoon.unref();
+  };
+  app.addHook("onClose", async () => clearTimeout(loungeSoon));
   /** The peer directory changed what it knows of a LANDrop: everything that follows from whether it's here. */
   function peerChanged(id: string) {
     const peer = peers!.get(id)!;
@@ -730,6 +743,8 @@ export async function buildApp({
     const now = { state: peers!.state(id), why: peers!.awayWhy(id), url: peers!.url(id), name: peer.name, a: peer.avatarAt, f: peer.face };
     const was = told.get(id);
     told.set(id, now);
+    // Arrived, left, or changed its name or face while here: the Lounge's members are listed on every page.
+    if ((was?.state === "here") !== here || (here && (was?.name !== now.name || was?.a !== now.a || was?.f !== now.f))) loungeChanged();
     if (was && JSON.stringify(was) === JSON.stringify(now)) {
       // Only seen again (it signed for a message, say): the window's "Delivered" follows when it was last seen.
       const found = paired!.contacts.byId(id);
@@ -767,7 +782,7 @@ export async function buildApp({
     if (!relay?.relayable(id)) return;
     if (back) relay.reachable(id);
     if (renamed || was?.a !== now.a) tellGuests({ type: "device:updated", device: relayListed(device) });
-    if (renamed || wasHere !== here) broadcast({ type: "presence:update", online: online() });
+    if (renamed || wasHere !== here) broadcast(presence());
   }
   if (paired && peers) {
     let closed = false;
@@ -992,7 +1007,7 @@ export async function buildApp({
               if (!found) return;
               const machine = store.setMachine(device.id, found);
               for (const s of sessions.values()) if (s.device.id === device.id) s.device.machine = machine;
-              broadcast({ type: "presence:update", online: online() });
+              broadcast(presence());
             })
             .catch((err) => app.log.warn(err, "couldn't identify the device's machine"));
           reply({
@@ -1000,6 +1015,7 @@ export async function buildApp({
             self: session.device,
             token: session.token,
             online: online(),
+            lounge: loungeHere(),
             // This laptop's paired devices and chats are its own window's, never a guest's.
             // A guest's: the paired phones it can chat with through this laptop.
             directory: [...store.directory(), ...(session.host && paired ? paired.contacts.paired().map(listed) : (relay?.phones().map(relayListed) ?? []))],
@@ -1034,7 +1050,7 @@ export async function buildApp({
               notifyDevice(other.id, { kind: "joined", deviceId: device.id, link: `#/chat/${encodeURIComponent(privateChatId(other.id, device.id))}` });
             }
           }
-          return broadcast({ type: "presence:update", online: online() });
+          return broadcast(presence());
         };
         if (!message.fresh || isHost(request.socket.remoteAddress)) return join();
         // A fresh identity the host already knows is the Android app's fixed one, back after a reinstall that lost the
@@ -1123,7 +1139,7 @@ export async function buildApp({
         for (const s of sessions.values()) if (s.device.id === session.device.id) s.device.name = message.name;
         // Other LANDrops know this laptop by its window's name.
         if (session.host) announce();
-        broadcast({ type: "presence:update", online: online() });
+        broadcast(presence());
       }
     };
     // A failing database call must cost this socket, not the whole app: thrown here, it would be uncaught.
@@ -1154,7 +1170,7 @@ export async function buildApp({
       }
       if (session.background) return;
       if (!shuttingDown) live.tabDisconnected(session.tab);
-      broadcast({ type: "presence:update", online: online() });
+      broadcast(presence());
     });
   });
 
@@ -1571,7 +1587,7 @@ export async function buildApp({
       for (const s of sessions.values()) if (s.device.id === device.id) s.device.machine = device.machine;
       broadcast({ type: "device:updated", device });
     }
-    broadcast({ type: "presence:update", online: online() });
+    broadcast(presence());
     return { devices: merged };
   });
 

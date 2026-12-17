@@ -846,7 +846,7 @@ function NameForm({ selfName, animal, onRename }: { selfName?: string; animal: s
   );
 }
 
-function SwitchRow({ label, hint, checked, disabled, onChange }: { label: string; hint?: string; checked: boolean; disabled?: boolean; onChange: (on: boolean) => void }) {
+export function SwitchRow({ label, hint, checked, disabled, onChange }: { label: string; hint?: string; checked: boolean; disabled?: boolean; onChange: (on: boolean) => void }) {
   return (
     <label className={`relative mt-3 flex items-center justify-between gap-4 py-1 text-[15px] ${disabled ? "opacity-50" : "cursor-pointer"}`}>
       <span>

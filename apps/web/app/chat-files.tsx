@@ -1,7 +1,7 @@
 "use client";
 
 import { EmptyState } from "./empty-state";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { isAvailable, previewKind, type Message } from "@landrop/protocol";
 import { canOpenFile } from "./file-viewer";
@@ -9,12 +9,23 @@ import { BackIcon, FolderIcon, PlayIcon, SaveIcon, StreamIcon, formatBytes, form
 
 type Tab = "media" | "files";
 
+/** What a chat's Media and files lists, newest first: its photos and videos, and every other file. */
+export function sharedIn(messages: Message[]) {
+  // Streamed files whose sender went offline are listed too, so you can see what was shared and find it.
+  const shared = messages.filter((m) => m.attachment && (isAvailable(m.attachment) || m.attachment.status === "offline")).reverse();
+  const media = shared.filter((m) => isAvailable(m.attachment!) && !m.attachment!.folder && /^(image|video)$/.test(previewKind(m.attachment!) ?? ""));
+  const inMedia = new Set(media);
+  return { media, files: shared.filter((m) => !inMedia.has(m)) };
+}
+
 /**
  * Everything shared in one chat, newest first, like WhatsApp's "Media, links and docs": photos and videos
  * in a grid, other files in a list. Pressing one opens it the same way as in the chat.
  */
 export function ChatFiles({
   title,
+  subtitle = "Media and files",
+  intro,
   messages,
   selfId,
   nameOf,
@@ -26,6 +37,9 @@ export function ChatFiles({
   onClose,
 }: {
   title: string;
+  subtitle?: string;
+  /** Shown above the tabs, scrolling with them: the Wi-Fi Lounge's info. */
+  intro?: ReactNode;
   messages: Message[];
   selfId?: string;
   nameOf: (id: string | undefined, fallback: string) => string;
@@ -39,44 +53,42 @@ export function ChatFiles({
 }) {
   const [tab, setTab] = useState<Tab>("media");
   useEscape(onClose);
-  // Streamed files whose sender went offline are listed too, so you can see what was shared and find it.
-  const shared = messages.filter((m) => m.attachment && (isAvailable(m.attachment) || m.attachment.status === "offline")).reverse();
   const kindOf = (m: Message) => previewKind(m.attachment!);
-  const media = shared.filter((m) => isAvailable(m.attachment!) && !m.attachment!.folder && (kindOf(m) === "image" || kindOf(m) === "video"));
-  const files = shared.filter((m) => !media.includes(m));
+  const { media, files } = sharedIn(messages);
   const sender = (m: Message) => (m.senderId === selfId ? "You" : nameOf(m.senderId, m.senderName));
 
   return createPortal(
-    <div role="dialog" aria-modal="true" aria-label={`${title}: media and files`} className="fixed inset-0 z-50 flex flex-col bg-panel text-foreground">
+    <div role="dialog" aria-modal="true" aria-label={`${title}: ${subtitle.toLowerCase()}`} className="fixed inset-0 z-50 flex flex-col bg-panel text-foreground">
       <header className="flex items-center gap-1 bg-bar px-2 pb-2 pt-[max(0.5rem,env(safe-area-inset-top))] md:px-6 md:pb-3 md:pt-3">
         <button onClick={onClose} className="flex size-10 shrink-0 items-center justify-center rounded-full hover:bg-hover" aria-label="Back to the chat" title="Back">
           <BackIcon />
         </button>
         <div className="min-w-0 flex-1 px-1">
           <p className="truncate text-[17px] font-medium">{title}</p>
-          <p className="truncate text-[13px] text-muted">Media and files</p>
+          <p className="truncate text-[13px] text-muted">{subtitle}</p>
         </div>
       </header>
-      <div role="tablist" aria-label="Show" className="flex bg-bar px-2 md:px-6">
-        {(
-          [
-            ["media", `Media (${media.length})`],
-            ["files", `Files (${files.length})`],
-          ] as const
-        ).map(([id, label]) => (
-          <button
-            key={id}
-            role="tab"
-            aria-selected={tab === id}
-            onClick={() => setTab(id)}
-            className={`relative flex-1 py-3 text-[14px] font-medium md:flex-none md:px-6 ${tab === id ? "text-accent" : "text-muted"}`}
-          >
-            {label}
-            {tab === id && <span aria-hidden className="absolute inset-x-0 bottom-0 h-0.5 rounded-full bg-accent" />}
-          </button>
-        ))}
-      </div>
       <div className="min-h-0 flex-1 overflow-y-auto pb-[env(safe-area-inset-bottom)]">
+        {intro}
+        <div role="tablist" aria-label="Show" className="sticky top-0 z-10 flex bg-bar px-2 md:px-6">
+          {(
+            [
+              ["media", `Media (${media.length})`],
+              ["files", `Files (${files.length})`],
+            ] as const
+          ).map(([id, label]) => (
+            <button
+              key={id}
+              role="tab"
+              aria-selected={tab === id}
+              onClick={() => setTab(id)}
+              className={`relative flex-1 py-3 text-[14px] font-medium md:flex-none md:px-6 ${tab === id ? "text-accent" : "text-muted"}`}
+            >
+              {label}
+              {tab === id && <span aria-hidden className="absolute inset-x-0 bottom-0 h-0.5 rounded-full bg-accent" />}
+            </button>
+          ))}
+        </div>
         {tab === "media" ? (
           media.length === 0 ? (
             <EmptyState kind="media" title="No photos or videos yet">Photos and videos sent in this chat show up here.</EmptyState>

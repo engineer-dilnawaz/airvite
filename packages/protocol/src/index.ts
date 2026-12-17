@@ -137,6 +137,16 @@ export interface PeersReport {
   peers: PeerDiagnostics[];
 }
 
+/** Another LANDrop (a laptop or the Android app) heard on this Wi-Fi now: it's in the Wi-Fi Lounge too. */
+export interface LoungePeer {
+  id: string;
+  name: string;
+  /** When its profile photo was last set, if it has one. */
+  avatarAt?: number;
+  /** The id its default face is drawn from, when that isn't its own. */
+  face?: string;
+}
+
 /** A device as listed in the directory: every device that has ever joined. */
 export interface KnownDevice extends Device {
   /** When the device was last connected (ms since epoch). */
@@ -1186,13 +1196,15 @@ export type ServerEvent =
       suggestedName?: string;
       /** Only to this laptop's own window, where it has Bluetooth: whether it can find paired devices nearby. */
       bluetooth?: BluetoothState;
+      /** The other LANDrops this laptop hears on the Wi-Fi now, who share the Lounge. Missing from older hosts. */
+      lounge?: LoungePeer[];
     }
   /**
    * Answers a fresh browser's hello: it's on a phone the host already knows, so it should be that device. The page
    * keeps this identity and connects again with it; the socket is closed.
    */
   | { type: "session:restore"; deviceId: string; deviceSecret: string; name: string }
-  | { type: "presence:update"; online: Device[] }
+  | { type: "presence:update"; online: Device[]; lounge?: LoungePeer[] }
   /** The answer to a ping: this connection is alive. */
   | { type: "pong" }
   /** To a chat's other members: someone is typing there, or stopped. `draft` only when both sides have live typing on. */
