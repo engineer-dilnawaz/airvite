@@ -1,6 +1,6 @@
 # Settings screen
 
-**Status:** to discuss  
+**Status:** fixed (next release)  
 17 Dec 2026, 7:42 PM · LANDrop 0.2.24 · samsung SM-S731B · Android 17
 
 - This screen needs to be fully redesigned and premium and professional looking

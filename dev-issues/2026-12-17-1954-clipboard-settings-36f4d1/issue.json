@@ -1,1 +1,19 @@
-{"id":"36f4d1d4-4716-4e2f-8fda-149cbe224b4e","title":"Clipboard Settings","points":["Make it a full screen","UI Form screen should be premium and nice to understand"],"shots":1,"at":1797519255032,"device":"samsung SM-S731B","android":"17","version":"0.2.24"}
+{
+  "id": "36f4d1d4-4716-4e2f-8fda-149cbe224b4e",
+  "title": "Clipboard Settings",
+  "points": [
+    "Make it a full screen",
+    "UI Form screen should be premium and nice to understand"
+  ],
+  "shots": 1,
+  "at": 1797519255032,
+  "device": "samsung SM-S731B",
+  "android": "17",
+  "version": "0.2.24",
+  "status": "fixed",
+  "fixedIn": "next release",
+  "commits": [
+    "174ac8d"
+  ],
+  "fixNote": "Clipboard settings is a full page: History (keep a history, by days or count as chips), Share automatically (a switch and example per kind, words list), Clear history set apart. Reached from Settings \u2192 Clipboard and the cog on the Clipboard tab."
+}

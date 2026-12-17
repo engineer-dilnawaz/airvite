@@ -1,1 +1,19 @@
-{"id":"05867e51-2dd8-4015-8972-6bc7722346f7","title":"Settings screen","points":["This screen needs to be fully redesigned and premium and professional looking","Grouping in logical and nice way make such people aware of it"],"shots":1,"at":1797518546888,"device":"samsung SM-S731B","android":"17","version":"0.2.24"}
+{
+  "id": "05867e51-2dd8-4015-8972-6bc7722346f7",
+  "title": "Settings screen",
+  "points": [
+    "This screen needs to be fully redesigned and premium and professional looking",
+    "Grouping in logical and nice way make such people aware of it"
+  ],
+  "shots": 1,
+  "at": 1797518546888,
+  "device": "samsung SM-S731B",
+  "android": "17",
+  "version": "0.2.24",
+  "status": "fixed",
+  "fixedIn": "next release",
+  "commits": [
+    "174ac8d"
+  ],
+  "fixNote": "Settings regrouped as one list: Make it yours (Appearance, Chats, Notifications), Your data (Clipboard, Storage, Backup lock), Help (Feedback, About, Developer mode). Each row says what's inside and shows its current value."
+}

@@ -1,6 +1,6 @@
 # Clipboard Settings
 
-**Status:** to discuss  
+**Status:** fixed (next release)  
 17 Dec 2026, 7:54 PM · LANDrop 0.2.24 · samsung SM-S731B · Android 17
 
 - Make it a full screen
