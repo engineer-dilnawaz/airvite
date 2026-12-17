@@ -1,1 +1,19 @@
-{"id":"ff1bb6fb-a18a-437f-808e-043a34b4a332","title":"Group issues","points":["typing indicator missing","seen missing"],"shots":1,"at":1797514019481,"device":"samsung SM-S731B","android":"17","version":"0.2.24"}
+{
+  "id": "ff1bb6fb-a18a-437f-808e-043a34b4a332",
+  "title": "Group issues",
+  "points": [
+    "typing indicator missing",
+    "seen missing"
+  ],
+  "shots": 1,
+  "at": 1797514019481,
+  "device": "samsung SM-S731B",
+  "android": "17",
+  "version": "0.2.24",
+  "status": "fixed",
+  "fixedIn": "next release",
+  "commits": [
+    "319d0ce"
+  ],
+  "fixNote": "Groups show 'Name is typing\u2026' in the header and typing in the chat list. Seen: a message's Info in a group lists Read by and Delivered to for each member; the ticks turn blue once all have read it."
+}

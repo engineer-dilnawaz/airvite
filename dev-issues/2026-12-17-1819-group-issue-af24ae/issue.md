@@ -1,6 +1,6 @@
 # Group issue
 
-**Status:** to discuss  
+**Status:** partly fixed (next release)  
 17 Dec 2026, 6:19 PM · LANDrop 0.2.24 · samsung SM-S731B · Android 17
 
 - reproduced and mobile dont get msg and also mac device cannot be added

@@ -1,6 +1,6 @@
 # Group leave
 
-**Status:** to discuss  
+**Status:** fixed (next release)  
 17 Dec 2026, 7:43 PM · LANDrop 0.2.24 · samsung SM-S731B · Android 17
 
 - Group leave means stop user from sending and receiving messages
