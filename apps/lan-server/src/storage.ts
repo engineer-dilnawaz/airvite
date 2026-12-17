@@ -98,6 +98,8 @@ interface StorageOptions {
   notifyDevice: (deviceId: string, n: Pick<AppNotification, "kind" | "deviceId" | "excerpt" | "link" | "count">) => void;
   /** The devices that are this computer's own window: they did the removing, so they aren't told. */
   hostDeviceIds: Set<string>;
+  /** Keep at most: what counts toward the storage limit now, and what each choice would remove. */
+  kept?: () => StorageReport["kept"];
 }
 
 /**
@@ -106,7 +108,7 @@ interface StorageOptions {
  */
 export function registerStorage(
   app: FastifyInstance,
-  { store, dataDir, networkId, hostSession, sendToDevice, broadcast, notifyDevice, hostDeviceIds }: StorageOptions,
+  { store, dataDir, networkId, hostSession, sendToDevice, broadcast, notifyDevice, hostDeviceIds, kept }: StorageOptions,
 ) {
   /** One measurement at a time; asking again while it runs waits for the same one, and hears how it's going too. */
   let measuring: Promise<Omit<StorageReport, "byChat" | "olderThan">> | undefined;
@@ -170,7 +172,8 @@ export function registerStorage(
         removable: { files: first.length, bytes: first.reduce((n, f) => n + f.size, 0) },
       };
     });
-    return { ...measured, byChat, olderThan };
+    const keptNow = kept?.();
+    return { ...measured, byChat, olderThan, ...(keptNow && { kept: keptNow }) };
   });
 
   app.get<{ Params: { chatId: string } }>(routes.storageChat(":chatId"), async (request): Promise<{ files: StorageFile[] }> => {

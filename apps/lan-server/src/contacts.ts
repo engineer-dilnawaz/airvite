@@ -1,7 +1,7 @@
 import { copyFile, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
-import { MAX_SHARED_CLIPS, type ChatRead, type HistoryLog, type Message, type PairEvent, type PairedSettings, type PeerEvent, type PeerRoute, type PeerRouteSource, type SharedClip } from "@landrop/protocol";
+import { DEFAULT_STORAGE_CAP_BYTES, MAX_SHARED_CLIPS, STORAGE_CAP_CHOICES, countsTowardStorageCap, type StorageCap, type ChatRead, type HistoryLog, type Message, type PairEvent, type PairedSettings, type PeerEvent, type PeerRoute, type PeerRouteSource, type SharedClip } from "@landrop/protocol";
 import { CLIP_COLUMNS, StoreDatabase, toClip, type ClipRow, type StorageProblem } from "./chat.js";
 import { exportPrivateKey, importIdentity, newIdentity, type Identity } from "./pair-crypto.js";
 
@@ -507,6 +507,34 @@ export class ContactsStore {
 
   setLoungeClean(value: PairedSettings["loungeClean"]): void {
     this.db.prepare("INSERT INTO settings (key, value) VALUES ('loungeClean', ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value").run(String(value));
+  }
+
+  /** Settings → Storage → Keep at most, for this whole computer; the default until it's chosen. */
+  storageCap(): StorageCap {
+    const row = this.db.prepare("SELECT value FROM settings WHERE key = 'storageCap'").get() as { value: string } | undefined;
+    const cap = Number(row?.value);
+    return STORAGE_CAP_CHOICES.find((c) => row && c === cap) ?? DEFAULT_STORAGE_CAP_BYTES;
+  }
+
+  setStorageCap(value: StorageCap): void {
+    this.db.prepare("INSERT INTO settings (key, value) VALUES ('storageCap', ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value").run(String(value));
+  }
+
+  /**
+   * Paired chats' stored files that count toward the storage limit: photos, videos and zips the other device sent.
+   * This laptop's own (sent as "self", or given back with a history) don't count. Oldest first, by when they reached here.
+   */
+  capFiles(): { id: string; chatId: string; size: number; receivedAt: number }[] {
+    const rows = this.db
+      .prepare(
+        `SELECT id, chat_id AS chatId, created_at AS receivedAt, json FROM messages
+         WHERE json_extract(json, '$.attachment.status') = 'ready' AND json_extract(json, '$.senderId') != 'self' ORDER BY created_at, rowid`,
+      )
+      .all() as { id: string; chatId: string; receivedAt: number; json: string }[];
+    return rows.flatMap((r) => {
+      const a = (JSON.parse(r.json) as Message).attachment;
+      return a && countsTowardStorageCap(a) ? [{ id: r.id, chatId: r.chatId, size: a.size, receivedAt: r.receivedAt }] : [];
+    });
   }
 
   pairMode(): PairedSettings["pairMode"] {

@@ -76,8 +76,12 @@ interface Gesture {
   timer?: ReturnType<typeof setTimeout>;
 }
 
-/** A file the host removed to free up space, in words: "Photo removed by Mac to free up space", or without who. */
+/**
+ * A file the host removed to free up space, in words: "Photo removed by Mac to free up space", or without who; one the
+ * storage limit took, "Removed to save space".
+ */
 export function removedText(removed: NonNullable<Message["removed"]>, by?: string): string {
+  if (removed.auto) return "Removed to save space";
   const kind = previewKind({ mimeType: removed.mimeType, size: 0 });
   const what =
     removed.mimeType === "image/gif"
@@ -745,7 +749,7 @@ function loungeStatus(a: Attachment, own: boolean, senderName: string, ended: bo
   if (a.status === "ready" || a.status === "uploading") return undefined;
   if (a.stopped) return "no longer shared";
   if (ended) return "expired";
-  if (a.status === "remote") return a.wanted ? `waiting for ${senderName}` : `on ${senderName}'s device`;
+  if (a.status === "remote") return a.wanted ? `waiting for ${senderName}` : a.evicted ? "removed to save space" : `on ${senderName}'s device`;
   return undefined;
 }
 

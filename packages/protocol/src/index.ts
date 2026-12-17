@@ -443,6 +443,23 @@ export const PairAnswerRequestSchema = z.object({
   match: z.boolean().optional(),
   digits: z.string().regex(/^[0-9]{6}$/).optional(),
 });
+const MiB = 1024 * 1024;
+const GiB = 1024 * MiB;
+/**
+ * Settings → Storage → Keep at most: how much of the files received from others this device keeps, in bytes (500 MiB,
+ * 1 GiB, 5 GiB), smallest first; 0 is no limit. Only photos, videos and zip files count (countsTowardStorageCap). When
+ * a new one would go over, the oldest are removed first; one bigger than the whole limit isn't kept.
+ */
+export const STORAGE_CAP_CHOICES = [524_288_000, 1_073_741_824, 5_368_709_120, 0] as const;
+export type StorageCap = (typeof STORAGE_CAP_CHOICES)[number];
+/** 1 GB. */
+export const DEFAULT_STORAGE_CAP_BYTES: StorageCap = 1_073_741_824;
+/** A storage limit in words: "500 MB", "1 GB", "No limit". */
+export const storageCapLabel = (cap: number) => (cap === 0 ? "No limit" : cap >= GiB ? `${cap / GiB} GB` : `${Math.round(cap / MiB)} MB`);
+/** Whether a file counts toward the storage limit: photos, videos and zip files. Voice notes and other files don't. */
+export const countsTowardStorageCap = (file: { mimeType: string; name: string }) =>
+  /^(image|video)\//i.test(file.mimeType) || /^application\/(x-)?zip$/i.test(file.mimeType) || /\.zip$/i.test(file.name);
+
 /** Paired chats show every message, or only the ones that reached this computer on the Wi-Fi it's on now. */
 export const PairedSettingsSchema = z.object({
   pairedHistory: z.enum(["everywhere", "perWifi"]),
@@ -450,6 +467,8 @@ export const PairedSettingsSchema = z.object({
   pairMode: z.enum(["ask", "compare", "type"]),
   /** Auto-clean: the Wi-Fi Lounge's messages and files go after this many days (LOUNGE_CLEAN_DAYS); 0 keeps them. */
   loungeClean: z.union([z.literal(0), z.literal(1), z.literal(7), z.literal(30)]),
+  /** Settings → Storage → Keep at most: one of STORAGE_CAP_CHOICES, in bytes; 0 is no limit. Unset means the default. */
+  storageCap: z.union([z.literal(STORAGE_CAP_CHOICES[0]), z.literal(STORAGE_CAP_CHOICES[1]), z.literal(STORAGE_CAP_CHOICES[2]), z.literal(STORAGE_CAP_CHOICES[3])]).optional(),
 });
 export type PairedSettings = z.infer<typeof PairedSettingsSchema>;
 export const HistoryAskRequestSchema = z.object({ wantFiles: z.boolean() });
@@ -687,6 +706,8 @@ export interface Attachment {
   stopped?: true;
   /** A Lounge photo's or video's small preview (ThumbSchema), shown until it's fetched. */
   thumb?: string;
+  /** A Lounge file removed here to stay within the storage limit: "remote" again, so it can be fetched once more. */
+  evicted?: true;
 }
 
 /** One file inside a shared folder. */
@@ -727,9 +748,10 @@ export interface Message {
   editedAt?: number;
   /**
    * Its file was removed by the host to free up space: the message stays, without the file, and shows as "Photo removed by
-   * Mac to free up space". `by` is the device that removed it; `name` and `mimeType` are what the file was.
+   * Mac to free up space". `by` is the device that removed it; `name` and `mimeType` are what the file was. `auto`: removed
+   * by itself to stay within the storage limit (Settings → Storage → Keep at most): it shows "Removed to save space".
    */
-  removed?: { by: string; name: string; mimeType: string };
+  removed?: { by: string; name: string; mimeType: string; auto?: true };
 }
 
 const ReplyToIdSchema = z.string().uuid().optional();
@@ -1148,6 +1170,11 @@ export interface StorageReport {
   olderThan: { days: StorageAge; files: number; bytes: number; removable: { files: number; bytes: number } }[];
   /** The other Wi-Fi networks' kept data: chats and files from networks this computer isn't on now. */
   otherNetworks: { count: number; bytes: number };
+  /**
+   * Keep at most: the files received from others that count toward the limit (photos, videos, zips), the limit now
+   * (0 for none), and for each choice what setting it would remove now. Unset from an older host.
+   */
+  kept?: { files: number; bytes: number; cap: StorageCap; removes: { cap: StorageCap; files: number; bytes: number }[] };
 }
 
 export const STORAGE_AGES = [30, 90, 180] as const;
@@ -1239,6 +1266,8 @@ export type ServerEvent =
   | { type: "qr:scanned"; scans: number }
   /** To the host device measuring storage: how many files it has looked at so far. */
   | { type: "storage:progress"; files: number }
+  /** To this computer's own window: a file from someone else wasn't kept, being bigger than the whole storage limit. */
+  | { type: "storage:refused"; name: string; cap: number }
   /** The host went on or off a VPN. */
   | { type: "vpn"; on: boolean }
   /** To everyone: a device changed its profile photo. */

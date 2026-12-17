@@ -75,6 +75,10 @@ export interface PairedContext {
   relayedFile?(device: PairedDevice, id: string): { size: number; open(): Readable } | undefined;
   /** A picture this laptop's user shared through the clipboard, which every paired device may fetch: its file and size. */
   ownClipPicture?(id: string): { path: string; size: number } | undefined;
+  /** Whether a file from a paired device may be kept within the storage limit; false tells the window why not. */
+  mayKeep?(attachment: Attachment): boolean;
+  /** A file from a paired device is stored now: the storage limit makes room for it. */
+  onFileStored?(id: string): void;
 }
 
 /**
@@ -158,6 +162,8 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
     const attachment = message.attachment;
     const url = ctx.urlOf(device.id);
     if (!url || !attachment?.sha256 || attachment.status !== "uploading" || fetching.has(message.id)) return;
+    // Bigger than the whole storage limit: never fetched, so it isn't tried again each time the device is back.
+    if (message.senderId !== "self" && ctx.mayKeep?.(attachment) === false) return void removeFile(message);
     fetching.add(message.id);
     try {
       const path = routes.peerFile(message.id);
@@ -169,12 +175,26 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
         return;
       }
       updated({ ...message, attachment: { ...attachment, status: "ready" } });
+      if (message.senderId !== "self") ctx.onFileStored?.(message.id);
     } catch (err) {
       app.log.debug(err, "couldn't fetch a file from a paired device");
     } finally {
       fetching.delete(message.id);
     }
   }
+  /**
+   * Takes a paired chat's file away to stay within the storage limit: the message stays as "Removed to save space".
+   * Nothing re-fetches one file once its message is here, so it isn't offered again. False if it wasn't stored.
+   */
+  async function removeFile(message: Message): Promise<boolean> {
+    const a = message.attachment;
+    if (!a) return false;
+    const { attachment: _gone, ...rest } = message;
+    updated({ ...rest, removed: { by: "self", name: a.name, mimeType: a.mimeType, auto: true } });
+    await rm(filePath(message.id), { force: true }).catch(() => {});
+    return a.status === "ready";
+  }
+
   /** Files from a paired device that haven't arrived yet: tried again whenever it's reachable. */
   const fetchWaiting = (device: PairedDevice) => {
     for (const m of contacts.messages(pairChatId(device.id))) {
@@ -716,6 +736,12 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
   // ---------- From this laptop's window ----------
 
   return {
+    /** Removes a stored file of a paired chat to stay within the storage limit; false if it wasn't stored here. */
+    async evictFile(id: string): Promise<boolean> {
+      const message = contacts.message(id);
+      return message?.attachment?.status === "ready" ? removeFile(message) : false;
+    },
+
     /** A paired device was heard on the Wi-Fi, or was just paired: send it what's waiting. */
     reachable(id: string) {
       void flush(id);

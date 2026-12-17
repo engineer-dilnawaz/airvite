@@ -18,6 +18,7 @@ import {
   pairChatId,
   previewKind,
   privateChatId,
+  storageCapLabel,
   routes,
   type PairedSettings,
   type ClientMessage,
@@ -367,6 +368,8 @@ function reducer(state: State, action: Action): State {
       return { ...state, qrScans: e.scans };
     case "storage:progress":
       return { ...state, storageScanned: e.files };
+    case "storage:refused":
+      return { ...state, notice: `Too big for your storage limit (${storageCapLabel(e.cap)}). Change it in Settings → Storage.`, noticeAt: undefined, noticeDone: true };
     case "vpn":
       return { ...state, vpn: e.on };
     case "pong":

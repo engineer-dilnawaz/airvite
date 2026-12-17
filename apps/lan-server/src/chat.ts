@@ -21,6 +21,7 @@ import {
   MAX_NOTIFICATIONS,
   MAX_SHARED_CLIPS,
   MAX_CLIP_PICTURE_BYTES,
+  countsTowardStorageCap,
   chatMembers,
   isAvailable,
   isGroupId,
@@ -241,6 +242,8 @@ interface MessageRow {
   lounge_stopped: number | null;
   lounge_signer: string | null;
   lounge_card: string | null;
+  removed_auto: number | null;
+  att_evicted: number | null;
 }
 
 interface Upload {
@@ -359,6 +362,12 @@ const ADDED_COLUMNS = [
   // card as last signed, passed on as it is so every LANDrop can check it. Unset for unsigned ones and this LANDrop's own.
   "lounge_signer TEXT",
   "lounge_card TEXT",
+  // The storage limit took its file (Settings → Storage → Keep at most): a removed one says "Removed to save space", and
+  // a Lounge file fetched from another LANDrop is "remote" again, to fetch once more.
+  "removed_auto INTEGER",
+  "att_evicted INTEGER",
+  // When its file was stored here, for the storage limit's oldest-first; older rows go by when they were sent.
+  "att_stored_at INTEGER",
 ];
 
 /** The kinds of device counted in the anonymous usage totals. */
@@ -398,6 +407,8 @@ export class ChatStore {
    * this computer passes messages on to (relay.ts). Set by the app.
    */
   relayable: (id: string) => boolean = () => false;
+  /** A file is stored here now (an upload checked, or a Lounge file fetched): the storage limit makes room. Set by the app. */
+  onFileStored: (id: string) => void = () => {};
 
   private constructor(
     private readonly db: StoreDatabase,
@@ -1011,7 +1022,7 @@ export class ChatStore {
     }
     this.insert(message);
     if (attachment) {
-      this.db.prepare("UPDATE messages SET att_sha256 = ? WHERE id = ?").run(attachment.sha256 ?? null, message.id);
+      this.db.prepare("UPDATE messages SET att_sha256 = ?, att_stored_at = ? WHERE id = ?").run(attachment.sha256 ?? null, Date.now(), message.id);
       if (attachment.folder) {
         this.db.prepare("INSERT INTO folder_lists (message_id, files) SELECT ?, files FROM folder_lists WHERE message_id = ?").run(message.id, source.id);
       }
@@ -1086,8 +1097,10 @@ export class ChatStore {
       throw new HttpError(422, "Checksum mismatch");
     }
     this.uploads.delete(id);
-    this.db.prepare("UPDATE messages SET att_status = 'ready', att_sha256 = ? WHERE id = ?").run(received, id);
-    return this.emitUpdated(id);
+    this.db.prepare("UPDATE messages SET att_status = 'ready', att_sha256 = ?, att_stored_at = ? WHERE id = ?").run(received, Date.now(), id);
+    const message = this.emitUpdated(id);
+    this.onFileStored(id);
+    return message;
   }
 
   /** An attachment this device may read now (see isAvailable). */
@@ -1352,8 +1365,11 @@ export class ChatStore {
         throw new Error("Checksum mismatch");
       }
       await rename(part, this.filePath(id));
-      this.db.prepare("UPDATE messages SET att_status = 'ready', att_sha256 = ?, att_wanted = NULL WHERE id = ? AND att_status = 'uploading'").run(sha256, id);
+      this.db
+        .prepare("UPDATE messages SET att_status = 'ready', att_sha256 = ?, att_wanted = NULL, att_evicted = NULL, att_stored_at = ? WHERE id = ? AND att_status = 'uploading'")
+        .run(sha256, Date.now(), id);
       this.emitUpdated(id);
+      this.onFileStored(id);
     } catch {
       // Gone mid-way, or not there after all: it waits for its sender, and carries on from here when they're back.
       if (this.get(id)?.attachment?.status === "uploading") this.setStatus(id, "remote");
@@ -1581,6 +1597,59 @@ export class ChatStore {
     this.db.prepare("DELETE FROM folder_lists WHERE message_id = ?").run(id);
     await rm(this.filePath(id), { force: true });
     return { message: this.get(id)!, size: message.attachment.size };
+  }
+
+  /**
+   * The stored photos, videos and zips counting toward the storage limit (countsTowardStorageCap): only those someone
+   * else sent, in chats `viewer` (this computer's own window) is in, so the host's copy is a download from others.
+   * Files `own` devices (this computer's windows) sent aren't counted, nor chats between guests that the host only
+   * carries: those aren't its user's downloads. Oldest stored first.
+   */
+  capFiles(viewer: string | undefined, own: Set<string>): { id: string; chatId: string; size: number; receivedAt: number }[] {
+    const rows = this.db
+      .prepare(
+        `SELECT id, chat_id AS chatId, sender_id AS senderId, att_size AS size, att_mime AS mimeType, att_name AS name,
+           COALESCE(att_stored_at, created_at) AS receivedAt
+         FROM messages WHERE att_status = 'ready' AND deleted IS NULL ORDER BY receivedAt, rowid`,
+      )
+      .all() as { id: string; chatId: string; senderId: string; size: number; mimeType: string; name: string; receivedAt: number }[];
+    return rows
+      .filter((r) => !own.has(r.senderId) && countsTowardStorageCap(r) && (viewer ? this.canSee(r.chatId, viewer) : this.members(r.chatId) === "everyone"))
+      .map(({ id, chatId, size, receivedAt }) => ({ id, chatId, size, receivedAt }));
+  }
+
+  /** Every chat's pinned message: its file is never removed to stay within the storage limit. */
+  pinnedIds(): Set<string> {
+    const rows = this.db.prepare("SELECT pinned_message_id AS id FROM chat_meta WHERE pinned_message_id IS NOT NULL").all() as { id: string }[];
+    return new Set(rows.map((r) => r.id));
+  }
+
+  /**
+   * Removes a stored file to stay within the storage limit. A Lounge file fetched from another LANDrop goes back to
+   * "remote", so it can be fetched again while its sender offers it; any other stays as "Removed to save space" (the
+   * host's copy was the only one here). Returns the message as it is now, or undefined if it wasn't stored. Nothing is
+   * broadcast: the caller tells each chat once.
+   */
+  async evictFile(id: string, byDeviceId: string): Promise<Message | undefined> {
+    const row = this.db.prepare("SELECT att_status, lounge_holder FROM messages WHERE id = ?").get(id) as { att_status: string | null; lounge_holder: string | null } | undefined;
+    if (row?.att_status !== "ready") return undefined;
+    if (row.lounge_holder !== null) {
+      this.db.prepare("UPDATE messages SET att_status = 'remote', att_sha256 = NULL, att_wanted = NULL, att_evicted = 1 WHERE id = ?").run(id);
+    } else {
+      this.db
+        .prepare("UPDATE messages SET removed_by = ?, removed_auto = 1, att_status = NULL, att_size = NULL, att_sha256 = NULL, att_folder_files = NULL WHERE id = ?")
+        .run(byDeviceId, id);
+      this.db.prepare("DELETE FROM folder_lists WHERE message_id = ?").run(id);
+    }
+    // Still open somewhere (Windows won't delete it then): left behind rather than failing; the message says it's gone.
+    await rm(this.filePath(id), { force: true }).catch(() => {});
+    return this.get(id);
+  }
+
+  /** A Lounge file asked for that's bigger than the whole storage limit: not fetched, and no longer waited for. */
+  refuseLounge(id: string): void {
+    this.db.prepare("UPDATE messages SET att_wanted = NULL WHERE id = ?").run(id);
+    this.emitUpdated(id);
   }
 
   /**
@@ -1861,7 +1930,7 @@ export class ChatStore {
       );
   }
 
-  private get(id: string): Message | undefined {
+  get(id: string): Message | undefined {
     const row = this.db.prepare("SELECT * FROM messages WHERE id = ?").get(id) as unknown as MessageRow | undefined;
     return row && toMessage(row);
   }
@@ -1885,7 +1954,10 @@ function toMessage(row: MessageRow): Message {
     senderName: row.sender_name,
     createdAt: row.created_at,
     ...(row.text !== null && { text: row.text }),
-    ...(row.removed_by !== null && row.att_name !== null && { removed: { by: row.removed_by, name: row.att_name, mimeType: row.att_mime ?? "application/octet-stream" } }),
+    ...(row.removed_by !== null &&
+      row.att_name !== null && {
+        removed: { by: row.removed_by, name: row.att_name, mimeType: row.att_mime ?? "application/octet-stream", ...(row.removed_auto && { auto: true as const }) },
+      }),
     ...(row.att_name !== null && row.removed_by === null && {
       attachment: {
         name: row.att_name,
@@ -1898,6 +1970,7 @@ function toMessage(row: MessageRow): Message {
         ...(row.att_wanted && { wanted: true as const }),
         ...(row.lounge_stopped && { stopped: true as const }),
         ...(row.att_thumb !== null && { thumb: row.att_thumb }),
+        ...(row.att_evicted && { evicted: true as const }),
       },
     }),
     ...(row.reply_to_id !== null && {

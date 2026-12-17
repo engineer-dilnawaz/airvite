@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
-import { PROTOCOL_VERSION, pairChatId, routes, type HistoryLog, type Message, type MessageInfo, type PeersReport, type ServerEvent } from "@landrop/protocol";
+import { DEFAULT_STORAGE_CAP_BYTES, PROTOCOL_VERSION, pairChatId, routes, type HistoryLog, type Message, type MessageInfo, type PeersReport, type ServerEvent } from "@landrop/protocol";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { mkdtemp } from "node:fs/promises";
 import { createServer } from "node:net";
@@ -877,7 +877,7 @@ describe("talking to a paired laptop", () => {
       const elsewhere: Message = { id: crypto.randomUUID(), chatId: pairChatId(john.id), senderId: "self", senderName: "", createdAt: Date.now() - 1000, text: "said at home" };
       me.contacts.addMessage(elsewhere, "home");
       const ids = async () => (await welcome(me)).messages.filter((m) => m.chatId === pairChatId(john.id)).map((m) => m.id);
-      expect(await (await me.window.api("GET", routes.pairedSettings)).json()).toEqual({ pairedHistory: "everywhere", pairMode: "ask", loungeClean: 0 });
+      expect(await (await me.window.api("GET", routes.pairedSettings)).json()).toEqual({ pairedHistory: "everywhere", pairMode: "ask", loungeClean: 0, storageCap: DEFAULT_STORAGE_CAP_BYTES });
       expect(await ids()).toEqual([elsewhere.id, here.id]);
       expect((await me.window.api("PUT", routes.pairedSettings, { pairedHistory: "perWifi" })).status).toBe(200);
       expect(await ids()).toEqual([here.id]);

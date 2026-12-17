@@ -1068,7 +1068,7 @@ function PairedHistorySetting({ value, onChange }: { value: PairedHistory; onCha
 }
 
 /** A setting with a few choices, one at a time: a title with an info button, then a radio list, each with a line under it. */
-function RadioSetting<T extends string>({
+export function RadioSetting<T extends string>({
   id,
   title,
   options,

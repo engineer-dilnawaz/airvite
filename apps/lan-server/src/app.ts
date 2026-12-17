@@ -67,6 +67,9 @@ import {
   type NetworkDevice,
   type ServerEvent,
   type LoungePeer,
+  STORAGE_CAP_CHOICES,
+  countsTowardStorageCap,
+  type StorageReport,
 } from "@landrop/protocol";
 import { mentionsMe } from "@landrop/protocol/mentions";
 import { ChatStore, HttpError, imageType, machineId, platformOf, type GuestPlatform, type StorageProblem } from "./chat.js";
@@ -85,6 +88,7 @@ import { computerName } from "./computer-name.js";
 import { registerPairing } from "./pairing.js";
 import { bluetoothFinder, type Radio } from "./bluetooth.js";
 import { registerStorage } from "./storage.js";
+import { planEviction, type CountedFile } from "./storage-cap.js";
 import { registerInstallers } from "./installers.js";
 import { PEER_CONTENT_TYPE, registerPaired } from "./paired.js";
 import { relayGuests } from "./relay.js";
@@ -629,6 +633,8 @@ export async function buildApp({
         const picture = store.clipPicture(id);
         return clip && picture && (hostDeviceIds.has(clip.deviceId) || store.hostDevice() === clip.deviceId) ? picture : undefined;
       },
+      mayKeep: (attachment) => mayKeep(attachment),
+      onFileStored: (id) => void keepWithinCap(id),
     });
   if (paired && pairedChat) {
     relay = relayGuests({
@@ -648,6 +654,95 @@ export async function buildApp({
     });
     store.relayable = relay.relayable;
   }
+  store.onFileStored = (id) => void keepWithinCap(id);
+
+  // ---------- Storage limit (Settings → Storage → Keep at most) ----------
+
+  /** The limit for this whole computer, kept with its paired settings; without those (a bare server) there's none. */
+  const storageCap = () => paired?.contacts.storageCap() ?? 0;
+  /** Stored files being read out right now (downloads, previews, zips): never removed mid-way. */
+  const serving = new Map<string, number>();
+  /**
+   * The files that count toward the limit, oldest first: photos, videos and zips this computer received from others.
+   * In its own LANDrop's chats, that's what anyone but its own windows sent into a chat its window is in (a private chat
+   * with it, a group it's in, the Lounge, Lounge files fetched from other LANDrops); chats between guests that it only
+   * carries aren't its user's downloads. In paired chats, what the other device sent. A pinned one, or one being read
+   * now, is never removed.
+   */
+  function counted(): (CountedFile & { paired: boolean })[] {
+    const pinned = store.pinnedIds();
+    const files = [
+      ...store.capFiles(store.hostDevice(), store.hostDevices()).map((f) => ({ ...f, paired: false })),
+      ...(paired?.contacts.capFiles() ?? []).map((f) => ({ ...f, paired: true })),
+    ];
+    return files.map((f) => ({ ...f, protected: pinned.has(f.id) || serving.has(f.id) })).sort((a, b) => a.receivedAt - b.receivedAt);
+  }
+  /** False for a counted file bigger than the whole limit: it isn't fetched, and this computer's window hears why. */
+  function mayKeep(file: { name: string; mimeType: string; size: number }): boolean {
+    const cap = storageCap();
+    if (!cap || !countsTowardStorageCap(file) || file.size <= cap) return true;
+    tellWindow({ type: "storage:refused", name: file.name, cap });
+    return false;
+  }
+  /** Removes files to stay within the limit: each chat is told once of its changed messages. */
+  async function evict(ids: string[], onPaired: Set<string>) {
+    const byChat = new Map<string, Message[]>();
+    const by = store.hostDevice() ?? "host";
+    for (const id of ids) {
+      if (onPaired.has(id)) {
+        await pairedChat?.evictFile(id);
+        continue;
+      }
+      const message = await store.evictFile(id, by);
+      if (message) byChat.set(message.chatId, [...(byChat.get(message.chatId) ?? []), message]);
+    }
+    for (const [chatId, messages] of byChat) broadcast({ type: "messages:updated", chatId, messages }, chatId);
+  }
+  /**
+   * Makes room within the limit: the oldest counted files go first. `stored` is the file just kept, never the one to
+   * make room (a paired chat's file is as old as its message); bigger than the whole limit, it goes itself and the
+   * window hears why. One at a time, so two files arriving together don't both remove the same ones.
+   */
+  let capping = Promise.resolve();
+  function keepWithinCap(stored?: string): Promise<void> {
+    capping = capping
+      .then(async () => {
+        const cap = storageCap();
+        if (!cap) return;
+        const files = counted();
+        const fresh = stored ? files.find((f) => f.id === stored) : undefined;
+        // Not counted (this computer's own, or not a photo, video or zip): it needs no room.
+        if (stored && !fresh) return;
+        const onPaired = new Set(files.filter((f) => f.paired).map((f) => f.id));
+        if (fresh && fresh.size > cap) {
+          const message = fresh.paired ? paired?.contacts.message(fresh.id) : store.get(fresh.id);
+          await evict([fresh.id], onPaired);
+          if (message?.attachment) tellWindow({ type: "storage:refused", name: message.attachment.name, cap });
+          return;
+        }
+        const plan = planEviction(
+          files.map((f) => (f.id === stored ? { ...f, protected: true } : f)),
+          0,
+          cap,
+        );
+        if ("remove" in plan && plan.remove.length) await evict(plan.remove, onPaired);
+      })
+      .catch((err) => app.log.warn(err, "couldn't keep files within the storage limit"));
+    return capping;
+  }
+  /** Settings → Storage: what counts toward the limit now, and what each choice would remove. */
+  const keptReport = (): StorageReport["kept"] => {
+    // Without paired settings there's nowhere to keep a limit, so none is offered.
+    if (!paired) return undefined;
+    const files = counted();
+    const removes = STORAGE_CAP_CHOICES.map((cap) => {
+      const plan = planEviction(files, 0, cap);
+      const ids = new Set("remove" in plan ? plan.remove : []);
+      return { cap, files: ids.size, bytes: files.filter((f) => ids.has(f.id)).reduce((n, f) => n + f.size, 0) };
+    });
+    return { files: files.length, bytes: files.reduce((n, f) => n + f.size, 0), cap: paired.contacts.storageCap(), removes };
+  };
+
   app.post<{ Params: { id: string } }>(routes.unpair(":id"), async (request, reply) => {
     const { chat } = windowSession(request);
     const device = paired!.contacts.byId(request.params.id);
@@ -687,7 +782,12 @@ export async function buildApp({
       }),
     };
   });
-  const pairedSettings = () => ({ pairedHistory: paired!.contacts.pairedHistory(), pairMode: paired!.contacts.pairMode(), loungeClean: paired!.contacts.loungeClean() });
+  const pairedSettings = () => ({
+    pairedHistory: paired!.contacts.pairedHistory(),
+    pairMode: paired!.contacts.pairMode(),
+    loungeClean: paired!.contacts.loungeClean(),
+    storageCap: paired!.contacts.storageCap(),
+  });
   /** Auto-clean: the Lounge keeps only as many days as it's set to, checked now and every hour. */
   const cleanLounge = () => {
     const days = paired?.contacts.loungeClean() ?? 0;
@@ -710,12 +810,17 @@ export async function buildApp({
   });
   app.put(routes.pairedSettings, async (request) => {
     windowSession(request);
-    const { pairedHistory, pairMode, loungeClean } = parse(PairedSettingsSchema.partial(), request.body);
+    const { pairedHistory, pairMode, loungeClean, storageCap } = parse(PairedSettingsSchema.partial(), request.body);
     if (pairedHistory) paired!.contacts.setPairedHistory(pairedHistory);
     if (pairMode) paired!.contacts.setPairMode(pairMode);
     if (loungeClean !== undefined) {
       paired!.contacts.setLoungeClean(loungeClean);
       cleanLounge();
+    }
+    // A lower limit applies at once: the window confirmed what it removes first.
+    if (storageCap !== undefined) {
+      paired!.contacts.setStorageCap(storageCap);
+      await keepWithinCap();
     }
     return pairedSettings();
   });
@@ -1326,7 +1431,14 @@ export async function buildApp({
   });
   // Someone here asks for a Lounge file kept on another LANDrop: fetched now if it's here, else the moment it's back.
   app.post<{ Params: MessageParams }>(routes.loungeWant(":id"), async (request, reply) => {
-    const { device } = authenticate(request);
+    const { device, host } = authenticate(request);
+    const wanted = store.get(request.params.id)?.attachment;
+    // Bigger than this computer's whole storage limit: not fetched, nor waited for. Its window hears why (mayKeep).
+    if (wanted?.status === "remote" && !mayKeep(wanted)) {
+      store.refuseLounge(request.params.id);
+      if (host) return reply.code(204).send();
+      throw new HttpError(413, "Too big for this computer's storage limit");
+    }
     const { message, holder } = store.want(request.params.id, device.id);
     const at = loungePeers().find((d) => d.id === holder);
     if (at && message.attachment?.status === "remote") void store.pullLounge(message.id, at.url);
@@ -1621,6 +1733,7 @@ export async function buildApp({
     broadcast,
     notifyDevice,
     hostDeviceIds,
+    kept: keptReport,
   });
 
   // ---------- Moving a device to another address of this LANDrop ----------
@@ -1868,7 +1981,15 @@ export async function buildApp({
       return streamLive(id, start, end);
     }
     if (end < start) return Readable.from([]);
-    return pairedChat?.owns(id) ? pairedChat.openFile(id, { start, end }) : store.openFile(id, { start, end });
+    const stream = pairedChat?.owns(id) ? pairedChat.openFile(id, { start, end }) : store.openFile(id, { start, end });
+    // Being read: the storage limit leaves it be until it's done.
+    serving.set(id, (serving.get(id) ?? 0) + 1);
+    stream.once("close", () => {
+      const left = (serving.get(id) ?? 1) - 1;
+      if (left) serving.set(id, left);
+      else serving.delete(id);
+    });
+    return stream;
   };
 
   // ---------- Shared folders ----------

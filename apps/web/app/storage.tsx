@@ -1,7 +1,19 @@
 "use client";
 
 import { useEffect, useState, type ReactNode } from "react";
-import { previewKind, routes, type StorageAge, type StorageFile, type StorageRemoved, type StorageReport } from "@landrop/protocol";
+import {
+  STORAGE_CAP_CHOICES,
+  previewKind,
+  routes,
+  storageCapLabel,
+  type PairedSettings,
+  type StorageAge,
+  type StorageCap,
+  type StorageFile,
+  type StorageRemoved,
+  type StorageReport,
+} from "@landrop/protocol";
+import { RadioSetting } from "./settings";
 import { BackIcon, FILLED_BUTTON, ICON_BUTTON, Sheet, Spinner, TEXT_BUTTON, formatBytes } from "./ui";
 
 type Api = <T>(path: string, method: string, body?: unknown) => Promise<T>;
@@ -101,6 +113,8 @@ function HostStorage({ api, scanned, chatTitle, onOpenClipboard, onNotice }: Par
         ))}
       </ul>
 
+      {report.kept && <KeepAtMost kept={report.kept} api={api} onAsk={setAsk} onChanged={measure} onNotice={onNotice} />}
+
       <Heading>Chats</Heading>
       {report.byChat.length === 0 ? (
         <p className="text-[14px] text-muted">No files are stored for your chats.</p>
@@ -181,6 +195,70 @@ function HostStorage({ api, scanned, chatTitle, onOpenClipboard, onNotice }: Par
       </div>
       {ask && <Confirm ask={ask} onClose={() => setAsk(undefined)} onNotice={onNotice} />}
     </div>
+  );
+}
+
+/**
+ * Keep at most: how much of the photos, videos and zips received from others this computer keeps. A lower limit
+ * applies at once, so it first says how many files that removes.
+ */
+function KeepAtMost({
+  kept,
+  api,
+  onAsk,
+  onChanged,
+  onNotice,
+}: {
+  kept: NonNullable<StorageReport["kept"]>;
+  api: Api;
+  onAsk: (ask: Ask) => void;
+  onChanged: () => void;
+  onNotice: (text: string) => void;
+}) {
+  const save = (cap: StorageCap) => api<PairedSettings>(routes.pairedSettings, "PUT", { storageCap: cap }).then(onChanged);
+  const choose = (cap: StorageCap) => {
+    if (cap === kept.cap) return;
+    const removes = kept.removes.find((r) => r.cap === cap);
+    if (!removes?.files) return void save(cap).catch((err: Error) => onNotice(err.message));
+    const files = `${removes.files.toLocaleString()} ${removes.files === 1 ? "file" : "files"}`;
+    onAsk({
+      title: `Remove ${files} (${formatBytes(removes.bytes)})?`,
+      body: `To keep at most ${storageCapLabel(cap)}, the oldest photos, videos and zips you received are removed now. Their messages stay and say Removed to save space. This can't be undone.`,
+      action: "Remove",
+      run: () => save(cap),
+    });
+  };
+  return (
+    <>
+      <Heading>Keep at most</Heading>
+      <p className="text-[14px] tabular-nums">
+        {kept.cap ? `${formatBytes(kept.bytes)} of ${storageCapLabel(kept.cap)} kept from others` : `${formatBytes(kept.bytes)} kept from others`}
+      </p>
+      {kept.cap > 0 && (
+        <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-field" role="img" aria-label="Kept from others, of the limit">
+          <span className="block h-full bg-accent-fill" style={{ width: `${Math.min(100, (kept.bytes / kept.cap) * 100)}%` }} />
+        </div>
+      )}
+      <RadioSetting
+        id="storage-cap"
+        title="Photos, videos and zips from others"
+        options={STORAGE_CAP_CHOICES.map(
+          (cap) => [String(cap), storageCapLabel(cap), cap ? "Over this, the oldest are removed first." : "Keep every one."] as const,
+        )}
+        value={String(kept.cap)}
+        onChange={(v) => choose(Number(v) as StorageCap)}
+        info={
+          <>
+            <p>Only photos, videos and zip files someone else sent you count, not the ones you sent. Pinned messages&apos; files are always kept.</p>
+            <p>When a new one goes over the limit, the oldest are removed and their messages say Removed to save space. A file bigger than the whole limit isn&apos;t kept.</p>
+            <p>
+              In chats on this computer&apos;s LANDrop its copy is the only one, so a removed file goes for everyone in that chat. A Wi-Fi Lounge file can be
+              fetched again while its sender still shares it.
+            </p>
+          </>
+        }
+      />
+    </>
   );
 }
 
