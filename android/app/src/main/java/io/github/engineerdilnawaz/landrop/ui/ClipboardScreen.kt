@@ -9,6 +9,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -97,8 +98,20 @@ fun ClipboardScreen(node: Node, go: Go, modifier: Modifier) {
     val q = search.trim().lowercase()
     fun mine(c: Clip) = c.deviceId == selfId || c.deviceId == "self"
     val sharedTexts = clips.orEmpty().filter(::mine).map { it.text }.toSet()
+    // Filters beside the search: what kind, when, and (shared) who; none picked means all.
+    var kinds by remember { mutableStateOf(emptySet<ClipKind>()) }
+    var since by remember { mutableStateOf(ClipSince.Any) }
+    var who by remember { mutableStateOf(emptySet<String>()) }
+    var filtering by remember { mutableStateOf(false) }
+    val sinceAt = since.from()
+    fun kept(text: String, picture: Boolean, at: Long) =
+        (kinds.isEmpty() || ClipKind.of(text, picture) in kinds) && at >= sinceAt
+    fun whoOf(c: Clip) = if (mine(c)) "self" else c.deviceId
     val copiedShown = copiedList.orEmpty().filter { q.isEmpty() || it.text.lowercase().contains(q) || (it.image != null && "picture image photo".contains(q)) }
+        .filter { kept(it.text, it.image != null, it.at) }
     val sharedShown = clips.orEmpty().filter { q.isEmpty() || it.text.lowercase().contains(q) || (it.image != null && "picture image photo".contains(q)) }
+        .filter { kept(it.text, it.image != null, it.at) && (who.isEmpty() || whoOf(it) in who) }
+    val filtered = kinds.isNotEmpty() || since != ClipSince.Any || (tab == "shared" && who.isNotEmpty())
 
     // Who copied a clip of yours.
     fun copiersOf(c: Clip): List<Pair<String, Long>> = copies[c.id].orEmpty()
@@ -151,7 +164,13 @@ fun ClipboardScreen(node: Node, go: Go, modifier: Modifier) {
             ) { tab = it }
         }) {
         HidingBarList(Modifier.fillMaxSize(), bar = {
-            SearchField(search, { search = it }, if (tab == "copied") "Search what you copied" else "Search what’s shared", Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 8.dp))
+            Row(Modifier.padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                SearchField(search, { search = it }, if (tab == "copied") "Search what you copied" else "Search what’s shared", Modifier.weight(1f))
+                Box {
+                    IconButton(onClick = { filtering = true }) { Icon(Ico.Filter, "Filter", tint = if (filtered) colors.accent else colors.foreground) }
+                    if (filtered) Box(Modifier.align(Alignment.TopEnd).padding(top = 10.dp, end = 10.dp).size(8.dp).clip(CircleShape).background(colors.accent))
+                }
+            }
         }) {
             val list = androidx.compose.foundation.lazy.grid.rememberLazyGridState()
             ToTopOnRetap(go, Tab.Clipboard) { list.animateScrollToItem(0) }
@@ -166,6 +185,7 @@ fun ClipboardScreen(node: Node, go: Go, modifier: Modifier) {
                 if (tab == "copied") {
                     if (copiedList != null && copiedShown.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
                         if (q.isNotEmpty()) EmptyState(EmptyKind.Search, "Nothing found", "Nothing you copied matches “$search”.")
+                        else if (filtered) EmptyState(EmptyKind.Search, "Nothing found", "Nothing you copied matches these filters.")
                         else EmptyState(EmptyKind.Clipboard, "Nothing copied yet", "Copy text in any app, then open LANDrop: it’s kept here, on this phone only. Share any of it with one tap.")
                     }
                     itemsIndexed(copiedShown, key = { _, c -> c.id }) { i, c ->
@@ -187,6 +207,7 @@ fun ClipboardScreen(node: Node, go: Go, modifier: Modifier) {
                 } else {
                     if (clips != null && sharedShown.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
                         if (q.isNotEmpty()) EmptyState(EmptyKind.Search, "Nothing found", "Nothing shared matches “$search”.")
+                        else if (filtered) EmptyState(EmptyKind.Search, "Nothing found", "Nothing shared matches these filters.")
                         else EmptyState(EmptyKind.Shared, "Nothing shared yet", "Share something from Copied, or wait for a paired device to share. It shows up here.")
                     }
                     itemsIndexed(sharedShown, key = { _, c -> c.deviceId + c.id }) { i, c ->
@@ -213,6 +234,32 @@ fun ClipboardScreen(node: Node, go: Go, modifier: Modifier) {
             }
         }
         }
+    }
+
+    if (filtering) Sheet({ filtering = false }, "Filter") {
+        @Composable
+        fun Chips(content: @Composable () -> Unit) = Row(
+            Modifier.fillMaxWidth().horizontalScroll(androidx.compose.foundation.rememberScrollState()).padding(horizontal = 24.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) { content() }
+        SectionLabel("TYPE", Modifier.padding(start = 24.dp, top = 4.dp))
+        Chips {
+            for (k in ClipKind.entries) FilterChip(k.label, k in kinds) { kinds = if (k in kinds) kinds - k else kinds + k }
+        }
+        if (tab == "shared") {
+            // You first, then each device that shared something here.
+            val sharers = listOf("self" to "You") + clips.orEmpty().filterNot(::mine).map { it.deviceId }.distinct().map { it to (names[it] ?: "A paired device") }
+            SectionLabel("SHARED BY", Modifier.padding(start = 24.dp, top = 12.dp))
+            Chips {
+                for ((id, label) in sharers) FilterChip(label, id in who) { who = if (id in who) who - id else who + id }
+            }
+        }
+        SectionLabel("WHEN", Modifier.padding(start = 24.dp, top = 12.dp))
+        Chips {
+            for (s in ClipSince.entries) FilterChip(s.label, since == s) { since = s }
+        }
+        Spacer(Modifier.height(12.dp))
+        SheetButtons("Done", cancel = "Clear all", onCancel = { kinds = emptySet(); since = ClipSince.Any; who = emptySet() }) { filtering = false }
     }
 
     when (val h = holding) {
@@ -503,4 +550,22 @@ private fun ToggleIcon(icon: ImageVector, label: String, on: Boolean, onClick: (
         Modifier.size(34.dp).clip(Pill).background(if (on) colors.panel else colors.field).clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
     ) { Icon(icon, label, Modifier.size(18.dp), tint = if (on) colors.foreground else colors.muted) }
+}
+
+/** What a clipboard entry is, for the filter. */
+private enum class ClipKind(val label: String) {
+    Text("Text"), Link("Links"), Picture("Pictures");
+    companion object { fun of(text: String, picture: Boolean) = if (picture) Picture else if (linkHost(text) != null) Link else Text }
+}
+
+/** How far back the filter looks: today from midnight, or the last few days. */
+private enum class ClipSince(val label: String, val days: Int?) {
+    Any("Any time", null), Today("Today", 0), Week("Last 7 days", 7), Month("Last 30 days", 30);
+    fun from(): Long {
+        val d = days ?: return 0L
+        return java.util.Calendar.getInstance().apply {
+            set(java.util.Calendar.HOUR_OF_DAY, 0); set(java.util.Calendar.MINUTE, 0); set(java.util.Calendar.SECOND, 0); set(java.util.Calendar.MILLISECOND, 0)
+            add(java.util.Calendar.DAY_OF_YEAR, -d)
+        }.timeInMillis
+    }
 }
