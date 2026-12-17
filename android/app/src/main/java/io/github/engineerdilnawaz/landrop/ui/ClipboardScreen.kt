@@ -138,12 +138,15 @@ fun ClipboardScreen(node: Node, go: Go, modifier: Modifier) {
             ViewToggle(grid) { wantGrid -> node.scope.launch { node.store.setSetting("clipboard_view", if (wantGrid) "grid" else "list") } }
             IconButton(onClick = { settingsOpen = true }) { Icon(Ico.Settings, "Clipboard settings", tint = colors.foreground) }
         }
-        // The tabs and search stay in place while the list scrolls under them.
+        // The tabs stay in place while the list scrolls under them; the search slides away on the way down and
+        // comes back on any scroll up.
         HidingBarList(Modifier.weight(1f), sticky = true, bar = {
             Tabs(
                 listOf(TabItem("copied", "Copied", copiedList.orEmpty().size, Ico.Copy), TabItem("shared", "Shared", clips.orEmpty().size, Ico.Share)),
                 tab, Modifier.padding(horizontal = 8.dp),
             ) { tab = it }
+        }) {
+        HidingBarList(Modifier.fillMaxSize(), bar = {
             SearchField(search, { search = it }, if (tab == "copied") "Search what you copied" else "Search what’s shared", Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 8.dp))
         }) {
             val list = androidx.compose.foundation.lazy.grid.rememberLazyGridState()
@@ -202,6 +205,7 @@ fun ClipboardScreen(node: Node, go: Go, modifier: Modifier) {
                     }
                 }
             }
+        }
         }
     }
 
