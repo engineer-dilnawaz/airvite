@@ -35,6 +35,11 @@ export const RELEASES: { version: string; required?: boolean; features: Feature[
         tryIt: "Restore a locked backup and tap Paste recovery key.",
       },
       {
+        title: "Save a long message as a file",
+        description: "A long message, like a big piece of JSON, has Save as .txt next to Read more. Attach the file where pasting that much isn't allowed, like WhatsApp, Slack or Gmail.",
+        tryIt: "Send a long message and tap Save as .txt under it.",
+      },
+      {
         title: "Answer history requests in the chat",
         on: "laptop",
         description: "A request for your chat history shows at the top of that chat, and its notification has Allow and Decline right on it. Tap a paired device in Devices to open its chat.",

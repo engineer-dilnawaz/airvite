@@ -344,6 +344,11 @@ export function Bubble({
                 <button onClick={() => setExpanded(!expanded)} className="font-medium text-[#02679f] dark:text-[#9ddcf8]">
                   {expanded ? "Read less" : "Read more"}
                 </button>
+                {/* Too long to paste into most apps: one click makes it a file to attach instead. */}
+                {" · "}
+                <button onClick={() => saveText(message.text!, message.createdAt)} className="font-medium text-[#02679f] dark:text-[#9ddcf8]">
+                  Save as .txt
+                </button>
               </>
             )}
             {/* With a JSON button below, the time goes under that instead. */}
@@ -763,4 +768,18 @@ export function formatUntil(at: number): string {
 export function extension(name: string): string {
   const dot = name.lastIndexOf(".");
   return dot > 0 && name.length - dot <= 5 ? name.slice(dot + 1) : "file";
+}
+
+/** Downloads a long message as "LANDrop message 2026-12-17 21.05.txt". */
+function saveText(text: string, at: number) {
+  const d = new Date(at);
+  const two = (n: number) => String(n).padStart(2, "0");
+  const url = URL.createObjectURL(new Blob([text], { type: "text/plain;charset=utf-8" }));
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = `LANDrop message ${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}.${two(d.getMinutes())}.txt`;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
 }

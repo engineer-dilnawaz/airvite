@@ -204,6 +204,10 @@ private fun AnnotatedString.Builder.plain(text: String, query: String, mark: Col
     append(text.substring(at))
 }
 
+/** "LANDrop message 2026-12-17 21.05.txt": a long message saved as a file. */
+fun textFileName(at: Long): String =
+    "LANDrop message ${java.text.SimpleDateFormat("yyyy-MM-dd HH.mm", java.util.Locale.US).format(java.util.Date(at))}.txt"
+
 /** Where a long message is cut before "Read more": 600 characters or 12 lines, at a word. */
 private fun cutPoint(text: String): Int? {
     var lines = 0
@@ -439,6 +443,16 @@ fun ChatBubble(
                                     } else if (expanded) {
                                         append("  ")
                                         withLink(LinkAnnotation.Clickable("less", TextLinkStyles(moreStyle)) { expanded = false }) { append("Read less") }
+                                    }
+                                    // Too long to paste into most apps: one tap makes it a file to attach instead.
+                                    if (cut != null || expanded) {
+                                        append(" · ")
+                                        withLink(LinkAnnotation.Clickable("txt", TextLinkStyles(moreStyle)) {
+                                            scope.launch {
+                                                val ok = saveTextToDownloads(context, text, textFileName(m.createdAt))
+                                                toaster.show(if (ok) "Saved to Downloads" else "Couldn't save it", alert = !ok)
+                                            }
+                                        }) { append("Save as .txt") }
                                     }
                                     // Exactly the time's room at the end, so it sits on the last line when that has space
                                     // and wraps below it when it doesn't, never over the words.

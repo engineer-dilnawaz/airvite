@@ -82,7 +82,14 @@ suspend fun cacheCopy(context: Context, uri: String, name: String): File = withC
  * Saves a copy into the phone's Downloads, under its own name (Android adds a number if that's taken). Off the main
  * thread; says how it went.
  */
-suspend fun saveToDownloads(context: Context, uri: String, name: String): Boolean = withContext(Dispatchers.IO) {
+suspend fun saveToDownloads(context: Context, uri: String, name: String): Boolean =
+    intoDownloads(context, name) { out -> openFile(context, uri)!!.use { it.copyTo(out) } }
+
+/** Saves a long message as a .txt in Downloads, to attach where pasting that much isn't allowed. */
+suspend fun saveTextToDownloads(context: Context, text: String, name: String): Boolean =
+    intoDownloads(context, name) { it.write(text.toByteArray()) }
+
+private suspend fun intoDownloads(context: Context, name: String, write: (java.io.OutputStream) -> Unit): Boolean = withContext(Dispatchers.IO) {
     runCatching {
         val resolver = context.contentResolver
         val mime = android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(name.substringAfterLast('.', "").lowercase()) ?: "application/octet-stream"
@@ -93,7 +100,7 @@ suspend fun saveToDownloads(context: Context, uri: String, name: String): Boolea
         }
         val target = resolver.insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)!!
         try {
-            openFile(context, uri)!!.use { input -> resolver.openOutputStream(target)!!.use { input.copyTo(it) } }
+            resolver.openOutputStream(target)!!.use(write)
             resolver.update(target, android.content.ContentValues().apply { put(android.provider.MediaStore.Downloads.IS_PENDING, 0) }, null, null)
         } catch (e: Exception) {
             resolver.delete(target, null, null); throw e
