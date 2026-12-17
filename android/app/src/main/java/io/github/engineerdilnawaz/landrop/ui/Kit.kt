@@ -238,6 +238,7 @@ fun Sheet(onDismiss: () -> Unit, title: String? = null, subtitle: String? = null
         sheetGesturesEnabled = dismissable,
         dragHandle = if (dismissable) ({ BottomSheetDefaults.DragHandle(width = 36.dp, height = 4.dp, color = colors.divider) }) else ({ Spacer(Modifier.height(24.dp)) }),
     ) {
+        DevBubbleOver()
         Column(Modifier.navigationBarsPadding().padding(bottom = 8.dp)) {
             if (title != null) {
                 Text(title, Modifier.padding(horizontal = 24.dp), fontSize = 20.sp, fontWeight = FontWeight.Medium, color = colors.foreground)

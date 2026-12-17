@@ -310,6 +310,7 @@ private fun ClipFull(title: String, text: String, picture: String?, onCopy: () -
         androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
     ) {
         var copied by rememberCopied()
+        DevBubbleOver()
         Column(Modifier.fillMaxSize().background(colors.panel)) {
             Header(title, subtitle = if (picture != null) "Picture" else "%,d characters".format(text.length), back = onDismiss) {
                 IconButton(onClick = { onCopy(); copied = true }) { CopyTick(copied, 22.dp, colors.muted) }

@@ -422,6 +422,7 @@ internal fun ReleaseNotesSheet(release: Release, upcoming: Boolean, onDismiss: (
                 androidx.core.view.WindowCompat.getInsetsController(it, view).apply { isAppearanceLightStatusBars = !dark; isAppearanceLightNavigationBars = !dark }
             }
         }
+        DevBubbleOver()
         Column(Modifier.fillMaxSize().background(colors.panel)) {
             Header("", back = onDismiss)
             Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {

@@ -88,6 +88,20 @@ import kotlin.coroutines.resume
 import kotlin.math.roundToInt
 
 /**
+ * Where the floating button rests and what it's doing, the same in every window it shows in: the app's own, and over
+ * each sheet or dialog (those are windows of their own, drawn over the app's).
+ */
+private object Bubble {
+    val x = Animatable(-1f)
+    var y by mutableFloatStateOf(-1f)
+    var hidden by mutableStateOf(false)
+    var open by mutableStateOf(false)
+    /** Opened from over a sheet or dialog: its panel goes in a window of its own, over that one. */
+    var over by mutableStateOf(false)
+    var screen by mutableStateOf<String?>(null)
+}
+
+/**
  * Developer mode's floating button, over every screen. A tap takes a picture of the screen as it is (without the
  * button), then opens the list of issues, where a new one starts with that picture attached.
  */
@@ -103,20 +117,37 @@ fun BoxScope.DevBubble() {
     val window = androidx.compose.ui.platform.LocalWindowInfo.current.containerSize
     val size = with(density) { 60.dp.toPx() }
     val margin = with(density) { 6.dp.toPx() }
+    val x = Bubble.x
     // The window's width isn't known on the first frame: it starts on the right once it is.
-    val x = remember { Animatable(-1f) }
     LaunchedEffect(window.width) { if (window.width > 0 && x.value < 0f) x.snapTo(window.width - size - margin) }
-    var y by remember { mutableFloatStateOf(with(density) { 160.dp.toPx() }) }
-    var hidden by remember { mutableStateOf(false) }
-    var open by remember { mutableStateOf(false) }
-    var screen by remember { mutableStateOf<String?>(null) }
+    if (Bubble.y < 0f) Bubble.y = with(density) { 160.dp.toPx() }
 
-    if (open) IssuesPanel(screen, onDismiss = { open = false; screen = null })
-    if (open || hidden || x.value < 0f) return
-    val waiting = issues.count { !it.uploaded }
-    // The count sits over the button's top edge, outside its circle, so none of it is cut off.
+    if (Bubble.open) {
+        val close = { Bubble.open = false; Bubble.over = false; Bubble.screen = null }
+        if (!Bubble.over) IssuesPanel(Bubble.screen, onDismiss = close)
+        else androidx.compose.ui.window.Dialog(
+            onDismissRequest = close,
+            // Back is the panel's own, as it is in the app's window.
+            androidx.compose.ui.window.DialogProperties(dismissOnBackPress = false, dismissOnClickOutside = false, usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
+        ) {
+            // A dialog has a window of its own: its status bar icons follow the theme, as the app's do.
+            val view = androidx.compose.ui.platform.LocalView.current
+            val dark = colors.dark
+            androidx.compose.runtime.SideEffect {
+                (view.parent as? androidx.compose.ui.window.DialogWindowProvider)?.window?.let {
+                    androidx.core.view.WindowCompat.getInsetsController(it, view).apply { isAppearanceLightStatusBars = !dark; isAppearanceLightNavigationBars = !dark }
+                }
+            }
+            Box(Modifier.fillMaxSize()) {
+                IssuesPanel(Bubble.screen, onDismiss = close)
+                // The app's toasts are under this window: its own show here.
+                ToastHost(LocalToaster.current, Modifier.align(Alignment.BottomCenter))
+            }
+        }
+    }
+    if (Bubble.open || Bubble.hidden || x.value < 0f) return
     Box(
-        Modifier.align(Alignment.TopStart).offset { IntOffset(x.value.roundToInt(), y.roundToInt()) }.size(60.dp)
+        Modifier.align(Alignment.TopStart).offset { IntOffset(x.value.roundToInt(), Bubble.y.roundToInt()) }.size(60.dp)
             .pointerInput(window) {
                 detectDragGestures(
                     onDragEnd = {
@@ -126,25 +157,45 @@ fun BoxScope.DevBubble() {
                 ) { change, drag ->
                     change.consume()
                     scope.launch { x.snapTo((x.value + drag.x).coerceIn(0f, window.width - size)) }
-                    y = (y + drag.y).coerceIn(0f, window.height - size)
+                    Bubble.y = (Bubble.y + drag.y).coerceIn(0f, window.height - size)
                 }
             },
-    ) {
+    ) { BubbleFace(issues.count { !it.uploaded }) { scope.launch { shoot(activity, over = false) } } }
+}
+
+/**
+ * The floating button over a sheet or dialog, where the one in the app's window can't be seen: called inside it, it
+ * shows in a small window of its own over that one, where the button rests. Moved only in the app's own window.
+ */
+@Composable
+fun DevBubbleOver() {
+    val on by DevLog.on.collectAsStateWithLifecycle()
+    if (!on) return
+    val issues by DevLog.issues.collectAsStateWithLifecycle()
+    val activity = androidx.activity.compose.LocalActivity.current ?: return
+    val scope = rememberCoroutineScope()
+    if (Bubble.open || Bubble.hidden || Bubble.x.value < 0f) return
+    val at = IntOffset(Bubble.x.value.roundToInt(), Bubble.y.roundToInt())
+    val place = remember(at) {
+        object : androidx.compose.ui.window.PopupPositionProvider {
+            override fun calculatePosition(
+                anchorBounds: androidx.compose.ui.unit.IntRect, windowSize: androidx.compose.ui.unit.IntSize,
+                layoutDirection: androidx.compose.ui.unit.LayoutDirection, popupContentSize: androidx.compose.ui.unit.IntSize,
+            ) = at
+        }
+    }
+    androidx.compose.ui.window.Popup(popupPositionProvider = place, properties = androidx.compose.ui.window.PopupProperties(focusable = false, clippingEnabled = false)) {
+        Box(Modifier.size(60.dp)) { BubbleFace(issues.count { !it.uploaded }) { scope.launch { shoot(activity, over = true) } } }
+    }
+}
+
+/** The red button, with the count of issues not yet uploaded over its top edge, outside its circle, so none of it is cut off. */
+@Composable
+private fun BoxScope.BubbleFace(waiting: Int, onTap: () -> Unit) {
     Box(
         Modifier.align(Alignment.BottomStart).size(52.dp)
             .clip(CircleShape).background(colors.danger.copy(alpha = 0.92f))
-            .clickable {
-                scope.launch {
-                    // Two frames without the button, then the screen's picture.
-                    hidden = true
-                    withFrameNanos {}
-                    withFrameNanos {}
-                    val bitmap = capture(activity)
-                    hidden = false
-                    screen = bitmap?.let { withContext(Dispatchers.IO) { DevLog.keepShot(it) } }
-                    open = true
-                }
-            },
+            .clickable(onClick = onTap),
         contentAlignment = Alignment.Center,
     ) {
         Icon(Ico.Feedback, "Write an issue", Modifier.size(24.dp), tint = Color.White)
@@ -155,7 +206,18 @@ fun BoxScope.DevBubble() {
             contentAlignment = Alignment.Center,
         ) { Text("$waiting", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = colors.panel) }
     }
-    }
+}
+
+/** Two frames without the button, then the screen's picture, then the issues. */
+private suspend fun shoot(activity: Activity, over: Boolean) {
+    Bubble.hidden = true
+    withFrameNanos {}
+    withFrameNanos {}
+    val bitmap = capture(activity)
+    Bubble.hidden = false
+    Bubble.screen = bitmap?.let { withContext(Dispatchers.IO) { DevLog.keepShot(it) } }
+    Bubble.over = over
+    Bubble.open = true
 }
 
 /** The app's window as it's drawn now. Sheets are windows of their own, so they aren't in it. */

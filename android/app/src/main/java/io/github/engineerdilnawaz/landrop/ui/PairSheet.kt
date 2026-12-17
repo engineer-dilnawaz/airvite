@@ -64,6 +64,7 @@ fun PairSheet(node: Node, views: List<PairView>, openChat: (String) -> Unit) {
     val state = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val close = { if (ended) node.pairing.dismiss(view.requestId) else node.pairing.cancel(view.requestId) }
     ModalBottomSheet(onDismissRequest = close, sheetState = state, containerColor = colors.panel, tonalElevation = 0.dp) {
+        DevBubbleOver()
         Column(
             Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 24.dp).padding(bottom = 24.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
