@@ -99,9 +99,27 @@ object Backup {
      * After Clear storage (or a reinstall) Android no longer counts LANDrop's own files as its own, so it can open them
      * only once the user hands the folder back through the system's picker. Null when done, otherwise words saying why not.
      */
-    fun restoreFrom(context: Context, tree: android.net.Uri, recovery: String?, progress: (done: Int, of: Int) -> Unit): String? =
-        runCatching { items(context, tree) }
+    fun restoreFrom(context: Context, tree: android.net.Uri, recovery: String?, progress: (done: Int, of: Int) -> Unit): String? {
+        val failed = runCatching { items(context, tree) }
             .fold({ restore(context, it, recovery, progress) }, { Log.w(TAG, "couldn't open the folder", it); "Couldn't open that folder." })
+        if (failed == null) keepFolder(context, tree)
+        return failed
+    }
+
+    /** The setting holding the folder handed back at Restore, kept so the backup goes on there without asking again. */
+    private const val TREE = "backup_tree"
+
+    /**
+     * Restored: the backup stays on in the same folder. The folder's permission is kept past restarts and saved in the
+     * restored chats, and a "paused" carried over from the copy is dropped, so newer chats are backed up from the start.
+     */
+    private fun keepFolder(context: Context, tree: android.net.Uri) = runCatching {
+        context.contentResolver.takePersistableUriPermission(tree, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+        android.database.sqlite.SQLiteDatabase.openDatabase(context.getDatabasePath(PENDING).path, null, android.database.sqlite.SQLiteDatabase.OPEN_READWRITE).use {
+            it.execSQL("DELETE FROM kv WHERE key = 'setting.backup_blocked'")
+            it.execSQL("INSERT OR REPLACE INTO kv (key, value) VALUES ('setting.$TREE', ?)", arrayOf(tree.toString()))
+        }
+    }.onFailure { Log.w(TAG, "couldn't keep the backup folder", it) }
 
     /**
      * The chats are unpacked for the next start, and each chat file is copied back in as the app's own, so they stay
@@ -195,6 +213,8 @@ object Backup {
     @Synchronized
     fun write(context: Context, store: Store) {
         if (!available || !(home.isDirectory || home.mkdirs())) return
+        // Paused, but restored from a folder handed back then: that folder clears the old copy, so the backup goes on.
+        if (store.setting("backup_blocked") != null) store.setting(TREE)?.let { clearOld(context, android.net.Uri.parse(it)) }
         runCatching {
             val snapshot = File(context.cacheDir, "backup.db").apply { delete() }
             store.readableDatabase.execSQL("VACUUM INTO '${snapshot.path.replace("'", "''")}'")
