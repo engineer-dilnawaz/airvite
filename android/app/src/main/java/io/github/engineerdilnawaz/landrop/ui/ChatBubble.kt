@@ -311,6 +311,8 @@ fun ChatBubble(
     AnimatedVisibility(shown, enter = fadeIn(tween(280)) + slideInVertically(tween(280)) { it / 3 } + expandVertically(tween(280))) {
         Row(
             Modifier.fillMaxWidth()
+                // The gap before a new run stays outside the highlight, so a picked row is lit evenly above and below.
+                .padding(top = if (first) 8.dp else 0.dp)
                 .background(if (picked) colors.accent.copy(alpha = 0.15f) else if (held) colors.accent.copy(alpha = 0.3f) else colors.accent.copy(alpha = 0.18f * flash.value))
                 // Anywhere on its row: hold to pick it, and while picking, a tap picks or drops it.
                 .combinedClickable(
@@ -318,7 +320,7 @@ fun ChatBubble(
                     onClick = { if (picking) onPick() },
                     onLongClick = { haptics.performHapticFeedback(HapticFeedbackType.LongPress); onPick() },
                 )
-                .padding(top = if (first) 12.dp else 2.dp)
+                .padding(vertical = 2.dp)
                 .pointerInput(picking) {
                     if (picking) return@pointerInput
                     detectHorizontalDragGestures(
@@ -791,14 +793,19 @@ fun loungeRemoved(m: Message) = m.senderId != "self" && m.attachment?.let { it.h
  * removed for everyone says just Removed.
  */
 @Composable
-fun DeletedBubble(m: Message, first: Boolean, avatar: (@Composable () -> Unit)? = null) {
+fun DeletedBubble(
+    m: Message, first: Boolean,
+    /** Its row lit when picked (Deleted for me), evenly above and below like a picked bubble. */
+    highlight: Color = Color.Transparent,
+    avatar: (@Composable () -> Unit)? = null,
+) {
     val mine = m.senderId == "self"
     val tail = 6.dp
     val round = 20.dp
     val shape = if (mine) Squircle(round, if (first) tail else round, round, round) else Squircle(if (first) tail else round, round, round, round)
     val ink = if (mine) colors.bubbleOutInk else colors.foreground
     Row(
-        Modifier.fillMaxWidth().padding(top = if (first) 12.dp else 2.dp).padding(horizontal = 10.dp),
+        Modifier.fillMaxWidth().padding(top = if (first) 8.dp else 0.dp).background(highlight).padding(vertical = 2.dp).padding(horizontal = 10.dp),
         horizontalArrangement = if (mine) Arrangement.End else Arrangement.Start,
     ) {
         if (!mine && avatar != null) {

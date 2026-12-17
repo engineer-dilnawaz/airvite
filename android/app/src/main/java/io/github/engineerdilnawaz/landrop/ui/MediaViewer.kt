@@ -108,6 +108,8 @@ fun MediaViewer(
     items: List<MediaItem>, start: Int, onCopied: (key: String) -> Unit = {},
     /** Off for what's only picked to send: it's on this phone already. */
     canSave: Boolean = true,
+    /** Off where it's only to look at (Deleted for me): no Copy picture either. */
+    canCopy: Boolean = true,
     onDismiss: () -> Unit,
 ) {
     BackHandler(onBack = onDismiss)
@@ -143,7 +145,7 @@ fun MediaViewer(
                 }
                 // A photo copies like words do, to paste into any app; a video can't go on the clipboard.
                 val picture = current?.takeIf { it.video == null }?.uri
-                if (current != null && picture != null) IconButton(onClick = {
+                if (canCopy && current != null && picture != null) IconButton(onClick = {
                     scope.launch {
                         val mime = java.net.URLConnection.guessContentTypeFromName(current.name)
                         if (copyPicture(context, current.key, picture, mime, current.name)) { onCopied(current.key); toaster.show("Picture copied") }

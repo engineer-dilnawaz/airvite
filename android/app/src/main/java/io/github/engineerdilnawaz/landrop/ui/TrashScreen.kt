@@ -1,7 +1,7 @@
 package io.github.engineerdilnawaz.landrop.ui
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -40,7 +40,8 @@ import kotlinx.coroutines.launch
 
 /**
  * A chat's messages deleted for me, kept a while on this phone only, drawn as the chat draws them (its wallpaper, its
- * bar, albums as grids). Tap picks one, as holding does in the chat; Restore puts the picked back where they were.
+ * bar, albums as grids). As in the chat, a tap opens (a photo full screen, a video or voice note plays, a file in its
+ * viewer) and a hold picks; Restore puts the picked back where they were. Only to look at: no copy, save or share here.
  */
 @Composable
 fun TrashScreen(node: Node, chatId: String, go: Go) {
@@ -58,7 +59,32 @@ fun TrashScreen(node: Node, chatId: String, go: Go) {
     var picked by remember { mutableStateOf(emptySet<String>()) }
     val many = chatId == LOUNGE_CHAT_ID || isGroupId(chatId)
     fun toggle(id: String) { picked = if (id in picked) picked - id else picked + id }
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val player = remember { Player(context.applicationContext) }
+    androidx.compose.runtime.DisposableEffect(player) { onDispose { player.stop() } }
+    var media by remember { mutableStateOf<Pair<List<MediaItem>, Int>?>(null) }
+    var audio by remember { mutableStateOf<Pair<io.github.engineerdilnawaz.landrop.core.Message, Attach.Audio>?>(null) }
+    var preview by remember { mutableStateOf<Triple<String, String, Preview>?>(null) }
+    var pdf by remember { mutableStateOf<Pair<String, String>?>(null) }
+    /** Opens it to look at, as the chat would; what isn't on this phone comes back only with Restore. */
+    fun open(m: io.github.engineerdilnawaz.landrop.core.Message, a: Attach) {
+        when (a) {
+            is Attach.Photo, is Attach.Video, is Attach.Album -> mediaOf(folded.messages, folded.attachments).let { all ->
+                // An album's items are keyed by tile (id/0, id/1…): it opens at its first.
+                val at = all.indexOfFirst { it.key == m.id || it.key.startsWith("${m.id}/") }
+                if (at >= 0) media = all to at else toaster.show("Put it back to get it again")
+            }
+            is Attach.Audio -> if (a.asset != null) audio = m to a
+            is Attach.File -> when (val kind = a.uri?.let { previewOf(a.name) }) {
+                null -> toaster.show(if (a.uri == null) "Put it back to get it again" else "Put it back to save it")
+                Preview.Pdf -> pdf = a.name to a.uri!!
+                else -> preview = Triple(a.name, a.uri!!, kind)
+            }
+            else -> Unit
+        }
+    }
 
+    androidx.compose.runtime.CompositionLocalProvider(LocalPlayer provides player) {
     Box(Modifier.fillMaxSize()) {
         ChatWallpaper(LocalLook.current.wallpaper, Modifier.fillMaxSize())
         Column(Modifier.fillMaxSize()) {
@@ -104,7 +130,7 @@ fun TrashScreen(node: Node, chatId: String, go: Go) {
             ) {
                 item(key = "how") {
                     Text(
-                        "Tap a message to pick it, then Restore.",
+                        "Hold a message to pick it, then Restore.",
                         Modifier.fillMaxWidth().padding(vertical = 8.dp), color = colors.muted, fontSize = 13.sp, textAlign = TextAlign.Center,
                     )
                 }
@@ -116,13 +142,17 @@ fun TrashScreen(node: Node, chatId: String, go: Go) {
                             if (many) Avatar(m.senderName, m.senderId, 32.dp, deviceId = m.senderId)
                             else Avatar(chatName, chatId.removePrefix("pair:"), 32.dp, deviceId = chatId.removePrefix("pair:"))
                         }
-                        // A "deleted" note can be put back too: picked like a bubble, its whole row lit.
+                        // A "deleted" note can be put back too: held or tapped while picking, like a bubble, its row lit evenly.
                         if (m.deleted) Box(
-                            Modifier.fillMaxWidth().background(if (m.id in picked) colors.accent.copy(alpha = 0.15f) else androidx.compose.ui.graphics.Color.Transparent)
-                                .clickable { toggle(m.id) },
+                            Modifier.fillMaxWidth().combinedClickable(
+                                interactionSource = null, indication = null,
+                                onClick = { if (picked.isNotEmpty()) toggle(m.id) }, onLongClick = { toggle(m.id) },
+                            ),
                         ) {
-                            DeletedBubble(m, true, face)
-                            PickMark(m.id in picked, Modifier.align(if (m.senderId == "self") Alignment.CenterStart else Alignment.CenterEnd).padding(horizontal = 6.dp))
+                            DeletedBubble(m, true, if (m.id in picked) colors.accent.copy(alpha = 0.15f) else androidx.compose.ui.graphics.Color.Transparent, face)
+                            if (picked.isNotEmpty()) Box(Modifier.matchParentSize().padding(top = 8.dp)) {
+                                PickMark(m.id in picked, Modifier.align(if (m.senderId == "self") Alignment.CenterStart else Alignment.CenterEnd).padding(horizontal = 16.dp))
+                            }
                         } else ChatBubble(
                             m = m,
                             theyRead = 0,
@@ -130,7 +160,7 @@ fun TrashScreen(node: Node, chatId: String, go: Go) {
                             last = true,
                             pinned = false,
                             picked = m.id in picked,
-                            picking = true,
+                            picking = picked.isNotEmpty(),
                             highlighted = false,
                             query = "",
                             animate = false,
@@ -139,7 +169,7 @@ fun TrashScreen(node: Node, chatId: String, go: Go) {
                             onQuote = {},
                             copyable = false,
                             attach = folded.attachments[m.id],
-                            onOpen = { toggle(m.id) },
+                            onOpen = { folded.attachments[m.id]?.let { open(m, it) } },
                             avatar = face,
                             sender = if (many && m.senderId != "self") m.senderName else null,
                             // As in the chat: in the Lounge nobody answers for the others, so no ticks.
@@ -150,5 +180,13 @@ fun TrashScreen(node: Node, chatId: String, go: Go) {
                 item(key = "end") { Spacer(Modifier.height(8.dp).width(1.dp)) }
             }
         }
+    }
+    media?.let { (items, start) -> MediaViewer(items, start, canSave = false, canCopy = false) { media = null } }
+    audio?.let { (m, a) -> AudioScreen(m, a) { audio = null } }
+    preview?.let { (n, u, k) -> FilePreview(n, u, k, onSave = null) { preview = null } }
+    pdf?.let { (name, uri) ->
+        val file by androidx.compose.runtime.produceState<java.io.File?>(null, name, uri) { value = runCatching { cacheCopy(context, uri, name) }.getOrNull() }
+        PdfReader(name, file, { toaster.show("Put it back to share it") }, canShare = false) { pdf = null }
+    }
     }
 }
