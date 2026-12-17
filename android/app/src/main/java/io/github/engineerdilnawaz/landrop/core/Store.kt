@@ -719,12 +719,13 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 17
     }
 
     /** What's in a chat's bin, oldest first. */
-    fun trashed(chatId: String): List<Message> {
+    /** A chat's messages deleted for me, oldest first, each with when it was deleted. */
+    fun trashed(chatId: String): List<Pair<Message, Long>> {
         emptyOldTrash()
         return readableDatabase.rawQuery(
-            "SELECT ${messageColumns.split(", ").joinToString { "t.$it" }} FROM trash t JOIN trash_at a ON a.id = t.id WHERE a.chat_id = ? ORDER BY t.created_at",
+            "SELECT ${messageColumns.split(", ").joinToString { "t.$it" }}, a.at FROM trash t JOIN trash_at a ON a.id = t.id WHERE a.chat_id = ? ORDER BY t.created_at",
             arrayOf(chatId),
-        ).use { c -> buildList { while (c.moveToNext()) add(c.message()) } }
+        ).use { c -> buildList { while (c.moveToNext()) add(c.message() to c.getLong(c.columnCount - 1)) } }
     }
 
     fun trashCount(chatId: String): Int =

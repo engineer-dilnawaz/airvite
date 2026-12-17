@@ -1,6 +1,7 @@
 package io.github.engineerdilnawaz.landrop.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -47,7 +48,9 @@ import kotlinx.coroutines.launch
 @Composable
 fun TrashScreen(node: Node, chatId: String, go: Go) {
     val toaster = LocalToaster.current
-    val trashed = query(node, emptyList(), chatId) { node.store.trashed(chatId) }
+    val bin = query(node, emptyList(), chatId) { node.store.trashed(chatId) }
+    val trashed = remember(bin) { bin.map { it.first } }
+    val deletedAt = remember(bin) { bin.associate { (m, at) -> m.id to at } }
     val chatName = query(node, "", chatId) {
         when {
             chatId == LOUNGE_CHAT_ID -> LOUNGE_NAME
@@ -100,13 +103,13 @@ fun TrashScreen(node: Node, chatId: String, go: Go) {
                 if (!picking) {
                     IconButton(onClick = { go.back() }) { Icon(Ico.Back, "Back", tint = colors.foreground) }
                     Column(Modifier.weight(1f).padding(start = 8.dp)) {
-                        Text("Deleted for me", fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = colors.foreground, maxLines = 1)
+                        Text(chatName.ifEmpty { "Deleted for me" }, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = colors.foreground, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(
-                            listOf(chatName, "kept 30 days on this phone").filter { it.isNotEmpty() }.joinToString(" · "),
+                            if (chatName.isEmpty()) "Kept 30 days" else "Deleted for me · kept 30 days",
                             fontSize = 13.sp, color = colors.muted, maxLines = 1, overflow = TextOverflow.Ellipsis,
                         )
                     }
-                    if (folded.messages.isNotEmpty()) TextAction("Restore", Modifier.padding(end = 8.dp)) { picking = true }
+                    if (folded.messages.isNotEmpty()) IconButton(onClick = { picking = true }) { Icon(Ico.History, "Restore", tint = colors.foreground) }
                 } else {
                     IconButton(onClick = { stopPicking() }) { Icon(Ico.Close, "Cancel selection", tint = colors.foreground) }
                     Text(
@@ -141,7 +144,7 @@ fun TrashScreen(node: Node, chatId: String, go: Go) {
             ) {
                 item(key = "how") {
                     Text(
-                        "Tap Restore, or hold a message, to pick what to put back.",
+                        "Tap ↺, or hold a message, to pick what to put back.",
                         Modifier.fillMaxWidth().padding(vertical = 8.dp), color = colors.muted, fontSize = 13.sp, textAlign = TextAlign.Center,
                     )
                 }
@@ -149,6 +152,7 @@ fun TrashScreen(node: Node, chatId: String, go: Go) {
                     val older = folded.messages.getOrNull(i - 1)
                     if (older == null || !chatSameDay(older.createdAt, m.createdAt)) item(key = "day:${m.id}") { DayChip(m.createdAt) }
                     item(key = m.id) {
+                        Column {
                         val face: @Composable () -> Unit = {
                             if (many) Avatar(m.senderName, m.senderId, 32.dp, deviceId = m.senderId)
                             else Avatar(chatName, chatId.removePrefix("pair:"), 32.dp, deviceId = chatId.removePrefix("pair:"))
@@ -187,6 +191,8 @@ fun TrashScreen(node: Node, chatId: String, go: Go) {
                             ticks = chatId != LOUNGE_CHAT_ID,
                             browse = true,
                         )
+                        DaysLeft(deletedAt[m.id], m.senderId == "self")
+                        }
                     }
                 }
                 item(key = "end") { Spacer(Modifier.height(8.dp).width(1.dp)) }
@@ -200,5 +206,19 @@ fun TrashScreen(node: Node, chatId: String, go: Go) {
         val file by androidx.compose.runtime.produceState<java.io.File?>(null, name, uri) { value = runCatching { cacheCopy(context, uri, name) }.getOrNull() }
         PdfReader(name, file, { toaster.show("Put it back to share it") }, canShare = false) { pdf = null }
     }
+    }
+}
+
+/** Under a message in Deleted for me: how many days it's kept before it goes for good, on its bubble's side (past their picture). */
+@Composable
+private fun DaysLeft(deletedAt: Long?, mine: Boolean) {
+    deletedAt ?: return
+    val days = ((deletedAt + io.github.engineerdilnawaz.landrop.core.TRASH_KEEP_MS - System.currentTimeMillis()) / 86_400_000.0).let { kotlin.math.ceil(it).toInt() }.coerceAtLeast(1)
+    Box(Modifier.fillMaxWidth().padding(start = if (mine) 10.dp else 50.dp, end = 10.dp, bottom = 4.dp), contentAlignment = if (mine) Alignment.CenterEnd else Alignment.CenterStart) {
+        Text(
+            if (days == 1) "1 day left" else "$days days left",
+            Modifier.clip(Pill).background(colors.panel.copy(alpha = 0.85f)).padding(horizontal = 10.dp, vertical = 3.dp),
+            fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = colors.muted,
+        )
     }
 }
