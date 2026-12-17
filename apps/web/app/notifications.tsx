@@ -48,12 +48,15 @@ export function NotificationsPanel({
   nameOf,
   onOpen,
   open,
+  onAnswerHistory,
 }: {
   notifications: AppNotification[];
   nameOf: (deviceId: string) => string;
   onOpen: (link: string) => void;
   /** Whether what a request links to still waits for an answer here (a pairing ends when answered or stopped). */
   open: (link: string) => boolean;
+  /** Allow or Decline a chat-history request straight from its row, as its banner in the chat does. */
+  onAnswerHistory: (link: string, allowed: boolean) => void;
 }) {
   // Opening this tab marks everything read at once; what was new when it opened stays marked while it's open.
   const [newWhenOpened] = useState(() => new Set(notifications.filter((n) => !n.read).map((n) => n.id)));
@@ -96,7 +99,14 @@ export function NotificationsPanel({
                 <ul className="flex flex-col gap-0.5 px-2">
                   {items.map((n) => (
                     <li key={n.id}>
-                      <NotificationRow n={n} fresh={isNew(n)} answer={needsAnswer(n.kind) && open(n.link)} nameOf={nameOf} onOpen={onOpen} />
+                      <NotificationRow
+                        n={n}
+                        fresh={isNew(n)}
+                        answer={needsAnswer(n.kind) && open(n.link)}
+                        nameOf={nameOf}
+                        onOpen={onOpen}
+                        onAnswer={n.kind === "history-request" ? (allowed) => onAnswerHistory(n.link, allowed) : undefined}
+                      />
                     </li>
                   ))}
                 </ul>
@@ -115,6 +125,7 @@ function NotificationRow({
   answer,
   nameOf,
   onOpen,
+  onAnswer,
 }: {
   n: AppNotification;
   /** New since this tab was last looked at. */
@@ -123,40 +134,52 @@ function NotificationRow({
   answer: boolean;
   nameOf: (deviceId: string) => string;
   onOpen: (link: string) => void;
+  /** Answered right on the row (a history request), in place of the Answer pill that opens it. */
+  onAnswer?: (allowed: boolean) => void;
 }) {
   const { label, icon } = category(n.kind);
   const laptop = aboutLaptop(n.kind);
   const name = (laptop && n.excerpt) || nameOf(n.deviceId);
+  const inline = answer && onAnswer;
   return (
-    <button
-      onClick={() => onOpen(n.link)}
-      className={`flex w-full items-center gap-3.5 rounded-2xl px-3 py-3 text-left transition-colors ${fresh ? FRESH : "hover:bg-hover/50"}`}
-    >
-      <span className="relative shrink-0">
-        <Avatar name={name} seed={laptop ? pairChatId(n.deviceId) : n.deviceId} size="list" />
-        {/* A disc in the panel's colour around the badge, so it reads against any face without a border. */}
-        <span className="absolute -bottom-1 -right-1 flex size-6 items-center justify-center rounded-full bg-panel md:bg-app">
-          <span className={`flex size-5 items-center justify-center rounded-full ${answer ? "bg-accent-fill text-white" : "bg-field text-foreground"}`}>{icon}</span>
+    <div className={`flex w-full items-center rounded-2xl transition-colors ${fresh ? FRESH : "hover:bg-hover/50"}`}>
+      <button onClick={() => onOpen(n.link)} className="flex min-w-0 flex-1 items-center gap-3.5 px-3 py-3 text-left">
+        <span className="relative shrink-0">
+          <Avatar name={name} seed={laptop ? pairChatId(n.deviceId) : n.deviceId} size="list" />
+          {/* A disc in the panel's colour around the badge, so it reads against any face without a border. */}
+          <span className="absolute -bottom-1 -right-1 flex size-6 items-center justify-center rounded-full bg-panel md:bg-app">
+            <span className={`flex size-5 items-center justify-center rounded-full ${answer ? "bg-accent-fill text-white" : "bg-field text-foreground"}`}>{icon}</span>
+          </span>
         </span>
-      </span>
-      <span className="min-w-0 flex-1">
-        <span className={`block text-[15px] leading-snug ${fresh ? "font-semibold" : ""}`}>{describeNotification(n, nameOf)}</span>
-        <span className="mt-0.5 block text-[13px] text-muted">
-          {label} · {formatTime(n.at)}
+        <span className="min-w-0 flex-1">
+          <span className={`block text-[15px] leading-snug ${fresh ? "font-semibold" : ""}`}>{describeNotification(n, nameOf)}</span>
+          <span className="mt-0.5 block text-[13px] text-muted">
+            {label} · {formatTime(n.at)}
+          </span>
         </span>
-      </span>
-      {/* The new dot's place is kept on every row, so a row doesn't shift when it comes or goes. */}
-      <span
-        aria-label={fresh && !answer ? "New" : undefined}
-        className={`size-2.5 shrink-0 rounded-full ${fresh && !answer ? "bg-accent-fill" : ""}`}
-      />
-      {answer ? (
-        <span className="shrink-0 rounded-full bg-accent-fill px-3 py-1 text-[13px] font-medium text-white">Answer</span>
-      ) : (
-        <span className="shrink-0 -rotate-90 text-muted">
-          <ChevronIcon size={16} />
+        {/* The new dot's place is kept on every row, so a row doesn't shift when it comes or goes. */}
+        <span
+          aria-label={fresh && !answer ? "New" : undefined}
+          className={`size-2.5 shrink-0 rounded-full ${fresh && !answer ? "bg-accent-fill" : ""}`}
+        />
+        {inline ? null : answer ? (
+          <span className="shrink-0 rounded-full bg-accent-fill px-3 py-1 text-[13px] font-medium text-white">Answer</span>
+        ) : (
+          <span className="shrink-0 -rotate-90 text-muted">
+            <ChevronIcon size={16} />
+          </span>
+        )}
+      </button>
+      {inline && (
+        <span className="flex shrink-0 items-center gap-1 pr-3">
+          <button type="button" onClick={() => inline(false)} className="rounded-full px-3 py-1 text-[13px] font-medium text-chip-on-ink transition-colors hover:bg-hover">
+            Decline
+          </button>
+          <button type="button" onClick={() => inline(true)} className="rounded-full bg-accent-fill px-3 py-1 text-[13px] font-medium text-white transition-all hover:brightness-90">
+            Allow
+          </button>
         </span>
       )}
-    </button>
+    </div>
   );
 }

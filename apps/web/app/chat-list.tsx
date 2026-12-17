@@ -67,11 +67,8 @@ export function ChatList({
   onNewChat,
   onNewGroup,
   onSettings,
-  top,
 }: {
   chats: ChatSummary[];
-  /** Cards that wait for an answer, above the chats: a pairing request, a history request. */
-  top?: ReactNode;
   activeId?: string;
   onOpen: (id: string) => void;
   /** Press and hold, or right-click: the chat's menu. */
@@ -120,7 +117,6 @@ export function ChatList({
 
       {app.banner && <InstallBanner install={app.install} onDismiss={app.dismiss} app={app.kind === "android-app"} />}
       {app.sheet}
-      {top}
 
       <label className="mx-3 flex h-10 shrink-0 items-center gap-2.5 rounded-xl bg-field px-3 text-muted transition-colors focus-within:bg-hover">
         <SearchIcon size={18} />

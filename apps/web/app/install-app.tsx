@@ -15,6 +15,8 @@ let offer: InstallOffer | undefined;
 /** The LANDrop Android app, which the host serves next to this page when its release includes one. */
 const APK_PATH = "/LANDrop.apk";
 let apkServed = false;
+/** The check for the app has answered (either way), so an Android browser knows whether it may use the page. */
+let apkChecked = false;
 const listeners = new Set<() => void>();
 const notify = () => listeners.forEach((l) => l());
 /** Inside the LANDrop Android app, which needs no installing. */
@@ -42,9 +44,12 @@ if (typeof window !== "undefined") {
     void fetch(APK_PATH, { method: "HEAD" })
       .then((res) => {
         apkServed = res.ok;
-        notify();
       })
-      .catch(() => undefined);
+      .catch(() => undefined)
+      .finally(() => {
+        apkChecked = true;
+        notify();
+      });
   }
   window.addEventListener("appinstalled", () => {
     markInstalled();
@@ -249,6 +254,46 @@ function InstallSteps({ kind, onClose }: { kind: "ios" | "shortcut" | "apk"; onC
  * only downloads on a tap, so this is as direct as it gets. It says plainly that the browser is meant for iPhones,
  * which have no app, and still lets you go on in it.
  */
+/**
+ * An Android phone's browser, where the computer has the app to give: only the app, never the page itself. The app
+ * keeps the phone the same device and finds the computer by itself; the browser is for iPhones, which have none.
+ * "checking" while the computer is asked; "open" on other devices, or where it has no app (an older release).
+ */
+export function useAndroidGate(): "checking" | "app" | "open" {
+  return useSyncExternalStore(
+    subscribe,
+    () => (!/Android/.test(navigator.userAgent) || inAndroidApp() ? "open" : !apkChecked ? "checking" : apkServed ? "app" : "open"),
+    () => "open",
+  );
+}
+
+/** The whole page in an Android browser: get the app. */
+export function AndroidAppOnly() {
+  const [steps, setSteps] = useState(false);
+  return (
+    <main className="flex min-h-dvh flex-col items-center justify-center bg-panel px-6 text-center text-foreground">
+      <span aria-hidden className="mb-4 flex size-20 items-center justify-center rounded-3xl bg-chip-on text-accent">
+        <Logo size={48} />
+      </span>
+      <h1 className="text-[24px] font-semibold tracking-tight">On Android, LANDrop is an app</h1>
+      <p className="max-w-sm pt-2 text-[15px] leading-relaxed text-muted">
+        Install it to chat and share files with this computer. It finds the computer by itself, even after the router restarts, and tells you about new messages.
+      </p>
+      <button
+        onClick={() => {
+          Object.assign(document.createElement("a"), { href: APK_PATH, download: "LANDrop.apk" }).click();
+          setSteps(true);
+        }}
+        className={`${FILLED_BUTTON} mt-6 w-full max-w-sm !py-3`}
+        autoFocus
+      >
+        Download the app
+      </button>
+      {steps && <ApkSteps onClose={() => setSteps(false)} />}
+    </main>
+  );
+}
+
 function AppOffer({ onInstall, onClose }: { onInstall: () => void; onClose: () => void }) {
   return (
     <Sheet labelledBy="app-offer-title" onClose={onClose}>

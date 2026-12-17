@@ -5,8 +5,6 @@ import { fillCode, triesLeftText } from "./pair-code";
 import { Digits, type Pairing } from "./pair-sheet";
 import { FILLED_BUTTON, formatBytes, Sheet, Spinner, TEXT_BUTTON } from "./ui";
 
-const CARD = "mx-3 mb-2 rounded-2xl bg-field px-4 py-3.5";
-
 /**
  * Another laptop asks to pair, as a popup: Allow or Decline, then the digits to compare or the code to type. Later (or
  * closing it) only hides it: the request still waits, and its alert in Alerts opens it again.
@@ -191,8 +189,11 @@ function CodeCells({ id, code, onChange }: { id: string; code: string; onChange:
   );
 }
 
-/** A paired laptop asks for this laptop's copy of the chat: nothing is sent until Allow. */
-export function HistoryCard({
+/**
+ * A paired device asks for this laptop's copy of the chat: a banner floating under that chat's header, as the Android
+ * app shows it. Nothing is sent until Allow.
+ */
+export function HistoryBanner({
   name,
   total,
   bytes,
@@ -204,15 +205,18 @@ export function HistoryCard({
   onAnswer: (allowed: boolean) => void;
 }) {
   return (
-    <section aria-label={`${name} asks for your chat history`} className={CARD}>
-      <p className="text-[15px]">
-        <span className="font-semibold">{name}</span> asks for your chat history with them
-      </p>
-      <p className="mt-0.5 text-[13.5px] text-muted">
-        {total.toLocaleString()} {total === 1 ? "message" : "messages"}
-        {bytes > 0 && `, ${formatBytes(bytes)} of files`}. Only this one chat is sent.
-      </p>
-      <div className="mt-2.5 flex justify-end gap-2">
+    <section
+      aria-label={`${name} asks for your chat history`}
+      className="page-in absolute inset-x-3 top-2 z-20 mx-auto flex max-w-xl flex-wrap items-center gap-x-3 gap-y-1.5 rounded-2xl bg-panel/95 py-2.5 pl-4 pr-2 backdrop-blur"
+    >
+      <div className="min-w-0 flex-1 basis-56">
+        <p className="text-[14px] font-medium leading-5">{name} asks for your chat history</p>
+        <p className="text-[12.5px] leading-[18px] text-muted">
+          {total.toLocaleString()} {total === 1 ? "message" : "messages"}
+          {bytes > 0 && `, ${formatBytes(bytes)} of files`}. Only this one chat is sent.
+        </p>
+      </div>
+      <div className="ml-auto flex shrink-0 gap-1">
         <button type="button" onClick={() => onAnswer(false)} className={TEXT_BUTTON}>
           Decline
         </button>

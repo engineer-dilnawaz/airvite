@@ -44,6 +44,7 @@ import {
   EditIcon,
 } from "./ui";
 import { useSeenEdits } from "./seen-edits";
+import { HistoryBanner } from "./pair-card";
 
 /**
  * Browsers name every pasted screenshot or copied image "image.png"; give each a distinct,
@@ -133,6 +134,8 @@ export interface PairedChat {
   onSecurityCode: () => void;
   onAskHistory: () => void;
   onPairAgain: () => void;
+  /** The other device asks for this laptop's copy of the chat, waiting for Allow or Decline. */
+  historyAsk?: { total: number; bytes: number; onAnswer: (allowed: boolean) => void };
 }
 
 export function ChatView({
@@ -629,6 +632,9 @@ export function ChatView({
       )}
 
       <div className="wallpaper flex min-h-0 flex-1 flex-col">
+        {chat.paired?.historyAsk && !selection && (
+          <HistoryBanner name={chat.title} total={chat.paired.historyAsk.total} bytes={chat.paired.historyAsk.bytes} onAnswer={chat.paired.historyAsk.onAnswer} />
+        )}
         <main ref={scrollerRef} className="flex-1 overflow-y-auto pb-2 pl-3 pr-8 pt-2 md:pl-[7%] md:pr-[max(7%,2rem)]" aria-live="polite">
           <div ref={contentRef} className="mx-auto flex max-w-4xl flex-col">
             {first > 0 && <div ref={topRef} aria-hidden className="h-px" />}

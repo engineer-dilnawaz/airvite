@@ -43,7 +43,7 @@ import {
   type BluetoothState,
 } from "@landrop/protocol";
 import { ChatList, type ChatKind, type ChatSummary } from "./chat-list";
-import { useInstallApp } from "./install-app";
+import { AndroidAppOnly, useAndroidGate, useInstallApp } from "./install-app";
 import { parseJson } from "./json-viewer";
 import { smallPreview } from "./thumb";
 import { ChatView, type OpenChat } from "./chat-view";
@@ -54,7 +54,7 @@ import { claimHandover, finishPasskey, moveToLocalName, passkeyLabel, shouldTryL
 import { DevicePicker, JoinLinkPane, type PickableDevice } from "./device-picker";
 import { GroupInfoSheet, GroupMembersSheet, type Contact } from "./group-sheets";
 import { JoinPane } from "./join-dialog";
-import { HistoryCard, PairRequestSheet } from "./pair-card";
+import { PairRequestSheet } from "./pair-card";
 import { HistoryLogSheet } from "./history-log";
 import { pairFailedText } from "./pair-code";
 import { PairSheet, type Pairing } from "./pair-sheet";
@@ -559,7 +559,16 @@ function offlineSubtitle(d: KnownDevice): string {
   return `${seen} · not on this Wi-Fi`;
 }
 
+/** An Android phone's browser gets only the app (see useAndroidGate); everyone else, the page. */
 export default function LanDrop() {
+  const gate = useAndroidGate();
+  if (gate === "app") return <AndroidAppOnly />;
+  // A moment while the computer is asked whether it has the app: nothing connects before the answer.
+  if (gate === "checking") return null;
+  return <LanDropPage />;
+}
+
+function LanDropPage() {
   const [state, dispatch] = useReducer(reducer, initialState);
   const [chatId, setChatId] = useState<string>();
   /** Unsent text per chat, like WhatsApp drafts. */
@@ -1591,6 +1600,9 @@ export default function LanDrop() {
           onSecurityCode: () => setCheckingCode(device),
           onAskHistory: () => setAskingHistory(device),
           onPairAgain: () => setPairingWith({ id: device.id, name: device.name }),
+          historyAsk: ((ask) => ask && { total: ask.total, bytes: ask.bytes, onAnswer: (allowed: boolean) => void answerHistory(ask, allowed) })(
+            state.historyAsks.find((a) => a.deviceId === device.id),
+          ),
           // Never reached on this Wi-Fi and not being tried: the ways that find it by themselves have failed.
           ...(device.kind === "phone" && !device.unpaired && !device.here && device.state === "away" && device.awayWhy === "elsewhere" && { onShowCode: () => setInviting(true) }),
         },
@@ -1845,7 +1857,7 @@ export default function LanDrop() {
               setForwarding("picked");
             } }]
         : []),
-      ...(picked.some(canSaveMessage) ? [{ label: picked.filter(canSaveMessage).length === 1 ? "Save" : "Save all", icon: <SaveIcon size={22} />, onSelect: savePicked }] : []),
+      ...(picked.some(canSaveMessage) ? [{ label: picked.filter(canSaveMessage).length === 1 ? "Save" : "Save all", icon: <SaveIcon size={22} />, inBar: true, onSelect: savePicked }] : []),
       ...(picked.some((m) => m.text) ? [{ label: "Copy", icon: <CopyIcon size={22} />, onSelect: copyPicked }] : []),
       // Your own Wi-Fi Lounge file, stopped or ended but still here: offered again, for a day.
       ...(pickedOne && pickedOne.senderId === selfId && pickedOne.attachment?.expiresAt && pickedOne.attachment.status === "ready" &&
@@ -2211,15 +2223,6 @@ export default function LanDrop() {
             />
           ) : (
             <ChatList
-              top={
-                state.historyAsks.length > 0 && (
-                  <div className="pb-1">
-                    {state.historyAsks.map((a) => (
-                      <HistoryCard key={a.requestId} name={nameOf(a.deviceId, "A paired laptop")} total={a.total} bytes={a.bytes} onAnswer={(ok) => void answerHistory(a, ok)} />
-                    ))}
-                  </div>
-                )
-              }
               chats={chats}
               activeId={activeChat?.id}
               onOpen={openChat}
@@ -2246,6 +2249,11 @@ export default function LanDrop() {
                   if (pair) return !!state.pairings[decodeURIComponent(pair[1]!)];
                   const history = /^#\/history\/(.+)$/.exec(link);
                   return !!history && state.historyAsks.some((a) => a.requestId === decodeURIComponent(history[1]!));
+                }}
+                onAnswerHistory={(link, allowed) => {
+                  const history = /^#\/history\/(.+)$/.exec(link);
+                  const ask = history && state.historyAsks.find((a) => a.requestId === decodeURIComponent(history[1]!));
+                  if (ask) void answerHistory(ask, allowed);
                 }}
               />
               <BottomTabs panel={panel} unread={totalUnread} alerts={newAlerts} onPanel={goTo} />
