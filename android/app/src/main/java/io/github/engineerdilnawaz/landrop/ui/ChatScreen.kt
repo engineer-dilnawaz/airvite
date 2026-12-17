@@ -125,6 +125,7 @@ import io.github.engineerdilnawaz.landrop.core.MINE_CHAT_ID
 import io.github.engineerdilnawaz.landrop.core.MAX_TEXT_LENGTH
 import io.github.engineerdilnawaz.landrop.core.LOUNGE_NAME
 import io.github.engineerdilnawaz.landrop.core.LOUNGE_FILE_DEFAULT_MS
+import io.github.engineerdilnawaz.landrop.core.LOUNGE_ALL_NETWORKS
 import io.github.engineerdilnawaz.landrop.core.loungeFilter
 import io.github.engineerdilnawaz.landrop.core.loungeNetworkLabel
 import androidx.compose.foundation.horizontalScroll
@@ -231,10 +232,11 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
             node.store.loungeNetworks().map { NetChip(it, loungeNetworkLabel(it, node.store.networkName(it)), it == here) }
         }
     }
-    val netFilter = query(node, null as String?, chatId) { if (lounge) loungeFilter(node.store.setting("lounge_network"), node.store.loungeNetworks()) else null }
+    val netFilter = query(node, null as String?, chatId) { if (lounge) loungeFilter(node.store.setting("lounge_network"), node.store.loungeNetworks(), node.loungeNetwork()) else null }
+    var pickingNet by remember { mutableStateOf(false) }
     LaunchedEffect(chatId, version, limit) {
         page = withContext(Dispatchers.IO) {
-            val network = if (lounge) loungeFilter(node.store.setting("lounge_network"), node.store.loungeNetworks()) else null
+            val network = if (lounge) loungeFilter(node.store.setting("lounge_network"), node.store.loungeNetworks(), node.loungeNetwork()) else null
             node.store.newestMessages(chatId, limit, network)
         }
     }
@@ -758,16 +760,36 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
                 }
             }
             NoticeBanner(notices)
-            // Only once the Lounge has messages from more than one Wi-Fi: with one, All and it are the same.
-            if (lounge && picked.isEmpty() && !searching && (netChips.size > 1 || netFilter != null)) Row(
-                Modifier.fillMaxWidth().background(colors.panel).horizontalScroll(rememberScrollState())
-                    .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            // Only once the Lounge has messages from more than one Wi-Fi: with one, All and it are the same. One pill says
+            // whose messages show; the Wi-Fis to pick from are in a sheet.
+            if (lounge && picked.isEmpty() && !searching && netChips.size > 1) Row(
+                Modifier.fillMaxWidth().background(colors.panel).padding(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 8.dp),
             ) {
-                FilterChip("All", netFilter == null) { node.scope.launch { node.store.clearSetting("lounge_network") } }
-                for (c in netChips) FilterChip(if (c.here) "${c.label} · here" else c.label, netFilter == c.id) {
-                    node.scope.launch { node.store.setSetting("lounge_network", c.id) }
+                val shown = netChips.firstOrNull { it.id == netFilter }
+                Row(
+                    Modifier.clip(CircleShape).background(colors.field).clickable { pickingNet = true }.padding(start = 12.dp, end = 10.dp, top = 7.dp, bottom = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(Ico.Wifi, null, Modifier.size(16.dp), tint = colors.accent)
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        when { shown == null -> "All Wi-Fis"; shown.here -> "${shown.label} · this Wi-Fi"; else -> shown.label },
+                        Modifier.widthIn(max = 240.dp), fontSize = 13.5.sp, fontWeight = FontWeight.Medium, color = colors.foreground, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Icon(Ico.ArrowDown, null, Modifier.size(16.dp), tint = colors.muted)
                 }
+            }
+            if (pickingNet) Sheet({ pickingNet = false }, "Show messages from") {
+                fun pick(value: String) { pickingNet = false; node.scope.launch { node.store.setSetting("lounge_network", value) } }
+                // This Wi-Fi first, then the others newest first; two with the same name are told apart by their address.
+                val ordered = netChips.sortedByDescending { it.here }
+                for (c in ordered) {
+                    val twin = netChips.count { it.label == c.label } > 1
+                    val label = if (twin) "${c.label} · ${c.id.substringBefore('/')}" else c.label
+                    SheetItem(label, if (netFilter == c.id) Ico.Tick else Ico.Wifi, hint = if (c.here) "This Wi-Fi" else null) { pick(c.id) }
+                }
+                SheetItem("All Wi-Fis", if (netFilter == null) Ico.Tick else null, hint = "Every Wi-Fi this phone has been in the Lounge on") { pick(LOUNGE_ALL_NETWORKS) }
             }
 
             Box(Modifier.weight(1f).fillMaxWidth()) {
