@@ -95,6 +95,7 @@ class Go(private val nav: NavHostController, private val setTab: (Tab) -> Unit) 
     val toTop = kotlinx.coroutines.flow.MutableSharedFlow<Tab>(extraBufferCapacity = 1)
     fun chat(chatId: String) = nav.navigate("chat/$chatId") { launchSingleTop = true }
     fun files(chatId: String) = nav.navigate("files/$chatId") { launchSingleTop = true }
+    fun trash(chatId: String) = nav.navigate("trash/$chatId") { launchSingleTop = true }
     fun notifications() = nav.navigate("notifications") { launchSingleTop = true }
     fun connect() = nav.navigate("connect") { launchSingleTop = true }
     fun newGroup() = nav.navigate("group/new") { launchSingleTop = true }
@@ -246,6 +247,10 @@ fun App(app: LanDropApp, route: MutableState<String?>, shared: MutableState<Shar
                 composable("files/{chatId}") { entry ->
                     val chatId = entry.arguments?.getString("chatId") ?: return@composable
                     ChatFilesScreen(node, chatId, go)
+                }
+                composable("trash/{chatId}") { entry ->
+                    val chatId = entry.arguments?.getString("chatId") ?: return@composable
+                    TrashScreen(node, chatId, go)
                 }
                 composable("settings/{page}") { entry ->
                     val page = entry.arguments?.getString("page") ?: return@composable

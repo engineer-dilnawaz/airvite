@@ -1007,6 +1007,7 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
 
     }
 
+    val trashed = query(node, 0, chatId, menu) { node.store.trashCount(chatId) }
     if (menu) ChatMenuSheet(
         // A guest has no pairing to end and no history to ask for.
         name = name, pinned = chatId in pinnedChats, unpaired = unpaired, lounge = lounge, many = many || relayed,
@@ -1018,6 +1019,8 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
         onUnpair = { ask = Ask.Unpair },
         onSecurityCode = device?.let { { securityCode = true } },
         onGroupInfo = if (inGroup) ({ groupInfo = true }) else null,
+        trashed = trashed,
+        onTrash = { go.trash(chatId) },
     )
     if (groupInfo) GroupInfoScreen(
         node, chatId,
@@ -1239,27 +1242,25 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
             Sheet(
                 onDismiss = { ask = null }, title = if (target.size == 1) "Delete message?" else "Delete ${target.size} messages?",
                 subtitle = when {
-                    mine -> "It's gone from this phone."
-                    forEveryone -> "For everyone, it disappears from every device in this chat. For you, only from this phone."
-                    else -> "It's gone from this phone; the others keep their copy."
-                } + " This can't be undone.",
+                    mine -> "It's gone from this phone. This can't be undone."
+                    forEveryone -> "For everyone, it disappears from every device in this chat, and can't be undone. For you, only from this phone: it waits 30 days under ⋮ → Deleted for me."
+                    else -> "It's gone from this phone; the others keep their copy. It waits 30 days under ⋮ → Deleted for me."
+                },
             ) {
                 Column(Modifier.padding(horizontal = 24.dp, vertical = 12.dp)) {
                     if (forEveryone) {
-                        BigButton("Delete for everyone", danger = true) {
+                        BigButton("Delete for everyone", danger = true, soft = true) {
                             close()
                             if (lounge) ids.forEach(node.lounge::deleteForEveryone) else for (id in ids) node.paired.deleteForBoth(id)
                         }
                         Spacer(Modifier.height(10.dp))
                     }
-                    BigButton(if (mine) "Delete" else "Delete for me", danger = !forEveryone, secondary = forEveryone) {
+                    BigButton(if (mine) "Delete" else "Delete for me", danger = !forEveryone, soft = true, secondary = forEveryone) {
                         close()
                         if (mine) for (id in ids) node.paired.deleteForBoth(id)
                         else if (lounge) node.lounge.forget(ids)
                         else node.scope.launch { ids.forEach(node.store::forgetForMe) }
                     }
-                    Spacer(Modifier.height(10.dp))
-                    BigButton("Cancel", secondary = true) { ask = null }
                 }
             }
         }

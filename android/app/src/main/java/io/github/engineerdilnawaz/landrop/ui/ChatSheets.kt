@@ -59,12 +59,16 @@ fun ChatMenuSheet(
     onSecurityCode: (() -> Unit)? = null,
     /** A group: its members, name and the way out. */
     onGroupInfo: (() -> Unit)? = null,
+    /** How many messages deleted for me wait in this chat's bin; its row shows only when there are some. */
+    trashed: Int = 0,
+    onTrash: () -> Unit = {},
 ) = Sheet(onDismiss, name) {
     onGroupInfo?.let { SheetItem("Group info", Ico.People) { onDismiss(); it() } }
     if (!lounge) SheetItem("Media and files", Ico.Gallery) { onDismiss(); onFiles() }
     if (!unpaired && !many) SheetItem("Ask $name for history", Ico.History) { onDismiss(); onAskHistory() }
     onSecurityCode?.let { SheetItem("Security code", Ico.Lock) { onDismiss(); it() } }
     SheetItem(if (pinned) "Unpin chat" else "Pin chat to top", Ico.Pin) { onDismiss(); onPin() }
+    if (trashed > 0) SheetItem("Deleted for me ($trashed)", Ico.History) { onDismiss(); onTrash() }
     SheetItem("Clear chat", Ico.Trash, danger = true) { onDismiss(); onClear() }
     if (!unpaired && !many) SheetItem("Unpair", Ico.LinkOff, danger = true) { onDismiss(); onUnpair() }
 }

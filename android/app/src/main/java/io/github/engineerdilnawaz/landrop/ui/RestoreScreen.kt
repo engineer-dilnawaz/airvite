@@ -248,12 +248,15 @@ internal fun Fact(icon: androidx.compose.ui.graphics.vector.ImageVector, label: 
 
 @Composable
 /** The screen's main button; [secondary] is its grey companion (Back, Cancel), the same size; [danger] for one that removes. */
-internal fun BigButton(text: String, enabled: Boolean = true, secondary: Boolean = false, danger: Boolean = false, onClick: () -> Unit) {
+internal fun BigButton(text: String, enabled: Boolean = true, secondary: Boolean = false, danger: Boolean = false, soft: Boolean = false, onClick: () -> Unit) {
+    // Soft danger: red words on a faint red, for a sheet where a solid red block would shout.
+    val softDanger = danger && soft && !secondary
     Box(
         Modifier.fillMaxWidth().height(56.dp).alpha(if (enabled) 1f else 0.4f).clip(Squircle(18.dp))
-            .background(if (secondary) colors.field else if (danger) colors.danger else colors.accentFill).clickable(enabled = enabled, onClick = onClick),
+            .background(if (secondary) colors.field else if (softDanger) colors.danger.copy(alpha = 0.12f) else if (danger) colors.danger else colors.accentFill)
+            .clickable(enabled = enabled, onClick = onClick),
         contentAlignment = Alignment.Center,
-    ) { Text(text, color = if (secondary) colors.foreground else if (danger) colors.panel else Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold) }
+    ) { Text(text, color = if (secondary) colors.foreground else if (softDanger) colors.danger else if (danger) colors.panel else Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold) }
 }
 
 /**

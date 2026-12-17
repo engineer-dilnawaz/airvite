@@ -107,7 +107,7 @@ data class ChatEvent(val kind: String, val at: Long, val count: Int? = null)
  * chats, the outbox of news still to deliver, and what's been read. The phone's own counterpart of a laptop's
  * contacts.db. Every change bumps `changes`, which the screens watch to read again.
  */
-class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 16), PeerStore {
+class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 17), PeerStore {
     /** Where the chats' files are kept, one per message, named by its id: Documents/LANDrop/Files (see [Backup]). */
     val filesDir = Backup.filesDir(context)
     private val oldFiles = java.io.File(context.filesDir, "chat-files")
@@ -153,6 +153,7 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 16
         addClipPictures(db)
         addLoungeSigned(db)
         addForgotten(db)
+        addTrash(db)
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
@@ -179,6 +180,17 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 16
         // New columns and a new table only: every Lounge message from before stays, unsigned, as it was.
         if (oldVersion < 15) addLoungeSigned(db)
         if (oldVersion < 16) addForgotten(db)
+        // New tables only: messages deleted for me before this are gone for good, as they were.
+        if (oldVersion < 17) addTrash(db)
+    }
+
+    /**
+     * Messages deleted for me, kept TRASH_KEEP_MS so they can be put back: a copy of each row as it was (the same
+     * columns as messages; a column added to messages later is put back empty), and when and from which chat.
+     */
+    private fun addTrash(db: SQLiteDatabase) {
+        db.execSQL("CREATE TABLE trash AS SELECT * FROM messages WHERE 0")
+        db.execSQL("CREATE TABLE trash_at (id TEXT PRIMARY KEY, chat_id TEXT NOT NULL, at INTEGER NOT NULL)")
     }
 
     /** Messages this phone's person deleted for themselves in a chat: a resend or a history can't bring them back. */
@@ -668,16 +680,81 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 16
             .use { it.moveToFirst() }
 
     /** A Lounge message deleted for this phone alone: gone, and remembered so it isn't taken again. A month is kept. */
-    /** "Delete for me" in a chat: gone from this phone alone, and remembered so it can't come back. */
+    /** "Delete for me" in a chat: gone from this phone alone, into the bin, and remembered so it can't come back. */
     fun forgetForMe(id: String) {
+        toTrash(id)
         writableDatabase.insertWithOnConflict("forgotten", null, ContentValues().apply { put("id", id) }, SQLiteDatabase.CONFLICT_IGNORE)
         forgetMessage(id)
     }
 
     fun forgetLounge(id: String, createdAt: Long) {
+        toTrash(id)
         writableDatabase.insertWithOnConflict("lounge_forgotten", null, ContentValues().apply { put("id", id); put("at", createdAt) }, SQLiteDatabase.CONFLICT_REPLACE)
         writableDatabase.delete("lounge_forgotten", "at < ?", arrayOf("${System.currentTimeMillis() - 30 * 86_400_000L}"))
         forgetMessage(id)
+    }
+
+    // ---------- Deleted for me: the bin ----------
+
+    /** Where the bin keeps files, beside the chats' own so moving one there is instant. */
+    private val trashDir = java.io.File(filesDir.parentFile ?: filesDir, ".trash")
+    fun trashFile(id: String) = java.io.File(trashDir, id)
+
+    /** Columns both tables have: the bin was made from messages as it was then. */
+    private fun trashColumns(db: SQLiteDatabase): String {
+        fun columns(table: String) = db.rawQuery("PRAGMA table_info($table)", null).use { c -> buildSet { while (c.moveToNext()) add(c.getString(1)) } }
+        return (columns("messages") intersect columns("trash")).joinToString()
+    }
+
+    /** Keeps a copy of a message, and its file, before it's deleted for me. Never fails the delete: a copy that can't be kept is skipped. */
+    private fun toTrash(id: String) = runCatching {
+        val db = writableDatabase
+        val columns = trashColumns(db)
+        db.delete("trash", "id = ?", arrayOf(id))
+        db.execSQL("INSERT INTO trash ($columns) SELECT $columns FROM messages WHERE id = ?", arrayOf(id))
+        db.execSQL("INSERT OR REPLACE INTO trash_at (id, chat_id, at) SELECT id, chat_id, ? FROM messages WHERE id = ?", arrayOf<Any>(System.currentTimeMillis(), id))
+        val kept = file(id)
+        if (kept.exists()) { trashDir.mkdirs(); kept.renameTo(trashFile(id)) }
+        emptyOldTrash()
+    }
+
+    /** What's in a chat's bin, oldest first. */
+    fun trashed(chatId: String): List<Message> {
+        emptyOldTrash()
+        return readableDatabase.rawQuery(
+            "SELECT ${messageColumns.split(", ").joinToString { "t.$it" }} FROM trash t JOIN trash_at a ON a.id = t.id WHERE a.chat_id = ? ORDER BY t.created_at",
+            arrayOf(chatId),
+        ).use { c -> buildList { while (c.moveToNext()) add(c.message()) } }
+    }
+
+    fun trashCount(chatId: String): Int =
+        readableDatabase.rawQuery("SELECT COUNT(*) FROM trash_at WHERE chat_id = ? AND at >= ?", arrayOf(chatId, "${System.currentTimeMillis() - TRASH_KEEP_MS}"))
+            .use { if (it.moveToFirst()) it.getInt(0) else 0 }
+
+    /** Puts a message deleted for me back in its chat as it was, file and all, and lets it be heard again. */
+    fun restore(id: String) {
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            val columns = trashColumns(db)
+            db.execSQL("INSERT OR IGNORE INTO messages ($columns) SELECT $columns FROM trash WHERE id = ?", arrayOf(id))
+            for (table in listOf("trash", "trash_at", "forgotten", "lounge_forgotten")) db.delete(table, "id = ?", arrayOf(id))
+            db.setTransactionSuccessful()
+        } finally { db.endTransaction() }
+        trashFile(id).takeIf { it.exists() }?.renameTo(file(id))
+        changed()
+    }
+
+    /** What's been in the bin longer than TRASH_KEEP_MS goes for good, file and all. */
+    private fun emptyOldTrash() = runCatching {
+        val db = writableDatabase
+        val before = System.currentTimeMillis() - TRASH_KEEP_MS
+        val old = db.rawQuery("SELECT id FROM trash_at WHERE at < ?", arrayOf("$before")).use { c -> buildList { while (c.moveToNext()) add(c.getString(0)) } }
+        for (id in old) {
+            db.delete("trash", "id = ?", arrayOf(id))
+            db.delete("trash_at", "id = ?", arrayOf(id))
+            trashFile(id).delete()
+        }
     }
 
     fun loungeForgotten(id: String): Boolean =
@@ -957,3 +1034,6 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 16
     fun removeClip(id: String, deviceId: String): Boolean =
         (writableDatabase.delete("clips", "id = ? AND device_id = ?", arrayOf(id, deviceId)) > 0).also { if (it) changed() }
 }
+
+/** How long a message deleted for me stays in its chat's bin, to be put back. */
+const val TRASH_KEEP_MS = 30L * 24 * 60 * 60 * 1000
