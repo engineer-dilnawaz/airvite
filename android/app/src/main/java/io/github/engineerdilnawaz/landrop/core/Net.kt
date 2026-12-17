@@ -1,7 +1,7 @@
 package io.github.engineerdilnawaz.landrop.core
 
 import io.ktor.client.HttpClient
-import io.ktor.client.engine.cio.CIO
+import io.ktor.client.engine.okhttp.OkHttp
 import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.plugins.timeout
 import io.ktor.client.request.get
@@ -32,7 +32,15 @@ const val RECEIPT_HEADER = "x-landrop-receipt"
 const val TIME_HEADER = "x-landrop-time"
 
 object Net {
-    val client = HttpClient(CIO) {
+    val client = HttpClient(OkHttp) {
+        engine {
+            preconfigured = okhttp3.OkHttpClient.Builder()
+                .socketFactory(LocalRoute.sockets)
+                // OkHttp holds back a sixth request to one device until another ends; a Lounge follow and a few files
+                // from the same laptop can run longer than that, so the limits are CIO's, which this client used before.
+                .dispatcher(okhttp3.Dispatcher().apply { maxRequests = 1000; maxRequestsPerHost = 100 })
+                .build()
+        }
         install(HttpTimeout)
         expectSuccess = false
     }

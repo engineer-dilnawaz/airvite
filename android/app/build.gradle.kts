@@ -69,9 +69,10 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.11.1")
     implementation("androidx.navigation:navigation-compose:2.10.2")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.13.0")
-    // The small server other LANDrops talk to, and the client this one talks to them with.
+    // The small server other LANDrops talk to, and the client this one talks to them with: OkHttp, whose sockets can
+    // be put on the Wi-Fi when the phone's way out is mobile data (see LocalRoute).
     implementation("io.ktor:ktor-server-cio:3.6.2")
-    implementation("io.ktor:ktor-client-cio:3.6.2")
+    implementation("io.ktor:ktor-client-okhttp:3.6.2")
     // Draws this phone's QR code on the Devices tab.
     implementation("com.google.zxing:core:3.5.3")
     // The camera for scanning another device's QR code.

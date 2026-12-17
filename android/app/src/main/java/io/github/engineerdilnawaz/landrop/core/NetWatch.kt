@@ -30,12 +30,6 @@ class NetWatch(private val context: Context, private val scope: CoroutineScope) 
     private var last = read()
     private val _state = MutableStateFlow(last.first)
     val state: StateFlow<Net> = _state
-    private val _dataFirst = MutableStateFlow(dataFirst())
-    /**
-     * On a Wi-Fi with no internet (a hotspot whose phone has no data, say) while mobile data is on, Android sends
-     * everything over mobile data, the devices on that Wi-Fi included, so they can't be reached.
-     */
-    val dataFirst: StateFlow<Boolean> = _dataFirst
     private var settling: Job? = null
 
     private val callback = object : ConnectivityManager.NetworkCallback() {
@@ -58,7 +52,6 @@ class NetWatch(private val context: Context, private val scope: CoroutineScope) 
     private fun changed() {
         scope.launch {
             val now = read()
-            _dataFirst.value = dataFirst()
             val was = last
             last = now
             when {
@@ -116,16 +109,6 @@ class NetWatch(private val context: Context, private val scope: CoroutineScope) 
             else -> Net.None to null
         }
     }.getOrDefault(Net.Local to null)
-
-    /** The phone's way out is mobile data while it's on a Wi-Fi or wired network (not a hotspot it gives out, which is reached all the same). */
-    private fun dataFirst(): Boolean = runCatching {
-        val active = manager?.activeNetwork?.let { manager.getNetworkCapabilities(it) } ?: return false
-        if (!active.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)) return false
-        @Suppress("DEPRECATION")
-        manager.allNetworks.any { n ->
-            manager.getNetworkCapabilities(n)?.let { it.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) || it.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) } == true
-        }
-    }.getOrDefault(false)
 
     /** A hotspot this phone is giving out: its own access point's interface, with a local address. */
     private fun hotspot(): String? = NetworkInterface.getNetworkInterfaces()?.toList().orEmpty()
