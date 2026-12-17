@@ -15,6 +15,53 @@ export interface Feature {
  */
 export const RELEASES: { version: string; required?: boolean; features: Feature[] }[] = [
   {
+    version: "0.2.25",
+    features: [
+      {
+        title: "See which Wi-Fi's Lounge you're in",
+        on: "laptop",
+        description: "The Wi-Fi Lounge shows the Wi-Fi's name. On the computer running LANDrop, tap it to read the Lounge of a Wi-Fi you were on before.",
+        tryIt: "Open the Wi-Fi Lounge and tap the Wi-Fi's name.",
+      },
+      {
+        title: "A clearer Settings",
+        on: "android",
+        description: "Settings is one list in three groups, each row saying what's inside and how it's set. Clipboard settings has its own page.",
+        tryIt: "Open Settings.",
+      },
+      {
+        title: "Filter your clipboard",
+        on: "android",
+        description: "Narrow Clipboard by type, by who shared it and by when. Each pick applies at once, and Clear all undoes them.",
+        tryIt: "Open Clipboard and tap the filter beside search.",
+      },
+      {
+        title: "Groups show who's typing and who's read",
+        on: "android",
+        description: "A group says who is typing, and a message's info lists who has read it. Leaving a group keeps its chat, read only, until you delete it.",
+        tryIt: "Type in a group from another phone, or long-press your message and tap Info.",
+      },
+      {
+        title: "Cancel a message before it goes",
+        on: "android",
+        description: "A message still waiting to send can be cancelled, and it never arrives.",
+        tryIt: "Send while the other device is away, long-press the message and cancel it.",
+      },
+      {
+        title: "A keypad for joining with a link",
+        on: "android",
+        description: "Join with a link has its own keypad, with the colon, Delete and Paste for a copied link.",
+        tryIt: "Open Devices, tap the link icon and paste the link under another device's code.",
+      },
+      {
+        title: "Small things",
+        on: "android",
+        description: "Pull down in Devices to look again. Tap a profile picture to see it full screen, or a photo to hide the bars. On mobile data, Devices says so.",
+        tryIt: "Pull down on Devices.",
+      },
+    ],
+  },
+  {
     version: "0.2.24",
     features: [
       {
