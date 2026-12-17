@@ -505,7 +505,14 @@ private fun CameraScanner(lift: Float, paused: Boolean, onCode: (String, Bitmap?
     val owner = LocalLifecycleOwner.current
     val latest by rememberUpdatedState(onCode)
     val hold by rememberUpdatedState(paused)
-    val view = remember { PreviewView(context).apply { scaleType = PreviewView.ScaleType.FILL_CENTER } }
+    // Drawn as part of the page (a TextureView), not a separate surface behind it: the rounded box clips it like
+    // anything else, where some phones (Samsung on Android 17) showed a separate surface as a black square.
+    val view = remember {
+        PreviewView(context).apply {
+            scaleType = PreviewView.ScaleType.FILL_CENTER
+            implementationMode = PreviewView.ImplementationMode.COMPATIBLE
+        }
+    }
     // A soft grey shimmer until the camera's first picture is on screen.
     var streaming by remember { mutableStateOf(false) }
     var camera by remember { mutableStateOf<LifecycleCameraController?>(null) }
@@ -523,13 +530,16 @@ private fun CameraScanner(lift: Float, paused: Boolean, onCode: (String, Bitmap?
         controller.imageAnalysisBackpressureStrategy = ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST
         controller.setEnabledUseCases(CameraController.IMAGE_ANALYSIS)
         controller.setImageAnalysisAnalyzer(reader, object : ImageAnalysis.Analyzer {
-            // From the frame's own pixels to this view's, kept up to date by CameraX.
+            // From the camera sensor's coordinates to this view's, kept up to date by CameraX. It's the sensor's,
+            // not the frame's: a phone's sensor is far bigger than the 640x480 frame read here.
             @Volatile var toView: Matrix? = null
             override fun getTargetCoordinateSystem() = ImageAnalysis.COORDINATE_SYSTEM_VIEW_REFERENCED
             override fun updateTransform(matrix: Matrix?) { toView = matrix }
             override fun analyze(image: ImageProxy) {
                 image.use {
+                    // This view back to the sensor, then the sensor on to this frame's own pixels.
                     val toFrame = Matrix().takeIf { m -> !hold && toView?.invert(m) == true && view.width > 0 } ?: return
+                    toFrame.postConcat(image.imageInfo.sensorToBufferTransformMatrix)
                     val square = finderRect(view.width.toFloat(), view.height.toFloat(), lift)
                     val area = RectF(square.left, square.top, square.right, square.bottom).also(toFrame::mapRect)
                     val left = area.left.toInt().coerceIn(0, image.width - 1)
