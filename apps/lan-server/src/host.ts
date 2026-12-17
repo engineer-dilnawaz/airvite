@@ -159,6 +159,12 @@ export async function startHost({
 
   return {
     networkId: () => current,
+    /** Reads this Wi-Fi's name again, as after the user lets the system tell it. */
+    async readWifiName() {
+      if (current === NO_NETWORK) return;
+      const name = await readWifiName().catch(() => undefined);
+      await noteNetwork(join(dataDir, "networks", current), { gateway: network?.gateway, name });
+    },
     networkState: settler.state,
     async close() {
       clearInterval(timer);

@@ -53,7 +53,9 @@
         "LSUIElement": true,
         "NSMicrophoneUsageDescription": "LANDrop uses the microphone only while you record a voice message.",
         "NSLocalNetworkUsageDescription": "LANDrop shares files with the phones and computers on your Wi-Fi, and recognises which Wi-Fi you're on so each one keeps its own chat history.",
-        "NSBluetoothAlwaysUsageDescription": "LANDrop uses Bluetooth to find the devices you've paired with when they're nearby, even where the Wi-Fi hides them."
+        "NSBluetoothAlwaysUsageDescription": "LANDrop uses Bluetooth to find the devices you've paired with when they're nearby, even where the Wi-Fi hides them.",
+        "NSLocationUsageDescription": "macOS only tells apps the Wi-Fi's name with Location access. LANDrop uses it to show which Wi-Fi each Lounge is from, and never reads or keeps where you are.",
+        "NSLocationWhenInUseUsageDescription": "macOS only tells apps the Wi-Fi's name with Location access. LANDrop uses it to show which Wi-Fi each Lounge is from, and never reads or keeps where you are."
       },
       "icon": "assets/icon.png",
       "hardenedRuntime": false,
@@ -61,6 +63,10 @@
         {
           "from": "native/bin/landrop-bluetooth",
           "to": "bluetooth/landrop-bluetooth"
+        },
+        {
+          "from": "native/bin/landrop-wifi.node",
+          "to": "wifi/landrop-wifi.node"
         }
       ]
     },

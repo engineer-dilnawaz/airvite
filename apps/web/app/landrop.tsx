@@ -1650,6 +1650,8 @@ function LanDropPage() {
   const loungeOnHost = activeChat?.id === GROUP_CHAT_ID && state.isHost;
   const [wifis, setWifis] = useState<{ current: WifiNetwork; past: WifiNetwork[] }>();
   const [wifiSheet, setWifiSheet] = useState(false);
+  /** Bumped to read the list again: the sheet opening (after the app reads the name again) and a Wi-Fi joined. */
+  const [wifiNamed, setWifiNamed] = useState(0);
   /**
    * Another Wi-Fi's Lounge being shown, kept while this session lasts (another Wi-Fi drops it), like the phones' pick;
    * its messages once they've come.
@@ -1665,8 +1667,12 @@ function LanDropPage() {
     return () => {
       cancelled = true;
     };
-    // Read again each time the sheet opens, so a Wi-Fi left a moment ago is there.
-  }, [loungeOnHost, token, wifiSheet]);
+  }, [loungeOnHost, token, wifiNamed]);
+  // Joining another Wi-Fi: its name shows without waiting for the sheet to open.
+  useEffect(() => {
+    if (!loungeOnHost) return;
+    return window.landrop?.network?.onState((state) => state === "local" && setWifiNamed((n) => n + 1));
+  }, [loungeOnHost]);
   function pickWifi(wifi: WifiNetwork | undefined) {
     setWifiSheet(false);
     if (!wifi || !token) return setPastWifi(undefined);
@@ -2832,7 +2838,7 @@ function LanDropPage() {
           </Sheet>
         )}
         {wifiSheet && wifis && (
-          <WifiSheet current={wifis.current} past={wifis.past} pickedId={shownWifi?.wifi.id} onPick={pickWifi} onClose={() => setWifiSheet(false)} />
+          <WifiSheet current={wifis.current} past={wifis.past} pickedId={shownWifi?.wifi.id} onPick={pickWifi} onNamed={() => setWifiNamed((n) => n + 1)} onClose={() => setWifiSheet(false)} />
         )}
         {renamingLounge && (
           <RenameChatSheet

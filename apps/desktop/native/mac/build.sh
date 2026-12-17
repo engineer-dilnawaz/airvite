@@ -10,3 +10,9 @@ done
 lipo -create ../bin/landrop-bluetooth-arm64 ../bin/landrop-bluetooth-x86_64 -output ../bin/landrop-bluetooth
 rm ../bin/landrop-bluetooth-arm64 ../bin/landrop-bluetooth-x86_64
 codesign --force --sign - ../bin/landrop-bluetooth
+# The Wi-Fi name module LANDrop loads itself (Node-API, so it works with any Electron).
+NODE_INCLUDE="$(dirname "$(dirname "$(command -v node)")")/include/node"
+clang -O2 -fobjc-arc -bundle -undefined dynamic_lookup -arch arm64 -arch x86_64 -mmacosx-version-min=12.0 \
+  -I"$NODE_INCLUDE" -DNODE_GYP_MODULE_NAME=landrop_wifi wifi/wifi.m \
+  -framework Foundation -framework CoreLocation -framework CoreWLAN -o ../bin/landrop-wifi.node
+codesign --force --sign - ../bin/landrop-wifi.node

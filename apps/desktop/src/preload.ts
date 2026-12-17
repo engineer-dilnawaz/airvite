@@ -53,6 +53,11 @@ contextBridge.exposeInMainWorld("landrop", {
       return () => void ipcRenderer.removeListener("network:state", handler);
     },
   },
+  /** Whether macOS tells LANDrop the Wi-Fi's name, which needs Location access; `ask` shows its prompt. Macs only. */
+  wifi: {
+    location: (): Promise<string | undefined> => ipcRenderer.invoke("wifi:location"),
+    ask: (): Promise<string | undefined> => ipcRenderer.invoke("wifi:ask"),
+  },
   /** What this app keeps besides the chats: its clipboard history and cache, in bytes. The main process answers only the chat window. */
   storage: {
     get: (): Promise<{ clipboard: number; cache: number } | undefined> => ipcRenderer.invoke("storage:get"),

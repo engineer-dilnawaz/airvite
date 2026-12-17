@@ -17,6 +17,7 @@ import { devMode, readRemoteFile, readShared } from "./dev-mode";
 import { describeMessage, isNewer, releaseFrom, type Release } from "./notices";
 import { perfRecorder } from "./perf";
 import { sendFeedback, sendUsagePing, type UsagePing } from "./usage";
+import { windowsWifiReader, wifiReader } from "./wifi-name";
 import { canReplaceInPlace, checksumOf, downloadInstaller, fileSha256, installOnMac, installOnWindows, runningBundle } from "./updater";
 
 /**
@@ -33,6 +34,9 @@ const WEB_DIR = app.isPackaged ? join(process.resourcesPath, "web") : join(__dir
 const MAC = process.platform === "darwin";
 /** The Bluetooth helper built for this computer (native/): finds paired devices nearby where the Wi-Fi hides them. */
 const BLUETOOTH_HELPER = join(app.isPackaged ? join(process.resourcesPath, "bluetooth") : join(__dirname, "../native/bin"), MAC ? "landrop-bluetooth" : "landrop-bluetooth.exe");
+/** The Mac's Wi-Fi name module (native/mac/wifi): since macOS 15 only an app with Location access is told the name. */
+const WIFI_MODULE = join(app.isPackaged ? join(process.resourcesPath, "wifi") : join(__dirname, "../native/bin"), "landrop-wifi.node");
+const readWifi = MAC ? (existsSync(WIFI_MODULE) ? wifiReader(WIFI_MODULE) : undefined) : process.platform === "win32" ? windowsWifiReader() : undefined;
 // The Mac menu bar tints a template image to match; the Windows tray needs the full-colour icon.
 const ICON = MAC ? join(__dirname, "../assets/trayTemplate.png") : nativeImage.createFromPath(join(__dirname, "../assets/icon.png")).resize({ width: 32, height: 32 });
 const COMPUTER = MAC ? "Mac" : "computer";
@@ -233,6 +237,7 @@ async function start() {
       port: PORT,
       broadcast: true,
       ...(existsSync(BLUETOOTH_HELPER) && { bluetooth: (bluetooth = helperRadio(BLUETOOTH_HELPER)) }),
+      ...(readWifi && { readWifiName: async () => (await readWifi()).name }),
       extraResetFiles: ["settings.json", "clipboard.json", "perf.json"].map((file) => join(app.getPath("userData"), file)),
       onReset: () => {
         wiped = true;
@@ -392,6 +397,23 @@ async function start() {
   ipcDevMode(fromChat);
   // This computer's own network, for the pill at the top of its window: a window opened mid-change asks once.
   ipcMain.handle("network:get", (event) => (fromChat(event) ? server.networkState() : undefined));
+  // The Wi-Fi sheet explains why LANDrop asks for Location before asking; only it may ask, and only on a Mac.
+  ipcMain.handle("wifi:location", async (event) => {
+    if (!fromChat(event) || !readWifi) return undefined;
+    const { location } = await readWifi();
+    // Allowed in System Settings since: the name is read now, not only on the next network change.
+    if (location === "allowed") await server.readWifiName();
+    return location;
+  });
+  ipcMain.handle("wifi:ask", async (event) => {
+    if (!fromChat(event) || !readWifi) return undefined;
+    const { location } = await readWifi(true);
+    if (location === "allowed") await server.readWifiName();
+    // Said no before: macOS won't ask again, so its Location settings open instead.
+    else if (location === "denied" || location === "off")
+      void shell.openExternal(MAC ? "x-apple.systempreferences:com.apple.preference.security?Privacy_LocationServices" : "ms-settings:privacy-location");
+    return location;
+  });
   // Settings → Storage: what this app keeps besides the chats, which the host measures itself.
   ipcMain.handle("storage:get", async (event) => {
     if (!fromChat(event)) return undefined;

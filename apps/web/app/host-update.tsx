@@ -114,6 +114,11 @@ declare global {
         get(): Promise<HostNetwork | undefined>;
         onState(listener: (state: HostNetwork) => void): () => void;
       };
+      /** Whether macOS tells LANDrop the Wi-Fi's name (it needs Location access), and asking for it; Macs only, newer apps only. */
+      wifi?: {
+        location(): Promise<"allowed" | "denied" | "ask" | "off" | undefined>;
+        ask(): Promise<"allowed" | "denied" | "ask" | "off" | undefined>;
+      };
       /** Developer mode, in the host app's own window (see dev-mode.tsx); older apps don't have it. */
       dev?: {
         get(): Promise<DevState | undefined>;
