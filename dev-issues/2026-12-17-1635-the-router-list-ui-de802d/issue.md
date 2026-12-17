@@ -1,6 +1,6 @@
 # The router list Ui
 
-**Status:** to discuss  
+**Status:** fixed · next release (not out yet) (f10b94d)  
 17 Dec 2026, 4:35 PM · LANDrop 0.2.22 · samsung SM-S731B · Android 17
 
 - the horizontal ui of chips sucks
