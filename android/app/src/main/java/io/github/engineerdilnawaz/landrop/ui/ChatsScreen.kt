@@ -271,6 +271,12 @@ private fun ChatListRow(node: Node, row: ChatRow, here: Boolean, typing: Boolean
                     )
                     Spacer(Modifier.width(4.dp))
                 }
+                val lastAttach = last?.let { attachOf(it, { id -> java.io.File(id) }, null, false) }
+                val mark = if (typing || row.device?.unpaired == true || last == null) null else previewIcon(last, lastAttach)
+                if (mark != null) {
+                    Icon(mark, null, Modifier.size(15.dp), tint = colors.muted)
+                    Spacer(Modifier.width(4.dp))
+                }
                 Text(
                     when {
                         typing -> "typing…"
@@ -279,7 +285,7 @@ private fun ChatListRow(node: Node, row: ChatRow, here: Boolean, typing: Boolean
                         row.mine && row.last == null -> "Message yourself"
                         // In the Lounge anyone may have written: their name goes before their words, as on the laptops.
                         else -> last?.let {
-                            val words = previewOf(it, attachOf(it, { id -> java.io.File(id) }, null, false))
+                            val words = previewOf(it, lastAttach)
                             // In the chat with yourself everything is yours: no name goes before it.
                             if (row.many && !row.mine) "${whoSent(it.senderId, it.senderName)}: $words" else words
                         } ?: "No messages yet"

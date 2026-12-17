@@ -66,6 +66,9 @@ const ICONS: Record<string, string> = {
   trash: "Trash",
   user: "User",
   wifi: "Wifi",
+  video: "Video",
+  music: "Music",
+  deleted: "Forbidden2",
 };
 
 // Only these are ever shown active (solid).
