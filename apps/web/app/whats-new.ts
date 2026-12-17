@@ -15,6 +15,33 @@ export interface Feature {
  */
 export const RELEASES: { version: string; required?: boolean; features: Feature[] }[] = [
   {
+    version: "0.2.23",
+    features: [
+      {
+        title: "Clipboard entries open full screen",
+        description: "Tap an entry to see all of it, or the picture large, with Copy there. Pictures show whole in the list, and Share turns to Shared at once.",
+        tryIt: "Open Clipboard and tap an entry.",
+      },
+      {
+        title: "A new Storage page",
+        on: "android",
+        description: "See at a glance what's using space, chat by chat, and free it up with a tap.",
+        tryIt: "Open Settings → Storage.",
+      },
+      {
+        title: "Paste your recovery key",
+        on: "android",
+        description: "Unlocking a backup takes the key out of whatever you paste, even the whole message it was saved in, and clears it from the clipboard after. A recovery key is never kept in your clipboard history.",
+        tryIt: "Restore a locked backup and tap Paste recovery key.",
+      },
+      {
+        title: "Fixes",
+        description: "A Mac no longer shows \"LANDrop hit a problem\" when it changes network or joins a hotspot. Copying from Shared shows in Copied here. On the phone, the chat menu no longer has Close chat (the back arrow does the same).",
+        tryIt: "Join a hotspot from the Mac with LANDrop open.",
+      },
+    ],
+  },
+  {
     version: "0.2.22",
     features: [
       {
