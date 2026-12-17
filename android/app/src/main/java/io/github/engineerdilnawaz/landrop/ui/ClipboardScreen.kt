@@ -92,7 +92,6 @@ fun ClipboardScreen(node: Node, go: Go, modifier: Modifier) {
     /** A copied or shared clip open full screen, all of it. */
     var full by remember { mutableStateOf<Any?>(null) }
     var removing by remember { mutableStateOf<Copied?>(null) }
-    var settingsOpen by remember { mutableStateOf(false) }
     val settings = query(node, io.github.engineerdilnawaz.landrop.core.ClipboardSettings()) { node.store.clipboardSettings() }
 
     val q = search.trim().lowercase()
@@ -153,7 +152,7 @@ fun ClipboardScreen(node: Node, go: Go, modifier: Modifier) {
     Column(modifier.fillMaxSize().background(colors.panel)) {
         Header("Clipboard") {
             ViewToggle(grid) { wantGrid -> node.scope.launch { node.store.setSetting("clipboard_view", if (wantGrid) "grid" else "list") } }
-            IconButton(onClick = { settingsOpen = true }) { Icon(Ico.Settings, "Clipboard settings", tint = colors.foreground) }
+            IconButton(onClick = { go.settings("clipboard") }) { Icon(Ico.Settings, "Clipboard settings", tint = colors.foreground) }
         }
         // The tabs stay in place while the list scrolls under them; the search slides away on the way down and
         // comes back on any scroll up.
@@ -302,15 +301,6 @@ fun ClipboardScreen(node: Node, go: Go, modifier: Modifier) {
         is Clip -> ClipFull(if (mine(f)) "You shared" else "${names[f.deviceId] ?: "A paired device"} shared", f.text, imageOf(f), onCopy = { copyShared(f) }) { full = null }
     }
 
-    if (settingsOpen) ClipboardSettingsSheet(
-        settings, copiedList.orEmpty().size,
-        onChange = { next -> node.scope.launch(kotlinx.coroutines.Dispatchers.IO) { node.store.setClipboardSettings(next, io.github.engineerdilnawaz.landrop.core.copiedDir(context)) } },
-        onClear = {
-            settingsOpen = false
-            node.scope.launch(kotlinx.coroutines.Dispatchers.IO) { node.store.clearCopied(io.github.engineerdilnawaz.landrop.core.copiedDir(context)) }
-            toaster.show("Cleared")
-        },
-    ) { settingsOpen = false }
 
     removing?.let { c ->
         Sheet(onDismiss = { removing = null }, title = "Remove this from Copied?", subtitle = "It’s kept only on this phone, so it can’t be brought back. What you shared stays shared.") {
