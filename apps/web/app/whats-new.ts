@@ -15,6 +15,23 @@ export interface Feature {
  */
 export const RELEASES: { version: string; required?: boolean; features: Feature[] }[] = [
   {
+    version: "0.2.24",
+    features: [
+      {
+        title: "Told when an update is out",
+        on: "android",
+        description: "A quiet notification says when a new LANDrop is out, even with the app closed. Tap it to see what's new and update.",
+        tryIt: "Allow notifications and wait for the next release.",
+      },
+      {
+        title: "Long Wi-Fi names fit",
+        on: "android",
+        description: "A long network name in Devices goes over two lines, and one still too long has an arrow that shows all of it.",
+        tryIt: "Open Devices on a Wi-Fi with a long name.",
+      },
+    ],
+  },
+  {
     version: "0.2.23",
     features: [
       {
