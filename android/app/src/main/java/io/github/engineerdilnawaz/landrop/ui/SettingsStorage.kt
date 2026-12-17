@@ -40,6 +40,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.engineerdilnawaz.landrop.core.LOUNGE_CHAT_ID
 import io.github.engineerdilnawaz.landrop.core.LOUNGE_NAME
+import io.github.engineerdilnawaz.landrop.core.STORAGE_AGES
 import io.github.engineerdilnawaz.landrop.core.Node
 import io.github.engineerdilnawaz.landrop.core.StorageUse
 import io.github.engineerdilnawaz.landrop.core.StoredFile
@@ -55,7 +56,7 @@ private class Part(val label: String, val color: Color?, val icon: @Composable (
 
 private val PARTS: List<Part> = listOf(
     Part("Photos & videos", null, { Ico.Gallery }, StorageUse::photosVideos),
-    Part("Documents & other files", Color(0xFF6366F1), { Ico.Document }, StorageUse::documents),
+    Part("Documents & files", Color(0xFF6366F1), { Ico.Document }, StorageUse::documents),
     Part("Chats", Color(0xFFF59E0B), { Ico.Chats }, StorageUse::chats),
     Part("Clipboard", Color(0xFFEC4899), { Ico.Clipboard }, StorageUse::clipboard),
     Part("Profile photos", Color(0xFF14B8A6), { Ico.User }, StorageUse::profilePhotos),
@@ -78,6 +79,7 @@ fun StoragePage(node: Node, go: Go) {
     var use by remember { mutableStateOf<StorageUse?>(null) }
     var openChat by remember { mutableStateOf<String?>(null) }
     var ask by remember { mutableStateOf<StorageAsk?>(null) }
+    var pickingAge by remember { mutableStateOf(false) }
     LaunchedEffect(measured) { use = measureStorage(context, node.store) }
     val again = { measured++ }
 
@@ -118,20 +120,24 @@ fun StoragePage(node: Node, go: Go) {
         }
     }
 
+    // Two across, as small tiles: its icon and share on top, its size and name below.
     GroupLabel("What's using it")
-    Card {
-        PARTS.forEachIndexed { i, part ->
-            if (i > 0) InfoDivider()
-            val size = part.size(u)
-            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                TileIcon(part.icon(), part.color ?: colors.accentFill)
-                Spacer(Modifier.width(14.dp))
-                Column(Modifier.weight(1f)) {
-                    Text(part.label, fontSize = 15.sp, color = colors.foreground, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(if (size > 0 && u.total > 0) "${share(size, u.total)} of the total" else "Nothing yet", fontSize = 13.sp, color = colors.muted)
+    Column(Modifier.padding(horizontal = 16.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        for (row in PARTS.chunked(2)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                for (part in row) {
+                    val size = part.size(u)
+                    Column(Modifier.weight(1f).clip(Squircle(20.dp)).background(colors.bar).padding(14.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            TileIcon(part.icon(), part.color ?: colors.accentFill)
+                            Spacer(Modifier.weight(1f))
+                            Text(if (size > 0 && u.total > 0) share(size, u.total) else "Nothing yet", fontSize = 13.sp, color = colors.muted)
+                        }
+                        Spacer(Modifier.height(10.dp))
+                        Text(bytes(size), fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = if (size > 0) colors.foreground else colors.muted)
+                        Text(part.label, fontSize = 13.5.sp, color = colors.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
                 }
-                Spacer(Modifier.width(12.dp))
-                Text(bytes(size), fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = if (size > 0) colors.foreground else colors.muted)
             }
         }
     }
@@ -157,22 +163,33 @@ fun StoragePage(node: Node, go: Go) {
             again()
         }
     }
-    for ((days, files, size) in u.olderThan) {
-        FreeCard(
-            Ico.Trash, Color(0xFFDC2626),
-            "Delete files older than $days days",
-            if (files == 0) "None that old" else "${if (files == 1) "1 file" else "$files files"}, from this phone",
-            size, enabled = files > 0,
-        ) {
-            ask = StorageAsk(
-                "Delete ${if (files == 1) "1 file" else "$files files"} (${bytes(size)}) from this phone?",
-                "Every file sent more than $days days ago is removed from this phone. The messages stay and say the file was removed. The laptops in your chats keep their copies.",
-                "Delete",
-            ) { freed(withContext(Dispatchers.IO) { node.store.removeFiles(node.store.storedOlderThan(days)) }) }
-        }
-    }
+    // One card for old files: it opens a sheet to pick how old, each age with what it would free.
+    val oldest = u.olderThan.maxByOrNull { it.third }
+    FreeCard(
+        Ico.Trash, Color(0xFFDC2626), "Delete old files",
+        if (oldest == null || oldest.second == 0) "None older than ${STORAGE_AGES.first()} days" else "Pick how old: ${STORAGE_AGES.dropLast(1).joinToString(", ")} or ${STORAGE_AGES.last()} days",
+        oldest?.third ?: 0L, enabled = (oldest?.second ?: 0) > 0, opens = true,
+    ) { pickingAge = true }
     FreeCard(Ico.Clipboard, Color(0xFFEC4899), "Clipboard history", "Clear it in Clipboard settings", u.clipboard, opens = true) { go.back(); go.tab(Tab.Clipboard) }
     Spacer(Modifier.height(12.dp))
+
+    if (pickingAge) {
+        Sheet({ pickingAge = false }, "Delete old files", "From this phone only. The messages stay and say the file was removed.") {
+            for ((days, files, size) in u.olderThan) {
+                SheetItem(
+                    "Older than $days days", Ico.Trash, danger = files > 0, enabled = files > 0,
+                    hint = if (files == 0) "None that old" else "${if (files == 1) "1 file" else "$files files"} · frees ${bytes(size)}",
+                ) {
+                    pickingAge = false
+                    ask = StorageAsk(
+                        "Delete ${if (files == 1) "1 file" else "$files files"} (${bytes(size)}) from this phone?",
+                        "Every file sent more than $days days ago is removed from this phone. The messages stay and say the file was removed. The laptops in your chats keep their copies.",
+                        "Delete",
+                    ) { freed(withContext(Dispatchers.IO) { node.store.removeFiles(node.store.storedOlderThan(days)) }) }
+                }
+            }
+        }
+    }
 
     ask?.let { a ->
         var busy by remember(a) { mutableStateOf(false) }
