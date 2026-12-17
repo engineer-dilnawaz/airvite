@@ -304,9 +304,9 @@ function LanDropSection({
           const phone = d.kind === "phone" && !onPair;
           const chat = phone && id ? chats.find((c) => c.deviceIds.includes(id)) : undefined;
           const status = phone && !chat ? "Pair it with this laptop to talk here" : !isPaired ? (pairedDevice ? "Unpaired" : "Available") : online ? "Paired · online" : connecting ? "Paired · connecting…" : "Paired · offline";
-          return (
-            <li key={d.address + url} className="flex h-[68px] items-center gap-3.5 rounded-2xl px-3">
-              {/* It runs LANDrop, so it has a face: the same one its chat shows. The plain icon is for what doesn't. */}
+          // It runs LANDrop, so it has a face: the same one its chat shows. The plain icon is for what doesn't.
+          const face = (
+            <>
               {id ? (
                 <ChatAvatar chat={{ id: pairChatId(id), title: name, kind: "private", online, connecting, offline: !online && !connecting }} />
               ) : (
@@ -318,6 +318,21 @@ function LanDropSection({
                 <p className="truncate text-[15.5px] font-medium">{name}</p>
                 <p className="truncate text-[13.5px] text-muted">{status}</p>
               </div>
+            </>
+          );
+          return (
+            <li
+              key={d.address + url}
+              className={`flex h-[68px] items-center gap-3.5 rounded-2xl px-3 transition-colors ${isPaired && id ? "hover:bg-hover active:bg-field" : ""}`}
+            >
+              {/* A paired device's row opens its chat; Unpair stays its own button. */}
+              {isPaired && id ? (
+                <button onClick={() => onPick(pairChatId(id))} aria-label={`Message ${name}`} className="flex h-full min-w-0 flex-1 items-center gap-3.5 text-left">
+                  {face}
+                </button>
+              ) : (
+                face
+              )}
               {isPaired && onUnpair && (
                 <button
                   onClick={() => onUnpair(pairedDevice)}
