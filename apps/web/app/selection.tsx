@@ -121,6 +121,8 @@ export function ConfirmUnshareSheet({ onConfirm, onClose }: { onConfirm: () => v
   );
 }
 
+const SOFT_DANGER = "rounded-lg bg-danger/12 px-5 py-2.5 text-[14px] font-medium text-danger transition-all active:scale-[0.97]";
+
 /**
  * Deleting picked messages, as WhatsApp asks: for everyone (your own, sent within DELETE_FOR_EVERYONE_MS) or for you
  * alone. The chat with yourself (`self`) is on this device only, so there it's a plain delete.
@@ -152,15 +154,13 @@ export function ConfirmRemoveSheet({
           This can&apos;t be undone.
         </p>
       </div>
+      {/* No Cancel: Esc or a click outside closes it. A soft red, not a solid one; 12% keeps the words over 4.5:1. */}
       <div className="flex flex-wrap justify-end gap-2 px-4 pt-2">
-        <button onClick={onClose} className={TEXT_BUTTON} autoFocus>
-          Cancel
-        </button>
-        <button onClick={onForMe} className={onForEveryone ? `${TEXT_BUTTON} !text-danger` : `${FILLED_BUTTON} !bg-danger !text-panel`}>
+        <button onClick={onForMe} className={SOFT_DANGER}>
           {self ? "Delete" : "Delete for me"}
         </button>
         {onForEveryone && (
-          <button onClick={onForEveryone} className={`${FILLED_BUTTON} !bg-danger !text-panel`}>
+          <button onClick={onForEveryone} className={SOFT_DANGER}>
             Delete for everyone
           </button>
         )}
