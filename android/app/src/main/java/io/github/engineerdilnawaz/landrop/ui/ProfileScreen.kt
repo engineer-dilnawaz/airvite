@@ -79,7 +79,9 @@ fun ProfileScreen(node: Node, go: Go) {
         Header("Profile", back = { go.back() })
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).navigationBarsPadding()) {
             Column(Modifier.fillMaxWidth().padding(top = 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                SelfAvatar(node, 128.dp)
+                var full by remember { mutableStateOf(false) }
+                SelfAvatar(node, 128.dp, Modifier.clip(CircleShape).clickable { full = true })
+                if (full) FullAvatar({ full = false }) { SelfAvatar(node, it) }
                 Spacer(Modifier.height(16.dp))
                 Text(
                     name, Modifier.padding(horizontal = 24.dp), fontSize = 26.sp, fontWeight = FontWeight.Bold, color = colors.foreground,
@@ -259,8 +261,10 @@ fun EditProfileScreen(node: Node, go: Go) {
         // The keyboard covers the Save button rather than lifting it; the form alone makes room, so the name field can
         // still scroll clear of the keyboard.
         Column(Modifier.fillMaxSize().imePadding().verticalScroll(rememberScrollState())) {
+            var full by remember { mutableStateOf(false) }
             Box(Modifier.align(Alignment.CenterHorizontally).padding(top = 12.dp)) {
-                Box(Modifier.clip(CircleShape).clickable { pickPhoto() }) { FacePreview(node, face, draft, 128) }
+                Box(Modifier.clip(CircleShape).clickable { full = true }) { FacePreview(node, face, draft, 128) }
+                if (full) FullAvatar({ full = false }) { FacePreview(node, face, draft, it.value.toInt()) }
                 Box(
                     Modifier.align(Alignment.BottomEnd).offset(2.dp, 2.dp).size(44.dp).clip(CircleShape).background(colors.panel).padding(3.dp)
                         .clip(CircleShape).background(colors.accentFill).clickable { pickPhoto() },

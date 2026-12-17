@@ -125,7 +125,14 @@ fun ChatFilesScreen(node: Node, chatId: String, go: Go) {
             Spacer(Modifier.statusBarsPadding().height(64.dp))
             // You, them: the face, the name, whether they're here.
             Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                if (mine) SelfAvatar(node, 112.dp) else if (inGroup) GroupIconArt(group?.icon, Modifier.size(112.dp)) else OnlineAvatar(name, device?.face ?: deviceId, deviceId, here && !unpaired, 112.dp)
+                var full by remember { mutableStateOf(false) }
+                // Not clipped round: the online dot sits on its edge.
+                Box(Modifier.clickable(interactionSource = null, indication = null) { full = true }) {
+                    if (mine) SelfAvatar(node, 112.dp) else if (inGroup) GroupIconArt(group?.icon, Modifier.size(112.dp)) else OnlineAvatar(name, device?.face ?: deviceId, deviceId, here && !unpaired, 112.dp)
+                }
+                if (full) FullAvatar({ full = false }) { size ->
+                    if (mine) SelfAvatar(node, size) else if (inGroup) GroupIconArt(group?.icon, Modifier.size(size)) else Avatar(name, device?.face ?: deviceId, size, deviceId = deviceId)
+                }
                 Spacer(Modifier.height(16.dp))
                 Text(name, fontSize = 24.sp, fontWeight = FontWeight.Bold, color = colors.foreground, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 Spacer(Modifier.height(6.dp))
