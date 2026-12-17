@@ -136,9 +136,9 @@ fun ChatsScreen(node: Node, incoming: List<PairView>, go: Go, modifier: Modifier
         .filter {
             when (filter) {
                 ChatFilter.Unread -> it.unread > 0
-                // The Lounge is everyone on the Wi-Fi, so it's the one chat that isn't private.
-                ChatFilter.Private -> !it.many
-                ChatFilter.Groups -> it.many
+                // The Lounge and groups aren't private; the chat with yourself is, and is no group.
+                ChatFilter.Private -> !it.many || it.mine
+                ChatFilter.Groups -> it.many && !it.mine
                 else -> true
             }
         }
