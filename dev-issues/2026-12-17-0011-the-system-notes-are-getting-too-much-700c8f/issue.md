@@ -1,6 +1,6 @@
 # the system notes are getting too much
 
-**Status:** to discuss  
+**Status:** partly fixed · next release (not out yet) (0828315)  
 17 Dec 2026, 12:11 AM · LANDrop 0.2.22 · samsung SM-S731B · Android 17
 
 - we need to rethink about these notes like actual msg are less at this case and screen is full with notes like Samsung request history and it would go on if user spam this feature

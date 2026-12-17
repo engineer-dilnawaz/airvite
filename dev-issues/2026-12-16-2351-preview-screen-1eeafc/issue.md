@@ -1,6 +1,6 @@
 # preview screen
 
-**Status:** to discuss  
+**Status:** fixed · next release (not out yet) (4238758)  
 16 Dec 2026, 11:51 PM · LANDrop 0.0.0 · Google sdk_gphone64_arm64 · Android 17
 
 - this screen is not theme aware mode is active but headers are dark

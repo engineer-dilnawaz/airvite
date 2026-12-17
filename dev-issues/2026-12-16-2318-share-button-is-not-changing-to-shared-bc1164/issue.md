@@ -1,6 +1,6 @@
 # Share button is not changing to shared
 
-**Status:** to discuss  
+**Status:** fixed · next release (not out yet) (cd53bed)  
 Dec 16, 2026, 11:18 PM · LANDrop 0.2.22 · Dilnawaz’s Mac · Mac Mac16,8 · macOS 27.2.1 (Apple silicon)
 
 - Clicked and item is shared but not changing state

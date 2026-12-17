@@ -1,6 +1,6 @@
 # What's using it
 
-**Status:** to discuss  
+**Status:** fixed · next release (not out yet) (7504f4d)  
 16 Dec 2026, 11:44 PM · LANDrop 0.0.0 · Google sdk_gphone64_arm64 · Android 17
 
 - Cant we improve the list to use space more nicely

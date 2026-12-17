@@ -1,6 +1,6 @@
 # In this answer button
 
-**Status:** to discuss  
+**Status:** fixed · next release (not out yet) (2181de4)  
 Dec 17, 2026, 12:06 AM · LANDrop 0.2.22 · Dilnawaz’s Mac · Mac Mac16,8 · macOS 27.2.1 (Apple silicon)
 
 - Answer button for notification show the pop up for the details instead of showing pop to approve or decline make sure the button does what it says

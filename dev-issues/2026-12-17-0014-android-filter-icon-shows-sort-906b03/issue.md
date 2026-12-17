@@ -1,6 +1,6 @@
 # android filter icon shows sort
 
-**Status:** to discuss  
+**Status:** fixed · next release (not out yet) (4238758)  
 17 Dec 2026, 12:14 AM · LANDrop 0.2.22 · samsung SM-S731B · Android 17
 
 - remove that and not needed here

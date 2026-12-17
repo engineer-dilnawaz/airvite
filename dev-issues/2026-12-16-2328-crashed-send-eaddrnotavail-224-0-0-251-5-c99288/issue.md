@@ -1,6 +1,6 @@
 # Crashed: send EADDRNOTAVAIL 224.0.0.251:5353
 
-**Status:** to discuss  
+**Status:** fixed · next release (not out yet) (6bcb9e4)  
 Dec 16, 2026, 11:28 PM · LANDrop 0.2.22 · Dilnawaz’s Mac · Mac Mac16,8 · macOS 27.2.1 (Apple silicon)
 
 - Written down by Developer mode (crashed)

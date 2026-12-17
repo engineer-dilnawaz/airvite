@@ -1,1 +1,1 @@
-{"id":"e7c948af-116a-4505-8640-ec4f47486f67","title":"system notes and hi emoji","points":["ui is messed up here"],"shots":1,"at":1797448183141,"device":"samsung SM-S731B","android":"17","version":"0.2.22"}
+{"id": "e7c948af-116a-4505-8640-ec4f47486f67", "title": "system notes and hi emoji", "points": ["ui is messed up here"], "shots": 1, "at": 1797448183141, "device": "samsung SM-S731B", "android": "17", "version": "0.2.22", "status": "fixed", "fixedIn": "next release (not out yet)", "commits": "0828315", "fixNote": "No messages yet no longer covers the notes."}

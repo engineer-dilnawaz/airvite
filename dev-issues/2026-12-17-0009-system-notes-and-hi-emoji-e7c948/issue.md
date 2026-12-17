@@ -1,6 +1,6 @@
 # system notes and hi emoji
 
-**Status:** to discuss  
+**Status:** fixed · next release (not out yet) (0828315)  
 17 Dec 2026, 12:09 AM · LANDrop 0.2.22 · samsung SM-S731B · Android 17
 
 - ui is messed up here

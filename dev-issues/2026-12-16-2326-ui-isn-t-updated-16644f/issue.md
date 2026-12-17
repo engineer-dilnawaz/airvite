@@ -1,6 +1,6 @@
 # UI isn't updated
 
-**Status:** to discuss  
+**Status:** fixed · next release (not out yet) (0d6612c 7504f4d)  
 16 Dec 2026, 11:26 PM · LANDrop 0.2.22 · samsung SM-S731B · Android 17
 
 - the ui for this screen ain't updated reported last time too

@@ -1,6 +1,6 @@
 # this feature issue
 
-**Status:** to discuss  
+**Status:** fixed · next release (not out yet) (fbedada)  
 16 Dec 2026, 11:25 PM · LANDrop 0.2.22 · samsung SM-S731B · Android 17
 
 - when I clicked save and share then I got this
