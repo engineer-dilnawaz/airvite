@@ -35,8 +35,32 @@ export const RELEASES: { version: string; required?: boolean; features: Feature[
         tryIt: "Restore a locked backup and tap Paste recovery key.",
       },
       {
+        title: "Answer history requests in the chat",
+        on: "laptop",
+        description: "A request for your chat history shows at the top of that chat, and its notification has Allow and Decline right on it. Tap a paired device in Devices to open its chat.",
+        tryIt: "Ask for history from a paired phone.",
+      },
+      {
+        title: "A clearer Diagnostics page",
+        on: "laptop",
+        description: "Wi-Fi and Bluetooth at a glance, then a card per device. Tap one to see its addresses and when each last worked.",
+        tryIt: "Open Settings → Diagnostics.",
+      },
+      {
+        title: "Save and share your code",
+        on: "android",
+        description: "Save your QR code to the Gallery or share it as a picture. A code picked from the Gallery says what it found.",
+        tryIt: "Open Connect → My code.",
+      },
+      {
+        title: "Tidier chats",
+        on: "android",
+        description: "Runs of notes fold into one line you can tap open, and No messages yet no longer covers them. The photo viewer follows light and dark mode.",
+        tryIt: "Open a chat with several notes in a row.",
+      },
+      {
         title: "Fixes",
-        description: "A Mac no longer shows \"LANDrop hit a problem\" when it changes network or joins a hotspot. Copying from Shared shows in Copied here. On the phone, the chat menu no longer has Close chat (the back arrow does the same). The phone's QR scanner shows the camera and reads codes again on phones where it stayed black. A group says plainly when a member, such as a laptop, can't join groups yet.",
+        description: "A Mac no longer shows \"LANDrop hit a problem\" when it changes network or joins a hotspot. Copying from Shared shows in Copied here. On the phone, the chat menu no longer has Close chat (the back arrow does the same). The phone's QR scanner shows the camera and reads codes again on phones where it stayed black. A group says plainly when a member, such as a laptop, can't join groups yet. Saving several files on a laptop no longer asks about a zip. On the phone, backup stays on after a restore, Storage frees old files from one card, the album filter applies on tap, and a banner says when mobile data on a Wi-Fi without internet keeps devices from being reached. An Android phone's browser is sent to the Android app.",
         tryIt: "Join a hotspot from the Mac with LANDrop open.",
       },
     ],
