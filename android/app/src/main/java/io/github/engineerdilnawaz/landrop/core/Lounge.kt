@@ -412,7 +412,10 @@ class Lounge(
      */
     private val following = mutableMapOf<String, Pair<String, Job>>()
 
-    private val started = System.currentTimeMillis()
+    /** Until when those heard are only found, not arriving: just after starting, or after moving to another network. */
+    private var settling = System.currentTimeMillis() + JOINED_SETTLE_MS
+    /** On another network now: the LANDrops found there over the next few seconds were already there. */
+    fun networkChanged() { settling = System.currentTimeMillis() + JOINED_SETTLE_MS }
     /** When each LANDrop was last heard here: still here now, or when it went. */
     private val heardAt = mutableMapOf<String, Long>()
     private var heardNow = emptySet<String>()
@@ -428,7 +431,7 @@ class Lounge(
         for ((id, seen) in heard) {
             if (id == self || id in heardNow) continue
             val last = heardAt[id]
-            if (at - started >= JOINED_SETTLE_MS && (last == null || at - last > JOINED_AGAIN_AFTER_MS)) _joined.tryEmit(seen)
+            if (at >= settling && (last == null || at - last > JOINED_AGAIN_AFTER_MS)) _joined.tryEmit(seen)
         }
         for (id in heard.keys) heardAt[id] = at
         heardNow = heard.keys.toSet()

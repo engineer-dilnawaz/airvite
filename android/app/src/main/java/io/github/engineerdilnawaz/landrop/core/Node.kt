@@ -261,6 +261,8 @@ class Node(private val context: Context, private val notify: Notifier) {
                 val network = network()
                 val moved = network != on
                 if (moved || (before == NetWatch.Net.Local && now != NetWatch.Net.Local)) peers.networkChanged()
+                // Onto a network, or another: whoever's found there in the next few seconds was already there, not joining.
+                if (moved || now != before) lounge.networkChanged()
                 on = network
                 if (now == NetWatch.Net.Local && (before != NetWatch.Net.Local || moved)) {
                     // Asked who's here afresh: a device the router gave a new address is found without waiting.
