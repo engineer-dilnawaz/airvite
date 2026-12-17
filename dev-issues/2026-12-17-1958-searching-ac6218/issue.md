@@ -1,6 +1,6 @@
 # Searching
 
-**Status:** to discuss  
+**Status:** fixed (next release)  
 17 Dec 2026, 7:58 PM · LANDrop 0.2.24 · samsung SM-S731B · Android 17
 
 - make sure the Search field which searches out content
