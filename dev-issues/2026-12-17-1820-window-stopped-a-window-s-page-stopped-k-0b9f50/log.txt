@@ -1,0 +1,19 @@
+2026-12-17T13:15:22.194Z Developer mode on: LANDrop 0.2.24 on Mac Mac16,8, macOS 27.2.1 (Apple silicon)
+2026-12-17T13:15:46.698Z issue written: Laptop Wifi Router
+2026-12-17T13:20:47.529Z Crashed: Error: GPU stopped: killed (exit code 15)
+at EventEmitter.<anonymous> (/Users/dilnawazkhan/Desktop/MyPersonal/landdrop/apps/desktop/release/mac-arm64/LANDrop.app/Contents/Resources/app.asar/dist/main.cjs:797:563)
+at EventEmitter.emit (node:events:514:28)
+2026-12-17T13:20:47.672Z error (node:80432) electron: Error sending from webContents: Render frame was disposed before WebFrameMain could be accessed
+(Use `LANDrop --trace-warnings ...` to show where the warning was created)
+2026-12-17T13:20:47.732Z Crashed: Error: Network Service stopped: killed (exit code 15)
+at EventEmitter.<anonymous> (/Users/dilnawazkhan/Desktop/MyPersonal/landdrop/apps/desktop/release/mac-arm64/LANDrop.app/Contents/Resources/app.asar/dist/main.cjs:797:563)
+at EventEmitter.emit (node:events:514:28)
+2026-12-17T13:20:47.747Z error (node:80432) electron: Error sending from webContents: Render frame was disposed before WebFrameMain could be accessed
+2026-12-17T13:20:47.749Z Window stopped: Error: A window's page stopped: killed (exit code 15)
+at EventEmitter.<anonymous> (/Users/dilnawazkhan/Desktop/MyPersonal/landdrop/apps/desktop/release/mac-arm64/LANDrop.app/Contents/Resources/app.asar/dist/main.cjs:797:275)
+at EventEmitter.emit (node:events:514:28)
+
+--- window stopped ---
+Error: A window's page stopped: killed (exit code 15)
+at EventEmitter.<anonymous> (/Users/dilnawazkhan/Desktop/MyPersonal/landdrop/apps/desktop/release/mac-arm64/LANDrop.app/Contents/Resources/app.asar/dist/main.cjs:797:275)
+at EventEmitter.emit (node:events:514:28)
