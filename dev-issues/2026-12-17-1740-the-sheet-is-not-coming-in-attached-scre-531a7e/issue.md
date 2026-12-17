@@ -1,6 +1,6 @@
 # the sheet is not coming in attached screenshot for new issue
 
-**Status:** to discuss  
+**Status:** fixed (next release)  
 17 Dec 2026, 5:40 PM · LANDrop 0.2.23 · samsung SM-S731B · Android 17
 
 - fix this globally
