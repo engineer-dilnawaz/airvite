@@ -742,12 +742,15 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 14
         readableDatabase.rawQuery("SELECT seq, event, message_id FROM outbox WHERE device_id = ? ORDER BY seq LIMIT 1", arrayOf(deviceId))
             .use { if (it.moveToFirst()) Outgoing(it.getLong(0), wire.decodeFromString(it.getString(1)), it.getString(2)) else null }
 
-    /** It was heard: off the outbox, and its message shows as delivered once every device it went to has it (a group's). */
-    fun done(item: Outgoing) {
+    /**
+     * It was heard: off the outbox, and its message shows as delivered once every device it went to has it (a group's).
+     * Not [heard] (refused, and no one else has it), it's off the outbox without counting as delivered.
+     */
+    fun done(item: Outgoing, heard: Boolean = true) {
         writableDatabase.delete("outbox", "seq = ?", arrayOf(item.seq.toString()))
         val stillGoing = item.messageId != null &&
             readableDatabase.rawQuery("SELECT 1 FROM outbox WHERE message_id = ? LIMIT 1", arrayOf(item.messageId)).use { it.moveToFirst() }
-        if (item.messageId != null && !stillGoing) {
+        if (item.messageId != null && !stillGoing && heard) {
             writableDatabase.update("messages", ContentValues().apply { put("delivered", 1) }, "id = ?", arrayOf(item.messageId))
             changed()
         }

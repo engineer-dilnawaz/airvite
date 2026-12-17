@@ -113,12 +113,16 @@ class Paired(
                 if (status !in 200..299 && status != 400) return onUnreachable(id)
                 // A laptop, or a phone on an older LANDrop, refuses a group's news: noted, so the group can say it can't join.
                 if (next.event.aboutGroups) canDoGroups(id, status != 400)
+                // One that refused a group's message doesn't have it, so it isn't delivered on its word: only once a
+                // member that can join has it (and none, as with only a laptop in the group, leaves one tick).
+                val heard = status != 400 || !next.event.aboutGroups ||
+                    (next.event as? PeerEvent.GroupMessage)?.let { e -> audience(e.message.chatId).any { !cantDoGroups(it.id) } } == true
                 // Only the device itself can sign for what it got. Without that, whoever answered isn't it (once it has
                 // signed before; one that never has is on an older LANDrop), and the news waits for the real one.
                 val signedFor = PairCrypto.receiptValid(keyFor(device), headers.getValue("x-landrop-nonce"), receipt)
                 if (!signedFor && (store.proves(id) || receipt != null)) return onUnreachable(id)
                 if (signedFor && !store.proves(id)) store.markProves(id)
-                store.done(next)
+                store.done(next, heard)
                 if (!reported) onReached(id, url).also { reported = true }
             }
         } catch (e: Exception) {
