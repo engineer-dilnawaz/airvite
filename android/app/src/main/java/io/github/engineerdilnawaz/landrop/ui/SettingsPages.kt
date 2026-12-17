@@ -80,7 +80,8 @@ fun SettingsPage(node: Node, page: String, go: Go) {
         Header(title, back = { go.back() })
         // Appearance keeps its chat preview in sight while the choices under it scroll.
         if (page == "appearance") AppearancePreview()
-        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).navigationBarsPadding().imePadding()) {
+        // The keyboard shortens the page itself, so a field being typed in scrolls up clear of it.
+        Column(Modifier.fillMaxSize().imePadding().verticalScroll(rememberScrollState()).navigationBarsPadding()) {
             when (page) {
                 "appearance" -> AppearancePage(node)
                 "chats" -> ChatsSettingsPage(node)
