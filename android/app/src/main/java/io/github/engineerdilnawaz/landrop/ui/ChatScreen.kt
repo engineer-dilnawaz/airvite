@@ -735,7 +735,7 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
                 // being tried now. Scanning its code finds it, and it finds this phone from there.
                 val lost = offline[deviceId]?.let { !it.connecting && it.why == io.github.engineerdilnawaz.landrop.core.AwayReason.Elsewhere } == true
                 if (!many && !relayed && !unpaired && lost) {
-                    add(Notice(key = "scan", icon = Ico.Scan, title = "Is $name on this Wi-Fi?", body = "Scan its code to connect") { calm(); go.connect() })
+                    add(Notice(key = "scan", icon = Ico.Scan, title = "Is $name on this Wi-Fi?", body = "Scan its code to connect") { calm(); go.connect(scan = true) })
                 }
                 if (theyAsk != null) {
                     add(Notice(key = "asks", icon = Ico.History, title = "$name asks for your history", body = "Tap to allow or decline") { calm(); answering = true })

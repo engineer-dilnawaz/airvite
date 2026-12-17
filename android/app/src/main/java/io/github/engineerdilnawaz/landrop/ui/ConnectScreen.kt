@@ -129,9 +129,9 @@ import kotlinx.coroutines.withContext
  * they're already paired).
  */
 @Composable
-fun ConnectScreen(node: Node, go: Go) {
+fun ConnectScreen(node: Node, go: Go, start: String = "code") {
     val toaster = LocalToaster.current
-    var part by rememberSaveable { mutableStateOf("code") }
+    var part by rememberSaveable { mutableStateOf(start) }
 
     fun found(id: String) {
         go.back()

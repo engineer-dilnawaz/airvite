@@ -96,7 +96,8 @@ class Go(private val nav: NavHostController, private val setTab: (Tab) -> Unit) 
     fun chat(chatId: String) = nav.navigate("chat/$chatId") { launchSingleTop = true }
     fun files(chatId: String) = nav.navigate("files/$chatId") { launchSingleTop = true }
     fun notifications() = nav.navigate("notifications") { launchSingleTop = true }
-    fun connect() = nav.navigate("connect") { launchSingleTop = true }
+    /** Connecting by QR code; `scan` opens straight on the camera, for when it's the other device's code to read. */
+    fun connect(scan: Boolean = false) = nav.navigate(if (scan) "connect/scan" else "connect") { launchSingleTop = true }
     fun newGroup() = nav.navigate("group/new") { launchSingleTop = true }
     fun profile() = nav.navigate("profile") { launchSingleTop = true }
     fun editProfile() = nav.navigate("profile/edit") { launchSingleTop = true }
@@ -228,6 +229,7 @@ fun App(app: LanDropApp, route: MutableState<String?>, shared: MutableState<Shar
                     }
                 }
                 composable("connect") { ConnectScreen(node, go) }
+                composable("connect/scan") { ConnectScreen(node, go, start = "scan") }
                 composable("group/new") {
                     val devices = query(node, emptyList()) { node.store.paired().filter { !it.unpaired } }
                     val heard by node.peers.here.collectAsStateWithLifecycle()
