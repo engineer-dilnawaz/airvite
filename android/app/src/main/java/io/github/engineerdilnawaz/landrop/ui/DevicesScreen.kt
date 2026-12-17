@@ -44,6 +44,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import android.Manifest
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -477,12 +478,11 @@ private val addressPattern = Regex("^(https?://)?([a-zA-Z0-9-]+(\\.[a-zA-Z0-9-]+
 /** Join a LANDrop by its link or address, for a Wi-Fi where devices can't find each other by themselves. */
 @Composable
 private fun JoinSheet(node: Node, close: () -> Unit) {
-    // Kept with its cursor, so the : button can leave the cursor after it.
-    var field by remember { mutableStateOf(androidx.compose.ui.text.input.TextFieldValue("")) }
-    val address = field.text
+    var address by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
+    val context = androidx.compose.ui.platform.LocalContext.current
 
     fun join() {
         val typed = address.trim()
@@ -499,42 +499,80 @@ private fun JoinSheet(node: Node, close: () -> Unit) {
             else error = "No LANDrop answered there. Check the address, that LANDrop is open on that device, and that both are on the same Wi-Fi."
         }
     }
+    fun type(key: String) { if (!busy && address.length < 64) { address += key; error = null } }
+    fun paste() {
+        val clip = runCatching {
+            context.getSystemService(android.content.ClipboardManager::class.java)?.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString()
+        }.getOrNull()?.trim()?.removePrefix("http://")?.take(64)
+        // Only an address goes in; anything else copied is left out, and said so.
+        if (clip.isNullOrEmpty()) error = "Nothing to paste. Copy the link under the other device’s QR code first."
+        else if (!addressPattern.matches(clip) || clip.startsWith("https://")) error = "What’s copied isn’t a LANDrop link. Copy the link under the other device’s QR code."
+        else { address = clip; error = null }
+    }
 
     Sheet(onDismiss = close, title = "Join with a link", subtitle = "On the other device, open LANDrop’s QR code and copy the link under it, or read out the address.") {
+        // LANDrop's own keypad types here, so the field takes no phone keyboard: just what it shows, and where the next key goes.
+        val blink = rememberInfiniteTransition(label = "caret").animateFloat(1f, 0f, infiniteRepeatable(tween(530, easing = LinearEasing), RepeatMode.Reverse), label = "caret")
         Row(
-            Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 8.dp).height(48.dp).clip(Squircle(16.dp)).background(colors.field).padding(horizontal = 14.dp),
+            Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 8.dp).height(52.dp).clip(Squircle(16.dp)).background(colors.field).padding(horizontal = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text("http://", color = colors.muted, fontSize = 15.sp)
-            Box(Modifier.weight(1f)) {
-                if (address.isEmpty()) Text("192.168.0.42:4545", color = colors.muted.copy(alpha = 0.6f), fontSize = 15.sp)
-                BasicTextField(
-                    field, { field = it.copy(text = it.text.removePrefix("http://")); error = null },
-                    singleLine = true, cursorBrush = SolidColor(colors.accent),
-                    textStyle = MaterialTheme.typography.bodyLarge.copy(color = colors.foreground, fontSize = 15.sp),
-                    // Addresses are numbers and dots, so the number pad; a link still pastes whole.
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Go),
-                    keyboardActions = androidx.compose.foundation.text.KeyboardActions(onGo = { if (!busy) join() }),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
-            // The number pad has no colon: one tap adds it, for a port other than LANDrop's usual 4545.
-            if (address.isNotEmpty() && ':' !in address) Box(
-                Modifier.clip(Squircle(10.dp)).background(colors.panel).clickable {
-                    val text = "$address:"
-                    field = androidx.compose.ui.text.input.TextFieldValue(text, androidx.compose.ui.text.TextRange(text.length)); error = null
-                }.padding(horizontal = 14.dp, vertical = 6.dp),
-            ) { Text(":", fontSize = 18.sp, fontWeight = FontWeight.SemiBold, color = colors.foreground) }
+            Text("http://", color = colors.muted, fontSize = 16.sp)
+            Text(address, color = colors.foreground, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.StartEllipsis)
+            Box(Modifier.padding(start = 1.dp).size(width = 2.dp, height = 20.dp).graphicsLayer { alpha = if (blink.value > 0.5f) 1f else 0f }.background(colors.accent))
+            if (address.isEmpty()) Text("192.168.0.42:4545", Modifier.padding(start = 2.dp), color = colors.muted.copy(alpha = 0.6f), fontSize = 16.sp)
         }
         AnimatedVisibility(error != null) {
             Text(error.orEmpty(), Modifier.padding(horizontal = 24.dp, vertical = 4.dp), color = colors.danger, fontSize = 13.sp)
         }
         if (error == null) Text(
-            "The port is 4545 unless the other device shows another; tap : to add one.",
+            "The port is 4545 unless the other device shows another.",
             Modifier.padding(horizontal = 24.dp, vertical = 4.dp), color = colors.muted, fontSize = 13.sp,
         )
-        SheetButtons(if (busy) "Checking…" else "Join", enabled = address.isNotBlank() && !busy, onCancel = close) { join() }
+        Spacer(Modifier.height(8.dp))
+        Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            for (row in listOf(listOf("1", "2", "3"), listOf("4", "5", "6"), listOf("7", "8", "9"))) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    for (k in row) PadKey(Modifier.weight(1f), onClick = { type(k) }) { Text(k, fontSize = 22.sp, color = colors.foreground) }
+                    when (row[0]) {
+                        "1" -> PadKey(Modifier.weight(1f), label = "Delete", onLongClick = { address = ""; error = null }, onClick = { address = address.dropLast(1); error = null }) {
+                            Icon(Ico.Backspace, null, Modifier.size(24.dp), tint = colors.foreground)
+                        }
+                        "4" -> PadKey(Modifier.weight(1f), onClick = { type(":") }) { Text(":", fontSize = 22.sp, fontWeight = FontWeight.SemiBold, color = colors.foreground) }
+                        else -> PadKey(Modifier.weight(1f), onClick = { type(".") }) { Text(".", fontSize = 22.sp, fontWeight = FontWeight.SemiBold, color = colors.foreground) }
+                    }
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                PadKey(Modifier.weight(1f), label = "Paste", onClick = ::paste) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Ico.Paste, null, Modifier.size(20.dp), tint = colors.foreground)
+                        Spacer(Modifier.width(6.dp))
+                        Text("Paste", fontSize = 15.sp, fontWeight = FontWeight.Medium, color = colors.foreground)
+                    }
+                }
+                PadKey(Modifier.weight(1f), onClick = { type("0") }) { Text("0", fontSize = 22.sp, color = colors.foreground) }
+                PadKey(Modifier.weight(2f), fill = colors.accentFill, enabled = address.isNotBlank() && !busy, onClick = ::join) {
+                    Text(if (busy) "Checking…" else "Join", fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
+                }
+            }
+        }
+        Spacer(Modifier.height(12.dp))
     }
+}
+
+/** One key of LANDrop's own keypad: field-coloured (or `fill`), rounded, the same height as every other. */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+private fun PadKey(
+    modifier: Modifier, label: String? = null, fill: Color = colors.field, enabled: Boolean = true,
+    onLongClick: (() -> Unit)? = null, onClick: () -> Unit, content: @Composable () -> Unit,
+) {
+    Box(
+        modifier.height(54.dp).clip(Squircle(16.dp)).background(if (enabled) fill else fill.copy(alpha = 0.45f))
+            .combinedClickable(enabled = enabled, onClickLabel = label, onLongClick = onLongClick, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) { content() }
 }
 
 /** Looking for LANDrops: rings spread out of LANDrop's mark like a signal, gently, and still when animations are off. */

@@ -75,6 +75,8 @@ object Ico {
     val Music: ImageVector @Composable get() = ImageVector.vectorResource(R.drawable.sax_music)
     val Deleted: ImageVector @Composable get() = ImageVector.vectorResource(R.drawable.sax_deleted)
     val Unshare: ImageVector @Composable get() = ImageVector.vectorResource(R.drawable.sax_unshare)
+    val Paste: ImageVector @Composable get() = ImageVector.vectorResource(R.drawable.sax_paste)
+    val Backspace: ImageVector @Composable get() = ImageVector.vectorResource(R.drawable.sax_backspace)
     val Bluetooth: ImageVector @Composable get() = ImageVector.vectorResource(R.drawable.ic_bluetooth)
     val Ahead10: ImageVector @Composable get() = ImageVector.vectorResource(R.drawable.sax_ahead10)
     val Back10: ImageVector @Composable get() = ImageVector.vectorResource(R.drawable.sax_back10)
