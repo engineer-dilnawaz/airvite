@@ -86,12 +86,7 @@ import kotlin.math.roundToInt
 /** One photo or video in a chat, as the viewers show it. `video` is its length in seconds, null for a photo. */
 data class MediaItem(val key: String, val seed: Int, val ratio: Float, val video: Int?, val gif: Boolean, val from: String, val at: Long, val name: String, val uri: String? = null)
 
-/** The laptop viewer's colours: a deep blue-black, soft white text, grey-green secondary text. */
-private val Stage = Color(0xFF0B141A)
-private val StageInk = Color(0xFFE9EDEF)
-private val StageMuted = Color(0xFF8696A0)
-
-/** The status bar's icons turn light over the dark viewer, and go back after. */
+/** The status bar's icons turn light over a video's black full screen, and go back after. */
 @Composable
 private fun LightStatusIcons() {
     val activity = LocalContext.current as? Activity ?: return
@@ -116,7 +111,6 @@ fun MediaViewer(
     onDismiss: () -> Unit,
 ) {
     BackHandler(onBack = onDismiss)
-    LightStatusIcons()
     val pager = rememberPagerState(initialPage = start.coerceIn(0, (items.size - 1).coerceAtLeast(0))) { items.size }
     val scope = rememberCoroutineScope()
     val context = androidx.compose.ui.platform.LocalContext.current
@@ -127,16 +121,18 @@ fun MediaViewer(
     val drag = remember { Animatable(0f) }
     val fade = (1f - abs(drag.value) / 900f).coerceIn(0f, 1f)
     val current = items.getOrNull(pager.currentPage)
+    // The viewer follows the app's theme, so its status bar icons do too; only a video's full screen is black.
+    if (fullScreen) LightStatusIcons()
 
-    Column(Modifier.fillMaxSize().background((if (fullScreen) Color.Black else Stage).copy(alpha = fade))) {
+    Column(Modifier.fillMaxSize().background((if (fullScreen) Color.Black else colors.panel).copy(alpha = fade))) {
         AnimatedVisibility(!fullScreen && drag.value == 0f) {
             Row(Modifier.fillMaxWidth().statusBarsPadding().padding(start = 4.dp, end = 8.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = onDismiss) { Icon(Ico.Back, "Back", tint = StageInk) }
+                IconButton(onClick = onDismiss) { Icon(Ico.Back, "Back", tint = colors.foreground) }
                 Column(Modifier.weight(1f).padding(start = 2.dp)) {
-                    Text(current?.from.orEmpty(), fontSize = 16.sp, color = StageInk, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(current?.from.orEmpty(), fontSize = 16.sp, color = colors.foreground, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(
                         (if (items.size > 1) "${pager.currentPage + 1} of ${items.size} · " else "") + current?.name.orEmpty(),
-                        fontSize = 13.sp, color = StageMuted, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        fontSize = 13.sp, color = colors.muted, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     )
                 }
                 // A photo copies like words do, to paste into any app; a video can't go on the clipboard.
@@ -147,9 +143,9 @@ fun MediaViewer(
                         if (copyPicture(context, current.key, picture, mime, current.name)) { onCopied(current.key); toaster.show("Picture copied") }
                         else toaster.show("Couldn't copy that picture", alert = true)
                     }
-                }) { Icon(Ico.Copy, "Copy picture", Modifier.size(22.dp), tint = StageInk) }
+                }) { Icon(Ico.Copy, "Copy picture", Modifier.size(22.dp), tint = colors.foreground) }
                 if (canSave && current?.uri != null) IconButton(onClick = { scope.launch { saveMediaToGallery(context, toaster, listOf(current)) } }) {
-                    Icon(Ico.Save, "Save to Gallery", Modifier.size(22.dp), tint = StageInk)
+                    Icon(Ico.Save, "Save to Gallery", Modifier.size(22.dp), tint = colors.foreground)
                 }
             }
         }
@@ -485,7 +481,7 @@ private fun SeekBar(value: Float, loaded: Float, modifier: Modifier = Modifier, 
 /**
  * An album's every photo and video, as on the laptop: a grid three across, Select to pick some (or press and hold
  * one), and Download all floating at the foot. A tap opens one full screen. The filter in the header shows only
- * photos, videos or files, newest or oldest first; picking and Download all act on what's shown.
+ * photos, videos or files; picking and Download all act on what's shown.
  */
 @Composable
 fun AlbumGrid(
@@ -499,17 +495,16 @@ fun AlbumGrid(
     val toaster = LocalToaster.current
     var picked by remember { mutableStateOf<Set<String>?>(null) }
     var show by rememberSaveable { mutableStateOf("all") }
-    var newest by rememberSaveable { mutableStateOf(false) }
     var filtering by remember { mutableStateOf(false) }
     BackHandler { if (picked != null) picked = null else onDismiss() }
     fun toggle(key: String) { picked = picked.orEmpty().let { if (key in it) it - key else it + key } }
     // What the grid shows, each with where it sits in the album, which is what opening one goes by.
-    val shown = remember(items, show, newest) {
+    val shown = remember(items, show) {
         items.withIndex().filter { (_, m) ->
             when (show) { "photos" -> m.video == null; "videos" -> m.video != null; "files" -> false; else -> true }
-        }.let { if (newest) it.reversed() else it }
+        }
     }
-    val shownFiles = if (show == "all" || show == "files") files.let { if (newest) it.reversed() else it } else emptyList()
+    val shownFiles = if (show == "all" || show == "files") files else emptyList()
     val shownMedia = shown.map { it.value }
     Column(Modifier.fillMaxSize().background(colors.panel).clickable(enabled = false) {}) {
         val videos = items.count { it.video != null }
@@ -533,9 +528,9 @@ fun AlbumGrid(
             }
         } else {
             Header("Album", subtitle = (listOf(from) + parts).joinToString(" · "), back = onDismiss) {
-                // In the accent while a filter or the newest-first order is on, so a shorter grid is never a surprise.
+                // In the accent while a filter is on, so a shorter grid is never a surprise.
                 IconButton(onClick = { filtering = true }) {
-                    Icon(Ico.Sliders, "Filter and sort", Modifier.size(22.dp), tint = if (show != "all" || newest) colors.chipOnInk else colors.foreground)
+                    Icon(Ico.Sliders, "Filter", Modifier.size(22.dp), tint = if (show != "all") colors.chipOnInk else colors.foreground)
                 }
                 Text(
                     "Select", Modifier.clip(Pill).clickable(enabled = shown.isNotEmpty()) { picked = emptySet() }.padding(horizontal = 10.dp, vertical = 8.dp),
@@ -588,11 +583,8 @@ fun AlbumGrid(
             ("videos" to "Videos").takeIf { items.any { it.video != null } },
             ("files" to "Files").takeIf { files.isNotEmpty() },
         )
-        Segmented(kinds, show, Modifier.padding(horizontal = 24.dp)) { show = it }
-        GroupLabel("Sort")
-        Segmented(listOf("newest" to "Newest", "oldest" to "Oldest"), if (newest) "newest" else "oldest", Modifier.padding(horizontal = 24.dp)) { newest = it == "newest" }
-        Spacer(Modifier.height(24.dp))
-        Box(Modifier.padding(horizontal = 24.dp)) { BigButton("Done") { filtering = false } }
+        // One under another; picking one shows it and closes.
+        for ((id, label) in kinds) RadioRow(label, null, show == id) { show = id; filtering = false }
     }
 }
 
