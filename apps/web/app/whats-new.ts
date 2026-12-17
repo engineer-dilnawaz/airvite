@@ -15,6 +15,23 @@ export interface Feature {
  */
 export const RELEASES: { version: string; required?: boolean; features: Feature[] }[] = [
   {
+    version: "0.2.26",
+    features: [
+      {
+        title: "Wi-Fi names, not addresses",
+        on: "laptop",
+        description: "macOS and the newest Windows only tell apps the Wi-Fi's name with Location access. Allow it from the Wi-Fi Lounge and the Lounge shows the Wi-Fi's name instead of its router's address. LANDrop never reads where you are.",
+        tryIt: "Open the Wi-Fi Lounge, tap the Wi-Fi's name and tap Allow.",
+      },
+      {
+        title: "Quitting is tidy",
+        on: "laptop",
+        description: "LANDrop closes its server and history before it quits, and closing it is no longer reported as a crash.",
+        tryIt: "Quit LANDrop from the menu bar and open it again.",
+      },
+    ],
+  },
+  {
     version: "0.2.25",
     features: [
       {
