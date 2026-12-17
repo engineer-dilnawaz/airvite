@@ -276,6 +276,7 @@ fun App(app: LanDropApp, route: MutableState<String?>, shared: MutableState<Shar
             }
             PairSheet(node, views.values.filter { it.stage != PairView.Stage.Incoming }, go::chat)
             RestoreOffer(node)
+            StorageCapQuestion(node)
             UpdatePrompt(node)
             DevBubble()
             ToastHost(toaster, Modifier.align(Alignment.BottomCenter))

@@ -262,6 +262,47 @@ function KeepAtMost({
   );
 }
 
+/**
+ * Asked once, while no storage limit has been chosen and staying within the default would remove some files: nothing
+ * is removed until a choice is made. Keeping the limit removes them at once; Decide later asks again another time.
+ */
+export function StorageAskSheet({
+  files,
+  bytes,
+  cap,
+  onChoose,
+  onClose,
+}: {
+  files: number;
+  bytes: number;
+  cap: StorageCap;
+  onChoose: (cap: StorageCap) => void;
+  onClose: () => void;
+}) {
+  const older = `${files.toLocaleString()} older ${files === 1 ? "one" : "ones"} (${formatBytes(bytes)})`;
+  return (
+    <Sheet label="Storage limit" onClose={onClose}>
+      <div className="px-6 pb-2 pt-2">
+        <h2 className="text-[17px] font-medium">Your storage limit is {storageCapLabel(cap)}</h2>
+        <p className="mt-1 text-[14px] text-muted">
+          Keeping new photos, videos and zips from others means removing {older}. Nothing is removed until you choose.
+        </p>
+      </div>
+      <div className="flex flex-wrap justify-end gap-2 px-4 pt-2">
+        <button onClick={onClose} className={TEXT_BUTTON} autoFocus>
+          Decide later
+        </button>
+        <button onClick={() => onChoose(0)} className={TEXT_BUTTON}>
+          No limit
+        </button>
+        <button onClick={() => onChoose(cap)} className={FILLED_BUTTON}>
+          Keep at most {storageCapLabel(cap)}
+        </button>
+      </div>
+    </Sheet>
+  );
+}
+
 /** One chat's stored files, biggest first: pick some and delete them for everyone. */
 function ChatFiles({
   chatId,

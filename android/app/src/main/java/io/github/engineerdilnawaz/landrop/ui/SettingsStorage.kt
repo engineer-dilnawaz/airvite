@@ -55,6 +55,7 @@ import io.github.engineerdilnawaz.landrop.core.StoredFile
 import io.github.engineerdilnawaz.landrop.core.clearCache
 import io.github.engineerdilnawaz.landrop.core.measureStorage
 import io.github.engineerdilnawaz.landrop.core.storedOlderThan
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -70,6 +71,48 @@ private val PARTS: List<Part> = listOf(
     Part("Profile photos", Color(0xFF14B8A6), { Ico.User }, StorageUse::profilePhotos),
     Part("Cache", Color(0xFF94A3B8), { Ico.Storage }, StorageUse::cache),
 )
+
+/**
+ * Asked once, while no limit is chosen and keeping new files under the default would remove some: nothing is removed
+ * until a choice is made. Keeping the limit removes them at once; Decide later asks again another time.
+ */
+@Composable
+fun StorageCapQuestion(node: Node) {
+    val q by node.store.capQuestion.collectAsStateWithLifecycle()
+    val question = q ?: return
+    val toaster = LocalToaster.current
+    val scope = rememberCoroutineScope()
+    fun choose(cap: Long?) {
+        node.store.answerCapQuestion()
+        scope.launch {
+            val removed = withContext(Dispatchers.IO) {
+                node.store.setSetting(STORAGE_CAP_SETTING, storageCapSetting(cap))
+                val now = node.store.keptFromOthers()
+                val ids = (fitUnderCap(now, 0, cap) as? Fit.Remove)?.ids.orEmpty()
+                node.store.evict(ids)
+                now.filter { it.id in ids }.sumOf { it.size }
+            }
+            if (removed > 0) toaster.show("Freed ${bytes(removed)}")
+        }
+    }
+    val older = "${question.files} older ${if (question.files == 1) "one" else "ones"} (${bytes(question.bytes)})"
+    Sheet(
+        { node.store.answerCapQuestion() },
+        "Your storage limit is ${storageCapLabel(question.cap)}",
+        "Keeping new photos, videos and zip files from others means removing $older. Nothing is removed until you choose.",
+    ) {
+        // Wraps on a narrow phone rather than squeezing three answers onto one line.
+        androidx.compose.foundation.layout.FlowRow(
+            Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            TextAction("Decide later") { node.store.answerCapQuestion() }
+            TextAction("No limit") { choose(null) }
+            FilledAction("Keep at most ${storageCapLabel(question.cap)}") { choose(question.cap) }
+        }
+    }
+}
 
 /** One confirm: what it says will happen, and doing it. */
 private class StorageAsk(val title: String, val body: String, val action: String, val run: suspend () -> Unit)

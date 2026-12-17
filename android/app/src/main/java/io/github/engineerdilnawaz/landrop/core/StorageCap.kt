@@ -8,6 +8,8 @@ const val STORAGE_CAP_SETTING = "storage_cap"
 private const val MIB = 1024L * 1024
 val STORAGE_CAPS: List<Long?> = listOf(500 * MIB, 1024 * MIB, 5 * 1024 * MIB, null)
 val DEFAULT_STORAGE_CAP: Long = 1024 * MIB
+/** While no limit is chosen, Decide later asks again after this long (or the next time the app starts). */
+const val CAP_ASK_AGAIN_MS = 6 * 3_600_000L
 
 /** The cap as kept in settings: a number of bytes, or "none"; anything else is the default. Null: no limit. */
 fun storageCap(saved: String?): Long? = when (saved) {

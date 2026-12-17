@@ -21,6 +21,7 @@ import {
   storageCapLabel,
   routes,
   type PairedSettings,
+  type StorageCap,
   type ClientMessage,
   type AppNotification,
   MAX_NOTIFICATIONS,
@@ -77,6 +78,7 @@ import { DEFAULT_LOUNGE_NAME, JOINED_AGAIN_AFTER_MS, endedHere, hidesEndedFiles,
 import { LoungeIntro, LoungeMembersSheet, loungeCounts } from "./lounge-info";
 import { RenameChatSheet } from "./rename-chat";
 import { MAX_PINNED_CHATS, pinChat, unpinChat, usePins } from "./pins";
+import { StorageAskSheet } from "./storage";
 import { ConfirmRemoveSheet, ConfirmUnshareSheet, ForwardSheet, SelectionBar, type FilterChip, type SelectionActions } from "./selection";
 import { activeFilters, pickWith, selectFilters } from "./select-filters";
 import { groupAlbums, tileKind } from "./albums";
@@ -169,6 +171,8 @@ interface State {
   bluetooth?: BluetoothState;
   /** Files the host has looked at so far while measuring its storage. */
   storageScanned?: number;
+  /** No storage limit chosen yet, and keeping new files would remove these: this computer's window asks once. */
+  storageAsk?: { files: number; bytes: number; cap: StorageCap };
   /** The host machine is on a VPN: devices may stop finding each other while it is. */
   vpn: boolean;
   online: Device[];
@@ -216,6 +220,7 @@ type Action =
   | { type: "event"; event: ServerEvent; using?: boolean }
   | { type: "disconnected" }
   | { type: "notice"; notice?: string; done?: boolean }
+  | { type: "storageAsked" }
   | { type: "loadRead"; stored: Record<string, number> | null }
   | { type: "read"; chatId: string }
   /** Drops typists not heard from in a while. */
@@ -298,6 +303,7 @@ function reducer(state: State, action: Action): State {
     }
     return typing === state.typing ? state : { ...state, typing };
   }
+  if (action.type === "storageAsked") return { ...state, storageAsk: undefined };
   if (action.type === "notice") return { ...state, notice: action.notice, noticeAt: undefined, noticeDone: action.done };
   if (action.type === "pairing") {
     const { [action.requestId]: current, ...rest } = state.pairings;
@@ -368,6 +374,8 @@ function reducer(state: State, action: Action): State {
       return { ...state, qrScans: e.scans };
     case "storage:progress":
       return { ...state, storageScanned: e.files };
+    case "storage:ask":
+      return { ...state, storageAsk: { files: e.files, bytes: e.bytes, cap: e.cap } };
     case "storage:refused":
       return { ...state, notice: `Too big for your storage limit (${storageCapLabel(e.cap)}). Change it in Settings → Storage.`, noticeAt: undefined, noticeDone: true };
     case "vpn":
@@ -2929,6 +2937,16 @@ function LanDropPage() {
               if (forwarding === "single") setSelection(undefined);
               setForwarding(undefined);
             }}
+          />
+        )}
+        {state.storageAsk && (
+          <StorageAskSheet
+            {...state.storageAsk}
+            onChoose={(cap) => {
+              dispatch({ type: "storageAsked" });
+              void changePairedSettings({ storageCap: cap });
+            }}
+            onClose={() => dispatch({ type: "storageAsked" })}
           />
         )}
         {unsharing && (

@@ -511,9 +511,14 @@ export class ContactsStore {
 
   /** Settings → Storage → Keep at most, for this whole computer; the default until it's chosen. */
   storageCap(): StorageCap {
+    return this.storageCapChosen() ?? DEFAULT_STORAGE_CAP_BYTES;
+  }
+
+  /** The limit someone chose, here or in Settings; unset until then, when nothing is removed without asking first. */
+  storageCapChosen(): StorageCap | undefined {
     const row = this.db.prepare("SELECT value FROM settings WHERE key = 'storageCap'").get() as { value: string } | undefined;
     const cap = Number(row?.value);
-    return STORAGE_CAP_CHOICES.find((c) => row && c === cap) ?? DEFAULT_STORAGE_CAP_BYTES;
+    return STORAGE_CAP_CHOICES.find((c) => row && c === cap);
   }
 
   setStorageCap(value: StorageCap): void {

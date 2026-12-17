@@ -427,9 +427,17 @@ export async function buildApp({
     if (paired?.contacts.paired().some((d) => !d.unpaired && !peers?.here(d.id))) asking?.ask();
   };
   const peers = paired && new PeerDirectory({ contacts: paired.contacts, network: networkId ?? "unknown", graceMs: peerGraceMs, onChange: (id) => peerChanged(id) });
+  /** Whether this computer's window was open to hear it. */
   const tellWindow = (event: ServerEvent) => {
     const data = JSON.stringify(event);
-    for (const [socket, s] of sessions) if (s.host && !s.background && socket.readyState === socket.OPEN) socket.send(data);
+    let told = false;
+    for (const [socket, s] of sessions) {
+      if (s.host && !s.background && socket.readyState === socket.OPEN) {
+        socket.send(data);
+        told = true;
+      }
+    }
+    return told;
   };
   /** This laptop's name to other LANDrops: its window's, or the computer's until the window has opened. */
   /** The computer's own name, read once at start, to offer its window when it's first named. */
@@ -660,6 +668,11 @@ export async function buildApp({
 
   /** The limit for this whole computer, kept with its paired settings; without those (a bare server) there's none. */
   const storageCap = () => paired?.contacts.storageCap() ?? 0;
+  /** Until a limit is chosen nothing is removed or refused: the window is asked first (askToChoose). */
+  const capChosen = () => paired?.contacts.storageCapChosen() !== undefined;
+  /** When the window was last asked to choose: "Decide later" waits this long, or until the next start, to ask again. */
+  let askedAt = 0;
+  const ASK_AGAIN_MS = 6 * 3_600_000;
   /** Stored files being read out right now (downloads, previews, zips): never removed mid-way. */
   const serving = new Map<string, number>();
   /**
@@ -680,7 +693,7 @@ export async function buildApp({
   /** False for a counted file bigger than the whole limit: it isn't fetched, and this computer's window hears why. */
   function mayKeep(file: { name: string; mimeType: string; size: number }): boolean {
     const cap = storageCap();
-    if (!cap || !countsTowardStorageCap(file) || file.size <= cap) return true;
+    if (!cap || !capChosen() || !countsTowardStorageCap(file) || file.size <= cap) return true;
     tellWindow({ type: "storage:refused", name: file.name, cap });
     return false;
   }
@@ -713,6 +726,15 @@ export async function buildApp({
         const fresh = stored ? files.find((f) => f.id === stored) : undefined;
         // Not counted (this computer's own, or not a photo, video or zip): it needs no room.
         if (stored && !fresh) return;
+        if (!capChosen()) {
+          // Keeps everything and asks once what to do, when staying within the default would remove some.
+          const plan = planEviction(files.map((f) => (f.id === stored ? { ...f, protected: true } : f)), 0, cap);
+          const ids = new Set("remove" in plan ? plan.remove : []);
+          if (!ids.size || Date.now() - askedAt < ASK_AGAIN_MS) return;
+          const bytes = files.filter((f) => ids.has(f.id)).reduce((n, f) => n + f.size, 0);
+          if (tellWindow({ type: "storage:ask", files: ids.size, bytes, cap })) askedAt = Date.now();
+          return;
+        }
         const onPaired = new Set(files.filter((f) => f.paired).map((f) => f.id));
         if (fresh && fresh.size > cap) {
           const message = fresh.paired ? paired?.contacts.message(fresh.id) : store.get(fresh.id);

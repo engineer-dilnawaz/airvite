@@ -717,6 +717,19 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 16
 
     fun storageCap(): Long? = storageCap(setting(STORAGE_CAP_SETTING))
 
+    /** Whether a limit was chosen, here or in Settings. Until then nothing is removed or refused: the app asks first. */
+    fun storageCapChosen(): Boolean = setting(STORAGE_CAP_SETTING) != null
+
+    /** Keeping new files would remove these older ones under the default limit, while none is chosen yet. */
+    data class CapQuestion(val files: Int, val bytes: Long, val cap: Long)
+    private val _capQuestion = kotlinx.coroutines.flow.MutableStateFlow<CapQuestion?>(null)
+    /** The app shows it as a sheet; answering or Decide later clears it (answerCapQuestion). */
+    val capQuestion: kotlinx.coroutines.flow.StateFlow<CapQuestion?> = _capQuestion
+    /** When it was last asked: Decide later waits this long, or until the app starts again, to ask again. */
+    private var capAskedAt = 0L
+
+    fun answerCapQuestion() { _capQuestion.value = null }
+
     private val _storageNews = kotlinx.coroutines.flow.MutableSharedFlow<String>(extraBufferCapacity = 4)
     /** Why a file from someone else wasn't kept: the app shows it as a toast. */
     val storageNews: kotlinx.coroutines.flow.SharedFlow<String> = _storageNews
@@ -750,7 +763,7 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 16
     fun allowedBySize(m: Message): Boolean {
         val a = m.attachment ?: return true
         val cap = storageCap() ?: return true
-        if (!countsTowardCap(m.senderId, a.mimeType, a.name) || a.size <= cap) return true
+        if (!storageCapChosen() || !countsTowardCap(m.senderId, a.mimeType, a.name) || a.size <= cap) return true
         setAttachment(m.id, if (a.holder != null) a.copy(wanted = false) else a.copy(status = "evicted"))
         _storageNews.tryEmit("Too big for your storage limit (${storageCapLabel(cap)}). Change it in Settings → Storage.")
         return false
@@ -761,6 +774,17 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 16
     fun makeRoom(m: Message) {
         val a = m.attachment ?: return
         if (!countsTowardCap(m.senderId, a.mimeType, a.name)) return
+        if (!storageCapChosen()) {
+            // Keeps everything, and asks once what to do, when staying within the default would remove some.
+            val cap = storageCap() ?: return
+            val kept = keptFromOthers().filter { it.id != m.id } + KeptFile(m.id, a.size, System.currentTimeMillis(), protected = true)
+            val ids = (fitUnderCap(kept, 0, cap) as? Fit.Remove)?.ids.orEmpty().toSet()
+            val now = System.currentTimeMillis()
+            if (ids.isEmpty() || (_capQuestion.value == null && now - capAskedAt < CAP_ASK_AGAIN_MS)) return
+            capAskedAt = now
+            _capQuestion.value = CapQuestion(ids.size, kept.filter { it.id in ids }.sumOf { it.size }, cap)
+            return
+        }
         val fit = fitUnderCap(keptFromOthers().filter { it.id != m.id }, a.size, storageCap())
         if (fit is Fit.Remove) evict(fit.ids)
     }

@@ -1268,6 +1268,11 @@ export type ServerEvent =
   | { type: "storage:progress"; files: number }
   /** To this computer's own window: a file from someone else wasn't kept, being bigger than the whole storage limit. */
   | { type: "storage:refused"; name: string; cap: number }
+  /**
+   * To this computer's own window, while no storage limit has been chosen: keeping new files from others would mean
+   * removing `files` older ones (`bytes`) to stay within `cap`. Nothing is removed until a limit is chosen.
+   */
+  | { type: "storage:ask"; files: number; bytes: number; cap: StorageCap }
   /** The host went on or off a VPN. */
   | { type: "vpn"; on: boolean }
   /** To everyone: a device changed its profile photo. */
