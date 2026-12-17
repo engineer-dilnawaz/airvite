@@ -10,6 +10,7 @@ import {
   GROUP_CHAT_ID,
   LOUNGE_CATCH_UP_MS,
   LOUNGE_FILE_DEFAULT_MS,
+  fetchedAtOnce,
   LOUNGE_FILE_MAX_MS,
   routes,
   MAX_AVATAR_BYTES,
@@ -1372,8 +1373,8 @@ export class ChatStore {
       };
       this.insert(message);
       this.db
-        .prepare("UPDATE messages SET lounge_holder = ?, lounge_sha256 = ?, att_expires_at = ?, att_thumb = ? WHERE id = ?")
-        .run(m.file.holder, m.file.sha256 ?? null, m.file.expiresAt ?? null, m.file.thumb ?? null, m.id);
+        .prepare("UPDATE messages SET lounge_holder = ?, lounge_sha256 = ?, att_expires_at = ?, att_thumb = ?, att_wanted = ? WHERE id = ?")
+        .run(m.file.holder, m.file.sha256 ?? null, m.file.expiresAt ?? null, m.file.thumb ?? null, fetchedAtOnce(m.file) ? 1 : null, m.id);
       const stored = this.get(m.id)!;
       this.broadcast({ type: "message:created", message: stored }, GROUP_CHAT_ID);
       return stored;

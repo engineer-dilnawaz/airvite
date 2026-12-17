@@ -1240,6 +1240,11 @@ export async function buildApp({
       if (!message) continue;
       // An edit isn't news to be told of again.
       if (!known) tellHostOf({ message }, false);
+      // A voice note comes at once, like words; its sender's LANDrop is usually the one handing it over.
+      if (!known && message.attachment?.status === "remote" && message.attachment.wanted && m.file) {
+        const at = loungePeers().find((d) => d.id === m.file!.holder);
+        if (at) void store.pullLounge(message.id, at.url);
+      }
       // On to whoever follows this LANDrop: they may not have been handed it themselves.
       const card = store.loungeMessage(message.id, loungeId());
       if (card) toFollowers(card);

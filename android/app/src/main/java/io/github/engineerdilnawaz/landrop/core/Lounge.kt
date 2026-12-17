@@ -47,6 +47,9 @@ private const val FOLLOW_LASTED_MS = 30_000L
 
 /** How long a file shared in the Lounge stays offered unless its sender picks otherwise, and the longest, as on the laptops. */
 const val LOUNGE_FILE_DEFAULT_MS = 86_400_000L
+/** A voice note is fetched as soon as its card arrives, like a message: small audio, as on the laptops. */
+const val LOUNGE_AUDIO_AT_ONCE_BYTES = 10L * 1024 * 1024
+fun fetchedAtOnce(f: LoungeFile) = f.mimeType.startsWith("audio/") && f.size <= LOUNGE_AUDIO_AT_ONCE_BYTES
 const val LOUNGE_FILE_MAX_MS = 30 * 86_400_000L
 
 /**
@@ -296,10 +299,12 @@ class Lounge(
             createdAt = minOf(m.createdAt, System.currentTimeMillis()), text = null, replyTo = m.replyTo, delivered = true,
             attachment = Attachment(
                 f.name.take(255), f.size, f.mimeType.take(255).ifEmpty { "application/octet-stream" }, f.sha256, "remote",
-                expiresAt = f.expiresAt, holder = f.holder, thumb = validThumb(f.thumb),
+                expiresAt = f.expiresAt, holder = f.holder, thumb = validThumb(f.thumb), wanted = fetchedAtOnce(f),
             ),
         )
-        if (store.addMessage(message)) onMessage(message)
+        if (!store.addMessage(message)) return
+        onMessage(message)
+        if (fetchedAtOnce(f)) peers().firstOrNull { it.id == f.holder }?.let { pull(m.id, it.url) }
     }
 
     private val pulls = mutableMapOf<String, Job>()

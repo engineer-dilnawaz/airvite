@@ -893,13 +893,16 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
 
                 if (unpaired) UnpairedFooter(name) { go.back(); go.tab(Tab.Devices) }
                 else {
-                // A voice note goes like any picked audio file: the chat copies it in and sends it on.
+                // A voice note goes like any picked audio file: the chat copies it in and sends it on. In the Lounge it's
+                // shared like other files there, for a day, and the others fetch it as soon as its card arrives.
                 val voice = rememberVoice { f, ms ->
-                    node.paired.sendFiles(chatId, listOf(Paired.Pick(android.net.Uri.fromFile(f).toString(), f.name, f.length(), "audio/mp4", null, voiceSeconds(ms))), "", replyToId = replyTo?.id)
+                    val pick = Paired.Pick(android.net.Uri.fromFile(f).toString(), f.name, f.length(), "audio/mp4", null, voiceSeconds(ms))
+                    val until = if (lounge) System.currentTimeMillis() + LOUNGE_FILE_DEFAULT_MS else null
+                    node.paired.sendFiles(chatId, listOf(pick), "", until, replyToId = replyTo?.id)
                     replyTo = null
                 }
                 Composer(
-                    voice = voice.takeIf { !lounge && editing == null },
+                    voice = voice.takeIf { editing == null },
                     draft = draft,
                     picked = tray,
                     onRemovePicked = { i -> tray = tray.filterIndexed { j, _ -> j != i } },

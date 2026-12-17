@@ -522,6 +522,12 @@ export const LOUNGE_CATCH_UP_MS = 7 * 86_400_000;
 export const LoungeShareRequestSchema = z.object({ expiresAt: z.number().int().positive().optional() });
 
 export const LOUNGE_FILE_DEFAULT_MS = 86_400_000;
+/**
+ * A voice note in the Lounge is fetched as soon as its card arrives, like a message, rather than on a tap: small audio,
+ * up to this size. Everything else still waits to be asked for.
+ */
+export const LOUNGE_AUDIO_AT_ONCE_BYTES = 10 * 1024 * 1024;
+export const fetchedAtOnce = (file: { mimeType: string; size: number }) => file.mimeType.startsWith("audio/") && file.size <= LOUNGE_AUDIO_AT_ONCE_BYTES;
 export const LOUNGE_FILE_MAX_MS = 30 * 86_400_000;
 /** What the Lounge's auto-clean can be set to, in days; 0 keeps everything. */
 export const LOUNGE_CLEAN_DAYS = [0, 1, 7, 30] as const;
