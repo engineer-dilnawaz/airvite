@@ -45,6 +45,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -65,6 +66,8 @@ private const val MAX_GROUP_NAME = 64
 @Composable
 fun NewGroupScreen(
     devices: List<PairedDevice>, online: Set<String>, onFindDevices: () -> Unit, onDismiss: () -> Unit,
+    /** Devices that refused a group before (laptops can't join phone groups yet): shown, but not picked. */
+    cantJoin: Set<String> = emptySet(),
     onCreate: (name: String, icon: String, members: List<PairedDevice>) -> Unit,
 ) {
     var details by rememberSaveable { mutableStateOf(false) }
@@ -129,7 +132,7 @@ fun NewGroupScreen(
                                 fontSize = 12.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.8.sp, color = colors.muted,
                             )
                         }
-                        item(key = d.id) { MemberRow(d, here, d.id in picked) { toggle(d.id) } }
+                        item(key = d.id) { MemberRow(d, here, d.id in picked, d.id in cantJoin) { toggle(d.id) } }
                     }
                 }
             }
@@ -197,18 +200,18 @@ private fun fallbackGroupName(names: List<String>): String {
 
 /** A device to pick: its face, name and when it was last here, and a round tick that fills when it's in. */
 @Composable
-private fun MemberRow(d: PairedDevice, online: Boolean, on: Boolean, onClick: () -> Unit) {
+private fun MemberRow(d: PairedDevice, online: Boolean, on: Boolean, cantJoin: Boolean = false, onClick: () -> Unit) {
     val fill by animateColorAsState(if (on) colors.accentFill else colors.muted.copy(alpha = 0.25f), label = "pick")
     val tick by animateFloatAsState(if (on) 1f else 0f, label = "tick")
     Row(
-        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 10.dp),
+        Modifier.fillMaxWidth().clickable(enabled = !cantJoin, onClick = onClick).alpha(if (cantJoin) 0.5f else 1f).padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Avatar(d.name, d.face ?: d.id, 48.dp, deviceId = d.id)
         Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
             Text(d.name, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = colors.foreground, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(if (d.unpaired) "Unpaired" else lastSeen(online, d.lastSeen), fontSize = 13.5.sp, color = colors.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(if (cantJoin) "Can't join groups yet" else if (d.unpaired) "Unpaired" else lastSeen(online, d.lastSeen), fontSize = 13.5.sp, color = colors.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         Spacer(Modifier.width(12.dp))
         Box(Modifier.size(26.dp).clip(CircleShape).background(fill), contentAlignment = Alignment.Center) {

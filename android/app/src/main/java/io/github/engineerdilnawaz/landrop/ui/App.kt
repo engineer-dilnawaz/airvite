@@ -228,7 +228,7 @@ fun App(app: LanDropApp, route: MutableState<String?>, shared: MutableState<Shar
                 composable("group/new") {
                     val devices = query(node, emptyList()) { node.store.paired().filter { !it.unpaired } }
                     val heard by node.peers.here.collectAsStateWithLifecycle()
-                    NewGroupScreen(devices, heard.keys, onFindDevices = { go.back(); go.tab(Tab.Devices) }, onDismiss = { go.back() }) { name, icon, members ->
+                    NewGroupScreen(devices, heard.keys, onFindDevices = { go.back(); go.tab(Tab.Devices) }, onDismiss = { go.back() }, cantJoin = devices.filter { node.paired.cantDoGroups(it.id) }.map { it.id }.toSet()) { name, icon, members ->
                         // Straight into the new group, as on the laptops; the members hear of it as they're reached.
                         val id = node.paired.createGroup(name, icon, members)
                         go.back()

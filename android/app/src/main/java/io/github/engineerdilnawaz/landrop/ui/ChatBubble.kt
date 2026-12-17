@@ -652,7 +652,7 @@ fun MineScopeCard() {
  * for that member alone, so it's end-to-end encrypted; a member it isn't paired with doesn't get it from here.
  */
 @Composable
-fun GroupScopeCard(onInfo: () -> Unit) {
+fun GroupScopeCard(cantJoin: List<String> = emptyList(), onInfo: () -> Unit) {
     Row(
         Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 12.dp)
             .clip(Squircle(22.dp)).background(colors.panel.copy(alpha = 0.94f)).clickable(onClick = onInfo).padding(14.dp),
@@ -665,6 +665,11 @@ fun GroupScopeCard(onInfo: () -> Unit) {
             Text(
                 "Sealed for each member you're paired with, and never off this Wi-Fi. Members you aren't paired with don't get your messages.",
                 fontSize = 13.sp, lineHeight = 18.sp, color = colors.muted,
+            )
+            // Laptops can't join phone groups yet: said plainly, not left looking like they get it.
+            if (cantJoin.isNotEmpty()) Text(
+                "${cantJoin.joinToString(", ")} can't join groups yet, so ${if (cantJoin.size == 1) "it doesn't" else "they don't"} get these messages.",
+                Modifier.padding(top = 4.dp), fontSize = 13.sp, lineHeight = 18.sp, fontWeight = FontWeight.Medium, color = colors.danger,
             )
         }
     }

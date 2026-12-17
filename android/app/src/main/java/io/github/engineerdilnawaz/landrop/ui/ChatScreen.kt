@@ -809,7 +809,7 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
                         )
                         is Line.Day -> DayChip(row.at)
                         is Line.Event -> EventChip(row.e, name)
-                        Line.Scope -> if (lounge) LoungeScopeCard() else if (mine) MineScopeCard() else if (inGroup) GroupScopeCard { calm(); groupInfo = true } else if (relayed) RelayScopeCard(name, guest?.laptop?.name) else ScopeCard(
+                        Line.Scope -> if (lounge) LoungeScopeCard() else if (mine) MineScopeCard() else if (inGroup) GroupScopeCard(node.store.group(chatId)?.members.orEmpty().filter { node.paired.cantDoGroups(it) }.mapNotNull { node.store.byId(it)?.name }) { calm(); groupInfo = true } else if (relayed) RelayScopeCard(name, guest?.laptop?.name) else ScopeCard(
                             name, waiting = asked != null, canAsk = messages.isNotEmpty() && !unpaired, onAsk = askHistory,
                             onStop = { node.paired.stopWaiting(chatId); toaster.show("Stopped waiting for $name") },
                         )
