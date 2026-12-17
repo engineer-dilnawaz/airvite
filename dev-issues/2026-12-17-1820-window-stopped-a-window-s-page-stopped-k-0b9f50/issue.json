@@ -1,1 +1,22 @@
-{"id":"0b9f50ab-bb04-49c5-a429-043d6f847850","title":"Window stopped: A window's page stopped: killed (exit code 15)","points":["Written down by Developer mode (window stopped)","Error: A window's page stopped: killed (exit code 15)","at EventEmitter.<anonymous> (/Users/dilnawazkhan/Desktop/MyPersonal/landdrop/apps/desktop/release/mac-arm64/LANDrop.app/Contents/Resources/app.asar/dist/main.cjs:797:275)","at EventEmitter.emit (node:events:514:28)"],"shots":0,"at":1797513647749,"device":"Mac Mac16,8","android":"macOS 27.2.1 (Apple silicon)","version":"0.2.24","video":0}
+{
+  "id": "0b9f50ab-bb04-49c5-a429-043d6f847850",
+  "title": "Window stopped: A window's page stopped: killed (exit code 15)",
+  "points": [
+    "Written down by Developer mode (window stopped)",
+    "Error: A window's page stopped: killed (exit code 15)",
+    "at EventEmitter.<anonymous> (/Users/dilnawazkhan/Desktop/MyPersonal/landdrop/apps/desktop/release/mac-arm64/LANDrop.app/Contents/Resources/app.asar/dist/main.cjs:797:275)",
+    "at EventEmitter.emit (node:events:514:28)"
+  ],
+  "shots": 0,
+  "at": 1797513647749,
+  "device": "Mac Mac16,8",
+  "android": "macOS 27.2.1 (Apple silicon)",
+  "version": "0.2.24",
+  "video": 0,
+  "status": "fixed",
+  "fixedIn": "next",
+  "commits": [
+    "b347808"
+  ],
+  "fixNote": "Not a crash: LANDrop was being closed (exit code 15 is the system's close signal), and its own window and helpers stopping were reported. Closing no longer reports them, and LANDrop now closes its server and history before exiting."
+}

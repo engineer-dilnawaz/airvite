@@ -1,1 +1,22 @@
-{"id":"f35bc1fb-1f9c-4b35-b27b-902bfce636a7","title":"Crashed: GPU stopped: killed (exit code 15)","points":["Written down by Developer mode (crashed)","Error: GPU stopped: killed (exit code 15)","at EventEmitter.<anonymous> (/Users/dilnawazkhan/Desktop/MyPersonal/landdrop/apps/desktop/release/mac-arm64/LANDrop.app/Contents/Resources/app.asar/dist/main.cjs:797:563)","at EventEmitter.emit (node:events:514:28)"],"shots":0,"at":1797513647529,"device":"Mac Mac16,8","android":"macOS 27.2.1 (Apple silicon)","version":"0.2.24","video":0}
+{
+  "id": "f35bc1fb-1f9c-4b35-b27b-902bfce636a7",
+  "title": "Crashed: GPU stopped: killed (exit code 15)",
+  "points": [
+    "Written down by Developer mode (crashed)",
+    "Error: GPU stopped: killed (exit code 15)",
+    "at EventEmitter.<anonymous> (/Users/dilnawazkhan/Desktop/MyPersonal/landdrop/apps/desktop/release/mac-arm64/LANDrop.app/Contents/Resources/app.asar/dist/main.cjs:797:563)",
+    "at EventEmitter.emit (node:events:514:28)"
+  ],
+  "shots": 0,
+  "at": 1797513647529,
+  "device": "Mac Mac16,8",
+  "android": "macOS 27.2.1 (Apple silicon)",
+  "version": "0.2.24",
+  "video": 0,
+  "status": "fixed",
+  "fixedIn": "next",
+  "commits": [
+    "b347808"
+  ],
+  "fixNote": "Not a crash: LANDrop was being closed (exit code 15 is the system's close signal), and its own window and helpers stopping were reported. Closing no longer reports them, and LANDrop now closes its server and history before exiting."
+}

@@ -1,6 +1,6 @@
 # Crashed: Network Service stopped: killed (exit code 15)
 
-**Status:** to discuss  
+**Status:** fixed (not a crash)  
 Dec 17, 2026, 6:20 PM · LANDrop 0.2.24 · Mac Mac16,8 · macOS 27.2.1 (Apple silicon)
 
 - Written down by Developer mode (crashed)
