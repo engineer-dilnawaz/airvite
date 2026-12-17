@@ -69,6 +69,8 @@ import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Image
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.asAndroidPath
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
@@ -115,6 +117,7 @@ import io.github.engineerdilnawaz.landrop.core.decodeQr
 import io.github.engineerdilnawaz.landrop.core.decodeQrPixels
 import io.github.engineerdilnawaz.landrop.core.landropAddress
 import io.github.engineerdilnawaz.landrop.core.pairChatId
+import java.io.File
 import java.util.concurrent.Executors
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -198,6 +201,31 @@ private fun MyCode(node: Node) {
                 IconButton(onClick = ::copy) { CopyTick(copied, 20.dp, colors.foreground) }
             }
         }
+        Spacer(Modifier.height(10.dp))
+        // The code as a picture: kept in the Gallery, or sent to someone to scan later.
+        val scope = rememberCoroutineScope()
+        val accent = colors.accentFill
+        fun picture(then: suspend (File) -> Unit) = scope.launch {
+            val file = withContext(Dispatchers.IO) { runCatching { codePicture(context, url, name, accent) }.getOrNull() }
+            if (file == null) toaster.show("Couldn’t make the picture", alert = true) else then(file)
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            CodeAction(Ico.Download, "Save to Gallery", Modifier.weight(1f)) {
+                picture { file ->
+                    val saved = saveToGallery(context, Uri.fromFile(file).toString(), file.name, video = false)
+                    toaster.show(if (saved) "Saved to Gallery" else "Couldn’t save to Gallery", alert = !saved)
+                }
+            }
+            CodeAction(Ico.Share, "Share code", Modifier.weight(1f)) {
+                picture { file ->
+                    runCatching {
+                        val shared = androidx.core.content.FileProvider.getUriForFile(context, "${context.packageName}.files", file)
+                        val send = Intent(Intent.ACTION_SEND).setType("image/png").putExtra(Intent.EXTRA_STREAM, shared).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        context.startActivity(Intent.createChooser(send, "Share this phone’s code"))
+                    }.onFailure { toaster.show("Couldn’t share the code", alert = true) }
+                }
+            }
+        }
         Spacer(Modifier.height(14.dp))
         Text("Another device scans this code, or types the address in LANDrop’s Join with a link.", Modifier.fillMaxWidth().padding(horizontal = 4.dp), fontSize = 13.5.sp, color = colors.muted)
         Spacer(Modifier.weight(1f))
@@ -213,6 +241,78 @@ private fun MyCode(node: Node) {
             Text("Share address", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
         }
     }
+}
+
+/** A small action under the code card: its icon and words on a field pill. */
+@Composable
+private fun CodeAction(icon: androidx.compose.ui.graphics.vector.ImageVector, text: String, modifier: Modifier, onClick: () -> Unit) {
+    Row(
+        modifier.height(44.dp).clip(Pill).background(colors.field).clickable(onClick = onClick).padding(horizontal = 12.dp),
+        horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(icon, null, Modifier.size(18.dp), tint = colors.foreground)
+        Spacer(Modifier.width(8.dp))
+        Text(text, fontSize = 14.sp, fontWeight = FontWeight.Medium, color = colors.foreground, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+/**
+ * This phone's code as a picture, drawn the way [QrCode] draws it, with its name underneath, on white so any camera
+ * reads it. Written as a PNG in the cache's share folder, for the Gallery or the share sheet. Off the main thread.
+ */
+private fun codePicture(context: android.content.Context, url: String, name: String, accent: Color): File {
+    val matrix = QRCodeWriter().encode(url, BarcodeFormat.QR_CODE, 0, 0, mapOf(EncodeHintType.MARGIN to 0, EncodeHintType.ERROR_CORRECTION to ErrorCorrectionLevel.H))
+    val n = matrix.width
+    val width = 1080
+    val cell = width.toFloat() / (n + 8)
+    val height = (width + cell * 7).toInt()
+    val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+    val canvas = android.graphics.Canvas(bitmap)
+    canvas.drawColor(android.graphics.Color.WHITE)
+    val ink = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { color = QrInk.toArgb() }
+    val tint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { color = accent.toArgb() }
+    // Four modules of white all round.
+    fun x(c: Float) = (c + 4) * cell
+    val eyes = listOf(0 to 0, 0 to n - 7, n - 7 to 0)
+    fun inEye(r: Int, c: Int) = eyes.any { (er, ec) -> r in er until er + 7 && c in ec until ec + 7 }
+    val hole = (n * 0.11f).toInt() * 2 + 1
+    val start = (n - hole) / 2f
+    fun inHole(r: Int, c: Int) = r >= start - 0.5f && r < start + hole + 0.5f && c >= start - 0.5f && c < start + hole + 0.5f
+    for (r in 0 until n) for (c in 0 until n) {
+        if (matrix[c, r] && !inEye(r, c) && !inHole(r, c)) canvas.drawCircle(x(c + 0.5f), x(r + 0.5f), 0.42f * cell, ink)
+    }
+    val ring = android.graphics.Paint(tint).apply { style = android.graphics.Paint.Style.STROKE; strokeWidth = cell }
+    for ((er, ec) in eyes) {
+        canvas.drawRoundRect(RectF(x(ec + 0.5f), x(er + 0.5f), x(ec + 6.5f), x(er + 6.5f)), 1.8f * cell, 1.8f * cell, ring)
+        canvas.drawRoundRect(RectF(x(ec + 2f), x(er + 2f), x(ec + 5f), x(er + 5f)), 0.9f * cell, 0.9f * cell, tint)
+    }
+    // LANDrop's mark in the middle, as on screen.
+    val side = (hole - 1) * cell
+    val origin = x(start + 0.5f)
+    canvas.drawRoundRect(RectF(origin, origin, origin + side, origin + side), side / 4, side / 4, tint)
+    canvas.save()
+    canvas.translate(origin, origin)
+    canvas.scale(side / 24, side / 24)
+    for ((d, alpha) in markArcs) {
+        val arc = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            color = android.graphics.Color.WHITE; this.alpha = (alpha * 255).toInt()
+            style = android.graphics.Paint.Style.STROKE; strokeWidth = 1.6f; strokeCap = android.graphics.Paint.Cap.ROUND
+        }
+        canvas.drawPath(PathParser().parsePathString(d).toPath().asAndroidPath(), arc)
+    }
+    canvas.drawPath(PathParser().parsePathString(MARK_DROP).toPath().asAndroidPath(), android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { color = android.graphics.Color.WHITE })
+    canvas.restore()
+    // The name under the code, cut short to fit.
+    val words = android.text.TextPaint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+        color = QrInk.toArgb(); textSize = cell * 3f; typeface = android.graphics.Typeface.DEFAULT_BOLD; textAlign = android.graphics.Paint.Align.CENTER
+    }
+    val shown = android.text.TextUtils.ellipsize(name, words, width - cell * 8, android.text.TextUtils.TruncateAt.END).toString()
+    canvas.drawText(shown, width / 2f, x(n.toFloat()) + cell * 6f, words)
+    val dir = File(File(context.cacheDir, "share"), "code").apply { mkdirs() }
+    val file = File(dir, "${name.replace(Regex("[\\\\/:*?\"<>|]"), "").ifBlank { "LANDrop" }} LANDrop code.png")
+    file.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    bitmap.recycle()
+    return file
 }
 
 /** Where the scanning square sits in a camera box of [w] by [h]: 70% of the shorter side, centred, [lift] above middle. */
@@ -295,10 +395,13 @@ private fun ScanCode(node: Node, onFound: (String) -> Unit) {
     // The camera reads a code many times a second: the same one is tried again only after a pause.
     var last by remember { mutableStateOf("" to 0L) }
 
-    // Without the camera the pill over the picture isn't there, so a problem is said in a toast instead.
-    fun fail(message: String) {
-        problem = message
-        if (!granted) toaster.show(message, alert = true)
+    // Without the camera the pill over the picture isn't there, and a picture from the gallery is answered once, so
+    // either says it in the app's toast instead; the live camera keeps it on its pill while it goes on looking.
+    fun fail(message: String, picked: Boolean = false) {
+        if (!granted || picked) {
+            problem = null
+            toaster.show(message, alert = true)
+        } else problem = message
     }
 
     fun resume() {
@@ -314,8 +417,9 @@ private fun ScanCode(node: Node, onFound: (String) -> Unit) {
         val now = System.currentTimeMillis()
         if (captured || (!picked && text == last.first && now - last.second < 3_000)) return
         last = text to now
-        val address = landropAddress(text) ?: return fail("That’s not a LANDrop code")
+        val address = landropAddress(text) ?: return fail("That’s not a LANDrop code", picked)
         problem = null
+        if (picked) toaster.show("LANDrop code found")
         captured = true
         fromGallery = picked
         still = picture?.asImageBitmap()
@@ -327,8 +431,8 @@ private fun ScanCode(node: Node, onFound: (String) -> Unit) {
             val id = withContext(Dispatchers.IO) { runCatching { node.addByAddress(address) }.getOrNull() }
             busy = null
             when (id) {
-                null -> fail("No LANDrop answered at $host")
-                node.store.identity.id -> fail("That’s this phone’s own code")
+                null -> fail("No LANDrop answered at $host", picked)
+                node.store.identity.id -> fail("That’s this phone’s own code", picked)
                 else -> {
                     val seen = node.peers.here.value[id]
                     result = Scanned(id, seen?.name ?: host, seen?.face ?: id, host)
@@ -344,7 +448,7 @@ private fun ScanCode(node: Node, onFound: (String) -> Unit) {
         if (uri == null || captured) return@rememberLauncherForActivityResult
         scope.launch {
             val (text, picture) = qrInPicture(context, uri)
-            if (text == null) fail("No QR code in that picture") else read(text, picture, picked = true)
+            if (text == null) fail("No QR code in that picture", picked = true) else read(text, picture, picked = true)
         }
     }
 
