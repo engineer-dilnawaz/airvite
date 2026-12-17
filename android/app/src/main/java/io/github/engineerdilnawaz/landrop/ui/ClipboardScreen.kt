@@ -236,7 +236,10 @@ fun ClipboardScreen(node: Node, go: Go, modifier: Modifier) {
     }
 
     // One row per filter, opening in place (one at a time) to tick what to show: as many types and people as you like.
-    if (filtering) Sheet({ filtering = false }, "Filter") {
+    // Each pick applies at once, so there's nothing to confirm: Clear all, up by the title, only while something is set.
+    if (filtering) Sheet({ filtering = false }, "Filter", action = {
+        TextAction("Clear all", enabled = filtered) { kinds = emptySet(); since = ClipSince.Any; who = emptySet() }
+    }) {
         var openRow by remember { mutableStateOf<String?>(null) }
         fun toggle(row: String) { openRow = if (openRow == row) null else row }
         FilterFold("Type", if (kinds.isEmpty()) "Everything" else ClipKind.entries.filter { it in kinds }.joinToString(", ") { it.label }, kinds.isNotEmpty(), openRow == "type", { toggle("type") }) {
@@ -253,8 +256,7 @@ fun ClipboardScreen(node: Node, go: Go, modifier: Modifier) {
         FilterFold("When", since.label, since != ClipSince.Any, openRow == "when", { toggle("when") }) {
             for (o in ClipSince.entries) FilterOption(o.label, since == o, multi = false) { since = o }
         }
-        Spacer(Modifier.height(4.dp))
-        SheetButtons("Done", cancel = "Clear all", onCancel = { kinds = emptySet(); since = ClipSince.Any; who = emptySet() }) { filtering = false }
+        Spacer(Modifier.height(12.dp))
     }
 
     when (val h = holding) {
