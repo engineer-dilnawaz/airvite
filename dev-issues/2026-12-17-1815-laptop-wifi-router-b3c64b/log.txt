@@ -1,0 +1,2 @@
+2026-12-17T13:15:22.194Z Developer mode on: LANDrop 0.2.24 on Mac Mac16,8, macOS 27.2.1 (Apple silicon)
+2026-12-17T13:15:46.698Z issue written: Laptop Wifi Router
