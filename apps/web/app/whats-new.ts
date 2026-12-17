@@ -29,6 +29,12 @@ export const RELEASES: { version: string; required?: boolean; features: Feature[
         description: "A long network name in Devices goes over two lines, and one still too long has an arrow that shows all of it.",
         tryIt: "Open Devices on a Wi-Fi with a long name.",
       },
+      {
+        title: "Your own chat is under Private",
+        on: "android",
+        description: "The chat with yourself shows under Private now, and Groups shows only the Wi-Fi Lounge and your groups.",
+        tryIt: "Open Chats and tap Private.",
+      },
     ],
   },
   {
