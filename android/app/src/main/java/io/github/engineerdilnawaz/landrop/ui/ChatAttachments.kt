@@ -164,14 +164,12 @@ fun AttachView(id: String, a: Attach, mine: Boolean, ink: Color, name: String, o
     when (a) {
         is Attach.Photo -> Picture(a.seed, a.ratio, Modifier.bubbleTap(onClick = onOpen), tallest = tallest, uri = a.uri, gif = a.gif) {
             if (a.gif) Badge("GIF", Modifier.align(Alignment.TopStart).padding(8.dp))
-            else if (a.streamed) Badge("Streaming from here", Modifier.align(Alignment.TopStart).padding(8.dp))
         }
         is Attach.Video -> Picture(a.seed, a.ratio, Modifier.bubbleTap(onClick = onOpen), tallest = tallest, uri = a.uri) {
             Box(Modifier.align(Alignment.Center).size(54.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.45f)), contentAlignment = Alignment.Center) {
                 PlayMark(playing = false, Color.White, 22.dp)
             }
             Badge(clock(a.seconds), Modifier.align(Alignment.BottomStart).padding(8.dp))
-            if (a.streamed) Badge("Streaming from here", Modifier.align(Alignment.TopStart).padding(8.dp))
         }
         is Attach.Album -> AlbumTiles(a, mine, name, onOpen)
         is Attach.Voice -> VoiceNote(id, a.seconds, mine, ink)
@@ -293,17 +291,6 @@ private fun AlbumTiles(a: Attach.Album, mine: Boolean, name: String, onOpen: () 
             Icon(Ico.ArrowDown, null, Modifier.size(18.dp), tint = Color.White)
             Spacer(Modifier.width(6.dp))
             Text("${a.fetch.size} · ${bytes(a.fetchSize)}", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
-        }
-        // Streamed, all or some of it, as a single photo says: from here, or from them (offline when none can be read now).
-        val streamed = a.tiles.count { it.streamed }
-        if (a.sending == null && streamed > 0) {
-            val away = !mine && a.tiles.none { it.streamed && it.stream != null }
-            val label = when {
-                mine -> if (streamed == a.tiles.size) "Streaming from here" else "$streamed of ${a.tiles.size} streaming from here"
-                streamed == a.tiles.size -> "Streams from $name"
-                else -> "$streamed of ${a.tiles.size} stream from $name"
-            } + if (away) " · offline" else ""
-            Badge(label, Modifier.align(Alignment.TopStart).padding(8.dp))
         }
         a.sending?.let { f ->
             Box(Modifier.matchParentSize().clip(TileShape).background(Color.Black.copy(alpha = 0.3f)))
@@ -670,11 +657,11 @@ private fun RemoteMedia(f: Attach.File, preview: ImageBitmap, name: String, onOp
             }
         }
         Badge(bytes(f.size), Modifier.align(Alignment.BottomStart).padding(8.dp))
-        if (f.streamed) Badge("Streams from $name", Modifier.align(Alignment.TopStart).padding(8.dp))
         val said = when {
             fetching -> null
             waiting -> "Comes when $name is back"
-            f.stream == null -> "$name is offline"
+            // A streamed one says so in its bubble's stream strip.
+            f.stream == null && !f.streamed -> "$name is offline"
             else -> null
         }
         if (said != null) Badge(said, Modifier.align(Alignment.BottomEnd).padding(8.dp))
@@ -910,3 +897,29 @@ private val Color.soft get() = if (this == Color.White) this else copy(alpha = 0
 
 /** Whether a file's name says it's a photo Android can draw. */
 internal fun isPhotoName(name: String) = name.substringAfterLast('.', "").lowercase() in setOf("jpg", "jpeg", "png", "webp", "gif", "heic", "heif", "bmp")
+
+/**
+ * What a streamed photo, video or album says at the top of its bubble: from here, or from them (offline while none of
+ * it can be read). Null for anything not streamed, and for a file's card, which says so in its own line.
+ */
+fun Attach.streamLabel(mine: Boolean, name: String): String? = when (this) {
+    is Attach.Photo -> "Streaming from here".takeIf { streamed }
+    is Attach.Video -> "Streaming from here".takeIf { streamed }
+    is Attach.File -> if (streamed && !mine && (thumb != null || (stream != null && isPhotoName(this.name)))) "Streams from $name" + if (stream == null) " · offline" else "" else null
+    is Attach.Album -> tiles.count { it.streamed }.takeIf { it > 0 && sending == null }?.let { n ->
+        when {
+            mine -> if (n == tiles.size) "Streaming from here" else "$n of ${tiles.size} streaming from here"
+            n == tiles.size -> "Streams from $name"
+            else -> "$n of ${tiles.size} stream from $name"
+        } + if (!mine && tiles.none { it.streamed && it.stream != null }) " · offline" else ""
+    }
+    else -> null
+}
+
+/** A streamed one's strip at the top of its bubble, in the bubble's own colours so it reads over any picture. */
+@Composable
+fun StreamStrip(label: String, ink: Color, modifier: Modifier = Modifier) = Row(modifier, verticalAlignment = Alignment.CenterVertically) {
+    Icon(Ico.Stream, null, Modifier.size(16.dp), tint = ink)
+    Spacer(Modifier.width(6.dp))
+    Text(label, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+}

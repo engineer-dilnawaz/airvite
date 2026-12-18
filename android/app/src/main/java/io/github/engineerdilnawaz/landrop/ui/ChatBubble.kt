@@ -424,6 +424,10 @@ fun ChatBubble(
                             }
                         }
                         if (attach != null) {
+                            // Streamed: said in a strip of its own over the picture, never on it.
+                            attach.streamLabel(mine, m.senderName)?.let { label ->
+                                StreamStrip(label, ink, if (media) Modifier.padding(start = 8.dp, end = 8.dp, top = 4.dp, bottom = 6.dp) else Modifier.padding(bottom = 8.dp))
+                            }
                             Box {
                                 AttachView(m.id, attach, mine, ink, m.senderName, onOpen, onSoon, whole = browse)
                                 // A picture with no words: its time sits over its corner, light on a dark wash (under it, below,
