@@ -563,6 +563,27 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
             else toaster.show("Couldn't save $fileName", alert = true)
         }
     }
+    /**
+     * A file LANDrop can't show: the first tap saves it to Downloads, every tap after opens that copy in the app for
+     * its kind (an APK in the installer), unless it's been deleted from there since.
+     */
+    fun openOrDownload(m: Message, a: Attach.File) {
+        val uri = a.uri ?: return notYet()
+        val mime = android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(a.name.substringAfterLast('.', "").lowercase())
+            ?: node.store.message(m.id)?.attachment?.mimeType
+        val open = { at: String -> openOutside(context, at, mime) { toaster.show(it, alert = true) } }
+        scope.launch {
+            val kept = node.store.setting("downloaded:${m.id}")?.takeIf { at ->
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    runCatching { context.contentResolver.openFileDescriptor(android.net.Uri.parse(at), "r")?.use { true } }.getOrNull() == true
+                }
+            }
+            if (kept != null) return@launch open(kept)
+            val saved = downloadTo(context, uri, a.name)?.toString() ?: return@launch toaster.show("Couldn't save ${a.name}", alert = true)
+            node.save { store.setSetting("downloaded:${m.id}", saved) }
+            toaster.show("Saved ${a.name} to Downloads", action = "Open") { open(saved) }
+        }
+    }
     // A picture goes on the clipboard under a proper name, so any app can paste it.
     fun putPictureOnClipboard(m: Message, uri: String) {
         val a = node.store.message(m.id)?.attachment
@@ -670,7 +691,7 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
             // What LANDrop can show opens here; anything else goes to Downloads.
             is Attach.File -> when (val kind = previewOf(a.name)) {
                 Preview.Pdf -> if (a.uri != null) { previewingPicked = false; pdf = a.name; pdfUri = a.uri } else notYet()
-                null -> save(a)
+                null -> openOrDownload(m, a)
                 else -> if (a.uri != null) { previewingPicked = false; preview = Triple(a.name, a.uri, kind) } else notYet()
             }
             else -> Unit

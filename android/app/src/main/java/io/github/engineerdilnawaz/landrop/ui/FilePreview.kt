@@ -82,14 +82,17 @@ suspend fun cacheCopy(context: Context, uri: String, name: String): File = withC
  * Saves a copy into the phone's Downloads, under its own name (Android adds a number if that's taken). Off the main
  * thread; says how it went.
  */
-suspend fun saveToDownloads(context: Context, uri: String, name: String): Boolean =
+suspend fun saveToDownloads(context: Context, uri: String, name: String): Boolean = downloadTo(context, uri, name) != null
+
+/** Saves a file into Downloads; where it went there, to open it from, or null when it couldn't be saved. */
+suspend fun downloadTo(context: Context, uri: String, name: String): Uri? =
     intoDownloads(context, name) { out -> openFile(context, uri)!!.use { it.copyTo(out) } }
 
 /** Saves a long message as a .txt in Downloads, to attach where pasting that much isn't allowed. */
 suspend fun saveTextToDownloads(context: Context, text: String, name: String): Boolean =
-    intoDownloads(context, name) { it.write(text.toByteArray()) }
+    intoDownloads(context, name) { it.write(text.toByteArray()) } != null
 
-private suspend fun intoDownloads(context: Context, name: String, write: (java.io.OutputStream) -> Unit): Boolean = withContext(Dispatchers.IO) {
+private suspend fun intoDownloads(context: Context, name: String, write: (java.io.OutputStream) -> Unit): Uri? = withContext(Dispatchers.IO) {
     runCatching {
         val resolver = context.contentResolver
         val mime = android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(name.substringAfterLast('.', "").lowercase()) ?: "application/octet-stream"
@@ -105,7 +108,8 @@ private suspend fun intoDownloads(context: Context, name: String, write: (java.i
         } catch (e: Exception) {
             resolver.delete(target, null, null); throw e
         }
-    }.isSuccess
+        target
+    }.getOrNull()
 }
 
 /**
