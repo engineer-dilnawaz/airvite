@@ -326,6 +326,8 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
         }
     }
     val attachments = folded.attachments
+    // Every message on the page by its id, an album's each one: what a reply quotes is looked up here.
+    val storedById = remember(stored) { stored.associateBy { it.id } }
     // The keyboard goes away before anything else takes the screen, and comes up when a reply is started.
     val focus = LocalFocusManager.current
     val composerFocus = remember { FocusRequester() }
@@ -956,6 +958,7 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
                             onSoon = { calm(); soon(it) },
                             onSnippet = { calm(); snippet = it },
                             onOpen = { calm(); attachments[row.m.id]?.let { a -> openAttachment(row.m, a) } },
+                            quote = row.m.replyTo?.let { r -> storedById[r.id]?.let { o -> previewOf(o, attachments[o.id]) to attachments[o.id] } },
                             onOpenItem = { i -> calm(); (attachments[row.m.id] as? Attach.Album)?.let { a -> media = albumItems(row.m, a, whoSent(row.m.senderId, row.m.senderName)) to i } },
                             // Your own streamed file, an album opened up: stopped when all of it is; Stop sharing and Share
                             // again right on it.
@@ -1075,6 +1078,7 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
                     replyTo = editing ?: replyTo,
                     editing = editing != null,
                     replyPreview = (editing ?: replyTo)?.let { previewOf(it, attachments.get(it.id)) }.orEmpty(),
+                    replyAttach = (editing ?: replyTo)?.let { attachments[it.id] },
                     onCancelReply = { if (editing != null) { editing = null; draft = "" } else replyTo = null },
                     onAttach = { calm(); attach = true },
                     focusRequester = composerFocus,
@@ -1622,7 +1626,7 @@ private fun Composer(
     draft: String, picked: List<Picked>, onRemovePicked: (Int) -> Unit, onClearPicked: () -> Unit, onOpenPicked: (Int) -> Unit, onViewAllPicked: () -> Unit, expiry: Pair<Long, (Long) -> Unit>?,
     streaming: Pair<Boolean, (Boolean) -> Unit>? = null,
     paste: String?, onPaste: () -> Unit, onImages: (List<android.net.Uri>) -> Unit, onSkipPaste: () -> Unit, onPasteHeight: (Int) -> Unit, onFocus: (Boolean) -> Unit,
-    onDraft: (String) -> Unit, replyTo: Message?, editing: Boolean, replyPreview: String, onCancelReply: () -> Unit, onAttach: () -> Unit, focusRequester: FocusRequester, onSend: () -> Unit) {
+    onDraft: (String) -> Unit, replyTo: Message?, editing: Boolean, replyPreview: String, replyAttach: Attach?, onCancelReply: () -> Unit, onAttach: () -> Unit, focusRequester: FocusRequester, onSend: () -> Unit) {
     val canSend = draft.isNotBlank() || picked.isNotEmpty()
     // The field keeps its own state (that's what lets the keyboard hand it pictures); the draft follows it, and a
     // change from outside (sent, pasted) is put back into it.
@@ -1721,7 +1725,7 @@ private fun Composer(
                 val tint = nameColour(if (r.senderId == "self") "self" else r.senderId)
                 Box(Modifier.clip(Squircle(18.dp)).background(tint.copy(alpha = 0.1f))) {
                     // Editing shows the words being changed under "Edit message"; a reply, who's being answered.
-                    ChatQuote(r.senderId, if (editing) "Edit message" else r.senderName, replyPreview, onOwnBubble = false, Modifier.padding(end = 36.dp), sayYou = !editing)
+                    ChatQuote(r.senderId, if (editing) "Edit message" else r.senderName, replyPreview, onOwnBubble = false, Modifier.padding(end = 36.dp), sayYou = !editing, quoted = replyAttach)
                 }
                 IconButton(onClick = onCancelReply, Modifier.align(Alignment.TopEnd).size(36.dp)) { Icon(Ico.Close, if (editing) "Cancel edit" else "Cancel reply", Modifier.size(18.dp), tint = colors.muted) }
             }

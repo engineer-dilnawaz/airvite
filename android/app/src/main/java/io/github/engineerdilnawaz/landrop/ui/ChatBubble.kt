@@ -274,6 +274,8 @@ fun ChatBubble(
     attach: Attach? = null,
     onSoon: (String) -> Unit = {},
     onOpen: () -> Unit = {},
+    /** What it replies to, when that's here: how it reads and what it carries, rather than what came with the reply. */
+    quote: Pair<String, Attach?>? = null,
     /** An album's photo or video tapped (its place among them): opened on its own, full screen. */
     onOpenItem: ((Int) -> Unit)? = null,
     onSnippet: (Snippet) -> Unit = {},
@@ -425,7 +427,7 @@ fun ChatBubble(
                         }
                         m.replyTo?.let { r ->
                             Box(if (media) Modifier.padding(start = 6.dp, end = 6.dp, top = 4.dp) else Modifier) {
-                                ChatQuote(r.senderId, r.senderName, r.preview, mine) { onQuote(r.id) }
+                                ChatQuote(r.senderId, r.senderName, quote?.first ?: r.preview, mine, quoted = quote?.second) { onQuote(r.id) }
                             }
                         }
                         if (attach != null) {
@@ -570,7 +572,9 @@ private fun SideButton(icon: androidx.compose.ui.graphics.vector.ImageVector, la
 
 /** A quoted message inside a bubble or the composer: a bar and the name in the sender's colour, two lines of it. */
 @Composable
-fun ChatQuote(senderId: String?, senderName: String, preview: String, onOwnBubble: Boolean, modifier: Modifier = Modifier, sayYou: Boolean = true, onClick: (() -> Unit)? = null) {
+fun ChatQuote(senderId: String?, senderName: String, preview: String, onOwnBubble: Boolean, modifier: Modifier = Modifier, sayYou: Boolean = true,
+              /** What it quotes, when it's here: a photo or video shows small at its end. */
+              quoted: Attach? = null, onClick: (() -> Unit)? = null) {
     // Your own name in the accent, as everywhere else you're "You"; others keep their colour.
     // On your own solid bubble only white reads, so the bar, name and words all go white on a deeper inset.
     val tint = if (onOwnBubble) Color.White else if (senderId == "self") colors.chipOnInk else nameColour(senderId ?: senderName)
@@ -580,9 +584,22 @@ fun ChatQuote(senderId: String?, senderName: String, preview: String, onOwnBubbl
             .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier),
     ) {
         Box(Modifier.width(4.dp).fillMaxHeight().background(tint))
-        Column(Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
+        Column(Modifier.weight(1f).padding(horizontal = 10.dp, vertical = 6.dp)) {
             Text(if (sayYou) whoSent(senderId, senderName) else senderName, color = tint, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
-            Text(preview, color = if (onOwnBubble) Color.White else colors.foreground.copy(alpha = 0.75f), fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                val ink = if (onOwnBubble) Color.White else colors.foreground.copy(alpha = 0.75f)
+                // A photo, video or file says what it is with its mark, as the chat list does.
+                quotedIcon(quoted)?.let { Icon(it, null, Modifier.size(15.dp).padding(end = 4.dp), tint = ink) }
+                Text(preview, color = ink, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        rememberQuotePicture(quoted)?.let { picture ->
+            Box(Modifier.align(Alignment.CenterVertically).padding(4.dp).size(44.dp).clip(Squircle(8.dp))) {
+                androidx.compose.foundation.Image(picture, null, Modifier.matchParentSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+                if (quoted is Attach.Video || (quoted as? Attach.File)?.video == true) Box(
+                    Modifier.align(Alignment.Center).size(20.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.45f)), contentAlignment = Alignment.Center,
+                ) { Icon(Ico.PlayBold, null, Modifier.size(11.dp), tint = Color.White) }
+            }
         }
     }
 }

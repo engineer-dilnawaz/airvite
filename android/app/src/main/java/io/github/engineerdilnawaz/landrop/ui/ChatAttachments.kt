@@ -142,7 +142,12 @@ fun previewOf(m: Message, a: Attach?): String {
         is Attach.Album -> "Album · ${a.tiles.size} items"
         is Attach.Voice -> "Voice message (${clock(a.seconds)})"
         is Attach.Audio -> a.name
-        is Attach.File -> a.name
+        // A photo or video not here (streamed, or a Lounge one) reads as one: its file name is often a long id.
+        is Attach.File -> when {
+            a.video -> "Video" + (m.attachment?.seconds?.let { " (${clock(it)})" } ?: "")
+            isPhotoName(a.name) -> "Photo"
+            else -> a.name
+        }
         is Attach.Folder -> a.name
         null -> null
     }
@@ -158,12 +163,18 @@ fun previewOf(m: Message, a: Attach?): String {
 
 /** The mark that goes before previewOf: deleted, or what the message carries; none for words alone. */
 @androidx.compose.runtime.Composable
-fun previewIcon(m: Message, a: Attach?): androidx.compose.ui.graphics.vector.ImageVector? = when {
-    m.deleted || m.attachment?.removed == true -> Ico.Deleted
+fun previewIcon(m: Message, a: Attach?): androidx.compose.ui.graphics.vector.ImageVector? =
+    if (m.deleted || m.attachment?.removed == true) Ico.Deleted else quotedIcon(a)
+
+/** What an attachment is, as a mark: a photo, video, voice and so on; none without one. */
+@androidx.compose.runtime.Composable
+fun quotedIcon(a: Attach?): androidx.compose.ui.graphics.vector.ImageVector? = when {
     a is Attach.Photo || a is Attach.Album -> Ico.Gallery
     a is Attach.Video -> Ico.Video
     a is Attach.Voice -> Ico.Mic
     a is Attach.Audio -> Ico.Music
+    a is Attach.File && a.video -> Ico.Video
+    a is Attach.File && isPhotoName(a.name) -> Ico.Gallery
     a is Attach.File -> Ico.Document
     a is Attach.Folder -> Ico.Folder
     else -> null
@@ -920,6 +931,19 @@ internal fun rememberThumbnail(uri: String, px: Int = 1080): androidx.compose.ui
             }.getOrNull()?.asImageBitmap()?.also { pictures.put(key, it) }
         }
     }.value
+}
+
+/**
+ * The small picture a quote of this shows at its end: a photo's or video's, an album's first; null for anything else.
+ * A streamed one from its sharp or small preview, never read from its sender for this.
+ */
+@Composable
+internal fun rememberQuotePicture(a: Attach?): ImageBitmap? = when (a) {
+    is Attach.Photo -> a.uri?.let { rememberThumbnail(it, 160) }
+    is Attach.Video -> a.uri?.let { rememberThumbnail(it, 160) }
+    is Attach.File -> if (a.video || isPhotoName(a.name)) a.preview?.let { rememberThumbnail(it, 160) } ?: rememberPreview(a.thumb) else null
+    is Attach.Album -> a.tiles.firstOrNull { it.picture }?.let { t -> (t.uri ?: t.preview)?.let { rememberThumbnail(it, 160) } ?: rememberPreview(t.thumb) }
+    else -> null
 }
 
 /** A sender's small preview of a Lounge or streamed photo or video (a data URL), as a picture; null without one. */
