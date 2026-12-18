@@ -14,6 +14,8 @@ fun attachOf(
     streamAt: (String) -> String? = { null },
     /** One of this phone's own streamed files the other side saved a copy of: no longer streaming from here. */
     kept: Boolean = false,
+    /** Where a sharp preview made here of a photo or video not here yet is (see Previews). */
+    previewAt: (String) -> String? = { null },
 ): Attach? {
     val a = m.attachment?.takeUnless { it.removed } ?: return null
     val mine = m.senderId == "self"
@@ -24,6 +26,7 @@ fun attachOf(
             a.name, a.size, if (progress != null) FileState.Sending else FileState.Remote, progress ?: 0f, null,
             note = if (progress != null) null else if (url == null) "streams from ${m.senderName} · offline now" else "streams from ${m.senderName}",
             download = progress == null && url != null, thumb = a.thumb, video = a.mimeType.startsWith("video/"), stream = url, streamed = true,
+            preview = previewAt(m.id),
         )
     }
     val uri = when {
@@ -46,7 +49,7 @@ fun attachOf(
             // Gone from its sender: no preview of what can no longer be had.
             thumb = a.thumb.takeUnless { a.ended }, video = a.mimeType.startsWith("video/"),
             stream = holderAt(a.holder).takeUnless { a.ended || a.stopped }?.let { it + io.github.engineerdilnawaz.landrop.core.Routes.loungeFile(m.id) },
-            held = true,
+            held = true, preview = previewAt(m.id).takeUnless { a.ended },
         )
     }
     // This phone's own Lounge file: how long it's offered.
@@ -153,7 +156,7 @@ fun fold(messages: List<Message>, attachOf: (Message) -> Attach?): Folded {
             when {
                 picture(m) -> Tile(m.id.hashCode(), (kind as? Attach.Video)?.seconds ?: if (m.attachment!!.mimeType.startsWith("video/")) m.attachment.seconds ?: 0 else null,
                     uri = (kind as? Attach.Photo)?.uri ?: (kind as? Attach.Video)?.uri, thumb = m.attachment!!.thumb.takeIf { !m.attachment.ready },
-                    stream = (kind as? Attach.File)?.stream, streamed = m.attachment.live || remote(m))
+                    stream = (kind as? Attach.File)?.stream, streamed = m.attachment.live || remote(m), preview = (kind as? Attach.File)?.preview)
                 else -> Tile(m.id.hashCode(), file = m.attachment!!.name)
             }
         }

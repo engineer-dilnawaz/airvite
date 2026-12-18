@@ -191,37 +191,42 @@ suspend fun streamPreview(context: android.content.Context, uri: String, mime: S
     previewOf(bitmap).also { bitmap.recycle() }
 }
 
-/** A preview at least this wide or tall is sharp enough at a bubble's width; smaller ones are made again. */
-const val SHARP_PREVIEW_SIDE = 400
-
-/** The longer side of a data-URL preview's picture, read from its header alone; null when it can't be read. */
-fun thumbSide(thumb: String?): Int? = runCatching {
-    val bytes = android.util.Base64.decode(thumb!!.substringAfter(','), android.util.Base64.DEFAULT)
-    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-    maxOf(bounds.outWidth, bounds.outHeight).takeIf { it > 0 }
-}.getOrNull()
-
 /**
- * A stream preview (about 480 px) of a photo or video read over HTTP from where it's kept: a video's first frame (it
- * reads only what it needs), a photo read whole when it's not too big. Null when it can't be made.
+ * A photo's or video's picture read over HTTP from where it's kept, `side` pixels wide at most (and twice that tall): a
+ * video's first frame (it reads only what it needs), a photo read whole when it's not too big. Null when it can't be.
  */
-fun remotePreview(url: String, mime: String, size: Long): String? = runCatching {
-    val bitmap = if (mime.startsWith("video/")) android.media.MediaMetadataRetriever().run {
-        try { setDataSource(url, HashMap()); getScaledFrameAtTime(0, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC, 480, 480) } finally { release() }
+fun remoteFrame(url: String, mime: String, size: Long, side: Int): android.graphics.Bitmap? = runCatching {
+    if (mime.startsWith("video/")) android.media.MediaMetadataRetriever().run {
+        try {
+            setDataSource(url, HashMap())
+            // The frame Android picks as representative, as the sender's own preview is; many videos fade in from
+            // black, so a dark one gives way to one further in, and none at all if they're all dark (the sender's
+            // preview stays).
+            listOf(-1L, 3_000_000L, 10_000_000L).firstNotNullOfOrNull { us ->
+                getScaledFrameAtTime(us, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC, side, side * 2)?.let { if (dark(it)) { it.recycle(); null } else it }
+            }
+        } finally { release() }
     } else {
         if (size !in 1..MAX_PREVIEWED_PHOTO_BYTES) return null
         val bytes = (java.net.URL(url).openConnection() as java.net.HttpURLConnection).run {
             try { connectTimeout = 8_000; readTimeout = 15_000; inputStream.use { it.readBytes() } } finally { disconnect() }
         }
         android.graphics.ImageDecoder.decodeBitmap(android.graphics.ImageDecoder.createSource(java.nio.ByteBuffer.wrap(bytes))) { d, info, _ ->
-            val k = minOf(1f, 480f / maxOf(info.size.width, info.size.height))
+            val k = minOf(1f, side.toFloat() / info.size.width, side * 2f / info.size.height)
             d.setTargetSize((info.size.width * k).toInt().coerceAtLeast(1), (info.size.height * k).toInt().coerceAtLeast(1))
             d.allocator = android.graphics.ImageDecoder.ALLOCATOR_SOFTWARE
         }
-    } ?: return null
-    try { previewOf(bitmap) } finally { bitmap.recycle() }
+    }
 }.getOrNull()
+
+/** Nearly black all over: a fade-in's first frame, no use as a preview. */
+private fun dark(bitmap: android.graphics.Bitmap): Boolean {
+    val small = android.graphics.Bitmap.createScaledBitmap(bitmap, 16, 16, true)
+    var sum = 0L
+    for (x in 0 until 16) for (y in 0 until 16) { val c = small.getPixel(x, y); sum += (c shr 16 and 0xFF) + (c shr 8 and 0xFF) + (c and 0xFF) }
+    if (small != bitmap) small.recycle()
+    return sum / (16 * 16 * 3) < 24
+}
 
 /** A stream preview of `bitmap` (about 480 px), as a data URL that fits with its message; smaller if it must be. */
 fun previewOf(bitmap: android.graphics.Bitmap): String? =

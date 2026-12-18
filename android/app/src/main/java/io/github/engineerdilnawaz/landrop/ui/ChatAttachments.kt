@@ -91,7 +91,9 @@ sealed interface Attach {
                     /** Streamed to this phone: it stays with its sender, played from them; Save a copy keeps it here. */
                     val streamed: Boolean = false,
                     /** A Wi-Fi Lounge file still on its sender's device: shown as streamed is, Download fetches it. */
-                    val held: Boolean = false) : Attach
+                    val held: Boolean = false,
+                    /** A sharp preview made here (see Previews), shown over the small one once it's loaded. */
+                    val preview: String? = null) : Attach
     data class Folder(val name: String, val files: Int, val size: Long, val uri: String? = null) : Attach
     /**
      * Photos, videos and files sent together, as tiles; `sending` is the whole batch's progress while it goes. `fetch`
@@ -107,7 +109,9 @@ data class Tile(val seed: Int, val seconds: Int? = null, val file: String? = nul
                 /** Streamed to this phone: where it's read from its sender while they're here. */
                 val stream: String? = null,
                 /** Streamed, not copied: kept on its sender's phone, yours or theirs. */
-                val streamed: Boolean = false) {
+                val streamed: Boolean = false,
+                /** A sharp preview made here (see Previews), shown over the small one once it's loaded. */
+                val preview: String? = null) {
     val picture get() = file == null
 }
 
@@ -323,7 +327,8 @@ private fun AlbumTile(t: Tile, modifier: Modifier, quiet: Boolean = false) {
     }
     Box(modifier.clip(TileShape)) {
         // Not here: its sender's preview, or a streamed photo that came without one, read from them.
-        val preview = if (t.uri == null) rememberPreview(t.thumb) ?: t.stream?.takeIf { t.seconds == null }?.let { rememberThumbnail(it, 720) } else null
+        val sharp = if (t.uri == null) t.preview?.let { rememberThumbnail(it) } else null
+        val preview = if (t.uri == null) sharp ?: rememberPreview(t.thumb) ?: t.stream?.takeIf { t.seconds == null }?.let { rememberThumbnail(it, 720) } else null
         if (preview != null) androidx.compose.foundation.Image(preview, null, Modifier.matchParentSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
         else Picture(t.seed, null, Modifier.matchParentSize(), shape = TileShape, uri = t.uri)
         t.seconds?.takeUnless { quiet }?.let {
@@ -575,7 +580,9 @@ private fun FileCard(f: Attach.File, mine: Boolean, ink: Color, name: String, on
     // A photo or video not here yet shows as one, from its sender's small preview; a streamed photo that came
     // without one, from the photo itself while its sender is here.
     val streamedPhoto = f.streamed && !f.video && f.thumb == null && f.stream != null && isPhotoName(f.name)
-    val preview = if (streamedPhoto) rememberThumbnail(f.stream!!, 720) else rememberPreview(f.thumb)
+    // The sharp one made here once it's loaded; the small one until then, so it never shows nothing.
+    val sharp = f.preview?.let { rememberThumbnail(it) }
+    val preview = sharp ?: if (streamedPhoto) rememberThumbnail(f.stream!!, 720) else rememberPreview(f.thumb)
     if (preview != null) return RemoteMedia(f, preview, name, onOpen)
     Column(Modifier.fillMaxWidth().clip(Squircle(14.dp)).background(card)) {
         Row(

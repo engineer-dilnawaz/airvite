@@ -1,0 +1,46 @@
+package io.github.engineerdilnawaz.landrop.core
+
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+
+/**
+ * Sharp previews of photos and videos not on this phone yet (a Wi-Fi Lounge file on its sender's device, a file
+ * streamed here), made here from the file itself while its sender is here, as wide as the screen. The preview that
+ * travels with a message must stay small to fit it, so it's blurry at a bubble's width; this one never leaves the
+ * phone. Kept as a picture file in the app's cache, not in the database: Android may clear it when space runs short,
+ * and the bubble then shows the small one until it's made again.
+ */
+class Previews(private val context: android.content.Context, private val scope: CoroutineScope, private val onMade: () -> Unit) {
+    /** Tried in this run of the app, made or not: each is tried once. */
+    private val tried = java.util.Collections.synchronizedSet(mutableSetOf<String>())
+
+    private fun file(messageId: String) = java.io.File(context.cacheDir, "previews/$messageId.jpg")
+
+    /** Where this message's sharp preview is, as a uri; null until it's made. */
+    fun at(messageId: String): String? = file(messageId).takeIf { it.isFile }?.let { android.net.Uri.fromFile(it).toString() }
+
+    /** Makes this message's sharp preview from `url`, where its sender serves it, unless it's made or tried already. */
+    fun make(messageId: String, url: String, mime: String, size: Long) {
+        if (!mime.startsWith("image/") && !mime.startsWith("video/")) return
+        if (!tried.add(messageId)) return
+        scope.launch(Dispatchers.IO) {
+            val out = file(messageId)
+            if (out.isFile) return@launch
+            val side = context.resources.displayMetrics.let { minOf(it.widthPixels, it.heightPixels) }.coerceIn(480, MAX_PREVIEW_SIDE)
+            val bitmap = remoteFrame(url, mime, size, side) ?: return@launch run { tried.remove(messageId); Unit }
+            val made = runCatching {
+                out.parentFile?.mkdirs()
+                val part = java.io.File(out.path + ".part")
+                part.outputStream().use { bitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG, PREVIEW_QUALITY, it) }
+                part.renameTo(out)
+            }.getOrDefault(false)
+            bitmap.recycle()
+            if (made) onMade()
+        }
+    }
+}
+
+/** A sharp preview is no wider than the screen, and never more than this. */
+private const val MAX_PREVIEW_SIDE = 1440
+private const val PREVIEW_QUALITY = 85

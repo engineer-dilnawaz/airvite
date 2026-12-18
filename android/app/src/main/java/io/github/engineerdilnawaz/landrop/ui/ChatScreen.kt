@@ -302,7 +302,7 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
     val kept = query(node, emptyMap(), chatId) { node.store.kept() }
     val folded = remember(ready, page, progress, here, holders, present, kept) {
         if (!ready) Folded.EMPTY else fold(stored) { m ->
-            attachOf(m, node.store::file, progress[m.id], here, holders::get, { id -> if (m.senderId in present) node.streamUrl(id) else null }, kept = m.id in kept)
+            attachOf(m, node.store::file, progress[m.id], here, holders::get, { id -> if (m.senderId in present) node.streamUrl(id) else null }, kept = m.id in kept, previewAt = node.previews::at)
         }
     }
     val messages = folded.messages
@@ -311,10 +311,18 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
         stored.orEmpty().filter { m -> m.senderId in present && m.attachment?.let { it.live && it.thumb == null && it.mimeType.startsWith("image/") } == true }
             .forEach { node.paired.previewStreamed(it.id) }
     }
-    // A Wi-Fi Lounge photo or video whose preview came small gets a sharp one, once, while its sender is here.
-    LaunchedEffect(stored, holders) {
-        if (chatId == LOUNGE_CHAT_ID) stored.orEmpty().filter { m -> m.attachment?.let { it.holder != null && it.holder in holders && it.status == "remote" } == true }
-            .forEach { node.lounge.sharpen(it.id) }
+    // A photo or video not here yet (a Lounge file on its sender's device, or one streamed here) gets a sharp preview,
+    // as wide as the screen, made once from the file while its sender is here.
+    LaunchedEffect(stored, holders, present) {
+        for (m in stored.orEmpty()) {
+            val a = m.attachment?.takeIf { !it.removed && !it.ready } ?: continue
+            val url = when {
+                a.holder != null && !a.ended && !a.stopped -> holders[a.holder]?.let { it + io.github.engineerdilnawaz.landrop.core.Routes.loungeFile(m.id) }
+                a.live && m.senderId != "self" && m.senderId in present -> node.streamUrl(m.id)
+                else -> null
+            } ?: continue
+            node.previews.make(m.id, url, a.mimeType, a.size)
+        }
     }
     val attachments = folded.attachments
     // The keyboard goes away before anything else takes the screen, and comes up when a reply is started.
