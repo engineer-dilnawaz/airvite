@@ -425,7 +425,7 @@ fun ChatBubble(
                         }
                         if (attach != null) {
                             // Streamed: said in a strip of its own over the picture, never on it.
-                            attach.streamLabel(mine, m.senderName)?.let { label ->
+                            attach.streamLabel(mine)?.let { label ->
                                 StreamStrip(label, ink, if (media) Modifier.padding(start = 8.dp, end = 8.dp, top = 4.dp, bottom = 6.dp) else Modifier.padding(bottom = 8.dp))
                             }
                             Box {

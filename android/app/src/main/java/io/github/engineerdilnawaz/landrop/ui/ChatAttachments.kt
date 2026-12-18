@@ -899,19 +899,16 @@ private val Color.soft get() = if (this == Color.White) this else copy(alpha = 0
 internal fun isPhotoName(name: String) = name.substringAfterLast('.', "").lowercase() in setOf("jpg", "jpeg", "png", "webp", "gif", "heic", "heif", "bmp")
 
 /**
- * What a streamed photo, video or album says at the top of its bubble: from here, or from them (offline while none of
- * it can be read). Null for anything not streamed, and for a file's card, which says so in its own line.
+ * What a streamed photo, video or album says at the top of its bubble: just "Stream", as the bubble already shows
+ * whose it is; how many of an album, and offline while none of theirs can be read. Null for anything not streamed,
+ * and for a file's card, which says so in its own line.
  */
-fun Attach.streamLabel(mine: Boolean, name: String): String? = when (this) {
-    is Attach.Photo -> "Streaming from here".takeIf { streamed }
-    is Attach.Video -> "Streaming from here".takeIf { streamed }
-    is Attach.File -> if (streamed && !mine && (thumb != null || (stream != null && isPhotoName(this.name)))) "Streams from $name" + if (stream == null) " · offline" else "" else null
+fun Attach.streamLabel(mine: Boolean): String? = when (this) {
+    is Attach.Photo -> "Stream".takeIf { streamed }
+    is Attach.Video -> "Stream".takeIf { streamed }
+    is Attach.File -> if (streamed && !mine && (thumb != null || (stream != null && isPhotoName(this.name)))) "Stream" + if (stream == null) " · offline" else "" else null
     is Attach.Album -> tiles.count { it.streamed }.takeIf { it > 0 && sending == null }?.let { n ->
-        when {
-            mine -> if (n == tiles.size) "Streaming from here" else "$n of ${tiles.size} streaming from here"
-            n == tiles.size -> "Streams from $name"
-            else -> "$n of ${tiles.size} stream from $name"
-        } + if (!mine && tiles.none { it.streamed && it.stream != null }) " · offline" else ""
+        (if (n == tiles.size) "Stream" else "$n of ${tiles.size} stream") + if (!mine && tiles.none { it.streamed && it.stream != null }) " · offline" else ""
     }
     else -> null
 }
