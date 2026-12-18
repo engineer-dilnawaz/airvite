@@ -567,8 +567,10 @@ private fun FileCard(f: Attach.File, mine: Boolean, ink: Color, name: String, on
     val tint = if (mine) Color.White.copy(alpha = 0.22f) else extColour(ext)
     val bar = if (mine) ink else tint
     val card = if (colors.dark || mine) Color.Black.copy(alpha = 0.08f) else colors.field
-    // A photo or video not here yet shows as one, from its sender's small preview.
-    val preview = rememberPreview(f.thumb)
+    // A photo or video not here yet shows as one, from its sender's small preview; a streamed photo that came
+    // without one, from the photo itself while its sender is here.
+    val streamedPhoto = f.streamed && !f.video && f.thumb == null && f.stream != null && isPhotoName(f.name)
+    val preview = if (streamedPhoto) rememberThumbnail(f.stream!!, 720) else rememberPreview(f.thumb)
     if (preview != null) return RemoteMedia(f, preview, name, onOpen)
     Column(Modifier.fillMaxWidth().clip(Squircle(14.dp)).background(card)) {
         Row(
@@ -851,7 +853,14 @@ internal fun rememberThumbnail(uri: String, px: Int = 1080): androidx.compose.ui
         if (value != null) return@produceState
         value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
             runCatching {
-                context.contentResolver.loadThumbnail(android.net.Uri.parse(uri), android.util.Size(px, px), null)
+                // Streamed from its sender: the picture itself, read through this phone's stream proxy.
+                if (uri.startsWith("http")) android.graphics.ImageDecoder.decodeBitmap(
+                    android.graphics.ImageDecoder.createSource(java.nio.ByteBuffer.wrap(openFile(context, uri)!!.use { it.readBytes() })),
+                ) { d, info, _ ->
+                    val big = maxOf(info.size.width, info.size.height)
+                    if (big > px) { val k = px.toFloat() / big; d.setTargetSize((info.size.width * k).toInt().coerceAtLeast(1), (info.size.height * k).toInt().coerceAtLeast(1)) }
+                }
+                else context.contentResolver.loadThumbnail(android.net.Uri.parse(uri), android.util.Size(px, px), null)
             }.recoverCatching {
                 // Not every app's files offer a thumbnail (a browser's copied picture doesn't): decode it, smaller.
                 android.graphics.ImageDecoder.decodeBitmap(android.graphics.ImageDecoder.createSource(context.contentResolver, android.net.Uri.parse(uri))) { d, info, _ ->
@@ -882,3 +891,6 @@ internal fun rememberPreview(thumb: String?) = remember(thumb) {
 
 /** Secondary words in a bubble: faded in theirs; full white in your own solid one, where any fading drops under 4.5:1. */
 private val Color.soft get() = if (this == Color.White) this else copy(alpha = 0.6f)
+
+/** Whether a file's name says it's a photo Android can draw. */
+internal fun isPhotoName(name: String) = name.substringAfterLast('.', "").lowercase() in setOf("jpg", "jpeg", "png", "webp", "gif", "heic", "heif", "bmp")

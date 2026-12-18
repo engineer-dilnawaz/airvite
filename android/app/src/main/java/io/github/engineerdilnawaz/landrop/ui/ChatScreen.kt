@@ -676,6 +676,12 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
         if (a is Attach.File && a.streamed) {
             if (a.state == FileState.Sending) return
             if (a.video && a.stream != null) return playStreamed(m, a)
+            // A photo opens full screen, read from its sender.
+            if (a.stream != null && isPhotoName(a.name)) {
+                val at = m.attachment
+                media = listOf(MediaItem(m.id, m.id.hashCode(), at?.ratio ?: (4f / 3f), null, a.name.endsWith(".gif", true), "${whoSent(m.senderId, m.senderName)} · streamed photo", m.createdAt, a.name, a.stream, at?.thumb)) to 0
+                return
+            }
             streamed = m to a
             return
         }

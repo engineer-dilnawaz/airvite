@@ -69,7 +69,9 @@ fun previewOf(name: String): Preview? = when (val ext = name.substringAfterLast(
     else -> null
 }
 
-fun openFile(context: Context, uri: String): InputStream? = context.contentResolver.openInputStream(Uri.parse(uri))
+fun openFile(context: Context, uri: String): InputStream? =
+    // A file streamed to this phone is read from its sender, through this phone's own stream proxy.
+    if (uri.startsWith("http")) java.net.URL(uri).openStream() else context.contentResolver.openInputStream(Uri.parse(uri))
 
 /** A copy in the cache, for readers that need a real file (PDF, ZIP). */
 suspend fun cacheCopy(context: Context, uri: String, name: String): File = withContext(Dispatchers.IO) {

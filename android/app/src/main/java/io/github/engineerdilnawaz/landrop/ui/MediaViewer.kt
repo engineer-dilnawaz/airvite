@@ -247,9 +247,12 @@ private fun ZoomablePhoto(item: MediaItem, current: Boolean, onZoom: (Boolean) -
         contentAlignment = Alignment.Center,
     ) {
         // Fits the space whole, as tall or as wide as it is: a tall screenshot fits by its height, not the screen's width.
+        // Its own shape once it's loaded, for one whose message didn't say (a streamed photo).
+        val loaded = item.uri?.let { rememberThumbnail(it) }
+        val ratio = loaded?.let { it.width.toFloat() / it.height.coerceAtLeast(1) } ?: item.ratio
         Picture(
             item.seed, null,
-            Modifier.aspectRatio(item.ratio).graphicsLayer { scaleX = scale.value; scaleY = scale.value; translationX = pan.x; translationY = pan.y },
+            Modifier.aspectRatio(ratio).graphicsLayer { scaleX = scale.value; scaleY = scale.value; translationX = pan.x; translationY = pan.y },
             shape = RoundedCornerShape(4.dp), uri = item.uri,
         ) {
             if (item.gif) Badge("GIF", Modifier.align(Alignment.TopStart).padding(12.dp))
