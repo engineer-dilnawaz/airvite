@@ -249,8 +249,14 @@ private fun ZoomablePhoto(item: MediaItem, current: Boolean, onZoom: (Boolean) -
         // Fits the space whole, as tall or as wide as it is: a tall screenshot fits by its height, not the screen's width.
         // Its own shape once it's loaded, for one whose message didn't say (a streamed photo).
         val loaded = item.uri?.let { rememberThumbnail(it) }
-        val ratio = loaded?.let { it.width.toFloat() / it.height.coerceAtLeast(1) } ?: item.ratio
-        Picture(
+        // Until then, its preview kept with the message (a streamed photo's, read from its sender), not a loading icon.
+        val poster = if (loaded == null) rememberPreview(item.thumb) else null
+        val ratio = (loaded ?: poster)?.let { it.width.toFloat() / it.height.coerceAtLeast(1) } ?: item.ratio
+        if (poster != null) androidx.compose.foundation.Image(
+            poster, null,
+            Modifier.aspectRatio(ratio).graphicsLayer { scaleX = scale.value; scaleY = scale.value; translationX = pan.x; translationY = pan.y }.clip(RoundedCornerShape(4.dp)),
+            contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+        ) else Picture(
             item.seed, null,
             Modifier.aspectRatio(ratio).graphicsLayer { scaleX = scale.value; scaleY = scale.value; translationX = pan.x; translationY = pan.y },
             shape = RoundedCornerShape(4.dp), uri = item.uri,
