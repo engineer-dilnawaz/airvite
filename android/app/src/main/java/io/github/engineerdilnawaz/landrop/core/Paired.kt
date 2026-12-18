@@ -1444,6 +1444,9 @@ fun isMedia(mime: String) = mime.startsWith("image/") || mime.startsWith("video/
 
 /** Settings → Chats → Copy files up to, in MB: bigger files stream, where they can. */
 const val COPY_UP_TO_SETTING = "copy_up_to_mb"
+
+/** Copy or Stream, as last chosen in the picked tray ("copy" or "stream"): what files are sent as from then on. */
+const val SEND_WAY_SETTING = "send_way"
 const val DEFAULT_COPY_UP_TO_MB = 200
 val COPY_UP_TO_CHOICES_MB = listOf(50, 200, 500)
 

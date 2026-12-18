@@ -1,6 +1,7 @@
 package io.github.engineerdilnawaz.landrop.ui
 
 import io.github.engineerdilnawaz.landrop.core.COPY_UP_TO_SETTING
+import io.github.engineerdilnawaz.landrop.core.SEND_WAY_SETTING
 import io.github.engineerdilnawaz.landrop.core.DEFAULT_COPY_UP_TO_MB
 import io.github.engineerdilnawaz.landrop.core.copyText
 import androidx.compose.foundation.content.contentReceiver
@@ -417,9 +418,12 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
     // Whether files here may stream (only between phones that play streams), and above what size they do.
     val streams = query(node, false, chatId) { node.paired.canStream(chatId) }
     val copyUpTo = query(node, DEFAULT_COPY_UP_TO_MB, chatId) { node.store.setting(COPY_UP_TO_SETTING)?.toIntOrNull() ?: DEFAULT_COPY_UP_TO_MB } * 1_000_000L
-    // Copy or stream what's picked: chosen in the tray, else streamed when any of it is over Copy files up to.
+    // Copy or stream what's picked: chosen in the tray, else as last chosen in any chat (remembered), else streamed when
+    // any of it is over Copy files up to.
+    val sendWay = query(node, null as Boolean?) { node.store.setting(SEND_WAY_SETTING)?.let { it == "stream" } }
     var streamChoice by remember(chatId) { mutableStateOf<Boolean?>(null) }
-    val streamTray = streamChoice ?: tray.any { it.size > copyUpTo }
+    val streamTray = streamChoice ?: sendWay ?: tray.any { it.size > copyUpTo }
+    val chooseWay = { on: Boolean -> streamChoice = on; node.save { store.setSetting(SEND_WAY_SETTING, if (on) "stream" else "copy") }; Unit }
     val pickers = rememberPickers(onPicked = { tray = tray + it }, onFail = { toaster.show(it, alert = true) })
     /** Everything picked, full screen, from the tray's View all; it closes once nothing's left. */
     var trayAll by remember(chatId) { mutableStateOf(false) }
@@ -1060,7 +1064,7 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
                     onOpenPicked = { i -> openPicked(context, tray, i, onFail = { toaster.show(it, alert = true) }, preview = ::previewPicked) { trayViewing = i } },
                     onViewAllPicked = { trayAll = true },
                     expiry = if (lounge) (loungeUntil ?: (System.currentTimeMillis() + LOUNGE_FILE_DEFAULT_MS)) to { t: Long -> loungeUntil = t } else null,
-                    streaming = if (streams) streamTray to { on: Boolean -> streamChoice = on } else null,
+                    streaming = if (streams) streamTray to chooseWay else null,
                     paste = offer.takeIf { composerFocused },
                     onPaste = ::pasteOffer,
                     onImages = { uris -> uris.forEach(pickers.adopt) },
@@ -1291,7 +1295,7 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
         groups = forwardGroups, onGroup = { forwardTo(it.chatId, it.name) }, forwardedTo = forwardOrder,
     ) { to -> forwardTo(pairChatId(to.id), to.name) }
     trayViewing?.let { if (it < tray.size) PickedViewer(tray, it) { trayViewing = null } }
-    if (trayAll && tray.isNotEmpty()) PickedGrid(tray, onRemove = { gone -> tray = tray.filterIndexed { i, _ -> i !in gone } }, onAdd = { pickers.gallery() }, onPreview = ::previewPicked, streaming = if (streams) streamTray to { on: Boolean -> streamChoice = on } else null) { trayAll = false }
+    if (trayAll && tray.isNotEmpty()) PickedGrid(tray, onRemove = { gone -> tray = tray.filterIndexed { i, _ -> i !in gone } }, onAdd = { pickers.gallery() }, onPreview = ::previewPicked, streaming = if (streams) streamTray to chooseWay else null) { trayAll = false }
     if (attach) AttachSheet(name, onDismiss = { attach = false }) { what ->
         when (what) {
             "Photos & videos" -> pickers.gallery()
