@@ -22,7 +22,7 @@ fun attachOf(
     // Streamed to this phone: its sender's preview and a card, played or saved from them while they're here.
     if (!mine && a.live) {
         // Stopped by its sender: a plain card, nothing of it to show or play, until they share it again.
-        if (a.stopped) return Attach.File(a.name, a.size, FileState.Remote, note = "no longer shared", video = a.mimeType.startsWith("video/"), streamed = true)
+        if (a.stopped) return Attach.File(a.name, a.size, FileState.Remote, video = a.mimeType.startsWith("video/"), streamed = true, unshared = true)
         val url = streamAt(m.id)
         return Attach.File(
             a.name, a.size, if (progress != null) FileState.Sending else FileState.Remote, progress ?: 0f, null,

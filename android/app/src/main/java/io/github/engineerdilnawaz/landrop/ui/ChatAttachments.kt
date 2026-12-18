@@ -97,7 +97,9 @@ sealed interface Attach {
                     /** A Wi-Fi Lounge file still on its sender's device: shown as streamed is, Download fetches it. */
                     val held: Boolean = false,
                     /** A sharp preview made here (see Previews), shown over the small one once it's loaded. */
-                    val preview: String? = null) : Attach
+                    val preview: String? = null,
+                    /** Streamed to this phone, and its sender stopped sharing it: nothing of it to show or play. */
+                    val unshared: Boolean = false) : Attach
     data class Folder(val name: String, val files: Int, val size: Long, val uri: String? = null) : Attach
     /**
      * Photos, videos and files sent together, as tiles; `sending` is the whole batch's progress while it goes. `fetch`
@@ -587,6 +589,7 @@ private fun FileCard(f: Attach.File, mine: Boolean, ink: Color, name: String, on
     // without one, from the photo itself while its sender is here.
     val streamedPhoto = f.streamed && !f.video && f.thumb == null && f.stream != null && isPhotoName(f.name)
     // The sharp one made here once it's loaded; the small one until then, so it never shows nothing.
+    if (f.unshared) return UnsharedCard(f, ink, name)
     val sharp = f.preview?.let { rememberThumbnail(it) }
     val preview = sharp ?: if (streamedPhoto) rememberThumbnail(f.stream!!, 720) else rememberPreview(f.thumb)
     if (preview != null) return RemoteMedia(f, preview, name, onOpen)
@@ -646,6 +649,27 @@ private fun FileCard(f: Attach.File, mine: Boolean, ink: Color, name: String, on
                 Modifier.padding(start = 12.dp, end = 12.dp, bottom = 10.dp), fontSize = 12.5.sp, lineHeight = 17.sp, color = ink.soft,
             )
             else -> {}
+        }
+    }
+}
+
+/**
+ * A file streamed to this phone whose sender stopped sharing it: what it was, in their bubble's quiet colours, and who
+ * stopped it; it plays again if they share it again. No type tile or size line, so it never reads as a file to open or save.
+ */
+@Composable
+private fun UnsharedCard(f: Attach.File, ink: Color, name: String) {
+    val what = if (f.video) "Video" else if (isPhotoName(f.name)) "Photo" else "File"
+    Row(Modifier.fillMaxWidth().clip(Squircle(14.dp)).background(ink.copy(alpha = 0.06f)).padding(12.dp), verticalAlignment = Alignment.Top) {
+        Box(Modifier.size(44.dp).clip(CircleShape).background(ink.copy(alpha = 0.08f)), contentAlignment = Alignment.Center) {
+            Icon(Ico.Unshare, null, Modifier.size(22.dp), tint = ink.soft)
+        }
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text("$what no longer shared", fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold, color = ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(f.name, fontSize = 12.5.sp, color = ink.soft, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Spacer(Modifier.height(4.dp))
+            Text("$name stopped sharing it", fontSize = 12.5.sp, lineHeight = 17.sp, color = ink.soft)
         }
     }
 }
