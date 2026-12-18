@@ -653,14 +653,14 @@ private fun RemoteMedia(f: Attach.File, preview: ImageBitmap, name: String, onOp
             fetching -> Box(Modifier.align(Alignment.Center).size(54.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.45f)), contentAlignment = Alignment.Center) {
                 SendingRing(f.progress, size = 46.dp, wash = false)
             }
-            f.video && f.stream != null -> Box(Modifier.align(Alignment.Center).size(54.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.45f)), contentAlignment = Alignment.Center) {
+            // A video shows as one, playable or not: where it can be had from is said in the stream strip.
+            f.video -> Box(Modifier.align(Alignment.Center).size(54.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.45f)), contentAlignment = Alignment.Center) {
                 PlayMark(playing = false, Color.White, 22.dp)
             }
         }
         // A streamed or Lounge one says where it is in its bubble's stream strip; only a copy cut off on its way says
-        // so here, in place of its size, so the two never run into each other.
-        val said = "$name is offline".takeIf { !fetching && !f.held && !f.streamed && f.stream == null }
-        Badge(said ?: bytes(f.size), Modifier.align(Alignment.BottomStart).padding(8.dp))
+        // so over its picture. No size: it's no use at a glance.
+        if (!fetching && !f.held && !f.streamed && f.stream == null) Badge("$name is offline", Modifier.align(Alignment.BottomStart).padding(8.dp))
     }
 }
 
