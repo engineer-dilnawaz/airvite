@@ -126,6 +126,7 @@ import io.github.engineerdilnawaz.landrop.core.MINE_CHAT_ID
 import io.github.engineerdilnawaz.landrop.core.MAX_TEXT_LENGTH
 import io.github.engineerdilnawaz.landrop.core.LOUNGE_NAME
 import io.github.engineerdilnawaz.landrop.core.LOUNGE_FILE_DEFAULT_MS
+import io.github.engineerdilnawaz.landrop.core.LOUNGE_ALL_NETWORKS
 import io.github.engineerdilnawaz.landrop.core.loungeFilter
 import io.github.engineerdilnawaz.landrop.core.loungeNetworkLabel
 import androidx.compose.foundation.horizontalScroll
@@ -190,7 +191,7 @@ private const val JOINED_SHOWN_MS = 4_000L
 private fun expiredElsewhere(m: Message) = m.attachment?.let { it.holder != null && it.ended && !it.ready } == true
 
 /** What a confirm sheet is asking. */
-private enum class Ask { Clear, Unpair, Remove }
+private enum class Ask { Clear, Unpair, Remove, DeleteGroup }
 
 /** A Wi-Fi's filter chip in the Lounge: its id, what it's called, and whether this phone is on it now. */
 private data class NetChip(val id: String, val label: String, val here: Boolean)
@@ -223,8 +224,8 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
         val g = if (inGroup) node.store.group(chatId) else null
         g?.let { (it.members.filter { m -> m != selfId }.map { m -> Groups.nameOf(it, m, node.store::byId) } + "You").joinToString(", ") }.orEmpty()
     }
-    // This phone left (from group info, say): there's nothing here for it any more.
-    LaunchedEffect(group) { if (group != null && !group.has(selfId)) go.back() }
+    // This phone left: what was said stays to read, and nothing more can be sent.
+    val leftGroup = group != null && !group.has(selfId)
     // A page of the newest messages, growing as you scroll back; null until the first page is read, so the chat
     // appears already at its newest message instead of scrolling there. A bigger page keeps the one before on screen.
     var limit by rememberSaveable(chatId) { mutableIntStateOf(PAGE) }
@@ -240,10 +241,11 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
             node.store.loungeNetworks().map { NetChip(it, loungeNetworkLabel(it, node.store.networkName(it)), it == here) }
         }
     }
-    val netFilter = query(node, null as String?, chatId) { if (lounge) loungeFilter(node.store.setting("lounge_network"), node.store.loungeNetworks()) else null }
+    val netFilter = query(node, null as String?, chatId) { if (lounge) loungeFilter(node.store.setting("lounge_network"), node.store.loungeNetworks(), node.loungeNetwork()) else null }
+    var pickingNet by remember { mutableStateOf(false) }
     LaunchedEffect(chatId, version, limit) {
         page = withContext(Dispatchers.IO) {
-            val network = if (lounge) loungeFilter(node.store.setting("lounge_network"), node.store.loungeNetworks()) else null
+            val network = if (lounge) loungeFilter(node.store.setting("lounge_network"), node.store.loungeNetworks(), node.loungeNetwork()) else null
             hideExpired = lounge && node.store.switch("lounge_hide_expired", false)
             node.store.newestMessages(chatId, limit, network)
         }
@@ -734,14 +736,14 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
                         // However many are here, the Lounge is the whole Wi-Fi, so that's what it says.
                         lounge -> "Everyone on this Wi-Fi"
                         mine -> "Message yourself"
-                        inGroup -> groupLine
+                        inGroup -> typing[chatId]?.who?.let { "$it is typing…" } ?: groupLine
                         relayed -> guest?.let { g -> if (g.online) "online · via ${g.laptop.name}" else "last seen ${lastHere(g.lastSeen)} · via ${g.laptop.name}" } ?: "In a browser"
                         chatId in typing -> "typing…"
                         unpaired -> "Unpaired"
                         heard.containsKey(deviceId) -> "online"
                         else -> offlineStatus(offline[deviceId], device?.lastSeen)
                     },
-                    typing = !many && chatId in typing,
+                    typing = (!many || inGroup) && chatId in typing,
                     onBack = { calm(); go.back() },
                     onTitle = { calm(); if (inGroup) groupInfo = true else go.files(chatId) },
                     onSearch = { searching = true },
@@ -761,7 +763,7 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
                 // being tried now. Scanning its code finds it, and it finds this phone from there.
                 val lost = offline[deviceId]?.let { !it.connecting && it.why == io.github.engineerdilnawaz.landrop.core.AwayReason.Elsewhere } == true
                 if (!many && !relayed && !unpaired && lost) {
-                    add(Notice(key = "scan", icon = Ico.Scan, title = "Is $name on this Wi-Fi?", body = "Scan its code to connect") { calm(); go.connect() })
+                    add(Notice(key = "scan", icon = Ico.Scan, title = "Is $name on this Wi-Fi?", body = "Scan its code to connect") { calm(); go.connect(scan = true) })
                 }
                 if (theyAsk != null) {
                     add(Notice(key = "asks", icon = Ico.History, title = "$name asks for your history", body = "Tap to allow or decline") { calm(); answering = true })
@@ -786,16 +788,36 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
                 }
             }
             NoticeBanner(notices)
-            // Only once the Lounge has messages from more than one Wi-Fi: with one, All and it are the same.
-            if (lounge && picked.isEmpty() && !searching && (netChips.size > 1 || netFilter != null)) Row(
-                Modifier.fillMaxWidth().background(colors.panel).horizontalScroll(rememberScrollState())
-                    .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            // Only once the Lounge has messages from more than one Wi-Fi: with one, All and it are the same. One pill says
+            // whose messages show; the Wi-Fis to pick from are in a sheet.
+            if (lounge && picked.isEmpty() && !searching && netChips.size > 1) Row(
+                Modifier.fillMaxWidth().background(colors.panel).padding(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 8.dp),
             ) {
-                FilterChip("All", netFilter == null) { node.scope.launch { node.store.clearSetting("lounge_network") } }
-                for (c in netChips) FilterChip(if (c.here) "${c.label} · here" else c.label, netFilter == c.id) {
-                    node.scope.launch { node.store.setSetting("lounge_network", c.id) }
+                val shown = netChips.firstOrNull { it.id == netFilter }
+                Row(
+                    Modifier.clip(CircleShape).background(colors.field).clickable { pickingNet = true }.padding(start = 12.dp, end = 10.dp, top = 7.dp, bottom = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(Ico.Wifi, null, Modifier.size(16.dp), tint = colors.accent)
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        when { shown == null -> "All Wi-Fis"; shown.here -> "${shown.label} · this Wi-Fi"; else -> shown.label },
+                        Modifier.widthIn(max = 240.dp), fontSize = 13.5.sp, fontWeight = FontWeight.Medium, color = colors.foreground, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Icon(Ico.ArrowDown, null, Modifier.size(16.dp), tint = colors.muted)
                 }
+            }
+            if (pickingNet) Sheet({ pickingNet = false }, "Show messages from") {
+                fun pick(value: String) { pickingNet = false; node.scope.launch { node.store.setSetting("lounge_network", value) } }
+                // This Wi-Fi first, then the others newest first; two with the same name are told apart by their address.
+                val ordered = netChips.sortedByDescending { it.here }
+                for (c in ordered) {
+                    val twin = netChips.count { it.label == c.label } > 1
+                    val label = if (twin) "${c.label} · ${c.id.substringBefore('/')}" else c.label
+                    SheetItem(label, if (netFilter == c.id) Ico.Tick else Ico.Wifi, hint = if (c.here) "This Wi-Fi" else null) { pick(c.id) }
+                }
+                SheetItem("All Wi-Fis", if (netFilter == null) Ico.Tick else null, hint = "Every Wi-Fi this phone has been in the Lounge on") { pick(LOUNGE_ALL_NETWORKS) }
             }
 
             Box(Modifier.weight(1f).fillMaxWidth()) {
@@ -813,7 +835,7 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
             ) {
                 items(rows.size, key = { rows[it].key }, contentType = { rows[it]::class }) { i ->
                     when (val row = rows[i]) {
-                        is Line.Msg -> if (row.m.deleted || row.m.attachment?.removed == true || loungeRemoved(row.m)) DeletedBubble(row.m, row.first) { ChatFace(row.m, many, name, device?.face ?: deviceId, deviceId, ::openSender) } else ChatBubble(
+                        is Line.Msg -> if (row.m.deleted || row.m.attachment?.removed == true || loungeRemoved(row.m)) DeletedBubble(row.m, row.first, folded.members[row.m.id]?.size ?: 1) { ChatFace(row.m, many, name, device?.face ?: deviceId, deviceId, ::openSender) } else ChatBubble(
                             m = row.m,
                             theyRead = theyRead,
                             first = row.first,
@@ -845,6 +867,7 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
                             onSave = { calm(); attachments[row.m.id]?.let { save(it, row.m.attachment?.name) } },
                             onCopyPicture = (attachments[row.m.id] as? Attach.Photo)?.uri?.let { uri -> { calm(); putPictureOnClipboard(row.m, uri) } },
                             onCopied = { node.paired.copied(row.m) },
+                            onCopyChoice = { calm(); swiped = row.m.id; copying = true },
                             avatar = { ChatFace(row.m, many, name, device?.face ?: deviceId, deviceId, ::openSender) },
                             sender = if (many) row.m.senderName else null,
                             // In a group, they turn once every member this phone reaches has it, and has read it.
@@ -920,6 +943,7 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
                 AnimatedVisibility(chatId in typing, enter = fadeIn(), exit = fadeOut()) { TypingBubble(typing[chatId]?.draft) }
 
                 if (unpaired) UnpairedFooter(name) { go.back(); go.tab(Tab.Devices) }
+                else if (leftGroup) LeftGroupFooter { ask = Ask.DeleteGroup }
                 else {
                 // A voice note goes like any picked audio file: the chat copies it in and sends it on. In the Lounge it's
                 // shared like other files there, for a day, and the others fetch it as soon as its card arrives.
@@ -1026,7 +1050,7 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
         node, chatId,
         onFiles = { groupInfo = false; go.files(chatId) },
         onOpenChat = { groupInfo = false; go.chat(pairChatId(it)) },
-        onLeft = { groupInfo = false; go.back() },
+        onLeft = { groupInfo = false },
         onDismiss = { groupInfo = false },
     )
     if (securityCode) device?.let { d ->
@@ -1057,7 +1081,7 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
     }
     if (copying) {
         val chosen = messages.filter { it.id in target && !it.text.isNullOrEmpty() }
-        Sheet({ copying = false }, if (chosen.size == 1) "1 message" else "${chosen.size} messages") {
+        Sheet({ copying = false; swiped = null }, if (chosen.size == 1) "1 message" else "${chosen.size} messages") {
             SheetItem("Copy text", Ico.Copy) { copying = false; copyWords(chosen) }
             SheetItem("Save as .txt", Ico.Save, hint = "To Downloads, to attach where pasting this much isn't allowed") {
                 copying = false
@@ -1095,18 +1119,22 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
             }
             else -> Unit
         }
+        // Your own still waiting to go: taken back before they're sent, so no one is told one was deleted.
+        val unsent = !lounge && !relayed && !mine && chosen.isNotEmpty() && chosen.all { it.senderId == "self" && !it.delivered && !it.deleted }
         SelectionSheet(
             count = chosen.size,
             // From the header, Copy and Forward are already up there; a swipe's sheet has everything.
             full = swiped != null,
-            // Anything can be deleted for you; its sheet also offers for everyone when they all qualify (forEveryone).
-            canRemove = chosen.isNotEmpty(),
+            // Anything sent can be deleted for you; its sheet also offers for everyone when they all qualify (forEveryone).
+            // Not sent yet: taken off the queue instead.
+            canRemove = !unsent && chosen.isNotEmpty(),
+            onCancelSend = if (unsent) { { done(); folded.expand(chosen.map { it.id }.toSet()).forEach(node.paired::cancelSend) } } else null,
             hasText = chosen.any { !it.text.isNullOrEmpty() },
             saveable = toGallery.size + toDownloads.size,
             onSave = { done(); scope.launch { saveMediaToGallery(context, toaster, toGallery, toDownloads) } },
             fetchable = toFetch.size,
             onFetch = { done(); toFetch.forEach(node.lounge::want); toaster.show(if (toFetch.size == 1) "Downloading" else "Downloading ${toFetch.size} files") },
-            canEdit = chosen.size == 1 && chosen[0].let { it.senderId == "self" && !it.text.isNullOrEmpty() && it.attachment == null && !it.deleted } && !unpaired && !relayed,
+            canEdit = chosen.size == 1 && chosen[0].let { it.senderId == "self" && !it.text.isNullOrEmpty() && it.attachment == null && !it.deleted } && !unpaired && !relayed && !leftGroup,
             onEdit = { done(); calm(); replyTo = null; editing = chosen.firstOrNull(); draft = editing?.text.orEmpty() },
             onStopSharing = chosen.singleOrNull()?.takeIf { lounge && it.senderId == "self" && it.attachment?.expiresAt != null && !it.attachment.stopped }
                 ?.let { m -> { done(); unsharing = m.id } },
@@ -1174,9 +1202,14 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
             val viewers = query(node, emptyList<io.github.engineerdilnawaz.landrop.core.LoungeViewer>(), m.id) {
                 if (lounge && m.senderId == "self") node.store.seenBy(m.id) else emptyList()
             }
+            // Your own in a group: each member, and whether they've read it.
+            val readers = query(node, emptyList<Pair<io.github.engineerdilnawaz.landrop.core.PairedDevice, Long>>(), m.id) {
+                if (inGroup && m.senderId == "self") node.paired.groupReaders(chatId) else emptyList()
+            }
             MessageInfoSheet(
                 m, device, theyRead, attachments.get(m.id), failed = false, copies = copies,
                 viewers = viewers.takeIf { lounge && m.senderId == "self" },
+                readers = readers.takeIf { inGroup && m.senderId == "self" },
             ) { info = null }
         }
     }
@@ -1222,6 +1255,10 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
         }
     }
     when (ask) {
+        Ask.DeleteGroup -> ChatConfirmSheet(
+            "Delete $name?", "Its messages and files go from this phone, and it leaves your chats. This can't be undone.", "Delete",
+            onDismiss = { ask = null },
+        ) { node.paired.deleteLeftGroup(chatId); go.back() }
         Ask.Clear -> ChatConfirmSheet(
             "Clear $name?", "All messages so far are removed from this device. ${if (inGroup) "Everyone else in the group" else name} keeps theirs.", "Clear chat",
             onDismiss = { ask = null },
@@ -1232,11 +1269,12 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
         ) { node.paired.unpair(deviceId) }
         Ask.Remove -> {
             // Your own, sent within DELETE_FOR_EVERYONE_MS, can also go for everyone; never with a guest (their laptop
-            // doesn't pass deletes on) nor once unpaired. The chat with yourself is on this phone alone: a plain delete.
+            // doesn't pass deletes on), nor once unpaired, nor in a group you left (it can't be told). The chat with
+            // yourself is on this phone alone: a plain delete.
             val now = System.currentTimeMillis()
             val ids = folded.expand(target)
             val chosen = stored.filter { it.id in ids }
-            val forEveryone = !mine && !relayed && !unpaired && chosen.isNotEmpty() &&
+            val forEveryone = !mine && !relayed && !unpaired && !leftGroup && chosen.isNotEmpty() &&
                 chosen.all { it.senderId == "self" && !it.deleted && now - it.createdAt <= DELETE_FOR_EVERYONE_MS }
             val close = { ask = null; done() }
             Sheet(
@@ -1562,6 +1600,24 @@ private fun UnpairedFooter(name: String, onPairAgain: () -> Unit) {
         )
         Spacer(Modifier.height(12.dp))
         FilledAction("Connect again", Modifier.fillMaxWidth(), onClick = onPairAgain)
+    }
+}
+
+/** Where you'd write, in a group you left: said plainly, with the way to delete it. */
+@Composable
+private fun LeftGroupFooter(onDelete: () -> Unit) {
+    Column(
+        Modifier.fillMaxWidth().background(colors.panel).navigationBarsPadding().padding(start = 24.dp, end = 24.dp, top = 18.dp, bottom = 14.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text("You left this group", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = colors.foreground)
+        Spacer(Modifier.height(4.dp))
+        Text(
+            "You can't send or get messages here. What was said stays until you delete it.",
+            fontSize = 13.sp, lineHeight = 18.sp, color = colors.muted, textAlign = TextAlign.Center, maxLines = 3, overflow = TextOverflow.Ellipsis,
+        )
+        Spacer(Modifier.height(12.dp))
+        BigButton("Delete chat", danger = true, onClick = onDelete)
     }
 }
 

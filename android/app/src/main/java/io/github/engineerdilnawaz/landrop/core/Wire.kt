@@ -201,4 +201,6 @@ const val MAX_CLIP_PICTURE_BYTES = 10L * 1024 * 1024
     @Serializable @SerialName("group:message") data class GroupMessage(val message: PeerMessage) : PeerEvent
     @Serializable @SerialName("group:read") data class GroupRead(val chatId: String, val upTo: Long) : PeerEvent
     @Serializable @SerialName("group:leave") data class GroupLeave(val groupId: String, val at: Long) : PeerEvent
+    /** The sender is typing in a group, or stopped. Sent as it happens, never queued; no draft, which isn't for everyone. */
+    @Serializable @SerialName("group:typing") data class GroupTyping(val chatId: String, val typing: Boolean) : PeerEvent
 }

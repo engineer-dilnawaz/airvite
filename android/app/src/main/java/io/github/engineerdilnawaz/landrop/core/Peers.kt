@@ -121,6 +121,8 @@ interface PeerStore {
      */
     fun proves(id: String): Boolean = false
     fun markProves(id: String) {}
+    /** This phone's own id: never one of the others, whichever way it's heard of. */
+    fun selfId(): String? = null
 }
 
 /**
@@ -321,6 +323,8 @@ class PeerDirectory(
     }
 
     private fun set(peer: Peer) {
+        // This phone, answering at its own address on a Wi-Fi it came back to, or named by another device.
+        if (peer.id == store.selfId()) return
         peers[peer.id] = peer
         val paired = store.byId(peer.id) != null
         if (paired) store.keepRoutes(peer.id, peer.routes)

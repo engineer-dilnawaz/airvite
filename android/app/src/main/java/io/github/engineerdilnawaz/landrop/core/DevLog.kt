@@ -368,8 +368,23 @@ object DevLog {
         }
     }
 
+    /** While the issues are being read again: the Refresh button turns. */
+    private val _refreshing = MutableStateFlow(false)
+    val refreshing: StateFlow<Boolean> = _refreshing
+
     /** Reads every issue in the repo again: each folder's issue.json, newest first. */
-    fun refresh() { if (_on.value) uploads.launch { readShared() } }
+    fun refresh() {
+        if (!_on.value || _refreshing.value) return
+        _refreshing.value = true
+        uploads.launch {
+            // At least a turn, so a quick answer still shows it happened.
+            val started = System.currentTimeMillis()
+            try { readShared() } finally {
+                kotlinx.coroutines.delay((600 - (System.currentTimeMillis() - started)).coerceAtLeast(0))
+                _refreshing.value = false
+            }
+        }
+    }
 
     private suspend fun readShared() {
         runCatching {
@@ -389,6 +404,9 @@ object DevLog {
                     platform = when { f.device.startsWith("Mac") -> "Mac"; f.device.startsWith("Windows") -> "Windows"; else -> "Android" },
                 )
             }.sortedByDescending { it.at }
+            // This phone's own copies of issues the repo now has go: the repo's copy carries the status added there.
+            val there = _shared.value.mapTo(HashSet()) { it.id }
+            _issues.value.filter { it.uploaded && it.id in there }.forEach(::delete)
         }.onFailure { Log.i(TAG, "couldn't read the issues: ${it.message}") }
     }
 

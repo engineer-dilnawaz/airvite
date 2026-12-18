@@ -225,7 +225,12 @@ fun AlertDot(size: Dp = 22.dp, modifier: Modifier = Modifier) {
 /** A sheet from the bottom with a grab handle, for every menu, choice and confirm. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun Sheet(onDismiss: () -> Unit, title: String? = null, subtitle: String? = null, dismissable: Boolean = true, content: @Composable ColumnScope.() -> Unit) {
+fun Sheet(
+    onDismiss: () -> Unit, title: String? = null, subtitle: String? = null, dismissable: Boolean = true,
+    /** Beside the title, at the right: a quick action for the whole sheet, such as Clear all. */
+    action: (@Composable () -> Unit)? = null,
+    content: @Composable ColumnScope.() -> Unit,
+) {
     ModalBottomSheet(
         // Not dismissable: a swipe, a tap outside and Back all leave it up, for what must be answered first.
         onDismissRequest = { if (dismissable) onDismiss() },
@@ -241,7 +246,10 @@ fun Sheet(onDismiss: () -> Unit, title: String? = null, subtitle: String? = null
         DevBubbleOver()
         Column(Modifier.navigationBarsPadding().padding(bottom = 8.dp)) {
             if (title != null) {
-                Text(title, Modifier.padding(horizontal = 24.dp), fontSize = 20.sp, fontWeight = FontWeight.Medium, color = colors.foreground)
+                Row(Modifier.fillMaxWidth().padding(start = 24.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(title, Modifier.weight(1f), fontSize = 20.sp, fontWeight = FontWeight.Medium, color = colors.foreground)
+                    action?.invoke()
+                }
                 if (subtitle != null) Text(subtitle, Modifier.padding(horizontal = 24.dp, vertical = 6.dp), fontSize = 14.sp, color = colors.muted)
                 Spacer(Modifier.height(8.dp))
             }
@@ -290,10 +298,10 @@ fun FilledAction(text: String, modifier: Modifier = Modifier, danger: Boolean = 
 
 /** The laptop's TEXT_BUTTON: chip-on ink words. */
 @Composable
-fun TextAction(text: String, modifier: Modifier = Modifier, color: Color = colors.chipOnInk, onClick: () -> Unit) {
+fun TextAction(text: String, modifier: Modifier = Modifier, color: Color = colors.chipOnInk, enabled: Boolean = true, onClick: () -> Unit) {
     Text(
-        text, modifier.clip(Squircle(12.dp)).clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 10.dp),
-        color = color, fontSize = 14.sp, fontWeight = FontWeight.Medium,
+        text, modifier.clip(Squircle(12.dp)).clickable(enabled = enabled, onClick = onClick).padding(horizontal = 16.dp, vertical = 10.dp),
+        color = if (enabled) color else colors.muted.copy(alpha = 0.5f), fontSize = 14.sp, fontWeight = FontWeight.Medium,
     )
 }
 

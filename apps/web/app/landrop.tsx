@@ -46,6 +46,7 @@ import {
   type ServerEvent,
   type BluetoothOnResponse,
   type BluetoothState,
+  type WifiNetwork,
 } from "@landrop/protocol";
 import { ChatList, type ChatKind, type ChatSummary } from "./chat-list";
 import { AndroidAppOnly, useAndroidGate, useInstallApp } from "./install-app";
@@ -80,6 +81,7 @@ import { DevBubble } from "./dev-mode";
 import { DEFAULT_LOUNGE_NAME, JOINED_AGAIN_AFTER_MS, endedHere, hidesEndedFiles, keepLoungeSeen, readLoungeSeen, setHidesEndedFiles } from "./lounge";
 import { LoungeIntro, LoungeMembersSheet, loungeCounts } from "./lounge-info";
 import { RenameChatSheet } from "./rename-chat";
+import { WifiSheet, wifiLabel } from "./wifi-sheet";
 import { MAX_PINNED_CHATS, pinChat, unpinChat, usePins } from "./pins";
 import { StorageAskSheet } from "./storage";
 import { ConfirmRemoveSheet, ConfirmUnshareSheet, ForwardSheet, SelectionBar, type FilterChip, type SelectionActions } from "./selection";
@@ -1679,6 +1681,58 @@ function LanDropPage() {
     return () => clearTimeout(timer);
   }, [joinedNow]);
 
+  // ---------- Other Wi-Fis' Lounge ----------
+
+  // Only this computer's own window sees which Wi-Fi the Lounge is for, and can read the Lounge of the others it was
+  // on, read only. The host refuses guests either way.
+  const loungeOnHost = activeChat?.id === GROUP_CHAT_ID && state.isHost;
+  const [wifis, setWifis] = useState<{ current: WifiNetwork; past: WifiNetwork[] }>();
+  const [wifiSheet, setWifiSheet] = useState(false);
+  /** Bumped to read the list again: the sheet opening (after the app reads the name again) and a Wi-Fi joined. */
+  const [wifiNamed, setWifiNamed] = useState(0);
+  /**
+   * Another Wi-Fi's Lounge being shown, kept while this session lasts (another Wi-Fi drops it), like the phones' pick;
+   * its messages once they've come.
+   */
+  const [pastWifi, setPastWifi] = useState<{ token: string; wifi: WifiNetwork; messages?: Message[] }>();
+  const shownWifi = loungeOnHost && pastWifi?.token === token ? pastWifi : undefined;
+  useEffect(() => {
+    if (!loungeOnHost || !token) return;
+    let cancelled = false;
+    api<{ current: WifiNetwork; past: WifiNetwork[] }>(routes.wifis, "GET")
+      .then((list) => !cancelled && setWifis(list))
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [loungeOnHost, token, wifiNamed]);
+  // Joining another Wi-Fi: its name shows without waiting for the sheet to open.
+  useEffect(() => {
+    if (!loungeOnHost) return;
+    return window.landrop?.network?.onState((state) => state === "local" && setWifiNamed((n) => n + 1));
+  }, [loungeOnHost]);
+  function pickWifi(wifi: WifiNetwork | undefined) {
+    setWifiSheet(false);
+    if (!wifi || !token) return setPastWifi(undefined);
+    setPastWifi({ token, wifi });
+    api<{ messages: Message[]; mine: string[] }>(routes.wifiLounge(wifi.id), "GET")
+      .then(({ messages, mine }) => {
+        // What this computer said there shows as yours, as it did then.
+        const own = new Set(mine);
+        const asSelf = (id: string | undefined) => (id && selfId && own.has(id) ? selfId : id);
+        const shown = messages.map((m) => ({
+          ...m,
+          senderId: asSelf(m.senderId)!,
+          ...(m.replyTo && { replyTo: { ...m.replyTo, senderId: asSelf(m.replyTo.senderId) } }),
+        }));
+        setPastWifi((p) => (p?.wifi.id === wifi.id ? { ...p, messages: shown } : p));
+      })
+      .catch((err: Error) => {
+        setPastWifi(undefined);
+        dispatch({ type: "notice", notice: `Couldn't open the Lounge from ${wifi.name}: ${err.message}` });
+      });
+  }
+
   // ---------- @mentions ----------
 
   /** Opens your chat with whoever sent a message. */
@@ -2385,9 +2439,19 @@ function LanDropPage() {
             />
           ) : activeChat ? (
             <ChatView
-              chat={activeChat}
-              liveDrafts={activeTypists.filter((t) => t.draft || t.attachments)}
-              messages={shownMessages}
+              chat={shownWifi ? { ...activeChat, typing: undefined } : activeChat}
+              liveDrafts={shownWifi ? [] : activeTypists.filter((t) => t.draft || t.attachments)}
+              messages={shownWifi ? (shownWifi.messages ?? []) : shownMessages}
+              wifi={
+                loungeOnHost && wifis
+                  ? {
+                      name: shownWifi ? wifiLabel(shownWifi.wifi, [wifis.current, ...wifis.past]) : wifiLabel(wifis.current, [wifis.current, ...wifis.past]),
+                      current: !shownWifi,
+                      loading: !!shownWifi && !shownWifi.messages,
+                      onOpen: () => setWifiSheet(true),
+                    }
+                  : undefined
+              }
               selfId={selfId}
               nameOf={nameOf}
               progress={state.progress}
@@ -2430,12 +2494,14 @@ function LanDropPage() {
                   },
                 )
               }
-              onOpenMedia={(m) => setViewing(m.id)}
-            onOpenFolder={(m) => setOpenFolder(m.id)}
-              onOpenFile={(m) => setReading(m.id)}
-              onShareAgain={shareAgain}
-              onCopied={reportCopy}
+              onOpenMedia={(m) => !shownWifi && setViewing(m.id)}
+            onOpenFolder={(m) => !shownWifi && setOpenFolder(m.id)}
+              onOpenFile={(m) => !shownWifi && setReading(m.id)}
+              onShareAgain={(m) => !shownWifi && shareAgain(m)}
+              onCopied={(m) => !shownWifi && reportCopy(m)}
+              onCopyChoice={(m) => setCopying([m])}
               onWant={(m) =>
+                !shownWifi &&
                 void api(routes.loungeWant(m.id), "POST").catch((err: Error) => dispatch({ type: "notice", notice: `Couldn't get “${m.attachment!.name}”: ${err.message}` }))
               }
               localPreviews={localPreviews}
@@ -2445,13 +2511,14 @@ function LanDropPage() {
                 // Shown: the address goes back to just the chat, so a reload doesn't jump there again.
                 history.replaceState(history.state, "", `#/chat/${encodeURIComponent(activeChat.id)}`);
               }}
-              receiptOf={(m) => (activeChat.kind === "mine" ? undefined : receiptOf(m, receiptContext))}
+              receiptOf={(m) => (activeChat.kind === "mine" || shownWifi ? undefined : receiptOf(m, receiptContext))}
               onOpenSender={openSender}
-              mentions={mentions}
-              onReply={setReplyTo}
-              onLongPress={(m) => holdMessages([m])}
-              onOpenAlbum={(ms, id) => setOpenAlbum({ ids: ms.map((m) => m.id), startId: id })}
-              onLongPressAlbum={holdMessages}
+              mentions={shownWifi ? undefined : mentions}
+              // Another Wi-Fi's Lounge is only to read: nothing there can be answered, changed or opened from here.
+              onReply={(m) => !shownWifi && setReplyTo(m)}
+              onLongPress={(m) => !shownWifi && holdMessages([m])}
+              onOpenAlbum={(ms, id) => !shownWifi && setOpenAlbum({ ids: ms.map((m) => m.id), startId: id })}
+              onLongPressAlbum={(ms) => !shownWifi && holdMessages(ms)}
               chatPinned={pins.chats.includes(activeChat.id)}
               onRename={() => setRenamingLounge(true)}
               joined={
@@ -2465,15 +2532,17 @@ function LanDropPage() {
               }
               onTogglePinChat={() => togglePinChat(activeChat.id)}
               pinned={
-                pinnedMessage && {
-                  id: pinnedMessage.id,
-                  sender: pinnedMessage.senderId === selfId ? "You" : nameOf(pinnedMessage.senderId, pinnedMessage.senderName),
-                  preview: messagePreview(pinnedMessage),
-                  onUnpin: () => void pinMessage(activeChat.id, null),
-                }
+                !shownWifi && pinnedMessage
+                  ? {
+                      id: pinnedMessage.id,
+                      sender: pinnedMessage.senderId === selfId ? "You" : nameOf(pinnedMessage.senderId, pinnedMessage.senderName),
+                      preview: messagePreview(pinnedMessage),
+                      onUnpin: () => void pinMessage(activeChat.id, null),
+                    }
+                  : undefined
               }
               selection={
-                picked.length && !openAlbum
+                picked.length && !openAlbum && !shownWifi
                   ? {
                       ...pickedActions,
                       filters: filterChips(chatMessages, new Set(picked.map((m) => m.id))),
@@ -2881,6 +2950,9 @@ function LanDropPage() {
               </div>
             </div>
           </Sheet>
+        )}
+        {wifiSheet && wifis && (
+          <WifiSheet current={wifis.current} past={wifis.past} pickedId={shownWifi?.wifi.id} onPick={pickWifi} onNamed={() => setWifiNamed((n) => n + 1)} onClose={() => setWifiSheet(false)} />
         )}
         {renamingLounge && (
           <RenameChatSheet

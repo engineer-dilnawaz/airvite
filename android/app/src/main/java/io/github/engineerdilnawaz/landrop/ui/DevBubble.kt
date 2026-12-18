@@ -1,11 +1,16 @@
 package io.github.engineerdilnawaz.landrop.ui
 
+import androidx.compose.ui.draw.rotate
+import androidx.compose.animation.core.animateFloat
 import android.app.Activity
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
 import android.os.Handler
 import android.os.Looper
 import android.view.PixelCopy
+import android.view.WindowManager
+import android.view.inspector.WindowInspector
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -220,12 +225,33 @@ private suspend fun shoot(activity: Activity, over: Boolean) {
     Bubble.open = true
 }
 
-/** The app's window as it's drawn now. Sheets are windows of their own, so they aren't in it. */
-private suspend fun capture(activity: Activity): Bitmap? = suspendCancellableCoroutine { done ->
-    val view = activity.window.decorView
-    if (view.width == 0 || view.height == 0) return@suspendCancellableCoroutine done.resume(null)
-    val bitmap = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
-    PixelCopy.request(activity.window, bitmap, { result -> done.resume(if (result == PixelCopy.SUCCESS) bitmap else null) }, Handler(Looper.getMainLooper()))
+/** The app as it's drawn now: its window, then each sheet, dialog or menu open over it, each a window of its own. */
+private suspend fun capture(activity: Activity): Bitmap? {
+    val base = activity.window.decorView
+    val bitmap = suspendCancellableCoroutine<Bitmap?> { done ->
+        if (base.width == 0 || base.height == 0) return@suspendCancellableCoroutine done.resume(null)
+        val bitmap = Bitmap.createBitmap(base.width, base.height, Bitmap.Config.ARGB_8888)
+        PixelCopy.request(activity.window, bitmap, { result -> done.resume(if (result == PixelCopy.SUCCESS) bitmap else null) }, Handler(Looper.getMainLooper()))
+    } ?: return null
+    // A window that can't be drawn this way is left out rather than losing the whole picture.
+    runCatching {
+        val canvas = Canvas(bitmap)
+        val origin = IntArray(2).also { base.getLocationOnScreen(it) }
+        WindowInspector.getGlobalWindowViews().filter { it !== base && it.isShown && it.width > 0 && it.height > 0 }.forEach { view ->
+            runCatching {
+                val params = view.layoutParams as? WindowManager.LayoutParams
+                if (params != null && params.flags and WindowManager.LayoutParams.FLAG_DIM_BEHIND != 0) {
+                    canvas.drawColor(android.graphics.Color.argb((params.dimAmount * 255).roundToInt(), 0, 0, 0))
+                }
+                val at = IntArray(2).also { view.getLocationOnScreen(it) }
+                canvas.save()
+                canvas.translate((at[0] - origin[0]).toFloat(), (at[1] - origin[1]).toFloat())
+                view.draw(canvas)
+                canvas.restore()
+            }
+        }
+    }
+    return bitmap
 }
 
 /** Every issue in the repo, from every phone, with this phone's own not yet uploaded on top; tap one to read it. */
@@ -264,11 +290,19 @@ private fun IssuesPanel(screen: String?, onDismiss: () -> Unit) {
     var status by remember { mutableStateOf(keptStatus) }
     var time by remember { mutableStateOf(keptWhen) }
     var from by remember { mutableStateOf(keptFrom) }
+    var query by remember { mutableStateOf(keptQuery) }
     var filtering by remember { mutableStateOf(false) }
     val zone = remember { java.time.ZoneId.systemDefault() }
     val today = remember(issues) { java.time.LocalDate.now(zone) }
-    val inTime = remember(issues, mine, time, today, from) {
-        issues.filter { time.has(it.at, today, zone) && (from == IssueFrom.All || platformOf(it, mine.any { m -> m.id == it.id }) == from) }
+    // Each issue's words in lower case, made once per list rather than on every key.
+    val texts = remember(issues) { issues.associate { it.id to (listOf(it.title) + it.points + listOfNotNull(it.fixNote)).joinToString("\n").lowercase() } }
+    // Every word typed must be in the title, the points or the fix note, in any order.
+    val words = remember(query) { query.lowercase().split(Regex("\\s+")).filter { it.isNotEmpty() } }
+    val inTime = remember(issues, mine, time, today, from, words) {
+        issues.filter {
+            time.has(it.at, today, zone) && (from == IssueFrom.All || platformOf(it, mine.any { m -> m.id == it.id }) == from) &&
+                words.all { w -> texts[it.id].orEmpty().contains(w) }
+        }
     }
     val counts = remember(inTime) { inTime.groupingBy { statusOf(it) }.eachCount() }
     val days = remember(inTime, status, today) { issueDays(inTime.filter { status == IssueStatus.All || statusOf(it) == status }, today, zone) }
@@ -282,8 +316,12 @@ private fun IssuesPanel(screen: String?, onDismiss: () -> Unit) {
                 // Something other than the usual open issues is showing.
                 if (filtered) Box(Modifier.align(Alignment.TopEnd).padding(top = 10.dp, end = 10.dp).size(8.dp).clip(CircleShape).background(colors.accent))
             }
-            Box(Modifier.size(44.dp).clip(CircleShape).clickable { DevLog.refresh(); DevLog.uploadPending() }, contentAlignment = Alignment.Center) {
-                Icon(Ico.Refresh, "Refresh", Modifier.size(22.dp), tint = colors.foreground)
+            val refreshing by DevLog.refreshing.collectAsStateWithLifecycle()
+            // Turns round and round while the list is read again.
+            val turn = androidx.compose.animation.core.rememberInfiniteTransition(label = "refresh")
+            val angle by turn.animateFloat(0f, 360f, androidx.compose.animation.core.infiniteRepeatable(androidx.compose.animation.core.tween(800, easing = androidx.compose.animation.core.LinearEasing)), label = "angle")
+            Box(Modifier.size(44.dp).clip(CircleShape).clickable(enabled = !refreshing) { DevLog.refresh(); DevLog.uploadPending() }, contentAlignment = Alignment.Center) {
+                Icon(Ico.Refresh, if (refreshing) "Refreshing" else "Refresh", Modifier.size(22.dp).rotate(if (refreshing) angle else 0f), tint = if (refreshing) colors.accent else colors.foreground)
             }
         }
         if (filtering) IssueFilters(
@@ -291,6 +329,8 @@ private fun IssuesPanel(screen: String?, onDismiss: () -> Unit) {
             onStatus = { status = it; keptStatus = it }, onTime = { time = it; keptWhen = it }, onFrom = { from = it; keptFrom = it },
             onDismiss = { filtering = false },
         )
+        // Outside the list, so it stays put while the list scrolls.
+        if (issues.isNotEmpty()) SearchField(query, { query = it; keptQuery = it }, "Search issues", Modifier.padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 4.dp))
         problem?.let {
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).clip(squircle(16.dp)).background(colors.bar).padding(start = 14.dp), verticalAlignment = Alignment.CenterVertically) {
                 Icon(Ico.Danger, null, Modifier.size(18.dp), tint = colors.danger)
@@ -312,8 +352,13 @@ private fun IssuesPanel(screen: String?, onDismiss: () -> Unit) {
         } else {
             if (days.isEmpty()) {
                 Column(Modifier.weight(1f).fillMaxWidth().padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-                    Text(status.none + time.none, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = colors.foreground, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-                    if (status != IssueStatus.All || time != IssueWhen.Any || from != IssueFrom.All) TextAction("Show all", Modifier.padding(top = 4.dp)) {
+                    val narrowed = status != IssueStatus.All || time != IssueWhen.Any || from != IssueFrom.All
+                    Text(
+                        if (words.isNotEmpty()) "No issues match “${query.trim()}”${if (narrowed) " with these filters" else ""}" else status.none + time.none,
+                        fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = colors.foreground, textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                    )
+                    if (words.isNotEmpty()) TextAction("Clear search", Modifier.padding(top = 4.dp)) { query = ""; keptQuery = "" }
+                    else if (narrowed) TextAction("Show all", Modifier.padding(top = 4.dp)) {
                         status = IssueStatus.All; time = IssueWhen.Any; from = IssueFrom.All; keptStatus = status; keptWhen = time; keptFrom = from
                     }
                 }
@@ -433,6 +478,7 @@ private fun CountChip(text: String, count: Int, selected: Boolean, onClick: () -
 private var keptStatus = IssueStatus.Open
 private var keptWhen = IssueWhen.Any
 private var keptFrom = IssueFrom.All
+private var keptQuery = ""
 
 /** Which kind of device wrote it: the developer's way to look at the phones or the laptops. */
 internal enum class IssueFrom(val chip: String) { All("All"), Android("Android"), Mac("Mac"), Windows("Windows") }

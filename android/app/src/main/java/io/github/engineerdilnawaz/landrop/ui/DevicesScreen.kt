@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Icon
@@ -43,6 +44,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import android.Manifest
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -130,17 +132,16 @@ fun DevicesScreen(node: Node, incoming: List<PairView>, go: Go, modifier: Modifi
     var removing by remember { mutableStateOf<io.github.engineerdilnawaz.landrop.core.PairedDevice?>(null) }
     // People using LANDrop in a browser on a paired laptop, by laptop: chatted with through it. Online only while it's here.
     val guests = query(node, emptyList(), heard.keys) { node.paired.guests() }.groupBy { it.laptop.id }
-    var error by remember { mutableStateOf<String?>(null) }
     var joining by remember { mutableStateOf(false) }
     var tab by rememberSaveable { mutableStateOf("paired") }
 
     fun pair(deviceId: String) {
-        error = null
         node.scope.launch {
             try {
                 node.pairing.start(deviceId)
             } catch (e: PeerError) {
-                error = e.message
+                // As on the laptops: said in the toast, not left in the list.
+                toaster.show(e.message ?: "Couldn't connect", alert = true)
             }
         }
     }
@@ -150,7 +151,8 @@ fun DevicesScreen(node: Node, incoming: List<PairView>, go: Go, modifier: Modifi
             IconButton(onClick = { joining = true }) { Icon(Ico.Link, "Join with a link", tint = colors.foreground) }
             IconButton(onClick = go::connect) { Icon(Ico.Scan, "Connect by QR code", tint = colors.foreground) }
         }
-        HidingBarList(Modifier.weight(1f), bar = {
+        // The tabs stay put, as on Clipboard; the list scrolls under them.
+        HidingBarList(Modifier.weight(1f), sticky = true, bar = {
             Tabs(
                 listOf(TabItem("paired", "On LANDrop", paired.size, Ico.Devices), TabItem("nearby", "Nearby", nearby.size.takeIf { it > 0 }, Ico.Wifi)),
                 tab, Modifier.padding(start = 8.dp, end = 8.dp, bottom = 4.dp),
@@ -158,6 +160,36 @@ fun DevicesScreen(node: Node, incoming: List<PairView>, go: Go, modifier: Modifi
         }) {
             val list = androidx.compose.foundation.lazy.rememberLazyListState()
             ToTopOnRetap(go, Tab.Devices) { list.animateScrollToItem(0) }
+            // Pulled down, in either tab: looks for devices again, turning at least a moment so it's seen to.
+            var refreshing by remember { mutableStateOf(false) }
+            val pull = androidx.compose.material3.pulltorefresh.rememberPullToRefreshState()
+            val scope = androidx.compose.runtime.rememberCoroutineScope()
+            androidx.compose.material3.pulltorefresh.PullToRefreshBox(
+                refreshing,
+                onRefresh = {
+                    refreshing = true
+                    scope.launch {
+                        val started = System.currentTimeMillis()
+                        runCatching { node.lookAgain() }
+                        kotlinx.coroutines.delay((800 - (System.currentTimeMillis() - started)).coerceAtLeast(0))
+                        refreshing = false
+                    }
+                },
+                Modifier.fillMaxSize(),
+                state = pull,
+                indicator = {
+                    // Flat: no shadow under the circle.
+                    androidx.compose.material3.pulltorefresh.PullToRefreshDefaults.IndicatorBox(
+                        state = pull, isRefreshing = refreshing, modifier = Modifier.align(Alignment.TopCenter),
+                        containerColor = colors.bar, elevation = 0.dp,
+                    ) {
+                        if (refreshing) androidx.compose.material3.CircularProgressIndicator(Modifier.size(22.dp), color = colors.accent, strokeWidth = 2.5.dp)
+                        else androidx.compose.material3.CircularProgressIndicator(
+                            progress = { pull.distanceFraction }, modifier = Modifier.size(22.dp), color = colors.accent, strokeWidth = 2.5.dp,
+                        )
+                    }
+                },
+            ) {
             LazyColumn(Modifier.fillMaxSize().swipeTabs(listOf("paired", "nearby"), tab) { tab = it }, state = list, contentPadding = PaddingValues(bottom = BarSpace)) {
                 items(incoming, key = { it.requestId }) { IncomingCard(node, it) }
                 item(key = "bluetooth") { BluetoothCard(node) }
@@ -202,7 +234,6 @@ fun DevicesScreen(node: Node, incoming: List<PairView>, go: Go, modifier: Modifi
                     }
                 } else {
                     item(key = "me") { ThisPhone(node) { go.editProfile() } }
-                    error?.let { item { Text(it, Modifier.padding(horizontal = 20.dp, vertical = 6.dp), color = colors.danger, fontSize = 13.5.sp) } }
                     if (nearby.isEmpty()) item(key = "looking") { Looking() }
                     else {
                         item(key = "wifi") { GroupLabel("On this Wi-Fi", nearby.size) }
@@ -217,6 +248,7 @@ fun DevicesScreen(node: Node, incoming: List<PairView>, go: Go, modifier: Modifi
                     }
                     item(key = "link") { JoinRow { joining = true } }
                 }
+            }
             }
         }
     }
@@ -313,6 +345,7 @@ private fun NetworkHeader(node: Node, actions: @Composable androidx.compose.foun
     val name = remember(state, granted, back) { if (granted) node.net.wifiName() else null }
     val (text, hint) = when {
         state == io.github.engineerdilnawaz.landrop.core.NetWatch.Net.Switching -> "Switching…" to null
+        state == io.github.engineerdilnawaz.landrop.core.NetWatch.Net.Data -> "Mobile data" to null
         state != io.github.engineerdilnawaz.landrop.core.NetWatch.Net.Local -> "Not on Wi-Fi" to null
         hotspot -> "Your hotspot" to null
         name != null -> name to null
@@ -337,24 +370,38 @@ private fun NetworkHeader(node: Node, actions: @Composable androidx.compose.foun
         else -> { { open(android.provider.Settings.ACTION_LOCATION_SOURCE_SETTINGS) } }
     }
     // As the app's Header, with the network's name for its title and a Wi-Fi mark before it.
+    // A long name: a size smaller over two lines, never three; one that still doesn't fit gets a chevron for the whole name.
+    var long by remember(text) { mutableStateOf(false) }
+    var cut by remember(text) { mutableStateOf(false) }
+    var whole by remember { mutableStateOf(false) }
     Row(
-        Modifier.fillMaxWidth().background(colors.panel).statusBarsPadding().height(64.dp).padding(start = 16.dp, end = 8.dp),
+        Modifier.fillMaxWidth().background(colors.panel).statusBarsPadding().heightIn(min = 64.dp).padding(start = 16.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Row(
             Modifier.weight(1f).clip(Squircle(12.dp)).let { if (onTap != null) it.clickable(onClick = onTap) else it },
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Icon(Ico.Wifi, null, Modifier.size(22.dp), tint = if (state == io.github.engineerdilnawaz.landrop.core.NetWatch.Net.Local) colors.chipOnInk else colors.muted)
+            Icon(if (state == io.github.engineerdilnawaz.landrop.core.NetWatch.Net.Data) Ico.Mobile else Ico.Wifi, null, Modifier.size(22.dp), tint = if (state == io.github.engineerdilnawaz.landrop.core.NetWatch.Net.Local) colors.chipOnInk else colors.muted)
             Spacer(Modifier.width(10.dp))
-            Column {
+            Column(Modifier.weight(1f, fill = false)) {
                 // The accent's ink, not the accent itself: at least 5.3:1 on the panel for every accent in both themes.
                 val ink = if (state == io.github.engineerdilnawaz.landrop.core.NetWatch.Net.Local) colors.chipOnInk else colors.foreground
-                Text(text, fontSize = 22.sp, fontWeight = FontWeight.Bold, color = ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(
+                    text, fontSize = if (long) 17.sp else 22.sp, lineHeight = if (long) 21.sp else 28.sp, fontWeight = FontWeight.Bold, color = ink,
+                    maxLines = if (long) 2 else 1, overflow = TextOverflow.Ellipsis,
+                    onTextLayout = { if (it.hasVisualOverflow) { if (!long) long = true else cut = true } },
+                )
                 if (hint != null) Text(hint, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = colors.chipOnInk, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            if (cut) Box(Modifier.size(32.dp).clip(CircleShape).clickable { whole = true }, contentAlignment = Alignment.Center) {
+                Icon(Ico.ArrowDown, "Show the whole name", Modifier.size(18.dp), tint = colors.muted)
             }
         }
         actions()
+    }
+    if (whole) Sheet({ whole = false }, "Wi-Fi network") {
+        Text(text, Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 12.dp), fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = colors.foreground)
     }
 }
 
@@ -435,6 +482,7 @@ private fun JoinSheet(node: Node, close: () -> Unit) {
     var error by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
+    val context = androidx.compose.ui.platform.LocalContext.current
 
     fun join() {
         val typed = address.trim()
@@ -451,30 +499,80 @@ private fun JoinSheet(node: Node, close: () -> Unit) {
             else error = "No LANDrop answered there. Check the address, that LANDrop is open on that device, and that both are on the same Wi-Fi."
         }
     }
+    fun type(key: String) { if (!busy && address.length < 64) { address += key; error = null } }
+    fun paste() {
+        val clip = runCatching {
+            context.getSystemService(android.content.ClipboardManager::class.java)?.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString()
+        }.getOrNull()?.trim()?.removePrefix("http://")?.take(64)
+        // Only an address goes in; anything else copied is left out, and said so.
+        if (clip.isNullOrEmpty()) error = "Nothing to paste. Copy the link under the other device’s QR code first."
+        else if (!addressPattern.matches(clip) || clip.startsWith("https://")) error = "What’s copied isn’t a LANDrop link. Copy the link under the other device’s QR code."
+        else { address = clip; error = null }
+    }
 
     Sheet(onDismiss = close, title = "Join with a link", subtitle = "On the other device, open LANDrop’s QR code and copy the link under it, or read out the address.") {
+        // LANDrop's own keypad types here, so the field takes no phone keyboard: just what it shows, and where the next key goes.
+        val blink = rememberInfiniteTransition(label = "caret").animateFloat(1f, 0f, infiniteRepeatable(tween(530, easing = LinearEasing), RepeatMode.Reverse), label = "caret")
         Row(
-            Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 8.dp).height(48.dp).clip(Squircle(16.dp)).background(colors.field).padding(horizontal = 14.dp),
+            Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 8.dp).height(52.dp).clip(Squircle(16.dp)).background(colors.field).padding(horizontal = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text("http://", color = colors.muted, fontSize = 15.sp)
-            Box(Modifier.weight(1f)) {
-                if (address.isEmpty()) Text("192.168.0.42:4545", color = colors.muted.copy(alpha = 0.6f), fontSize = 15.sp)
-                BasicTextField(
-                    address, { address = it.removePrefix("http://"); error = null },
-                    singleLine = true, cursorBrush = SolidColor(colors.accent),
-                    textStyle = MaterialTheme.typography.bodyLarge.copy(color = colors.foreground, fontSize = 15.sp),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go),
-                    keyboardActions = androidx.compose.foundation.text.KeyboardActions(onGo = { if (!busy) join() }),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
+            Text("http://", color = colors.muted, fontSize = 16.sp)
+            Text(address, color = colors.foreground, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.StartEllipsis)
+            Box(Modifier.padding(start = 1.dp).size(width = 2.dp, height = 20.dp).graphicsLayer { alpha = if (blink.value > 0.5f) 1f else 0f }.background(colors.accent))
+            if (address.isEmpty()) Text("192.168.0.42:4545", Modifier.padding(start = 2.dp), color = colors.muted.copy(alpha = 0.6f), fontSize = 16.sp)
         }
         AnimatedVisibility(error != null) {
             Text(error.orEmpty(), Modifier.padding(horizontal = 24.dp, vertical = 4.dp), color = colors.danger, fontSize = 13.sp)
         }
-        SheetButtons(if (busy) "Checking…" else "Join", enabled = address.isNotBlank() && !busy, onCancel = close) { join() }
+        if (error == null) Text(
+            "The port is 4545 unless the other device shows another.",
+            Modifier.padding(horizontal = 24.dp, vertical = 4.dp), color = colors.muted, fontSize = 13.sp,
+        )
+        Spacer(Modifier.height(8.dp))
+        Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            for (row in listOf(listOf("1", "2", "3"), listOf("4", "5", "6"), listOf("7", "8", "9"))) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    for (k in row) PadKey(Modifier.weight(1f), onClick = { type(k) }) { Text(k, fontSize = 22.sp, color = colors.foreground) }
+                    when (row[0]) {
+                        "1" -> PadKey(Modifier.weight(1f), label = "Delete", onLongClick = { address = ""; error = null }, onClick = { address = address.dropLast(1); error = null }) {
+                            Icon(Ico.Backspace, null, Modifier.size(24.dp), tint = colors.foreground)
+                        }
+                        "4" -> PadKey(Modifier.weight(1f), onClick = { type(":") }) { Text(":", fontSize = 22.sp, fontWeight = FontWeight.SemiBold, color = colors.foreground) }
+                        else -> PadKey(Modifier.weight(1f), onClick = { type(".") }) { Text(".", fontSize = 22.sp, fontWeight = FontWeight.SemiBold, color = colors.foreground) }
+                    }
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                PadKey(Modifier.weight(1f), label = "Paste", onClick = ::paste) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Ico.Paste, null, Modifier.size(20.dp), tint = colors.foreground)
+                        Spacer(Modifier.width(6.dp))
+                        Text("Paste", fontSize = 15.sp, fontWeight = FontWeight.Medium, color = colors.foreground)
+                    }
+                }
+                PadKey(Modifier.weight(1f), onClick = { type("0") }) { Text("0", fontSize = 22.sp, color = colors.foreground) }
+                PadKey(Modifier.weight(2f), fill = colors.accentFill, enabled = address.isNotBlank() && !busy, onClick = ::join) {
+                    Text(if (busy) "Checking…" else "Join", fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
+                }
+            }
+        }
+        Spacer(Modifier.height(12.dp))
     }
+}
+
+/** One key of LANDrop's own keypad: field-coloured (or `fill`), rounded, the same height as every other. */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+private fun PadKey(
+    modifier: Modifier, label: String? = null, fill: Color = colors.field, enabled: Boolean = true,
+    onLongClick: (() -> Unit)? = null, onClick: () -> Unit, content: @Composable () -> Unit,
+) {
+    Box(
+        modifier.height(54.dp).clip(Squircle(16.dp)).background(if (enabled) fill else fill.copy(alpha = 0.45f))
+            .combinedClickable(enabled = enabled, onClickLabel = label, onLongClick = onLongClick, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) { content() }
 }
 
 /** Looking for LANDrops: rings spread out of LANDrop's mark like a signal, gently, and still when animations are off. */

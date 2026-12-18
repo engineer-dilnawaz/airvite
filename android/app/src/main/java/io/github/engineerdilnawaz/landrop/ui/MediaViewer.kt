@@ -177,7 +177,7 @@ fun MediaViewer(
                     contentAlignment = Alignment.Center,
                 ) {
                     if (item.video != null) VideoPlayer(item, page == pager.currentPage, fullScreen) { fullScreen = !fullScreen }
-                    else ZoomablePhoto(item, page == pager.currentPage, onZoom = { zoomed = it })
+                    else ZoomablePhoto(item, page == pager.currentPage, onZoom = { zoomed = it }) { fullScreen = !fullScreen }
                 }
             }
         }
@@ -208,7 +208,7 @@ fun MediaViewer(
 
 /** A photo that pinches and double-taps to zoom (up to 5×) and pans while zoomed; leaving it resets it. */
 @Composable
-private fun ZoomablePhoto(item: MediaItem, current: Boolean, onZoom: (Boolean) -> Unit) {
+private fun ZoomablePhoto(item: MediaItem, current: Boolean, onZoom: (Boolean) -> Unit, onTap: () -> Unit) {
     val scale = remember { Animatable(1f) }
     var pan by remember { mutableStateOf(Offset.Zero) }
     val scope = rememberCoroutineScope()
@@ -221,7 +221,8 @@ private fun ZoomablePhoto(item: MediaItem, current: Boolean, onZoom: (Boolean) -
     Box(
         Modifier.fillMaxSize()
             .pointerInput(Unit) {
-                detectTapGestures(onDoubleTap = { at ->
+                // One tap hides the bars for the picture alone, and brings them back.
+                detectTapGestures(onTap = { onTap() }, onDoubleTap = { at ->
                     scope.launch {
                         if (scale.value > 1.01f) { pan = Offset.Zero; scale.animateTo(1f, spring(0.85f)) }
                         else { pan = (Offset(size.width / 2f, size.height / 2f) - at) * 1.5f; scale.animateTo(2.5f, spring(0.85f)) }

@@ -66,6 +66,10 @@ const ICONS: Record<string, string> = {
   trash: "Trash",
   user: "User",
   wifi: "Wifi",
+  video: "Video",
+  music: "Music",
+  deleted: "Forbidden2",
+  paste: "ClipboardImport",
 };
 
 // Only these are ever shown active (solid).
@@ -84,6 +88,10 @@ const OWN: Record<string, { linear: string; bold?: string }> = {
   shrink: { linear: stroke("M9 3v4a2 2 0 0 1-2 2H3M15 3v4a2 2 0 0 0 2 2h4M9 21v-4a2 2 0 0 0-2-2H3M15 21v-4a2 2 0 0 1 2-2h4", 1.6) },
   tick: { linear: stroke("m1.5 5.5 3.5 3.5 7-7.5", 1.6, "0 0 16 11") },
   ticks: { linear: stroke("m1.5 5.5 3.5 3.5 7-7.5M7.8 8.2l.8.8 7-7.5", 1.6, "0 0 18 11") },
+  // A key's backspace: a tag pointing left, with a cross in it.
+  backspace: { linear: stroke("M9 5h10a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H9l-6-7 6-7ZM11.5 9.5l5 5M16.5 9.5l-5 5") },
+  // Share's arrow out of its box, struck through: stop sharing.
+  unshare: { linear: stroke("M12 14V3M8.5 6.5 12 3l3.5 3.5M7.5 10H6a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-6a2 2 0 0 0-2-2h-1.5M3.5 3.5l17 17") },
 };
 
 const attr = (tag: string, name: string) => tag.match(new RegExp(`\\s${name}="([^"]*)"`))?.[1];

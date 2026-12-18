@@ -26,12 +26,12 @@ class LoungeNetworkTest {
     }
 
     @Test fun aRememberedPickHoldsWhileItHasMessages() {
-        assertEquals("192.168.0.1/24", loungeFilter("192.168.0.1/24", listOf("10.0.0.1/16", "192.168.0.1/24")))
+        assertEquals("192.168.0.1/24", loungeFilter("192.168.0.1/24", listOf("10.0.0.1/16", "192.168.0.1/24"), null))
     }
 
     @Test fun aPickWithNothingLeftFallsBackToAll() {
         // Auto-clean or Clear chat took that Wi-Fi's last message: showing an empty Lounge would look like it broke.
-        assertNull(loungeFilter("192.168.0.1/24", listOf("10.0.0.1/16")))
-        assertNull(loungeFilter(null, listOf("10.0.0.1/16")))
+        assertNull(loungeFilter("192.168.0.1/24", listOf("10.0.0.1/16"), null))
+        assertNull(loungeFilter(null, listOf("10.0.0.1/16"), null))
     }
 }

@@ -1,6 +1,7 @@
 package io.github.engineerdilnawaz.landrop.ui
 
 import io.github.engineerdilnawaz.landrop.core.Backup
+import io.github.engineerdilnawaz.landrop.core.clipboardSettings
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import androidx.compose.foundation.background
@@ -42,8 +43,8 @@ import io.github.engineerdilnawaz.landrop.core.Node
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 
 /**
- * The Settings tab, laid out like a dashboard rather than a list: you on top, then a tile for each kind of setting
- * showing what it's set to now, with a small preview of it, so most questions are answered without opening a page.
+ * The Settings tab: you on top, then one list in three groups (Make it yours, Your data, Help), each row saying
+ * what's inside and showing what it's set to now, so people learn what's there without opening each page.
  */
 @Composable
 fun SettingsScreen(node: Node, go: Go, modifier: Modifier = Modifier) {
@@ -81,33 +82,12 @@ fun SettingsScreen(node: Node, go: Go, modifier: Modifier = Modifier) {
                     }
                 }
                 Spacer(Modifier.height(16.dp))
+                // The card opens Profile; your code and your devices are one tap away.
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    HeroButton(Ico.User, "Profile", Modifier.weight(1f)) { go.profile() }
                     HeroButton(Ico.Scan, "My code", Modifier.weight(1f)) { go.connect() }
                     HeroButton(Ico.People, if (paired == 1) "1 paired" else "$paired paired", Modifier.weight(1f)) { go.tab(Tab.Devices) }
                 }
             }
-
-            Spacer(Modifier.height(12.dp))
-            TileRow {
-                Tile(Ico.Brush, Color(0xFF7C3AED), "Appearance", "${themeLabel(theme)} · ${accent.label}", Modifier.weight(1f), { go.settings("appearance") }) {
-                    // The theme and accent at a glance: a page swatch with the accent dot on it.
-                    Box(Modifier.size(28.dp).clip(CircleShape).background(if (theme == "dark") Color(0xFF1F2328) else Color(0xFFE6E8EB))) {
-                        Box(Modifier.align(Alignment.Center).size(12.dp).clip(CircleShape).background(accent.swatch))
-                    }
-                }
-                Tile(Ico.Chats, colors.accentFill, "Chats", if (live) "Live typing on" else "Live typing off", Modifier.weight(1f), { go.settings("chats") }) {
-                    StatusDot(live) { node.save { setSwitch("live_typing", !live) } }
-                }
-            }
-            Spacer(Modifier.height(12.dp))
-            TileRow {
-                Tile(Ico.Bell, Color(0xFFDC2626), "Notifications", if (notify) "Banners and sound" else "Off", Modifier.weight(1f), { go.settings("notifications") }) {
-                    StatusDot(notify) { node.save { setSwitch("notify", !notify) } }
-                }
-                Tile(Ico.Feedback, Color(0xFF2563EB), "Send feedback", "Ideas and problems", Modifier.weight(1f), { go.settings("feedback") })
-            }
-            Spacer(Modifier.height(12.dp))
 
             // After Clear storage the old backup can't be replaced until its folder is handed back: said here until it is.
             val blocked = query(node, false) { node.store.setting("backup_blocked") != null }
@@ -115,22 +95,41 @@ fun SettingsScreen(node: Node, go: Go, modifier: Modifier = Modifier) {
                 if (tree != null) node.scope.launch(Dispatchers.IO) { if (Backup.clearOld(context, tree)) Backup.write(context, node.store) }
             }
             if (blocked) {
-                WideTile(Ico.History, Color(0xFFDC2626), "Backup paused", "Tap, then Use this folder, so LANDrop can keep your chats safe") { unblock.launch(Backup.folder) }
                 Spacer(Modifier.height(12.dp))
+                ListGroup {
+                    ListRow(Ico.History, Color(0xFFDC2626), "Backup paused", "Tap, then Use this folder, so LANDrop can keep your chats safe") { unblock.launch(Backup.folder) }
+                }
             }
 
-            // Storage and About: wide tiles, since they're read more than tapped.
-            WideTile(Ico.Storage, Color(0xFF0891B2), "Storage", used?.let { "${bytes(it)} used · Free up space" } ?: "What LANDrop keeps on this phone") { go.settings("storage") }
-            Spacer(Modifier.height(12.dp))
-            if (Backup.available) {
-                val locked = query(node, false) { node.store.setting(Backup.LOCK) != null }
-                WideTile(Ico.Lock, Color(0xFF059669), "Backup lock", if (locked) "On · only your recovery key opens it" else "Off · lock your backup with a recovery key") { go.settings("backup") }
-                Spacer(Modifier.height(12.dp))
+            // One list in three groups, each row saying what's inside and, on the right, what it's set to now.
+            GroupHeading("Make it yours")
+            ListGroup {
+                ListRow(Ico.Brush, Color(0xFF7C3AED), "Appearance", "Theme, accent colour, text size, wallpaper", "${themeLabel(theme)} · ${accent.label}") { go.settings("appearance") }
+                ListRow(Ico.Chats, colors.accentFill, "Chats", "Live typing, file uploads, Lounge clean-up", if (live) "Live typing" else null) { go.settings("chats") }
+                ListRow(Ico.Bell, Color(0xFFDC2626), "Notifications", "Banners, sound, message text on the lock screen", if (notify) "On" else "Off") { go.settings("notifications") }
             }
-            WideTile(Ico.Info, Color(0xFF475569), "About LANDrop", "Version ${BuildConfig.VERSION_NAME} · What's new and updates") { go.settings("about") }
-            Spacer(Modifier.height(12.dp))
-            val dev by io.github.engineerdilnawaz.landrop.core.DevLog.on.collectAsStateWithLifecycle()
-            WideTile(Ico.Feedback, Color(0xFFEA580C), "Developer mode", if (dev) "On · log kept, issue button shown" else "For testing: log, crashes and issues") { go.settings("developer") }
+
+            GroupHeading("Your data")
+            ListGroup {
+                val clip = query(node, io.github.engineerdilnawaz.landrop.core.ClipboardSettings()) { node.store.clipboardSettings() }
+                ListRow(
+                    Ico.Clipboard, Color(0xFF0E7490), "Clipboard",
+                    if (!clip.on) "History off" else if (clip.keepBy == "days") "History kept ${clip.keepDays} days" else "History keeps ${"%,d".format(clip.keepItems)} entries",
+                ) { go.settings("clipboard") }
+                ListRow(Ico.Storage, Color(0xFF0891B2), "Storage", used?.let { "${bytes(it)} used · free up space" } ?: "What LANDrop keeps on this phone") { go.settings("storage") }
+                if (Backup.available) {
+                    val locked = query(node, false) { node.store.setting(Backup.LOCK) != null }
+                    ListRow(Ico.Lock, Color(0xFF059669), "Backup lock", if (locked) "Only your recovery key opens your backup" else "Lock your backup with a recovery key", if (locked) "On" else "Off") { go.settings("backup") }
+                }
+            }
+
+            GroupHeading("Help")
+            ListGroup {
+                ListRow(Ico.Feedback, Color(0xFF2563EB), "Send feedback", "Ideas and problems, straight to us") { go.settings("feedback") }
+                ListRow(Ico.Info, Color(0xFF475569), "About LANDrop", "Version ${BuildConfig.VERSION_NAME} · what's new and updates") { go.settings("about") }
+                val dev by io.github.engineerdilnawaz.landrop.core.DevLog.on.collectAsStateWithLifecycle()
+                ListRow(Ico.Danger, Color(0xFFEA580C), "Developer mode", "Log, crashes and issues for testing", if (dev) "On" else "Off") { go.settings("developer") }
+            }
 
             Row(Modifier.fillMaxWidth().padding(start = 4.dp, top = 24.dp), verticalAlignment = Alignment.CenterVertically) {
                 Icon(Ico.Lock, null, Modifier.size(14.dp), tint = colors.muted)
@@ -161,58 +160,42 @@ private fun HeroButton(icon: ImageVector, label: String, modifier: Modifier, onC
     }
 }
 
-/** A tile the width of the page: its icon, its name and what it says now, and an arrow. */
+/** A group's name over it, in small capitals. */
 @Composable
-private fun WideTile(icon: ImageVector, tint: Color, title: String, value: String, onClick: () -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().clip(Squircle(24.dp)).background(colors.bar).clickable(onClick = onClick).padding(16.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        TileIcon(icon, tint)
+private fun GroupHeading(text: String) = Text(
+    text.uppercase(), Modifier.padding(start = 8.dp, top = 24.dp, bottom = 8.dp),
+    fontSize = 12.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.8.sp, color = colors.muted,
+)
+
+/** Rows that belong together, on one rounded panel. */
+@Composable
+private fun ListGroup(content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit) =
+    Column(Modifier.fillMaxWidth().clip(Squircle(24.dp)).background(colors.bar).padding(vertical = 4.dp), content = content)
+
+/** One setting: its icon, its name and what's inside, what it's set to now on the right, and an arrow. */
+@Composable
+private fun ListRow(icon: ImageVector, tint: Color, title: String, hint: String, value: String? = null, onClick: () -> Unit) {
+    Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        TileIcon(icon, tint, 40.dp)
         Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
-            Text(title, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = colors.foreground)
-            Text(value, fontSize = 13.sp, color = colors.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(title, fontSize = 15.5.sp, fontWeight = FontWeight.SemiBold, color = colors.foreground, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(hint, fontSize = 13.sp, lineHeight = 17.sp, color = colors.muted, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
+        if (value != null) {
+            Spacer(Modifier.width(8.dp))
+            Text(value, fontSize = 13.sp, color = colors.muted, maxLines = 1)
+        }
+        Spacer(Modifier.width(4.dp))
         Icon(Ico.ArrowRight, null, Modifier.size(18.dp), tint = colors.muted)
     }
 }
 
-@Composable
-private fun TileRow(content: @Composable RowScope.() -> Unit) = Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp), content = content)
-
 /** A tinted icon: the colour softly behind, the colour itself on top (lifted a touch in dark mode so it reads). */
 @Composable
-internal fun TileIcon(icon: ImageVector, tint: Color) {
+internal fun TileIcon(icon: ImageVector, tint: Color, size: androidx.compose.ui.unit.Dp = 44.dp) {
     val ink = if (colors.dark) lerp(tint, Color.White, 0.35f) else tint
-    Box(Modifier.size(44.dp).clip(Squircle(14.dp)).background(ink.copy(alpha = 0.14f)), contentAlignment = Alignment.Center) {
-        Icon(icon, null, Modifier.size(22.dp), tint = ink)
-    }
-}
-
-/** A square-ish tile: its icon and a small preview of the setting on top, its name and current value below. */
-@Composable
-private fun Tile(icon: ImageVector, tint: Color, title: String, value: String, modifier: Modifier, onClick: () -> Unit, preview: (@Composable () -> Unit)? = null) {
-    Column(modifier.height(148.dp).clip(Squircle(24.dp)).background(colors.bar).clickable(onClick = onClick).padding(16.dp)) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
-            TileIcon(icon, tint)
-            Spacer(Modifier.weight(1f))
-            preview?.invoke()
-        }
-        Spacer(Modifier.weight(1f))
-        Text(title, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = colors.foreground, maxLines = 1)
-        Spacer(Modifier.height(2.dp))
-        Text(value, fontSize = 13.sp, color = colors.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
-    }
-}
-
-/** On or off at a glance, and a tap flips it right here: a little switch, filled in the accent when on. */
-@Composable
-private fun StatusDot(on: Boolean, onToggle: () -> Unit) {
-    Box(
-        Modifier.size(width = 34.dp, height = 20.dp).clip(CircleShape).background(if (on) colors.accentFill else colors.muted.copy(alpha = 0.3f))
-            .clickable(onClick = onToggle),
-    ) {
-        Box(Modifier.align(if (on) Alignment.CenterEnd else Alignment.CenterStart).offset(x = if (on) (-3).dp else 3.dp).size(14.dp).clip(CircleShape).background(Color.White))
+    Box(Modifier.size(size).clip(Squircle(size / 3.15f)).background(ink.copy(alpha = 0.14f)), contentAlignment = Alignment.Center) {
+        Icon(icon, null, Modifier.size(size / 2), tint = ink)
     }
 }

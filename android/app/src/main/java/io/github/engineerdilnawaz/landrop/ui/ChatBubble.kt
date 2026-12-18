@@ -266,6 +266,8 @@ fun ChatBubble(
     onCopyPicture: (() -> Unit)? = null,
     /** Its words were copied here: its sender may hear so. */
     onCopied: () -> Unit = {},
+    /** The copy beside words: the same Copy text or Save as .txt choice the header's Copy gives. */
+    onCopyChoice: (() -> Unit)? = null,
     attach: Attach? = null,
     onSoon: (String) -> Unit = {},
     onOpen: () -> Unit = {},
@@ -384,6 +386,7 @@ fun ChatBubble(
                             when {
                                 saves != null && (text.isNotEmpty() || copiesPicture) -> SideButton(Ico.Save, "Save or copy") { choose = true }
                                 saves != null -> SideButton(Ico.Save, saves, onSave)
+                                text.isNotEmpty() && onCopyChoice != null -> SideButton(Ico.Copy, "Copy or save", onCopyChoice)
                                 text.isNotEmpty() -> CopyButton(text, onCopied)
                             }
                             if (choose && saves != null) Sheet({ choose = false }) {
@@ -807,6 +810,8 @@ fun loungeRemoved(m: Message) = m.senderId != "self" && m.attachment?.let { it.h
 @Composable
 fun DeletedBubble(
     m: Message, first: Boolean,
+    /** Several deleted in a row, said once. */
+    count: Int = 1,
     /** Its row lit when picked (Deleted for me), evenly above and below like a picked bubble. */
     highlight: Color = Color.Transparent,
     /** Said before its time, as in ChatBubble. */
@@ -837,6 +842,7 @@ fun DeletedBubble(
                 m.attachment?.takeIf { it.evicted }?.let { "Removed to save space" }
                     ?: m.attachment?.takeIf { it.removed }?.let { "${removedWhat(it)} removed from this phone to free up space" }
                     ?: if (loungeRemoved(m)) "Removed"
+                    else if (count > 1) (if (mine) "You deleted $count messages" else "$count messages were deleted")
                     else if (mine) "You deleted this message" else "This message was deleted",
                 Modifier.padding(end = room),
                 style = chatText, fontStyle = FontStyle.Italic, color = ink,

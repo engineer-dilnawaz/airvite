@@ -3,6 +3,9 @@ package io.github.engineerdilnawaz.landrop.ui
 import androidx.compose.foundation.Image
 import androidx.compose.ui.res.painterResource
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
@@ -103,3 +106,14 @@ fun failedReason(reason: String, name: String): String = when (reason) {
 @Composable
 fun SectionLabel(text: String, modifier: Modifier = Modifier) =
     Text(text.uppercase(), modifier = modifier, style = MaterialTheme.typography.labelMedium, color = colors.muted, letterSpacing = 0.8.sp)
+
+/** A profile picture over everything, as big as the screen allows; a tap or Back closes it. */
+@Composable
+fun FullAvatar(onDismiss: () -> Unit, picture: @Composable (Dp) -> Unit) {
+    androidx.compose.ui.window.Dialog(onDismiss, androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
+        androidx.compose.foundation.layout.BoxWithConstraints(
+            Modifier.fillMaxSize().background(Color.Black).clickable(interactionSource = null, indication = null, onClick = onDismiss),
+            contentAlignment = Alignment.Center,
+        ) { picture(minOf(maxWidth, maxHeight) - 32.dp) }
+    }
+}

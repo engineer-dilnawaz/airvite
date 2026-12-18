@@ -73,19 +73,22 @@ fun SettingsPage(node: Node, page: String, go: Go) {
         "notifications" -> "Notifications"
         "storage" -> "Storage"
         "developer" -> "Developer mode"
+        "clipboard" -> "Clipboard"
         else -> "Settings"
     }
     Column(Modifier.fillMaxSize().background(colors.panel)) {
         Header(title, back = { go.back() })
         // Appearance keeps its chat preview in sight while the choices under it scroll.
         if (page == "appearance") AppearancePreview()
-        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).navigationBarsPadding().imePadding()) {
+        // The keyboard shortens the page itself, so a field being typed in scrolls up clear of it.
+        Column(Modifier.fillMaxSize().imePadding().verticalScroll(rememberScrollState()).navigationBarsPadding()) {
             when (page) {
                 "appearance" -> AppearancePage(node)
                 "chats" -> ChatsSettingsPage(node)
                 "notifications" -> NotificationsPage(node)
                 "storage" -> StoragePage(node, go)
                 "developer" -> DeveloperPage(node)
+                "clipboard" -> ClipboardSettingsPage(node)
             }
             Spacer(Modifier.height(32.dp))
         }

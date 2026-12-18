@@ -41,6 +41,7 @@ import {
   formatTime,
   textAsFile,
   EditIcon,
+  WifiIcon,
 } from "./ui";
 import { useSeenEdits } from "./seen-edits";
 import { HistoryBanner } from "./pair-card";
@@ -159,6 +160,7 @@ export function ChatView({
   onShareAgain,
   onWant,
   onCopied,
+  onCopyChoice,
   localPreviews,
   focusId,
   onFocused,
@@ -175,6 +177,7 @@ export function ChatView({
   onRename,
   joined,
   mentions,
+  wifi,
 }: {
   chat: OpenChat;
   /** Others' live drafts (with Live typing on) and what they've picked to send, as they change. */
@@ -232,6 +235,8 @@ export function ChatView({
   /** Fetches a Wi-Fi Lounge file from its sender's LANDrop: now, or the moment they're back. */
   onWant: (message: Message) => void;
   onCopied: (message: Message) => void;
+  /** The copy beside a message's words: the same Copy text or Save as .txt choice the selection bar's Copy gives. */
+  onCopyChoice: (message: Message) => void;
   /** Your own photos and videos, from this device, by message: shown while they upload. */
   localPreviews: Record<string, string>;
   /** A message to bring into view and flash, once it's here: one a notification or link points at. */
@@ -259,6 +264,11 @@ export function ChatView({
   joined?: { id: string; name: string; onOpen: () => void };
   /** A group's or the Lounge's @mentions; absent in other chats. Kept the same object while nothing in it changes. */
   mentions?: MentionsHere;
+  /**
+   * The Wi-Fi Lounge on this computer's own window: whose Wi-Fi's messages show, and the pick of another. Another
+   * Wi-Fi's (`current` false) is read only: no box to write in.
+   */
+  wifi?: { name: string; current: boolean; loading?: boolean; onOpen: () => void };
   /** Set while messages are picked: which are, and what can be done with them. */
   selection?: SelectionActions & {
     ids: ReadonlySet<string>;
@@ -372,7 +382,7 @@ export function ChatView({
   const handlers = useRef<RowActions>(undefined!);
   const loadOlder = useRef<() => void>(undefined);
   useLayoutEffect(() => {
-    handlers.current = { onOpenMedia, onOpenFolder, onOpenFile, onShareAgain, onWant, onCopied, onReply, onLongPress, onOpenSender, onToggle: (m) => selection?.onToggle(m), onOpenAlbum, onLongPressAlbum, onToggleMany: (ms) => selection?.onToggleMany(ms), showMessage };
+    handlers.current = { onOpenMedia, onOpenFolder, onOpenFile, onShareAgain, onWant, onCopied, onCopyChoice, onReply, onLongPress, onOpenSender, onToggle: (m) => selection?.onToggle(m), onOpenAlbum, onLongPressAlbum, onToggleMany: (ms) => selection?.onToggleMany(ms), showMessage };
     loadOlder.current = () => {
       const top = messages[first];
       const el = top && document.getElementById(`message-${top.id}`);
@@ -388,6 +398,7 @@ export function ChatView({
     onShareAgain: (m) => handlers.current.onShareAgain(m),
     onWant: (m) => handlers.current.onWant(m),
     onCopied: (m) => handlers.current.onCopied(m),
+    onCopyChoice: (m) => handlers.current.onCopyChoice(m),
     onReply: (m) => handlers.current.onReply(m),
     onLongPress: (m) => handlers.current.onLongPress(m),
     onOpenSender: (id) => handlers.current.onOpenSender(id),
@@ -404,18 +415,20 @@ export function ChatView({
   const pairMarks = useMemo(() => {
     const events = chat.paired?.events ?? [];
     const before = new Map<string, PairMark[]>();
-    const mark = (e: PairEvent): PairMark => ({
-      key: `${e.kind}-${e.at}`,
-      kind: e.kind,
-      text: `${pairEventText(e, chat.title)} · ${formatDay(e.at)}, ${formatTime(e.at)}`,
-    });
+    // Kinds this version doesn't know aren't shown or counted.
+    const marks = (es: readonly PairEvent[]): PairMark[] =>
+      es.flatMap((e) => {
+        const text = pairEventText(e, chat.title);
+        return text ? [{ key: `${e.kind}-${e.at}`, kind: e.kind, text: `${text} · ${formatDay(e.at)}, ${formatTime(e.at)}` }] : [];
+      });
     let next = 0;
     for (const m of messages) {
-      const due: PairMark[] = [];
-      while (next < events.length && events[next]!.at <= m.createdAt) due.push(mark(events[next++]!));
+      const from = next;
+      while (next < events.length && events[next]!.at <= m.createdAt) next++;
+      const due = marks(events.slice(from, next));
       if (due.length) before.set(m.id, due);
     }
-    return { before, after: events.slice(next).map(mark) };
+    return { before, after: marks(events.slice(next)) };
   }, [chat.paired?.events, chat.title, messages]);
 
   // Each match shown is brought to the middle of the chat.
@@ -597,7 +610,10 @@ export function ChatView({
         </button>
         <DropdownMenu
           label="Chat menu"
-          items={[
+          items={wifi && !wifi.current ? [
+            // A past Wi-Fi's Lounge is only to read: what the menu does would act on this Wi-Fi's.
+            { label: "Close chat", onSelect: onBack },
+          ] : [
             ...(chat.kind === "group" ? [{ label: "Group info", onSelect: onGroupInfo }] : []),
             ...(chat.kind === "everyone" ? [{ label: "Lounge info", onSelect: onLoungeInfo }] : []),
             { label: "Media and files", onSelect: onShowFiles },
@@ -613,6 +629,27 @@ export function ChatView({
           ]}
         />
       </header>
+      )}
+
+      {wifi && !selection && (
+        <div className="z-10 flex shrink-0 justify-center bg-bar px-3 pb-2">
+          <button
+            onClick={wifi.onOpen}
+            aria-label={`Messages from ${wifi.name}${wifi.current ? ", this Wi-Fi" : ""}. Show another Wi-Fi’s`}
+            className="flex min-w-0 max-w-full items-center gap-1.5 rounded-full bg-field px-3 py-1 text-[13px] transition-colors hover:bg-hover"
+          >
+            <span className="shrink-0 text-muted">
+              <WifiIcon size={14} />
+            </span>
+            <span className="truncate">
+              {wifi.name}
+              {wifi.current && <span className="text-muted"> · this Wi-Fi</span>}
+            </span>
+            <span className="shrink-0 text-muted">
+              <ChevronIcon size={14} />
+            </span>
+          </button>
+        </div>
       )}
 
       {pinned && !selection && (
@@ -733,18 +770,22 @@ export function ChatView({
                   />
                 );
               }
-              const m = item.message;
-              const newDay = !prev || new Date(prev.createdAt).toDateString() !== new Date(m.createdAt).toDateString();
+              // A run deleted together shows as its last one's deleted line, keyed and placed by its first.
+              const m = item.kind === "deleted" ? item.messages[item.messages.length - 1]! : item.message;
+              const head = item.kind === "deleted" ? item.messages[0]! : m;
+              const ids = item.kind === "deleted" ? item.messages.map((x) => x.id) : [m.id];
+              const newDay = !prev || new Date(prev.createdAt).toDateString() !== new Date(head.createdAt).toDateString();
               const own = m.senderId === selfId;
               const { download, preview } = urls(m.id);
               return (
                 <MessageRow
-                  key={m.id}
+                  key={ids[0]}
                   message={m}
+                  deletedCount={ids.length}
                   newDay={newDay}
-                  marks={pairMarks.before.get(m.id)}
-                  startsRun={newDay || prev.senderId !== m.senderId || m.createdAt - prev.createdAt > TIME_GAP_MS}
-                  recent={i >= messages.length - 6}
+                  marks={ids.length > 1 ? marksFor(pairMarks.before, ids) : pairMarks.before.get(m.id)}
+                  startsRun={newDay || prev.senderId !== m.senderId || head.createdAt - prev.createdAt > TIME_GAP_MS}
+                  recent={i + ids.length - 1 >= messages.length - 6}
                   own={own}
                   groupLike={chat.kind !== "private"}
                   selecting={!!selection}
@@ -763,7 +804,7 @@ export function ChatView({
             })}
             {pairMarks.after.length > 0 && (
               <div className="mt-4">
-                <PairMarks marks={pairMarks.after} />
+                <PairMarks key={pairMarks.after[pairMarks.after.length - 1]!.key} marks={pairMarks.after} />
               </div>
             )}
             <div ref={bottomRef} />
@@ -824,7 +865,12 @@ export function ChatView({
           </button>
         </p>
       )}
-      {chat.paired?.unpaired ? (
+      {wifi && !wifi.current ? (
+        <footer role="status" className="z-10 flex items-center justify-center gap-2 bg-bar px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] text-center text-[14px] text-muted">
+          {wifi.loading && <Spinner size={12} />}
+          These messages are from {wifi.name}. You’re not on that Wi-Fi, so you can only read them.
+        </footer>
+      ) : chat.paired?.unpaired ? (
         <footer className="z-10 flex items-center justify-center gap-3 bg-bar px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
           <p className="text-[14px] text-muted">
             {chat.paired.here ? `You’re no longer paired with ${chat.title}.` : `Unpaired. ${chat.title} is offline now.`}
@@ -1014,6 +1060,7 @@ interface RowActions {
   onWant: (message: Message) => void;
   /** Its words or picture were copied from the bubble: its sender may hear so. */
   onCopied: (message: Message) => void;
+  onCopyChoice: (message: Message) => void;
   onReply: (message: Message) => void;
   onLongPress: (message: Message) => void;
   onOpenSender: (deviceId: string) => void;
@@ -1047,6 +1094,7 @@ const MessageRow = memo(function MessageRow({
   localPreview,
   receipt,
   actions,
+  deletedCount,
 }: RowLook & {
   message: Message;
   progress?: Progress;
@@ -1055,6 +1103,8 @@ const MessageRow = memo(function MessageRow({
   previewUrl: string;
   localPreview?: string;
   receipt?: Receipt;
+  /** A run deleted for everyone together, drawn as this one line. */
+  deletedCount?: number;
 }) {
   return (
     <RowShell
@@ -1087,6 +1137,7 @@ const MessageRow = memo(function MessageRow({
         onShareAgain={own && m.attachment?.status === "offline" && !m.attachment.folder ? () => actions.onShareAgain(m) : undefined}
         onWant={m.attachment?.status === "remote" && !m.attachment.wanted ? () => actions.onWant(m) : undefined}
         onCopied={() => actions.onCopied(m)}
+        onCopyChoice={() => actions.onCopyChoice(m)}
         onReply={() => actions.onReply(m)}
         onLongPress={() => {
           // iOS may already have started selecting under the finger; clear it before the menu opens.
@@ -1096,6 +1147,7 @@ const MessageRow = memo(function MessageRow({
         onQuoteTap={actions.showMessage}
         receipt={receipt}
         avatar={rowAvatar(m, own, startsRun, groupLike, nameOf, actions)}
+        deletedCount={deletedCount}
       />
     </RowShell>
   );
@@ -1222,7 +1274,7 @@ interface PairMark {
 }
 
 /** What a pairing or history request says in the chat; [name] is the other device. */
-function pairEventText(e: PairEvent, name: string): string {
+function pairEventText(e: PairEvent, name: string): string | undefined {
   const messages = (n = 0) => `${n} message${n === 1 ? "" : "s"}`;
   switch (e.kind) {
     case "paired": return `Paired with ${name}`;
@@ -1235,6 +1287,7 @@ function pairEventText(e: PairEvent, name: string): string {
     case "history-asked-by": return `${name} asked for your chat history`;
     case "history-sent": return `You sent your chat history to ${name} · ${messages(e.count)}`;
     case "history-refused": return `You declined ${name}'s history request`;
+    default: return undefined;
   }
 }
 
@@ -1244,21 +1297,56 @@ const marksFor = (before: ReadonlyMap<string, PairMark[]>, ids: readonly string[
   return marks.length ? marks : undefined;
 };
 
+/**
+ * Notes in a row among the messages, oldest first. One shows as it is; more fold into the newest with "and N more",
+ * so asking again and again never crowds out the messages. A tap unfolds them, and a tap on them folds them again.
+ * Keyed by its newest note where it's drawn, so a note joining the run folds it again.
+ */
 function PairMarks({ marks }: { marks: readonly PairMark[] }) {
-  return marks.map((mark) => (
-    <p key={mark.key} className="mx-auto mb-3 mt-1 flex w-fit max-w-full items-center gap-1.5 rounded-full bg-panel/85 px-3 py-1 text-center text-[12px] text-muted backdrop-blur">
-      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-        {mark.kind.startsWith("history") ? (
-          <path d="M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5M12 7v5l3 2" />
-        ) : mark.kind === "paired" ? (
-          <path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7" />
-        ) : (
-          <path d="M17 7l3-3M4 20l3-3M9 4v2M4 9h2M15 20v-2M20 15h-2M10.5 13.5 7 17a3.5 3.5 0 0 1-5-5l3.5-3.5M13.5 10.5 17 7a3.5 3.5 0 0 0-5-5L8.5 5.5" />
-        )}
-      </svg>
+  const [open, setOpen] = useState(false);
+  if (marks.length > 1 && !open) {
+    const mark = marks[marks.length - 1]!;
+    return (
+      <button onClick={() => setOpen(true)} aria-expanded={false} className={`${MARK} cursor-pointer text-muted`}>
+        <MarkIcon kind={mark.kind} />
+        <span className="truncate">
+          {mark.text}
+          <span className="font-semibold text-chip-on-ink"> · and {marks.length - 1} more</span>
+        </span>
+      </button>
+    );
+  }
+  const list = marks.map((mark) => (
+    <p key={mark.key} className={`${MARK} text-muted`}>
+      <MarkIcon kind={mark.kind} />
       <span className="truncate">{mark.text}</span>
     </p>
   ));
+  if (marks.length === 1) return list;
+  return (
+    <div onClick={() => setOpen(false)} className="cursor-pointer">
+      {list}
+      <button onClick={() => setOpen(false)} aria-expanded className={`${MARK} font-semibold text-chip-on-ink`}>
+        Show less
+      </button>
+    </div>
+  );
+}
+
+const MARK = "mx-auto mb-3 mt-1 flex w-fit max-w-full items-center gap-1.5 rounded-full bg-panel/85 px-3 py-1 text-center text-[12px] backdrop-blur";
+
+function MarkIcon({ kind }: { kind: PairMark["kind"] }) {
+  return (
+    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden className="shrink-0">
+      {kind.startsWith("history") ? (
+        <path d="M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5M12 7v5l3 2" />
+      ) : kind === "paired" ? (
+        <path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7" />
+      ) : (
+        <path d="M17 7l3-3M4 20l3-3M9 4v2M4 9h2M15 20v-2M20 15h-2M10.5 13.5 7 17a3.5 3.5 0 0 1-5-5l3.5-3.5M13.5 10.5 17 7a3.5 3.5 0 0 0-5-5L8.5 5.5" />
+      )}
+    </svg>
+  );
 }
 
 /** A row's spacing, its day divider, and while picking, its checkbox over the whole row. */
@@ -1319,7 +1407,7 @@ export function RowShell({
   };
   return (
     <div className={`${startsRun ? "mt-4" : "mt-1.5"} ${recent ? "message-in" : ""}`}>
-      {marks && <PairMarks marks={marks} />}
+      {marks && <PairMarks key={marks[marks.length - 1]!.key} marks={marks} />}
       {newDay && (
         <p className="mx-auto mb-3 mt-1 w-fit rounded-full bg-panel/85 px-3 py-1 text-center text-[11px] font-medium tracking-wider text-muted uppercase backdrop-blur">
           {formatDay(at)}

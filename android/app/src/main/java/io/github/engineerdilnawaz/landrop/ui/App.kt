@@ -97,7 +97,8 @@ class Go(private val nav: NavHostController, private val setTab: (Tab) -> Unit) 
     fun files(chatId: String) = nav.navigate("files/$chatId") { launchSingleTop = true }
     fun trash(chatId: String) = nav.navigate("trash/$chatId") { launchSingleTop = true }
     fun notifications() = nav.navigate("notifications") { launchSingleTop = true }
-    fun connect() = nav.navigate("connect") { launchSingleTop = true }
+    /** Connecting by QR code; `scan` opens straight on the camera, for when it's the other device's code to read. */
+    fun connect(scan: Boolean = false) = nav.navigate(if (scan) "connect/scan" else "connect") { launchSingleTop = true }
     fun newGroup() = nav.navigate("group/new") { launchSingleTop = true }
     fun profile() = nav.navigate("profile") { launchSingleTop = true }
     fun editProfile() = nav.navigate("profile/edit") { launchSingleTop = true }
@@ -160,6 +161,8 @@ fun App(app: LanDropApp, route: MutableState<String?>, shared: MutableState<Shar
     }
     LaunchedEffect(tab) { io.github.engineerdilnawaz.landrop.core.DevLog.note("tab ${tab.label}") }
 
+    // Counts taps on the update notification, each opening the update sheet.
+    var updateAsked by remember { mutableIntStateOf(0) }
     // A notification's destination.
     LaunchedEffect(route.value) {
         val to = route.value ?: return@LaunchedEffect
@@ -167,6 +170,7 @@ fun App(app: LanDropApp, route: MutableState<String?>, shared: MutableState<Shar
         when {
             to == "devices" -> tab = Tab.Devices
             to == "notifications" -> go.notifications()
+            to == "update" -> updateAsked++
             to.startsWith("chat/") -> nav.navigate(to) { launchSingleTop = true }
         }
     }
@@ -227,6 +231,7 @@ fun App(app: LanDropApp, route: MutableState<String?>, shared: MutableState<Shar
                     }
                 }
                 composable("connect") { ConnectScreen(node, go) }
+                composable("connect/scan") { ConnectScreen(node, go, start = "scan") }
                 composable("group/new") {
                     val devices = query(node, emptyList()) { node.store.paired().filter { !it.unpaired } }
                     val heard by node.peers.here.collectAsStateWithLifecycle()
@@ -282,7 +287,7 @@ fun App(app: LanDropApp, route: MutableState<String?>, shared: MutableState<Shar
             PairSheet(node, views.values.filter { it.stage != PairView.Stage.Incoming }, go::chat)
             RestoreOffer(node)
             StorageCapQuestion(node)
-            UpdatePrompt(node)
+            UpdatePrompt(node, updateAsked)
             DevBubble()
             ToastHost(toaster, Modifier.align(Alignment.BottomCenter))
         }

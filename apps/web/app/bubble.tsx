@@ -114,10 +114,12 @@ export function Bubble({
   onShareAgain,
   onWant,
   onCopied,
+  onCopyChoice,
   avatar,
   receipt,
   pinned = false,
   album,
+  deletedCount = 1,
   browse = false,
   left,
 }: {
@@ -142,6 +144,8 @@ export function Bubble({
   onWant?: () => void;
   /** Its words or picture were copied here. */
   onCopied?: () => void;
+  /** The copy beside the words opens the Copy text or Save as .txt choice instead of copying at once. */
+  onCopyChoice?: () => void;
   onReply: () => void;
   /** Press and hold, right-click, or the ⌄ button: the message's actions. */
   onLongPress: () => void;
@@ -154,6 +158,8 @@ export function Bubble({
   pinned?: boolean;
   /** Photos and videos sent together: drawn as tiles, with the last one's time and ticks. */
   album?: { tiles: AlbumTileData[]; onOpen: (id: string) => void };
+  /** Messages deleted for everyone together (an album), drawn as this one deleted line. */
+  deletedCount?: number;
   /** Only to look at (Deleted for me): no swipe, no ⌄ actions, no Copy or Save beside it. */
   browse?: boolean;
   /** Said before its time: how long Deleted for me keeps it ("21 days left"). */
@@ -273,6 +279,10 @@ export function Bubble({
               ? removedText(message.removed, nameOf(message.removed.by, "the host"))
               : loungeRemoved
                 ? "Removed"
+                : deletedCount > 1
+                ? own
+                  ? `You deleted ${deletedCount} messages`
+                  : `${deletedCount} messages were deleted`
                 : own
                 ? "You deleted this message"
                 : "This message was deleted"}
@@ -580,6 +590,7 @@ export function Bubble({
         save={a && isAvailable(a) ? { url: downloadUrl, name: a.name } : undefined}
         upload={uploading && preview ? { size: a!.size, progress } : undefined}
         onCopied={onCopied}
+        onCopyChoice={onCopyChoice}
       />}
       {/* Outside the bubble: React passes a portal's events up through its parents, and the bubble's would start a long press. */}
       {viewingJson && json !== undefined && <JsonViewer json={json} onClose={() => setViewingJson(false)} />}
@@ -619,12 +630,14 @@ function QuickActions({
   save,
   upload,
   onCopied,
+  onCopyChoice,
 }: {
   text?: string;
   picture?: string;
   save?: { url: string; name: string };
   upload?: { size: number; progress?: Progress };
   onCopied?: () => void;
+  onCopyChoice?: () => void;
 }) {
   const [copied, setCopied] = useState(false);
   const [copiedPicture, setCopiedPicture] = useState(false);
@@ -657,6 +670,7 @@ function QuickActions({
       {text && (
         <button
           onClick={() => {
+            if (onCopyChoice) return onCopyChoice();
             if (!copyText(text)) return;
             onCopied?.();
             setCopied(true);

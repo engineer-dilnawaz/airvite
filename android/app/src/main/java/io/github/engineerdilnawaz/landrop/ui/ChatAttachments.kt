@@ -107,19 +107,20 @@ data class Tile(val seed: Int, val seconds: Int? = null, val file: String? = nul
 enum class FileState { Ready, Sending, Failed, Offline, Remote }
 
 /**
- * A message in one line, for the pinned bar and quotes: what it carries, named (a file by its name), then its words.
+ * A message in one line, for the chat list, the pinned bar and quotes: what it carries, named (a file by its name),
+ * then its words. What kind it is shows as previewIcon beside it, never as an emoji.
  */
 fun previewOf(m: Message, a: Attach?): String {
-    if (m.deleted) return if (m.senderId == "self") "🚫 You deleted this message" else "🚫 This message was deleted"
-    m.attachment?.takeIf { it.removed }?.let { return "🚫 ${removedWhat(it)} removed from this phone" }
+    if (m.deleted) return if (m.senderId == "self") "You deleted this message" else "This message was deleted"
+    m.attachment?.takeIf { it.removed }?.let { return "${removedWhat(it)} removed from this phone" }
     val what = when (a) {
-        is Attach.Photo -> if (a.gif) "🎞️ GIF" else "📷 Photo"
-        is Attach.Video -> "🎥 Video (${clock(a.seconds)})"
-        is Attach.Album -> "🖼️ Album · ${a.tiles.size} items"
-        is Attach.Voice -> "🎤 Voice message (${clock(a.seconds)})"
-        is Attach.Audio -> "🎵 ${a.name}"
-        is Attach.File -> "📄 ${a.name}"
-        is Attach.Folder -> "📁 ${a.name}"
+        is Attach.Photo -> if (a.gif) "GIF" else "Photo"
+        is Attach.Video -> "Video (${clock(a.seconds)})"
+        is Attach.Album -> "Album · ${a.tiles.size} items"
+        is Attach.Voice -> "Voice message (${clock(a.seconds)})"
+        is Attach.Audio -> a.name
+        is Attach.File -> a.name
+        is Attach.Folder -> a.name
         null -> null
     }
     val text = m.text.orEmpty().trim()
@@ -127,9 +128,22 @@ fun previewOf(m: Message, a: Attach?): String {
         what == null -> text.ifEmpty { "Message" }
         // A photo with words reads as its words; a file keeps its name first.
         text.isEmpty() -> what
-        a is Attach.Photo || a is Attach.Video || a is Attach.Album -> "${what.substringBefore(' ')} $text"
+        a is Attach.Photo || a is Attach.Video || a is Attach.Album -> text
         else -> "$what · $text"
     }
+}
+
+/** The mark that goes before previewOf: deleted, or what the message carries; none for words alone. */
+@androidx.compose.runtime.Composable
+fun previewIcon(m: Message, a: Attach?): androidx.compose.ui.graphics.vector.ImageVector? = when {
+    m.deleted || m.attachment?.removed == true -> Ico.Deleted
+    a is Attach.Photo || a is Attach.Album -> Ico.Gallery
+    a is Attach.Video -> Ico.Video
+    a is Attach.Voice -> Ico.Mic
+    a is Attach.Audio -> Ico.Music
+    a is Attach.File -> Ico.Document
+    a is Attach.Folder -> Ico.Folder
+    else -> null
 }
 
 /** Photos, videos and albums fill the bubble edge to edge; the rest sit inside its padding. */

@@ -162,7 +162,7 @@ fun TrashScreen(node: Node, chatId: String, go: Go) {
                                 onClick = { if (picking) toggle(m.id) }, onLongClick = { toggle(m.id) },
                             ),
                         ) {
-                            DeletedBubble(m, true, if (m.id in picked) colors.accent.copy(alpha = 0.15f) else androidx.compose.ui.graphics.Color.Transparent, left, face)
+                            DeletedBubble(m, true, highlight = if (m.id in picked) colors.accent.copy(alpha = 0.15f) else androidx.compose.ui.graphics.Color.Transparent, left = left, avatar = face)
                             if (picking) Box(Modifier.matchParentSize().padding(top = 8.dp)) {
                                 PickMark(m.id in picked, Modifier.align(if (m.senderId == "self") Alignment.CenterStart else Alignment.CenterEnd).padding(horizontal = 16.dp))
                             }

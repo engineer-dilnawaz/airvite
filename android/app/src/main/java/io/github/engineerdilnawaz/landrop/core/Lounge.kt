@@ -30,8 +30,18 @@ fun loungeNetworkLabel(network: String, name: String?): String = when {
     else -> "Wi-Fi ${network.substringBefore('/')}"
 }
 
-/** The Lounge's remembered filter, or All (null) once that Wi-Fi has no messages left here. */
-fun loungeFilter(saved: String?, networks: Collection<String>): String? = saved?.takeIf { it in networks }
+/** The Lounge filter's saved value for All, chosen on purpose; unset means the Wi-Fi this phone is on. */
+const val LOUNGE_ALL_NETWORKS = "all"
+
+/**
+ * Which Wi-Fi's messages the Lounge shows: the one picked, else the one this phone is on, else All (null) — also once the
+ * picked one has no messages left here.
+ */
+fun loungeFilter(saved: String?, networks: Collection<String>, here: String?): String? = when {
+    saved == LOUNGE_ALL_NETWORKS -> null
+    saved != null && saved in networks -> saved
+    else -> here?.takeIf { it in networks }
+}
 
 /** How far back a LANDrop catches up on the Lounge when it finds another, as the laptops' LOUNGE_CATCH_UP_MS. */
 private const val CATCH_UP_MS = 7 * 86_400_000L

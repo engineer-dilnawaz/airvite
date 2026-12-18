@@ -17,6 +17,7 @@ import { devMode, readRemoteFile, readShared } from "./dev-mode";
 import { describeMessage, isNewer, releaseFrom, type Release } from "./notices";
 import { perfRecorder } from "./perf";
 import { sendFeedback, sendUsagePing, type UsagePing } from "./usage";
+import { windowsWifiReader, wifiReader } from "./wifi-name";
 import { canReplaceInPlace, checksumOf, downloadInstaller, fileSha256, installOnMac, installOnWindows, runningBundle } from "./updater";
 
 /**
@@ -33,6 +34,9 @@ const WEB_DIR = app.isPackaged ? join(process.resourcesPath, "web") : join(__dir
 const MAC = process.platform === "darwin";
 /** The Bluetooth helper built for this computer (native/): finds paired devices nearby where the Wi-Fi hides them. */
 const BLUETOOTH_HELPER = join(app.isPackaged ? join(process.resourcesPath, "bluetooth") : join(__dirname, "../native/bin"), MAC ? "landrop-bluetooth" : "landrop-bluetooth.exe");
+/** The Mac's Wi-Fi name module (native/mac/wifi): since macOS 15 only an app with Location access is told the name. */
+const WIFI_MODULE = join(app.isPackaged ? join(process.resourcesPath, "wifi") : join(__dirname, "../native/bin"), "landrop-wifi.node");
+const readWifi = MAC ? (existsSync(WIFI_MODULE) ? wifiReader(WIFI_MODULE) : undefined) : process.platform === "win32" ? windowsWifiReader() : undefined;
 // The Mac menu bar tints a template image to match; the Windows tray needs the full-colour icon.
 const ICON = MAC ? join(__dirname, "../assets/trayTemplate.png") : nativeImage.createFromPath(join(__dirname, "../assets/icon.png")).resize({ width: 32, height: 32 });
 const COMPUTER = MAC ? "Mac" : "computer";
@@ -143,13 +147,30 @@ process.on("unhandledRejection", (reason) => {
   dev?.failed("Crashed", reason);
   void reportCrash("main", reason);
 });
+/** Set once LANDrop starts quitting: its window and helper processes stopping then is the quit, not a crash. */
+let quitting = false;
+app.on("before-quit", () => {
+  quitting = true;
+});
+// Asked to close by the system or a terminal (logout, restart, kill): closed the same way as Quit LANDrop.
+for (const signal of ["SIGTERM", "SIGINT", "SIGHUP"] as const) {
+  process.on(signal, () => {
+    quitting = true;
+    app.quit();
+  });
+}
+/** A process that stopped because LANDrop or the system was closing it: SIGTERM can reach the helpers before the app hears it. */
+const closedNormally = (details: { reason: string; exitCode: number }) =>
+  details.reason === "clean-exit" || quitting || (details.reason === "killed" && details.exitCode === 15);
 app.on("render-process-gone", (_event, _contents, details) => {
-  if (details.reason !== "clean-exit") dev?.failed("Window stopped", new Error(`A window's page stopped: ${details.reason} (exit code ${details.exitCode})`));
-  if (details.reason !== "clean-exit") void reportCrash("renderer", new Error(`A window's page stopped: ${details.reason} (exit code ${details.exitCode})`), details.reason);
+  if (closedNormally(details)) return;
+  dev?.failed("Window stopped", new Error(`A window's page stopped: ${details.reason} (exit code ${details.exitCode})`));
+  void reportCrash("renderer", new Error(`A window's page stopped: ${details.reason} (exit code ${details.exitCode})`), details.reason);
 });
 app.on("child-process-gone", (_event, details) => {
-  if (details.reason !== "clean-exit") dev?.failed("Crashed", new Error(`${details.name ?? details.type} stopped: ${details.reason} (exit code ${details.exitCode})`));
-  if (details.reason !== "clean-exit") void reportCrash("process", new Error(`${details.name ?? details.type} stopped: ${details.reason} (exit code ${details.exitCode})`), details.reason);
+  if (closedNormally(details)) return;
+  dev?.failed("Crashed", new Error(`${details.name ?? details.type} stopped: ${details.reason} (exit code ${details.exitCode})`));
+  void reportCrash("process", new Error(`${details.name ?? details.type} stopped: ${details.reason} (exit code ${details.exitCode})`), details.reason);
 });
 
 if (!app.requestSingleInstanceLock()) {
@@ -216,6 +237,7 @@ async function start() {
       port: PORT,
       broadcast: true,
       ...(existsSync(BLUETOOTH_HELPER) && { bluetooth: (bluetooth = helperRadio(BLUETOOTH_HELPER)) }),
+      ...(readWifi && { readWifiName: async () => (await readWifi()).name }),
       extraResetFiles: ["settings.json", "clipboard.json", "perf.json"].map((file) => join(app.getPath("userData"), file)),
       onReset: () => {
         wiped = true;
@@ -257,9 +279,15 @@ async function start() {
     );
     return app.exit(1);
   }
-  app.on("will-quit", () => {
-    void server.close();
-    void bluetooth?.stop();
+  // Quitting waits for the server to close: devices are told it's gone, its history files are closed and the port
+  // is free for the next start. A close that hangs never keeps LANDrop open past 3 seconds.
+  let closed = false;
+  app.on("will-quit", (event) => {
+    if (closed) return;
+    closed = true;
+    event.preventDefault();
+    const closing = Promise.allSettled([server.close(), bluetooth?.stop()]);
+    void Promise.race([closing, new Promise((resolve) => setTimeout(resolve, 3_000))]).then(() => app.exit(0));
   });
   // The window's own storage keeps its name and identity: cleared before any window opens, so it starts from nothing.
   if (wiped) await session.defaultSession.clearStorageData();
@@ -369,6 +397,23 @@ async function start() {
   ipcDevMode(fromChat);
   // This computer's own network, for the pill at the top of its window: a window opened mid-change asks once.
   ipcMain.handle("network:get", (event) => (fromChat(event) ? server.networkState() : undefined));
+  // The Wi-Fi sheet explains why LANDrop asks for Location before asking; only it may ask, and only on a Mac.
+  ipcMain.handle("wifi:location", async (event) => {
+    if (!fromChat(event) || !readWifi) return undefined;
+    const { location } = await readWifi();
+    // Allowed in System Settings since: the name is read now, not only on the next network change.
+    if (location === "allowed") await server.readWifiName();
+    return location;
+  });
+  ipcMain.handle("wifi:ask", async (event) => {
+    if (!fromChat(event) || !readWifi) return undefined;
+    const { location } = await readWifi(true);
+    if (location === "allowed") await server.readWifiName();
+    // Said no before: macOS won't ask again, so its Location settings open instead.
+    else if (location === "denied" || location === "off")
+      void shell.openExternal(MAC ? "x-apple.systempreferences:com.apple.preference.security?Privacy_LocationServices" : "ms-settings:privacy-location");
+    return location;
+  });
   // Settings → Storage: what this app keeps besides the chats, which the host measures itself.
   ipcMain.handle("storage:get", async (event) => {
     if (!fromChat(event)) return undefined;

@@ -81,7 +81,14 @@ export function TrashView({
 
   const messages = useMemo(() => (trashed ?? []).map((t) => t.message), [trashed]);
   const deletedAt = useMemo(() => new Map((trashed ?? []).map((t) => [t.message.id, t.deletedAt])), [trashed]);
-  const items = useMemo(() => groupAlbums(messages), [messages]);
+  // Albums as in the chat; deleted notes each on their own, so each can be put back.
+  const items = useMemo(
+    () =>
+      groupAlbums(messages).flatMap((item) =>
+        item.kind === "deleted" ? item.messages.map((message, n) => ({ kind: "message" as const, message, index: item.index + n })) : [item],
+      ),
+    [messages],
+  );
   const left = (id: string) => {
     const at = deletedAt.get(id);
     return at === undefined ? undefined : daysLeft(at, now);

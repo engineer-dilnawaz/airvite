@@ -51,7 +51,13 @@ class Broadcast(private val port: () -> Int, private val found: (url: String) ->
 
     private fun send(text: String, to: InetAddress) {
         val bytes = text.toByteArray()
-        try { socket?.send(DatagramPacket(bytes, bytes.size, to, PORT)) } catch (e: Exception) { Log.w(TAG, "broadcast to $to: ${e.message}") }
+        val packet = DatagramPacket(bytes, bytes.size, to, PORT)
+        try {
+            // To an address on the Wi-Fi, from a socket put on the Wi-Fi, in case the phone's way out is mobile data.
+            // Answers come back to PORT whichever socket sent it.
+            LocalRoute.network(to)?.let { wifi -> DatagramSocket().use { s -> s.broadcast = true; wifi.bindSocket(s); s.send(packet) } }
+                ?: socket?.send(packet)
+        } catch (e: Exception) { Log.w(TAG, "broadcast to $to: ${e.message}") }
     }
 
     /** Everywhere a broadcast reaches every device on this phone's networks. */

@@ -102,8 +102,10 @@ fun ChatsScreen(node: Node, incoming: List<PairView>, go: Go, modifier: Modifier
             val name = g?.name ?: last[chatId]?.takeIf { it.senderId == guestId }?.senderName ?: "Someone"
             ChatRow(chatId, name, guestId, null, last[chatId], node.store.unread(chatId), node.store.readUpTo(chatId, guestId), 0L, guest = g, relayed = true)
         }
-        // Groups this phone is in; one it left is kept only to remember that, and isn't listed.
-        val groups = node.store.groups().filter { it.has(node.store.identity.id) }.map { g ->
+        // Groups this phone is in, and those it left until they're deleted: read only, with what was said.
+        val deleted = node.store.list(io.github.engineerdilnawaz.landrop.core.Paired.DELETED_GROUPS).toSet()
+        val selfId = node.store.identity.id
+        val groups = node.store.groups().filter { it.has(selfId) || (selfId in it.left && it.id !in deleted) }.map { g ->
             ChatRow(g.id, g.name, g.id, null, last[g.id], node.store.unread(g.id), node.paired.groupReadUpTo(g.id), g.createdAt, group = g)
         }
         listOf(lounge, mine) + node.store.paired().map { d ->
@@ -136,9 +138,9 @@ fun ChatsScreen(node: Node, incoming: List<PairView>, go: Go, modifier: Modifier
         .filter {
             when (filter) {
                 ChatFilter.Unread -> it.unread > 0
-                // The Lounge is everyone on the Wi-Fi, so it's the one chat that isn't private.
-                ChatFilter.Private -> !it.many
-                ChatFilter.Groups -> it.many
+                // The Lounge and groups aren't private; the chat with yourself is, and is no group.
+                ChatFilter.Private -> !it.many || it.mine
+                ChatFilter.Groups -> it.many && !it.mine
                 else -> true
             }
         }
@@ -271,6 +273,12 @@ private fun ChatListRow(node: Node, row: ChatRow, here: Boolean, typing: Boolean
                     )
                     Spacer(Modifier.width(4.dp))
                 }
+                val lastAttach = last?.let { attachOf(it, { id -> java.io.File(id) }, null, false) }
+                val mark = if (typing || row.device?.unpaired == true || last == null) null else previewIcon(last, lastAttach)
+                if (mark != null) {
+                    Icon(mark, null, Modifier.size(15.dp), tint = colors.muted)
+                    Spacer(Modifier.width(4.dp))
+                }
                 Text(
                     when {
                         typing -> "typing…"
@@ -279,7 +287,7 @@ private fun ChatListRow(node: Node, row: ChatRow, here: Boolean, typing: Boolean
                         row.mine && row.last == null -> "Message yourself"
                         // In the Lounge anyone may have written: their name goes before their words, as on the laptops.
                         else -> last?.let {
-                            val words = previewOf(it, attachOf(it, { id -> java.io.File(id) }, null, false))
+                            val words = previewOf(it, lastAttach)
                             // In the chat with yourself everything is yours: no name goes before it.
                             if (row.many && !row.mine) "${whoSent(it.senderId, it.senderName)}: $words" else words
                         } ?: "No messages yet"

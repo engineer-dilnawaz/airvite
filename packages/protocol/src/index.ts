@@ -216,6 +216,18 @@ export interface PairEvent {
 /** Profile photos are small squares made in the browser; anything bigger is refused. */
 export const MAX_AVATAR_BYTES = 512 * 1024;
 
+/**
+ * A Wi-Fi this computer has kept a history for, as its own window lists them: its name (the Wi-Fi's name when the
+ * computer could read it, else its router's address), the router's address to tell two of the same name apart, and
+ * when this computer was last on it.
+ */
+export interface WifiNetwork {
+  id: string;
+  name: string;
+  address?: string;
+  lastUsed: number;
+}
+
 /** Something else on the host's network (a phone, TV, the router) that isn't using LANDrop. */
 export interface NetworkDevice {
   address: string;
@@ -1417,6 +1429,16 @@ export const routes = {
   feedback: `${API_PREFIX}/feedback`,
   /** GET → { devices: NetworkDevice[] }: what else is on the host's network, minus devices using LANDrop. Takes a few seconds. */
   network: `${API_PREFIX}/network`,
+  /**
+   * GET (this computer's own window only) → { current: WifiNetwork, past: WifiNetwork[] }: the Wi-Fi this history is
+   * for, and the others whose Wi-Fi Lounge has messages, last used first. Guests never see other Wi-Fis' history.
+   */
+  wifis: `${API_PREFIX}/wifis`,
+  /**
+   * GET (this computer's own window only) → { messages: Message[], mine: string[] }: another Wi-Fi's Lounge, read only,
+   * and which senders there were this computer's own windows. Its files can't be fetched from here.
+   */
+  wifiLounge: (id: string) => `${API_PREFIX}/wifis/${id}/lounge`,
   /** POST PairStartRequest (this computer's window only) → { requestId }: asks an announced LANDrop to pair. */
   pairStart: `${API_PREFIX}/pair/start`,
   /** POST PairStart (another LANDrop) → 202: someone asks this computer's user to pair. */

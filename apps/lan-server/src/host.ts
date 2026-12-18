@@ -10,6 +10,7 @@ import { bonjourDiscovery, type Discovery } from "./discovery.js";
 import { currentNetwork, type Network } from "./network.js";
 import { netSettler, type NetState } from "./net-state.js";
 import { cleanStart } from "./reset.js";
+import { listWifis, NO_NETWORK, noteNetwork, pastLounge, readWifiName as readSystemWifiName } from "./wifis.js";
 
 /** How often the host looks whether this computer has moved to another network: soon enough to feel instant, as on the phones. */
 const NETWORK_CHECK_MS = 3_000;
@@ -26,10 +27,8 @@ const ownAddresses = () =>
     .flatMap(([name, list]) => (list ?? []).filter((n) => n.family === "IPv4" && !n.internal).map((n) => `${name}=${n.address}/${n.netmask}`))
     .sort()
     .join(",");
-/** Where history goes while the computer isn't on any network. */
-const NO_NETWORK = "no-network";
 
-type HostOptions = Omit<AppOptions, "dataDir" | "paired"> & {
+type HostOptions = Omit<AppOptions, "dataDir" | "paired" | "wifis"> & {
   /** How this laptop finds its paired devices; Bonjour unless a test gives its own. */
   discovery?: Discovery;
   /** Bluetooth, through the helper app built for this computer; none where there isn't one. */
@@ -40,6 +39,8 @@ type HostOptions = Omit<AppOptions, "dataDir" | "paired"> & {
   dataDir: string;
   port: number;
   readNetwork?: () => Promise<Network | undefined>;
+  /** The Wi-Fi's name, where the system tells it; only read with the real network reader unless a test gives its own. */
+  readWifiName?: () => Promise<string | undefined>;
   checkMs?: number;
   onNetworkChange?: (networkId: string) => void;
   /** What the host's own window shows about this computer's network: its server stays up on localhost, so it can't tell by itself. */
@@ -60,6 +61,7 @@ export async function startHost({
   dataDir,
   port,
   readNetwork = currentNetwork,
+  readWifiName = readNetwork === currentNetwork ? readSystemWifiName : async () => undefined,
   checkMs = NETWORK_CHECK_MS,
   onNetworkChange,
   onNetworkState,
@@ -85,8 +87,18 @@ export async function startHost({
   const settler = netSettler(network && current, (state) => onNetworkState?.(state));
   const open = async (id: string) => {
     if (network) await adoptHistoryByAddress(dataDir, network);
-    const app = await buildApp({ ...options, dataDir: join(dataDir, "networks", id), networkId: id, paired, takeResetNote });
+    const folder = join(dataDir, "networks", id);
+    // Other Wi-Fis' Lounges are read from their folders, read only, for this computer's own window.
+    const wifis = { list: () => listWifis(dataDir, id), lounge: (other: string) => pastLounge(dataDir, id, other) };
+    const app = await buildApp({ ...options, dataDir: folder, networkId: id, paired, takeResetNote, wifis });
     await app.listen({ host: "0.0.0.0", port });
+    // Its name is read after the server is up, so a slow answer never holds it back.
+    if (id !== NO_NETWORK) {
+      const gateway = network?.gateway;
+      void readWifiName()
+        .catch(() => undefined)
+        .then((name) => noteNetwork(folder, { gateway, name }));
+    }
     return app;
   };
   // Undefined only if reopening after a network change failed; the next check tries again.
@@ -116,6 +128,8 @@ export async function startHost({
       return;
     }
     lost = false;
+    // When this computer was last on the network it leaves, for the list of other Wi-Fis.
+    if (current !== NO_NETWORK) await noteNetwork(join(dataDir, "networks", current));
     await app?.close();
     app = undefined;
     network = seen;
@@ -145,11 +159,18 @@ export async function startHost({
 
   return {
     networkId: () => current,
+    /** Reads this Wi-Fi's name again, as after the user lets the system tell it. */
+    async readWifiName() {
+      if (current === NO_NETWORK) return;
+      const name = await readWifiName().catch(() => undefined);
+      await noteNetwork(join(dataDir, "networks", current), { gateway: network?.gateway, name });
+    },
     networkState: settler.state,
     async close() {
       clearInterval(timer);
       settler.close();
       await switching;
+      if (current !== NO_NETWORK) await noteNetwork(join(dataDir, "networks", current));
       await app?.close();
       await discovery.stop();
       contacts.close();

@@ -1974,6 +1974,67 @@ export class ChatStore {
   }
 }
 
+/** How many of another Wi-Fi's Lounge messages its read-only view shows: the newest. */
+const PAST_LOUNGE_LIMIT = 1000;
+/** Every column toMessage reads, so a history from an older version (some never added) reads them as empty. */
+const MESSAGE_COLUMNS: (keyof MessageRow)[] = [
+  "text", "att_name", "att_size", "att_mime", "att_status", "att_sha256", "att_folder_files", "reply_to_id", "reply_sender_id",
+  "reply_sender_name", "reply_preview", "deleted", "removed_by", "edited_at", "att_expires_at", "lounge_holder", "lounge_sha256",
+  "att_thumb", "att_wanted", "lounge_stopped",
+];
+
+/**
+ * Another Wi-Fi's Lounge, read straight from its history file without opening it for use: the newest messages,
+ * oldest first, minus those this computer deleted for itself or cleared. `mine` are this computer's own windows
+ * there. Its files can't be fetched from here: each shows as no longer offered. Undefined when the file is missing
+ * or can't be read.
+ */
+export function readPastLounge(dbFile: string): { messages: Message[]; mine: string[] } | undefined {
+  if (!existsSync(dbFile)) return undefined;
+  let db: DatabaseSync | undefined;
+  try {
+    db = new DatabaseSync(dbFile, { readOnly: true });
+    // An older history may not know which windows were this computer's, or what they deleted: then nothing is left out.
+    let mine: string[] = [];
+    try {
+      mine = (db.prepare("SELECT id FROM devices WHERE machine = ?").all(HOST_MACHINE) as { id: string }[]).map((r) => r.id);
+    } catch {}
+    const hidden = new Set<string>();
+    let clearedAt = -1;
+    if (mine.length) {
+      const marks = mine.map(() => "?").join(",");
+      try {
+        for (const r of db.prepare(`SELECT message_id FROM message_hides WHERE device_id IN (${marks})`).all(...mine) as { message_id: string }[]) hidden.add(r.message_id);
+      } catch {}
+      try {
+        const row = db.prepare(`SELECT MAX(cleared_at) AS at FROM chat_clears WHERE chat_id = ? AND device_id IN (${marks})`).get(GROUP_CHAT_ID, ...mine) as { at: number | null } | undefined;
+        clearedAt = row?.at ?? -1;
+      } catch {}
+    }
+    const rows = db
+      .prepare("SELECT * FROM (SELECT *, rowid AS seq FROM messages WHERE chat_id = ? AND created_at > ? ORDER BY created_at DESC, rowid DESC LIMIT ?) ORDER BY created_at, seq")
+      .all(GROUP_CHAT_ID, clearedAt, PAST_LOUNGE_LIMIT + hidden.size) as unknown as MessageRow[];
+    const messages = rows
+      .filter((row) => !hidden.has(row.id))
+      .slice(-PAST_LOUNGE_LIMIT)
+      .map((row) => {
+        for (const column of MESSAGE_COLUMNS) if (row[column] === undefined) (row as unknown as Record<string, null>)[column] = null;
+        const m = toMessage(row);
+        if (!m.attachment) return m;
+        // Kept on that Wi-Fi's devices, or in that history's folder: not to be fetched from here. Shown as ended.
+        const { thumb: _thumb, wanted: _wanted, stopped: _stopped, ...a } = m.attachment;
+        return { ...m, attachment: { ...a, status: "remote" as const, expiresAt: 1 } };
+      });
+    return { messages, mine };
+  } catch {
+    return undefined;
+  } finally {
+    try {
+      db?.close();
+    } catch {}
+  }
+}
+
 function toMessage(row: MessageRow): Message {
   return {
     id: row.id,

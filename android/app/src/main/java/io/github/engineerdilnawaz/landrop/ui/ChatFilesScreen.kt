@@ -140,7 +140,14 @@ fun ChatFilesScreen(node: Node, chatId: String, go: Go) {
             Spacer(Modifier.statusBarsPadding().height(64.dp))
             // You, them: the face, the name, whether they're here.
             Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                if (lounge) LoungeMark(112.dp) else if (mine) SelfAvatar(node, 112.dp) else if (inGroup) GroupIconArt(group?.icon, Modifier.size(112.dp)) else OnlineAvatar(name, device?.face ?: deviceId, deviceId, here && !unpaired, 112.dp)
+                var full by remember { mutableStateOf(false) }
+                // Not clipped round: the online dot sits on its edge. The Lounge's mark has no picture to open.
+                Box(Modifier.clickable(enabled = !lounge, interactionSource = null, indication = null) { full = true }) {
+                    if (lounge) LoungeMark(112.dp) else if (mine) SelfAvatar(node, 112.dp) else if (inGroup) GroupIconArt(group?.icon, Modifier.size(112.dp)) else OnlineAvatar(name, device?.face ?: deviceId, deviceId, here && !unpaired, 112.dp)
+                }
+                if (full && !lounge) FullAvatar({ full = false }) { size ->
+                    if (mine) SelfAvatar(node, size) else if (inGroup) GroupIconArt(group?.icon, Modifier.size(size)) else Avatar(name, device?.face ?: deviceId, size, deviceId = deviceId)
+                }
                 Spacer(Modifier.height(16.dp))
                 Text(name, fontSize = 24.sp, fontWeight = FontWeight.Bold, color = colors.foreground, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 Spacer(Modifier.height(6.dp))
@@ -263,12 +270,6 @@ fun ChatFilesScreen(node: Node, chatId: String, go: Go) {
                     ) { on -> node.save { setSwitch("lounge_hide_expired", on) } }
                 }
             }
-
-            // The ones you can't take back, at the bottom, in red, each asking first.
-            Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 24.dp).fillMaxWidth().clip(Squircle(24.dp)).background(colors.bar)) {
-                DangerRow(Ico.Trash, "Clear chat") { ask = "clear" }
-                if (!unpaired && !mine && !inGroup && !lounge && guestId == null) { InfoDivider(); DangerRow(Ico.LinkOff, "Unpair $name") { ask = "unpair" } }
-            }
             Spacer(Modifier.navigationBarsPadding().height(32.dp))
         }
 
@@ -312,6 +313,11 @@ fun ChatFilesScreen(node: Node, chatId: String, go: Go) {
             }
             SheetItem("Copy device id", Ico.Copy) { more = false; copyText(context, deviceId); toaster.show("Device id copied") }
         }
+        // The ones you can't take back, last, in red, each asking first.
+        if (inGroup && group?.has(node.store.identity.id) == true) SheetItem("Leave group", Ico.LinkOff, danger = true) { more = false; ask = "leave" }
+        if (inGroup && group?.has(node.store.identity.id) == false) SheetItem("Delete chat", Ico.Trash, danger = true) { more = false; ask = "deleteGroup" }
+        else SheetItem("Clear chat", Ico.Trash, danger = true) { more = false; ask = "clear" }
+        if (!unpaired && !mine && !inGroup && !lounge && guestId == null) SheetItem("Unpair $name", Ico.LinkOff, danger = true) { more = false; ask = "unpair" }
     }
 
     // Who's in the Lounge now: you, then each LANDrop heard here. A tap opens your chat with one you're paired with,
@@ -339,6 +345,12 @@ fun ChatFilesScreen(node: Node, chatId: String, go: Go) {
         "clear" -> ChatConfirmSheet("Clear $name?", if (mine) "All messages so far are removed. This can't be undone." else "All messages so far are removed from this device. ${if (inGroup) "Everyone else in the group" else if (lounge) "Everyone else on the Wi-Fi" else name} keeps theirs.", "Clear chat", onDismiss = { ask = null }) {
             node.scope.launch { node.store.clearChat(chatId) }
         }
+        "leave" -> ChatConfirmSheet("Leave $name?", "You stop sending and getting its messages. What was said stays on this phone until you delete it.", "Leave", onDismiss = { ask = null }) {
+            node.paired.leaveGroup(chatId)
+        }
+        "deleteGroup" -> ChatConfirmSheet("Delete $name?", "Its messages and files go from this phone, and it leaves your chats. This can't be undone.", "Delete", onDismiss = { ask = null }) {
+            node.paired.deleteLeftGroup(chatId); go.back(); go.back()
+        }
         "unpair" -> ChatConfirmSheet("Unpair $name?", "Neither of you can send anything more until you pair again. This chat's history stays on both.", "Unpair", onDismiss = { ask = null }) {
             node.paired.unpair(deviceId)
         }
@@ -347,7 +359,7 @@ fun ChatFilesScreen(node: Node, chatId: String, go: Go) {
 
 @Composable
 private fun Empty(icon: ImageVector, text: String) {
-    Column(Modifier.fillMaxWidth().padding(vertical = 28.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+    Column(Modifier.fillMaxWidth().padding(vertical = 72.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Box(Modifier.size(56.dp).clip(CircleShape).background(colors.chipOn), contentAlignment = Alignment.Center) {
             Icon(icon, null, Modifier.size(26.dp), tint = colors.chipOnInk)
         }
@@ -356,11 +368,3 @@ private fun Empty(icon: ImageVector, text: String) {
     }
 }
 
-@Composable
-private fun DangerRow(icon: ImageVector, label: String, onClick: () -> Unit) {
-    Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 18.dp, vertical = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-        Icon(icon, null, Modifier.size(22.dp), tint = colors.danger)
-        Spacer(Modifier.width(14.dp))
-        Text(label, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = colors.danger, maxLines = 1, overflow = TextOverflow.Ellipsis)
-    }
-}

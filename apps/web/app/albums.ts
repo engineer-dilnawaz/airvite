@@ -29,15 +29,22 @@ export function tileKind(m: Message): TileKind | undefined {
 export const isAlbumMedia = (m: Message) => tileKind(m) !== undefined;
 const isPicture = (m: Message) => ["image", "video"].includes(tileKind(m) ?? "");
 
-/** One thing drawn in the chat: a message, or an album of consecutive photos and videos. */
+/** One thing drawn in the chat: a message, an album of consecutive photos and videos, or a run of deleted messages. */
 export type ChatItem =
   | { kind: "message"; message: Message; index: number }
+  | { kind: "deleted"; messages: Message[]; index: number }
   | { kind: "album"; messages: Message[]; caption?: Message; index: number };
 
 /** Whether `next` belongs in the album that `prev` ends. */
 const joins = (prev: Message, next: Message) =>
   isAlbumMedia(next) &&
   !next.replyTo &&
+  next.senderId === prev.senderId &&
+  next.createdAt - prev.createdAt <= ALBUM_GAP_MS &&
+  new Date(prev.createdAt).toDateString() === new Date(next.createdAt).toDateString();
+
+/** Whether deleted `next` was sent with deleted `prev`, as an album is: same sender, within a minute, same day. */
+const joinsDeleted = (prev: Message, next: Message) =>
   next.senderId === prev.senderId &&
   next.createdAt - prev.createdAt <= ALBUM_GAP_MS &&
   new Date(prev.createdAt).toDateString() === new Date(next.createdAt).toDateString();
@@ -59,6 +66,15 @@ export function groupAlbums(messages: Message[]): ChatItem[] {
   const items: ChatItem[] = [];
   for (let i = 0; i < messages.length; ) {
     let end = i + 1;
+    // An album deleted for everyone would leave a deleted line per photo: a run of them shows as one.
+    if (messages[i]!.deleted) {
+      while (end < messages.length && messages[end]!.deleted && joinsDeleted(messages[end - 1]!, messages[end]!)) end++;
+      if (end - i > 1) {
+        items.push({ kind: "deleted", messages: messages.slice(i, end), index: i });
+        i = end;
+        continue;
+      }
+    }
     if (isAlbumMedia(messages[i]!)) while (end < messages.length && joins(messages[end - 1]!, messages[end]!)) end++;
     // Files join photos and videos sent with them; on their own they keep their bubbles.
     if (end - i > 1 && messages.slice(i, end).some(isPicture)) {

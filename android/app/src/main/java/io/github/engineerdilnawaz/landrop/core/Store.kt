@@ -365,6 +365,7 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 17
 
     /** Keeps where a paired device can be found now. Routes are only added or updated, never dropped. */
     override fun proves(id: String): Boolean = get("proves.$id") != null
+    override fun selfId(): String = identity.id
     override fun markProves(id: String) { put("proves.$id", "1") }
 
     override fun keepRoutes(id: String, routes: List<Route>) {
@@ -973,6 +974,11 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 17
     // ---------- Outbox ----------
 
     data class Outgoing(val seq: Long, val event: PeerEvent, val messageId: String?)
+
+    /** Everything still waiting to go for one message, dropped: it's no longer to be sent. */
+    fun unqueue(messageId: String) {
+        writableDatabase.delete("outbox", "message_id = ?", arrayOf(messageId))
+    }
 
     fun enqueue(deviceId: String, event: PeerEvent, messageId: String? = null) {
         writableDatabase.insert("outbox", null, ContentValues().apply {

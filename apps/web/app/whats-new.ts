@@ -15,6 +15,93 @@ export interface Feature {
  */
 export const RELEASES: { version: string; required?: boolean; features: Feature[] }[] = [
   {
+    version: "0.2.26",
+    features: [
+      {
+        title: "Wi-Fi names, not addresses",
+        on: "laptop",
+        description: "macOS and the newest Windows only tell apps the Wi-Fi's name with Location access. Allow it from the Wi-Fi Lounge and the Lounge shows the Wi-Fi's name instead of its router's address. LANDrop never reads where you are.",
+        tryIt: "Open the Wi-Fi Lounge, tap the Wi-Fi's name and tap Allow.",
+      },
+      {
+        title: "Quitting is tidy",
+        on: "laptop",
+        description: "LANDrop closes its server and history before it quits, and closing it is no longer reported as a crash.",
+        tryIt: "Quit LANDrop from the menu bar and open it again.",
+      },
+    ],
+  },
+  {
+    version: "0.2.25",
+    features: [
+      {
+        title: "See which Wi-Fi's Lounge you're in",
+        on: "laptop",
+        description: "The Wi-Fi Lounge shows the Wi-Fi's name. On the computer running LANDrop, tap it to read the Lounge of a Wi-Fi you were on before.",
+        tryIt: "Open the Wi-Fi Lounge and tap the Wi-Fi's name.",
+      },
+      {
+        title: "A clearer Settings",
+        on: "android",
+        description: "Settings is one list in three groups, each row saying what's inside and how it's set. Clipboard settings has its own page.",
+        tryIt: "Open Settings.",
+      },
+      {
+        title: "Filter your clipboard",
+        on: "android",
+        description: "Narrow Clipboard by type, by who shared it and by when. Each pick applies at once, and Clear all undoes them.",
+        tryIt: "Open Clipboard and tap the filter beside search.",
+      },
+      {
+        title: "Groups show who's typing and who's read",
+        on: "android",
+        description: "A group says who is typing, and a message's info lists who has read it. Leaving a group keeps its chat, read only, until you delete it.",
+        tryIt: "Type in a group from another phone, or long-press your message and tap Info.",
+      },
+      {
+        title: "Cancel a message before it goes",
+        on: "android",
+        description: "A message still waiting to send can be cancelled, and it never arrives.",
+        tryIt: "Send while the other device is away, long-press the message and cancel it.",
+      },
+      {
+        title: "A keypad for joining with a link",
+        on: "android",
+        description: "Join with a link has its own keypad, with the colon, Delete and Paste for a copied link.",
+        tryIt: "Open Devices, tap the link icon and paste the link under another device's code.",
+      },
+      {
+        title: "Small things",
+        on: "android",
+        description: "Pull down in Devices to look again. Tap a profile picture to see it full screen, or a photo to hide the bars. On mobile data, Devices says so.",
+        tryIt: "Pull down on Devices.",
+      },
+    ],
+  },
+  {
+    version: "0.2.24",
+    features: [
+      {
+        title: "Told when an update is out",
+        on: "android",
+        description: "A quiet notification says when a new LANDrop is out, even with the app closed. Tap it to see what's new and update.",
+        tryIt: "Allow notifications and wait for the next release.",
+      },
+      {
+        title: "Long Wi-Fi names fit",
+        on: "android",
+        description: "A long network name in Devices goes over two lines, and one still too long has an arrow that shows all of it.",
+        tryIt: "Open Devices on a Wi-Fi with a long name.",
+      },
+      {
+        title: "Your own chat is under Private",
+        on: "android",
+        description: "The chat with yourself shows under Private now, and Groups shows only the Wi-Fi Lounge and your groups.",
+        tryIt: "Open Chats and tap Private.",
+      },
+    ],
+  },
+  {
     version: "0.2.23",
     features: [
       {
@@ -65,7 +152,7 @@ export const RELEASES: { version: string; required?: boolean; features: Feature[
       },
       {
         title: "Fixes",
-        description: "A Mac no longer shows \"LANDrop hit a problem\" when it changes network or joins a hotspot. Copying from Shared shows in Copied here. On the phone, the chat menu no longer has Close chat (the back arrow does the same). The phone's QR scanner shows the camera and reads codes again on phones where it stayed black. A group says plainly when a member, such as a laptop, can't join groups yet. Saving several files on a laptop no longer asks about a zip. On the phone, backup stays on after a restore, Storage frees old files from one card, the album filter applies on tap, and a banner says when mobile data on a Wi-Fi without internet keeps devices from being reached. An Android phone's browser is sent to the Android app.",
+        description: "A Mac no longer shows \"LANDrop hit a problem\" when it changes network or joins a hotspot. Copying from Shared shows in Copied here. On the phone, the chat menu no longer has Close chat (the back arrow does the same). The phone's QR scanner shows the camera and reads codes again on phones where it stayed black. A group says plainly when a member, such as a laptop, can't join groups yet. Saving several files on a laptop no longer asks about a zip. On the phone, backup stays on after a restore, Storage frees old files from one card, the album filter applies on tap, and nearby devices are reached over the Wi-Fi even when the phone uses mobile data for the internet. The Wi-Fi Lounge on the phone shows this Wi-Fi's messages first, with a small picker for others. An Android phone's browser is sent to the Android app. Runs of notes fold into one line on laptops too, and an album deleted for everyone shows as one line.",
         tryIt: "Join a hotspot from the Mac with LANDrop open.",
       },
     ],
