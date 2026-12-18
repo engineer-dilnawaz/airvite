@@ -552,23 +552,11 @@ class Player(private val context: android.content.Context? = null) {
 
 val LocalPlayer = staticCompositionLocalOf { Player() }
 
-/** Play as a triangle, or pause as two bars. */
+/** Play, or pause while it plays. */
 @Composable
 internal fun PlayMark(playing: Boolean, tint: Color, size: Dp) {
-    Canvas(Modifier.size(size)) {
-        if (playing) {
-            val w = this.size.width * 0.28f
-            drawRoundRect(tint, Offset(this.size.width * 0.14f, 0f), Size(w, this.size.height), CornerRadius(w / 3))
-            drawRoundRect(tint, Offset(this.size.width * 0.58f, 0f), Size(w, this.size.height), CornerRadius(w / 3))
-        } else {
-            drawPath(Path().apply {
-                moveTo(this@Canvas.size.width * 0.18f, 0f)
-                lineTo(this@Canvas.size.width, this@Canvas.size.height / 2)
-                lineTo(this@Canvas.size.width * 0.18f, this@Canvas.size.height)
-                close()
-            }, tint)
-        }
-    }
+    // The full-screen player's own play and pause, everywhere a video or voice note plays.
+    Icon(if (playing) Ico.PauseBold else Ico.PlayBold, null, Modifier.size(size * 1.25f), tint = tint)
 }
 
 /** A file: its type in a coloured tile, its name and size, and what state it's in. */

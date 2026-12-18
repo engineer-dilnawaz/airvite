@@ -95,7 +95,9 @@ data class LoungeFile(
 /** The longest preview a card may carry, as on the laptops, and its only shape. */
 const val MAX_THUMB_LENGTH = 16_000
 private val THUMB = Regex("^data:image/jpeg;base64,[A-Za-z0-9+/]+={0,2}$")
-fun validThumb(t: String?) = t?.takeIf { it.length <= MAX_THUMB_LENGTH && THUMB.matches(it) }
+/** A streamed file's preview, phone to phone: larger and sharper, as it stands in for the file until it's played. */
+const val MAX_STREAM_THUMB_LENGTH = 120_000
+fun validThumb(t: String?, max: Int = MAX_THUMB_LENGTH) = t?.takeIf { it.length <= max && THUMB.matches(it) }
 
 /**
  * A Wi-Fi Lounge message as LANDrops pass it to one another: the laptops' LoungeMessageSchema. Words, or a file's

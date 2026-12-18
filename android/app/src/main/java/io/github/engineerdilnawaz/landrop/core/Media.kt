@@ -57,15 +57,18 @@ suspend fun smallPreview(file: java.io.File, mime: String): String? = kotlinx.co
     }.getOrNull()
 }
 
-/** smallPreview's picture for a file still where it was picked (a streamed one, never copied in). */
-suspend fun smallPreview(context: android.content.Context, uri: String, mime: String): String? = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+/**
+ * The preview of a file streamed from where it was picked (never copied in): sharp enough to stand in for it, 480 px
+ * across, as the others only get the file when they play it.
+ */
+suspend fun streamPreview(context: android.content.Context, uri: String, mime: String): String? = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
     runCatching {
-        val bitmap = context.contentResolver.loadThumbnail(android.net.Uri.parse(uri), android.util.Size(160, 160), null)
+        val bitmap = context.contentResolver.loadThumbnail(android.net.Uri.parse(uri), android.util.Size(480, 480), null)
         try {
-            listOf(70, 55, 40, 25).firstNotNullOfOrNull { quality ->
+            listOf(80, 65, 50, 35).firstNotNullOfOrNull { quality ->
                 val out = java.io.ByteArrayOutputStream()
                 bitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG, quality, out)
-                validThumb("data:image/jpeg;base64," + android.util.Base64.encodeToString(out.toByteArray(), android.util.Base64.NO_WRAP))
+                validThumb("data:image/jpeg;base64," + android.util.Base64.encodeToString(out.toByteArray(), android.util.Base64.NO_WRAP), MAX_STREAM_THUMB_LENGTH)
             }
         } finally { bitmap.recycle() }
     }.getOrNull()

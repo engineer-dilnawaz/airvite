@@ -483,7 +483,7 @@ class Paired(
      */
     private fun streamOut(message: Message) = scope.launch {
         val a = message.attachment ?: return@launch
-        val thumb = if (isMedia(a.mimeType)) smallPreview(context, a.source!!, a.mimeType) else null
+        val thumb = if (isMedia(a.mimeType)) streamPreview(context, a.source!!, a.mimeType) else null
         val shown = a.copy(thumb = thumb)
         store.setAttachment(message.id, shown)
         val file = WireAttachment(shown.name, shown.size, shown.mimeType, null, thumb, live = true)
@@ -960,7 +960,7 @@ class Paired(
      */
     private fun incoming(a: WireAttachment?, streams: Boolean = false): Attachment? =
         if (a?.live == true) a.takeIf { streams && it.sha256 == null && it.size in 1..MAX_STREAM_BYTES && it.name.isNotEmpty() }
-            ?.let { Attachment(shortName(it.name), it.size, it.mimeType.take(255), null, "live", thumb = validThumb(it.thumb)?.takeIf { _ -> isMedia(it.mimeType) }) }
+            ?.let { Attachment(shortName(it.name), it.size, it.mimeType.take(255), null, "live", thumb = validThumb(it.thumb, MAX_STREAM_THUMB_LENGTH)?.takeIf { _ -> isMedia(it.mimeType) }) }
         else a?.takeIf { it.sha256 != null && SHA256.matches(it.sha256) && it.size in 0..MAX_FILE_BYTES && it.name.isNotEmpty() }
             ?.let { Attachment(shortName(it.name), it.size, it.mimeType.take(255), it.sha256, "uploading", thumb = validThumb(it.thumb)?.takeIf { _ -> isMedia(it.mimeType) }) }
 

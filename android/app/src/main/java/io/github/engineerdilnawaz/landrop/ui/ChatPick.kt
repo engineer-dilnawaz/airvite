@@ -305,7 +305,7 @@ private fun PickedFace(p: Picked, modifier: Modifier) {
     Box(modifier.background(if (colors.dark) colors.panel else colors.field)) {
         when {
             p.picture -> {
-                rememberThumbnail(p.uri, 256)?.let {
+                rememberThumbnail(p.uri, 512)?.let {
                     androidx.compose.foundation.Image(it, null, Modifier.matchParentSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
                 }
                 if (p.video) Badge(clock(p.seconds), Modifier.align(Alignment.BottomStart).padding(4.dp))
