@@ -239,9 +239,9 @@ private fun Modifier.swipeToChoose(choose: (Boolean) -> Unit): Modifier {
 
 /** Copy or Stream for everything picked, with one line saying what that means. */
 @Composable
-private fun SendWayRow(items: List<Picked>, on: Boolean, choose: (Boolean) -> Unit) {
+private fun SendWayRow(items: List<Picked>, on: Boolean, choose: (Boolean) -> Unit, ground: Color = if (colors.dark) colors.panel else colors.field) {
     Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-        SendWay(on, choose)
+        SendWay(on, choose, ground)
         Spacer(Modifier.size(10.dp))
         // One line, the same height either way, so the composer never jumps.
         val note = when {
@@ -257,14 +257,18 @@ private fun SendWayRow(items: List<Picked>, on: Boolean, choose: (Boolean) -> Un
 
 /** Copy or Stream, for everything picked: a small pill whose lit half slides to the way they go. */
 @Composable
-private fun SendWay(stream: Boolean, choose: (Boolean) -> Unit) {
+private fun SendWay(stream: Boolean, choose: (Boolean) -> Unit, ground: Color) {
     val density = androidx.compose.ui.platform.LocalDensity.current
     // Each half's width, measured, so the lit pill can slide under whichever is chosen.
     var widths by remember { mutableStateOf(listOf(0, 0)) }
     val at = if (stream) widths[0] else 0
-    val slide by androidx.compose.animation.core.animateIntAsState(at, androidx.compose.animation.core.spring(dampingRatio = 0.8f, stiffness = androidx.compose.animation.core.Spring.StiffnessMediumLow), label = "send way at")
-    val wide by androidx.compose.animation.core.animateIntAsState(widths[if (stream) 1 else 0], androidx.compose.animation.core.spring(dampingRatio = 0.8f, stiffness = androidx.compose.animation.core.Spring.StiffnessMediumLow), label = "send way width")
-    Box(Modifier.clip(Pill).background(if (colors.dark) colors.panel else colors.field).padding(3.dp)) {
+    // Where it first shows it's already in place; it slides only when the choice changes.
+    var placed by remember { mutableStateOf(false) }
+    LaunchedEffect(widths) { if (widths.all { it > 0 }) { androidx.compose.runtime.withFrameNanos { }; placed = true } }
+    val motion = if (placed) androidx.compose.animation.core.spring<Int>(dampingRatio = 0.8f, stiffness = androidx.compose.animation.core.Spring.StiffnessMediumLow) else androidx.compose.animation.core.snap()
+    val slide by androidx.compose.animation.core.animateIntAsState(at, motion, label = "send way at")
+    val wide by androidx.compose.animation.core.animateIntAsState(widths[if (stream) 1 else 0], motion, label = "send way width")
+    Box(Modifier.clip(Pill).background(ground).padding(3.dp)) {
         if (wide > 0) Box(Modifier.matchParentSize()) {
             Box(Modifier.offset { androidx.compose.ui.unit.IntOffset(slide, 0) }.width(with(density) { wide.toDp() }).fillMaxHeight().clip(Pill).background(colors.accentFill))
         }
@@ -410,7 +414,7 @@ fun PickedGrid(
         ) {
             // Copy / Stream on the wallpaper, above the items; only the header is white.
             if (p == null && streaming != null) item(key = "way", span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) {
-                Box(Modifier.padding(bottom = 4.dp)) { SendWayRow(items, streaming.first, streaming.second) }
+                Box(Modifier.padding(bottom = 4.dp)) { SendWayRow(items, streaming.first, streaming.second, ground = colors.panel) }
             }
             items(items.size, key = { "${items[it].uri}#$it" }) { i ->
                 PickedTile(
@@ -449,15 +453,23 @@ fun PickedGrid(
         }
     }
         Row(Modifier.align(Alignment.BottomCenter).fillMaxWidth().onSizeChanged { bottom = it.height }.navigationBarsPadding().padding(horizontal = 16.dp, vertical = 10.dp), horizontalArrangement = Arrangement.Center) {
-            if (p == null) Text(
-                "Add more", Modifier.clip(Pill).background(colors.accentFill).clickable(onClick = onAdd).padding(horizontal = 22.dp, vertical = 11.dp),
-                fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Color.White,
-            ) else Text(
-                if (p.isEmpty()) "Remove" else "Remove ${p.size}",
-                Modifier.clip(Pill).background(colors.danger.copy(alpha = 0.1f))
-                    .clickable(enabled = p.isNotEmpty()) { onRemove(p); picked = null }.padding(horizontal = 22.dp, vertical = 11.dp),
-                fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = colors.danger.copy(alpha = if (p.isNotEmpty()) 1f else 0.4f),
-            )
+            if (p == null) Row(
+                Modifier.fillMaxWidth().clip(Pill).background(colors.accentFill).clickable(onClick = onAdd).padding(vertical = 13.dp),
+                horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(Ico.Add, null, Modifier.size(20.dp), tint = Color.White)
+                Spacer(Modifier.size(8.dp))
+                Text("Add more", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
+            } else Row(
+                Modifier.fillMaxWidth().clip(Pill).background(colors.danger.copy(alpha = 0.1f))
+                    .clickable(enabled = p.isNotEmpty()) { onRemove(p); picked = null }.padding(vertical = 13.dp),
+                horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically,
+            ) {
+                val ink = colors.danger.copy(alpha = if (p.isNotEmpty()) 1f else 0.4f)
+                Icon(Ico.Trash, null, Modifier.size(20.dp), tint = ink)
+                Spacer(Modifier.size(8.dp))
+                Text(if (p.isEmpty()) "Remove" else "Remove ${p.size}", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = ink)
+            }
         }
         viewing?.let { PickedViewer(items, it) { viewing = null } }
     }
