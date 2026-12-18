@@ -274,9 +274,11 @@ private fun AlbumTiles(a: Attach.Album, mine: Boolean, name: String, onOpen: () 
     val shown = tiles.take(4)
     val more = tiles.size - shown.size
     val gap = 3.dp
+    // Some of your streamed ones stopped, not all (all of it is greyed as one): each stopped one greyed on its own.
+    val some = a.tiles.filter { it.streamed }.let { s -> s.any { it.stopped } && !s.all { it.stopped } }
     @Composable
     fun Cell(i: Int, modifier: Modifier) = Box(modifier) {
-        AlbumTile(shown[i], Modifier.matchParentSize(), quiet = a.sending != null)
+        AlbumTile(shown[i], Modifier.matchParentSize().then(if (some && shown[i].stopped) Modifier.greyedOut() else Modifier), quiet = a.sending != null)
         if (i == shown.lastIndex && more > 0) Box(Modifier.matchParentSize().clip(TileShape).background(Color.Black.copy(alpha = 0.5f)), contentAlignment = Alignment.Center) {
                 Text("+$more", fontSize = 26.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
             }
