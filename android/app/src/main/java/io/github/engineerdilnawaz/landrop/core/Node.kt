@@ -256,7 +256,8 @@ class Node(private val context: Context, private val notify: Notifier) {
         scope.launch(Dispatchers.IO) { avatars.load() }
         scope.launch {
             paired.loadAsks()
-            _port.value = server.start()
+            _port.value = server.start(store.setting("last_port")?.toIntOrNull())
+            store.setSetting("last_port", _port.value.toString())
             runCatching { streams.start() }
             announce()
             peers.load()

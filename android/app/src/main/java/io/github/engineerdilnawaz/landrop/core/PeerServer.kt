@@ -41,9 +41,12 @@ class PeerServer(
 ) {
     private var server: EmbeddedServer<*, *>? = null
 
-    /** Starts on LANDrop's usual port if it's free, any port otherwise; returns the port. */
-    suspend fun start(): Int {
-        for (port in listOf(DEFAULT_PORT, 0)) {
+    /**
+     * Starts on LANDrop's usual port if it's free, else on the one it had last time (`last`), so the devices that know
+     * it still reach it where they knew it; any port otherwise. Returns the port.
+     */
+    suspend fun start(last: Int? = null): Int {
+        for (port in listOfNotNull(DEFAULT_PORT, last?.takeIf { it in 1024..65535 && it != DEFAULT_PORT }, 0)) {
             try {
                 val s = embeddedServer(CIO, port = port, host = "0.0.0.0") { routing { routes() } }
                 s.startSuspend(wait = false)
