@@ -1,11 +1,7 @@
 package io.github.engineerdilnawaz.landrop.ui
 
 import io.github.engineerdilnawaz.landrop.core.copyText
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -22,9 +18,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
@@ -40,7 +34,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -135,168 +128,151 @@ fun ChatFilesScreen(node: Node, chatId: String, go: Go) {
     var pdf by remember { mutableStateOf<Pair<String, String>?>(null) }
     var ask by remember { mutableStateOf<String?>(null) }
     val soon = { what: String -> toaster.show("$what is coming soon") }
-    val scroll = rememberScrollState()
+    val list = androidx.compose.foundation.lazy.rememberLazyListState()
     // The name moves into the top bar once the big one has scrolled away.
-    val folded by animateFloatAsState(if (scroll.value > 420) 1f else 0f, label = "title")
+    val folded by animateFloatAsState(if (list.firstVisibleItemIndex > 0 || list.firstVisibleItemScrollOffset > 420) 1f else 0f, label = "title")
+    // Newest first, three to a row of even squares; rows are only made as they scroll into view.
+    val mediaRows = remember(media) { media.asReversed().chunked(3) }
 
     Box(Modifier.fillMaxSize().background(colors.panel)) {
-        Column(Modifier.fillMaxSize().verticalScroll(scroll)) {
-            Spacer(Modifier.statusBarsPadding().height(64.dp))
-            // You, them: the face, the name, whether they're here.
-            Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                var full by remember { mutableStateOf(false) }
-                // Not clipped round: the online dot sits on its edge. The Lounge's mark has no picture to open.
-                Box(Modifier.clickable(enabled = !lounge, interactionSource = null, indication = null) { full = true }) {
-                    if (lounge) LoungeMark(112.dp) else if (mine) SelfAvatar(node, 112.dp) else if (inGroup) GroupIconArt(group?.icon, Modifier.size(112.dp)) else OnlineAvatar(name, device?.face ?: deviceId, deviceId, here && !unpaired, 112.dp)
-                }
-                if (full && !lounge) FullAvatar({ full = false }) { size ->
-                    if (mine) SelfAvatar(node, size) else if (inGroup) GroupIconArt(group?.icon, Modifier.size(size)) else Avatar(name, device?.face ?: deviceId, size, deviceId = deviceId)
-                }
-                Spacer(Modifier.height(16.dp))
-                Text(name, fontSize = 24.sp, fontWeight = FontWeight.Bold, color = colors.foreground, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                Spacer(Modifier.height(6.dp))
-                if (lounge) {
-                    val n = people.size + 1
-                    Text(
-                        "%,d %s".format(n, if (n == 1) "member" else "members"),
-                        Modifier.clip(Squircle(10.dp)).clickable { members = true }.padding(horizontal = 8.dp, vertical = 2.dp),
-                        fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = colors.link,
-                    )
-                    counts?.let { c ->
-                        val line = listOf(c.messages to "message", c.photos to "photo", c.videos to "video", c.files to "file")
-                            .filter { it.first > 0 }.joinToString(" · ") { (k, what) -> "%,d %s".format(k, if (k == 1) what else "${what}s") }
-                        if (line.isNotEmpty()) Text(line, Modifier.padding(top = 4.dp), fontSize = 13.5.sp, color = colors.muted, textAlign = TextAlign.Center)
+        Column(Modifier.fillMaxSize()) {
+            // The top bar: back, and the name once the big one has scrolled off.
+            Row(
+                Modifier.fillMaxWidth().background(colors.panel.copy(alpha = folded)).statusBarsPadding().height(64.dp).padding(start = 4.dp, end = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                IconButton(onClick = { go.back() }) { Icon(Ico.Back, "Back", tint = colors.foreground) }
+                Row(Modifier.weight(1f).graphicsLayer { alpha = folded; translationY = (1f - folded) * 12f }, verticalAlignment = Alignment.CenterVertically) {
+                    if (lounge) LoungeMark(36.dp) else Avatar(name, device?.face ?: deviceId, 36.dp, deviceId = deviceId)
+                    Spacer(Modifier.width(12.dp))
+                    Column {
+                        Text(name, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = colors.foreground, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(status, fontSize = 12.5.sp, color = if (here && !unpaired) colors.chipOnInk else colors.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
-                } else Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (here && !unpaired) { Pulse(10.dp); Spacer(Modifier.width(6.dp)) }
-                    Text(
-                        status,
-                        fontSize = 14.sp, color = if (here && !unpaired) colors.chipOnInk else colors.muted,
-                    )
                 }
+                IconButton(onClick = { more = true }) { Icon(Ico.More, "More", tint = colors.foreground) }
             }
-            Spacer(Modifier.height(20.dp))
-            // What's been sent: photos and videos, files, links.
-            Column(Modifier.fillMaxWidth()) {
-                Tabs(
-                    listOf(
-                        TabItem("0", "Media", media.size.takeIf { it > 0 }, Ico.Gallery),
-                        TabItem("1", "Files", files.size.takeIf { it > 0 }, Ico.Document),
-                        TabItem("2", "Links", links.size.takeIf { it > 0 }, Ico.Link),
-                    ),
-                    "$tab", Modifier.padding(horizontal = 8.dp),
-                ) { tab = it.toInt() }
-                Spacer(Modifier.height(10.dp))
-                AnimatedContent(tab, Modifier.swipeTabs(listOf("0", "1", "2"), "$tab") { tab = it.toInt() }, transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "shared") { t ->
-                    when (t) {
-                        0 -> if (media.isEmpty()) Empty(Ico.Gallery, "No photos or videos yet") else Column(Modifier.padding(horizontal = 16.dp)) {
-                            // Masonry: three columns, each picture keeping its shape, each one added to the shortest column.
-                            val shown = media.asReversed().take(15)
-                            val columns = remember(shown) {
-                                val cols = List(3) { mutableListOf<MediaItem>() }
-                                val heights = FloatArray(3)
-                                shown.forEach { item ->
-                                    val c = heights.indices.minBy { heights[it] }
-                                    cols[c] += item; heights[c] += 1f / item.ratio.coerceIn(0.6f, 1.6f)
-                                }
-                                cols
+
+            androidx.compose.foundation.lazy.LazyColumn(
+                Modifier.weight(1f).fillMaxWidth().swipeTabs(listOf("0", "1", "2"), "$tab") { tab = it.toInt() }, state = list,
+            ) {
+                item(key = "who") {
+                    // You, them: the face, the name, whether they're here.
+                    Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                        var full by remember { mutableStateOf(false) }
+                        // Not clipped round: the online dot sits on its edge. The Lounge's mark has no picture to open.
+                        Box(Modifier.clickable(enabled = !lounge, interactionSource = null, indication = null) { full = true }) {
+                            if (lounge) LoungeMark(112.dp) else if (mine) SelfAvatar(node, 112.dp) else if (inGroup) GroupIconArt(group?.icon, Modifier.size(112.dp)) else OnlineAvatar(name, device?.face ?: deviceId, deviceId, here && !unpaired, 112.dp)
+                        }
+                        if (full && !lounge) FullAvatar({ full = false }) { size ->
+                            if (mine) SelfAvatar(node, size) else if (inGroup) GroupIconArt(group?.icon, Modifier.size(size)) else Avatar(name, device?.face ?: deviceId, size, deviceId = deviceId)
+                        }
+                        Spacer(Modifier.height(16.dp))
+                        Text(name, fontSize = 24.sp, fontWeight = FontWeight.Bold, color = colors.foreground, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Spacer(Modifier.height(6.dp))
+                        if (lounge) {
+                            val n = people.size + 1
+                            Text(
+                                "%,d %s".format(n, if (n == 1) "member" else "members"),
+                                Modifier.clip(Squircle(10.dp)).clickable { members = true }.padding(horizontal = 8.dp, vertical = 2.dp),
+                                fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = colors.link,
+                            )
+                            counts?.let { c ->
+                                val line = listOf(c.messages to "message", c.photos to "photo", c.videos to "video", c.files to "file")
+                                    .filter { it.first > 0 }.joinToString(" · ") { (k, what) -> "%,d %s".format(k, if (k == 1) what else "${what}s") }
+                                if (line.isNotEmpty()) Text(line, Modifier.padding(top = 4.dp), fontSize = 13.5.sp, color = colors.muted, textAlign = TextAlign.Center)
                             }
-                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                columns.forEach { col ->
-                                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                        col.forEach { item ->
-                                            Box(Modifier.fillMaxWidth().aspectRatio(item.ratio.coerceIn(0.6f, 1.6f)).clip(Squircle(14.dp)).clickable { viewing = media.indexOf(item) }) {
-                                                // Streamed to this phone: its sender's preview, kept here.
-                                                val preview = if (item.thumb != null && item.uri?.startsWith("http") != false) rememberPreview(item.thumb) else null
-                                                if (preview != null) androidx.compose.foundation.Image(preview, null, Modifier.matchParentSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
-                                                else Picture(item.seed, null, Modifier.matchParentSize(), shape = RectangleShape, uri = item.uri)
-                                                if (item.video != null) Badge(clock(item.video), Modifier.align(Alignment.BottomStart).padding(6.dp))
-                                                else if (item.gif) Badge("GIF", Modifier.align(Alignment.TopStart).padding(6.dp))
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                            if (media.size > shown.size) Text(
-                                "See all ${media.size}", Modifier.fillMaxWidth().padding(top = 6.dp).clip(Squircle(14.dp)).clickable { viewing = media.size - 1 }.padding(12.dp),
-                                fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = colors.link, textAlign = TextAlign.Center,
+                        } else Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (here && !unpaired) { Pulse(10.dp); Spacer(Modifier.width(6.dp)) }
+                            Text(
+                                status,
+                                fontSize = 14.sp, color = if (here && !unpaired) colors.chipOnInk else colors.muted,
                             )
                         }
-                        1 -> if (files.isEmpty()) Empty(Ico.Document, "No files yet") else Column(Modifier.padding(bottom = 6.dp)) {
-                            files.forEachIndexed { i, (m, f) ->
-                                if (i > 0) InfoDivider()
-                                val ext = f.name.substringAfterLast('.', "").uppercase().take(4)
-                                Row(
-                                    Modifier.fillMaxWidth().clickable {
-                                        // As in the chat: what LANDrop shows opens here, the rest goes to Downloads.
-                                        when (val kind = previewOf(f.name)) {
-                                            Preview.Pdf -> if (f.uri != null) pdf = f.name to f.uri else toaster.show("That file isn't on this phone yet")
-                                            null -> f.uri?.let { u -> scope.launch { toaster.show(if (saveToDownloads(context, u, f.name)) "Saved ${f.name} to Downloads" else "Couldn't save ${f.name}") } } ?: toaster.show("That file isn't on this phone yet")
-                                            else -> if (f.uri != null) preview = Triple(f.name, f.uri, kind) else toaster.show("That file isn't on this phone yet")
-                                        }
-                                    }.padding(horizontal = 16.dp, vertical = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Box(Modifier.size(44.dp).clip(Squircle(12.dp)).background(extColour(ext)), contentAlignment = Alignment.Center) {
-                                        Text(ext.ifEmpty { "FILE" }, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color.White)
-                                    }
-                                    Spacer(Modifier.width(12.dp))
-                                    Column(Modifier.weight(1f)) {
-                                        Text(f.name, fontSize = 15.sp, color = colors.foreground, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        Text("${bytes(f.size)} · ${whoSent(m.senderId, m.senderName)} · ${chatDay(m.createdAt)}", fontSize = 12.5.sp, color = colors.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    }
-                                }
+                    }
+                    Spacer(Modifier.height(20.dp))
+                }
+                // What's been sent: photos and videos, files, links. The tabs stay under the top bar as it all scrolls.
+                stickyHeader(key = "tabs") {
+                    Column(Modifier.fillMaxWidth().background(colors.panel).padding(bottom = 10.dp)) {
+                        Tabs(
+                            listOf(
+                                TabItem("0", "Media", media.size.takeIf { it > 0 }, Ico.Gallery),
+                                TabItem("1", "Files", files.size.takeIf { it > 0 }, Ico.Document),
+                                TabItem("2", "Links", links.size.takeIf { it > 0 }, Ico.Link),
+                            ),
+                            "$tab", Modifier.padding(horizontal = 8.dp),
+                        ) { tab = it.toInt() }
+                    }
+                }
+                when (tab) {
+                    0 -> if (media.isEmpty()) item(key = "none") { Empty(Ico.Gallery, "No photos or videos yet") }
+                    else items(mediaRows.size, key = { "m" + mediaRows[it].first().key }) { r ->
+                        Row(Modifier.padding(horizontal = 12.dp).padding(bottom = 3.dp), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                            for (c in 0 until 3) {
+                                val item = mediaRows[r].getOrNull(c)
+                                if (item == null) Spacer(Modifier.weight(1f))
+                                else AlbumTile(item, null, Modifier.weight(1f).aspectRatio(1f), onLong = {}, framed = false) { viewing = media.indexOf(item) }
                             }
                         }
-                        else -> if (links.isEmpty()) Empty(Ico.Link, "No links yet") else Column(Modifier.padding(bottom = 6.dp)) {
-                            links.forEachIndexed { i, (url, m) ->
-                                if (i > 0) InfoDivider()
-                                val host = url.substringAfter("://").substringBefore('/').removePrefix("www.")
-                                Row(Modifier.fillMaxWidth().clickable { uri.openUri(url) }.padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    Box(Modifier.size(44.dp).clip(Squircle(12.dp)).background(colors.chipOn), contentAlignment = Alignment.Center) {
-                                        Icon(Ico.Link, null, Modifier.size(20.dp), tint = colors.chipOnInk)
-                                    }
-                                    Spacer(Modifier.width(12.dp))
-                                    Column(Modifier.weight(1f)) {
-                                        Text(host, fontSize = 15.sp, fontWeight = FontWeight.Medium, color = colors.foreground, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        Text(url, fontSize = 12.5.sp, color = colors.link, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        Text("${whoSent(m.senderId, m.senderName)} · ${chatDay(m.createdAt)}", fontSize = 12.sp, color = colors.muted, maxLines = 1)
-                                    }
+                    }
+                    1 -> if (files.isEmpty()) item(key = "none") { Empty(Ico.Document, "No files yet") }
+                    else items(files.size, key = { "f" + files[it].first.id }) { i ->
+                        val (m, f) = files[i]
+                        if (i > 0) InfoDivider()
+                        val ext = f.name.substringAfterLast('.', "").uppercase().take(4)
+                        Row(
+                            Modifier.fillMaxWidth().clickable {
+                                // As in the chat: what LANDrop shows opens here, the rest goes to Downloads.
+                                when (val kind = previewOf(f.name)) {
+                                    Preview.Pdf -> if (f.uri != null) pdf = f.name to f.uri else toaster.show("That file isn't on this phone yet")
+                                    null -> f.uri?.let { u -> scope.launch { toaster.show(if (saveToDownloads(context, u, f.name)) "Saved ${f.name} to Downloads" else "Couldn't save ${f.name}") } } ?: toaster.show("That file isn't on this phone yet")
+                                    else -> if (f.uri != null) preview = Triple(f.name, f.uri, kind) else toaster.show("That file isn't on this phone yet")
                                 }
+                            }.padding(horizontal = 16.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Box(Modifier.size(44.dp).clip(Squircle(12.dp)).background(extColour(ext)), contentAlignment = Alignment.Center) {
+                                Text(ext.ifEmpty { "FILE" }, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                            }
+                            Spacer(Modifier.width(12.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(f.name, fontSize = 15.sp, color = colors.foreground, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text("${bytes(f.size)} · ${whoSent(m.senderId, m.senderName)} · ${chatDay(m.createdAt)}", fontSize = 12.5.sp, color = colors.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                    }
+                    else -> if (links.isEmpty()) item(key = "none") { Empty(Ico.Link, "No links yet") }
+                    else items(links.size, key = { "l$it" }) { i ->
+                        val (url, m) = links[i]
+                        if (i > 0) InfoDivider()
+                        val host = url.substringAfter("://").substringBefore('/').removePrefix("www.")
+                        Row(Modifier.fillMaxWidth().clickable { uri.openUri(url) }.padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Box(Modifier.size(44.dp).clip(Squircle(12.dp)).background(colors.chipOn), contentAlignment = Alignment.Center) {
+                                Icon(Ico.Link, null, Modifier.size(20.dp), tint = colors.chipOnInk)
+                            }
+                            Spacer(Modifier.width(12.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(host, fontSize = 15.sp, fontWeight = FontWeight.Medium, color = colors.foreground, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(url, fontSize = 12.5.sp, color = colors.link, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text("${whoSent(m.senderId, m.senderName)} · ${chatDay(m.createdAt)}", fontSize = 12.sp, color = colors.muted, maxLines = 1)
                             }
                         }
                     }
                 }
-            }
-
-            if (lounge) {
-                GroupLabel("Settings for this Lounge", Modifier.padding(top = 8.dp))
-                Column(Modifier.padding(horizontal = 16.dp).fillMaxWidth().clip(Squircle(24.dp)).background(colors.bar)) {
-                    SwitchRow(
-                        "Hide expired files", "Files no longer shared, and never downloaded here, leave the Lounge on this phone. Everyone else still sees them.", hideExpired,
-                    ) { on -> node.save { setSwitch("lounge_hide_expired", on) } }
+                item(key = "end") {
+                    if (lounge) {
+                        GroupLabel("Settings for this Lounge", Modifier.padding(top = 8.dp))
+                        Column(Modifier.padding(horizontal = 16.dp).fillMaxWidth().clip(Squircle(24.dp)).background(colors.bar)) {
+                            SwitchRow(
+                                "Hide expired files", "Files no longer shared, and never downloaded here, leave the Lounge on this phone. Everyone else still sees them.", hideExpired,
+                            ) { on -> node.save { setSwitch("lounge_hide_expired", on) } }
+                        }
+                    }
+                    Spacer(Modifier.navigationBarsPadding().height(32.dp))
                 }
             }
-            Spacer(Modifier.navigationBarsPadding().height(32.dp))
         }
-
-        // The top bar: back, and the name once the big one has scrolled off.
-        Row(
-            Modifier.fillMaxWidth().background(colors.panel.copy(alpha = folded)).statusBarsPadding().height(64.dp).padding(start = 4.dp, end = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            IconButton(onClick = { go.back() }) { Icon(Ico.Back, "Back", tint = colors.foreground) }
-            Row(Modifier.weight(1f).graphicsLayer { alpha = folded; translationY = (1f - folded) * 12f }, verticalAlignment = Alignment.CenterVertically) {
-                if (lounge) LoungeMark(36.dp) else Avatar(name, device?.face ?: deviceId, 36.dp, deviceId = deviceId)
-                Spacer(Modifier.width(12.dp))
-                Column {
-                    Text(name, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = colors.foreground, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(status, fontSize = 12.5.sp, color = if (here && !unpaired) colors.chipOnInk else colors.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-            }
-            IconButton(onClick = { more = true }) { Icon(Ico.More, "More", tint = colors.foreground) }
-        }
-
         viewing?.let { MediaViewer(media, it, soon) { viewing = null } }
         preview?.let { (n, u, k) ->
             FilePreview(n, u, k, onSave = { scope.launch { toaster.show(if (saveToDownloads(context, u, n)) "Saved $n to Downloads" else "Couldn't save $n") } }) { preview = null }

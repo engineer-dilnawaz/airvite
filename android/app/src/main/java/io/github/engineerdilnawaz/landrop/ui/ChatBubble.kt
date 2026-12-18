@@ -593,14 +593,19 @@ fun ChatQuote(senderId: String?, senderName: String, preview: String, onOwnBubbl
                 Text(preview, color = ink, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
         }
-        rememberQuotePicture(quoted)?.let { picture ->
-            Box(Modifier.align(Alignment.CenterVertically).padding(4.dp).size(44.dp).clip(Squircle(8.dp))) {
-                androidx.compose.foundation.Image(picture, null, Modifier.matchParentSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
-                if (quoted is Attach.Video || (quoted as? Attach.File)?.video == true) Box(
-                    Modifier.align(Alignment.Center).size(20.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.45f)), contentAlignment = Alignment.Center,
-                ) { Icon(Ico.PlayBold, null, Modifier.size(11.dp), tint = Color.White) }
-            }
-        }
+        QuoteThumb(quoted, Modifier.align(Alignment.CenterVertically).padding(4.dp))
+    }
+}
+
+/** A quoted photo or video, small (44dp), a video with its play mark; nothing for anything else. */
+@Composable
+fun QuoteThumb(quoted: Attach?, modifier: Modifier = Modifier) {
+    val picture = rememberQuotePicture(quoted) ?: return
+    Box(modifier.size(44.dp).clip(Squircle(8.dp))) {
+        androidx.compose.foundation.Image(picture, null, Modifier.matchParentSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+        if (quoted is Attach.Video || (quoted as? Attach.File)?.video == true) Box(
+            Modifier.align(Alignment.Center).size(20.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.45f)), contentAlignment = Alignment.Center,
+        ) { Icon(Ico.PlayBold, null, Modifier.size(11.dp), tint = Color.White) }
     }
 }
 

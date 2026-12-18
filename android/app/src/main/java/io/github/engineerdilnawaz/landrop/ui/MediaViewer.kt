@@ -830,10 +830,12 @@ private fun cachedReach(key: String, size: Long, from: Float): Float = runCatchi
 
 /** One album item, square in the grid; a pick mark while picking, shrinking a touch when picked. */
 @Composable
-private fun AlbumTile(item: MediaItem, picked: Set<String>?, modifier: Modifier, onLong: () -> Unit, onTap: () -> Unit) {
+internal fun AlbumTile(item: MediaItem, picked: Set<String>?, modifier: Modifier, onLong: () -> Unit,
+                       /** In your bubble's frame, as the album's grid is; plain rounded where it isn't (chat info). */
+                       framed: Boolean = true, onTap: () -> Unit) {
     val on = picked?.contains(item.key) == true
     val press by animateFloatAsState(if (on) 0.9f else 1f, spring(0.6f, 500f), label = "pick")
-    Box(modifier.graphicsLayer { scaleX = press; scaleY = press }.pickedFrame(16.dp).combinedClickable(onLongClick = onLong, onClick = onTap)) {
+    Box(modifier.graphicsLayer { scaleX = press; scaleY = press }.then(if (framed) Modifier.pickedFrame(16.dp) else Modifier.clip(Squircle(10.dp))).combinedClickable(onLongClick = onLong, onClick = onTap)) {
         // Streamed to this phone: its sender's preview, kept here.
         val preview = if (item.thumb != null && item.uri?.startsWith("http") != false) rememberPreview(item.thumb) else null
         if (preview != null) androidx.compose.foundation.Image(preview, null, Modifier.matchParentSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop)

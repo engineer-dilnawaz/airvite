@@ -68,6 +68,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
@@ -1079,6 +1080,7 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
                     editing = editing != null,
                     replyPreview = (editing ?: replyTo)?.let { previewOf(it, attachments.get(it.id)) }.orEmpty(),
                     replyAttach = (editing ?: replyTo)?.let { attachments[it.id] },
+                    onQuote = { (editing ?: replyTo)?.let { calm(); jumpTo(it.id) } },
                     onCancelReply = { if (editing != null) { editing = null; draft = "" } else replyTo = null },
                     onAttach = { calm(); attach = true },
                     focusRequester = composerFocus,
@@ -1626,7 +1628,7 @@ private fun Composer(
     draft: String, picked: List<Picked>, onRemovePicked: (Int) -> Unit, onClearPicked: () -> Unit, onOpenPicked: (Int) -> Unit, onViewAllPicked: () -> Unit, expiry: Pair<Long, (Long) -> Unit>?,
     streaming: Pair<Boolean, (Boolean) -> Unit>? = null,
     paste: String?, onPaste: () -> Unit, onImages: (List<android.net.Uri>) -> Unit, onSkipPaste: () -> Unit, onPasteHeight: (Int) -> Unit, onFocus: (Boolean) -> Unit,
-    onDraft: (String) -> Unit, replyTo: Message?, editing: Boolean, replyPreview: String, replyAttach: Attach?, onCancelReply: () -> Unit, onAttach: () -> Unit, focusRequester: FocusRequester, onSend: () -> Unit) {
+    onDraft: (String) -> Unit, replyTo: Message?, editing: Boolean, replyPreview: String, replyAttach: Attach?, onQuote: () -> Unit, onCancelReply: () -> Unit, onAttach: () -> Unit, focusRequester: FocusRequester, onSend: () -> Unit) {
     val canSend = draft.isNotBlank() || picked.isNotEmpty()
     // The field keeps its own state (that's what lets the keyboard hand it pictures); the draft follows it, and a
     // change from outside (sent, pasted) is put back into it.
@@ -1717,19 +1719,12 @@ private fun Composer(
     // grows and shrinks smoothly as picks come and go, not just the text field.
     Column(
         // Floats like the tab bar: the same fill, rounded the same way, off the edges.
+        // Every tap on it is its own: none falls through to a bubble behind it.
         Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 12.dp)
-            .clip(Squircle(28.dp)).background(if (colors.dark) colors.field else colors.panel).animateContentSize(tween(220)),
+            .clip(Squircle(28.dp)).background(if (colors.dark) colors.field else colors.panel).clickable(interactionSource = null, indication = null) {}
+            .animateContentSize(tween(220)),
     ) {
-        replyTo?.let { r ->
-            Box(Modifier.padding(start = 6.dp, end = 6.dp, top = 6.dp)) {
-                val tint = nameColour(if (r.senderId == "self") "self" else r.senderId)
-                Box(Modifier.clip(Squircle(18.dp)).background(tint.copy(alpha = 0.1f))) {
-                    // Editing shows the words being changed under "Edit message"; a reply, who's being answered.
-                    ChatQuote(r.senderId, if (editing) "Edit message" else r.senderName, replyPreview, onOwnBubble = false, Modifier.padding(end = 36.dp), sayYou = !editing, quoted = replyAttach)
-                }
-                IconButton(onClick = onCancelReply, Modifier.align(Alignment.TopEnd).size(36.dp)) { Icon(Ico.Close, if (editing) "Cancel edit" else "Cancel reply", Modifier.size(18.dp), tint = colors.muted) }
-            }
-        }
+        replyTo?.let { r -> ReplyBar(r, editing, replyPreview, replyAttach, onQuote, onCancelReply) }
         if (picked.isNotEmpty()) PickedTray(picked, onRemove = onRemovePicked, onClear = onClearPicked, onOpen = onOpenPicked, onViewAll = onViewAllPicked, expiry = expiry, streaming = streaming)
         Row(Modifier.fillMaxWidth().padding(6.dp), verticalAlignment = Alignment.Bottom) {
             if (voice != null && (voice.phase != VoicePhase.Idle || voice.binning)) RecordingBar(voice, Modifier.weight(1f)) else {
@@ -1887,3 +1882,40 @@ private fun SayHi(lounge: Boolean, mine: Boolean, name: String, modifier: Modifi
 
 /** What Forward hands to the chat it opens: the files for its composer and the words for its message box, by chat. */
 private val forwarding = java.util.concurrent.ConcurrentHashMap<String, Pair<List<Picked>, String>>()
+
+/**
+ * Over the composer, what you're answering (or editing): who, and what it says, with its picture when it has one.
+ * A tap goes to it in the chat; the cross lets it go.
+ */
+@Composable
+private fun ReplyBar(r: Message, editing: Boolean, preview: String, quoted: Attach?, onQuote: () -> Unit, onCancel: () -> Unit) {
+    // Your own in the accent, as you are everywhere; others in the colour their name keeps.
+    val tint = if (editing || r.senderId == "self") colors.chipOnInk else nameColour(r.senderId)
+    Row(
+        Modifier.padding(start = 6.dp, end = 6.dp, top = 6.dp).fillMaxWidth().height(androidx.compose.foundation.layout.IntrinsicSize.Min).clip(Squircle(22.dp))
+            .background(tint.copy(alpha = 0.1f)).clickable(onClick = onQuote).padding(start = 12.dp, top = 8.dp, bottom = 8.dp, end = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.width(3.dp).fillMaxHeight().clip(Pill).background(tint))
+        Spacer(Modifier.width(10.dp))
+        Column(Modifier.weight(1f)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(if (editing) Ico.Edit else Ico.Reply, null, Modifier.size(14.dp), tint = tint)
+                Spacer(Modifier.width(5.dp))
+                Text(
+                    if (editing) "Editing message" else if (r.senderId == "self") "Replying to yourself" else "Replying to ${r.senderName}",
+                    fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = tint, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Spacer(Modifier.height(2.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                quotedIcon(quoted)?.let { Icon(it, null, Modifier.size(15.dp), tint = colors.muted); Spacer(Modifier.width(4.dp)) }
+                Text(preview, fontSize = 14.sp, color = colors.foreground.copy(alpha = 0.8f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        QuoteThumb(quoted, Modifier.padding(start = 8.dp))
+        IconButton(onClick = onCancel, Modifier.size(40.dp)) {
+            Icon(Ico.Close, if (editing) "Cancel edit" else "Cancel reply", Modifier.size(18.dp), tint = colors.muted)
+        }
+    }
+}
