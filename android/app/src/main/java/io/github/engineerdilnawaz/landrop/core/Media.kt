@@ -64,17 +64,32 @@ suspend fun smallPreview(file: java.io.File, mime: String): String? = kotlinx.co
 
 /**
  * The preview of a file streamed from where it was picked (never copied in): sharp enough to stand in for it, 480 px
- * across, as the others only get the file when they play it.
+ * across, as the others only get the file when they play it. Android's own thumbnail when it has one, else the
+ * picture or the video's frame decoded here; smaller if that doesn't fit.
  */
 suspend fun streamPreview(context: android.content.Context, uri: String, mime: String): String? = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-    runCatching {
-        val bitmap = context.contentResolver.loadThumbnail(android.net.Uri.parse(uri), android.util.Size(480, 480), null)
-        try {
-            listOf(80, 65, 50, 35).firstNotNullOfOrNull { quality ->
-                val out = java.io.ByteArrayOutputStream()
-                bitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG, quality, out)
-                validThumb("data:image/jpeg;base64," + android.util.Base64.encodeToString(out.toByteArray(), android.util.Base64.NO_WRAP), MAX_STREAM_THUMB_LENGTH)
+    val source = android.net.Uri.parse(uri)
+    val bitmap = runCatching { context.contentResolver.loadThumbnail(source, android.util.Size(480, 480), null) }.getOrNull()
+        ?: runCatching {
+            if (mime.startsWith("video/")) android.media.MediaMetadataRetriever().run {
+                try { setDataSource(context, source); getScaledFrameAtTime(0, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC, 480, 480) } finally { release() }
+            } else android.graphics.ImageDecoder.decodeBitmap(android.graphics.ImageDecoder.createSource(context.contentResolver, source)) { d, info, _ ->
+                val scale = minOf(1f, 480f / maxOf(info.size.width, info.size.height))
+                d.setTargetSize((info.size.width * scale).toInt().coerceAtLeast(1), (info.size.height * scale).toInt().coerceAtLeast(1))
+                d.allocator = android.graphics.ImageDecoder.ALLOCATOR_SOFTWARE
             }
-        } finally { bitmap.recycle() }
-    }.getOrNull()
+        }.getOrNull()
+        ?: return@withContext null
+    runCatching {
+        listOf(1f, 0.66f).firstNotNullOfOrNull { scale ->
+            val sized = if (scale == 1f) bitmap else android.graphics.Bitmap.createScaledBitmap(bitmap, (bitmap.width * scale).toInt().coerceAtLeast(1), (bitmap.height * scale).toInt().coerceAtLeast(1), true)
+            try {
+                listOf(80, 65, 50, 35).firstNotNullOfOrNull { quality ->
+                    val out = java.io.ByteArrayOutputStream()
+                    sized.compress(android.graphics.Bitmap.CompressFormat.JPEG, quality, out)
+                    validThumb("data:image/jpeg;base64," + android.util.Base64.encodeToString(out.toByteArray(), android.util.Base64.NO_WRAP), MAX_STREAM_THUMB_LENGTH)
+                }
+            } finally { if (sized !== bitmap) sized.recycle() }
+        }
+    }.getOrNull().also { bitmap.recycle() }
 }
