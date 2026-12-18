@@ -42,7 +42,9 @@ object Backup {
     /** Android 11 and later: Documents is written to directly, no permission needed for the app's own files. */
     val available = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
 
-    private val home get() = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS), "LANDrop")
+    /** LANDrop Test (-PtestApp) keeps its own folder, so it never sees, restores or overwrites the real app's backup. */
+    private val name = if (io.github.engineerdilnawaz.landrop.BuildConfig.APPLICATION_ID.endsWith(".test")) "LANDrop Test" else "LANDrop"
+    private val home get() = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS), name)
     private val file get() = File(home, "LANDrop backup.ldb")
 
     /** Where chat files are kept: Documents/LANDrop/Files, or the app's own folder on Android 10. */
@@ -55,7 +57,7 @@ object Backup {
     }
 
     /** Documents/LANDrop, for the system's folder picker to open at. */
-    val folder: android.net.Uri = android.provider.DocumentsContract.buildDocumentUri("com.android.externalstorage.documents", "primary:Documents/LANDrop")
+    val folder: android.net.Uri = android.provider.DocumentsContract.buildDocumentUri("com.android.externalstorage.documents", "primary:Documents/$name")
 
     /** A backup in Documents/LANDrop: seen even when it can't be opened yet. */
     fun exists() = available && file.exists()
