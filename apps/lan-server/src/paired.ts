@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
-import { DELETE_FOR_EVERYONE_MS, isMedia, isPairChat, isPhoneGroupChat, MINE_CHAT_ID, pairChatId, PeerEventSchema, phoneGroupChatId, type SharedClip, routes, SealedPeerEventSchema, WhereAnswerSchema, WhereAskSchema, type Attachment, type ChatRead, type Group, type HistoryMessage, type Message, type MessageInfo, type PeerEvent, type ServerEvent } from "@landrop/protocol";
+import { DELETE_FOR_EVERYONE_MS, TRASH_KEEP_MS, type TrashedMessage, isMedia, isPairChat, isPhoneGroupChat, MINE_CHAT_ID, pairChatId, PeerEventSchema, phoneGroupChatId, type SharedClip, routes, SealedPeerEventSchema, WhereAnswerSchema, WhereAskSchema, type Attachment, type ChatRead, type Group, type HistoryMessage, type Message, type MessageInfo, type PeerEvent, type ServerEvent } from "@landrop/protocol";
 import { HttpError } from "./chat.js";
 import type { ContactsStore, PairedDevice } from "./contacts.js";
 import { leaveGroup, mergeGroup, toWire, type PhoneGroup } from "./phone-groups.js";
@@ -640,7 +640,8 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
       }
       case "delete": {
         // Its own message in your chat, or in a group made on phones you share.
-        const message = contacts.message(event.messageId);
+        // One deleted here for me is deleted for both all the same: it can't be put back.
+        const message = contacts.message(event.messageId) ?? contacts.trashedMessage(event.messageId);
         if ((message?.chatId === chatId || (message && isPhoneGroupChat(message.chatId))) && message.senderId === device.id) {
           contacts.deleteMessage(message.id);
           await rm(filePath(message.id), { force: true });
@@ -919,9 +920,14 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
       return shown(ready, window);
     },
 
-    /** A paired chat's file the window may read now. */
+    /** Whether a message is in a paired chat's Deleted for me, where its file can still be looked at. */
+    ownsTrashed(messageId: string): boolean {
+      return !!contacts.trashedMessage(messageId);
+    },
+
+    /** A paired chat's file the window may read now (one in Deleted for me too). */
     availableAttachment(id: string): Attachment {
-      const attachment = contacts.message(id)?.attachment;
+      const attachment = (contacts.message(id) ?? contacts.trashedMessage(id))?.attachment;
       if (!attachment) throw new HttpError(404, "Attachment not found");
       if (attachment.status !== "ready") throw new HttpError(409, `Attachment is ${attachment.status}`);
       return attachment;
@@ -996,12 +1002,26 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
       for (const device of hearers(message.chatId)) tell(device.id, { type: "delete", messageId });
     },
 
-    /** "Delete for me": gone from this laptop only, and the other side isn't told. */
+    /** "Delete for me": gone from this laptop's chat into its Deleted for me, file kept; the other side isn't told. */
     forgetMessage(messageId: string) {
       const message = contacts.message(messageId)!;
-      contacts.forgetMessage(messageId);
-      void rm(filePath(messageId), { force: true });
+      contacts.forgetMessage(messageId, now());
       ctx.tellWindow(() => ({ type: "message:hidden", messageId, chatId: message.chatId }));
+    },
+
+    /** A chat's Deleted for me; what's been there TRASH_KEEP_MS goes for good first, files and all. */
+    async trashed(window: { id: string; name: string }, chatId: string): Promise<TrashedMessage[]> {
+      for (const id of contacts.emptyTrash(now() - TRASH_KEEP_MS)) await rm(filePath(id), { force: true });
+      // As the chat itself: only this Wi-Fi's when kept per Wi-Fi.
+      const filter = contacts.pairedHistory() === "perWifi" ? { network: ctx.networkId } : {};
+      return contacts.trashed(chatId, now() - TRASH_KEEP_MS, filter).map((t) => ({ ...t, message: shown(t.message, window) }));
+    },
+
+    /** Puts a message back from Deleted for me. */
+    restore(messageId: string) {
+      const message = contacts.restoreMessage(messageId);
+      if (!message) throw new HttpError(404, "Message not found");
+      ctx.tellWindow((w) => ({ type: "message:restored", message: shown(message, w.device) }));
     },
 
     /** This laptop's user copied the other side's message: they hear so, sealed like everything between you. */

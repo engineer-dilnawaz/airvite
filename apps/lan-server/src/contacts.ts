@@ -104,6 +104,8 @@ function setUpContacts(db: DatabaseSync): void {
   if (!clipColumns.includes("image_sha256")) db.exec("ALTER TABLE clips ADD COLUMN image_sha256 TEXT");
   // Groups made on paired phones that this laptop was put in, by the phones' own group id (phone-groups.ts).
   db.exec("CREATE TABLE IF NOT EXISTS phone_groups (id TEXT PRIMARY KEY, json TEXT NOT NULL)");
+  // Messages deleted for me, kept TRASH_KEEP_MS as they were (their files stay in place) so they can be put back.
+  db.exec("CREATE TABLE IF NOT EXISTS trash (id TEXT PRIMARY KEY, chat_id TEXT NOT NULL, network TEXT NOT NULL, created_at INTEGER NOT NULL, json TEXT NOT NULL, at INTEGER NOT NULL)");
   // When the sender said it sent a message, if that was later than it got here: its word that it sent it covers that time.
   const vouchColumns = (db.prepare("PRAGMA table_info(vouches)").all() as { name: string }[]).map((c) => c.name);
   if (!vouchColumns.includes("sent_at")) db.exec("ALTER TABLE vouches ADD COLUMN sent_at INTEGER");
@@ -332,15 +334,54 @@ export class ContactsStore {
       const { chatId, senderId, senderName, createdAt } = message;
       this.db.prepare("UPDATE messages SET json = ? WHERE id = ?").run(JSON.stringify({ id, chatId, senderId, senderName, createdAt, deleted: true } satisfies Message), id);
     }
+    // Not to be put back from Deleted for me either.
+    this.db.prepare("DELETE FROM trash WHERE id = ?").run(id);
     // Remembered, so news of it arriving late, twice, or in a history can't bring it back.
     this.db.prepare("INSERT INTO deleted (id) VALUES (?) ON CONFLICT (id) DO NOTHING").run(id);
     return message;
   }
 
-  /** Removes this laptop's copy of a message ("Delete for me"); remembered as deleted, so nothing brings it back. */
-  forgetMessage(id: string): void {
+  /**
+   * Takes a message out of this laptop's chat ("Delete for me") into the trash, where it waits TRASH_KEEP_MS to be put
+   * back; remembered as deleted meanwhile, so nothing else brings it back.
+   */
+  forgetMessage(id: string, at: number): void {
+    this.db.prepare("INSERT OR REPLACE INTO trash (id, chat_id, network, created_at, json, at) SELECT id, chat_id, network, created_at, json, ? FROM messages WHERE id = ?").run(at, id);
     this.db.prepare("DELETE FROM messages WHERE id = ?").run(id);
     this.db.prepare("INSERT INTO deleted (id) VALUES (?) ON CONFLICT (id) DO NOTHING").run(id);
+  }
+
+  /** A chat's messages deleted for me since `since`, oldest first, each with when. */
+  trashed(chatId: string, since: number, { network }: { network?: string } = {}): { message: Message; deletedAt: number }[] {
+    const rows = (
+      network === undefined
+        ? this.db.prepare("SELECT json, at FROM trash WHERE chat_id = ? AND at >= ? ORDER BY created_at, rowid").all(chatId, since)
+        : this.db.prepare("SELECT json, at FROM trash WHERE chat_id = ? AND at >= ? AND network = ? ORDER BY created_at, rowid").all(chatId, since, network)
+    ) as { json: string; at: number }[];
+    return rows.map((r) => ({ message: JSON.parse(r.json) as Message, deletedAt: r.at }));
+  }
+
+  /** One message in the trash. */
+  trashedMessage(id: string): Message | undefined {
+    const row = this.db.prepare("SELECT json FROM trash WHERE id = ?").get(id) as { json: string } | undefined;
+    return row && (JSON.parse(row.json) as Message);
+  }
+
+  /** Puts a message deleted for me back in its chat as it was. */
+  restoreMessage(id: string): Message | undefined {
+    const message = this.trashedMessage(id);
+    if (!message) return undefined;
+    this.db.prepare("INSERT OR IGNORE INTO messages (id, chat_id, network, created_at, json) SELECT id, chat_id, network, created_at, json FROM trash WHERE id = ?").run(id);
+    this.db.prepare("DELETE FROM trash WHERE id = ?").run(id);
+    this.db.prepare("DELETE FROM deleted WHERE id = ?").run(id);
+    return message;
+  }
+
+  /** Empties what's been in the trash since before `before`; returns their ids, for their files to go too. */
+  emptyTrash(before: number): string[] {
+    const ids = (this.db.prepare("SELECT id FROM trash WHERE at < ?").all(before) as { id: string }[]).map((r) => r.id);
+    this.db.prepare("DELETE FROM trash WHERE at < ?").run(before);
+    return ids;
   }
 
   /** Deletes this laptop's copy of a chat; the other side keeps theirs. */

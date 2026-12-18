@@ -14,7 +14,8 @@ export function FileViewer({ name, mimeType, title, size, src, download, live, o
   title: string;
   size: number;
   src: string;
-  download: string;
+  /** None to only look at it: no Save or Copy. */
+  download?: string;
   /** Set when the file is streamed from its sender rather than uploaded. */
   live?: { own: boolean; senderName: string };
   onClose: () => void;

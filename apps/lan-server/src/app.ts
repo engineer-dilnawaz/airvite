@@ -1581,6 +1581,27 @@ export async function buildApp({
     return reply.code(204).send();
   });
 
+  // Deleted for me: what this device deleted for itself in a chat, to look at and put back for TRASH_KEEP_MS.
+  app.get<{ Params: MessageParams }>(routes.chatTrash(":id"), async (request) => {
+    if (isPairedChat(request.params.id)) {
+      const { session, chat } = windowSession(request);
+      return { messages: await chat.trashed(session.device, request.params.id) };
+    }
+    const { device } = authenticate(request);
+    return { messages: store.trashed(request.params.id, device.id) };
+  });
+
+  app.post<{ Params: MessageParams }>(routes.messageRestore(":id"), async (request, reply) => {
+    if (pairedChat?.ownsTrashed(request.params.id)) {
+      windowSession(request).chat.restore(request.params.id);
+      return reply.code(204).send();
+    }
+    const { device } = authenticate(request);
+    const message = store.restore(request.params.id, device.id);
+    sendToDevice(device.id, { type: "message:restored", message });
+    return reply.code(204).send();
+  });
+
   app.delete<{ Params: MessageParams }>(routes.chat(":id"), async (request, reply) => {
     if (isPairedChat(request.params.id)) {
       windowSession(request).chat.clear(request.params.id);
@@ -1929,7 +1950,7 @@ export async function buildApp({
 
   /** An attachment the requester may read now, from a paired chat (this laptop's window only) or this Wi-Fi's history. */
   const readableAttachment = (request: FastifyRequest, id: string): Attachment => {
-    if (pairedChat?.owns(id)) {
+    if (pairedChat?.owns(id) || pairedChat?.ownsTrashed(id)) {
       if (!authenticate(request, true).host) throw new HttpError(404, "Attachment not found");
       return pairedChat.availableAttachment(id);
     }
@@ -2017,7 +2038,7 @@ export async function buildApp({
       return streamLive(id, start, end);
     }
     if (end < start) return Readable.from([]);
-    const stream = pairedChat?.owns(id) ? pairedChat.openFile(id, { start, end }) : store.openFile(id, { start, end });
+    const stream = pairedChat?.owns(id) || pairedChat?.ownsTrashed(id) ? pairedChat.openFile(id, { start, end }) : store.openFile(id, { start, end });
     // Being read: the storage limit leaves it be until it's done.
     serving.set(id, (serving.get(id) ?? 0) + 1);
     stream.once("close", () => {

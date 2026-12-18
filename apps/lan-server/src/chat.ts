@@ -11,6 +11,8 @@ import {
   GROUP_CHAT_ID,
   LOUNGE_CATCH_UP_MS,
   DELETE_FOR_EVERYONE_MS,
+  TRASH_KEEP_MS,
+  type TrashedMessage,
   LOUNGE_FILE_DEFAULT_MS,
   LOUNGE_DELETED_TEXT,
   fetchedAtOnce,
@@ -87,6 +89,9 @@ function setUpSchema(db: DatabaseSync): void {
   if (!notificationColumns.includes("count")) db.exec("ALTER TABLE notifications ADD COLUMN count INTEGER");
   // Lounge messages a device deleted: for it alone, since the Lounge belongs to no one.
   db.exec("CREATE TABLE IF NOT EXISTS message_hides (device_id TEXT NOT NULL, message_id TEXT NOT NULL, PRIMARY KEY (device_id, message_id))");
+  // When: for TRASH_KEEP_MS it can be put back from Deleted for me. Ones from before this was kept (0) stay hidden.
+  const hideColumns = (db.prepare("PRAGMA table_info(message_hides)").all() as { name: string }[]).map((c) => c.name);
+  if (!hideColumns.includes("at")) db.exec("ALTER TABLE message_hides ADD COLUMN at INTEGER NOT NULL DEFAULT 0");
   // Who on other LANDrops had a Lounge message said here on screen, and when first: for its sender's Message info.
   db.exec("CREATE TABLE IF NOT EXISTS lounge_seen (message_id TEXT NOT NULL, viewer_id TEXT NOT NULL, viewer_name TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (message_id, viewer_id))");
   // Which other LANDrops' Lounge messages each device here was already said to have seen, so it's said once.
@@ -1136,8 +1141,29 @@ export class ChatStore {
   hide(id: string, deviceId: string): string {
     const message = this.get(id);
     if (!message || !this.canSee(message.chatId, deviceId)) throw new HttpError(404, "Message not found");
-    this.db.prepare("INSERT INTO message_hides (device_id, message_id) VALUES (?, ?) ON CONFLICT DO NOTHING").run(deviceId, id);
+    this.db.prepare("INSERT INTO message_hides (device_id, message_id, at) VALUES (?, ?, ?) ON CONFLICT DO NOTHING").run(deviceId, id, this.clock());
     return message.chatId;
+  }
+
+  /** A chat's messages this device deleted for itself in the last TRASH_KEEP_MS, oldest first, each with when. */
+  trashed(chatId: string, deviceId: string): TrashedMessage[] {
+    if (!this.canSee(chatId, deviceId)) throw new HttpError(404, "Chat not found");
+    const rows = this.db
+      .prepare(
+        `SELECT m.*, h.at AS hidden_at FROM messages m JOIN message_hides h ON h.message_id = m.id
+         WHERE h.device_id = ? AND m.chat_id = ? AND h.at >= ? ORDER BY m.created_at, m.rowid`,
+      )
+      .all(deviceId, chatId, this.clock() - TRASH_KEEP_MS) as unknown as (MessageRow & { hidden_at: number })[];
+    return rows.map((row) => ({ message: toMessage(row), deletedAt: row.hidden_at }));
+  }
+
+  /** Puts a message this device deleted for itself back, while it's still in Deleted for me. */
+  restore(id: string, deviceId: string): Message {
+    const message = this.get(id);
+    if (!message || !this.canSee(message.chatId, deviceId)) throw new HttpError(404, "Message not found");
+    const put = this.db.prepare("DELETE FROM message_hides WHERE device_id = ? AND message_id = ? AND at >= ?").run(deviceId, id, this.clock() - TRASH_KEEP_MS);
+    if (!put.changes) throw new HttpError(404, "Message not found");
+    return message;
   }
 
   /**

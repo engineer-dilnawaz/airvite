@@ -121,7 +121,8 @@ export function TextViewer({ name, path, title, size, src, download, fileUrl, li
   title: string;
   size: number;
   src: string;
-  download: string;
+  /** Where Save gets it; none to only look at it (Deleted for me): no Save or Copy. */
+  download?: string;
   /** Another file in the folder: for a README's pictures. */
   fileUrl: (path: string, preview?: boolean) => string;
   /** Set when the file is streamed from its sender rather than uploaded. */
@@ -216,7 +217,7 @@ export function TextViewer({ name, path, title, size, src, download, fileUrl, li
             ))}
           </div>
         )}
-        {text && (
+        {text && download && (
           <button
             onClick={() => {
               // The file's own text, line endings and all, not the copy tidied up for showing.
@@ -232,15 +233,17 @@ export function TextViewer({ name, path, title, size, src, download, fileUrl, li
           </button>
         )}
         {live && <StreamInfo name={name} own={live.own} senderName={live.senderName} look="bar" />}
-        <a
-          href={download}
-          download={name}
-          aria-label={`Save ${name}`}
-          title="Save"
-          className="flex size-10 shrink-0 items-center justify-center rounded-full text-muted hover:bg-hover hover:text-foreground"
-        >
-          <SaveIcon size={20} />
-        </a>
+        {download && (
+          <a
+            href={download}
+            download={name}
+            aria-label={`Save ${name}`}
+            title="Save"
+            className="flex size-10 shrink-0 items-center justify-center rounded-full text-muted hover:bg-hover hover:text-foreground"
+          >
+            <SaveIcon size={20} />
+          </a>
+        )}
       </header>
       {truncated && (
         <p className="bg-field px-5 py-2 text-[13px] text-muted">

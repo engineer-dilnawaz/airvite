@@ -15,6 +15,7 @@ import {
   isPairedChat,
   isPhoneGroupChat,
   MINE_CHAT_ID,
+  type TrashedMessage,
   DELETE_FOR_EVERYONE_MS,
   pairChatId,
   previewKind,
@@ -68,6 +69,7 @@ import { AlbumView } from "./album";
 import { SaveSheet, onIPhone } from "./save-sheet";
 import { FileViewer, canOpenFile } from "./file-viewer";
 import { ChatFiles } from "./chat-files";
+import { TrashView } from "./trash-view";
 import { MessageInfoSheet } from "./message-info";
 import { receiptOf, recipientsOf, type ReceiptContext, type Reads } from "./receipts";
 import { BottomTabs, Rail, type Panel } from "./nav";
@@ -438,6 +440,8 @@ function reducer(state: State, action: Action): State {
       return { ...state, messages: state.messages.map((m) => changed.get(m.id) ?? m) };
     }
     // Deleted for this device only: it simply leaves this chat.
+    case "message:restored":
+      return { ...state, messages: upsert(state.messages, e.message) };
     case "message:hidden":
       return { ...state, messages: state.messages.filter((m) => m.id !== e.messageId) };
     case "message:deleted": {
@@ -603,6 +607,7 @@ function LanDropPage() {
   const [openFolder, setOpenFolder] = useState<string>();
   /** The open chat's Media and files screen is showing. */
   const [showingFiles, setShowingFiles] = useState(false);
+  const [showingTrash, setShowingTrash] = useState(false);
   /** The Wi-Fi Lounge's info: its name, members, media and settings. */
   const [showingLoungeInfo, setShowingLoungeInfo] = useState(false);
   const [showingLoungeMembers, setShowingLoungeMembers] = useState(false);
@@ -2412,6 +2417,7 @@ function LanDropPage() {
               onGroupInfo={() => setGroupInfo(true)}
               onLoungeInfo={() => setShowingLoungeInfo(true)}
               onShowFiles={() => setShowingFiles(true)}
+              onShowTrash={activeChat.id !== MINE_CHAT_ID ? () => setShowingTrash(true) : undefined}
               onLeaveGroup={() => setLeaving(openGroup)}
               onClearChat={() =>
                 setHeldChat(
@@ -2612,6 +2618,23 @@ function LanDropPage() {
             onOpenFolder={(m) => setOpenFolder(m.id)}
             onShowMessage={(m) => openChat(m.chatId, m.id)}
             onClose={() => setShowingFiles(false)}
+          />
+        )}
+        {showingTrash && activeChat && (
+          <TrashView
+            key={activeChat.id}
+            title={activeChat.title}
+            groupLike={activeChat.kind !== "private"}
+            selfId={selfId}
+            nameOf={nameOf}
+            urls={urls}
+            load={() => api<{ messages: TrashedMessage[] }>(routes.chatTrash(activeChat.id), "GET").then((r) => r.messages)}
+            onRestore={async (ids) => {
+              let failed = 0;
+              for (const id of ids) await api(routes.messageRestore(id), "POST").catch(() => failed++);
+              dispatch({ type: "notice", notice: failed ? "Couldn't restore some messages" : ids.length === 1 ? "Message restored" : `${ids.length} messages restored`, done: true });
+            }}
+            onClose={() => setShowingTrash(false)}
           />
         )}
         {showingLoungeInfo && activeChat?.id === GROUP_CHAT_ID && (

@@ -118,6 +118,8 @@ export function Bubble({
   receipt,
   pinned = false,
   album,
+  browse = false,
+  left,
 }: {
   /** An album's first message; its reply quote and sender show, and swiping replies to it. */
   message: Message;
@@ -152,6 +154,10 @@ export function Bubble({
   pinned?: boolean;
   /** Photos and videos sent together: drawn as tiles, with the last one's time and ticks. */
   album?: { tiles: AlbumTileData[]; onOpen: (id: string) => void };
+  /** Only to look at (Deleted for me): no swipe, no ⌄ actions, no Copy or Save beside it. */
+  browse?: boolean;
+  /** Said before its time: how long Deleted for me keeps it ("21 days left"). */
+  left?: string;
 }) {
   const a = album ? undefined : message.attachment;
   const senderName = nameOf(message.senderId, message.senderName);
@@ -189,7 +195,7 @@ export function Bubble({
   const arriving = !!a && !!a.thumb && !preview && !a.expiresAt && (a.status === "uploading" || a.status === "offline");
   /** Photos and videos fill the bubble; voice messages sit inside it like text. */
   const media = !!album || preview === "image" || preview === "video" || arriving;
-  const meta = <Meta at={message.createdAt} own={own} status={a?.status} receipt={receipt} pinned={pinned} edited={!!message.editedAt} />;
+  const meta = <Meta at={message.createdAt} own={own} status={a?.status} receipt={receipt} pinned={pinned} edited={!!message.editedAt} left={left} />;
 
   // Swipe right to reply; swipe left, or press and hold, for the actions. Vertical drags stay with the page scroll.
   const handlers = {
@@ -209,7 +215,7 @@ export function Bubble({
       const mx = e.clientX - g.x;
       const my = e.clientY - g.y;
       if (Math.abs(mx) > 8 || Math.abs(my) > 8) clearTimeout(g.timer);
-      if (!g.swiping && !g.longPressed && Math.abs(mx) > 10 && Math.abs(mx) > Math.abs(my) * 1.5) {
+      if (!browse && !g.swiping && !g.longPressed && Math.abs(mx) > 10 && Math.abs(mx) > Math.abs(my) * 1.5) {
         g.swiping = true;
         e.currentTarget.setPointerCapture(e.pointerId);
       }
@@ -270,7 +276,7 @@ export function Bubble({
                 : "This message was deleted"}
           </span>
           <span className="ml-auto">
-            <Meta at={message.createdAt} own={false} />
+            <Meta at={message.createdAt} own={false} left={left} />
           </span>
         </div>
       </div>
@@ -312,13 +318,13 @@ export function Bubble({
         }`}
       >
         {/* WhatsApp's ⌄ on hover: the same actions as press and hold. */}
-        <button
+        {!browse && <button
           onClick={onLongPress}
           aria-label="Message actions"
           className="absolute right-1 top-1 z-10 hidden size-6 items-center justify-center rounded-full bg-inherit text-muted opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100 md:flex"
         >
           <ChevronIcon />
-        </button>
+        </button>}
         {showSender && (
           <p className={`text-[13px] font-medium ${media ? "px-1.5 pb-1 pt-0.5" : "pb-0.5"}`} style={{ color: colourFor(message.senderId ?? senderName) }}>
             {senderName}
@@ -337,7 +343,7 @@ export function Bubble({
             <span className="line-clamp-2 opacity-70">{message.replyTo.preview}</span>
           </button>
         )}
-        {album && <AlbumBody tiles={album.tiles} own={own} receipt={receipt} pinned={pinned} captioned={!!message.text} onOpen={(id) => !gestureConsumedClick.current && album.onOpen(id)} />}
+        {album && <AlbumBody tiles={album.tiles} own={own} receipt={receipt} pinned={pinned} captioned={!!message.text} left={left} onOpen={(id) => !gestureConsumedClick.current && album.onOpen(id)} />}
         {message.text && (
           // WhatsApp-style time: floated into the last line when it fits, otherwise wrapped onto its own line.
           // Under a photo the bubble's edge is only the frame's 3px, so a caption holds its time inside it (flow-root,
@@ -396,7 +402,7 @@ export function Bubble({
             {a.status === "live" && streamButton(true)}
             {!message.text && (
               <span className="pointer-events-none absolute inset-x-0 bottom-0 flex h-9 items-end justify-end rounded-b-(--media-radius) bg-linear-to-b from-transparent to-black/45 px-2 pb-1 text-white">
-                <Meta at={message.createdAt} own={own} status={a.status} receipt={receipt} pinned={pinned} onMedia />
+                <Meta at={message.createdAt} own={own} status={a.status} receipt={receipt} pinned={pinned} onMedia left={left} />
               </span>
             )}
           </div>
@@ -433,7 +439,7 @@ export function Bubble({
               )}
               {!message.text && (
                 <span className="pointer-events-none absolute bottom-0 right-0 flex h-9 items-end px-2 pb-1 text-white">
-                  <Meta at={message.createdAt} own={own} status={a.status} receipt={receipt} pinned={pinned} onMedia />
+                  <Meta at={message.createdAt} own={own} status={a.status} receipt={receipt} pinned={pinned} onMedia left={left} />
                 </span>
               )}
             </button>
@@ -466,7 +472,7 @@ export function Bubble({
             {a.mimeType.startsWith("video/") && <span className={`${BADGE} left-2 top-2`}>Video</span>}
             {!message.text && (
               <span className="pointer-events-none absolute inset-x-0 bottom-0 flex h-9 items-end justify-end rounded-b-(--media-radius) bg-linear-to-b from-transparent to-black/45 px-2 pb-1 text-white">
-                <Meta at={message.createdAt} own={own} status={a.status} receipt={receipt} pinned={pinned} onMedia />
+                <Meta at={message.createdAt} own={own} status={a.status} receipt={receipt} pinned={pinned} onMedia left={left} />
               </span>
             )}
           </div>
@@ -565,13 +571,13 @@ export function Bubble({
           </span>
         )} */}
       </div>
-      <QuickActions
+      {!browse && <QuickActions
         text={message.text}
         picture={a && isAvailable(a) && previewKind(a) === "image" ? downloadUrl : undefined}
         save={a && isAvailable(a) ? { url: downloadUrl, name: a.name } : undefined}
         upload={uploading && preview ? { size: a!.size, progress } : undefined}
         onCopied={onCopied}
-      />
+      />}
       {/* Outside the bubble: React passes a portal's events up through its parents, and the bubble's would start a long press. */}
       {viewingJson && json !== undefined && <JsonViewer json={json} onClose={() => setViewingJson(false)} />}
       {viewingSnippet && snippet && <SnippetViewer snippet={snippet} onClose={() => setViewingSnippet(false)} />}
@@ -580,7 +586,7 @@ export function Bubble({
 }
 
 /** An album's tiles, with the time and ticks of its last item over the bottom corner. */
-function AlbumBody({ tiles, own, receipt, pinned, captioned, onOpen }: { tiles: AlbumTileData[]; own: boolean; receipt?: Receipt; pinned: boolean; captioned: boolean; onOpen: (id: string) => void }) {
+function AlbumBody({ tiles, own, receipt, pinned, captioned, onOpen, left }: { tiles: AlbumTileData[]; own: boolean; receipt?: Receipt; pinned: boolean; captioned: boolean; onOpen: (id: string) => void; left?: string }) {
   const last = tiles[tiles.length - 1]!.message;
   const statuses = tiles.map((t) => t.message.attachment!.status);
   // Still sending while any is; a failed one shows, like a single photo's.
@@ -591,7 +597,7 @@ function AlbumBody({ tiles, own, receipt, pinned, captioned, onOpen }: { tiles: 
       <AlbumTiles tiles={tiles} onOpen={onOpen} />
       {/* With a caption, the time and ticks go after its words instead. */}
       {!captioned && <span className="pointer-events-none absolute inset-x-0 bottom-0 flex h-9 items-end justify-end rounded-b-(--media-radius) bg-linear-to-b from-transparent to-black/45 px-2 pb-1 text-white">
-        <Meta at={last.createdAt} own={own} status={status} receipt={receipt} pinned={pinned} onMedia />
+        <Meta at={last.createdAt} own={own} status={status} receipt={receipt} pinned={pinned} onMedia left={left} />
       </span>}
     </div>
   );
@@ -720,8 +726,11 @@ function Meta({
   pinned = false,
   onMedia = false,
   edited = false,
+  left,
 }: {
   at: number;
+  /** Said first: "21 days left" in Deleted for me. */
+  left?: string;
   /** Its sender changed what it says: "Edited" goes before the time, as on WhatsApp. */
   edited?: boolean;
   own: boolean;
@@ -739,6 +748,7 @@ function Meta({
           <PinIcon size={12} />
         </span>
       )}
+      {left && <span className={faded}>{left} ·</span>}
       {edited && <span className={faded}>Edited</span>}
       <time className={faded}>{formatTime(at)}</time>
       {own &&

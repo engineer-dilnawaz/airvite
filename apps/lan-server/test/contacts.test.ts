@@ -21,6 +21,41 @@ let at = 1;
 const message = (text: string, senderId = "self"): Message => ({ id: randomUUID(), chatId: chat, senderId, senderName: "x", createdAt: at++, text });
 
 describe("the contacts store", () => {
+  // Deleted for me waits to be put back; but once its sender deleted it for both, nothing may bring it back.
+  it("puts a message deleted for me back, but never one since deleted for both", async () => {
+    const store = await open();
+    store.add(JOHN);
+    const kept = message("put me back", JOHN.id);
+    const gone = message("deleted for both later", JOHN.id);
+    store.addMessage(kept, "home");
+    store.addMessage(gone, "home");
+    store.forgetMessage(kept.id, 100);
+    store.forgetMessage(gone.id, 100);
+    expect(store.messages(chat)).toEqual([]);
+    expect(store.trashed(chat, 0).map((t) => [t.message.id, t.deletedAt])).toEqual([[kept.id, 100], [gone.id, 100]]);
+    // Gone from the chat, a copy arriving again doesn't bring it back either.
+    expect(store.addMessage(kept, "home")).toBe(false);
+
+    store.deleteMessage(gone.id);
+    expect(store.restoreMessage(gone.id)).toBeUndefined();
+    expect(store.restoreMessage(kept.id)?.text).toBe("put me back");
+    expect(store.messages(chat).map((m) => m.id)).toEqual([kept.id]);
+    expect(store.trashed(chat, 0)).toEqual([]);
+  });
+
+  it("empties the trash of what's been there long enough", async () => {
+    const store = await open();
+    store.add(JOHN);
+    const old = message("old", JOHN.id);
+    const recent = message("recent", JOHN.id);
+    store.addMessage(old, "home");
+    store.addMessage(recent, "home");
+    store.forgetMessage(old.id, 10);
+    store.forgetMessage(recent.id, 50);
+    expect(store.emptyTrash(20)).toEqual([old.id]);
+    expect(store.trashed(chat, 0).map((t) => t.message.id)).toEqual([recent.id]);
+  });
+
   it("makes this laptop's identity once and keeps it, named after its key", async () => {
     const dir = await mkdtemp(join(tmpdir(), "landrop-contacts-"));
     const first = await open(dir);

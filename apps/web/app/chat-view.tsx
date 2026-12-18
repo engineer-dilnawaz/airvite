@@ -150,6 +150,7 @@ export function ChatView({
   onGroupInfo,
   onLoungeInfo,
   onShowFiles,
+  onShowTrash,
   onLeaveGroup,
   onClearChat,
   onOpenMedia,
@@ -216,6 +217,8 @@ export function ChatView({
   onLoungeInfo: () => void;
   /** Everything shared in the chat: photos, videos and files. */
   onShowFiles: () => void;
+  /** Deleted for me: what you deleted for yourself here, to put back. Not in your own chat, where deleting is for good. */
+  onShowTrash?: () => void;
   /** Asks first. */
   onLeaveGroup: () => void;
   /** Clear the group or delete a private chat (asks first). */
@@ -598,6 +601,7 @@ export function ChatView({
             ...(chat.kind === "group" ? [{ label: "Group info", onSelect: onGroupInfo }] : []),
             ...(chat.kind === "everyone" ? [{ label: "Lounge info", onSelect: onLoungeInfo }] : []),
             { label: "Media and files", onSelect: onShowFiles },
+            ...(onShowTrash ? [{ label: "Deleted for me", onSelect: onShowTrash }] : []),
             ...(chat.paired && !chat.paired.unpaired ? [{ label: `Ask ${chat.title} for history`, onSelect: chat.paired.onAskHistory }] : []),
             ...(chat.paired ? [{ label: "Security code", onSelect: chat.paired.onSecurityCode }] : []),
             { label: chatPinned ? "Unpin chat" : "Pin chat to top", onSelect: onTogglePinChat },
@@ -1258,7 +1262,7 @@ function PairMarks({ marks }: { marks: readonly PairMark[] }) {
 }
 
 /** A row's spacing, its day divider, and while picking, its checkbox over the whole row. */
-function RowShell({
+export function RowShell({
   at,
   newDay,
   marks,

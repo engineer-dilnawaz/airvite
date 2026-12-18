@@ -42,6 +42,7 @@ export function MediaViewer({
   startId,
   onRemove,
   onCopied,
+  canCopy = true,
   onClose,
 }: {
   /** The photos and videos to move between, in order. */
@@ -51,6 +52,8 @@ export function MediaViewer({
   onRemove?: (id: string) => void;
   /** The one on screen was copied. */
   onCopied?: (id: string) => void;
+  /** False to only look (Deleted for me): no Copy; with no `download`, no Save either. */
+  canCopy?: boolean;
   onClose: () => void;
 }) {
   const [shown, setIndex] = useState(() => Math.max(0, items.findIndex((m) => m.id === startId)));
@@ -229,7 +232,7 @@ export function MediaViewer({
           </p>
         </div>
         {current.live && <StreamInfo key={current.id} name={a.name} own={current.live.own} senderName={current.live.senderName} look="header" />}
-        {!isVideo && <CopyPictureButton key={current.id} url={download ?? current.src} onCopied={() => onCopied?.(current.id)} />}
+        {!isVideo && canCopy && <CopyPictureButton key={current.id} url={download ?? current.src} onCopied={() => onCopied?.(current.id)} />}
         {download && (
           <a href={download} download={a.name} className={BUTTON} aria-label={`Save ${a.name}`} title="Save">
             <SaveIcon size={22} />

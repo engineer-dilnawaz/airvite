@@ -574,6 +574,8 @@ export type LoungeSeen = z.infer<typeof LoungeSeenSchema>;
 export const LOUNGE_CATCH_UP_MS = 7 * 86_400_000;
 /** How long after saying it a sender may still delete a Lounge message for everyone (checked where it's offered). */
 export const DELETE_FOR_EVERYONE_MS = 2 * 24 * 60 * 60 * 1000;
+/** How long a message deleted for me waits in its chat's Deleted for me, to be put back, before it goes for good. */
+export const TRASH_KEEP_MS = 30 * 24 * 60 * 60 * 1000;
 /** What a Lounge message deleted for everyone says on the wire, for LANDrops from before deleting for everyone. */
 export const LOUNGE_DELETED_TEXT = "This message was deleted";
 /** How long a file shared in the Lounge stays offered unless its sender picks otherwise, and the longest they can. */
@@ -1342,6 +1344,8 @@ export type ServerEvent =
   | { type: "message:deleted"; messageId: string; chatId: string }
   /** Deleted for this device only (the Wi-Fi Lounge): it leaves its chat here, and nobody else's. */
   | { type: "message:hidden"; messageId: string; chatId: string }
+  /** Put back from Deleted for me: it returns to its chat, where its time puts it. */
+  | { type: "message:restored"; message: Message }
   /** To the tab holding a live file: PUT bytes [start, end] (inclusive) of it to routes.streamData(requestId). */
   | { type: "stream:request"; requestId: string; messageId: string; start: number; end: number }
   | { type: "attachment:progress"; messageId: string; bytesReceived: number; bytesPerSecond: number }
@@ -1365,6 +1369,12 @@ export type ServerEvent =
   | { type: "error"; message: string };
 
 // ---------- HTTP routes ----------
+
+/** A message in its chat's Deleted for me, with when it was deleted. */
+export interface TrashedMessage {
+  message: Message;
+  deletedAt: number;
+}
 
 export const routes = {
   /** GET → { ok, protocolVersion, host, version? }: `version` is the LANDrop app's, when the host app runs it. */
@@ -1515,6 +1525,10 @@ export const routes = {
   /** POST → 204: this device copied someone else's message; its sender sees it in Message info. */
   messageCopied: (id: string) => `${API_PREFIX}/messages/${id}/copied`,
   message: (id: string) => `${API_PREFIX}/messages/${id}`,
+  /** GET → { messages: TrashedMessage[] }: the chat's messages this device deleted for itself, kept TRASH_KEEP_MS. */
+  chatTrash: (id: string) => `${API_PREFIX}/chats/${id}/trash`,
+  /** POST: puts a message deleted for me back in its chat; its tabs hear message:restored. */
+  messageRestore: (id: string) => `${API_PREFIX}/messages/${id}/restore`,
   /** POST ForwardMessageRequest → the new Message. */
   forward: `${API_PREFIX}/messages/forward`,
   attachmentData: (id: string) => `${API_PREFIX}/messages/${id}/attachment/data`,

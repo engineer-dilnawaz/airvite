@@ -22,7 +22,8 @@ export function PdfViewer({ name, title, size, src, download, live, onClose }: {
   title: string;
   size: number;
   src: string;
-  download: string;
+  /** Where Save gets it; none to only look at it (Deleted for me): no Save or Copy. */
+  download?: string;
   /** Set when the file is streamed from its sender rather than uploaded. */
   live?: { own: boolean; senderName: string };
   onClose: () => void;
@@ -75,15 +76,17 @@ export function PdfViewer({ name, title, size, src, download, live, onClose }: {
           </p>
         </div>
         {live && <StreamInfo name={name} own={live.own} senderName={live.senderName} look="bar" />}
-        <a
-          href={download}
-          download={name}
-          aria-label={`Save ${name}`}
-          title="Save"
-          className="flex size-10 shrink-0 items-center justify-center rounded-full text-muted hover:bg-hover hover:text-foreground"
-        >
-          <SaveIcon size={20} />
-        </a>
+        {download && (
+          <a
+            href={download}
+            download={name}
+            aria-label={`Save ${name}`}
+            title="Save"
+            className="flex size-10 shrink-0 items-center justify-center rounded-full text-muted hover:bg-hover hover:text-foreground"
+          >
+            <SaveIcon size={20} />
+          </a>
+        )}
       </header>
       <div className="min-h-0 flex-1 overflow-auto bg-field pb-[env(safe-area-inset-bottom)]">
         {!loaded ? (
