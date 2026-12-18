@@ -379,9 +379,28 @@ fun PickedGrid(
     BackHandler { if (picked != null) picked = null else onDismiss() }
     fun toggle(i: Int) { picked = picked.orEmpty().let { if (i in it) it - i else it + i } }
     fun open(i: Int) = openPicked(context, items, i, onFail = { toaster.show(it, alert = true) }, preview = onPreview) { viewing = i }
-    Box(Modifier.fillMaxSize()) {
-    Column(Modifier.fillMaxSize().background(colors.panel).clickable(enabled = false) {}) {
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    // The header's and Add more's heights: the grid runs under both, starting and ending clear of them.
+    var top by remember { mutableStateOf(0) }
+    var bottom by remember { mutableStateOf(0) }
+    Box(Modifier.fillMaxSize().clickable(enabled = false) {}) {
+        ChatWallpaper(LocalLook.current.wallpaper, Modifier.fillMaxSize())
         val p = picked
+        LazyVerticalGrid(
+            GridCells.Fixed(3), Modifier.fillMaxSize(),
+            contentPadding = with(density) { PaddingValues(start = 12.dp, end = 12.dp, top = top.toDp() + 12.dp, bottom = bottom.toDp() + 12.dp) },
+            horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            items(items.size, key = { "${items[it].uri}#$it" }) { i ->
+                PickedTile(
+                    items[i], mark = p?.contains(i),
+                    onRemove = { onRemove(setOf(i)) },
+                    onTap = { if (picked != null) toggle(i) else open(i) },
+                    onLong = { if (picked == null) picked = setOf(i) else toggle(i) },
+                )
+            }
+        }
+    Column(Modifier.fillMaxWidth().background(colors.panel).onSizeChanged { top = it.height }) {
         if (p != null) {
             Header(if (p.isEmpty()) "Select items" else "${p.size} selected") {
                 // Marked while every item is; unmarking any one clears it.
@@ -411,22 +430,8 @@ fun PickedGrid(
                 Spacer(Modifier.size(10.dp))
             }
         }
-        // The items sit on the app's darker ground, so each one, a white screenshot too, reads as its own tile.
-        LazyVerticalGrid(
-            GridCells.Fixed(3), Modifier.weight(1f).fillMaxWidth().background(colors.app),
-            contentPadding = PaddingValues(12.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            items(items.size, key = { "${items[it].uri}#$it" }) { i ->
-                PickedTile(
-                    items[i], mark = p?.contains(i),
-                    onRemove = { onRemove(setOf(i)) },
-                    onTap = { if (picked != null) toggle(i) else open(i) },
-                    onLong = { if (picked == null) picked = setOf(i) else toggle(i) },
-                )
-            }
-        }
-        Row(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp, vertical = 10.dp), horizontalArrangement = Arrangement.Center) {
+    }
+        Row(Modifier.align(Alignment.BottomCenter).fillMaxWidth().onSizeChanged { bottom = it.height }.navigationBarsPadding().padding(horizontal = 16.dp, vertical = 10.dp), horizontalArrangement = Arrangement.Center) {
             if (p == null) Text(
                 "Add more", Modifier.clip(Pill).background(colors.accentFill).clickable(onClick = onAdd).padding(horizontal = 22.dp, vertical = 11.dp),
                 fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Color.White,
@@ -437,8 +442,7 @@ fun PickedGrid(
                 fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = colors.danger.copy(alpha = if (p.isNotEmpty()) 1f else 0.4f),
             )
         }
-    }
-    viewing?.let { PickedViewer(items, it) { viewing = null } }
+        viewing?.let { PickedViewer(items, it) { viewing = null } }
     }
 }
 
