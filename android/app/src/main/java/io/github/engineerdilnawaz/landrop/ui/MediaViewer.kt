@@ -266,6 +266,8 @@ private fun VideoPlayer(item: MediaItem, current: Boolean, fullScreen: Boolean, 
     var lengthMs by remember { mutableLongStateOf((item.video ?: 0) * 1000L) }
     var playing by remember { mutableStateOf(false) }
     var started by remember { mutableStateOf(false) }
+    // Its first frame is up: the still picture goes, or the two show at once.
+    var prepared by remember { mutableStateOf(false) }
     var muted by remember { mutableStateOf(false) }
     var shown by remember { mutableStateOf(true) }
     var wakeAt by remember { mutableLongStateOf(0L) }
@@ -288,10 +290,11 @@ private fun VideoPlayer(item: MediaItem, current: Boolean, fullScreen: Boolean, 
                         runCatching { if (mp.duration > 0) lengthMs = mp.duration.toLong() }
                         // Paused on its first frame, so there's a picture, not black.
                         runCatching { seekTo(1) }
+                        prepared = true
                     }
                     setOnCompletionListener { playing = false; shown = true; at = 1f }
                     // A file it can't play stays as its still picture rather than Android's "Can't play" dialog.
-                    setOnErrorListener { _, _, _ -> playing = false; shown = true; true }
+                    setOnErrorListener { _, _, _ -> playing = false; shown = true; prepared = false; true }
                 }
             }.getOrNull()
         }
@@ -351,9 +354,13 @@ private fun VideoPlayer(item: MediaItem, current: Boolean, fullScreen: Boolean, 
         contentAlignment = Alignment.Center,
     ) {
         if (view != null) androidx.compose.ui.viewinterop.AndroidView({ view }, Modifier.fillMaxSize())
-        // The still picture over it until it first plays (and in place of it while the file isn't here).
-        if (view == null || !started) {
-            Picture(item.seed, item.ratio, shape = if (fullScreen) RectangleShape else RoundedCornerShape(4.dp), uri = item.uri)
+        // The still picture until the video's first frame is up (and in place of it while the file isn't here or won't
+        // play), at the video's own shape, where the video will be, never a different size behind or over it.
+        if (view == null || (!started && !prepared)) {
+            Picture(
+                item.seed, null, Modifier.aspectRatio(item.ratio),
+                shape = if (fullScreen) RectangleShape else RoundedCornerShape(4.dp), uri = item.uri,
+            )
         }
         SkipFeedback(skip, Modifier.matchParentSize())
         val big by animateFloatAsState(if (shown) 1f else 0f, tween(200), label = "play")
