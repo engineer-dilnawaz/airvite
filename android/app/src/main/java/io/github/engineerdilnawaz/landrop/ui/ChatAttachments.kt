@@ -101,7 +101,9 @@ sealed interface Attach {
 /** One of an album's tiles: a photo, a video (`seconds` long), or a file's card (`file` is its name). */
 data class Tile(val seed: Int, val seconds: Int? = null, val file: String? = null, val uri: String? = null,
                 /** A photo's or video's small preview from its sender, until it's here. */
-                val thumb: String? = null) {
+                val thumb: String? = null,
+                /** Streamed to this phone: where it's read from its sender while they're here. */
+                val stream: String? = null) {
     val picture get() = file == null
 }
 
@@ -318,7 +320,8 @@ private fun AlbumTile(t: Tile, modifier: Modifier, quiet: Boolean = false) {
         return
     }
     Box(modifier.clip(TileShape)) {
-        val preview = if (t.uri == null) rememberPreview(t.thumb) else null
+        // Not here: its sender's preview, or a streamed photo that came without one, read from them.
+        val preview = if (t.uri == null) rememberPreview(t.thumb) ?: t.stream?.takeIf { t.seconds == null }?.let { rememberThumbnail(it, 720) } else null
         if (preview != null) androidx.compose.foundation.Image(preview, null, Modifier.matchParentSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
         else Picture(t.seed, null, Modifier.matchParentSize(), shape = TileShape, uri = t.uri)
         t.seconds?.takeUnless { quiet }?.let {

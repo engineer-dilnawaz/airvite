@@ -106,9 +106,10 @@ fun fold(messages: List<Message>, attachOf: (Message) -> Attach?): Folded {
     // A Lounge file not here yet joins only as a photo or video it can still be fetched as (the album offers the
     // download); any other keeps its own card, with its Download, or saying it's gone.
     fun remote(m: Message) = m.attachment!!.holder != null && !m.attachment.ready
-    // A file streamed to this phone keeps its own card, to play or save from its sender.
+    // A photo or video streamed to this phone joins too, shown from its sender's preview; any other streamed file keeps
+    // its own card, to save from its sender.
     fun albumMedia(m: Message) = m.text == null && m.attachment != null && !m.attachment.removed && !m.attachment.mimeType.startsWith("audio/") &&
-        !(m.attachment.live && m.senderId != "self") &&
+        !(m.attachment.live && m.senderId != "self" && !m.attachment.mimeType.let { it.startsWith("image/") || it.startsWith("video/") }) &&
         (!remote(m) || (!m.attachment.ended && m.attachment.mimeType.let { it.startsWith("image/") || it.startsWith("video/") }))
     fun picture(m: Message) = albumMedia(m) && m.attachment!!.mimeType.let { it.startsWith("image/") || it.startsWith("video/") }
     fun joins(prev: Message, next: Message) = albumMedia(next) && next.replyTo == null && next.senderId == prev.senderId &&
@@ -150,7 +151,8 @@ fun fold(messages: List<Message>, attachOf: (Message) -> Attach?): Folded {
             val kind = attachments[m.id]
             when {
                 picture(m) -> Tile(m.id.hashCode(), (kind as? Attach.Video)?.seconds ?: if (m.attachment!!.mimeType.startsWith("video/")) m.attachment.seconds ?: 0 else null,
-                    uri = (kind as? Attach.Photo)?.uri ?: (kind as? Attach.Video)?.uri, thumb = m.attachment!!.thumb.takeIf { !m.attachment.ready })
+                    uri = (kind as? Attach.Photo)?.uri ?: (kind as? Attach.Video)?.uri, thumb = m.attachment!!.thumb.takeIf { !m.attachment.ready },
+                    stream = (kind as? Attach.File)?.stream)
                 else -> Tile(m.id.hashCode(), file = m.attachment!!.name)
             }
         }

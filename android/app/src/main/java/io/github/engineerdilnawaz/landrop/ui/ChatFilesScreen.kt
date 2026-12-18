@@ -97,12 +97,16 @@ fun ChatFilesScreen(node: Node, chatId: String, go: Go) {
     val unpaired = device?.unpaired == true
     val here = if (guestId != null) guest?.online == true else heard.containsKey(deviceId)
     val messages = stored
-    // Each file as the chat draws it; only what's on this phone counts as shared here.
-    val attachments = remember(messages) {
-        messages.filter { it.attachment?.ready == true }.mapNotNull { m -> attachOf(m, node.store::file, null, here)?.let { m.id to it } }.toMap()
+    // Each file as the chat draws it: what's on this phone, and what's streamed (your own from where you picked it,
+    // theirs from them while they're here).
+    val attachments = remember(messages, heard) {
+        messages.filter { it.attachment?.let { a -> a.ready || a.live } == true }.mapNotNull { m ->
+            attachOf(m, node.store::file, null, here, streamAt = { id -> if (m.senderId in heard) node.streamUrl(id) else null })?.let { m.id to it }
+        }.toMap()
     }
     val media = remember(messages, attachments) { mediaOf(messages, attachments) }
-    val files = remember(messages, attachments) { messages.mapNotNull { m -> (attachments[m.id] as? Attach.File)?.let { m to it } }.asReversed() }
+    val inMedia = remember(media) { media.map { it.key }.toSet() }
+    val files = remember(messages, attachments) { messages.mapNotNull { m -> (attachments[m.id] as? Attach.File)?.takeIf { m.id !in inMedia }?.let { m to it } }.asReversed() }
     val links = remember(messages) {
         messages.flatMap { m -> urlPattern.findAll(m.text.orEmpty()).map { it.value.let { u -> if (u.startsWith("www.")) "https://$u" else u } to m }.toList() }.asReversed()
     }
@@ -202,7 +206,10 @@ fun ChatFilesScreen(node: Node, chatId: String, go: Go) {
                                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                         col.forEach { item ->
                                             Box(Modifier.fillMaxWidth().aspectRatio(item.ratio.coerceIn(0.6f, 1.6f)).clip(Squircle(14.dp)).clickable { viewing = media.indexOf(item) }) {
-                                                Picture(item.seed, null, Modifier.matchParentSize(), shape = RectangleShape, uri = item.uri)
+                                                // Streamed to this phone: its sender's preview, kept here.
+                                                val preview = if (item.thumb != null && item.uri?.startsWith("http") != false) rememberPreview(item.thumb) else null
+                                                if (preview != null) androidx.compose.foundation.Image(preview, null, Modifier.matchParentSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+                                                else Picture(item.seed, null, Modifier.matchParentSize(), shape = RectangleShape, uri = item.uri)
                                                 if (item.video != null) Badge(clock(item.video), Modifier.align(Alignment.BottomStart).padding(6.dp))
                                                 else if (item.gif) Badge("GIF", Modifier.align(Alignment.TopStart).padding(6.dp))
                                             }

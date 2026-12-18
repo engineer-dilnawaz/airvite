@@ -747,6 +747,13 @@ internal fun mediaOf(messages: List<io.github.engineerdilnawaz.landrop.core.Mess
         is Attach.Photo -> listOf(MediaItem(m.id, a.seed, a.ratio, null, a.gif, from, m.createdAt, mediaName(m.createdAt, 0, if (a.gif) "gif" else "jpg"), a.uri))
         is Attach.Video -> listOf(MediaItem(m.id, a.seed, a.ratio, a.seconds, false, from, m.createdAt, mediaName(m.createdAt, 0, "mp4"), a.uri))
         is Attach.Album -> albumItems(m, a, from)
+        // Streamed to this phone: shown from its sender's preview, opened from them while they're here.
+        is Attach.File -> if (a.streamed && (a.video || isPhotoName(a.name))) listOf(
+            MediaItem(
+                m.id, m.id.hashCode(), m.attachment?.ratio ?: if (a.video) 16f / 10f else 4f / 3f, if (a.video) m.attachment?.seconds ?: 0 else null,
+                a.name.endsWith(".gif", true), from, m.createdAt, a.name, a.stream, a.thumb,
+            ),
+        ) else emptyList()
         else -> emptyList()
     }
 }
@@ -798,7 +805,7 @@ internal suspend fun saveMediaToGallery(
 internal fun albumItems(m: io.github.engineerdilnawaz.landrop.core.Message, a: Attach.Album, from: String) =
     a.tiles.filter { it.picture }.mapIndexed { i, t ->
         val video = t.seconds != null
-        MediaItem("${m.id}/$i", t.seed, if (i % 2 == 0) 4f / 3f else 3f / 4f, t.seconds, false, from, m.createdAt, mediaName(m.createdAt, i, if (video) "mp4" else "jpg"), t.uri)
+        MediaItem("${m.id}/$i", t.seed, if (i % 2 == 0) 4f / 3f else 3f / 4f, t.seconds, false, from, m.createdAt, mediaName(m.createdAt, i, if (video) "mp4" else "jpg"), t.uri ?: t.stream, t.thumb)
     }
 
 /** A camera-style file name for a sample photo or video: IMG_20261206_142530.jpg. */

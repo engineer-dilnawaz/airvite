@@ -56,4 +56,25 @@ class AlbumFoldTest {
         val f = folded(listOf(lounge("a", now - 60_000), words("w", now)))
         assertEquals(2, f.messages.size)
     }
+
+    private fun streamed(id: String, at: Long, mime: String = "image/jpeg") = Message(
+        id, "pair:s25", "s25", "S25", at, null, null, delivered = true,
+        attachment = Attachment("$id.jpg", 1_000, mime, null, "live", thumb = "data:image/jpeg;base64,AA=="),
+    )
+
+    // Photos streamed together show as one album, as photos copied over do, each tile from its sender's preview.
+    @Test
+    fun photosStreamedTogetherShowAsOneAlbum() {
+        val f = folded(listOf(streamed("a", now - 3_000), streamed("b", now - 2_000)))
+        assertEquals(1, f.messages.size)
+        val album = f.attachments["a"] as Attach.Album
+        assertTrue(album.tiles.all { it.thumb != null })
+    }
+
+    // A streamed file that's no photo or video keeps its own card, to save from its sender.
+    @Test
+    fun aStreamedDocumentKeepsItsOwnCard() {
+        val f = folded(listOf(streamed("a", now - 3_000), streamed("b", now - 2_000, mime = "application/pdf")))
+        assertEquals(2, f.messages.size)
+    }
 }
