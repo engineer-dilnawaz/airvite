@@ -697,6 +697,59 @@ class Paired(
 
     class ServedFile(val length: Long, val write: (java.io.OutputStream) -> Unit)
 
+    /**
+     * Pieces [from, to] of a file streamed to this phone, fetched from its sender and checked piece by piece; each
+     * piece's plain bytes go to `onPiece`. Throws PeerError when its sender isn't here or no longer shares it.
+     */
+    suspend fun streamPieces(messageId: String, from: Long, to: Long, onPiece: (Long, ByteArray) -> Unit) {
+        val (url, path, headers, key, size) = kotlinx.coroutines.withContext(loop) {
+            val message = store.message(messageId)
+            val a = message?.attachment?.takeIf { it.live && message.senderId != "self" } ?: throw PeerError(404, "No such file")
+            val device = store.byId(message.senderId)?.takeIf { !it.unpaired } ?: throw PeerError(410, "No longer shared")
+            val url = device.url ?: throw PeerError(503, "Not here")
+            val path = Routes.peerStream(messageId, "$from", "$to")
+            Streaming(url, path, signed(device, "GET", path, ""), keyFor(device), a.size)
+        }
+        Net.getStream(url, path, headers) { PairCrypto.openPieces(key, streamLabel(messageId), size, from, to, it, onPiece) }
+    }
+
+    private data class Streaming(val url: String, val path: String, val headers: Map<String, String>, val key: ByteArray, val size: Long)
+
+    private val keeping = mutableSetOf<String>()
+
+    /**
+     * Save a copy: a streamed file fetched whole from its sender and kept on this phone, as a copied one is, so it
+     * stays when they go. Its ring shows how far it's got.
+     */
+    fun keepStreamed(messageId: String) = scope.launch {
+        val a = store.message(messageId)?.attachment?.takeIf { it.live } ?: return@launch
+        if (!keeping.add(messageId)) return@launch
+        val part = java.io.File(store.filesDir, "$messageId.part")
+        val kept = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            runCatching {
+                val meter = Meter(a.size) { moved(messageId, it) }
+                val count = PairCrypto.pieceCount(a.size)
+                part.outputStream().buffered().use { out ->
+                    var from = 0L
+                    while (from < count) {
+                        val to = minOf(count - 1, from + STREAM_BATCH - 1)
+                        streamPieces(messageId, from, to) { _, bytes -> out.write(bytes); meter.add(bytes.size) }
+                        from = to + 1
+                    }
+                }
+                part.length() == a.size && part.renameTo(store.file(messageId))
+            }.getOrDefault(false)
+        }
+        moved(messageId, null)
+        keeping.remove(messageId)
+        if (!kept) { part.delete(); return@launch }
+        // Deleted meanwhile: not kept.
+        if (store.message(messageId)?.deleted != false) return@launch run { store.file(messageId).delete(); Unit }
+        val measured = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { measure(context, android.net.Uri.fromFile(store.file(messageId)), a.mimeType) }
+        store.makeRoom(store.message(messageId)!!)
+        store.setAttachment(messageId, a.copy(status = "ready", ratio = measured?.ratio ?: a.ratio, seconds = measured?.seconds ?: a.seconds))
+    }
+
     /** Deleted for both: only this phone's own. */
     /** New words for one of this phone's own text messages: here, and on the other device, with this phone's word for them. */
     fun edit(messageId: String, text: String) = scope.launch {
@@ -1297,6 +1350,9 @@ const val MAX_FILE_BYTES = 2L * 1024 * 1024 * 1024
 
 /** A photo or video: what gets a small preview, drawn until the file itself is here. */
 fun isMedia(mime: String) = mime.startsWith("image/") || mime.startsWith("video/")
+
+/** How many pieces are asked for at once while streaming: 2 MB. */
+const val STREAM_BATCH = 32L
 
 /** What a streamed file's pieces are sealed under: its own, so none can pass for another file's. */
 fun streamLabel(id: String) = "landrop-stream:$id"

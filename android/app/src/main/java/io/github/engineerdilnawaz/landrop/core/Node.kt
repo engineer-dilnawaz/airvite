@@ -235,6 +235,12 @@ class Node(private val context: Context, private val notify: Notifier) {
 
     private var started = false
 
+    /** Plays files streamed to this phone, on this phone alone. */
+    private val streams = StreamProxy(paired, store)
+
+    /** Where a player reads a file streamed to this phone. */
+    fun streamUrl(messageId: String): String? = streams.url(messageId)
+
     /**
      * Not while the Restore screen waits for its answer: this fresh start would show up on the Wi-Fi as a new phone and
      * take the Lounge in as unread, notifying for each message. Start fresh starts it; Restore starts the app again.
@@ -247,6 +253,7 @@ class Node(private val context: Context, private val notify: Notifier) {
         scope.launch {
             paired.loadAsks()
             _port.value = server.start()
+            runCatching { streams.start() }
             announce()
             peers.load()
             discovery.start()
