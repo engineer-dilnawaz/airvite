@@ -131,18 +131,23 @@ fun fileLengthMs(context: Context, uri: Uri): Long? = runCatching {
 
 /** The same, for one read over HTTP in ranges, as a streamed video is: its size from the first answer. */
 fun streamLengthMs(url: String): Long? = runCatching {
-    fun get(range: String): Pair<ByteArray, Long?>? {
-        val c = java.net.URL(url).openConnection() as java.net.HttpURLConnection
-        return try {
-            c.connectTimeout = 8_000; c.readTimeout = 15_000
-            c.setRequestProperty("Range", "bytes=$range")
-            if (c.responseCode != 206) null
-            else c.inputStream.use { it.readBytes() } to c.getHeaderField("Content-Range")?.substringAfterLast('/')?.toLongOrNull()
-        } finally { c.disconnect() }
-    }
-    val total = get("0-0")?.second ?: return null
-    fragmentedLengthMs(total) { from, count -> get("$from-${minOf(total - 1, from + count - 1)}")?.first }
+    val total = streamSize(url) ?: return null
+    fragmentedLengthMs(total) { from, count -> rangeOf(url, "$from-${minOf(total - 1, from + count - 1)}")?.first }
 }.getOrNull()
+
+/** How big a file read over HTTP in ranges is, as its server says. */
+fun streamSize(url: String): Long? = runCatching { rangeOf(url, "0-0")?.second }.getOrNull()
+
+/** One range of a file over HTTP: its bytes, and the whole file's size. */
+private fun rangeOf(url: String, range: String): Pair<ByteArray, Long?>? {
+    val c = java.net.URL(url).openConnection() as java.net.HttpURLConnection
+    return try {
+        c.connectTimeout = 8_000; c.readTimeout = 15_000
+        c.setRequestProperty("Range", "bytes=$range")
+        if (c.responseCode != 206) null
+        else c.inputStream.use { it.readBytes() } to c.getHeaderField("Content-Range")?.substringAfterLast('/')?.toLongOrNull()
+    } finally { c.disconnect() }
+}
 
 /**
  * A photo's or video's preview: a JPEG as sharp as fits the laptops' limit for one travelling with its message (320

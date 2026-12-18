@@ -80,6 +80,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.async
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -318,6 +320,11 @@ private fun VideoPlayer(item: MediaItem, current: Boolean, fullScreen: Boolean, 
     var shape by remember { mutableFloatStateOf(item.ratio) }
     var sized by remember { mutableStateOf(false) }
     var unknownLength by remember { mutableStateOf(false) }
+    // Where reading on in the background starts, as a share of the file; and the file's name in the cache.
+    var aheadFrom by remember { mutableFloatStateOf(0f) }
+    var streamBytes by remember { mutableLongStateOf(0L) }
+    val reader = remember { kotlinx.coroutines.sync.Mutex() }
+    val streamKey = remember(item.uri) { item.uri.orEmpty().substringAfterLast('/') }
     // Volume is the phone's own media volume, so the slider and the side buttons move the same thing.
     val audio = remember { context.getSystemService(android.content.Context.AUDIO_SERVICE) as? android.media.AudioManager }
     val maxVolume = remember { audio?.runCatching { getStreamMaxVolume(android.media.AudioManager.STREAM_MUSIC) }?.getOrNull()?.coerceAtLeast(1) ?: 1 }
@@ -331,7 +338,7 @@ private fun VideoPlayer(item: MediaItem, current: Boolean, fullScreen: Boolean, 
         item.uri?.let { uri ->
             runCatching {
                 androidx.media3.exoplayer.ExoPlayer.Builder(context)
-                    .apply { if (streamed) setMediaSourceFactory(androidx.media3.exoplayer.source.DefaultMediaSourceFactory(streamCache(context))) }
+                    .apply { if (streamed) setMediaSourceFactory(androidx.media3.exoplayer.source.DefaultMediaSourceFactory(streamCache(context, write = false))) }
                     .setLoadControl(androidx.media3.exoplayer.DefaultLoadControl.Builder().setBufferDurationsMs(60_000, 60_000, 250, 500).build())
                     .build().apply {
                         addListener(object : androidx.media3.common.Player.Listener {
@@ -351,7 +358,7 @@ private fun VideoPlayer(item: MediaItem, current: Boolean, fullScreen: Boolean, 
                             override fun onPlayerError(error: androidx.media3.common.PlaybackException) { playing = false; shown = true; waiting = false }
                         })
                         // Cached by the message it is, not the address, whose secret changes each time the app starts.
-                        setMediaItem(androidx.media3.common.MediaItem.Builder().setUri(uri).setCustomCacheKey(uri.substringAfterLast('/')).build())
+                        setMediaItem(androidx.media3.common.MediaItem.Builder().setUri(uri).setCustomCacheKey(streamKey).build())
                         prepare()
                     }
             }.getOrNull()
@@ -378,6 +385,8 @@ private fun VideoPlayer(item: MediaItem, current: Boolean, fullScreen: Boolean, 
         // moment, not the keyframe before it; the player says it's there at once, so the handle stays where let go.
         val ms = (to * lengthMs).toLong().coerceAtMost(lengthMs - END_MARGIN_MS).coerceAtLeast(0)
         player?.runCatching { seekTo(ms) }
+        // Past what's read so far: reading on in the background goes there too.
+        if (streamed && cachedReach(streamKey, streamBytes, to) <= to) aheadFrom = to
     }
     val length = (lengthMs / 1000).toInt().coerceAtLeast(1)
     fun skipBy(seconds: Int) = seek(at + seconds.toFloat() / length)
@@ -398,13 +407,41 @@ private fun VideoPlayer(item: MediaItem, current: Boolean, fullScreen: Boolean, 
             if (!scrubbing && lengthMs > 0) p.runCatching { currentPosition }.getOrNull()?.let { at = (it.toFloat() / lengthMs).coerceIn(0f, 1f) }
         }
     }
-    // How much is in, played or not: it starts reading as the video opens, so the bar fills before Play is tapped.
+    // A streamed video is read on in the background, from where it's at to its end, into the cache: its sender is on
+    // the same Wi-Fi, so it comes far faster than it plays, and from then on playing on or jumping ahead finds it here.
+    // Ends when the video is closed; starts again from wherever a jump lands past what's read.
+    LaunchedEffect(player, aheadFrom) {
+        val uri = item.uri ?: return@LaunchedEffect
+        if (!streamed || player == null) return@LaunchedEffect
+        val size = streamBytes.takeIf { it > 0 }
+            ?: kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { io.github.engineerdilnawaz.landrop.core.streamSize(uri) }
+            ?: return@LaunchedEffect
+        streamBytes = size
+        // One at a time: a jump starts a new one before the last has let go of where it was writing. From where it's
+        // at to the end, then from the start, filling what a jump skipped (what's here already is passed over).
+        reader.withLock {
+            for (from in listOf(aheadFrom, 0f).distinct()) {
+                val spec = androidx.media3.datasource.DataSpec.Builder().setUri(uri).setKey(streamKey).setPosition((from * size).toLong())
+                    // Kept in pieces as it comes, so each is here (and on the bar) at once, not only when the whole file is.
+                    .setFlags(androidx.media3.datasource.DataSpec.FLAG_ALLOW_CACHE_FRAGMENTATION).build()
+                val writer = androidx.media3.datasource.cache.CacheWriter(streamCache(context, write = true).createDataSource(), spec, null, null)
+                val done: Boolean = kotlinx.coroutines.coroutineScope {
+                    val reading = async(kotlinx.coroutines.Dispatchers.IO) { runCatching { writer.cache() }.isSuccess }
+                    try { reading.await() } finally { writer.cancel() }
+                }
+                // Its sender gone, say: no point reading on from elsewhere.
+                if (!done) break
+            }
+        }
+    }
+    // How much is in, played or not: it starts reading as the video opens, so the bar fills before Play is tapped,
+    // and on to as far as is here unbroken from where it's at.
     LaunchedEffect(player) {
         val p = player ?: return@LaunchedEffect
         while (true) {
             if (streamed && lengthMs > 0) loaded = maxOf(
                 (p.runCatching { bufferedPosition }.getOrDefault(0L).toFloat() / lengthMs).coerceIn(0f, 1f),
-                cachedShare(item.uri.orEmpty().substringAfterLast('/')),
+                cachedReach(streamKey, streamBytes, at),
             )
             volume = deviceVolume()
             delay(POLL_MS)
@@ -745,7 +782,7 @@ private object StreamCache {
         cache ?: run {
             val dir = java.io.File(context.cacheDir, "streamed").also { it.deleteRecursively() }
             androidx.media3.datasource.cache.SimpleCache(
-                dir, androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor(STREAM_CACHE_BYTES),
+                dir, androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor(cacheRoom(context)),
                 androidx.media3.database.StandaloneDatabaseProvider(context),
             )
         }.also { cache = it }
@@ -755,18 +792,38 @@ private object StreamCache {
 }
 
 private const val STREAM_CACHE_BYTES = 1024L * 1024 * 1024
+private const val STREAM_CACHE_PIECE = 2L * 1024 * 1024
 
-/** Reads through the cache, fetching from the stream only what it hasn't got. */
-private fun streamCache(context: android.content.Context) = androidx.media3.datasource.cache.CacheDataSource.Factory()
+/**
+ * As much as the cache keeps: up to 1 GB, but no more than Android allows this app's cache on this phone, as past that
+ * it empties the folder whenever space runs short, and what's been read would go from under the player.
+ */
+private fun cacheRoom(context: android.content.Context): Long = runCatching {
+    val storage = context.getSystemService(android.os.storage.StorageManager::class.java)
+    minOf(STREAM_CACHE_BYTES, storage.getCacheQuotaBytes(storage.getUuidForPath(context.cacheDir)))
+}.getOrNull()?.takeIf { it > 0 } ?: STREAM_CACHE_BYTES
+
+/**
+ * Reads through the cache, fetching from the stream what it hasn't got. Only the reading on in the background
+ * (`write`) keeps what it fetches: the player only reads, as a player that kept its own would hold the rest of the
+ * file to itself while it's open and the reading on would wait on it.
+ */
+private fun streamCache(context: android.content.Context, write: Boolean) = androidx.media3.datasource.cache.CacheDataSource.Factory()
     .setCache(StreamCache.of(context))
     .setUpstreamDataSourceFactory(androidx.media3.datasource.DefaultHttpDataSource.Factory())
+    .setCacheWriteDataSinkFactory(if (write) androidx.media3.datasource.cache.CacheDataSink.Factory().setCache(StreamCache.of(context)).setFragmentSize(STREAM_CACHE_PIECE) else null)
 
-/** How much of a streamed file, from its start, is already here: the seek bar shows it loaded. */
-private fun cachedShare(key: String): Float = runCatching {
-    val cache = StreamCache.peek() ?: return 0f
-    val size = androidx.media3.datasource.cache.ContentMetadata.getContentLength(cache.getContentMetadata(key))
-    if (size <= 0) 0f else (cache.getCachedLength(key, 0, size).coerceAtLeast(0).toFloat() / size).coerceIn(0f, 1f)
-}.getOrDefault(0f)
+/**
+ * How far a streamed file is here unbroken from `from` (a share of it), as a share of it: the seek bar shows it
+ * loaded up to there. `from` itself when nothing is, there.
+ */
+private fun cachedReach(key: String, size: Long, from: Float): Float = runCatching {
+    val cache = StreamCache.peek() ?: return from
+    if (size <= 0) return from
+    val at = (from.coerceIn(0f, 1f) * size).toLong().coerceAtMost(size - 1)
+    val run = cache.getCachedLength(key, at, size - at)
+    if (run <= 0) from else ((at + run).toFloat() / size).coerceIn(0f, 1f)
+}.getOrDefault(from)
 
 /** One album item, square in the grid; a pick mark while picking, shrinking a touch when picked. */
 @Composable
