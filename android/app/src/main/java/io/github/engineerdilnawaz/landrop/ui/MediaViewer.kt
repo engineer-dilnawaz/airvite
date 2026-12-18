@@ -212,6 +212,9 @@ fun MediaViewer(
     }
 }
 
+/** How far short of a video's end a jump to (or past) its end lands. */
+private const val END_MARGIN_MS = 400L
+
 private val THUMB = 46.dp
 private val THUMB_ON = 58.dp
 
@@ -290,6 +293,8 @@ private fun VideoPlayer(item: MediaItem, current: Boolean, fullScreen: Boolean, 
     var loaded by remember { mutableFloatStateOf(if (streamed) 0f else 1f) }
     var waiting by remember { mutableStateOf(false) }
     var goingTo by remember { mutableStateOf<Float?>(null) }
+    // It played to the end: the player won't move from there by itself, so playing again goes to where the bar is.
+    var ended by remember { mutableStateOf(false) }
     var sound by remember { mutableStateOf<android.media.MediaPlayer?>(null) }
     // Volume is the phone's own media volume, so the slider and the side buttons move the same thing.
     val audio = remember { context.getSystemService(android.content.Context.AUDIO_SERVICE) as? android.media.AudioManager }
@@ -315,11 +320,12 @@ private fun VideoPlayer(item: MediaItem, current: Boolean, fullScreen: Boolean, 
                             }
                         }
                         mp.setOnSeekCompleteListener { goingTo = null }
-                        // Paused on its first frame, so there's a picture, not black.
-                        runCatching { seekTo(1) }
+                        // Paused where it was (its first frame the first time), so there's a picture, not black; the player
+                        // loads again when its surface does, and that mustn't send it back to the start.
+                        runCatching { seekTo((at * lengthMs).toLong().coerceIn(1L, (lengthMs - END_MARGIN_MS).coerceAtLeast(1L)).toInt()) }
                         prepared = true
                     }
-                    setOnCompletionListener { playing = false; shown = true; at = 1f }
+                    setOnCompletionListener { playing = false; shown = true; at = 1f; ended = true }
                     // A file it can't play stays as its still picture rather than Android's "Can't play" dialog.
                     setOnErrorListener { _, _, _ -> playing = false; shown = true; prepared = false; waiting = false; goingTo = null; true }
                 }
@@ -329,11 +335,21 @@ private fun VideoPlayer(item: MediaItem, current: Boolean, fullScreen: Boolean, 
     DisposableEffect(view) { onDispose { sound = null; view?.runCatching { stopPlayback() } } }
     fun wake() { shown = true; wakeAt = System.nanoTime() }
     fun toggle() { playing = !playing; wake() }
+    // The player's last read position (ms) and when it was read: the bar glides on from it between reads. A jump
+    // moves it at once, or the bar would slide back to where the player was until the next read.
+    val clockAt = remember { longArrayOf(0L, 0L) }
     fun seek(f: Float) {
         val to = f.coerceIn(0f, 1f)
         at = to
         if (streamed) goingTo = to
-        view?.runCatching { seekTo((to * lengthMs).toInt()) }
+        // Never at or past its very end: asked for that, the player starts again from the top. Just short of it, the
+        // last moment plays and it ends as usual.
+        val ms = (to * lengthMs).toLong().coerceAtMost(lengthMs - END_MARGIN_MS).coerceAtLeast(0)
+        // To that very moment: the view's own seek goes back to the nearest keyframe, which in a video with few of
+        // them is its start.
+        val exact = sound?.runCatching { seekTo(ms, android.media.MediaPlayer.SEEK_CLOSEST) }?.isSuccess == true
+        if (!exact) view?.runCatching { seekTo(ms.toInt()) }
+        clockAt[0] = (to * lengthMs).toLong(); clockAt[1] = System.nanoTime() / 1_000_000
     }
     val length = (lengthMs / 1000).toInt().coerceAtLeast(1)
     fun skipBy(seconds: Int) = seek(at + seconds.toFloat() / length)
@@ -341,23 +357,26 @@ private fun VideoPlayer(item: MediaItem, current: Boolean, fullScreen: Boolean, 
     LaunchedEffect(playing) {
         val v = view ?: return@LaunchedEffect
         if (!playing) { v.runCatching { pause() }; return@LaunchedEffect }
-        if (at >= 0.999f) seek(0f)
+        if (at >= 0.999f) seek(0f) else if (ended) seek(at)
+        ended = false
         if (v.runCatching { start() }.isFailure) { playing = false; return@LaunchedEffect }
         started = true
         // The real time is read four times a second; in between the bar moves on by the clock, so it glides.
-        var read = 0f
-        var readAt = 0L
+        clockAt[0] = v.runCatching { currentPosition.toLong() }.getOrNull() ?: clockAt[0]
+        clockAt[1] = System.nanoTime() / 1_000_000
         while (playing) {
-            val now = androidx.compose.runtime.withFrameMillis { it }
-            if (now - readAt >= POLL_MS) {
-                readAt = now
-                read = v.runCatching { currentPosition.toFloat() }.getOrNull() ?: read
+            androidx.compose.runtime.withFrameMillis { }
+            val now = System.nanoTime() / 1_000_000
+            if (now - clockAt[1] >= POLL_MS) {
+                clockAt[0] = v.runCatching { currentPosition.toLong() }.getOrNull() ?: clockAt[0]
+                clockAt[1] = now
                 volume = deviceVolume()
             }
+            val read = clockAt[0].toFloat()
             // While a jump is on its way the handle stays where it was let go; the player's old place would pull it back.
             val there = goingTo
             if (there != null && lengthMs > 0 && abs(read / lengthMs - there) < 0.01f) goingTo = null
-            if (!scrubbing && goingTo == null && lengthMs > 0 && !waiting) at = ((read + (now - readAt)) / lengthMs).coerceIn(0f, 1f)
+            if (!scrubbing && goingTo == null && lengthMs > 0 && !waiting) at = ((read + (now - clockAt[1])) / lengthMs).coerceIn(0f, 1f)
         }
     }
     LaunchedEffect(muted, sound) { sound?.runCatching { if (muted) setVolume(0f, 0f) else setVolume(1f, 1f) } }
@@ -415,7 +434,7 @@ private fun VideoPlayer(item: MediaItem, current: Boolean, fullScreen: Boolean, 
                     TimeLabel(clock((at * length).toInt()))
                     // Grey behind the handle: how much has loaded (all of it, for a file that's here).
                     SeekBar(
-                        at, if (view != null) loaded else 0f, Modifier.weight(1f).padding(horizontal = 10.dp),
+                        at, if (view != null) loaded else 0f, Modifier.weight(1f).padding(horizontal = 10.dp), label = { f -> clock((f * length).toInt()) },
                         onScrub = { f -> scrubbing = true; wake(); seek(f) }, onSeek = { f -> seek(f); scrubbing = false },
                     )
                     TimeLabel(clock(length))
@@ -443,7 +462,8 @@ private fun VideoPlayer(item: MediaItem, current: Boolean, fullScreen: Boolean, 
 
 @Composable
 private fun TimeLabel(text: String) {
-    Text(text, fontSize = 12.sp, fontWeight = FontWeight.Medium, color = Color.White, maxLines = 1)
+    // Figures all one width, so the time doesn't shuffle as it counts.
+    Text(text, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = Color.White, maxLines = 1, style = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum"))
 }
 
 /**
@@ -488,19 +508,22 @@ private fun PlayerButton(icon: ImageVector, label: String, onClick: () -> Unit) 
 }
 
 /**
- * A slim bar: the played part in the accent, what has loaded behind it in soft white, and a small handle that grows
- * (with the track) while held. Taps jump, drags scrub; `onSeek` always follows once the finger lifts or is taken away.
+ * A rounded bar: the played part in the accent, what has loaded behind it in soft white, and a white handle. Held, the
+ * bar thickens, the handle grows, and `label` (the time there, for a video) floats above it in a small pill. Taps
+ * jump, drags scrub; `onSeek` always follows once the finger lifts or is taken away.
  */
 @Composable
-private fun SeekBar(value: Float, loaded: Float, modifier: Modifier = Modifier, onScrub: (Float) -> Unit, onSeek: (Float) -> Unit) {
+private fun SeekBar(value: Float, loaded: Float, modifier: Modifier = Modifier, label: ((Float) -> String)? = null, onScrub: (Float) -> Unit, onSeek: (Float) -> Unit) {
     var width by remember { mutableFloatStateOf(1f) }
     var held by remember { mutableStateOf(false) }
-    val thumb by animateFloatAsState(if (held) 16f else 10f, spring(0.7f, 600f), label = "thumb")
-    val track by animateFloatAsState(if (held) 5f else 3f, label = "track")
+    val thumb by animateFloatAsState(if (held) 20f else 14f, spring(0.7f, 600f), label = "thumb")
+    val track by animateFloatAsState(if (held) 8f else 5f, spring(0.8f, 600f), label = "track")
+    val shownLoaded by animateFloatAsState(loaded.coerceIn(0f, 1f), tween(300), label = "loaded")
     val accent = colors.accentFill
     val density = LocalDensity.current
+    val at = value.coerceIn(0f, 1f)
     Box(
-        modifier.height(28.dp)
+        modifier.height(32.dp)
             .onSizeChanged { width = it.width.toFloat().coerceAtLeast(1f) }
             .pointerInput(Unit) {
                 detectTapGestures(onPress = {
@@ -519,13 +542,34 @@ private fun SeekBar(value: Float, loaded: Float, modifier: Modifier = Modifier, 
             },
         contentAlignment = Alignment.CenterStart,
     ) {
-        Box(Modifier.fillMaxWidth().height(track.dp).clip(Pill).background(Color.White.copy(alpha = 0.25f))) {
-            Box(Modifier.fillMaxWidth(loaded.coerceIn(0f, 1f)).height(track.dp).background(Color.White.copy(alpha = 0.4f)))
-            Box(Modifier.fillMaxWidth(value.coerceIn(0f, 1f)).height(track.dp).clip(Pill).background(accent))
+        Box(Modifier.fillMaxWidth().height(track.dp).clip(Pill).background(Color.White.copy(alpha = 0.22f))) {
+            Box(Modifier.fillMaxWidth(shownLoaded).fillMaxHeight().clip(Pill).background(accent.copy(alpha = 0.4f)))
+            Box(Modifier.fillMaxWidth(at).fillMaxHeight().clip(Pill).background(accent))
         }
         Box(
-            Modifier.graphicsLayer { translationX = value.coerceIn(0f, 1f) * width - with(density) { thumb.dp.toPx() } / 2 }.size(thumb.dp).clip(CircleShape).background(Color.White),
-        )
+            Modifier.graphicsLayer { translationX = at * width - with(density) { thumb.dp.toPx() } / 2 }.size(thumb.dp).clip(CircleShape).background(Color.White),
+            contentAlignment = Alignment.Center,
+        ) { Box(Modifier.size((thumb * 0.36f).dp).clip(CircleShape).background(accent)) }
+        // The time under the finger, above the handle, while it's held.
+        if (label != null) {
+            val tip by animateFloatAsState(if (held) 1f else 0f, tween(150), label = "tip")
+            if (tip > 0.01f) {
+                var tipWidth by remember { mutableFloatStateOf(0f) }
+                Text(
+                    label(at),
+                    Modifier
+                        .onSizeChanged { tipWidth = it.width.toFloat() }
+                        .graphicsLayer {
+                            alpha = tip
+                            translationX = (at * width - tipWidth / 2).coerceIn(0f, (width - tipWidth).coerceAtLeast(0f))
+                            translationY = -with(density) { 30.dp.toPx() } * tip
+                        }
+                        .clip(Pill).background(Color.Black.copy(alpha = 0.75f)).padding(horizontal = 10.dp, vertical = 4.dp),
+                    fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Color.White, maxLines = 1,
+                    style = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum"),
+                )
+            }
+        }
     }
 }
 
