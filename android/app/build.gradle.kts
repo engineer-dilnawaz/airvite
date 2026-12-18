@@ -14,6 +14,11 @@ android {
 
     defaultConfig {
         applicationId = "io.github.engineerdilnawaz.landrop"
+        // -PtestApp=true: "LANDrop Test", a separate app beside the installed LANDrop (whose data it never touches),
+        // for trying a branch on a phone that can't be cabled to this computer.
+        val testApp = findProperty("testApp") == "true"
+        if (testApp) applicationIdSuffix = ".test"
+        manifestPlaceholders["appLabel"] = if (testApp) "LANDrop Test" else "LANDrop"
         minSdk = 29
         targetSdk = 36
         versionCode = (findProperty("versionCode") as String?)?.toInt() ?: 1
