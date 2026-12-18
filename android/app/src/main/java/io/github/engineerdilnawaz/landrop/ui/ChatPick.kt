@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -30,8 +29,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -53,7 +50,9 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.animation.core.tween
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
@@ -154,13 +153,10 @@ internal fun describeFile(context: Context, uri: Uri): Picked? = runCatching {
     Picked(uri.toString(), name, size, mime, measured.ratio ?: 4f / 3f, measured.seconds ?: 0)
 }.getOrNull()
 
-/** How many cards a long tray shows before View all. */
-private const val TRAY_SHOWN = 3
-
 /**
- * What's picked, inside the composer above the words, as the laptop's tray: how many and how big, Clear all, and one small card each that
- * scrolls sideways, each with its own ✕. A long one shows its first few, then View all, where more are added and some removed; the row
- * sits at its end so View all is in reach at once.
+ * What's picked, inside the composer above the words, as the laptop's tray: how many and how big, Clear all, and one small card each,
+ * each with its own ✕. A long one shows as many as fit, then View all, where more are added and some removed. Where files can stream, a
+ * sideways swipe across the tray picks Copy or Stream.
  */
 @Composable
 fun PickedTray(
@@ -169,12 +165,7 @@ fun PickedTray(
     /** Where files can stream: whether these go streamed, and the choice changing it. */
     streaming: Pair<Boolean, (Boolean) -> Unit>? = null,
 ) {
-    val shown = if (items.size > TRAY_SHOWN + 1) items.take(TRAY_SHOWN) else items
-    val row = rememberLazyListState()
-    // Every card, and View all when there is one.
-    val cards = shown.size + (if (shown.size < items.size) 1 else 0)
-    LaunchedEffect(items.size) { row.animateScrollToItem(cards - 1) }
-    Column(Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 2.dp)) {
+    Column(Modifier.fillMaxWidth().then(streaming?.let { Modifier.swipeToChoose(it.second) } ?: Modifier).padding(top = 12.dp, bottom = 2.dp)) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(
                 "${items.size} ${if (items.size == 1) "item" else "items"} · ${bytes(items.sumOf { it.size })}",
@@ -191,14 +182,15 @@ fun PickedTray(
             SendWayRow(items, on, choose)
         }
         Spacer(Modifier.size(8.dp))
-        LazyRow(state = row, contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            itemsIndexed(shown, key = { i, p -> "${p.uri}#$i" }) { i, p ->
-                PickedCard(p, onOpen = { onOpen(i) }) { onRemove(i) }
-            }
-            // The next one shows through, darkened under how many more there are.
-            if (shown.size < items.size) item(key = "all") {
+        // As many cards as fit across, the last one View all when there are more: nothing to scroll, so a swipe here
+        // is free to flip Copy / Stream.
+        androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
+            val fit = ((maxWidth + 8.dp) / 84.dp).toInt().coerceAtLeast(2)
+            val shown = if (items.size > fit) items.take(fit - 1) else items
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                shown.forEachIndexed { i, p -> PickedCard(p, onOpen = { onOpen(i) }) { onRemove(i) } }
                 // The next one shows through, darkened under how many more there are and View all, all inside the card.
-                Box(Modifier.size(76.dp).clip(Squircle(14.dp)).clickable(onClickLabel = "View all", onClick = onViewAll)) {
+                if (shown.size < items.size) Box(Modifier.size(76.dp).clip(Squircle(14.dp)).clickable(onClickLabel = "View all", onClick = onViewAll)) {
                     PickedFace(items[shown.size], Modifier.matchParentSize())
                     Column(Modifier.matchParentSize().background(Color.Black.copy(alpha = 0.7f)), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
                         Text("+${items.size - shown.size}", fontSize = 18.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
@@ -210,20 +202,45 @@ fun PickedTray(
     }
 }
 
+/** A sideways swipe anywhere on it picks Copy / Stream: right to Stream, left to Copy. */
+@Composable
+private fun Modifier.swipeToChoose(choose: (Boolean) -> Unit): Modifier {
+    val reach = with(androidx.compose.ui.platform.LocalDensity.current) { 32.dp.toPx() }
+    val currentChoose by androidx.compose.runtime.rememberUpdatedState(choose)
+    // Watched before what's inside (a grid that scrolls, tiles that tap) sees the touch: a mostly sideways one flips the
+    // choice and is kept from them; any other is left alone.
+    return pointerInput(Unit) {
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false, pass = androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+            var dx = 0f
+            var dy = 0f
+            while (true) {
+                val event = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                if (!change.pressed) break
+                val step = change.positionChange()
+                dx += step.x
+                dy += step.y
+                if (kotlin.math.abs(dy) > reach) break
+                if (kotlin.math.abs(dx) > reach && kotlin.math.abs(dx) > 2 * kotlin.math.abs(dy)) {
+                    currentChoose(dx > 0)
+                    // The rest of this touch is the swipe's.
+                    while (true) {
+                        val rest = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+                        rest.changes.forEach { it.consume() }
+                        if (rest.changes.none { it.pressed }) break
+                    }
+                    break
+                }
+            }
+        }
+    }
+}
+
 /** Copy or Stream for everything picked, with one line saying what that means. */
 @Composable
 private fun SendWayRow(items: List<Picked>, on: Boolean, choose: (Boolean) -> Unit) {
-    val reach = with(androidx.compose.ui.platform.LocalDensity.current) { 24.dp.toPx() }
-    val currentChoose by androidx.compose.runtime.rememberUpdatedState(choose)
-    // A swipe across the row flips it too: right to Stream, left to Copy.
-    val swipe = Modifier.pointerInput(Unit) {
-        var moved = 0f
-        detectHorizontalDragGestures(onDragStart = { moved = 0f }) { change, dx ->
-            moved += dx
-            if (kotlin.math.abs(moved) > reach) { change.consume(); currentChoose(moved > 0); moved = 0f }
-        }
-    }
-    Row(Modifier.fillMaxWidth().then(swipe).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
         SendWay(on, choose)
         Spacer(Modifier.size(10.dp))
         // One line, the same height either way, so the composer never jumps.
@@ -383,7 +400,7 @@ fun PickedGrid(
     // The header's and Add more's heights: the grid runs under both, starting and ending clear of them.
     var top by remember { mutableStateOf(0) }
     var bottom by remember { mutableStateOf(0) }
-    Box(Modifier.fillMaxSize().clickable(enabled = false) {}) {
+    Box(Modifier.fillMaxSize().clickable(enabled = false) {}.then(if (streaming != null && picked == null) Modifier.swipeToChoose(streaming.second) else Modifier)) {
         ChatWallpaper(LocalLook.current.wallpaper, Modifier.fillMaxSize())
         val p = picked
         LazyVerticalGrid(
@@ -391,6 +408,10 @@ fun PickedGrid(
             contentPadding = with(density) { PaddingValues(start = 12.dp, end = 12.dp, top = top.toDp() + 12.dp, bottom = bottom.toDp() + 12.dp) },
             horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
+            // Copy / Stream on the wallpaper, above the items; only the header is white.
+            if (p == null && streaming != null) item(key = "way", span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) {
+                Box(Modifier.padding(bottom = 4.dp)) { SendWayRow(items, streaming.first, streaming.second) }
+            }
             items(items.size, key = { "${items[it].uri}#$it" }) { i ->
                 PickedTile(
                     items[i], mark = p?.contains(i),
@@ -400,7 +421,7 @@ fun PickedGrid(
                 )
             }
         }
-    Column(Modifier.fillMaxWidth().background(colors.panel).onSizeChanged { top = it.height }) {
+    Column(Modifier.fillMaxWidth().onSizeChanged { top = it.height }) {
         if (p != null) {
             Header(if (p.isEmpty()) "Select items" else "${p.size} selected") {
                 // Marked while every item is; unmarking any one clears it.
@@ -424,10 +445,6 @@ fun PickedGrid(
                     "Select", Modifier.clip(Pill).clickable { picked = emptySet() }.padding(horizontal = 12.dp, vertical = 8.dp),
                     fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = colors.foreground,
                 )
-            }
-            streaming?.let { (on, choose) ->
-                SendWayRow(items, on, choose)
-                Spacer(Modifier.size(10.dp))
             }
         }
     }
