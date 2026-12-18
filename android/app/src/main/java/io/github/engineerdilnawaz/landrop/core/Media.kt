@@ -30,7 +30,8 @@ fun measure(context: Context, uri: Uri, mime: String): Measured = runCatching {
         mime.startsWith("video/") || mime.startsWith("audio/") -> MediaMetadataRetriever().run {
             try {
                 setDataSource(context, uri)
-                val seconds = ((extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L) / 1000).toInt()
+                val seconds = ((extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()?.takeIf { it > 0 }
+                    ?: if (mime.startsWith("video/")) fileLengthMs(context, uri) ?: 0L else 0L) / 1000).toInt()
                 val w = extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toFloatOrNull()
                 val h = extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toFloatOrNull()
                 val turned = extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)?.toIntOrNull()?.let { it % 180 != 0 } == true
@@ -40,6 +41,108 @@ fun measure(context: Context, uri: Uri, mime: String): Measured = runCatching {
         else -> null
     }
 }.getOrNull() ?: Measured(null, null)
+
+/**
+ * A fragmented MP4's length in ms. Screen recorders and web downloads write these in short pieces with no length up
+ * front, so neither Android nor the player can say how long they are; but most end with an index of their pieces
+ * (mfra), each track's latest piece's start time in that track's own timescale, which its header (moov) gives. The
+ * last piece's own length is taken as the average gap between pieces. `read(from, count)` reads bytes of the file;
+ * null when it isn't one of these, or has no index.
+ */
+fun fragmentedLengthMs(size: Long, read: (Long, Int) -> ByteArray?): Long? = runCatching {
+    fun int(b: ByteArray, at: Int) = java.nio.ByteBuffer.wrap(b, at, 4).int.toLong() and 0xFFFFFFFFL
+    fun long(b: ByteArray, at: Int) = java.nio.ByteBuffer.wrap(b, at, 8).long
+    fun type(b: ByteArray, at: Int) = String(b, at + 4, 4, Charsets.ISO_8859_1)
+    /** The boxes directly inside b[from, to): type, where its body starts, where it ends. */
+    fun boxes(b: ByteArray, from: Int, to: Int) = sequence {
+        var i = from
+        while (i + 8 <= to) {
+            val n = int(b, i).toInt()
+            if (n < 8 || i + n > to) break
+            yield(Triple(type(b, i), i + 8, i + n))
+            i += n
+        }
+    }
+    if (size < 32) return null
+    val tail = read(size - 16, 16) ?: return null
+    if (type(tail, 0) != "mfro") return null
+    val indexSize = int(tail, 12)
+    if (indexSize !in 16..MAX_MP4_INDEX_BYTES || indexSize > size) return null
+    val index = read(size - indexSize, indexSize.toInt()) ?: return null
+    if (type(index, 0) != "mfra") return null
+    // Each track's timescale, by its id, from the header near the start: found box by box.
+    var at = 0L
+    var moov: ByteArray? = null
+    while (moov == null) {
+        if (at + 8 > size) return null
+        val h = read(at, 8) ?: return null
+        val n = int(h, 0)
+        if (n < 8) return null
+        if (type(h, 0) == "moov") moov = if (n > MAX_MP4_INDEX_BYTES) return null else read(at, n.toInt()) ?: return null
+        at += n
+    }
+    val scales = HashMap<Long, Long>()
+    for ((t, body, end) in boxes(moov, 8, moov.size)) {
+        if (t != "trak") continue
+        var id: Long? = null
+        var scale: Long? = null
+        for ((tt, b, e) in boxes(moov, body, end)) {
+            if (tt == "tkhd") id = int(moov, b + if (moov[b].toInt() == 1) 20 else 12)
+            if (tt == "mdia") for ((m, mb, _) in boxes(moov, b, e)) if (m == "mdhd") scale = int(moov, mb + if (moov[mb].toInt() == 1) 20 else 12)
+        }
+        if (id != null && scale != null && scale > 0) scales[id] = scale
+    }
+    var best: Long? = null
+    for ((t, body, end) in boxes(index, 8, index.size)) {
+        if (t != "tfra") continue
+        val wide = index[body].toInt() == 1
+        val scale = scales[int(index, body + 4)] ?: continue
+        val sizes = int(index, body + 8).toInt()
+        val count = int(index, body + 12)
+        if (count < 1) continue
+        val entry = (if (wide) 16 else 8) + (sizes shr 4 and 3) + 1 + (sizes shr 2 and 3) + 1 + (sizes and 3) + 1
+        fun time(i: Long): Long { val at = body + 16 + (i * entry).toInt(); return if (wide) long(index, at) else int(index, at) }
+        if (body + 16 + count * entry > end) continue
+        val first = time(0)
+        val last = time(count - 1)
+        val gap = if (count > 1) (last - first) / (count - 1) else 0
+        val ms = (last + gap) * 1000 / scale
+        if (ms > (best ?: 0)) best = ms
+    }
+    best
+}.getOrNull()
+
+/** The biggest header or index of pieces read to find a fragmented MP4's length. */
+private const val MAX_MP4_INDEX_BYTES = 8L * 1024 * 1024
+
+/** A video file's length, when only its index of pieces says it (see fragmentedLengthMs). */
+fun fileLengthMs(context: Context, uri: Uri): Long? = runCatching {
+    context.contentResolver.openFileDescriptor(uri, "r")?.use { fd ->
+        java.io.FileInputStream(fd.fileDescriptor).channel.use { ch ->
+            fragmentedLengthMs(ch.size()) { from, count ->
+                val buf = java.nio.ByteBuffer.allocate(count)
+                var at = from
+                while (buf.hasRemaining()) { val n = ch.read(buf, at); if (n <= 0) break; at += n }
+                buf.array().takeIf { !buf.hasRemaining() }
+            }
+        }
+    }
+}.getOrNull()
+
+/** The same, for one read over HTTP in ranges, as a streamed video is: its size from the first answer. */
+fun streamLengthMs(url: String): Long? = runCatching {
+    fun get(range: String): Pair<ByteArray, Long?>? {
+        val c = java.net.URL(url).openConnection() as java.net.HttpURLConnection
+        return try {
+            c.connectTimeout = 8_000; c.readTimeout = 15_000
+            c.setRequestProperty("Range", "bytes=$range")
+            if (c.responseCode != 206) null
+            else c.inputStream.use { it.readBytes() } to c.getHeaderField("Content-Range")?.substringAfterLast('/')?.toLongOrNull()
+        } finally { c.disconnect() }
+    }
+    val total = get("0-0")?.second ?: return null
+    fragmentedLengthMs(total) { from, count -> get("$from-${minOf(total - 1, from + count - 1)}")?.first }
+}.getOrNull()
 
 /**
  * A photo's or video's preview: a JPEG as sharp as fits the laptops' limit for one travelling with its message (320

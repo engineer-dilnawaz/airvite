@@ -317,6 +317,7 @@ private fun VideoPlayer(item: MediaItem, current: Boolean, fullScreen: Boolean, 
     // Its shape, once the player knows it.
     var shape by remember { mutableFloatStateOf(item.ratio) }
     var sized by remember { mutableStateOf(false) }
+    var unknownLength by remember { mutableStateOf(false) }
     // Volume is the phone's own media volume, so the slider and the side buttons move the same thing.
     val audio = remember { context.getSystemService(android.content.Context.AUDIO_SERVICE) as? android.media.AudioManager }
     val maxVolume = remember { audio?.runCatching { getStreamMaxVolume(android.media.AudioManager.STREAM_MUSIC) }?.getOrNull()?.coerceAtLeast(1) ?: 1 }
@@ -337,7 +338,7 @@ private fun VideoPlayer(item: MediaItem, current: Boolean, fullScreen: Boolean, 
                             override fun onPlaybackStateChanged(state: Int) {
                                 waiting = state == androidx.media3.common.Player.STATE_BUFFERING
                                 if (state == androidx.media3.common.Player.STATE_READY) {
-                                    runCatching { if (duration > 0) lengthMs = duration }
+                                    runCatching { if (duration > 0) lengthMs = duration else if (lengthMs <= 0) unknownLength = true }
                                     prepared = true
                                 }
                                 if (state == androidx.media3.common.Player.STATE_ENDED) { playing = false; shown = true; at = 1f; ended = true }
@@ -357,6 +358,17 @@ private fun VideoPlayer(item: MediaItem, current: Boolean, fullScreen: Boolean, 
         }
     }
     DisposableEffect(player) { onDispose { player?.runCatching { release() } } }
+    // A video that doesn't say how long it is (a fragmented MP4, as screen recorders and web downloads write): worked
+    // out from its index of pieces, read from where it plays.
+    LaunchedEffect(unknownLength) {
+        val uri = item.uri ?: return@LaunchedEffect
+        if (!unknownLength) return@LaunchedEffect
+        val ms = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            if (streamed) io.github.engineerdilnawaz.landrop.core.streamLengthMs(uri)
+            else io.github.engineerdilnawaz.landrop.core.fileLengthMs(context, android.net.Uri.parse(uri))
+        }
+        if (ms != null && ms > 0) lengthMs = ms
+    }
     fun wake() { shown = true; wakeAt = System.nanoTime() }
     fun toggle() { playing = !playing; wake() }
     fun seek(f: Float) {
