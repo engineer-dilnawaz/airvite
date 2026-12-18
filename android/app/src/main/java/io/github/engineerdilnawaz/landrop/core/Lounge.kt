@@ -198,14 +198,14 @@ class Lounge(
     private val moved: (String, Float?) -> Unit,
 ) {
     /** Says `text` in the Lounge: it's kept here, then handed to every LANDrop heard on this Wi-Fi. */
-    fun say(text: String, replyToId: String? = null) = scope.launch {
+    fun say(text: String, replyToId: String? = null, at: Long = System.currentTimeMillis()) = scope.launch {
         val words = text.trim().take(MAX_TEXT_LENGTH)
         if (words.isEmpty()) return@launch
         val original = replyToId?.let(store::message)?.takeIf { it.chatId == LOUNGE_CHAT_ID }
         val replyTo = original?.let { ReplyTo(it.id, it.senderId, whoWrote(it), it.text.orEmpty().take(200)) }
         val message = Message(
             id = UUID.randomUUID().toString(), chatId = LOUNGE_CHAT_ID, senderId = "self", senderName = selfName(),
-            createdAt = System.currentTimeMillis(), text = words, replyTo = replyTo, delivered = true,
+            createdAt = at, text = words, replyTo = replyTo, delivered = true,
         )
         store.addMessage(message)
         // This phone's own long-term id travels with it, signed by its key, so the others can tell its messages apart

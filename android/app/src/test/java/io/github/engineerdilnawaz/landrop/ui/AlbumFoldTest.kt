@@ -38,4 +38,22 @@ class AlbumFoldTest {
         assertTrue(f.attachments["a"] is Attach.File)
         assertEquals(listOf("b", "c"), (f.attachments["b"] as Attach.Album).fetch)
     }
+
+    private fun words(id: String, at: Long, text: String = "look at this") = Message(id, "group", "panda", "Brave Panda", at, text, null, delivered = true)
+
+    // Words sent with a single photo are its caption: one bubble, as on the sender's, not a photo and then a text.
+    @Test
+    fun aSinglePhotoTakesTheWordsSentWithItAsItsCaption() {
+        val f = folded(listOf(lounge("a", now - 2_000), words("w", now - 1_999)))
+        assertEquals(1, f.messages.size)
+        assertEquals("look at this", f.messages.single().text)
+        assertEquals(listOf("a", "w"), f.expand(listOf("a")))
+    }
+
+    // Only words that come just after it: a later reply is its own message.
+    @Test
+    fun wordsLongAfterASinglePhotoStayTheirOwnMessage() {
+        val f = folded(listOf(lounge("a", now - 60_000), words("w", now)))
+        assertEquals(2, f.messages.size)
+    }
 }

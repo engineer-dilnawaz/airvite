@@ -442,10 +442,10 @@ class Paired(
      * own (drawn as the album's caption when it follows pictures). Each file is copied in first, so it can be fetched
      * whenever the other device is here; it goes to them once it's all here, with its checksum.
      */
-    fun sendFiles(chatId: String, picks: List<Pick>, caption: String, expiresAt: Long? = null, replyToId: String? = null) = scope.launch {
+    fun sendFiles(chatId: String, picks: List<Pick>, caption: String, expiresAt: Long? = null, replyToId: String? = null, at: Long = System.currentTimeMillis()) = scope.launch {
         if (isGroupId(chatId)) { if (store.group(chatId)?.has(self.id) != true) return@launch }
         else if (chatId != MINE_CHAT_ID && chatId != LOUNGE_CHAT_ID && audience(chatId).isEmpty()) return@launch
-        val now = System.currentTimeMillis()
+        val now = at
         // A reply (a voice note, say) quotes the message on the first file, as words do.
         val original = replyToId?.let(store::message)?.takeIf { it.chatId == chatId }
         val replyTo = original?.let { ReplyTo(it.id, it.senderId, it.senderName, (it.text ?: "📄 Attachment").take(120)) }

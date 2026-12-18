@@ -130,7 +130,18 @@ fun fold(messages: List<Message>, attachOf: (Message) -> Attach?): Folded {
         }
         if (albumMedia(messages[i])) while (end < messages.size && joins(messages[end - 1], messages[end])) end++
         val run = messages.subList(i, end)
-        if (run.size < 2 || run.none(::picture)) { shown += messages[i]; i++; continue }
+        if (run.size < 2 || run.none(::picture)) {
+            // A single photo or video takes the words sent moments after it as its caption too, in one bubble.
+            val m = messages[i]
+            val single = m.text == null && m.attachment?.removed == false && m.replyTo == null &&
+                m.attachment.mimeType.let { it.startsWith("image/") || it.startsWith("video/") }
+            val words = messages.getOrNull(i + 1)?.takeIf { single && !m.deleted && caption(m, it) }
+            if (words == null) { shown += m; i++; continue }
+            members[m.id] = listOf(m.id, words.id)
+            shown += m.copy(text = words.text, createdAt = words.createdAt)
+            i += 2
+            continue
+        }
         val words = messages.getOrNull(end)?.takeIf { caption(run.last(), it) }
         val head = run.first()
         val tiles = run.map { m ->

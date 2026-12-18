@@ -41,19 +41,24 @@ fun measure(context: Context, uri: Uri, mime: String): Measured = runCatching {
     }
 }.getOrNull() ?: Measured(null, null)
 
-/** A photo's or video's preview: a JPEG of at most 160 pixels a side, as a data URL short enough to travel with its message; null when it can't be made. */
+/**
+ * A photo's or video's preview: a JPEG as sharp as fits the laptops' limit for one travelling with its message (320
+ * pixels a side, else smaller), as a data URL; null when it can't be made.
+ */
 suspend fun smallPreview(file: java.io.File, mime: String): String? = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
     runCatching {
-        val size = android.util.Size(160, 160)
-        val bitmap = if (mime.startsWith("video/")) android.media.ThumbnailUtils.createVideoThumbnail(file, size, null)
-        else android.media.ThumbnailUtils.createImageThumbnail(file, size, null)
-        try {
-            listOf(70, 55, 40, 25).firstNotNullOfOrNull { quality ->
-                val out = java.io.ByteArrayOutputStream()
-                bitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG, quality, out)
-                validThumb("data:image/jpeg;base64," + android.util.Base64.encodeToString(out.toByteArray(), android.util.Base64.NO_WRAP))
-            }
-        } finally { bitmap.recycle() }
+        listOf(320, 240, 160).firstNotNullOfOrNull { side ->
+            val size = android.util.Size(side, side)
+            val bitmap = if (mime.startsWith("video/")) android.media.ThumbnailUtils.createVideoThumbnail(file, size, null)
+            else android.media.ThumbnailUtils.createImageThumbnail(file, size, null)
+            try {
+                listOf(75, 60, 45).firstNotNullOfOrNull { quality ->
+                    val out = java.io.ByteArrayOutputStream()
+                    bitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG, quality, out)
+                    validThumb("data:image/jpeg;base64," + android.util.Base64.encodeToString(out.toByteArray(), android.util.Base64.NO_WRAP))
+                }
+            } finally { bitmap.recycle() }
+        }
     }.getOrNull()
 }
 

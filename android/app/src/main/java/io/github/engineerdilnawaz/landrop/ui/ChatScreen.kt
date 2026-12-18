@@ -1040,8 +1040,10 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
                         if (lounge && tray.isNotEmpty()) {
                             // Each file's card goes to everyone once it's copied in; the bytes stay here until someone asks.
                             val until = maxOf(loungeUntil ?: (System.currentTimeMillis() + LOUNGE_FILE_DEFAULT_MS), System.currentTimeMillis() + 60_000)
-                            node.paired.sendFiles(chatId, tray.map { Paired.Pick(it.uri, it.name, it.size, it.mime, it.ratio, it.seconds, streams && (streamTray || it.tooBigToCopy)) }, "", until)
-                            if (draft.isNotBlank()) node.lounge.say(draft.trim(), replyTo?.id)
+                            // The words are timed just after the files, as in a chat, so they show as their caption.
+                            val at = System.currentTimeMillis()
+                            node.paired.sendFiles(chatId, tray.map { Paired.Pick(it.uri, it.name, it.size, it.mime, it.ratio, it.seconds, streams && (streamTray || it.tooBigToCopy)) }, "", until, at = at)
+                            if (draft.isNotBlank()) node.lounge.say(draft.trim(), replyTo?.id, at + tray.size)
                             tray = emptyList()
                             loungeUntil = null
                         }
@@ -1202,9 +1204,10 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
                 // The Lounge offers a file for a day, as one picked there does; its words go as a message of their own.
                 if (a != null && uri != null) {
                     val pick = listOf(Paired.Pick(uri, a.name, a.size, a.mimeType, a.ratio, a.seconds))
-                    if (toLounge) node.paired.sendFiles(toChat, pick, "", System.currentTimeMillis() + LOUNGE_FILE_DEFAULT_MS).join()
+                    val at = System.currentTimeMillis()
+                    if (toLounge) node.paired.sendFiles(toChat, pick, "", at + LOUNGE_FILE_DEFAULT_MS, at = at).join()
                     else node.paired.sendFiles(toChat, pick, m.text.orEmpty()).join()
-                    if (toLounge && !m.text.isNullOrEmpty()) node.lounge.say(m.text).join()
+                    if (toLounge && !m.text.isNullOrEmpty()) node.lounge.say(m.text, at = at + 1).join()
                 }
                 else if (!m.text.isNullOrEmpty()) (if (toLounge) node.lounge.say(m.text) else node.paired.sendText(toChat, m.text)).join()
                 else scope.launch { toaster.show("Couldn't get ${a?.name ?: "that file"} from its sender", alert = true) }
