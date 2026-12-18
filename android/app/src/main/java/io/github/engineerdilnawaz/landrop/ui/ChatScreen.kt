@@ -386,6 +386,13 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
     }
     // Picked to send, shown over the composer until sent or removed.
     var tray by remember(chatId) { mutableStateOf(listOf<Picked>()) }
+    // Forwarded here from another chat: its files in the tray and its words in the message box, ready to send.
+    LaunchedEffect(chatId) {
+        forwarding.remove(chatId)?.let { (picks, words) ->
+            tray = tray + picks
+            if (words.isNotEmpty()) draft = if (draft.isBlank()) words else draft + "\n" + words
+        }
+    }
     // Whether files here may stream (only between phones that play streams), and above what size they do.
     val streams = query(node, false, chatId) { node.paired.canStream(chatId) }
     val copyUpTo = query(node, DEFAULT_COPY_UP_TO_MB, chatId) { node.store.setting(COPY_UP_TO_SETTING)?.toIntOrNull() ?: DEFAULT_COPY_UP_TO_MB } * 1_000_000L
@@ -1205,37 +1212,34 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
     }
     fun forwardTo(toChat: String, toName: String) {
         forward = false
-        // Their words and files go, oldest first, as new messages from this phone; files only once they're here.
+        // Their files go into that chat's composer, oldest first, and their words into its message box, to add to
+        // and send from there; files only once they're here.
         val ids = folded.expand(target).toSet()
         // A streamed one goes too: fetched from its sender first (its ring shows how far), or from where this phone picked it.
         fun streamedHere(m: Message) = m.attachment?.live == true && (m.senderId == "self" || attachments[m.id].let { it is Attach.File && it.stream != null })
         val chosen = stored.filter { it.id in ids && (!it.text.isNullOrEmpty() || it.attachment?.ready == true || streamedHere(it)) }
-        if (chosen.isEmpty()) { notYet(); done(); return }
-        val toLounge = toChat == LOUNGE_CHAT_ID
-        node.scope.launch {
-            for (m in chosen) {
-                if (m.attachment?.live == true && m.senderId != "self") node.paired.keepStreamed(m.id).join()
-                val a = node.store.message(m.id)?.attachment
+        done()
+        if (chosen.isEmpty()) return notYet()
+        val fetching = chosen.filter { it.attachment?.live == true && it.senderId != "self" }
+        if (fetching.isNotEmpty()) toaster.show(if (fetching.size == 1) "Getting it from ${fetching[0].senderName} first" else "Getting ${fetching.size} files from their senders first")
+        scope.launch {
+            fetching.forEach { node.paired.keepStreamed(it.id).join() }
+            val picks = chosen.mapNotNull { m ->
+                val a = node.store.message(m.id)?.attachment ?: return@mapNotNull null
                 val uri = when {
-                    a == null -> null
                     a.ready -> android.net.Uri.fromFile(node.store.file(m.id)).toString()
                     a.live && m.senderId == "self" -> a.source
                     else -> null
-                }
-                // The Lounge offers a file for a day, as one picked there does; its words go as a message of their own.
-                if (a != null && uri != null) {
-                    val pick = listOf(Paired.Pick(uri, a.name, a.size, a.mimeType, a.ratio, a.seconds))
-                    val at = System.currentTimeMillis()
-                    if (toLounge) node.paired.sendFiles(toChat, pick, "", at + LOUNGE_FILE_DEFAULT_MS, at = at).join()
-                    else node.paired.sendFiles(toChat, pick, m.text.orEmpty()).join()
-                    if (toLounge && !m.text.isNullOrEmpty()) node.lounge.say(m.text, at = at + 1).join()
-                }
-                else if (!m.text.isNullOrEmpty()) (if (toLounge) node.lounge.say(m.text) else node.paired.sendText(toChat, m.text)).join()
-                else scope.launch { toaster.show("Couldn't get ${a?.name ?: "that file"} from its sender", alert = true) }
+                } ?: return@mapNotNull null
+                Picked(uri, a.name, a.size, a.mimeType, a.ratio ?: (4f / 3f), a.seconds ?: 0)
             }
+            val words = chosen.mapNotNull { it.text?.takeIf(String::isNotBlank) }.joinToString("\n")
+            val missed = chosen.count { it.attachment != null } - picks.size
+            if (missed > 0) toaster.show("Couldn't get ${if (missed == 1) "a file" else "$missed files"} from their sender", alert = true)
+            if (picks.isEmpty() && words.isEmpty()) return@launch
+            forwarding[toChat] = picks to words
+            go.chat(toChat)
         }
-        toaster.show(if (chosen.size == 1) "Forwarded to $toName" else "Forwarded ${chosen.size} messages to $toName", action = "Open") { go.chat(toChat) }
-        done()
     }
     if (forward) ForwardScreen(
         target.size, others, lastByChat, onDismiss = { forward = false },
@@ -1799,3 +1803,6 @@ private fun SayHi(lounge: Boolean, mine: Boolean, name: String, modifier: Modifi
         )
     }
 }
+
+/** What Forward hands to the chat it opens: the files for its composer and the words for its message box, by chat. */
+private val forwarding = java.util.concurrent.ConcurrentHashMap<String, Pair<List<Picked>, String>>()
