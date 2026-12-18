@@ -20,7 +20,8 @@ import kotlinx.coroutines.withContext
 /**
  * Plays files streamed to this phone: Android's players can't open sealed pieces, so they read from here, on this
  * phone alone (127.0.0.1, behind a secret made at each start), and each range they ask for is fetched from the
- * sender, checked and handed over as plain bytes. Nothing is kept: a file only stays with Save a copy.
+ * sender, checked and handed over as plain bytes. Only the video player keeps what it has read, until the app next
+ * starts (MediaViewer's StreamCache); a file only stays for good with Save a copy.
  */
 class StreamProxy(private val paired: Paired, private val store: Store) {
     private var server: EmbeddedServer<*, *>? = null

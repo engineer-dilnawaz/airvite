@@ -316,6 +316,7 @@ private fun VideoPlayer(item: MediaItem, current: Boolean, fullScreen: Boolean, 
     var ended by remember { mutableStateOf(false) }
     // Its shape, once the player knows it.
     var shape by remember { mutableFloatStateOf(item.ratio) }
+    var sized by remember { mutableStateOf(false) }
     // Volume is the phone's own media volume, so the slider and the side buttons move the same thing.
     val audio = remember { context.getSystemService(android.content.Context.AUDIO_SERVICE) as? android.media.AudioManager }
     val maxVolume = remember { audio?.runCatching { getStreamMaxVolume(android.media.AudioManager.STREAM_MUSIC) }?.getOrNull()?.coerceAtLeast(1) ?: 1 }
@@ -328,6 +329,7 @@ private fun VideoPlayer(item: MediaItem, current: Boolean, fullScreen: Boolean, 
         item.uri?.let { uri ->
             runCatching {
                 androidx.media3.exoplayer.ExoPlayer.Builder(context)
+                    .apply { if (streamed) setMediaSourceFactory(androidx.media3.exoplayer.source.DefaultMediaSourceFactory(streamCache(context))) }
                     .setLoadControl(androidx.media3.exoplayer.DefaultLoadControl.Builder().setBufferDurationsMs(15_000, 60_000, 250, 500).build())
                     .build().apply {
                         addListener(object : androidx.media3.common.Player.Listener {
@@ -341,12 +343,13 @@ private fun VideoPlayer(item: MediaItem, current: Boolean, fullScreen: Boolean, 
                             }
                             override fun onRenderedFirstFrame() { drawn = true }
                             override fun onVideoSizeChanged(size: androidx.media3.common.VideoSize) {
-                                if (size.width > 0 && size.height > 0) shape = size.width * size.pixelWidthHeightRatio / size.height
+                                if (size.width > 0 && size.height > 0) { shape = size.width * size.pixelWidthHeightRatio / size.height; sized = true }
                             }
                             // A file it can't play, or a sender who went away: its still picture stays, and Play tries again.
                             override fun onPlayerError(error: androidx.media3.common.PlaybackException) { playing = false; shown = true; waiting = false }
                         })
-                        setMediaItem(androidx.media3.common.MediaItem.fromUri(uri))
+                        // Cached by the message it is, not the address, whose secret changes each time the app starts.
+                        setMediaItem(androidx.media3.common.MediaItem.Builder().setUri(uri).setCustomCacheKey(uri.substringAfterLast('/')).build())
                         prepare()
                     }
             }.getOrNull()
@@ -389,7 +392,10 @@ private fun VideoPlayer(item: MediaItem, current: Boolean, fullScreen: Boolean, 
             if (now - clockAt[1] >= POLL_MS || !moving) {
                 clockAt[0] = p.runCatching { currentPosition }.getOrNull() ?: clockAt[0]
                 clockAt[1] = now
-                if (streamed && lengthMs > 0) loaded = (p.runCatching { bufferedPosition }.getOrDefault(0L).toFloat() / lengthMs).coerceIn(0f, 1f)
+                if (streamed && lengthMs > 0) loaded = maxOf(
+                    (p.runCatching { bufferedPosition }.getOrDefault(0L).toFloat() / lengthMs).coerceIn(0f, 1f),
+                    cachedShare(item.uri.orEmpty().substringAfterLast('/')),
+                )
                 volume = deviceVolume()
             }
             if (!scrubbing && lengthMs > 0) at = ((clockAt[0] + if (moving) now - clockAt[1] else 0L).toFloat() / lengthMs).coerceIn(0f, 1f)
@@ -419,16 +425,24 @@ private fun VideoPlayer(item: MediaItem, current: Boolean, fullScreen: Boolean, 
         },
         contentAlignment = Alignment.Center,
     ) {
-        if (player != null) androidx.compose.ui.viewinterop.AndroidView(
-            { c -> android.view.TextureView(c).also { player.setVideoTextureView(it) } }, Modifier.aspectRatio(shape),
-            onRelease = { player.runCatching { clearVideoTextureView(it) } },
-        )
-        // The still picture until the video's first frame is up (and in place of it while the file isn't here or won't
-        // play), at the video's own shape, where the video will be, never a different size behind or over it.
+        // The video and its still picture in one frame, at one shape (the player's once it knows it, the picture's
+        // until then), so neither moves or resizes as one hands over to the other. The picture stays over the video
+        // until its first frame is on screen and only then fades away, as on YouTube: taken off at once, the moment
+        // before that frame reaches the screen shows black.
         val poster = rememberPreview(item.thumb)
-        if (poster != null && (player == null || !drawn)) {
-            androidx.compose.foundation.Image(poster, null, Modifier.fillMaxWidth().aspectRatio(poster.width.toFloat() / poster.height.coerceAtLeast(1)), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
-        } else if (player == null || (!started && !prepared)) {
+        val frame = if (sized || poster == null) shape else poster.width.toFloat() / poster.height.coerceAtLeast(1)
+        if (player != null || poster != null) Box(Modifier.aspectRatio(frame)) {
+            if (player != null) androidx.compose.ui.viewinterop.AndroidView(
+                { c -> android.view.TextureView(c).also { player.setVideoTextureView(it) } }, Modifier.matchParentSize(),
+                onRelease = { player.runCatching { clearVideoTextureView(it) } },
+            )
+            val cover by animateFloatAsState(if (player != null && drawn) 0f else 1f, tween(180, delayMillis = 60), label = "poster")
+            if (poster != null && cover > 0.01f) androidx.compose.foundation.Image(
+                poster, null, Modifier.matchParentSize().graphicsLayer { alpha = cover }, contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+            )
+        }
+        // No picture of it at all (or it won't play): drawn from the file, until it's ready.
+        if (poster == null && (player == null || (!started && !prepared))) {
             Picture(
                 item.seed, null, Modifier.aspectRatio(item.ratio),
                 shape = RectangleShape, uri = item.uri,
@@ -709,6 +723,41 @@ private fun AlbumFiles(files: List<String>, onFile: (String) -> Unit) {
         }
     }
 }
+
+/**
+ * What's been streamed to this phone in this run of the app, kept so the player reads it here again rather than ask
+ * its sender for it twice: a seek back, or a second look, is instant. In the app's own cache folder, which only it
+ * can read and Android may clear; emptied each time the app starts, so it never builds up, and capped meanwhile.
+ */
+private object StreamCache {
+    @Volatile private var cache: androidx.media3.datasource.cache.SimpleCache? = null
+
+    fun of(context: android.content.Context): androidx.media3.datasource.cache.SimpleCache = cache ?: synchronized(this) {
+        cache ?: run {
+            val dir = java.io.File(context.cacheDir, "streamed").also { it.deleteRecursively() }
+            androidx.media3.datasource.cache.SimpleCache(
+                dir, androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor(STREAM_CACHE_BYTES),
+                androidx.media3.database.StandaloneDatabaseProvider(context),
+            )
+        }.also { cache = it }
+    }
+
+    fun peek() = cache
+}
+
+private const val STREAM_CACHE_BYTES = 1024L * 1024 * 1024
+
+/** Reads through the cache, fetching from the stream only what it hasn't got. */
+private fun streamCache(context: android.content.Context) = androidx.media3.datasource.cache.CacheDataSource.Factory()
+    .setCache(StreamCache.of(context))
+    .setUpstreamDataSourceFactory(androidx.media3.datasource.DefaultHttpDataSource.Factory())
+
+/** How much of a streamed file, from its start, is already here: the seek bar shows it loaded. */
+private fun cachedShare(key: String): Float = runCatching {
+    val cache = StreamCache.peek() ?: return 0f
+    val size = androidx.media3.datasource.cache.ContentMetadata.getContentLength(cache.getContentMetadata(key))
+    if (size <= 0) 0f else (cache.getCachedLength(key, 0, size).coerceAtLeast(0).toFloat() / size).coerceIn(0f, 1f)
+}.getOrDefault(0f)
 
 /** One album item, square in the grid; a pick mark while picking, shrinking a touch when picked. */
 @Composable
