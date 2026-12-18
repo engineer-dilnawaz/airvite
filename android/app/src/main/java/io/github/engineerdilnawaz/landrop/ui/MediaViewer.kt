@@ -32,6 +32,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -129,18 +130,18 @@ fun MediaViewer(
         openId?.let(io.github.engineerdilnawaz.landrop.core.OpenNow.ids::add)
         onDispose { openId?.let(io.github.engineerdilnawaz.landrop.core.OpenNow.ids::remove) }
     }
-    // The viewer follows the app's theme, so its status bar icons do too; only a video's full screen is black.
-    if (fullScreen) LightStatusIcons()
+    // Black in both themes, as pictures and a video's controls look best on it; the status bar's icons go light.
+    LightStatusIcons()
 
-    Column(Modifier.fillMaxSize().background((if (fullScreen) Color.Black else colors.panel).copy(alpha = fade))) {
+    Column(Modifier.fillMaxSize().background(Color.Black.copy(alpha = fade))) {
         AnimatedVisibility(!fullScreen && drag.value == 0f) {
             Row(Modifier.fillMaxWidth().statusBarsPadding().padding(start = 4.dp, end = 8.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = onDismiss) { Icon(Ico.Back, "Back", tint = colors.foreground) }
+                IconButton(onClick = onDismiss) { Icon(Ico.Back, "Back", tint = Color.White) }
                 Column(Modifier.weight(1f).padding(start = 2.dp)) {
-                    Text(current?.from.orEmpty(), fontSize = 16.sp, color = colors.foreground, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(current?.from.orEmpty(), fontSize = 16.sp, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(
                         (if (items.size > 1) "${pager.currentPage + 1} of ${items.size} · " else "") + current?.name.orEmpty(),
-                        fontSize = 13.sp, color = colors.muted, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        fontSize = 13.sp, color = Color.White.copy(alpha = 0.7f), maxLines = 1, overflow = TextOverflow.Ellipsis,
                     )
                 }
                 // A photo copies like words do, to paste into any app; a video can't go on the clipboard.
@@ -151,9 +152,9 @@ fun MediaViewer(
                         if (copyPicture(context, current.key, picture, mime, current.name)) { onCopied(current.key); toaster.show("Picture copied") }
                         else toaster.show("Couldn't copy that picture", alert = true)
                     }
-                }) { Icon(Ico.Copy, "Copy picture", Modifier.size(22.dp), tint = colors.foreground) }
+                }) { Icon(Ico.Copy, "Copy picture", Modifier.size(22.dp), tint = Color.White) }
                 if (canSave && current?.uri != null) IconButton(onClick = { scope.launch { saveMediaToGallery(context, toaster, listOf(current)) } }) {
-                    Icon(Ico.Save, "Save to Gallery", Modifier.size(22.dp), tint = colors.foreground)
+                    Icon(Ico.Save, "Save to Gallery", Modifier.size(22.dp), tint = Color.White)
                 }
             }
         }
@@ -172,8 +173,7 @@ fun MediaViewer(
                                 onDragCancel = { scope.launch { drag.animateTo(0f) } },
                             ) { _, dy -> scope.launch { drag.snapTo(drag.value + dy) } }
                         }
-                        .graphicsLayer { translationY = drag.value; val s = 1f - abs(drag.value) / 3000f; scaleX = s; scaleY = s }
-                        .padding(if (fullScreen) 0.dp else 8.dp),
+                        .graphicsLayer { translationY = drag.value; val s = 1f - abs(drag.value) / 3000f; scaleX = s; scaleY = s },
                     contentAlignment = Alignment.Center,
                 ) {
                     if (item.video != null) VideoPlayer(item, page == pager.currentPage, fullScreen) { fullScreen = !fullScreen }
@@ -181,22 +181,28 @@ fun MediaViewer(
                 }
             }
         }
-        // Every photo and video, small, the current one lit; a tap goes to it.
+        // Every photo and video, small: the current one full and a little bigger, kept in the middle; a tap goes to it.
         if (items.size > 1) AnimatedVisibility(!fullScreen && drag.value == 0f) {
             val strip = rememberLazyListState()
-            LaunchedEffect(pager.currentPage) { strip.animateScrollToItem((pager.currentPage - 3).coerceAtLeast(0)) }
-            LazyRow(
-                Modifier.fillMaxWidth().navigationBarsPadding(), state = strip,
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 12.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                items(items.size, key = { items[it].key }) { i ->
-                    val on by animateFloatAsState(if (i == pager.currentPage) 1f else 0.45f, label = "thumb")
-                    Box(Modifier.size(48.dp).graphicsLayer { alpha = on }.clip(RoundedCornerShape(6.dp)).clickable { scope.launch { pager.animateScrollToPage(i) } }) {
-                        Picture(items[i].seed, 1f, shape = RectangleShape, uri = items[i].uri)
-                        if (items[i].video != null) {
-                            Box(Modifier.align(Alignment.Center).size(20.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.45f)), contentAlignment = Alignment.Center) {
-                                Icon(Ico.PlayBold, null, Modifier.size(11.dp), tint = Color.White)
+            val density = LocalDensity.current
+            BoxWithConstraints(Modifier.fillMaxWidth().navigationBarsPadding()) {
+                val middle = with(density) { ((maxWidth - THUMB_ON) / 2).roundToPx() }
+                LaunchedEffect(pager.currentPage) { strip.animateScrollToItem(pager.currentPage, -middle + with(density) { 16.dp.roundToPx() }) }
+                LazyRow(
+                    Modifier.fillMaxWidth().height(THUMB_ON + 28.dp), state = strip,
+                    contentPadding = PaddingValues(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    items(items.size, key = { items[it].key }) { i ->
+                        val lit = i == pager.currentPage
+                        val on by animateFloatAsState(if (lit) 1f else 0.5f, label = "thumb")
+                        val side by androidx.compose.animation.core.animateDpAsState(if (lit) THUMB_ON else THUMB, label = "thumb size")
+                        Box(Modifier.size(side).graphicsLayer { alpha = on }.clip(RoundedCornerShape(10.dp)).clickable { scope.launch { pager.animateScrollToPage(i) } }) {
+                            Picture(items[i].seed, 1f, shape = RectangleShape, uri = items[i].uri)
+                            if (items[i].video != null) {
+                                Box(Modifier.align(Alignment.Center).size(20.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.45f)), contentAlignment = Alignment.Center) {
+                                    Icon(Ico.PlayBold, null, Modifier.size(11.dp), tint = Color.White)
+                                }
                             }
                         }
                     }
@@ -205,6 +211,9 @@ fun MediaViewer(
         }
     }
 }
+
+private val THUMB = 46.dp
+private val THUMB_ON = 58.dp
 
 /** A photo that pinches and double-taps to zoom (up to 5×) and pans while zoomed; leaving it resets it. */
 @Composable
@@ -360,7 +369,7 @@ private fun VideoPlayer(item: MediaItem, current: Boolean, fullScreen: Boolean, 
         if (view == null || (!started && !prepared)) {
             Picture(
                 item.seed, null, Modifier.aspectRatio(item.ratio),
-                shape = if (fullScreen) RectangleShape else RoundedCornerShape(4.dp), uri = item.uri,
+                shape = RectangleShape, uri = item.uri,
             )
         }
         SkipFeedback(skip, Modifier.matchParentSize())
