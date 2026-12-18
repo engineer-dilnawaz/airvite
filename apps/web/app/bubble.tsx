@@ -196,6 +196,8 @@ export function Bubble({
   /** Photos and videos fill the bubble; voice messages sit inside it like text. */
   const media = !!album || preview === "image" || preview === "video" || arriving;
   const meta = <Meta at={message.createdAt} own={own} status={a?.status} receipt={receipt} pinned={pinned} edited={!!message.editedAt} left={left} />;
+  /** A picture with no words in Deleted for me: its days left and time go under it, never over a video's length. */
+  const metaBelow = !!left && media && !message.text;
 
   // Swipe right to reply; swipe left, or press and hold, for the actions. Vertical drags stay with the page scroll.
   const handlers = {
@@ -343,7 +345,7 @@ export function Bubble({
             <span className="line-clamp-2 opacity-70">{message.replyTo.preview}</span>
           </button>
         )}
-        {album && <AlbumBody tiles={album.tiles} own={own} receipt={receipt} pinned={pinned} captioned={!!message.text} left={left} onOpen={(id) => !gestureConsumedClick.current && album.onOpen(id)} />}
+        {album && <AlbumBody tiles={album.tiles} own={own} receipt={receipt} pinned={pinned} captioned={!!message.text || metaBelow} left={left} onOpen={(id) => !gestureConsumedClick.current && album.onOpen(id)} />}
         {message.text && (
           // WhatsApp-style time: floated into the last line when it fits, otherwise wrapped onto its own line.
           // Under a photo the bubble's edge is only the frame's 3px, so a caption holds its time inside it (flow-root,
@@ -400,7 +402,7 @@ export function Bubble({
             {/* GIFs already loop in the bubble; the badge says why it's moving. */}
             {a.mimeType === "image/gif" && <span className={`${BADGE} ${a.status === "live" ? "left-11" : "left-2"} top-2`}>GIF</span>}
             {a.status === "live" && streamButton(true)}
-            {!message.text && (
+            {!message.text && !metaBelow && (
               <span className="pointer-events-none absolute inset-x-0 bottom-0 flex h-9 items-end justify-end rounded-b-(--media-radius) bg-linear-to-b from-transparent to-black/45 px-2 pb-1 text-white">
                 <Meta at={message.createdAt} own={own} status={a.status} receipt={receipt} pinned={pinned} onMedia left={left} />
               </span>
@@ -437,7 +439,7 @@ export function Bubble({
                   {formatClock(videoLength)}
                 </span>
               )}
-              {!message.text && (
+              {!message.text && !metaBelow && (
                 <span className="pointer-events-none absolute bottom-0 right-0 flex h-9 items-end px-2 pb-1 text-white">
                   <Meta at={message.createdAt} own={own} status={a.status} receipt={receipt} pinned={pinned} onMedia left={left} />
                 </span>
@@ -470,7 +472,7 @@ export function Bubble({
               )}
             </span>
             {a.mimeType.startsWith("video/") && <span className={`${BADGE} left-2 top-2`}>Video</span>}
-            {!message.text && (
+            {!message.text && !metaBelow && (
               <span className="pointer-events-none absolute inset-x-0 bottom-0 flex h-9 items-end justify-end rounded-b-(--media-radius) bg-linear-to-b from-transparent to-black/45 px-2 pb-1 text-white">
                 <Meta at={message.createdAt} own={own} status={a.status} receipt={receipt} pinned={pinned} onMedia left={left} />
               </span>
@@ -564,6 +566,7 @@ export function Bubble({
             {!message.text && <div className="flex justify-end pt-0.5">{meta}</div>}
           </div>
         )}
+        {metaBelow && <div className="flex justify-end px-1.5 pb-0.5 pt-1">{meta}</div>}
         {/* Live files used to twinkle; kept for a special case later.
         {a?.status === "live" && (
           <span className="absolute inset-0 -z-10 rounded-[inherit]">

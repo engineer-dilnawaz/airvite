@@ -58,10 +58,7 @@ fun TrashScreen(node: Node, chatId: String, go: Go) {
             else -> node.store.byId(chatId.removePrefix("pair:"))?.name ?: trashed.firstOrNull { it.senderId != "self" }?.senderName.orEmpty()
         }
     }
-    // Each on its own, not folded into albums: every picture shows whole.
-    val folded = remember(trashed) {
-        Folded(trashed, trashed.mapNotNull { m -> attachOf(m, node.store::trashFile, null, false)?.let { m.id to it } }.toMap(), emptyMap())
-    }
+    val folded = remember(trashed) { fold(trashed) { attachOf(it, node.store::trashFile, null, false) } }
     var picked by remember { mutableStateOf(emptySet<String>()) }
     // Picking stays on, even with nothing picked, until ✕, back or Restore.
     var picking by remember { mutableStateOf(false) }
@@ -79,8 +76,8 @@ fun TrashScreen(node: Node, chatId: String, go: Go) {
     /** Opens it to look at, as the chat would; what isn't on this phone comes back only with Restore. */
     fun open(m: io.github.engineerdilnawaz.landrop.core.Message, a: Attach) {
         when (a) {
-            // Just the one tapped, with nothing to swipe to.
-            is Attach.Photo, is Attach.Video -> mediaOf(listOf(m), folded.attachments).let { one ->
+            // Just the one tapped (an album, its own items), with nothing else to swipe to.
+            is Attach.Photo, is Attach.Video, is Attach.Album -> mediaOf(listOf(m), folded.attachments).let { one ->
                 if (one.isNotEmpty()) media = one to 0 else toaster.show("Put it back to get it again")
             }
             is Attach.Audio -> if (a.asset != null) audio = m to a

@@ -423,14 +423,16 @@ fun ChatBubble(
                         if (attach != null) {
                             Box {
                                 AttachView(m.id, attach, mine, ink, m.senderName, onOpen, onSoon, whole = browse)
-                                // A picture with no words: its time sits over its corner, light on a dark wash.
-                                if (media && text.isEmpty()) Box(
+                                // A picture with no words: its time sits over its corner, light on a dark wash (under it, below,
+                                // when it says the days left too, so it never covers a video's length).
+                                if (media && text.isEmpty() && left == null) Box(
                                     Modifier.align(Alignment.BottomEnd).padding(8.dp).clip(Pill).background(Color.Black.copy(alpha = 0.45f))
                                         .padding(horizontal = 8.dp, vertical = 3.dp),
                                 ) { meta(Color.White) }
                                 // A voice message's time shares the row with its length.
                                 if (attach is Attach.Voice && text.isEmpty()) Box(Modifier.align(Alignment.BottomEnd).padding(bottom = 2.dp)) { meta(metaInk) }
                             }
+                            if (media && text.isEmpty() && left != null) Box(Modifier.align(Alignment.End).padding(start = 8.dp, end = 8.dp, top = 4.dp, bottom = 2.dp)) { meta(metaInk) }
                         }
                         if (snippet != null) {
                             SnippetView(snippet, ink) { onSnippet(snippet) }

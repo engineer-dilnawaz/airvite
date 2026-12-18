@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import { TRASH_KEEP_MS, isAvailable, previewKind, type Message, type TrashedMessage } from "@landrop/protocol";
 import { Bubble, TIME_GAP_MS } from "./bubble";
+import { groupAlbums, tileKind } from "./albums";
 import { RowShell } from "./chat-view";
 import { FileViewer, canOpenFile } from "./file-viewer";
 import { MediaViewer } from "./media-viewer";
@@ -18,8 +19,7 @@ function daysLeft(deletedAt: number, now: number): string {
 }
 
 /**
- * A chat's messages deleted for me, kept TRASH_KEEP_MS, drawn as the chat draws them (its wallpaper, bubbles), each
- * picture whole on its own rather than in an album.
+ * A chat's messages deleted for me, kept TRASH_KEEP_MS, drawn as the chat draws them (its wallpaper, bubbles, albums).
  * A click opens a photo, video or file to look at only, with no Copy or Save; Restore in the bar, or holding a
  * message, starts picking, and Restore then puts the picked back in the chat.
  */
@@ -49,6 +49,12 @@ export function TrashView({
   const [picking, setPicking] = useState(false);
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [viewing, setViewing] = useState<string>();
+  /** What the viewer moves between: the one clicked, or its album's own. */
+  const [viewingWithin, setViewingWithin] = useState<string[]>([]);
+  const view = (id: string, within: string[] = [id]) => {
+    setViewing(id);
+    setViewingWithin(within);
+  };
   const [reading, setReading] = useState<Message>();
   const [failed, setFailed] = useState(false);
 
@@ -75,8 +81,7 @@ export function TrashView({
 
   const messages = useMemo(() => (trashed ?? []).map((t) => t.message), [trashed]);
   const deletedAt = useMemo(() => new Map((trashed ?? []).map((t) => [t.message.id, t.deletedAt])), [trashed]);
-  // Each on its own, not grouped into albums: every picture shows whole.
-  const items = useMemo(() => messages.map((message, index) => ({ kind: "message" as const, message, index })), [messages]);
+  const items = useMemo(() => groupAlbums(messages), [messages]);
   const left = (id: string) => {
     const at = deletedAt.get(id);
     return at === undefined ? undefined : daysLeft(at, now);
@@ -165,11 +170,52 @@ export function TrashView({
               )
             )}
             {items.map((item) => {
-              const m = item.message;
+              const m = item.kind === "album" ? item.messages[0]! : item.message;
               const prev = messages[item.index - 1];
               const newDay = !prev || new Date(prev.createdAt).toDateString() !== new Date(m.createdAt).toDateString();
               const startsRun = newDay || prev!.senderId !== m.senderId || m.createdAt - prev!.createdAt > TIME_GAP_MS;
               const own = m.senderId === selfId;
+              if (item.kind === "album") {
+                const ids = item.messages.map((x) => x.id);
+                const all = item.caption ? [...ids, item.caption.id] : ids;
+                const senderName = nameOf(m.senderId, m.senderName);
+                return (
+                  <RowShell
+                    key={m.id}
+                    at={m.createdAt}
+                    newDay={newDay}
+                    startsRun={startsRun}
+                    recent={false}
+                    selecting={picking}
+                    selected={all.some((id) => picked.has(id))}
+                    highlighted={false}
+                    onToggle={() => toggle(all)}
+                    onHold={() => toggle(all)}
+                    label={`Select ${item.messages.length} photos and videos from ${senderName}`}
+                  >
+                    <Bubble
+                      message={item.caption ? { ...m, text: item.caption.text, createdAt: item.caption.createdAt } : m}
+                      nameOf={nameOf}
+                      own={own}
+                      showSender={groupLike && !own && startsRun}
+                      downloadUrl=""
+                      previewUrl=""
+                      album={{
+                        tiles: item.messages.map((x) => ({ message: x, src: urls(x.id).preview, kind: tileKind(x)!, local: false, own, senderName })),
+                        onOpen: (id) => view(id, ids),
+                      }}
+                      onOpenMedia={() => view(m.id, ids)}
+                      onOpenFolder={() => {}}
+                      onReply={() => {}}
+                      onLongPress={() => toggle(all)}
+                      onQuoteTap={() => {}}
+                      avatar={avatar(m, own, startsRun)}
+                      browse
+                      left={left(m.id)}
+                    />
+                  </RowShell>
+                );
+              }
               const a = m.attachment;
               const { download, preview } = urls(m.id);
               return (
@@ -193,7 +239,7 @@ export function TrashView({
                     showSender={groupLike && !own && startsRun}
                     downloadUrl={download}
                     previewUrl={preview}
-                    onOpenMedia={() => setViewing(m.id)}
+                    onOpenMedia={() => view(m.id)}
                     onOpenFolder={() => {}}
                     onOpenFile={a && isAvailable(a) && canOpenFile(a.name, a.mimeType) ? () => setReading(m) : undefined}
                     onReply={() => {}}
@@ -209,8 +255,10 @@ export function TrashView({
           </div>
         </main>
       </div>
-      {/* Just the one clicked, with nothing to move to. */}
-      {viewing && media.some((x) => x.id === viewing) && <MediaViewer items={media.filter((x) => x.id === viewing)} startId={viewing} canCopy={false} onClose={() => setViewing(undefined)} />}
+      {/* Just the one clicked (an album, its own), with nothing else to move to. */}
+      {viewing && media.some((x) => x.id === viewing) && (
+        <MediaViewer items={media.filter((x) => viewingWithin.includes(x.id))} startId={viewing} canCopy={false} onClose={() => setViewing(undefined)} />
+      )}
       {reading?.attachment && (
         <FileViewer
           name={reading.attachment.name}
