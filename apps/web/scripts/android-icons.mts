@@ -91,6 +91,12 @@ const OWN: Record<string, { linear: string; bold?: string }> = {
   // A key's backspace: a tag pointing left, with a cross in it.
   backspace: { linear: stroke("M9 5h10a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H9l-6-7 6-7ZM11.5 9.5l5 5M16.5 9.5l-5 5") },
   // Share's arrow out of its box, struck through: stop sharing.
+  // Copy: a file going up to the other device.
+  upload: { linear: stroke("M12 15V4M7.5 8.5 12 4l4.5 4.5M4 14v3a3 3 0 0 0 3 3h10a3 3 0 0 0 3-3v-3") },
+  // Stream: a dot sending out waves, live from this phone.
+  stream: {
+    linear: `<svg viewBox="0 0 24 24"><path d="M10 12a2 2 0 1 0 4 0 2 2 0 1 0-4 0Z" fill="#000"/><path d="M8.6 8.6a4.8 4.8 0 0 0 0 6.8M15.4 8.6a4.8 4.8 0 0 1 0 6.8M6 6a8.5 8.5 0 0 0 0 12M18 6a8.5 8.5 0 0 1 0 12" fill="none" stroke="#000" stroke-width="1.5" stroke-linecap="round"/></svg>`,
+  },
   unshare: { linear: stroke("M12 14V3M8.5 6.5 12 3l3.5 3.5M7.5 10H6a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-6a2 2 0 0 0-2-2h-1.5M3.5 3.5l17 17") },
 };
 

@@ -207,10 +207,12 @@ fun PickedTray(
             }
             // The next one shows through, darkened under how many more there are.
             if (shown.size < items.size) item(key = "all") {
-                TrayCard("View all", onViewAll) {
-                    PickedFace(items[shown.size], Modifier.fillMaxSize())
-                    Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.6f)), contentAlignment = Alignment.Center) {
+                // The next one shows through, darkened under how many more there are and View all, all inside the card.
+                Box(Modifier.size(76.dp).clip(Squircle(14.dp)).clickable(onClickLabel = "View all", onClick = onViewAll)) {
+                    PickedFace(items[shown.size], Modifier.matchParentSize())
+                    Column(Modifier.matchParentSize().background(Color.Black.copy(alpha = 0.7f)), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
                         Text("+${items.size - shown.size}", fontSize = 18.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
+                        Text("View all", fontSize = 11.sp, fontWeight = FontWeight.Medium, color = Color.White.copy(alpha = 0.85f))
                     }
                 }
             }
@@ -232,7 +234,7 @@ private fun SendWay(stream: Boolean, choose: (Boolean) -> Unit) {
             Box(Modifier.offset { androidx.compose.ui.unit.IntOffset(slide, 0) }.width(with(density) { wide.toDp() }).fillMaxHeight().clip(Pill).background(colors.accentFill))
         }
         Row {
-            for ((i, way) in listOf(false to ("Copy" to Ico.Copy), true to ("Stream" to Ico.Wifi)).withIndex()) {
+            for ((i, way) in listOf(false to ("Copy" to Ico.Upload), true to ("Stream" to Ico.Stream)).withIndex()) {
                 val (isStream, look) = way
                 val on = isStream == stream
                 val ink by androidx.compose.animation.animateColorAsState(if (on) Color.White else colors.muted, label = "send way ink")
@@ -248,19 +250,6 @@ private fun SendWay(stream: Boolean, choose: (Boolean) -> Unit) {
                 }
             }
         }
-    }
-}
-
-/** A card at the tray's end that does something rather than standing for a file: View all. */
-@Composable
-private fun TrayCard(label: String, onClick: () -> Unit, face: @Composable () -> Unit) {
-    Column(Modifier.width(76.dp)) {
-        Box(
-            Modifier.size(76.dp).clip(Squircle(14.dp)).background(if (colors.dark) colors.panel else colors.field).clickable(onClick = onClick),
-            contentAlignment = Alignment.Center,
-        ) { face() }
-        Spacer(Modifier.size(4.dp))
-        Text(label, fontSize = 11.5.sp, color = colors.muted, maxLines = 1)
     }
 }
 

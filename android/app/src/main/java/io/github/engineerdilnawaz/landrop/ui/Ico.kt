@@ -70,6 +70,8 @@ object Ico {
     val Trash: ImageVector @Composable get() = ImageVector.vectorResource(R.drawable.sax_trash)
     val Storage: ImageVector @Composable get() = ImageVector.vectorResource(R.drawable.sax_storage)
     val User: ImageVector @Composable get() = ImageVector.vectorResource(R.drawable.sax_user)
+    val Upload: ImageVector @Composable get() = ImageVector.vectorResource(R.drawable.sax_upload)
+    val Stream: ImageVector @Composable get() = ImageVector.vectorResource(R.drawable.sax_stream)
     val Wifi: ImageVector @Composable get() = ImageVector.vectorResource(R.drawable.sax_wifi)
     val Video: ImageVector @Composable get() = ImageVector.vectorResource(R.drawable.sax_video)
     val Music: ImageVector @Composable get() = ImageVector.vectorResource(R.drawable.sax_music)
