@@ -227,7 +227,7 @@ class Node(private val context: Context, private val notify: Notifier) {
         health = { challenge ->
             Health(
                 ok = true, protocolVersion = PROTOCOL_VERSION, host = selfName(), id = store.identity.id, name = selfName(), face = store.identity.id,
-                avatarAt = photoVersion(), proof = challenge?.let { PairCrypto.proveHealth(store.identity, it) }, kind = "phone",
+                avatarAt = photoVersion(), proof = challenge?.let { PairCrypto.proveHealth(store.identity, it) }, kind = "phone", streams = true,
             )
         },
         photo = { avatars.served(store.setting("avatar")) },

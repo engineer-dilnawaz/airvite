@@ -88,6 +88,8 @@ val wire = Json {
     val version: String? = null,
     /** A laptop that can be put in groups made on phones; older laptops say nothing, and refuse a group's news. */
     val groups: Boolean? = null,
+    /** It plays streamed files (WireAttachment.live): files to it may stay with their sender. Older apps say nothing. */
+    val streams: Boolean? = null,
 )
 @Serializable data class ErrorBody(val message: String)
 @Serializable data class Sealed(val sealed: String)

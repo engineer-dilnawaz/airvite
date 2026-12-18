@@ -434,7 +434,8 @@ class Paired(
     }
 
     /** A file picked to send: where it is on this phone, and what it is. */
-    data class Pick(val uri: String, val name: String, val size: Long, val mimeType: String, val ratio: Float?, val seconds: Int?)
+    /** A picked file; `stream`: it stays where it was picked and the other side plays or saves it from here. */
+    data class Pick(val uri: String, val name: String, val size: Long, val mimeType: String, val ratio: Float?, val seconds: Int?, val stream: Boolean = false)
 
     /**
      * Sends picked files, one message each as the laptops do, then the words typed with them as a message of their
@@ -451,14 +452,57 @@ class Paired(
         val copies = picks.mapIndexed { i, p ->
             // A picked file's permission ends with the app, so it's kept until the copy is made: a retry after a restart still reads it.
             runCatching { context.contentResolver.takePersistableUriPermission(android.net.Uri.parse(p.uri), android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) }
-            val attachment = Attachment(shortName(p.name), p.size, p.mimeType.take(255), null, "uploading", p.uri, p.ratio, p.seconds, expiresAt = expiresAt.takeIf { chatId == LOUNGE_CHAT_ID })
+            // Streamed only between phones, in your chat with one or a group of them; anything else is copied.
+            val streamed = p.stream && canStream(chatId)
+            val attachment = Attachment(shortName(p.name), p.size, p.mimeType.take(255), null, if (streamed) "live" else "uploading", p.uri, p.ratio, p.seconds, expiresAt = expiresAt.takeIf { chatId == LOUNGE_CHAT_ID })
             val message = Message(UUID.randomUUID().toString(), chatId, "self", selfName(), now + i, null, replyTo.takeIf { i == 0 }, delivered = false, attachment = attachment)
             store.addMessage(message)
-            copyIn(message)
+            if (streamed) streamOut(message) else copyIn(message)
         }
         // The words go once the files have, so the other side hears them in the order they're drawn.
         copies.forEach { it?.join() }
         if (caption.isNotBlank()) sendText(chatId, caption.trim(), at = now + picks.size).join()
+    }
+
+    /**
+     * Whether files here can be streamed: your chat with a paired phone, or a group of phones, everyone in it able to
+     * play a stream. Laptops can't yet, so a chat or group with one copies instead.
+     */
+    fun canStream(chatId: String): Boolean {
+        val devices = when {
+            isGroupId(chatId) -> store.group(chatId)?.takeIf { it.has(self.id) }?.let { audience(chatId) } ?: return false
+            chatMembers(chatId) != null || !chatId.startsWith("pair:") -> return false
+            else -> listOfNotNull(store.byId(chatId.removePrefix("pair:"))?.takeIf { !it.unpaired })
+        }
+        return devices.isNotEmpty() && devices.all { store.setting("streams:${it.id}") != null }
+    }
+
+    /**
+     * Tells the others about one of this phone's own files streamed from where it was picked: its name, size and small
+     * preview, nothing copied. Older apps, which can't play a stream, show its words instead.
+     */
+    private fun streamOut(message: Message) = scope.launch {
+        val a = message.attachment ?: return@launch
+        val thumb = if (isMedia(a.mimeType)) smallPreview(context, a.source!!, a.mimeType) else null
+        val shown = a.copy(thumb = thumb)
+        store.setAttachment(message.id, shown)
+        val file = WireAttachment(shown.name, shown.size, shown.mimeType, null, thumb, live = true)
+        val words = "📎 ${shown.name} · streamed · update LANDrop to open"
+        val wireReply = message.replyTo?.let { if (it.senderId == "self") it.copy(senderId = self.id) else it }
+        if (isGroupId(message.chatId)) return@launch toMembers(
+            message.chatId, audience(message.chatId),
+            PeerEvent.GroupMessage(PeerMessage(message.id, message.chatId, message.createdAt, text = words, attachment = file, replyTo = wireReply)), message.id,
+        )
+        for (device in audience(message.chatId)) tell(
+            device.id,
+            PeerEvent.Message(
+                PeerMessage(
+                    id = message.id, chatId = pairChatId(self.id), createdAt = message.createdAt, text = words, attachment = file, replyTo = wireReply,
+                    vouch = PairCrypto.vouch(self.ownMessageKey, message.id, message.createdAt, null, null),
+                ),
+            ),
+            message.id,
+        )
     }
 
     /** A file that couldn't be read is tried again from where it was picked. */
@@ -857,9 +901,14 @@ class Paired(
         return restored
     }
 
-    /** A file announced by a paired device, as this phone keeps it until its bytes arrive: only stored files, with a checksum. */
-    private fun incoming(a: WireAttachment?): Attachment? =
-        a?.takeIf { it.sha256 != null && SHA256.matches(it.sha256) && it.size in 0..MAX_FILE_BYTES && it.name.isNotEmpty() }
+    /**
+     * A file announced by a paired device, as this phone keeps it: a stored one, with its checksum, until its bytes
+     * arrive; or, where `streams` (your chat with a phone, or a group), a streamed one, which stays with its sender.
+     */
+    private fun incoming(a: WireAttachment?, streams: Boolean = false): Attachment? =
+        if (a?.live == true) a.takeIf { streams && it.sha256 == null && it.size in 1..MAX_STREAM_BYTES && it.name.isNotEmpty() }
+            ?.let { Attachment(shortName(it.name), it.size, it.mimeType.take(255), null, "live", thumb = validThumb(it.thumb)?.takeIf { _ -> isMedia(it.mimeType) }) }
+        else a?.takeIf { it.sha256 != null && SHA256.matches(it.sha256) && it.size in 0..MAX_FILE_BYTES && it.name.isNotEmpty() }
             ?.let { Attachment(shortName(it.name), it.size, it.mimeType.take(255), it.sha256, "uploading", thumb = validThumb(it.thumb)?.takeIf { _ -> isMedia(it.mimeType) }) }
 
     private fun historyNews(text: String, alert: Boolean = false) = _historyNews.tryEmit(HistoryNews(text, alert))
@@ -964,11 +1013,13 @@ class Paired(
             is PeerEvent.Message -> {
                 val m = event.message
                 // Only stored files travel between paired devices; it's fetched next and kept if its checksum matches.
-                val attachment = incoming(m.attachment)
+                val attachment = incoming(m.attachment, streams = true)
                 if (m.text == null && attachment == null) return
                 val replyTo = m.replyTo?.let { if (it.senderId == self.id) it.copy(senderId = "self") else it }
                 val at = arrived(m.createdAt)
-                val message = Message(m.id, chatId, device.id, device.name, at, m.text, replyTo, delivered = true, attachment = attachment)
+                // A streamed file's words are only for older apps, which can't play it.
+                val text = m.text.takeUnless { attachment?.live == true }
+                val message = Message(m.id, chatId, device.id, device.name, at, text, replyTo, delivered = true, attachment = attachment)
                 if (store.addMessage(message, m.vouch, m.createdAt.takeIf { it != at })) {
                     heardTyping(chatId, null)
                     onMessage(message, device)
@@ -1079,10 +1130,11 @@ class Paired(
                 val m = event.message
                 val group = store.group(m.chatId)?.takeIf { it.has(self.id) && it.has(device.id) } ?: return
                 if (!UUID_PATTERN.matches(m.id)) return
-                val attachment = incoming(m.attachment)
+                val attachment = incoming(m.attachment, streams = true)
                 if (m.text == null && attachment == null) return
                 val replyTo = m.replyTo?.let { if (it.senderId == self.id) it.copy(senderId = "self") else it }
-                val message = Message(m.id, group.id, device.id, device.name, arrived(m.createdAt), m.text, replyTo, delivered = true, attachment = attachment)
+                val text = m.text.takeUnless { attachment?.live == true }
+                val message = Message(m.id, group.id, device.id, device.name, arrived(m.createdAt), text, replyTo, delivered = true, attachment = attachment)
                 if (store.addMessage(message)) {
                     heardTyping(group.id, null)
                     onGroupMessage(message, group)
@@ -1129,6 +1181,11 @@ class Paired(
      */
     fun heardHealth(id: String, health: Health) {
         if (health.groups == true && store.byId(id) != null) canDoGroups(id, true)
+        // Whether it plays streams, as it says now: one that stops saying so (a reinstall, say) gets copies again.
+        if (store.byId(id) != null) {
+            val noted = store.setting("streams:$id") != null
+            if (health.streams == true && !noted) store.setSetting("streams:$id", "1") else if (health.streams != true && noted) store.clearSetting("streams:$id")
+        }
     }
 
     /** Each member this phone reaches in a group, with how far they read it: for a message's info. */
@@ -1225,7 +1282,9 @@ class Paired(
         private const val MAX_NAME_LENGTH = 64
         private fun count(n: Int) = if (n == 1) "1 message" else "$n messages"
         /** The laptops' MAX_FOLDER_UPLOAD_BYTES: the most a file may be. */
-        const val MAX_FILE_BYTES = 2L * 1024 * 1024 * 1024
+        /** The most a streamed file may be: it's never copied, so far more than MAX_FILE_BYTES. */
+const val MAX_STREAM_BYTES = 1L shl 40
+const val MAX_FILE_BYTES = 2L * 1024 * 1024 * 1024
         private val SHA256 = Regex("^[0-9a-f]{64}$")
         /** The laptops' MAX_FILE_NAME_LENGTH, kept by cutting the name rather than its extension. */
         private fun shortName(name: String): String {
