@@ -98,7 +98,7 @@ private class VoiceRecorder(private val context: Context) {
     fun start(): Boolean {
         val dir = File(context.cacheDir, "voice").apply { mkdirs() }
         // Earlier recordings were copied into their chats long ago; one kept as a draft stays until it's sent or thrown away.
-        val kept = Drafts.voice.values.map { it.first }.toSet()
+        val kept = Drafts.voice.values.map { it.file }.toSet()
         dir.listFiles()?.filter { it.lastModified() < System.currentTimeMillis() - 3_600_000 && it !in kept }?.forEach { it.delete() }
         val f = File(dir, "Voice " + SimpleDateFormat("yyyy-MM-dd 'at' HH.mm.ss", Locale.US).format(Date()) + ".m4a")
         @Suppress("DEPRECATION")
@@ -139,8 +139,14 @@ private class VoiceRecorder(private val context: Context) {
     }
 }
 
+/** A voice note kept from when its chat was left mid-recording: the file, its length, its loudness as bars. */
+data class VoiceDraft(val file: File, val ms: Long, val bars: List<Float>)
+
 /** Let go sooner than this and the mic was tapped: recording carries on hands-free rather than sending. */
 private const val TAP_MS = 350L
+
+/** How many bars a kept voice note's waveform has. */
+private const val DRAFT_BARS = 36
 
 /** Where a voice note is: not being recorded, held down, or locked to carry on hands-free. */
 enum class VoicePhase { Idle, Holding, Locked }
@@ -152,6 +158,8 @@ class VoiceState internal constructor(context: Context, private val onDone: (Fil
     var elapsed by mutableLongStateOf(0L); private set
     /** Recent loudness, oldest first, for the bars. */
     val levels = mutableStateListOf<Float>()
+    /** All of its loudness, for a kept draft's waveform. */
+    private val heard = ArrayList<Float>()
     var slideX by mutableFloatStateOf(0f)
     var slideY by mutableFloatStateOf(0f)
     /** Just locked: the padlock snaps shut and pops before it goes. */
@@ -161,7 +169,7 @@ class VoiceState internal constructor(context: Context, private val onDone: (Fil
 
     fun start(): Boolean {
         if (!recorder.start()) return false
-        levels.clear(); elapsed = 0; slideX = 0f; slideY = 0f; justLocked = false; binning = false
+        levels.clear(); heard.clear(); elapsed = 0; slideX = 0f; slideY = 0f; justLocked = false; binning = false
         phase = VoicePhase.Holding
         return true
     }
@@ -174,6 +182,7 @@ class VoiceState internal constructor(context: Context, private val onDone: (Fil
     fun tick() {
         elapsed = recorder.elapsed
         levels += recorder.level()
+        heard += levels.last()
         if (levels.size > 60) levels.removeAt(0)
         if (elapsed >= LONGEST_MS) send()
     }
@@ -191,10 +200,14 @@ class VoiceState internal constructor(context: Context, private val onDone: (Fil
     }
 
     /** Stopped to keep, not sent: what's been recorded so far, if it's long enough to be one. */
-    fun keep(): Pair<File, Long>? {
+    fun keep(): VoiceDraft? {
         if (phase == VoicePhase.Idle) return null
         phase = VoicePhase.Idle
-        return recorder.stop()
+        val (f, ms) = recorder.stop() ?: return null
+        // Its loudness in DRAFT_BARS even steps, each the loudest within it.
+        val n = heard.size.coerceAtLeast(1)
+        val bars = List(DRAFT_BARS) { i -> heard.subList(i * n / DRAFT_BARS, ((i + 1) * n / DRAFT_BARS).coerceAtLeast(i * n / DRAFT_BARS + 1).coerceAtMost(heard.size)).maxOrNull() ?: 0f }
+        return VoiceDraft(f, ms, bars)
     }
 }
 

@@ -95,11 +95,11 @@ object Drafts {
     val tray = androidx.compose.runtime.mutableStateMapOf<String, List<Picked>>()
     val stream = HashMap<String, Boolean>()
     /** A voice note being recorded when you left its chat: kept, stopped, to send or throw away when you're back. */
-    val voice = androidx.compose.runtime.mutableStateMapOf<String, Pair<java.io.File, Long>>()
+    val voice = androidx.compose.runtime.mutableStateMapOf<String, VoiceDraft>()
 
     /** What's kept in a chat besides its words, as the chat list says it: "Voice message (0:12)", "2 photos". */
     fun said(chatId: String): String? = listOfNotNull(
-        voice[chatId]?.let { (_, ms) -> "Voice message (%d:%02d)".format(ms / 60000, ms / 1000 % 60) },
+        voice[chatId]?.let { "Voice message (%d:%02d)".format(it.ms / 60000, it.ms / 1000 % 60) },
         tray[chatId]?.takeIf { it.isNotEmpty() }?.let { p ->
             val n = p.size
             when {

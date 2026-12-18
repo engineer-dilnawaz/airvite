@@ -1088,7 +1088,7 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
                     // A voice note you were recording when you left: kept, to send or throw away.
                     voiceDraft = Drafts.voice[chatId],
                     onVoiceDraft = { send ->
-                        Drafts.voice.remove(chatId)?.let { (f, ms) -> if (send) sendVoice(f, ms) else f.delete() }
+                        Drafts.voice.remove(chatId)?.let { d -> if (send) sendVoice(d.file, d.ms) else d.file.delete() }
                     },
                     draft = draft,
                     picked = tray,
@@ -1654,7 +1654,7 @@ internal fun TypingBubble(draft: String?, start: androidx.compose.ui.unit.Dp = 5
 @Composable
 private fun Composer(
     voice: VoiceState?,
-    voiceDraft: Pair<java.io.File, Long>?,
+    voiceDraft: VoiceDraft?,
     onVoiceDraft: (send: Boolean) -> Unit,
     draft: String, picked: List<Picked>, onRemovePicked: (Int) -> Unit, onClearPicked: () -> Unit, onOpenPicked: (Int) -> Unit, onViewAllPicked: () -> Unit, expiry: Pair<Long, (Long) -> Unit>?,
     streaming: Pair<Boolean, (Boolean) -> Unit>? = null,
@@ -1953,15 +1953,15 @@ private fun ReplyBar(r: Message, editing: Boolean, preview: String, quoted: Atta
 }
 
 /**
- * A voice note kept from when you left mid-recording: the bin to throw it away, play to hear it first (a bar and its
- * time while it plays), Send to send it.
+ * A voice note kept from when you left mid-recording: the bin, play to hear it first, its waveform (what's played in the
+ * accent, the bars about the playhead bobbing while it plays; a tap goes there), its time, and Send.
  */
 @Composable
-private fun androidx.compose.foundation.layout.RowScope.VoiceDraftBar(draft: Pair<java.io.File, Long>, onDone: (send: Boolean) -> Unit) {
-    val (file, ms) = draft
-    val player = remember(file) { runCatching { android.media.MediaPlayer().apply { setDataSource(file.path); prepare() } }.getOrNull() }
-    var playing by remember(file) { mutableStateOf(false) }
-    var at by remember(file) { mutableStateOf(0L) }
+private fun androidx.compose.foundation.layout.RowScope.VoiceDraftBar(draft: VoiceDraft, onDone: (send: Boolean) -> Unit) {
+    val player = remember(draft.file) { runCatching { android.media.MediaPlayer().apply { setDataSource(draft.file.path); prepare() } }.getOrNull() }
+    var playing by remember(draft.file) { mutableStateOf(false) }
+    var at by remember(draft.file) { mutableStateOf(0L) }
+    val ms = draft.ms.coerceAtLeast(1)
     DisposableEffect(player) {
         player?.setOnCompletionListener { playing = false; at = 0L }
         onDispose { player?.release() }
@@ -1970,24 +1970,52 @@ private fun androidx.compose.foundation.layout.RowScope.VoiceDraftBar(draft: Pai
         if (player == null) return@LaunchedEffect
         if (!playing) { runCatching { if (player.isPlaying) player.pause() }; return@LaunchedEffect }
         runCatching { player.start() }.onFailure { playing = false; return@LaunchedEffect }
-        while (playing) { at = runCatching { player.currentPosition.toLong() }.getOrDefault(at); delay(50) }
+        while (playing) { at = runCatching { player.currentPosition.toLong() }.getOrDefault(at); androidx.compose.runtime.withFrameMillis { } }
     }
-    fun clock(t: Long) = "%d:%02d".format(t / 60000, t / 1000 % 60)
+    // The bars rise in when it appears, and bob about the playhead while it plays.
+    val rise = remember(draft.file) { androidx.compose.animation.core.Animatable(0f) }
+    LaunchedEffect(draft.file) { rise.animateTo(1f, tween(420)) }
+    val bob by androidx.compose.animation.core.rememberInfiniteTransition(label = "bob")
+        .animateFloat(0f, (2 * Math.PI).toFloat(), androidx.compose.animation.core.infiniteRepeatable(tween(900, easing = androidx.compose.animation.core.LinearEasing)), label = "bob")
+    val played = colors.chipOnInk
+    val rest = colors.muted.copy(alpha = 0.45f)
+    val share = (at.toFloat() / ms).coerceIn(0f, 1f)
     Box(Modifier.size(44.dp).clip(CircleShape).clickable { playing = false; onDone(false) }, contentAlignment = Alignment.Center) {
         Icon(Ico.Trash, "Throw away voice note", Modifier.size(22.dp), tint = colors.danger)
     }
-    Row(Modifier.weight(1f).height(44.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(36.dp).clip(CircleShape).background(colors.chipOn).clickable(enabled = player != null) { playing = !playing }, contentAlignment = Alignment.Center) {
-            Icon(if (playing) Ico.PauseBold else Ico.PlayBold, if (playing) "Pause" else "Listen", Modifier.size(16.dp), tint = colors.chipOnInk)
+    Box(
+        Modifier.align(Alignment.CenterVertically).padding(start = 2.dp).size(38.dp).clip(CircleShape).background(colors.chipOn).clickable(enabled = player != null) { playing = !playing },
+        contentAlignment = Alignment.Center,
+    ) { Icon(if (playing) Ico.PauseBold else Ico.PlayBold, if (playing) "Pause" else "Listen", Modifier.size(16.dp), tint = colors.chipOnInk) }
+    androidx.compose.foundation.Canvas(
+        Modifier.weight(1f).height(44.dp).padding(horizontal = 10.dp)
+            .pointerInput(player) {
+                detectTapGestures { p ->
+                    val to = ((p.x / size.width).coerceIn(0f, 1f) * ms).toLong()
+                    runCatching { player?.seekTo(to.toInt()) }; at = to
+                }
+            },
+    ) {
+        val n = draft.bars.size.coerceAtLeast(1)
+        val step = size.width / n
+        val w = (step * 0.55f).coerceAtMost(3.5.dp.toPx())
+        val tallest = size.height * 0.7f
+        draft.bars.forEachIndexed { i, l ->
+            val x = step * i + step / 2
+            val near = playing && kotlin.math.abs(i.toFloat() / n - share) < 0.08f
+            val lift = if (near) 0.18f * (1f + kotlin.math.sin(bob + i)) else 0f
+            val h = (3.dp.toPx() + (l + lift).coerceAtMost(1f) * tallest) * rise.value
+            drawLine(
+                if (i.toFloat() / n < share) played else rest,
+                androidx.compose.ui.geometry.Offset(x, size.height / 2 - h / 2), androidx.compose.ui.geometry.Offset(x, size.height / 2 + h / 2),
+                strokeWidth = w, cap = androidx.compose.ui.graphics.StrokeCap.Round,
+            )
         }
-        Spacer(Modifier.width(10.dp))
-        val shown = (at.toFloat() / ms.coerceAtLeast(1)).coerceIn(0f, 1f)
-        Box(Modifier.weight(1f).height(4.dp).clip(Pill).background(colors.muted.copy(alpha = 0.3f))) {
-            Box(Modifier.fillMaxWidth(shown).fillMaxHeight().clip(Pill).background(colors.chipOnInk))
-        }
-        Spacer(Modifier.width(10.dp))
-        Text(clock(if (playing || at > 0) at else ms), fontSize = 14.sp, color = colors.muted, maxLines = 1)
     }
+    Text(
+        (if (playing || at > 0) at else ms).let { "%d:%02d".format(it / 60000, it / 1000 % 60) },
+        Modifier.align(Alignment.CenterVertically).padding(end = 8.dp), fontSize = 13.sp, color = colors.muted, maxLines = 1,
+    )
     Box(Modifier.size(44.dp).clip(CircleShape).background(colors.accentFill).clickable { playing = false; onDone(true) }, contentAlignment = Alignment.Center) {
         Icon(Ico.SendBold, "Send voice note", Modifier.size(20.dp).offset(x = 1.dp), tint = Color.White)
     }
