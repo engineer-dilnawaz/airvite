@@ -181,16 +181,20 @@ fun PickedTray(
             )
         }
         streaming?.let { (on, choose) ->
-            Spacer(Modifier.size(8.dp))
-            Segmented(listOf("copy" to "Send a copy", "stream" to "Stream from here"), if (on) "stream" else "copy", Modifier.padding(horizontal = 16.dp)) { choose(it == "stream") }
-            Text(
-                when {
-                    on -> "They play it from this phone while you're both on the Wi-Fi. Nothing is copied to them."
-                    items.any { it.tooBigToCopy } -> "Copied to them to keep. Anything over ${bytes(io.github.engineerdilnawaz.landrop.core.Paired.MAX_FILE_BYTES)} is too big to copy, so it streams."
-                    else -> "Copied to them to keep, and opens even when you're away."
-                },
-                Modifier.padding(horizontal = 20.dp, vertical = 6.dp), fontSize = 12.5.sp, color = colors.muted,
-            )
+            Spacer(Modifier.size(10.dp))
+            Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                SendWay(on, choose)
+                Spacer(Modifier.size(10.dp))
+                // One line, the same height either way, so the composer never jumps.
+                Text(
+                    when {
+                        on -> "Plays from this phone"
+                        items.any { it.tooBigToCopy } -> "Over ${bytes(io.github.engineerdilnawaz.landrop.core.Paired.MAX_FILE_BYTES)} streams"
+                        else -> "Theirs to keep"
+                    },
+                    Modifier.weight(1f), fontSize = 12.5.sp, color = colors.muted, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
         Spacer(Modifier.size(8.dp))
         LazyRow(state = row, contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -205,6 +209,27 @@ fun PickedTray(
                         Text("+${items.size - shown.size}", fontSize = 18.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
                     }
                 }
+            }
+        }
+    }
+}
+
+/** Copy or Stream, for everything picked: a small pill whose lit half is the way they go. */
+@Composable
+private fun SendWay(stream: Boolean, choose: (Boolean) -> Unit) {
+    Row(Modifier.clip(Pill).background(if (colors.dark) colors.panel else colors.field).padding(3.dp)) {
+        for ((way, label, icon) in listOf(Triple(false, "Copy", Ico.Copy), Triple(true, "Stream", Ico.Wifi))) {
+            val on = way == stream
+            val fill by androidx.compose.animation.animateColorAsState(if (on) colors.accentFill else Color.Transparent, label = "send way")
+            val ink by androidx.compose.animation.animateColorAsState(if (on) Color.White else colors.muted, label = "send way ink")
+            Row(
+                Modifier.clip(Pill).background(fill).clickable(onClickLabel = if (way) "Stream from here" else "Send a copy") { choose(way) }
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(icon, null, Modifier.size(15.dp), tint = ink)
+                Spacer(Modifier.size(6.dp))
+                Text(label, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = ink)
             }
         }
     }
