@@ -1086,7 +1086,7 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
                 Composer(
                     voice = voice.takeIf { editing == null },
                     // A voice note you were recording when you left: kept, to send or throw away.
-                    voiceDraft = Drafts.voice[chatId]?.second,
+                    voiceDraft = Drafts.voice[chatId],
                     onVoiceDraft = { send ->
                         Drafts.voice.remove(chatId)?.let { (f, ms) -> if (send) sendVoice(f, ms) else f.delete() }
                     },
@@ -1654,7 +1654,7 @@ internal fun TypingBubble(draft: String?, start: androidx.compose.ui.unit.Dp = 5
 @Composable
 private fun Composer(
     voice: VoiceState?,
-    voiceDraft: Long?,
+    voiceDraft: Pair<java.io.File, Long>?,
     onVoiceDraft: (send: Boolean) -> Unit,
     draft: String, picked: List<Picked>, onRemovePicked: (Int) -> Unit, onClearPicked: () -> Unit, onOpenPicked: (Int) -> Unit, onViewAllPicked: () -> Unit, expiry: Pair<Long, (Long) -> Unit>?,
     streaming: Pair<Boolean, (Boolean) -> Unit>? = null,
@@ -1952,18 +1952,43 @@ private fun ReplyBar(r: Message, editing: Boolean, preview: String, quoted: Atta
     }
 }
 
-/** A voice note kept from when you left mid-recording: its length, the bin to throw it away, Send to send it. */
+/**
+ * A voice note kept from when you left mid-recording: the bin to throw it away, play to hear it first (a bar and its
+ * time while it plays), Send to send it.
+ */
 @Composable
-private fun androidx.compose.foundation.layout.RowScope.VoiceDraftBar(ms: Long, onDone: (send: Boolean) -> Unit) {
-    Box(Modifier.size(44.dp).clip(CircleShape).clickable { onDone(false) }, contentAlignment = Alignment.Center) {
+private fun androidx.compose.foundation.layout.RowScope.VoiceDraftBar(draft: Pair<java.io.File, Long>, onDone: (send: Boolean) -> Unit) {
+    val (file, ms) = draft
+    val player = remember(file) { runCatching { android.media.MediaPlayer().apply { setDataSource(file.path); prepare() } }.getOrNull() }
+    var playing by remember(file) { mutableStateOf(false) }
+    var at by remember(file) { mutableStateOf(0L) }
+    DisposableEffect(player) {
+        player?.setOnCompletionListener { playing = false; at = 0L }
+        onDispose { player?.release() }
+    }
+    LaunchedEffect(playing) {
+        if (player == null) return@LaunchedEffect
+        if (!playing) { runCatching { if (player.isPlaying) player.pause() }; return@LaunchedEffect }
+        runCatching { player.start() }.onFailure { playing = false; return@LaunchedEffect }
+        while (playing) { at = runCatching { player.currentPosition.toLong() }.getOrDefault(at); delay(50) }
+    }
+    fun clock(t: Long) = "%d:%02d".format(t / 60000, t / 1000 % 60)
+    Box(Modifier.size(44.dp).clip(CircleShape).clickable { playing = false; onDone(false) }, contentAlignment = Alignment.Center) {
         Icon(Ico.Trash, "Throw away voice note", Modifier.size(22.dp), tint = colors.danger)
     }
-    Row(Modifier.weight(1f).height(44.dp).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        Icon(Ico.Mic, null, Modifier.size(18.dp), tint = colors.chipOnInk)
-        Spacer(Modifier.width(8.dp))
-        Text("Voice message · %d:%02d".format(ms / 60000, ms / 1000 % 60), fontSize = 15.sp, color = colors.foreground, maxLines = 1)
+    Row(Modifier.weight(1f).height(44.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(36.dp).clip(CircleShape).background(colors.chipOn).clickable(enabled = player != null) { playing = !playing }, contentAlignment = Alignment.Center) {
+            Icon(if (playing) Ico.PauseBold else Ico.PlayBold, if (playing) "Pause" else "Listen", Modifier.size(16.dp), tint = colors.chipOnInk)
+        }
+        Spacer(Modifier.width(10.dp))
+        val shown = (at.toFloat() / ms.coerceAtLeast(1)).coerceIn(0f, 1f)
+        Box(Modifier.weight(1f).height(4.dp).clip(Pill).background(colors.muted.copy(alpha = 0.3f))) {
+            Box(Modifier.fillMaxWidth(shown).fillMaxHeight().clip(Pill).background(colors.chipOnInk))
+        }
+        Spacer(Modifier.width(10.dp))
+        Text(clock(if (playing || at > 0) at else ms), fontSize = 14.sp, color = colors.muted, maxLines = 1)
     }
-    Box(Modifier.size(44.dp).clip(CircleShape).background(colors.accentFill).clickable { onDone(true) }, contentAlignment = Alignment.Center) {
+    Box(Modifier.size(44.dp).clip(CircleShape).background(colors.accentFill).clickable { playing = false; onDone(true) }, contentAlignment = Alignment.Center) {
         Icon(Ico.SendBold, "Send voice note", Modifier.size(20.dp).offset(x = 1.dp), tint = Color.White)
     }
 }

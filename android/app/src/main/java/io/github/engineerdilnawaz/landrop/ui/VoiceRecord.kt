@@ -97,8 +97,9 @@ private class VoiceRecorder(private val context: Context) {
 
     fun start(): Boolean {
         val dir = File(context.cacheDir, "voice").apply { mkdirs() }
-        // Earlier recordings were copied into their chats long ago.
-        dir.listFiles()?.filter { it.lastModified() < System.currentTimeMillis() - 3_600_000 }?.forEach { it.delete() }
+        // Earlier recordings were copied into their chats long ago; one kept as a draft stays until it's sent or thrown away.
+        val kept = Drafts.voice.values.map { it.first }.toSet()
+        dir.listFiles()?.filter { it.lastModified() < System.currentTimeMillis() - 3_600_000 && it !in kept }?.forEach { it.delete() }
         val f = File(dir, "Voice " + SimpleDateFormat("yyyy-MM-dd 'at' HH.mm.ss", Locale.US).format(Date()) + ".m4a")
         @Suppress("DEPRECATION")
         val r = if (Build.VERSION.SDK_INT >= 31) MediaRecorder(context) else MediaRecorder()

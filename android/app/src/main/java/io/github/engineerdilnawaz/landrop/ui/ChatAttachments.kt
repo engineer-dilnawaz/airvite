@@ -141,7 +141,7 @@ fun previewOf(m: Message, a: Attach?): String {
         is Attach.Video -> "Video (${clock(a.seconds)})"
         is Attach.Album -> "Album · ${a.tiles.size} items"
         is Attach.Voice -> "Voice message (${clock(a.seconds)})"
-        is Attach.Audio -> a.name
+        is Attach.Audio -> if (isVoiceName(a.name)) "Voice message" + (a.seconds.takeIf { it > 0 }?.let { " (${clock(it)})" } ?: "") else a.name
         // A photo or video not here (streamed, or a Lounge one) reads as one: its file name is often a long id.
         is Attach.File -> when {
             a.video -> "Video" + (m.attachment?.seconds?.let { " (${clock(it)})" } ?: "")
@@ -172,6 +172,7 @@ fun quotedIcon(a: Attach?): androidx.compose.ui.graphics.vector.ImageVector? = w
     a is Attach.Photo || a is Attach.Album -> Ico.Gallery
     a is Attach.Video -> Ico.Video
     a is Attach.Voice -> Ico.Mic
+    a is Attach.Audio && isVoiceName(a.name) -> Ico.Mic
     a is Attach.Audio -> Ico.Music
     a is Attach.File && a.video -> Ico.Video
     a is Attach.File && isPhotoName(a.name) -> Ico.Gallery
@@ -961,6 +962,9 @@ internal fun rememberPreview(thumb: String?) = remember(thumb) {
 private val Color.soft get() = if (this == Color.White) this else copy(alpha = 0.6f)
 
 /** Whether a file's name says it's a photo Android can draw. */
+/** A voice note, by its name: this app's recorder's ("Voice 2026-12-19 at 00.18.27.m4a") or the laptops' ("Voice message…"). */
+internal fun isVoiceName(name: String) = name.startsWith("Voice message") || Regex("""Voice \d{4}-\d{2}-\d{2} at \d{2}\.\d{2}\.\d{2}\.m4a""").matches(name)
+
 internal fun isPhotoName(name: String) = name.substringAfterLast('.', "").lowercase() in setOf("jpg", "jpeg", "png", "webp", "gif", "heic", "heif", "bmp")
 
 /**
