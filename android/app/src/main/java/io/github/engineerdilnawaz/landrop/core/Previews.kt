@@ -20,6 +20,12 @@ class Previews(private val context: android.content.Context, private val scope: 
     /** Where this message's sharp preview is, as a uri; null until it's made. */
     fun at(messageId: String): String? = file(messageId).takeIf { it.isFile }?.let { android.net.Uri.fromFile(it).toString() }
 
+    /** This message's sharp preview, gone: its sender stopped sharing it. It may be made again once they share it again. */
+    fun forget(messageId: String) {
+        file(messageId).delete()
+        tried.remove(messageId)
+    }
+
     /** Makes this message's sharp preview from `url`, where its sender serves it, unless it's made or tried already. */
     fun make(messageId: String, url: String, mime: String, size: Long) {
         if (!mime.startsWith("image/") && !mime.startsWith("video/")) return

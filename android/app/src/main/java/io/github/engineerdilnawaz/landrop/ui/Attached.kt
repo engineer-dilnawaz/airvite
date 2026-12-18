@@ -21,6 +21,8 @@ fun attachOf(
     val mine = m.senderId == "self"
     // Streamed to this phone: its sender's preview and a card, played or saved from them while they're here.
     if (!mine && a.live) {
+        // Stopped by its sender: a plain card, nothing of it to show or play, until they share it again.
+        if (a.stopped) return Attach.File(a.name, a.size, FileState.Remote, note = "no longer shared", video = a.mimeType.startsWith("video/"), streamed = true)
         val url = streamAt(m.id)
         return Attach.File(
             a.name, a.size, if (progress != null) FileState.Sending else FileState.Remote, progress ?: 0f, null,
@@ -47,9 +49,9 @@ fun attachOf(
         return Attach.File(
             a.name, a.size, state, progress ?: 0f, null, note = note, download = state == FileState.Remote && !a.wanted && !a.ended,
             // Gone from its sender: no preview of what can no longer be had.
-            thumb = a.thumb.takeUnless { a.ended }, video = a.mimeType.startsWith("video/"),
+            thumb = a.thumb.takeUnless { a.ended || a.stopped }, video = a.mimeType.startsWith("video/"),
             stream = holderAt(a.holder).takeUnless { a.ended || a.stopped }?.let { it + io.github.engineerdilnawaz.landrop.core.Routes.loungeFile(m.id) },
-            held = true, preview = previewAt(m.id).takeUnless { a.ended },
+            held = true, preview = previewAt(m.id).takeUnless { a.ended || a.stopped },
         )
     }
     // This phone's own Lounge file: how long it's offered.
@@ -70,12 +72,12 @@ fun attachOf(
     val mime = a.mimeType.lowercase()
     val seed = m.id.hashCode()
     return when {
-        uri != null && state != FileState.Failed && mime.startsWith("image/") -> Attach.Photo(seed, a.ratio ?: (4f / 3f), mime == "image/gif", uri, streamed = a.live && !kept)
-        uri != null && state != FileState.Failed && mime.startsWith("video/") -> Attach.Video(seed, a.seconds ?: 0, uri, a.ratio ?: (16f / 10f), streamed = a.live && !kept)
+        uri != null && state != FileState.Failed && mime.startsWith("image/") -> Attach.Photo(seed, a.ratio ?: (4f / 3f), mime == "image/gif", uri, streamed = a.live && !kept, stopped = a.live && a.stopped)
+        uri != null && state != FileState.Failed && mime.startsWith("video/") -> Attach.Video(seed, a.seconds ?: 0, uri, a.ratio ?: (16f / 10f), streamed = a.live && !kept, stopped = a.live && a.stopped)
         a.ready && mime.startsWith("audio/") -> Attach.Audio(a.name, a.seconds ?: 0, a.size, uri)
         // A photo or video on its way shows its sender's small preview, with a ring, until it's here.
         else -> Attach.File(
-            a.name, a.size, state, progress ?: 0f, uri.takeIf { a.ready || a.live }, note = note ?: (if (kept) "they saved a copy" else "streaming from here").takeIf { a.live },
+            a.name, a.size, state, progress ?: 0f, uri.takeIf { a.ready || a.live }, note = note ?: (if (kept) "they saved a copy" else if (a.stopped) "you stopped sharing it" else "streaming from here").takeIf { a.live },
             thumb = a.thumb.takeIf { !a.ready && state != FileState.Failed }, video = mime.startsWith("video/"),
         )
     }
@@ -113,8 +115,8 @@ fun fold(messages: List<Message>, attachOf: (Message) -> Attach?): Folded {
     // A photo or video streamed to this phone joins too, shown from its sender's preview; any other streamed file keeps
     // its own card, to save from its sender.
     fun albumMedia(m: Message) = m.text == null && m.attachment != null && !m.attachment.removed && !m.attachment.mimeType.startsWith("audio/") &&
-        !(m.attachment.live && m.senderId != "self" && !m.attachment.mimeType.let { it.startsWith("image/") || it.startsWith("video/") }) &&
-        (!remote(m) || (!m.attachment.ended && m.attachment.mimeType.let { it.startsWith("image/") || it.startsWith("video/") }))
+        !(m.attachment.live && m.senderId != "self" && (m.attachment.stopped || !m.attachment.mimeType.let { it.startsWith("image/") || it.startsWith("video/") })) &&
+        (!remote(m) || (!m.attachment.ended && !m.attachment.stopped && m.attachment.mimeType.let { it.startsWith("image/") || it.startsWith("video/") }))
     fun picture(m: Message) = albumMedia(m) && m.attachment!!.mimeType.let { it.startsWith("image/") || it.startsWith("video/") }
     fun joins(prev: Message, next: Message) = albumMedia(next) && next.replyTo == null && next.senderId == prev.senderId &&
         next.createdAt - prev.createdAt <= ALBUM_GAP_MS && chatSameDay(prev.createdAt, next.createdAt)
@@ -156,7 +158,8 @@ fun fold(messages: List<Message>, attachOf: (Message) -> Attach?): Folded {
             when {
                 picture(m) -> Tile(m.id.hashCode(), (kind as? Attach.Video)?.seconds ?: if (m.attachment!!.mimeType.startsWith("video/")) m.attachment.seconds ?: 0 else null,
                     uri = (kind as? Attach.Photo)?.uri ?: (kind as? Attach.Video)?.uri, thumb = m.attachment!!.thumb.takeIf { !m.attachment.ready },
-                    stream = (kind as? Attach.File)?.stream, streamed = m.attachment.live || remote(m), preview = (kind as? Attach.File)?.preview)
+                    stream = (kind as? Attach.File)?.stream, streamed = m.attachment.live || remote(m), preview = (kind as? Attach.File)?.preview,
+                    stopped = m.attachment.live && m.attachment.stopped)
                 else -> Tile(m.id.hashCode(), file = m.attachment!!.name)
             }
         }

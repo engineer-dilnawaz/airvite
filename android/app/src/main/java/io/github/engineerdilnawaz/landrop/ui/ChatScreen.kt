@@ -693,6 +693,8 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
         // else opens its sheet, to save a copy.
         if (a is Attach.File && a.streamed) {
             if (a.state == FileState.Sending) return
+            // Stopped by its sender: nothing to open until they share it again.
+            if (m.attachment?.stopped == true) return toaster.show("${m.senderName} stopped sharing it")
             if (a.video && a.stream != null) return playStreamed(m, a)
             // A photo opens full screen, read from its sender.
             if (a.stream != null && isPhotoName(a.name)) {
@@ -1186,6 +1188,9 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
     }
     if (actions) {
         val chosen = messages.filter { it.id in target }
+        // Your own streamed files among what's picked, an album opened up: what Stop sharing and Share again act on.
+        val ownStreams = if (lounge) emptyList() else chosen.singleOrNull()?.let { m -> folded.expand(listOf(m.id)) }.orEmpty()
+            .mapNotNull { id -> stored.firstOrNull { it.id == id } }.filter { it.senderId == "self" && !it.deleted && it.attachment?.live == true }
         // What Save puts away: photos and videos for the Gallery, other files for Downloads; albums opened up.
         val toGallery = mutableListOf<MediaItem>()
         val toDownloads = mutableListOf<Pair<String, String>>()
@@ -1225,10 +1230,12 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
             onFetch = { done(); toFetch.forEach(node.lounge::want); toaster.show(if (toFetch.size == 1) "Downloading" else "Downloading ${toFetch.size} files") },
             canEdit = chosen.size == 1 && chosen[0].let { it.senderId == "self" && !it.text.isNullOrEmpty() && it.attachment == null && !it.deleted } && !unpaired && !relayed && !leftGroup,
             onEdit = { done(); calm(); replyTo = null; editing = chosen.firstOrNull(); draft = editing?.text.orEmpty() },
-            onStopSharing = chosen.singleOrNull()?.takeIf { lounge && it.senderId == "self" && it.attachment?.expiresAt != null && !it.attachment.stopped }
-                ?.let { m -> { done(); unsharing = m.id } },
+            onStopSharing = chosen.singleOrNull()?.takeIf {
+                (lounge && it.senderId == "self" && it.attachment?.expiresAt != null && !it.attachment.stopped) || ownStreams.any { s -> !s.attachment!!.stopped }
+            }?.let { m -> { done(); unsharing = m.id } },
             onShareAgain = chosen.singleOrNull()?.takeIf { lounge && it.senderId == "self" && it.attachment?.expiresAt != null && it.attachment.ready && it.attachment.ended }
-                ?.let { m -> { done(); node.lounge.shareAgain(m.id) } },
+                ?.let { m -> { done(); node.lounge.shareAgain(m.id) } }
+                ?: ownStreams.filter { it.attachment!!.stopped }.takeIf { it.isNotEmpty() }?.let { again -> { done(); again.forEach { node.paired.streamAgain(it.id) } } },
             onDismiss = { actions = false },
             onInfo = { info = chosen.firstOrNull(); done() },
             onReply = { done(); startReply(chosen.firstOrNull()) },
@@ -1371,19 +1378,38 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
             }
         }
     }
+    // Something open full screen, or its sheet, that its sender stops sharing: it closes at once, saying why.
+    LaunchedEffect(stored) {
+        val stopped = stored.filter { it.senderId != "self" && it.attachment?.let { a -> (a.live || a.holder != null) && a.stopped } == true }.associateBy { it.id }
+        if (stopped.isEmpty()) return@LaunchedEffect
+        val gone = media?.first?.firstNotNullOfOrNull { stopped[it.key.substringBefore('/')] ?: folded.members[it.key.substringBefore('/')]?.firstNotNullOfOrNull(stopped::get) }
+            ?: streamed?.first?.let { stopped[it.id] }
+        if (gone != null) {
+            media = null
+            streamed = null
+            toaster.show("${gone.senderName} stopped sharing it")
+        }
+    }
     media?.let { (items, start) ->
         MediaViewer(items, start, onCopied = { key -> stored.lastOrNull { it.id == key }?.let { node.paired.copied(it) } }) { media = null }
     }
     folder?.let { f -> FolderBrowser(f.uri!!, f.name) { folder = null } }
     audio?.let { (m, a) -> CompositionLocalProvider(LocalPlayer provides player) { AudioScreen(m, a) { audio = null } } }
     // Stopping sharing your own Lounge file: the others' cards say Removed. A copy someone already fetched stays theirs.
+    // Your own streamed one: refused from now on, and whoever it went to can't play it, nor keep what they'd loaded.
     unsharing?.let { id ->
+        val who = if (inGroup) "Everyone in $name" else name
         Sheet(
             onDismiss = { unsharing = null }, title = "Stop sharing?",
-            subtitle = "It shows as Removed on every LANDrop on this Wi-Fi. Anyone who already downloaded it keeps their copy.",
+            subtitle = if (lounge) "It shows as Removed on every LANDrop on this Wi-Fi. Anyone who already downloaded it keeps their copy."
+                else "$who can't play or save it from now on, and what they'd loaded of it goes. A copy they already saved stays theirs. You can share it again.",
         ) {
             Column(Modifier.padding(horizontal = 24.dp, vertical = 12.dp)) {
-                BigButton("Stop sharing", danger = true) { unsharing = null; node.lounge.stopSharing(id) }
+                BigButton("Stop sharing", danger = true) {
+                    unsharing = null
+                    if (lounge) node.lounge.stopSharing(id)
+                    else folded.expand(listOf(id)).forEach(node.paired::stopStreaming)
+                }
                 Spacer(Modifier.height(10.dp))
                 BigButton("Cancel", secondary = true) { unsharing = null }
             }

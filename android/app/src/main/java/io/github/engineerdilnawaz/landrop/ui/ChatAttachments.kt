@@ -76,8 +76,9 @@ import kotlin.math.sin
 sealed interface Attach {
     /** `seed` picks the placeholder picture; `ratio` is width over height. */
     /** `streamed`: this phone's own, played from here by the others rather than copied to them. */
-    data class Photo(val seed: Int, val ratio: Float = 4f / 3f, val gif: Boolean = false, val uri: String? = null, val streamed: Boolean = false) : Attach
-    data class Video(val seed: Int, val seconds: Int, val uri: String? = null, val ratio: Float = 16f / 10f, val streamed: Boolean = false) : Attach
+    /** `stopped`: your own streamed one you stopped sharing. */
+    data class Photo(val seed: Int, val ratio: Float = 4f / 3f, val gif: Boolean = false, val uri: String? = null, val streamed: Boolean = false, val stopped: Boolean = false) : Attach
+    data class Video(val seed: Int, val seconds: Int, val uri: String? = null, val ratio: Float = 16f / 10f, val streamed: Boolean = false, val stopped: Boolean = false) : Attach
     data class Voice(val seconds: Int) : Attach
     /** A song or recording sent as a file: it plays in the chat, with its name. `asset` is a real sound to play (debug samples). */
     data class Audio(val name: String, val seconds: Int, val size: Long, val asset: String? = null) : Attach
@@ -111,7 +112,9 @@ data class Tile(val seed: Int, val seconds: Int? = null, val file: String? = nul
                 /** Streamed, not copied: kept on its sender's phone, yours or theirs. */
                 val streamed: Boolean = false,
                 /** A sharp preview made here (see Previews), shown over the small one once it's loaded. */
-                val preview: String? = null) {
+                val preview: String? = null,
+                /** Your own streamed one you stopped sharing. */
+                val stopped: Boolean = false) {
     val picture get() = file == null
 }
 
@@ -908,8 +911,8 @@ internal fun isPhotoName(name: String) = name.substringAfterLast('.', "").lowerc
  * anything not streamed, and for a file's card, which says so in its own line.
  */
 fun Attach.streamLabel(mine: Boolean): String? = when (this) {
-    is Attach.Photo -> "Stream".takeIf { streamed }
-    is Attach.Video -> "Stream".takeIf { streamed }
+    is Attach.Photo -> ("Stream" + if (stopped) " · stopped" else "").takeIf { streamed }
+    is Attach.Video -> ("Stream" + if (stopped) " · stopped" else "").takeIf { streamed }
     is Attach.File -> when {
         // Only over its picture: a card says where it is in its own line.
         thumb == null && !(stream != null && isPhotoName(name)) -> null
@@ -923,7 +926,13 @@ fun Attach.streamLabel(mine: Boolean): String? = when (this) {
         else -> null
     }
     is Attach.Album -> tiles.count { it.streamed }.takeIf { it > 0 && sending == null }?.let { n ->
-        (if (n == tiles.size) "Stream" else "$n of ${tiles.size} stream") + if (!mine && tiles.none { it.streamed && it.stream != null }) " · offline" else ""
+        val stopped = tiles.count { it.streamed && it.stopped }
+        (if (n == tiles.size) "Stream" else "$n of ${tiles.size} stream") + when {
+            stopped == n -> " · stopped"
+            stopped > 0 -> " · $stopped stopped"
+            !mine && tiles.none { it.streamed && it.stream != null } -> " · offline"
+            else -> ""
+        }
     }
     else -> null
 }

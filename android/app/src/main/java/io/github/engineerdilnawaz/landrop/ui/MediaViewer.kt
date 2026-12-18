@@ -79,6 +79,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
+import io.github.engineerdilnawaz.landrop.core.StreamCache
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.async
 import kotlinx.coroutines.sync.withLock
@@ -770,38 +771,7 @@ private fun AlbumFiles(files: List<String>, onFile: (String) -> Unit) {
     }
 }
 
-/**
- * What's been streamed to this phone in this run of the app, kept so the player reads it here again rather than ask
- * its sender for it twice: a seek back, or a second look, is instant. In the app's own cache folder, which only it
- * can read and Android may clear; emptied each time the app starts, so it never builds up, and capped meanwhile.
- */
-private object StreamCache {
-    @Volatile private var cache: androidx.media3.datasource.cache.SimpleCache? = null
-
-    fun of(context: android.content.Context): androidx.media3.datasource.cache.SimpleCache = cache ?: synchronized(this) {
-        cache ?: run {
-            val dir = java.io.File(context.cacheDir, "streamed").also { it.deleteRecursively() }
-            androidx.media3.datasource.cache.SimpleCache(
-                dir, androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor(cacheRoom(context)),
-                androidx.media3.database.StandaloneDatabaseProvider(context),
-            )
-        }.also { cache = it }
-    }
-
-    fun peek() = cache
-}
-
-private const val STREAM_CACHE_BYTES = 1024L * 1024 * 1024
 private const val STREAM_CACHE_PIECE = 2L * 1024 * 1024
-
-/**
- * As much as the cache keeps: up to 1 GB, but no more than Android allows this app's cache on this phone, as past that
- * it empties the folder whenever space runs short, and what's been read would go from under the player.
- */
-private fun cacheRoom(context: android.content.Context): Long = runCatching {
-    val storage = context.getSystemService(android.os.storage.StorageManager::class.java)
-    minOf(STREAM_CACHE_BYTES, storage.getCacheQuotaBytes(storage.getUuidForPath(context.cacheDir)))
-}.getOrNull()?.takeIf { it > 0 } ?: STREAM_CACHE_BYTES
 
 /**
  * Reads through the cache, fetching from the stream what it hasn't got. Only the reading on in the background
@@ -854,7 +824,8 @@ internal fun mediaOf(messages: List<io.github.engineerdilnawaz.landrop.core.Mess
         is Attach.Video -> listOf(MediaItem(m.id, a.seed, a.ratio, a.seconds, false, from, m.createdAt, mediaName(m.createdAt, 0, "mp4"), a.uri))
         is Attach.Album -> albumItems(m, a, from)
         // Streamed to this phone: shown from its sender's preview, opened from them while they're here.
-        is Attach.File -> if (a.streamed && (a.video || isPhotoName(a.name))) listOf(
+        // Stopped by its sender (nothing of it left to show): not among them.
+        is Attach.File -> if (a.streamed && (a.thumb != null || a.stream != null) && (a.video || isPhotoName(a.name))) listOf(
             MediaItem(
                 m.id, m.id.hashCode(), m.attachment?.ratio ?: if (a.video) 16f / 10f else 4f / 3f, if (a.video) m.attachment?.seconds ?: 0 else null,
                 a.name.endsWith(".gif", true), from, m.createdAt, a.name, a.stream, a.thumb,

@@ -196,6 +196,7 @@ class Node(private val context: Context, private val notify: Notifier) {
         onHint = { id, url -> scope.launch { peers.hinted(id, url) } },
         onRelayMessage = notify::relayMessage,
         onGroupMessage = notify::groupMessage,
+        onRevoked = ::forgetStreamed,
     )
     /** Sharp previews of photos and videos not here yet, made from the file while its sender is here. */
     val previews = Previews(context, scope) { store.touch() }
@@ -206,7 +207,20 @@ class Node(private val context: Context, private val notify: Notifier) {
         peers = { peers.here.value.values },
         onMessage = notify::loungeMessage,
         moved = paired::moved,
+        onRevoked = ::forgetStreamed,
     )
+
+    /**
+     * A file not on this phone, stopped by its sender (streamed here, or a Wi-Fi Lounge one): what's been read of it
+     * and its sharp preview go, so nothing of it plays or shows any more.
+     */
+    private fun forgetStreamed(messageId: String) {
+        scope.launch(Dispatchers.IO) {
+            StreamCache.forget(messageId)
+            previews.forget(messageId)
+        }
+    }
+
     init {
         store.loungeNetwork = ::loungeNetwork
         // What survives Clear storage: files from before move to Documents/LANDrop, and the copy there is rewritten a

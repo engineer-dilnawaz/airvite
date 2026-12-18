@@ -196,6 +196,8 @@ class Lounge(
     private val onMessage: (Message) -> Unit,
     /** How far a file being fetched has come, or null when it stops: the chat draws it. */
     private val moved: (String, Float?) -> Unit,
+    /** A file kept on another LANDrop was stopped by its sender: what's been read of it, and its preview, go. */
+    private val onRevoked: (String) -> Unit = {},
 ) {
     /** Says `text` in the Lounge: it's kept here, then handed to every LANDrop heard on this Wi-Fi. */
     fun say(text: String, replyToId: String? = null, at: Long = System.currentTimeMillis()) = scope.launch {
@@ -413,6 +415,7 @@ class Lounge(
             moved(m.id, null)
             store.setAttachment(m.id, a.copy(status = "failed", stopped = true, wanted = false))
             java.io.File(store.filesDir, "${m.id}.part").delete()
+            onRevoked(m.id)
             return true
         }
         val name = m.senderName.trim().take(64)

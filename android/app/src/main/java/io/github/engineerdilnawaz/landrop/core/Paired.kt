@@ -57,6 +57,8 @@ class Paired(
     private val onRelayMessage: (Message) -> Unit = {},
     /** A member said something in a group. */
     private val onGroupMessage: (Message, Group) -> Unit = { _, _ -> },
+    /** A file streamed to this phone was stopped by its sender: what's been read of it, and its preview, go. */
+    private val onRevoked: (String) -> Unit = {},
 ) {
     private val self get() = store.identity
     /** The one thread the store's news is handled on, as the laptops' server handles it. */
@@ -682,6 +684,8 @@ class Paired(
         val message = store.message(id)
         val a = message?.attachment
         if (message == null || message.senderId != "self" || a == null || !a.live || a.source == null || message.deleted) throw PeerError(404, "No such file")
+        // Stopped by this phone's user: refused at once, whether or not they heard so yet.
+        if (a.stopped) throw PeerError(410, "No longer shared")
         val member = isGroupId(message.chatId) && store.group(message.chatId)?.has(device.id) == true
         if (message.chatId != pairChatId(device.id) && !member) throw PeerError(404, "No such file")
         if (from < 0 || to < from || to >= PairCrypto.pieceCount(a.size)) throw PeerError(416, "No such pieces")
@@ -713,7 +717,36 @@ class Paired(
             val path = Routes.peerStream(messageId, "$from", "$to")
             Streaming(url, path, signed(device, "GET", path, ""), keyFor(device), a.size)
         }
-        Net.getStream(url, path, headers) { PairCrypto.openPieces(key, streamLabel(messageId), size, from, to, it, onPiece) }
+        try {
+            Net.getStream(url, path, headers) { PairCrypto.openPieces(key, streamLabel(messageId), size, from, to, it, onPiece) }
+        } catch (e: PeerError) {
+            // Its sender no longer shares it, whether or not their notice came: it's stopped here too.
+            if (e.status == 410) kotlinx.coroutines.withContext(loop) { revoke(messageId, stopped = true) }
+            throw e
+        }
+    }
+
+    /**
+     * Stop sharing one of this phone's own streamed files: it's refused from now on (servedStream), and everyone it was
+     * streamed to hears so at once. A copy someone already saved stays theirs.
+     */
+    fun stopStreaming(messageId: String) = scope.launch { shareStreamed(messageId, stopped = true) }
+
+    /** Share one of this phone's own streamed files again: everyone it was streamed to can play it from here once more. */
+    fun streamAgain(messageId: String) = scope.launch { shareStreamed(messageId, stopped = false) }
+
+    private fun shareStreamed(messageId: String, stopped: Boolean) {
+        val m = store.message(messageId)?.takeIf { it.senderId == "self" && !it.deleted } ?: return
+        val a = m.attachment?.takeIf { it.live && it.stopped != stopped } ?: return
+        store.setAttachment(messageId, a.copy(stopped = stopped))
+        for (device in audience(m.chatId)) tell(device.id, if (stopped) PeerEvent.StreamStopped(messageId) else PeerEvent.StreamShared(messageId))
+    }
+
+    /** A file streamed to this phone, stopped or shared again by its sender. Stopped, nothing read of it stays. */
+    private fun revoke(messageId: String, stopped: Boolean) {
+        val a = store.message(messageId)?.attachment?.takeIf { it.live && it.stopped != stopped } ?: return
+        store.setAttachment(messageId, a.copy(stopped = stopped))
+        if (stopped) onRevoked(messageId)
     }
 
     private data class Streaming(val url: String, val path: String, val headers: Map<String, String>, val key: ByteArray, val size: Long)
@@ -1162,6 +1195,12 @@ class Paired(
             is PeerEvent.StreamKept -> store.message(event.messageId)
                 ?.takeIf { it.chatId == chatId && it.senderId == "self" && it.attachment?.live == true }
                 ?.let { store.markKept(it.id, System.currentTimeMillis()) }
+            // Only its own streamed file, in your chat or a group you share.
+            is PeerEvent.StreamStopped, is PeerEvent.StreamShared -> {
+                val id = if (event is PeerEvent.StreamStopped) event.messageId else (event as PeerEvent.StreamShared).messageId
+                store.message(id)?.takeIf { (it.chatId == chatId || isGroupId(it.chatId)) && it.senderId == device.id }
+                    ?.let { revoke(it.id, stopped = event is PeerEvent.StreamStopped) }
+            }
             is PeerEvent.ClipCopied -> _copies.update { it + (event.id to (it[event.id].orEmpty() + (device.id to event.at))) }
             PeerEvent.Unpair -> {
                 store.unpair(device.id)
