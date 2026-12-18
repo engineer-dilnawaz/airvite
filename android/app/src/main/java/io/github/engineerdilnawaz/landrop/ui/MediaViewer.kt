@@ -92,7 +92,9 @@ data class MediaItem(val key: String, val seed: Int, val ratio: Float, val video
     /** A streamed video's preview from its sender (a data URL): shown until its first frame comes. */
     val thumb: String? = null,
     /** Streamed, not copied: kept on its sender's phone, yours or theirs. */
-    val streamed: Boolean = false)
+    val streamed: Boolean = false,
+    /** The message it came in: an album's item is one of its own. */
+    val message: String = key)
 
 /** The status bar's icons turn light over a video's black full screen, and go back after. */
 @Composable
@@ -118,6 +120,9 @@ fun MediaViewer(
     canSave: Boolean = true,
     /** Off where it's only to look at (Deleted for me): no Copy picture either. */
     canCopy: Boolean = true,
+    /** Your own streamed one: whether you've stopped sharing it (null for anything else), and to stop or share again. */
+    sharing: (MediaItem) -> Boolean? = { null },
+    onSharing: (List<MediaItem>, stop: Boolean) -> Unit = { _, _ -> },
     onDismiss: () -> Unit,
 ) {
     BackHandler(onBack = onDismiss)
@@ -150,10 +155,19 @@ fun MediaViewer(
                     Text(
                         // When it was sent, not its file name (often a number that says nothing); and whether it streams.
                         (if (items.size > 1) "${pager.currentPage + 1} of ${items.size} · " else "") +
-                            (current?.let { c -> chatDay(c.at) + ", " + java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT).format(java.util.Date(c.at)) + if (c.uri?.startsWith("http") == true) " · streamed" else "" }.orEmpty()),
+                            (current?.let { c -> chatDay(c.at) + ", " + java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT).format(java.util.Date(c.at)) + if (c.uri?.startsWith("http") == true) " · streamed" else if (sharing(c) == true) " · stopped" else "" }.orEmpty()),
                         fontSize = 13.sp, color = Color.White.copy(alpha = 0.7f), maxLines = 1, overflow = TextOverflow.Ellipsis,
                     )
                 }
+                // Your own streamed one: Stop sharing, or Share again, for just this one.
+                current?.let { c -> sharing(c)?.let { stopped ->
+                    Text(
+                        if (stopped) "Share again" else "Stop sharing",
+                        Modifier.padding(horizontal = 4.dp).clip(Pill).background(Color.White.copy(alpha = 0.14f)).clickable { onSharing(listOf(c), !stopped) }
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                        fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Color.White, maxLines = 1,
+                    )
+                } }
                 // A photo copies like words do, to paste into any app; a video can't go on the clipboard.
                 val picture = current?.takeIf { it.video == null }?.uri
                 if (canCopy && current != null && picture != null) IconButton(onClick = {
@@ -666,7 +680,11 @@ fun AlbumGrid(
     from: String, items: List<MediaItem>, files: List<String>,
     /** Puts the album's files (not its photos and videos) in Downloads; how many went. */
     onSaveFiles: suspend () -> Int,
-    onFile: (String) -> Unit, onOpen: (Int) -> Unit, onDismiss: () -> Unit,
+    onFile: (String) -> Unit, onOpen: (Int) -> Unit,
+    /** Your own streamed one: whether you've stopped sharing it (null for anything else), and to stop or share again. */
+    sharing: (MediaItem) -> Boolean? = { null },
+    onSharing: (List<MediaItem>, stop: Boolean) -> Unit = { _, _ -> },
+    onDismiss: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
     val context = androidx.compose.ui.platform.LocalContext.current
@@ -709,8 +727,18 @@ fun AlbumGrid(
             }
         },
         footer = { picking ->
-            if (picking) GridButton(Ico.Save, if (p.isEmpty()) "Save" else "Save ${p.size}", enabled = p.isNotEmpty()) {
-                scope.launch { saveMediaToGallery(context, toaster, shownMedia.filter { it.key in p }); picked = null }
+            if (picking) {
+                // Your own streamed ones picked: Stop sharing them, or Share again once every one of them is stopped.
+                val own = shownMedia.filter { it.key in p && sharing(it) != null }
+                val again = own.isNotEmpty() && own.all { sharing(it) == true }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    GridButton(Ico.Save, if (p.isEmpty()) "Save" else "Save ${p.size}", enabled = p.isNotEmpty(), modifier = Modifier.weight(1f)) {
+                        scope.launch { saveMediaToGallery(context, toaster, shownMedia.filter { it.key in p }); picked = null }
+                    }
+                    if (own.isNotEmpty()) GridButton(
+                        if (again) Ico.Stream else Ico.Unshare, if (again) "Share again" else "Stop sharing", danger = !again, modifier = Modifier.weight(1f),
+                    ) { onSharing(own.filter { sharing(it) == again }, !again); picked = null }
+                }
             } else if (shown.isNotEmpty() || shownFiles.isNotEmpty()) GridButton(Ico.Save, "Download all") {
                 scope.launch {
                     if (shownMedia.isNotEmpty()) saveMediaToGallery(context, toaster, shownMedia)
@@ -724,7 +752,7 @@ fun AlbumGrid(
     ) {
         items(shown.size, key = { shown[it].value.key }) { n ->
             val (i, item) = shown[n]
-            AlbumTile(item, picked, Modifier.aspectRatio(1f), onLong = { if (picked == null) picked = setOf(item.key) else toggle(item.key) }) {
+            AlbumTile(item, picked, Modifier.aspectRatio(1f).then(if (sharing(item) == true) Modifier.greyedOut() else Modifier), onLong = { if (picked == null) picked = setOf(item.key) else toggle(item.key) }) {
                 if (picked != null) toggle(item.key) else onOpen(i)
             }
         }
@@ -882,7 +910,7 @@ internal suspend fun saveMediaToGallery(
 internal fun albumItems(m: io.github.engineerdilnawaz.landrop.core.Message, a: Attach.Album, from: String) =
     a.tiles.filter { it.picture }.mapIndexed { i, t ->
         val video = t.seconds != null
-        MediaItem("${m.id}/$i", t.seed, if (i % 2 == 0) 4f / 3f else 3f / 4f, t.seconds, false, from, m.createdAt, mediaName(m.createdAt, i, if (video) "mp4" else "jpg"), t.uri ?: t.stream, t.thumb, t.streamed)
+        MediaItem("${m.id}/$i", t.seed, if (i % 2 == 0) 4f / 3f else 3f / 4f, t.seconds, false, from, m.createdAt, mediaName(m.createdAt, i, if (video) "mp4" else "jpg"), t.uri ?: t.stream, t.thumb, t.streamed, t.message ?: m.id)
     }
 
 /** A camera-style file name for a sample photo or video: IMG_20261206_142530.jpg. */

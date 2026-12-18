@@ -1342,6 +1342,14 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
         val save = { scope.launch { if (saveToDownloads(context, u, n)) toaster.show("Saved $n to Downloads") else toaster.show("Couldn't save $n", alert = true) }; Unit }
         FilePreview(n, u, k, onSave = save.takeIf { !previewingPicked }) { preview = null }
     }
+    // Your own streamed photos and videos, one by one, in the album grid and full screen: stopped or not, and to change it.
+    val ownSharing: (MediaItem) -> Boolean? = { item ->
+        stored.firstOrNull { it.id == item.message }?.takeIf { it.senderId == "self" && !lounge }?.attachment?.takeIf { it.live && !it.removed }?.stopped
+    }
+    val setSharing: (List<MediaItem>, Boolean) -> Unit = { items, stop ->
+        items.forEach { if (stop) node.paired.stopStreaming(it.message) else node.paired.streamAgain(it.message) }
+        toaster.show(if (stop) "Stopped sharing" else "Shared again")
+    }
     album?.let { (from, items, files) ->
         AlbumGrid(
             from, items, files,
@@ -1353,6 +1361,7 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
             },
             onFile = { n -> stored.lastOrNull { it.attachment?.name == n }?.let { m -> attachments[m.id]?.let { openAttachment(m, it) } } },
             onOpen = { media = items to it },
+            sharing = ownSharing, onSharing = setSharing,
         ) { album = null }
     }
     pdf?.let { name ->
@@ -1400,7 +1409,7 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
         }
     }
     media?.let { (items, start) ->
-        MediaViewer(items, start, onCopied = { key -> stored.lastOrNull { it.id == key }?.let { node.paired.copied(it) } }) { media = null }
+        MediaViewer(items, start, onCopied = { key -> stored.lastOrNull { it.id == key }?.let { node.paired.copied(it) } }, sharing = ownSharing, onSharing = setSharing) { media = null }
     }
     folder?.let { f -> FolderBrowser(f.uri!!, f.name) { folder = null } }
     audio?.let { (m, a) -> CompositionLocalProvider(LocalPlayer provides player) { AudioScreen(m, a) { audio = null } } }

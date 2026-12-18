@@ -119,7 +119,9 @@ data class Tile(val seed: Int, val seconds: Int? = null, val file: String? = nul
                 /** A sharp preview made here (see Previews), shown over the small one once it's loaded. */
                 val preview: String? = null,
                 /** Your own streamed one you stopped sharing. */
-                val stopped: Boolean = false) {
+                val stopped: Boolean = false,
+                /** The message it came in, for a photo or video. */
+                val message: String? = null) {
     val picture get() = file == null
 }
 

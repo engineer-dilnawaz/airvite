@@ -574,12 +574,12 @@ internal fun SelectingHeader(count: Int, all: Boolean, onAll: (Boolean) -> Unit,
 
 /** The full-width button at a grid's foot: solid accent, or white with red words for one that removes. */
 @Composable
-internal fun GridButton(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, danger: Boolean = false, enabled: Boolean = true, onClick: () -> Unit) {
+internal fun GridButton(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, danger: Boolean = false, enabled: Boolean = true, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val ink by androidx.compose.animation.animateColorAsState(
         (if (danger) colors.danger else Color.White).copy(alpha = if (enabled) 1f else 0.4f), label = "grid button ink",
     )
     Row(
-        Modifier.fillMaxWidth().clip(Pill).background(if (danger) colors.panel else colors.accentFill).clickable(enabled = enabled, onClick = onClick).padding(vertical = 13.dp),
+        modifier.fillMaxWidth().clip(Pill).background(if (danger) colors.panel else colors.accentFill).clickable(enabled = enabled, onClick = onClick).padding(vertical = 13.dp),
         horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(icon, null, Modifier.size(20.dp), tint = ink)
