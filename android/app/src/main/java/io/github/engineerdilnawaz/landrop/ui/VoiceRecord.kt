@@ -185,11 +185,18 @@ class VoiceState internal constructor(context: Context, private val onDone: (Fil
         phase = VoicePhase.Idle
         recorder.cancel()
     }
+
+    /** Stopped to keep, not sent: what's been recorded so far, if it's long enough to be one. */
+    fun keep(): Pair<File, Long>? {
+        if (phase == VoicePhase.Idle) return null
+        phase = VoicePhase.Idle
+        return recorder.stop()
+    }
 }
 
-/** A voice note's state for this chat; given up if the chat closes mid-recording. */
+/** A voice note's state for this chat; one being recorded when the chat closes is kept as its draft. */
 @Composable
-fun rememberVoice(onDone: (File, Long) -> Unit): VoiceState {
+fun rememberVoice(chatId: String, onDone: (File, Long) -> Unit): VoiceState {
     val context = LocalContext.current
     val toaster = LocalToaster.current
     val done by rememberUpdatedState(onDone)
@@ -197,7 +204,7 @@ fun rememberVoice(onDone: (File, Long) -> Unit): VoiceState {
     LaunchedEffect(voice.phase) {
         while (voice.phase != VoicePhase.Idle) { voice.tick(); delay(100) }
     }
-    DisposableEffect(voice) { onDispose { voice.cancel() } }
+    DisposableEffect(voice) { onDispose { voice.keep()?.let { Drafts.voice[chatId] = it } } }
     return voice
 }
 

@@ -1076,14 +1076,20 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
                 else {
                 // A voice note goes like any picked audio file: the chat copies it in and sends it on. In the Lounge it's
                 // shared like other files there, for a day, and the others fetch it as soon as its card arrives.
-                val voice = rememberVoice { f, ms ->
+                val sendVoice = { f: java.io.File, ms: Long ->
                     val pick = Paired.Pick(android.net.Uri.fromFile(f).toString(), f.name, f.length(), "audio/mp4", null, voiceSeconds(ms))
                     val until = if (lounge) System.currentTimeMillis() + LOUNGE_FILE_DEFAULT_MS else null
                     node.paired.sendFiles(chatId, listOf(pick), "", until, replyToId = replyTo?.id)
                     replyTo = null
                 }
+                val voice = rememberVoice(chatId, sendVoice)
                 Composer(
                     voice = voice.takeIf { editing == null },
+                    // A voice note you were recording when you left: kept, to send or throw away.
+                    voiceDraft = Drafts.voice[chatId]?.second,
+                    onVoiceDraft = { send ->
+                        Drafts.voice.remove(chatId)?.let { (f, ms) -> if (send) sendVoice(f, ms) else f.delete() }
+                    },
                     draft = draft,
                     picked = tray,
                     onRemovePicked = { i -> tray = tray.filterIndexed { j, _ -> j != i } },
@@ -1648,6 +1654,8 @@ internal fun TypingBubble(draft: String?, start: androidx.compose.ui.unit.Dp = 5
 @Composable
 private fun Composer(
     voice: VoiceState?,
+    voiceDraft: Long?,
+    onVoiceDraft: (send: Boolean) -> Unit,
     draft: String, picked: List<Picked>, onRemovePicked: (Int) -> Unit, onClearPicked: () -> Unit, onOpenPicked: (Int) -> Unit, onViewAllPicked: () -> Unit, expiry: Pair<Long, (Long) -> Unit>?,
     streaming: Pair<Boolean, (Boolean) -> Unit>? = null,
     paste: String?, onPaste: () -> Unit, onImages: (List<android.net.Uri>) -> Unit, onSkipPaste: () -> Unit, onPasteHeight: (Int) -> Unit, onFocus: (Boolean) -> Unit,
@@ -1750,7 +1758,8 @@ private fun Composer(
         replyTo?.let { r -> ReplyBar(r, editing, replyPreview, replyAttach, onQuote, onCancelReply) }
         if (picked.isNotEmpty()) PickedTray(picked, onRemove = onRemovePicked, onClear = onClearPicked, onOpen = onOpenPicked, onViewAll = onViewAllPicked, expiry = expiry, streaming = streaming)
         Row(Modifier.fillMaxWidth().padding(6.dp), verticalAlignment = Alignment.Bottom) {
-            if (voice != null && (voice.phase != VoicePhase.Idle || voice.binning)) RecordingBar(voice, Modifier.weight(1f)) else {
+            if (voice != null && (voice.phase != VoicePhase.Idle || voice.binning)) RecordingBar(voice, Modifier.weight(1f))
+            else if (voiceDraft != null) { VoiceDraftBar(voiceDraft, onVoiceDraft); return@Row } else {
             Box(Modifier.size(44.dp).clip(CircleShape).clickable(onClick = onAttach), contentAlignment = Alignment.Center) {
                 Icon(Ico.Add, "Attach", tint = colors.muted)
             }
@@ -1940,5 +1949,21 @@ private fun ReplyBar(r: Message, editing: Boolean, preview: String, quoted: Atta
         IconButton(onClick = onCancel, Modifier.size(40.dp)) {
             Icon(Ico.Close, if (editing) "Cancel edit" else "Cancel reply", Modifier.size(18.dp), tint = colors.muted)
         }
+    }
+}
+
+/** A voice note kept from when you left mid-recording: its length, the bin to throw it away, Send to send it. */
+@Composable
+private fun androidx.compose.foundation.layout.RowScope.VoiceDraftBar(ms: Long, onDone: (send: Boolean) -> Unit) {
+    Box(Modifier.size(44.dp).clip(CircleShape).clickable { onDone(false) }, contentAlignment = Alignment.Center) {
+        Icon(Ico.Trash, "Throw away voice note", Modifier.size(22.dp), tint = colors.danger)
+    }
+    Row(Modifier.weight(1f).height(44.dp).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Icon(Ico.Mic, null, Modifier.size(18.dp), tint = colors.chipOnInk)
+        Spacer(Modifier.width(8.dp))
+        Text("Voice message · %d:%02d".format(ms / 60000, ms / 1000 % 60), fontSize = 15.sp, color = colors.foreground, maxLines = 1)
+    }
+    Box(Modifier.size(44.dp).clip(CircleShape).background(colors.accentFill).clickable { onDone(true) }, contentAlignment = Alignment.Center) {
+        Icon(Ico.SendBold, "Send voice note", Modifier.size(20.dp).offset(x = 1.dp), tint = Color.White)
     }
 }

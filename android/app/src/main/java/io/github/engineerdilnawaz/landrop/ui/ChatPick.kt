@@ -92,8 +92,24 @@ data class Picked(
  * files picked can't, as the right to read them ends with the app.)
  */
 object Drafts {
-    val tray = HashMap<String, List<Picked>>()
+    val tray = androidx.compose.runtime.mutableStateMapOf<String, List<Picked>>()
     val stream = HashMap<String, Boolean>()
+    /** A voice note being recorded when you left its chat: kept, stopped, to send or throw away when you're back. */
+    val voice = androidx.compose.runtime.mutableStateMapOf<String, Pair<java.io.File, Long>>()
+
+    /** What's kept in a chat besides its words, as the chat list says it: "Voice message (0:12)", "2 photos". */
+    fun said(chatId: String): String? = listOfNotNull(
+        voice[chatId]?.let { (_, ms) -> "Voice message (%d:%02d)".format(ms / 60000, ms / 1000 % 60) },
+        tray[chatId]?.takeIf { it.isNotEmpty() }?.let { p ->
+            val n = p.size
+            when {
+                p.all { it.image } -> if (n == 1) "Photo" else "$n photos"
+                p.all { it.video } -> if (n == 1) "Video" else "$n videos"
+                n == 1 -> p[0].name
+                else -> "$n items"
+            }
+        },
+    ).joinToString(" · ").ifEmpty { null }
 }
 
 /** The ways to pick: the gallery, the camera (photo or video), the file manager. */

@@ -117,6 +117,8 @@ fun ChatsScreen(node: Node, incoming: List<PairView>, go: Go, modifier: Modifier
     val heard by node.peers.here.collectAsStateWithLifecycle()
     val typing by node.paired.typing.collectAsStateWithLifecycle()
     val drafts = query(node, emptyMap()) { node.store.drafts() }
+    // A chat's draft as its row says it: a voice note or files kept there first, then the words.
+    fun draftOf(chatId: String) = listOfNotNull(Drafts.said(chatId), drafts[chatId]?.replace('\n', ' ')).joinToString(" · ").ifEmpty { null }
     val toaster = LocalToaster.current
     var search by rememberSaveable { mutableStateOf("") }
     var filter by rememberSaveable { mutableStateOf(ChatFilter.All) }
@@ -179,11 +181,11 @@ fun ChatsScreen(node: Node, incoming: List<PairView>, go: Go, modifier: Modifier
                 items(incoming, key = { it.requestId }) { IncomingCard(node, it) }
                 if (pinned.isNotEmpty()) item { Section("Pinned", top = 0.dp) }
                 itemsIndexed(pinned, key = { _, it -> "p" + it.chatId }) { i, row ->
-                    ChatListRow(node, row, (row.device != null && heard.containsKey(row.device.id)) || row.guest?.online == true, row.chatId in typing, drafts[row.chatId], pinned = true, i < pinned.lastIndex, { go.chat(row.chatId) }) { actionsFor = row }
+                    ChatListRow(node, row, (row.device != null && heard.containsKey(row.device.id)) || row.guest?.online == true, row.chatId in typing, draftOf(row.chatId), pinned = true, i < pinned.lastIndex, { go.chat(row.chatId) }) { actionsFor = row }
                 }
                 if (pinned.isNotEmpty() && rest.isNotEmpty()) item { Section("All chats", top = 12.dp) }
                 itemsIndexed(rest, key = { _, it -> it.chatId }) { i, row ->
-                    ChatListRow(node, row, (row.device != null && heard.containsKey(row.device.id)) || row.guest?.online == true, row.chatId in typing, drafts[row.chatId], pinned = false, i < rest.lastIndex, { go.chat(row.chatId) }) { actionsFor = row }
+                    ChatListRow(node, row, (row.device != null && heard.containsKey(row.device.id)) || row.guest?.online == true, row.chatId in typing, draftOf(row.chatId), pinned = false, i < rest.lastIndex, { go.chat(row.chatId) }) { actionsFor = row }
                 }
                 // Nothing stands in for an empty list: the Lounge is always there, and Devices is a tap away.
                 if (rows != null && shown.isEmpty()) {
@@ -283,7 +285,7 @@ private fun ChatListRow(node: Node, row: ChatRow, here: Boolean, typing: Boolean
                 // Something typed here and not sent: said first, as a draft, in place of the last message.
                 if (draft != null && !typing) {
                     Text("Draft: ", fontSize = 13.5.sp, fontWeight = FontWeight.Medium, color = colors.chipOnInk, maxLines = 1)
-                    Text(draft.replace('\n', ' '), Modifier.weight(1f), fontSize = 13.5.sp, color = colors.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(draft, Modifier.weight(1f), fontSize = 13.5.sp, color = colors.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 } else Text(
                     when {
                         typing -> "typing…"
