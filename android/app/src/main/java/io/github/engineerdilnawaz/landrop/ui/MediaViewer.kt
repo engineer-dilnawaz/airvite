@@ -85,7 +85,9 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /** One photo or video in a chat, as the viewers show it. `video` is its length in seconds, null for a photo. */
-data class MediaItem(val key: String, val seed: Int, val ratio: Float, val video: Int?, val gif: Boolean, val from: String, val at: Long, val name: String, val uri: String? = null)
+data class MediaItem(val key: String, val seed: Int, val ratio: Float, val video: Int?, val gif: Boolean, val from: String, val at: Long, val name: String, val uri: String? = null,
+    /** A streamed video's preview from its sender (a data URL): shown until its first frame comes. */
+    val thumb: String? = null)
 
 /** The status bar's icons turn light over a video's black full screen, and go back after. */
 @Composable
@@ -368,7 +370,10 @@ private fun VideoPlayer(item: MediaItem, current: Boolean, fullScreen: Boolean, 
             androidx.compose.runtime.withFrameMillis { }
             val now = System.nanoTime() / 1_000_000
             if (now - clockAt[1] >= POLL_MS) {
+                val was = clockAt[0]
                 clockAt[0] = v.runCatching { currentPosition.toLong() }.getOrNull() ?: clockAt[0]
+                // Moving on as it plays: it isn't waiting, whatever the player last said (it can miss saying so).
+                if (clockAt[0] - was in 1..(now - clockAt[1] + 500)) { waiting = false; goingTo = null }
                 clockAt[1] = now
                 volume = deviceVolume()
             }
@@ -406,7 +411,10 @@ private fun VideoPlayer(item: MediaItem, current: Boolean, fullScreen: Boolean, 
         if (view != null) androidx.compose.ui.viewinterop.AndroidView({ view }, Modifier.fillMaxSize())
         // The still picture until the video's first frame is up (and in place of it while the file isn't here or won't
         // play), at the video's own shape, where the video will be, never a different size behind or over it.
-        if (view == null || (!started && !prepared)) {
+        val poster = rememberPreview(item.thumb)
+        if (poster != null && (view == null || (!started && !prepared))) {
+            androidx.compose.foundation.Image(poster, null, Modifier.fillMaxWidth().aspectRatio(poster.width.toFloat() / poster.height.coerceAtLeast(1)), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+        } else if (view == null || (!started && !prepared)) {
             Picture(
                 item.seed, null, Modifier.aspectRatio(item.ratio),
                 shape = RectangleShape, uri = item.uri,

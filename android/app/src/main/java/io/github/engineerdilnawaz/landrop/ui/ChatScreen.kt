@@ -412,7 +412,7 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
     var streamed by remember { mutableStateOf<Pair<Message, Attach.File>?>(null) }
     fun playStreamed(m: Message, a: Attach.File) {
         val at = m.attachment
-        media = listOf(MediaItem(m.id, m.id.hashCode(), at?.ratio ?: (16f / 10f), at?.seconds ?: 0, false, "${whoSent(m.senderId, m.senderName)} · streamed video", m.createdAt, a.name, a.stream)) to 0
+        media = listOf(MediaItem(m.id, m.id.hashCode(), at?.ratio ?: (16f / 10f), at?.seconds ?: 0, false, "${whoSent(m.senderId, m.senderName)} · streamed video", m.createdAt, a.name, a.stream, at?.thumb)) to 0
     }
     // An album open as a page: who sent it, its photos and videos, and the files sent with them.
     var album by remember { mutableStateOf<Triple<String, List<MediaItem>, List<String>>?>(null) }
@@ -635,11 +635,11 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
     }
     val openWhenHere = remember { mutableStateListOf<String>() }
     fun openAttachment(m: Message, a: Attach) {
-        // Streamed to this phone: played from its sender, or kept with Save a copy; the first time, its sheet says so.
+        // Streamed to this phone: a video plays from its sender straight away (Save a copy is in the player); anything
+        // else opens its sheet, to save a copy.
         if (a is Attach.File && a.streamed) {
             if (a.state == FileState.Sending) return
-            val playable = a.video && a.stream != null
-            if (playable && node.store.setting("stream_told:${m.id}") != null) return playStreamed(m, a)
+            if (a.video && a.stream != null) return playStreamed(m, a)
             streamed = m to a
             return
         }
@@ -648,7 +648,7 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
         if (a is Attach.File && a.state == FileState.Remote) {
             if (a.video && a.stream != null) {
                 val at = m.attachment
-                media = listOf(MediaItem(m.id, m.id.hashCode(), at?.ratio ?: (16f / 10f), at?.seconds ?: 0, false, whoSent(m.senderId, m.senderName), m.createdAt, a.name, a.stream)) to 0
+                media = listOf(MediaItem(m.id, m.id.hashCode(), at?.ratio ?: (16f / 10f), at?.seconds ?: 0, false, whoSent(m.senderId, m.senderName), m.createdAt, a.name, a.stream, at?.thumb)) to 0
                 return
             }
             if (a.download) node.lounge.want(m.id)

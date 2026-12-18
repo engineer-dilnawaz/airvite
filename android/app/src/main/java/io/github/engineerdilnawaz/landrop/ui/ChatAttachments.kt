@@ -869,9 +869,9 @@ internal fun rememberThumbnail(uri: String, px: Int = 1080): androidx.compose.ui
     }.value
 }
 
-/** A sender's small preview of a Lounge photo or video (a data URL), as a picture; null without one. */
+/** A sender's small preview of a Lounge or streamed photo or video (a data URL), as a picture; null without one. */
 @Composable
-private fun rememberPreview(thumb: String?) = remember(thumb) {
+internal fun rememberPreview(thumb: String?) = remember(thumb) {
     thumb?.let { t ->
         runCatching {
             val raw = android.util.Base64.decode(t.substringAfter(','), android.util.Base64.DEFAULT)
