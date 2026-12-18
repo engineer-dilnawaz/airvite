@@ -324,13 +324,14 @@ private fun VideoPlayer(item: MediaItem, current: Boolean, fullScreen: Boolean, 
     var volume by remember { mutableFloatStateOf(deviceVolume()) }
     // Media3's player, opened as the page shows, so it has started loading before Play is tapped. It starts playing
     // once a quarter second is in, and again half a second after running dry: the sender is on the same Wi-Fi, so
-    // more is always moments away, and waiting for seconds of it first is what made a stream feel slow.
+    // more is always moments away, and waiting for seconds of it first is what made a stream feel slow. Played or
+    // paused, it keeps reading until a minute ahead is in, so there's time in hand before it's needed.
     val player = remember(item.uri) {
         item.uri?.let { uri ->
             runCatching {
                 androidx.media3.exoplayer.ExoPlayer.Builder(context)
                     .apply { if (streamed) setMediaSourceFactory(androidx.media3.exoplayer.source.DefaultMediaSourceFactory(streamCache(context))) }
-                    .setLoadControl(androidx.media3.exoplayer.DefaultLoadControl.Builder().setBufferDurationsMs(15_000, 60_000, 250, 500).build())
+                    .setLoadControl(androidx.media3.exoplayer.DefaultLoadControl.Builder().setBufferDurationsMs(60_000, 60_000, 250, 500).build())
                     .build().apply {
                         addListener(object : androidx.media3.common.Player.Listener {
                             override fun onPlaybackStateChanged(state: Int) {
@@ -358,9 +359,6 @@ private fun VideoPlayer(item: MediaItem, current: Boolean, fullScreen: Boolean, 
     DisposableEffect(player) { onDispose { player?.runCatching { release() } } }
     fun wake() { shown = true; wakeAt = System.nanoTime() }
     fun toggle() { playing = !playing; wake() }
-    // The player's last read position (ms) and when it was read: the bar glides on from it between reads while it
-    // really plays, and stays put while it waits for more.
-    val clockAt = remember { longArrayOf(0L, 0L) }
     fun seek(f: Float) {
         val to = f.coerceIn(0f, 1f)
         at = to
@@ -368,7 +366,6 @@ private fun VideoPlayer(item: MediaItem, current: Boolean, fullScreen: Boolean, 
         // moment, not the keyframe before it; the player says it's there at once, so the handle stays where let go.
         val ms = (to * lengthMs).toLong().coerceAtMost(lengthMs - END_MARGIN_MS).coerceAtLeast(0)
         player?.runCatching { seekTo(ms) }
-        clockAt[0] = ms; clockAt[1] = System.nanoTime() / 1_000_000
     }
     val length = (lengthMs / 1000).toInt().coerceAtLeast(1)
     fun skipBy(seconds: Int) = seek(at + seconds.toFloat() / length)
@@ -382,23 +379,23 @@ private fun VideoPlayer(item: MediaItem, current: Boolean, fullScreen: Boolean, 
         if (p.playbackState == androidx.media3.common.Player.STATE_IDLE) p.runCatching { prepare() }
         if (p.runCatching { play() }.isFailure) { playing = false; return@LaunchedEffect }
         started = true
-        // The real time is read four times a second; in between the bar moves on by the clock, so it glides.
-        clockAt[0] = p.runCatching { currentPosition }.getOrNull() ?: clockAt[0]
-        clockAt[1] = System.nanoTime() / 1_000_000
+        // The handle follows the player every frame: its position is its own smooth clock, which holds still while it
+        // waits and right after a jump, so the handle never runs ahead and snaps back.
         while (playing) {
             androidx.compose.runtime.withFrameMillis { }
-            val now = System.nanoTime() / 1_000_000
-            val moving = p.runCatching { isPlaying }.getOrDefault(false)
-            if (now - clockAt[1] >= POLL_MS || !moving) {
-                clockAt[0] = p.runCatching { currentPosition }.getOrNull() ?: clockAt[0]
-                clockAt[1] = now
-                if (streamed && lengthMs > 0) loaded = maxOf(
-                    (p.runCatching { bufferedPosition }.getOrDefault(0L).toFloat() / lengthMs).coerceIn(0f, 1f),
-                    cachedShare(item.uri.orEmpty().substringAfterLast('/')),
-                )
-                volume = deviceVolume()
-            }
-            if (!scrubbing && lengthMs > 0) at = ((clockAt[0] + if (moving) now - clockAt[1] else 0L).toFloat() / lengthMs).coerceIn(0f, 1f)
+            if (!scrubbing && lengthMs > 0) p.runCatching { currentPosition }.getOrNull()?.let { at = (it.toFloat() / lengthMs).coerceIn(0f, 1f) }
+        }
+    }
+    // How much is in, played or not: it starts reading as the video opens, so the bar fills before Play is tapped.
+    LaunchedEffect(player) {
+        val p = player ?: return@LaunchedEffect
+        while (true) {
+            if (streamed && lengthMs > 0) loaded = maxOf(
+                (p.runCatching { bufferedPosition }.getOrDefault(0L).toFloat() / lengthMs).coerceIn(0f, 1f),
+                cachedShare(item.uri.orEmpty().substringAfterLast('/')),
+            )
+            volume = deviceVolume()
+            delay(POLL_MS)
         }
     }
     LaunchedEffect(muted, player) { player?.let { p -> p.runCatching { p.volume = if (muted) 0f else 1f } } }
