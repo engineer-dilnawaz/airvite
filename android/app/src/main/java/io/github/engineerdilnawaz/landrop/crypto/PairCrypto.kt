@@ -344,6 +344,56 @@ object PairCrypto {
         }
     }
 
+    // ---------- Streams: any run of a file's pieces, sealed as asked, so a video plays and jumps from its sender ----------
+
+    /** The bytes in each piece of a streamed file: a range is asked for in whole pieces. */
+    const val STREAM_PIECE = PIECE
+
+    /** How many pieces a file of `size` bytes has. */
+    fun pieceCount(size: Long): Long = pieces(size)
+
+    private fun pieceLength(size: Long, i: Long) = if (i == pieces(size) - 1) (size - i * PIECE).toInt() else PIECE
+
+    /** How many bytes pieces [from, to] of a file of `size` bytes are once sealed. */
+    fun sealedPiecesSize(size: Long, from: Long, to: Long): Long =
+        8 + (from..to).sumOf { pieceLength(size, it).toLong() + TAG }
+
+    /**
+     * Seals pieces [from, to] of a file of `size` bytes, read from `input` (at piece `from`), as sealFile seals them: a
+     * fresh random 8-byte start, then each piece with the IV start‖its number and the label "<label>:<number>:<1 if the
+     * file's last, else 0>". Its number and the file's end are in what's checked, so no piece can be moved, swapped
+     * for another file's or the stream cut short unnoticed.
+     */
+    fun sealPieces(key: ByteArray, label: String, size: Long, from: Long, to: Long, input: java.io.InputStream, output: java.io.OutputStream) {
+        require(from in 0..to && to < pieces(size)) { "No such pieces" }
+        val start = ByteArray(8).also(random::nextBytes)
+        output.write(start)
+        val buffer = ByteArray(PIECE)
+        val data = java.io.DataInputStream(input)
+        for (i in from..to) {
+            val length = pieceLength(size, i)
+            data.readFully(buffer, 0, length)
+            output.write(pieceCipher(Cipher.ENCRYPT_MODE, key, start, label, i, i == pieces(size) - 1).doFinal(buffer, 0, length))
+        }
+    }
+
+    /**
+     * Opens what sealPieces made for pieces [from, to], handing each piece's plain bytes to `onPiece` as it's checked;
+     * throws if anything is missing, extra or changed.
+     */
+    fun openPieces(key: ByteArray, label: String, size: Long, from: Long, to: Long, input: java.io.InputStream, onPiece: (Long, ByteArray) -> Unit) {
+        require(from in 0..to && to < pieces(size)) { "No such pieces" }
+        val data = java.io.DataInputStream(input)
+        val start = ByteArray(8).also(data::readFully)
+        val buffer = ByteArray(PIECE + TAG)
+        for (i in from..to) {
+            val length = pieceLength(size, i) + TAG
+            data.readFully(buffer, 0, length)
+            onPiece(i, pieceCipher(Cipher.DECRYPT_MODE, key, start, label, i, i == pieces(size) - 1).doFinal(buffer, 0, length))
+        }
+        if (data.read() != -1) throw java.io.IOException("More bytes than the pieces have")
+    }
+
     /** Opens what sealFile (or a laptop's sealStream) made for a file of `size` bytes; throws if anything is missing, extra or changed. */
     fun openFile(key: ByteArray, label: String, size: Long, input: java.io.InputStream, output: java.io.OutputStream, onBytes: (Int) -> Unit = {}) {
         val data = java.io.DataInputStream(input)
