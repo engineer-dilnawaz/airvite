@@ -135,14 +135,17 @@ fun MediaViewer(
     // Black in both themes, as pictures and a video's controls look best on it; the status bar's icons go light.
     LightStatusIcons()
 
-    Column(Modifier.fillMaxSize().background(Color.Black.copy(alpha = fade))) {
+    // Every tap lands here: none falls through to the chat's header underneath and opens its info.
+    Column(Modifier.fillMaxSize().background(Color.Black.copy(alpha = fade)).clickable(interactionSource = null, indication = null) {}) {
         AnimatedVisibility(!fullScreen && drag.value == 0f) {
             Row(Modifier.fillMaxWidth().statusBarsPadding().padding(start = 4.dp, end = 8.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = onDismiss) { Icon(Ico.Back, "Back", tint = Color.White) }
                 Column(Modifier.weight(1f).padding(start = 2.dp)) {
                     Text(current?.from.orEmpty(), fontSize = 16.sp, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(
-                        (if (items.size > 1) "${pager.currentPage + 1} of ${items.size} · " else "") + current?.name.orEmpty(),
+                        // When it was sent, not its file name (often a number that says nothing); and whether it streams.
+                        (if (items.size > 1) "${pager.currentPage + 1} of ${items.size} · " else "") +
+                            (current?.let { c -> chatDay(c.at) + ", " + java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT).format(java.util.Date(c.at)) + if (c.uri?.startsWith("http") == true) " · streamed" else "" }.orEmpty()),
                         fontSize = 13.sp, color = Color.White.copy(alpha = 0.7f), maxLines = 1, overflow = TextOverflow.Ellipsis,
                     )
                 }
