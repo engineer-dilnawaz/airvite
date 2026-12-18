@@ -34,61 +34,48 @@ import io.github.engineerdilnawaz.landrop.core.PairedDevice
 import io.github.engineerdilnawaz.landrop.core.pairChatId
 
 /**
- * Where to forward, full screen: a search that filters as you type, chats and groups side by side, the chats you talk
- * in most recently on top and everyone else below in name order. One tap forwards.
+ * Where to forward, full screen: a search that filters as you type, and one list of chats, the Wi-Fi Lounge and
+ * groups together, where you last forwarded to first (`forwardedTo`, newest first), then whoever you talked with
+ * most recently, then everyone else by name.
  */
 @Composable
 fun ForwardScreen(
     count: Int, chats: List<PairedDevice>, last: Map<String, Message>, onDismiss: () -> Unit,
     title: String = if (count == 1) "Forward to" else "Forward $count messages to",
-    /** The Groups tab: the Wi-Fi Lounge and your groups, to forward to as well; none where they can't take it. */
+    /** The Wi-Fi Lounge and your groups, to forward to as well; none where they can't take it. */
     groups: List<ForwardGroup> = emptyList(), onGroup: (ForwardGroup) -> Unit = {},
+    /** Chat ids forwarded to before, the latest first. */
+    forwardedTo: List<String> = emptyList(),
     onPick: (PairedDevice) -> Unit,
 ) {
     BackHandler(onBack = onDismiss)
     var q by rememberSaveable { mutableStateOf("") }
-    var tab by rememberSaveable { mutableStateOf("chats") }
-    val lastOf = { d: PairedDevice -> last[pairChatId(d.id)] }
-    val shown = remember(chats, q) { chats.filter { q.isBlank() || it.name.contains(q.trim(), ignoreCase = true) } }
-    val recent = remember(shown, last) { shown.filter { lastOf(it) != null }.sortedByDescending { lastOf(it)!!.createdAt }.take(4) }
-    val rest = remember(shown, recent) { (shown - recent.toSet()).sortedBy { it.name.lowercase() } }
+    val all = remember(chats, groups) { chats.map { Target(pairChatId(it.id), it.name, device = it) } + groups.map { Target(it.chatId, it.name, group = it) } }
+    val shown = remember(all, q, last, forwardedTo) {
+        all.filter { q.isBlank() || it.name.contains(q.trim(), ignoreCase = true) }.sortedWith(
+            compareBy<Target> { forwardedTo.indexOf(it.chatId).let { i -> if (i < 0) Int.MAX_VALUE else i } }
+                .thenByDescending { last[it.chatId]?.createdAt ?: 0L }
+                .thenBy { it.name.lowercase() },
+        )
+    }
 
     Column(Modifier.fillMaxSize().background(colors.panel).clickable(interactionSource = null, indication = null) {}) {
         Header(title, back = onDismiss)
-        Column(Modifier.background(colors.panel).padding(start = 16.dp, end = 16.dp)) {
+        Column(Modifier.background(colors.panel).padding(start = 16.dp, end = 16.dp, bottom = 4.dp)) {
             SearchField(q, { q = it }, "Search by name")
-            Spacer(Modifier.padding(top = 4.dp))
-            Tabs(listOf(TabItem("chats", "Chats", chats.size, Ico.Chats), TabItem("groups", "Groups", groups.size, Ico.People)), tab) { tab = it }
         }
-        val swipe = Modifier.swipeTabs(listOf("chats", "groups"), tab) { tab = it }
-        if (tab == "groups") {
-            val found = groups.filter { q.isBlank() || it.name.contains(q.trim(), ignoreCase = true) }
-            LazyColumn(Modifier.fillMaxSize().then(swipe).imePadding(), contentPadding = PaddingValues(bottom = 8.dp)) {
-                when {
-                    groups.isEmpty() -> item { EmptyState(EmptyKind.Groups, "No groups yet", "Groups you make will show here, ready to forward to.") }
-                    found.isEmpty() -> item { EmptyState(EmptyKind.Search, "No group called \"${q.trim()}\"", "Try another name.") }
-                    else -> items(found, key = { it.chatId }) { g ->
-                        ForwardRow(g.name, last[g.chatId], { if (g.lounge) LoungeMark(48.dp) else GroupIconArt(g.icon, Modifier.size(48.dp)) }) { onGroup(g) }
-                    }
-                }
-                item { Spacer(Modifier.navigationBarsPadding()) }
-            }
-            return@Column
-        }
-        LazyColumn(Modifier.fillMaxSize().then(swipe).imePadding(), contentPadding = PaddingValues(bottom = 8.dp)) {
+        LazyColumn(Modifier.fillMaxSize().imePadding(), contentPadding = PaddingValues(bottom = 8.dp)) {
             when {
-                chats.isEmpty() -> item { EmptyState(EmptyKind.Private, "No other chats yet", "Pair another device and it shows up here.") }
+                all.isEmpty() -> item { EmptyState(EmptyKind.Private, "No other chats yet", "Pair another device and it shows up here.") }
                 shown.isEmpty() -> item { EmptyState(EmptyKind.Search, "No one called \"${q.trim()}\"", "Try another name.") }
-                q.isNotBlank() -> items(shown.sortedBy { it.name.lowercase() }, key = { it.id }) { ForwardRow(it.name, lastOf(it), { Avatar(it.name, it.face ?: it.id, 48.dp, deviceId = it.id) }) { onPick(it) } }
-                else -> {
-                    if (recent.isNotEmpty()) {
-                        item { ForwardLabel("Recent") }
-                        items(recent, key = { "r" + it.id }) { ForwardRow(it.name, lastOf(it), { Avatar(it.name, it.face ?: it.id, 48.dp, deviceId = it.id) }) { onPick(it) } }
-                    }
-                    if (rest.isNotEmpty()) {
-                        item { ForwardLabel(if (recent.isEmpty()) "All chats" else "Other chats") }
-                        items(rest, key = { it.id }) { ForwardRow(it.name, lastOf(it), { Avatar(it.name, it.face ?: it.id, 48.dp, deviceId = it.id) }) { onPick(it) } }
-                    }
+                else -> items(shown, key = { it.chatId }) { t ->
+                    ForwardRow(t.name, last[t.chatId], {
+                        when {
+                            t.device != null -> Avatar(t.name, t.device.face ?: t.device.id, 48.dp, deviceId = t.device.id)
+                            t.group?.lounge == true -> LoungeMark(48.dp)
+                            else -> GroupIconArt(t.group?.icon, Modifier.size(48.dp))
+                        }
+                    }) { if (t.device != null) onPick(t.device) else t.group?.let(onGroup) }
                 }
             }
             item { Spacer(Modifier.navigationBarsPadding()) }
@@ -96,11 +83,8 @@ fun ForwardScreen(
     }
 }
 
-@Composable
-private fun ForwardLabel(text: String) = Text(
-    text.uppercase(), Modifier.padding(start = 20.dp, end = 20.dp, top = 18.dp, bottom = 6.dp),
-    fontSize = 12.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.8.sp, color = colors.muted,
-)
+/** One place to forward to: a paired device's chat, or a group (the Lounge among them). */
+private class Target(val chatId: String, val name: String, val device: PairedDevice? = null, val group: ForwardGroup? = null)
 
 @Composable
 private fun ForwardRow(name: String, last: Message?, avatar: @Composable () -> Unit, onClick: () -> Unit) {
@@ -126,3 +110,10 @@ private fun ForwardRow(name: String, last: Message?, avatar: @Composable () -> U
 
 /** A group to forward to: the Wi-Fi Lounge, or one of yours. */
 data class ForwardGroup(val chatId: String, val name: String, val icon: String? = null, val lounge: Boolean = false)
+
+/** Chat ids forwarded to, the latest first, so Forward lists them on top next time. */
+fun forwardedTo(store: io.github.engineerdilnawaz.landrop.core.Store): List<String> =
+    store.setting("forwarded_to")?.split(',')?.filter { it.isNotEmpty() }.orEmpty()
+
+fun forwardedTo(store: io.github.engineerdilnawaz.landrop.core.Store, chatId: String) =
+    store.setSetting("forwarded_to", (listOf(chatId) + forwardedTo(store).filter { it != chatId }).take(20).joinToString(","))

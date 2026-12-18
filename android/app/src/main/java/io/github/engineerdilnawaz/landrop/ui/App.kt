@@ -270,9 +270,11 @@ fun App(app: LanDropApp, route: MutableState<String?>, shared: MutableState<Shar
                 val chats = query(node, emptyList()) { node.store.paired().filter { !it.unpaired } }
                 val last = query(node, emptyMap()) { node.store.lastMessages() }
                 val count = s.uris.size.coerceAtLeast(1)
-                ForwardScreen(count, chats, last, onDismiss = { shared.value = null }, title = if (count == 1) "Send to" else "Send $count files to") { to ->
+                val order = query(node, emptyList()) { forwardedTo(node.store) }
+                ForwardScreen(count, chats, last, onDismiss = { shared.value = null }, title = if (count == 1) "Send to" else "Send $count files to", forwardedTo = order) { to ->
                     shared.value = null
                     val toChat = pairChatId(to.id)
+                    node.save { forwardedTo(store, toChat) }
                     // Words too long for a message are left out rather than sent cut short.
                     val words = s.text?.takeIf { it.length <= MAX_TEXT_LENGTH }.orEmpty()
                     node.scope.launch {

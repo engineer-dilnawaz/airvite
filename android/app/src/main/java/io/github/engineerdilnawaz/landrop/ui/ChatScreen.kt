@@ -259,7 +259,8 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
     val pinnedIds = query(node, emptyList(), chatId) { node.store.list("pinned_messages:$chatId") }
     val others = query(node, emptyList(), chatId) { node.store.paired().filter { it.id != deviceId && !it.unpaired } }
     val lastByChat = query(node, emptyMap(), chatId) { node.store.lastMessages() }
-    // Forward's Groups tab: the Wi-Fi Lounge and the groups this phone is still in, this chat aside.
+    val forwardOrder = query(node, emptyList(), chatId) { forwardedTo(node.store) }
+    // Forward lists the Wi-Fi Lounge and the groups this phone is still in too, this chat aside.
     val forwardGroups = query(node, emptyList(), chatId) {
         listOf(ForwardGroup(LOUNGE_CHAT_ID, "Wi-Fi Lounge", lounge = true)).filter { it.chatId != chatId } +
             node.store.groups().filter { it.id != chatId && it.has(node.store.identity.id) }.map { ForwardGroup(it.id, it.name, it.icon) }
@@ -1212,6 +1213,7 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
     }
     fun forwardTo(toChat: String, toName: String) {
         forward = false
+        node.save { forwardedTo(store, toChat) }
         // Their files go into that chat's composer, oldest first, and their words into its message box, to add to
         // and send from there; files only once they're here.
         val ids = folded.expand(target).toSet()
@@ -1243,7 +1245,7 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
     }
     if (forward) ForwardScreen(
         target.size, others, lastByChat, onDismiss = { forward = false },
-        groups = forwardGroups, onGroup = { forwardTo(it.chatId, it.name) },
+        groups = forwardGroups, onGroup = { forwardTo(it.chatId, it.name) }, forwardedTo = forwardOrder,
     ) { to -> forwardTo(pairChatId(to.id), to.name) }
     trayViewing?.let { if (it < tray.size) PickedViewer(tray, it) { trayViewing = null } }
     if (trayAll && tray.isNotEmpty()) PickedGrid(tray, onRemove = { gone -> tray = tray.filterIndexed { i, _ -> i !in gone } }, onAdd = { pickers.gallery() }, onPreview = ::previewPicked, streaming = if (streams) streamTray to { on: Boolean -> streamChoice = on } else null) { trayAll = false }
