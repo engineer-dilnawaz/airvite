@@ -160,14 +160,14 @@ fun AttachView(id: String, a: Attach, mine: Boolean, ink: Color, name: String, o
     when (a) {
         is Attach.Photo -> Picture(a.seed, a.ratio, Modifier.bubbleTap(onClick = onOpen), tallest = tallest, uri = a.uri, gif = a.gif) {
             if (a.gif) Badge("GIF", Modifier.align(Alignment.TopStart).padding(8.dp))
-            else if (a.streamed) Badge("Streamed", Modifier.align(Alignment.TopStart).padding(8.dp))
+            else if (a.streamed) Badge("Streaming from here", Modifier.align(Alignment.TopStart).padding(8.dp))
         }
         is Attach.Video -> Picture(a.seed, a.ratio, Modifier.bubbleTap(onClick = onOpen), tallest = tallest, uri = a.uri) {
             Box(Modifier.align(Alignment.Center).size(54.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.45f)), contentAlignment = Alignment.Center) {
                 PlayMark(playing = false, Color.White, 22.dp)
             }
             Badge(clock(a.seconds), Modifier.align(Alignment.BottomStart).padding(8.dp))
-            if (a.streamed) Badge("Streamed", Modifier.align(Alignment.TopStart).padding(8.dp))
+            if (a.streamed) Badge("Streaming from here", Modifier.align(Alignment.TopStart).padding(8.dp))
         }
         is Attach.Album -> AlbumTiles(a, mine, onOpen)
         is Attach.Voice -> VoiceNote(id, a.seconds, mine, ink)
@@ -664,7 +664,7 @@ private fun RemoteMedia(f: Attach.File, preview: ImageBitmap, name: String, onOp
             }
         }
         Badge(bytes(f.size), Modifier.align(Alignment.BottomStart).padding(8.dp))
-        if (f.streamed) Badge("Streamed", Modifier.align(Alignment.TopStart).padding(8.dp))
+        if (f.streamed) Badge("Streams from $name", Modifier.align(Alignment.TopStart).padding(8.dp))
         val said = when {
             fetching -> null
             waiting -> "Comes when $name is back"

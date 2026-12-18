@@ -384,12 +384,15 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
     // Whether files here may stream (only between phones that play streams), and above what size they do.
     val streams = query(node, false, chatId) { node.paired.canStream(chatId) }
     val copyUpTo = query(node, DEFAULT_COPY_UP_TO_MB, chatId) { node.store.setting(COPY_UP_TO_SETTING)?.toIntOrNull() ?: DEFAULT_COPY_UP_TO_MB } * 1_000_000L
+    // Copy or stream what's picked: chosen in the tray, else streamed when any of it is over Copy files up to.
+    var streamChoice by remember(chatId) { mutableStateOf<Boolean?>(null) }
+    val streamTray = streamChoice ?: tray.any { it.size > copyUpTo }
     val pickers = rememberPickers(onPicked = { tray = tray + it }, onFail = { toaster.show(it, alert = true) })
     /** Everything picked, full screen, from the tray's View all; it closes once nothing's left. */
     var trayAll by remember(chatId) { mutableStateOf(false) }
     /** The picked item shown full screen from the tray. */
     var trayViewing by remember(chatId) { mutableStateOf<Int?>(null) }
-    LaunchedEffect(tray.isEmpty()) { if (tray.isEmpty()) trayAll = false }
+    LaunchedEffect(tray.isEmpty()) { if (tray.isEmpty()) { trayAll = false; streamChoice = null } }
     fun pasteOffer() {
         val clip = system?.primaryClip ?: return
         PasteOffer.handled = system.primaryClipDescription?.timestamp ?: 0L
@@ -985,7 +988,7 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
                     onOpenPicked = { i -> openPicked(context, tray, i, onFail = { toaster.show(it, alert = true) }, preview = ::previewPicked) { trayViewing = i } },
                     onViewAllPicked = { trayAll = true },
                     expiry = if (lounge) (loungeUntil ?: (System.currentTimeMillis() + LOUNGE_FILE_DEFAULT_MS)) to { t: Long -> loungeUntil = t } else null,
-                    streaming = if (streams) copyUpTo to { i: Int -> tray = tray.mapIndexed { j, p -> if (j == i) p.copy(stream = !p.streams(copyUpTo)) else p } } else null,
+                    streaming = if (streams) streamTray to { on: Boolean -> streamChoice = on } else null,
                     paste = offer.takeIf { composerFocused },
                     onPaste = ::pasteOffer,
                     onImages = { uris -> uris.forEach(pickers.adopt) },
@@ -1032,13 +1035,13 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
                         if (lounge && tray.isNotEmpty()) {
                             // Each file's card goes to everyone once it's copied in; the bytes stay here until someone asks.
                             val until = maxOf(loungeUntil ?: (System.currentTimeMillis() + LOUNGE_FILE_DEFAULT_MS), System.currentTimeMillis() + 60_000)
-                            node.paired.sendFiles(chatId, tray.map { Paired.Pick(it.uri, it.name, it.size, it.mime, it.ratio, it.seconds, streams && it.streams(copyUpTo)) }, "", until)
+                            node.paired.sendFiles(chatId, tray.map { Paired.Pick(it.uri, it.name, it.size, it.mime, it.ratio, it.seconds, streams && (streamTray || it.tooBigToCopy)) }, "", until)
                             if (draft.isNotBlank()) node.lounge.say(draft.trim(), replyTo?.id)
                             tray = emptyList()
                             loungeUntil = null
                         }
                         else if (tray.isNotEmpty()) {
-                            node.paired.sendFiles(chatId, tray.map { Paired.Pick(it.uri, it.name, it.size, it.mime, it.ratio, it.seconds, streams && it.streams(copyUpTo)) }, draft.trim())
+                            node.paired.sendFiles(chatId, tray.map { Paired.Pick(it.uri, it.name, it.size, it.mime, it.ratio, it.seconds, streams && (streamTray || it.tooBigToCopy)) }, draft.trim())
                             tray = emptyList()
                         }
                         else if (lounge) node.lounge.say(draft.trim(), replyTo?.id)
@@ -1487,7 +1490,7 @@ internal fun TypingBubble(draft: String?, start: androidx.compose.ui.unit.Dp = 5
 private fun Composer(
     voice: VoiceState?,
     draft: String, picked: List<Picked>, onRemovePicked: (Int) -> Unit, onClearPicked: () -> Unit, onOpenPicked: (Int) -> Unit, onViewAllPicked: () -> Unit, expiry: Pair<Long, (Long) -> Unit>?,
-    streaming: Pair<Long, (Int) -> Unit>? = null,
+    streaming: Pair<Boolean, (Boolean) -> Unit>? = null,
     paste: String?, onPaste: () -> Unit, onImages: (List<android.net.Uri>) -> Unit, onSkipPaste: () -> Unit, onPasteHeight: (Int) -> Unit, onFocus: (Boolean) -> Unit,
     onDraft: (String) -> Unit, replyTo: Message?, editing: Boolean, replyPreview: String, onCancelReply: () -> Unit, onAttach: () -> Unit, focusRequester: FocusRequester, onSend: () -> Unit) {
     val canSend = draft.isNotBlank() || picked.isNotEmpty()

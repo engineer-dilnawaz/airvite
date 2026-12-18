@@ -20,7 +20,7 @@ fun attachOf(
         val url = streamAt(m.id)
         return Attach.File(
             a.name, a.size, if (progress != null) FileState.Sending else FileState.Remote, progress ?: 0f, null,
-            note = if (progress != null) null else if (url == null) "streamed · ${m.senderName} is offline" else "streamed from ${m.senderName}",
+            note = if (progress != null) null else if (url == null) "streams from ${m.senderName} · offline now" else "streams from ${m.senderName}",
             download = progress == null && url != null, thumb = a.thumb, video = a.mimeType.startsWith("video/"), stream = url, streamed = true,
         )
     }
@@ -69,7 +69,7 @@ fun attachOf(
         a.ready && mime.startsWith("audio/") -> Attach.Audio(a.name, a.seconds ?: 0, a.size, uri)
         // A photo or video on its way shows its sender's small preview, with a ring, until it's here.
         else -> Attach.File(
-            a.name, a.size, state, progress ?: 0f, uri.takeIf { a.ready || a.live }, note = note ?: "streamed".takeIf { a.live },
+            a.name, a.size, state, progress ?: 0f, uri.takeIf { a.ready || a.live }, note = note ?: "streaming from here".takeIf { a.live },
             thumb = a.thumb.takeIf { !a.ready && state != FileState.Failed }, video = mime.startsWith("video/"),
         )
     }

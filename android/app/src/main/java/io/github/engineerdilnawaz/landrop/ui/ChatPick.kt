@@ -69,11 +69,9 @@ data class Picked(
     val mime: String,
     val ratio: Float = 4f / 3f,
     val seconds: Int = 0,
-    /** Stream it rather than copy it, as picked by its switch; null follows Copy files up to. */
-    val stream: Boolean? = null,
 ) {
-    /** Whether it goes streamed, by its switch or else by its size against Copy files up to (in bytes). */
-    fun streams(copyUpTo: Long) = stream ?: (size > copyUpTo)
+    /** Too big to copy: it can only stream. */
+    val tooBigToCopy get() = size > io.github.engineerdilnawaz.landrop.core.Paired.MAX_FILE_BYTES
 
     val image get() = mime.startsWith("image/")
     val video get() = mime.startsWith("video/")
@@ -162,8 +160,8 @@ private const val TRAY_SHOWN = 3
 fun PickedTray(
     items: List<Picked>, onRemove: (Int) -> Unit, onClear: () -> Unit, onOpen: (Int) -> Unit, onViewAll: () -> Unit,
     expiry: Pair<Long, (Long) -> Unit>? = null,
-    /** Where files can stream: Copy files up to, in bytes, and a card's switch flipping it. */
-    streaming: Pair<Long, (Int) -> Unit>? = null,
+    /** Where files can stream: whether these go streamed, and the choice changing it. */
+    streaming: Pair<Boolean, (Boolean) -> Unit>? = null,
 ) {
     val shown = if (items.size > TRAY_SHOWN + 1) items.take(TRAY_SHOWN) else items
     val row = rememberLazyListState()
@@ -182,10 +180,22 @@ fun PickedTray(
                 fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = colors.chipOnInk,
             )
         }
+        streaming?.let { (on, choose) ->
+            Spacer(Modifier.size(8.dp))
+            Segmented(listOf("copy" to "Send a copy", "stream" to "Stream from here"), if (on) "stream" else "copy", Modifier.padding(horizontal = 16.dp)) { choose(it == "stream") }
+            Text(
+                when {
+                    on -> "They play it from this phone while you're both on the Wi-Fi. Nothing is copied to them."
+                    items.any { it.tooBigToCopy } -> "Copied to them to keep. Anything over ${bytes(io.github.engineerdilnawaz.landrop.core.Paired.MAX_FILE_BYTES)} is too big to copy, so it streams."
+                    else -> "Copied to them to keep, and opens even when you're away."
+                },
+                Modifier.padding(horizontal = 20.dp, vertical = 6.dp), fontSize = 12.5.sp, color = colors.muted,
+            )
+        }
         Spacer(Modifier.size(8.dp))
         LazyRow(state = row, contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             itemsIndexed(shown, key = { i, p -> "${p.uri}#$i" }) { i, p ->
-                PickedCard(p, onOpen = { onOpen(i) }, stream = streaming?.let { (upTo, flip) -> p.streams(upTo) to { flip(i) } }) { onRemove(i) }
+                PickedCard(p, onOpen = { onOpen(i) }) { onRemove(i) }
             }
             // The next one shows through, darkened under how many more there are.
             if (shown.size < items.size) item(key = "all") {
@@ -236,19 +246,10 @@ private fun PickedFace(p: Picked, modifier: Modifier) {
 }
 
 @Composable
-private fun PickedCard(p: Picked, onOpen: () -> Unit, stream: Pair<Boolean, () -> Unit>? = null, onRemove: () -> Unit) {
+private fun PickedCard(p: Picked, onOpen: () -> Unit, onRemove: () -> Unit) {
     Column(Modifier.width(76.dp)) {
         Box(Modifier.size(76.dp).clip(Squircle(14.dp)).clickable(onClick = onOpen)) {
             PickedFace(p, Modifier.matchParentSize())
-            // Stream or copy, this one: lit while it streams. Too big to copy, it always streams.
-            stream?.let { (on, flip) ->
-                val forced = p.size > io.github.engineerdilnawaz.landrop.core.Paired.MAX_FILE_BYTES
-                Box(
-                    Modifier.align(Alignment.TopStart).padding(4.dp).clip(Pill).background(if (on) colors.accentFill else Color.Black.copy(alpha = 0.55f))
-                        .then(if (forced) Modifier else Modifier.clickable(onClickLabel = if (on) "Copy it instead" else "Stream it instead", onClick = flip))
-                        .padding(horizontal = 6.dp, vertical = 2.dp),
-                ) { Text(if (on) "Stream" else "Copy", fontSize = 10.sp, fontWeight = FontWeight.SemiBold, color = Color.White) }
-            }
             Box(
                 Modifier.align(Alignment.TopEnd).padding(4.dp).size(22.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.55f)).clickable(onClick = onRemove),
                 contentAlignment = Alignment.Center,
