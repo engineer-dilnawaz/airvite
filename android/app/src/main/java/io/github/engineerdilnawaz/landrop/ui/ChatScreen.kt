@@ -306,6 +306,11 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
         }
     }
     val messages = folded.messages
+    // A photo streamed here without its preview gets one made, once, while its sender is here to read it from.
+    LaunchedEffect(stored, present) {
+        stored.orEmpty().filter { m -> m.senderId in present && m.attachment?.let { it.live && it.thumb == null && it.mimeType.startsWith("image/") } == true }
+            .forEach { node.paired.previewStreamed(it.id) }
+    }
     val attachments = folded.attachments
     // The keyboard goes away before anything else takes the screen, and comes up when a reply is started.
     val focus = LocalFocusManager.current

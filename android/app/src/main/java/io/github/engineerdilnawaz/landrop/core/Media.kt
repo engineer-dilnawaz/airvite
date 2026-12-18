@@ -80,6 +80,11 @@ suspend fun streamPreview(context: android.content.Context, uri: String, mime: S
             }
         }.getOrNull()
         ?: return@withContext null
+    previewOf(bitmap).also { bitmap.recycle() }
+}
+
+/** A stream preview of `bitmap` (about 480 px), as a data URL that fits with its message; smaller if it must be. */
+fun previewOf(bitmap: android.graphics.Bitmap): String? =
     runCatching {
         listOf(1f, 0.66f).firstNotNullOfOrNull { scale ->
             val sized = if (scale == 1f) bitmap else android.graphics.Bitmap.createScaledBitmap(bitmap, (bitmap.width * scale).toInt().coerceAtLeast(1), (bitmap.height * scale).toInt().coerceAtLeast(1), true)
@@ -91,5 +96,4 @@ suspend fun streamPreview(context: android.content.Context, uri: String, mime: S
                 }
             } finally { if (sized !== bitmap) sized.recycle() }
         }
-    }.getOrNull().also { bitmap.recycle() }
-}
+    }.getOrNull()

@@ -754,6 +754,43 @@ class Paired(
             ?.let { tell(it.id, PeerEvent.StreamKept(messageId)) }
     }
 
+    private val previewing = mutableSetOf<String>()
+
+    /**
+     * A photo streamed to this phone that came without its preview (an older LANDrop, or one Android had no thumbnail
+     * for): read from its sender once, while they're here, and its preview kept with it, so it shows at once from then on.
+     */
+    fun previewStreamed(messageId: String) = scope.launch {
+        val a = store.message(messageId)?.attachment
+            ?.takeIf { it.live && it.thumb == null && it.mimeType.startsWith("image/") && it.size in 1..MAX_PREVIEWED_PHOTO_BYTES } ?: return@launch
+        if (!previewing.add(messageId)) return@launch
+        try {
+            val thumb = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                runCatching {
+                    val out = java.io.ByteArrayOutputStream(a.size.toInt())
+                    val count = PairCrypto.pieceCount(a.size)
+                    var from = 0L
+                    while (from < count) {
+                        val to = minOf(count - 1, from + STREAM_BATCH - 1)
+                        streamPieces(messageId, from, to) { _, bytes -> out.write(bytes) }
+                        from = to + 1
+                    }
+                    val bitmap = android.graphics.ImageDecoder.decodeBitmap(android.graphics.ImageDecoder.createSource(java.nio.ByteBuffer.wrap(out.toByteArray()))) { d, info, _ ->
+                        val k = minOf(1f, 480f / maxOf(info.size.width, info.size.height))
+                        d.setTargetSize((info.size.width * k).toInt().coerceAtLeast(1), (info.size.height * k).toInt().coerceAtLeast(1))
+                        d.allocator = android.graphics.ImageDecoder.ALLOCATOR_SOFTWARE
+                    }
+                    try { previewOf(bitmap)?.let { it to bitmap.width.toFloat() / bitmap.height.coerceAtLeast(1) } } finally { bitmap.recycle() }
+                }.getOrNull()
+            } ?: return@launch
+            // Saved or deleted meanwhile: nothing to add to.
+            val now = store.message(messageId)?.takeIf { !it.deleted }?.attachment?.takeIf { it.live } ?: return@launch
+            store.setAttachment(messageId, now.copy(thumb = thumb.first, ratio = now.ratio ?: thumb.second))
+        } finally {
+            previewing.remove(messageId)
+        }
+    }
+
     /** Deleted for both: only this phone's own. */
     /** New words for one of this phone's own text messages: here, and on the other device, with this phone's word for them. */
     fun edit(messageId: String, text: String) = scope.launch {
@@ -1366,6 +1403,8 @@ val COPY_UP_TO_CHOICES_MB = listOf(50, 200, 500)
 
 /** How many pieces are asked for at once while streaming: 2 MB. */
 const val STREAM_BATCH = 32L
+/** A streamed photo bigger than this isn't read whole just to make its preview. */
+const val MAX_PREVIEWED_PHOTO_BYTES = 40L * 1024 * 1024
 
 /** What a streamed file's pieces are sealed under: its own, so none can pass for another file's. */
 fun streamLabel(id: String) = "landrop-stream:$id"
