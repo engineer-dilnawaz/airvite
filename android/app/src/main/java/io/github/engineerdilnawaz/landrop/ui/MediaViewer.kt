@@ -624,28 +624,20 @@ fun AlbumGrid(
     }
     val shownFiles = if (show == "all" || show == "files") files else emptyList()
     val shownMedia = shown.map { it.value }
-    Column(Modifier.fillMaxSize().background(colors.panel).clickable(enabled = false) {}) {
-        val videos = items.count { it.video != null }
-        val photos = items.size - videos
-        val parts = listOfNotNull(
-            photos.takeIf { it > 0 }?.let { if (it == 1) "1 photo" else "$it photos" },
-            videos.takeIf { it > 0 }?.let { if (it == 1) "1 video" else "$it videos" },
-            files.size.takeIf { it > 0 }?.let { if (it == 1) "1 file" else "$it files" },
-        )
-        val p = picked
-        if (p != null) {
-            Header(if (p.isEmpty()) "Select items" else "${p.size} selected", back = { picked = null }) {
-                Text(
-                    if (p.size == shown.size) "None" else "All",
-                    Modifier.clip(Pill).clickable { picked = if (p.size == shown.size) emptySet() else shownMedia.map { it.key }.toSet() }.padding(horizontal = 12.dp, vertical = 8.dp),
-                    fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = colors.link,
-                )
-                IconButton(onClick = { scope.launch { saveMediaToGallery(context, toaster, shownMedia.filter { it.key in p }); picked = null } }, enabled = p.isNotEmpty()) {
-                    Icon(Ico.Save, "Save selected", Modifier.size(22.dp), tint = if (p.isNotEmpty()) colors.foreground else colors.muted.copy(alpha = 0.4f))
-                }
-            }
-        } else {
-            Header("Album", subtitle = (listOf(from) + parts).joinToString(" · "), back = onDismiss) {
+    val videos = items.count { it.video != null }
+    val photos = items.size - videos
+    val parts = listOfNotNull(
+        photos.takeIf { it > 0 }?.let { if (it == 1) "1 photo" else "$it photos" },
+        videos.takeIf { it > 0 }?.let { if (it == 1) "1 video" else "$it videos" },
+        files.size.takeIf { it > 0 }?.let { if (it == 1) "1 file" else "$it files" },
+    )
+    val p = picked.orEmpty()
+    // As the composer's Attached: on the chat's wallpaper, each in your bubble's frame, Download all at the foot.
+    WallpaperGrid(
+        picked != null,
+        header = { picking ->
+            if (picking) SelectingHeader(p.size, shown.isNotEmpty() && p.size == shown.size, onAll = { picked = if (it) shownMedia.map { m -> m.key }.toSet() else emptySet() }) { picked = null }
+            else Header("Album", subtitle = (listOf(from) + parts).joinToString(" · "), back = onDismiss) {
                 // In the accent while a filter is on, so a shorter grid is never a surprise.
                 IconButton(onClick = { filtering = true }) {
                     Icon(Ico.Sliders, "Filter", Modifier.size(22.dp), tint = if (show != "all") colors.chipOnInk else colors.foreground)
@@ -655,28 +647,11 @@ fun AlbumGrid(
                     fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = if (shown.isNotEmpty()) colors.foreground else colors.muted,
                 )
             }
-        }
-        // Download all floats at the foot, leaving the header room for the album's whole count.
-        Box(Modifier.weight(1f).fillMaxWidth()) {
-        LazyVerticalGrid(
-            GridCells.Fixed(3), Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 2.dp, top = 2.dp, end = 2.dp, bottom = if (p == null) 88.dp else 2.dp),
-            horizontalArrangement = Arrangement.spacedBy(2.dp), verticalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            items(shown.size, key = { shown[it].value.key }) { n ->
-                val (i, item) = shown[n]
-                AlbumTile(item, picked, Modifier.aspectRatio(1f), onLong = { if (picked == null) picked = setOf(item.key) else toggle(item.key) }) {
-                    if (picked != null) toggle(item.key) else onOpen(i)
-                }
-            }
-            if (shownFiles.isNotEmpty()) item(span = { GridItemSpan(maxLineSpan) }) { AlbumFiles(shownFiles, onFile) }
-            if (shown.isEmpty() && shownFiles.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
-                Text("Nothing like that in this album", Modifier.fillMaxWidth().padding(vertical = 48.dp), fontSize = 14.sp, color = colors.muted, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-            }
-            item { Spacer(Modifier.navigationBarsPadding()) }
-        }
-        if (p == null && (shown.isNotEmpty() || shownFiles.isNotEmpty())) Row(
-            Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 16.dp).clip(Pill).background(colors.accentFill).clickable {
+        },
+        footer = { picking ->
+            if (picking) GridButton(Ico.Save, if (p.isEmpty()) "Save" else "Save ${p.size}", enabled = p.isNotEmpty()) {
+                scope.launch { saveMediaToGallery(context, toaster, shownMedia.filter { it.key in p }); picked = null }
+            } else if (shown.isNotEmpty() || shownFiles.isNotEmpty()) GridButton(Ico.Save, "Download all") {
                 scope.launch {
                     if (shownMedia.isNotEmpty()) saveMediaToGallery(context, toaster, shownMedia)
                     if (shownFiles.isNotEmpty()) {
@@ -684,13 +659,21 @@ fun AlbumGrid(
                         toaster.show(if (saved == files.size) "Saved ${if (saved == 1) "1 file" else "$saved files"} to Downloads" else "Couldn't save ${files.size - saved} of ${files.size} files", alert = saved != files.size)
                     }
                 }
-            }.padding(horizontal = 22.dp, vertical = 13.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Icon(Ico.Save, null, Modifier.size(18.dp), tint = Color.White)
-            Spacer(Modifier.width(8.dp))
-            Text("Download all", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
+            }
+        },
+    ) {
+        items(shown.size, key = { shown[it].value.key }) { n ->
+            val (i, item) = shown[n]
+            AlbumTile(item, picked, Modifier.aspectRatio(1f), onLong = { if (picked == null) picked = setOf(item.key) else toggle(item.key) }) {
+                if (picked != null) toggle(item.key) else onOpen(i)
+            }
         }
+        if (shownFiles.isNotEmpty()) item(span = { GridItemSpan(maxLineSpan) }) { AlbumFiles(shownFiles, onFile) }
+        if (shown.isEmpty() && shownFiles.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
+            Text(
+                "Nothing like that in this album", Modifier.fillMaxWidth().padding(vertical = 48.dp), fontSize = 14.sp, color = colors.muted,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+            )
         }
     }
     if (filtering) Sheet({ filtering = false }, "Show") {
@@ -709,7 +692,8 @@ fun AlbumGrid(
 /** The files sent with an album's photos: each as its type and name, opening on a tap. */
 @Composable
 private fun AlbumFiles(files: List<String>, onFile: (String) -> Unit) {
-    Column(Modifier.fillMaxWidth().padding(top = 20.dp)) {
+    // On a white card of its own, readable over the wallpaper.
+    Column(Modifier.fillMaxWidth().padding(top = 8.dp).clip(Squircle(16.dp)).background(colors.panel).padding(vertical = 6.dp)) {
         Text("FILES", Modifier.padding(horizontal = 16.dp, vertical = 8.dp), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.6.sp, color = colors.muted)
         for (name in files) {
             val ext = name.substringAfterLast('.', "").uppercase().take(4).ifEmpty { "FILE" }
@@ -732,8 +716,11 @@ private fun AlbumFiles(files: List<String>, onFile: (String) -> Unit) {
 private fun AlbumTile(item: MediaItem, picked: Set<String>?, modifier: Modifier, onLong: () -> Unit, onTap: () -> Unit) {
     val on = picked?.contains(item.key) == true
     val press by animateFloatAsState(if (on) 0.9f else 1f, spring(0.6f, 500f), label = "pick")
-    Box(modifier.graphicsLayer { scaleX = press; scaleY = press }.combinedClickable(onLongClick = onLong, onClick = onTap)) {
-        Picture(item.seed, 1f, shape = RectangleShape, tallest = 1f, uri = item.uri)
+    Box(modifier.graphicsLayer { scaleX = press; scaleY = press }.pickedFrame(16.dp).combinedClickable(onLongClick = onLong, onClick = onTap)) {
+        // Streamed to this phone: its sender's preview, kept here.
+        val preview = if (item.thumb != null && item.uri?.startsWith("http") != false) rememberPreview(item.thumb) else null
+        if (preview != null) androidx.compose.foundation.Image(preview, null, Modifier.matchParentSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+        else Picture(item.seed, 1f, shape = RectangleShape, tallest = 1f, uri = item.uri)
         if (item.video != null) Badge(clock(item.video), Modifier.align(Alignment.BottomStart).padding(6.dp))
         if (item.gif) Badge("GIF", Modifier.align(Alignment.TopStart).padding(6.dp))
         if (picked != null) PickMark(on, Modifier.align(Alignment.TopEnd).padding(6.dp))

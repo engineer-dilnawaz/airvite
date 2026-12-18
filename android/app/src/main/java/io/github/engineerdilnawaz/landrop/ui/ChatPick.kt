@@ -206,7 +206,7 @@ fun PickedTray(
 
 /** A picked item's frame: the colour of your own sent bubbles round it, so each one stands clear of what's behind. */
 @Composable
-private fun Modifier.pickedFrame(round: androidx.compose.ui.unit.Dp): Modifier =
+internal fun Modifier.pickedFrame(round: androidx.compose.ui.unit.Dp): Modifier =
     clip(Squircle(round)).background(colors.bubbleOut).padding(3.dp).clip(Squircle(round - 3.dp))
 
 /** A sideways swipe anywhere on it picks Copy / Stream: right to Stream, left to Copy. */
@@ -410,87 +410,43 @@ fun PickedGrid(
     BackHandler { if (picked != null) picked = null else onDismiss() }
     fun toggle(i: Int) { picked = picked.orEmpty().let { if (i in it) it - i else it + i } }
     fun open(i: Int) = openPicked(context, items, i, onFail = { toaster.show(it, alert = true) }, preview = onPreview) { viewing = i }
-    val density = androidx.compose.ui.platform.LocalDensity.current
-    // The header's and Add more's heights: the grid runs under both, starting and ending clear of them.
-    var top by remember { mutableStateOf(0) }
-    var bottom by remember { mutableStateOf(0) }
-    Box(Modifier.fillMaxSize().clickable(enabled = false) {}.then(if (streaming != null && picked == null && viewing == null) Modifier.swipeToChoose(streaming.second) else Modifier)) {
-        ChatWallpaper(LocalLook.current.wallpaper, Modifier.fillMaxSize())
-        // Selecting swaps the header and the button under a quick fade; nothing else moves.
-        val selecting = picked != null
-        val chosen = picked.orEmpty()
-        val fade = androidx.compose.animation.fadeIn(tween(180)) togetherWith androidx.compose.animation.fadeOut(tween(140))
-        LazyVerticalGrid(
-            GridCells.Fixed(3), Modifier.fillMaxSize(),
-            contentPadding = with(density) { PaddingValues(start = 12.dp, end = 12.dp, top = top.toDp() + 12.dp, bottom = bottom.toDp() + 12.dp) },
-            horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            // Copy / Stream on the wallpaper, above the items; only the header is white. Dimmed, not gone, while selecting.
-            if (streaming != null) item(key = "way", span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) {
-                val dim by androidx.compose.animation.core.animateFloatAsState(if (selecting) 0.35f else 1f, tween(180), label = "send way dim")
-                Box(Modifier.padding(bottom = 4.dp).graphicsLayer { alpha = dim }) {
-                    SendWayRow(items, streaming.first, { if (!selecting) streaming.second(it) }, ground = colors.panel)
-                }
-            }
-            items(items.size, key = { "${items[it].uri}#$it" }) { i ->
-                PickedTile(
-                    items[i], mark = if (selecting) i in chosen else null,
-                    onRemove = { onRemove(setOf(i)) },
-                    onTap = { if (picked != null) toggle(i) else open(i) },
-                    onLong = { if (picked == null) picked = setOf(i) else toggle(i) },
+    val selecting = picked != null
+    val chosen = picked.orEmpty()
+    Box(Modifier.fillMaxSize()) {
+    WallpaperGrid(
+        selecting,
+        Modifier.then(if (streaming != null && picked == null && viewing == null) Modifier.swipeToChoose(streaming.second) else Modifier),
+        header = { picking ->
+            if (picking) SelectingHeader(chosen.size, chosen.size == items.size, onAll = { picked = if (it) items.indices.toSet() else emptySet() }) { picked = null }
+            else Header("Attached", subtitle = "${items.size} ${if (items.size == 1) "item" else "items"} · ${bytes(items.sumOf { it.size })}", back = onDismiss) {
+                Text(
+                    "Select", Modifier.clip(Pill).clickable { picked = emptySet() }.padding(horizontal = 12.dp, vertical = 8.dp),
+                    fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = colors.foreground,
                 )
             }
-        }
-        androidx.compose.animation.AnimatedContent(selecting, Modifier.fillMaxWidth().background(colors.panel).onSizeChanged { top = it.height }, transitionSpec = { fade }, label = "grid header") { picking ->
-            if (picking) {
-                Header(if (chosen.isEmpty()) "Select items" else "${chosen.size} selected") {
-                    // Marked while every item is; unmarking any one clears it.
-                    val all = chosen.size == items.size
-                    Row(
-                        Modifier.clip(Pill).clickable { picked = if (all) emptySet() else items.indices.toSet() }.padding(horizontal = 10.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        PickMark(all)
-                        Spacer(Modifier.width(8.dp))
-                        Text("Select all", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = colors.foreground)
-                    }
-                    Text(
-                        "Cancel", Modifier.clip(Pill).clickable { picked = null }.padding(horizontal = 12.dp, vertical = 8.dp),
-                        fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = colors.foreground,
-                    )
-                }
-            } else {
-                Header("Attached", subtitle = "${items.size} ${if (items.size == 1) "item" else "items"} · ${bytes(items.sumOf { it.size })}", back = onDismiss) {
-                    Text(
-                        "Select", Modifier.clip(Pill).clickable { picked = emptySet() }.padding(horizontal = 12.dp, vertical = 8.dp),
-                        fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = colors.foreground,
-                    )
-                }
+        },
+        footer = { picking ->
+            if (!picking) GridButton(Ico.Add, "Add more", onClick = onAdd)
+            else GridButton(Ico.Trash, if (chosen.isEmpty()) "Remove" else "Remove ${chosen.size}", danger = true, enabled = chosen.isNotEmpty()) { onRemove(chosen); picked = null }
+        },
+    ) {
+        // Copy / Stream on the wallpaper, above the items; only the header is white. Dimmed, not gone, while selecting.
+        if (streaming != null) item(key = "way", span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) {
+            val dim by androidx.compose.animation.core.animateFloatAsState(if (selecting) 0.35f else 1f, tween(180), label = "send way dim")
+            Box(Modifier.padding(bottom = 4.dp).graphicsLayer { alpha = dim }) {
+                SendWayRow(items, streaming.first, { if (!selecting) streaming.second(it) }, ground = colors.panel)
             }
         }
-        androidx.compose.animation.AnimatedContent(
-            selecting, Modifier.align(Alignment.BottomCenter).fillMaxWidth().onSizeChanged { bottom = it.height }.navigationBarsPadding().padding(horizontal = 16.dp, vertical = 10.dp),
-            transitionSpec = { fade }, label = "grid button",
-        ) { picking ->
-            if (!picking) Row(
-                Modifier.fillMaxWidth().clip(Pill).background(colors.accentFill).clickable(onClick = onAdd).padding(vertical = 13.dp),
-                horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Icon(Ico.Add, null, Modifier.size(20.dp), tint = Color.White)
-                Spacer(Modifier.size(8.dp))
-                Text("Add more", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
-            } else Row(
-                Modifier.fillMaxWidth().clip(Pill).background(colors.panel)
-                    .clickable(enabled = chosen.isNotEmpty()) { onRemove(chosen); picked = null }.padding(vertical = 13.dp),
-                horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically,
-            ) {
-                val ink by androidx.compose.animation.animateColorAsState(colors.danger.copy(alpha = if (chosen.isNotEmpty()) 1f else 0.4f), label = "remove ink")
-                Icon(Ico.Trash, null, Modifier.size(20.dp), tint = ink)
-                Spacer(Modifier.size(8.dp))
-                Text(if (chosen.isEmpty()) "Remove" else "Remove ${chosen.size}", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = ink)
-            }
+        items(items.size, key = { "${items[it].uri}#$it" }) { i ->
+            PickedTile(
+                items[i], mark = if (selecting) i in chosen else null,
+                onRemove = { onRemove(setOf(i)) },
+                onTap = { if (picked != null) toggle(i) else open(i) },
+                onLong = { if (picked == null) picked = setOf(i) else toggle(i) },
+            )
         }
-        viewing?.let { PickedViewer(items, it) { viewing = null } }
+    }
+    viewing?.let { PickedViewer(items, it) { viewing = null } }
     }
 }
 
@@ -561,5 +517,73 @@ private fun ExpiryChip(at: Long, set: (Long) -> Unit) {
                 }.show()
             }
         }
+    }
+}
+
+
+/**
+ * A full-screen grid on the chat's wallpaper, as Attached and an album share: a white header and a full-width button
+ * at the foot, each fading to its selecting look, and the grid three across in between, running under both.
+ */
+@Composable
+internal fun WallpaperGrid(
+    selecting: Boolean, modifier: Modifier = Modifier,
+    header: @Composable (selecting: Boolean) -> Unit,
+    footer: @Composable (selecting: Boolean) -> Unit,
+    grid: androidx.compose.foundation.lazy.grid.LazyGridScope.() -> Unit,
+) {
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    // The header's and the button's heights: the grid starts and ends clear of them.
+    var top by remember { mutableStateOf(0) }
+    var bottom by remember { mutableStateOf(0) }
+    Box(Modifier.fillMaxSize().clickable(enabled = false) {}.then(modifier)) {
+        ChatWallpaper(LocalLook.current.wallpaper, Modifier.fillMaxSize())
+        // Selecting swaps the header and the button under a quick fade; nothing else moves.
+        val fade = androidx.compose.animation.fadeIn(tween(180)) togetherWith androidx.compose.animation.fadeOut(tween(140))
+        LazyVerticalGrid(
+            GridCells.Fixed(3), Modifier.fillMaxSize(),
+            contentPadding = with(density) { PaddingValues(start = 12.dp, end = 12.dp, top = top.toDp() + 12.dp, bottom = bottom.toDp() + 12.dp) },
+            horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp),
+            content = grid,
+        )
+        androidx.compose.animation.AnimatedContent(selecting, Modifier.fillMaxWidth().background(colors.panel).onSizeChanged { top = it.height }, transitionSpec = { fade }, label = "grid header") { header(it) }
+        androidx.compose.animation.AnimatedContent(
+            selecting, Modifier.align(Alignment.BottomCenter).fillMaxWidth().onSizeChanged { bottom = it.height }.navigationBarsPadding().padding(horizontal = 16.dp, vertical = 10.dp),
+            transitionSpec = { fade }, label = "grid button",
+        ) { footer(it) }
+    }
+}
+
+/** The header while picking: how many, Select all (marked while every one is) and Cancel. */
+@Composable
+internal fun SelectingHeader(count: Int, all: Boolean, onAll: (Boolean) -> Unit, onCancel: () -> Unit) =
+    Header(if (count == 0) "Select items" else "$count selected") {
+        Row(
+            Modifier.clip(Pill).clickable { onAll(!all) }.padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            PickMark(all)
+            Spacer(Modifier.width(8.dp))
+            Text("Select all", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = colors.foreground)
+        }
+        Text(
+            "Cancel", Modifier.clip(Pill).clickable(onClick = onCancel).padding(horizontal = 12.dp, vertical = 8.dp),
+            fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = colors.foreground,
+        )
+    }
+
+/** The full-width button at a grid's foot: solid accent, or white with red words for one that removes. */
+@Composable
+internal fun GridButton(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, danger: Boolean = false, enabled: Boolean = true, onClick: () -> Unit) {
+    val ink by androidx.compose.animation.animateColorAsState(
+        (if (danger) colors.danger else Color.White).copy(alpha = if (enabled) 1f else 0.4f), label = "grid button ink",
+    )
+    Row(
+        Modifier.fillMaxWidth().clip(Pill).background(if (danger) colors.panel else colors.accentFill).clickable(enabled = enabled, onClick = onClick).padding(vertical = 13.dp),
+        horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(icon, null, Modifier.size(20.dp), tint = ink)
+        Spacer(Modifier.size(8.dp))
+        Text(label, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = ink)
     }
 }
