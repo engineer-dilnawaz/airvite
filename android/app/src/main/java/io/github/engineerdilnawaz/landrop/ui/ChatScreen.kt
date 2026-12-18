@@ -311,6 +311,11 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
         stored.orEmpty().filter { m -> m.senderId in present && m.attachment?.let { it.live && it.thumb == null && it.mimeType.startsWith("image/") } == true }
             .forEach { node.paired.previewStreamed(it.id) }
     }
+    // A Wi-Fi Lounge photo or video whose preview came small gets a sharp one, once, while its sender is here.
+    LaunchedEffect(stored, holders) {
+        if (chatId == LOUNGE_CHAT_ID) stored.orEmpty().filter { m -> m.attachment?.let { it.holder != null && it.holder in holders && it.status == "remote" } == true }
+            .forEach { node.lounge.sharpen(it.id) }
+    }
     val attachments = folded.attachments
     // The keyboard goes away before anything else takes the screen, and comes up when a reply is started.
     val focus = LocalFocusManager.current

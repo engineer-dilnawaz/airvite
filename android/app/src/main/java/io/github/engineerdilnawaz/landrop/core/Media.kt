@@ -191,6 +191,38 @@ suspend fun streamPreview(context: android.content.Context, uri: String, mime: S
     previewOf(bitmap).also { bitmap.recycle() }
 }
 
+/** A preview at least this wide or tall is sharp enough at a bubble's width; smaller ones are made again. */
+const val SHARP_PREVIEW_SIDE = 400
+
+/** The longer side of a data-URL preview's picture, read from its header alone; null when it can't be read. */
+fun thumbSide(thumb: String?): Int? = runCatching {
+    val bytes = android.util.Base64.decode(thumb!!.substringAfter(','), android.util.Base64.DEFAULT)
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+    maxOf(bounds.outWidth, bounds.outHeight).takeIf { it > 0 }
+}.getOrNull()
+
+/**
+ * A stream preview (about 480 px) of a photo or video read over HTTP from where it's kept: a video's first frame (it
+ * reads only what it needs), a photo read whole when it's not too big. Null when it can't be made.
+ */
+fun remotePreview(url: String, mime: String, size: Long): String? = runCatching {
+    val bitmap = if (mime.startsWith("video/")) android.media.MediaMetadataRetriever().run {
+        try { setDataSource(url, HashMap()); getScaledFrameAtTime(0, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC, 480, 480) } finally { release() }
+    } else {
+        if (size !in 1..MAX_PREVIEWED_PHOTO_BYTES) return null
+        val bytes = (java.net.URL(url).openConnection() as java.net.HttpURLConnection).run {
+            try { connectTimeout = 8_000; readTimeout = 15_000; inputStream.use { it.readBytes() } } finally { disconnect() }
+        }
+        android.graphics.ImageDecoder.decodeBitmap(android.graphics.ImageDecoder.createSource(java.nio.ByteBuffer.wrap(bytes))) { d, info, _ ->
+            val k = minOf(1f, 480f / maxOf(info.size.width, info.size.height))
+            d.setTargetSize((info.size.width * k).toInt().coerceAtLeast(1), (info.size.height * k).toInt().coerceAtLeast(1))
+            d.allocator = android.graphics.ImageDecoder.ALLOCATOR_SOFTWARE
+        }
+    } ?: return null
+    try { previewOf(bitmap) } finally { bitmap.recycle() }
+}.getOrNull()
+
 /** A stream preview of `bitmap` (about 480 px), as a data URL that fits with its message; smaller if it must be. */
 fun previewOf(bitmap: android.graphics.Bitmap): String? =
     runCatching {

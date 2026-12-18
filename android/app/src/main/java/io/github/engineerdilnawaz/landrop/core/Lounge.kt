@@ -434,6 +434,30 @@ class Lounge(
 
     private val pulls = mutableMapOf<String, Job>()
 
+    /** Lounge files whose sharper preview has been tried in this run of the app, made or not: each is tried once. */
+    private val sharpened = java.util.Collections.synchronizedSet(mutableSetOf<String>())
+
+    /**
+     * A photo or video kept on another LANDrop whose preview came small (a laptop's must fit its message, so it's
+     * blurry at a bubble's width): a sharp one is made here from the file itself while its sender is heard, and kept
+     * with the message, so it shows sharp from then on. Once per file per run, whether it works or not.
+     */
+    fun sharpen(messageId: String) {
+        if (!sharpened.add(messageId)) return
+        scope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            val m = store.message(messageId)?.takeIf { it.chatId == LOUNGE_CHAT_ID } ?: return@launch
+            val a = m.attachment?.takeIf { it.status == "remote" && it.holder != null && !it.ended && !it.stopped && it.thumb != null } ?: return@launch
+            if (!a.mimeType.startsWith("image/") && !a.mimeType.startsWith("video/")) return@launch
+            if ((thumbSide(a.thumb) ?: 0) >= SHARP_PREVIEW_SIDE) return@launch
+            // Its sender not heard after all: tried again when they are.
+            val url = peers().firstOrNull { it.id == a.holder }?.url ?: return@launch run { sharpened.remove(messageId); Unit }
+            val sharp = remotePreview(url + Routes.loungeFile(messageId), a.mimeType, a.size) ?: return@launch
+            // Fetched or gone meanwhile: nothing to add to.
+            val now = store.message(messageId)?.attachment?.takeIf { it.status == "remote" && !it.ended } ?: return@launch
+            store.setAttachment(messageId, now.copy(thumb = sharp))
+        }
+    }
+
     /** Someone here asks for a file kept on another LANDrop: fetched now if it's heard, else the moment it is. */
     fun want(messageId: String) = scope.launch {
         val m = store.message(messageId)?.takeIf { it.chatId == LOUNGE_CHAT_ID } ?: return@launch

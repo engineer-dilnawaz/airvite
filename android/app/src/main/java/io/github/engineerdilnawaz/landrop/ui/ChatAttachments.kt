@@ -89,7 +89,9 @@ sealed interface Attach {
                     /** Where its sender, here now, serves it: a video plays from there without being fetched first. */
                     val stream: String? = null,
                     /** Streamed to this phone: it stays with its sender, played from them; Save a copy keeps it here. */
-                    val streamed: Boolean = false) : Attach
+                    val streamed: Boolean = false,
+                    /** A Wi-Fi Lounge file still on its sender's device: shown as streamed is, Download fetches it. */
+                    val held: Boolean = false) : Attach
     data class Folder(val name: String, val files: Int, val size: Long, val uri: String? = null) : Attach
     /**
      * Photos, videos and files sent together, as tiles; `sending` is the whole batch's progress while it goes. `fetch`
@@ -645,7 +647,6 @@ private fun FileCard(f: Attach.File, mine: Boolean, ink: Color, name: String, on
 private fun RemoteMedia(f: Attach.File, preview: ImageBitmap, name: String, onOpen: () -> Unit) {
     val ratio = (preview.width.toFloat() / preview.height.coerceAtLeast(1)).coerceAtLeast(0.8f)
     val fetching = f.state == FileState.Sending
-    val waiting = f.note?.startsWith("waiting") == true
     Box(Modifier.fillMaxWidth().aspectRatio(ratio).clip(Squircle(14.dp)).bubbleTap(enabled = f.download || (!fetching && f.stream != null), onClick = onOpen)) {
         androidx.compose.foundation.Image(preview, null, Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
         when {
@@ -656,15 +657,10 @@ private fun RemoteMedia(f: Attach.File, preview: ImageBitmap, name: String, onOp
                 PlayMark(playing = false, Color.White, 22.dp)
             }
         }
-        Badge(bytes(f.size), Modifier.align(Alignment.BottomStart).padding(8.dp))
-        val said = when {
-            fetching -> null
-            waiting -> "Comes when $name is back"
-            // A streamed one says so in its bubble's stream strip.
-            f.stream == null && !f.streamed -> "$name is offline"
-            else -> null
-        }
-        if (said != null) Badge(said, Modifier.align(Alignment.BottomEnd).padding(8.dp))
+        // A streamed or Lounge one says where it is in its bubble's stream strip; only a copy cut off on its way says
+        // so here, in place of its size, so the two never run into each other.
+        val said = "$name is offline".takeIf { !fetching && !f.held && !f.streamed && f.stream == null }
+        Badge(said ?: bytes(f.size), Modifier.align(Alignment.BottomStart).padding(8.dp))
     }
 }
 
@@ -900,13 +896,25 @@ internal fun isPhotoName(name: String) = name.substringAfterLast('.', "").lowerc
 
 /**
  * What a streamed photo, video or album says at the top of its bubble: just "Stream", as the bubble already shows
- * whose it is; how many of an album, and offline while none of theirs can be read. Null for anything not streamed,
- * and for a file's card, which says so in its own line.
+ * whose it is; how many of an album, and offline while none of theirs can be read. A Wi-Fi Lounge photo or video still
+ * on its sender's device says the same, in every chat alike, and when it's waiting for them to come back. Null for
+ * anything not streamed, and for a file's card, which says so in its own line.
  */
 fun Attach.streamLabel(mine: Boolean): String? = when (this) {
     is Attach.Photo -> "Stream".takeIf { streamed }
     is Attach.Video -> "Stream".takeIf { streamed }
-    is Attach.File -> if (streamed && !mine && (thumb != null || (stream != null && isPhotoName(this.name)))) "Stream" + if (stream == null) " · offline" else "" else null
+    is Attach.File -> when {
+        // Only over its picture: a card says where it is in its own line.
+        thumb == null && !(stream != null && isPhotoName(name)) -> null
+        held -> "Stream" + when {
+            state == FileState.Sending -> ""
+            note?.startsWith("waiting") == true -> " · comes when they're back"
+            stream == null -> " · offline"
+            else -> ""
+        }
+        streamed && !mine -> "Stream" + if (stream == null) " · offline" else ""
+        else -> null
+    }
     is Attach.Album -> tiles.count { it.streamed }.takeIf { it > 0 && sending == null }?.let { n ->
         (if (n == tiles.size) "Stream" else "$n of ${tiles.size} stream") + if (!mine && tiles.none { it.streamed && it.stream != null }) " · offline" else ""
     }

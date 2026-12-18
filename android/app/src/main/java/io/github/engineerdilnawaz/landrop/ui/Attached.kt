@@ -46,6 +46,7 @@ fun attachOf(
             // Gone from its sender: no preview of what can no longer be had.
             thumb = a.thumb.takeUnless { a.ended }, video = a.mimeType.startsWith("video/"),
             stream = holderAt(a.holder).takeUnless { a.ended || a.stopped }?.let { it + io.github.engineerdilnawaz.landrop.core.Routes.loungeFile(m.id) },
+            held = true,
         )
     }
     // This phone's own Lounge file: how long it's offered.
@@ -152,7 +153,7 @@ fun fold(messages: List<Message>, attachOf: (Message) -> Attach?): Folded {
             when {
                 picture(m) -> Tile(m.id.hashCode(), (kind as? Attach.Video)?.seconds ?: if (m.attachment!!.mimeType.startsWith("video/")) m.attachment.seconds ?: 0 else null,
                     uri = (kind as? Attach.Photo)?.uri ?: (kind as? Attach.Video)?.uri, thumb = m.attachment!!.thumb.takeIf { !m.attachment.ready },
-                    stream = (kind as? Attach.File)?.stream, streamed = m.attachment.live)
+                    stream = (kind as? Attach.File)?.stream, streamed = m.attachment.live || remote(m))
                 else -> Tile(m.id.hashCode(), file = m.attachment!!.name)
             }
         }
