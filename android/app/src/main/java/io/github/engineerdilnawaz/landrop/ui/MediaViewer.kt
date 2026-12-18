@@ -133,6 +133,10 @@ fun MediaViewer(
     var zoomed by remember { mutableStateOf(false) }
     var fullScreen by remember { mutableStateOf(false) }
     BackHandler(enabled = fullScreen) { fullScreen = false }
+    // Only the video it opened on plays by itself, and only until another is swiped to.
+    val first = remember { pager.currentPage }
+    var opening by remember { mutableStateOf(true) }
+    LaunchedEffect(pager.currentPage) { if (pager.currentPage != first) opening = false }
     val drag = remember { Animatable(0f) }
     val fade = (1f - abs(drag.value) / 900f).coerceIn(0f, 1f)
     val current = items.getOrNull(pager.currentPage)
@@ -200,7 +204,7 @@ fun MediaViewer(
                         .graphicsLayer { translationY = drag.value; val s = 1f - abs(drag.value) / 3000f; scaleX = s; scaleY = s },
                     contentAlignment = Alignment.Center,
                 ) {
-                    if (item.video != null) VideoPlayer(item, page == pager.currentPage, fullScreen) { fullScreen = !fullScreen }
+                    if (item.video != null) VideoPlayer(item, page == pager.currentPage, fullScreen, autoplay = opening && page == first) { fullScreen = !fullScreen }
                     else ZoomablePhoto(item, page == pager.currentPage, onZoom = { zoomed = it }) { fullScreen = !fullScreen }
                 }
             }
@@ -309,11 +313,12 @@ private data class Skip(val ahead: Boolean, val seconds: Int, val at: Offset, va
  * asked at the wrong moment, and a video must never take the app down.
  */
 @Composable
-private fun VideoPlayer(item: MediaItem, current: Boolean, fullScreen: Boolean, onFullScreen: () -> Unit) {
+private fun VideoPlayer(item: MediaItem, current: Boolean, fullScreen: Boolean, autoplay: Boolean = false, onFullScreen: () -> Unit) {
     val context = LocalContext.current
     // Its length in ms: the file's own once it's open, else what the message said.
     var lengthMs by remember { mutableLongStateOf((item.video ?: 0) * 1000L) }
-    var playing by remember { mutableStateOf(false) }
+    // The one tapped to open plays straight away.
+    var playing by remember { mutableStateOf(autoplay) }
     var started by remember { mutableStateOf(false) }
     // Its first frame is up: the still picture goes, or the two show at once.
     var prepared by remember { mutableStateOf(false) }

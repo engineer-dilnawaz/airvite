@@ -174,7 +174,7 @@ val Attach.media get() = this is Attach.Photo || this is Attach.Video || this is
 
 /** The attachment itself, inside its bubble. `ink` is the bubble's text colour, `name` who sent it. */
 @Composable
-fun AttachView(id: String, a: Attach, mine: Boolean, ink: Color, name: String, onOpen: () -> Unit, onSoon: (String) -> Unit, whole: Boolean = false) {
+fun AttachView(id: String, a: Attach, mine: Boolean, ink: Color, name: String, onOpen: () -> Unit, onSoon: (String) -> Unit, whole: Boolean = false, onItem: ((Int) -> Unit)? = null) {
     // `whole`: a tall photo or video at its own shape, not cut to the chat's.
     val tallest = if (whole) 0f else 0.8f
     when (a) {
@@ -187,7 +187,7 @@ fun AttachView(id: String, a: Attach, mine: Boolean, ink: Color, name: String, o
             }
             Badge(clock(a.seconds), Modifier.align(Alignment.BottomStart).padding(8.dp))
         }
-        is Attach.Album -> AlbumTiles(a, mine, name, onOpen)
+        is Attach.Album -> AlbumTiles(a, mine, name, onOpen, onItem)
         is Attach.Voice -> VoiceNote(id, a.seconds, mine, ink)
         is Attach.Audio -> AudioCard(id, a, mine, ink, onOpen)
         is Attach.File -> FileCard(a, mine, ink, name, onOpen, onSoon)
@@ -269,7 +269,7 @@ internal fun Badge(text: String, modifier: Modifier) = Text(
  * the left, four in a square. More shows "+N" over the last; while the batch sends, one ring over it shows how far.
  */
 @Composable
-private fun AlbumTiles(a: Attach.Album, mine: Boolean, name: String, onOpen: () -> Unit) {
+private fun AlbumTiles(a: Attach.Album, mine: Boolean, name: String, onOpen: () -> Unit, onItem: ((Int) -> Unit)? = null) {
     val tiles = a.tiles.sortedBy { !it.picture }
     val shown = tiles.take(4)
     val more = tiles.size - shown.size
@@ -277,13 +277,17 @@ private fun AlbumTiles(a: Attach.Album, mine: Boolean, name: String, onOpen: () 
     // Some of your streamed ones stopped, not all (all of it is greyed as one): each stopped one greyed on its own.
     val some = a.tiles.filter { it.streamed }.let { s -> s.any { it.stopped } && !s.all { it.stopped } }
     @Composable
-    fun Cell(i: Int, modifier: Modifier) = Box(modifier) {
+    // A photo or video opens on its own (pictures come first, so its place here is its place among them); the +more
+    // one, a file, or any while it's still going, opens the whole album.
+    fun Cell(i: Int, modifier: Modifier) = Box(modifier.bubbleTap {
+        if (onItem != null && a.sending == null && shown[i].picture && !(i == shown.lastIndex && more > 0)) onItem(i) else onOpen()
+    }) {
         AlbumTile(shown[i], Modifier.matchParentSize().then(if (some && shown[i].stopped) Modifier.greyedOut() else Modifier), quiet = a.sending != null)
         if (i == shown.lastIndex && more > 0) Box(Modifier.matchParentSize().clip(TileShape).background(Color.Black.copy(alpha = 0.5f)), contentAlignment = Alignment.Center) {
                 Text("+$more", fontSize = 26.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
             }
     }
-    Box(Modifier.fillMaxWidth().bubbleTap(onClick = onOpen)) {
+    Box(Modifier.fillMaxWidth()) {
         when (shown.size) {
             1 -> Cell(0, Modifier.fillMaxWidth().aspectRatio(1f))
             2 -> Row(horizontalArrangement = Arrangement.spacedBy(gap)) {

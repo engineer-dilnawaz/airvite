@@ -952,6 +952,7 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
                             onSoon = { calm(); soon(it) },
                             onSnippet = { calm(); snippet = it },
                             onOpen = { calm(); attachments[row.m.id]?.let { a -> openAttachment(row.m, a) } },
+                            onOpenItem = { i -> calm(); (attachments[row.m.id] as? Attach.Album)?.let { a -> media = albumItems(row.m, a, whoSent(row.m.senderId, row.m.senderName)) to i } },
                             // Your own streamed file, an album opened up: stopped when all of it is; Stop sharing and Share
                             // again right on it.
                             streamStopped = if (row.m.senderId != "self" || lounge) null else folded.expand(listOf(row.m.id))
