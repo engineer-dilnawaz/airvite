@@ -626,6 +626,31 @@ class Paired(
         }
     }
 
+    /**
+     * Pieces [from, to] of one of this phone's own streamed files, for a paired device in its chat, signed by it: read
+     * from where it was picked, and sealed for that device alone. Gone (410) once it can't be read there any more.
+     */
+    fun servedStream(r: SignedRequest, id: String, from: Long, to: Long): ServedFile {
+        val device = fromPaired(r)
+        val message = store.message(id)
+        val a = message?.attachment
+        if (message == null || message.senderId != "self" || a == null || !a.live || a.source == null || message.deleted) throw PeerError(404, "No such file")
+        val member = isGroupId(message.chatId) && store.group(message.chatId)?.has(device.id) == true
+        if (message.chatId != pairChatId(device.id) && !member) throw PeerError(404, "No such file")
+        if (from < 0 || to < from || to >= PairCrypto.pieceCount(a.size)) throw PeerError(416, "No such pieces")
+        val uri = android.net.Uri.parse(a.source)
+        fun read() = runCatching { context.contentResolver.openInputStream(uri) }.getOrNull()
+        // Still readable where it was picked; opened again for the answer, so nothing stays open if that never comes.
+        read()?.close() ?: throw PeerError(410, "No longer shared")
+        return ServedFile(PairCrypto.sealedPiecesSize(a.size, from, to)) { out ->
+            (read() ?: throw java.io.IOException("No longer shared")).buffered().use {
+                var skip = from * PairCrypto.STREAM_PIECE
+                while (skip > 0) { val n = it.skip(skip); if (n <= 0) throw java.io.IOException("Shorter than it was"); skip -= n }
+                PairCrypto.sealPieces(keyFor(device), streamLabel(id), a.size, from, to, it, out)
+            }
+        }
+    }
+
     class ServedFile(val length: Long, val write: (java.io.OutputStream) -> Unit)
 
     /** Deleted for both: only this phone's own. */
@@ -1213,3 +1238,6 @@ class Paired(
 
 /** A photo or video: what gets a small preview, drawn until the file itself is here. */
 fun isMedia(mime: String) = mime.startsWith("image/") || mime.startsWith("video/")
+
+/** What a streamed file's pieces are sealed under: its own, so none can pass for another file's. */
+fun streamLabel(id: String) = "landrop-stream:$id"

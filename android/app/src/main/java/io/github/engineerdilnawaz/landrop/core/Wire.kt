@@ -36,6 +36,8 @@ object Routes {
     /** Who has seen which Lounge messages, from the LANDrop they saw them on: the laptops' routes.loungeSeen. */
     const val LOUNGE_SEEN = "$API/lounge/seen"
     fun peerFile(id: String) = "$API/peer/files/$id"
+    /** Pieces [from, to] of a streamed file, sealed for the paired device asking. */
+    fun peerStream(id: String, from: String, to: String) = "$API/peer/streams/$id/$from/$to"
     /** A picture a paired device shared through the clipboard, sealed for the device asking: the laptops' routes.peerClip. */
     fun peerClip(id: String) = "$API/peer/clips/$id"
     /** A Lounge file's bytes, from the LANDrop holding it, to any that asks while it's offered. Ranges resume. */
@@ -102,6 +104,11 @@ val wire = Json {
     val sha256: String? = null,
     /** A photo's or video's small preview (validThumb's shape), shown until the file is here. Older apps ignore it. */
     val thumb: String? = null,
+    /**
+     * Streamed: it stays on its sender, who hands out its pieces (Routes.peerStream) while it's here; no checksum, as each
+     * piece is sealed and checked on its own. Older apps drop it and show the message's words instead.
+     */
+    val live: Boolean? = null,
 )
 @Serializable data class PeerMessage(
     val id: String,

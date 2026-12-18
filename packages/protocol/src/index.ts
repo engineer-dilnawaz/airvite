@@ -1483,6 +1483,8 @@ export const routes = {
   peerClip: (id: string) => `${API_PREFIX}/peer/clips/${id}`,
   /** GET, signed by a paired device (and optionally Range) → the bytes of a file in the chat with it. */
   peerFile: (id: string) => `${API_PREFIX}/peer/files/${id}`,
+  /** GET, signed: pieces [from, to] of a streamed file, sealed for the paired device asking (phones; laptops later). */
+  peerStream: (id: string, from: string, to: string) => `${API_PREFIX}/peer/streams/${id}/${from}/${to}`,
   /** This laptop's own profile photo, for the LANDrops that hear it. */
   peerAvatar: `${API_PREFIX}/peer/avatar`,
   /** GET (this computer's own window only) → PeersReport, for the diagnostics in Settings. */

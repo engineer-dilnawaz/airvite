@@ -184,6 +184,25 @@ class PeerServer(
                 }
             })
         }
+        // Pieces of one of this phone's streamed files, sealed for the paired device asking.
+        get(Routes.peerStream("{id}", "{from}", "{to}")) {
+            val headers = call.request.headers
+            val request = SignedRequest(call.request.httpMethod.value, call.request.path(), "", { headers[it] }, call.address)
+            val served = try {
+                val from = call.parameters["from"]?.toLongOrNull() ?: throw PeerError(400, "Which pieces?")
+                val to = call.parameters["to"]?.toLongOrNull() ?: throw PeerError(400, "Which pieces?")
+                withContext(loop) { paired.servedStream(request, call.parameters["id"].orEmpty(), from, to) }
+            } catch (e: Exception) {
+                return@get call.answer<Unit>(null) { throw e }
+            }
+            call.respond(object : OutgoingContent.WriteChannelContent() {
+                override val contentType = ContentType.Application.OctetStream
+                override val contentLength = served.length
+                override suspend fun writeTo(channel: ByteWriteChannel) {
+                    withContext(Dispatchers.IO) { channel.toOutputStream().use { served.write(it) } }
+                }
+            })
+        }
         // The bytes of a file of the chat with the paired device asking, sealed for it, once it's all here.
         get(Routes.peerFile("{id}")) {
             val headers = call.request.headers

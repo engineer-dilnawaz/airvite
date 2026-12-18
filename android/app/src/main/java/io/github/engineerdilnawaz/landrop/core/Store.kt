@@ -80,6 +80,8 @@ data class Attachment(
     val thumb: String? = null,
 ) {
     val ready get() = status == "ready"
+    /** Streamed: kept on its sender's phone, played and saved from there while it's here. */
+    val live get() = status == "live"
     /** A Lounge file no longer offered: stopped, or past its end. */
     val ended get() = stopped || (expiresAt != null && expiresAt <= System.currentTimeMillis())
     /** Removed from this phone: by its person to free up space, or "evicted" to stay under Keep at most. */
@@ -615,7 +617,7 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 17
 
     /** Where this phone's own unsent files are read from, so their permission is kept until they're copied. */
     fun unsentSources(): Set<String> =
-        readableDatabase.rawQuery("SELECT att_source FROM messages WHERE sender_id = 'self' AND att_status IN ('uploading', 'failed') AND att_source IS NOT NULL", null)
+        readableDatabase.rawQuery("SELECT att_source FROM messages WHERE sender_id = 'self' AND att_status IN ('uploading', 'failed', 'live') AND att_source IS NOT NULL", null)
             .use { c -> buildSet { while (c.moveToNext()) add(c.getString(0)) } }
 
     /**
