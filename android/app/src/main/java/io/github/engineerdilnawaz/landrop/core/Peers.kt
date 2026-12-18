@@ -264,7 +264,6 @@ class PeerDirectory(
             val i = answers.indexOfFirst { it is Health }
             if (i >= 0) {
                 val health = answers[i] as Health
-                onHealth(id, health)
                 val worked = routes[i]
                 // One that answered at an address found on another Wi-Fi is reachable there on this one too.
                 val peer = routed(id, worked.url, worked.source, null, now()).copy(
@@ -290,9 +289,10 @@ class PeerDirectory(
         val health = probe(url, challenge) ?: return "couldn't connect"
         if (health.id != id) return "another LANDrop answers there"
         val device = store.byId(id) ?: return health
-        val proof = health.proof ?: return if (store.proves(id)) "didn't prove who it is" else health
+        val proof = health.proof ?: return if (store.proves(id)) "didn't prove who it is" else health.also { onHealth(id, it) }
         if (!PairCrypto.healthProven(device.publicKey, id, challenge, proof)) return "didn't prove who it is"
         if (!store.proves(id)) store.markProves(id)
+        onHealth(id, health)
         return health
     }
 

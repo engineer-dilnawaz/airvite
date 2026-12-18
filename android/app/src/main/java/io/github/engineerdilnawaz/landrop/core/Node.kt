@@ -159,7 +159,11 @@ class Node(private val context: Context, private val notify: Notifier) {
         selfName = ::selfName,
         port = { _port.value },
         onPaired = { device ->
-            device.url?.let { peers.worked(device.id, it, "inbound", device.name) }
+            device.url?.let { url ->
+                peers.worked(device.id, url, "inbound", device.name)
+                // What it can do (play streams, join groups) is only kept for paired devices: hear it now it is one.
+                scope.launch { peers.proves(device.id, url) }
+            }
             paired.reachable(device.id)
         },
         onIncoming = notify::pairRequest,
