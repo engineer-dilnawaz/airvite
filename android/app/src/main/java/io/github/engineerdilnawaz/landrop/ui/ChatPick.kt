@@ -52,6 +52,8 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.animation.core.tween
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
@@ -211,7 +213,17 @@ fun PickedTray(
 /** Copy or Stream for everything picked, with one line saying what that means. */
 @Composable
 private fun SendWayRow(items: List<Picked>, on: Boolean, choose: (Boolean) -> Unit) {
-    Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+    val reach = with(androidx.compose.ui.platform.LocalDensity.current) { 24.dp.toPx() }
+    val currentChoose by androidx.compose.runtime.rememberUpdatedState(choose)
+    // A swipe across the row flips it too: right to Stream, left to Copy.
+    val swipe = Modifier.pointerInput(Unit) {
+        var moved = 0f
+        detectHorizontalDragGestures(onDragStart = { moved = 0f }) { change, dx ->
+            moved += dx
+            if (kotlin.math.abs(moved) > reach) { change.consume(); currentChoose(moved > 0); moved = 0f }
+        }
+    }
+    Row(Modifier.fillMaxWidth().then(swipe).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
         SendWay(on, choose)
         Spacer(Modifier.size(10.dp))
         // One line, the same height either way, so the composer never jumps.
@@ -335,7 +347,7 @@ fun PickedViewer(items: List<Picked>, at: Int, onDismiss: () -> Unit) {
 private fun PickedTile(p: Picked, mark: Boolean?, onRemove: () -> Unit, onTap: () -> Unit, onLong: () -> Unit) {
     Box(Modifier.aspectRatio(1f).clip(Squircle(16.dp)).combinedClickable(onLongClick = onLong, onClick = onTap)) {
         if (p.picture) PickedFace(p, Modifier.matchParentSize())
-        else Column(Modifier.matchParentSize().background(if (colors.dark) colors.panel else colors.field).padding(start = 8.dp, end = 8.dp, bottom = 10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        else Column(Modifier.matchParentSize().background(colors.panel).padding(start = 8.dp, end = 8.dp, bottom = 10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             PickedFace(p, Modifier.weight(1f).fillMaxWidth())
             Text(p.name, fontSize = 12.sp, fontWeight = FontWeight.Medium, color = colors.foreground, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(bytes(p.size), fontSize = 11.sp, color = colors.muted, maxLines = 1)
@@ -399,10 +411,11 @@ fun PickedGrid(
                 Spacer(Modifier.size(10.dp))
             }
         }
+        // The items sit on the app's darker ground, so each one, a white screenshot too, reads as its own tile.
         LazyVerticalGrid(
-            GridCells.Fixed(3), Modifier.weight(1f).fillMaxWidth(),
-            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp),
+            GridCells.Fixed(3), Modifier.weight(1f).fillMaxWidth().background(colors.app),
+            contentPadding = PaddingValues(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             items(items.size, key = { "${items[it].uri}#$it" }) { i ->
                 PickedTile(
