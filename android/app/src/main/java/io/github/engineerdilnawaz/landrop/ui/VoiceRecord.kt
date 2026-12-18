@@ -138,6 +138,9 @@ private class VoiceRecorder(private val context: Context) {
     }
 }
 
+/** Let go sooner than this and the mic was tapped: recording carries on hands-free rather than sending. */
+private const val TAP_MS = 350L
+
 /** Where a voice note is: not being recorded, held down, or locked to carry on hands-free. */
 enum class VoicePhase { Idle, Holding, Locked }
 
@@ -211,8 +214,8 @@ fun rememberVoice(chatId: String, onDone: (File, Long) -> Unit): VoiceState {
 private fun clock(ms: Long): String = (ms / 1000).let { "%d:%02d".format(it / 60, it % 60) }
 
 /**
- * The mic, where Send is while there's nothing typed: hold to record and let go to send; slide left to throw it away,
- * slide up to lock it and carry on hands-free. Locked, it's the send button.
+ * The mic, where Send is while there's nothing typed: tap to record hands-free, or hold to record and let go to send;
+ * slide left to throw it away, slide up to lock it and carry on hands-free. Locked, it's the send button.
  */
 @Composable
 fun MicButton(voice: VoiceState) {
@@ -223,7 +226,7 @@ fun MicButton(voice: VoiceState) {
     val cancelPx = with(density) { 110.dp.toPx() }
     val lockPx = with(density) { 90.dp.toPx() }
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        toaster.show(if (granted) "Now hold the mic to record" else "LANDrop needs the microphone to record voice notes", alert = !granted)
+        toaster.show(if (granted) "Now tap the mic to record" else "LANDrop needs the microphone to record voice notes", alert = !granted)
     }
     val holding = voice.phase == VoicePhase.Holding
     val locked = voice.phase == VoicePhase.Locked
@@ -253,6 +256,7 @@ fun MicButton(voice: VoiceState) {
                         }
                         if (!voice.start()) { toaster.show("Couldn't start recording", alert = true); return@awaitEachGesture }
                         haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                        var upAt = down.uptimeMillis
                         while (true) {
                             val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
                             // From where it went down, the letting-go included: a fast slide can end in that same event.
@@ -264,9 +268,10 @@ fun MicButton(voice: VoiceState) {
                                 if (dx < -cancelPx) { voice.throwAway(); haptics.performHapticFeedback(HapticFeedbackType.LongPress) }
                                 else if (dy < -lockPx) { voice.lock(); haptics.performHapticFeedback(HapticFeedbackType.LongPress) }
                             }
-                            if (!change.pressed) break
+                            if (!change.pressed) { upAt = change.uptimeMillis; break }
                         }
-                        if (voice.phase == VoicePhase.Holding) voice.send()
+                        // A tap, not a hold: it carries on hands-free, as if locked, with the bin and Send to end it.
+                        if (voice.phase == VoicePhase.Holding) { if (upAt - down.uptimeMillis < TAP_MS) voice.lock() else voice.send() }
                     }
                 },
             contentAlignment = Alignment.Center,
@@ -276,7 +281,7 @@ fun MicButton(voice: VoiceState) {
                     .clip(CircleShape).background(colors.accentFill),
             )
             if (locked) Icon(Ico.SendBold, "Send voice note", Modifier.size(20.dp).offset(x = 1.dp), tint = Color.White)
-            else Icon(Ico.Mic, "Hold to record a voice note", Modifier.size(22.dp).graphicsLayer { scaleX = grow; scaleY = grow; translationX = if (holding) voice.slideX else 0f }, tint = Color.White)
+            else Icon(Ico.Mic, "Record a voice note", Modifier.size(22.dp).graphicsLayer { scaleX = grow; scaleY = grow; translationX = if (holding) voice.slideX else 0f }, tint = Color.White)
         }
     }
 }
