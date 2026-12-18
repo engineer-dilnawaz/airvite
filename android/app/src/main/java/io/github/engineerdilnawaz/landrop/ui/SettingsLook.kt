@@ -1,5 +1,8 @@
 package io.github.engineerdilnawaz.landrop.ui
 
+import io.github.engineerdilnawaz.landrop.core.COPY_UP_TO_CHOICES_MB
+import io.github.engineerdilnawaz.landrop.core.COPY_UP_TO_SETTING
+import io.github.engineerdilnawaz.landrop.core.DEFAULT_COPY_UP_TO_MB
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -232,7 +235,6 @@ private fun ThemePreview(id: String, modifier: Modifier) {
 @Composable
 fun ChatsSettingsPage(node: Node) {
     val live = switchSetting(node, "live_typing", true)
-    val upload = switchSetting(node, "upload_small", true)
 
     SwitchCard(
         Ico.Chats, colors.accentFill, "Live typing", live,
@@ -240,11 +242,14 @@ fun ChatsSettingsPage(node: Node) {
         else "Others only see that you're typing. Turn on to see each other's messages as they're written, with others who turned it on.",
     ) { on -> node.save { setSwitch("live_typing", on) } }
 
-    SwitchCard(
-        Ico.Folder, Color(0xFFB45309), "Upload files under 500 MB", upload,
-        if (upload) "They're copied to the other device and stay after you leave. Bigger files stream live from this phone."
-        else "Everything streams live from this phone: it opens at once, and leaves the chat when this phone goes offline.",
-    ) { on -> node.save { setSwitch("upload_small", on) } }
+    // Copy or stream: files up to this are copied to the other phone; bigger ones stream from this one.
+    val copyUpTo = query(node, "$DEFAULT_COPY_UP_TO_MB") { node.store.setting(COPY_UP_TO_SETTING) ?: "$DEFAULT_COPY_UP_TO_MB" }
+    CardSection(
+        "Copy files up to",
+        "Files this size or smaller are copied to the other phone and stay there. Bigger ones stream from this phone: they open at once, and only while this phone is on the Wi-Fi. For now streaming is between phones; laptops always get a copy.",
+    ) {
+        Segmented(COPY_UP_TO_CHOICES_MB.map { "$it" to "$it MB" }, copyUpTo, Modifier.fillMaxWidth()) { mb -> node.save { store.setSetting(COPY_UP_TO_SETTING, mb) } }
+    }
 
     // Auto-clean: how long this phone keeps the Wi-Fi Lounge's messages and files.
     val clean = query(node, "0") { node.store.setting("lounge_clean") ?: "0" }

@@ -1335,9 +1335,9 @@ class Paired(
         private const val MAX_NAME_LENGTH = 64
         private fun count(n: Int) = if (n == 1) "1 message" else "$n messages"
         /** The laptops' MAX_FOLDER_UPLOAD_BYTES: the most a file may be. */
+        const val MAX_FILE_BYTES = 2L * 1024 * 1024 * 1024
         /** The most a streamed file may be: it's never copied, so far more than MAX_FILE_BYTES. */
-const val MAX_STREAM_BYTES = 1L shl 40
-const val MAX_FILE_BYTES = 2L * 1024 * 1024 * 1024
+        const val MAX_STREAM_BYTES = 1L shl 40
         private val SHA256 = Regex("^[0-9a-f]{64}$")
         /** The laptops' MAX_FILE_NAME_LENGTH, kept by cutting the name rather than its extension. */
         private fun shortName(name: String): String {
@@ -1350,6 +1350,11 @@ const val MAX_FILE_BYTES = 2L * 1024 * 1024 * 1024
 
 /** A photo or video: what gets a small preview, drawn until the file itself is here. */
 fun isMedia(mime: String) = mime.startsWith("image/") || mime.startsWith("video/")
+
+/** Settings → Chats → Copy files up to, in MB: bigger files stream, where they can. */
+const val COPY_UP_TO_SETTING = "copy_up_to_mb"
+const val DEFAULT_COPY_UP_TO_MB = 200
+val COPY_UP_TO_CHOICES_MB = listOf(50, 200, 500)
 
 /** How many pieces are asked for at once while streaming: 2 MB. */
 const val STREAM_BATCH = 32L
