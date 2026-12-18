@@ -288,8 +288,12 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
     val here = heard.containsKey(guest?.laptop?.id ?: deviceId)
     // Where each Lounge file's sender is now, so a video plays straight from them.
     val holders = if (lounge) heard.mapValues { it.value.url } else emptyMap()
-    val folded = remember(ready, page, progress, here, holders) {
-        if (!ready) Folded.EMPTY else fold(stored) { attachOf(it, node.store::file, progress[it.id], here, holders::get) }
+    // Whose devices are here: a file streamed to this phone plays from its sender only then.
+    val present = heard.keys
+    val folded = remember(ready, page, progress, here, holders, present) {
+        if (!ready) Folded.EMPTY else fold(stored) { m ->
+            attachOf(m, node.store::file, progress[m.id], here, holders::get) { id -> if (m.senderId in present) node.streamUrl(id) else null }
+        }
     }
     val messages = folded.messages
     val attachments = folded.attachments
@@ -396,6 +400,12 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
     var snippet by remember { mutableStateOf<Snippet?>(null) }
     // What's open full screen over the chat: photos and videos, an album's grid, or a PDF.
     var media by remember { mutableStateOf<Pair<List<MediaItem>, Int>?>(null) }
+    /** A file streamed to this phone, its sheet open: play it, or Save a copy. */
+    var streamed by remember { mutableStateOf<Pair<Message, Attach.File>?>(null) }
+    fun playStreamed(m: Message, a: Attach.File) {
+        val at = m.attachment
+        media = listOf(MediaItem(m.id, m.id.hashCode(), at?.ratio ?: (16f / 10f), at?.seconds ?: 0, false, "${whoSent(m.senderId, m.senderName)} · streamed video", m.createdAt, a.name, a.stream)) to 0
+    }
     // An album open as a page: who sent it, its photos and videos, and the files sent with them.
     var album by remember { mutableStateOf<Triple<String, List<MediaItem>, List<String>>?>(null) }
     var pdf by remember { mutableStateOf<String?>(null) }
@@ -617,6 +627,14 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
     }
     val openWhenHere = remember { mutableStateListOf<String>() }
     fun openAttachment(m: Message, a: Attach) {
+        // Streamed to this phone: played from its sender, or kept with Save a copy; the first time, its sheet says so.
+        if (a is Attach.File && a.streamed) {
+            if (a.state == FileState.Sending) return
+            val playable = a.video && a.stream != null
+            if (playable && node.store.setting("stream_told:${m.id}") != null) return playStreamed(m, a)
+            streamed = m to a
+            return
+        }
         // A Lounge video whose sender is here plays straight from them; anything else on its sender's LANDrop is
         // fetched, now or once they're back, and opens by itself when it comes while this chat is open.
         if (a is Attach.File && a.state == FileState.Remote) {
@@ -1235,6 +1253,33 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
         val context = androidx.compose.ui.platform.LocalContext.current
         val file by produceState<java.io.File?>(null, name, pdfUri) { value = pdfUri?.let { runCatching { cacheCopy(context, it, name) }.getOrNull() } }
         PdfReader(name, file, soon, canShare = !previewingPicked) { pdf = null }
+    }
+    streamed?.let { (m, a) ->
+        val from = whoSent(m.senderId, m.senderName)
+        val close = { streamed = null }
+        Sheet(
+            onDismiss = close, title = "Streamed from $from",
+            subtitle = if (a.stream == null) "It stays on $from's phone, and opens while they're here. They aren't right now."
+            else "It stays on $from's phone and plays from there while they're here, so it goes when they do. Save a copy to keep it on this phone.",
+        ) {
+            Column(Modifier.padding(horizontal = 24.dp, vertical = 12.dp)) {
+                if (a.stream != null) {
+                    if (a.video) {
+                        BigButton("Play") {
+                            close()
+                            node.save { store.setSetting("stream_told:${m.id}", "1") }
+                            playStreamed(m, a)
+                        }
+                        Spacer(Modifier.height(10.dp))
+                    }
+                    BigButton("Save a copy (${bytes(a.size)})", secondary = a.video) {
+                        close()
+                        node.save { store.setSetting("stream_told:${m.id}", "1") }
+                        node.paired.keepStreamed(m.id)
+                    }
+                } else BigButton("OK") { close() }
+            }
+        }
     }
     media?.let { (items, start) ->
         MediaViewer(items, start, onCopied = { key -> stored.lastOrNull { it.id == key }?.let { node.paired.copied(it) } }) { media = null }

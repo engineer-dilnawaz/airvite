@@ -8,9 +8,22 @@ import io.github.engineerdilnawaz.landrop.core.Message
  * phone's own from where it was picked, until it's copied in), audio to play, else its card, saying how far it's got.
  * `progress` is how far it's copied in, sent or fetched now; `here` is whether its sender is on this Wi-Fi now.
  */
-fun attachOf(m: Message, file: (String) -> java.io.File, progress: Float?, here: Boolean, holderAt: (String) -> String? = { null }): Attach? {
+fun attachOf(
+    m: Message, file: (String) -> java.io.File, progress: Float?, here: Boolean, holderAt: (String) -> String? = { null },
+    /** Where a file streamed to this phone plays from, its sender being here; null when they aren't. */
+    streamAt: (String) -> String? = { null },
+): Attach? {
     val a = m.attachment?.takeUnless { it.removed } ?: return null
     val mine = m.senderId == "self"
+    // Streamed to this phone: its sender's preview and a card, played or saved from them while they're here.
+    if (!mine && a.live) {
+        val url = streamAt(m.id)
+        return Attach.File(
+            a.name, a.size, if (progress != null) FileState.Sending else FileState.Remote, progress ?: 0f, null,
+            note = if (progress != null) null else if (url == null) "streamed · ${m.senderName} is offline" else "streamed from ${m.senderName}",
+            download = progress == null && url != null, thumb = a.thumb, video = a.mimeType.startsWith("video/"), stream = url, streamed = true,
+        )
+    }
     val uri = when {
         a.ready -> Uri.fromFile(file(m.id)).toString()
         mine -> a.source
@@ -40,6 +53,8 @@ fun attachOf(m: Message, file: (String) -> java.io.File, progress: Float?, here:
         else -> "shared until ${untilText(a.expiresAt)}"
     } else null
     val state = when {
+        // This phone's own streamed file is right here, where it was picked.
+        a.live -> FileState.Ready
         a.status == "failed" -> FileState.Failed
         progress != null -> FileState.Sending
         a.ready -> FileState.Ready
@@ -49,12 +64,12 @@ fun attachOf(m: Message, file: (String) -> java.io.File, progress: Float?, here:
     val mime = a.mimeType.lowercase()
     val seed = m.id.hashCode()
     return when {
-        uri != null && state != FileState.Failed && mime.startsWith("image/") -> Attach.Photo(seed, a.ratio ?: (4f / 3f), mime == "image/gif", uri)
-        uri != null && state != FileState.Failed && mime.startsWith("video/") -> Attach.Video(seed, a.seconds ?: 0, uri, a.ratio ?: (16f / 10f))
+        uri != null && state != FileState.Failed && mime.startsWith("image/") -> Attach.Photo(seed, a.ratio ?: (4f / 3f), mime == "image/gif", uri, streamed = a.live)
+        uri != null && state != FileState.Failed && mime.startsWith("video/") -> Attach.Video(seed, a.seconds ?: 0, uri, a.ratio ?: (16f / 10f), streamed = a.live)
         a.ready && mime.startsWith("audio/") -> Attach.Audio(a.name, a.seconds ?: 0, a.size, uri)
         // A photo or video on its way shows its sender's small preview, with a ring, until it's here.
         else -> Attach.File(
-            a.name, a.size, state, progress ?: 0f, uri.takeIf { a.ready }, note = note,
+            a.name, a.size, state, progress ?: 0f, uri.takeIf { a.ready || a.live }, note = note ?: "streamed".takeIf { a.live },
             thumb = a.thumb.takeIf { !a.ready && state != FileState.Failed }, video = mime.startsWith("video/"),
         )
     }
@@ -89,7 +104,9 @@ fun fold(messages: List<Message>, attachOf: (Message) -> Attach?): Folded {
     // A Lounge file not here yet joins only as a photo or video it can still be fetched as (the album offers the
     // download); any other keeps its own card, with its Download, or saying it's gone.
     fun remote(m: Message) = m.attachment!!.holder != null && !m.attachment.ready
+    // A file streamed to this phone keeps its own card, to play or save from its sender.
     fun albumMedia(m: Message) = m.text == null && m.attachment != null && !m.attachment.removed && !m.attachment.mimeType.startsWith("audio/") &&
+        !(m.attachment.live && m.senderId != "self") &&
         (!remote(m) || (!m.attachment.ended && m.attachment.mimeType.let { it.startsWith("image/") || it.startsWith("video/") }))
     fun picture(m: Message) = albumMedia(m) && m.attachment!!.mimeType.let { it.startsWith("image/") || it.startsWith("video/") }
     fun joins(prev: Message, next: Message) = albumMedia(next) && next.replyTo == null && next.senderId == prev.senderId &&

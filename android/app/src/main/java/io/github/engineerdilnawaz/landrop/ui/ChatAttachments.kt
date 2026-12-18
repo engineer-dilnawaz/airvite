@@ -75,8 +75,9 @@ import kotlin.math.sin
  */
 sealed interface Attach {
     /** `seed` picks the placeholder picture; `ratio` is width over height. */
-    data class Photo(val seed: Int, val ratio: Float = 4f / 3f, val gif: Boolean = false, val uri: String? = null) : Attach
-    data class Video(val seed: Int, val seconds: Int, val uri: String? = null, val ratio: Float = 16f / 10f) : Attach
+    /** `streamed`: this phone's own, played from here by the others rather than copied to them. */
+    data class Photo(val seed: Int, val ratio: Float = 4f / 3f, val gif: Boolean = false, val uri: String? = null, val streamed: Boolean = false) : Attach
+    data class Video(val seed: Int, val seconds: Int, val uri: String? = null, val ratio: Float = 16f / 10f, val streamed: Boolean = false) : Attach
     data class Voice(val seconds: Int) : Attach
     /** A song or recording sent as a file: it plays in the chat, with its name. `asset` is a real sound to play (debug samples). */
     data class Audio(val name: String, val seconds: Int, val size: Long, val asset: String? = null) : Attach
@@ -86,7 +87,9 @@ sealed interface Attach {
                     /** A photo's or video's small preview from its sender, until it's here. */
                     val thumb: String? = null, val video: Boolean = false,
                     /** Where its sender, here now, serves it: a video plays from there without being fetched first. */
-                    val stream: String? = null) : Attach
+                    val stream: String? = null,
+                    /** Streamed to this phone: it stays with its sender, played from them; Save a copy keeps it here. */
+                    val streamed: Boolean = false) : Attach
     data class Folder(val name: String, val files: Int, val size: Long, val uri: String? = null) : Attach
     /**
      * Photos, videos and files sent together, as tiles; `sending` is the whole batch's progress while it goes. `fetch`
@@ -157,12 +160,14 @@ fun AttachView(id: String, a: Attach, mine: Boolean, ink: Color, name: String, o
     when (a) {
         is Attach.Photo -> Picture(a.seed, a.ratio, Modifier.bubbleTap(onClick = onOpen), tallest = tallest, uri = a.uri, gif = a.gif) {
             if (a.gif) Badge("GIF", Modifier.align(Alignment.TopStart).padding(8.dp))
+            else if (a.streamed) Badge("Streamed", Modifier.align(Alignment.TopStart).padding(8.dp))
         }
         is Attach.Video -> Picture(a.seed, a.ratio, Modifier.bubbleTap(onClick = onOpen), tallest = tallest, uri = a.uri) {
             Box(Modifier.align(Alignment.Center).size(54.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.45f)), contentAlignment = Alignment.Center) {
                 PlayMark(playing = false, Color.White, 22.dp)
             }
             Badge(clock(a.seconds), Modifier.align(Alignment.BottomStart).padding(8.dp))
+            if (a.streamed) Badge("Streamed", Modifier.align(Alignment.TopStart).padding(8.dp))
         }
         is Attach.Album -> AlbumTiles(a, mine, onOpen)
         is Attach.Voice -> VoiceNote(id, a.seconds, mine, ink)
@@ -622,7 +627,7 @@ private fun FileCard(f: Attach.File, mine: Boolean, ink: Color, name: String, on
             Modifier.padding(start = 12.dp, end = 12.dp, bottom = 10.dp), fontSize = 12.5.sp, lineHeight = 17.sp, color = ink.soft,
         )
         if (f.download) Text(
-            "Download",
+            if (f.streamed) "Save a copy" else "Download",
             Modifier.fillMaxWidth().bubbleTap(onClick = onOpen).padding(vertical = 10.dp),
             fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold, color = colors.link, textAlign = androidx.compose.ui.text.style.TextAlign.Center,
         )
@@ -659,6 +664,7 @@ private fun RemoteMedia(f: Attach.File, preview: ImageBitmap, name: String, onOp
             }
         }
         Badge(bytes(f.size), Modifier.align(Alignment.BottomStart).padding(8.dp))
+        if (f.streamed) Badge("Streamed", Modifier.align(Alignment.TopStart).padding(8.dp))
         val said = when {
             fetching -> null
             waiting -> "Comes when $name is back"
