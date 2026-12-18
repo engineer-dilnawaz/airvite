@@ -1179,14 +1179,24 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
         forward = false
         // Their words and files go, oldest first, as new messages from this phone; files only once they're here.
         val ids = folded.expand(target).toSet()
-        val chosen = stored.filter { it.id in ids && (!it.text.isNullOrEmpty() || it.attachment?.ready == true) }
+        // A streamed one goes too: fetched from its sender first (its ring shows how far), or from where this phone picked it.
+        fun streamedHere(m: Message) = m.attachment?.live == true && (m.senderId == "self" || attachments[m.id].let { it is Attach.File && it.stream != null })
+        val chosen = stored.filter { it.id in ids && (!it.text.isNullOrEmpty() || it.attachment?.ready == true || streamedHere(it)) }
         if (chosen.isEmpty()) { notYet(); done(); return@ForwardScreen }
         val toChat = pairChatId(to.id)
         node.scope.launch {
             for (m in chosen) {
-                val a = m.attachment?.takeIf { it.ready }
-                if (a != null) node.paired.sendFiles(toChat, listOf(Paired.Pick(android.net.Uri.fromFile(node.store.file(m.id)).toString(), a.name, a.size, a.mimeType, a.ratio, a.seconds)), m.text.orEmpty()).join()
-                else node.paired.sendText(toChat, m.text!!).join()
+                if (m.attachment?.live == true && m.senderId != "self") node.paired.keepStreamed(m.id).join()
+                val a = node.store.message(m.id)?.attachment
+                val uri = when {
+                    a == null -> null
+                    a.ready -> android.net.Uri.fromFile(node.store.file(m.id)).toString()
+                    a.live && m.senderId == "self" -> a.source
+                    else -> null
+                }
+                if (a != null && uri != null) node.paired.sendFiles(toChat, listOf(Paired.Pick(uri, a.name, a.size, a.mimeType, a.ratio, a.seconds)), m.text.orEmpty()).join()
+                else if (!m.text.isNullOrEmpty()) node.paired.sendText(toChat, m.text).join()
+                else scope.launch { toaster.show("Couldn't get ${a?.name ?: "that file"} from its sender", alert = true) }
             }
         }
         toaster.show(if (chosen.size == 1) "Forwarded to ${to.name}" else "Forwarded ${chosen.size} messages to ${to.name}", action = "Open") { go.chat(toChat) }
