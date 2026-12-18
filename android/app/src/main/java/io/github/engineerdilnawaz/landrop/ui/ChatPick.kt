@@ -192,7 +192,7 @@ fun PickedTray(
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 shown.forEachIndexed { i, p -> PickedCard(p, onOpen = { onOpen(i) }) { onRemove(i) } }
                 // The next one shows through, darkened under how many more there are and View all, all inside the card.
-                if (shown.size < items.size) Box(Modifier.size(76.dp).clip(Squircle(14.dp)).clickable(onClickLabel = "View all", onClick = onViewAll)) {
+                if (shown.size < items.size) Box(Modifier.size(76.dp).pickedFrame(14.dp).clickable(onClickLabel = "View all", onClick = onViewAll)) {
                     PickedFace(items[shown.size], Modifier.matchParentSize())
                     Column(Modifier.matchParentSize().background(Color.Black.copy(alpha = 0.7f)), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
                         Text("+${items.size - shown.size}", fontSize = 18.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
@@ -203,6 +203,11 @@ fun PickedTray(
         }
     }
 }
+
+/** A picked item's frame: the colour of your own sent bubbles round it, so each one stands clear of what's behind. */
+@Composable
+private fun Modifier.pickedFrame(round: androidx.compose.ui.unit.Dp): Modifier =
+    clip(Squircle(round)).background(colors.bubbleOut).padding(3.dp).clip(Squircle(round - 3.dp))
 
 /** A sideways swipe anywhere on it picks Copy / Stream: right to Stream, left to Copy. */
 @Composable
@@ -319,7 +324,7 @@ private fun PickedFace(p: Picked, modifier: Modifier) {
 @Composable
 private fun PickedCard(p: Picked, onOpen: () -> Unit, onRemove: () -> Unit) {
     Column(Modifier.width(76.dp)) {
-        Box(Modifier.size(76.dp).clip(Squircle(14.dp)).clickable(onClick = onOpen)) {
+        Box(Modifier.size(76.dp).pickedFrame(14.dp).clickable(onClick = onOpen)) {
             PickedFace(p, Modifier.matchParentSize())
             Box(
                 Modifier.align(Alignment.TopEnd).padding(4.dp).size(22.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.55f)).clickable(onClick = onRemove),
@@ -368,7 +373,7 @@ fun PickedViewer(items: List<Picked>, at: Int, onDismiss: () -> Unit) {
  */
 @Composable
 private fun PickedTile(p: Picked, mark: Boolean?, onRemove: () -> Unit, onTap: () -> Unit, onLong: () -> Unit) {
-    Box(Modifier.aspectRatio(1f).clip(Squircle(16.dp)).combinedClickable(onLongClick = onLong, onClick = onTap)) {
+    Box(Modifier.aspectRatio(1f).pickedFrame(16.dp).combinedClickable(onLongClick = onLong, onClick = onTap)) {
         if (p.picture) PickedFace(p, Modifier.matchParentSize())
         else Column(Modifier.matchParentSize().background(colors.panel).padding(start = 8.dp, end = 8.dp, bottom = 10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             PickedFace(p, Modifier.weight(1f).fillMaxWidth())
