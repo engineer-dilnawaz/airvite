@@ -205,7 +205,10 @@ fun MediaViewer(
                         val on by animateFloatAsState(if (lit) 1f else 0.5f, label = "thumb")
                         val side by androidx.compose.animation.core.animateDpAsState(if (lit) THUMB_ON else THUMB, label = "thumb size")
                         Box(Modifier.size(side).graphicsLayer { alpha = on }.clip(RoundedCornerShape(10.dp)).clickable { scope.launch { pager.animateScrollToPage(i) } }) {
-                            Picture(items[i].seed, 1f, shape = RectangleShape, uri = items[i].uri)
+                            // Streamed: its sender's preview, kept here, rather than reading it from them.
+                            val preview = if (items[i].thumb != null && items[i].uri?.startsWith("http") != false) rememberPreview(items[i].thumb) else null
+                            if (preview != null) androidx.compose.foundation.Image(preview, null, Modifier.matchParentSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+                            else Picture(items[i].seed, 1f, shape = RectangleShape, uri = items[i].uri)
                             if (items[i].video != null) {
                                 Box(Modifier.align(Alignment.Center).size(20.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.45f)), contentAlignment = Alignment.Center) {
                                     Icon(Ico.PlayBold, null, Modifier.size(11.dp), tint = Color.White)
@@ -303,105 +306,96 @@ private fun VideoPlayer(item: MediaItem, current: Boolean, fullScreen: Boolean, 
     var at by remember { mutableFloatStateOf(0f) }
     var scrubbing by remember { mutableStateOf(false) }
     var skip by remember { mutableStateOf<Skip?>(null) }
-    // Played from its sender as it comes (a streamed file): how much has loaded, whether it waits for more, and
-    // where a jump asked to go until the player gets there, so the handle stays where it was let go.
+    // Played from its sender as it comes (a streamed file): how much has loaded, and whether it waits for more.
     val streamed = item.uri?.startsWith("http") == true
     var loaded by remember { mutableFloatStateOf(if (streamed) 0f else 1f) }
     var waiting by remember { mutableStateOf(false) }
-    var goingTo by remember { mutableStateOf<Float?>(null) }
     // A frame of it is on screen: its sender's preview stays until then, or the gap between them blinks.
     var drawn by remember { mutableStateOf(false) }
     // It played to the end: the player won't move from there by itself, so playing again goes to where the bar is.
     var ended by remember { mutableStateOf(false) }
-    var sound by remember { mutableStateOf<android.media.MediaPlayer?>(null) }
+    // Its shape, once the player knows it.
+    var shape by remember { mutableFloatStateOf(item.ratio) }
     // Volume is the phone's own media volume, so the slider and the side buttons move the same thing.
     val audio = remember { context.getSystemService(android.content.Context.AUDIO_SERVICE) as? android.media.AudioManager }
     val maxVolume = remember { audio?.runCatching { getStreamMaxVolume(android.media.AudioManager.STREAM_MUSIC) }?.getOrNull()?.coerceAtLeast(1) ?: 1 }
     fun deviceVolume() = audio?.runCatching { getStreamVolume(android.media.AudioManager.STREAM_MUSIC).toFloat() / maxVolume }?.getOrNull() ?: 1f
     var volume by remember { mutableFloatStateOf(deviceVolume()) }
-    val view = remember(item.uri) {
+    // Media3's player, opened as the page shows, so it has started loading before Play is tapped. It starts playing
+    // once a quarter second is in, and again half a second after running dry: the sender is on the same Wi-Fi, so
+    // more is always moments away, and waiting for seconds of it first is what made a stream feel slow.
+    val player = remember(item.uri) {
         item.uri?.let { uri ->
             runCatching {
-                android.widget.VideoView(context).apply {
-                    setVideoURI(android.net.Uri.parse(uri))
-                    setOnPreparedListener { mp ->
-                        sound = mp
-                        runCatching { if (mp.duration > 0) lengthMs = mp.duration.toLong() }
-                        if (streamed) runCatching {
-                            mp.setOnBufferingUpdateListener { _, percent -> loaded = (percent / 100f).coerceIn(0f, 1f) }
-                            mp.setOnInfoListener { _, what, _ ->
-                                when (what) {
-                                    android.media.MediaPlayer.MEDIA_INFO_BUFFERING_START -> waiting = true
-                                    android.media.MediaPlayer.MEDIA_INFO_BUFFERING_END -> waiting = false
-                                    android.media.MediaPlayer.MEDIA_INFO_VIDEO_RENDERING_START -> drawn = true
+                androidx.media3.exoplayer.ExoPlayer.Builder(context)
+                    .setLoadControl(androidx.media3.exoplayer.DefaultLoadControl.Builder().setBufferDurationsMs(15_000, 60_000, 250, 500).build())
+                    .build().apply {
+                        addListener(object : androidx.media3.common.Player.Listener {
+                            override fun onPlaybackStateChanged(state: Int) {
+                                waiting = state == androidx.media3.common.Player.STATE_BUFFERING
+                                if (state == androidx.media3.common.Player.STATE_READY) {
+                                    runCatching { if (duration > 0) lengthMs = duration }
+                                    prepared = true
                                 }
-                                false
+                                if (state == androidx.media3.common.Player.STATE_ENDED) { playing = false; shown = true; at = 1f; ended = true }
                             }
-                        }
-                        mp.setOnSeekCompleteListener { goingTo = null }
-                        // Paused where it was (its first frame the first time), so there's a picture, not black; the player
-                        // loads again when its surface does, and that mustn't send it back to the start.
-                        runCatching { seekTo((at * lengthMs).toLong().coerceIn(1L, (lengthMs - END_MARGIN_MS).coerceAtLeast(1L)).toInt()) }
-                        prepared = true
+                            override fun onRenderedFirstFrame() { drawn = true }
+                            override fun onVideoSizeChanged(size: androidx.media3.common.VideoSize) {
+                                if (size.width > 0 && size.height > 0) shape = size.width * size.pixelWidthHeightRatio / size.height
+                            }
+                            // A file it can't play, or a sender who went away: its still picture stays, and Play tries again.
+                            override fun onPlayerError(error: androidx.media3.common.PlaybackException) { playing = false; shown = true; waiting = false }
+                        })
+                        setMediaItem(androidx.media3.common.MediaItem.fromUri(uri))
+                        prepare()
                     }
-                    setOnCompletionListener { playing = false; shown = true; at = 1f; ended = true }
-                    // A file it can't play stays as its still picture rather than Android's "Can't play" dialog.
-                    setOnErrorListener { _, _, _ -> playing = false; shown = true; prepared = false; waiting = false; goingTo = null; true }
-                }
             }.getOrNull()
         }
     }
-    DisposableEffect(view) { onDispose { sound = null; view?.runCatching { stopPlayback() } } }
+    DisposableEffect(player) { onDispose { player?.runCatching { release() } } }
     fun wake() { shown = true; wakeAt = System.nanoTime() }
     fun toggle() { playing = !playing; wake() }
-    // The player's last read position (ms) and when it was read: the bar glides on from it between reads. A jump
-    // moves it at once, or the bar would slide back to where the player was until the next read.
+    // The player's last read position (ms) and when it was read: the bar glides on from it between reads while it
+    // really plays, and stays put while it waits for more.
     val clockAt = remember { longArrayOf(0L, 0L) }
     fun seek(f: Float) {
         val to = f.coerceIn(0f, 1f)
         at = to
-        if (streamed) goingTo = to
-        // Never at or past its very end: asked for that, the player starts again from the top. Just short of it, the
-        // last moment plays and it ends as usual.
+        // Never at or past its very end: just short of it, the last moment plays and it ends as usual. To that very
+        // moment, not the keyframe before it; the player says it's there at once, so the handle stays where let go.
         val ms = (to * lengthMs).toLong().coerceAtMost(lengthMs - END_MARGIN_MS).coerceAtLeast(0)
-        // To that very moment: the view's own seek goes back to the nearest keyframe, which in a video with few of
-        // them is its start.
-        val exact = sound?.runCatching { seekTo(ms, android.media.MediaPlayer.SEEK_CLOSEST) }?.isSuccess == true
-        if (!exact) view?.runCatching { seekTo(ms.toInt()) }
-        clockAt[0] = (to * lengthMs).toLong(); clockAt[1] = System.nanoTime() / 1_000_000
+        player?.runCatching { seekTo(ms) }
+        clockAt[0] = ms; clockAt[1] = System.nanoTime() / 1_000_000
     }
     val length = (lengthMs / 1000).toInt().coerceAtLeast(1)
     fun skipBy(seconds: Int) = seek(at + seconds.toFloat() / length)
     LaunchedEffect(current) { if (!current) playing = false }
     LaunchedEffect(playing) {
-        val v = view ?: return@LaunchedEffect
-        if (!playing) { v.runCatching { pause() }; return@LaunchedEffect }
+        val p = player ?: return@LaunchedEffect
+        if (!playing) { p.runCatching { pause() }; return@LaunchedEffect }
         if (at >= 0.999f) seek(0f) else if (ended) seek(at)
         ended = false
-        if (v.runCatching { start() }.isFailure) { playing = false; return@LaunchedEffect }
+        // Stopped by an error (its sender away a moment): it opens again from where it was.
+        if (p.playbackState == androidx.media3.common.Player.STATE_IDLE) p.runCatching { prepare() }
+        if (p.runCatching { play() }.isFailure) { playing = false; return@LaunchedEffect }
         started = true
         // The real time is read four times a second; in between the bar moves on by the clock, so it glides.
-        clockAt[0] = v.runCatching { currentPosition.toLong() }.getOrNull() ?: clockAt[0]
+        clockAt[0] = p.runCatching { currentPosition }.getOrNull() ?: clockAt[0]
         clockAt[1] = System.nanoTime() / 1_000_000
         while (playing) {
             androidx.compose.runtime.withFrameMillis { }
             val now = System.nanoTime() / 1_000_000
-            if (now - clockAt[1] >= POLL_MS) {
-                val was = clockAt[0]
-                clockAt[0] = v.runCatching { currentPosition.toLong() }.getOrNull() ?: clockAt[0]
-                // Moving on as it plays: it isn't waiting, whatever the player last said (it can miss saying so).
-                if (clockAt[0] - was in 1..(now - clockAt[1] + 500)) { waiting = false; goingTo = null; drawn = true }
+            val moving = p.runCatching { isPlaying }.getOrDefault(false)
+            if (now - clockAt[1] >= POLL_MS || !moving) {
+                clockAt[0] = p.runCatching { currentPosition }.getOrNull() ?: clockAt[0]
                 clockAt[1] = now
+                if (streamed && lengthMs > 0) loaded = (p.runCatching { bufferedPosition }.getOrDefault(0L).toFloat() / lengthMs).coerceIn(0f, 1f)
                 volume = deviceVolume()
             }
-            val read = clockAt[0].toFloat()
-            // While a jump is on its way the handle stays where it was let go; the player's old place would pull it back.
-            val there = goingTo
-            if (there != null && lengthMs > 0 && abs(read / lengthMs - there) < 0.01f) goingTo = null
-            if (!scrubbing && goingTo == null && lengthMs > 0 && !waiting) at = ((read + (now - clockAt[1])) / lengthMs).coerceIn(0f, 1f)
+            if (!scrubbing && lengthMs > 0) at = ((clockAt[0] + if (moving) now - clockAt[1] else 0L).toFloat() / lengthMs).coerceIn(0f, 1f)
         }
     }
-    LaunchedEffect(muted, sound) { sound?.runCatching { if (muted) setVolume(0f, 0f) else setVolume(1f, 1f) } }
+    LaunchedEffect(muted, player) { player?.let { p -> p.runCatching { p.volume = if (muted) 0f else 1f } } }
     LaunchedEffect(playing, wakeAt, shown) { if (playing && shown) { delay(HIDE_AFTER_MS); shown = false } }
     LaunchedEffect(skip?.n) { if (skip != null) { delay(700); skip = null } }
     fun changeVolume(f: Float) {
@@ -425,13 +419,16 @@ private fun VideoPlayer(item: MediaItem, current: Boolean, fullScreen: Boolean, 
         },
         contentAlignment = Alignment.Center,
     ) {
-        if (view != null) androidx.compose.ui.viewinterop.AndroidView({ view }, Modifier.fillMaxSize())
+        if (player != null) androidx.compose.ui.viewinterop.AndroidView(
+            { c -> android.view.TextureView(c).also { player.setVideoTextureView(it) } }, Modifier.aspectRatio(shape),
+            onRelease = { player.runCatching { clearVideoTextureView(it) } },
+        )
         // The still picture until the video's first frame is up (and in place of it while the file isn't here or won't
         // play), at the video's own shape, where the video will be, never a different size behind or over it.
         val poster = rememberPreview(item.thumb)
-        if (poster != null && (view == null || !drawn)) {
+        if (poster != null && (player == null || !drawn)) {
             androidx.compose.foundation.Image(poster, null, Modifier.fillMaxWidth().aspectRatio(poster.width.toFloat() / poster.height.coerceAtLeast(1)), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
-        } else if (view == null || (!started && !prepared)) {
+        } else if (player == null || (!started && !prepared)) {
             Picture(
                 item.seed, null, Modifier.aspectRatio(item.ratio),
                 shape = RectangleShape, uri = item.uri,
@@ -439,7 +436,7 @@ private fun VideoPlayer(item: MediaItem, current: Boolean, fullScreen: Boolean, 
         }
         SkipFeedback(skip, Modifier.matchParentSize())
         // Waiting for more of a stream (after a jump past what has loaded, or a slow Wi-Fi): a spinner, always shown.
-        val stalled = playing && (waiting || goingTo != null)
+        val stalled = playing && waiting
         if (stalled) Box(Modifier.size(64.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.45f)), contentAlignment = Alignment.Center) {
             androidx.compose.material3.CircularProgressIndicator(Modifier.size(32.dp), color = Color.White, strokeWidth = 3.dp)
         }
@@ -459,7 +456,7 @@ private fun VideoPlayer(item: MediaItem, current: Boolean, fullScreen: Boolean, 
                     TimeLabel(clock((at * length).toInt()))
                     // Grey behind the handle: how much has loaded (all of it, for a file that's here).
                     SeekBar(
-                        at, if (view != null) loaded else 0f, Modifier.weight(1f).padding(horizontal = 10.dp), label = { f -> clock((f * length).toInt()) },
+                        at, if (player != null) loaded else 0f, Modifier.weight(1f).padding(horizontal = 10.dp), label = { f -> clock((f * length).toInt()) },
                         onScrub = { f -> scrubbing = true; wake(); seek(f) }, onSeek = { f -> seek(f); scrubbing = false },
                     )
                     TimeLabel(clock(length))
@@ -725,9 +722,9 @@ private fun AlbumTile(item: MediaItem, picked: Set<String>?, modifier: Modifier,
         else Picture(item.seed, 1f, shape = RectangleShape, tallest = 1f, uri = item.uri)
         if (item.video != null) Badge(clock(item.video), Modifier.align(Alignment.BottomStart).padding(6.dp))
         if (item.gif) Badge("GIF", Modifier.align(Alignment.TopStart).padding(6.dp))
-        // Streamed: kept on its sender's phone, played and opened from there.
+        // Streamed: kept on its sender's phone, played and opened from there. On solid accent, clear over any picture.
         else if (item.streamed) Box(
-            Modifier.align(Alignment.TopStart).padding(6.dp).size(24.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.55f)),
+            Modifier.align(Alignment.TopStart).padding(6.dp).size(24.dp).clip(CircleShape).background(colors.accentFill),
             contentAlignment = Alignment.Center,
         ) { Icon(Ico.Stream, "Streamed", Modifier.size(14.dp), tint = Color.White) }
         if (picked != null) PickMark(on, Modifier.align(Alignment.TopEnd).padding(6.dp))

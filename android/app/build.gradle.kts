@@ -86,6 +86,8 @@ dependencies {
     implementation("androidx.camera:camera-view:1.6.1")
     // The in-app camera's videos.
     implementation("androidx.camera:camera-video:1.6.1")
+    // Plays videos, streamed ones too, starting as soon as a moment of them is in.
+    implementation("androidx.media3:media3-exoplayer:1.11.1")
     // Shrinks a screen recording small enough to send with a Developer mode issue.
     implementation("androidx.media3:media3-transformer:1.11.1")
     implementation("androidx.media3:media3-effect:1.11.1")
