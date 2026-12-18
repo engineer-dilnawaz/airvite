@@ -277,7 +277,7 @@ private fun ChatListRow(node: Node, row: ChatRow, here: Boolean, typing: Boolean
                     Spacer(Modifier.width(4.dp))
                 }
                 val lastAttach = last?.let { attachOf(it, { id -> java.io.File(id) }, null, false) }
-                val mark = if (typing || row.device?.unpaired == true || last == null) null else previewIcon(last, lastAttach)
+                val mark = if (typing || draft != null || row.device?.unpaired == true || last == null) null else previewIcon(last, lastAttach)
                 if (mark != null) {
                     Icon(mark, null, Modifier.size(15.dp), tint = colors.muted)
                     Spacer(Modifier.width(4.dp))
