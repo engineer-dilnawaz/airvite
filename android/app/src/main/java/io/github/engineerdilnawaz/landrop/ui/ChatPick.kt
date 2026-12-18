@@ -186,19 +186,7 @@ fun PickedTray(
         }
         streaming?.let { (on, choose) ->
             Spacer(Modifier.size(10.dp))
-            Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                SendWay(on, choose)
-                Spacer(Modifier.size(10.dp))
-                // One line, the same height either way, so the composer never jumps.
-                val note = when {
-                    on -> "Plays from this phone"
-                    items.any { it.tooBigToCopy } -> "Over ${bytes(io.github.engineerdilnawaz.landrop.core.Paired.MAX_FILE_BYTES)} streams"
-                    else -> "Theirs to keep"
-                }
-                androidx.compose.animation.Crossfade(note, Modifier.weight(1f), animationSpec = tween(220), label = "send way note") { said ->
-                    Text(said, fontSize = 12.5.sp, color = colors.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-            }
+            SendWayRow(items, on, choose)
         }
         Spacer(Modifier.size(8.dp))
         LazyRow(state = row, contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -216,6 +204,24 @@ fun PickedTray(
                     }
                 }
             }
+        }
+    }
+}
+
+/** Copy or Stream for everything picked, with one line saying what that means. */
+@Composable
+private fun SendWayRow(items: List<Picked>, on: Boolean, choose: (Boolean) -> Unit) {
+    Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+        SendWay(on, choose)
+        Spacer(Modifier.size(10.dp))
+        // One line, the same height either way, so the composer never jumps.
+        val note = when {
+            on -> "Plays from this phone"
+            items.any { it.tooBigToCopy } -> "Over ${bytes(io.github.engineerdilnawaz.landrop.core.Paired.MAX_FILE_BYTES)} streams"
+            else -> "Theirs to keep"
+        }
+        androidx.compose.animation.Crossfade(note, Modifier.weight(1f), animationSpec = tween(220), label = "send way note") { said ->
+            Text(said, fontSize = 12.5.sp, color = colors.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }
@@ -348,7 +354,12 @@ private fun PickedTile(p: Picked, mark: Boolean?, onRemove: () -> Unit, onTap: (
  * Cancel none.
  */
 @Composable
-fun PickedGrid(items: List<Picked>, onRemove: (Set<Int>) -> Unit, onAdd: () -> Unit, onPreview: (Picked, Preview) -> Unit, onDismiss: () -> Unit) {
+fun PickedGrid(
+    items: List<Picked>, onRemove: (Set<Int>) -> Unit, onAdd: () -> Unit, onPreview: (Picked, Preview) -> Unit,
+    /** As the tray's: whether these go streamed, and the choice changing it; null where files can't stream. */
+    streaming: Pair<Boolean, (Boolean) -> Unit>? = null,
+    onDismiss: () -> Unit,
+) {
     val context = LocalContext.current
     val toaster = LocalToaster.current
     var picked by remember { mutableStateOf<Set<Int>?>(null) }
@@ -382,6 +393,10 @@ fun PickedGrid(items: List<Picked>, onRemove: (Set<Int>) -> Unit, onAdd: () -> U
                     "Select", Modifier.clip(Pill).clickable { picked = emptySet() }.padding(horizontal = 12.dp, vertical = 8.dp),
                     fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = colors.foreground,
                 )
+            }
+            streaming?.let { (on, choose) ->
+                SendWayRow(items, on, choose)
+                Spacer(Modifier.size(10.dp))
             }
         }
         LazyVerticalGrid(

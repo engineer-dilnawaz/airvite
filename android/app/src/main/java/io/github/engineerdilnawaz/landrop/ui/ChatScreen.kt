@@ -1193,7 +1193,7 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
         done()
     }
     trayViewing?.let { if (it < tray.size) PickedViewer(tray, it) { trayViewing = null } }
-    if (trayAll && tray.isNotEmpty()) PickedGrid(tray, onRemove = { gone -> tray = tray.filterIndexed { i, _ -> i !in gone } }, onAdd = { pickers.gallery() }, onPreview = ::previewPicked) { trayAll = false }
+    if (trayAll && tray.isNotEmpty()) PickedGrid(tray, onRemove = { gone -> tray = tray.filterIndexed { i, _ -> i !in gone } }, onAdd = { pickers.gallery() }, onPreview = ::previewPicked, streaming = if (streams) streamTray to { on: Boolean -> streamChoice = on } else null) { trayAll = false }
     if (attach) AttachSheet(name, onDismiss = { attach = false }) { what ->
         when (what) {
             "Photos & videos" -> pickers.gallery()
