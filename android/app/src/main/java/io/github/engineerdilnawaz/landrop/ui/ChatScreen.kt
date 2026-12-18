@@ -334,7 +334,7 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
     val composerFocus = remember { FocusRequester() }
     fun calm() = focus.clearFocus()
 
-    var draft by remember { mutableStateOf("") }
+    var draft by remember(chatId) { mutableStateOf("") }
     /** In the Lounge: until when the files picked are offered. Unset: a day from when they're sent. */
     var loungeUntil by remember { mutableStateOf<Long?>(null) }
     // Tells the other side while this phone types, with the draft too when Live typing is on. "typing…" alone goes
@@ -410,7 +410,7 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
         if (!readable) { PasteOffer.handled = system?.primaryClipDescription?.timestamp ?: 0L; offer = null }
     }
     // Picked to send, shown over the composer until sent or removed.
-    var tray by remember(chatId) { mutableStateOf(listOf<Picked>()) }
+    var tray by remember(chatId) { mutableStateOf(Drafts.tray[chatId].orEmpty()) }
     // Forwarded here from another chat: its files in the tray and its words in the message box, ready to send.
     LaunchedEffect(chatId) {
         forwarding.remove(chatId)?.let { (picks, words) ->
@@ -424,7 +424,7 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
     // Copy or stream what's picked: chosen in the tray, else as last chosen in any chat (remembered), else streamed when
     // any of it is over Copy files up to.
     val sendWay = query(node, null as Boolean?) { node.store.setting(SEND_WAY_SETTING)?.let { it == "stream" } }
-    var streamChoice by remember(chatId) { mutableStateOf<Boolean?>(null) }
+    var streamChoice by remember(chatId) { mutableStateOf(Drafts.stream[chatId]) }
     val streamTray = streamChoice ?: sendWay ?: tray.any { it.size > copyUpTo }
     val chooseWay = { on: Boolean -> streamChoice = on; node.save { store.setSetting(SEND_WAY_SETTING, if (on) "stream" else "copy") }; Unit }
     val pickers = rememberPickers(onPicked = { tray = tray + it }, onFail = { toaster.show(it, alert = true) })
@@ -433,6 +433,29 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
     /** The picked item shown full screen from the tray. */
     var trayViewing by remember(chatId) { mutableStateOf<Int?>(null) }
     LaunchedEffect(tray.isEmpty()) { if (tray.isEmpty()) { trayAll = false; streamChoice = null } }
+    // Drafts: what's picked and how it goes kept for when you're back; what's typed kept in the store, a moment after
+    // you stop typing and as you leave. Never the words of a message being edited.
+    LaunchedEffect(tray, streamChoice) {
+        if (tray.isEmpty()) { Drafts.tray.remove(chatId); Drafts.stream.remove(chatId) }
+        else { Drafts.tray[chatId] = tray; streamChoice?.let { Drafts.stream[chatId] = it } ?: Drafts.stream.remove(chatId) }
+    }
+    var draftLoaded by remember(chatId) { mutableStateOf(false) }
+    var keptDraft by remember(chatId) { mutableStateOf("") }
+    LaunchedEffect(chatId) {
+        val saved = withContext(Dispatchers.IO) { node.store.setting("draft:$chatId") }.orEmpty()
+        if (draft.isEmpty()) draft = saved
+        keptDraft = saved
+        draftLoaded = true
+    }
+    fun keepDraft(words: String) {
+        // Written only when it's changed: every write tells every screen the store changed.
+        if (!draftLoaded || editing != null || words.trim() == keptDraft.trim()) return
+        keptDraft = words
+        node.save { if (words.isBlank()) store.clearSetting("draft:$chatId") else store.setSetting("draft:$chatId", words) }
+    }
+    LaunchedEffect(draft, draftLoaded) { delay(600); keepDraft(draft) }
+    val keepNow by rememberUpdatedState({ keepDraft(draft) })
+    DisposableEffect(chatId) { onDispose { keepNow() } }
     fun pasteOffer() {
         val clip = system?.primaryClip ?: return
         PasteOffer.handled = system.primaryClipDescription?.timestamp ?: 0L

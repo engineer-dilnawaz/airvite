@@ -86,6 +86,16 @@ data class Picked(
     val picture get() = image || video
 }
 
+/**
+ * What's picked in each chat and not sent yet, and whether it goes as copies or streams, kept while the app runs:
+ * leaving a chat keeps them for when you're back. (What's typed is kept in the store, so it outlasts a restart; the
+ * files picked can't, as the right to read them ends with the app.)
+ */
+object Drafts {
+    val tray = HashMap<String, List<Picked>>()
+    val stream = HashMap<String, Boolean>()
+}
+
 /** The ways to pick: the gallery, the camera (photo or video), the file manager. */
 class Pickers(
     val gallery: () -> Unit,

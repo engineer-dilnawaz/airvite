@@ -952,6 +952,12 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 17
             buildMap { while (c.moveToNext()) c.getString(1).toLongOrNull()?.let { put(c.getString(0).removePrefix("setting.stream_kept:"), it) } }
         }
 
+    /** What's typed and not sent, by chat: kept when you leave a chat, there again when you're back. */
+    fun drafts(): Map<String, String> =
+        readableDatabase.rawQuery("SELECT key, value FROM kv WHERE key LIKE 'setting.draft:%'", null).use { c ->
+            buildMap { while (c.moveToNext()) c.getString(1).takeIf { it.isNotBlank() }?.let { put(c.getString(0).removePrefix("setting.draft:"), it) } }
+        }
+
     // ---------- Copies ----------
 
     /** A paired device copied one of this phone's messages. */
