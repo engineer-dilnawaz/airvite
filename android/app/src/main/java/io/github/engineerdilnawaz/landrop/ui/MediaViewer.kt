@@ -284,6 +284,12 @@ private fun VideoPlayer(item: MediaItem, current: Boolean, fullScreen: Boolean, 
     var at by remember { mutableFloatStateOf(0f) }
     var scrubbing by remember { mutableStateOf(false) }
     var skip by remember { mutableStateOf<Skip?>(null) }
+    // Played from its sender as it comes (a streamed file): how much has loaded, whether it waits for more, and
+    // where a jump asked to go until the player gets there, so the handle stays where it was let go.
+    val streamed = item.uri?.startsWith("http") == true
+    var loaded by remember { mutableFloatStateOf(if (streamed) 0f else 1f) }
+    var waiting by remember { mutableStateOf(false) }
+    var goingTo by remember { mutableStateOf<Float?>(null) }
     var sound by remember { mutableStateOf<android.media.MediaPlayer?>(null) }
     // Volume is the phone's own media volume, so the slider and the side buttons move the same thing.
     val audio = remember { context.getSystemService(android.content.Context.AUDIO_SERVICE) as? android.media.AudioManager }
@@ -298,13 +304,24 @@ private fun VideoPlayer(item: MediaItem, current: Boolean, fullScreen: Boolean, 
                     setOnPreparedListener { mp ->
                         sound = mp
                         runCatching { if (mp.duration > 0) lengthMs = mp.duration.toLong() }
+                        if (streamed) runCatching {
+                            mp.setOnBufferingUpdateListener { _, percent -> loaded = (percent / 100f).coerceIn(0f, 1f) }
+                            mp.setOnInfoListener { _, what, _ ->
+                                when (what) {
+                                    android.media.MediaPlayer.MEDIA_INFO_BUFFERING_START -> waiting = true
+                                    android.media.MediaPlayer.MEDIA_INFO_BUFFERING_END -> waiting = false
+                                }
+                                false
+                            }
+                        }
+                        mp.setOnSeekCompleteListener { goingTo = null }
                         // Paused on its first frame, so there's a picture, not black.
                         runCatching { seekTo(1) }
                         prepared = true
                     }
                     setOnCompletionListener { playing = false; shown = true; at = 1f }
                     // A file it can't play stays as its still picture rather than Android's "Can't play" dialog.
-                    setOnErrorListener { _, _, _ -> playing = false; shown = true; prepared = false; true }
+                    setOnErrorListener { _, _, _ -> playing = false; shown = true; prepared = false; waiting = false; goingTo = null; true }
                 }
             }.getOrNull()
         }
@@ -315,6 +332,7 @@ private fun VideoPlayer(item: MediaItem, current: Boolean, fullScreen: Boolean, 
     fun seek(f: Float) {
         val to = f.coerceIn(0f, 1f)
         at = to
+        if (streamed) goingTo = to
         view?.runCatching { seekTo((to * lengthMs).toInt()) }
     }
     val length = (lengthMs / 1000).toInt().coerceAtLeast(1)
@@ -336,7 +354,10 @@ private fun VideoPlayer(item: MediaItem, current: Boolean, fullScreen: Boolean, 
                 read = v.runCatching { currentPosition.toFloat() }.getOrNull() ?: read
                 volume = deviceVolume()
             }
-            if (!scrubbing && lengthMs > 0) at = ((read + (now - readAt)) / lengthMs).coerceIn(0f, 1f)
+            // While a jump is on its way the handle stays where it was let go; the player's old place would pull it back.
+            val there = goingTo
+            if (there != null && lengthMs > 0 && abs(read / lengthMs - there) < 0.01f) goingTo = null
+            if (!scrubbing && goingTo == null && lengthMs > 0 && !waiting) at = ((read + (now - readAt)) / lengthMs).coerceIn(0f, 1f)
         }
     }
     LaunchedEffect(muted, sound) { sound?.runCatching { if (muted) setVolume(0f, 0f) else setVolume(1f, 1f) } }
@@ -373,7 +394,12 @@ private fun VideoPlayer(item: MediaItem, current: Boolean, fullScreen: Boolean, 
             )
         }
         SkipFeedback(skip, Modifier.matchParentSize())
-        val big by animateFloatAsState(if (shown) 1f else 0f, tween(200), label = "play")
+        // Waiting for more of a stream (after a jump past what has loaded, or a slow Wi-Fi): a spinner, always shown.
+        val stalled = playing && (waiting || goingTo != null)
+        if (stalled) Box(Modifier.size(64.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.45f)), contentAlignment = Alignment.Center) {
+            androidx.compose.material3.CircularProgressIndicator(Modifier.size(32.dp), color = Color.White, strokeWidth = 3.dp)
+        }
+        val big by animateFloatAsState(if (shown && !stalled) 1f else 0f, tween(200), label = "play")
         if (big > 0.01f) {
             Box(
                 Modifier.graphicsLayer { alpha = big }.size(64.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.45f)).clickable { toggle() },
@@ -387,9 +413,9 @@ private fun VideoPlayer(item: MediaItem, current: Boolean, fullScreen: Boolean, 
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     TimeLabel(clock((at * length).toInt()))
-                    // The file is all here, so all of it has loaded.
+                    // Grey behind the handle: how much has loaded (all of it, for a file that's here).
                     SeekBar(
-                        at, if (view != null) 1f else 0f, Modifier.weight(1f).padding(horizontal = 10.dp),
+                        at, if (view != null) loaded else 0f, Modifier.weight(1f).padding(horizontal = 10.dp),
                         onScrub = { f -> scrubbing = true; wake(); seek(f) }, onSeek = { f -> seek(f); scrubbing = false },
                     )
                     TimeLabel(clock(length))
