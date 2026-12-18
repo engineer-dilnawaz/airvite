@@ -295,6 +295,8 @@ private fun VideoPlayer(item: MediaItem, current: Boolean, fullScreen: Boolean, 
     var loaded by remember { mutableFloatStateOf(if (streamed) 0f else 1f) }
     var waiting by remember { mutableStateOf(false) }
     var goingTo by remember { mutableStateOf<Float?>(null) }
+    // A frame of it is on screen: its sender's preview stays until then, or the gap between them blinks.
+    var drawn by remember { mutableStateOf(false) }
     // It played to the end: the player won't move from there by itself, so playing again goes to where the bar is.
     var ended by remember { mutableStateOf(false) }
     var sound by remember { mutableStateOf<android.media.MediaPlayer?>(null) }
@@ -317,6 +319,7 @@ private fun VideoPlayer(item: MediaItem, current: Boolean, fullScreen: Boolean, 
                                 when (what) {
                                     android.media.MediaPlayer.MEDIA_INFO_BUFFERING_START -> waiting = true
                                     android.media.MediaPlayer.MEDIA_INFO_BUFFERING_END -> waiting = false
+                                    android.media.MediaPlayer.MEDIA_INFO_VIDEO_RENDERING_START -> drawn = true
                                 }
                                 false
                             }
@@ -373,7 +376,7 @@ private fun VideoPlayer(item: MediaItem, current: Boolean, fullScreen: Boolean, 
                 val was = clockAt[0]
                 clockAt[0] = v.runCatching { currentPosition.toLong() }.getOrNull() ?: clockAt[0]
                 // Moving on as it plays: it isn't waiting, whatever the player last said (it can miss saying so).
-                if (clockAt[0] - was in 1..(now - clockAt[1] + 500)) { waiting = false; goingTo = null }
+                if (clockAt[0] - was in 1..(now - clockAt[1] + 500)) { waiting = false; goingTo = null; drawn = true }
                 clockAt[1] = now
                 volume = deviceVolume()
             }
@@ -412,7 +415,7 @@ private fun VideoPlayer(item: MediaItem, current: Boolean, fullScreen: Boolean, 
         // The still picture until the video's first frame is up (and in place of it while the file isn't here or won't
         // play), at the video's own shape, where the video will be, never a different size behind or over it.
         val poster = rememberPreview(item.thumb)
-        if (poster != null && (view == null || (!started && !prepared))) {
+        if (poster != null && (view == null || !drawn)) {
             androidx.compose.foundation.Image(poster, null, Modifier.fillMaxWidth().aspectRatio(poster.width.toFloat() / poster.height.coerceAtLeast(1)), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
         } else if (view == null || (!started && !prepared)) {
             Picture(

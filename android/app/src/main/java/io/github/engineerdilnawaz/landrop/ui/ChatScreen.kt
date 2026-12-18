@@ -259,6 +259,11 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
     val pinnedIds = query(node, emptyList(), chatId) { node.store.list("pinned_messages:$chatId") }
     val others = query(node, emptyList(), chatId) { node.store.paired().filter { it.id != deviceId && !it.unpaired } }
     val lastByChat = query(node, emptyMap(), chatId) { node.store.lastMessages() }
+    // Forward's Groups tab: the Wi-Fi Lounge and the groups this phone is still in, this chat aside.
+    val forwardGroups = query(node, emptyList(), chatId) {
+        listOf(ForwardGroup(LOUNGE_CHAT_ID, "Wi-Fi Lounge", lounge = true)).filter { it.chatId != chatId } +
+            node.store.groups().filter { it.id != chatId && it.has(node.store.identity.id) }.map { ForwardGroup(it.id, it.name, it.icon) }
+    }
     val asked = query(node, null, chatId) { node.paired.asked(deviceId) }
     val theyAsk = node.paired.asks.collectAsStateWithLifecycle().value[deviceId]
     var answering by remember { mutableStateOf(false) }
@@ -1175,15 +1180,15 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
             onRemove = { ask = Ask.Remove },
         )
     }
-    if (forward) ForwardScreen(target.size, others, lastByChat, onDismiss = { forward = false }) { to ->
+    fun forwardTo(toChat: String, toName: String) {
         forward = false
         // Their words and files go, oldest first, as new messages from this phone; files only once they're here.
         val ids = folded.expand(target).toSet()
         // A streamed one goes too: fetched from its sender first (its ring shows how far), or from where this phone picked it.
         fun streamedHere(m: Message) = m.attachment?.live == true && (m.senderId == "self" || attachments[m.id].let { it is Attach.File && it.stream != null })
         val chosen = stored.filter { it.id in ids && (!it.text.isNullOrEmpty() || it.attachment?.ready == true || streamedHere(it)) }
-        if (chosen.isEmpty()) { notYet(); done(); return@ForwardScreen }
-        val toChat = pairChatId(to.id)
+        if (chosen.isEmpty()) { notYet(); done(); return }
+        val toLounge = toChat == LOUNGE_CHAT_ID
         node.scope.launch {
             for (m in chosen) {
                 if (m.attachment?.live == true && m.senderId != "self") node.paired.keepStreamed(m.id).join()
@@ -1194,14 +1199,24 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
                     a.live && m.senderId == "self" -> a.source
                     else -> null
                 }
-                if (a != null && uri != null) node.paired.sendFiles(toChat, listOf(Paired.Pick(uri, a.name, a.size, a.mimeType, a.ratio, a.seconds)), m.text.orEmpty()).join()
-                else if (!m.text.isNullOrEmpty()) node.paired.sendText(toChat, m.text).join()
+                // The Lounge offers a file for a day, as one picked there does; its words go as a message of their own.
+                if (a != null && uri != null) {
+                    val pick = listOf(Paired.Pick(uri, a.name, a.size, a.mimeType, a.ratio, a.seconds))
+                    if (toLounge) node.paired.sendFiles(toChat, pick, "", System.currentTimeMillis() + LOUNGE_FILE_DEFAULT_MS).join()
+                    else node.paired.sendFiles(toChat, pick, m.text.orEmpty()).join()
+                    if (toLounge && !m.text.isNullOrEmpty()) node.lounge.say(m.text).join()
+                }
+                else if (!m.text.isNullOrEmpty()) (if (toLounge) node.lounge.say(m.text) else node.paired.sendText(toChat, m.text)).join()
                 else scope.launch { toaster.show("Couldn't get ${a?.name ?: "that file"} from its sender", alert = true) }
             }
         }
-        toaster.show(if (chosen.size == 1) "Forwarded to ${to.name}" else "Forwarded ${chosen.size} messages to ${to.name}", action = "Open") { go.chat(toChat) }
+        toaster.show(if (chosen.size == 1) "Forwarded to $toName" else "Forwarded ${chosen.size} messages to $toName", action = "Open") { go.chat(toChat) }
         done()
     }
+    if (forward) ForwardScreen(
+        target.size, others, lastByChat, onDismiss = { forward = false },
+        groups = forwardGroups, onGroup = { forwardTo(it.chatId, it.name) },
+    ) { to -> forwardTo(pairChatId(to.id), to.name) }
     trayViewing?.let { if (it < tray.size) PickedViewer(tray, it) { trayViewing = null } }
     if (trayAll && tray.isNotEmpty()) PickedGrid(tray, onRemove = { gone -> tray = tray.filterIndexed { i, _ -> i !in gone } }, onAdd = { pickers.gallery() }, onPreview = ::previewPicked, streaming = if (streams) streamTray to { on: Boolean -> streamChoice = on } else null) { trayAll = false }
     if (attach) AttachSheet(name, onDismiss = { attach = false }) { what ->
