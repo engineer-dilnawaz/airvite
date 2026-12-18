@@ -179,6 +179,8 @@ const val MAX_CLIP_PICTURE_BYTES = 10L * 1024 * 1024
     @Serializable @SerialName("read") data class Read(val chatId: String, val upTo: Long) : PeerEvent
     /** Its user copied one of your messages: you see who and how often in Message info. */
     @Serializable @SerialName("copied") data class Copied(val messageId: String) : PeerEvent
+    /** Its user saved a copy of a file you streamed to them: it's theirs now, no longer played from you. Older apps refuse it (400). */
+    @Serializable @SerialName("stream:kept") data class StreamKept(val messageId: String) : PeerEvent
     @Serializable @SerialName("typing") data class Typing(val typing: Boolean, val draft: String? = null, val attachments: String? = null) : PeerEvent
     @Serializable @SerialName("clip:share") data class ClipShare(val clip: WireClip) : PeerEvent
     /**

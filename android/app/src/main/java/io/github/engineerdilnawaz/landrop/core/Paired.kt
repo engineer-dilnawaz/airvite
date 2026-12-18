@@ -746,8 +746,12 @@ class Paired(
         // Deleted meanwhile: not kept.
         if (store.message(messageId)?.deleted != false) return@launch run { store.file(messageId).delete(); Unit }
         val measured = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { measure(context, android.net.Uri.fromFile(store.file(messageId)), a.mimeType) }
-        store.makeRoom(store.message(messageId)!!)
+        val message = store.message(messageId)!!
+        store.makeRoom(message)
         store.setAttachment(messageId, a.copy(status = "ready", ratio = measured?.ratio ?: a.ratio, seconds = measured?.seconds ?: a.seconds))
+        // In your chat with its sender, they hear it's saved here: it's no longer played from them.
+        if (message.chatId.startsWith("pair:")) runCatching { device(message.chatId) }.getOrNull()?.takeIf { !it.unpaired }
+            ?.let { tell(it.id, PeerEvent.StreamKept(messageId)) }
     }
 
     /** Deleted for both: only this phone's own. */
@@ -1110,6 +1114,10 @@ class Paired(
                 if (pictures[event.id]?.deviceId == device.id) pictures.remove(event.id).also { keepPictures() }
                 if (store.removeClip(event.id, device.id)) java.io.File(clipsDir(context), event.id).takeIf { it.isFile }?.delete()
             }
+            // Only one of this phone's own streamed files, in the chat with them.
+            is PeerEvent.StreamKept -> store.message(event.messageId)
+                ?.takeIf { it.chatId == chatId && it.senderId == "self" && it.attachment?.live == true }
+                ?.let { store.markKept(it.id, System.currentTimeMillis()) }
             is PeerEvent.ClipCopied -> _copies.update { it + (event.id to (it[event.id].orEmpty() + (device.id to event.at))) }
             PeerEvent.Unpair -> {
                 store.unpair(device.id)

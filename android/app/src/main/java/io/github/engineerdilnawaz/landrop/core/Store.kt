@@ -941,6 +941,17 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 17
         }
     }
 
+    // ---------- Streamed files saved by the other side ----------
+
+    /** The other side of a chat saved a copy of one of this phone's own streamed files, at `at`. */
+    fun markKept(messageId: String, at: Long) = setSetting("stream_kept:$messageId", at.toString())
+
+    /** This phone's own streamed files the other side saved a copy of: when, by message id. */
+    fun kept(): Map<String, Long> =
+        readableDatabase.rawQuery("SELECT key, value FROM kv WHERE key LIKE 'setting.stream_kept:%'", null).use { c ->
+            buildMap { while (c.moveToNext()) c.getString(1).toLongOrNull()?.let { put(c.getString(0).removePrefix("setting.stream_kept:"), it) } }
+        }
+
     // ---------- Copies ----------
 
     /** A paired device copied one of this phone's messages. */

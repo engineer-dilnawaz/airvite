@@ -176,6 +176,8 @@ private fun AttachOption(o: AttachChoice, order: Int, onClick: () -> Unit) {
 @Composable
 fun MessageInfoSheet(
     m: Message, device: PairedDevice?, theyRead: Long, attach: Attach?, failed: Boolean, copies: Pair<Int, Long>?,
+    /** Your own streamed file: when they saved a copy of it, if they did. */
+    kept: Long? = null,
     viewers: List<io.github.engineerdilnawaz.landrop.core.LoungeViewer>? = null,
     /** Your own in a group: each member this phone reaches, with how far they read the group. */
     readers: List<Pair<PairedDevice, Long>>? = null, onDismiss: () -> Unit,
@@ -264,6 +266,23 @@ fun MessageInfoSheet(
                 Text(
                     when (state) { 0 -> "Read"; 1 -> "Delivered, not opened yet"; else -> "Not delivered yet" },
                     fontSize = 13.sp, color = colors.muted, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        if (kept != null) {
+            Spacer(Modifier.width(10.dp))
+            Column(horizontalAlignment = Alignment.End) {
+                Row(
+                    Modifier.clip(CircleShape).background(colors.chipOn).padding(horizontal = 9.dp, vertical = 3.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(Ico.Save, null, Modifier.size(13.dp), tint = colors.chipOnInk)
+                    Spacer(Modifier.width(4.dp))
+                    Text("Saved a copy", fontSize = 12.5.sp, fontWeight = FontWeight.Medium, color = colors.chipOnInk)
+                }
+                Text(
+                    DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(kept)),
+                    Modifier.padding(top = 2.dp), fontSize = 11.5.sp, color = colors.muted,
                 )
             }
         }

@@ -12,6 +12,8 @@ fun attachOf(
     m: Message, file: (String) -> java.io.File, progress: Float?, here: Boolean, holderAt: (String) -> String? = { null },
     /** Where a file streamed to this phone plays from, its sender being here; null when they aren't. */
     streamAt: (String) -> String? = { null },
+    /** One of this phone's own streamed files the other side saved a copy of: no longer streaming from here. */
+    kept: Boolean = false,
 ): Attach? {
     val a = m.attachment?.takeUnless { it.removed } ?: return null
     val mine = m.senderId == "self"
@@ -64,12 +66,12 @@ fun attachOf(
     val mime = a.mimeType.lowercase()
     val seed = m.id.hashCode()
     return when {
-        uri != null && state != FileState.Failed && mime.startsWith("image/") -> Attach.Photo(seed, a.ratio ?: (4f / 3f), mime == "image/gif", uri, streamed = a.live)
-        uri != null && state != FileState.Failed && mime.startsWith("video/") -> Attach.Video(seed, a.seconds ?: 0, uri, a.ratio ?: (16f / 10f), streamed = a.live)
+        uri != null && state != FileState.Failed && mime.startsWith("image/") -> Attach.Photo(seed, a.ratio ?: (4f / 3f), mime == "image/gif", uri, streamed = a.live && !kept)
+        uri != null && state != FileState.Failed && mime.startsWith("video/") -> Attach.Video(seed, a.seconds ?: 0, uri, a.ratio ?: (16f / 10f), streamed = a.live && !kept)
         a.ready && mime.startsWith("audio/") -> Attach.Audio(a.name, a.seconds ?: 0, a.size, uri)
         // A photo or video on its way shows its sender's small preview, with a ring, until it's here.
         else -> Attach.File(
-            a.name, a.size, state, progress ?: 0f, uri.takeIf { a.ready || a.live }, note = note ?: "streaming from here".takeIf { a.live },
+            a.name, a.size, state, progress ?: 0f, uri.takeIf { a.ready || a.live }, note = note ?: (if (kept) "they saved a copy" else "streaming from here").takeIf { a.live },
             thumb = a.thumb.takeIf { !a.ready && state != FileState.Failed }, video = mime.startsWith("video/"),
         )
     }

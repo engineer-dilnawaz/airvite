@@ -298,9 +298,11 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
     val holders = if (lounge) heard.mapValues { it.value.url } else emptyMap()
     // Whose devices are here: a file streamed to this phone plays from its sender only then.
     val present = heard.keys
-    val folded = remember(ready, page, progress, here, holders, present) {
+    // Your own streamed files they saved a copy of: no longer streaming from here.
+    val kept = query(node, emptyMap(), chatId) { node.store.kept() }
+    val folded = remember(ready, page, progress, here, holders, present, kept) {
         if (!ready) Folded.EMPTY else fold(stored) { m ->
-            attachOf(m, node.store::file, progress[m.id], here, holders::get) { id -> if (m.senderId in present) node.streamUrl(id) else null }
+            attachOf(m, node.store::file, progress[m.id], here, holders::get, { id -> if (m.senderId in present) node.streamUrl(id) else null }, kept = m.id in kept)
         }
     }
     val messages = folded.messages
@@ -1289,7 +1291,7 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
                 if (inGroup && m.senderId == "self") node.paired.groupReaders(chatId) else emptyList()
             }
             MessageInfoSheet(
-                m, device, theyRead, attachments.get(m.id), failed = false, copies = copies,
+                m, device, theyRead, attachments.get(m.id), failed = false, copies = copies, kept = kept[m.id],
                 viewers = viewers.takeIf { lounge && m.senderId == "self" },
                 readers = readers.takeIf { inGroup && m.senderId == "self" },
             ) { info = null }
