@@ -147,11 +147,10 @@ export function ConfirmRemoveSheet({
         <h2 className="text-[17px] font-medium">{count === 1 ? "Delete message?" : `Delete ${count} messages?`}</h2>
         <p className="mt-1 text-[14px] text-muted">
           {self
-            ? "It's gone from this device."
+            ? "It's gone from this device. This can't be undone."
             : onForEveryone
-              ? "For everyone, it disappears from every device in this chat. For you, only from this device."
-              : "It's gone from this device; the others keep their copy."}{" "}
-          This can&apos;t be undone.
+              ? "For everyone, it disappears from every device in this chat. For you, only from this device, and it waits 30 days under ⋮ → Deleted for me."
+              : "It's gone from this device; the others keep their copy. It waits 30 days under ⋮ → Deleted for me."}
         </p>
       </div>
       {/* No Cancel: Esc or a click outside closes it. A soft red, not a solid one; 12% keeps the words over 4.5:1. */}
