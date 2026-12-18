@@ -257,6 +257,9 @@ fun ChatBubble(
     onPick: () -> Unit,
     onQuote: (String) -> Unit,
     onActions: () -> Unit = {},
+    /** Your own streamed file: whether you've stopped sharing it (null for anything else), and to stop or share again. */
+    streamStopped: Boolean? = null,
+    onStreamSharing: (stop: Boolean) -> Unit = {},
     failed: Boolean = false,
     retrying: Boolean = false,
     onRetry: () -> Unit = {},
@@ -425,10 +428,15 @@ fun ChatBubble(
                         }
                         if (attach != null) {
                             // Streamed: said in a strip of its own over the picture, never on it.
-                            attach.streamLabel(mine)?.let { label ->
-                                StreamStrip(label, ink, if (media) Modifier.padding(start = 8.dp, end = 8.dp, top = 4.dp, bottom = 6.dp) else Modifier.padding(bottom = 8.dp))
+                            // Your own: Stop sharing, or Share again, at its end, where it's one tap away.
+                            (attach.streamLabel(mine) ?: ("Stream" + if (streamStopped == true) " · stopped" else "").takeIf { streamStopped != null })?.let { label ->
+                                StreamStrip(
+                                    label, ink, if (media) Modifier.padding(start = 8.dp, end = 8.dp, top = 4.dp, bottom = 6.dp) else Modifier.padding(bottom = 8.dp),
+                                    action = streamStopped?.let { stopped -> (if (stopped) "Share again" else "Stop sharing") to { onStreamSharing(!stopped) } },
+                                )
                             }
-                            Box {
+                            // Stopped: greyed out, so it's plain at a glance it no longer plays for anyone.
+                            Box(if (streamStopped == true) Modifier.greyedOut() else Modifier) {
                                 AttachView(m.id, attach, mine, ink, m.senderName, onOpen, onSoon, whole = browse)
                                 // A picture with no words: its time sits over its corner, light on a dark wash (under it, below,
                                 // when it says the days left too, so it never covers a video's length).

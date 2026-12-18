@@ -952,6 +952,15 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
                             onSoon = { calm(); soon(it) },
                             onSnippet = { calm(); snippet = it },
                             onOpen = { calm(); attachments[row.m.id]?.let { a -> openAttachment(row.m, a) } },
+                            // Your own streamed file, an album opened up: stopped when all of it is; Stop sharing and Share
+                            // again right on it.
+                            streamStopped = if (row.m.senderId != "self" || lounge) null else folded.expand(listOf(row.m.id))
+                                .mapNotNull { id -> stored.firstOrNull { it.id == id }?.attachment?.takeIf { it.live && !it.removed } }
+                                .takeIf { it.isNotEmpty() }?.all { it.stopped },
+                            onStreamSharing = { stop ->
+                                folded.expand(listOf(row.m.id)).forEach { if (stop) node.paired.stopStreaming(it) else node.paired.streamAgain(it) }
+                                toaster.show(if (stop) "Stopped sharing" else "Shared again")
+                            },
                             onSave = { calm(); attachments[row.m.id]?.let { save(it, row.m.attachment?.name) } },
                             onCopyPicture = (attachments[row.m.id] as? Attach.Photo)?.uri?.let { uri -> { calm(); putPictureOnClipboard(row.m, uri) } },
                             onCopied = { node.paired.copied(row.m) },

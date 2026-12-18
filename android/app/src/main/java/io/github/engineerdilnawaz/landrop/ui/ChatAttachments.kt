@@ -1,5 +1,8 @@
 package io.github.engineerdilnawaz.landrop.ui
 
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.asComposeRenderEffect
+
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.asImageBitmap
@@ -939,8 +942,30 @@ fun Attach.streamLabel(mine: Boolean): String? = when (this) {
 
 /** A streamed one's strip at the top of its bubble, in the bubble's own colours so it reads over any picture. */
 @Composable
-fun StreamStrip(label: String, ink: Color, modifier: Modifier = Modifier) = Row(modifier, verticalAlignment = Alignment.CenterVertically) {
-    Icon(Ico.Stream, null, Modifier.size(16.dp), tint = ink)
-    Spacer(Modifier.width(6.dp))
-    Text(label, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+fun StreamStrip(label: String, ink: Color, modifier: Modifier = Modifier, action: Pair<String, () -> Unit>? = null) =
+    Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Icon(Ico.Stream, null, Modifier.size(16.dp), tint = ink)
+        Spacer(Modifier.width(6.dp))
+        Text(label, Modifier.weight(1f), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (action != null) {
+            Spacer(Modifier.width(8.dp))
+            Text(
+                action.first, Modifier.clip(Pill).background(ink.copy(alpha = 0.14f)).bubbleTap(onClick = action.second).padding(horizontal = 10.dp, vertical = 4.dp),
+                fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = ink, maxLines = 1,
+            )
+        }
+    }
+
+/**
+ * Greyed out, as a stopped stream: its colour drained and dimmed a little, not faded, so the bubble's own colour doesn't
+ * show through and tint it. Before Android 12, which can't drain colour here, faded instead.
+ */
+fun Modifier.greyedOut(): Modifier = graphicsLayer {
+    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) renderEffect = android.graphics.RenderEffect.createColorFilterEffect(
+        android.graphics.ColorMatrixColorFilter(android.graphics.ColorMatrix().apply {
+            setSaturation(0f)
+            postConcat(android.graphics.ColorMatrix().apply { setScale(0.7f, 0.7f, 0.7f, 1f) })
+        }),
+    ).asComposeRenderEffect()
+    else alpha = 0.55f
 }
