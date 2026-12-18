@@ -87,7 +87,9 @@ import kotlin.math.roundToInt
 /** One photo or video in a chat, as the viewers show it. `video` is its length in seconds, null for a photo. */
 data class MediaItem(val key: String, val seed: Int, val ratio: Float, val video: Int?, val gif: Boolean, val from: String, val at: Long, val name: String, val uri: String? = null,
     /** A streamed video's preview from its sender (a data URL): shown until its first frame comes. */
-    val thumb: String? = null)
+    val thumb: String? = null,
+    /** Streamed, not copied: kept on its sender's phone, yours or theirs. */
+    val streamed: Boolean = false)
 
 /** The status bar's icons turn light over a video's black full screen, and go back after. */
 @Composable
@@ -723,6 +725,11 @@ private fun AlbumTile(item: MediaItem, picked: Set<String>?, modifier: Modifier,
         else Picture(item.seed, 1f, shape = RectangleShape, tallest = 1f, uri = item.uri)
         if (item.video != null) Badge(clock(item.video), Modifier.align(Alignment.BottomStart).padding(6.dp))
         if (item.gif) Badge("GIF", Modifier.align(Alignment.TopStart).padding(6.dp))
+        // Streamed: kept on its sender's phone, played and opened from there.
+        else if (item.streamed) Box(
+            Modifier.align(Alignment.TopStart).padding(6.dp).size(24.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.55f)),
+            contentAlignment = Alignment.Center,
+        ) { Icon(Ico.Stream, "Streamed", Modifier.size(14.dp), tint = Color.White) }
         if (picked != null) PickMark(on, Modifier.align(Alignment.TopEnd).padding(6.dp))
     }
 }
@@ -792,7 +799,7 @@ internal suspend fun saveMediaToGallery(
 internal fun albumItems(m: io.github.engineerdilnawaz.landrop.core.Message, a: Attach.Album, from: String) =
     a.tiles.filter { it.picture }.mapIndexed { i, t ->
         val video = t.seconds != null
-        MediaItem("${m.id}/$i", t.seed, if (i % 2 == 0) 4f / 3f else 3f / 4f, t.seconds, false, from, m.createdAt, mediaName(m.createdAt, i, if (video) "mp4" else "jpg"), t.uri ?: t.stream, t.thumb)
+        MediaItem("${m.id}/$i", t.seed, if (i % 2 == 0) 4f / 3f else 3f / 4f, t.seconds, false, from, m.createdAt, mediaName(m.createdAt, i, if (video) "mp4" else "jpg"), t.uri ?: t.stream, t.thumb, t.streamed)
     }
 
 /** A camera-style file name for a sample photo or video: IMG_20261206_142530.jpg. */

@@ -111,6 +111,9 @@ val wire = Json {
      * piece is sealed and checked on its own. Older apps drop it and show the message's words instead.
      */
     val live: Boolean? = null,
+    /** A streamed video's length and a streamed photo's or video's shape, as nothing of it is here to measure. Older apps ignore them. */
+    val seconds: Int? = null,
+    val ratio: Float? = null,
 )
 @Serializable data class PeerMessage(
     val id: String,

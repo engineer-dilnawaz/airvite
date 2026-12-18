@@ -152,7 +152,7 @@ fun fold(messages: List<Message>, attachOf: (Message) -> Attach?): Folded {
             when {
                 picture(m) -> Tile(m.id.hashCode(), (kind as? Attach.Video)?.seconds ?: if (m.attachment!!.mimeType.startsWith("video/")) m.attachment.seconds ?: 0 else null,
                     uri = (kind as? Attach.Photo)?.uri ?: (kind as? Attach.Video)?.uri, thumb = m.attachment!!.thumb.takeIf { !m.attachment.ready },
-                    stream = (kind as? Attach.File)?.stream)
+                    stream = (kind as? Attach.File)?.stream, streamed = m.attachment.live)
                 else -> Tile(m.id.hashCode(), file = m.attachment!!.name)
             }
         }

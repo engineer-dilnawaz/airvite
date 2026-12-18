@@ -103,7 +103,9 @@ data class Tile(val seed: Int, val seconds: Int? = null, val file: String? = nul
                 /** A photo's or video's small preview from its sender, until it's here. */
                 val thumb: String? = null,
                 /** Streamed to this phone: where it's read from its sender while they're here. */
-                val stream: String? = null) {
+                val stream: String? = null,
+                /** Streamed, not copied: kept on its sender's phone, yours or theirs. */
+                val streamed: Boolean = false) {
     val picture get() = file == null
 }
 
@@ -171,7 +173,7 @@ fun AttachView(id: String, a: Attach, mine: Boolean, ink: Color, name: String, o
             Badge(clock(a.seconds), Modifier.align(Alignment.BottomStart).padding(8.dp))
             if (a.streamed) Badge("Streaming from here", Modifier.align(Alignment.TopStart).padding(8.dp))
         }
-        is Attach.Album -> AlbumTiles(a, mine, onOpen)
+        is Attach.Album -> AlbumTiles(a, mine, name, onOpen)
         is Attach.Voice -> VoiceNote(id, a.seconds, mine, ink)
         is Attach.Audio -> AudioCard(id, a, mine, ink, onOpen)
         is Attach.File -> FileCard(a, mine, ink, name, onOpen, onSoon)
@@ -253,7 +255,7 @@ internal fun Badge(text: String, modifier: Modifier) = Text(
  * the left, four in a square. More shows "+N" over the last; while the batch sends, one ring over it shows how far.
  */
 @Composable
-private fun AlbumTiles(a: Attach.Album, mine: Boolean, onOpen: () -> Unit) {
+private fun AlbumTiles(a: Attach.Album, mine: Boolean, name: String, onOpen: () -> Unit) {
     val tiles = a.tiles.sortedBy { !it.picture }
     val shown = tiles.take(4)
     val more = tiles.size - shown.size
@@ -291,6 +293,17 @@ private fun AlbumTiles(a: Attach.Album, mine: Boolean, onOpen: () -> Unit) {
             Icon(Ico.ArrowDown, null, Modifier.size(18.dp), tint = Color.White)
             Spacer(Modifier.width(6.dp))
             Text("${a.fetch.size} · ${bytes(a.fetchSize)}", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
+        }
+        // Streamed, all or some of it, as a single photo says: from here, or from them (offline when none can be read now).
+        val streamed = a.tiles.count { it.streamed }
+        if (a.sending == null && streamed > 0) {
+            val away = !mine && a.tiles.none { it.streamed && it.stream != null }
+            val label = when {
+                mine -> if (streamed == a.tiles.size) "Streaming from here" else "$streamed of ${a.tiles.size} streaming from here"
+                streamed == a.tiles.size -> "Streams from $name"
+                else -> "$streamed of ${a.tiles.size} stream from $name"
+            } + if (away) " · offline" else ""
+            Badge(label, Modifier.align(Alignment.TopStart).padding(8.dp))
         }
         a.sending?.let { f ->
             Box(Modifier.matchParentSize().clip(TileShape).background(Color.Black.copy(alpha = 0.3f)))
