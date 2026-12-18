@@ -53,6 +53,8 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.animation.togetherWith
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
@@ -373,11 +375,14 @@ private fun PickedTile(p: Picked, mark: Boolean?, onRemove: () -> Unit, onTap: (
             Text(p.name, fontSize = 12.sp, fontWeight = FontWeight.Medium, color = colors.foreground, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(bytes(p.size), fontSize = 11.sp, color = colors.muted, maxLines = 1)
         }
-        if (mark != null) PickMark(mark, Modifier.align(Alignment.TopEnd).padding(6.dp))
-        else Box(
-            Modifier.align(Alignment.TopEnd).padding(6.dp).size(26.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.55f)).clickable(onClick = onRemove),
-            contentAlignment = Alignment.Center,
-        ) { Icon(Ico.Close, "Remove ${p.name}", Modifier.size(14.dp), tint = Color.White) }
+        // ✕ and the select mark fade into each other.
+        androidx.compose.animation.Crossfade(mark != null, Modifier.align(Alignment.TopEnd).padding(6.dp), animationSpec = tween(180), label = "tile mark") { selecting ->
+            if (selecting) PickMark(mark == true)
+            else Box(
+                Modifier.size(26.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.55f)).clickable(onClick = onRemove),
+                contentAlignment = Alignment.Center,
+            ) { Icon(Ico.Close, "Remove ${p.name}", Modifier.size(14.dp), tint = Color.White) }
+        }
     }
 }
 
@@ -404,56 +409,65 @@ fun PickedGrid(
     // The header's and Add more's heights: the grid runs under both, starting and ending clear of them.
     var top by remember { mutableStateOf(0) }
     var bottom by remember { mutableStateOf(0) }
-    Box(Modifier.fillMaxSize().clickable(enabled = false) {}.then(if (streaming != null && picked == null) Modifier.swipeToChoose(streaming.second) else Modifier)) {
+    Box(Modifier.fillMaxSize().clickable(enabled = false) {}.then(if (streaming != null && picked == null && viewing == null) Modifier.swipeToChoose(streaming.second) else Modifier)) {
         ChatWallpaper(LocalLook.current.wallpaper, Modifier.fillMaxSize())
-        val p = picked
+        // Selecting swaps the header and the button under a quick fade; nothing else moves.
+        val selecting = picked != null
+        val chosen = picked.orEmpty()
+        val fade = androidx.compose.animation.fadeIn(tween(180)) togetherWith androidx.compose.animation.fadeOut(tween(140))
         LazyVerticalGrid(
             GridCells.Fixed(3), Modifier.fillMaxSize(),
             contentPadding = with(density) { PaddingValues(start = 12.dp, end = 12.dp, top = top.toDp() + 12.dp, bottom = bottom.toDp() + 12.dp) },
             horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            // Copy / Stream on the wallpaper, above the items; only the header is white.
-            if (p == null && streaming != null) item(key = "way", span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) {
-                Box(Modifier.padding(bottom = 4.dp)) { SendWayRow(items, streaming.first, streaming.second, ground = colors.panel) }
+            // Copy / Stream on the wallpaper, above the items; only the header is white. Dimmed, not gone, while selecting.
+            if (streaming != null) item(key = "way", span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) {
+                val dim by androidx.compose.animation.core.animateFloatAsState(if (selecting) 0.35f else 1f, tween(180), label = "send way dim")
+                Box(Modifier.padding(bottom = 4.dp).graphicsLayer { alpha = dim }) {
+                    SendWayRow(items, streaming.first, { if (!selecting) streaming.second(it) }, ground = colors.panel)
+                }
             }
             items(items.size, key = { "${items[it].uri}#$it" }) { i ->
                 PickedTile(
-                    items[i], mark = p?.contains(i),
+                    items[i], mark = if (selecting) i in chosen else null,
                     onRemove = { onRemove(setOf(i)) },
                     onTap = { if (picked != null) toggle(i) else open(i) },
                     onLong = { if (picked == null) picked = setOf(i) else toggle(i) },
                 )
             }
         }
-    Column(Modifier.fillMaxWidth().onSizeChanged { top = it.height }) {
-        if (p != null) {
-            Header(if (p.isEmpty()) "Select items" else "${p.size} selected") {
-                // Marked while every item is; unmarking any one clears it.
-                val all = p.size == items.size
-                Row(
-                    Modifier.clip(Pill).clickable { picked = if (all) emptySet() else items.indices.toSet() }.padding(horizontal = 10.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    PickMark(all)
-                    Spacer(Modifier.width(8.dp))
-                    Text("Select all", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = colors.foreground)
+        androidx.compose.animation.AnimatedContent(selecting, Modifier.fillMaxWidth().background(colors.panel).onSizeChanged { top = it.height }, transitionSpec = { fade }, label = "grid header") { picking ->
+            if (picking) {
+                Header(if (chosen.isEmpty()) "Select items" else "${chosen.size} selected") {
+                    // Marked while every item is; unmarking any one clears it.
+                    val all = chosen.size == items.size
+                    Row(
+                        Modifier.clip(Pill).clickable { picked = if (all) emptySet() else items.indices.toSet() }.padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        PickMark(all)
+                        Spacer(Modifier.width(8.dp))
+                        Text("Select all", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = colors.foreground)
+                    }
+                    Text(
+                        "Cancel", Modifier.clip(Pill).clickable { picked = null }.padding(horizontal = 12.dp, vertical = 8.dp),
+                        fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = colors.foreground,
+                    )
                 }
-                Text(
-                    "Cancel", Modifier.clip(Pill).clickable { picked = null }.padding(horizontal = 12.dp, vertical = 8.dp),
-                    fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = colors.foreground,
-                )
-            }
-        } else {
-            Header("Attached", subtitle = "${items.size} ${if (items.size == 1) "item" else "items"} · ${bytes(items.sumOf { it.size })}", back = onDismiss) {
-                Text(
-                    "Select", Modifier.clip(Pill).clickable { picked = emptySet() }.padding(horizontal = 12.dp, vertical = 8.dp),
-                    fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = colors.foreground,
-                )
+            } else {
+                Header("Attached", subtitle = "${items.size} ${if (items.size == 1) "item" else "items"} · ${bytes(items.sumOf { it.size })}", back = onDismiss) {
+                    Text(
+                        "Select", Modifier.clip(Pill).clickable { picked = emptySet() }.padding(horizontal = 12.dp, vertical = 8.dp),
+                        fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = colors.foreground,
+                    )
+                }
             }
         }
-    }
-        Row(Modifier.align(Alignment.BottomCenter).fillMaxWidth().onSizeChanged { bottom = it.height }.navigationBarsPadding().padding(horizontal = 16.dp, vertical = 10.dp), horizontalArrangement = Arrangement.Center) {
-            if (p == null) Row(
+        androidx.compose.animation.AnimatedContent(
+            selecting, Modifier.align(Alignment.BottomCenter).fillMaxWidth().onSizeChanged { bottom = it.height }.navigationBarsPadding().padding(horizontal = 16.dp, vertical = 10.dp),
+            transitionSpec = { fade }, label = "grid button",
+        ) { picking ->
+            if (!picking) Row(
                 Modifier.fillMaxWidth().clip(Pill).background(colors.accentFill).clickable(onClick = onAdd).padding(vertical = 13.dp),
                 horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -461,14 +475,14 @@ fun PickedGrid(
                 Spacer(Modifier.size(8.dp))
                 Text("Add more", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
             } else Row(
-                Modifier.fillMaxWidth().clip(Pill).background(colors.danger.copy(alpha = 0.1f))
-                    .clickable(enabled = p.isNotEmpty()) { onRemove(p); picked = null }.padding(vertical = 13.dp),
+                Modifier.fillMaxWidth().clip(Pill).background(colors.panel)
+                    .clickable(enabled = chosen.isNotEmpty()) { onRemove(chosen); picked = null }.padding(vertical = 13.dp),
                 horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically,
             ) {
-                val ink = colors.danger.copy(alpha = if (p.isNotEmpty()) 1f else 0.4f)
+                val ink by androidx.compose.animation.animateColorAsState(colors.danger.copy(alpha = if (chosen.isNotEmpty()) 1f else 0.4f), label = "remove ink")
                 Icon(Ico.Trash, null, Modifier.size(20.dp), tint = ink)
                 Spacer(Modifier.size(8.dp))
-                Text(if (p.isEmpty()) "Remove" else "Remove ${p.size}", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = ink)
+                Text(if (chosen.isEmpty()) "Remove" else "Remove ${chosen.size}", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = ink)
             }
         }
         viewing?.let { PickedViewer(items, it) { viewing = null } }
