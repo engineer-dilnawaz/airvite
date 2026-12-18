@@ -48,6 +48,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.animation.core.tween
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
@@ -186,14 +190,14 @@ fun PickedTray(
                 SendWay(on, choose)
                 Spacer(Modifier.size(10.dp))
                 // One line, the same height either way, so the composer never jumps.
-                Text(
-                    when {
-                        on -> "Plays from this phone"
-                        items.any { it.tooBigToCopy } -> "Over ${bytes(io.github.engineerdilnawaz.landrop.core.Paired.MAX_FILE_BYTES)} streams"
-                        else -> "Theirs to keep"
-                    },
-                    Modifier.weight(1f), fontSize = 12.5.sp, color = colors.muted, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                )
+                val note = when {
+                    on -> "Plays from this phone"
+                    items.any { it.tooBigToCopy } -> "Over ${bytes(io.github.engineerdilnawaz.landrop.core.Paired.MAX_FILE_BYTES)} streams"
+                    else -> "Theirs to keep"
+                }
+                androidx.compose.animation.Crossfade(note, Modifier.weight(1f), animationSpec = tween(220), label = "send way note") { said ->
+                    Text(said, fontSize = 12.5.sp, color = colors.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
             }
         }
         Spacer(Modifier.size(8.dp))
@@ -214,22 +218,34 @@ fun PickedTray(
     }
 }
 
-/** Copy or Stream, for everything picked: a small pill whose lit half is the way they go. */
+/** Copy or Stream, for everything picked: a small pill whose lit half slides to the way they go. */
 @Composable
 private fun SendWay(stream: Boolean, choose: (Boolean) -> Unit) {
-    Row(Modifier.clip(Pill).background(if (colors.dark) colors.panel else colors.field).padding(3.dp)) {
-        for ((way, label, icon) in listOf(Triple(false, "Copy", Ico.Copy), Triple(true, "Stream", Ico.Wifi))) {
-            val on = way == stream
-            val fill by androidx.compose.animation.animateColorAsState(if (on) colors.accentFill else Color.Transparent, label = "send way")
-            val ink by androidx.compose.animation.animateColorAsState(if (on) Color.White else colors.muted, label = "send way ink")
-            Row(
-                Modifier.clip(Pill).background(fill).clickable(onClickLabel = if (way) "Stream from here" else "Send a copy") { choose(way) }
-                    .padding(horizontal = 12.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Icon(icon, null, Modifier.size(15.dp), tint = ink)
-                Spacer(Modifier.size(6.dp))
-                Text(label, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = ink)
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    // Each half's width, measured, so the lit pill can slide under whichever is chosen.
+    var widths by remember { mutableStateOf(listOf(0, 0)) }
+    val at = if (stream) widths[0] else 0
+    val slide by androidx.compose.animation.core.animateIntAsState(at, androidx.compose.animation.core.spring(dampingRatio = 0.8f, stiffness = androidx.compose.animation.core.Spring.StiffnessMediumLow), label = "send way at")
+    val wide by androidx.compose.animation.core.animateIntAsState(widths[if (stream) 1 else 0], androidx.compose.animation.core.spring(dampingRatio = 0.8f, stiffness = androidx.compose.animation.core.Spring.StiffnessMediumLow), label = "send way width")
+    Box(Modifier.clip(Pill).background(if (colors.dark) colors.panel else colors.field).padding(3.dp)) {
+        if (wide > 0) Box(Modifier.matchParentSize()) {
+            Box(Modifier.offset { androidx.compose.ui.unit.IntOffset(slide, 0) }.width(with(density) { wide.toDp() }).fillMaxHeight().clip(Pill).background(colors.accentFill))
+        }
+        Row {
+            for ((i, way) in listOf(false to ("Copy" to Ico.Copy), true to ("Stream" to Ico.Wifi)).withIndex()) {
+                val (isStream, look) = way
+                val on = isStream == stream
+                val ink by androidx.compose.animation.animateColorAsState(if (on) Color.White else colors.muted, label = "send way ink")
+                Row(
+                    Modifier.onSizeChanged { size -> if (widths[i] != size.width) widths = widths.toMutableList().also { it[i] = size.width } }
+                        .clip(Pill).clickable(onClickLabel = if (isStream) "Stream from here" else "Send a copy") { choose(isStream) }
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(look.second, null, Modifier.size(15.dp), tint = ink)
+                    Spacer(Modifier.size(6.dp))
+                    Text(look.first, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = ink)
+                }
             }
         }
     }
@@ -280,11 +296,14 @@ private fun PickedCard(p: Picked, onOpen: () -> Unit, onRemove: () -> Unit) {
                 contentAlignment = Alignment.Center,
             ) { Icon(Ico.Close, "Remove ${p.name}", Modifier.size(13.dp), tint = Color.White) }
         }
-        Spacer(Modifier.size(4.dp))
-        Text(
-            p.name,
-            fontSize = 11.5.sp, color = colors.muted, maxLines = 1, overflow = TextOverflow.Ellipsis,
-        )
+        // A photo or video shows itself; only other files need their name.
+        if (!p.picture) {
+            Spacer(Modifier.size(4.dp))
+            Text(
+                p.name,
+                fontSize = 11.5.sp, color = colors.muted, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            )
+        }
     }
 }
 
