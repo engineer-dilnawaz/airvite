@@ -578,22 +578,27 @@ fun ChatQuote(senderId: String?, senderName: String, preview: String, onOwnBubbl
     // Your own name in the accent, as everywhere else you're "You"; others keep their colour.
     // On your own solid bubble only white reads, so the bar, name and words all go white on a deeper inset.
     val tint = if (onOwnBubble) Color.White else if (senderId == "self") colors.chipOnInk else nameColour(senderId ?: senderName)
+    // As the reply bar over the composer: a rounded inset, a slim bar in their colour, who, then what it says.
     Row(
-        modifier.fillMaxWidth().height(IntrinsicSize.Min).padding(bottom = 6.dp).clip(Squircle(12.dp))
-            .background(if (onOwnBubble || colors.dark) Color.Black.copy(alpha = 0.2f) else tint.copy(alpha = 0.08f))
-            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier),
+        modifier.fillMaxWidth().height(IntrinsicSize.Min).padding(bottom = 6.dp).clip(Squircle(14.dp))
+            .background(if (onOwnBubble) Color.Black.copy(alpha = 0.18f) else tint.copy(alpha = if (colors.dark) 0.12f else 0.08f))
+            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+            .padding(start = 8.dp, top = 7.dp, bottom = 7.dp, end = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(Modifier.width(4.dp).fillMaxHeight().background(tint))
-        Column(Modifier.weight(1f).padding(horizontal = 10.dp, vertical = 6.dp)) {
-            Text(if (sayYou) whoSent(senderId, senderName) else senderName, color = tint, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+        Box(Modifier.width(3.dp).fillMaxHeight().clip(Pill).background(tint))
+        Spacer(Modifier.width(8.dp))
+        Column(Modifier.weight(1f)) {
+            Text(if (sayYou) whoSent(senderId, senderName) else senderName, color = tint, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Spacer(Modifier.height(1.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
-                val ink = if (onOwnBubble) Color.White else colors.foreground.copy(alpha = 0.75f)
+                val ink = if (onOwnBubble) Color.White.copy(alpha = 0.9f) else colors.foreground.copy(alpha = 0.8f)
                 // A photo, video or file says what it is with its mark, as the chat list does.
-                quotedIcon(quoted)?.let { Icon(it, null, Modifier.size(15.dp).padding(end = 4.dp), tint = ink) }
-                Text(preview, color = ink, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                quotedIcon(quoted)?.let { Icon(it, null, Modifier.size(14.dp), tint = ink); Spacer(Modifier.width(4.dp)) }
+                Text(preview, color = ink, fontSize = 13.5.sp, lineHeight = 18.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
         }
-        QuoteThumb(quoted, Modifier.align(Alignment.CenterVertically).padding(4.dp))
+        QuoteThumb(quoted, Modifier.padding(start = 8.dp))
     }
 }
 
