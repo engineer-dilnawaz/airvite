@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- AirVite's purple: periwinkle at the top left to deep at the bottom right, with a soft light on the top-left corner. -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item>
+        <shape>
+            <gradient android:angle="300" android:startColor="#8B9CFF" android:centerColor="#7C3AED" android:endColor="#5B21B6" />
+        </shape>
+    </item>
+    <item>
+        <shape>
+            <gradient android:type="radial" android:centerX="0.25" android:centerY="0.1" android:gradientRadius="70%p"
+                android:startColor="#59FFFFFF" android:endColor="#00FFFFFF" />
+        </shape>
+    </item>
+</layer-list>

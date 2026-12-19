@@ -11,7 +11,10 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.res.painterResource
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -139,7 +142,7 @@ fun AppearancePage(node: Node) {
 
     val accent = accents.firstOrNull { it.id == look.accent } ?: accents.first()
     CardSection("Accent colour", "${accent.label} · buttons, your bubbles and highlights.") {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
             for (a in accents) {
                 val on = a.id == look.accent
                 // Picked: the swatch shrinks inside a ring of itself, with a gap of the card's colour between.
@@ -156,6 +159,43 @@ fun AppearancePage(node: Node) {
             Ico.Edit, Color(0xFF7C3AED), "Text size", "For messages in every chat.",
             listOf(Choice("small", "Small", "Fits more on screen"), Choice("medium", "Medium", "The usual size"), Choice("large", "Large", "Easier to read")), look.textSize,
         ) { id -> node.save { store.setSetting("text_size", id) } }
+    }
+
+    // The home-screen icon, as it looks there: tap one to switch.
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var icon by remember { mutableStateOf(io.github.engineerdilnawaz.landrop.AppIcon.current(context)) }
+    CardSection("App icon", "On your home screen.") {
+        Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+            for ((id, label, shades) in listOf(
+                Triple(io.github.engineerdilnawaz.landrop.AppIcon.GREEN, "Green", listOf(Color(0xFF5EEAB0), Color(0xFF10B981), Color(0xFF047857))),
+                Triple(io.github.engineerdilnawaz.landrop.AppIcon.PURPLE, "Purple", listOf(Color(0xFF8B9CFF), Color(0xFF7C3AED), Color(0xFF5B21B6))),
+            )) {
+                val on = id == icon
+                Column(
+                    Modifier.clip(squircle(18.dp)).clickable {
+                        icon = id
+                        io.github.engineerdilnawaz.landrop.AppIcon.set(context, id)
+                        // The bubble takes the new colour too.
+                        node.save { if (store.switch(io.github.engineerdilnawaz.landrop.Floating.SETTING, false)) io.github.engineerdilnawaz.landrop.Floating.show(context) }
+                    }.padding(6.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Box(
+                        Modifier.size(64.dp).clip(squircle(18.dp))
+                            .background(androidx.compose.ui.graphics.Brush.linearGradient(shades, start = androidx.compose.ui.geometry.Offset.Zero, end = androidx.compose.ui.geometry.Offset.Infinite))
+                            .background(androidx.compose.ui.graphics.Brush.radialGradient(listOf(Color.White.copy(alpha = 0.35f), Color.Transparent), center = androidx.compose.ui.geometry.Offset(40f, 16f), radius = 130f)),
+                    ) {
+                        Image(painterResource(io.github.engineerdilnawaz.landrop.R.drawable.ic_launcher_foreground), null, Modifier.matchParentSize().scale(1.15f))
+                        if (on) Box(
+                            Modifier.align(Alignment.BottomEnd).padding(4.dp).size(20.dp).clip(CircleShape).background(Color.White),
+                            contentAlignment = Alignment.Center,
+                        ) { Icon(Ico.Tick, "Picked", Modifier.size(12.dp), tint = shades[2]) }
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    Text(label, fontSize = 13.sp, fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal, color = if (on) colors.foreground else colors.muted)
+                }
+            }
+        }
     }
 
     CardSection("Chat wallpaper", "Behind the messages in every chat.") {

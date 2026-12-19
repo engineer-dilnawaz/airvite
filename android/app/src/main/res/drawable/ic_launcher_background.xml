@@ -1,8 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- LANDrop's green, light at the top to deep at the bottom, as on the computer's icon. -->
-<shape xmlns:android="http://schemas.android.com/apk/res/android">
-    <gradient
-        android:angle="270"
-        android:endColor="#047857"
-        android:startColor="#34D399" />
-</shape>
+<!-- AirVite's green: mint at the top left to deep at the bottom right, with a soft light on the top-left corner. -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item>
+        <shape>
+            <gradient android:angle="300" android:startColor="#5EEAB0" android:centerColor="#10B981" android:endColor="#047857" />
+        </shape>
+    </item>
+    <item>
+        <shape>
+            <gradient android:type="radial" android:centerX="0.25" android:centerY="0.1" android:gradientRadius="70%p"
+                android:startColor="#59FFFFFF" android:endColor="#00FFFFFF" />
+        </shape>
+    </item>
+</layer-list>

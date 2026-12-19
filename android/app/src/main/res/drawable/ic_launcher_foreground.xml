@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  The drop under two Wi-Fi arcs, drawn in the computer icon's 1024 units and scaled into the middle of
-  Android's 108dp icon, inside the 66dp circle every launcher shape keeps.
+  AirVite's mark: an A pointing up (send) and a V pointing down (receive), their legs crossing, the A's bar a Wi-Fi
+  arc. Drawn in Android's 108dp icon and shrunk about its middle into the 66dp circle every launcher shape keeps.
 -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
@@ -9,24 +9,26 @@
     android:viewportWidth="108"
     android:viewportHeight="108">
     <group
-        android:scaleX="0.0912"
-        android:scaleY="0.0912"
-        android:translateX="7.31"
-        android:translateY="14.69">
+        android:pivotX="54"
+        android:pivotY="55"
+        android:scaleX="0.7"
+        android:scaleY="0.7">
         <path
-            android:pathData="M214,330 A361,361 0 0 1 810,330"
-            android:strokeAlpha="0.3"
+            android:pathData="M22,78 L39,32 L56,78"
             android:strokeColor="#FFFFFF"
             android:strokeLineCap="round"
-            android:strokeWidth="44" />
+            android:strokeLineJoin="round"
+            android:strokeWidth="9" />
         <path
-            android:pathData="M290,420 A258,258 0 0 1 734,420"
-            android:strokeAlpha="0.55"
+            android:pathData="M52,32 L69,78 L86,32"
             android:strokeColor="#FFFFFF"
             android:strokeLineCap="round"
-            android:strokeWidth="44" />
+            android:strokeLineJoin="round"
+            android:strokeWidth="9" />
         <path
-            android:fillColor="#FFFFFF"
-            android:pathData="M512,330 C512,330 385,505 385,585 A127,127 0 0 0 639,585 C639,505 512,330 512,330 Z" />
+            android:pathData="M30,63 Q39,55 48,63"
+            android:strokeColor="#FFFFFF"
+            android:strokeLineCap="round"
+            android:strokeWidth="6" />
     </group>
 </vector>

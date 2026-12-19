@@ -1,13 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  The splash's mark: LANDrop's green disc, light at the top to deep at the bottom, with the drop and its Wi-Fi arcs.
+  The splash's mark: AirVite's green disc, light at the top to deep at the bottom, with the A and V.
   Android draws this at 240dp and shows the middle 160dp circle, so the disc fills that circle and the mark sits a
   little smaller inside it.
 -->
 <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
     <item android:inset="16.7%">
         <shape android:shape="oval">
-            <gradient android:angle="270" android:endColor="#047857" android:startColor="#34D399" />
+            <gradient android:angle="300" android:startColor="#5EEAB0" android:centerColor="#10B981" android:endColor="#047857" />
         </shape>
     </item>
     <item android:drawable="@drawable/ic_launcher_foreground" android:inset="25%" />

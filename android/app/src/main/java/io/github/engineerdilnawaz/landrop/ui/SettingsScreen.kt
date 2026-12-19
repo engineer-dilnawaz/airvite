@@ -104,7 +104,7 @@ fun SettingsScreen(node: Node, go: Go, modifier: Modifier = Modifier) {
             // One list in three groups, each row saying what's inside and, on the right, what it's set to now.
             GroupHeading("Make it yours")
             ListGroup {
-                ListRow(Ico.Brush, Color(0xFF7C3AED), "Appearance", "Theme, accent colour, text size, wallpaper", "${themeLabel(theme)} · ${accent.label}") { go.settings("appearance") }
+                ListRow(Ico.Brush, Color(0xFF7C3AED), "Appearance", "Theme, accent colour, app icon, text size, wallpaper", "${themeLabel(theme)} · ${accent.label}") { go.settings("appearance") }
                 ListRow(Ico.Chats, colors.accentFill, "Chats", "Live typing, file uploads, Lounge clean-up", if (live) "Live typing" else null) { go.settings("chats") }
                 ListRow(Ico.Bell, Color(0xFFDC2626), "Notifications", "Banners, sound, message text on the lock screen", if (notify) "On" else "Off") { go.settings("notifications") }
             }

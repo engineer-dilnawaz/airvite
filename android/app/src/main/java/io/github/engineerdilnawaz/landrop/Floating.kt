@@ -111,12 +111,15 @@ object Floating {
         }.onFailure { android.util.Log.w("Floating", "couldn't float", it) }
     }
 
-    /** A send arrow on LANDrop's green, for the bubble's face. */
+    /** A send arrow on the app icon's colour, for the bubble's face. */
     private fun avatar(context: Context): IconCompat {
         val size = (108 * context.resources.displayMetrics.density).toInt()
         val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
-        canvas.drawPaint(Paint().apply { shader = LinearGradient(0f, 0f, 0f, size.toFloat(), 0xFF34D399.toInt(), 0xFF047857.toInt(), Shader.TileMode.CLAMP) })
+        // In the home-screen icon's colour, green or purple.
+        val shades = if (AppIcon.current(context) == AppIcon.PURPLE) intArrayOf(0xFF8B9CFF.toInt(), 0xFF7C3AED.toInt(), 0xFF5B21B6.toInt())
+            else intArrayOf(0xFF5EEAB0.toInt(), 0xFF10B981.toInt(), 0xFF047857.toInt())
+        canvas.drawPaint(Paint().apply { shader = LinearGradient(0f, 0f, size * 0.6f, size.toFloat(), shades, null, Shader.TileMode.CLAMP) })
         ContextCompat.getDrawable(context, R.drawable.sax_send_bold)?.mutate()?.run {
             setTint(android.graphics.Color.WHITE)
             val glyph = (size * 0.34f).toInt()
