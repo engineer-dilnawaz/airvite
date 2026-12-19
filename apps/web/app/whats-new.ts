@@ -45,9 +45,9 @@ export const RELEASES: { version: string; required?: boolean; features: Feature[
         tryIt: "Share a photo in the Wi-Fi Lounge, long-press it and tap Stop sharing.",
       },
       {
-        title: "Laptops join phone groups",
-        description: "A laptop can be in a group made on an Android phone: texts, replies, files and edits reach everyone in it.",
-        tryIt: "On a phone, make a group and add a paired laptop.",
+        title: "Laptops in phone groups",
+        description: "A laptop can make a group of its paired phones and laptops, or be in one made on a phone: texts, replies, files and edits reach everyone in it, sealed between each two. Add devices, rename it, change its icon, see who's typing, and leaving keeps the chat to read until you delete it.",
+        tryIt: "On a laptop, tap New group and pick a paired phone.",
       },
       {
         title: "Keep your storage in check",
