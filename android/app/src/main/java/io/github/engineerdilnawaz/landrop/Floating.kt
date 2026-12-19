@@ -57,6 +57,15 @@ object Floating {
         }
     }
 
+    /**
+     * Whether the bubble is up as a bubble right now. Android can take it as a plain (hidden) notification instead: on
+     * Samsung when floating notifications are set to Smart pop-up view, or once it was dragged to ✕.
+     */
+    fun showing(context: Context): Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && runCatching {
+        context.getSystemService(NotificationManager::class.java).activeNotifications
+            .any { it.id == ID && it.notification.flags and android.app.Notification.FLAG_BUBBLE != 0 }
+    }.getOrDefault(false)
+
     /** Android's page for LANDrop's bubbles, where they're turned on. */
     fun settings(context: Context) = runCatching {
         context.startActivity(

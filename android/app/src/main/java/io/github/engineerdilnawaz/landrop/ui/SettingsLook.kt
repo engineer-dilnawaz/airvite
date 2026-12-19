@@ -8,6 +8,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -277,22 +278,43 @@ fun ChatsSettingsPage(node: Node) {
     val floating = switchSetting(node, io.github.engineerdilnawaz.landrop.Floating.SETTING, false)
     // Whether Android lets it bubble, looked at again on coming back from its settings.
     var bubbles by remember { mutableStateOf(io.github.engineerdilnawaz.landrop.Floating.allowed(context)) }
+    // Whether Android actually put it up as a bubble, looked at a moment after asking.
+    var showing by remember { mutableStateOf(io.github.engineerdilnawaz.landrop.Floating.showing(context)) }
+    var asked by remember { mutableStateOf(0) }
+    val float = { io.github.engineerdilnawaz.landrop.Floating.show(context); asked++ }
+    LaunchedEffect(asked) {
+        if (asked == 0) return@LaunchedEffect
+        kotlinx.coroutines.delay(800)
+        showing = io.github.engineerdilnawaz.landrop.Floating.showing(context)
+    }
     androidx.lifecycle.compose.LifecycleResumeEffect(Unit) {
         bubbles = io.github.engineerdilnawaz.landrop.Floating.allowed(context)
-        if (bubbles && floating) io.github.engineerdilnawaz.landrop.Floating.show(context)
+        if (bubbles && floating) float()
         onPauseOrDispose {}
     }
     // Turning it on asks for what it needs: notifications (a bubble is one) and photos, so a screenshot just taken is
     // offered in a chat. Without photos it still floats; without notifications Android won't show it.
     val ask = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestMultiplePermissions()) {
-        if (bubbles) io.github.engineerdilnawaz.landrop.Floating.show(context) else io.github.engineerdilnawaz.landrop.Floating.settings(context)
+        if (bubbles) float() else io.github.engineerdilnawaz.landrop.Floating.settings(context)
     }
     SwitchCard(
         Ico.Share, Color(0xFF0891B2), "Floating bubble", floating,
         when {
             floating && !bubbles -> "Bubbles are off for AirVite in Android's settings. Turn them on there and it appears."
-            floating -> "AirVite floats at the edge of the screen. Tap it to send from any app; drag it to ✕ to put it away."
+            floating && !showing -> "Android didn't show the bubble. On Samsung: Settings → Notifications → Advanced settings → " +
+                "Floating notifications → Bubbles. Then tap Show bubble."
+            floating -> "AirVite floats at the edge of the screen. Tap it to send from any app; drag it to ✕ to put it away, " +
+                "and Show bubble brings it back."
             else -> "Send from any app without leaving it, through an AirVite bubble at the edge of the screen."
+        },
+        actions = if (!floating) null else {
+            {
+                if (bubbles) CardAction("Show bubble") { float() }
+                if (!bubbles || !showing) CardAction("Open settings") {
+                    if (!bubbles) io.github.engineerdilnawaz.landrop.Floating.settings(context)
+                    else runCatching { context.startActivity(android.content.Intent(android.provider.Settings.ACTION_SETTINGS).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                }
+            }
         },
     ) { on ->
         node.save { setSwitch(io.github.engineerdilnawaz.landrop.Floating.SETTING, on) }
@@ -300,7 +322,7 @@ fun ChatsSettingsPage(node: Node) {
             val wanted = listOfNotNull(android.Manifest.permission.POST_NOTIFICATIONS.takeIf { android.os.Build.VERSION.SDK_INT >= 33 }, Screenshots.permission)
                 .filter { context.checkSelfPermission(it) != android.content.pm.PackageManager.PERMISSION_GRANTED }
             if (wanted.isNotEmpty()) ask.launch(wanted.toTypedArray())
-            else if (bubbles) io.github.engineerdilnawaz.landrop.Floating.show(context) else io.github.engineerdilnawaz.landrop.Floating.settings(context)
+            else if (bubbles) float() else io.github.engineerdilnawaz.landrop.Floating.settings(context)
         } else io.github.engineerdilnawaz.landrop.Floating.hide(context)
     }
 
@@ -380,7 +402,10 @@ private fun PairModeChoice(node: Node) {
 
 /** A setting that's on or off, as its own card: tinted icon, name and switch on top, what it means below. */
 @Composable
-internal fun SwitchCard(icon: ImageVector, tint: Color, title: String, on: Boolean, hint: String, enabled: Boolean = true, onChange: (Boolean) -> Unit) {
+internal fun SwitchCard(
+    icon: ImageVector, tint: Color, title: String, on: Boolean, hint: String, enabled: Boolean = true,
+    actions: (@Composable RowScope.() -> Unit)? = null, onChange: (Boolean) -> Unit,
+) {
     Column(
         Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp).clip(squircle(24.dp)).background(colors.bar)
             .clickable(enabled = enabled) { onChange(!on) }.alpha(if (enabled) 1f else 0.5f).padding(16.dp),
@@ -398,7 +423,17 @@ internal fun SwitchCard(icon: ImageVector, tint: Color, title: String, on: Boole
             )
         }
         Text(hint, Modifier.padding(top = 10.dp), fontSize = 13.sp, lineHeight = 19.sp, color = colors.muted)
+        if (actions != null) Row(Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), content = actions)
     }
+}
+
+/** A small action under a setting's words, as a pill in the accent's soft tint. */
+@Composable
+private fun CardAction(label: String, onClick: () -> Unit) {
+    Text(
+        label, Modifier.clip(CircleShape).background(colors.chipOn).clickable(onClick = onClick).padding(horizontal = 14.dp, vertical = 8.dp),
+        fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = colors.chipOnInk,
+    )
 }
 
 /** One way to confirm pairing, as a tile: the picked one in the accent wash with its mark. */
