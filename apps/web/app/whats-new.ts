@@ -15,6 +15,66 @@ export interface Feature {
  */
 export const RELEASES: { version: string; required?: boolean; features: Feature[] }[] = [
   {
+    version: "0.2.27",
+    features: [
+      {
+        title: "LANDrop is now AirVite",
+        description: "A new name and a new icon, an A and a V crossing, in green or purple. Your chats, files, pairings and settings stay as they were.",
+        tryIt: "Look for AirVite on your home screen, in the menu bar or in the system tray.",
+      },
+      {
+        title: "Pick your icon, pick your colour",
+        on: "android",
+        description: "Settings → Appearance → App icon offers green or purple, and the app's colours follow the icon you pick. A new opening draws the A and V in when AirVite starts.",
+        tryIt: "Open Settings → Appearance and tap the purple icon.",
+      },
+      {
+        title: "Stream big files between phones",
+        on: "android",
+        description: "Send a copy, or stream from your phone: a streamed video plays at once on the other phone, read from yours, and you can stop sharing it any time. Settings → Chats sets how big a file is copied before it streams.",
+        tryIt: "Pick a video in a chat with a paired phone and swipe the pill to Stream.",
+      },
+      {
+        title: "Delete for me, and get it back",
+        description: "Delete for everyone works on your own messages for 2 days. Delete for me works on any message and keeps it 30 days under the chat's ⋮ → Deleted for me, where you can restore it.",
+        tryIt: "Long-press a message, tap Delete, then open ⋮ → Deleted for me.",
+      },
+      {
+        title: "Wi-Fi Lounge files stay until you stop",
+        description: "Files in the Wi-Fi Lounge are shared until you stop sharing them, with no end date to pick. Phones can send voice notes there, and tapping the Lounge's name shows who's here and what's been shared.",
+        tryIt: "Share a photo in the Wi-Fi Lounge, long-press it and tap Stop sharing.",
+      },
+      {
+        title: "Laptops join phone groups",
+        description: "A laptop can be in a group made on an Android phone: texts, replies, files and edits reach everyone in it.",
+        tryIt: "On a phone, make a group and add a paired laptop.",
+      },
+      {
+        title: "Keep your storage in check",
+        description: "Settings → Storage → Keep at most removes the oldest photos, videos and zips others sent once you pass the limit. Nothing is removed until you choose one.",
+        tryIt: "Open Settings → Storage.",
+      },
+      {
+        title: "Floating bubble and quick send",
+        on: "android",
+        description: "Keep AirVite in a bubble at the edge of the screen. A screenshot you just took, or text or a picture you just copied, is offered above the message box to send in one tap.",
+        tryIt: "Turn on Settings → Chats → Floating bubble, or take a screenshot and open a chat.",
+      },
+      {
+        title: "Drafts and hands-free voice notes",
+        on: "android",
+        description: "What you type, pick or record stays as a draft when you leave a chat, even after a restart. Tap the mic to record without holding it, and listen before you send.",
+        tryIt: "Start typing in a chat, leave it and come back.",
+      },
+      {
+        title: "Small things",
+        on: "android",
+        description: "Photos and videos show their preview at once; files look like pages in their type's colour; zips open inside the app; videos turn sideways with the phone and scroll up to their details; unread counts and filters are clearer.",
+        tryIt: "Open a chat with photos and files.",
+      },
+    ],
+  },
+  {
     version: "0.2.26",
     features: [
       {
