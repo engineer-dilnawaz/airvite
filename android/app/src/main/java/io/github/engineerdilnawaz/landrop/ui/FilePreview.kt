@@ -331,7 +331,7 @@ private fun parseTable(text: String, sep: Char): Table {
 private fun TableView(name: String, t: Table, onSave: (() -> Unit)?, onDismiss: () -> Unit) {
     val columns = maxOf(t.head.size, t.rows.maxOfOrNull { it.size } ?: 0)
     // Each column as wide as its longest cell (in the first rows), within limits; the row number leads.
-    val widths = remember(t) {
+    val natural = remember(t) {
         List(columns) { c ->
             val longest = (listOf(t.head) + t.rows.take(200)).maxOf { it.getOrNull(c)?.length ?: 0 }
             (longest * 8 + 28).coerceIn(72, 260).dp
@@ -345,6 +345,12 @@ private fun TableView(name: String, t: Table, onSave: (() -> Unit)?, onDismiss: 
         }
     }
     val numberWidth = (t.rows.size.toString().length * 9 + 24).dp
+    // Narrower than the screen: its columns widen in step to fill it, so it never sits in a corner.
+    val screen = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.dp
+    val widths = remember(natural, screen) {
+        val total = natural.fold(0.dp) { a, w -> a + w } + numberWidth + 12.dp
+        if (total >= screen || natural.isEmpty()) natural else natural.map { it * (1f + (screen - total) / (total - numberWidth - 12.dp)) }
+    }
     val across = rememberScrollState()
     Column(Modifier.fillMaxSize().background(colors.panel).clickable(enabled = false) {}) {
         Header(
@@ -409,8 +415,9 @@ private val ZipKind.icon @Composable get() = when (this) {
     else -> Ico.Document
 }
 
-/** Whether a file inside a zip opens here: a picture, a PDF, text, code or a table. */
-private fun opensInZip(name: String) = kindOf(name) == ZipKind.Photo || previewOf(name).let { it == Preview.Text || it == Preview.Table || it == Preview.Pdf }
+/** Whether a file inside a zip opens here: a picture, a video, audio, a PDF, text, code or a table. */
+private fun opensInZip(name: String) = kindOf(name).let { it == ZipKind.Photo || it == ZipKind.Video || it == ZipKind.Audio } ||
+    previewOf(name).let { it == Preview.Text || it == Preview.Table || it == Preview.Pdf }
 
 /**
  * What's inside a zip, like a folder: at its top, what it holds at a glance (how many files and folders, how big,
@@ -434,6 +441,7 @@ private fun ZipView(name: String, uri: String, items: List<ZipItem>, onSave: (()
     var table by remember { mutableStateOf<Pair<String, Table>?>(null) }
     var pdf by remember { mutableStateOf<Pair<String, File>?>(null) }
     var picture by remember { mutableStateOf<MediaItem?>(null) }
+    var sound by remember { mutableStateOf<Pair<io.github.engineerdilnawaz.landrop.core.Message, Attach.Audio>?>(null) }
     // Back climbs out of folders, and closes the zip from where it opened.
     val up = { if (path.length > root.length) path = path.substringBeforeLast('/', "") else onDismiss() }
     BackHandler(onBack = up)
@@ -460,6 +468,13 @@ private fun ZipView(name: String, uri: String, items: List<ZipItem>, onSave: (()
                 when {
                     kindOf(short) == ZipKind.Photo -> unpack(e).let { f ->
                         picture = MediaItem(e.path, e.path.hashCode(), 1f, null, short.endsWith(".gif", true), short, 0L, "In $name", android.net.Uri.fromFile(f).toString())
+                    }
+                    kindOf(short) == ZipKind.Video -> unpack(e).let { f ->
+                        picture = MediaItem(e.path, e.path.hashCode(), 16f / 9f, 0, false, short, 0L, "In $name", android.net.Uri.fromFile(f).toString())
+                    }
+                    kindOf(short) == ZipKind.Audio -> unpack(e).let { f ->
+                        sound = io.github.engineerdilnawaz.landrop.core.Message("zip:" + e.path, "", "", "In $name", 0L, null, null, delivered = true) to
+                            Attach.Audio(short, 0, e.size, android.net.Uri.fromFile(f).toString())
                     }
                     previewOf(short) == Preview.Pdf -> pdf = short to unpack(e)
                     previewOf(short) == Preview.Table -> table = short to withContext(Dispatchers.IO) {
@@ -524,6 +539,7 @@ private fun ZipView(name: String, uri: String, items: List<ZipItem>, onSave: (()
     table?.let { (n, t) -> TableView(n, t, null) { table = null } }
     pdf?.let { (n, f) -> PdfReader(n, f, { toaster.show(it) }, canShare = false) { pdf = null } }
     picture?.let { MediaViewer(listOf(it), 0, canSave = false, canCopy = false) { picture = null } }
+    sound?.let { (m, a) -> AudioScreen(m, a) { sound = null } }
 }
 
 /** A zip's contents at a glance: how many files and folders, how big unpacked, and how many of each kind. */
@@ -531,8 +547,8 @@ private fun ZipView(name: String, uri: String, items: List<ZipItem>, onSave: (()
 private fun ZipSummary(files: List<ZipItem>) {
     val folders = files.flatMap { f -> f.path.split('/').dropLast(1).runningReduce { a, b -> "$a/$b" } }.toSet().size
     val kinds = files.groupingBy { kindOf(it.path.substringAfterLast('/')) }.eachCount().entries.sortedBy { it.key.ordinal }
-    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp).clip(Squircle(20.dp)).background(colors.field).padding(16.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp).clip(Squircle(20.dp)).background(colors.field).padding(vertical = 16.dp)) {
+        Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
             DocPage(extColour("ZIP"), Color.White, "ZIP", 46.dp)
             Spacer(Modifier.width(16.dp))
             Column {
@@ -549,7 +565,8 @@ private fun ZipSummary(files: List<ZipItem>) {
         }
         if (kinds.isNotEmpty()) {
             Spacer(Modifier.height(14.dp))
-            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)) {
+            // Scrolled, the chips run to the card's edges; at rest they line up with what's above.
+            Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp), horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)) {
                 for ((kind, n) in kinds) Row(
                     Modifier.clip(Pill).background(colors.panel).padding(horizontal = 12.dp, vertical = 7.dp),
                     verticalAlignment = Alignment.CenterVertically,

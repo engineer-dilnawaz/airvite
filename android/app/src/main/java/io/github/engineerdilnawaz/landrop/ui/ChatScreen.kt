@@ -1069,16 +1069,19 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
                 Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp + with(LocalDensity.current) { footer.toDp() }),
                 enter = fadeIn(tween(200)) + scaleIn(tween(200), initialScale = 0.9f), exit = fadeOut(tween(160)) + scaleOut(tween(160), targetScale = 0.9f),
             ) {
+                // Never your bubbles' green, so it stands out over them: deep slate in the light theme, soft light in the dark.
+                val pill = if (colors.dark) Color(0xFFE6ECEF) else Color(0xFF1F2B33)
+                val on = if (colors.dark) Color(0xFF1F2B33) else Color.White
                 Row(
-                    Modifier.clip(Pill).background(colors.bubbleOut).clickable { nextEdit() }.padding(start = 16.dp, end = 4.dp),
+                    Modifier.clip(Pill).background(pill).clickable { nextEdit() }.padding(start = 16.dp, end = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Icon(Ico.Edit, null, Modifier.size(16.dp), tint = Color.White)
+                    Icon(Ico.Edit, null, Modifier.size(16.dp), tint = on)
                     Spacer(Modifier.width(6.dp))
-                    Text(if (unseenEdits.size == 1) "1 message edited" else "${unseenEdits.size} messages edited", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    Text(if (unseenEdits.size == 1) "1 message edited" else "${unseenEdits.size} messages edited", color = on, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                     // Closing it counts every edit as looked at, so it's back only when something's edited again.
                     IconButton(onClick = { val all = unseenEdits; scope.launch(Dispatchers.IO) { node.store.markEditsSeen(all) } }, Modifier.size(36.dp)) {
-                        Icon(Ico.Close, "Dismiss", Modifier.size(16.dp), tint = Color.White)
+                        Icon(Ico.Close, "Dismiss", Modifier.size(16.dp), tint = on)
                     }
                 }
             }

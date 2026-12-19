@@ -169,11 +169,97 @@ object Seed {
             "Code/src/app.ts" to "export const hello = (name: string) => `Hi ${'$'}{name}`;\n".toByteArray(),
             "Code/package.json" to "{\n  \"name\": \"seed\",\n  \"version\": \"1.0.0\"\n}\n".toByteArray(),
             "Code/styles.css" to "body { margin: 0; font-family: sans-serif; }\n".toByteArray(),
-            "Music/Song.mp3" to ByteArray(180_000) { (it % 13).toByte() }, "Videos/Clip.mp4" to ByteArray(260_000) { (it % 17).toByte() },
+            "Music/Tune.wav" to tune(), "Videos/Clip.mp4" to clip(),
             "Backup/old.zip" to nested, "Setup.apk" to ByteArray(40_000) { 1 }, "cover.jpg" to jpg(320),
         )
         java.util.zip.ZipOutputStream(f.outputStream()).use { z -> for ((path, bytes) in entries) { z.putNextEntry(java.util.zip.ZipEntry(path)); z.write(bytes); z.closeEntry() } }
     }
+
+    /** A few seconds of a little tune, as a WAV: something real to play. */
+    private fun tune(): ByteArray {
+        val rate = 22_050
+        val notes = listOf(523.25, 587.33, 659.25, 698.46, 783.99, 698.46, 659.25, 587.33, 523.25)
+        val samples = ShortArray(notes.size * rate / 3)
+        for (i in samples.indices) {
+            val n = i / (rate / 3)
+            val t = (i % (rate / 3)).toDouble() / rate
+            val fade = minOf(1.0, t * 40) * minOf(1.0, (1.0 / 3 - t) * 20)
+            samples[i] = (Math.sin(2 * Math.PI * notes[n] * i / rate) * 9000 * fade).toInt().toShort()
+        }
+        val data = java.nio.ByteBuffer.allocate(44 + samples.size * 2).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        data.put("RIFF".toByteArray()).putInt(36 + samples.size * 2).put("WAVE".toByteArray())
+        data.put("fmt ".toByteArray()).putInt(16).putShort(1).putShort(1).putInt(rate).putInt(rate * 2).putShort(2).putShort(16)
+        data.put("data".toByteArray()).putInt(samples.size * 2)
+        samples.forEach { data.putShort(it) }
+        return data.array()
+    }
+
+    /** Two seconds of a moving picture, encoded as a real MP4 here; empty if this phone can't encode one. */
+    private fun clip(): ByteArray = runCatching {
+        val w = 320; val h = 240; val fps = 30; val frames = 60
+        val out = java.io.File.createTempFile("seed", ".mp4")
+        val format = android.media.MediaFormat.createVideoFormat("video/avc", w, h).apply {
+            setInteger(android.media.MediaFormat.KEY_COLOR_FORMAT, android.media.MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Flexible)
+            setInteger(android.media.MediaFormat.KEY_BIT_RATE, 800_000)
+            setInteger(android.media.MediaFormat.KEY_FRAME_RATE, fps)
+            setInteger(android.media.MediaFormat.KEY_I_FRAME_INTERVAL, 1)
+        }
+        val codec = android.media.MediaCodec.createEncoderByType("video/avc")
+        codec.configure(format, null, null, android.media.MediaCodec.CONFIGURE_FLAG_ENCODE)
+        codec.start()
+        val muxer = android.media.MediaMuxer(out.path, android.media.MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+        val bmp = android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.ARGB_8888)
+        val canvas = android.graphics.Canvas(bmp)
+        val dot = android.graphics.Paint().apply { color = android.graphics.Color.WHITE; isAntiAlias = true }
+        val argb = IntArray(w * h)
+        val info = android.media.MediaCodec.BufferInfo()
+        var track = -1
+        var frame = 0
+        var sent = false
+        try {
+            while (true) {
+                if (!sent) {
+                    val i = codec.dequeueInputBuffer(10_000)
+                    if (i >= 0) {
+                        val at = frame * 1_000_000L / fps
+                        if (frame == frames) {
+                            codec.queueInputBuffer(i, 0, 0, at, android.media.MediaCodec.BUFFER_FLAG_END_OF_STREAM); sent = true
+                        } else {
+                            canvas.drawColor(android.graphics.Color.HSVToColor(floatArrayOf(frame * 6f % 360f, 0.6f, 0.9f)))
+                            canvas.drawCircle(40f + frame * 4f, h / 2f, 30f, dot)
+                            bmp.getPixels(argb, 0, w, 0, 0, w, h)
+                            val image = codec.getInputImage(i)!!
+                            val planes = image.planes
+                            for (y in 0 until h) for (x in 0 until w) {
+                                val p = argb[y * w + x]
+                                val r = (p shr 16) and 255; val g = (p shr 8) and 255; val b = p and 255
+                                planes[0].buffer.put(y * planes[0].rowStride + x * planes[0].pixelStride, (((66 * r + 129 * g + 25 * b + 128) shr 8) + 16).toByte())
+                                if (y % 2 == 0 && x % 2 == 0) {
+                                    planes[1].buffer.put((y / 2) * planes[1].rowStride + (x / 2) * planes[1].pixelStride, (((-38 * r - 74 * g + 112 * b + 128) shr 8) + 128).toByte())
+                                    planes[2].buffer.put((y / 2) * planes[2].rowStride + (x / 2) * planes[2].pixelStride, (((112 * r - 94 * g - 18 * b + 128) shr 8) + 128).toByte())
+                                }
+                            }
+                            codec.queueInputBuffer(i, 0, w * h * 3 / 2, at, 0)
+                            frame++
+                        }
+                    }
+                }
+                val o = codec.dequeueOutputBuffer(info, 10_000)
+                if (o == android.media.MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) { track = muxer.addTrack(codec.outputFormat); muxer.start() }
+                else if (o >= 0) {
+                    val buf = codec.getOutputBuffer(o)!!
+                    if (info.flags and android.media.MediaCodec.BUFFER_FLAG_CODEC_CONFIG != 0) info.size = 0
+                    if (info.size > 0 && track >= 0) muxer.writeSampleData(track, buf, info)
+                    codec.releaseOutputBuffer(o, false)
+                    if (info.flags and android.media.MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) break
+                }
+            }
+        } finally {
+            codec.stop(); codec.release()
+            runCatching { muxer.stop() }; muxer.release()
+        }
+        out.readBytes().also { out.delete() }
+    }.getOrElse { ByteArray(0) }
 
     /** A PDF of `pages` pages, each a title and some lines, as a real one would have. */
     private fun pdf(f: java.io.File, pages: Int) {
