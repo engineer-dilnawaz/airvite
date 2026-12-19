@@ -504,7 +504,7 @@ export const MAX_LOUNGE_NAME_LENGTH = 40;
  * anyone's disk unasked. Where to reach the holder is never taken from the card, only from the LANDrops found here.
  */
 /**
- * A photo's or video's small preview, made by its sender: a JPEG of at most 160 pixels a side, as a data URL. It comes
+ * A photo's or video's small preview, made by its sender: a JPEG of 160 to 360 pixels a side, as a data URL. It comes
  * from other devices, so it's only ever drawn as a picture, and only this shape is taken.
  */
 export const MAX_THUMB_LENGTH = 16_000;

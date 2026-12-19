@@ -1,7 +1,14 @@
 import { MAX_THUMB_LENGTH } from "@landrop/protocol";
 
-/** Long side of a preview, in pixels: enough to know the photo at a glance, small enough to travel with its message. */
-const SIDE = 160;
+/**
+ * Long sides of a preview, in pixels, the sharpest first: the biggest that fits in MAX_THUMB_LENGTH at a decent quality
+ * is sent, so it isn't blurry at a bubble's width; older apps refuse anything longer. 160 always fits.
+ */
+const SIDES = [
+  { side: 360, qualities: [0.7, 0.55] },
+  { side: 280, qualities: [0.7, 0.55] },
+  { side: 160, qualities: [0.7, 0.55, 0.4, 0.25] },
+];
 /** Photos bigger than this aren't decoded for a preview: it would take too long. */
 const MAX_DECODE_BYTES = 40 * 1024 * 1024;
 
@@ -53,15 +60,17 @@ async function fromVideo(file: File) {
 
 function encode(source: CanvasImageSource, width: number, height: number) {
   if (!width || !height) return undefined;
-  const scale = Math.min(1, SIDE / Math.max(width, height));
   const canvas = document.createElement("canvas");
-  canvas.width = Math.max(1, Math.round(width * scale));
-  canvas.height = Math.max(1, Math.round(height * scale));
-  canvas.getContext("2d")!.drawImage(source, 0, 0, canvas.width, canvas.height);
   // Smaller until it fits in a card.
-  for (const quality of [0.7, 0.55, 0.4, 0.25]) {
-    const url = canvas.toDataURL("image/jpeg", quality);
-    if (url.length <= MAX_THUMB_LENGTH && url.startsWith("data:image/jpeg;base64,")) return url;
+  for (const { side, qualities } of SIDES) {
+    const scale = Math.min(1, side / Math.max(width, height));
+    canvas.width = Math.max(1, Math.round(width * scale));
+    canvas.height = Math.max(1, Math.round(height * scale));
+    canvas.getContext("2d")!.drawImage(source, 0, 0, canvas.width, canvas.height);
+    for (const quality of qualities) {
+      const url = canvas.toDataURL("image/jpeg", quality);
+      if (url.length <= MAX_THUMB_LENGTH && url.startsWith("data:image/jpeg;base64,")) return url;
+    }
   }
   return undefined;
 }
