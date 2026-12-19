@@ -31,6 +31,7 @@ import {
   type BluetoothOnResponse,
   type PeersReport,
   SubmitChecksumRequestSchema,
+  StreamShareRequestSchema,
   UpdateChatMetaRequestSchema,
   MergeDevicesRequestSchema,
   HandoverRequestSchema,
@@ -423,6 +424,8 @@ export async function buildApp({
     ...(paired && { id: paired.contacts.identity().id, ...announcedFace() }),
     // It can be put in groups made on paired phones: a phone that once heard it couldn't stops greying it out.
     ...(paired && { groups: true }),
+    // It plays streamed files and streams its own (paired.ts): a paired phone offers Copy or Stream for it from now on.
+    ...(paired && { streams: true }),
     // Asked to prove it's this laptop (peers.ts probeHealth): signed, so nobody else can answer as it.
     ...(paired && typeof request.query.challenge === "string" && request.query.challenge.length >= 16 && request.query.challenge.length <= 64 && {
       proof: proveHealth(paired.contacts.identity(), request.query.challenge),
@@ -489,6 +492,7 @@ export async function buildApp({
       pairEvents: paired!.contacts.pairEvents(d.id),
       securityCode: securityCode(paired!.contacts.identity().publicKey, d.publicKey),
       ...(d.kind && { kind: d.kind }),
+      ...(paired!.contacts.playsStreams(d.id) && { streams: true as const }),
       ...(browsers?.length && { browsers }),
       ...(avatarAt && { avatarAt }),
       ...(face && { face }),
@@ -1965,6 +1969,21 @@ export async function buildApp({
     return reply.code(204).send();
   });
 
+  // Save a copy of a file a paired device streamed to this laptop: read whole from it and kept here.
+  app.post<{ Params: MessageParams }>(routes.streamKeep(":id"), async (request, reply) => {
+    if (!pairedChat?.owns(request.params.id)) throw new HttpError(404, "Message not found");
+    await windowSession(request).chat.keepStreamed(request.params.id);
+    return reply.code(204).send();
+  });
+
+  // Stop sharing one of this laptop's own streamed files, or share it again.
+  app.post<{ Params: MessageParams }>(routes.streamShare(":id"), async (request, reply) => {
+    if (!pairedChat?.owns(request.params.id)) throw new HttpError(404, "Message not found");
+    const { shared } = parse(StreamShareRequestSchema, request.body);
+    windowSession(request).chat.shareStreamed(request.params.id, shared);
+    return reply.code(204).send();
+  });
+
   app.post<{ Params: MessageParams }>(routes.attachmentChecksum(":id"), async (request) => {
     const { sha256 } = parse(SubmitChecksumRequestSchema, request.body);
     if (pairedChat?.owns(request.params.id)) {
@@ -1999,6 +2018,8 @@ export async function buildApp({
       .header("content-disposition", contentDisposition(attachment.name));
     // This computer has the file on disk already: don't let its browser keep a second copy.
     if (isHost(request.socket.remoteAddress)) reply.header("cache-control", "no-store");
+    // Not on this computer: the browser keeping it a while is what spares its sender sending it again.
+    if (attachment.streamed && attachment.status === "live") reply.header("cache-control", "private, max-age=3600");
     if (attachment.folder) return sendFolderZip(reply, request.params.id, attachment);
     return sendFile(request, reply, request.params.id, attachment);
   });
@@ -2043,7 +2064,7 @@ export async function buildApp({
       .header("content-type", attachment.mimeType.toLowerCase())
       .header("content-disposition", contentDisposition(attachment.name).replace(/^attachment/, "inline"))
       .header("content-security-policy", "default-src 'none'; sandbox")
-      .header("cache-control", cacheFor(request));
+      .header("cache-control", attachment.streamed && attachment.status === "live" ? "private, max-age=3600" : cacheFor(request));
     return sendFile(request, reply, request.params.id, attachment);
   });
 
@@ -2144,6 +2165,8 @@ export async function buildApp({
    * Bytes [start, end] of an attachment: from disk once it's stored, until then from its sender's tab.
    */
   const readBytes = async (id: string, attachment: Attachment, start: number, end: number): Promise<AsyncIterable<Buffer>> => {
+    // Streamed to this laptop by a paired device: read from it as it's wanted, never kept here.
+    if (attachment.streamed && attachment.status === "live" && pairedChat) return pairedChat.readStream(id, start, end);
     if (attachment.status !== "ready") {
       return streamLive(id, start, end);
     }

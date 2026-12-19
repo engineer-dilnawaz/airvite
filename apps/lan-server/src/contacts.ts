@@ -230,6 +230,19 @@ export class ContactsStore {
     this.db.prepare("UPDATE paired SET proves = 1 WHERE id = ?").run(id);
   }
 
+  /** Whether a paired device plays streamed files, as it last said (routes.health `streams`): only then may files to it stream. */
+  playsStreams(id: string): boolean {
+    return !!this.db.prepare("SELECT 1 FROM settings WHERE key = ?").get(`streams:${id}`);
+  }
+
+  /** What a paired device said, proving it's itself: one that stops saying so (an older app put back) gets copies again. */
+  setPlaysStreams(id: string, on: boolean): boolean {
+    if (on === this.playsStreams(id)) return false;
+    if (on) this.db.prepare("INSERT INTO settings (key, value) VALUES (?, '1') ON CONFLICT (key) DO NOTHING").run(`streams:${id}`);
+    else this.db.prepare("DELETE FROM settings WHERE key = ?").run(`streams:${id}`);
+    return true;
+  }
+
   markPhone(id: string): void {
     this.db.prepare("UPDATE paired SET kind = 'phone' WHERE id = ?").run(id);
   }

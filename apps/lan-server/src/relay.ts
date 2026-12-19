@@ -1,6 +1,6 @@
 import type { Readable } from "node:stream";
 import type { FastifyBaseLogger } from "fastify";
-import { chatMembers, isMedia, MAX_RELAYED_GUESTS, type ChatRead, type Message, type PeerEvent, type ServerEvent } from "@landrop/protocol";
+import { chatMembers, isMedia, MAX_RELAYED_GUESTS, MAX_THUMB_LENGTH, type ChatRead, type Message, type PeerEvent, type ServerEvent } from "@landrop/protocol";
 import type { ChatStore } from "./chat.js";
 import type { ContactsStore, PairedDevice } from "./contacts.js";
 
@@ -173,7 +173,7 @@ export function relayGuests(ctx: RelayContext) {
       // Only stored files travel from the phone; it's fetched next and kept if its checksum matches.
       const a = m.attachment;
       const file = a?.sha256
-        ? { name: a.name, size: a.size, mimeType: a.mimeType || "application/octet-stream", ...(a.thumb && isMedia(a.mimeType) && { thumb: a.thumb }) }
+        ? { name: a.name, size: a.size, mimeType: a.mimeType || "application/octet-stream", ...(a.thumb && a.thumb.length <= MAX_THUMB_LENGTH && isMedia(a.mimeType) && { thumb: a.thumb }) }
         : undefined;
       if (!m.text && !file) return;
       store.receiveRelayed({ id: device.id, name: device.name }, { id: m.id, chatId, createdAt: m.createdAt, text: m.text, attachment: file, replyToId: m.replyTo?.id });

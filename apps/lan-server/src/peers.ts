@@ -119,13 +119,18 @@ export async function probeHealth(url: string, id: string, contacts?: ContactsSt
     const challenge = randomBytes(16).toString("base64url");
     const res = await fetch(`${url}${api.health}?challenge=${challenge}`, { signal: AbortSignal.timeout(PROBE_TIMEOUT_MS) });
     if (!res.ok) return `answered ${res.status}`;
-    const health = (await res.json()) as { id?: string; proof?: string };
+    const health = (await res.json()) as { id?: string; proof?: string; streams?: boolean };
     if (health.id !== id) return "another AirVite answers there";
     const device = contacts?.byId(id);
     if (!device) return true;
-    if (health.proof === undefined) return device.proves ? "didn't prove who it is" : true;
-    if (!healthProven(device.publicKey, id, challenge, health.proof)) return "didn't prove who it is";
-    if (!device.proves) contacts!.markProves(id);
+    if (health.proof === undefined) {
+      if (device.proves) return "didn't prove who it is";
+    } else {
+      if (!healthProven(device.publicKey, id, challenge, health.proof)) return "didn't prove who it is";
+      if (!device.proves) contacts!.markProves(id);
+    }
+    // Whether it plays streams, as it says now, once it's shown it's itself.
+    contacts!.setPlaysStreams(id, health.streams === true);
     return true;
   } catch (err) {
     return err instanceof Error && err.name === "TimeoutError" ? "no answer" : "couldn't connect";

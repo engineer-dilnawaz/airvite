@@ -5,11 +5,11 @@ import { join } from "node:path";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
-import { DELETE_FOR_EVERYONE_MS, MAX_GROUP_MEMBERS, MAX_GROUP_NAME_LENGTH, TRASH_KEEP_MS, type TrashedMessage, isMedia, isPairChat, isPhoneGroupChat, MINE_CHAT_ID, pairChatId, PeerEventSchema, phoneGroupChatId, type SharedClip, routes, SealedPeerEventSchema, WhereAnswerSchema, WhereAskSchema, type Attachment, type ChatRead, type Group, type HistoryMessage, type Message, type MessageInfo, type PeerEvent, type ServerEvent } from "@landrop/protocol";
+import { DELETE_FOR_EVERYONE_MS, MAX_ATTACHMENT_BYTES, MAX_GROUP_MEMBERS, MAX_GROUP_NAME_LENGTH, MAX_STREAM_BYTES, MAX_THUMB_LENGTH, TRASH_KEEP_MS, type TrashedMessage, isMedia, isPairChat, isPhoneGroupChat, MINE_CHAT_ID, pairChatId, PeerEventSchema, phoneGroupChatId, type SharedClip, routes, SealedPeerEventSchema, WhereAnswerSchema, WhereAskSchema, type Attachment, type ChatRead, type Group, type HistoryMessage, type Message, type MessageInfo, type PeerEvent, type ServerEvent } from "@landrop/protocol";
 import { HttpError } from "./chat.js";
 import type { ContactsStore, PairedDevice } from "./contacts.js";
 import { leaveGroup, mergeGroup, newGroupId, toWire, type PhoneGroup } from "./phone-groups.js";
-import { deliveryReceipt, open, openStream, ownMessageKey, receiptValid, seal, timeTold, toldTime, sealedSize, sealStream, sharedKey, signedHeaders, verify, vouch } from "./pair-crypto.js";
+import { deliveryReceipt, open, openPieces, openStream, ownMessageKey, pieceCount, receiptValid, seal, sealedPiecesSize, sealPieces, STREAM_PIECE, timeTold, toldTime, sealedSize, sealStream, sharedKey, signedHeaders, validPieces, verify, vouch } from "./pair-crypto.js";
 
 /** Requests between paired laptops carry their exact bytes, so the signature can be checked over them. */
 export const PEER_CONTENT_TYPE = "application/landrop-peer+json";
@@ -34,6 +34,12 @@ const HISTORY_BATCH_BYTES = 512 * 1024;
 /** Each paired device is asked where the others are at most this often; asks in between wait for the next turn. */
 export const WHERE_EVERY_MS = 15_000;
 const WHERE_TIMEOUT_MS = 5_000;
+/** How many pieces of a streamed file are asked for at once, as the phones do: 2 MB. */
+const STREAM_BATCH = 32;
+/** How long a streamed file's sender may take to start answering for a run of its pieces. */
+const STREAM_ANSWER_MS = 10_000;
+/** What a streamed file's pieces are sealed under: its own, so none can pass for another file's. */
+const streamLabel = (id: string) => `landrop-stream:${id}`;
 
 /** This laptop's own window, as the chat sees it on this Wi-Fi. */
 export interface WindowSession {
@@ -288,6 +294,15 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
     if (isPairChat(chatId) && otherOf(chatId).unpaired) throw new HttpError(403, "You're no longer paired with that device. Pair again to send.");
     return hearers(chatId);
   };
+  /**
+   * Whether files here can be streamed, as on the phones: the chat with a paired device, or a group made on phones,
+   * everyone in it able to play a stream (they said so). Anything else is copied.
+   */
+  const canStream = (chatId: string): boolean => {
+    if (!isPairChat(chatId) && !groupOf(chatId)) return false;
+    const devices = hearers(chatId);
+    return devices.length > 0 && devices.every((d) => contacts.playsStreams(d.id));
+  };
   /** A message of this laptop's user as the devices that hear it get it: in a group, as a group's. */
   const outgoing = (chatId: string, message: Omit<Extract<PeerEvent, { type: "message" }>["message"], "chatId">): PeerEvent => {
     if (!isPhoneGroupChat(chatId)) return { type: "message", message: { ...message, chatId: pairChatId(self.id) } };
@@ -311,26 +326,43 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
     };
   };
   /** A message from a paired device as kept here, in chat `chatId`. */
-  const received = (device: PairedDevice, m: Extract<PeerEvent, { type: "message" }>["message"], chatId: string): Message => ({
-    id: m.id,
-    chatId,
-    senderId: device.id,
-    senderName: device.name,
-    createdAt: arrived(m.createdAt),
-    ...(m.text && { text: m.text }),
-    // Only stored files travel between paired devices; it's fetched next and kept if its checksum matches.
-    ...(m.attachment?.sha256 && {
-      attachment: {
-        name: m.attachment.name,
-        size: m.attachment.size,
-        mimeType: m.attachment.mimeType,
-        sha256: m.attachment.sha256,
-        status: "uploading" as const,
-        ...(m.attachment.thumb && isMedia(m.attachment.mimeType) && { thumb: m.attachment.thumb }),
-      },
-    }),
-    ...(m.replyTo && { replyTo: { ...m.replyTo, senderId: m.replyTo.senderId === self.id ? "self" : m.replyTo.senderId } }),
-  });
+  const received = (device: PairedDevice, m: Extract<PeerEvent, { type: "message" }>["message"], chatId: string): Message => {
+    const a = m.attachment;
+    // Streamed: it stays with its sender and is read from there whenever it's opened. Its words are only for older apps.
+    const streamed = a?.live && !a.folder && a.size >= 1 && a.size <= MAX_STREAM_BYTES ? a : undefined;
+    return {
+      id: m.id,
+      chatId,
+      senderId: device.id,
+      senderName: device.name,
+      createdAt: arrived(m.createdAt),
+      ...(m.text && !streamed && { text: m.text }),
+      // A stored file is fetched next and kept if its checksum matches.
+      ...(a?.sha256 && {
+        attachment: {
+          name: a.name,
+          size: a.size,
+          mimeType: a.mimeType,
+          sha256: a.sha256,
+          status: "uploading" as const,
+          ...(a.thumb && a.thumb.length <= MAX_THUMB_LENGTH && isMedia(a.mimeType) && { thumb: a.thumb }),
+        },
+      }),
+      ...(streamed && {
+        attachment: {
+          name: streamed.name,
+          size: streamed.size,
+          mimeType: streamed.mimeType,
+          status: "live" as const,
+          streamed: true as const,
+          ...(streamed.thumb && isMedia(streamed.mimeType) && { thumb: streamed.thumb }),
+          ...(streamed.ratio && isMedia(streamed.mimeType) && { ratio: streamed.ratio }),
+          ...(streamed.seconds && streamed.mimeType.startsWith("video/") && { seconds: streamed.seconds }),
+        },
+      }),
+      ...(m.replyTo && { replyTo: { ...m.replyTo, senderId: m.replyTo.senderId === self.id ? "self" : m.replyTo.senderId } }),
+    };
+  };
 
   /** A stored message as one window tab sees it: "self" is that window's device. */
   const shown = (m: Message, window: { id: string; name: string } | undefined): Message => {
@@ -807,11 +839,137 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
         if (left.members.includes(self.id)) ctx.tellWindow((w) => ({ type: "group:updated", group: shownGroup(left, w.device) }));
         break;
       }
+      // Only one of this laptop's own streamed files, in the chat with them: it's theirs now, no longer read from here.
+      case "stream:kept": {
+        const message = contacts.message(event.messageId);
+        const a = message?.attachment;
+        if (message?.chatId === chatId && message.senderId === "self" && a?.streamed && !a.kept) updated({ ...message, attachment: { ...a, kept: true } });
+        break;
+      }
+      // Only its own streamed file, in your chat or a group you share.
+      case "stream:stopped":
+      case "stream:shared": {
+        const message = contacts.message(event.messageId);
+        if (message && (message.chatId === chatId || isPhoneGroupChat(message.chatId)) && message.senderId === device.id) {
+          revoke(message, event.type === "stream:stopped");
+        }
+        break;
+      }
       default:
         break;
     }
     return reply.code(204).send();
   });
+
+  // Pieces [from, to] of one of this laptop's own streamed files, sealed for the paired device in its chat asking.
+  app.get<{ Params: { id: string; from: string; to: string } }>(routes.peerStream(":id", ":from", ":to"), async (request, reply) => {
+    const device = fromPaired(request, reply);
+    const { id } = request.params;
+    const message = contacts.message(id);
+    const a = message?.attachment;
+    if (!message || message.senderId !== "self" || message.deleted || !a?.streamed || a.status !== "ready") throw new HttpError(404, "No such file");
+    // Stopped by this laptop's user: refused at once, whether or not they heard so yet.
+    if (a.stopped) throw new HttpError(410, "No longer shared");
+    const inGroup = !!groupOf(message.chatId)?.members.includes(device.id);
+    if (message.chatId !== pairChatId(device.id) && !inGroup) throw new HttpError(404, "No such file");
+    const [from, to] = [Number(request.params.from), Number(request.params.to)];
+    if (!/^\d+$/.test(request.params.from) || !/^\d+$/.test(request.params.to) || !validPieces(a.size, from, to)) throw new HttpError(416, "No such pieces");
+    const end = Math.min(a.size, (to + 1) * STREAM_PIECE) - 1;
+    return reply
+      .header("content-type", "application/octet-stream")
+      .header("content-length", sealedPiecesSize(a.size, from, to))
+      .send(createReadStream(filePath(id), { start: from * STREAM_PIECE, end }).pipe(sealPieces(keyFor(device), streamLabel(id), a.size, from, to)));
+  });
+
+  /**
+   * One of this laptop's own files streamed: it's here (ready, kept in its paired chats' files), and everyone in the
+   * chat is told its name, size, preview and shape, nothing copied, and reads it from here (routes.peerStream). Its
+   * words are for older apps, which can't play it, as the phones send them.
+   */
+  function streamOut(message: Message): Message {
+    const { sha256: _local, ...a } = message.attachment!;
+    const ready: Message = { ...message, attachment: { ...a, status: "ready" } };
+    updated(ready);
+    const wireReply = message.replyTo && { ...message.replyTo, senderId: message.replyTo.senderId === "self" ? self.id : message.replyTo.senderId };
+    const event = outgoing(message.chatId, {
+      id: message.id,
+      createdAt: message.createdAt,
+      text: `📎 ${a.name} · streamed · update AirVite to open`,
+      attachment: {
+        name: a.name,
+        size: a.size,
+        mimeType: a.mimeType,
+        live: true,
+        ...(a.thumb && { thumb: a.thumb }),
+        ...(a.ratio && { ratio: a.ratio }),
+        ...(a.seconds && { seconds: a.seconds }),
+      },
+      ...(wireReply && { replyTo: wireReply }),
+      vouch: vouch(ownKey, { id: message.id, createdAt: message.createdAt }),
+    });
+    for (const device of audience(message.chatId)) tell(device.id, event);
+    return ready;
+  }
+
+  /** A file streamed to this laptop, stopped or shared again by its sender. */
+  function revoke(message: Message, stopped: boolean): void {
+    const a = message.attachment;
+    if (!a?.streamed || a.status !== "live" || !!a.stopped === stopped) return;
+    const { stopped: _was, ...rest } = a;
+    updated({ ...message, attachment: stopped ? { ...rest, stopped: true } : rest });
+  }
+
+  /**
+   * Bytes [start, end] of a file streamed to this laptop, read from its sender a run of pieces at a time as they're
+   * wanted, each piece checked before any of it is passed on; nothing is kept. Stops being read when the reader stops.
+   */
+  async function* streamBytes(message: Message, start: number, end: number): AsyncGenerator<Buffer> {
+    const a = message.attachment!;
+    const device = contacts.byId(message.senderId);
+    if (!device || device.unpaired) throw new HttpError(410, "No longer shared");
+    const last = Math.min(Math.floor(end / STREAM_PIECE), pieceCount(a.size) - 1);
+    for (let from = Math.floor(start / STREAM_PIECE); from <= last; from += STREAM_BATCH) {
+      const to = Math.min(last, from + STREAM_BATCH - 1);
+      const url = ctx.urlOf(device.id);
+      if (!url || !ctx.isHere(device.id)) throw new HttpError(503, "Its sender isn't here");
+      const path = routes.peerStream(message.id, String(from), String(to));
+      const controller = new AbortController();
+      const slow = setTimeout(() => controller.abort(), STREAM_ANSWER_MS);
+      let res: Response;
+      try {
+        res = await fetch(url + path, { headers: signFor(device, "GET", path, ""), signal: controller.signal });
+      } catch {
+        throw new HttpError(503, "Its sender isn't here");
+      } finally {
+        clearTimeout(slow);
+      }
+      // Its sender no longer shares it, whether or not their notice came: it's stopped here too.
+      if (res.status === 410) {
+        const now = contacts.message(message.id);
+        if (now) revoke(now, true);
+        throw new HttpError(410, "No longer shared");
+      }
+      if (!res.ok || !res.body) throw new HttpError(502, "Its sender couldn't send it");
+      let at = from * STREAM_PIECE;
+      const opened = openPieces(keyFor(device), streamLabel(message.id), a.size, from, to);
+      // Cut off by its sender mid-way: what's read here ends short rather than waiting.
+      Readable.fromWeb(res.body as never).on("error", (err) => opened.destroy(err)).pipe(opened);
+      try {
+        for await (const chunk of opened) {
+          const piece = chunk as Buffer;
+          const cut = piece.subarray(Math.max(0, start - at), Math.max(0, end - at + 1));
+          at += piece.length;
+          if (cut.length) yield cut;
+        }
+      } finally {
+        // No longer wanted (the video was closed, say): the rest isn't asked of its sender.
+        controller.abort();
+      }
+    }
+  }
+
+  /** Files being saved from their senders now: one at a time each. */
+  const keeping = new Set<string>();
 
   // The bytes of a file this laptop sent to that device, once it's all here.
   app.get<{ Params: { id: string } }>(routes.peerFile(":id"), async (request, reply) => {
@@ -869,14 +1027,20 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
       if (device) fetchPictures(device);
     },
 
-    /** A file for a paired chat: uploaded here first, then sent once its checksum matches. */
+    /**
+     * A file for a paired chat: uploaded here first, then sent once its checksum matches. `live` (Stream) where
+     * everyone in the chat plays streams: it stays here, this laptop being its sender, and the others read it from
+     * here; elsewhere it's copied as usual, if it isn't too big for that.
+     */
     createAttachment(
       window: { id: string; name: string },
       chatId: string,
-      attachment: { name: string; size: number; mimeType: string; live: boolean; folder?: unknown; thumb?: string },
+      attachment: { name: string; size: number; mimeType: string; live: boolean; folder?: unknown; thumb?: string; ratio?: number; seconds?: number },
     ): Message {
       audience(chatId);
-      if (attachment.live || attachment.folder) throw new HttpError(400, "Paired devices get files themselves: folders and streamed files can't be sent to them yet");
+      if (attachment.folder) throw new HttpError(400, "Paired devices get files themselves: folders can't be sent to them yet");
+      const streamed = attachment.live && canStream(chatId) && attachment.size >= 1 && attachment.size <= MAX_STREAM_BYTES;
+      if (!streamed && attachment.size > MAX_ATTACHMENT_BYTES) throw new HttpError(400, "Too big to copy: over 500 MB. Stream it instead, to devices that play streams");
       const message: Message = {
         id: randomUUID(),
         chatId,
@@ -889,6 +1053,9 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
           mimeType: attachment.mimeType,
           status: "uploading",
           ...(attachment.thumb && isMedia(attachment.mimeType) && { thumb: attachment.thumb }),
+          ...(streamed && { streamed: true as const }),
+          ...(streamed && attachment.ratio && isMedia(attachment.mimeType) && { ratio: attachment.ratio }),
+          ...(streamed && attachment.seconds && attachment.mimeType.startsWith("video/") && { seconds: attachment.seconds }),
         },
       };
       contacts.addMessage(message, ctx.networkId);
@@ -915,6 +1082,7 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
         throw new HttpError(422, "Checksum mismatch");
       }
       uploaded.delete(id);
+      if (message.attachment.streamed) return shown(streamOut(message), window);
       const ready: Message = { ...message, attachment: { ...message.attachment, status: "ready", sha256 } };
       updated(ready);
       const { name, size, mimeType, thumb } = ready.attachment!;
@@ -933,12 +1101,69 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
       return !!contacts.trashedMessage(messageId);
     },
 
-    /** A paired chat's file the window may read now (one in Deleted for me too). */
+    /**
+     * A paired chat's file the window may read now (one in Deleted for me too): stored here, or streamed to this laptop
+     * from a sender that's here and still shares it (read with readStream).
+     */
     availableAttachment(id: string): Attachment {
       const attachment = (contacts.message(id) ?? contacts.trashedMessage(id))?.attachment;
       if (!attachment) throw new HttpError(404, "Attachment not found");
+      if (attachment.streamed && attachment.status === "live") {
+        if (attachment.stopped) throw new HttpError(410, "No longer shared");
+        const sender = contacts.message(id)?.senderId;
+        if (!sender || !ctx.isHere(sender)) throw new HttpError(503, "Its sender isn't here");
+        return attachment;
+      }
       if (attachment.status !== "ready") throw new HttpError(409, `Attachment is ${attachment.status}`);
       return attachment;
+    },
+
+    /** Bytes [start, end] of a file streamed to this laptop, read from its sender as they're wanted; kept nowhere here. */
+    readStream(id: string, start: number, end: number): Readable {
+      const message = contacts.message(id);
+      if (!message?.attachment?.streamed || message.attachment.status !== "live") throw new HttpError(404, "Attachment not found");
+      return Readable.from(streamBytes(message, start, end));
+    },
+
+    /** Whether files sent in this chat may be streamed: everyone in it plays streams. */
+    canStream,
+
+    /**
+     * Save a copy: a file streamed to this laptop read whole from its sender and kept here, as a copied one is, so it
+     * stays when they go. Its sender, in your chat with them, hears it's saved: it's no longer read from them.
+     */
+    async keepStreamed(id: string): Promise<void> {
+      const message = contacts.message(id);
+      const a = message?.attachment;
+      if (!message || message.senderId === "self" || !a?.streamed || a.status !== "live") throw new HttpError(409, "Not a file streamed to you");
+      if (a.stopped) throw new HttpError(410, "No longer shared");
+      if (ctx.mayKeep?.(a) === false) throw new HttpError(507, "Bigger than Keep at most allows");
+      if (!ctx.isHere(message.senderId)) throw new HttpError(503, "Its sender isn't here");
+      if (keeping.has(id)) throw new HttpError(409, "Already being saved");
+      keeping.add(id);
+      try {
+        await store(id, Readable.from(streamBytes(message, 0, a.size - 1)), a.size);
+      } finally {
+        keeping.delete(id);
+      }
+      // Deleted meanwhile: not kept.
+      const now = contacts.message(id);
+      if (!now?.attachment || now.deleted) return void (await rm(filePath(id), { force: true }));
+      updated({ ...now, attachment: { ...now.attachment, status: "ready" } });
+      ctx.onFileStored?.(id);
+      const device = isPairChat(now.chatId) ? contacts.byId(now.senderId) : undefined;
+      if (device && !device.unpaired) tell(device.id, { type: "stream:kept", messageId: id });
+    },
+
+    /** Stop sharing one of this laptop's own streamed files, or share it again: everyone it was streamed to hears so at once. */
+    shareStreamed(id: string, shared: boolean): void {
+      const message = contacts.message(id);
+      const a = message?.attachment;
+      if (!message || message.senderId !== "self" || message.deleted || !a?.streamed || a.status !== "ready") throw new HttpError(404, "Not one of your streamed files");
+      if (!a.stopped === shared) return;
+      const { stopped: _was, ...rest } = a;
+      updated({ ...message, attachment: shared ? rest : { ...rest, stopped: true } });
+      for (const device of hearers(message.chatId)) tell(device.id, { type: shared ? "stream:shared" : "stream:stopped", messageId: id });
     },
 
     openFile(id: string, range: { start: number; end: number }) {

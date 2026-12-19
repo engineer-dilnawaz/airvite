@@ -37,6 +37,11 @@ export const MAX_TEXT_LENGTH = 64 * 1024;
 export const MAX_ATTACHMENT_BYTES = 500 * 1024 * 1024;
 /** Folders up to this size are uploaded to the host; bigger ones are shared live from the sender. */
 export const MAX_FOLDER_UPLOAD_BYTES = 2 * 1024 * 1024 * 1024;
+/** The most a file streamed between paired devices may be: it's never copied, so far more than any upload. */
+export const MAX_STREAM_BYTES = 2 ** 40;
+/** Settings → Chats → Copy files up to, in MB, as on the phones: bigger files sent to a paired phone stream, where they can. */
+export const COPY_UP_TO_CHOICES_MB = [50, 200, 500] as const;
+export const DEFAULT_COPY_UP_TO_MB = 200;
 /** The most files one zip of chosen messages may hold: their ids must fit in one download link. */
 export const MAX_ZIP_ITEMS = 300;
 /**
@@ -179,6 +184,8 @@ export interface KnownDevice extends Device {
   securityCode?: string;
   /** A paired device that's a phone (the Android app), drawn as one; a laptop has none. */
   kind?: "phone";
+  /** A paired device that plays streamed files, as it said when last checked: files to it may stay on this computer (Stream). */
+  streams?: true;
   /**
    * A paired phone: the browsers on that same phone that joined this computer (found at the phone's address), so
    * Devices lists the phone once, as its app. This computer's own window only.
@@ -519,6 +526,9 @@ export function isMedia(mimeType: string): boolean {
   return mimeType.startsWith("image/") || mimeType.startsWith("video/");
 }
 export const ThumbSchema = z.string().max(MAX_THUMB_LENGTH).regex(/^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/);
+/** A streamed file's preview, as the phones make it: larger and sharper (about 480 pixels), as it stands in for the file until it's played. */
+export const MAX_STREAM_THUMB_LENGTH = 120_000;
+export const StreamThumbSchema = z.string().max(MAX_STREAM_THUMB_LENGTH).regex(/^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/);
 
 export const LoungeFileSchema = z.object({
   name: z.string().min(1).max(MAX_FILE_NAME_LENGTH),
@@ -732,8 +742,19 @@ export interface Attachment {
   expiresAt?: number;
   /** A Lounge file someone here asked for: it's fetched the moment its sender is back. */
   wanted?: true;
-  /** A Lounge file its sender stopped sharing: no LANDrop can fetch it any more. */
+  /** A Lounge file, or a file streamed between paired devices, its sender stopped sharing: nobody can read it from them any more. */
   stopped?: true;
+  /**
+   * Streamed between paired devices (Copy or Stream, in a chat with a paired phone or a phone group): it stays on its
+   * sender, and the others read it from there, a run of sealed pieces at a time, whenever it's opened. "live" while it
+   * may be read from its sender; "ready" when it's on this computer (this computer's own, or a copy saved here).
+   */
+  streamed?: true;
+  /** A streamed photo's or video's shape (width / height) and a streamed video's length, as nothing of it is here to measure. */
+  ratio?: number;
+  seconds?: number;
+  /** One of this computer's own streamed files the other side saved a copy of: it's no longer read from here. */
+  kept?: true;
   /** A photo's or video's small preview from its sender (ThumbSchema), shown until the file is here. */
   thumb?: string;
   /** A Lounge file removed here to stay within the storage limit: "remote" again, so it can be fetched once more. */
@@ -806,8 +827,14 @@ export const CreateMessageRequestSchema = z.union([
         name: z.string().min(1).max(MAX_FILE_NAME_LENGTH),
         size: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
         mimeType: z.string().max(255).default("application/octet-stream"),
-        /** Streamed from the sender instead of uploaded; the only way to share a file over the upload cap. */
+        /**
+         * Streamed from the sender instead of uploaded; the only way to share a file over the upload cap. In a chat with a
+         * paired phone or a phone group, Stream: kept on this computer, the sender, and read from it by the others.
+         */
         live: z.boolean().default(false),
+        /** A streamed photo's or video's shape and a video's length, measured by the window that picked it. */
+        ratio: z.number().positive().max(100).optional(),
+        seconds: z.number().int().nonnegative().max(1_000_000).optional(),
         /** A photo's or video's small preview, which goes with its message so others see it before the file. */
         thumb: ThumbSchema.optional(),
         /** What's in a folder, in the order its bytes are sent. */
@@ -823,6 +850,7 @@ export const CreateMessageRequestSchema = z.union([
   "Over the upload cap: share it live from the sender instead",
 );
 export type CreateMessageRequest = z.input<typeof CreateMessageRequestSchema>;
+export const StreamShareRequestSchema = z.object({ shared: z.boolean() });
 
 /** Live drafts are cut to their last this many characters. */
 export const MAX_LIVE_DRAFT = 300;
@@ -841,18 +869,25 @@ const PeerMessageSchema = z.object({
       attachment: z
         .object({
           name: z.string().min(1).max(MAX_FILE_NAME_LENGTH),
-          size: z.number().int().nonnegative().max(MAX_FOLDER_UPLOAD_BYTES),
+          size: z.number().int().nonnegative().max(MAX_STREAM_BYTES),
           mimeType: z.string().max(255),
           /** Stored on the sender's computer: fetch it once and keep it if it matches. */
           sha256: z.string().regex(/^[0-9a-f]{64}$/).optional(),
-          /** Streamed from the sender's device through its computer whenever it's opened; never stored here. */
+          /**
+           * Streamed: it stays on its sender, who hands out its pieces (routes.peerStream) while it's here; never stored
+           * here unless this side's user saves a copy. Only to devices that said they play streams (health `streams`).
+           */
           live: z.literal(true).optional(),
           /** A photo's or video's small preview, shown until the file is here. Older apps drop it, and so does this one when it's
-           *  not a small JPEG: the message still arrives, just without it. */
-          thumb: ThumbSchema.optional().catch(undefined),
+           *  not a JPEG of the right size (a streamed file's may be larger): the message still arrives, just without it. */
+          thumb: StreamThumbSchema.optional().catch(undefined),
+          /** A streamed video's length and a streamed photo's or video's shape. Wrong ones are dropped, not refused. */
+          seconds: z.number().int().nonnegative().max(1_000_000).optional().catch(undefined),
+          ratio: z.number().positive().max(100).optional().catch(undefined),
           folder: z.object({ files: z.array(FolderFileSchema).min(1) }).optional(),
         })
         .refine((a) => !!a.sha256 !== !!a.live, "A file is either stored or streamed")
+        .refine((a) => a.live || a.size <= MAX_FOLDER_UPLOAD_BYTES, "Too big to be stored")
         .optional(),
       replyTo: z
         .object({ id: z.string().uuid(), senderId: z.string().max(64).optional(), senderName: z.string().max(200), preview: z.string().max(200) })
@@ -1001,6 +1036,15 @@ export const PeerEventSchema = z.union([
   z.object({ type: z.literal("group:leave"), groupId: z.string().max(200), at: z.number().int().nonnegative() }),
   /** The sender is typing in a group, or stopped. Sent as it happens, never queued; no draft, which isn't for everyone. */
   z.object({ type: z.literal("group:typing"), chatId: z.string().max(200), typing: z.boolean() }),
+  /**
+   * A file streamed between the two (its "message" had `live`): `kept`, the receiver saved a copy, so it's no longer
+   * read from its sender; `stopped`, its sender stopped sharing it, so nothing more can be read of it; `shared`, its
+   * sender shares it again. Only ever about a message of the side it's sent to (kept) or of its sender (the others).
+   * Older apps refuse them (400), and never get streams anyway.
+   */
+  z.object({ type: z.literal("stream:kept"), messageId: z.string().uuid() }),
+  z.object({ type: z.literal("stream:stopped"), messageId: z.string().uuid() }),
+  z.object({ type: z.literal("stream:shared"), messageId: z.string().uuid() }),
 ]);
 export type PeerEvent = z.infer<typeof PeerEventSchema>;
 
@@ -1485,7 +1529,11 @@ export const routes = {
   peerClip: (id: string) => `${API_PREFIX}/peer/clips/${id}`,
   /** GET, signed by a paired device (and optionally Range) → the bytes of a file in the chat with it. */
   peerFile: (id: string) => `${API_PREFIX}/peer/files/${id}`,
-  /** GET, signed: pieces [from, to] of a streamed file, sealed for the paired device asking (phones; laptops later). */
+  /**
+   * GET, signed: pieces [from, to] (64 KB each, the last perhaps shorter) of a streamed file, sealed for the paired
+   * device asking: an 8-byte random start, then each piece with the IV start‖its number and the label
+   * "landrop-stream:<message id>:<number>:<1 if the file's last, else 0>". 410 once its sender stopped sharing it.
+   */
   peerStream: (id: string, from: string, to: string) => `${API_PREFIX}/peer/streams/${id}/${from}/${to}`,
   /** This laptop's own profile photo, for the LANDrops that hear it. */
   peerAvatar: `${API_PREFIX}/peer/avatar`,
@@ -1566,4 +1614,8 @@ export const routes = {
   streamData: (requestId: string) => `${API_PREFIX}/streams/${requestId}`,
   /** POST from the sender's tab, which holds the file again → 204: an offline streamed file is live again. */
   rehost: (id: string) => `${API_PREFIX}/messages/${id}/rehost`,
+  /** POST (this computer's window only) → 204: save a copy of a file streamed to this computer, read whole from its sender. */
+  streamKeep: (id: string) => `${API_PREFIX}/messages/${id}/stream/keep`,
+  /** POST StreamShareRequest (this computer's window only) → 204: stop sharing one of this computer's own streamed files, or share it again. */
+  streamShare: (id: string) => `${API_PREFIX}/messages/${id}/stream/share`,
 } as const;
