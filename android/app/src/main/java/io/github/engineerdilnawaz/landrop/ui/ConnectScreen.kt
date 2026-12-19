@@ -286,21 +286,20 @@ private fun codePicture(context: android.content.Context, url: String, name: Str
         canvas.drawRoundRect(RectF(x(ec + 0.5f), x(er + 0.5f), x(ec + 6.5f), x(er + 6.5f)), 1.8f * cell, 1.8f * cell, ring)
         canvas.drawRoundRect(RectF(x(ec + 2f), x(er + 2f), x(ec + 5f), x(er + 5f)), 0.9f * cell, 0.9f * cell, tint)
     }
-    // LANDrop's mark in the middle, as on screen.
+    // AirVite's mark in the middle, as on screen.
     val side = (hole - 1) * cell
     val origin = x(start + 0.5f)
     canvas.drawRoundRect(RectF(origin, origin, origin + side, origin + side), side / 4, side / 4, tint)
     canvas.save()
     canvas.translate(origin, origin)
     canvas.scale(side / 24, side / 24)
-    for ((d, alpha) in markArcs) {
-        val arc = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-            color = android.graphics.Color.WHITE; this.alpha = (alpha * 255).toInt()
-            style = android.graphics.Paint.Style.STROKE; strokeWidth = 1.6f; strokeCap = android.graphics.Paint.Cap.ROUND
+    for ((d, width) in markStrokes) {
+        val line = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            color = android.graphics.Color.WHITE; style = android.graphics.Paint.Style.STROKE; strokeWidth = width
+            strokeCap = android.graphics.Paint.Cap.ROUND; strokeJoin = android.graphics.Paint.Join.ROUND
         }
-        canvas.drawPath(PathParser().parsePathString(d).toPath().asAndroidPath(), arc)
+        canvas.drawPath(PathParser().parsePathString(d).toPath().asAndroidPath(), line)
     }
-    canvas.drawPath(PathParser().parsePathString(MARK_DROP).toPath().asAndroidPath(), android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { color = android.graphics.Color.WHITE })
     canvas.restore()
     // The name under the code, cut short to fit.
     val words = android.text.TextPaint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
@@ -703,16 +702,19 @@ private fun CameraScanner(lift: Float, paused: Boolean, onCode: (String, Bitmap?
     }
 }
 
-/** The SVG paths of LANDrop's mark (two arcs and a drop), on a 24-unit square, the same as the laptops' code. */
-private val markArcs = listOf("M4.3 8.2a9.6 9.6 0 0 1 15.4 0" to 0.55f, "M6.4 10.6a6.8 6.8 0 0 1 11.2 0" to 0.8f)
-private const val MARK_DROP = "M12 8.6S8.9 13 8.9 14.9a3.1 3.1 0 0 0 6.2 0C15.1 13 12 8.6 12 8.6Z"
+/** The SVG paths of AirVite's mark (the A, the V and the A's Wi-Fi arc) and their stroke widths, on a 24-unit square. */
+private val markStrokes = listOf(
+    "M4.5 17.4L8.5 6.6L12.5 17.4" to 2.1f,
+    "M11.5 6.6L15.5 17.4L19.5 6.6" to 2.1f,
+    "M6.4 13.9Q8.5 12 10.6 13.9" to 1.4f,
+)
 
 /** How the laptops' code dots pop in: past full size a touch, then settling. */
 private val DotIn = CubicBezierEasing(0.34f, 1.56f, 0.64f, 1f)
 
 /**
  * The join code the way the laptops draw it: round near-black dots that ripple in from the centre, rounded corner eyes
- * and LANDrop's mark in the middle in the accent. Error correction H leaves room for the mark, which covers far less
+ * and AirVite's mark in the middle in the accent. Error correction H leaves room for the mark, which covers far less
  * than the 30% it can recover. With animations off, it's simply there.
  */
 @Composable
@@ -739,8 +741,7 @@ private fun QrCode(text: String, modifier: Modifier) {
     val total = (dots.maxOfOrNull { it.third } ?: 0) + 360
     val clock = remember(text) { Animatable(0f) }
     LaunchedEffect(text) { clock.animateTo(total.toFloat(), tween(total, easing = LinearEasing)) }
-    val arcs = remember { markArcs.map { (d, alpha) -> PathParser().parsePathString(d).toPath() to alpha } }
-    val drop = remember { PathParser().parsePathString(MARK_DROP).toPath() }
+    val mark = remember { markStrokes.map { (d, width) -> PathParser().parsePathString(d).toPath() to width } }
 
     Canvas(modifier) {
         // The code plus two modules of white all round, as the laptops' viewBox has.
@@ -761,8 +762,7 @@ private fun QrCode(text: String, modifier: Modifier) {
         val origin = at(start + 0.5f, start + 0.5f)
         drawRoundRect(accent, origin, Size(side, side), CornerRadius(side / 4))
         withTransform({ translate(origin.x, origin.y); scale(side / 24, side / 24, Offset.Zero) }) {
-            for ((path, alpha) in arcs) drawPath(path, Color.White.copy(alpha = alpha), style = Stroke(1.6f, cap = StrokeCap.Round))
-            drawPath(drop, Color.White)
+            for ((path, width) in mark) drawPath(path, Color.White, style = Stroke(width, cap = StrokeCap.Round, join = StrokeJoin.Round))
         }
     }
 }
