@@ -338,5 +338,9 @@ object Seed {
         db.execSQL("DELETE FROM outbox WHERE device_id LIKE '$MARK%'")
         db.execSQL("DELETE FROM devices WHERE id LIKE '$MARK%'")
         store.filesDir.listFiles { f -> f.name.startsWith(MARK) }?.forEach { it.delete() }
+        // Copies of test files opened or peeked at, and what came out of a zip: kept by name, so a changed test file
+        // would otherwise open as its old copy. It's only cache; anything real is fetched again when next opened.
+        store.cacheDir.listFiles { f -> f.name.startsWith("open-") || f.name.startsWith("zip-") }?.forEach { it.delete() }
+        java.io.File(store.cacheDir, "peek").listFiles { f -> f.name.startsWith(MARK) }?.forEach { it.delete() }
     }
 }

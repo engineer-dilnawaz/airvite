@@ -112,6 +112,7 @@ data class ChatEvent(val kind: String, val at: Long, val count: Int? = null)
 class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 17), PeerStore {
     /** Where the chats' files are kept, one per message, named by its id: Documents/LANDrop/Files (see [Backup]). */
     val filesDir = Backup.filesDir(context)
+    val cacheDir: java.io.File = context.cacheDir
     private val oldFiles = java.io.File(context.filesDir, "chat-files")
     /** A message's file, found where it was kept before while those are still moving over. */
     fun file(messageId: String) = java.io.File(filesDir, messageId).let { now ->
