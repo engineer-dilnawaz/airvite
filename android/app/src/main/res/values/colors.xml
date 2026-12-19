@@ -3,4 +3,7 @@
     <color name="panel">#FBFCFC</color>
     <color name="accent_fill">#04855D</color>
     <color name="app_badge">#1E293B</color>
+    <!-- The small letters of the opening's name (intro_*.xml), readable on the panel. -->
+    <color name="intro_ink_green">#047857</color>
+    <color name="intro_ink_purple">#5B21B6</color>
 </resources>

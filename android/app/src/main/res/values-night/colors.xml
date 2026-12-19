@@ -2,4 +2,7 @@
 <resources>
     <color name="panel">#141B20</color>
     <color name="accent_fill">#04855D</color>
+    <!-- The small letters of the opening's name (intro_*.xml), readable on the panel. -->
+    <color name="intro_ink_green">#34D399</color>
+    <color name="intro_ink_purple">#A78BFA</color>
 </resources>

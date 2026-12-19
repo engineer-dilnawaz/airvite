@@ -16,6 +16,7 @@ import androidx.core.content.IntentCompat
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import io.github.engineerdilnawaz.landrop.core.Bluetooth
 import io.github.engineerdilnawaz.landrop.ui.App
+import io.github.engineerdilnawaz.landrop.ui.Intro
 import io.github.engineerdilnawaz.landrop.ui.LanDropTheme
 import io.github.engineerdilnawaz.landrop.ui.Shared
 import io.github.engineerdilnawaz.landrop.ui.Look
@@ -27,7 +28,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
 
-/** The one screen: the splash with LANDrop's mark, then the app. */
+/** The one screen: the opening (Intro), then the app. */
 class MainActivity : ComponentActivity() {
     /** Where a notification asked to go ("chat/<id>", "devices"). */
     private val route = mutableStateOf<String?>(null)
@@ -64,12 +65,8 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        // On the way out the mark grows a touch and fades with the splash, over the app already drawn behind it.
-        installSplashScreen().setOnExitAnimationListener { splash ->
-            val icon = splash.iconView
-            icon.animate().scaleX(1.15f).scaleY(1.15f).alpha(0f).setDuration(260).start()
-            splash.view.animate().alpha(0f).setDuration(260).withEndAction { splash.remove() }.start()
-        }
+        // Android's splash is only the background: the opening (Intro) is drawn on the same colour, so it goes at once.
+        installSplashScreen().setOnExitAnimationListener { it.remove() }
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         route.value = intent.getStringExtra(ROUTE)
@@ -81,6 +78,10 @@ class MainActivity : ComponentActivity() {
         if (app().node.store.switch(Floating.SETTING, false)) Floating.show(this)
         askNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
         val app = application as LanDropApp
+        // The opening plays when the app starts fresh; not when coming back to it, nor when opened to go somewhere
+        // (a notification, something shared to it).
+        val intro = mutableStateOf(savedInstanceState == null && route.value == null && shared.value == null)
+        val purple = AppIcon.current(this) == AppIcon.PURPLE
         setContent {
             // The look is read off the main thread, again whenever a setting changes.
             val version by app.node.store.changes.collectAsState()
@@ -88,7 +89,12 @@ class MainActivity : ComponentActivity() {
                 value = withContext(Dispatchers.IO) { app.node.store.look() }
                 splashFollows(value.theme)
             }
-            LanDropTheme(look) { App(app, route, shared) }
+            LanDropTheme(look) {
+                androidx.compose.foundation.layout.Box {
+                    App(app, route, shared)
+                    if (intro.value) Intro(purple) { intro.value = false }
+                }
+            }
         }
     }
 
