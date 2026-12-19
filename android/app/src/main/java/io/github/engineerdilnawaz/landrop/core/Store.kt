@@ -648,8 +648,11 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 17
     }
 
     /** An edit taken to from the pill; made again later, it counts as new. The newest 500 are kept. */
-    fun markEditSeen(id: String, editedAt: Long) {
-        val next = (seenEdits() - id + (id to editedAt)).entries.toList().takeLast(500).associate { it.key to it.value }
+    fun markEditSeen(id: String, editedAt: Long) = markEditsSeen(listOf(id to editedAt))
+
+    /** Every edit at once, as when the pill is closed. */
+    fun markEditsSeen(edits: List<Pair<String, Long>>) {
+        val next = (seenEdits() - edits.map { it.first }.toSet() + edits).entries.toList().takeLast(500).associate { it.key to it.value }
         put("seen_edits", wire.encodeToString(next))
         changed()
     }

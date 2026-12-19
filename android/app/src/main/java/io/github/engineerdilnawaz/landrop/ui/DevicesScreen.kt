@@ -119,9 +119,12 @@ fun DevicesScreen(node: Node, incoming: List<PairView>, go: Go, modifier: Modifi
     val heard by node.peers.here.collectAsStateWithLifecycle()
     val offline by node.peers.offline.collectAsStateWithLifecycle()
     // One removed from the list is left out until the two pair again; meanwhile it can show under Nearby to pair with.
-    val paired = query(node, emptyList()) { node.store.paired() }.filterNot { it.removed }
-    val pairedIds = paired.map { it.id }.toSet()
-    val nearby = heard.values.filter { it.id !in pairedIds }.sortedBy { it.name.lowercase() }
+    var search by rememberSaveable { mutableStateOf("") }
+    val q = search.trim()
+    val all = query(node, emptyList()) { node.store.paired() }.filterNot { it.removed }
+    val pairedIds = all.map { it.id }.toSet()
+    val paired = all.filter { nameMatches(it.name, q) }
+    val nearby = heard.values.filter { it.id !in pairedIds && nameMatches(it.name, q) }.sortedBy { it.name.lowercase() }
     val here = paired.filter { heard.containsKey(it.id) }.sortedBy { it.name.lowercase() }
     val gone = paired.filter { !heard.containsKey(it.id) }.sortedByDescending { it.lastSeen ?: 0L }
     // Not seen for days: folded away at the foot, so the ones in use stay in view.
@@ -131,7 +134,7 @@ fun DevicesScreen(node: Node, incoming: List<PairView>, go: Go, modifier: Modifi
     var showOld by rememberSaveable { mutableStateOf(false) }
     var removing by remember { mutableStateOf<io.github.engineerdilnawaz.landrop.core.PairedDevice?>(null) }
     // People using LANDrop in a browser on a paired laptop, by laptop: chatted with through it. Online only while it's here.
-    val guests = query(node, emptyList(), heard.keys) { node.paired.guests() }.groupBy { it.laptop.id }
+    val guests = query(node, emptyList(), heard.keys) { node.paired.guests() }.filter { nameMatches(it.name, q) }.groupBy { it.laptop.id }
     var joining by remember { mutableStateOf(false) }
     var tab by rememberSaveable { mutableStateOf("paired") }
 
@@ -153,6 +156,7 @@ fun DevicesScreen(node: Node, incoming: List<PairView>, go: Go, modifier: Modifi
         }
         // The tabs stay put, as on Clipboard; the list scrolls under them.
         HidingBarList(Modifier.weight(1f), sticky = true, bar = {
+            SearchField(search, { search = it }, "Search devices", Modifier.padding(horizontal = 16.dp).padding(bottom = 8.dp))
             Tabs(
                 listOf(TabItem("paired", "On LANDrop", paired.size, Ico.Devices), TabItem("nearby", "Nearby", nearby.size.takeIf { it > 0 }, Ico.Wifi)),
                 tab, Modifier.padding(start = 8.dp, end = 8.dp, bottom = 4.dp),
@@ -194,16 +198,19 @@ fun DevicesScreen(node: Node, incoming: List<PairView>, go: Go, modifier: Modifi
                 items(incoming, key = { it.requestId }) { IncomingCard(node, it) }
                 item(key = "bluetooth") { BluetoothCard(node) }
                 if (tab == "paired") {
-                    if (paired.isEmpty()) item {
+                    if (q.isNotEmpty() && paired.isEmpty() && guests.isEmpty()) item {
+                        EmptyState(EmptyKind.Search, "No devices found", "Nothing matches “$q”. Try a different name.")
+                    } else if (paired.isEmpty()) item {
                         EmptyState(EmptyKind.Devices, "No paired devices yet", "Connect with a laptop or phone nearby. It stays here, ready to chat, even when it’s away.", "Find nearby") { tab = "nearby" }
                     }
                     for ((title, group) in listOf("Online" to here, "Offline" to away, "Not seen lately" to old)) {
                         if (group.isEmpty()) continue
                         val folded = group === old
                         item(key = title) {
-                            if (folded) FoldLabel(title, group.size, showOld) { showOld = !showOld } else GroupLabel(title, group.size)
+                            if (folded && q.isEmpty()) FoldLabel(title, group.size, showOld) { showOld = !showOld } else GroupLabel(title, group.size)
                         }
-                        if (folded && !showOld) continue
+                        // A search opens the fold, so what it found is in view.
+                        if (folded && !showOld && q.isEmpty()) continue
                         itemsIndexed(group, key = { _, d -> "p" + d.id }) { i, d ->
                             val online = heard.containsKey(d.id)
                             DeviceRow(
@@ -234,7 +241,8 @@ fun DevicesScreen(node: Node, incoming: List<PairView>, go: Go, modifier: Modifi
                     }
                 } else {
                     item(key = "me") { ThisPhone(node) { go.editProfile() } }
-                    if (nearby.isEmpty()) item(key = "looking") { Looking() }
+                    if (nearby.isEmpty() && q.isNotEmpty()) item(key = "none") { EmptyState(EmptyKind.Search, "No devices found", "Nothing nearby matches “$q”.") }
+                    else if (nearby.isEmpty()) item(key = "looking") { Looking() }
                     else {
                         item(key = "wifi") { GroupLabel("On this Wi-Fi", nearby.size) }
                         itemsIndexed(nearby, key = { _, n -> "n" + n.id }) { i, seen ->

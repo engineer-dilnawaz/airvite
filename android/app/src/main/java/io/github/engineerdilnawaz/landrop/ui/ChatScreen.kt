@@ -1031,12 +1031,16 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
                 enter = fadeIn(tween(200)) + scaleIn(tween(200), initialScale = 0.9f), exit = fadeOut(tween(160)) + scaleOut(tween(160), targetScale = 0.9f),
             ) {
                 Row(
-                    Modifier.clip(Pill).background(colors.bubbleOut).clickable { nextEdit() }.padding(horizontal = 16.dp, vertical = 9.dp),
+                    Modifier.clip(Pill).background(colors.bubbleOut).clickable { nextEdit() }.padding(start = 16.dp, end = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Icon(Ico.Edit, null, Modifier.size(16.dp), tint = Color.White)
                     Spacer(Modifier.width(6.dp))
                     Text(if (unseenEdits.size == 1) "1 message edited" else "${unseenEdits.size} messages edited", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    // Closing it counts every edit as looked at, so it's back only when something's edited again.
+                    IconButton(onClick = { val all = unseenEdits; scope.launch(Dispatchers.IO) { node.store.markEditsSeen(all) } }, Modifier.size(36.dp)) {
+                        Icon(Ico.Close, "Dismiss", Modifier.size(16.dp), tint = Color.White)
+                    }
                 }
             }
 

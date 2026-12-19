@@ -83,6 +83,12 @@ private enum class ChatFilter(val label: String) { All("All"), Unread("Unread"),
 private const val MAX_PINS = 2
 
 /** Every paired chat, pinned first then newest; search and filters on top, requests to pair above them all. */
+/** A name found by its letters and digits alone, so "wifi" finds the Wi-Fi Lounge. */
+internal fun nameMatches(name: String, q: String): Boolean {
+    val bare = q.filter { it.isLetterOrDigit() }.lowercase()
+    return name.lowercase().contains(q.lowercase()) || (bare.isNotEmpty() && name.filter { it.isLetterOrDigit() }.lowercase().contains(bare))
+}
+
 @Composable
 fun ChatsScreen(node: Node, incoming: List<PairView>, go: Go, modifier: Modifier) {
     val rows = query(node, null as List<ChatRow>?) {
@@ -133,7 +139,7 @@ fun ChatsScreen(node: Node, incoming: List<PairView>, go: Go, modifier: Modifier
         .mapNotNull { row ->
             val hit = found[row.chatId]
             when {
-                q.isEmpty() || row.name.lowercase().contains(q) -> row
+                q.isEmpty() || nameMatches(row.name, q) -> row
                 hit != null -> row.copy(last = hit)
                 else -> null
             }
