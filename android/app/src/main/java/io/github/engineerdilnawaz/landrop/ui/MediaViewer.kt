@@ -168,13 +168,39 @@ fun MediaViewer(
     val drag = remember { Animatable(0f) }
     // A video's details under it, scrolled up into view: how far, in px, up to their height (dims: each video's own
     // size, once the player knows it).
-    val reveal = remember { Animatable(0f) }
     var infoHeight by remember { androidx.compose.runtime.mutableIntStateOf(0) }
+    // Set straight from the finger, so every move lands in order; let go, one animation settles it (a new touch stops it).
+    var reveal by remember { mutableFloatStateOf(0f) }
+    var settling by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    // A finger on it or settling: the video's controls stay hidden until it's still.
+    var moving by remember { mutableStateOf(false) }
+    fun settle(to: Float) {
+        settling?.cancel()
+        settling = scope.launch {
+            moving = true
+            androidx.compose.animation.core.animate(reveal, to, animationSpec = spring(0.85f, 400f)) { v, _ -> reveal = v }
+            // Only once it's landed: stopped by a new touch, that touch is moving it now.
+            moving = false
+        }
+    }
+    // Where a scroll started: let go, it carries on the way it went (a small nudge goes back to the nearest).
+    var from by remember { mutableFloatStateOf(0f) }
+    fun release() {
+        val moved = reveal - from
+        val open = when { moved > 40f -> true; moved < -40f -> false; else -> reveal > infoHeight / 2f }
+        settle(if (open) infoHeight.toFloat() else 0f)
+    }
+    fun follow(dy: Float) {
+        if (!moving || settling?.isActive == true) from = reveal
+        settling?.cancel()
+        moving = true
+        reveal = (reveal - dy).coerceIn(0f, infoHeight.toFloat())
+    }
     val dims = remember { androidx.compose.runtime.mutableStateMapOf<String, Pair<Int, Int>>() }
-    BackHandler(enabled = reveal.value > 0f) { scope.launch { reveal.animateTo(0f, spring(0.85f, 400f)) } }
+    BackHandler(enabled = reveal > 0f) { settle(0f) }
     val fade = (1f - abs(drag.value) / 900f).coerceIn(0f, 1f)
     val current = items.getOrNull(pager.currentPage)
-    LaunchedEffect(pager.currentPage) { reveal.snapTo(0f) }
+    LaunchedEffect(pager.currentPage) { settling?.cancel(); reveal = 0f; moving = false }
     // The one on screen is never removed to make room under Keep at most (a kept file is named by its message's id).
     val openId = current?.uri?.takeIf { it.startsWith("file:") }?.let { android.net.Uri.parse(it).lastPathSegment }
     DisposableEffect(openId) {
@@ -228,7 +254,7 @@ fun MediaViewer(
             HorizontalPager(
                 pager,
                 Modifier.fillMaxSize().layout { m, c ->
-                    val h = (c.maxHeight - reveal.value.roundToInt()).coerceAtLeast(0)
+                    val h = (c.maxHeight - reveal.roundToInt()).coerceAtLeast(0)
                     val p = m.measure(c.copy(minHeight = h, maxHeight = h))
                     layout(c.maxWidth, c.maxHeight) { p.place(0, 0) }
                 },
@@ -247,24 +273,22 @@ fun MediaViewer(
                                 onDragStart = { scrolling = null },
                                 onDragEnd = {
                                     scope.launch {
-                                        if (scrolling == true) reveal.animateTo(if (reveal.value > infoHeight / 3f) infoHeight.toFloat() else 0f, spring(0.85f, 400f))
+                                        if (scrolling == true) release()
                                         else if (abs(drag.value) > 260f) onDismiss() else drag.animateTo(0f, spring(0.8f))
                                     }
                                 },
-                                onDragCancel = { scope.launch { drag.animateTo(0f); reveal.animateTo(0f) } },
+                                onDragCancel = { settle(0f); scope.launch { drag.animateTo(0f) } },
                             ) { _, dy ->
-                                val up = scrolling ?: (video && (dy < 0 || reveal.value > 0f)).also { scrolling = it }
-                                scope.launch {
-                                    if (up) reveal.snapTo((reveal.value - dy).coerceIn(0f, infoHeight.toFloat())) else drag.snapTo(drag.value + dy)
-                                }
+                                val up = scrolling ?: (video && (dy < 0 || reveal > 0f)).also { scrolling = it }
+                                if (up) follow(dy) else scope.launch { drag.snapTo(drag.value + dy) }
                             }
                         }
                         .graphicsLayer { translationY = drag.value; val s = 1f - abs(drag.value) / 3000f; scaleX = s; scaleY = s },
                     contentAlignment = Alignment.Center,
                 ) {
                     if (item.video != null) VideoPlayer(
-                        item, page == pager.currentPage, bare, edge = (bare || items.size <= 1) && reveal.value == 0f, autoplay = opening && page == first,
-                        quiet = reveal.value > 0f, onDims = { w, h -> dims[item.key] = w to h },
+                        item, page == pager.currentPage, bare, edge = (bare || items.size <= 1) && reveal == 0f, autoplay = opening && page == first,
+                        quiet = reveal > 0f, moving = moving, onDims = { w, h -> dims[item.key] = w to h },
                         onFullScreen = if (landscape) null else ({ fullScreen = !fullScreen }),
                     )
                     else ZoomablePhoto(item, page == pager.currentPage, onZoom = { zoomed = it }) { fullScreen = !fullScreen }
@@ -277,16 +301,17 @@ fun MediaViewer(
                     val p = m.measure(c.copy(minHeight = 0, maxHeight = androidx.compose.ui.unit.Constraints.Infinity))
                     // As far as its own height, leaving the video at least half the room.
                     infoHeight = minOf(p.height, c.maxHeight / 2)
-                    layout(c.maxWidth, c.maxHeight) { p.place(0, c.maxHeight - reveal.value.roundToInt()) }
+                    layout(c.maxWidth, c.maxHeight) { p.place(0, c.maxHeight - reveal.roundToInt()) }
                 }.pointerInput(Unit) {
                     detectVerticalDragGestures(
-                        onDragEnd = { scope.launch { reveal.animateTo(if (reveal.value > infoHeight * 2 / 3f) infoHeight.toFloat() else 0f, spring(0.85f, 400f)) } },
-                    ) { _, dy -> scope.launch { reveal.snapTo((reveal.value - dy).coerceIn(0f, infoHeight.toFloat())) } }
+                        onDragEnd = { release() },
+                        onDragCancel = { release() },
+                    ) { _, dy -> follow(dy) }
                 },
             )
         }
         // Every photo and video, small: the current one full and a little bigger, kept in the middle; a tap goes to it.
-        if (items.size > 1) AnimatedVisibility(!bare && drag.value == 0f && reveal.value == 0f) {
+        if (items.size > 1) AnimatedVisibility(!bare && drag.value == 0f && reveal == 0f) {
             val strip = rememberLazyListState()
             val density = LocalDensity.current
             BoxWithConstraints(Modifier.fillMaxWidth().navigationBarsPadding()) {
@@ -435,6 +460,8 @@ private fun VideoPlayer(
     autoplay: Boolean = false,
     /** Its details are scrolled up under it: its controls stay, but not Full screen. */
     quiet: Boolean = false,
+    /** Scrolling to or from its details: no controls until it's still. */
+    moving: Boolean = false,
     /** Its width and height once the player knows them, for its details. */
     onDims: (Int, Int) -> Unit = { _, _ -> },
     /** Null while turned sideways, which is full screen already. */
@@ -654,14 +681,14 @@ private fun VideoPlayer(
         if (stalled) Box(Modifier.size(64.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.45f)), contentAlignment = Alignment.Center) {
             androidx.compose.material3.CircularProgressIndicator(Modifier.size(32.dp), color = Color.White, strokeWidth = 3.dp)
         }
-        val big by animateFloatAsState(if (shown && !stalled) 1f else 0f, tween(200), label = "play")
+        val big by animateFloatAsState(if (shown && !stalled && !moving) 1f else 0f, tween(200), label = "play")
         if (big > 0.01f) {
             Box(
                 Modifier.graphicsLayer { alpha = big }.size(64.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.45f)).clickable { toggle() },
                 contentAlignment = Alignment.Center,
             ) { Icon(if (playing) Ico.PauseBold else Ico.PlayBold, if (playing) "Pause" else "Play", Modifier.size(32.dp), tint = Color.White) }
         }
-        AnimatedVisibility(shown, Modifier.align(Alignment.BottomCenter), enter = fadeIn(tween(200)), exit = fadeOut(tween(200))) {
+        AnimatedVisibility(shown && !moving, Modifier.align(Alignment.BottomCenter), enter = fadeIn(tween(200)), exit = fadeOut(tween(200))) {
             Column(
                 Modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.75f))))
                     .then(if (edge) Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom)) else Modifier)
