@@ -69,6 +69,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
@@ -93,6 +94,8 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.snapshotFlow
@@ -467,6 +470,9 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
     var info by remember { mutableStateOf<Message?>(null) }
     /** Your own Lounge file, asked to be removed for everyone: confirmed in a sheet first. */
     var unsharing by remember { mutableStateOf<String?>(null) }
+    /** How far past the newest message the list is pulled up, for a voice note; and each time it's held long enough. */
+    var pulled by remember { mutableFloatStateOf(0f) }
+    var pullStarts by remember { mutableIntStateOf(0) }
     /** Your own file others play or fetch from this phone: streamed in a chat, offered in the Lounge. Null if it isn't. */
     fun ownShared(id: String) = stored.firstOrNull { it.id == id }?.takeIf { it.senderId == "self" && !it.deleted }?.attachment
         ?.takeIf { !it.removed && if (lounge) it.holder == null else it.live }
@@ -979,11 +985,45 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
                 SheetItem("All Wi-Fis", if (netFilter == null) Ico.Tick else null, hint = "Every Wi-Fi this phone has been in the Lounge on") { pick(LOUNGE_ALL_NETWORKS) }
             }
 
-            Box(Modifier.weight(1f).fillMaxWidth()) {
+            // At the newest message, pulled on past it and held: a voice note starts recording, hands-free.
+            val canPullVoice = !unpaired && !leftGroup && editing == null && picked.isEmpty()
+            val pullRoom = with(LocalDensity.current) { PULL_VOICE_DP.dp.toPx() }
+            val pullVoice = remember(pullRoom) {
+                object : androidx.compose.ui.input.nestedscroll.NestedScrollConnection {
+                    override fun onPostScroll(consumed: androidx.compose.ui.geometry.Offset, available: androidx.compose.ui.geometry.Offset, source: androidx.compose.ui.input.nestedscroll.NestedScrollSource): androidx.compose.ui.geometry.Offset {
+                        if (!canPullVoice || source != androidx.compose.ui.input.nestedscroll.NestedScrollSource.UserInput || list.canScrollBackward) return androidx.compose.ui.geometry.Offset.Zero
+                        // The finger going up past the newest message (the list runs bottom up) pulls; going back down lets go.
+                        if (available.y < 0f || pulled > 0f) {
+                            pulled = (pulled - available.y).coerceIn(0f, pullRoom * 1.15f)
+                            return androidx.compose.ui.geometry.Offset(0f, available.y)
+                        }
+                        return androidx.compose.ui.geometry.Offset.Zero
+                    }
+                    override fun onPreScroll(available: androidx.compose.ui.geometry.Offset, source: androidx.compose.ui.input.nestedscroll.NestedScrollSource): androidx.compose.ui.geometry.Offset {
+                        // Pulling back down first unwinds the pull, before the list moves.
+                        if (pulled > 0f && available.y > 0f && source == androidx.compose.ui.input.nestedscroll.NestedScrollSource.UserInput) {
+                            val take = minOf(available.y, pulled); pulled -= take
+                            return androidx.compose.ui.geometry.Offset(0f, take)
+                        }
+                        return androidx.compose.ui.geometry.Offset.Zero
+                    }
+                    override suspend fun onPreFling(available: androidx.compose.ui.unit.Velocity): androidx.compose.ui.unit.Velocity {
+                        // Let go: it's off, unless it already started.
+                        pulled = 0f
+                        return androidx.compose.ui.unit.Velocity.Zero
+                    }
+                }
+            }
+            // Followed at once while pulled; eased back down once let go.
+            val rise by androidx.compose.animation.core.animateFloatAsState(
+                pulled, if (pulled > 0f) androidx.compose.animation.core.snap() else androidx.compose.animation.core.spring(0.75f, 400f), label = "pull",
+            )
+            Box(Modifier.weight(1f).fillMaxWidth().clipToBounds().nestedScroll(pullVoice)) {
             LazyColumn(
                 // A tap on the wallpaper between messages puts the keyboard away; taps on messages are theirs.
                 // Any touch on the messages (a tap, a hold, a swipe, a scroll) puts the keyboard away first.
-                Modifier.fillMaxSize().pointerInput(Unit) {
+                // Pulled for a voice note: the messages rise with the finger, leaving room under them for the hint.
+                Modifier.fillMaxSize().graphicsLayer { translationY = -rise }.pointerInput(Unit) {
                     awaitEachGesture { awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial); calm() }
                 },
                 state = list,
@@ -1063,9 +1103,31 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
                 enter = fadeIn(tween(150)), exit = fadeOut(tween(300)),
             ) { floatingDay?.let { DayChip(it, top = 8.dp) } }
 
+            // Pulled past the newest message: an arrow stretches up with the pull, and once it's all the way, held a
+            // moment, a voice note starts. Let go before then and it's gone.
+            val stretch = (rise / pullRoom).coerceIn(0f, 1f)
+            val armed = stretch >= 1f
+            val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
+            val held = remember { androidx.compose.animation.core.Animatable(0f) }
+            LaunchedEffect(armed) {
+                if (!armed) { held.snapTo(0f); return@LaunchedEffect }
+                haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
+                held.animateTo(1f, tween(PULL_VOICE_HOLD_MS, easing = androidx.compose.animation.core.LinearEasing))
+                pulled = 0f
+                pullStarts++
+            }
+            // In the room the risen messages leave, between them and the composer.
+            if (rise > 1f) PullVoiceHint(
+                stretch, held.value,
+                Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                    .padding(bottom = 8.dp + with(LocalDensity.current) { footer.toDp() })
+                    .height(with(LocalDensity.current) { rise.toDp() }),
+            )
+
             // Bottom centre, over the messages, until every edit here has been looked at.
             androidx.compose.animation.AnimatedVisibility(
-                unseenEdits.isNotEmpty() && picked.isEmpty(),
+                // Out of the way while the list is pulled for a voice note.
+                unseenEdits.isNotEmpty() && picked.isEmpty() && pulled <= 0f,
                 Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp + with(LocalDensity.current) { footer.toDp() }),
                 enter = fadeIn(tween(200)) + scaleIn(tween(200), initialScale = 0.9f), exit = fadeOut(tween(160)) + scaleOut(tween(160), targetScale = 0.9f),
             ) {
@@ -1128,6 +1190,14 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
                     replyTo = null
                 }
                 val voice = rememberVoice(chatId, sendVoice)
+                // Pulled past the newest message and held: recording, hands-free, as a tap on the mic does.
+                LaunchedEffect(pullStarts) {
+                    if (pullStarts == 0 || voice.phase != VoicePhase.Idle) return@LaunchedEffect
+                    if (androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED)
+                        return@LaunchedEffect toaster.show("Tap the mic once to let LANDrop use it", alert = true)
+                    calm()
+                    if (voice.start()) voice.lock() else toaster.show("Couldn't start recording", alert = true)
+                }
                 Composer(
                     voice = voice.takeIf { editing == null },
                     // A voice note you were recording when you left: kept, to send or throw away.
@@ -2057,5 +2127,37 @@ private fun androidx.compose.foundation.layout.RowScope.VoiceDraftBar(draft: Voi
     )
     Box(Modifier.size(44.dp).clip(CircleShape).background(colors.accentFill).clickable { playing = false; onDone(true) }, contentAlignment = Alignment.Center) {
         Icon(Ico.SendBold, "Send voice note", Modifier.size(20.dp).offset(x = 1.dp), tint = Color.White)
+    }
+}
+
+/** How far past the newest message the list is pulled for a voice note, and how long it's then held. */
+private const val PULL_VOICE_DP = 190
+private const val PULL_VOICE_HOLD_MS = 650
+
+/**
+ * The pull for a voice note, in the room under the risen messages: the words at the foot, a mic above them, and an
+ * arrow's shaft between that grows as the pull does. Once it's all the way, a ring fills round the mic while it's held.
+ */
+@Composable
+private fun PullVoiceHint(stretch: Float, held: Float, modifier: Modifier) {
+    val ink = colors.foreground
+    Column(modifier.clipToBounds(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Bottom) {
+        Box(Modifier.size(52.dp).graphicsLayer { alpha = stretch }, contentAlignment = Alignment.Center) {
+            Box(Modifier.size(46.dp).clip(CircleShape).background(if (held > 0f) colors.accentFill else colors.bar), contentAlignment = Alignment.Center) {
+                Icon(Ico.Mic, null, Modifier.size(22.dp), tint = if (held > 0f) Color.White else ink)
+            }
+            if (held > 0f) androidx.compose.material3.CircularProgressIndicator(
+                progress = { held }, modifier = Modifier.size(52.dp), color = colors.accent, strokeWidth = 3.dp, trackColor = Color.Transparent,
+            )
+        }
+        // The arrow: a chevron under the mic and its shaft, taking whatever room the pull has made.
+        Icon(Ico.ArrowUp, null, Modifier.size(18.dp).graphicsLayer { alpha = stretch }, tint = ink.copy(alpha = 0.6f))
+        Box(Modifier.weight(1f, fill = false).width(3.dp).fillMaxHeight().clip(Pill).background(ink.copy(alpha = 0.2f + 0.3f * stretch)))
+        Spacer(Modifier.height(8.dp))
+        Text(
+            if (stretch < 1f) "Pull up to record a voice note" else "Hold for a voice message",
+            Modifier.graphicsLayer { alpha = stretch }.clip(Pill).background(colors.bar).padding(horizontal = 14.dp, vertical = 7.dp),
+            fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = ink,
+        )
     }
 }
