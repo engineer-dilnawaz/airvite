@@ -5,6 +5,7 @@ import { Fragment, useRef, useState, type ReactNode } from "react";
 import { LONG_PRESS_MS } from "./bubble";
 import { EmptyState } from "./empty-state";
 import { GroupIconArt } from "./group-icons";
+import { DEFAULT_LOUNGE_NAME } from "./lounge";
 import {
   Avatar,
   CloseIcon,
@@ -123,7 +124,8 @@ export function ChatList({
   const unreadChats = chats.filter((c) => c.unread > 0).length;
   const shown = chats
     .filter(FILTERS.find((f) => f.id === filter)!.keep)
-    .filter((c) => !q || c.title.toLowerCase().includes(q) || c.preview?.toLowerCase().includes(q));
+    // The Lounge is found as the Wi-Fi Lounge ("wifi") even once it's been given the Wi-Fi's own name.
+    .filter((c) => !q || nameMatches(c.title, q) || (c.kind === "everyone" && nameMatches(DEFAULT_LOUNGE_NAME, q)) || c.preview?.toLowerCase().includes(q));
 
   return (
     <div className="relative flex min-h-0 flex-1 flex-col">
