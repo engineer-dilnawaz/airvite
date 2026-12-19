@@ -16,6 +16,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.Canvas
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
@@ -322,12 +326,18 @@ fun ChipAction(text: String, modifier: Modifier = Modifier, danger: Boolean = fa
 fun FilterChip(text: String, selected: Boolean, count: Int? = null, onClick: () -> Unit) {
     val seen = remember { BringIntoViewRequester() }
     val scope = rememberCoroutineScope()
+    // Picked: the accent's soft tint with its ink and a tick sliding in; otherwise a quiet field. Both inks 4.5:1 or more.
+    val fill by animateColorAsState(if (selected) colors.chipOn else colors.field, label = "chip")
+    val ink by animateColorAsState(if (selected) colors.chipOnInk else colors.muted, label = "chipInk")
     Row(
-        Modifier.bringIntoViewRequester(seen).height(32.dp).clip(Squircle(16.dp)).background(if (selected) colors.foreground else colors.field)
-            .clickable { onClick(); scope.launch { seen.bringIntoView() } }.padding(horizontal = 12.dp),
+        Modifier.bringIntoViewRequester(seen).height(34.dp).clip(CircleShape).background(fill)
+            .clickable { onClick(); scope.launch { seen.bringIntoView() } }.padding(horizontal = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(text, fontSize = 13.sp, fontWeight = FontWeight.Medium, color = if (selected) colors.panel else colors.muted)
+        AnimatedVisibility(selected, enter = expandHorizontally() + fadeIn(), exit = shrinkHorizontally() + fadeOut()) {
+            Icon(Ico.Tick, null, Modifier.padding(end = 6.dp).size(15.dp), tint = ink)
+        }
+        Text(text, fontSize = 13.5.sp, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium, color = ink)
         if (count != null && count > 0) {
             Spacer(Modifier.width(6.dp))
             CountBadge(count)
