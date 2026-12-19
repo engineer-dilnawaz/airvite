@@ -1,5 +1,11 @@
 package io.github.engineerdilnawaz.landrop.ui
 
+import androidx.compose.foundation.layout.plus
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import android.app.Activity
@@ -139,6 +145,19 @@ fun MediaViewer(
     var zoomed by remember { mutableStateOf(false) }
     var fullScreen by remember { mutableStateOf(false) }
     BackHandler(enabled = fullScreen) { fullScreen = false }
+    // Turned sideways (only a video can be, see VideoPlayer): the video alone, edge to edge, the system bars hidden
+    // until swiped in.
+    val landscape = androidx.compose.ui.platform.LocalConfiguration.current.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
+    val bare = fullScreen || landscape
+    val activity = context as? Activity
+    DisposableEffect(activity, landscape) {
+        val bars = activity?.let { WindowCompat.getInsetsController(it.window, it.window.decorView) }
+        if (landscape) bars?.run {
+            systemBarsBehavior = androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            hide(androidx.core.view.WindowInsetsCompat.Type.systemBars())
+        }
+        onDispose { if (landscape) bars?.show(androidx.core.view.WindowInsetsCompat.Type.systemBars()) }
+    }
     // Only the video it opened on plays by itself, and only until another is swiped to.
     val first = remember { pager.currentPage }
     var opening by remember { mutableStateOf(true) }
@@ -157,7 +176,7 @@ fun MediaViewer(
 
     // Every tap lands here: none falls through to the chat's header underneath and opens its info.
     Column(Modifier.fillMaxSize().background(Color.Black.copy(alpha = fade)).clickable(interactionSource = null, indication = null) {}) {
-        AnimatedVisibility(!fullScreen && drag.value == 0f) {
+        AnimatedVisibility(!bare && drag.value == 0f) {
             Row(Modifier.fillMaxWidth().statusBarsPadding().padding(start = 4.dp, end = 8.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = onDismiss) { Icon(Ico.Back, "Back", tint = Color.White) }
                 Column(Modifier.weight(1f).padding(start = 2.dp)) {
@@ -201,8 +220,8 @@ fun MediaViewer(
                 val item = items[page]
                 Box(
                     Modifier.fillMaxSize()
-                        .pointerInput(zoomed, fullScreen) {
-                            if (zoomed || fullScreen) return@pointerInput
+                        .pointerInput(zoomed, bare) {
+                            if (zoomed || bare) return@pointerInput
                             detectVerticalDragGestures(
                                 onDragEnd = { scope.launch { if (abs(drag.value) > 260f) onDismiss() else drag.animateTo(0f, spring(0.8f)) } },
                                 onDragCancel = { scope.launch { drag.animateTo(0f) } },
@@ -211,13 +230,16 @@ fun MediaViewer(
                         .graphicsLayer { translationY = drag.value; val s = 1f - abs(drag.value) / 3000f; scaleX = s; scaleY = s },
                     contentAlignment = Alignment.Center,
                 ) {
-                    if (item.video != null) VideoPlayer(item, page == pager.currentPage, fullScreen, autoplay = opening && page == first) { fullScreen = !fullScreen }
+                    if (item.video != null) VideoPlayer(
+                        item, page == pager.currentPage, bare, edge = bare || items.size <= 1, autoplay = opening && page == first,
+                        onFullScreen = if (landscape) null else ({ fullScreen = !fullScreen }),
+                    )
                     else ZoomablePhoto(item, page == pager.currentPage, onZoom = { zoomed = it }) { fullScreen = !fullScreen }
                 }
             }
         }
         // Every photo and video, small: the current one full and a little bigger, kept in the middle; a tap goes to it.
-        if (items.size > 1) AnimatedVisibility(!fullScreen && drag.value == 0f) {
+        if (items.size > 1) AnimatedVisibility(!bare && drag.value == 0f) {
             val strip = rememberLazyListState()
             val density = LocalDensity.current
             BoxWithConstraints(Modifier.fillMaxWidth().navigationBarsPadding()) {
@@ -320,8 +342,22 @@ private data class Skip(val ahead: Boolean, val seconds: Int, val at: Offset, va
  * asked at the wrong moment, and a video must never take the app down.
  */
 @Composable
-private fun VideoPlayer(item: MediaItem, current: Boolean, fullScreen: Boolean, autoplay: Boolean = false, onFullScreen: () -> Unit) {
+private fun VideoPlayer(
+    item: MediaItem, current: Boolean, fullScreen: Boolean,
+    /** Its controls are at the screen's bottom edge (nothing below them): kept clear of the system bars and cutout. */
+    edge: Boolean,
+    autoplay: Boolean = false,
+    /** Null while turned sideways, which is full screen already. */
+    onFullScreen: (() -> Unit)?,
+) {
     val context = LocalContext.current
+    // The app is upright only; the video on screen turns with the phone (unless rotation is locked), and upright again
+    // once it's swiped from or closed.
+    val activity = context as? Activity
+    DisposableEffect(activity, current) {
+        if (current) activity?.requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_FULL_USER
+        onDispose { if (current) activity?.requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT }
+    }
     // Its length in ms: the file's own once it's open, else what the message said.
     var lengthMs by remember { mutableLongStateOf((item.video ?: 0) * 1000L) }
     // The one tapped to open plays straight away.
@@ -537,7 +573,8 @@ private fun VideoPlayer(item: MediaItem, current: Boolean, fullScreen: Boolean, 
         AnimatedVisibility(shown, Modifier.align(Alignment.BottomCenter), enter = fadeIn(tween(200)), exit = fadeOut(tween(200))) {
             Column(
                 Modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.75f))))
-                    .then(if (fullScreen) Modifier.navigationBarsPadding() else Modifier).padding(start = 12.dp, end = 12.dp, top = 40.dp, bottom = 8.dp),
+                    .then(if (edge) Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom)) else Modifier)
+                    .padding(start = 12.dp, end = 12.dp, top = 40.dp, bottom = if (edge) 16.dp else 8.dp),
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     TimeLabel(clock((at * length).toInt()))
@@ -562,7 +599,7 @@ private fun VideoPlayer(item: MediaItem, current: Boolean, fullScreen: Boolean, 
                         if (muted) 0f else volume, 0f, Modifier.width(84.dp).padding(end = 6.dp),
                         onScrub = { f -> wake(); changeVolume(f) }, onSeek = { f -> changeVolume(f) },
                     )
-                    PlayerButton(if (fullScreen) Ico.Shrink else Ico.FullScreen, if (fullScreen) "Leave full screen" else "Full screen") { onFullScreen(); wake() }
+                    if (onFullScreen != null) PlayerButton(if (fullScreen) Ico.Shrink else Ico.FullScreen, if (fullScreen) "Leave full screen" else "Full screen") { onFullScreen(); wake() }
                 }
             }
         }
