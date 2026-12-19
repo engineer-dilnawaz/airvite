@@ -120,7 +120,16 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 17
 
     private val _changes = MutableStateFlow(0L)
     val changes: StateFlow<Long> = _changes
-    private fun changed() = _changes.value++
+    private fun changed() { if (!quiet) _changes.value++ }
+    @Volatile private var quiet = false
+
+    /** Many writes as one (test data): in a single transaction, said changed once, at the end. */
+    fun batch(block: () -> Unit) {
+        val db = writableDatabase
+        quiet = true
+        db.beginTransaction()
+        try { block(); db.setTransactionSuccessful() } finally { db.endTransaction(); quiet = false; changed() }
+    }
     /** Something read alongside the store changed (the phone's own name): whatever shows it reads again. */
     fun touch() = changed()
 

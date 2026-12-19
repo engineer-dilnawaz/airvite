@@ -191,4 +191,33 @@ private fun DeveloperPage(node: Node) {
             "Turning this off deletes what's on this phone; what's in GitHub stays.",
         Modifier.padding(horizontal = 24.dp, vertical = 10.dp), fontSize = 13.sp, lineHeight = 19.sp, color = colors.muted,
     )
+    // Debug builds only: a full history to try the app with, and a way to take it out again.
+    if (io.github.engineerdilnawaz.landrop.BuildConfig.DEBUG) {
+        val toaster = LocalToaster.current
+        var busy by remember { mutableStateOf(false) }
+        GroupLabel("Test data")
+        Card {
+            Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                for ((label, fill) in listOf("Fill with test data" to true, "Remove test data" to false)) Box(
+                    Modifier.weight(1f).height(46.dp).clip(Pill).background(colors.chipOn).clickable(enabled = !busy) {
+                        busy = true
+                        if (fill) toaster.show("Adding test data…")
+                        node.scope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                            val said = runCatching {
+                                if (fill) "Added %,d test messages".format(io.github.engineerdilnawaz.landrop.core.Seed.fill(node.store))
+                                else { io.github.engineerdilnawaz.landrop.core.Seed.remove(node.store); "Test data removed" }
+                            }.getOrElse { "Couldn't: ${it.message}" }
+                            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) { busy = false; toaster.show(said) }
+                        }
+                    },
+                    contentAlignment = Alignment.Center,
+                ) { Text(label, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = colors.chipOnInk.copy(alpha = if (busy) 0.5f else 1f)) }
+            }
+        }
+        Text(
+            "Adds 36 devices that aren't really here, each with a chat from one message to 2,000, ten groups of them and 800 " +
+                "Lounge messages, with replies, edits, deleted ones and unread ones. All of it comes out with Remove test data.",
+            Modifier.padding(horizontal = 24.dp, vertical = 10.dp), fontSize = 13.sp, lineHeight = 19.sp, color = colors.muted,
+        )
+    }
 }
