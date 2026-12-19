@@ -102,7 +102,9 @@ data class MediaItem(val key: String, val seed: Int, val ratio: Float, val video
     /** The message it came in: an album's item is one of its own. */
     val message: String = key,
     /** A sharp preview made here (see Previews): shown in place of the small one once it's loaded. */
-    val sharp: String? = null)
+    val sharp: String? = null,
+    /** Its size in bytes, when the message says (0: worked out from the file here, if it is). */
+    val size: Long = 0)
 
 /** Its picture until it's here: the sharp preview made here once loaded, its sender's small one until then. */
 @Composable
@@ -163,8 +165,14 @@ fun MediaViewer(
     var opening by remember { mutableStateOf(true) }
     LaunchedEffect(pager.currentPage) { if (pager.currentPage != first) opening = false }
     val drag = remember { Animatable(0f) }
+    // A video pulled down: it shrinks to the top and its details show below (dims: each video's own size, once known).
+    var info by remember { mutableStateOf(false) }
+    val dims = remember { androidx.compose.runtime.mutableStateMapOf<String, Pair<Int, Int>>() }
+    BackHandler(enabled = info) { info = false }
     val fade = (1f - abs(drag.value) / 900f).coerceIn(0f, 1f)
     val current = items.getOrNull(pager.currentPage)
+    LaunchedEffect(pager.currentPage) { info = false }
+    val opened by animateFloatAsState(if (info && current?.video != null) 1f else 0f, spring(0.85f, 380f), label = "info")
     // The one on screen is never removed to make room under Keep at most (a kept file is named by its message's id).
     val openId = current?.uri?.takeIf { it.startsWith("file:") }?.let { android.net.Uri.parse(it).lastPathSegment }
     DisposableEffect(openId) {
@@ -220,23 +228,44 @@ fun MediaViewer(
                 val item = items[page]
                 Box(
                     Modifier.fillMaxSize()
-                        .pointerInput(zoomed, bare) {
+                        .pointerInput(zoomed, bare, info) {
                             if (zoomed || bare) return@pointerInput
+                            // A video: down shows its details, up closes it (or its details, if open). A photo: either way closes.
+                            val video = item.video != null
                             detectVerticalDragGestures(
-                                onDragEnd = { scope.launch { if (abs(drag.value) > 260f) onDismiss() else drag.animateTo(0f, spring(0.8f)) } },
+                                onDragEnd = {
+                                    scope.launch {
+                                        val d = drag.value
+                                        when {
+                                            video && info && d < -80f -> info = false
+                                            video && !info && d > 120f -> info = true
+                                            !info && (if (video) d < -260f else abs(d) > 260f) -> { onDismiss(); return@launch }
+                                        }
+                                        drag.animateTo(0f, spring(0.8f))
+                                    }
+                                },
                                 onDragCancel = { scope.launch { drag.animateTo(0f) } },
-                            ) { _, dy -> scope.launch { drag.snapTo(drag.value + dy) } }
+                            ) { _, dy -> scope.launch { drag.snapTo(drag.value + dy * if (video) 0.5f else 1f) } }
                         }
-                        .graphicsLayer { translationY = drag.value; val s = 1f - abs(drag.value) / 3000f; scaleX = s; scaleY = s },
+                        .graphicsLayer {
+                            val s = (1f - abs(drag.value) / 3000f) * (1f - INFO_SHRINK * opened)
+                            translationY = drag.value + 12.dp.toPx() * opened; scaleX = s; scaleY = s
+                            transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.5f, if (opened > 0f) 0f else 0.5f)
+                        },
                     contentAlignment = Alignment.Center,
                 ) {
                     if (item.video != null) VideoPlayer(
                         item, page == pager.currentPage, bare, edge = bare || items.size <= 1, autoplay = opening && page == first,
+                        quiet = opened > 0f, onDims = { w, h -> dims[item.key] = w to h },
                         onFullScreen = if (landscape) null else ({ fullScreen = !fullScreen }),
                     )
                     else ZoomablePhoto(item, page == pager.currentPage, onZoom = { zoomed = it }) { fullScreen = !fullScreen }
                 }
             }
+            if (opened > 0.01f && current != null) VideoInfo(
+                current, dims[current.key],
+                Modifier.align(Alignment.BottomCenter).graphicsLayer { alpha = opened; translationY = (1f - opened) * 120.dp.toPx() },
+            )
         }
         // Every photo and video, small: the current one full and a little bigger, kept in the middle; a tap goes to it.
         if (items.size > 1) AnimatedVisibility(!bare && drag.value == 0f) {
@@ -269,6 +298,63 @@ fun MediaViewer(
                 }
             }
         }
+    }
+}
+
+/** How much a video shrinks as its details open under it. */
+private const val INFO_SHRINK = 0.42f
+
+/** A video's details under it, pulled down: who sent it and when, its length, picture size, file size and where it is. */
+@Composable
+private fun VideoInfo(item: MediaItem, dims: Pair<Int, Int>?, modifier: Modifier) {
+    val context = LocalContext.current
+    // Its size: what the message said, else the file's own here.
+    val size = item.size.takeIf { it > 0 } ?: remember(item.uri) {
+        item.uri?.takeIf { !it.startsWith("http") }?.let { u ->
+            runCatching {
+                val uri = android.net.Uri.parse(u)
+                if (uri.scheme == "file") java.io.File(uri.path!!).length()
+                else context.contentResolver.openAssetFileDescriptor(uri, "r")?.use { it.length }
+            }.getOrNull()
+        } ?: 0L
+    }
+    val streamed = item.uri?.startsWith("http") == true
+    val facts = buildList {
+        // One inside a zip has no sender or time: its name is where `from` is, and the zip is in its name.
+        if (item.at <= 0) add(Triple(Ico.Folder, "Inside", item.name.removePrefix("In ")))
+        else add(Triple(Ico.User, "Sent by", item.from.ifBlank { "You" }))
+        if (item.at > 0) add(Triple(Ico.Clock, "Sent", chatDay(item.at) + ", " + java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT).format(java.util.Date(item.at))))
+        item.video?.takeIf { it > 0 }?.let { add(Triple(Ico.Video, "Length", clock(it))) }
+        dims?.let { (w, h) -> add(Triple(Ico.FullScreen, "Picture", "$w × $h" + (if (minOf(w, h) >= 2160) " · 4K" else if (minOf(w, h) >= 1080) " · HD" else ""))) }
+        if (size > 0) add(Triple(Ico.Storage, "Size", bytes(size)))
+        add(Triple(if (streamed) Ico.Stream else Ico.Mobile, "Where", if (streamed) "On their phone" else "On this phone"))
+    }
+    Column(
+        modifier.fillMaxWidth().navigationBarsPadding().padding(12.dp)
+            .clip(RoundedCornerShape(28.dp)).background(Color(0xFF1A2126)).padding(horizontal = 20.dp, vertical = 18.dp),
+    ) {
+        Box(Modifier.align(Alignment.CenterHorizontally).size(width = 36.dp, height = 4.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.25f)))
+        Spacer(Modifier.height(14.dp))
+        Text(if (item.at <= 0) item.from else item.name, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Spacer(Modifier.height(14.dp))
+        for (row in facts.chunked(2)) {
+            Row(Modifier.fillMaxWidth().padding(bottom = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                for ((icon, label, value) in row) {
+                    Row(Modifier.weight(1f).clip(RoundedCornerShape(18.dp)).background(Color.White.copy(alpha = 0.06f)).padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.size(34.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.1f)), contentAlignment = Alignment.Center) {
+                            Icon(icon, null, Modifier.size(18.dp), tint = Color.White)
+                        }
+                        Spacer(Modifier.width(10.dp))
+                        Column {
+                            Text(label, fontSize = 12.sp, color = Color.White.copy(alpha = 0.65f))
+                            Text(value, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                }
+                if (row.size == 1) Spacer(Modifier.weight(1f))
+            }
+        }
+        Text("Swipe up to go back", Modifier.align(Alignment.CenterHorizontally).padding(top = 2.dp), fontSize = 12.sp, color = Color.White.copy(alpha = 0.55f))
     }
 }
 
@@ -347,10 +433,15 @@ private fun VideoPlayer(
     /** Its controls are at the screen's bottom edge (nothing below them): kept clear of the system bars and cutout. */
     edge: Boolean,
     autoplay: Boolean = false,
+    /** Its details are open below it: no controls over it. */
+    quiet: Boolean = false,
+    /** Its width and height once the player knows them, for its details. */
+    onDims: (Int, Int) -> Unit = { _, _ -> },
     /** Null while turned sideways, which is full screen already. */
     onFullScreen: (() -> Unit)?,
 ) {
     val context = LocalContext.current
+    val dimsTo by androidx.compose.runtime.rememberUpdatedState(onDims)
     // The app is upright only; the video on screen turns with the phone (unless rotation is locked), and upright again
     // once it's swiped from or closed.
     val activity = context as? Activity
@@ -415,7 +506,7 @@ private fun VideoPlayer(
                             }
                             override fun onRenderedFirstFrame() { drawn = true }
                             override fun onVideoSizeChanged(size: androidx.media3.common.VideoSize) {
-                                if (size.width > 0 && size.height > 0) { shape = size.width * size.pixelWidthHeightRatio / size.height; sized = true }
+                                if (size.width > 0 && size.height > 0) { shape = size.width * size.pixelWidthHeightRatio / size.height; sized = true; dimsTo(size.width, size.height) }
                             }
                             // A file it can't play, or a sender who went away: its still picture stays, and Play tries again.
                             override fun onPlayerError(error: androidx.media3.common.PlaybackException) { playing = false; shown = true; waiting = false }
@@ -563,14 +654,14 @@ private fun VideoPlayer(
         if (stalled) Box(Modifier.size(64.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.45f)), contentAlignment = Alignment.Center) {
             androidx.compose.material3.CircularProgressIndicator(Modifier.size(32.dp), color = Color.White, strokeWidth = 3.dp)
         }
-        val big by animateFloatAsState(if (shown && !stalled) 1f else 0f, tween(200), label = "play")
+        val big by animateFloatAsState(if (shown && !stalled && !quiet) 1f else 0f, tween(200), label = "play")
         if (big > 0.01f) {
             Box(
                 Modifier.graphicsLayer { alpha = big }.size(64.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.45f)).clickable { toggle() },
                 contentAlignment = Alignment.Center,
             ) { Icon(if (playing) Ico.PauseBold else Ico.PlayBold, if (playing) "Pause" else "Play", Modifier.size(32.dp), tint = Color.White) }
         }
-        AnimatedVisibility(shown, Modifier.align(Alignment.BottomCenter), enter = fadeIn(tween(200)), exit = fadeOut(tween(200))) {
+        AnimatedVisibility(shown && !quiet, Modifier.align(Alignment.BottomCenter), enter = fadeIn(tween(200)), exit = fadeOut(tween(200))) {
             Column(
                 Modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.75f))))
                     .then(if (edge) Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom)) else Modifier)
@@ -900,14 +991,14 @@ internal fun mediaOf(messages: List<io.github.engineerdilnawaz.landrop.core.Mess
     val from = whoSent(m.senderId, m.senderName)
     when (val a = attachments[m.id]) {
         is Attach.Photo -> listOf(MediaItem(m.id, a.seed, a.ratio, null, a.gif, from, m.createdAt, mediaName(m.createdAt, 0, if (a.gif) "gif" else "jpg"), a.uri))
-        is Attach.Video -> listOf(MediaItem(m.id, a.seed, a.ratio, a.seconds, false, from, m.createdAt, mediaName(m.createdAt, 0, "mp4"), a.uri))
+        is Attach.Video -> listOf(MediaItem(m.id, a.seed, a.ratio, a.seconds, false, from, m.createdAt, mediaName(m.createdAt, 0, "mp4"), a.uri, size = m.attachment?.size ?: 0))
         is Attach.Album -> albumItems(m, a, from)
         // Streamed to this phone: shown from its sender's preview, opened from them while they're here.
         // Stopped by its sender (nothing of it left to show): not among them.
         is Attach.File -> if (a.streamed && (a.thumb != null || a.stream != null) && (a.video || isPhotoName(a.name))) listOf(
             MediaItem(
                 m.id, m.id.hashCode(), m.attachment?.ratio ?: if (a.video) 16f / 10f else 4f / 3f, if (a.video) m.attachment?.seconds ?: 0 else null,
-                a.name.endsWith(".gif", true), from, m.createdAt, a.name, a.stream, a.thumb, sharp = a.preview,
+                a.name.endsWith(".gif", true), from, m.createdAt, a.name, a.stream, a.thumb, sharp = a.preview, size = m.attachment?.size ?: 0,
             ),
         ) else emptyList()
         else -> emptyList()

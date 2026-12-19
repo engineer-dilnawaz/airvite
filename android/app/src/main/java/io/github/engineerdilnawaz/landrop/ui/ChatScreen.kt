@@ -492,7 +492,7 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
     var streamed by remember { mutableStateOf<Pair<Message, Attach.File>?>(null) }
     fun playStreamed(m: Message, a: Attach.File) {
         val at = m.attachment
-        media = listOf(MediaItem(m.id, m.id.hashCode(), at?.ratio ?: (16f / 10f), at?.seconds ?: 0, false, whoSent(m.senderId, m.senderName), m.createdAt, a.name, a.stream, at?.thumb, sharp = a.preview)) to 0
+        media = listOf(MediaItem(m.id, m.id.hashCode(), at?.ratio ?: (16f / 10f), at?.seconds ?: 0, false, whoSent(m.senderId, m.senderName), m.createdAt, a.name, a.stream, at?.thumb, sharp = a.preview, size = at?.size ?: 0)) to 0
     }
     // An album open as a page: who sent it, its photos and videos, and the files sent with them.
     var album by remember { mutableStateOf<Triple<String, List<MediaItem>, List<String>>?>(null) }
@@ -781,7 +781,7 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
         if (a is Attach.File && a.state == FileState.Remote) {
             if (a.video && a.stream != null) {
                 val at = m.attachment
-                media = listOf(MediaItem(m.id, m.id.hashCode(), at?.ratio ?: (16f / 10f), at?.seconds ?: 0, false, whoSent(m.senderId, m.senderName), m.createdAt, a.name, a.stream, at?.thumb, sharp = a.preview)) to 0
+                media = listOf(MediaItem(m.id, m.id.hashCode(), at?.ratio ?: (16f / 10f), at?.seconds ?: 0, false, whoSent(m.senderId, m.senderName), m.createdAt, a.name, a.stream, at?.thumb, sharp = a.preview, size = at?.size ?: 0)) to 0
                 return
             }
             // A photo is fetched and opens once here; a PDF, text or table opens from them to look at; anything else asks.
