@@ -74,3 +74,41 @@ function encode(source: CanvasImageSource, width: number, height: number) {
   }
   return undefined;
 }
+
+/**
+ * A photo's or video's shape (width / height) and a video's length in whole seconds, for a streamed file's message: the
+ * others have nothing of it to measure until they play it. Read from the file's header, never the whole file.
+ */
+export async function mediaShape(file: File): Promise<{ ratio?: number; seconds?: number }> {
+  const url = URL.createObjectURL(file);
+  type Shape = { ratio?: number; seconds?: number };
+  const work: Promise<Shape> = file.type.startsWith("video/")
+    ? new Promise<{ ratio?: number; seconds?: number }>((resolve, reject) => {
+        const video = document.createElement("video");
+        video.preload = "metadata";
+        video.onloadedmetadata = () => {
+          const { videoWidth: w, videoHeight: h, duration } = video;
+          resolve({ ...(w && h && { ratio: w / h }), ...(Number.isFinite(duration) && { seconds: Math.round(duration) }) });
+          video.removeAttribute("src");
+          video.load();
+        };
+        video.onerror = reject;
+        video.src = url;
+      })
+    : file.type.startsWith("image/")
+      ? new Promise<{ ratio?: number }>((resolve, reject) => {
+          const image = new Image();
+          image.onload = () => resolve(image.naturalWidth && image.naturalHeight ? { ratio: image.naturalWidth / image.naturalHeight } : {});
+          image.onerror = reject;
+          image.src = url;
+        })
+      : Promise.resolve({});
+  const timeout = new Promise<Shape>((r) => setTimeout(() => r({}), 4000));
+  try {
+    const shape: Shape = await Promise.race([work.catch((): Shape => ({})), timeout]);
+    // Only shapes the others take: a sane ratio.
+    return { ...(shape.ratio && shape.ratio > 0 && shape.ratio <= 100 && { ratio: Math.round(shape.ratio * 1000) / 1000 }), ...(shape.seconds !== undefined && { seconds: shape.seconds }) };
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}

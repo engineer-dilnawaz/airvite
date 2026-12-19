@@ -7,6 +7,8 @@ import {
   FEEDBACK_KINDS,
   FEEDBACK_TAGS,
   MAX_ATTACHMENT_BYTES,
+  COPY_UP_TO_CHOICES_MB,
+  DEFAULT_COPY_UP_TO_MB,
   MAX_DEVICE_NAME_LENGTH,
   MAX_FEEDBACK_LENGTH,
   type FeedbackArea,
@@ -937,6 +939,55 @@ function SendingSetting() {
   );
 }
 
+const COPY_UP_TO_KEY = "landrop.copyUpToMb";
+const SEND_WAY_KEY = "landrop.sendWay";
+
+/** Settings → Chats → Copy files up to, as on the phones: files to a paired phone up to this are copied; bigger ones stream. */
+export function copyUpToBytes(): number {
+  try {
+    const mb = Number(localStorage.getItem(COPY_UP_TO_KEY));
+    return (COPY_UP_TO_CHOICES_MB.includes(mb as never) ? mb : DEFAULT_COPY_UP_TO_MB) * 1_000_000;
+  } catch {
+    return DEFAULT_COPY_UP_TO_MB * 1_000_000;
+  }
+}
+
+/** Copy or Stream, as last picked in the tray for a paired phone: what files go as from then on; unset until picked. */
+export function sendWay(): boolean | undefined {
+  try {
+    const way = localStorage.getItem(SEND_WAY_KEY);
+    return way === "stream" ? true : way === "copy" ? false : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export function setSendWay(stream: boolean) {
+  save(SEND_WAY_KEY, stream ? "stream" : "copy");
+}
+
+function CopyUpToSetting() {
+  const [mb, setMb] = useState(() => String(copyUpToBytes() / 1_000_000));
+  return (
+    <RadioSetting
+      id="copy-up-to"
+      title="Copy files up to"
+      options={COPY_UP_TO_CHOICES_MB.map((n) => [String(n), `${n} MB`, n === 50 ? "Bigger files stream more often, saving space on phones." : n === 500 ? "Most files are copied." : "Bigger ones stream."] as [string, string, string])}
+      value={mb}
+      onChange={(v) => {
+        save(COPY_UP_TO_KEY, v);
+        setMb(v);
+      }}
+      info={
+        <>
+          <p>To a paired phone, or a group of phones, that plays streams: files up to this are copied to them; bigger ones stream from this laptop, which keeps them, while it&rsquo;s here.</p>
+          <p>Copy or Stream above the message box changes it for what you&rsquo;re sending, and is remembered.</p>
+        </>
+      }
+    />
+  );
+}
+
 const LIVE_TYPING_KEY = "landrop.liveTyping";
 /** Fired on window when Live typing is switched, so the open connection tells the host. */
 export const LIVE_TYPING_EVENT = "landrop:live-typing";
@@ -1155,6 +1206,7 @@ function ChatLooks({ paired }: { paired?: { settings: PairedSettings; onChange: 
         <div key="behaviour" className="page-in mt-2">
           <LiveTypingSetting />
           <SendingSetting />
+          {paired && <CopyUpToSetting />}
           {paired && <PairedHistorySetting value={paired.settings.pairedHistory} onChange={(pairedHistory) => paired.onChange({ pairedHistory })} />}
           {paired && <LoungeCleanSetting value={paired.settings.loungeClean} onChange={(loungeClean) => paired.onChange({ loungeClean })} />}
           {/* Hidden for now: pairing always just asks (pairing.ts). Restore this to let people choose a code again.

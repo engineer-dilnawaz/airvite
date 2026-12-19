@@ -26,6 +26,7 @@ import {
   ReplyIcon,
   MenuIcon,
   SaveIcon,
+  StreamIcon,
   PinIcon,
   TickIcon,
   UploadProgress,
@@ -114,6 +115,7 @@ export function Bubble({
   onOpenFile,
   onShareAgain,
   onWant,
+  onStream,
   onCopied,
   onCopyChoice,
   avatar,
@@ -143,6 +145,11 @@ export function Bubble({
   onShareAgain?: () => void;
   /** A Wi-Fi Lounge file kept on its sender's LANDrop: fetch it here. */
   onWant?: () => void;
+  /**
+   * A file streamed between paired devices (this one, or every file of an album): save a copy of one streamed here,
+   * or stop sharing or share again your own. Settles when it's done.
+   */
+  onStream?: (what: "keep" | "stop" | "share") => Promise<void>;
   /** Its words or picture were copied here. */
   onCopied?: () => void;
   /** The copy beside the words opens the Copy text or Save as .txt choice instead of copying at once. */
@@ -268,7 +275,7 @@ export function Bubble({
 
   // Someone's Wi-Fi Lounge file they removed for everyone (stopped sharing) before it was fetched here: no name or
   // preview of what can no longer be had. One already fetched stays as it is.
-  const loungeRemoved = !own && !!a?.stopped && a.status !== "ready";
+  const loungeRemoved = !own && !!a?.stopped && a.status !== "ready" && !a.streamed;
   // Removed for everyone, or its file removed by the host to free up space: only that it was there stays, with
   // nothing to reply to, copy or open.
   if (message.deleted || message.removed || loungeRemoved) {
@@ -500,7 +507,9 @@ export function Bubble({
             <img src={a.thumb} alt={a.name} draggable={false} className="block max-h-80 min-h-24 w-full rounded-(--media-radius) bg-black/10 object-cover" />
             <span className="absolute inset-0 flex items-center justify-center">
               {a.status === "offline" ? (
-                <span className="rounded-full bg-black/55 px-2.5 py-1 text-[12px] font-medium text-white">Comes when {senderName} is back</span>
+                <span className="rounded-full bg-black/55 px-2.5 py-1 text-[12px] font-medium text-white">
+                  {a.streamed ? (a.stopped ? "Stopped sharing" : "Offline") : `Comes when ${senderName} is back`}
+                </span>
               ) : (
                 <UploadRing size={a.size} progress={progress} label="Arriving" />
               )}
@@ -590,7 +599,7 @@ export function Bubble({
                 )}
               </div>
             )}
-            {a.status === "offline" && (
+            {a.status === "offline" && !a.streamed && (
               <p className="text-[13px] leading-[18px] opacity-75">
                 {own
                   ? onShareAgain
@@ -609,6 +618,9 @@ export function Bubble({
             )}
             {!message.text && <div className="flex justify-end pt-0.5">{meta}</div>}
           </div>
+        )}
+        {onStream && (album ? album.tiles.every((t) => t.message.attachment?.streamed) : a?.streamed) && (
+          <StreamStrip messages={album ? album.tiles.map((t) => t.message) : [message]} own={own} senderName={senderName} act={onStream} allow={() => !gestureConsumedClick.current} />
         )}
         {metaBelow && <div className="flex justify-end px-1.5 pb-0.5 pt-1">{meta}</div>}
         {/* Live files used to twinkle; kept for a special case later.
@@ -879,5 +891,51 @@ export function DocPage({ name }: { name: string }) {
         {ext}
       </text>
     </svg>
+  );
+}
+
+/**
+ * Under a file streamed between paired devices, as on the phones: where it's read from, and what can be done. Your
+ * own: streaming from this laptop (Stop sharing), stopped (Share again), or saved by them. One streamed to you:
+ * streamed from its sender (Save copy, which keeps it here), offline while they're away, or stopped by them.
+ */
+function StreamStrip({ messages, own, senderName, act, allow }: { messages: Message[]; own: boolean; senderName: string; act: (what: "keep" | "stop" | "share") => Promise<void>; allow: () => boolean }) {
+  const [busy, setBusy] = useState(false);
+  const files = messages.map((m) => m.attachment!);
+  const these = files.length === 1 ? "this" : "these";
+  const run = (what: "keep" | "stop" | "share") => {
+    if (!allow() || busy) return;
+    setBusy(true);
+    void act(what).finally(() => setBusy(false));
+  };
+  const [line, action] = own
+    ? files.every((f) => f.kept)
+      ? [`Saved by ${files.length === 1 ? "them" : "them all"}: no longer read from here`, undefined]
+      : files.every((f) => f.stopped)
+        ? ["You stopped sharing " + these, ["share", "Share again"] as const]
+        : ["Streaming from this laptop", ["stop", "Stop sharing"] as const]
+    : files.every((f) => f.status === "ready")
+      ? ["Saved on this laptop", undefined]
+      : files.some((f) => f.stopped)
+        ? [`${senderName} stopped sharing ${these}`, undefined]
+        : files.some((f) => f.status === "offline")
+          ? [`Offline: it plays when ${senderName} is back`, undefined]
+          : [`Streamed from ${senderName}`, ["keep", busy ? "Saving…" : files.length === 1 ? "Save copy" : "Save copies"] as const];
+  return (
+    <div className="flex items-center gap-2 px-1.5 pt-1 text-[13px]">
+      <span className="flex min-w-0 flex-1 items-center gap-1.5 opacity-75">
+        <StreamIcon size={14} />
+        <span className="truncate">{line}</span>
+      </span>
+      {action && (
+        <button
+          onClick={() => run(action[0])}
+          disabled={busy}
+          className="shrink-0 rounded-md px-2 py-1 text-[14px] font-medium text-[#02679f] hover:bg-black/5 disabled:opacity-60 dark:text-[#9ddcf8] dark:hover:bg-black/20"
+        >
+          {action[1]}
+        </button>
+      )}
+    </div>
   );
 }

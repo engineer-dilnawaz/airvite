@@ -50,7 +50,7 @@ import {
 import { ChatList, type ChatKind, type ChatSummary } from "./chat-list";
 import { AndroidAppOnly, useAndroidGate, useInstallApp } from "./install-app";
 import { parseJson } from "./json-viewer";
-import { smallPreview } from "./thumb";
+import { mediaShape, smallPreview } from "./thumb";
 import { ChatView, type OpenChat } from "./chat-view";
 import { MentionChooser, PersonSheet, type MentionsHere } from "./mentions";
 import { sameName, type Mentionable } from "@landrop/protocol/mentions";
@@ -77,7 +77,7 @@ import { ClipboardPanel, useAutoShare } from "./clipboard";
 import { NotificationsPanel } from "./notifications";
 import { UpdateBar, WhatsNew } from "./host-update";
 import { DevBubble } from "./dev-mode";
-import { DEFAULT_LOUNGE_NAME, JOINED_AGAIN_AFTER_MS, endedHere, hidesEndedFiles, keepLoungeSeen, onSenderNow, readFromSender, readLoungeSeen, setHidesEndedFiles } from "./lounge";
+import { DEFAULT_LOUNGE_NAME, JOINED_AGAIN_AFTER_MS, endedHere, hidesEndedFiles, keepLoungeSeen, onSenderNow, readFromSender, readLoungeSeen, setHidesEndedFiles, streamShown } from "./lounge";
 import { LoungeIntro, LoungeMembersSheet, loungeCounts } from "./lounge-info";
 import { RenameChatSheet } from "./rename-chat";
 import { WifiSheet, wifiLabel } from "./wifi-sheet";
@@ -88,7 +88,7 @@ import { ConfirmRemoveSheet, ConfirmUnshareSheet, ForwardSheet, SelectionBar, re
 import { activeFilters, pickWith, selectFilters } from "./select-filters";
 import { groupAlbums, tileKind } from "./albums";
 import { removedText } from "./bubble";
-import { Settings, SettingsDetail, liveTyping, uploadsUnderCap, type SettingsPage } from "./settings";
+import { Settings, SettingsDetail, copyUpToBytes, liveTyping, sendWay, setSendWay, uploadsUnderCap, type SettingsPage } from "./settings";
 import { TYPING_SHOWS_MS, typingLabel, useTypingSender, type Typist } from "./typing";
 import { Sidebar } from "./sidebar";
 import { ConnectionBar, NetPill, VpnBar } from "./connection-bar";
@@ -1346,6 +1346,29 @@ function LanDropPage() {
       if (was.length !== is.length || was.some((p, i) => p.file !== is[i].file || p.stream !== is[i].stream)) void saveTray(id, is);
     }
   }, [trays, streamChoice]);
+  /** Copy or Stream, picked in the tray for a paired phone or a phone group, for everything in it. */
+  const [trayWay, setTrayWay] = useState<boolean>();
+  // Nothing picked any more, or another chat: the next files go as remembered again.
+  const trayPicked = ((chatId && trays[chatId]) || NO_FILES).length > 0;
+  useEffect(() => {
+    setTrayWay(undefined);
+  }, [chatId]);
+  useEffect(() => {
+    if (!trayPicked) setTrayWay(undefined);
+  }, [trayPicked]);
+  /**
+   * Whether files may stream to a paired chat, as on the phones: your chat with a paired device, or a group made on
+   * phones, everyone in it able to play streams. They stay on this laptop and the others read them from here.
+   */
+  const pairedCanStream = (chatId: string) => {
+    const others = isPairChat(chatId)
+      ? [chatId.slice("pair:".length)]
+      : isPhoneGroupChat(chatId)
+        ? (state.groups[chatId]?.members ?? []).filter((id) => id !== selfId)
+        : [];
+    const devices = others.map((id) => state.devices[id]).filter((d) => d?.paired && !d.unpaired);
+    return devices.length > 0 && devices.every((d) => d!.streams);
+  };
   /** Too big to upload: it can only stream. */
   const mustStream = (file: File) => file.size > MAX_ATTACHMENT_BYTES;
   /** Whether a file streams from this device rather than being uploaded, when sent to `chatId`. */
@@ -1354,6 +1377,8 @@ function LanDropPage() {
     // nothing streams from this page, which may close.
     if (chatId === GROUP_CHAT_ID) return false;
     if (mustStream(file)) return true;
+    // To phones that play streams: as picked in the tray, else as last picked, else when any of it is over Copy files up to.
+    if (isPairedChat(chatId) && pairedCanStream(chatId)) return trayWay ?? sendWay() ?? (trays[chatId] ?? NO_FILES).some((f) => f.size > copyUpToBytes());
     const chosen = streamChoice.get(file);
     if (chosen !== undefined) return chosen;
     // A paired laptop keeps its own copy of every file, as does a phone with the LANDrop app: they're always uploaded, never streamed.
@@ -1417,6 +1442,7 @@ function LanDropPage() {
       toUpload.forEach((f) => next.delete(f));
       return next;
     });
+    setTrayWay(undefined);
     setReplyTo(undefined);
     try {
       // The files go first and the words after them, so text typed with photos shows as their album's
@@ -1450,19 +1476,22 @@ function LanDropPage() {
         for (const file of toUpload) {
           // Over the cap, the file isn't uploaded: it stays on this device and is streamed to whoever opens it.
           const live = streams(file, chatId);
-          // A photo or video takes its small preview along, so the others see it before the file arrives.
-          const thumb = await smallPreview(file);
+          // Streamed to a paired phone: kept on this laptop, its sender, and read from here; uploaded here like a copy.
+          const keptHere = live && isPairedChat(chatId);
+          // A photo or video takes its small preview along, so the others see it before the file arrives; a streamed
+          // one its shape and length too, as nothing of it is there to measure.
+          const [thumb, shape] = await Promise.all([smallPreview(file), keptHere ? mediaShape(file) : {}]);
           const request = {
             chatId,
             replyToId,
-            attachment: { name: file.name, size: file.size, mimeType: file.type || "application/octet-stream", live, ...(thumb && { thumb }) },
+            attachment: { name: file.name, size: file.size, mimeType: file.type || "application/octet-stream", live, ...(thumb && { thumb }), ...shape },
           };
           const announcement = api<Message>(routes.messages, "POST", request);
-          if (live) liveAnnouncementsRef.current.add(announcement);
+          if (live && !keptHere) liveAnnouncementsRef.current.add(announcement);
           const message = await announcement.finally(() => liveAnnouncementsRef.current.delete(announcement));
           announced++;
           replyToId = undefined;
-          if (live) liveFilesRef.current.set(message.id, file);
+          if (live && !keptHere) liveFilesRef.current.set(message.id, file);
           // Your own photos show from the file here at once, streamed or not, instead of loading back.
           const kind = message.attachment ? previewKind(message.attachment) : undefined;
           if (kind === "image" || kind === "video") {
@@ -1470,7 +1499,7 @@ function LanDropPage() {
             setLocalPreviews((all) => ({ ...all, [message.id]: url }));
           }
           // A live file needs no word here: its stream icon says so, and explains when pressed.
-          if (!live) uploads.push([message.id, file]);
+          if (!live || keptHere) uploads.push([message.id, file]);
         }
       } finally {
         // Even if a later file couldn't be announced, the ones that were still go.
@@ -1735,7 +1764,9 @@ function LanDropPage() {
   const activeTypists = activeChat ? typistsIn(activeChat.chatIds) : [];
   // Those whose draft shows above the box don't need a "typing…" line too.
   if (activeChat) activeChat.typing = typingLabel(activeChat.kind, activeTypists.filter((t) => !t.draft && !t.attachments));
-  const chatMessages = activeChat ? state.messages.filter((m) => activeChat.chatIds.includes(m.chatId)) : [];
+  const chatMessages = activeChat
+    ? state.messages.filter((m) => activeChat.chatIds.includes(m.chatId)).map((m) => streamShown(m, (id) => !!state.devices[id]?.here))
+    : [];
   // With Hide expired files on, the Lounge leaves out others' files that ended before they were fetched here.
   const shownMessages = hideEnded && activeChat?.id === GROUP_CHAT_ID ? chatMessages.filter((m) => !endedHere(m)) : chatMessages;
 
@@ -2201,6 +2232,22 @@ function LanDropPage() {
     if (rest.some((m) => m.attachment)) setSaving(rest);
   }
 
+  /**
+   * Files streamed between paired devices: Save copy reads ones streamed here whole from their sender and keeps them;
+   * Stop sharing and Share again your own. Each says if it couldn't.
+   */
+  async function streamAction(messages: Message[], what: "keep" | "stop" | "share") {
+    const mine = what !== "keep";
+    const chosen = messages.filter((m) => (mine ? m.senderId === selfId : m.senderId !== selfId && m.attachment?.status === "live"));
+    await Promise.all(
+      chosen.map((m) =>
+        (what === "keep" ? api(routes.streamKeep(m.id), "POST") : api(routes.streamShare(m.id), "POST", { shared: what === "share" })).catch((err: Error) =>
+          dispatch({ type: "notice", notice: `Couldn't ${what === "keep" ? "save" : what === "stop" ? "stop sharing" : "share"} “${m.attachment!.name}”: ${err.message}` }),
+        ),
+      ),
+    );
+  }
+
   /** Fetches someone's Wi-Fi Lounge file to this computer: now, or the moment its sender is back. */
   function wantLounge(m: Message) {
     void api(routes.loungeWant(m.id), "POST").catch((err: Error) => dispatch({ type: "notice", notice: `Couldn't get “${m.attachment!.name}”: ${err.message}` }));
@@ -2663,6 +2710,17 @@ function LanDropPage() {
                 mustStream,
                 canStream: activeChat.id !== GROUP_CHAT_ID,
                 setStreams: (file, on) => setStreamChoice((all) => new Map(all).set(file, on)),
+                // To phones that play streams: one Copy or Stream for everything picked, remembered for next time.
+                way:
+                  isPairedChat(activeChat.id) && pairedCanStream(activeChat.id)
+                    ? {
+                        stream: (trays[activeChat.id] ?? NO_FILES).some((f) => streams(f, activeChat.id)),
+                        choose: (on) => {
+                          setTrayWay(on);
+                          setSendWay(on);
+                        },
+                      }
+                    : undefined,
                 chooseFiles,
                 cancelReply: () => setReplyTo(undefined),
                 send: (extra) => void send(extra),
@@ -2692,6 +2750,7 @@ function LanDropPage() {
               onCopied={(m) => !shownWifi && reportCopy(m)}
               onCopyChoice={(m) => setCopying([m])}
               onWant={(m) => !shownWifi && wantLounge(m)}
+              onStream={(ms, what) => streamAction(ms, what)}
               localPreviews={localPreviews}
               focusId={focusId}
               onFocused={() => {

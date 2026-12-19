@@ -38,9 +38,25 @@ export function onSenderNow(m: Message): boolean {
   return a.status === "remote" || (a.status === "uploading" && !!a.wanted);
 }
 
+/**
+ * A file a paired phone streamed to this laptop, its sender here and still sharing it: read from them as it's shown,
+ * kept nowhere here unless saved. (One whose sender is away, or stopped sharing it, shows as "offline": streamShown.)
+ */
+export function streamedHere(m: Message): boolean {
+  const a = m.attachment;
+  return !!a?.streamed && a.status === "live" && !a.stopped;
+}
+
 /** One of those that's a photo, video or audio: shown or played read from its sender. */
 export function readFromSender(m: Message): boolean {
-  return onSenderNow(m) && !!previewKind(m.attachment!);
+  return (onSenderNow(m) || streamedHere(m)) && !!previewKind(m.attachment!);
+}
+
+/** A file streamed to this laptop as the chat shows it: "offline" while its sender is away or after they stopped sharing it. */
+export function streamShown(m: Message, here: (id: string) => boolean): Message {
+  const a = m.attachment;
+  if (!a?.streamed || a.status !== "live" || (!a.stopped && here(m.senderId))) return m;
+  return { ...m, attachment: { ...a, status: "offline" } };
 }
 
 const LOUNGE_SEEN_KEY = "landrop.loungeSeen";

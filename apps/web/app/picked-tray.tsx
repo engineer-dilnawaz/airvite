@@ -22,6 +22,7 @@ export function PickedTray({
   mustStream,
   setStreams,
   removeFile,
+  way,
 }: {
   files: File[];
   streams: (file: File) => boolean;
@@ -30,6 +31,8 @@ export function PickedTray({
   mustStream: (file: File) => boolean;
   setStreams: (file: File, on: boolean) => void;
   removeFile: (index: number) => void;
+  /** To paired phones that play streams, as on the phones: Copy (each one gets a copy) or Stream (it stays on this laptop). */
+  way?: { stream: boolean; choose: (stream: boolean) => void };
 }) {
   /** The picked file open full screen, by its place in `files`. */
   const [viewing, setViewing] = useState<number>();
@@ -40,8 +43,9 @@ export function PickedTray({
       <div className="flex items-center gap-2 pl-1 text-[13px]">
         <span className="min-w-0 flex-1 truncate text-muted">
           {files.length} {files.length === 1 ? "item" : "items"} · {formatBytes(total)}
-          {streaming > 0 && ` · ${streaming} streaming`}
+          {!way && streaming > 0 && ` · ${streaming} streaming`}
         </span>
+        {way && <SendWay stream={way.stream} choose={way.choose} />}
         {files.length > 1 && (
           // From the end, so each index still points at the file it meant.
           <button onClick={() => files.forEach((_, i) => removeFile(files.length - 1 - i))} className={TEXT_BUTTON}>
@@ -73,7 +77,7 @@ export function PickedTray({
                   <CloseIcon size={14} />
                 </button>
                 {/* Stream this one from here instead of uploading it, or the other way round. */}
-                {canStream && <button
+                {canStream && !way && <button
                   role="switch"
                   aria-checked={on}
                   aria-label={`Stream ${name} instead of uploading it`}
@@ -151,5 +155,35 @@ function Thumb({ file }: { file: File }) {
       )}
       <span className="text-[10px] font-medium tracking-wide">{ext}</span>
     </span>
+  );
+}
+
+/**
+ * Copy or Stream, as the phones' tray has it: a pill of two halves, the chosen one filled. Copy sends each one a copy
+ * they keep; Stream keeps it on this laptop and they play or save it from here while it's here. A click or the arrow
+ * keys switch it; it's remembered for next time.
+ */
+function SendWay({ stream, choose }: { stream: boolean; choose: (stream: boolean) => void }) {
+  const half = (on: boolean) =>
+    `rounded-full px-3 py-1 text-[13px] font-medium transition-colors ${on ? "bg-accent-fill text-white" : "text-muted hover:text-foreground"}`;
+  return (
+    <div
+      role="radiogroup"
+      aria-label="Send as"
+      onKeyDown={(e) => {
+        if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+          e.preventDefault();
+          choose(e.key === "ArrowRight");
+        }
+      }}
+      className="flex shrink-0 rounded-full bg-field p-0.5"
+    >
+      <button role="radio" aria-checked={!stream} tabIndex={stream ? -1 : 0} title="Each one gets a copy to keep" onClick={() => choose(false)} className={half(!stream)}>
+        Copy
+      </button>
+      <button role="radio" aria-checked={stream} tabIndex={stream ? 0 : -1} title="Stays on this laptop; they play or save it from here" onClick={() => choose(true)} className={half(stream)}>
+        Stream
+      </button>
+    </div>
   );
 }

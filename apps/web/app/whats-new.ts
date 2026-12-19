@@ -35,6 +35,12 @@ export const RELEASES: { version: string; required?: boolean; features: Feature[
         tryIt: "Pick a video in a chat with a paired phone and swipe the pill to Stream.",
       },
       {
+        title: "Stream between laptops and phones",
+        on: "laptop",
+        description: "Videos and photos a paired phone streams play on your laptop at once, read from the phone, with Save copy to keep them. Send your own as Copy or Stream: streamed, they stay on this laptop and you can stop sharing them any time. Settings → Chats sets how big a file is copied before it streams.",
+        tryIt: "Pick a video in a chat with a paired phone and choose Stream above the message box.",
+      },
+      {
         title: "Delete for me, and get it back",
         description: "Delete for everyone works on your own messages for 2 days. Delete for me works on any message and keeps it 30 days under the chat's ⋮ → Deleted for me, where you can restore it.",
         tryIt: "Long-press a message, tap Delete, then open ⋮ → Deleted for me.",
