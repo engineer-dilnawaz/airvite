@@ -83,6 +83,7 @@ import { RenameChatSheet } from "./rename-chat";
 import { WifiSheet, wifiLabel } from "./wifi-sheet";
 import { MAX_PINNED_CHATS, pinChat, unpinChat, usePins } from "./pins";
 import { StorageAskSheet } from "./storage";
+import { loadTextDrafts, loadTrays, saveTextDrafts, saveTray, trayLabel, type KeptPick } from "./drafts";
 import { ConfirmRemoveSheet, ConfirmUnshareSheet, ForwardSheet, SelectionBar, type FilterChip, type SelectionActions } from "./selection";
 import { activeFilters, pickWith, selectFilters } from "./select-filters";
 import { groupAlbums, tileKind } from "./albums";
@@ -158,6 +159,8 @@ const PING_TIMEOUT_MS = 4000;
 const PING_EVERY_MS = 25_000;
 const IDENTITY_KEY = "landrop.identity";
 const READ_KEY = "landrop.read";
+/** A chat with nothing picked: the same empty list every time, so nothing redraws for it. */
+const NO_FILES: File[] = [];
 
 export interface Progress {
   bytesReceived: number;
@@ -582,9 +585,18 @@ export default function LanDrop() {
 function LanDropPage() {
   const [state, dispatch] = useReducer(reducer, initialState);
   const [chatId, setChatId] = useState<string>();
-  /** Unsent text per chat, like WhatsApp drafts. */
-  const [drafts, setDrafts] = useState<Record<string, string>>({});
-  const [files, setFiles] = useState<File[]>([]);
+  /** Unsent text per chat, like WhatsApp drafts; kept across restarts. */
+  const [drafts, setDrafts] = useState<Record<string, string>>(loadTextDrafts);
+  /** Picked files per chat, not sent yet: each chat keeps its own, across restarts as far as they fit. */
+  const [trays, setTrays] = useState<Record<string, File[]>>({});
+  /** Changes one chat's picked files. */
+  const setTray = (id: string, update: (files: File[]) => File[]) =>
+    setTrays((all) => {
+      const next = update(all[id] ?? NO_FILES);
+      const rest = { ...all };
+      delete rest[id];
+      return next.length ? { ...rest, [id]: next } : rest;
+    });
   const [replyTo, setReplyTo] = useState<Message>();
   /** One of your own messages being changed: its words are in the box, and sending saves them instead. */
   const [editing, setEditing] = useState<Message>();
@@ -1131,9 +1143,8 @@ function LanDropPage() {
   /** `messageId`: brings that message into view, as a notification or a notice's Show button does. */
   function openChat(id: string | undefined, messageId?: string) {
     setInviting(false);
-    // Each chat keeps its own draft; replies and picked files belong to the chat they were made in.
+    // Each chat keeps its own draft and picked files; a reply belongs to the chat it was made in.
     setReplyTo(undefined);
-    setFiles([]);
     setSelection(undefined);
     setShowingFiles(false);
     setShowingLoungeInfo(false);
@@ -1206,7 +1217,7 @@ function LanDropPage() {
     }).catch(() => {});
   }, [panel, newAlerts, newestAlert, state.token]);
 
-  useTypingSender(socketRef, chatId, chatId ? (drafts[chatId] ?? "") : "", files);
+  useTypingSender(socketRef, chatId, chatId ? (drafts[chatId] ?? "") : "", (chatId && trays[chatId]) || NO_FILES);
   const typingSoon = Object.keys(state.typing).length > 0;
   useEffect(() => {
     if (!typingSoon) return;
@@ -1268,6 +1279,53 @@ function LanDropPage() {
    */
   /** Files whose stream-or-upload the user chose in the composer, against what Settings would do. */
   const [streamChoice, setStreamChoice] = useState(new Map<File, boolean>());
+
+  // Drafts outlast closing AirVite: the words a moment after typing stops (and as the page goes), never the words of a
+  // message being edited; the picked files and their Copy or Stream as they change, once the kept ones are back.
+  useEffect(() => {
+    const keep = () => saveTextDrafts(drafts, editing?.chatId);
+    const timer = setTimeout(keep, 400);
+    window.addEventListener("pagehide", keep);
+    return () => {
+      clearTimeout(timer);
+      window.removeEventListener("pagehide", keep);
+    };
+  }, [drafts, editing]);
+  /** What's kept of each chat's picked files, as last written; undefined until they're read back. */
+  const keptTrays = useRef<Record<string, KeptPick[]>>(undefined);
+  useEffect(() => {
+    let cancelled = false;
+    void loadTrays().then((kept) => {
+      if (cancelled) return;
+      keptTrays.current = kept;
+      // Anything picked meanwhile stays; the kept files fill only the chats with none.
+      setTrays((all) => {
+        const merged = { ...all };
+        for (const [id, picks] of Object.entries(kept)) if (!merged[id]?.length) merged[id] = picks.map((p) => p.file);
+        return merged;
+      });
+      setStreamChoice((all) => {
+        const next = new Map(all);
+        for (const picks of Object.values(kept)) for (const p of picks) if (p.stream !== undefined) next.set(p.file, p.stream);
+        return next;
+      });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+  useEffect(() => {
+    const before = keptTrays.current;
+    if (!before) return;
+    const now: Record<string, KeptPick[]> = {};
+    for (const [id, picks] of Object.entries(trays)) now[id] = picks.map((file) => ({ file, stream: streamChoice.get(file) }));
+    keptTrays.current = now;
+    for (const id of new Set([...Object.keys(before), ...Object.keys(now)])) {
+      const was = before[id] ?? [];
+      const is = now[id] ?? [];
+      if (was.length !== is.length || was.some((p, i) => p.file !== is[i].file || p.stream !== is[i].stream)) void saveTray(id, is);
+    }
+  }, [trays, streamChoice]);
   /** Too big to upload: it can only stream. */
   const mustStream = (file: File) => file.size > MAX_ATTACHMENT_BYTES;
   /** Whether a file streams from this device rather than being uploaded, when sent to `chatId`. */
@@ -1291,7 +1349,8 @@ function LanDropPage() {
    */
 
   function chooseFiles(picked: File[]) {
-    setFiles((current) => [...current, ...picked]);
+    if (!activeChat) return;
+    setTray(activeChat.id, (current) => [...current, ...picked]);
     dispatch({ type: "notice", notice: undefined });
   }
 
@@ -1317,7 +1376,7 @@ function LanDropPage() {
       }
       return;
     }
-    const toUpload = [...files, ...extra];
+    const toUpload = [...(trays[chatId] ?? NO_FILES), ...extra];
     // A message has a limit; a file doesn't. A paste that long is asked about as it's pasted, so anything
     // still over it here was built up in the box: it goes as a file too, without making a fuss about it.
     if (body.length > MAX_TEXT_LENGTH) {
@@ -1331,8 +1390,13 @@ function LanDropPage() {
     /** How many of `toUpload` reached the host; the rest go back to the tray if sending stops. */
     let announced = 0;
     setDrafts((d) => ({ ...d, [chatId]: "" }));
-    setFiles([]);
-    setStreamChoice(new Map());
+    setTray(chatId, () => []);
+    // Other chats' drafts keep their Copy or Stream choices.
+    setStreamChoice((all) => {
+      const next = new Map(all);
+      toUpload.forEach((f) => next.delete(f));
+      return next;
+    });
     setReplyTo(undefined);
     try {
       // The files go first and the words after them, so text typed with photos shows as their album's
@@ -1354,7 +1418,7 @@ function LanDropPage() {
     } catch (err) {
       // Files the host never heard of go back to the tray, ahead of any picked since.
       const unsent = toUpload.slice(announced);
-      if (unsent.length) setFiles((f) => [...unsent, ...f]);
+      if (unsent.length) setTray(chatId, (f) => [...unsent, ...f]);
       dispatch({ type: "notice", notice: `Couldn't send: ${(err as Error).message}` });
     }
 
@@ -1805,6 +1869,8 @@ function LanDropPage() {
       lastAt: last?.createdAt,
       unread: chatIds.reduce((sum, c) => sum + (unreadByChat.get(c) ?? 0), 0),
       typing: typingLabel(kind, typistsIn(chatIds)),
+      // Something picked or typed and not sent, said in place of the last message; not for the chat open beside it.
+      draft: id === activeChat?.id || id === editing?.chatId ? undefined : [trayLabel(trays[id] ?? NO_FILES), drafts[id]?.trim().replace(/\s*\n\s*/g, " ")].filter(Boolean).join(" · ") || undefined,
     };
   };
   // Like WhatsApp: the LANDrop group, your groups, and conversations that have happened. A private chat
@@ -2463,7 +2529,7 @@ function LanDropPage() {
               urls={urls}
               composer={{
                 text: drafts[activeChat.id] ?? "",
-                files,
+                files: trays[activeChat.id] ?? NO_FILES,
                 replyTo,
                 editing: editing?.chatId === activeChat.id ? editing : undefined,
                 cancelEdit: () => {
@@ -2471,7 +2537,7 @@ function LanDropPage() {
                   setDrafts((d) => ({ ...d, [activeChat.id]: "" }));
                 },
                 setText: (text) => setDrafts((d) => ({ ...d, [activeChat.id]: text })),
-                removeFile: (index) => setFiles((current) => current.filter((_, i) => i !== index)),
+                removeFile: (index) => setTray(activeChat.id, (current) => current.filter((_, i) => i !== index)),
                 streams: (file) => streams(file, activeChat.id),
                 mustStream,
                 canStream: activeChat.id !== GROUP_CHAT_ID,

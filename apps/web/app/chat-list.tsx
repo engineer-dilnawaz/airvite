@@ -42,6 +42,8 @@ export interface ChatSummary {
   pinned?: boolean;
   /** "typing…" or "Sam is typing…", shown in place of the last message. */
   typing?: string;
+  /** Picked or typed here and not sent ("2 photos · see you"): shown as "Draft: …" in place of the last message. */
+  draft?: string;
   /** For a private chat: what the other device is, a laptop or a phone. */
   device?: "computer" | "phone";
   /** A paired device's chat, rather than one with a phone or browser on this computer's LANDrop. */
@@ -196,7 +198,17 @@ export function ChatList({
                 </div>
                 <div className="flex items-center justify-between gap-2">
                   <p className="flex min-w-0 items-center gap-1 text-[13.5px] text-muted">
-                    {chat.typing ? <span className="truncate font-medium text-foreground">{chat.typing}</span> : <Preview text={chat.preview} />}
+                    {chat.typing ? (
+                      <span className="truncate font-medium text-foreground">{chat.typing}</span>
+                    ) : chat.draft ? (
+                      // A draft is said first, without the last message's tick; the accent's ink is 4.5:1 or more on every row.
+                      <>
+                        <span className="shrink-0 font-medium text-chip-on-ink">Draft:</span>
+                        <span className="truncate">{chat.draft}</span>
+                      </>
+                    ) : (
+                      <Preview text={chat.preview} />
+                    )}
                   </p>
                   {(chat.pinned || chat.unread > 0) && (
                     <span className="flex shrink-0 items-center gap-1.5">
