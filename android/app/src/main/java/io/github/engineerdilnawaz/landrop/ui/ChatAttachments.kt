@@ -601,45 +601,42 @@ internal fun PlayMark(playing: Boolean, tint: Color, size: Dp) {
 @Composable
 private fun FileCard(f: Attach.File, mine: Boolean, ink: Color, name: String, onOpen: () -> Unit, onKeep: () -> Unit) {
     val ext = f.name.substringAfterLast('.', "").uppercase().take(4).ifEmpty { "FILE" }
-    // On your own solid bubble a type colour can match the accent and vanish, so the tile and bar go white there.
-    val tint = if (mine) Color.White.copy(alpha = 0.22f) else extColour(ext)
-    val bar = if (mine) ink else tint
-    val card = if (colors.dark || mine) Color.Black.copy(alpha = 0.08f) else colors.field
     // A photo or video not here yet shows as one, from its sender's small preview; a streamed photo that came
     // without one, from the photo itself while its sender is here.
     val streamedPhoto = f.streamed && !f.video && f.thumb == null && f.stream != null && isPhotoName(f.name)
-    // The sharp one made here once it's loaded; the small one until then, so it never shows nothing.
     if (f.unshared) return UnsharedCard(f, ink, name)
+    // The sharp one made here once it's loaded; the small one until then, so it never shows nothing.
     val sharp = f.preview?.let { rememberThumbnail(it) }
     val preview = sharp ?: if (streamedPhoto) rememberThumbnail(f.stream!!, 720) else rememberPreview(f.thumb)
     if (preview != null) return RemoteMedia(f, preview, name, onOpen)
-    // Still on its sender's device and they aren't here: quieter, as it can't be opened now.
+    // On its sender's device and they aren't here, or no longer offered: quieter, as nothing can be done with it now.
     val away = f.state == FileState.Remote && (f.streamed || f.held) && f.stream == null && f.note?.startsWith("waiting") != true
-    Column(Modifier.fillMaxWidth().clip(Squircle(14.dp)).background(card).graphicsLayer { alpha = if (away) 0.6f else 1f }) {
+    // On your own solid bubble a type colour can match the accent and vanish, so the page goes white there.
+    val page = if (mine) Color.White else extColour(ext)
+    Column(Modifier.fillMaxWidth().graphicsLayer { alpha = if (away) 0.55f else 1f }) {
         Row(
             // On its sender's device, a tap opens it from there (or says why it can't); here, it opens.
-            Modifier.fillMaxWidth().bubbleTap(enabled = f.state == FileState.Ready || f.state == FileState.Remote, onClick = onOpen).padding(10.dp),
+            Modifier.fillMaxWidth().bubbleTap(enabled = f.state == FileState.Ready || f.state == FileState.Remote, onClick = onOpen)
+                .padding(start = 4.dp, end = 2.dp, top = 6.dp, bottom = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Box(contentAlignment = Alignment.Center) {
-                Box(Modifier.size(44.dp).clip(Squircle(12.dp)).background(tint), contentAlignment = Alignment.Center) {
-                    if (f.state == FileState.Sending) SendingRing(f.progress, size = 40.dp, wash = false)
-                    else Text(ext, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color.White)
-                }
+                DocPage(page, if (mine) colors.bubbleOut else Color.White, ext)
+                if (f.state == FileState.Sending) SendingRing(f.progress, size = 50.dp, wash = false)
             }
-            Spacer(Modifier.width(12.dp))
+            Spacer(Modifier.width(14.dp))
             Column(Modifier.weight(1f)) {
-                Text(f.name, fontSize = 14.5.sp, lineHeight = 19.sp, color = ink, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(f.name, fontSize = 15.sp, lineHeight = 20.sp, fontWeight = FontWeight.SemiBold, color = ink, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Spacer(Modifier.height(2.dp))
                 Text(
                     when (f.state) {
-                        FileState.Ready -> "${bytes(f.size)} · $ext"
-                        // Coming in, nothing's said about it: the bar shows it, once it starts.
+                        FileState.Ready, FileState.Remote -> "$ext · ${bytes(f.size)}"
+                        // Coming in, nothing's said about it: the ring shows it, once it starts.
                         FileState.Sending -> if (f.progress <= 0f) (if (mine) "${bytes(f.size)} · waiting to send" else bytes(f.size))
-                            else "${bytes((f.size * f.progress).toLong())} of ${bytes(f.size)} · ${(f.progress * 100).toInt()}%"
+                            else "${bytes((f.size * f.progress).toLong())} of ${bytes(f.size)}"
                         FileState.Failed -> "${bytes(f.size)} · didn't finish sending"
                         FileState.Offline -> "${bytes(f.size)} · offline"
-                        FileState.Remote -> bytes(f.size)
-                    } + (f.note?.let { " · $it" } ?: ""),
+                    } + (f.note?.takeIf { f.state != FileState.Sending }?.let { " · " + if (it.startsWith("waiting")) "waiting" else it } ?: ""),
                     // On your own solid bubble only white reads at 4.5:1; the red "!" beside it says it failed.
                     fontSize = 12.5.sp,
                     color = when {
@@ -650,33 +647,58 @@ private fun FileCard(f: Attach.File, mine: Boolean, ink: Color, name: String, on
                     maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
             }
-            // Keeping a copy here: one round button at its end, not a bar under it.
-            if (f.download) {
-                Spacer(Modifier.width(8.dp))
+            // Keeping a copy here, while its sender is here to give it: one solid round button at its end.
+            if (f.download && f.stream != null) {
+                Spacer(Modifier.width(10.dp))
                 Box(
-                    Modifier.size(38.dp).clip(CircleShape).background(ink.copy(alpha = 0.08f)).bubbleTap(onClick = onKeep),
+                    Modifier.size(40.dp).clip(CircleShape).background(if (mine) Color.White.copy(alpha = 0.22f) else colors.accentFill).bubbleTap(onClick = onKeep),
                     contentAlignment = Alignment.Center,
-                ) { Icon(Ico.Download, if (f.streamed) "Save a copy" else "Download", Modifier.size(20.dp), tint = ink) }
+                ) { Icon(Ico.Download, if (f.streamed) "Save a copy" else "Download", Modifier.size(20.dp), tint = Color.White) }
             }
         }
-        if (f.state == FileState.Sending && f.progress > 0f) {
-            val shown by androidx.compose.animation.core.animateFloatAsState(f.progress, tween(450), label = "file sending")
-            Box(Modifier.fillMaxWidth().padding(horizontal = 10.dp).padding(bottom = 8.dp).height(3.dp).clip(Pill).background(bar.copy(alpha = 0.25f))) {
-                Box(Modifier.fillMaxWidth(shown).fillMaxHeight().clip(Pill).background(bar))
-            }
+        val hint = when {
+            f.state == FileState.Remote && f.note?.startsWith("waiting") == true -> "It comes by itself as soon as $name opens LANDrop again."
+            f.state == FileState.Offline -> if (mine) "You went offline, so this stopped streaming. Share it again to make it available."
+                else "$name went offline. It opens again when they share it again."
+            else -> null
         }
-        if (f.state == FileState.Remote && f.note?.startsWith("waiting") == true) Text(
-            "It comes by itself as soon as $name opens LANDrop again.",
-            Modifier.padding(start = 12.dp, end = 12.dp, bottom = 10.dp), fontSize = 12.5.sp, lineHeight = 17.sp, color = ink.soft,
+        if (hint != null) Text(hint, Modifier.padding(start = 4.dp, end = 4.dp, bottom = 4.dp), fontSize = 12.5.sp, lineHeight = 17.sp, color = ink.soft)
+    }
+}
+
+/** A file's type as a page: its colour, a folded corner, and its extension along the foot. */
+@Composable
+private fun DocPage(colour: Color, label: Color, ext: String) {
+    Box(Modifier.size(width = 40.dp, height = 50.dp)) {
+        androidx.compose.foundation.Canvas(Modifier.matchParentSize()) {
+            val fold = size.width * 0.34f
+            val r = 7.dp.toPx()
+            val body = androidx.compose.ui.graphics.Path().apply {
+                moveTo(r, 0f)
+                lineTo(size.width - fold, 0f)
+                lineTo(size.width, fold)
+                lineTo(size.width, size.height - r)
+                quadraticTo(size.width, size.height, size.width - r, size.height)
+                lineTo(r, size.height)
+                quadraticTo(0f, size.height, 0f, size.height - r)
+                lineTo(0f, r)
+                quadraticTo(0f, 0f, r, 0f)
+                close()
+            }
+            drawPath(body, colour)
+            val corner = androidx.compose.ui.graphics.Path().apply {
+                moveTo(size.width - fold, 0f)
+                lineTo(size.width - fold, fold - r * 0.4f)
+                quadraticTo(size.width - fold, fold, size.width - fold + r * 0.4f, fold)
+                lineTo(size.width, fold)
+                close()
+            }
+            drawPath(corner, Color.Black.copy(alpha = 0.22f))
+        }
+        Text(
+            ext, Modifier.align(Alignment.BottomCenter).padding(bottom = 6.dp),
+            fontSize = if (ext.length > 3) 9.sp else 10.sp, fontWeight = FontWeight.Bold, color = label, letterSpacing = 0.3.sp,
         )
-        when (f.state) {
-            FileState.Offline -> Text(
-                if (mine) "You went offline, so this stopped streaming. Share it again to make it available."
-                else "$name went offline. It opens again when they share it again.",
-                Modifier.padding(start = 12.dp, end = 12.dp, bottom = 10.dp), fontSize = 12.5.sp, lineHeight = 17.sp, color = ink.soft,
-            )
-            else -> {}
-        }
     }
 }
 
