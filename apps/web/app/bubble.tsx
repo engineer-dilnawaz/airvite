@@ -539,15 +539,13 @@ export function Bubble({
                   <FolderIcon size={24} />
                 </span>
               ) : (
-                <span className="flex h-10 w-[34px] shrink-0 items-end justify-center rounded-sm bg-[#e5484d] pb-1 text-[9px] font-bold uppercase text-white">
-                  {extension(a.name)}
-                </span>
+                <DocPage name={a.name} />
               )}
               <div className="min-w-0 flex-1">
                 {/* Long names wrap at their words; only one with no break in it at all is cut anywhere. */}
-                <p className="text-[14.5px] leading-5 break-words [overflow-wrap:anywhere]">{a.folder ? a.name.replace(/\.zip$/, "") : a.name}</p>
-                <p className="text-[12px] opacity-65">
-                  {a.folder && `${a.folder.files.toLocaleString()} ${a.folder.files === 1 ? "file" : "files"} · `}
+                <p className="text-[15px] font-semibold leading-5 break-words [overflow-wrap:anywhere]">{a.folder ? a.name.replace(/\.zip$/, "") : a.name}</p>
+                <p className="mt-0.5 text-[12px] opacity-65">
+                  {a.folder ? `${a.folder.files.toLocaleString()} ${a.folder.files === 1 ? "file" : "files"} · ` : `${extension(a.name).toUpperCase().slice(0, 4)} · `}
                   {formatBytes(a.size)}
                   {a.status === "ready" && " · ✓ verified"}
                   {a.status === "failed" && " · didn't finish sending"}
@@ -852,4 +850,34 @@ export function formatUntil(at: number): string {
 export function extension(name: string): string {
   const dot = name.lastIndexOf(".");
   return dot > 0 && name.length - dot <= 5 ? name.slice(dot + 1) : "file";
+}
+
+/**
+ * A file type's colour, as on the Android app, with the ink its label reads in on it: white where white reaches
+ * 4.5:1, black where it doesn't (PDFs, audio, video, documents and tables).
+ */
+function typeColour(ext: string): [page: string, ink: string] {
+  if (ext === "PDF") return ["#e5484d", "#000"];
+  if (["MP3", "WAV", "M4A", "AAC", "FLAC", "OGG"].includes(ext)) return ["#e76f51", "#000"];
+  if (["ZIP", "RAR", "7Z"].includes(ext)) return ["#8e4ec6", "#fff"];
+  if (["DMG", "EXE", "APK"].includes(ext)) return ["#3e63dd", "#fff"];
+  if (["MOV", "MP4"].includes(ext)) return ["#d6409f", "#000"];
+  if (["DOC", "DOCX", "TXT"].includes(ext)) return ["#0090ff", "#000"];
+  if (["XLS", "XLSX", "CSV"].includes(ext)) return ["#29a383", "#000"];
+  return ["#64748b", "#fff"];
+}
+
+/** A file's type as a page, as on the Android app: its colour, a folded corner, and its extension along the foot. */
+export function DocPage({ name }: { name: string }) {
+  const ext = extension(name).toUpperCase().slice(0, 4);
+  const [page, ink] = typeColour(ext);
+  return (
+    <svg viewBox="0 0 40 50" className="h-[50px] w-10 shrink-0" aria-hidden>
+      <path d="M7 0H26.4L40 13.6V43Q40 50 33 50H7Q0 50 0 43V7Q0 0 7 0Z" fill={page} />
+      <path d="M26.4 0V10.8Q26.4 13.6 29.2 13.6H40Z" fill="#000" opacity=".22" />
+      <text x="20" y="44" textAnchor="middle" fontSize={ext.length > 3 ? 9 : 10} fontWeight="700" letterSpacing=".3" fill={ink}>
+        {ext}
+      </text>
+    </svg>
+  );
 }

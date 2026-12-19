@@ -5,6 +5,7 @@ import { useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { isAvailable, previewKind, type Message } from "@landrop/protocol";
 import { canOpenFile } from "./file-viewer";
+import { DocPage } from "./bubble";
 import { BackIcon, FolderIcon, LinkIcon, PlayIcon, SaveIcon, StreamIcon, formatBytes, formatDay, useEscape } from "./ui";
 
 type Tab = "media" | "files" | "links";
@@ -180,9 +181,7 @@ export function ChatFiles({
                       <FolderIcon size={24} />
                     </span>
                   ) : (
-                    <span className="flex h-10 w-[34px] shrink-0 items-end justify-center rounded-sm bg-[#e5484d] pb-1 text-[9px] font-bold uppercase text-white">
-                      {a.name.includes(".") ? a.name.split(".").pop()!.slice(0, 4) : "file"}
-                    </span>
+                    <DocPage name={a.name} />
                   )}
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-[15px]">{a.folder ? a.name.replace(/\.zip$/, "") : a.name}</span>

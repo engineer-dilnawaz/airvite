@@ -4,7 +4,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { isAvailable, type Message } from "@landrop/protocol";
 import type { TileKind } from "./albums";
-import { LONG_PRESS_MS, extension } from "./bubble";
+import { DocPage, LONG_PRESS_MS, extension } from "./bubble";
 import { readFromSender } from "./lounge";
 import type { Progress } from "./landrop";
 import { StreamInfo } from "./stream-info";
@@ -247,11 +247,7 @@ export function useSeen<T extends HTMLElement = HTMLDivElement>(lazy: boolean) {
 function FileTile({ tile, onOpen }: { tile: AlbumTileData; onOpen?: () => void }) {
   const a = tile.message.attachment!;
   const status = a.status === "offline" ? "Offline" : a.status === "failed" ? "Didn't finish sending" : a.status === "uploading" ? "Sending…" : formatBytes(a.size);
-  const badge = (
-    <span className="flex h-12 w-10 shrink-0 items-end justify-center rounded-sm bg-[#e5484d] pb-1.5 text-[10px] font-bold uppercase text-white">
-      {extension(a.name)}
-    </span>
-  );
+  const badge = <DocPage name={a.name} />;
   const Body = onOpen ? "button" : "div";
   return (
     <Body
