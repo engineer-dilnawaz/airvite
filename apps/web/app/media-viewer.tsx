@@ -33,6 +33,8 @@ export interface MediaItem {
   title: string;
   /** Under it, when it was sent ("Today, 7:36 PM"), in place of the file name: often a number that says nothing. */
   when?: string;
+  /** The file's size, for a video's details. */
+  size?: number;
   /** Streamed from its sender's device rather than uploaded: the header marks it. */
   live?: { own: boolean; senderName: string };
 }
@@ -390,7 +392,14 @@ function Slide({
   if (a.kind === "video") {
     // Plays only while it's the one on screen; swiping away pauses it.
     return active ? (
-      <VideoPlayer src={src} name={a.name} fullScreen={fullScreen} onFullScreen={onFullScreen} playPauseRef={playPauseRef} />
+      <VideoPlayer
+        src={src}
+        name={a.name}
+        about={{ from: a.when ? a.title : undefined, when: a.when, size: a.size, streamed: a.live && (a.live.own ? "On this device, streamed" : `On ${a.live.senderName}'s device, streamed`) }}
+        fullScreen={fullScreen}
+        onFullScreen={onFullScreen}
+        playPauseRef={playPauseRef}
+      />
     ) : (
       <video src={`${src}#t=0.1`} preload="metadata" muted playsInline className="max-h-full max-w-full" />
     );

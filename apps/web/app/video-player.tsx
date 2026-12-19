@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { formatClock } from "./voice";
-import { Ahead10Icon, Back10Icon, FullScreenIcon, MutedIcon, ShrinkIcon, PauseIcon, PlayIcon, SoundIcon, Spinner } from "./ui";
+import { Ahead10Icon, Back10Icon, CloseIcon, FullScreenIcon, InfoIcon, MutedIcon, ShrinkIcon, PauseIcon, PlayIcon, SoundIcon, Spinner, formatBytes, useEscape } from "./ui";
 
 /** How long the controls stay up once the video plays and the pointer rests. */
 const HIDE_AFTER_MS = 2500;
@@ -13,10 +13,13 @@ const SKIP_SECONDS = 10;
  * accent showing what has loaded, ten-second skips, time, sound and full screen. Space plays or
  * pauses, J and L skip, M mutes and F goes full screen; arrow keys stay with the viewer, for the next photo.
  * The controls are marked `data-video-controls` so the viewer doesn't take a press on them for a swipe.
+ * The info button (or I) opens its details under it, as on the phones: who sent it and when, length, picture and file size.
  */
-export function VideoPlayer({ src, name, fullScreen, onFullScreen, playPauseRef }: {
+export function VideoPlayer({ src, name, about, fullScreen, onFullScreen, playPauseRef }: {
   src: string;
   name: string;
+  /** What the details say besides what the video itself tells: who sent it, when, its size and whether it streams. */
+  about?: { from?: string; when?: string; size?: number; streamed?: string };
   /** The viewer shows only this video, filling the window (and the screen, where allowed). */
   fullScreen: boolean;
   onFullScreen: () => void;
@@ -34,6 +37,8 @@ export function VideoPlayer({ src, name, fullScreen, onFullScreen, playPauseRef 
   /** Where the seek bar is being dragged to, as a fraction; the video follows when it's let go. */
   const [scrub, setScrub] = useState<number>();
   const [shown, setShown] = useState(true);
+  const [details, setDetails] = useState(false);
+  const [picture, setPicture] = useState<[number, number]>();
   const hideTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
 
   /** Shows the controls, and hides them again after a while if the video is playing. */
@@ -80,6 +85,7 @@ export function VideoPlayer({ src, name, fullScreen, onFullScreen, playPauseRef 
       else if (key === "l") skip(SKIP_SECONDS);
       else if (key === "m") toggleMute();
       else if (key === "f") toggleFullScreen();
+      else if (key === "i") setDetails((on) => !on);
       else return;
       e.preventDefault();
     };
@@ -91,7 +97,8 @@ export function VideoPlayer({ src, name, fullScreen, onFullScreen, playPauseRef 
   const showControls = shown || !playing || scrub !== undefined;
 
   return (
-    <div onPointerMove={wake} onPointerDown={wake} className="relative flex size-full items-center justify-center">
+    <div className="flex size-full flex-col">
+    <div onPointerMove={wake} onPointerDown={wake} className="relative flex min-h-0 w-full flex-1 items-center justify-center">
       <video
         ref={video}
         src={src}
@@ -111,7 +118,10 @@ export function VideoPlayer({ src, name, fullScreen, onFullScreen, playPauseRef 
           setFailed(true);
           setWaiting(false);
         }}
-        onLoadedMetadata={(e) => setLength(e.currentTarget.duration)}
+        onLoadedMetadata={(e) => {
+          setLength(e.currentTarget.duration);
+          if (e.currentTarget.videoWidth) setPicture([e.currentTarget.videoWidth, e.currentTarget.videoHeight]);
+        }}
         onDurationChange={(e) => Number.isFinite(e.currentTarget.duration) && setLength(e.currentTarget.duration)}
         onTimeUpdate={(e) => setTime(e.currentTarget.currentTime)}
         onProgress={(e) => {
@@ -177,6 +187,15 @@ export function VideoPlayer({ src, name, fullScreen, onFullScreen, playPauseRef 
             {formatClock(fraction * length)} / {formatClock(length)}
           </span>
           <span className="flex-1" />
+          <button
+            onClick={() => setDetails(!details)}
+            className={`${BUTTON} ${details ? "bg-white/15" : ""}`}
+            aria-label={details ? "Hide details" : "Details"}
+            aria-pressed={details}
+            title="Details (I)"
+          >
+            <InfoIcon size={22} />
+          </button>
           <button onClick={toggleMute} className={BUTTON} aria-label={muted ? "Sound on" : "Mute"} title={muted ? "Sound on (M)" : "Mute (M)"}>
             {muted ? <MutedIcon size={22} /> : <SoundIcon size={22} />}
           </button>
@@ -191,6 +210,49 @@ export function VideoPlayer({ src, name, fullScreen, onFullScreen, playPauseRef 
         </div>
       </div>
     </div>
+      {details && <Details name={name} about={about} length={length} picture={picture} onClose={() => setDetails(false)} />}
+    </div>
+  );
+}
+
+/** A video's details under it, as on the phones: who sent it and when, its length, picture size, file size and where it is. */
+function Details({ name, about, length, picture, onClose }: {
+  name: string;
+  about?: { from?: string; when?: string; size?: number; streamed?: string };
+  length: number;
+  picture?: [number, number];
+  onClose: () => void;
+}) {
+  useEscape(onClose);
+  const facts: [string, string][] = [];
+  if (about?.from) facts.push(["Sent by", about.from]);
+  if (about?.when) facts.push(["Sent", about.when.replace(/ · streamed$/, "")]);
+  if (length > 0 && Number.isFinite(length)) facts.push(["Length", formatClock(length)]);
+  if (picture) {
+    const [w, h] = picture;
+    facts.push(["Picture", `${w} × ${h}${Math.min(w, h) >= 2160 ? " · 4K" : Math.min(w, h) >= 1080 ? " · HD" : ""}`]);
+  }
+  if (about?.size) facts.push(["Size", formatBytes(about.size)]);
+  if (about?.from) facts.push(["Where", about.streamed ?? "Kept on the host"]);
+  return (
+    <section data-video-controls aria-label="Details" className="page-in max-h-[45%] w-full shrink-0 overflow-y-auto bg-[#111b21] px-5 pb-[max(1rem,env(safe-area-inset-bottom))] pt-4 text-white md:px-8">
+      <div className="mx-auto max-w-2xl">
+        <div className="flex items-start gap-2">
+          <h2 className="min-w-0 flex-1 py-1.5 text-[18px] font-semibold break-words [overflow-wrap:anywhere]">{name}</h2>
+          <button onClick={onClose} className={BUTTON} aria-label="Hide details" title="Hide details">
+            <CloseIcon size={20} />
+          </button>
+        </div>
+        <dl className="mt-1">
+          {facts.map(([label, value]) => (
+            <div key={label} className="flex items-center gap-4 py-2.5 text-[14px]">
+              <dt className="flex-1 text-white/60">{label}</dt>
+              <dd className="min-w-0 truncate font-medium">{value}</dd>
+            </div>
+          ))}
+        </dl>
+      </div>
+    </section>
   );
 }
 
