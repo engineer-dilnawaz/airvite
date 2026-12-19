@@ -351,16 +351,23 @@ fun rememberCopied(): MutableState<Boolean> {
     return copied
 }
 
-/** An unread count: a perfect accent circle with the number centred in it, capped at 99+. */
+/**
+ * An unread count: a bright accent pill, round for one digit and growing for more, capped at 99+. Dark ink on the pale
+ * accent in the dark theme so it glows on the dark list; white on the accent fill in light. Both 4.5:1 or more.
+ */
 @Composable
 fun CountBadge(count: Int, modifier: Modifier = Modifier) {
     val label = if (count > 99) "99+" else "$count"
-    val size = if (label.length > 2) 9.5.sp else 12.sp
-    Box(modifier.size(20.dp).clip(CircleShape).background(colors.accentFill), contentAlignment = Alignment.Center) {
+    val size = 11.5.sp
+    Box(
+        modifier.height(20.dp).widthIn(min = 20.dp).clip(CircleShape).background(if (colors.dark) colors.chipOnInk else colors.accentFill)
+            .padding(horizontal = 6.dp),
+        contentAlignment = Alignment.Center,
+    ) {
         Text(
-            label, color = Color.White, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false,
+            label, color = if (colors.dark) colors.app else Color.White, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false,
             style = TextStyle(
-                fontSize = size, lineHeight = size, textAlign = TextAlign.Center,
+                fontSize = size, lineHeight = size, textAlign = TextAlign.Center, fontFeatureSettings = "tnum",
                 platformStyle = PlatformTextStyle(includeFontPadding = false),
                 lineHeightStyle = LineHeightStyle(LineHeightStyle.Alignment.Center, LineHeightStyle.Trim.Both),
             ),
