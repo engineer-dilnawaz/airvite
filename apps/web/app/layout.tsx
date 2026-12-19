@@ -2,10 +2,10 @@ import type { Metadata, Viewport } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "LANDrop",
+  title: "AirVite",
   description: "Share text and files between devices on your local network.",
   // iPhones ignore the manifest's display mode; these make the home-screen icon open full screen.
-  appleWebApp: { capable: true, title: "LANDrop", statusBarStyle: "default" },
+  appleWebApp: { capable: true, title: "AirVite", statusBarStyle: "default" },
 };
 
 // LANDrop has its own light and dark themes. Declaring both stops browsers with a forced dark

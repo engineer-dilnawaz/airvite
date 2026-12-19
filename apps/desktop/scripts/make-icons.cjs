@@ -1,5 +1,5 @@
-// Draws LANDrop's icon (a drop under Wi-Fi waves) and writes every size the Mac app, the chat app
-// and the website use. Run with Electron, which renders the SVG: `npm run icons`.
+// Draws AirVite's icon (an A and a V crossing, the A's bar a Wi-Fi arc) and writes every size the Mac app, the
+// chat app and the website use. Run with Electron, which renders the SVG: `npm run icons`.
 const { app, BrowserWindow } = require("electron");
 const { writeFileSync } = require("node:fs");
 const { join } = require("node:path");
@@ -7,39 +7,36 @@ const { join } = require("node:path");
 const root = join(__dirname, "../../..");
 
 /**
- * The icon on a 1024 grid. `inset` and `radius` shape the emerald tile: the Mac app uses Apple's grid
- * (a rounded square with a margin); browser icons fill their square. Small icons get one bold wave,
- * as two thin ones blur together. `mono` is the black menu bar version, which macOS recolours.
+ * The icon on a 1024 grid. `inset` and `radius` shape the green tile: the Mac app uses Apple's grid (a rounded
+ * square with a margin); browser icons fill their square. `mark` sizes the letters (1: about two thirds of the tile
+ * wide), smaller for icons a launcher crops to a circle. `mono` is the black menu bar version, which macOS recolours.
+ * The same mark as the Android app's (ic_launcher_foreground.xml), drawn on its 108 grid.
  */
-function svg({ inset = 0, radius = 0, waves = 2, mono = false, fit = 1 }) {
+function svg({ inset = 0, radius = 0, mark = 1, mono = false }) {
   const tile = 1024 - inset * 2;
-  // Drop and waves are drawn for the Mac grid's 824 tile, then scaled to fill this tile.
-  // `fit` shrinks them toward the middle, for icons a launcher crops to a circle.
-  const k = (tile / 824) * fit;
-  const offset = inset + (tile * (1 - fit)) / 2;
+  const k = (tile / 108) * mark;
   const fg = mono ? "#000" : "#fff";
-  const arcs =
-    waves === 2
-      ? `<path d="M190 320 A260 260 0 0 1 634 320" opacity="${mono ? 1 : 0.55}"/>
-         <path d="M115 230 A360 360 0 0 1 709 230" opacity="${mono ? 1 : 0.3}"/>`
-      : `<path d="M160 300 A300 300 0 0 1 664 300" stroke-width="64" opacity="${mono ? 1 : 0.6}"/>`;
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
-  <defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#34d399"/><stop offset="1" stop-color="#047857"/></linearGradient></defs>
-  ${mono ? "" : `<rect x="${inset}" y="${inset}" width="${tile}" height="${tile}" rx="${radius}" fill="url(#g)"/>`}
-  <g transform="translate(${offset} ${offset}) scale(${k})">
-    <path d="M412 230 C412 230 285 400 285 485 A127 127 0 0 0 539 485 C539 400 412 230 412 230 Z" fill="${fg}"/>
-    <g fill="none" stroke="${fg}" stroke-linecap="round" stroke-width="44">${arcs}</g>
+  <defs>
+    <linearGradient id="g" x1="0.2" y1="0" x2="0.8" y2="1"><stop offset="0" stop-color="#5EEAB0"/><stop offset="0.5" stop-color="#10B981"/><stop offset="1" stop-color="#047857"/></linearGradient>
+    <radialGradient id="shine" cx="0.25" cy="0.1" r="0.7"><stop offset="0" stop-color="#fff" stop-opacity="0.35"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></radialGradient>
+  </defs>
+  ${mono ? "" : `<rect x="${inset}" y="${inset}" width="${tile}" height="${tile}" rx="${radius}" fill="url(#g)"/><rect x="${inset}" y="${inset}" width="${tile}" height="${tile}" rx="${radius}" fill="url(#shine)"/>`}
+  <g transform="translate(512 512) scale(${k}) translate(-54 -55)" fill="none" stroke="${fg}" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M22 78 L39 32 L56 78" stroke-width="9"/>
+    <path d="M52 32 L69 78 L86 32" stroke-width="9"/>
+    <path d="M30 63 Q39 55 48 63" stroke-width="6"/>
   </g>
 </svg>`;
 }
 
-const mac = svg({ inset: 100, radius: 185 });
-const favicon = svg({ radius: 230, waves: 1, fit: 0.8 });
-// iOS rounds home screen icons itself and needs an opaque square; Android crops the same icon to a circle, so the artwork sits inside it.
-const touch = svg({ fit: 0.74 });
-// Android crops home screen icons to a circle or squircle: the drop and waves stay inside its safe middle.
-const maskable = svg({ fit: 0.66 });
-const tray = svg({ waves: 1, mono: true });
+const mac = svg({ inset: 100, radius: 185, mark: 0.9 });
+const favicon = svg({ radius: 230, mark: 1 });
+// iOS rounds home screen icons itself and needs an opaque square; Android crops the same icon to a circle, so the letters sit inside it.
+const touch = svg({ mark: 0.85 });
+// Android crops home screen icons to a circle or squircle: the letters stay inside its safe middle.
+const maskable = svg({ mark: 0.75 });
+const tray = svg({ mark: 1.3, mono: true });
 
 /** One hidden window draws every size, top-left, and each is captured from there. */
 let win;
@@ -69,6 +66,8 @@ app.whenReady().then(async () => {
   await render(touch, 180, "site/apple-touch-icon.png");
   await render(touch, 180, "apps/site/public/apple-touch-icon.png");
   await render(maskable, 512, "apps/web/public/icon-maskable-512.png");
+  await render(touch, 192, "apps/web/public/icon-192.png");
+  await render(touch, 512, "apps/web/public/icon-512.png");
   await render(tray, 18, "apps/desktop/assets/trayTemplate.png");
   await render(tray, 36, "apps/desktop/assets/trayTemplate@2x.png");
   app.quit();

@@ -21,7 +21,7 @@ export function wifiReader(path: string) {
     process.dlopen(loaded, path);
     module = loaded.exports;
   } catch (err) {
-    console.error("LANDrop couldn't load its Wi-Fi name module:", err);
+    console.error("AirVite couldn't load its Wi-Fi name module:", err);
     return undefined;
   }
   const read = () => {

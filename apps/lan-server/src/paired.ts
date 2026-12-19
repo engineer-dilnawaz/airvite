@@ -392,7 +392,7 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
         // Refused for what it says (not who sent it): dropping it lets the rest through rather than blocking forever.
         // Another laptop at that address answers 421 instead, so it waits for the right one.
         if (received) contacts.done(next.seq);
-        else return ctx.onUnreachable(id, res.status === 421 ? "another LANDrop answers there" : `answered ${res.status}`);
+        else return ctx.onUnreachable(id, res.status === 421 ? "another AirVite answers there" : `answered ${res.status}`);
         // Each one it signs for: when it was last seen is what says a message was delivered.
         ctx.onReached(id, url);
         // The last part of a history reached the laptop that asked for it.

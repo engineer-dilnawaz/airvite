@@ -152,7 +152,7 @@ export async function startHost({
       routerReadAt = Date.now();
     }
     switching = check(moved)
-      .catch((err) => console.error("LANDrop couldn't switch to the new network's history:", err))
+      .catch((err) => console.error("AirVite couldn't switch to the new network's history:", err))
       .finally(() => (switching = undefined));
   }, checkMs);
   timer.unref();

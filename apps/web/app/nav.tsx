@@ -30,7 +30,7 @@ export function Rail({ panel, unread, alerts, selfName, selfId, inviting, onPane
 }) {
   return (
     <nav
-      aria-label="LANDrop"
+      aria-label="AirVite"
       className="hidden w-[72px] shrink-0 flex-col items-center gap-2 bg-bar py-4 md:flex"
     >
       {/* The mark, so the app is recognisable at a glance. Pressing it goes home: the welcome screen, Chats selected.
@@ -39,7 +39,7 @@ export function Rail({ panel, unread, alerts, selfName, selfId, inviting, onPane
       <button
         onClick={vpnPutAway ? onShowVpn : onHome}
         aria-label={vpnPutAway ? "A VPN is on" : "Home"}
-        title={vpnPutAway ? "A VPN is on — devices may not find each other" : "LANDrop"}
+        title={vpnPutAway ? "A VPN is on — devices may not find each other" : "AirVite"}
         className={`mb-3 flex size-11 items-center justify-center ${vpnPutAway ? "logo-warning text-danger" : "text-accent"}`}
       >
         <Logo size={34} animated={vpnPutAway} />
@@ -122,7 +122,7 @@ export function BottomTabs({ panel, unread, alerts, onPanel }: Pick<NavProps, "p
   ];
   return (
     <nav
-      aria-label="LANDrop"
+      aria-label="AirVite"
       className="grid shrink-0 grid-cols-5 bg-panel pb-[env(safe-area-inset-bottom)] md:hidden"
     >
       {tabs.map((t) => (

@@ -304,7 +304,7 @@ export async function buildApp({
     if (err.code === "ECONNRESET") return;
     app.log.warn(
       { from: socket.remoteAddress, code: err.code },
-      "unreadable request: is that browser forcing HTTPS? LANDrop serves plain HTTP on the local network",
+      "unreadable request: is that browser forcing HTTPS? AirVite serves plain HTTP on the local network",
     );
   });
 
@@ -340,7 +340,7 @@ export async function buildApp({
     const tunnel = vpnAdapter();
     if (!!tunnel === onVpn) return;
     onVpn = !!tunnel;
-    app.log.info(onVpn ? `LANDrop sees a VPN (${tunnel}); other devices may not find this computer` : "LANDrop no longer sees a VPN");
+    app.log.info(onVpn ? `AirVite sees a VPN (${tunnel}); other devices may not find this computer` : "AirVite no longer sees a VPN");
     broadcast({ type: "vpn", on: onVpn });
   }, 30_000);
   vpnWatch.unref();
@@ -555,7 +555,7 @@ export async function buildApp({
       contacts: paired.contacts,
       tellWindow,
       windowOnly: (request) => {
-        if (!authenticate(request).host) throw new HttpError(403, "Only this computer's own LANDrop can do that");
+        if (!authenticate(request).host) throw new HttpError(403, "Only this computer's own AirVite can do that");
       },
       heard: (id) => {
         const peer = peers?.get(id);
@@ -866,7 +866,7 @@ export async function buildApp({
   /** The window's session for a paired chat's route; guests get 403. */
   const windowSession = (request: FastifyRequest) => {
     const session = authenticate(request);
-    if (!session.host || !pairedChat) throw new HttpError(403, "Only this computer's own LANDrop can do that");
+    if (!session.host || !pairedChat) throw new HttpError(403, "Only this computer's own AirVite can do that");
     return { session, chat: pairedChat };
   };
   /** What the window was last told of each peer, so it hears only of what it shows changing. */
@@ -958,7 +958,7 @@ export async function buildApp({
           })
           .catch(() => {});
       },
-      onError: (err) => app.log.debug(err, "asking the Wi-Fi who runs LANDrop failed"),
+      onError: (err) => app.log.debug(err, "asking the Wi-Fi who runs AirVite failed"),
     });
     const stopHearing = paired.discovery.onSeen((d) => {
       if (closed) return;
@@ -1028,7 +1028,7 @@ export async function buildApp({
 
   // Other Wi-Fis' history is this computer's user's alone: a guest on this Wi-Fi must never read what was said on another.
   const onlyOwnWindow = (request: FastifyRequest) => {
-    if (!authenticate(request).host || !isHost(request.socket.remoteAddress)) throw new HttpError(403, "Only this computer's own LANDrop can see other Wi-Fis");
+    if (!authenticate(request).host || !isHost(request.socket.remoteAddress)) throw new HttpError(403, "Only this computer's own AirVite can see other Wi-Fis");
   };
   app.get(routes.wifis, async (request) => {
     onlyOwnWindow(request);
@@ -1120,7 +1120,7 @@ export async function buildApp({
       // Checked before the schema: an older page's hello doesn't match today's, and must still learn to reload.
       const hello = json as { type?: unknown; protocolVersion?: unknown } | null;
       if (!session && hello?.type === "hello" && hello.protocolVersion !== PROTOCOL_VERSION) {
-        reply({ type: "error", message: "This page is out of date. Reload to update LANDrop." });
+        reply({ type: "error", message: "This page is out of date. Reload to update AirVite." });
         return socket.close(1008, "Unsupported protocol version");
       }
       const parsed = ClientMessageSchema.safeParse(json);
@@ -1306,7 +1306,7 @@ export async function buildApp({
         onMessage(raw);
       } catch (err) {
         app.log.error(err, "handling a socket message failed");
-        reply({ type: "error", message: err instanceof HttpError ? err.message : "LANDrop couldn't do that. Try again." });
+        reply({ type: "error", message: err instanceof HttpError ? err.message : "AirVite couldn't do that. Try again." });
         socket.close(1011, "Server error");
       }
     });
@@ -1533,7 +1533,7 @@ export async function buildApp({
     const { device, tab } = authenticate(request);
     // A paired phone gets files itself, as a paired laptop does: never streamed from the sender, nor folders yet.
     if ("attachment" in body && (body.attachment.live || body.attachment.folder) && relay?.passesOn(body.chatId)) {
-      throw new HttpError(400, "Phones with the LANDrop app get files themselves: folders and streamed files can't be sent to them yet");
+      throw new HttpError(400, "Phones with the AirVite app get files themselves: folders and streamed files can't be sent to them yet");
     }
     const message =
       "text" in body
@@ -1560,7 +1560,7 @@ export async function buildApp({
   app.post(routes.forward, async (request, reply) => {
     const { device } = authenticate(request);
     const body = parse(ForwardMessageRequestSchema, request.body);
-    if (relay?.passesOn(body.chatId) && isFolder(body.messageId, device.id)) throw new HttpError(400, "Phones with the LANDrop app can't get folders yet");
+    if (relay?.passesOn(body.chatId) && isFolder(body.messageId, device.id)) throw new HttpError(400, "Phones with the AirVite app can't get folders yet");
     const message = await store.forward(device, body.messageId, body.chatId);
     tellHost(message, request);
     toLounge(message);
@@ -1843,7 +1843,7 @@ export async function buildApp({
     const found = handovers.get(code);
     handovers.delete(code);
     const name = found && found.until >= Date.now() ? store.deviceName(found.deviceId) : undefined;
-    if (!found || !name) throw new HttpError(404, "That link has expired. Open LANDrop again from the QR code.");
+    if (!found || !name) throw new HttpError(404, "That link has expired. Open AirVite again from the QR code.");
     return { deviceId: found.deviceId, deviceSecret: store.addDeviceKey(found.deviceId), name, storage: found.storage };
   });
 
@@ -1901,7 +1901,7 @@ export async function buildApp({
     takeChallenge(body.challenge, "get", session.device.id);
     const passkey = store.passkey(body.credentialId);
     const name = passkey && store.deviceName(passkey.deviceId);
-    if (!passkey || !name) throw new HttpError(404, "That Face ID isn't set up on this computer's LANDrop for this Wi-Fi.");
+    if (!passkey || !name) throw new HttpError(404, "That Face ID isn't set up on this computer's AirVite for this Wi-Fi.");
     try {
       verifyAssertion(body, body.challenge, passkey.publicKey);
     } catch (err) {
@@ -2015,7 +2015,7 @@ export async function buildApp({
     const { size, stream } = zipFolder(files, async () => everything());
     reply
       .header("content-type", "application/zip")
-      .header("content-disposition", contentDisposition(`${folder || "LANDrop"}.zip`))
+      .header("content-disposition", contentDisposition(`${folder || "AirVite"}.zip`))
       .header("x-content-type-options", "nosniff")
       .header("content-length", size);
     if (isHost(request.socket.remoteAddress)) reply.header("cache-control", "no-store");

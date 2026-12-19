@@ -107,7 +107,7 @@ export function ConfirmUnshareSheet({ onConfirm, onClose }: { onConfirm: () => v
     <Sheet label="Stop sharing" onClose={onClose}>
       <div className="px-6 pb-2 pt-2">
         <h2 className="text-[17px] font-medium">Stop sharing?</h2>
-        <p className="mt-1 text-[14px] text-muted">It shows as Removed on every LANDrop on this Wi-Fi. Anyone who already downloaded it keeps their copy.</p>
+        <p className="mt-1 text-[14px] text-muted">It shows as Removed on every AirVite on this Wi-Fi. Anyone who already downloaded it keeps their copy.</p>
       </div>
       <div className="flex justify-end gap-2 px-4 pt-2">
         <button onClick={onClose} className={TEXT_BUTTON} autoFocus>

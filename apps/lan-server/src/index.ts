@@ -25,13 +25,13 @@ const host = await startHost({
 
 const urls = joinUrls(port);
 if (!webDir) {
-  console.log("\nLANDrop server is running without the app. Run `npm run build` first, or use `npm run dev` and open port 3000.\n");
+  console.log("\nAirVite server is running without the app. Run `npm run build` first, or use `npm run dev` and open port 3000.\n");
 } else if (!urls.length) {
-  console.log("\nLANDrop is running, but no LAN interface was found. Is this machine on a network?\n");
+  console.log("\nAirVite is running, but no LAN interface was found. Is this machine on a network?\n");
 } else {
   // Phones join by pointing the camera at this code.
   const qr = await QRCode.toString(urls[0], { type: "terminal", small: true });
-  console.log(`\nLANDrop is running. Scan to join, or open on any device on this network:\n\n${qr}\n${urls.map((u) => `  ${u}`).join("\n")}\n`);
+  console.log(`\nAirVite is running. Scan to join, or open on any device on this network:\n\n${qr}\n${urls.map((u) => `  ${u}`).join("\n")}\n`);
 }
 
 const shutdown = async () => {

@@ -1166,7 +1166,7 @@ export function describeNotification(n: Pick<AppNotification, "kind" | "deviceId
   const quoted = n.excerpt ? ` “${n.excerpt}”` : " your shared entry";
   switch (n.kind) {
     case "joined":
-      return `${who} joined LANDrop`;
+      return `${who} joined AirVite`;
     case "clip-copied":
       return `${who} copied${quoted}`;
     case "clip-unshared":

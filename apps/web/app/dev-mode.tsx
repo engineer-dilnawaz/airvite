@@ -1139,7 +1139,7 @@ function IssueEditor({
         <Group>Screen recording</Group>
         {video ? <VideoRow name={video} onRemove={() => setVideo(undefined)} /> : canRecord() && <AddRow icon={<VideoIcon size={20} />} onClick={() => void recordAgain()}>Record the window</AddRow>}
         <p className="px-2 pt-1.5 text-[12px] leading-[17px] text-muted">
-          {video ? "To record again, remove this one first." : "Records only LANDrop's window, up to half a minute, without sound. These screens step aside while it records; press Stop when you're done."}
+          {video ? "To record again, remove this one first." : "Records only AirVite's window, up to half a minute, without sound. These screens step aside while it records; press Stop when you're done."}
         </p>
       </div>
       {viewing && <ShotViewer name={viewing} onClose={() => setViewing(undefined)} />}

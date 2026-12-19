@@ -299,7 +299,7 @@ describe("pairing two laptops", () => {
     old.announce({ id: "9".repeat(32), name: "Old Mac", port: 9, v: 9 });
     const res = await me.window.api("POST", routes.pairStart, { deviceId: "9".repeat(32), mode: "compare" });
     expect(res.status).toBe(426);
-    expect(((await res.json()) as { message: string }).message).toBe("That device needs the latest LANDrop. Update it there, then try again.");
+    expect(((await res.json()) as { message: string }).message).toBe("That device needs the latest AirVite. Update it there, then try again.");
     await old.stop();
   });
 

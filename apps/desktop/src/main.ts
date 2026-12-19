@@ -124,7 +124,7 @@ for (const level of ["log", "info", "warn", "error"] as const) {
 // Settings and the chat window's storage live in "Application Support/LANDrop", not under the package's name.
 // A development build gets its own, so it doesn't share settings or the single-instance lock with the installed app.
 // The menu and dialogs use this name; without it Electron falls back to the package name, "@landrop/desktop".
-app.setName("LANDrop");
+app.setName("AirVite");
 app.setPath("userData", join(app.getPath("appData"), app.isPackaged ? "LANDrop" : "LANDrop Dev"));
 
 // Windows shows toasts under this name; without it they appear as "electron.app.LANDrop". Windows only shows
@@ -138,8 +138,8 @@ process.on("uncaughtException", (err) => {
   dev?.failed("Crashed", err);
   void reportCrash("main", err);
   void explainProblem("main", err, {
-    message: "LANDrop hit a problem",
-    detail: `${err.message}\n\nLANDrop keeps running. If something stops working, quit LANDrop and open it again.`,
+    message: "AirVite hit a problem",
+    detail: `${err.message}\n\nAirVite keeps running. If something stops working, quit AirVite and open it again.`,
   });
 });
 process.on("unhandledRejection", (reason) => {
@@ -274,8 +274,8 @@ async function start() {
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code !== "EADDRINUSE") return fail(err);
     dialog.showErrorBox(
-      "LANDrop is already running",
-      `Another copy of LANDrop (perhaps started from Terminal) is using port ${PORT}. Quit it, then open LANDrop again.`,
+      "AirVite is already running",
+      `Another copy of AirVite (perhaps started from Terminal) is using port ${PORT}. Quit it, then open AirVite again.`,
     );
     return app.exit(1);
   }
@@ -293,10 +293,10 @@ async function start() {
   if (wiped) await session.defaultSession.clearStorageData();
 
   app.setAboutPanelOptions({
-    applicationName: "LANDrop",
+    applicationName: "AirVite",
     applicationVersion: app.getVersion(),
     version: "",
-    copyright: "© 2026 LANDrop",
+    copyright: "© 2026 AirVite",
     credits: "Share messages and files with every device on your Wi-Fi.",
   });
   // Rebuilt on focus, so its checkboxes match changes made from the menu bar icon.
@@ -431,7 +431,7 @@ async function start() {
   ipcMain.handle("qr:save", async (event) => {
     if (!qrWindow || event.sender !== qrWindow.webContents || !joinUrls(PORT)[0]) return;
     const { filePath } = await dialog.showSaveDialog(qrWindow, {
-      defaultPath: join(app.getPath("downloads"), "Join LANDrop.png"),
+      defaultPath: join(app.getPath("downloads"), "Join AirVite.png"),
       filters: [{ name: "PNG image", extensions: ["png"] }],
     });
     if (filePath) await writeFile(filePath, await qrImage(joinUrls(PORT)[0]));
@@ -442,13 +442,13 @@ async function start() {
     const url = joinUrls(PORT)[0];
     if (!qrWindow || event.sender !== qrWindow.webContents || !url) return;
     // Shared as a file, so apps like Messages and AirDrop receive the image itself.
-    const file = join(tmpdir(), "Join LANDrop.png");
+    const file = join(tmpdir(), "Join AirVite.png");
     await writeFile(file, await qrImage(url));
-    new ShareMenu({ filePaths: [file], texts: [`Join LANDrop on our Wi-Fi: ${url}`] }).popup({ window: qrWindow });
+    new ShareMenu({ filePaths: [file], texts: [`Join AirVite on our Wi-Fi: ${url}`] }).popup({ window: qrWindow });
   });
 
   tray = new Tray(ICON);
-  tray.setToolTip("LANDrop");
+  tray.setToolTip("AirVite");
   // Built on every click, so the address and checkboxes are always current.
   const popUp = () => tray?.popUpContextMenu(menu());
   tray.on("click", popUp);
@@ -481,16 +481,16 @@ function menu(): Menu {
     ...optionItems(),
     { type: "separator" },
     ...updateMenuItems(),
-    { label: "About LANDrop", click: () => app.showAboutPanel() },
+    { label: "About AirVite", click: () => app.showAboutPanel() },
     { label: "Check for Updates…", click: () => void checkForUpdates() },
     { type: "separator" },
-    { label: "Quit LANDrop", click: () => app.quit() },
+    { label: "Quit AirVite", click: () => app.quit() },
   ]);
 }
 
 function quickActions(): MenuItemConstructorOptions[] {
   return [
-    { label: "Open LANDrop", accelerator: "CmdOrCtrl+O", click: () => openChat() },
+    { label: "Open AirVite", accelerator: "CmdOrCtrl+O", click: () => openChat() },
     { label: "Show QR Code to Join…", accelerator: "CmdOrCtrl+J", click: () => void showQr() },
     {
       label: "Copy Join Address",
@@ -561,15 +561,15 @@ function optionItems(): MenuItemConstructorOptions[] {
 function appMenu(): Menu {
   return Menu.buildFromTemplate([
     {
-      label: "LANDrop",
+      label: "AirVite",
       submenu: [
-        { label: "About LANDrop", click: () => app.showAboutPanel() },
+        { label: "About AirVite", click: () => app.showAboutPanel() },
         { label: "Check for Updates…", click: () => void checkForUpdates() },
         { type: "separator" },
         ...optionItems(),
         { type: "separator" },
         ...(MAC ? ([{ role: "hide" }, { role: "hideOthers" }, { role: "unhide" }, { type: "separator" }] as const) : []),
-        { label: "Quit LANDrop", accelerator: "CmdOrCtrl+Q", click: () => app.quit() },
+        { label: "Quit AirVite", accelerator: "CmdOrCtrl+Q", click: () => app.quit() },
       ],
     },
     { label: "File", submenu: [...quickActions(), { type: "separator" }, { role: "close" }] },
@@ -591,7 +591,7 @@ function appMenu(): Menu {
     {
       role: "help",
       submenu: [
-        { label: "LANDrop Website", click: () => void shell.openExternal(WEBSITE) },
+        { label: "AirVite Website", click: () => void shell.openExternal(WEBSITE) },
         { label: "Release Notes", click: () => void shell.openExternal(`https://github.com/${REPO}/releases`) },
       ],
     },
@@ -624,7 +624,7 @@ function notifyMessage(event: Parameters<typeof describeMessage>[0]) {
 /** Tells the user about something new in the Notifications tab, like a new device joining. Opens what it's about. */
 function notifyUpdate({ text, link }: { text: string; link: string }) {
   if (!settings.notifications || !Notification.isSupported() || chatWindow?.isFocused()) return;
-  const notification = new Notification({ title: "LANDrop", body: text });
+  const notification = new Notification({ title: "AirVite", body: text });
   notification.on("click", () => openChat(link));
   notification.show();
 }
@@ -652,13 +652,13 @@ async function checkForUpdates({ quiet = false } = {}) {
     await dialog.showMessageBox({
       type: "warning",
       message: "Couldn't check for updates",
-      detail: "Checking needs an internet connection. LANDrop itself keeps working on your Wi-Fi without one.",
+      detail: "Checking needs an internet connection. AirVite itself keeps working on your Wi-Fi without one.",
     });
     return;
   }
   if (!isNewer(latest.version, app.getVersion())) {
     availableUpdate = undefined;
-    if (!quiet) await dialog.showMessageBox({ message: "LANDrop is up to date", detail: `You have the latest version, ${app.getVersion()}.` });
+    if (!quiet) await dialog.showMessageBox({ message: "AirVite is up to date", detail: `You have the latest version, ${app.getVersion()}.` });
     return;
   }
   availableUpdate = latest;
@@ -668,7 +668,7 @@ async function checkForUpdates({ quiet = false } = {}) {
   settings.announcedVersion = latest.version;
   saveSettings();
   if (!Notification.isSupported()) return void showUpdate(latest);
-  const notification = new Notification({ title: `LANDrop ${latest.version} is available`, body: "Click to update." });
+  const notification = new Notification({ title: `AirVite ${latest.version} is available`, body: "Click to update." });
   notification.on("click", () => void showUpdate(latest));
   notification.show();
 }
@@ -756,7 +756,7 @@ async function explainProblem(kind: CrashKind, error: unknown, text: { message: 
   await dialog.showMessageBox({
     type: sent ? "info" : "warning",
     message: sent ? "Thanks, it's been reported" : "Couldn't send the report",
-    detail: sent ? "The details went to LANDrop's developer, so it can be fixed." : "Check this computer's internet connection, then try Report again next time it happens.",
+    detail: sent ? "The details went to AirVite's developer, so it can be fixed." : "Check this computer's internet connection, then try Report again next time it happens.",
   });
 }
 
@@ -766,18 +766,18 @@ function storageProblemText(problem: StorageProblem): { message: string; detail:
   if (problem.kind === "full") {
     return {
       message: "This " + COMPUTER + "'s disk is full",
-      detail: `LANDrop couldn't save the latest message or file because there's no free space left. Everything saved before is safe.\n\nWhat to do: free up some space, for example by emptying the Trash or removing large downloads, then send again.`,
+      detail: `AirVite couldn't save the latest message or file because there's no free space left. Everything saved before is safe.\n\nWhat to do: free up some space, for example by emptying the Trash or removing large downloads, then send again.`,
     };
   }
   if (problem.kind === "lost") {
     return {
-      message: "LANDrop's history folder was removed",
-      detail: `The folder that keeps this network's chats and files (${folder}) was deleted or moved while LANDrop was running, so LANDrop started a new one. New chats are saved as usual.\n\nWhat to do: if you moved it yourself, quit LANDrop, put the folder back, then open LANDrop again.`,
+      message: "AirVite's history folder was removed",
+      detail: `The folder that keeps this network's chats and files (${folder}) was deleted or moved while AirVite was running, so AirVite started a new one. New chats are saved as usual.\n\nWhat to do: if you moved it yourself, quit AirVite, put the folder back, then open AirVite again.`,
     };
   }
   return {
-    message: "LANDrop can't save right now",
-    detail: `Something on this ${COMPUTER} is keeping LANDrop out of its history folder (${folder}). This can happen for a moment after waking from sleep, or when a cleanup, sync or security app is working on that folder.\n\nWhat to do: try again in a moment. If it keeps happening, quit LANDrop and open it again, and make sure no app is cleaning or syncing the .landrop folder in your home folder.`,
+    message: "AirVite can't save right now",
+    detail: `Something on this ${COMPUTER} is keeping AirVite out of its history folder (${folder}). This can happen for a moment after waking from sleep, or when a cleanup, sync or security app is working on that folder.\n\nWhat to do: try again in a moment. If it keeps happening, quit AirVite and open it again, and make sure no app is cleaning or syncing the .landrop folder in your home folder.`,
   };
 }
 
@@ -934,18 +934,18 @@ async function reportUsage() {
 function updateMenuItems(): MenuItemConstructorOptions[] {
   if (updateState.phase === "downloading") {
     const percent = updateState.total ? Math.round((updateState.received / updateState.total) * 100) : 0;
-    return [{ label: `Downloading LANDrop ${updateState.version}… ${percent}%`, enabled: false }];
+    return [{ label: `Downloading AirVite ${updateState.version}… ${percent}%`, enabled: false }];
   }
   if (updateState.phase === "ready") {
-    return [{ label: `Restart to Update to LANDrop ${updateState.version}…`, click: () => void installDownloadedUpdate() }];
+    return [{ label: `Restart to Update to AirVite ${updateState.version}…`, click: () => void installDownloadedUpdate() }];
   }
-  return availableUpdate ? [{ label: `Update Available: LANDrop ${availableUpdate.version}…`, click: () => void showUpdate(availableUpdate!) }] : [];
+  return availableUpdate ? [{ label: `Update Available: AirVite ${availableUpdate.version}…`, click: () => void showUpdate(availableUpdate!) }] : [];
 }
 
 function setUpdateState(next: UpdateState) {
   updateState = next;
   chatWindow?.webContents.send("update:state", next);
-  tray?.setToolTip(next.phase === "downloading" ? `LANDrop: downloading ${next.version}` : "LANDrop");
+  tray?.setToolTip(next.phase === "downloading" ? `AirVite: downloading ${next.version}` : "AirVite");
 }
 
 /**
@@ -956,14 +956,14 @@ async function showUpdate(release: Release) {
   if (updateState.phase === "downloading") return openChat();
   if (updateState.phase === "ready") return void installDownloadedUpdate();
   const { response } = await dialog.showMessageBox({
-    message: `LANDrop ${release.version} is available`,
+    message: `AirVite ${release.version} is available`,
     detail: [
       `You have ${app.getVersion()}.`,
       "",
-      "See what's new in LANDrop after it updates: it opens on its own, and stays in Settings → About LANDrop → What's new.",
+      "See what's new in AirVite after it updates: it opens on its own, and stays in Settings → About AirVite → What's new.",
       "",
       release.installerUrl
-        ? "LANDrop downloads it here, then restarts into the new version."
+        ? "AirVite downloads it here, then restarts into the new version."
         : "This release has no installer for this computer yet; the release page opens instead.",
     ].join("\n"),
     buttons: [release.installerUrl ? "Download and Install" : "Open Release Page", "Later"],
@@ -1038,8 +1038,8 @@ async function downloadUpdate(release: Release, installerUrl: string, { backgrou
     setUpdateState({ phase: "ready", version: release.version });
     if (Notification.isSupported()) {
       const notification = new Notification({
-        title: `LANDrop ${release.version} is ready`,
-        body: "Restart LANDrop to update now, or it updates the next time it opens.",
+        title: `AirVite ${release.version} is ready`,
+        body: "Restart AirVite to update now, or it updates the next time it opens.",
       });
       notification.on("click", () => openChat());
       notification.show();
@@ -1073,7 +1073,7 @@ async function installDownloadedUpdate() {
     if (!(await canReplaceInPlace(bundle))) {
       await dialog.showMessageBox({
         message: "Finish the update by hand",
-        detail: "LANDrop can't replace itself where it is now. The installer opens next: drag LANDrop into Applications.",
+        detail: "AirVite can't replace itself where it is now. The installer opens next: drag AirVite into Applications.",
       });
       return void shell.openPath(installer);
     }
@@ -1087,9 +1087,9 @@ async function installDownloadedUpdate() {
 async function askAboutLogin() {
   const { response } = await dialog.showMessageBox({
     type: "question",
-    message: "Start LANDrop when you log in?",
+    message: "Start AirVite when you log in?",
     detail:
-      `LANDrop runs quietly in the ${TRAY}, so phones on this Wi-Fi can reach it whenever this ${COMPUTER} is awake. You can change this anytime from the ${TRAY} icon.`,
+      `AirVite runs quietly in the ${TRAY}, so phones on this Wi-Fi can reach it whenever this ${COMPUTER} is awake. You can change this anytime from the ${TRAY} icon.`,
     buttons: ["Start at Login", "Not Now"],
     defaultId: 0,
     cancelId: 1,
@@ -1128,7 +1128,7 @@ async function showQr() {
     // Room for the switch between the Wi-Fi's code and the hotspot's.
     height: hotspot ? 630 : 590,
     resizable: false,
-    title: "Join LANDrop",
+    title: "Join AirVite",
     show: false,
     webPreferences: { preload: join(__dirname, "preload.cjs") },
   });
@@ -1260,8 +1260,8 @@ function guestBarPage(host: string): string {
   button:active { opacity: .7; }
   span { opacity: .7; }
 </style></head><body>
-  <button onclick="window.landrop.leaveOther()">← This ${COMPUTER}'s LANDrop</button>
-  <span>Viewing LANDrop on ${host}</span>
+  <button onclick="window.landrop.leaveOther()">← This ${COMPUTER}'s AirVite</button>
+  <span>Viewing AirVite on ${host}</span>
 </body></html>`;
 }
 
@@ -1273,7 +1273,7 @@ function openChat(at?: string) {
     if (at) void chatWindow.webContents.executeJavaScript(`location.hash = ${JSON.stringify(at)}`).catch(() => {});
     return;
   }
-  chatWindow = new BrowserWindow({ width: 1100, height: 760, title: "LANDrop", webPreferences: { preload: join(__dirname, "preload.cjs") } });
+  chatWindow = new BrowserWindow({ width: 1100, height: 760, title: "AirVite", webPreferences: { preload: join(__dirname, "preload.cjs") } });
   chatWindow.on("closed", () => {
     closeGuest();
     chatWindow = undefined;
@@ -1293,7 +1293,7 @@ function qrImage(url: string): Promise<Buffer> {
 /** The QR window's page. Addresses are this computer's own IPv4 addresses, so nothing here needs escaping. */
 function qrPage(urls: string[], qr: string | undefined, hotspot?: { url: string; qr: string }): string {
   return `<!doctype html>
-<html><head><meta charset="utf-8"><title>Join LANDrop</title>
+<html><head><meta charset="utf-8"><title>Join AirVite</title>
 <style>
   :root { color-scheme: light dark; --muted: #6e6e73; }
   @media (prefers-color-scheme: dark) { :root { --muted: #98989d; } }
@@ -1311,7 +1311,7 @@ function qrPage(urls: string[], qr: string | undefined, hotspot?: { url: string;
   .tabs button { font: inherit; padding: 4px 12px; border: 0; border-radius: 6px; background: none; color: CanvasText; }
   .tabs button.on { background: Canvas; font-weight: 600; }
 </style></head><body>
-  <h1>Join LANDrop</h1>
+  <h1>Join AirVite</h1>
   ${
     qr
       ? `${
@@ -1337,11 +1337,11 @@ function qrPage(urls: string[], qr: string | undefined, hotspot?: { url: string;
   <p class="help">Can't open it on Android? In Chrome, turn off Settings → Privacy and security → Always use secure connections.</p>`
       : `<p>This ${COMPUTER} isn't connected to a network. Join a Wi-Fi network, then open this again.</p>`
   }
-  <p class="help">LANDrop keeps running in the ${TRAY} when you close this window.</p>
+  <p class="help">AirVite keeps running in the ${TRAY} when you close this window.</p>
 </body></html>`;
 }
 
 function fail(err: unknown) {
-  dialog.showErrorBox("LANDrop couldn't start", err instanceof Error ? err.message : String(err));
+  dialog.showErrorBox("AirVite couldn't start", err instanceof Error ? err.message : String(err));
   app.exit(1);
 }

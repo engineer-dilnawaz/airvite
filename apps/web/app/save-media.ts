@@ -38,7 +38,7 @@ export function folderNameFor(messages: Message[], nameOf: (id: string | undefin
   const oneSender = messages.every((m) => m.senderId === first.senderId);
   const oneDay = messages.every((m) => dayOf(m.createdAt) === dayOf(first.createdAt));
   // A device's name can hold characters a folder name can't.
-  const who = oneSender && oneDay ? nameOf(first.senderId, first.senderName).replace(/[\\/:]/g, "_") : "LANDrop";
+  const who = oneSender && oneDay ? nameOf(first.senderId, first.senderName).replace(/[\\/:]/g, "_") : "AirVite";
   return `${who} · ${dayOf(newest)}`;
 }
 

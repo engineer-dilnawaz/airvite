@@ -12,10 +12,10 @@ const names: Record<string, string> = { sam: "Sam", ali: "Ali" };
 const nameOf = (id: string | undefined, fallback: string) => (id && names[id]) || fallback;
 
 describe("saving several files", () => {
-  it("names the folder after the sender and day when they all share them, else LANDrop and the newest day", () => {
+  it("names the folder after the sender and day when they all share them, else AirVite and the newest day", () => {
     expect(folderNameFor([message("sam", day1), message("sam", day1 + 60_000)], nameOf)).toBe("Sam · 4 Dec 2026");
-    expect(folderNameFor([message("sam", day1), message("ali", day2)], nameOf)).toBe("LANDrop · 5 Dec 2026");
-    expect(folderNameFor([message("sam", day2), message("sam", day1)], nameOf)).toBe("LANDrop · 5 Dec 2026");
+    expect(folderNameFor([message("sam", day1), message("ali", day2)], nameOf)).toBe("AirVite · 5 Dec 2026");
+    expect(folderNameFor([message("sam", day2), message("sam", day1)], nameOf)).toBe("AirVite · 5 Dec 2026");
   });
 
   // Items that can't be saved now are left out and counted, so the popup can say so instead of failing part-way.

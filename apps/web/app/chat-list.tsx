@@ -95,7 +95,7 @@ export function ChatList({
     <div className="relative flex min-h-0 flex-1 flex-col">
       <header className="flex h-16 shrink-0 items-center gap-1 px-4 pt-[env(safe-area-inset-top)] box-content md:box-border md:pl-5 md:pt-0">
         <h1 className="flex-1 text-[22px] font-semibold tracking-tight text-accent md:text-foreground">
-          <span className="md:hidden">LANDrop</span>
+          <span className="md:hidden">AirVite</span>
           <span className="hidden md:inline">Chats</span>
         </h1>
         {/* The QR code's one place on phones; computers have it on the left strip. */}
@@ -181,7 +181,7 @@ export function ChatList({
                 <div className="flex items-baseline justify-between gap-2">
                   <p className="flex min-w-0 items-center gap-1.5 text-[15.5px] font-medium">
                     {chat.device && (
-                      <span className="shrink-0 text-muted" title={!chat.paired ? "On this computer's LANDrop" : chat.device === "phone" ? "A paired phone" : "A paired laptop"}>
+                      <span className="shrink-0 text-muted" title={!chat.paired ? "On this computer's AirVite" : chat.device === "phone" ? "A paired phone" : "A paired laptop"}>
                         {chat.device === "computer" ? <ComputerIcon /> : <PhoneIcon />}
                       </span>
                     )}

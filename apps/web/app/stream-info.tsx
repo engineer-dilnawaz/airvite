@@ -60,7 +60,7 @@ export function StreamInfo({
             </h2>
             <p className="text-[14.5px] leading-relaxed text-muted">
               {own
-                ? `${name} stays on this device. Whoever opens it gets it straight from here, piece by piece, so nothing was uploaded. Keep LANDrop open: when this device goes offline, the file leaves the chat.`
+                ? `${name} stays on this device. Whoever opens it gets it straight from here, piece by piece, so nothing was uploaded. Keep AirVite open: when this device goes offline, the file leaves the chat.`
                 : `${name} wasn't uploaded. It stays on ${senderName} and comes straight from there when you open it. Save a copy if you want to keep it: it leaves the chat when they go offline.`}
             </p>
             <button onClick={() => setOpen(false)} className={`${FILLED_BUTTON} mt-2 self-end`}>

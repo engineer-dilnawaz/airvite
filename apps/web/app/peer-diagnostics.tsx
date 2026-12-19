@@ -103,7 +103,7 @@ export function PeerDiagnostics({ api, changed }: { api: Api; changed: number })
         </button>
       </div>
       {report.peers.length === 0 ? (
-        <p className="mt-4 px-1 text-[14px] text-muted">No other LANDrop found yet.</p>
+        <p className="mt-4 px-1 text-[14px] text-muted">No other AirVite found yet.</p>
       ) : (
         <ul className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2">
           {report.peers.map((p) => (

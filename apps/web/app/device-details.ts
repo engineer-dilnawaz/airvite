@@ -31,7 +31,7 @@ export function deviceDetails(hostSystem?: string): FeedbackDevice {
                 ? "Linux"
                 : undefined;
   const browser = hostSystem
-    ? "LANDrop app"
+    ? "AirVite app"
     : /Edg(?:e|A|iOS)?\//.test(ua)
       ? `Edge ${version(ua, /Edg(?:e|A|iOS)?\/(\d+)/) ?? ""}`
       : /SamsungBrowser/.test(ua)

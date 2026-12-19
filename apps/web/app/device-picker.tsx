@@ -95,8 +95,8 @@ export function DevicePicker({
         <Segmented
           label="devices-title"
           options={[
-            ["landrop", "On LANDrop"],
-            ["local", "Not on LANDrop"],
+            ["landrop", "On AirVite"],
+            ["local", "Not on AirVite"],
           ]}
           value={tab}
           onChange={setTab}
@@ -111,7 +111,7 @@ export function DevicePicker({
           <>
             <JoinWithLink onOpen={onJoinWithLink} />
             <DeviceSection
-              title="On LANDrop"
+              title="On AirVite"
               devices={onLanDrop}
               onPick={merging ? toggle : onPick}
               selected={merging}
@@ -287,9 +287,9 @@ function LanDropSection({
   // Paired devices on top, the rest below, each group in the order the Wi-Fi turned them up.
   const sorted = [...devices].sort((a, b) => Number(isPairedId(b.landrop!.id)) - Number(isPairedId(a.landrop!.id)));
   return (
-    <section aria-label="Other LANDrop devices" aria-busy={loading}>
+    <section aria-label="Other AirVite devices" aria-busy={loading}>
       <SectionTitle count={devices.length} loading={loading && !devices.length} open={open || loading} onToggle={() => setOpen(!open)}>
-        Other LANDrop devices
+        Other AirVite devices
       </SectionTitle>
       <ul className="px-2" hidden={!open && !loading}>
         {sorted.map((d) => {
@@ -354,7 +354,7 @@ function LanDropSection({
               {!isPaired && !phone && (
                 <button
                   onClick={() => (onPair && id ? onPair({ id, name }) : void window.open(url, "_blank"))}
-                  aria-label={onPair && id ? `Connect with ${name}` : `Join ${name}'s LANDrop`}
+                  aria-label={onPair && id ? `Connect with ${name}` : `Join ${name}'s AirVite`}
                   className="shrink-0 rounded-lg bg-chip-on px-3.5 py-1.5 text-[13.5px] font-medium text-chip-on-ink transition-[filter] hover:brightness-95 active:scale-95"
                 >
                   {onPair && id ? "Connect" : "Join"}
@@ -396,9 +396,9 @@ function DeviceRowPlaceholder() {
 function LocalNetworkNote() {
   return (
     <div className="mx-3 mt-3 rounded-2xl bg-banner px-4 py-3 text-banner-ink">
-      <p className="text-[14.5px] font-medium">LANDrop can’t see other devices on this Wi-Fi</p>
+      <p className="text-[14.5px] font-medium">AirVite can’t see other devices on this Wi-Fi</p>
       <p className="mt-0.5 text-[13.5px]">
-        Check that LANDrop is turned on in Local Network settings. Some Wi-Fi networks, like guest networks, also keep devices apart.
+        Check that AirVite is turned on in Local Network settings. Some Wi-Fi networks, like guest networks, also keep devices apart.
       </p>
       <button
         onClick={() => window.open("x-apple.systempreferences:com.apple.preference.security?Privacy_LocalNetwork")}
@@ -420,8 +420,8 @@ function BluetoothNote({ state, onTurnOn }: { state: "denied" | "off"; onTurnOn:
       <p className="text-[14.5px] font-medium">{state === "denied" ? "Find your devices on any Wi-Fi" : "Bluetooth is off"}</p>
       <p className="mt-0.5 text-[13.5px]">
         {state === "denied"
-          ? "Turn LANDrop on in Bluetooth settings, and it finds the devices you've paired with when they're close by, even where the Wi-Fi hides them."
-          : "Turn it on, and LANDrop finds the devices you've paired with when they're close by, even where the Wi-Fi hides them."}
+          ? "Turn AirVite on in Bluetooth settings, and it finds the devices you've paired with when they're close by, even where the Wi-Fi hides them."
+          : "Turn it on, and AirVite finds the devices you've paired with when they're close by, even where the Wi-Fi hides them."}
       </p>
       <button
         onClick={() => (state === "denied" ? window.open("x-apple.systempreferences:com.apple.preference.security?Privacy_Bluetooth") : onTurnOn())}
@@ -461,7 +461,7 @@ function CopyLinkButton({ networkAddresses }: { networkAddresses: () => Promise<
     <button
       onClick={() => copyText(link) && setCopied(true)}
       className={ICON_BUTTON}
-      aria-label={copied ? `Copied ${link}` : `Copy this LANDrop’s link: ${link}`}
+      aria-label={copied ? `Copied ${link}` : `Copy this AirVite’s link: ${link}`}
       title={copied ? "Copied" : `Copy link: ${link.replace(/^https?:\/\//, "")}`}
     >
       <span aria-live="polite" className={copied ? "text-accent" : undefined}>
@@ -487,7 +487,7 @@ function JoinWithLink({ onOpen }: { onOpen: () => void }) {
         </span>
         <span className="min-w-0">
           <span className="block text-[15.5px] font-medium">Join with a link</span>
-          <span className="block truncate text-[13.5px] text-muted">Another computer’s LANDrop, from its link or address</span>
+          <span className="block truncate text-[13.5px] text-muted">Another computer’s AirVite, from its link or address</span>
         </span>
       </button>
     </>
@@ -514,7 +514,7 @@ export function JoinLinkPane({ onClose }: { onClose: () => void }) {
       if (!window.open(link, "_blank") && !("landrop" in window)) location.assign(link);
       onClose();
     } catch {
-      setProblem("No LANDrop answered there. Check the address, that LANDrop is open on that computer, and that both are on the same Wi-Fi.");
+      setProblem("No AirVite answered there. Check the address, that AirVite is open on that computer, and that both are on the same Wi-Fi.");
     } finally {
       setChecking(false);
     }
@@ -538,7 +538,7 @@ export function JoinLinkPane({ onClose }: { onClose: () => void }) {
         }}
       >
         <p className="text-[14px] text-muted">
-          On the other computer, open LANDrop’s QR code and copy the link under it, or read out the address.
+          On the other computer, open AirVite’s QR code and copy the link under it, or read out the address.
         </p>
         {/* "http://" is written for them: LANDrop only serves plain HTTP, so a pasted one (or "https://") is dropped. */}
         <label className="mt-4 flex h-11 w-full items-center rounded-xl bg-field px-4 text-[16px] transition-colors focus-within:bg-hover">
@@ -600,7 +600,7 @@ function NetworkSection({
 }) {
   const [naming, setNaming] = useState<NetworkDevice>();
   return (
-    <section aria-label="Not on LANDrop" aria-busy={!devices}>
+    <section aria-label="Not on AirVite" aria-busy={!devices}>
       <SectionTitle
         count={devices?.length}
         action={
@@ -611,7 +611,7 @@ function NetworkSection({
           )
         }
       >
-        Not on LANDrop
+        Not on AirVite
       </SectionTitle>
       {!devices ? (
         <p className="flex items-center gap-2 px-5 py-2 text-[14px] text-muted">

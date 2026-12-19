@@ -153,7 +153,7 @@ export function MessageInfoSheet({
                 </button>
               )}
               {mine && info?.copies && (
-                <p className="px-6 pb-1 pt-3 text-[12px] leading-snug text-muted">Copies are counted when someone copies it in LANDrop. Only you see them.</p>
+                <p className="px-6 pb-1 pt-3 text-[12px] leading-snug text-muted">Copies are counted when someone copies it in AirVite. Only you see them.</p>
               )}
             </>
           )}
@@ -162,7 +162,7 @@ export function MessageInfoSheet({
           )}
           {info?.seen && (
             <>
-              <h3 className="px-6 pb-1 pt-3 text-[11px] font-semibold uppercase tracking-wider text-muted">Seen on other LANDrops</h3>
+              <h3 className="px-6 pb-1 pt-3 text-[11px] font-semibold uppercase tracking-wider text-muted">Seen on other AirVites</h3>
               {info.seen.length > 0 ? (
                 <ul>
                   {info.seen.map((s) => (
@@ -181,7 +181,7 @@ export function MessageInfoSheet({
                   ))}
                 </ul>
               ) : (
-                <p className="px-6 py-2 text-[14px] text-muted">Nobody on another LANDrop has seen it yet.</p>
+                <p className="px-6 py-2 text-[14px] text-muted">Nobody on another AirVite has seen it yet.</p>
               )}
               <p className="px-6 pb-1 pt-3 text-[12px] leading-snug text-muted">Seen means it was on their screen. Only you see who.</p>
             </>

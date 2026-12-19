@@ -101,7 +101,7 @@ export function WelcomeStats({ messages, selfId, online, vpn }: { messages: Mess
           // Said here too, not only in Devices: this is the screen someone looks at when nothing turns up.
           <p className="text-[13px] text-muted">A VPN is on, so devices may not find each other. Turn it off, or add one from Devices.</p>
         ) : (
-          <p className="text-[13px] text-muted">Open LANDrop on another device on this Wi-Fi and it appears here.</p>
+          <p className="text-[13px] text-muted">Open AirVite on another device on this Wi-Fi and it appears here.</p>
         )}
       </div>
     </div>

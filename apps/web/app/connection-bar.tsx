@@ -10,12 +10,12 @@ const networkInfo = () => (navigator as Navigator & { connection?: NetworkInfo }
 
 /** Why LANDrop can't be reached, as far as the device can tell. */
 function problem(): { title: string; detail: string } {
-  if (!navigator.onLine) return { title: "You're offline", detail: "Turn on Wi-Fi and join the same network as the computer running LANDrop." };
+  if (!navigator.onLine) return { title: "You're offline", detail: "Turn on Wi-Fi and join the same network as the computer running AirVite." };
   if (networkInfo()?.type === "cellular")
-    return { title: "You're on mobile data", detail: "LANDrop works over Wi-Fi. Join the same Wi-Fi as the computer running LANDrop." };
+    return { title: "You're on mobile data", detail: "AirVite works over Wi-Fi. Join the same Wi-Fi as the computer running AirVite." };
   return {
-    title: "Can't reach LANDrop",
-    detail: "Check this device is on the same Wi-Fi as the computer running LANDrop, and that LANDrop is open there.",
+    title: "Can't reach AirVite",
+    detail: "Check this device is on the same Wi-Fi as the computer running AirVite, and that AirVite is open there.",
   };
 }
 
@@ -54,7 +54,7 @@ export function ConnectionBar({ connection, onRetry }: { connection: "connecting
 
   if (connection === "online" || (connection === "connecting" && !slow)) return null;
   const offline = connection === "offline";
-  const { title, detail } = offline ? problem() : { title: "Connecting…", detail: "Finding LANDrop on this Wi-Fi" };
+  const { title, detail } = offline ? problem() : { title: "Connecting…", detail: "Finding AirVite on this Wi-Fi" };
   return (
     <div role="status" aria-live="polite" className="page-in flex shrink-0 items-center gap-3 bg-bar px-3 py-2.5 pt-[max(0.625rem,env(safe-area-inset-top))] md:px-4">
       <span
@@ -183,7 +183,7 @@ export function VpnBar({ on, onDismiss }: { on: boolean; onDismiss: () => void }
       <div className="min-w-0 flex-1">
         <p className="text-[14px] font-semibold leading-5">A VPN is on</p>
         <p className="text-[13px] leading-[18px]">
-          Devices may stop finding each other while it is: a VPN sends LANDrop&rsquo;s announcements down its tunnel instead of over your Wi-Fi. Turn
+          Devices may stop finding each other while it is: a VPN sends AirVite&rsquo;s announcements down its tunnel instead of over your Wi-Fi. Turn
           it off, or add a device by its address from Devices.
         </p>
       </div>

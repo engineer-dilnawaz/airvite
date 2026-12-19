@@ -713,7 +713,7 @@ export function ChatView({
                 </p>
                 <p className="text-[12.5px] leading-[18px] text-muted">
                   {chat.kind === "everyone"
-                    ? "Messages here go to everyone on this Wi-Fi who opens LANDrop. Nothing goes to the internet."
+                    ? "Messages here go to everyone on this Wi-Fi who opens AirVite. Nothing goes to the internet."
                     : chat.kind === "group" && isPhoneGroupChat(chat.id)
                       ? "Made on a phone. Messages and files are sealed between each two members, so only they can read them. Only members your laptop is paired with get what you send here. Nothing goes to the internet."
                     : chat.kind === "group"
@@ -723,7 +723,7 @@ export function ChatView({
                       : chat.paired
                         ? `Messages and files here are sealed so only your laptop and ${chat.title} can read them. Nothing goes to the internet.`
                       : chat.relayedBy
-                        ? `Not end-to-end encrypted: ${chat.title} uses the LANDrop app, and ${chat.relayedBy} passes your messages and files on, so it can read them. Nothing goes to the internet.`
+                        ? `Not end-to-end encrypted: ${chat.title} uses the AirVite app, and ${chat.relayedBy} passes your messages and files on, so it can read them. Nothing goes to the internet.`
                         : `Messages here are only between you and ${chat.title}, and stay on this Wi-Fi.`}
                 </p>
                 {chat.paired && !chat.paired.unpaired && !chat.paired.restoring && messages.length === 0 && (
@@ -1467,7 +1467,7 @@ function LongPasteSheet({ text, onConfirm, onClose }: { text: string; onConfirm:
         <h2 className="text-[17px] font-medium">Send what you pasted as a file?</h2>
         <p className="mt-1 text-[14px] text-muted">
           {formatBytes(text.length)} of {json ? "JSON" : "text"} is more than a message holds ({Math.round(MAX_TEXT_LENGTH / 1024)} KB). As a file there&rsquo;s
-          no limit, and it still opens here without leaving LANDrop.
+          no limit, and it still opens here without leaving AirVite.
         </p>
       </div>
       <div className="flex justify-end gap-2 px-4 pt-2">

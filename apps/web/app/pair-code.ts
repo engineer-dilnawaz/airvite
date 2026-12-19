@@ -32,7 +32,7 @@ export function pairFailedText(reason: PairFailReason, name: string): string {
     case "cancelled":
       return `Pairing with ${name} was cancelled`;
     case "outdated":
-      return `${name} needs the latest LANDrop. Update it there, then try again.`;
+      return `${name} needs the latest AirVite. Update it there, then try again.`;
     case "unreachable":
       return `Lost ${name}: it went offline or left this Wi-Fi, so pairing stopped.`;
   }

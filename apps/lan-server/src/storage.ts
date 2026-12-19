@@ -76,7 +76,7 @@ async function otherNetworkDirs(dataDir: string, networkId: string | undefined):
   if (!networkId) return [];
   // Everything beside this folder is about to be measured, and may be deleted whole: only when it really is
   // networks/<networkId>, as startHost makes it, are its neighbours other networks.
-  if (basename(dataDir) !== networkId) throw new HttpError(500, "This Wi-Fi's folder isn't where LANDrop expects it, so nothing beside it is touched");
+  if (basename(dataDir) !== networkId) throw new HttpError(500, "This Wi-Fi's folder isn't where AirVite expects it, so nothing beside it is touched");
   const networks = dirname(dataDir);
   const entries = await readdir(networks, { withFileTypes: true }).catch(() => []);
   return entries.filter((e) => e.isDirectory() && e.name !== networkId).map((e) => join(networks, e.name));

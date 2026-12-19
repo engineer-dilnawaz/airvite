@@ -33,7 +33,7 @@ const PAIR_TRIES = 3;
 const STEP_TIMEOUT_MS = 8_000;
 /** How often an open pairing checks the other laptop is still there; two missed checks in a row end it. */
 const WATCH_MS = 2_000;
-export const OUTDATED = "That device needs the latest LANDrop. Update it there, then try again.";
+export const OUTDATED = "That device needs the latest AirVite. Update it there, then try again.";
 
 type FailReason = Extract<ServerEvent, { type: "pair:failed" }>["reason"];
 
@@ -126,7 +126,7 @@ export function registerPairing(app: FastifyInstance, ctx: PairingContext) {
       body: JSON.stringify(body),
       signal: AbortSignal.timeout(STEP_TIMEOUT_MS),
     });
-    if (!res.ok) throw new HttpError(res.status === 426 ? 426 : 502, ((await res.json().catch(() => ({}))) as { message?: string }).message ?? "That LANDrop refused");
+    if (!res.ok) throw new HttpError(res.status === 426 ? 426 : 502, ((await res.json().catch(() => ({}))) as { message?: string }).message ?? "That AirVite refused");
     return res.status === 204 ? undefined : ((await res.json()) as unknown);
   };
 
@@ -278,7 +278,7 @@ export function registerPairing(app: FastifyInstance, ctx: PairingContext) {
       return { requestId: waitingHere.requestId, incoming: true };
     }
     const other = ctx.heard(deviceId);
-    if (!other) throw new HttpError(404, "That device isn't on this Wi-Fi now. Check LANDrop is open there.");
+    if (!other) throw new HttpError(404, "That device isn't on this Wi-Fi now. Check AirVite is open there.");
     if (other.v < PROTOCOL_VERSION) throw new HttpError(426, OUTDATED);
     const p = begin({ requestId: randomUUID(), role: "asker", mode, other: { id: other.id, name: other.name, url: other.url }, mine: nonce() });
     try {
@@ -295,7 +295,7 @@ export function registerPairing(app: FastifyInstance, ctx: PairingContext) {
     } catch (err) {
       end(p, undefined, false);
       if (err instanceof HttpError && err.statusCode === 426) throw err;
-      throw new HttpError(504, "That device didn't answer. Check LANDrop is open there and try again.");
+      throw new HttpError(504, "That device didn't answer. Check AirVite is open there and try again.");
     }
     ctx.tellWindow({ type: "pair:waiting", requestId: p.requestId, name: other.name, mode });
     news(p, "pair-asked");

@@ -136,7 +136,7 @@ export function useInstallApp({ offerOnOpen = false } = {}) {
     install() {
       settle();
       if (kind === "android-app") {
-        const link = Object.assign(document.createElement("a"), { href: APK_PATH, download: "LANDrop.apk" });
+        const link = Object.assign(document.createElement("a"), { href: APK_PATH, download: "AirVite.apk" });
         link.click();
         return setSteps(true);
       }
@@ -149,7 +149,7 @@ export function useInstallApp({ offerOnOpen = false } = {}) {
     sheet: offering ? (
       <AppOffer
         onInstall={() => {
-          const link = Object.assign(document.createElement("a"), { href: APK_PATH, download: "LANDrop.apk" });
+          const link = Object.assign(document.createElement("a"), { href: APK_PATH, download: "AirVite.apk" });
           link.click();
           settle();
           setSteps(true);
@@ -176,7 +176,7 @@ export function InstallBanner({ install, onDismiss, app }: { install: () => void
         <Logo size={26} />
       </span>
       <div className="min-w-0 flex-1">
-        <p className="text-[14px] font-medium leading-5">{app ? "Get the LANDrop app" : "Install LANDrop"}</p>
+        <p className="text-[14px] font-medium leading-5">{app ? "Get the AirVite app" : "Install AirVite"}</p>
         <p className="text-[13px] leading-5 text-chip-on-ink">{app ? "Recommended on Android. It finds this computer by itself, every time." : "Open it from your home screen, like an app."}</p>
       </div>
       <button onClick={install} className={`${FILLED_BUTTON} !px-4 !py-2`}>
@@ -228,7 +228,7 @@ function InstallSteps({ kind, onClose }: { kind: "ios" | "shortcut" | "apk"; onC
       <Pointer ios={ios} />
       <Sheet labelledBy="install-title" onClose={onClose}>
         <h2 id="install-title" className="px-6 pb-1 pt-1 text-[20px] font-semibold tracking-tight">
-          Add LANDrop to your home screen
+          Add AirVite to your home screen
         </h2>
         <p className="px-6 pb-3 text-[14px] text-muted">Three taps, then it opens from its own icon.</p>
         <ol className="flex flex-col gap-3 px-6 pb-3">
@@ -275,13 +275,13 @@ export function AndroidAppOnly() {
       <span aria-hidden className="mb-4 flex size-20 items-center justify-center rounded-3xl bg-chip-on text-accent">
         <Logo size={48} />
       </span>
-      <h1 className="text-[24px] font-semibold tracking-tight">On Android, LANDrop is an app</h1>
+      <h1 className="text-[24px] font-semibold tracking-tight">On Android, AirVite is an app</h1>
       <p className="max-w-sm pt-2 text-[15px] leading-relaxed text-muted">
         Install it to chat and share files with this computer. It finds the computer by itself, even after the router restarts, and tells you about new messages.
       </p>
       <button
         onClick={() => {
-          Object.assign(document.createElement("a"), { href: APK_PATH, download: "LANDrop.apk" }).click();
+          Object.assign(document.createElement("a"), { href: APK_PATH, download: "AirVite.apk" }).click();
           setSteps(true);
         }}
         className={`${FILLED_BUTTON} mt-6 w-full max-w-sm !py-3`}
@@ -323,14 +323,14 @@ function AppOffer({ onInstall, onClose }: { onInstall: () => void; onClose: () =
 /** Installing the Android app from the file the host just sent: Android asks once to allow apps from Chrome. */
 function ApkSteps({ onClose }: { onClose: () => void }) {
   const steps = [
-    <>When the download finishes, tap &ldquo;Open&rdquo; (or open LANDrop.apk from Downloads).</>,
+    <>When the download finishes, tap &ldquo;Open&rdquo; (or open AirVite.apk from Downloads).</>,
     <>If Android says it can&rsquo;t install apps from this source, tap Settings and turn on &ldquo;Allow from this source&rdquo;, then go back.</>,
-    <>Tap Install, then open LANDrop.</>,
+    <>Tap Install, then open AirVite.</>,
   ];
   return (
     <Sheet labelledBy="apk-title" onClose={onClose}>
       <h2 id="apk-title" className="px-6 pb-1 pt-1 text-[20px] font-semibold tracking-tight">
-        Install the LANDrop app
+        Install the AirVite app
       </h2>
       <p className="px-6 pb-3 text-[14px] text-muted">It finds this computer by itself, even after the router restarts, and keeps you the same device.</p>
       <ol className="flex flex-col gap-3 px-6 pb-3">

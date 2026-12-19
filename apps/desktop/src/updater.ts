@@ -63,7 +63,7 @@ export function checksumOf(digest: string | undefined): string | undefined {
   return /^sha256:([0-9a-f]{64})$/.exec(digest ?? "")?.[1];
 }
 
-/** The .app that is running, e.g. /Applications/LANDrop.app. */
+/** The .app that is running, e.g. /Applications/AirVite.app. */
 export const runningBundle = () => dirname(dirname(dirname(process.execPath)));
 
 /** Whether this copy can be replaced where it sits: not run from a disk image, not read-only. */
@@ -82,12 +82,12 @@ export async function canReplaceInPlace(bundle: string): Promise<boolean> {
 // step fails the old app is left alone and the disk image is opened for a manual drag. The disk image
 // is kept: Get LANDrop offers it to others on the Wi-Fi.
 const MAC_INSTALL = `
-dmg="$1"; target="$2"; pid="$3"
+dmg="$1"; target="$2"; pid="$3"; old="$4"
 while kill -0 "$pid" 2>/dev/null; do sleep 0.3; done
 mnt=$(mktemp -d /tmp/landrop-mnt.XXXXXX)
 if hdiutil attach -nobrowse -readonly -noverify -mountpoint "$mnt" "$dmg" >/dev/null 2>&1; then
   src=$(ls -d "$mnt"/*.app 2>/dev/null | head -1)
-  if [ -n "$src" ] && rm -rf "$target.new" && ditto "$src" "$target.new" && rm -rf "$target" && mv "$target.new" "$target"; then
+  if [ -n "$src" ] && rm -rf "$target.new" && ditto "$src" "$target.new" && rm -rf "$target" && mv "$target.new" "$target" && { [ "$old" = "$target" ] || rm -rf "$old"; }; then
     hdiutil detach "$mnt" -quiet; rmdir "$mnt"; open "$target"; exit 0
   fi
   hdiutil detach "$mnt" -quiet
@@ -98,7 +98,9 @@ open "$dmg"
 
 /** Replaces the installed app with the downloaded one after this process exits, then opens it. */
 export function installOnMac(dmg: string, bundle: string): void {
-  spawn("/bin/sh", ["-c", MAC_INSTALL, "landrop-update", dmg, bundle, String(process.pid)], { detached: true, stdio: "ignore" }).unref();
+  // LANDrop is now AirVite: a copy still called LANDrop.app is replaced by AirVite.app beside it.
+  const target = basename(bundle) === "LANDrop.app" ? join(dirname(bundle), "AirVite.app") : bundle;
+  spawn("/bin/sh", ["-c", MAC_INSTALL, "landrop-update", dmg, target, String(process.pid), bundle], { detached: true, stdio: "ignore" }).unref();
 }
 
 /** Runs the Windows installer silently; it closes LANDrop, replaces it and starts the new one. */

@@ -165,7 +165,7 @@ export class StoreDatabase {
       const failure = storageFailure(err);
       if (failure === "full") return this.fail("full", err, DISK_FULL, 507);
       if (!failure) throw err;
-      console.error("LANDrop's history file stopped working; reopening it:", err);
+      console.error("AirVite's history file stopped working; reopening it:", err);
       try {
         this.db.close();
       } catch {
@@ -179,9 +179,9 @@ export class StoreDatabase {
         if (lost) this.onProblem?.({ kind: "lost", folder: this.dataDir, error: describe(err) });
         return result;
       } catch (again) {
-        console.error("Reopening LANDrop's history file failed:", again);
+        console.error("Reopening AirVite's history file failed:", again);
         if (storageFailure(again) === "full") return this.fail("full", again, DISK_FULL, 507);
-        return this.fail("unreachable", again, "LANDrop can't save on this computer right now. Try again in a moment.", 503);
+        return this.fail("unreachable", again, "AirVite can't save on this computer right now. Try again in a moment.", 503);
       }
     }
   }
@@ -1307,7 +1307,7 @@ export class ChatStore {
     const message = this.get(id);
     if (!message?.attachment || message.chatId !== GROUP_CHAT_ID || message.attachment.folder) throw new HttpError(404, "Attachment not found");
     if (message.senderId !== deviceId) throw new HttpError(403, "Only its sender can share it");
-    if (message.attachment.status !== "ready") throw new HttpError(409, "It isn't on this LANDrop any more");
+    if (message.attachment.status !== "ready") throw new HttpError(409, "It isn't on this AirVite any more");
     const now = Date.now();
     const ends = Math.min(Math.max(expiresAt ?? now + LOUNGE_FILE_DEFAULT_MS, now + 60_000), now + LOUNGE_FILE_MAX_MS);
     this.db.prepare("UPDATE messages SET lounge_stopped = NULL, att_expires_at = ? WHERE id = ?").run(ends, id);
@@ -1752,7 +1752,7 @@ export class ChatStore {
   updateMeta(chatId: string, deviceId: string, change: UpdateChatMetaRequest): ChatMeta {
     const members = this.members(chatId);
     if (members !== "everyone" && !members?.includes(deviceId)) throw new HttpError(404, "Chat not found");
-    if (change.name !== undefined && chatId !== GROUP_CHAT_ID) throw new HttpError(400, "Only the LANDrop group is named here");
+    if (change.name !== undefined && chatId !== GROUP_CHAT_ID) throw new HttpError(400, "Only the AirVite group is named here");
     if (change.pinnedMessageId && this.get(change.pinnedMessageId)?.chatId !== chatId) throw new HttpError(404, "Message not found");
     const current = this.metaOf(chatId);
     const pinned = change.pinnedMessageId === undefined ? current.pinnedMessageId : change.pinnedMessageId;

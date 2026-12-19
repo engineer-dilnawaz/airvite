@@ -495,18 +495,17 @@ export const DoubleTickIcon = () => (
   </svg>
 );
 
-/** The LANDrop drop-and-signal mark, drawn in the accent colour. */
 /**
- * The app icon's mark: a drop under two signal arcs. `animated` sends the arcs out in turn, inner
- * then outer, like the drop is being broadcast (still for people who ask for less motion).
+ * AirVite's mark, in the accent colour: an A (send) and a V (receive) crossing, the A's bar a Wi-Fi arc. `animated`
+ * pulses the arc, as if it's broadcasting (still for people who ask for less motion).
  */
 export const Logo = ({ size = 72, animated = false }: IconProps & { animated?: boolean }) => (
   <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden className={animated ? "logo-animated" : undefined}>
-    <g fill="none" stroke="currentColor" strokeWidth={1.4} strokeLinecap="round">
-      <path className="logo-arc logo-arc-outer" d="M3.3 6.7a10.6 10.6 0 0 1 17.4 0" opacity={0.35} />
-      <path className="logo-arc logo-arc-inner" d="M5.5 9.3a7.6 7.6 0 0 1 13 0" opacity={0.55} />
+    <g fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M4.5 17.4L8.5 6.6L12.5 17.4" strokeWidth={2.1} />
+      <path d="M11.5 6.6L15.5 17.4L19.5 6.6" strokeWidth={2.1} />
+      <path className="logo-arc logo-arc-inner" d="M6.4 13.9Q8.5 12 10.6 13.9" strokeWidth={1.4} />
     </g>
-    <path fill="currentColor" d="M12 6.6S8.3 11.8 8.3 14.1a3.7 3.7 0 0 0 7.4 0C15.7 11.8 12 6.6 12 6.6Z" />
   </svg>
 );
 

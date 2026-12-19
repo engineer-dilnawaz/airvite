@@ -193,7 +193,7 @@ export function UpdateBar() {
         </span>
         <div className="min-w-0 flex-1">
           <p className="truncate text-[14px] font-medium leading-5">
-            {available ? `LANDrop ${state.version} is available` : downloading ? `Downloading LANDrop ${state.version}` : `LANDrop ${state.version} is ready`}
+            {available ? `AirVite ${state.version} is available` : downloading ? `Downloading AirVite ${state.version}` : `AirVite ${state.version} is ready`}
           </p>
           <p className="truncate text-[12px] leading-4 tabular-nums text-chip-on-ink">
             {available
@@ -202,7 +202,7 @@ export function UpdateBar() {
                 ? state.total
                   ? `${percent}% · ${megabytes(state.received)} of ${megabytes(state.total)}`
                   : megabytes(state.received)
-                : "Restart now, or it updates the next time LANDrop opens"}
+                : "Restart now, or it updates the next time AirVite opens"}
           </p>
         </div>
         {available && (
@@ -330,7 +330,7 @@ export function ReleaseNotes({ releases, current, onClose }: { releases: ReturnT
             What&rsquo;s new
           </h1>
           <p className="text-[13px] text-muted">
-            {current ? `LANDrop ${newest}` : `Just updated to ${newest}`} · {features.length === 1 ? "1 new thing" : `${features.length} new things`}
+            {current ? `AirVite ${newest}` : `Just updated to ${newest}`} · {features.length === 1 ? "1 new thing" : `${features.length} new things`}
           </p>
         </div>
         <button onClick={onClose} className={ICON_BUTTON} aria-label="Close" title="Close">

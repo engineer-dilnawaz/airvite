@@ -120,7 +120,7 @@ export async function startPasskey(base: string, mode: "create" | "get", token: 
       headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
       body: JSON.stringify({ purpose: mode }),
     });
-    if (!res.ok) return "LANDrop couldn't start that. Try again.";
+    if (!res.ok) return "AirVite couldn't start that. Try again.";
     const { challenge, host } = (await res.json()) as { challenge: string; host: string };
     const params = new URLSearchParams({ mode, challenge, host, back: location.origin + location.pathname });
     if (mode === "create") {
@@ -130,7 +130,7 @@ export async function startPasskey(base: string, mode: "create" | "get", token: 
     location.assign(`${PASSKEY_PAGE}#${params}`);
     return undefined;
   } catch {
-    return "LANDrop couldn't start that. Try again.";
+    return "AirVite couldn't start that. Try again.";
   }
 }
 
@@ -150,6 +150,6 @@ export async function finishPasskey(
     if (!res.ok) return { error: ((await res.json().catch(() => ({}))) as { message?: string }).message ?? "That didn't work. Try again." };
     return mode === "get" ? { restored: await res.json() } : {};
   } catch {
-    return { error: "LANDrop couldn't reach the computer. Try again." };
+    return { error: "AirVite couldn't reach the computer. Try again." };
   }
 }

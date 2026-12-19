@@ -67,100 +67,22 @@
   --bubble-out-ink: #ecfdf5;
   --chip-on: #0d4a39;
   --chip-on-ink: #6ee7b7;
-  /* 4.7:1 or more on both bubbles with every accent (the orange one is the closest). */
+  /* 4.7:1 or more on both bubbles with either colour. */
   --mention: #d8ccff;
 }
-/* Chat colours chosen in Settings (green is the default above). */
-:root[data-accent="blue"] {
-  --accent: #1f6bff;
-  --accent-fill: #1f6bff;
-  --bubble-out: #d6e6ff;
-  --chip-on: #e3edff;
-  --chip-on-ink: #1747b8;
-}
+/* The app colour chosen in Settings, the app icon's green (the default above) or purple. */
 :root[data-accent="purple"] {
-  --accent: #7c4dff;
-  --accent-fill: #7c4dff;
-  --bubble-out: #e9e0ff;
-  --chip-on: #efe8ff;
-  --chip-on-ink: #5b34c7;
-}
-:root[data-accent="pink"] {
-  --accent: #e5397a;
-  --accent-fill: #e01d67;
-  --bubble-out: #ffdcea;
-  --chip-on: #ffe6f0;
-  --chip-on-ink: #b0245c;
-}
-:root[data-accent="orange"] {
-  --accent: #e8710a;
-  --accent-fill: #ba5a08;
-  --bubble-out: #ffe6cc;
-  --chip-on: #fff0e0;
-  --chip-on-ink: #a8520c;
-}
-:root[data-accent="teal"] {
-  --accent: #0a9396;
-  --accent-fill: #098083;
-  --bubble-out: #d2f3f2;
-  --chip-on: #e0f7f6;
-  --chip-on-ink: #08686a;
-}
-:root[data-accent="red"] {
-  --accent: #e5484d;
-  --accent-fill: #e1292f;
-  --bubble-out: #ffe0e0;
-  --chip-on: #ffe9e9;
-  --chip-on-ink: #b42328;
-}
-:root[data-accent="graphite"] {
-  --accent: #54656f;
-  --accent-fill: #54656f;
-  --bubble-out: #e3e8eb;
-  --chip-on: #eceff1;
-  --chip-on-ink: #3b4a54;
-}
-:root.dark[data-accent="blue"] {
-  --accent: #3b82f6;
-  --bubble-out: #144d9e;
-  --chip-on: #13294d;
-  --chip-on-ink: #7fb0ff;
+  --accent: #7c3aed;
+  --accent-fill: #7c3aed;
+  --bubble-out: #ede9fe;
+  --chip-on: #ede9fe;
+  --chip-on-ink: #5b21b6;
 }
 :root.dark[data-accent="purple"] {
-  --accent: #9f7aea;
-  --bubble-out: #4a2f86;
-  --chip-on: #2a1f4a;
-  --chip-on-ink: #c4b0ff;
-}
-:root.dark[data-accent="pink"] {
-  --accent: #f0609b;
-  --bubble-out: #8a2150;
-  --chip-on: #45172b;
-  --chip-on-ink: #ff9cc4;
-}
-:root.dark[data-accent="orange"] {
-  --accent: #f59a3c;
-  --bubble-out: #8a4510;
-  --chip-on: #45280f;
-  --chip-on-ink: #ffbe7a;
-}
-:root.dark[data-accent="teal"] {
-  --accent: #22b8bb;
-  --bubble-out: #0f5a5c;
-  --chip-on: #0f3333;
-  --chip-on-ink: #6fe0e2;
-}
-:root.dark[data-accent="red"] {
-  --accent: #f2555a;
-  --bubble-out: #7d1f22;
-  --chip-on: #401617;
-  --chip-on-ink: #ff9a9d;
-}
-:root.dark[data-accent="graphite"] {
-  --accent: #8696a0;
-  --bubble-out: #3b4a54;
-  --chip-on: #26333b;
-  --chip-on-ink: #c2cdd3;
+  --accent: #a78bfa;
+  --bubble-out: #4c2a93;
+  --chip-on: #2e1f5c;
+  --chip-on-ink: #c4b5fd;
 }
 
 /* Message text size, from Settings. Bubbles keep one shape. */

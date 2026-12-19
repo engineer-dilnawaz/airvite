@@ -2,11 +2,11 @@ import type { MetadataRoute } from "next";
 
 export const dynamic = "force-static";
 
-/** Lets a phone install LANDrop to its home screen and open it like an app, without the browser's bars. */
+/** Lets a phone install AirVite to its home screen and open it like an app, without the browser's bars. */
 export default function manifest(): MetadataRoute.Manifest {
   return {
-    name: "LANDrop",
-    short_name: "LANDrop",
+    name: "AirVite",
+    short_name: "AirVite",
     description: "Share text and files between devices on your local network.",
     // The marker lets the app tell it was opened from the home screen, so it stops offering to install itself.
     start_url: "/?source=home",

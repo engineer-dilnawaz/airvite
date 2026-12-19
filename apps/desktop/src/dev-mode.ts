@@ -103,7 +103,7 @@ export function issueFiles(issue: DevIssue, machine: DevMachine, log: string, sh
     `# ${issue.title}`,
     "",
     "**Status:** to discuss  ",
-    `${stamp} · LANDrop ${machine.version} · ${machine.name ? `${machine.name} · ` : ""}${machine.device} · ${machine.system}`,
+    `${stamp} · AirVite ${machine.version} · ${machine.name ? `${machine.name} · ` : ""}${machine.device} · ${machine.system}`,
     "",
     ...issue.points.map((p) => `- ${p}`),
     "",
@@ -345,7 +345,7 @@ export function devMode({
       quietly(() => {
         if (existsSync(logFile())) log.add(`--- previous run ---\n${readFileSync(logFile(), "utf8").slice(-LOG_KEEP / 2)}\n--- this run ---`);
       });
-      api.note(`Developer mode on: LANDrop ${machine.version} on ${machine.device}, ${machine.system}`);
+      api.note(`Developer mode on: AirVite ${machine.version} on ${machine.device}, ${machine.system}`);
       changed();
       upload();
     },

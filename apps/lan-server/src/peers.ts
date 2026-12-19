@@ -120,7 +120,7 @@ export async function probeHealth(url: string, id: string, contacts?: ContactsSt
     const res = await fetch(`${url}${api.health}?challenge=${challenge}`, { signal: AbortSignal.timeout(PROBE_TIMEOUT_MS) });
     if (!res.ok) return `answered ${res.status}`;
     const health = (await res.json()) as { id?: string; proof?: string };
-    if (health.id !== id) return "another LANDrop answers there";
+    if (health.id !== id) return "another AirVite answers there";
     const device = contacts?.byId(id);
     if (!device) return true;
     if (health.proof === undefined) return device.proves ? "didn't prove who it is" : true;

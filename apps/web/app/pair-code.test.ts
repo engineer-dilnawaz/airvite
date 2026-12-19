@@ -21,7 +21,7 @@ describe("when pairing stops", () => {
     expect(pairFailedText("declined", "John's MacBook")).toBe("John's MacBook declined");
     expect(pairFailedText("mismatch", "John's MacBook")).toBe("The codes didn't match, so nothing was paired");
     expect(pairFailedText("tries", "John's MacBook")).toBe("Too many wrong codes, so pairing stopped");
-    expect(pairFailedText("outdated", "John's MacBook")).toBe("John's MacBook needs the latest LANDrop. Update it there, then try again.");
+    expect(pairFailedText("outdated", "John's MacBook")).toBe("John's MacBook needs the latest AirVite. Update it there, then try again.");
     // Also when it goes away mid-way: the person typing the code needs to know why the box vanished.
     expect(pairFailedText("unreachable", "John's MacBook")).toBe("Lost John's MacBook: it went offline or left this Wi-Fi, so pairing stopped.");
     expect(pairFailedText("cancelled", "John's MacBook")).toBe("Pairing with John's MacBook was cancelled");

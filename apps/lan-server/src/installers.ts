@@ -90,11 +90,11 @@ function getPage(downloads: Download[], os: Os | undefined): string {
   const lead = first
     ? `<a class="primary" href="${first.href}" download>Download for ${first.label}</a><p class="note">${source(first)}</p>`
     : os === "ios"
-      ? `<p class="lead">iPhone and iPad use LANDrop in the browser. Nothing to install.</p><a class="primary" href="/">Open LANDrop</a>`
+      ? `<p class="lead">iPhone and iPad use AirVite in the browser. Nothing to install.</p><a class="primary" href="/">Open AirVite</a>`
       : "";
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Get LANDrop</title>
+<title>Get AirVite</title>
 <style>
   :root { color-scheme: light dark; --bg: #fbfcfc; --row: #eceff2; --ink: #18222a; --muted: #566570; --accent: #04855d; --link: #047857; }
   @media (prefers-color-scheme: dark) { :root { --bg: #141b20; --row: #27323a; --ink: #e7ecef; --muted: #93a1aa; --link: #6ee7b7; } }
@@ -116,11 +116,11 @@ function getPage(downloads: Download[], os: Os | undefined): string {
   .fine a { color: var(--link); }
 </style></head><body><main>
   ${LOGO}
-  <h1>Get LANDrop</h1>
+  <h1>Get AirVite</h1>
   <p class="sub">Share messages and files with every device on your Wi-Fi.</p>
   ${lead}
   <h2>${first || os === "ios" ? "Other devices" : "Choose your device"}</h2>
   ${others.map((d) => `<a class="row" href="${d.href}" download><span>${d.label}</span><span>${source(d)}</span></a>`).join("\n  ")}
-  ${os === "ios" ? "" : '<p class="fine">iPhones need no app: they use LANDrop in the browser. <a href="/">Open LANDrop here</a></p>'}
+  ${os === "ios" ? "" : '<p class="fine">iPhones need no app: they use AirVite in the browser. <a href="/">Open AirVite here</a></p>'}
 </main></body></html>`;
 }

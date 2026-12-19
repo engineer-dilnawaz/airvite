@@ -57,8 +57,8 @@ function qrSvg(text: string, accent: string, animate: boolean): string {
   const logo =
     `<g transform="translate(${start + 0.5} ${start + 0.5}) scale(${s / 24})">` +
     `<rect width="24" height="24" rx="6" fill="${accent}"/>` +
-    `<g fill="none" stroke="#fff" stroke-width="1.6" stroke-linecap="round"><path d="M4.3 8.2a9.6 9.6 0 0 1 15.4 0" opacity=".55"/><path d="M6.4 10.6a6.8 6.8 0 0 1 11.2 0" opacity=".8"/></g>` +
-    `<path fill="#fff" d="M12 8.6S8.9 13 8.9 14.9a3.1 3.1 0 0 0 6.2 0C15.1 13 12 8.6 12 8.6Z"/></g>`;
+    `<g fill="none" stroke="#fff" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 17.4L8.5 6.6L12.5 17.4" stroke-width="2.1"/>` +
+    `<path d="M11.5 6.6L15.5 17.4L19.5 6.6" stroke-width="2.1"/><path d="M6.4 13.9Q8.5 12 10.6 13.9" stroke-width="1.4"/></g></g>`;
   return (
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="-2 -2 ${n + 4} ${n + 4}" shape-rendering="geometricPrecision">` +
     `<rect x="-2" y="-2" width="${n + 4}" height="${n + 4}" fill="#fff"/>` +
@@ -150,12 +150,12 @@ export function JoinPane({
                 aria-pressed={getApp === on}
                 className={`rounded-full px-3.5 py-1.5 text-[13px] ${getApp === on ? "bg-chip-on font-medium text-chip-on-ink" : "text-muted hover:bg-hover"}`}
               >
-                {on ? "Get LANDrop" : "Join"}
+                {on ? "Get AirVite" : "Join"}
               </button>
             ))}
           </div>
           <p className="text-[14px] text-muted">
-            {getApp ? "A friend scans this to download LANDrop from this computer. No internet needed." : "Scan with a phone camera. It must be on the same Wi-Fi."}
+            {getApp ? "A friend scans this to download AirVite from this computer. No internet needed." : "Scan with a phone camera. It must be on the same Wi-Fi."}
           </p>
 
           <div className="relative mt-6">
@@ -236,7 +236,7 @@ const ACTION = "flex flex-1 flex-col items-center gap-1.5 rounded-xl bg-field px
  * links that hand the address to WhatsApp, Messages or email instead.
  */
 function ShareActions({ url, qr, getApp }: { url: string; qr: string; getApp: boolean }) {
-  const title = getApp ? "Get LANDrop" : "Join LANDrop";
+  const title = getApp ? "Get AirVite" : "Join AirVite";
   const text = `${title} on our Wi-Fi: ${url}`;
   const [file, setFile] = useState<File>();
   useEffect(() => {

@@ -5,8 +5,8 @@
 	<key>CFBundleIdentifier</key>
 	<string>app.landrop.desktop.bluetooth</string>
 	<key>CFBundleName</key>
-	<string>LANDrop Bluetooth</string>
+	<string>AirVite Bluetooth</string>
 	<key>NSBluetoothAlwaysUsageDescription</key>
-	<string>LANDrop uses Bluetooth to find the devices you've paired with when they're nearby, even where the Wi-Fi hides them.</string>
+	<string>AirVite uses Bluetooth to find the devices you've paired with when they're nearby, even where the Wi-Fi hides them.</string>
 </dict>
 </plist>

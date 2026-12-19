@@ -92,7 +92,7 @@ export async function probeLanDrop(address: string, port: number, timeoutMs = 10
     // The Android app says it's a phone: it serves no page to open, only messages.
     return { name: body.host.replace(/\.local$/, ""), url, ...(typeof body.id === "string" && { id: body.id }), ...(body.kind === "phone" && { phone: true as const }) };
   } catch {
-    return undefined; // nothing listening, not LANDrop, or too slow
+    return undefined; // nothing listening, not AirVite, or too slow
   }
 }
 

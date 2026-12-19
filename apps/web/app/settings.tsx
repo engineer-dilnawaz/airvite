@@ -59,7 +59,7 @@ function save(key: string, value: string) {
  * styles, saved as "landrop.<name>". The first option of each is the default and has no attribute.
  */
 const LOOKS = {
-  accent: ["green", "blue", "purple", "pink", "orange", "teal", "red", "graphite"],
+  accent: ["green", "purple"],
   text: ["medium", "small", "large"],
   wall: ["doodles", "plain", "dots", "grid", "lines", "waves"],
 } as const;
@@ -117,11 +117,11 @@ const PAGES: { id: SettingsPage; label: string; hint: string; icon: ReactNode }[
   { id: "appearance", label: "Appearance", hint: "Light, dark or follow this device", icon: <SunIcon /> },
   { id: "chats", label: "Chats", hint: "Live typing, sending files, paired chats and how chats look", icon: <ChatsIcon /> },
   { id: "notifications", label: "Notifications", hint: "Alerts for new messages", icon: <BellIcon /> },
-  { id: "storage", label: "Storage", hint: "What LANDrop keeps, and freeing up space", icon: <StorageIcon /> },
-  { id: "peers", label: "Diagnostics", hint: "Other LANDrops this computer knows, and how it reaches them", icon: <WifiIcon /> },
+  { id: "storage", label: "Storage", hint: "What AirVite keeps, and freeing up space", icon: <StorageIcon /> },
+  { id: "peers", label: "Diagnostics", hint: "Other AirVites this computer knows, and how it reaches them", icon: <WifiIcon /> },
   { id: "feedback", label: "Send feedback", hint: "Report a problem or suggest an idea", icon: <NewChatIcon /> },
   { id: "developer", label: "Developer mode", hint: "For testing: the log, crashes and issues", icon: <NewChatIcon /> },
-  { id: "about", label: "About LANDrop", hint: "Version, what's new and updates", icon: <InfoIcon size={24} /> },
+  { id: "about", label: "About AirVite", hint: "Version, what's new and updates", icon: <InfoIcon size={24} /> },
 ];
 
 /** Pop-up alerts come from the host app, so only its own window has that page. */
@@ -188,7 +188,7 @@ export function Settings({
               </span>
               <span className="min-w-0 flex-1">
                 <span className="block text-[16px]">Install app</span>
-                <span className="block truncate text-[13px] text-muted">{app.kind === "android-app" ? "Get the LANDrop Android app" : "Add LANDrop to your home screen"}</span>
+                <span className="block truncate text-[13px] text-muted">{app.kind === "android-app" ? "Get the AirVite Android app" : "Add AirVite to your home screen"}</span>
               </span>
             </button>
           )}
@@ -371,7 +371,7 @@ function FeedbackPage({ onSend }: { onSend: (feedback: FeedbackRequest) => Promi
         <select
           value={area}
           onChange={(e) => setArea(e.target.value as FeedbackArea | "")}
-          aria-label="Which part of LANDrop"
+          aria-label="Which part of AirVite"
           className={`h-12 w-full appearance-none rounded-2xl bg-field pl-4 pr-11 text-[16px] outline-none transition-colors focus:bg-hover ${area ? "" : "text-muted"}`}
         >
           <option value="">Choose one</option>
@@ -415,7 +415,7 @@ function FeedbackPage({ onSend }: { onSend: (feedback: FeedbackRequest) => Promi
         maxLength={MAX_FEEDBACK_LENGTH}
         rows={4}
         aria-label="Your message"
-        placeholder={problem ? "What were you trying to do?" : kind === "idea" ? "What would make LANDrop better for you?" : "Anything you like"}
+        placeholder={problem ? "What were you trying to do?" : kind === "idea" ? "What would make AirVite better for you?" : "Anything you like"}
         className="w-full resize-none rounded-2xl bg-field p-4 text-[16px] outline-none transition-colors placeholder:text-muted focus:bg-hover"
       />
       <input
@@ -468,7 +468,7 @@ function AppearancePage() {
       <h3 id="theme-title" className="text-[15px] font-medium">
         Theme
       </h3>
-      <p className="mt-1 text-[13px] text-muted">Choose how LANDrop looks. System follows this device’s light or dark setting.</p>
+      <p className="mt-1 text-[13px] text-muted">Choose how AirVite looks. System follows this device’s light or dark setting.</p>
       <div className="mt-4 grid grid-cols-3 gap-3" role="radiogroup" aria-labelledby="theme-title">
         {THEMES.map(([id, label]) => (
           <button
@@ -888,16 +888,10 @@ function HostNotifications() {
   );
 }
 
-/** Each chat colour's swatch: its light-mode accent. */
+/** Each app colour's swatch: the app icon's green and purple. */
 const SWATCHES: Record<LookValue<"accent">, string> = {
-  green: "#00a884",
-  blue: "#1f6bff",
-  purple: "#7c4dff",
-  pink: "#e5397a",
-  orange: "#e8710a",
-  teal: "#0a9396",
-  red: "#e5484d",
-  graphite: "#54656f",
+  green: "#10b981",
+  purple: "#7c3aed",
 };
 
 const WALLPAPERS: [LookValue<"wall">, string][] = [
@@ -995,7 +989,7 @@ function LoungeCleanSetting({ value, onChange }: { value: PairedSettings["lounge
       onChange={(v) => onChange(Number(v) as PairedSettings["loungeClean"])}
       info={
         <>
-          <p>The Wi-Fi Lounge belongs to no one: every LANDrop on the Wi-Fi keeps its own copy. This only cleans up the copy on this laptop.</p>
+          <p>The Wi-Fi Lounge belongs to no one: every AirVite on the Wi-Fi keeps its own copy. This only cleans up the copy on this laptop.</p>
           <p>Files you shared stop being offered when they end, whatever this says; this frees the space they take here.</p>
         </>
       }
@@ -1196,7 +1190,7 @@ function ChatLooks({ paired }: { paired?: { settings: PairedSettings; onChange: 
           <h3 id="colour-title" className="mt-5 text-[14px] text-muted">
             Colour
           </h3>
-          <div className="mt-3 grid grid-cols-8 gap-2" role="radiogroup" aria-labelledby="colour-title">
+          <div className="mt-3 flex gap-3" role="radiogroup" aria-labelledby="colour-title">
             {LOOKS.accent.map((id) => (
               <button
                 key={id}
@@ -1205,7 +1199,7 @@ function ChatLooks({ paired }: { paired?: { settings: PairedSettings; onChange: 
                 aria-label={id[0].toUpperCase() + id.slice(1)}
                 title={id[0].toUpperCase() + id.slice(1)}
                 onClick={() => setAccent(id)}
-                className={`flex aspect-square items-center justify-center rounded-full transition ${
+                className={`flex size-10 items-center justify-center rounded-full transition ${
                   accent === id ? "" : "hover:scale-105"
                 }`}
                 style={{ background: SWATCHES[id] }}
@@ -1253,7 +1247,7 @@ function ChatLooks({ paired }: { paired?: { settings: PairedSettings; onChange: 
               </button>
             ))}
           </div>
-          <p className="mt-3 text-[13px] text-muted">Only changes how LANDrop looks on this device.</p>
+          <p className="mt-3 text-[13px] text-muted">Only changes how AirVite looks on this device.</p>
         </div>
       )}
     </section>
@@ -1311,7 +1305,7 @@ function AboutPage({ onHostVersion }: { onHostVersion: () => Promise<string | un
           <Logo size={48} />
         </span>
         <div className="min-w-0 flex-1">
-          <p className="text-[19px] font-semibold">LANDrop</p>
+          <p className="text-[19px] font-semibold">AirVite</p>
           <p className="text-[14px] tabular-nums text-muted">{version ? `Version ${version} · Build ${version.split(".").pop()}` : "Version unknown"}</p>
         </div>
       </div>
@@ -1336,17 +1330,17 @@ function AboutPage({ onHostVersion }: { onHostVersion: () => Promise<string | un
       <h3 className="mb-2 mt-7 text-[13px] font-semibold uppercase tracking-wide text-muted">Updates</h3>
       <div className="rounded-2xl bg-field p-5" role="status">
         {!update ? (
-          <p className="text-[14.5px] leading-relaxed text-muted">LANDrop updates on the computer running it. This device gets the new version on its own once that computer updates.</p>
+          <p className="text-[14.5px] leading-relaxed text-muted">AirVite updates on the computer running it. This device gets the new version on its own once that computer updates.</p>
         ) : state.phase === "downloading" ? (
           <>
-            <p className="text-[15px] font-medium">Downloading LANDrop {state.version}</p>
+            <p className="text-[15px] font-medium">Downloading AirVite {state.version}</p>
             <p className="mt-0.5 text-[13px] tabular-nums text-muted">{state.total ? `${percent}% · ${formatBytes(state.received)} of ${formatBytes(state.total)}` : formatBytes(state.received)}</p>
             <div role="progressbar" aria-label="Download progress" aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent} className="mt-3 h-2 overflow-hidden rounded-full bg-accent-fill/25">
               <div className="h-full rounded-full bg-accent-fill transition-[width] duration-300 ease-linear" style={{ width: `${Math.max(percent, 3)}%` }} />
             </div>
           </>
         ) : state.phase === "ready" ? (
-          <UpdateRow title={`LANDrop ${state.version} is ready`} hint="Restart now, or it updates the next time LANDrop opens. Your chats stay as they are.">
+          <UpdateRow title={`AirVite ${state.version} is ready`} hint="Restart now, or it updates the next time AirVite opens. Your chats stay as they are.">
             <button onClick={() => void update.install()} className={`${FILLED_BUTTON} flex items-center gap-1.5`}>
               <RestartIcon size={16} />
               Restart
@@ -1354,7 +1348,7 @@ function AboutPage({ onHostVersion }: { onHostVersion: () => Promise<string | un
           </UpdateRow>
         ) : state.phase === "failed" || typeof check === "object" ? (
           <UpdateRow
-            title={`LANDrop ${state.phase === "failed" ? state.version : (check as { latest: string }).latest} is available`}
+            title={`AirVite ${state.phase === "failed" ? state.version : (check as { latest: string }).latest} is available`}
             hint={state.phase === "failed" ? `The download stopped: ${state.message}. Try again.` : "Download it here, then restart into it."}
           >
             <button onClick={() => void update.download()} className={`${FILLED_BUTTON} flex items-center gap-1.5`}>
@@ -1368,7 +1362,7 @@ function AboutPage({ onHostVersion }: { onHostVersion: () => Promise<string | un
           </p>
         ) : (
           <UpdateRow
-            title={check === "offline" ? "Couldn’t check for updates" : "LANDrop is up to date"}
+            title={check === "offline" ? "Couldn’t check for updates" : "AirVite is up to date"}
             hint={check === "offline" ? "Check this computer is online, then try again." : `${version ?? "This"} is the newest version.`}
           >
             <button onClick={checkNow} className={TEXT_BUTTON}>
@@ -1381,7 +1375,7 @@ function AboutPage({ onHostVersion }: { onHostVersion: () => Promise<string | un
         <div className="px-1">
           <SwitchRow
             label="Update automatically"
-            hint="New versions download in the background. Restart when it suits you, or it updates the next time LANDrop opens."
+            hint="New versions download in the background. Restart when it suits you, or it updates the next time AirVite opens."
             checked={auto}
             onChange={(on) => {
               setAuto(on);
@@ -1405,7 +1399,7 @@ function DevModeSetting() {
     <div className="px-5 pb-8 pt-2 md:px-8">
       <SwitchRow
         label="Developer mode"
-        hint="For testing: keeps this app's log, writes crashes down, and adds a button to send issues with screenshots and the log to LANDrop's developer. Off deletes what it kept here."
+        hint="For testing: keeps this app's log, writes crashes down, and adds a button to send issues with screenshots and the log to AirVite's developer. Off deletes what it kept here."
         checked={on ?? state.on}
         onChange={(next) => {
           setOn(next);

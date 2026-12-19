@@ -527,7 +527,7 @@ export function Bubble({
                   {formatBytes(a.size)}
                   {a.status === "ready" && " · ✓ verified"}
                   {a.status === "failed" && " · didn't finish sending"}
-                  {a.status === "live" && (own ? " · live from this device, keep LANDrop open" : " · live while the sender is online")}
+                  {a.status === "live" && (own ? " · live from this device, keep AirVite open" : " · live while the sender is online")}
                   {a.status === "offline" && " · offline"}
                   {lounge && ` · ${lounge}`}
                 </p>
@@ -546,7 +546,7 @@ export function Bubble({
             )}
             {a.status === "uploading" && <UploadProgress size={a.size} progress={progress} />}
             {a.status === "remote" && a.wanted && (
-              <p className="text-[13px] leading-[18px] opacity-75">It comes by itself as soon as {senderName} opens LANDrop again.</p>
+              <p className="text-[13px] leading-[18px] opacity-75">It comes by itself as soon as {senderName} opens AirVite again.</p>
             )}
             {onWant && !ended && (
               <button

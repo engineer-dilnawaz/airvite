@@ -97,7 +97,7 @@ function HostStorage({ api, scanned, chatTitle, onOpenClipboard, onNotice }: Par
   return (
     <div className="px-5 py-5">
       <p className="text-[28px] font-semibold tabular-nums">{formatBytes(total)}</p>
-      <p className="text-[13px] text-muted">used by LANDrop on this computer, for this Wi-Fi</p>
+      <p className="text-[13px] text-muted">used by AirVite on this computer, for this Wi-Fi</p>
       <div className="mt-4 flex h-3 overflow-hidden rounded-full bg-field" role="img" aria-label="Storage by kind">
         {parts.map((p) => (
           <span key={p.key} style={{ width: `${total ? (sizes[p.key]! / total) * 100 : 0}%`, background: p.color }} />
@@ -131,7 +131,7 @@ function HostStorage({ api, scanned, chatTitle, onOpenClipboard, onNotice }: Par
         {bridge && local && (
           <Row
             title="Clear cache"
-            hint="Safe: nothing is lost, LANDrop just loads a little slower once"
+            hint="Safe: nothing is lost, AirVite just loads a little slower once"
             size={local.cache}
             disabled={!local.cache}
             onClick={() =>
@@ -252,7 +252,7 @@ function KeepAtMost({
             <p>Only photos, videos and zip files someone else sent you count, not the ones you sent. Pinned messages&apos; files are always kept.</p>
             <p>When a new one goes over the limit, the oldest are removed and their messages say Removed to save space. A file bigger than the whole limit isn&apos;t kept.</p>
             <p>
-              In chats on this computer&apos;s LANDrop its copy is the only one, so a removed file goes for everyone in that chat. A Wi-Fi Lounge file can be
+              In chats on this computer&apos;s AirVite its copy is the only one, so a removed file goes for everyone in that chat. A Wi-Fi Lounge file can be
               fetched again while its sender still shares it.
             </p>
           </>
@@ -438,7 +438,7 @@ function BrowserStorage({ serverBase, onNotice }: { serverBase: string; onNotice
   return (
     <div className="px-5 py-5">
       <p className="text-[15px]">
-        {usage === undefined ? "Measuring…" : usage === null ? "This browser doesn't say how much it keeps." : `This browser uses about ${formatBytes(usage)} for LANDrop.`}
+        {usage === undefined ? "Measuring…" : usage === null ? "This browser doesn't say how much it keeps." : `This browser uses about ${formatBytes(usage)} for AirVite.`}
       </p>
       <p className="mt-2 text-[13px] text-muted">
         Shared files are kept on the host computer, so only it can delete them. Files you saved to this device are yours and stay where you saved them.

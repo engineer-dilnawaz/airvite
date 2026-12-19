@@ -95,8 +95,8 @@ export function WifiSheet({
         <div className="mx-4 mb-2 mt-3 rounded-2xl bg-field px-4 py-3.5">
           <p className="text-[14px] font-medium">Show Wi-Fi names</p>
           <p className="mt-1 text-[13px] text-muted">
-            {windows ? "Windows" : "macOS"} only tells apps a Wi-Fi&apos;s name when they have Location access, so LANDrop shows the router&apos;s
-            address instead. LANDrop uses Location only to read the name, and never reads or keeps where you are.
+            {windows ? "Windows" : "macOS"} only tells apps a Wi-Fi&apos;s name when they have Location access, so AirVite shows the router&apos;s
+            address instead. AirVite uses Location only to read the name, and never reads or keeps where you are.
           </p>
           <button className={`${FILLED_BUTTON} mt-3`} disabled={asking} onClick={() => void allow()}>
             {location === "ask" ? (asking ? "Waiting for macOS…" : "Allow") : "Open Location settings"}
@@ -106,8 +106,8 @@ export function WifiSheet({
               {windows
                 ? "Turn on Location services and “Let desktop apps access your location”."
                 : location === "off"
-                  ? "Turn on Location Services, then LANDrop under it."
-                  : "Turn on LANDrop under Location Services."}{" "}
+                  ? "Turn on Location Services, then AirVite under it."
+                  : "Turn on AirVite under Location Services."}{" "}
               Then open this again.
             </p>
           )}

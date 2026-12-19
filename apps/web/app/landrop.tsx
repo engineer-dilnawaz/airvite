@@ -150,7 +150,7 @@ function keepDevices(devices: NetworkDevice[]) {
 /** One empty list for devices with no pairings recorded, so the chat isn't redrawn for a new one each time. */
 const NO_PAIR_EVENTS: readonly PairEvent[] = [];
 /** Beside a phone that uses the LANDrop app, which this computer passes chats on to, wherever it's listed. */
-const APP_MARK = "LANDrop app";
+const APP_MARK = "AirVite app";
 /** An attempt to reach an address that doesn't answer can hang for a minute; give up sooner and try again. */
 const CONNECT_TIMEOUT_MS = 5000;
 /** How long a ping may go unanswered before the connection counts as dead. */
@@ -567,7 +567,7 @@ function offlineSubtitle(d: KnownDevice): string {
   if (d.state === "reaching") return "connecting…";
   const seen = d.lastSeen ? formatLastSeen(d.lastSeen) : "offline";
   if (d.awayWhy === "nearby") return `${seen} · nearby, but this Wi-Fi doesn’t connect you`;
-  if (d.awayWhy === "quiet") return `${seen} · LANDrop may be closed on it, or it’s asleep`;
+  if (d.awayWhy === "quiet") return `${seen} · AirVite may be closed on it, or it’s asleep`;
   return `${seen} · not on this Wi-Fi`;
 }
 
@@ -997,7 +997,7 @@ function LanDropPage() {
         if (event.type === "session:welcome") dispatch({ type: "loadRead", stored: loadReadState() });
         // Said once, by the computer or the Android app, after this version's first start cleared an older one's data.
         if (event.type === "session:welcome" && (event.reset || appResetNote())) {
-          dispatch({ type: "notice", notice: "LANDrop was reset for the new pairing. Old chats were removed.", done: true });
+          dispatch({ type: "notice", notice: "AirVite was reset for the new pairing. Old chats were removed.", done: true });
         }
         // Messages arriving in the chat on screen are read as they arrive.
         const open = chatIdRef.current;
@@ -1217,7 +1217,7 @@ function LanDropPage() {
 
   function sendMessage(message: ClientMessage) {
     const socket = socketRef.current;
-    if (socket?.readyState !== WebSocket.OPEN) return dispatch({ type: "notice", notice: "Not connected to LANDrop. Try again in a moment." });
+    if (socket?.readyState !== WebSocket.OPEN) return dispatch({ type: "notice", notice: "Not connected to AirVite. Try again in a moment." });
     socket.send(JSON.stringify(message));
   }
 
@@ -1304,7 +1304,7 @@ function LanDropPage() {
     const chatId = activeChat?.id;
     if (!chatId) return;
     if (state.connection !== "online") {
-      return dispatch({ type: "notice", notice: "Not connected to the LANDrop host yet. Reconnecting…" });
+      return dispatch({ type: "notice", notice: "Not connected to the AirVite host yet. Reconnecting…" });
     }
     let body = (drafts[chatId] ?? "").trim();
     if (editing?.chatId === chatId) {
@@ -2047,7 +2047,7 @@ function LanDropPage() {
     const url = URL.createObjectURL(new Blob([wordsOf(ms)], { type: "text/plain;charset=utf-8" }));
     const link = document.createElement("a");
     link.href = url;
-    link.download = `LANDrop message ${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}.${two(d.getMinutes())}.txt`;
+    link.download = `AirVite message ${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}.${two(d.getMinutes())}.txt`;
     document.body.append(link);
     link.click();
     link.remove();
@@ -2560,7 +2560,7 @@ function LanDropPage() {
               <span className="text-accent">
                 <Logo size={96} animated />
               </span>
-              <p className="text-[30px] font-light">LANDrop</p>
+              <p className="text-[30px] font-light">AirVite</p>
               <p className="max-w-md text-[14px] leading-6 text-muted">
                 Send and receive messages and files of any size with every device on this Wi-Fi. Pick a chat to start.
               </p>
