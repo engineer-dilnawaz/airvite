@@ -82,13 +82,39 @@ export function SelectionBar({ count, pin, menu, filters, onCancel }: SelectionA
   );
 }
 
-/** Pick the chat to forward the selected messages to. */
+const FORWARDED_KEY = "landrop.forwardedTo";
+
+/** Chat ids forwarded to before, the latest first, so Forward lists them on top next time. */
+function forwardedTo(): string[] {
+  try {
+    const kept = JSON.parse(localStorage.getItem(FORWARDED_KEY) ?? "[]");
+    return Array.isArray(kept) ? kept.filter((id): id is string => typeof id === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+export function rememberForwardedTo(chatId: string) {
+  try {
+    localStorage.setItem(FORWARDED_KEY, JSON.stringify([chatId, ...forwardedTo().filter((id) => id !== chatId)].slice(0, 20)));
+  } catch {
+    // Only an ordering hint.
+  }
+}
+
+/**
+ * Pick the chat to forward the selected messages to: chats, the Wi-Fi Lounge and groups in one list, where you last
+ * forwarded to first, then whoever you talked with most recently, then everyone else by name.
+ */
 export function ForwardSheet({ chats, count, onPick, onClose }: { chats: ChatSummary[]; count: number; onPick: (chat: ChatSummary) => void; onClose: () => void }) {
+  const before = forwardedTo();
+  const rank = (chat: ChatSummary) => (before.includes(chat.id) ? before.indexOf(chat.id) : Infinity);
+  const shown = [...chats].sort((a, b) => rank(a) - rank(b) || (b.lastAt ?? 0) - (a.lastAt ?? 0) || a.title.localeCompare(b.title));
   return (
     <Sheet label="Forward to" onClose={onClose}>
-      <h2 className="px-6 pb-2 pt-1 text-[17px] font-medium">Forward {count === 1 ? "message" : `${count} messages`} to</h2>
+      <h2 className="px-6 pb-2 pt-1 text-[17px] font-medium">{count === 1 ? "Forward to" : `Forward ${count} messages to`}</h2>
       {chats.length === 0 && <p className="px-6 py-4 text-[14px] text-muted">There are no other chats yet.</p>}
-      {chats.map((chat) => (
+      {shown.map((chat) => (
         <button key={chat.id} onClick={() => onPick(chat)} className={SHEET_ITEM}>
           <ChatAvatar chat={chat} size="header" />
           <span className="min-w-0 flex-1 truncate">{chat.title}</span>

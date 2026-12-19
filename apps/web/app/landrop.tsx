@@ -84,7 +84,7 @@ import { WifiSheet, wifiLabel } from "./wifi-sheet";
 import { MAX_PINNED_CHATS, pinChat, unpinChat, usePins } from "./pins";
 import { StorageAskSheet } from "./storage";
 import { loadTextDrafts, loadTrays, saveTextDrafts, saveTray, trayLabel, type KeptPick } from "./drafts";
-import { ConfirmRemoveSheet, ConfirmUnshareSheet, ForwardSheet, SelectionBar, type FilterChip, type SelectionActions } from "./selection";
+import { ConfirmRemoveSheet, ConfirmUnshareSheet, ForwardSheet, SelectionBar, rememberForwardedTo, type FilterChip, type SelectionActions } from "./selection";
 import { activeFilters, pickWith, selectFilters } from "./select-filters";
 import { groupAlbums, tileKind } from "./albums";
 import { removedText } from "./bubble";
@@ -159,6 +159,8 @@ const PING_TIMEOUT_MS = 4000;
 const PING_EVERY_MS = 25_000;
 const IDENTITY_KEY = "landrop.identity";
 const READ_KEY = "landrop.read";
+/** How long Forward waits for a Lounge file to start coming from its sender before saying it couldn't get it. */
+const FORWARD_WAIT_MS = 15_000;
 /** A chat with nothing picked: the same empty list every time, so nothing redraws for it. */
 const NO_FILES: File[] = [];
 
@@ -788,6 +790,24 @@ function LanDropPage() {
   const [passkeyOn, setPasskeyOn] = useState<boolean>();
   /** Files over the upload cap, by message id, served live to whoever watches or saves them. */
   const liveFilesRef = useRef(new Map<string, File>());
+  /** Files Forward is waiting for, by message id: settled as they're stored here, or can't be. */
+  const readyWaiters = useRef(new Map<string, { resolve: () => void; reject: (err: Error) => void; coming: boolean }>());
+  useEffect(() => {
+    for (const [id, waiter] of readyWaiters.current) {
+      const a = state.messages.find((m) => m.id === id)?.attachment;
+      const settle = (err?: Error) => {
+        readyWaiters.current.delete(id);
+        if (err) waiter.reject(err);
+        else waiter.resolve();
+      };
+      if (a && isAvailable(a)) settle();
+      else if (a?.status === "uploading") waiter.coming = true;
+      // Gone, failed, its sender left with it or stopped sharing it, or it was on its way and then wasn't.
+      else if (!a || a.status === "failed" || a.status === "offline" || a.stopped || (waiter.coming && a.status === "remote")) settle(new Error("Not got"));
+    }
+  }, [state.messages]);
+  /** What Forward is getting, and how far it's come, said in the toast until it's done. */
+  const [gettingForward, setGettingForward] = useState<string>();
   const liveAnnouncementsRef = useRef(new Set<Promise<unknown>>());
   /** Attachments this device has played or saved, so their sudden removal can be explained. */
   const usedRef = useRef(new Set<string>());
@@ -1949,7 +1969,15 @@ function LanDropPage() {
   const removingFromSelf = picked.length > 0 && picked.every((m) => m.chatId === MINE_CHAT_ID);
   const removingForEveryone = !removingFromSelf && picked.length > 0 && picked.every(canDeleteForEveryone);
   /** Only files the host holds can be copied to another chat; live or still-uploading ones aren't there to copy. */
-  const canForwardMessage = (m: Message) => !m.attachment || m.attachment.status === "ready";
+  /**
+   * Words, and files that are here or can be got: stored, streamed from a sender who's here, still on its way, or a
+   * Wi-Fi Lounge file still on its sender's device. Not one whose sender left with it, or that stopped being shared.
+   */
+  const canForwardMessage = (m: Message) =>
+    !m.deleted &&
+    (m.attachment
+      ? m.attachment.status === "ready" || m.attachment.status === "live" || m.attachment.status === "uploading" || (m.attachment.status === "remote" && !m.attachment.stopped)
+      : !!m.text);
   const canSaveMessage = (m: Message) => !!m.attachment && isAvailable(m.attachment);
   /** One message picked, or one whole album: what Reply, Info and Pin act on. */
   const pickedOne =
@@ -2145,23 +2173,83 @@ function LanDropPage() {
     void api(routes.loungeWant(m.id), "POST").catch((err: Error) => dispatch({ type: "notice", notice: `Couldn't get “${m.attachment!.name}”: ${err.message}` }));
   }
 
+  /**
+   * Forward, as on the phones: the chat picked opens with the files in its composer and the words in its message box,
+   * to add a caption and send from there. Files not here yet are got first, with how far it's come in the toast.
+   */
   async function forwardPicked(target: ChatSummary) {
     setForwarding(undefined);
-    const sending = picked.filter(canForwardMessage);
-    let failed = picked.length - sending.length;
-    for (const m of sending) {
-      try {
-        await api<Message>(routes.forward, "POST", { messageId: m.id, chatId: target.id });
-      } catch {
-        failed++;
-      }
-    }
+    rememberForwardedTo(target.id);
+    const chosen = picked.filter(canForwardMessage);
     setSelection(undefined);
+    if (!chosen.length) return dispatch({ type: "notice", notice: "That file isn't on this computer yet" });
+    const files = chosen.filter((m) => m.attachment);
+    // Waiting on a sender: a Lounge file on its sender's device, or one still on its way.
+    const fromSenders = files.filter((m) => !isAvailable(m.attachment!) && m.senderId !== selfId);
+    const getting =
+      fromSenders.length === 1 ? `Getting it from ${nameOf(fromSenders[0].senderId, fromSenders[0].senderName)} first` : fromSenders.length ? `Getting ${fromSenders.length} files from their senders first` : `Getting ${files.length === 1 ? "it" : `${files.length} files`} ready`;
+    if (files.length) setGettingForward(getting);
+    const total = files.reduce((sum, m) => sum + m.attachment!.size, 0);
+    let done = 0;
+    const picks: File[] = [];
+    for (const m of files) {
+      try {
+        picks.push(await forwardFile(m, (bytes) => setGettingForward(`${getting} · ${Math.min(99, Math.floor(((done + bytes) / Math.max(total, 1)) * 100))}%`)));
+      } catch {
+        // Counted below as not got.
+      }
+      done += m.attachment!.size;
+    }
+    setGettingForward(undefined);
+    const words = chosen.flatMap((m) => (m.text?.trim() ? [m.text] : [])).join("\n");
+    const missed = files.length - picks.length;
+    if (missed) dispatch({ type: "notice", notice: `Couldn't get ${missed === 1 ? "a file" : `${missed} files`} from their sender` });
+    if (!picks.length && !words) return;
+    if (picks.length) setTray(target.id, (current) => [...current, ...picks]);
+    if (words) setDrafts((d) => ({ ...d, [target.id]: d[target.id]?.trim() ? `${d[target.id]}\n${words}` : words }));
     openChat(target.id);
-    dispatch({
-      type: "notice",
-      notice: failed ? `Forwarded ${picked.length - failed} of ${picked.length}. The rest weren't stored on the host yet.` : `Forwarded to ${target.title}`,
-      done: !failed,
+  }
+
+  /** A forwarded message's file, as a file here: your own streamed one from where you picked it, any other fetched. */
+  async function forwardFile(m: Message, onBytes: (bytes: number) => void): Promise<File> {
+    const a = m.attachment!;
+    const own = liveFilesRef.current.get(m.id);
+    if (own && !a.folder) return own;
+    if (!isAvailable(a)) await gotHere(m);
+    const res = await fetch(urls(m.id).download);
+    if (!res.ok || !res.body) throw new Error(`HTTP ${res.status}`);
+    // One copy is counted for progress as it comes; the browser keeps the other, on disk when it's big.
+    const [counted, kept] = res.body.tee();
+    const blob = new Response(kept).blob();
+    blob.catch(() => {});
+    const reader = counted.getReader();
+    let bytes = 0;
+    for (let chunk = await reader.read(); !chunk.done; chunk = await reader.read()) onBytes((bytes += chunk.value.byteLength));
+    const name = a.folder ? `${a.name}.zip` : a.name;
+    return new File([await blob], name, { type: a.folder ? "application/zip" : a.mimeType });
+  }
+
+  /**
+   * Waits for a file to be stored here: a Lounge file is asked for from its sender, whose progress its bubble shows.
+   * Gives up if it fails, stops being shared, goes, or its sender isn't here to send it.
+   */
+  function gotHere(m: Message): Promise<void> {
+    return new Promise((resolve, reject) => {
+      const waiter = { resolve, reject, coming: m.attachment!.status === "uploading" };
+      readyWaiters.current.set(m.id, waiter);
+      if (m.attachment!.status === "remote") {
+        void api(routes.loungeWant(m.id), "POST").catch((err: Error) => {
+          readyWaiters.current.delete(m.id);
+          reject(err);
+        });
+      }
+      // Still not on its way after a while: its sender isn't here.
+      setTimeout(() => {
+        if (readyWaiters.current.get(m.id) === waiter && !waiter.coming) {
+          readyWaiters.current.delete(m.id);
+          reject(new Error("Its sender isn't here"));
+        }
+      }, FORWARD_WAIT_MS);
     });
   }
 
@@ -2646,7 +2734,10 @@ function LanDropPage() {
         </section>
 
         {/* The app's one toast: "Copied", or else the latest notice. */}
-        <Toast notice={copied && !copied.leaving ? { ...copied, done: true } : noticeToast} onGone={() => setCopied(undefined)} />
+        <Toast
+          notice={copied && !copied.leaving ? { ...copied, done: true } : gettingForward ? { text: gettingForward, n: "forward", done: true } : noticeToast}
+          onGone={() => setCopied(undefined)}
+        />
 
 
         {folderMessage && (
