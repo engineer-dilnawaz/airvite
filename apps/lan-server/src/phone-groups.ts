@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { isGroupId, MAX_GROUP_MEMBERS, MAX_GROUP_NAME_LENGTH, type WireGroup } from "@landrop/protocol";
 
 /**
@@ -21,7 +22,12 @@ export interface PhoneGroup {
   names: Record<string, string>;
   /** Who left, and when, so news from a member who hadn't heard yet can't bring them back. */
   left: Record<string, number>;
+  /** Left and then deleted here: off the chat list until someone adds this laptop again. Never sent. */
+  deleted?: boolean;
 }
+
+/** A new group's id, in the phones' form (Groups.newId). */
+export const newGroupId = () => `grp:${randomBytes(16).toString("hex")}`;
 
 const DEVICE_ID = /^[0-9a-f]{32}$/;
 const ICON = /^[a-z-]{1,32}$/;

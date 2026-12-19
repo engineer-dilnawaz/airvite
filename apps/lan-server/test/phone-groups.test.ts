@@ -1,5 +1,7 @@
 import { randomBytes } from "node:crypto";
-import { phoneGroupChatId, routes, type Group, type Message } from "@landrop/protocol";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { PeerEventSchema, phoneGroupChatId, routes, type Group, type Message, type PeerEvent } from "@landrop/protocol";
 import { afterEach, describe, expect, it } from "vitest";
 import { fakeDiscovery } from "../src/discovery.js";
 import { seal, sharedKey, signedHeaders } from "../src/pair-crypto.js";
@@ -91,5 +93,163 @@ describe("groups made on paired phones", () => {
     expect((await me.window.api("POST", routes.leaveGroup(phoneGroupChatId(id)))).status).toBe(204);
     await until(() => !phone.contacts.phoneGroup(id)!.members.includes(me.id));
     expect((await me.window.api("POST", routes.messages, { chatId: phoneGroupChatId(id), text: "still here?" })).status).toBe(403);
+  });
+});
+
+/** The fields an event carries, and their kinds, whatever the values: a map of names counts by its kind of value. */
+const shape = (v: unknown, key = ""): unknown =>
+  Array.isArray(v)
+    ? [v.length ? shape(v[0]) : "empty"]
+    : v && typeof v === "object"
+      ? key === "names"
+        ? { "*": "string" }
+        : Object.fromEntries(Object.keys(v).sort().map((k) => [k, shape((v as Record<string, unknown>)[k], k)]))
+      : typeof v;
+const groupsFixture = JSON.parse(readFileSync(join(__dirname, "../../../packages/protocol/fixtures/groups.json"), "utf8")).events as Record<string, PeerEvent>;
+/** What this laptop has waiting for a device it can't reach, oldest first, as that device would open it. */
+const outbox = (l: Laptop, id: string) => {
+  const events: PeerEvent[] = [];
+  for (let next = l.contacts.next(id); next; next = l.contacts.next(id)) {
+    events.push(next.event as PeerEvent);
+    l.contacts.done(next.seq);
+  }
+  return events;
+};
+const hex = () => randomBytes(16).toString("hex");
+/** A member's copy of a group as it would tell of it. */
+const toWireOf = (l: Laptop, id: string) => {
+  const g = l.contacts.phoneGroup(id)!;
+  return { id: g.id, name: g.name, members: g.members, createdBy: g.createdBy, createdAt: g.createdAt, updatedAt: g.updatedAt };
+};
+
+// A laptop now makes groups of paired devices too. A phone keeps them by Groups.kt's rules from what it's sent, so a
+// laptop that wrote one field differently would make groups the phones silently ignore, or a different group each.
+describe("groups made on this laptop", () => {
+  it("are told to each phone in Android's words, field for field", async () => {
+    const me = await laptop(fakeDiscovery.bus(), "Sayyam's Mac");
+    open.push(me);
+    // Phones this laptop can't reach now: what it says waits in its outbox, to be read here as they'd read it.
+    const phone = hex();
+    const friend = hex();
+    const publicKey = me.contacts.identity().publicKey;
+    me.contacts.add({ id: phone, name: "Pixel", publicKey, kind: "phone" });
+    me.contacts.add({ id: friend, name: "Friend's Pixel", publicKey, kind: "phone" });
+
+    const res = await me.window.api("POST", routes.groups, { name: "Weekend", icon: "travel", members: [phone], paired: true });
+    expect(res.status).toBe(201);
+    const group = (await res.json()) as Group;
+    expect(group.id).toMatch(/^pgrp:[0-9a-f]{32}$/);
+    expect((await me.window.api("PATCH", routes.group(group.id), { addMembers: [friend] })).status).toBe(200);
+    expect((await me.window.api("PATCH", routes.group(group.id), { name: "Long weekend", icon: "party" })).status).toBe(200);
+    expect((await me.window.api("POST", routes.messages, { chatId: group.id, text: "hello group" })).status).toBe(201);
+    expect((await me.window.api("POST", routes.chatRead(group.id), { upTo: Date.now() })).status).toBe(204);
+    expect((await me.window.api("POST", routes.leaveGroup(group.id))).status).toBe(204);
+
+    const sent = outbox(me, phone);
+    expect(sent.map((e) => e.type)).toEqual(["group", "group", "group", "group:message", "group:read", "group:leave"]);
+    const [create, add, rename, message, read, leave] = sent;
+    for (const [name, event] of Object.entries({ create, add, rename, message, read, leave })) {
+      expect(PeerEventSchema.safeParse(event).success, name).toBe(true);
+      expect(shape(event), name).toEqual(shape(groupsFixture[name]));
+    }
+    // The phones' id form, and everyone in a new group counted as just added, as Paired.createGroup sends it.
+    const id = group.id.slice(1);
+    expect(create).toMatchObject({ group: { id, name: "Weekend", icon: "travel", members: [me.id, phone], createdBy: me.id }, added: [me.id, phone] });
+    expect(add).toMatchObject({ group: { members: [me.id, phone, friend] }, added: [friend] });
+    expect(rename).toMatchObject({ group: { name: "Long weekend", icon: "party" } });
+    expect("added" in rename!).toBe(false);
+    expect(message).toMatchObject({ message: { chatId: id, text: "hello group" } });
+    expect(leave).toMatchObject({ groupId: id });
+    // Each change is later than the one before, so it wins on every phone whatever its clock says.
+    const times = [create, add, rename].map((e) => (e as Extract<PeerEvent, { type: "group" }>).group.updatedAt);
+    expect(times[1]).toBeGreaterThan(times[0]!);
+    expect(times[2]).toBeGreaterThan(times[1]!);
+    // The friend added later hears of the group from then on, starting with being put in it.
+    expect(outbox(me, friend)[0]).toMatchObject({ type: "group", added: [friend] });
+  });
+
+  it("only ever has paired devices in it", async () => {
+    const me = await laptop(fakeDiscovery.bus(), "Sayyam's Mac");
+    open.push(me);
+    const gone = hex();
+    me.contacts.add({ id: gone, name: "Old phone", publicKey: me.contacts.identity().publicKey });
+    me.contacts.unpair(gone);
+    expect((await me.window.api("POST", routes.groups, { name: "Nobody", members: [hex()], paired: true })).status).toBe(400);
+    expect((await me.window.api("POST", routes.groups, { name: "Nobody", members: [gone], paired: true })).status).toBe(400);
+  });
+
+  it("works with the members' own copies: add, rename, typing, leave, delete and being added back", async () => {
+    const bus = fakeDiscovery.bus();
+    const me = await laptop(bus, "Sayyam's Mac");
+    const phone = await laptop(bus, "Pixel");
+    const friend = await laptop(bus, "Friend's Pixel");
+    open.push(me, phone, friend);
+    pairDirectly(me, phone);
+    pairDirectly(me, friend);
+    pairDirectly(phone, friend);
+
+    const group = (await (await me.window.api("POST", routes.groups, { name: "Weekend", members: [phone.id], paired: true })).json()) as Group;
+    const id = group.id.slice(1);
+    await until(() => !!phone.contacts.phoneGroup(id));
+    expect(phone.contacts.phoneGroup(id)!.members).toEqual([me.id, phone.id]);
+    expect(friend.contacts.phoneGroup(id)).toBeUndefined();
+
+    await me.window.api("PATCH", routes.group(group.id), { addMembers: [friend.id] });
+    await until(() => !!friend.contacts.phoneGroup(id) && !!phone.contacts.phoneGroup(id)?.members.includes(friend.id));
+    expect(friend.contacts.phoneGroup(id)!.members).toEqual([me.id, phone.id, friend.id]);
+
+    await me.window.api("PATCH", routes.group(group.id), { name: "Long weekend", icon: "party" });
+    await until(() => phone.contacts.phoneGroup(id)?.name === "Long weekend" && friend.contacts.phoneGroup(id)?.icon === "party");
+
+    // Who's typing shows on each member's window under its own chat id for the group, never with a draft.
+    me.window.send({ type: "typing", chatId: group.id, typing: true, draft: "secret draft" });
+    const typing = await phone.window.waitFor("typing", (e) => e.chatId === group.id && e.deviceId === me.id);
+    expect(typing.typing).toBe(true);
+    expect(typing.draft).toBeUndefined();
+
+    const said = (await (await me.window.api("POST", routes.messages, { chatId: group.id, text: "see you" })).json()) as Message;
+    await until(() => !!friend.contacts.message(said.id));
+
+    // Leaving keeps the chat here, read only, and the others stop counting this laptop in.
+    expect((await me.window.api("POST", routes.leaveGroup(group.id))).status).toBe(204);
+    const left = await me.window.waitFor("group:updated", (e) => e.group.id === group.id && !!e.group.left);
+    expect(left.group.members).not.toContain(me.window.self);
+    await until(() => !phone.contacts.phoneGroup(id)!.members.includes(me.id) && !friend.contacts.phoneGroup(id)!.members.includes(me.id));
+    expect(me.contacts.messages(group.id).map((m) => m.text)).toEqual(["see you"]);
+    expect((await me.window.api("POST", routes.messages, { chatId: group.id, text: "still here?" })).status).toBe(403);
+    expect((await me.window.api("PATCH", routes.group(group.id), { name: "Mine again" })).status).toBe(404);
+    // A member who hadn't heard yet can't put it back by saying what it knew.
+    await forge(phone, me, { type: "group", group: { ...toWireOf(phone, id), members: [me.id, phone.id, friend.id] } });
+    await new Promise((r) => setTimeout(r, 100));
+    expect(me.contacts.phoneGroup(id)!.members).not.toContain(me.id);
+
+    // Deleted, it's gone from the list and its messages from this laptop.
+    expect((await me.window.api("DELETE", routes.chat(group.id))).status).toBe(204);
+    await me.window.waitFor("group:left", (e) => e.groupId === group.id);
+    expect(me.contacts.messages(group.id)).toEqual([]);
+
+    // Added back by a member, it shows again.
+    me.window.events.length = 0;
+    expect((await phone.window.api("PATCH", routes.group(group.id), { addMembers: [me.id] })).status).toBe(200);
+    const back = await me.window.waitFor("group:updated", (e) => e.group.id === group.id);
+    expect(back.group.left).toBeUndefined();
+    expect(back.group.members).toContain(me.window.self);
+  });
+
+  it("shows who's typing in a group made on a phone, from members only", async () => {
+    const bus = fakeDiscovery.bus();
+    const me = await laptop(bus, "Sayyam's Mac");
+    const phone = await laptop(bus, "Pixel");
+    const outsider = await laptop(bus, "Outsider");
+    open.push(me, phone, outsider);
+    pairDirectly(me, phone);
+    pairDirectly(me, outsider);
+    const id = `grp:${hex()}`;
+    await forge(phone, me, phoneGroup(id, phone, [phone, me]));
+    expect((await forge(outsider, me, { type: "group:typing", chatId: id, typing: true })).status).toBe(204);
+    expect((await forge(phone, me, { ...groupsFixture.typing, chatId: id })).status).toBe(204);
+    const typing = await me.window.waitFor("typing", (e) => e.chatId === phoneGroupChatId(id));
+    expect(typing.deviceId).toBe(phone.id);
+    expect(me.window.events.some((e) => e.type === "typing" && e.deviceId === outsider.id)).toBe(false);
   });
 });

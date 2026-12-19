@@ -309,17 +309,23 @@ export interface Group {
   createdAt: number;
   /** A group made on paired phones: names its members passed on, for those this computer isn't paired with. */
   names?: Record<string, string>;
+  /** A group of paired devices this computer left: its chat stays, read only, until it's deleted. */
+  left?: boolean;
 }
 
 const DeviceIdSchema = z.string().regex(/^[0-9a-f]{32}$/);
 const GroupNameSchema = z.string().trim().min(1).max(MAX_GROUP_NAME_LENGTH);
 const GroupIconSchema = z.string().regex(/^[a-z-]{1,32}$/);
 
-/** The creator joins automatically; `members` are the others. */
+/**
+ * The creator joins automatically; `members` are the others. `paired`: a group of this computer's paired devices,
+ * kept by its members with no host, as phones make them, rather than one this computer hosts for its browsers.
+ */
 export const CreateGroupRequestSchema = z.object({
   name: GroupNameSchema,
   icon: GroupIconSchema.optional(),
   members: z.array(DeviceIdSchema).min(1).max(MAX_GROUP_MEMBERS - 1),
+  paired: z.literal(true).optional(),
 });
 export type CreateGroupRequest = z.input<typeof CreateGroupRequestSchema>;
 
@@ -993,6 +999,8 @@ export const PeerEventSchema = z.union([
   z.object({ type: z.literal("group:message"), message: PeerMessageSchema }),
   z.object({ type: z.literal("group:read"), chatId: z.string().max(200), upTo: z.number().int().nonnegative() }),
   z.object({ type: z.literal("group:leave"), groupId: z.string().max(200), at: z.number().int().nonnegative() }),
+  /** The sender is typing in a group, or stopped. Sent as it happens, never queued; no draft, which isn't for everyone. */
+  z.object({ type: z.literal("group:typing"), chatId: z.string().max(200), typing: z.boolean() }),
 ]);
 export type PeerEvent = z.infer<typeof PeerEventSchema>;
 

@@ -1674,8 +1674,14 @@ export async function buildApp({
   });
 
   app.post(routes.groups, async (request, reply) => {
+    const create = parse(CreateGroupRequestSchema, request.body);
+    // A group of paired devices is this laptop's own, made from its own window, as a phone makes one.
+    if (create.paired) {
+      const { session, chat } = windowSession(request);
+      return reply.code(201).send(chat.createGroup(session.device, create));
+    }
     const { device } = authenticate(request);
-    const { name, members, icon } = parse(CreateGroupRequestSchema, request.body);
+    const { name, members, icon } = create;
     return reply.code(201).send(store.createGroup(device.id, name, members, icon));
   });
 
@@ -1709,7 +1715,7 @@ export async function buildApp({
 
   app.post<{ Params: MessageParams }>(routes.leaveGroup(":id"), async (request, reply) => {
     if (isPhoneGroupChat(request.params.id)) {
-      await windowSession(request).chat.leaveGroup(request.params.id);
+      windowSession(request).chat.leaveGroup(request.params.id);
       return reply.code(204).send();
     }
     const { device } = authenticate(request);

@@ -1,0 +1,12 @@
+{
+  "about": "Groups of paired devices as a laptop sends them (apps/lan-server/src/paired.ts), each sealed for one member. The lan-server tests check the laptop still writes exactly these fields; the Android tests (GroupsWireTest) check the phone reads them and makes the same group. Device ids: laptop aa.., phone bb.., friend cc..",
+  "events": {
+    "create": { "type": "group", "group": { "id": "grp:12121212121212121212121212121212", "name": "Weekend", "icon": "travel", "members": ["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"], "createdBy": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "createdAt": 1000, "updatedAt": 1000, "names": { "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb": "Pixel", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa": "Sayyam's Mac" } }, "added": ["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"] },
+    "add": { "type": "group", "group": { "id": "grp:12121212121212121212121212121212", "name": "Weekend", "icon": "travel", "members": ["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "cccccccccccccccccccccccccccccccc"], "createdBy": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "createdAt": 1000, "updatedAt": 2000, "names": { "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb": "Pixel", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa": "Sayyam's Mac", "cccccccccccccccccccccccccccccccc": "Friend's Pixel" } }, "added": ["cccccccccccccccccccccccccccccccc"] },
+    "rename": { "type": "group", "group": { "id": "grp:12121212121212121212121212121212", "name": "Long weekend", "icon": "party", "members": ["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "cccccccccccccccccccccccccccccccc"], "createdBy": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "createdAt": 1000, "updatedAt": 3000, "names": { "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb": "Pixel", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa": "Sayyam's Mac", "cccccccccccccccccccccccccccccccc": "Friend's Pixel" } } },
+    "message": { "type": "group:message", "message": { "id": "7d5bd2c3-58a4-4e4e-9b0f-5b5c7a1c2d3e", "chatId": "grp:12121212121212121212121212121212", "createdAt": 4000, "text": "hello group" } },
+    "typing": { "type": "group:typing", "chatId": "grp:12121212121212121212121212121212", "typing": true },
+    "read": { "type": "group:read", "chatId": "grp:12121212121212121212121212121212", "upTo": 4000 },
+    "leave": { "type": "group:leave", "groupId": "grp:12121212121212121212121212121212", "at": 5000 }
+  }
+}
