@@ -1,5 +1,6 @@
 package io.github.engineerdilnawaz.landrop.ui
 
+import androidx.compose.ui.layout.layout
 import androidx.compose.foundation.layout.plus
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.safeDrawing
@@ -165,14 +166,15 @@ fun MediaViewer(
     var opening by remember { mutableStateOf(true) }
     LaunchedEffect(pager.currentPage) { if (pager.currentPage != first) opening = false }
     val drag = remember { Animatable(0f) }
-    // A video pulled down: it shrinks to the top and its details show below (dims: each video's own size, once known).
-    var info by remember { mutableStateOf(false) }
+    // A video's details under it, scrolled up into view: how far, in px, up to their height (dims: each video's own
+    // size, once the player knows it).
+    val reveal = remember { Animatable(0f) }
+    var infoHeight by remember { androidx.compose.runtime.mutableIntStateOf(0) }
     val dims = remember { androidx.compose.runtime.mutableStateMapOf<String, Pair<Int, Int>>() }
-    BackHandler(enabled = info) { info = false }
+    BackHandler(enabled = reveal.value > 0f) { scope.launch { reveal.animateTo(0f, spring(0.85f, 400f)) } }
     val fade = (1f - abs(drag.value) / 900f).coerceIn(0f, 1f)
     val current = items.getOrNull(pager.currentPage)
-    LaunchedEffect(pager.currentPage) { info = false }
-    val opened by animateFloatAsState(if (info && current?.video != null) 1f else 0f, spring(0.85f, 380f), label = "info")
+    LaunchedEffect(pager.currentPage) { reveal.snapTo(0f) }
     // The one on screen is never removed to make room under Keep at most (a kept file is named by its message's id).
     val openId = current?.uri?.takeIf { it.startsWith("file:") }?.let { android.net.Uri.parse(it).lastPathSegment }
     DisposableEffect(openId) {
@@ -222,53 +224,69 @@ fun MediaViewer(
         }
         // Clipped: a zoomed photo stays between the header and the strip below.
         Box(Modifier.weight(1f).fillMaxWidth().clipToBounds()) {
+            // Its details scrolled in: the video's room is that much shorter, so it moves up and shrinks to fit.
             HorizontalPager(
-                pager, Modifier.fillMaxSize(), userScrollEnabled = !zoomed, beyondViewportPageCount = 1, pageSpacing = 16.dp, key = { items[it].key },
+                pager,
+                Modifier.fillMaxSize().layout { m, c ->
+                    val h = (c.maxHeight - reveal.value.roundToInt()).coerceAtLeast(0)
+                    val p = m.measure(c.copy(minHeight = h, maxHeight = h))
+                    layout(c.maxWidth, c.maxHeight) { p.place(0, 0) }
+                },
+                userScrollEnabled = !zoomed, beyondViewportPageCount = 1, pageSpacing = 16.dp, key = { items[it].key },
             ) { page ->
                 val item = items[page]
                 Box(
                     Modifier.fillMaxSize()
-                        .pointerInput(zoomed, bare, info) {
+                        .pointerInput(zoomed, bare) {
                             if (zoomed || bare) return@pointerInput
-                            // A video: down shows its details, up closes it (or its details, if open). A photo: either way closes.
+                            // A video scrolls like a page: up brings its details in under it, down takes them away, and
+                            // down from the top closes it. A photo closes either way. Decided by the first move.
                             val video = item.video != null
+                            var scrolling: Boolean? = null
                             detectVerticalDragGestures(
+                                onDragStart = { scrolling = null },
                                 onDragEnd = {
                                     scope.launch {
-                                        val d = drag.value
-                                        when {
-                                            video && info && d < -80f -> info = false
-                                            video && !info && d > 120f -> info = true
-                                            !info && (if (video) d < -260f else abs(d) > 260f) -> { onDismiss(); return@launch }
-                                        }
-                                        drag.animateTo(0f, spring(0.8f))
+                                        if (scrolling == true) reveal.animateTo(if (reveal.value > infoHeight / 3f) infoHeight.toFloat() else 0f, spring(0.85f, 400f))
+                                        else if (abs(drag.value) > 260f) onDismiss() else drag.animateTo(0f, spring(0.8f))
                                     }
                                 },
-                                onDragCancel = { scope.launch { drag.animateTo(0f) } },
-                            ) { _, dy -> scope.launch { drag.snapTo(drag.value + dy * if (video) 0.5f else 1f) } }
+                                onDragCancel = { scope.launch { drag.animateTo(0f); reveal.animateTo(0f) } },
+                            ) { _, dy ->
+                                val up = scrolling ?: (video && (dy < 0 || reveal.value > 0f)).also { scrolling = it }
+                                scope.launch {
+                                    if (up) reveal.snapTo((reveal.value - dy).coerceIn(0f, infoHeight.toFloat())) else drag.snapTo(drag.value + dy)
+                                }
+                            }
                         }
-                        .graphicsLayer {
-                            val s = (1f - abs(drag.value) / 3000f) * (1f - INFO_SHRINK * opened)
-                            translationY = drag.value + 12.dp.toPx() * opened; scaleX = s; scaleY = s
-                            transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.5f, if (opened > 0f) 0f else 0.5f)
-                        },
+                        .graphicsLayer { translationY = drag.value; val s = 1f - abs(drag.value) / 3000f; scaleX = s; scaleY = s },
                     contentAlignment = Alignment.Center,
                 ) {
                     if (item.video != null) VideoPlayer(
                         item, page == pager.currentPage, bare, edge = bare || items.size <= 1, autoplay = opening && page == first,
-                        quiet = opened > 0f, onDims = { w, h -> dims[item.key] = w to h },
+                        quiet = reveal.value > 0f, onDims = { w, h -> dims[item.key] = w to h },
                         onFullScreen = if (landscape) null else ({ fullScreen = !fullScreen }),
                     )
                     else ZoomablePhoto(item, page == pager.currentPage, onZoom = { zoomed = it }) { fullScreen = !fullScreen }
                 }
             }
-            if (opened > 0.01f && current != null) VideoInfo(
+            // Right under the video, out of sight below until scrolled up.
+            if (current?.video != null && !bare) VideoInfo(
                 current, dims[current.key],
-                Modifier.align(Alignment.BottomCenter).graphicsLayer { alpha = opened; translationY = (1f - opened) * 120.dp.toPx() },
+                Modifier.layout { m, c ->
+                    val p = m.measure(c.copy(minHeight = 0, maxHeight = androidx.compose.ui.unit.Constraints.Infinity))
+                    // As far as its own height, leaving the video at least half the room.
+                    infoHeight = minOf(p.height, c.maxHeight / 2)
+                    layout(c.maxWidth, c.maxHeight) { p.place(0, c.maxHeight - reveal.value.roundToInt()) }
+                }.pointerInput(Unit) {
+                    detectVerticalDragGestures(
+                        onDragEnd = { scope.launch { reveal.animateTo(if (reveal.value > infoHeight * 2 / 3f) infoHeight.toFloat() else 0f, spring(0.85f, 400f)) } },
+                    ) { _, dy -> scope.launch { reveal.snapTo((reveal.value - dy).coerceIn(0f, infoHeight.toFloat())) } }
+                },
             )
         }
         // Every photo and video, small: the current one full and a little bigger, kept in the middle; a tap goes to it.
-        if (items.size > 1) AnimatedVisibility(!bare && drag.value == 0f) {
+        if (items.size > 1) AnimatedVisibility(!bare && drag.value == 0f && reveal.value == 0f) {
             val strip = rememberLazyListState()
             val density = LocalDensity.current
             BoxWithConstraints(Modifier.fillMaxWidth().navigationBarsPadding()) {
@@ -301,10 +319,7 @@ fun MediaViewer(
     }
 }
 
-/** How much a video shrinks as its details open under it. */
-private const val INFO_SHRINK = 0.42f
-
-/** A video's details under it, pulled down: who sent it and when, its length, picture size, file size and where it is. */
+/** A video's details, scrolled up under it: who sent it and when, its length, picture size, file size and where it is. */
 @Composable
 private fun VideoInfo(item: MediaItem, dims: Pair<Int, Int>?, modifier: Modifier) {
     val context = LocalContext.current
@@ -319,42 +334,27 @@ private fun VideoInfo(item: MediaItem, dims: Pair<Int, Int>?, modifier: Modifier
         } ?: 0L
     }
     val streamed = item.uri?.startsWith("http") == true
+    // One inside a zip has no sender or time: its name is where `from` is, and the zip is in its name.
+    val inZip = item.at <= 0
     val facts = buildList {
-        // One inside a zip has no sender or time: its name is where `from` is, and the zip is in its name.
-        if (item.at <= 0) add(Triple(Ico.Folder, "Inside", item.name.removePrefix("In ")))
-        else add(Triple(Ico.User, "Sent by", item.from.ifBlank { "You" }))
-        if (item.at > 0) add(Triple(Ico.Clock, "Sent", chatDay(item.at) + ", " + java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT).format(java.util.Date(item.at))))
-        item.video?.takeIf { it > 0 }?.let { add(Triple(Ico.Video, "Length", clock(it))) }
-        dims?.let { (w, h) -> add(Triple(Ico.FullScreen, "Picture", "$w × $h" + (if (minOf(w, h) >= 2160) " · 4K" else if (minOf(w, h) >= 1080) " · HD" else ""))) }
-        if (size > 0) add(Triple(Ico.Storage, "Size", bytes(size)))
-        add(Triple(if (streamed) Ico.Stream else Ico.Mobile, "Where", if (streamed) "On their phone" else "On this phone"))
+        if (inZip) add("Inside" to item.name.removePrefix("In "))
+        else add("Sent by" to item.from.ifBlank { "You" })
+        if (!inZip) add("Sent" to chatDay(item.at) + ", " + java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT).format(java.util.Date(item.at)))
+        item.video?.takeIf { it > 0 }?.let { add("Length" to clock(it)) }
+        dims?.let { (w, h) -> add("Picture" to "$w × $h" + (if (minOf(w, h) >= 2160) " · 4K" else if (minOf(w, h) >= 1080) " · HD" else "")) }
+        if (size > 0) add("Size" to bytes(size))
+        add("Where" to if (streamed) "On their phone, streamed" else "On this phone")
     }
-    Column(
-        modifier.fillMaxWidth().navigationBarsPadding().padding(12.dp)
-            .clip(RoundedCornerShape(28.dp)).background(Color(0xFF1A2126)).padding(horizontal = 20.dp, vertical = 18.dp),
-    ) {
-        Box(Modifier.align(Alignment.CenterHorizontally).size(width = 36.dp, height = 4.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.25f)))
-        Spacer(Modifier.height(14.dp))
-        Text(if (item.at <= 0) item.from else item.name, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Spacer(Modifier.height(14.dp))
-        for (row in facts.chunked(2)) {
-            Row(Modifier.fillMaxWidth().padding(bottom = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                for ((icon, label, value) in row) {
-                    Row(Modifier.weight(1f).clip(RoundedCornerShape(18.dp)).background(Color.White.copy(alpha = 0.06f)).padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Box(Modifier.size(34.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.1f)), contentAlignment = Alignment.Center) {
-                            Icon(icon, null, Modifier.size(18.dp), tint = Color.White)
-                        }
-                        Spacer(Modifier.width(10.dp))
-                        Column {
-                            Text(label, fontSize = 12.sp, color = Color.White.copy(alpha = 0.65f))
-                            Text(value, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
-                    }
-                }
-                if (row.size == 1) Spacer(Modifier.weight(1f))
+    Column(modifier.fillMaxWidth().navigationBarsPadding().padding(start = 20.dp, end = 20.dp, top = 20.dp, bottom = 16.dp)) {
+        Text(if (inZip) item.from else item.name, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, color = Color.White, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        Spacer(Modifier.height(8.dp))
+        for ((i, fact) in facts.withIndex()) {
+            if (i > 0) Box(Modifier.fillMaxWidth().height(0.5.dp).background(Color.White.copy(alpha = 0.1f)))
+            Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(fact.first, Modifier.weight(1f), fontSize = 14.sp, color = Color.White.copy(alpha = 0.6f))
+                Text(fact.second, fontSize = 14.sp, fontWeight = FontWeight.Medium, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
-        Text("Swipe up to go back", Modifier.align(Alignment.CenterHorizontally).padding(top = 2.dp), fontSize = 12.sp, color = Color.White.copy(alpha = 0.55f))
     }
 }
 
