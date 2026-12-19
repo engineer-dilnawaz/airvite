@@ -81,6 +81,36 @@ suspend fun cacheCopy(context: Context, uri: String, name: String): File = withC
 }
 
 /**
+ * A file that stays on its sender's device, read whole from there into the cache to look at here: never kept with the
+ * chat's files or put in Downloads, and gone a day later or sooner when Android clears the cache. One read already is
+ * used again. `progress` is called off the main thread.
+ */
+suspend fun peekFile(context: Context, url: String, id: String, name: String, size: Long, progress: (Float) -> Unit): File = withContext(Dispatchers.IO) {
+    val dir = File(context.cacheDir, "peek").apply { mkdirs() }
+    dir.listFiles()?.filter { it.lastModified() < System.currentTimeMillis() - 86_400_000 }?.forEach { it.delete() }
+    val f = File(dir, "$id-" + name.replace('/', '_'))
+    if (size > 0 && f.length() == size) return@withContext f
+    val part = File(dir, "$id.part")
+    io.github.engineerdilnawaz.landrop.core.Net.getFrom(url, "", 0) { _, input ->
+        part.outputStream().use { out ->
+            val buffer = ByteArray(64 * 1024)
+            var have = 0L
+            var told = 0L
+            while (true) {
+                val n = input.read(buffer)
+                if (n < 0) break
+                have += n
+                if (have > size) error("more than it said")
+                out.write(buffer, 0, n)
+                if (have - told > size / 50 + 1) { told = have; progress(have.toFloat() / maxOf(size, 1)) }
+            }
+        }
+    }
+    if (part.length() != size || !part.renameTo(f)) { part.delete(); error("cut short") }
+    f
+}
+
+/**
  * Saves a copy into the phone's Downloads, under its own name (Android adds a number if that's taken). Off the main
  * thread; says how it went.
  */

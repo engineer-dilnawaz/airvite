@@ -278,6 +278,8 @@ fun ChatBubble(
     quote: Pair<String, Attach?>? = null,
     /** An album's photo or video tapped (its place among them): opened on its own, full screen. */
     onOpenItem: ((Int) -> Unit)? = null,
+    /** A file that stays on its sender's device: its save button keeps a copy here. */
+    onKeep: () -> Unit = {},
     onSnippet: (Snippet) -> Unit = {},
     avatar: (@Composable () -> Unit)? = null,
     /** Shown above the first bubble of a run that isn't this phone's own, where several people write (the Lounge). */
@@ -441,7 +443,7 @@ fun ChatBubble(
                             }
                             // Stopped: greyed out, so it's plain at a glance it no longer plays for anyone.
                             Box(if (streamStopped == true) Modifier.greyedOut() else Modifier) {
-                                AttachView(m.id, attach, mine, ink, m.senderName, onOpen, onSoon, whole = browse, onItem = onOpenItem)
+                                AttachView(m.id, attach, mine, ink, m.senderName, onOpen, onSoon, whole = browse, onItem = onOpenItem, onKeep = onKeep)
                                 // A voice message's time shares the row with its length.
                                 if (attach is Attach.Voice && text.isEmpty()) Box(Modifier.align(Alignment.BottomEnd).padding(bottom = 2.dp)) { meta(metaInk) }
                             }

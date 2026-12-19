@@ -26,7 +26,7 @@ fun attachOf(
         val url = streamAt(m.id)
         return Attach.File(
             a.name, a.size, if (progress != null) FileState.Sending else FileState.Remote, progress ?: 0f, null,
-            note = if (progress != null) null else if (url == null) "streams from ${m.senderName} · offline now" else "streams from ${m.senderName}",
+            note = if (progress != null) null else if (url == null) "offline" else m.senderName,
             download = progress == null && url != null, thumb = a.thumb, video = a.mimeType.startsWith("video/"), stream = url, streamed = true,
             preview = previewAt(m.id),
         )
@@ -44,7 +44,8 @@ fun attachOf(
             progress != null || a.status == "uploading" -> null
             a.ended -> "expired"
             a.wanted -> "waiting for ${m.senderName}"
-            else -> "on ${m.senderName}'s device"
+            holderAt(a.holder) == null -> "offline"
+            else -> m.senderName
         }
         val state = if (progress != null) FileState.Sending else FileState.Remote
         return Attach.File(

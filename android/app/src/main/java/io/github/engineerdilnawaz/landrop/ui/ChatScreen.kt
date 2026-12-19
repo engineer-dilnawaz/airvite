@@ -726,6 +726,28 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
         joining.remove(showing)
     }
     val openWhenHere = remember { mutableStateListOf<String>() }
+    // Files looked at from their sender's device, and how far each has come in.
+    val peeks = remember { androidx.compose.runtime.mutableStateMapOf<String, Float>() }
+    /** Keeps a copy here of a file on its sender's device: a stream's saved, a Lounge file's downloaded. */
+    fun keep(m: Message, a: Attach.File) {
+        if (a.streamed) { node.paired.keepStreamed(m.id); toaster.show("Saving a copy") } else { node.lounge.want(m.id); toaster.show("Downloading") }
+    }
+    /** Opens a file on its sender's device in LANDrop's own viewer, read whole into the cache first, kept nowhere. */
+    fun peek(m: Message, a: Attach.File, kind: Preview) {
+        val url = a.stream ?: return
+        if (m.id in peeks) return
+        peeks[m.id] = 0f
+        scope.launch {
+            val got = runCatching { peekFile(context, url, m.id, a.name, a.size) { peeks[m.id] = it } }
+            peeks.remove(m.id)
+            got.onSuccess { f ->
+                val uri = android.net.Uri.fromFile(f).toString()
+                // Not kept here: Save and Share in the viewer would make it so; the card's button does that.
+                previewingPicked = true
+                if (kind == Preview.Pdf) { pdf = a.name; pdfUri = uri } else preview = Triple(a.name, uri, kind)
+            }.onFailure { toaster.show("Couldn't open it from ${m.senderName}", alert = true) }
+        }
+    }
     fun openAttachment(m: Message, a: Attach) {
         // Streamed to this phone: a video plays from its sender straight away (Save a copy is in the player); anything
         // else opens its sheet, to save a copy.
@@ -740,6 +762,8 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
                 media = listOf(MediaItem(m.id, m.id.hashCode(), at?.ratio ?: (4f / 3f), null, a.name.endsWith(".gif", true), whoSent(m.senderId, m.senderName), m.createdAt, a.name, a.stream, at?.thumb, sharp = a.preview)) to 0
                 return
             }
+            // A PDF, text or table opens from them to look at; anything else asks to save a copy.
+            if (a.stream != null) previewOf(a.name)?.let { return peek(m, a, it) }
             streamed = m to a
             return
         }
@@ -751,8 +775,14 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
                 media = listOf(MediaItem(m.id, m.id.hashCode(), at?.ratio ?: (16f / 10f), at?.seconds ?: 0, false, whoSent(m.senderId, m.senderName), m.createdAt, a.name, a.stream, at?.thumb, sharp = a.preview)) to 0
                 return
             }
-            if (a.download) node.lounge.want(m.id)
-            if (a.stream != null) openWhenHere += m.id
+            // A photo is fetched and opens once here; a PDF, text or table opens from them to look at; anything else asks.
+            if (!a.video && isPhotoName(a.name)) {
+                if (a.download) node.lounge.want(m.id)
+                if (a.stream != null) openWhenHere += m.id
+                return
+            }
+            if (a.stream != null) previewOf(a.name)?.let { return peek(m, a, it) }
+            streamed = m to a
             return
         }
         // An album with Lounge photos still to fetch: the tap fetches them; opened once they're here.
@@ -986,7 +1016,9 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
                                 }
                             },
                             onQuote = { calm(); jumpTo(it) },
-                            attach = attachments[row.m.id],
+                            // Being read from its sender to look at: its ring shows how far.
+                            attach = attachments[row.m.id].let { a -> peeks[row.m.id]?.let { p -> (a as? Attach.File)?.copy(state = FileState.Sending, progress = p) } ?: a },
+                            onKeep = { (attachments[row.m.id] as? Attach.File)?.let { keep(row.m, it) } },
                             onSoon = { calm(); soon(it) },
                             onSnippet = { calm(); snippet = it },
                             onOpen = { calm(); attachments[row.m.id]?.let { a -> openAttachment(row.m, a) } },
@@ -1411,12 +1443,16 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
         val from = whoSent(m.senderId, m.senderName)
         val close = { streamed = null }
         Sheet(
-            onDismiss = close, title = "Streamed from $from",
-            subtitle = if (a.stream == null) "It stays on $from's phone, and opens while they're here. They aren't right now."
-            else "It stays on $from's phone and plays from there while they're here, so it goes when they do. Save a copy to keep it on this phone.",
+            onDismiss = close, title = if (a.streamed) "Streamed from $from" else "On $from",
+            subtitle = when {
+                a.note?.startsWith("waiting") == true -> "It comes to this phone by itself as soon as $from is back."
+                a.stream == null -> "It stays on $from, and opens while they're here. They aren't right now."
+                a.streamed -> "It stays on $from's phone and plays from there while they're here, so it goes when they do. Save a copy to keep it on this phone."
+                else -> "LANDrop can't show this kind of file. Save a copy to open it on this phone."
+            },
         ) {
             Column(Modifier.padding(horizontal = 24.dp, vertical = 12.dp)) {
-                if (a.stream != null) {
+                if (a.stream != null && a.download) {
                     if (a.video) {
                         BigButton("Play") {
                             close()
@@ -1427,8 +1463,8 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
                     }
                     BigButton("Save a copy (${bytes(a.size)})", secondary = a.video) {
                         close()
-                        node.save { store.setSetting("stream_told:${m.id}", "1") }
-                        node.paired.keepStreamed(m.id)
+                        if (a.streamed) node.save { store.setSetting("stream_told:${m.id}", "1") }
+                        keep(m, a)
                     }
                 } else BigButton("OK") { close() }
             }

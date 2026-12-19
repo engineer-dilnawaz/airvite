@@ -186,7 +186,7 @@ val Attach.media get() = this is Attach.Photo || this is Attach.Video || this is
 
 /** The attachment itself, inside its bubble. `ink` is the bubble's text colour, `name` who sent it. */
 @Composable
-fun AttachView(id: String, a: Attach, mine: Boolean, ink: Color, name: String, onOpen: () -> Unit, onSoon: (String) -> Unit, whole: Boolean = false, onItem: ((Int) -> Unit)? = null) {
+fun AttachView(id: String, a: Attach, mine: Boolean, ink: Color, name: String, onOpen: () -> Unit, onSoon: (String) -> Unit, whole: Boolean = false, onItem: ((Int) -> Unit)? = null, onKeep: () -> Unit = {}) {
     // `whole`: a tall photo or video at its own shape, not cut to the chat's.
     val tallest = if (whole) 0f else 0.8f
     when (a) {
@@ -202,7 +202,7 @@ fun AttachView(id: String, a: Attach, mine: Boolean, ink: Color, name: String, o
         is Attach.Album -> AlbumTiles(a, mine, name, onOpen, onItem)
         is Attach.Voice -> VoiceNote(id, a.seconds, mine, ink)
         is Attach.Audio -> AudioCard(id, a, mine, ink, onOpen)
-        is Attach.File -> FileCard(a, mine, ink, name, onOpen, onSoon)
+        is Attach.File -> FileCard(a, mine, ink, name, onOpen, onKeep)
         is Attach.Folder -> FolderCard(a, ink, onOpen, onSoon)
     }
 }
@@ -599,7 +599,7 @@ internal fun PlayMark(playing: Boolean, tint: Color, size: Dp) {
 
 /** A file: its type in a coloured tile, its name and size, and what state it's in. */
 @Composable
-private fun FileCard(f: Attach.File, mine: Boolean, ink: Color, name: String, onOpen: () -> Unit, onSoon: (String) -> Unit) {
+private fun FileCard(f: Attach.File, mine: Boolean, ink: Color, name: String, onOpen: () -> Unit, onKeep: () -> Unit) {
     val ext = f.name.substringAfterLast('.', "").uppercase().take(4).ifEmpty { "FILE" }
     // On your own solid bubble a type colour can match the accent and vanish, so the tile and bar go white there.
     val tint = if (mine) Color.White.copy(alpha = 0.22f) else extColour(ext)
@@ -613,9 +613,12 @@ private fun FileCard(f: Attach.File, mine: Boolean, ink: Color, name: String, on
     val sharp = f.preview?.let { rememberThumbnail(it) }
     val preview = sharp ?: if (streamedPhoto) rememberThumbnail(f.stream!!, 720) else rememberPreview(f.thumb)
     if (preview != null) return RemoteMedia(f, preview, name, onOpen)
-    Column(Modifier.fillMaxWidth().clip(Squircle(14.dp)).background(card)) {
+    // Still on its sender's device and they aren't here: quieter, as it can't be opened now.
+    val away = f.state == FileState.Remote && (f.streamed || f.held) && f.stream == null && f.note?.startsWith("waiting") != true
+    Column(Modifier.fillMaxWidth().clip(Squircle(14.dp)).background(card).graphicsLayer { alpha = if (away) 0.6f else 1f }) {
         Row(
-            Modifier.fillMaxWidth().bubbleTap(enabled = f.state == FileState.Ready, onClick = onOpen).padding(10.dp),
+            // On its sender's device, a tap opens it from there (or says why it can't); here, it opens.
+            Modifier.fillMaxWidth().bubbleTap(enabled = f.state == FileState.Ready || f.state == FileState.Remote, onClick = onOpen).padding(10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Box(contentAlignment = Alignment.Center) {
@@ -644,7 +647,16 @@ private fun FileCard(f: Attach.File, mine: Boolean, ink: Color, name: String, on
                         !mine -> colors.danger
                         else -> ink
                     },
+                    maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
+            }
+            // Keeping a copy here: one round button at its end, not a bar under it.
+            if (f.download) {
+                Spacer(Modifier.width(8.dp))
+                Box(
+                    Modifier.size(38.dp).clip(CircleShape).background(ink.copy(alpha = 0.08f)).bubbleTap(onClick = onKeep),
+                    contentAlignment = Alignment.Center,
+                ) { Icon(Ico.Download, if (f.streamed) "Save a copy" else "Download", Modifier.size(20.dp), tint = ink) }
             }
         }
         if (f.state == FileState.Sending && f.progress > 0f) {
@@ -656,11 +668,6 @@ private fun FileCard(f: Attach.File, mine: Boolean, ink: Color, name: String, on
         if (f.state == FileState.Remote && f.note?.startsWith("waiting") == true) Text(
             "It comes by itself as soon as $name opens LANDrop again.",
             Modifier.padding(start = 12.dp, end = 12.dp, bottom = 10.dp), fontSize = 12.5.sp, lineHeight = 17.sp, color = ink.soft,
-        )
-        if (f.download) Text(
-            if (f.streamed) "Save a copy" else "Download",
-            Modifier.fillMaxWidth().bubbleTap(onClick = onOpen).padding(vertical = 10.dp),
-            fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold, color = colors.link, textAlign = androidx.compose.ui.text.style.TextAlign.Center,
         )
         when (f.state) {
             FileState.Offline -> Text(
