@@ -68,12 +68,9 @@ private const val JOINED_AGAIN_AFTER_MS = 30 * 60_000L
 /** Those heard this soon after the phone's LANDrop starts were already here, not joining. */
 private const val JOINED_SETTLE_MS = 10_000L
 
-/** How long a file shared in the Lounge stays offered unless its sender picks otherwise, and the longest, as on the laptops. */
-const val LOUNGE_FILE_DEFAULT_MS = 86_400_000L
 /** A voice note is fetched as soon as its card arrives, like a message: small audio, as on the laptops. */
 const val LOUNGE_AUDIO_AT_ONCE_BYTES = 10L * 1024 * 1024
 fun fetchedAtOnce(f: LoungeFile) = f.mimeType.startsWith("audio/") && f.size <= LOUNGE_AUDIO_AT_ONCE_BYTES
-const val LOUNGE_FILE_MAX_MS = 30 * 86_400_000L
 
 /**
  * A file shared in the Lounge, as its card travels: the laptops' LoungeFileSchema. Only the card — the bytes stay on
@@ -358,7 +355,7 @@ class Lounge(
         if (own && !a.ready && !a.stopped) return null
         return sign(LoungeMessage(
             m.id, sender, whoWrote(m), m.createdAt, replyTo = m.replyTo,
-            file = LoungeFile(a.name, a.size, a.mimeType, a.holder ?: store.identity.id, a.sha256, a.expiresAt ?: m.createdAt + LOUNGE_FILE_DEFAULT_MS, a.thumb),
+            file = LoungeFile(a.name, a.size, a.mimeType, a.holder ?: store.identity.id, a.sha256, a.expiresAt, a.thumb),
             stopped = if (a.stopped) true else null,
         ))
     }
@@ -387,11 +384,11 @@ class Lounge(
         card(m.copy(attachment = a.copy(stopped = true)))?.let(::hand)
     }
 
-    /** Its sender shares their file again, after stopping it or once it ended: for a day more, to every LANDrop. */
+    /** Its sender shares their file again, after stopping it or once it ended: until they stop it, to every LANDrop. */
     fun shareAgain(messageId: String) = scope.launch {
         val m = store.message(messageId)?.takeIf { it.chatId == LOUNGE_CHAT_ID && it.senderId == "self" } ?: return@launch
         val a = m.attachment?.takeIf { it.ready } ?: return@launch
-        val again = a.copy(stopped = false, expiresAt = System.currentTimeMillis() + LOUNGE_FILE_DEFAULT_MS)
+        val again = a.copy(stopped = false, expiresAt = null)
         store.setAttachment(m.id, again)
         card(m.copy(attachment = again))?.let(::hand)
     }
@@ -513,7 +510,7 @@ class Lounge(
     fun servable(id: String): java.io.File {
         val m = store.message(id)?.takeIf { it.chatId == LOUNGE_CHAT_ID && it.senderId == "self" && !it.deleted } ?: throw PeerError(404, "No such file")
         val a = m.attachment?.takeIf { it.holder == null } ?: throw PeerError(404, "No such file")
-        if (a.stopped || (a.expiresAt ?: (m.createdAt + LOUNGE_FILE_DEFAULT_MS)) <= System.currentTimeMillis()) throw PeerError(410, "No longer shared")
+        if (a.ended) throw PeerError(410, "No longer shared")
         if (!a.ready) throw PeerError(409, "Not here yet")
         return store.file(id)
     }

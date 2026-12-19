@@ -38,9 +38,10 @@ fun attachOf(
     }
     // A Wi-Fi Lounge file not here yet: its card, to Download, or saying why it can't be.
     if (!mine && a.holder != null && !a.ready) {
+        // Stopped by its sender: the card a stream stopped by its sender gets, nothing of it to show or fetch.
+        if (a.stopped) return Attach.File(a.name, a.size, FileState.Remote, video = a.mimeType.startsWith("video/"), streamed = true, unshared = true)
         val note = when {
             progress != null || a.status == "uploading" -> null
-            a.stopped -> "no longer shared"
             a.ended -> "expired"
             a.wanted -> "waiting for ${m.senderName}"
             else -> "on ${m.senderName}'s device"
@@ -54,12 +55,9 @@ fun attachOf(
             held = true, preview = previewAt(m.id).takeUnless { a.ended || a.stopped },
         )
     }
-    // This phone's own Lounge file: how long it's offered.
-    val note = if (mine && a.expiresAt != null) when {
-        a.stopped -> "removed for everyone"
-        a.ended -> "no longer offered"
-        else -> "shared until ${untilText(a.expiresAt)}"
-    } else null
+    // This phone's own Lounge file: offered until you stop it; one shared before with an end says when it's past.
+    val ownLounge = mine && m.chatId == io.github.engineerdilnawaz.landrop.core.LOUNGE_CHAT_ID
+    val note = if (ownLounge && a.ended) (if (a.stopped) "you stopped sharing it" else "no longer offered") else null
     val state = when {
         // This phone's own streamed file is right here, where it was picked.
         a.live -> FileState.Ready
@@ -72,8 +70,8 @@ fun attachOf(
     val mime = a.mimeType.lowercase()
     val seed = m.id.hashCode()
     return when {
-        uri != null && state != FileState.Failed && mime.startsWith("image/") -> Attach.Photo(seed, a.ratio ?: (4f / 3f), mime == "image/gif", uri, streamed = a.live && !kept, stopped = a.live && a.stopped)
-        uri != null && state != FileState.Failed && mime.startsWith("video/") -> Attach.Video(seed, a.seconds ?: 0, uri, a.ratio ?: (16f / 10f), streamed = a.live && !kept, stopped = a.live && a.stopped)
+        uri != null && state != FileState.Failed && mime.startsWith("image/") -> Attach.Photo(seed, a.ratio ?: (4f / 3f), mime == "image/gif", uri, streamed = a.live && !kept, stopped = (a.live || ownLounge) && a.ended)
+        uri != null && state != FileState.Failed && mime.startsWith("video/") -> Attach.Video(seed, a.seconds ?: 0, uri, a.ratio ?: (16f / 10f), streamed = a.live && !kept, stopped = (a.live || ownLounge) && a.ended)
         a.ready && mime.startsWith("audio/") -> Attach.Audio(a.name, a.seconds ?: 0, a.size, uri)
         // A photo or video on its way shows its sender's small preview, with a ring, until it's here.
         else -> Attach.File(
@@ -159,7 +157,7 @@ fun fold(messages: List<Message>, attachOf: (Message) -> Attach?): Folded {
                 picture(m) -> Tile(m.id.hashCode(), (kind as? Attach.Video)?.seconds ?: if (m.attachment!!.mimeType.startsWith("video/")) m.attachment.seconds ?: 0 else null,
                     uri = (kind as? Attach.Photo)?.uri ?: (kind as? Attach.Video)?.uri, thumb = m.attachment!!.thumb.takeIf { !m.attachment.ready },
                     stream = (kind as? Attach.File)?.stream, streamed = m.attachment.live || remote(m), preview = (kind as? Attach.File)?.preview,
-                    stopped = m.attachment.live && m.attachment.stopped, message = m.id)
+                    stopped = (m.attachment.live || (m.senderId == "self" && m.chatId == io.github.engineerdilnawaz.landrop.core.LOUNGE_CHAT_ID)) && m.attachment.ended, message = m.id)
                 else -> Tile(m.id.hashCode(), file = m.attachment!!.name)
             }
         }

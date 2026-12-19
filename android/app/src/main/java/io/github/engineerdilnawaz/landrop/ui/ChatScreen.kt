@@ -129,7 +129,6 @@ import io.github.engineerdilnawaz.landrop.core.LOUNGE_CHAT_ID
 import io.github.engineerdilnawaz.landrop.core.MINE_CHAT_ID
 import io.github.engineerdilnawaz.landrop.core.MAX_TEXT_LENGTH
 import io.github.engineerdilnawaz.landrop.core.LOUNGE_NAME
-import io.github.engineerdilnawaz.landrop.core.LOUNGE_FILE_DEFAULT_MS
 import io.github.engineerdilnawaz.landrop.core.LOUNGE_ALL_NETWORKS
 import io.github.engineerdilnawaz.landrop.core.loungeFilter
 import io.github.engineerdilnawaz.landrop.core.loungeNetworkLabel
@@ -335,8 +334,6 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
     fun calm() = focus.clearFocus()
 
     var draft by remember(chatId) { mutableStateOf("") }
-    /** In the Lounge: until when the files picked are offered. Unset: a day from when they're sent. */
-    var loungeUntil by remember { mutableStateOf<Long?>(null) }
     // Tells the other side while this phone types, with the draft too when Live typing is on. "typing…" alone goes
     // at most every few seconds; a live draft goes on every change, so it appears letter by letter there.
     val live = query(node, true) { node.store.switch("live_typing", true) }
@@ -467,6 +464,17 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
     var info by remember { mutableStateOf<Message?>(null) }
     /** Your own Lounge file, asked to be removed for everyone: confirmed in a sheet first. */
     var unsharing by remember { mutableStateOf<String?>(null) }
+    /** Your own file others play or fetch from this phone: streamed in a chat, offered in the Lounge. Null if it isn't. */
+    fun ownShared(id: String) = stored.firstOrNull { it.id == id }?.takeIf { it.senderId == "self" && !it.deleted }?.attachment
+        ?.takeIf { !it.removed && if (lounge) it.holder == null else it.live }
+    /** Stops sharing those, or shares them again, as either kind is. */
+    fun setShared(ids: List<String>, stop: Boolean) {
+        ids.forEach { id ->
+            if (lounge) { if (stop) node.lounge.stopSharing(id) else node.lounge.shareAgain(id) }
+            else if (stop) node.paired.stopStreaming(id) else node.paired.streamAgain(id)
+        }
+        toaster.show(if (stop) "Stopped sharing" else "Shared again")
+    }
     var ask by remember { mutableStateOf<Ask?>(null) }
     var snippet by remember { mutableStateOf<Snippet?>(null) }
     // What's open full screen over the chat: photos and videos, an album's grid, or a PDF.
@@ -953,7 +961,7 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
             ) {
                 items(rows.size, key = { rows[it].key }, contentType = { rows[it]::class }) { i ->
                     when (val row = rows[i]) {
-                        is Line.Msg -> if (row.m.deleted || row.m.attachment?.removed == true || loungeRemoved(row.m)) DeletedBubble(row.m, row.first, folded.members[row.m.id]?.size ?: 1) { ChatFace(row.m, many, name, device?.face ?: deviceId, deviceId, ::openSender) } else ChatBubble(
+                        is Line.Msg -> if (row.m.deleted || row.m.attachment?.removed == true) DeletedBubble(row.m, row.first, folded.members[row.m.id]?.size ?: 1) { ChatFace(row.m, many, name, device?.face ?: deviceId, deviceId, ::openSender) } else ChatBubble(
                             m = row.m,
                             theyRead = theyRead,
                             first = row.first,
@@ -986,13 +994,9 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
                             onOpenItem = { i -> calm(); (attachments[row.m.id] as? Attach.Album)?.let { a -> media = albumItems(row.m, a, whoSent(row.m.senderId, row.m.senderName)) to i } },
                             // Your own streamed file, an album opened up: stopped when all of it is; Stop sharing and Share
                             // again right on it.
-                            streamStopped = if (row.m.senderId != "self" || lounge) null else folded.expand(listOf(row.m.id))
-                                .mapNotNull { id -> stored.firstOrNull { it.id == id }?.attachment?.takeIf { it.live && !it.removed } }
-                                .takeIf { it.isNotEmpty() }?.all { it.stopped },
-                            onStreamSharing = { stop ->
-                                folded.expand(listOf(row.m.id)).forEach { if (stop) node.paired.stopStreaming(it) else node.paired.streamAgain(it) }
-                                toaster.show(if (stop) "Stopped sharing" else "Shared again")
-                            },
+                            streamStopped = if (row.m.senderId != "self") null else folded.expand(listOf(row.m.id))
+                                .mapNotNull(::ownShared).takeIf { it.isNotEmpty() }?.all { it.ended },
+                            onStreamSharing = { stop -> setShared(folded.expand(listOf(row.m.id)), stop) },
                             onSave = { calm(); attachments[row.m.id]?.let { save(it, row.m.attachment?.name) } },
                             onCopyPicture = (attachments[row.m.id] as? Attach.Photo)?.uri?.let { uri -> { calm(); putPictureOnClipboard(row.m, uri) } },
                             onCopied = { node.paired.copied(row.m) },
@@ -1079,11 +1083,10 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
                 else if (leftGroup) LeftGroupFooter { ask = Ask.DeleteGroup }
                 else {
                 // A voice note goes like any picked audio file: the chat copies it in and sends it on. In the Lounge it's
-                // shared like other files there, for a day, and the others fetch it as soon as its card arrives.
+                // shared like other files there, and the others fetch it as soon as its card arrives.
                 val sendVoice = { f: java.io.File, ms: Long ->
                     val pick = Paired.Pick(android.net.Uri.fromFile(f).toString(), f.name, f.length(), "audio/mp4", null, voiceSeconds(ms))
-                    val until = if (lounge) System.currentTimeMillis() + LOUNGE_FILE_DEFAULT_MS else null
-                    node.paired.sendFiles(chatId, listOf(pick), "", until, replyToId = replyTo?.id)
+                    node.paired.sendFiles(chatId, listOf(pick), "", replyToId = replyTo?.id)
                     replyTo = null
                 }
                 val voice = rememberVoice(chatId, sendVoice)
@@ -1100,7 +1103,6 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
                     onClearPicked = { tray = emptyList() },
                     onOpenPicked = { i -> openPicked(context, tray, i, onFail = { toaster.show(it, alert = true) }, preview = ::previewPicked) { trayViewing = i } },
                     onViewAllPicked = { trayAll = true },
-                    expiry = if (lounge) (loungeUntil ?: (System.currentTimeMillis() + LOUNGE_FILE_DEFAULT_MS)) to { t: Long -> loungeUntil = t } else null,
                     streaming = if (streams) streamTray to chooseWay else null,
                     paste = offer.takeIf { composerFocused },
                     onPaste = ::pasteOffer,
@@ -1149,13 +1151,11 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
                         // Picked things go with the words as their caption; words alone go to the other device.
                         if (lounge && tray.isNotEmpty()) {
                             // Each file's card goes to everyone once it's copied in; the bytes stay here until someone asks.
-                            val until = maxOf(loungeUntil ?: (System.currentTimeMillis() + LOUNGE_FILE_DEFAULT_MS), System.currentTimeMillis() + 60_000)
                             // The words are timed just after the files, as in a chat, so they show as their caption.
                             val at = System.currentTimeMillis()
-                            node.paired.sendFiles(chatId, tray.map { Paired.Pick(it.uri, it.name, it.size, it.mime, it.ratio, it.seconds, streams && (streamTray || it.tooBigToCopy)) }, "", until, at = at)
+                            node.paired.sendFiles(chatId, tray.map { Paired.Pick(it.uri, it.name, it.size, it.mime, it.ratio, it.seconds, streams && (streamTray || it.tooBigToCopy)) }, "", at = at)
                             if (draft.isNotBlank()) node.lounge.say(draft.trim(), replyTo?.id, at + tray.size)
                             tray = emptyList()
-                            loungeUntil = null
                         }
                         else if (tray.isNotEmpty()) {
                             node.paired.sendFiles(chatId, tray.map { Paired.Pick(it.uri, it.name, it.size, it.mime, it.ratio, it.seconds, streams && (streamTray || it.tooBigToCopy)) }, draft.trim())
@@ -1242,8 +1242,7 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
     if (actions) {
         val chosen = messages.filter { it.id in target }
         // Your own streamed files among what's picked, an album opened up: what Stop sharing and Share again act on.
-        val ownStreams = if (lounge) emptyList() else chosen.singleOrNull()?.let { m -> folded.expand(listOf(m.id)) }.orEmpty()
-            .mapNotNull { id -> stored.firstOrNull { it.id == id } }.filter { it.senderId == "self" && !it.deleted && it.attachment?.live == true }
+        val ownStreams = chosen.singleOrNull()?.let { m -> folded.expand(listOf(m.id)) }.orEmpty().filter { ownShared(it) != null }
         // What Save puts away: photos and videos for the Gallery, other files for Downloads; albums opened up.
         val toGallery = mutableListOf<MediaItem>()
         val toDownloads = mutableListOf<Pair<String, String>>()
@@ -1284,11 +1283,9 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
             canEdit = chosen.size == 1 && chosen[0].let { it.senderId == "self" && !it.text.isNullOrEmpty() && it.attachment == null && !it.deleted } && !unpaired && !relayed && !leftGroup,
             onEdit = { done(); calm(); replyTo = null; editing = chosen.firstOrNull(); draft = editing?.text.orEmpty() },
             onStopSharing = chosen.singleOrNull()?.takeIf {
-                (lounge && it.senderId == "self" && it.attachment?.expiresAt != null && !it.attachment.stopped) || ownStreams.any { s -> !s.attachment!!.stopped }
+                ownStreams.any { s -> ownShared(s)?.ended == false }
             }?.let { m -> { done(); unsharing = m.id } },
-            onShareAgain = chosen.singleOrNull()?.takeIf { lounge && it.senderId == "self" && it.attachment?.expiresAt != null && it.attachment.ready && it.attachment.ended }
-                ?.let { m -> { done(); node.lounge.shareAgain(m.id) } }
-                ?: ownStreams.filter { it.attachment!!.stopped }.takeIf { it.isNotEmpty() }?.let { again -> { done(); again.forEach { node.paired.streamAgain(it.id) } } },
+            onShareAgain = ownStreams.filter { ownShared(it)?.ended == true }.takeIf { it.isNotEmpty() }?.let { again -> { done(); setShared(again, false) } },
             onDismiss = { actions = false },
             onInfo = { info = chosen.firstOrNull(); done() },
             onReply = { done(); startReply(chosen.firstOrNull()) },
@@ -1388,12 +1385,9 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
     }
     // Your own streamed photos and videos, one by one, in the album grid and full screen: stopped or not, and to change it.
     val ownSharing: (MediaItem) -> Boolean? = { item ->
-        stored.firstOrNull { it.id == item.message }?.takeIf { it.senderId == "self" && !lounge }?.attachment?.takeIf { it.live && !it.removed }?.stopped
+        ownShared(item.message)?.ended
     }
-    val setSharing: (List<MediaItem>, Boolean) -> Unit = { items, stop ->
-        items.forEach { if (stop) node.paired.stopStreaming(it.message) else node.paired.streamAgain(it.message) }
-        toaster.show(if (stop) "Stopped sharing" else "Shared again")
-    }
+    val setSharing: (List<MediaItem>, Boolean) -> Unit = { items, stop -> setShared(items.map { it.message }, stop) }
     album?.let { (from, items, files) ->
         AlbumGrid(
             from, items, files,
@@ -1469,8 +1463,7 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
             Column(Modifier.padding(horizontal = 24.dp, vertical = 12.dp)) {
                 BigButton("Stop sharing", danger = true) {
                     unsharing = null
-                    if (lounge) node.lounge.stopSharing(id)
-                    else folded.expand(listOf(id)).forEach(node.paired::stopStreaming)
+                    folded.expand(listOf(id)).forEach { if (lounge) node.lounge.stopSharing(it) else node.paired.stopStreaming(it) }
                 }
                 Spacer(Modifier.height(10.dp))
                 BigButton("Cancel", secondary = true) { unsharing = null }
@@ -1660,7 +1653,7 @@ private fun Composer(
     voice: VoiceState?,
     voiceDraft: VoiceDraft?,
     onVoiceDraft: (send: Boolean) -> Unit,
-    draft: String, picked: List<Picked>, onRemovePicked: (Int) -> Unit, onClearPicked: () -> Unit, onOpenPicked: (Int) -> Unit, onViewAllPicked: () -> Unit, expiry: Pair<Long, (Long) -> Unit>?,
+    draft: String, picked: List<Picked>, onRemovePicked: (Int) -> Unit, onClearPicked: () -> Unit, onOpenPicked: (Int) -> Unit, onViewAllPicked: () -> Unit,
     streaming: Pair<Boolean, (Boolean) -> Unit>? = null,
     paste: String?, onPaste: () -> Unit, onImages: (List<android.net.Uri>) -> Unit, onSkipPaste: () -> Unit, onPasteHeight: (Int) -> Unit, onFocus: (Boolean) -> Unit,
     onDraft: (String) -> Unit, replyTo: Message?, editing: Boolean, replyPreview: String, replyAttach: Attach?, onQuote: () -> Unit, onCancelReply: () -> Unit, onAttach: () -> Unit, focusRequester: FocusRequester, onSend: () -> Unit) {
@@ -1760,7 +1753,7 @@ private fun Composer(
             .animateContentSize(tween(220)),
     ) {
         replyTo?.let { r -> ReplyBar(r, editing, replyPreview, replyAttach, onQuote, onCancelReply) }
-        if (picked.isNotEmpty()) PickedTray(picked, onRemove = onRemovePicked, onClear = onClearPicked, onOpen = onOpenPicked, onViewAll = onViewAllPicked, expiry = expiry, streaming = streaming)
+        if (picked.isNotEmpty()) PickedTray(picked, onRemove = onRemovePicked, onClear = onClearPicked, onOpen = onOpenPicked, onViewAll = onViewAllPicked, streaming = streaming)
         Row(Modifier.fillMaxWidth().padding(6.dp), verticalAlignment = Alignment.Bottom) {
             if (voice != null && (voice.phase != VoicePhase.Idle || voice.binning)) RecordingBar(voice, Modifier.weight(1f))
             else if (voiceDraft != null) { VoiceDraftBar(voiceDraft, onVoiceDraft); return@Row } else {

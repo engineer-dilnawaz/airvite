@@ -59,7 +59,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import io.github.engineerdilnawaz.landrop.core.Message
-import io.github.engineerdilnawaz.landrop.core.LOUNGE_FILE_MAX_MS
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -189,7 +188,6 @@ internal fun describeFile(context: Context, uri: Uri): Picked? = runCatching {
 @Composable
 fun PickedTray(
     items: List<Picked>, onRemove: (Int) -> Unit, onClear: () -> Unit, onOpen: (Int) -> Unit, onViewAll: () -> Unit,
-    expiry: Pair<Long, (Long) -> Unit>? = null,
     /** Where files can stream: whether these go streamed, and the choice changing it. */
     streaming: Pair<Boolean, (Boolean) -> Unit>? = null,
 ) {
@@ -199,7 +197,6 @@ fun PickedTray(
                 "${items.size} ${if (items.size == 1) "item" else "items"} · ${bytes(items.sumOf { it.size })}",
                 Modifier.weight(1f), fontSize = 13.sp, color = colors.muted,
             )
-            if (expiry != null) ExpiryChip(expiry.first, expiry.second)
             if (items.size > 1) Text(
                 "Clear all", Modifier.clip(Pill).clickable(onClick = onClear).padding(horizontal = 8.dp, vertical = 4.dp),
                 fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = colors.chipOnInk,
@@ -482,68 +479,6 @@ fun openOutside(context: Context, uri: String, mime: String?, onFail: (String) -
         .setDataAndType(Uri.parse(uri), mime ?: context.contentResolver.getType(Uri.parse(uri)) ?: "*/*")
         .addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
     try { context.startActivity(intent) } catch (_: android.content.ActivityNotFoundException) { onFail("No app on this phone opens that") }
-}
-
-
-/** "5:30 PM" today, "tomorrow 5:30 PM", "Tue 5:30 PM" this week, else the date: until when a Lounge file is offered. */
-fun untilText(at: Long): String {
-    val zone = java.time.ZoneId.systemDefault()
-    val then = java.time.Instant.ofEpochMilli(at).atZone(zone)
-    val days = java.time.temporal.ChronoUnit.DAYS.between(java.time.LocalDate.now(zone), then.toLocalDate())
-    val time = then.format(java.time.format.DateTimeFormatter.ofLocalizedTime(java.time.format.FormatStyle.SHORT))
-    return when {
-        days == 0L -> time
-        days == 1L -> "tomorrow $time"
-        days in 2..6 -> "${then.format(java.time.format.DateTimeFormatter.ofPattern("EEE"))} $time"
-        else -> "${then.format(java.time.format.DateTimeFormatter.ofPattern("d MMM"))} $time"
-    }
-}
-
-/**
- * Until when files shared in the Wi-Fi Lounge are offered to the other LANDrops: an hour, tonight, a day, a week or a
- * month, or a date and time of your own. After that nobody can fetch them, and their cards say so.
- */
-@Composable
-private fun ExpiryChip(at: Long, set: (Long) -> Unit) {
-    var open by remember { mutableStateOf(false) }
-    val context = androidx.compose.ui.platform.LocalContext.current
-    Row(
-        Modifier.clip(Pill).clickable { open = true }.padding(horizontal = 8.dp, vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        androidx.compose.material3.Icon(Ico.Clock, null, Modifier.size(15.dp), tint = colors.muted)
-        Spacer(Modifier.width(5.dp))
-        Text("Until ${untilText(at)}", fontSize = 13.sp, fontWeight = FontWeight.Medium, color = colors.foreground)
-    }
-    if (open) {
-        val now = System.currentTimeMillis()
-        val hour = 3_600_000L
-        val tonight = java.time.LocalDate.now().atTime(23, 59).atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
-        val choices = buildList {
-            add("1 hour" to now + hour)
-            if (tonight - now > 2 * hour) add("Tonight" to tonight)
-            add("1 day" to now + 24 * hour)
-            add("7 days" to now + 7 * 24 * hour)
-            add("30 days" to now + LOUNGE_FILE_MAX_MS - 60_000)
-        }
-        Sheet({ open = false }, "Available until", "After this, nobody can download it from you.") {
-            for ((label, t) in choices) SheetItem(label, hint = untilText(t)) { open = false; set(t) }
-            SheetItem("Pick a date and time…", Ico.Clock) {
-                open = false
-                val start = java.util.Calendar.getInstance().apply { timeInMillis = at }
-                android.app.DatePickerDialog(context, { _, y, mo, d ->
-                    android.app.TimePickerDialog(context, { _, h, mi ->
-                        val picked = java.util.Calendar.getInstance().apply { set(y, mo, d, h, mi, 0) }.timeInMillis
-                        val latest = System.currentTimeMillis() + LOUNGE_FILE_MAX_MS - 60_000
-                        if (picked > System.currentTimeMillis()) set(minOf(picked, latest))
-                    }, start.get(java.util.Calendar.HOUR_OF_DAY), start.get(java.util.Calendar.MINUTE), android.text.format.DateFormat.is24HourFormat(context)).show()
-                }, start.get(java.util.Calendar.YEAR), start.get(java.util.Calendar.MONTH), start.get(java.util.Calendar.DAY_OF_MONTH)).apply {
-                    datePicker.minDate = System.currentTimeMillis()
-                    datePicker.maxDate = System.currentTimeMillis() + LOUNGE_FILE_MAX_MS
-                }.show()
-            }
-        }
-    }
 }
 
 

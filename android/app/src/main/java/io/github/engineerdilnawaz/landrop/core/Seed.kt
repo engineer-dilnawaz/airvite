@@ -86,7 +86,7 @@ object Seed {
         var t = now - 40 * 60_000L
         var n = 0
         fun add(mine: Boolean, name: String, mime: String, caption: String?, status: String = "remote", seconds: Int? = null,
-                wanted: Boolean = false, stopped: Boolean = false, expires: Long = now + 86_400_000, hue: Int = 0, picture: Boolean = true,
+                wanted: Boolean = false, stopped: Boolean = false, expires: Long? = null, hue: Int = 0, picture: Boolean = true,
                 gap: Long = 3 * 60_000L) {
             t += gap
             val id = MARK + "m" + java.util.UUID.randomUUID().toString().replace("-", "")

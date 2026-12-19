@@ -833,15 +833,8 @@ fun removedWhat(a: io.github.engineerdilnawaz.landrop.core.Attachment): String {
 }
 
 /**
- * Someone's Wi-Fi Lounge file they removed for everyone (stopped sharing) before it was fetched here: only that it was
- * there stays, with no name or preview of what can no longer be had. One already fetched stays as it is.
- */
-fun loungeRemoved(m: Message) = m.senderId != "self" && m.attachment?.let { it.holder != null && it.stopped && !it.ready } == true
-
-/**
  * A message removed for everyone, or whose file was removed from this phone to free up space: only that it was there
- * stays, in its place, with nothing to reply to, copy or open. A Lounge file
- * removed for everyone says just Removed.
+ * stays, in its place, with nothing to reply to, copy or open.
  */
 @Composable
 fun DeletedBubble(
@@ -877,8 +870,7 @@ fun DeletedBubble(
             Text(
                 m.attachment?.takeIf { it.evicted }?.let { "Removed to save space" }
                     ?: m.attachment?.takeIf { it.removed }?.let { "${removedWhat(it)} removed from this phone to free up space" }
-                    ?: if (loungeRemoved(m)) "Removed"
-                    else if (count > 1) (if (mine) "You deleted $count messages" else "$count messages were deleted")
+                    ?: if (count > 1) (if (mine) "You deleted $count messages" else "$count messages were deleted")
                     else if (mine) "You deleted this message" else "This message was deleted",
                 Modifier.padding(end = room),
                 style = chatText, fontStyle = FontStyle.Italic, color = ink,
