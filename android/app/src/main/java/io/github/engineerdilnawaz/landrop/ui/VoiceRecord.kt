@@ -240,7 +240,7 @@ fun MicButton(voice: VoiceState) {
     val cancelPx = with(density) { 110.dp.toPx() }
     val lockPx = with(density) { 90.dp.toPx() }
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        toaster.show(if (granted) "Now tap the mic to record" else "LANDrop needs the microphone to record voice notes", alert = !granted)
+        toaster.show(if (granted) "Now tap the mic to record" else "AirVite needs the microphone to record voice notes", alert = !granted)
     }
     val holding = voice.phase == VoicePhase.Holding
     val locked = voice.phase == VoicePhase.Locked

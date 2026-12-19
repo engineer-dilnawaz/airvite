@@ -209,7 +209,7 @@ fun AppearancePage(node: Node) {
         }
     }
     Text(
-        "Only changes how LANDrop looks on this phone.",
+        "Only changes how AirVite looks on this phone.",
         Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 8.dp), fontSize = 13.sp, color = colors.muted,
     )
 }
@@ -290,9 +290,9 @@ fun ChatsSettingsPage(node: Node) {
     SwitchCard(
         Ico.Share, Color(0xFF0891B2), "Floating bubble", floating,
         when {
-            floating && !bubbles -> "Bubbles are off for LANDrop in Android's settings. Turn them on there and it appears."
-            floating -> "LANDrop floats at the edge of the screen. Tap it to send from any app; drag it to ✕ to put it away."
-            else -> "Send from any app without leaving it, through a LANDrop bubble at the edge of the screen."
+            floating && !bubbles -> "Bubbles are off for AirVite in Android's settings. Turn them on there and it appears."
+            floating -> "AirVite floats at the edge of the screen. Tap it to send from any app; drag it to ✕ to put it away."
+            else -> "Send from any app without leaving it, through an AirVite bubble at the edge of the screen."
         },
     ) { on ->
         node.save { setSwitch(io.github.engineerdilnawaz.landrop.Floating.SETTING, on) }

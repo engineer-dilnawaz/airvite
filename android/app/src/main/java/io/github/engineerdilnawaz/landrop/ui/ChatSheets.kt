@@ -201,7 +201,7 @@ fun MessageInfoSheet(
     if (mine && viewers != null) {
         SectionLabel("SEEN BY", Modifier.padding(start = 24.dp, top = 12.dp))
         if (viewers.isEmpty()) Text(
-            "Nobody on another LANDrop has seen it yet.",
+            "Nobody on another AirVite has seen it yet.",
             Modifier.padding(horizontal = 24.dp, vertical = 10.dp), fontSize = 14.sp, color = colors.muted,
         )
         Column(Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState())) {
@@ -306,7 +306,7 @@ fun MessageInfoSheet(
     }
     if (state == 2) Text("They get it when they're back.", Modifier.padding(horizontal = 24.dp), fontSize = 12.sp, color = colors.muted)
     Text(
-        "Copies are counted when they copy it in LANDrop. Only you see them.",
+        "Copies are counted when they copy it in AirVite. Only you see them.",
         Modifier.padding(horizontal = 24.dp, vertical = 8.dp), fontSize = 12.sp, color = colors.muted,
     )
     Spacer(Modifier.height(4.dp))

@@ -201,7 +201,7 @@ object Updates {
     fun verify(context: Context, file: File): String? = runCatching {
         val pm = context.packageManager
         val info = archive(pm, file.path, PackageManager.GET_SIGNING_CERTIFICATES) ?: return "That download isn't a working app"
-        if (info.packageName != context.packageName) return "That download isn't LANDrop"
+        if (info.packageName != context.packageName) return "That download isn't AirVite"
         if (info.longVersionCode <= BuildConfig.VERSION_CODE) return "That download isn't newer than this version"
         // Some Android versions leave a file's signing info out; the older way still reads it.
         @Suppress("DEPRECATION")

@@ -89,8 +89,8 @@ fun AllowInstallSheet(updater: Updater) {
     val toaster = LocalToaster.current
     Sheet(
         onDismiss = { updater.askAllow = false },
-        title = "Allow LANDrop to update itself",
-        subtitle = "Android asks you to turn on Install unknown apps for LANDrop once. Then come back and tap Update.",
+        title = "Allow AirVite to update itself",
+        subtitle = "Android asks you to turn on Install unknown apps for AirVite once. Then come back and tap Update.",
     ) {
         SheetButtons("Open settings", onCancel = { updater.askAllow = false }) {
             updater.askAllow = false
@@ -154,7 +154,7 @@ fun UpdateSheet(version: String, from: String, release: Release?, hard: Boolean,
                 ) { Icon(if (hard) Ico.Danger else Ico.Download, null, Modifier.size(17.dp), tint = if (hard) Color.White else colors.panel) }
             }
             Text(
-                if (hard) "Update needed" else "A new LANDrop is here", Modifier.padding(top = 22.dp),
+                if (hard) "Update needed" else "A new AirVite is here", Modifier.padding(top = 22.dp),
                 fontSize = 24.sp, fontWeight = FontWeight.Bold, color = colors.foreground,
             )
             Text(

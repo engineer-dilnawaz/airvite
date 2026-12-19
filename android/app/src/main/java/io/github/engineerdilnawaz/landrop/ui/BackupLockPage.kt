@@ -103,7 +103,7 @@ internal fun BackupLockScreen(node: Node, go: Go) {
                         SettingsRow(Ico.Eye, "Show recovery key", "With your fingerprint or screen lock") {
                             confirmIt(context, "Show recovery key") { key = node.store.setting(Backup.LOCK)?.let(BackupLock::open) }
                         }
-                        SettingsRow(Ico.Lock, "Turn off the lock", "Back to LANDrop's built-in key", tint = colors.danger) {
+                        SettingsRow(Ico.Lock, "Turn off the lock", "Back to AirVite's built-in key", tint = colors.danger) {
                             confirmIt(context, "Turn off the backup lock") {
                                 node.save { store.clearSetting(Backup.LOCK) }
                                 toaster.show("Backup lock off")
@@ -211,15 +211,15 @@ private fun KeyCard(key: String, highlightLast: Boolean = false, onCopy: (() -> 
 
 /** Copied marked sensitive: hidden in Android's copy preview and never kept in LANDrop's clipboard history. */
 private fun copySecret(context: Context, text: String) {
-    val clip = ClipData.newPlainText("LANDrop recovery key", text)
+    val clip = ClipData.newPlainText("AirVite recovery key", text)
     clip.description.extras = android.os.PersistableBundle().apply { putBoolean("android.content.extra.IS_SENSITIVE", true) }
     context.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(clip)
 }
 
 private fun shareKey(context: Context, key: String) {
     val send = Intent(Intent.ACTION_SEND).setType("text/plain")
-        .putExtra(Intent.EXTRA_SUBJECT, "LANDrop recovery key")
-        .putExtra(Intent.EXTRA_TEXT, "LANDrop recovery key (${Build.MODEL}): $key\nNeeded to restore a locked LANDrop backup.")
+        .putExtra(Intent.EXTRA_SUBJECT, "AirVite recovery key")
+        .putExtra(Intent.EXTRA_TEXT, "AirVite recovery key (${Build.MODEL}): $key\nNeeded to restore a locked AirVite backup.")
     context.startActivity(Intent.createChooser(send, "Save your recovery key").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
 }
 

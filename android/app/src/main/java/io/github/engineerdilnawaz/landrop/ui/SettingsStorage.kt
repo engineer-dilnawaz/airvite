@@ -158,7 +158,7 @@ fun StoragePage(node: Node, go: Go) {
             Text("On this phone", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = colors.muted)
             Spacer(Modifier.height(4.dp))
             Text(bytes(u.total), fontSize = 34.sp, fontWeight = FontWeight.SemiBold, color = colors.foreground)
-            Text("used by LANDrop", fontSize = 14.sp, color = colors.muted)
+            Text("used by AirVite", fontSize = 14.sp, color = colors.muted)
             Spacer(Modifier.height(18.dp))
             Row(Modifier.fillMaxWidth().height(12.dp), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
                 val shown = PARTS.filter { it.size(u) > 0 }

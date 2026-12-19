@@ -18,7 +18,7 @@ android {
         // for trying a branch on a phone that can't be cabled to this computer.
         val testApp = findProperty("testApp") == "true"
         if (testApp) applicationIdSuffix = ".test"
-        manifestPlaceholders["appLabel"] = if (testApp) "LANDrop Test" else "LANDrop"
+        manifestPlaceholders["appLabel"] = if (testApp) "AirVite Test" else "AirVite"
         minSdk = 29
         targetSdk = 36
         versionCode = (findProperty("versionCode") as String?)?.toInt() ?: 1

@@ -492,7 +492,7 @@ class Paired(
         val shown = a.copy(thumb = thumb, ratio = a.ratio ?: measured?.ratio, seconds = a.seconds?.takeIf { it > 0 } ?: measured?.seconds ?: a.seconds)
         store.setAttachment(message.id, shown)
         val file = WireAttachment(shown.name, shown.size, shown.mimeType, null, thumb, live = true, seconds = shown.seconds, ratio = shown.ratio)
-        val words = "📎 ${shown.name} · streamed · update LANDrop to open"
+        val words = "📎 ${shown.name} · streamed · update AirVite to open"
         val wireReply = message.replyTo?.let { if (it.senderId == "self") it.copy(senderId = self.id) else it }
         if (isGroupId(message.chatId)) return@launch toMembers(
             message.chatId, audience(message.chatId),

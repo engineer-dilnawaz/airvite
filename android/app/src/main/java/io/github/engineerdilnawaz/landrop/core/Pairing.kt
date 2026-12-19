@@ -234,7 +234,7 @@ class Pairing(
             show(it, PairView.Stage.Incoming)
             return it.requestId
         }
-        val other = heard(deviceId) ?: throw PeerError(404, "That device isn't on this Wi-Fi now. Check LANDrop is open there.")
+        val other = heard(deviceId) ?: throw PeerError(404, "That device isn't on this Wi-Fi now. Check AirVite is open there.")
         if (other.v < PROTOCOL_VERSION) throw PeerError(426, OUTDATED)
         val p = begin(P(UUID.randomUUID().toString(), true, mode, other.id, other.name, other.url, null, PairCrypto.nonce()))
         show(p, PairView.Stage.Waiting)
@@ -245,7 +245,7 @@ class Pairing(
             noted(p, NoteKind.PairEnded)
             end(p, null, false)
             if (e is PeerError && e.status == 426) throw e
-            throw PeerError(504, "That device didn't answer. Check LANDrop is open there and try again.")
+            throw PeerError(504, "That device didn't answer. Check AirVite is open there and try again.")
         }
         return p.requestId
     }

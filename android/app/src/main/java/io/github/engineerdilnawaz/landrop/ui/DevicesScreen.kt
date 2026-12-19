@@ -158,7 +158,7 @@ fun DevicesScreen(node: Node, incoming: List<PairView>, go: Go, modifier: Modifi
         HidingBarList(Modifier.weight(1f), sticky = true, bar = {
             SearchField(search, { search = it }, "Search devices", Modifier.padding(horizontal = 16.dp).padding(bottom = 8.dp))
             Tabs(
-                listOf(TabItem("paired", "On LANDrop", paired.size, Ico.Devices), TabItem("nearby", "Nearby", nearby.size.takeIf { it > 0 }, Ico.Wifi)),
+                listOf(TabItem("paired", "On AirVite", paired.size, Ico.Devices), TabItem("nearby", "Nearby", nearby.size.takeIf { it > 0 }, Ico.Wifi)),
                 tab, Modifier.padding(start = 8.dp, end = 8.dp, bottom = 4.dp),
             ) { tab = it }
         }) {
@@ -504,7 +504,7 @@ private fun JoinSheet(node: Node, close: () -> Unit) {
             val ok = withContext(Dispatchers.IO) { node.addByAddress(typed) } != null
             busy = false
             if (ok) close()
-            else error = "No LANDrop answered there. Check the address, that LANDrop is open on that device, and that both are on the same Wi-Fi."
+            else error = "No AirVite answered there. Check the address, that AirVite is open on that device, and that both are on the same Wi-Fi."
         }
     }
     fun type(key: String) { if (!busy && address.length < 64) { address += key; error = null } }
@@ -514,11 +514,11 @@ private fun JoinSheet(node: Node, close: () -> Unit) {
         }.getOrNull()?.trim()?.removePrefix("http://")?.take(64)
         // Only an address goes in; anything else copied is left out, and said so.
         if (clip.isNullOrEmpty()) error = "Nothing to paste. Copy the link under the other device’s QR code first."
-        else if (!addressPattern.matches(clip) || clip.startsWith("https://")) error = "What’s copied isn’t a LANDrop link. Copy the link under the other device’s QR code."
+        else if (!addressPattern.matches(clip) || clip.startsWith("https://")) error = "What’s copied isn’t an AirVite link. Copy the link under the other device’s QR code."
         else { address = clip; error = null }
     }
 
-    Sheet(onDismiss = close, title = "Join with a link", subtitle = "On the other device, open LANDrop’s QR code and copy the link under it, or read out the address.") {
+    Sheet(onDismiss = close, title = "Join with a link", subtitle = "On the other device, open AirVite’s QR code and copy the link under it, or read out the address.") {
         // LANDrop's own keypad types here, so the field takes no phone keyboard: just what it shows, and where the next key goes.
         val blink = rememberInfiniteTransition(label = "caret").animateFloat(1f, 0f, infiniteRepeatable(tween(530, easing = LinearEasing), RepeatMode.Reverse), label = "caret")
         Row(
@@ -606,9 +606,9 @@ private fun Looking() {
                 Image(painterResource(R.drawable.ic_launcher_foreground), null, Modifier.size(120.dp), colorFilter = ColorFilter.tint(Color.White))
             }
         }
-        Text("Looking for LANDrop nearby", fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = colors.foreground)
+        Text("Looking for AirVite nearby", fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = colors.foreground)
         Spacer(Modifier.height(6.dp))
-        Text("Open LANDrop on a laptop or phone on this Wi-Fi and it shows up here.", fontSize = 13.5.sp, color = colors.muted, textAlign = TextAlign.Center)
+        Text("Open AirVite on a laptop or phone on this Wi-Fi and it shows up here.", fontSize = 13.5.sp, color = colors.muted, textAlign = TextAlign.Center)
     }
 }
 
@@ -640,18 +640,18 @@ private fun BluetoothCard(node: Node) {
     val (title, body, action) = when {
         // Worse than Bluetooth alone: nothing on the Wi-Fi is found either.
         blocked -> Triple(
-            "LANDrop can't find devices on this Wi-Fi",
-            "Android needs Nearby devices for LANDrop to find the devices on your Wi-Fi, and the ones you've paired with over Bluetooth. It's never used to tell where you are.",
+            "AirVite can't find devices on this Wi-Fi",
+            "Android needs Nearby devices for AirVite to find the devices on your Wi-Fi, and the ones you've paired with over Bluetooth. It's never used to tell where you are.",
             if (refused) "Open settings" else "Allow",
         )
         state == Bluetooth.State.NotAllowed -> Triple(
             "Find your devices on any Wi-Fi",
-            "Allow Nearby devices, and LANDrop finds the devices you've paired with when they're close by, even where the Wi-Fi hides them. It's never used to tell where you are.",
+            "Allow Nearby devices, and AirVite finds the devices you've paired with when they're close by, even where the Wi-Fi hides them. It's never used to tell where you are.",
             if (refused) "Open settings" else "Allow",
         )
         state == Bluetooth.State.Off -> Triple(
             "Bluetooth is off",
-            "Turn it on, and LANDrop finds the devices you've paired with when they're close by, even where the Wi-Fi hides them.",
+            "Turn it on, and AirVite finds the devices you've paired with when they're close by, even where the Wi-Fi hides them.",
             "Turn on",
         )
         else -> return

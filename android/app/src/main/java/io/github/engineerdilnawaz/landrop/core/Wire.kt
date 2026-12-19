@@ -14,7 +14,7 @@ const val PASSKEY_ROUNDS = 20
 const val PEER_CONTENT_TYPE = "application/landrop-peer+json"
 /** The longest a message may be, as the laptops' MAX_TEXT_LENGTH: a longer one would be refused there. */
 const val MAX_TEXT_LENGTH = 64 * 1024
-const val OUTDATED = "That device needs the latest LANDrop. Update it there, then try again."
+const val OUTDATED = "That device needs the latest AirVite. Update it there, then try again."
 
 object Routes {
     const val HEALTH = "$API/health"

@@ -164,7 +164,7 @@ private fun MyCode(node: Node) {
     val name = query(node, "") { node.selfName() }
     var copied by rememberCopied()
     fun copy() {
-        copyText(context, url ?: return, "LANDrop address")
+        copyText(context, url ?: return, "AirVite address")
         copied = true
         toaster.show("Address copied")
     }
@@ -227,7 +227,7 @@ private fun MyCode(node: Node) {
             }
         }
         Spacer(Modifier.height(14.dp))
-        Text("Another device scans this code, or types the address in LANDrop’s Join with a link.", Modifier.fillMaxWidth().padding(horizontal = 4.dp), fontSize = 13.5.sp, color = colors.muted)
+        Text("Another device scans this code, or types the address in AirVite’s Join with a link.", Modifier.fillMaxWidth().padding(horizontal = 4.dp), fontSize = 13.5.sp, color = colors.muted)
         Spacer(Modifier.weight(1f))
         Row(
             Modifier.padding(bottom = 12.dp).fillMaxWidth().height(54.dp).clip(Pill).background(colors.accentFill).clickable {
@@ -309,7 +309,7 @@ private fun codePicture(context: android.content.Context, url: String, name: Str
     val shown = android.text.TextUtils.ellipsize(name, words, width - cell * 8, android.text.TextUtils.TruncateAt.END).toString()
     canvas.drawText(shown, width / 2f, x(n.toFloat()) + cell * 6f, words)
     val dir = File(File(context.cacheDir, "share"), "code").apply { mkdirs() }
-    val file = File(dir, "${name.replace(Regex("[\\\\/:*?\"<>|]"), "").ifBlank { "LANDrop" }} LANDrop code.png")
+    val file = File(dir, "${name.replace(Regex("[\\\\/:*?\"<>|]"), "").ifBlank { "AirVite" }} AirVite code.png")
     file.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
     bitmap.recycle()
     return file
@@ -375,7 +375,7 @@ private fun ScanCode(node: Node, onFound: (String) -> Unit) {
     }
     if (settingsSheet) Sheet(
         onDismiss = { settingsSheet = false }, title = "Allow the camera",
-        subtitle = "Scanning needs the camera, and Android won't ask again. Turn it on in LANDrop's settings, under Permissions.",
+        subtitle = "Scanning needs the camera, and Android won't ask again. Turn it on in AirVite's settings, under Permissions.",
     ) {
         Column(Modifier.padding(horizontal = 24.dp, vertical = 12.dp)) {
             BigButton("Open Settings") { settingsSheet = false; openSettings() }
@@ -417,9 +417,9 @@ private fun ScanCode(node: Node, onFound: (String) -> Unit) {
         val now = System.currentTimeMillis()
         if (captured || (!picked && text == last.first && now - last.second < 3_000)) return
         last = text to now
-        val address = landropAddress(text) ?: return fail("That’s not a LANDrop code", picked)
+        val address = landropAddress(text) ?: return fail("That’s not an AirVite code", picked)
         problem = null
-        if (picked) toaster.show("LANDrop code found")
+        if (picked) toaster.show("AirVite code found")
         captured = true
         fromGallery = picked
         still = picture?.asImageBitmap()
@@ -431,7 +431,7 @@ private fun ScanCode(node: Node, onFound: (String) -> Unit) {
             val id = withContext(Dispatchers.IO) { runCatching { node.addByAddress(address) }.getOrNull() }
             busy = null
             when (id) {
-                null -> fail("No LANDrop answered at $host", picked)
+                null -> fail("No AirVite answered at $host", picked)
                 node.store.identity.id -> fail("That’s this phone’s own code", picked)
                 else -> {
                     val seen = node.peers.here.value[id]
@@ -508,7 +508,7 @@ private fun ScanCode(node: Node, onFound: (String) -> Unit) {
                     Spacer(Modifier.height(20.dp))
                     Text("Scan with the camera", fontSize = 18.sp, fontWeight = FontWeight.SemiBold, color = colors.foreground)
                     Spacer(Modifier.height(8.dp))
-                    Text("LANDrop uses it only while this page is open, to read the other device’s code.", fontSize = 14.sp, color = colors.muted, textAlign = TextAlign.Center)
+                    Text("AirVite uses it only while this page is open, to read the other device’s code.", fontSize = 14.sp, color = colors.muted, textAlign = TextAlign.Center)
                     Spacer(Modifier.height(20.dp))
                     // Asked once and turned down: Android won't ask again, so the way on is the app's settings.
                     fun blocked() = asked && (context as? android.app.Activity)?.let { !ActivityCompat.shouldShowRequestPermissionRationale(it, Manifest.permission.CAMERA) } != false
@@ -522,7 +522,7 @@ private fun ScanCode(node: Node, onFound: (String) -> Unit) {
         }
         Spacer(Modifier.height(14.dp))
         Text(
-            "Scan the code on a laptop or phone running LANDrop. Both need to be on the same Wi-Fi.",
+            "Scan the code on a laptop or phone running AirVite. Both need to be on the same Wi-Fi.",
             Modifier.fillMaxWidth().padding(horizontal = 16.dp), fontSize = 13.5.sp, color = colors.muted, textAlign = TextAlign.Center,
         )
         Spacer(Modifier.height(14.dp))

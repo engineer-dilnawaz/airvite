@@ -97,7 +97,7 @@ fun SettingsScreen(node: Node, go: Go, modifier: Modifier = Modifier) {
             if (blocked) {
                 Spacer(Modifier.height(12.dp))
                 ListGroup {
-                    ListRow(Ico.History, Color(0xFFDC2626), "Backup paused", "Tap, then Use this folder, so LANDrop can keep your chats safe") { unblock.launch(Backup.folder) }
+                    ListRow(Ico.History, Color(0xFFDC2626), "Backup paused", "Tap, then Use this folder, so AirVite can keep your chats safe") { unblock.launch(Backup.folder) }
                 }
             }
 
@@ -116,7 +116,7 @@ fun SettingsScreen(node: Node, go: Go, modifier: Modifier = Modifier) {
                     Ico.Clipboard, Color(0xFF0E7490), "Clipboard",
                     if (!clip.on) "History off" else if (clip.keepBy == "days") "History kept ${clip.keepDays} days" else "History keeps ${"%,d".format(clip.keepItems)} entries",
                 ) { go.settings("clipboard") }
-                ListRow(Ico.Storage, Color(0xFF0891B2), "Storage", used?.let { "${bytes(it)} used · free up space" } ?: "What LANDrop keeps on this phone") { go.settings("storage") }
+                ListRow(Ico.Storage, Color(0xFF0891B2), "Storage", used?.let { "${bytes(it)} used · free up space" } ?: "What AirVite keeps on this phone") { go.settings("storage") }
                 if (Backup.available) {
                     val locked = query(node, false) { node.store.setting(Backup.LOCK) != null }
                     ListRow(Ico.Lock, Color(0xFF059669), "Backup lock", if (locked) "Only your recovery key opens your backup" else "Lock your backup with a recovery key", if (locked) "On" else "Off") { go.settings("backup") }
@@ -126,7 +126,7 @@ fun SettingsScreen(node: Node, go: Go, modifier: Modifier = Modifier) {
             GroupHeading("Help")
             ListGroup {
                 ListRow(Ico.Feedback, Color(0xFF2563EB), "Send feedback", "Ideas and problems, straight to us") { go.settings("feedback") }
-                ListRow(Ico.Info, Color(0xFF475569), "About LANDrop", "Version ${BuildConfig.VERSION_NAME} · what's new and updates") { go.settings("about") }
+                ListRow(Ico.Info, Color(0xFF475569), "About AirVite", "Version ${BuildConfig.VERSION_NAME} · what's new and updates") { go.settings("about") }
                 val dev by io.github.engineerdilnawaz.landrop.core.DevLog.on.collectAsStateWithLifecycle()
                 ListRow(Ico.Danger, Color(0xFFEA580C), "Developer mode", "Log, crashes and issues for testing", if (dev) "On" else "Off") { go.settings("developer") }
             }

@@ -94,7 +94,7 @@ fun GroupInfoScreen(node: Node, groupId: String, onFiles: () -> Unit, onOpenChat
             }
             // Said plainly, so no one thinks a message reached someone it can't: each two members talk over their own pairing.
             if (members.any { it.device == null || it.device.unpaired || it.cant }) Text(
-                "What's said here goes from each device to the others it's paired with, sealed for each. Members not paired with this phone don't get your messages from it, nor you theirs; a laptop or an older LANDrop can't join groups yet.",
+                "What's said here goes from each device to the others it's paired with, sealed for each. Members not paired with this phone don't get your messages from it, nor you theirs; a laptop or an older AirVite can't join groups yet.",
                 Modifier.padding(horizontal = 24.dp, vertical = 8.dp), fontSize = 13.sp, lineHeight = 18.sp, color = colors.muted,
             )
             Spacer(Modifier.height(12.dp))

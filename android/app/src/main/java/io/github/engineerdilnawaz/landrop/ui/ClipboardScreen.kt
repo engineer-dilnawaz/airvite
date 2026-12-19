@@ -185,7 +185,7 @@ fun ClipboardScreen(node: Node, go: Go, modifier: Modifier) {
                     if (copiedList != null && copiedShown.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
                         if (q.isNotEmpty()) EmptyState(EmptyKind.Search, "Nothing found", "Nothing you copied matches “$search”.")
                         else if (filtered) EmptyState(EmptyKind.Search, "Nothing found", "Nothing you copied matches these filters.")
-                        else EmptyState(EmptyKind.Clipboard, "Nothing copied yet", "Copy text in any app, then open LANDrop: it’s kept here, on this phone only. Share any of it with one tap.")
+                        else EmptyState(EmptyKind.Clipboard, "Nothing copied yet", "Copy text in any app, then open AirVite: it’s kept here, on this phone only. Share any of it with one tap.")
                     }
                     itemsIndexed(copiedShown, key = { _, c -> c.id }) { i, c ->
                         val shared = if (c.image != null) c.id in picturesShared.keys else c.text in sharedTexts

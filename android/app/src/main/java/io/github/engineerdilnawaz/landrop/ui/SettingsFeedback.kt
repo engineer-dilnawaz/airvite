@@ -156,7 +156,7 @@ fun FeedbackScreen(go: Go) {
                 GroupLabel("Tell us more")
                 SettingsField(
                     words, { words = it },
-                    when (kind) { "problem" -> "What were you trying to do?"; "idea" -> "What would make LANDrop better for you?"; else -> "Anything you like" },
+                    when (kind) { "problem" -> "What were you trying to do?"; "idea" -> "What would make AirVite better for you?"; else -> "Anything you like" },
                     Modifier.padding(horizontal = 16.dp), max = 2000, singleLine = false, minHeight = 120.dp,
                 )
                 Spacer(Modifier.height(10.dp))
@@ -190,7 +190,7 @@ fun FeedbackScreen(go: Go) {
                     AnimatedVisibility(details) {
                         Column {
                             InfoDivider()
-                            InfoRow("App", "LANDrop ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
+                            InfoRow("App", "AirVite ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
                             InfoDivider()
                             InfoRow("Device", "${Build.MANUFACTURER} ${Build.MODEL}")
                             InfoDivider()

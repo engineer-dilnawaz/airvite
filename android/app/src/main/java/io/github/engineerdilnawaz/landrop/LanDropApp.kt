@@ -27,7 +27,7 @@ class LanDropApp : Application(), Notifier {
     override fun onCreate() {
         super.onCreate()
         val manager = getSystemService(NotificationManager::class.java)
-        manager.createNotificationChannel(NotificationChannel(ON, "LANDrop is on", NotificationManager.IMPORTANCE_MIN).apply { setShowBadge(false) })
+        manager.createNotificationChannel(NotificationChannel(ON, "AirVite is on", NotificationManager.IMPORTANCE_MIN).apply { setShowBadge(false) })
         manager.createNotificationChannel(NotificationChannel(MESSAGES, "Messages", NotificationManager.IMPORTANCE_HIGH))
         manager.createNotificationChannel(NotificationChannel(PAIRING, "Pairing", NotificationManager.IMPORTANCE_HIGH))
         manager.createNotificationChannel(NotificationChannel(HISTORY, "Chat history", NotificationManager.IMPORTANCE_HIGH))
@@ -103,7 +103,7 @@ class LanDropApp : Application(), Notifier {
             NotificationCompat.Builder(this, PAIRING)
                 .setSmallIcon(R.drawable.ic_notify)
                 .setContentTitle("${view.name} wants to pair")
-                .setContentText("Waiting for your answer. Open LANDrop to allow or decline.")
+                .setContentText("Waiting for your answer. Open AirVite to allow or decline.")
                 .setContentIntent(open("devices"))
                 .setAutoCancel(true)
                 .setTimeoutAfter(10 * 60 * 1000L)
@@ -138,7 +138,7 @@ class LanDropApp : Application(), Notifier {
             NotificationCompat.Builder(this, HISTORY)
                 .setSmallIcon(R.drawable.ic_notify)
                 .setContentTitle("${from.name} asks for your chat history")
-                .setContentText("Open LANDrop to allow or decline.")
+                .setContentText("Open AirVite to allow or decline.")
                 .setContentIntent(open("notifications"))
                 .setAutoCancel(true)
                 .build(),
@@ -185,7 +185,7 @@ class LanDropApp : Application(), Notifier {
                 .setSmallIcon(R.drawable.ic_notify)
                 .setContentTitle("A VPN is on")
                 .setContentText("Devices may stop finding each other. Turn it off, or add one by its address.")
-                .setStyle(NotificationCompat.BigTextStyle().bigText("Devices may stop finding each other while a VPN is on: it takes LANDrop's announcements down its tunnel instead of over your Wi-Fi. Turn it off, or add a device by its address."))
+                .setStyle(NotificationCompat.BigTextStyle().bigText("Devices may stop finding each other while a VPN is on: it takes AirVite's announcements down its tunnel instead of over your Wi-Fi. Turn it off, or add a device by its address."))
                 .setContentIntent(open("devices"))
                 .setAutoCancel(true)
                 .build(),
@@ -202,8 +202,8 @@ class LanDropApp : Application(), Notifier {
             "update".hashCode(),
             NotificationCompat.Builder(this, UPDATES)
                 .setSmallIcon(R.drawable.ic_notify)
-                .setContentTitle("LANDrop $version is out")
-                .setContentText(if (hard) "This update is needed to keep using LANDrop with others" else "Tap to update")
+                .setContentTitle("AirVite $version is out")
+                .setContentText(if (hard) "This update is needed to keep using AirVite with others" else "Tap to update")
                 .setContentIntent(open("update"))
                 .setAutoCancel(true)
                 .build(),

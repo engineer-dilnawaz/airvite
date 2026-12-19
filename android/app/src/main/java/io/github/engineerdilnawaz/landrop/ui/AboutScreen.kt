@@ -90,7 +90,7 @@ fun AboutScreen(node: Node, go: Go) {
     val version = "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})"
     val id = node.store.identity.id
     fun copyVersion() {
-        copyText(context, "LANDrop $version")
+        copyText(context, "AirVite $version")
         versionCopied = true
         toaster.show("Version copied")
     }
@@ -155,14 +155,14 @@ fun AboutScreen(node: Node, go: Go) {
         scope.launch {
             try {
                 val url = Updates.sharePage(here.values)
-                val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, "Get LANDrop: $url")
-                runCatching { context.startActivity(Intent.createChooser(send, "Share LANDrop")) }.onFailure { toaster.show("Couldn't share", alert = true) }
+                val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, "Get AirVite: $url")
+                runCatching { context.startActivity(Intent.createChooser(send, "Share AirVite")) }.onFailure { toaster.show("Couldn't share", alert = true) }
             } finally { sharing = false }
         }
     }
 
     Column(Modifier.fillMaxSize().background(colors.panel)) {
-        Header("About LANDrop", back = { go.back() })
+        Header("About AirVite", back = { go.back() })
         Box(
             Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 4.dp, bottom = 8.dp)
                 .let { m -> if (height.isNaN()) m else m.height(with(LocalDensity.current) { height.toDp() }) }
@@ -180,7 +180,7 @@ fun AboutScreen(node: Node, go: Go) {
                     Image(painterResource(R.drawable.ic_launcher_foreground), null, Modifier.fillMaxSize().aspectRatio(1f))
                 }
                 Spacer(Modifier.height(16.dp))
-                Text("LANDrop", fontSize = 24.sp, fontWeight = FontWeight.Bold, color = colors.foreground)
+                Text("AirVite", fontSize = 24.sp, fontWeight = FontWeight.Bold, color = colors.foreground)
                 Spacer(Modifier.height(6.dp))
                 Text(
                     "Files, chats and clips between your devices, straight over your Wi-Fi.",
@@ -208,7 +208,7 @@ fun AboutScreen(node: Node, go: Go) {
                 }
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
-                    Text("LANDrop", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = colors.foreground)
+                    Text("AirVite", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = colors.foreground)
                     Text("Version $version", fontSize = 13.sp, color = colors.chipOnInk)
                 }
                 CopyTick(versionCopied, 17.dp, colors.chipOnInk)
@@ -245,7 +245,7 @@ fun AboutScreen(node: Node, go: Go) {
                     TileIcon(Ico.Share, Color(0xFF2563EB))
                     Spacer(Modifier.width(14.dp))
                     Column(Modifier.weight(1f)) {
-                        Text("Share LANDrop", fontSize = 15.5.sp, fontWeight = FontWeight.SemiBold, color = colors.foreground)
+                        Text("Share AirVite", fontSize = 15.5.sp, fontWeight = FontWeight.SemiBold, color = colors.foreground)
                         Text(
                             if (sharing) "Looking for a laptop here…" else "Send a friend the link. From a laptop here, it needs no internet.",
                             fontSize = 13.5.sp, color = colors.muted,
@@ -353,12 +353,12 @@ private fun UpdateBlock(update: Update?, checking: Boolean, progress: Float?, on
             Spacer(Modifier.width(14.dp))
             Column(Modifier.weight(1f)) {
                 Text(
-                    if (update != null) "LANDrop ${update.release.version} is ready" else "You're up to date",
+                    if (update != null) "AirVite ${update.release.version} is ready" else "You're up to date",
                     fontSize = 15.5.sp, fontWeight = FontWeight.SemiBold, color = colors.foreground,
                 )
                 Text(
                     when {
-                        update == null -> "Checked GitHub and the laptops here. A newer LANDrop shows up here."
+                        update == null -> "Checked GitHub and the laptops here. A newer AirVite shows up here."
                         notes -> "${where(update.from)} · ${things(update.release.features.size)}"
                         else -> where(update.from)
                     },

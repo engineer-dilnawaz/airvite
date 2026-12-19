@@ -186,7 +186,7 @@ private fun DeveloperPage(node: Node) {
         }
     }
     Text(
-        "Each issue is uploaded as soon as it's saved, to its own folder in LANDrop's GitHub repo (the dev-issues branch): the issue, its screenshots and the app's log. Without internet it waits and goes when the phone is back online. " +
+        "Each issue is uploaded as soon as it's saved, to its own folder in AirVite's GitHub repo (the dev-issues branch): the issue, its screenshots and the app's log. Without internet it waits and goes when the phone is back online. " +
             "The repo is public, so anyone can read them, and the log can include device names, addresses and file names. " +
             "Turning this off deletes what's on this phone; what's in GitHub stays.",
         Modifier.padding(horizontal = 24.dp, vertical = 10.dp), fontSize = 13.sp, lineHeight = 19.sp, color = colors.muted,

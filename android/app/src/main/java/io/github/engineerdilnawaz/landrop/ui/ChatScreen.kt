@@ -1224,7 +1224,7 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
                 LaunchedEffect(pullStarts) {
                     if (pullStarts == 0 || voice.phase != VoicePhase.Idle) return@LaunchedEffect
                     if (androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED)
-                        return@LaunchedEffect toaster.show("Tap the mic once to let LANDrop use it", alert = true)
+                        return@LaunchedEffect toaster.show("Tap the mic once to let AirVite use it", alert = true)
                     calm()
                     if (voice.start()) voice.lock() else toaster.show("Couldn't start recording", alert = true)
                 }
@@ -1499,7 +1499,7 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
                 Text(m.senderName, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, color = colors.foreground, textAlign = TextAlign.Center)
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    "Using LANDrop in a browser, on a laptop this phone isn't paired with. Pair with that laptop to chat with them through it, or talk here in the Lounge.",
+                    "Using AirVite in a browser, on a laptop this phone isn't paired with. Pair with that laptop to chat with them through it, or talk here in the Lounge.",
                     fontSize = 14.5.sp, color = colors.muted, textAlign = TextAlign.Center,
                 )
                 Spacer(Modifier.height(20.dp))
@@ -1567,7 +1567,7 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
                 a.note?.startsWith("waiting") == true -> "It comes to this phone by itself as soon as $from is back."
                 a.stream == null -> "It stays on $from, and opens while they're here. They aren't right now."
                 a.streamed -> "It stays on $from's phone and plays from there while they're here, so it goes when they do. Save a copy to keep it on this phone."
-                else -> "LANDrop can't show this kind of file. Save a copy to open it on this phone."
+                else -> "AirVite can't show this kind of file. Save a copy to open it on this phone."
             },
         ) {
             Column(Modifier.padding(horizontal = 24.dp, vertical = 12.dp)) {
@@ -1612,7 +1612,7 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
         val who = if (inGroup) "Everyone in $name" else name
         Sheet(
             onDismiss = { unsharing = null }, title = "Stop sharing?",
-            subtitle = if (lounge) "It shows as Removed on every LANDrop on this Wi-Fi. Anyone who already downloaded it keeps their copy."
+            subtitle = if (lounge) "It shows as Removed on every AirVite on this Wi-Fi. Anyone who already downloaded it keeps their copy."
                 else "$who can't play or save it from now on, and what they'd loaded of it goes. A copy they already saved stays theirs. You can share it again.",
         ) {
             Column(Modifier.padding(horizontal = 24.dp, vertical = 12.dp)) {

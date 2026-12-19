@@ -160,7 +160,7 @@ suspend fun saveToGallery(context: Context, uri: String, name: String, video: Bo
         val values = android.content.ContentValues().apply {
             put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, name)
             put(android.provider.MediaStore.MediaColumns.MIME_TYPE, mime)
-            put(android.provider.MediaStore.MediaColumns.RELATIVE_PATH, (if (video) "Movies" else "Pictures") + "/LANDrop")
+            put(android.provider.MediaStore.MediaColumns.RELATIVE_PATH, (if (video) "Movies" else "Pictures") + "/AirVite")
             put(android.provider.MediaStore.MediaColumns.IS_PENDING, 1)
         }
         val target = resolver.insert(store, values)!!

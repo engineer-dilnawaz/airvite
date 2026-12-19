@@ -98,8 +98,8 @@ fun failedReason(reason: String, name: String): String = when (reason) {
     "tries" -> "Too many wrong codes. Start again to get a new one."
     "expired" -> "Nobody answered in time."
     "cancelled" -> "Pairing was cancelled."
-    "outdated" -> "That device needs the latest LANDrop. Update it there, then try again."
-    "unreachable" -> "$name stopped answering. Check LANDrop is open there and you're on the same Wi-Fi."
+    "outdated" -> "That device needs the latest AirVite. Update it there, then try again."
+    "unreachable" -> "$name stopped answering. Check AirVite is open there and you're on the same Wi-Fi."
     else -> "Pairing stopped."
 }
 

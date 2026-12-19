@@ -161,7 +161,7 @@ private fun ColumnScope.Intro(now: Pair<Int, Int>?, saved: Pair<Long, Long>?, pr
             val (done, of) = now ?: (0 to 0)
             Text(
                 when {
-                    !restoring -> "LANDrop found a backup of your chats on this phone."
+                    !restoring -> "AirVite found a backup of your chats on this phone."
                     of == 0 -> "Unpacking your chats and pairings…"
                     else -> "Restoring files: $done of $of"
                 },
@@ -188,7 +188,7 @@ private fun ColumnScope.Intro(now: Pair<Int, Int>?, saved: Pair<Long, Long>?, pr
             Icon(Ico.Lock, null, Modifier.padding(top = 2.dp).size(16.dp), tint = colors.chipOnInk)
             Spacer(Modifier.width(10.dp))
             Text(
-                "Next, Android opens Documents/LANDrop: tap Use this folder, then Allow. LANDrop can open only that folder, nothing else on your phone.",
+                "Next, Android opens Documents/LANDrop: tap Use this folder, then Allow. AirVite can open only that folder, nothing else on your phone.",
                 fontSize = 13.sp, lineHeight = 19.sp, color = colors.muted,
             )
         }

@@ -347,7 +347,7 @@ object DevLog {
             appendLine("# ${issue.title}")
             appendLine()
             appendLine("**Status:** to discuss  ")
-            appendLine("$stamp · LANDrop ${BuildConfig.VERSION_NAME} · ${listOfNotNull(about.name, "${Build.MANUFACTURER} ${Build.MODEL}").joinToString(" · ")} · Android ${Build.VERSION.RELEASE}")
+            appendLine("$stamp · AirVite ${BuildConfig.VERSION_NAME} · ${listOfNotNull(about.name, "${Build.MANUFACTURER} ${Build.MODEL}").joinToString(" · ")} · Android ${Build.VERSION.RELEASE}")
             appendLine()
             issue.points.forEach { appendLine("- $it") }
             appendLine()

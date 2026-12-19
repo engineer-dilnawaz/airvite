@@ -19,7 +19,7 @@ class LanDropService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val notification = NotificationCompat.Builder(this, LanDropApp.ON)
             .setSmallIcon(R.drawable.ic_notify)
-            .setContentTitle("LANDrop is on")
+            .setContentTitle("AirVite is on")
             .setContentText("Paired devices can reach this phone on the Wi-Fi.")
             .setOngoing(true)
             .setContentIntent(PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE))

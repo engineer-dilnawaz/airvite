@@ -71,18 +71,18 @@ object Floating {
         if (context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return
         runCatching {
             val manager = context.getSystemService(NotificationManager::class.java)
-            manager.createNotificationChannel(NotificationChannel(CHANNEL, "Floating LANDrop", NotificationManager.IMPORTANCE_HIGH).apply {
+            manager.createNotificationChannel(NotificationChannel(CHANNEL, "Floating AirVite", NotificationManager.IMPORTANCE_HIGH).apply {
                 setShowBadge(false)
                 setSound(null, null)
                 enableVibration(false)
             })
             val icon = avatar(context)
-            val me = Person.Builder().setName("LANDrop").setIcon(icon).setImportant(true).build()
+            val me = Person.Builder().setName("AirVite").setIcon(icon).setImportant(true).build()
             // A bubble belongs to a conversation, which Android knows by a long-lived shortcut.
             ShortcutManagerCompat.pushDynamicShortcut(
                 context,
                 ShortcutInfoCompat.Builder(context, SHORTCUT)
-                    .setShortLabel("LANDrop").setLongLived(true).setIcon(icon).setPerson(me)
+                    .setShortLabel("AirVite").setLongLived(true).setIcon(icon).setPerson(me)
                     .setIntent(Intent(context, MainActivity::class.java).setAction(Intent.ACTION_VIEW))
                     .build(),
             )
@@ -92,7 +92,7 @@ object Floating {
             )
             val notification = NotificationCompat.Builder(context, CHANNEL)
                 .setSmallIcon(R.drawable.ic_notify)
-                .setContentTitle("LANDrop")
+                .setContentTitle("AirVite")
                 .setContentText("Tap the bubble to send to your devices")
                 .setShortcutId(SHORTCUT)
                 .setCategory(NotificationCompat.CATEGORY_MESSAGE)

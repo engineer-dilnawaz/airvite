@@ -151,7 +151,7 @@ fun offlineStatus(o: io.github.engineerdilnawaz.landrop.core.Offline?, lastSeen:
     val seen = lastSeen?.let { "last seen ${lastHere(it)}" } ?: "offline"
     val why = when (o?.why) {
         io.github.engineerdilnawaz.landrop.core.AwayReason.Nearby -> "nearby, but this Wi-Fi doesn't connect you"
-        io.github.engineerdilnawaz.landrop.core.AwayReason.Quiet -> "LANDrop may be closed on it, or it's asleep"
+        io.github.engineerdilnawaz.landrop.core.AwayReason.Quiet -> "AirVite may be closed on it, or it's asleep"
         else -> "not on this Wi-Fi"
     }
     return "$seen · $why"

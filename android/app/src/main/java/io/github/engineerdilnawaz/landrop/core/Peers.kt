@@ -287,7 +287,7 @@ class PeerDirectory(
     private suspend fun answer(url: String, id: String): Any {
         val challenge = PairCrypto.nonce()
         val health = probe(url, challenge) ?: return "couldn't connect"
-        if (health.id != id) return "another LANDrop answers there"
+        if (health.id != id) return "another AirVite answers there"
         val device = store.byId(id) ?: return health
         val proof = health.proof ?: return if (store.proves(id)) "didn't prove who it is" else health.also { onHealth(id, it) }
         if (!PairCrypto.healthProven(device.publicKey, id, challenge, proof)) return "didn't prove who it is"

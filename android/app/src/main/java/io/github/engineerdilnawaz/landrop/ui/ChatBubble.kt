@@ -206,7 +206,7 @@ private fun AnnotatedString.Builder.plain(text: String, query: String, mark: Col
 
 /** "LANDrop message 2026-12-17 21.05.txt": a long message saved as a file. */
 fun textFileName(at: Long): String =
-    "LANDrop message ${java.text.SimpleDateFormat("yyyy-MM-dd HH.mm", java.util.Locale.US).format(java.util.Date(at))}.txt"
+    "AirVite message ${java.text.SimpleDateFormat("yyyy-MM-dd HH.mm", java.util.Locale.US).format(java.util.Date(at))}.txt"
 
 /** Where a long message is cut before "Read more": 600 characters or 12 lines, at a word. */
 private fun cutPoint(text: String): Int? {
@@ -711,7 +711,7 @@ fun LoungeScopeCard() {
         Column(Modifier.weight(1f)) {
             Text("Everyone on this Wi-Fi", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = colors.foreground)
             Text(
-                "The Lounge belongs to no one. Anything said here is open to every LANDrop on this Wi-Fi, and isn't sealed. Deleting is for you alone.",
+                "The Lounge belongs to no one. Anything said here is open to every AirVite on this Wi-Fi, and isn't sealed. Deleting is for you alone.",
                 fontSize = 13.sp, lineHeight = 18.sp, color = colors.muted,
             )
         }
@@ -783,7 +783,7 @@ fun RelayScopeCard(name: String, laptop: String?) {
         Column(Modifier.weight(1f)) {
             Text(if (laptop != null) "Relayed by $laptop" else "Relayed by a laptop", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = colors.foreground)
             Text(
-                "Not end-to-end encrypted. $name uses LANDrop in a browser on ${laptop ?: "a laptop you're paired with"}, which passes your messages and files on and can read them. Nothing goes to the internet.",
+                "Not end-to-end encrypted. $name uses AirVite in a browser on ${laptop ?: "a laptop you're paired with"}, which passes your messages and files on and can read them. Nothing goes to the internet.",
                 fontSize = 13.sp, lineHeight = 18.sp, color = colors.muted,
             )
         }

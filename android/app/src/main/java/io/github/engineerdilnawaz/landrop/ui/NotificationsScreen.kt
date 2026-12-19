@@ -99,7 +99,7 @@ private fun Note.what(): String = when (kind) {
     Kind.HistorySent -> "Has your chat history now"
     Kind.ClipCopied -> "Copied what you shared"
     Kind.ClipUnshared -> "Stopped sharing a clip"
-    Kind.Joined -> "Joined LANDrop on this Wi-Fi"
+    Kind.Joined -> "Joined AirVite on this Wi-Fi"
 }
 
 @Composable

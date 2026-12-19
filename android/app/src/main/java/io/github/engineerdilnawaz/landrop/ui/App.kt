@@ -210,7 +210,7 @@ fun App(app: LanDropApp, route: MutableState<String?>, shared: MutableState<Shar
                         when {
                             tab != Tab.Chats -> tab = Tab.Chats
                             now - warnedAt < 2_000 -> activity?.finish()
-                            else -> { warnedAt = now; toaster.show("Press back again to leave LANDrop") }
+                            else -> { warnedAt = now; toaster.show("Press back again to leave AirVite") }
                         }
                     }
                     Box(Modifier.fillMaxSize()) {
@@ -389,7 +389,7 @@ private fun VpnBanner() {
         Column(Modifier.weight(1f)) {
             Text("A VPN is on", color = colors.bannerInk, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
             Text(
-                "Devices may stop finding each other: a VPN takes LANDrop's announcements down its tunnel. Turn it off, or add a device by its address.",
+                "Devices may stop finding each other: a VPN takes AirVite's announcements down its tunnel. Turn it off, or add a device by its address.",
                 color = colors.bannerInk, fontSize = 13.sp, lineHeight = 18.sp,
             )
         }

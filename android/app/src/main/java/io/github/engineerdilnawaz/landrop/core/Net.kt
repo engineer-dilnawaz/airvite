@@ -49,7 +49,7 @@ object Net {
     fun body(text: String, type: String = "application/json") = ByteArrayContent(text.encodeToByteArray(), ContentType.parse(type))
 
     private suspend fun failed(res: HttpResponse): Nothing {
-        val message = runCatching { wire.decodeFromString(ErrorBody.serializer(), res.bodyAsText()).message }.getOrNull() ?: "That LANDrop refused"
+        val message = runCatching { wire.decodeFromString(ErrorBody.serializer(), res.bodyAsText()).message }.getOrNull() ?: "That AirVite refused"
         throw PeerError(res.status.value, message)
     }
 

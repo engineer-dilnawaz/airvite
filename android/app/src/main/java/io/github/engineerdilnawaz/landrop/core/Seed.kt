@@ -117,7 +117,7 @@ object Seed {
         add(false, "Notes.txt", "text/plain", "⑦ A text file on their device: tap to read it from them", picture = false)
         add(false, "Report Q4.pdf", "application/pdf", "⑧ A PDF on their device: tap to read it from them", picture = false)
         add(false, "Backup.zip", "application/zip", "⑧b A zip on their device", picture = false)
-        add(false, "Setup.apk", "application/vnd.android.package-archive", "⑧c A file LANDrop can't show", picture = false)
+        add(false, "Setup.apk", "application/vnd.android.package-archive", "⑧c A file AirVite can't show", picture = false)
         add(false, "Voice message.m4a", "audio/mp4", "⑨ Voice note: comes by itself when they're back", seconds = 14, wanted = true, picture = false)
         // An album: pictures from one person within a minute of each other, the caption after the last.
         for (i in 0 until 5) add(false, "Album $i.jpg", "image/jpeg", if (i == 4) "⑩ An album of five" else null, hue = 40 + i * 50, gap = if (i == 0) 3 * 60_000L else 5_000L)
@@ -145,7 +145,7 @@ object Seed {
         add("Prices.csv", "text/csv", "Ⓓ A table from someone here") { f -> f.writeText("Item,Price,Qty\n" + (1..60).joinToString("\n") { "Item $it,${it * 3}.50,${it % 7 + 1}" }) }
         add("Main.kt", "text/plain", "Ⓔ Code from someone here") { f -> f.writeText("fun main() {\n" + (1..80).joinToString("\n") { "    println(\"line $it\")" } + "\n}\n") }
         add("Everything.zip", "application/zip", "Ⓕ A zip of every kind of file, in folders: opens its list") { f -> everything(f) }
-        add("Installer.apk", "application/vnd.android.package-archive", "Ⓖ A file LANDrop can't show: tap asks to save it") { f -> f.writeBytes(ByteArray(48_000) { (it % 251).toByte() }) }
+        add("Installer.apk", "application/vnd.android.package-archive", "Ⓖ A file AirVite can't show: tap asks to save it") { f -> f.writeBytes(ByteArray(48_000) { (it % 251).toByte() }) }
         return 14
     }
 
@@ -164,7 +164,7 @@ object Seed {
             "Work/Report Q4.pdf" to pdfBytes(8), "Work/Budget.csv" to ("Month,Spent,Left\n" + (1..12).joinToString("\n") { "Month $it,${it * 120},${2000 - it * 120}" }).toByteArray(),
             "Work/Notes.md" to "# Notes\n\n- Ship the build\n- Test on the S25\n- Write it up\n".toByteArray(),
             "Work/Slides.pptx" to ByteArray(20_000) { 7 }, "Work/Contract.docx" to ByteArray(14_000) { 3 },
-            "Code/README.md" to "# LANDrop test\n\nA little project.\n".toByteArray(),
+            "Code/README.md" to "# AirVite test\n\nA little project.\n".toByteArray(),
             "Code/src/Main.kt" to "fun main() {\n    println(\"Hello from the zip\")\n}\n".toByteArray(),
             "Code/src/app.ts" to "export const hello = (name: string) => `Hi ${'$'}{name}`;\n".toByteArray(),
             "Code/package.json" to "{\n  \"name\": \"seed\",\n  \"version\": \"1.0.0\"\n}\n".toByteArray(),

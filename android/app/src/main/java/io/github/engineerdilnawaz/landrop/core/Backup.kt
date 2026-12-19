@@ -130,7 +130,7 @@ object Backup {
     private fun restore(context: Context, top: List<Item>, recovery: String?, progress: (done: Int, of: Int) -> Unit): String? = runCatching {
         // The newest copy: earlier versions could leave more than one.
         val backup = top.filter { !it.dir && it.name.startsWith("LANDrop backup") && it.name.endsWith(".ldb") }.maxByOrNull { it.modified }
-            ?: return "There's no LANDrop backup in that folder. Pick Documents/LANDrop."
+            ?: return "There's no AirVite backup in that folder. Pick Documents/LANDrop."
         backup.open().use { unpack(context, it, context.getDatabasePath(PENDING), recovery) }
         val files = top.firstOrNull { it.dir && it.name == "Files" }?.children().orEmpty().filter { it.name != ".nomedia" && !it.name.endsWith(".restoring") }
         val to = filesDir(context)
