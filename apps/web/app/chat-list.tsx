@@ -52,6 +52,38 @@ export interface ChatSummary {
   status?: string;
 }
 
+/** The search box over a list: a magnifier, the words, and a cross to clear them. */
+export function SearchField({ value, onChange, placeholder, label }: { value: string; onChange: (value: string) => void; placeholder: string; label: string }) {
+  return (
+    <label className="mx-3 flex h-10 shrink-0 items-center gap-2.5 rounded-xl bg-field px-3 text-muted transition-colors focus-within:bg-hover">
+      <SearchIcon size={18} />
+      <input
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        placeholder={placeholder}
+        aria-label={label}
+        className="min-w-0 flex-1 bg-transparent text-[15px] text-foreground outline-none placeholder:text-muted select-text [-webkit-user-select:text]"
+      />
+      {value && (
+        <button
+          onClick={() => onChange("")}
+          aria-label="Clear search"
+          title="Clear"
+          className="flex size-6 shrink-0 items-center justify-center rounded-lg text-muted transition-colors hover:bg-panel hover:text-foreground"
+        >
+          <CloseIcon size={14} />
+        </button>
+      )}
+    </label>
+  );
+}
+
+/** A name found by its letters and digits alone too, as on the Android app, so "wifi" finds the Wi-Fi Lounge. */
+export function nameMatches(name: string, q: string): boolean {
+  const bare = q.replace(/[^\p{L}\p{N}]/gu, "").toLowerCase();
+  return name.toLowerCase().includes(q.toLowerCase()) || (!!bare && name.replace(/[^\p{L}\p{N}]/gu, "").toLowerCase().includes(bare));
+}
+
 /** WhatsApp's filter chips. */
 const FILTERS = [
   { id: "all", label: "All", keep: () => true },
@@ -120,26 +152,7 @@ export function ChatList({
       {app.banner && <InstallBanner install={app.install} onDismiss={app.dismiss} app={app.kind === "android-app"} />}
       {app.sheet}
 
-      <label className="mx-3 flex h-10 shrink-0 items-center gap-2.5 rounded-xl bg-field px-3 text-muted transition-colors focus-within:bg-hover">
-        <SearchIcon size={18} />
-        <input
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-          placeholder="Search chats and messages"
-          aria-label="Search chats"
-          className="min-w-0 flex-1 bg-transparent text-[15px] text-foreground outline-none placeholder:text-muted select-text [-webkit-user-select:text]"
-        />
-        {query && (
-          <button
-            onClick={() => setQuery("")}
-            aria-label="Clear search"
-            title="Clear"
-            className="flex size-6 shrink-0 items-center justify-center rounded-lg text-muted transition-colors hover:bg-panel hover:text-foreground"
-          >
-            <CloseIcon size={14} />
-          </button>
-        )}
-      </label>
+      <SearchField value={query} onChange={setQuery} placeholder="Search chats and messages" label="Search chats" />
       {/* Scrolls sideways when the column is too narrow for every chip, like WhatsApp. */}
       <div
         className="flex shrink-0 gap-1.5 overflow-x-auto px-3 pb-2 pt-3 [scrollbar-width:none]"

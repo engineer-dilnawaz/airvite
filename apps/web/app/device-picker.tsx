@@ -2,7 +2,7 @@
 
 import { EmptyState } from "./empty-state";
 import type { BluetoothState, KnownDevice, NetworkDevice, NetworkDeviceKind } from "@landrop/protocol";
-import { ChatAvatar } from "./chat-list";
+import { ChatAvatar, SearchField, nameMatches } from "./chat-list";
 import { useEffect, useState, type ReactNode } from "react";
 import { shareableLinks } from "./join-dialog";
 import { MAX_DEVICE_NAME_LENGTH, joinLinkFrom, pairChatId, routes } from "@landrop/protocol";
@@ -70,6 +70,8 @@ export function DevicePicker({
   networkAddresses: () => Promise<string[]>;
 }) {
   const [tab, setTab] = useState<"landrop" | "local">("landrop");
+  const [search, setSearch] = useState("");
+  const q = search.trim();
   /** Chats ticked while picking devices to merge; undefined when not picking. */
   const [merging, setMerging] = useState<string[]>();
   const toggle = (chatId: string) =>
@@ -80,8 +82,9 @@ export function DevicePicker({
     setMerging(undefined);
   }
   // Online first; the status line and avatar dot tell the two apart.
-  const onLanDrop = [...devices.filter((d) => d.online), ...devices.filter((d) => !d.online)];
-  const otherLanDrops = network?.filter((d) => d.landrop) ?? [];
+  const found = devices.filter((d) => nameMatches(d.name, q));
+  const onLanDrop = [...found.filter((d) => d.online), ...found.filter((d) => !d.online)];
+  const otherLanDrops = network?.filter((d) => d.landrop && nameMatches(d.landrop.name, q)) ?? [];
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <header className="flex h-16 shrink-0 items-center gap-2 px-2 pt-[env(safe-area-inset-top)] box-content md:box-border md:pt-0">
@@ -90,6 +93,9 @@ export function DevicePicker({
         </div>
         <CopyLinkButton networkAddresses={networkAddresses} />
       </header>
+      <div className="shrink-0 pb-1">
+        <SearchField value={search} onChange={setSearch} placeholder="Search devices" label="Search devices" />
+      </div>
       {/* Hidden for now: only devices on LANDrop are listed. Restore this to bring back "Not on LANDrop".
       <div className="shrink-0 px-3 pb-1">
         <Segmented
@@ -140,7 +146,12 @@ export function DevicePicker({
               </div>
             )}
             <LanDropSection devices={otherLanDrops} loading={network === undefined || !!scanning} onPair={onPair} paired={paired} onUnpair={onUnpair} chats={devices} onPick={onPick} />
-            {onLanDrop.length === 0 && otherLanDrops.length === 0 && network !== undefined && !scanning && (
+            {q && onLanDrop.length === 0 && otherLanDrops.length === 0 && (
+              <EmptyState kind="search" title="No devices found">
+                Nothing matches “{q}”. Try a different name.
+              </EmptyState>
+            )}
+            {!q && onLanDrop.length === 0 && otherLanDrops.length === 0 && network !== undefined && !scanning && (
               <EmptyState kind="devices" title="No other devices yet">
                 Show the QR code to let a phone or computer on this Wi-Fi join: it’s on the left, or at the top of Chats on a phone.
               </EmptyState>
