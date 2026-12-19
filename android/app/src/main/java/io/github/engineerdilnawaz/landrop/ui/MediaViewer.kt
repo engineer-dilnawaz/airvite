@@ -94,7 +94,13 @@ data class MediaItem(val key: String, val seed: Int, val ratio: Float, val video
     /** Streamed, not copied: kept on its sender's phone, yours or theirs. */
     val streamed: Boolean = false,
     /** The message it came in: an album's item is one of its own. */
-    val message: String = key)
+    val message: String = key,
+    /** A sharp preview made here (see Previews): shown in place of the small one once it's loaded. */
+    val sharp: String? = null)
+
+/** Its picture until it's here: the sharp preview made here once loaded, its sender's small one until then. */
+@Composable
+private fun rememberPoster(item: MediaItem) = item.sharp?.let { rememberThumbnail(it) } ?: rememberPreview(item.thumb)
 
 /** The status bar's icons turn light over a video's black full screen, and go back after. */
 @Composable
@@ -279,7 +285,7 @@ private fun ZoomablePhoto(item: MediaItem, current: Boolean, onZoom: (Boolean) -
         // Its own shape once it's loaded, for one whose message didn't say (a streamed photo).
         val loaded = item.uri?.let { rememberThumbnail(it) }
         // Until then, its preview kept with the message (a streamed photo's, read from its sender), not a loading icon.
-        val poster = if (loaded == null) rememberPreview(item.thumb) else null
+        val poster = if (loaded == null) rememberPoster(item) else null
         val ratio = (loaded ?: poster)?.let { it.width.toFloat() / it.height.coerceAtLeast(1) } ?: item.ratio
         if (poster != null) androidx.compose.foundation.Image(
             poster, null,
@@ -495,7 +501,7 @@ private fun VideoPlayer(item: MediaItem, current: Boolean, fullScreen: Boolean, 
         // until then), so neither moves or resizes as one hands over to the other. The picture stays over the video
         // until its first frame is on screen and only then fades away, as on YouTube: taken off at once, the moment
         // before that frame reaches the screen shows black.
-        val poster = rememberPreview(item.thumb)
+        val poster = rememberPoster(item)
         val frame = if (sized || poster == null) shape else poster.width.toFloat() / poster.height.coerceAtLeast(1)
         if (player != null || poster != null) Box(Modifier.aspectRatio(frame)) {
             if (player != null) androidx.compose.ui.viewinterop.AndroidView(
@@ -837,7 +843,7 @@ internal fun AlbumTile(item: MediaItem, picked: Set<String>?, modifier: Modifier
     val press by animateFloatAsState(if (on) 0.9f else 1f, spring(0.6f, 500f), label = "pick")
     Box(modifier.graphicsLayer { scaleX = press; scaleY = press }.then(if (framed) Modifier.pickedFrame(16.dp) else Modifier.clip(Squircle(10.dp))).combinedClickable(onLongClick = onLong, onClick = onTap)) {
         // Streamed to this phone: its sender's preview, kept here.
-        val preview = if (item.thumb != null && item.uri?.startsWith("http") != false) rememberPreview(item.thumb) else null
+        val preview = if ((item.thumb != null || item.sharp != null) && item.uri?.startsWith("http") != false) rememberPoster(item) else null
         if (preview != null) androidx.compose.foundation.Image(preview, null, Modifier.matchParentSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
         else Picture(item.seed, 1f, shape = RectangleShape, tallest = 1f, uri = item.uri)
         if (item.video != null) Badge(clock(item.video), Modifier.align(Alignment.BottomStart).padding(6.dp))
@@ -863,7 +869,7 @@ internal fun mediaOf(messages: List<io.github.engineerdilnawaz.landrop.core.Mess
         is Attach.File -> if (a.streamed && (a.thumb != null || a.stream != null) && (a.video || isPhotoName(a.name))) listOf(
             MediaItem(
                 m.id, m.id.hashCode(), m.attachment?.ratio ?: if (a.video) 16f / 10f else 4f / 3f, if (a.video) m.attachment?.seconds ?: 0 else null,
-                a.name.endsWith(".gif", true), from, m.createdAt, a.name, a.stream, a.thumb,
+                a.name.endsWith(".gif", true), from, m.createdAt, a.name, a.stream, a.thumb, sharp = a.preview,
             ),
         ) else emptyList()
         else -> emptyList()
@@ -917,7 +923,7 @@ internal suspend fun saveMediaToGallery(
 internal fun albumItems(m: io.github.engineerdilnawaz.landrop.core.Message, a: Attach.Album, from: String) =
     a.tiles.filter { it.picture }.mapIndexed { i, t ->
         val video = t.seconds != null
-        MediaItem("${m.id}/$i", t.seed, if (i % 2 == 0) 4f / 3f else 3f / 4f, t.seconds, false, from, m.createdAt, mediaName(m.createdAt, i, if (video) "mp4" else "jpg"), t.uri ?: t.stream, t.thumb, t.streamed, t.message ?: m.id)
+        MediaItem("${m.id}/$i", t.seed, if (i % 2 == 0) 4f / 3f else 3f / 4f, t.seconds, false, from, m.createdAt, mediaName(m.createdAt, i, if (video) "mp4" else "jpg"), t.uri ?: t.stream, t.thumb, t.streamed, t.message ?: m.id, t.preview)
     }
 
 /** A camera-style file name for a sample photo or video: IMG_20261206_142530.jpg. */
