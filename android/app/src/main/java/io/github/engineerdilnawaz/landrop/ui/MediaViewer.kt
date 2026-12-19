@@ -263,7 +263,7 @@ fun MediaViewer(
                     contentAlignment = Alignment.Center,
                 ) {
                     if (item.video != null) VideoPlayer(
-                        item, page == pager.currentPage, bare, edge = bare || items.size <= 1, autoplay = opening && page == first,
+                        item, page == pager.currentPage, bare, edge = (bare || items.size <= 1) && reveal.value == 0f, autoplay = opening && page == first,
                         quiet = reveal.value > 0f, onDims = { w, h -> dims[item.key] = w to h },
                         onFullScreen = if (landscape) null else ({ fullScreen = !fullScreen }),
                     )
@@ -433,7 +433,7 @@ private fun VideoPlayer(
     /** Its controls are at the screen's bottom edge (nothing below them): kept clear of the system bars and cutout. */
     edge: Boolean,
     autoplay: Boolean = false,
-    /** Its details are open below it: no controls over it. */
+    /** Its details are scrolled up under it: its controls stay, but not Full screen. */
     quiet: Boolean = false,
     /** Its width and height once the player knows them, for its details. */
     onDims: (Int, Int) -> Unit = { _, _ -> },
@@ -654,14 +654,14 @@ private fun VideoPlayer(
         if (stalled) Box(Modifier.size(64.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.45f)), contentAlignment = Alignment.Center) {
             androidx.compose.material3.CircularProgressIndicator(Modifier.size(32.dp), color = Color.White, strokeWidth = 3.dp)
         }
-        val big by animateFloatAsState(if (shown && !stalled && !quiet) 1f else 0f, tween(200), label = "play")
+        val big by animateFloatAsState(if (shown && !stalled) 1f else 0f, tween(200), label = "play")
         if (big > 0.01f) {
             Box(
                 Modifier.graphicsLayer { alpha = big }.size(64.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.45f)).clickable { toggle() },
                 contentAlignment = Alignment.Center,
             ) { Icon(if (playing) Ico.PauseBold else Ico.PlayBold, if (playing) "Pause" else "Play", Modifier.size(32.dp), tint = Color.White) }
         }
-        AnimatedVisibility(shown && !quiet, Modifier.align(Alignment.BottomCenter), enter = fadeIn(tween(200)), exit = fadeOut(tween(200))) {
+        AnimatedVisibility(shown, Modifier.align(Alignment.BottomCenter), enter = fadeIn(tween(200)), exit = fadeOut(tween(200))) {
             Column(
                 Modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.75f))))
                     .then(if (edge) Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom)) else Modifier)
@@ -690,7 +690,7 @@ private fun VideoPlayer(
                         if (muted) 0f else volume, 0f, Modifier.width(84.dp).padding(end = 6.dp),
                         onScrub = { f -> wake(); changeVolume(f) }, onSeek = { f -> changeVolume(f) },
                     )
-                    if (onFullScreen != null) PlayerButton(if (fullScreen) Ico.Shrink else Ico.FullScreen, if (fullScreen) "Leave full screen" else "Full screen") { onFullScreen(); wake() }
+                    if (onFullScreen != null && !quiet) PlayerButton(if (fullScreen) Ico.Shrink else Ico.FullScreen, if (fullScreen) "Leave full screen" else "Full screen") { onFullScreen(); wake() }
                 }
             }
         }
