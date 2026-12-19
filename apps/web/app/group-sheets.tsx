@@ -14,6 +14,8 @@ export interface Contact {
   deviceIds: string[];
   online: boolean;
   status: string;
+  /** A device paired with this computer: it goes in groups of paired devices, which their members keep end-to-end. */
+  paired?: boolean;
 }
 
 const FIELD =
@@ -44,6 +46,9 @@ export function GroupMembersSheet({
   const toggle = (key: string) => setPicked((p) => (p.includes(key) ? p.filter((k) => k !== key) : [...p, key]));
 
   const pickedContacts = picked.map((k) => contacts.find((c) => c.key === k)!).filter(Boolean);
+  // Paired devices and browsers can't share a group: the first one picked decides which kind it is.
+  const mixed = contacts.some((c) => c.paired) && contacts.some((c) => !c.paired);
+  const otherKind = (c: Contact) => pickedContacts.length > 0 && !!c.paired !== !!pickedContacts[0].paired;
   // With no name typed, the group is named after who's in it, like WhatsApp's "Sam, Alex and you".
   const fallbackName = fallbackGroupName(pickedContacts.map((c) => c.name));
   const finalName = name.trim() || fallbackName;
@@ -76,6 +81,11 @@ export function GroupMembersSheet({
                   : "Pick who's in it. Only they see what's shared."
                 : "They'll see messages from now on, not what was shared before."}
             </p>
+            {mode === "create" && mixed && (
+              <p className="mt-1 text-[13px] text-muted">
+                A group is either your paired devices, sealed end to end between each two, or browsers on this Wi-Fi, which this computer passes messages between.
+              </p>
+            )}
           </div>
 
           {picked.length > 0 && (
@@ -123,13 +133,14 @@ export function GroupMembersSheet({
                     type="button"
                     role="checkbox"
                     aria-checked={on}
+                    disabled={otherKind(c)}
                     onClick={() => toggle(c.key)}
-                    className={`flex w-full items-center gap-4 px-6 py-2.5 text-left transition-colors ${on ? "bg-chip-on/50" : "hover:bg-hover"}`}
+                    className={`flex w-full items-center gap-4 px-6 py-2.5 text-left transition-colors disabled:opacity-40 ${on ? "bg-chip-on/50" : "enabled:hover:bg-hover"}`}
                   >
                     <ChatAvatar chat={{ id: c.key, title: c.name, kind: "private", online: c.online }} />
                     <span className="min-w-0 flex-1">
                       <span className="block truncate text-[16px]">{c.name}</span>
-                      <span className="block truncate text-[13px] text-muted">{c.status}</span>
+                      <span className="block truncate text-[13px] text-muted">{mixed && c.paired ? `Paired · ${c.status}` : c.status}</span>
                     </span>
                     <PickMark on={on} />
                   </button>
@@ -252,6 +263,7 @@ export function GroupInfoSheet({
   nameOf,
   isOnline,
   canAdd,
+  left,
   onRename,
   onIcon,
   onAdd,
@@ -264,6 +276,8 @@ export function GroupInfoSheet({
   isOnline: (id: string) => boolean;
   /** False when every device that has joined is already in it. */
   canAdd: boolean;
+  /** This computer left it: only to look at. */
+  left?: boolean;
   onRename: (name: string) => Promise<void>;
   onIcon: (icon: GroupIconId) => Promise<void>;
   onAdd: () => void;
@@ -284,6 +298,7 @@ export function GroupInfoSheet({
       <div className="flex flex-col items-center px-6 pt-3 text-center">
         <button
           onClick={() => setChoosingIcon((c) => !c)}
+          disabled={left}
           aria-expanded={choosingIcon}
           aria-label="Change the group's icon"
           title="Change icon"
@@ -292,7 +307,7 @@ export function GroupInfoSheet({
           <span key={group.icon} className="pop-in block">
             <GroupIconArt id={group.icon} className="size-24 rounded-full" />
           </span>
-          <span className="absolute -bottom-0.5 -right-0.5 flex size-8 items-center justify-center rounded-full bg-panel">
+          <span className={`absolute -bottom-0.5 -right-0.5 size-8 ${left ? "hidden" : "flex"} items-center justify-center rounded-full bg-panel`}>
             <span className="flex size-6.5 items-center justify-center rounded-full bg-accent-fill text-white">
               <EditIcon size={14} />
             </span>
@@ -342,13 +357,13 @@ export function GroupInfoSheet({
             </button>
           </form>
         ) : (
-          <button onClick={() => setEditing(true)} className="mt-3 rounded-lg px-2 hover:bg-hover" title="Rename group">
+          <button onClick={() => setEditing(true)} disabled={left} className="mt-3 rounded-lg px-2 enabled:hover:bg-hover" title={left ? undefined : "Rename group"}>
             <h2 id="group-info-title" className="text-[22px] font-medium">
               {group.name}
             </h2>
           </button>
         )}
-        <p className="mt-1 text-[14px] text-muted">Group · {group.members.length} devices</p>
+        <p className="mt-1 text-[14px] text-muted">{left ? "You left this group" : `Group · ${group.members.length} devices`}</p>
       </div>
 
       <ul className="mt-4 max-h-[40dvh] overflow-y-auto" aria-label="Members">
@@ -370,9 +385,11 @@ export function GroupInfoSheet({
           </li>
         ))}
       </ul>
-      <button onClick={onLeave} className={`${SHEET_ITEM} text-danger`}>
-        Leave group
-      </button>
+      {!left && (
+        <button onClick={onLeave} className={`${SHEET_ITEM} text-danger`}>
+          Leave group
+        </button>
+      )}
     </Sheet>
   );
 }

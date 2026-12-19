@@ -111,6 +111,8 @@ export interface OpenChat {
   typing?: string;
   /** A chat with a paired laptop: what only those chats can do. */
   paired?: PairedChat;
+  /** A group of paired devices this computer left: read only, until it's deleted. */
+  left?: { onDelete: () => void };
   /** A phone with the LANDrop app, which this computer (named here) passes the chat on to and can read. */
   relayedBy?: string;
 }
@@ -622,7 +624,8 @@ export function ChatView({
             ...(chat.kind === "everyone" ? [{ label: "Rename chat", onSelect: onRename }] : []),
             { label: "Close chat", onSelect: onBack },
             { label: chat.kind === "private" ? "Delete chat" : "Clear chat", onSelect: onClearChat, danger: true },
-            ...(chat.kind === "group" ? [{ label: "Leave group", onSelect: onLeaveGroup, danger: true }] : []),
+            ...(chat.kind === "group" && !chat.left ? [{ label: "Leave group", onSelect: onLeaveGroup, danger: true }] : []),
+            ...(chat.left ? [{ label: "Delete group", onSelect: chat.left.onDelete, danger: true }] : []),
             ...(chat.paired && !chat.paired.unpaired ? [{ label: "Unpair", onSelect: chat.paired.onUnpair, danger: true }] : []),
           ]}
         />
@@ -713,7 +716,7 @@ export function ChatView({
                   {chat.kind === "everyone"
                     ? "Messages here go to everyone on this Wi-Fi who opens AirVite. Nothing goes to the internet."
                     : chat.kind === "group" && isPhoneGroupChat(chat.id)
-                      ? "Made on a phone. Messages and files are sealed between each two members, so only they can read them. Only members your laptop is paired with get what you send here. Nothing goes to the internet."
+                      ? "A group of paired devices. Messages and files are sealed between each two members, so only they can read them. Only members your laptop is paired with get what you send here. Nothing goes to the internet."
                     : chat.kind === "group"
                       ? "Only the devices in this group see its messages and files. They stay on this Wi-Fi."
                       : chat.kind === "mine"
@@ -867,6 +870,13 @@ export function ChatView({
         <footer role="status" className="z-10 flex items-center justify-center gap-2 bg-bar px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] text-center text-[14px] text-muted">
           {wifi.loading && <Spinner size={12} />}
           These messages are from {wifi.name}. You’re not on that Wi-Fi, so you can only read them.
+        </footer>
+      ) : chat.left ? (
+        <footer className="z-10 flex items-center justify-center gap-3 bg-bar px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+          <p className="text-[14px] text-muted">You left this group. You can still read it.</p>
+          <button onClick={chat.left.onDelete} className={`${FILLED_BUTTON} shrink-0 whitespace-nowrap`}>
+            Delete group
+          </button>
         </footer>
       ) : chat.paired?.unpaired ? (
         <footer className="z-10 flex items-center justify-center gap-3 bg-bar px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">

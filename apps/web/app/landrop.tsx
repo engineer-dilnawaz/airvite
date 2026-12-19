@@ -1523,10 +1523,13 @@ function LanDropPage() {
   }
 
   async function createGroup(deviceIds: string[], name: string, icon?: string) {
-    // Your other browsers join too, so the group shows wherever you open LANDrop.
-    const ownBrowsers = Object.values(state.devices).filter((d) => d.id !== selfId && selfMachine && d.machine === selfMachine);
+    // Paired devices make a group they keep among themselves, end-to-end, as phones do; browsers one this computer hosts.
+    const paired = deviceIds.every((id) => state.devices[id]?.paired);
+    // Your other browsers join a hosted one too, so the group shows wherever you open AirVite.
+    const ownBrowsers = paired ? [] : Object.values(state.devices).filter((d) => d.id !== selfId && selfMachine && d.machine === selfMachine);
     try {
-      const group = await api<Group>(routes.groups, "POST", { name, icon, members: [...deviceIds, ...ownBrowsers.map((d) => d.id)] });
+      const members = [...deviceIds, ...ownBrowsers.map((d) => d.id)];
+      const group = await api<Group>(routes.groups, "POST", { name, icon, members, ...(paired && { paired: true }) });
       dispatch({ type: "event", event: { type: "group:updated", group } });
       setGroupPicker(undefined);
       goTo("chats");
@@ -1545,10 +1548,21 @@ function LanDropPage() {
     }
   }
 
+  /** A group of paired devices this computer left: its messages and files go, and it's off the chat list. */
+  async function deleteLeftGroup(group: Group) {
+    if (activeChat?.id === group.id) openChat(undefined);
+    try {
+      await api(routes.chat(group.id), "DELETE");
+    } catch (err) {
+      dispatch({ type: "notice", notice: `Couldn't delete the group: ${(err as Error).message}` });
+    }
+  }
+
   async function leaveGroup(group: Group) {
     setLeaving(undefined);
     setGroupInfo(false);
-    if (activeChat?.id === group.id) openChat(undefined);
+    // A group of paired devices stays open, to read; a hosted one is gone.
+    if (activeChat?.id === group.id && !isPhoneGroupChat(group.id)) openChat(undefined);
     try {
       await api(routes.leaveGroup(group.id), "POST");
     } catch (err) {
@@ -1652,7 +1666,16 @@ function LanDropPage() {
     const group = state.groups[chatId];
     if (group) {
       const names = group.members.filter((id) => id !== selfId).map((id) => nameOf(id, group.names?.[id] ?? "Unknown device"));
-      return { id: chatId, chatIds: [chatId], title: group.name, kind: "group", icon: group.icon, online: false, subtitle: [...names, "You"].join(", ") };
+      return {
+        id: chatId,
+        chatIds: [chatId],
+        title: group.name,
+        kind: "group",
+        icon: group.icon,
+        online: false,
+        subtitle: (group.left ? names : [...names, "You"]).join(", "),
+        ...(group.left && { left: { onDelete: () => void deleteLeftGroup(group) } }),
+      };
     }
     if (chatId === MINE_CHAT_ID) return { id: chatId, chatIds: [chatId], title: youTitle, kind: "mine", online: false, subtitle: "Message yourself" };
     if (isPairChat(chatId)) {
@@ -1942,11 +1965,21 @@ function LanDropPage() {
     }
   }
   const openGroup = activeChat?.kind === "group" ? state.groups[activeChat.id] : undefined;
-  /** Phones and computers that can be put in a group: all of them for a new one, those not in it yet for the open one. */
-  const groupContacts: Contact[] = people
-    .filter((p) => groupPicker !== "add" || !p.deviceIds.some((id) => openGroup?.members.includes(id)))
-    .map((p) => ({ key: p.id, name: p.name, deviceIds: p.deviceIds, online: p.online, status: p.online ? "online" : formatLastSeen(p.lastSeen) }))
-    .sort((a, b) => Number(b.online) - Number(a.online) || a.name.localeCompare(b.name));
+  /**
+   * Phones and computers that can be put in a group: all of them for a new one, those not in it yet for the open one.
+   * Paired devices go in groups of paired devices only (this computer's own window has them), browsers in hosted ones.
+   */
+  const pairedGroup = !!openGroup && isPhoneGroupChat(openGroup.id);
+  const groupContacts: Contact[] = [
+    ...(groupPicker === "add" && pairedGroup ? [] : people)
+      // A phone with the app, paired here, is listed as the app, not again as the browser it first joined with.
+      .filter((p) => !p.deviceIds.every((id) => pairedDevices.some((d) => !d.unpaired && d.browsers?.includes(id))))
+      .filter((p) => groupPicker !== "add" || !p.deviceIds.some((id) => openGroup?.members.includes(id)))
+      .map((p) => ({ key: p.id, name: p.name, deviceIds: p.deviceIds, online: p.online, status: p.online ? "online" : formatLastSeen(p.lastSeen) })),
+    ...(groupPicker === "add" && !pairedGroup ? [] : pairedDevices)
+      .filter((d) => !d.unpaired && (groupPicker !== "add" || !openGroup?.members.includes(d.id)))
+      .map((d) => ({ key: d.id, name: d.name, deviceIds: [d.id], online: !!d.here, status: pairedStatus(d) ?? "", paired: true })),
+  ].sort((a, b) => Number(b.online) - Number(a.online) || a.name.localeCompare(b.name));
   // A phone that has the app, paired here, is listed once, as the app: not again as the browser it first joined with.
   const appBrowsers = new Set(pairedDevices.flatMap((d) => (d.unpaired ? [] : (d.browsers ?? []))));
   const pickableDevices: PickableDevice[] = people
@@ -3180,9 +3213,14 @@ function LanDropPage() {
             group={openGroup}
             selfId={selfId}
             nameOf={(id) => nameOf(id, openGroup.names?.[id] ?? "Unknown device")}
-            isOnline={isOnline}
-            // A group made on phones gains devices from a phone in it: this computer can't add any.
-            canAdd={!isPhoneGroupChat(openGroup.id) && people.some((p) => !p.deviceIds.some((id) => openGroup.members.includes(id)))}
+            isOnline={(id) => isOnline(id) || !!state.devices[id]?.here}
+            left={!!openGroup.left}
+            canAdd={
+              !openGroup.left &&
+              (isPhoneGroupChat(openGroup.id)
+                ? pairedDevices.some((d) => !d.unpaired && !openGroup.members.includes(d.id))
+                : people.some((p) => !p.deviceIds.some((id) => openGroup.members.includes(id))))
+            }
             onRename={(name) => updateGroup(openGroup.id, { name })}
             onIcon={(icon) => updateGroup(openGroup.id, { icon })}
             onAdd={() => setGroupPicker("add")}
