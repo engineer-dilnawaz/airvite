@@ -3,7 +3,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { hostname, networkInterfaces, platform, type NetworkInterfaceInfo } from "node:os";
 import type { Socket } from "node:net";
-import { PassThrough, Readable } from "node:stream";
+import { PassThrough, Readable, Transform } from "node:stream";
 import { createGunzip } from "node:zlib";
 import cors from "@fastify/cors";
 import fastifyStatic from "@fastify/static";
@@ -1981,6 +1981,9 @@ export async function buildApp({
   };
 
   app.get<{ Params: MessageParams }>(routes.attachment(":id"), async (request, reply) => {
+    // Someone else's Lounge file not fetched here, opened to read (a PDF, a text file): from its sender, kept nowhere here.
+    const remote = store.loungeRemote(request.params.id, authenticate(request, true).device.id);
+    if (remote) return readFromHolder(request, reply, request.params.id, remote, false);
     const attachment = readableAttachment(request, request.params.id);
     // A neutral type and "attachment" disposition: downloads are saved, never rendered or executed.
     reply
@@ -2021,6 +2024,9 @@ export async function buildApp({
   });
 
   app.get<{ Params: MessageParams }>(routes.attachmentPreview(":id"), async (request, reply) => {
+    // Someone else's Lounge photo or video not fetched here: read from its sender as it's shown, kept nowhere here.
+    const remote = store.loungeRemote(request.params.id, authenticate(request, true).device.id);
+    if (remote) return readFromHolder(request, reply, request.params.id, remote, true);
     const attachment = readableAttachment(request, request.params.id);
     if (!previewKind(attachment)) throw new HttpError(415, "This attachment has no preview");
     // Only allow-listed image, video and audio types reach here. The sandboxing CSP means that even a
@@ -2032,6 +2038,79 @@ export async function buildApp({
       .header("cache-control", cacheFor(request));
     return sendFile(request, reply, request.params.id, attachment);
   });
+
+  /**
+   * Bytes of a Lounge photo or video from the LANDrop holding it, passed straight through, so it shows and plays here
+   * without being kept. The holder is asked from the first byte wanted to its end (a phone serves only that kind of
+   * range) and the reply is cut to what was asked; one that ignores ranges is skipped through. Its sender away: 503.
+   * `inline` as routes.attachmentPreview serves (only photos, videos and audio); otherwise as routes.attachment does.
+   */
+  const readFromHolder = async (
+    request: FastifyRequest,
+    reply: FastifyReply,
+    id: string,
+    { attachment, holder }: { attachment: Attachment; holder: string },
+    inline: boolean,
+  ) => {
+    if (inline && !previewKind(attachment)) throw new HttpError(415, "This attachment has no preview");
+    const at = loungePeers().find((d) => d.id === holder);
+    if (!at) throw new HttpError(503, "Its sender isn't here");
+    const range = parseRange(request.headers.range, attachment.size);
+    if (range === "unsatisfiable") return reply.code(416).header("content-range", `bytes */${attachment.size}`).send();
+    const { start, end } = range ?? { start: 0, end: attachment.size - 1 };
+    const controller = new AbortController();
+    reply.raw.once("close", () => controller.abort());
+    // Only the answer must come soon: a video may then play for as long as it lasts.
+    const slow = setTimeout(() => controller.abort(), 10_000);
+    let res: Response;
+    try {
+      res = await fetch(at.url + routes.loungeFile(id), { headers: start > 0 ? { range: `bytes=${start}-` } : {}, signal: controller.signal });
+    } catch {
+      throw new HttpError(503, "Its sender isn't here");
+    } finally {
+      clearTimeout(slow);
+    }
+    if (res.status === 404 || res.status === 410) throw new HttpError(410, "No longer shared");
+    if (!res.ok || !res.body) throw new HttpError(502, "Its sender couldn't send it");
+    let skip = res.status === 206 ? 0 : start;
+    let left = end - start + 1;
+    const cut = new Transform({
+      transform(chunk: Buffer, _encoding, callback) {
+        if (left <= 0) return callback();
+        const from = Math.min(skip, chunk.length);
+        skip -= from;
+        const piece = chunk.subarray(from, from + left);
+        left -= piece.length;
+        if (piece.length) this.push(piece);
+        // All that was asked for: the rest isn't read from the holder.
+        if (left <= 0) {
+          this.push(null);
+          controller.abort();
+        }
+        callback();
+      },
+    });
+    const body = Readable.fromWeb(res.body as import("node:stream/web").ReadableStream);
+    // Cut off mid-way by the holder (not by being done with it): what was sent here ends short.
+    body.on("error", () => left > 0 && cut.destroy());
+    body.pipe(cut);
+    if (range) reply.code(206).header("content-range", `bytes ${start}-${end}/${attachment.size}`);
+    if (inline) {
+      reply
+        .header("content-type", attachment.mimeType.toLowerCase())
+        .header("content-disposition", contentDisposition(attachment.name).replace(/^attachment/, "inline"))
+        .header("content-security-policy", "default-src 'none'; sandbox");
+    } else {
+      reply.header("content-type", "application/octet-stream").header("content-disposition", contentDisposition(attachment.name));
+    }
+    return reply
+      .header("x-content-type-options", "nosniff")
+      .header("accept-ranges", "bytes")
+      // Not on this computer: the browser keeping it a while is what spares the sender sending it again.
+      .header("cache-control", "private, max-age=3600")
+      .header("content-length", end - start + 1)
+      .send(cut);
+  };
 
   /**
    * Sends an attachment, honouring a single Range request so videos can stream and seek (required by

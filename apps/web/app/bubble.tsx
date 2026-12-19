@@ -11,7 +11,8 @@ import { JsonViewer, parseJson } from "./json-viewer";
 import { detectSnippet } from "./snippets";
 import { SnippetViewer } from "./snippet-viewer";
 import { StreamInfo } from "./stream-info";
-import { AlbumTiles, type AlbumTileData } from "./album";
+import { AlbumTiles, useSeen, type AlbumTileData } from "./album";
+import { onSenderNow, readFromSender } from "./lounge";
 import { canCopyPictures, copyPicture } from "./copy-picture";
 import { Mentions } from "./mentions";
 import {
@@ -195,7 +196,13 @@ export function Bubble({
   // A Wi-Fi Lounge file: where it is, or that it's no longer offered.
   const ended = !!a && (!!a.stopped || (!!a.expiresAt && a.expiresAt <= Date.now()));
   const lounge = a && loungeStatus(a, own, senderName, ended);
-  const preview = a && (isAvailable(a) || uploading) && !previewFailed ? previewKind(a) : undefined;
+  // Someone's Lounge photo or video still on their device: shown read from there, once it comes near the screen. If it
+  // can't be (they went away), its card with its small preview and Download.
+  const fromSender = !album && readFromSender(message);
+  const [near, seen] = useSeen(fromSender);
+  // Someone's Lounge PDF or text file still on their device: View reads it from there in the app's reader, kept nowhere.
+  const viewable = !album && !!onOpenFile && onSenderNow(message);
+  const preview = a && (isAvailable(a) || uploading || fromSender) && !previewFailed ? previewKind(a) : undefined;
   const mediaUrl = localPreview ?? previewUrl;
   // Someone else's photo or video on its way (a Lounge one keeps its own card): its sender's small preview, then the picture.
   const arriving = !!a && !!a.thumb && !preview && message.chatId !== GROUP_CHAT_ID && (a.status === "uploading" || a.status === "offline");
@@ -398,15 +405,17 @@ export function Bubble({
         )}
         {hasViewer && <div className="mt-1.5 -mb-0.5 flex justify-end">{meta}</div>}
         {a && preview === "image" && (
-          <div className="relative">
+          <div ref={near} className="relative">
             {/* eslint-disable-next-line @next/next/no-img-element -- served by the LAN host, not optimisable by Next */}
             <img
-              src={mediaUrl}
+              src={seen ? mediaUrl : undefined}
               alt={a.name}
               loading="lazy"
               draggable={false}
               onError={() => setPreviewFailed(true)}
               onClick={() => !gestureConsumedClick.current && onOpenMedia()}
+              // Its sender's small preview behind it until the sharp one is read from them.
+              style={fromSender && a.thumb ? { backgroundImage: `url("${a.thumb}")`, backgroundSize: "cover", backgroundPosition: "center" } : undefined}
               className="block max-h-80 min-h-24 min-w-40 max-w-full cursor-zoom-in rounded-(--media-radius) bg-black/10 object-cover md:max-w-[330px]"
             />
             {/* GIFs already loop in the bubble; the badge says why it's moving. */}
@@ -421,7 +430,7 @@ export function Bubble({
         )}
         {a && preview === "video" && (
           // Relative, so a live video's stream button sits over it without nesting inside the play button.
-          <div className="relative">
+          <div ref={near} className="relative">
             <button
               onClick={() => !gestureConsumedClick.current && onOpenMedia()}
               aria-label={`Play ${a.name}`}
@@ -429,7 +438,8 @@ export function Bubble({
             >
               {/* A still frame; it plays full screen. "#t=0.1" makes iOS Safari show that frame instead of a blank box. */}
               <video
-                src={`${mediaUrl}#t=0.1`}
+                src={seen ? `${mediaUrl}#t=0.1` : undefined}
+                poster={fromSender ? a.thumb : undefined}
                 muted
                 playsInline
                 preload="metadata"
@@ -456,6 +466,20 @@ export function Bubble({
               )}
             </button>
             {a.status === "live" && streamButton(true)}
+          </div>
+        )}
+        {a && preview && fromSender && (onWant || a.status === "uploading") && (
+          // Seen from where it is: Download keeps a copy on this computer, as before.
+          <div className="flex flex-col px-1.5 pt-1">
+            {a.status === "uploading" && <UploadProgress size={a.size} progress={progress} />}
+            {onWant && (
+              <button
+                onClick={() => !gestureConsumedClick.current && onWant()}
+                className="rounded-md py-1.5 text-[14px] font-medium text-[#02679f] hover:bg-black/5 dark:text-[#9ddcf8] dark:hover:bg-black/20"
+              >
+                Download
+              </button>
+            )}
           </div>
         )}
         {a && preview === "audio" && (
@@ -509,7 +533,7 @@ export function Bubble({
             )}
             <div className="-mx-1 flex items-center gap-2.5 rounded-md bg-black/5 p-2.5 dark:bg-black/20">
               {/* A PDF, text or code file opens in LANDrop's viewer when its card is pressed. */}
-              <FileCardBody open={a.folder || !isAvailable(a) || !onOpenFile ? undefined : () => !gestureConsumedClick.current && onOpenFile()}>
+              <FileCardBody open={a.folder || !(isAvailable(a) || viewable) || !onOpenFile ? undefined : () => !gestureConsumedClick.current && onOpenFile()}>
               {a.folder ? (
                 <span className="flex size-10 shrink-0 items-center justify-center rounded-md bg-[#ffbc38] text-white">
                   <FolderIcon size={24} />
@@ -548,13 +572,25 @@ export function Bubble({
             {a.status === "remote" && a.wanted && (
               <p className="text-[13px] leading-[18px] opacity-75">It comes by itself as soon as {senderName} opens AirVite again.</p>
             )}
-            {onWant && !ended && (
-              <button
-                onClick={() => !gestureConsumedClick.current && onWant()}
-                className="-mx-1 rounded-md py-2 text-[14px] font-medium text-[#02679f] hover:bg-black/5 dark:text-[#9ddcf8] dark:hover:bg-black/20"
-              >
-                Download
-              </button>
+            {(viewable || (onWant && !ended)) && (
+              <div className="-mx-1 flex">
+                {viewable && (
+                  <button
+                    onClick={() => !gestureConsumedClick.current && onOpenFile?.()}
+                    className="flex-1 rounded-md py-2 text-[14px] font-medium text-[#02679f] hover:bg-black/5 dark:text-[#9ddcf8] dark:hover:bg-black/20"
+                  >
+                    View
+                  </button>
+                )}
+                {onWant && !ended && (
+                  <button
+                    onClick={() => !gestureConsumedClick.current && onWant()}
+                    className="flex-1 rounded-md py-2 text-[14px] font-medium text-[#02679f] hover:bg-black/5 dark:text-[#9ddcf8] dark:hover:bg-black/20"
+                  >
+                    Download
+                  </button>
+                )}
+              </div>
             )}
             {a.status === "offline" && (
               <p className="text-[13px] leading-[18px] opacity-75">

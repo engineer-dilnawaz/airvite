@@ -27,6 +27,8 @@ export interface MediaItem {
   src: string;
   /** Where Save gets the original; none for a file not sent yet. */
   download?: string;
+  /** Saved some other way than from `download`: someone's Lounge file, fetched to this computer first. */
+  save?: () => void;
   /** The header line: who sent it and when, or where it is in a folder. */
   title: string;
   /** Streamed from its sender's device rather than uploaded: the header marks it. */
@@ -215,7 +217,7 @@ export function MediaViewer({
   };
 
   const a = current;
-  const { download } = current;
+  const { download, save } = current;
   return createPortal(
     <div ref={root} role="dialog" aria-modal="true" aria-label={a.name} className={`fixed inset-0 z-50 flex flex-col text-[#e9edef] ${fullScreen ? "bg-black" : "bg-[#0b141a]"}`}>
       {/* On top of the viewer's own Escape: in full screen, Escape only leaves full screen. */}
@@ -237,6 +239,11 @@ export function MediaViewer({
           <a href={download} download={a.name} className={BUTTON} aria-label={`Save ${a.name}`} title="Save">
             <SaveIcon size={22} />
           </a>
+        )}
+        {!download && save && (
+          <button onClick={save} className={BUTTON} aria-label={`Save ${a.name}`} title="Save">
+            <SaveIcon size={22} />
+          </button>
         )}
         {onRemove && (
           <button onClick={() => onRemove(current.id)} className={BUTTON} aria-label={`Remove ${a.name}`} title="Remove">

@@ -77,7 +77,7 @@ import { ClipboardPanel, useAutoShare } from "./clipboard";
 import { NotificationsPanel } from "./notifications";
 import { UpdateBar, WhatsNew } from "./host-update";
 import { DevBubble } from "./dev-mode";
-import { DEFAULT_LOUNGE_NAME, JOINED_AGAIN_AFTER_MS, endedHere, hidesEndedFiles, keepLoungeSeen, readLoungeSeen, setHidesEndedFiles } from "./lounge";
+import { DEFAULT_LOUNGE_NAME, JOINED_AGAIN_AFTER_MS, endedHere, hidesEndedFiles, keepLoungeSeen, onSenderNow, readFromSender, readLoungeSeen, setHidesEndedFiles } from "./lounge";
 import { LoungeIntro, LoungeMembersSheet, loungeCounts } from "./lounge-info";
 import { RenameChatSheet } from "./rename-chat";
 import { WifiSheet, wifiLabel } from "./wifi-sheet";
@@ -2066,7 +2066,17 @@ function LanDropPage() {
 
   /** Asks how to save them: separate files, a folder or a zip, and where. */
   function saveMessages(messages: Message[]) {
-    if (messages.some((m) => m.attachment)) setSaving(messages);
+    // Someone's Lounge files still on their device are fetched here first, as their Download does.
+    const fetching = messages.filter(onSenderNow);
+    for (const m of fetching) if (!m.attachment!.wanted) wantLounge(m);
+    if (fetching.length) dispatch({ type: "notice", notice: fetching.length === 1 ? `Downloading “${fetching[0]!.attachment!.name}”` : `Downloading ${fetching.length} files` });
+    const rest = messages.filter((m) => !onSenderNow(m));
+    if (rest.some((m) => m.attachment)) setSaving(rest);
+  }
+
+  /** Fetches someone's Wi-Fi Lounge file to this computer: now, or the moment its sender is back. */
+  function wantLounge(m: Message) {
+    void api(routes.loungeWant(m.id), "POST").catch((err: Error) => dispatch({ type: "notice", notice: `Couldn't get “${m.attachment!.name}”: ${err.message}` }));
   }
 
   async function forwardPicked(target: ChatSummary) {
@@ -2494,10 +2504,7 @@ function LanDropPage() {
               onShareAgain={(m) => !shownWifi && shareAgain(m)}
               onCopied={(m) => !shownWifi && reportCopy(m)}
               onCopyChoice={(m) => setCopying([m])}
-              onWant={(m) =>
-                !shownWifi &&
-                void api(routes.loungeWant(m.id), "POST").catch((err: Error) => dispatch({ type: "notice", notice: `Couldn't get “${m.attachment!.name}”: ${err.message}` }))
-              }
+              onWant={(m) => !shownWifi && wantLounge(m)}
               localPreviews={localPreviews}
               focusId={focusId}
               onFocused={() => {
@@ -2653,12 +2660,15 @@ function LanDropPage() {
             items={(viewingWithin ? chatMessages.filter((m) => viewingWithin.includes(m.id)) : chatMessages).flatMap((m): MediaItem[] => {
               // Your own photo or video opens from this device while it uploads.
               const local = localPreviews[m.id];
-              const kind = m.attachment && (isAvailable(m.attachment) || local) ? previewKind(m.attachment) : undefined;
+              // Someone's Lounge photo or video still on their device: shown and played from there, saved by fetching it here.
+              const fromSender = readFromSender(m);
+              const kind = m.attachment && (isAvailable(m.attachment) || local || fromSender) ? previewKind(m.attachment) : undefined;
               if (kind !== "image" && kind !== "video") return [];
               const { preview, download } = local ? { preview: local, download: local } : urls(m.id);
               const sender = m.senderId === selfId ? "You" : nameOf(m.senderId, m.senderName);
               const live = m.attachment!.status === "live" ? { own: m.senderId === selfId, senderName: nameOf(m.senderId, m.senderName) } : undefined;
-              return [{ id: m.id, name: m.attachment!.name, kind, src: preview, download, title: `${sender} · ${formatDay(m.createdAt)} at ${formatTime(m.createdAt)}`, live }];
+              const save = fromSender && !m.attachment!.wanted ? () => saveMessages([m]) : undefined;
+              return [{ id: m.id, name: m.attachment!.name, kind, src: preview, download: fromSender ? undefined : download, save, title: `${sender} · ${formatDay(m.createdAt)} at ${formatTime(m.createdAt)}`, live }];
             })}
             startId={viewing}
             onCopied={(id) => reportCopy(chatMessages.find((m) => m.id === id))}
@@ -2748,7 +2758,8 @@ function LanDropPage() {
             title={`${readingMessage.senderId === selfId ? "You" : nameOf(readingMessage.senderId, readingMessage.senderName)} · ${formatDay(readingMessage.createdAt)}`}
             size={readingMessage.attachment.size}
             src={urls(readingMessage.id).download}
-            download={urls(readingMessage.id).download}
+            // Someone's Lounge file read from their device: kept only by its Download, in the chat.
+            download={onSenderNow(readingMessage) ? undefined : urls(readingMessage.id).download}
             live={
               readingMessage.attachment.status === "live"
                 ? { own: readingMessage.senderId === selfId, senderName: nameOf(readingMessage.senderId, readingMessage.senderName) }

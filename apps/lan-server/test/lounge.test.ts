@@ -186,11 +186,11 @@ describe("files in the Wi-Fi Lounge", () => {
     const bytes = randomBytes(300_000);
     const sent = await share(me, bytes);
     const card = await john.window.waitFor("message:created", (e) => e.message.id === sent.id);
-    // Only the card: nothing of it is on John's laptop until he asks.
+    // Only the card: nothing of it is on John's laptop until he asks (it can be read from Sayyam's meanwhile, not kept).
     expect(card.message.attachment).toMatchObject({ name: "deck.pdf", size: bytes.length, status: "remote" });
     // Shared until its sender stops, as on the phones: no end of its own.
     expect(card.message.attachment!.expiresAt).toBeUndefined();
-    expect((await fetch(john.base + routes.attachment(sent.id), { headers: { authorization: `Bearer ${john.window.token}` } })).status).not.toBe(200);
+    expect((await fetch(`${john.base}${routes.zip}?ids=${sent.id}`, { headers: { authorization: `Bearer ${john.window.token}` } })).status).not.toBe(200);
     expect((await john.window.api("POST", routes.loungeWant(sent.id))).status).toBe(204);
     await john.window.waitFor("message:updated", (e) => e.message.id === sent.id && e.message.attachment?.status === "ready");
     expect((await bytesOf(john, sent.id)).equals(bytes)).toBe(true);
@@ -253,6 +253,50 @@ describe("files in the Wi-Fi Lounge", () => {
     expect((await fetch(me.base + routes.loungeFile(sent.id))).status).toBe(410);
     await john.window.waitFor("message:updated", (e) => e.message.id === sent.id && !!e.message.attachment?.stopped);
     expect((await john.window.api("POST", routes.loungeWant(sent.id))).status).toBe(410);
+  });
+
+  // Someone's photos show sharp and their videos play on the laptop before anyone downloads them: read from the sender
+  // through this laptop as they're shown, so nothing lands here unasked. A video player asks for pieces (Safari asks for
+  // two bytes first) while a phone only serves "from here to the end", so the piece asked for is cut out of that.
+  it("shows another LANDrop's photo or video read from its sender, keeping none of it", { timeout: 10_000 }, async () => {
+    const bus = fakeDiscovery.bus();
+    const me = await onWifi(bus, "Sayyam's Mac");
+    const john = await onWifi(bus, "John's MacBook");
+    const bytes = randomBytes(200_000);
+    const sent = await share(me, bytes, { name: "beach.mp4", mimeType: "video/mp4" });
+    await john.window.waitFor("message:created", (e) => e.message.id === sent.id);
+    const read = (range?: string) =>
+      fetch(john.base + routes.attachmentPreview(sent.id), { headers: { authorization: `Bearer ${john.window.token}`, ...(range && { range }) } });
+    const whole = await read();
+    expect(whole.status).toBe(200);
+    expect(whole.headers.get("content-type")).toBe("video/mp4");
+    expect(Buffer.from(await whole.arrayBuffer()).equals(bytes)).toBe(true);
+    for (const [range, from, to] of [["bytes=0-1", 0, 1], ["bytes=150000-150099", 150_000, 150_099], ["bytes=199000-", 199_000, 199_999]] as const) {
+      const piece = await read(range);
+      expect(piece.status).toBe(206);
+      expect(piece.headers.get("content-range")).toBe(`bytes ${from}-${to}/200000`);
+      expect(Buffer.from(await piece.arrayBuffer()).equals(bytes.subarray(from, to + 1))).toBe(true);
+    }
+    // A PDF opens in the laptop's reader the same way, but is never handed to the browser as something to show itself.
+    const deck = randomBytes(30_000);
+    const pdf = await share(me, deck);
+    await john.window.waitFor("message:created", (e) => e.message.id === pdf.id);
+    const opened = await fetch(john.base + routes.attachment(pdf.id), { headers: { authorization: `Bearer ${john.window.token}` } });
+    expect(opened.headers.get("content-type")).toBe("application/octet-stream");
+    expect(Buffer.from(await opened.arrayBuffer()).equals(deck)).toBe(true);
+    expect((await fetch(john.base + routes.attachmentPreview(pdf.id), { headers: { authorization: `Bearer ${john.window.token}` } })).status).toBe(415);
+    // Read, not fetched: John still has only the cards, and nothing kept until he asks for it.
+    expect(john.window.events.some((e) => e.type === "message:updated" && e.message.id === sent.id)).toBe(false);
+    expect((await fetch(`${john.base}${routes.zip}?ids=${sent.id}`, { headers: { authorization: `Bearer ${john.window.token}` } })).status).not.toBe(200);
+    // Stopped: no longer shown. Its sender gone: said so, rather than left waiting.
+    await me.window.api("POST", routes.loungeStop(sent.id));
+    await john.window.waitFor("message:updated", (e) => e.message.id === sent.id && !!e.message.attachment?.stopped);
+    expect((await read()).status).toBe(410);
+    await me.window.api("POST", routes.loungeShare(sent.id), {});
+    await john.window.waitFor("message:updated", (e) => e.message.id === sent.id && !e.message.attachment?.stopped);
+    await me.close();
+    open.splice(open.indexOf(me), 1);
+    await until(async () => (await read()).status === 503);
   });
 
   // Stopping isn't for good: its sender can share it again, and those who saw it end can fetch it after all.

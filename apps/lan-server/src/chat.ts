@@ -1328,6 +1328,19 @@ export class ChatStore {
     return { message, holder: row.lounge_holder };
   }
 
+  /**
+   * Someone else's Lounge file not on this computer yet, that `deviceId` may see and its sender still shares: what it is
+   * and which LANDrop holds it, so it can be read from there. Undefined for anything else.
+   */
+  loungeRemote(id: string, deviceId: string): { attachment: Attachment; holder: string } | undefined {
+    const row = this.db.prepare("SELECT * FROM messages WHERE id = ? AND chat_id = ?").get(id, GROUP_CHAT_ID) as unknown as MessageRow | undefined;
+    if (!row || row.lounge_holder === null || row.deleted || !this.canSee(row.chat_id, deviceId)) return undefined;
+    const attachment = toMessage(row).attachment;
+    if (!attachment || attachment.folder || attachment.status === "ready") return undefined;
+    if (attachment.stopped || (attachment.expiresAt ?? Infinity) <= Date.now()) throw new HttpError(410, "No longer shared");
+    return { attachment, holder: row.lounge_holder };
+  }
+
   /** Lounge files someone here asked for that are kept on `holder`: fetched once it's back. */
   wantedFrom(holder: string): string[] {
     const rows = this.db

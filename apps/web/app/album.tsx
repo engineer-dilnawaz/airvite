@@ -5,6 +5,7 @@ import { createPortal } from "react-dom";
 import { isAvailable, type Message } from "@landrop/protocol";
 import type { TileKind } from "./albums";
 import { LONG_PRESS_MS, extension } from "./bubble";
+import { readFromSender } from "./lounge";
 import type { Progress } from "./landrop";
 import { StreamInfo } from "./stream-info";
 import { BackIcon, FILLED_BUTTON, formatBytes, ImageIcon, PlayIcon, PickMark, TEXT_BUTTON, VideoIcon, useEscape } from "./ui";
@@ -35,7 +36,8 @@ const SHOWN = 4;
 /** Your own items still uploading from this device: how many of how many are sent, and how far the batch has got. */
 export function batchProgress(tiles: AlbumTileData[]): { sent: number; total: number; fraction: number } | undefined {
   // Sent from this device: a photo shown from its file here, or anything with upload progress.
-  const sending = tiles.filter((t) => (t.local || t.progress) && t.message.attachment!.status === "uploading");
+  // Not someone's Lounge file being downloaded here: that isn't sending.
+  const sending = tiles.filter((t) => (t.local || t.progress) && t.message.attachment!.status === "uploading" && !readFromSender(t.message));
   if (!sending.length) return undefined;
   const size = sending.reduce((sum, t) => sum + t.message.attachment!.size, 0);
   const done = sending.reduce((sum, t) => sum + Math.min(t.progress?.bytesReceived ?? 0, t.message.attachment!.size), 0);
@@ -132,7 +134,10 @@ function Tile({
   overlay?: ReactNode;
 }) {
   const a = tile.message.attachment!;
-  const showable = isAvailable(a) || tile.local;
+  // Someone's Lounge photo or video still on their device: read from there, once it comes near the screen.
+  const fromSender = readFromSender(tile.message);
+  const showable = isAvailable(a) || tile.local || fromSender;
+  const [near, seen] = useSeen(fromSender);
   // Which picture has arrived or failed; a new address (the host's, after your own file's) starts over.
   const [settled, setSettled] = useState<{ src: string; failed: boolean }>();
   const loaded = settled?.src === tile.src && !settled.failed;
@@ -152,14 +157,19 @@ function Tile({
   }
   return (
     // In the chat, each tile is where search and quotes scroll to.
-    <div id={anchor ? `message-${tile.message.id}` : undefined} className={`relative min-h-0 overflow-hidden bg-black/20 ${className}`}>
+    <div ref={near} id={anchor ? `message-${tile.message.id}` : undefined} className={`relative min-h-0 overflow-hidden bg-black/20 ${className}`}>
       {showable ? (
         <button
           onClick={onOpen}
           aria-label={`Open ${a.name}`}
           className="relative block h-full w-full cursor-zoom-in"
         >
-          {tile.kind === "image" ? (
+          {/* Its sender's small preview, until the sharp one is read from them, or if it can't be. */}
+          {fromSender && a.thumb && !loaded && (
+            // eslint-disable-next-line @next/next/no-img-element -- a data URL that came with the message
+            <img src={a.thumb} alt="" draggable={false} className="absolute inset-0 size-full object-cover" />
+          )}
+          {!seen ? null : tile.kind === "image" ? (
             // eslint-disable-next-line @next/next/no-img-element -- served by the LAN host, not optimisable by Next
             <img src={tile.src} alt="" loading="lazy" draggable={false} onLoad={onLoad} onError={onError} className={fit} />
           ) : (
@@ -175,9 +185,22 @@ function Tile({
           )}
           {/* On its way: a light sweeps across its place. If it can't come, say so instead of a broken picture. */}
           {failed ? (
-            <span className="absolute inset-0 flex items-center justify-center text-[12px] text-white">Couldn&rsquo;t load</span>
+            fromSender ? (
+              // Most likely its sender went away: what's shown stays, and Download waits for them.
+              <>
+                {!a.thumb && (
+                  <span className="absolute inset-0 flex items-center justify-center text-white/70">
+                    {tile.kind === "video" ? <VideoIcon size={28} /> : <ImageIcon size={28} />}
+                  </span>
+                )}
+                <span className="absolute bottom-1 left-1 rounded-full bg-black/55 px-1.5 text-[11px] text-white">Offline</span>
+              </>
+            ) : (
+              <span className="absolute inset-0 flex items-center justify-center text-[12px] text-white">Couldn&rsquo;t load</span>
+            )
           ) : (
-            !loaded && (
+            !loaded &&
+            !(fromSender && a.thumb) && (
               // Which it is shows in the middle while it comes, so a grid still loading reads at a glance.
               <span aria-hidden className="shimmer pointer-events-none absolute inset-0 flex items-center justify-center text-black/50 dark:text-white/70">
                 {!overlay && (tile.kind === "video" ? <VideoIcon size={28} /> : <ImageIcon size={28} />)}
@@ -201,6 +224,23 @@ function Tile({
       {a.status === "live" && <StreamInfo name={a.name} own={tile.own} senderName={tile.senderName} look="media" />}
     </div>
   );
+}
+
+/**
+ * A ref to put on an element, and whether it has come near the screen yet: what isn't needed until then (a photo or
+ * video read from another device) isn't asked for. Always true when not `lazy`.
+ */
+export function useSeen<T extends HTMLElement = HTMLDivElement>(lazy: boolean) {
+  const ref = useRef<T>(null);
+  const [seen, setSeen] = useState(!lazy);
+  useEffect(() => {
+    const el = ref.current;
+    if (seen || !el) return;
+    const observer = new IntersectionObserver(([entry]) => entry?.isIntersecting && setSeen(true), { rootMargin: "300px" });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [seen]);
+  return [ref, seen || !lazy] as const;
 }
 
 /** A PDF or other file in an album: its type, name and size, like its own bubble's card. Pressing it opens it. */
@@ -272,7 +312,8 @@ export function AlbumView({
     list.current?.querySelector(`[data-id="${CSS.escape(startId)}"]`)?.scrollIntoView({ block: "center" });
   }, [startId]);
 
-  const savable = tiles.filter((t) => isAvailable(t.message.attachment!));
+  // Someone's Lounge photos still on their device can be downloaded too.
+  const savable = tiles.filter((t) => isAvailable(t.message.attachment!) || readFromSender(t.message));
   const batch = batchProgress(tiles);
 
   return createPortal(

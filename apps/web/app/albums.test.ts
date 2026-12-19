@@ -20,6 +20,16 @@ describe("grouping photos and videos into albums", () => {
     expect(kinds(groupAlbums([p("a", 0), v("a", 5_000), p("a", 9_000)]))).toEqual([["album", 3]]);
   });
 
+  // A phone's photos in the Wi-Fi Lounge are on the phone until someone downloads them: they still show as the album
+  // they were sent as, read from it. A PDF there, or a photo its sender stopped sharing, keeps its card with Download.
+  it("groups someone's Lounge photos not downloaded yet, but not their files or stopped ones", () => {
+    const remote = (at: number, extra = {}) =>
+      message("phone", at, { chatId: "group", attachment: file("a.jpg", "image/jpeg", 1000, { status: "remote", ...extra }) });
+    const pdf = message("phone", 9, { chatId: "group", attachment: file("a.pdf", "application/pdf", 1000, { status: "remote" }) });
+    expect(kinds(groupAlbums([remote(0), remote(5), remote(6, { status: "uploading", wanted: true }), pdf]))).toEqual([["album", 3], ["message"]]);
+    expect(kinds(groupAlbums([remote(0), remote(5, { stopped: true })]))).toEqual([["message"], ["message"]]);
+  });
+
   it("leaves a single photo as its own bubble", () => {
     expect(kinds(groupAlbums([p("a", 0)]))).toEqual([["message"]]);
   });

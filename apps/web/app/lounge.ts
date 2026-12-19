@@ -1,4 +1,4 @@
-import type { Message } from "@landrop/protocol";
+import { GROUP_CHAT_ID, previewKind, type Message } from "@landrop/protocol";
 
 /** What the chat everyone on the Wi-Fi shares is called until someone names it. */
 export const DEFAULT_LOUNGE_NAME = "Wi-Fi Lounge";
@@ -26,6 +26,21 @@ export function setHidesEndedFiles(on: boolean) {
 export function endedHere(m: Message, now = Date.now()): boolean {
   const a = m.attachment;
   return !!a && a.status !== "ready" && (!!a.stopped || (!!a.expiresAt && a.expiresAt <= now));
+}
+
+/**
+ * Someone's Lounge file not on this computer yet, still shared: it can be read from their device through this computer
+ * (nothing kept), while Download fetches it here as before. Also while that download comes.
+ */
+export function onSenderNow(m: Message): boolean {
+  const a = m.attachment;
+  if (!a || m.chatId !== GROUP_CHAT_ID || a.folder || endedHere(m)) return false;
+  return a.status === "remote" || (a.status === "uploading" && !!a.wanted);
+}
+
+/** One of those that's a photo, video or audio: shown or played read from its sender. */
+export function readFromSender(m: Message): boolean {
+  return onSenderNow(m) && !!previewKind(m.attachment!);
 }
 
 const LOUNGE_SEEN_KEY = "landrop.loungeSeen";
