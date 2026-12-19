@@ -168,3 +168,52 @@ fun SettingsRow(icon: ImageVector, title: String, hint: String?, tint: androidx.
         }
     }
 }
+
+/** One choice in a [ChoiceRow]'s sheet: what's stored, what it's called, and a few words on it. */
+class Choice(val id: String, val label: String, val detail: String? = null)
+
+/**
+ * A setting with a few choices, as a row: tinted icon, name and a few words, and the picked one in an accent pill.
+ * A tap opens a sheet of the choices, the picked one in the accent's wash with a tick; a tap there takes it.
+ */
+@Composable
+fun ChoiceRow(icon: ImageVector, tint: androidx.compose.ui.graphics.Color, title: String, hint: String?, choices: List<Choice>, selected: String, onSelect: (String) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    val picked = choices.firstOrNull { it.id == selected }
+    Row(Modifier.fillMaxWidth().clickable { open = true }.padding(horizontal = 18.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+        TileIcon(icon, tint, 40.dp)
+        Spacer(Modifier.width(14.dp))
+        androidx.compose.foundation.layout.Column(Modifier.weight(1f)) {
+            Text(title, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = colors.foreground)
+            if (hint != null) Text(hint, Modifier.padding(top = 2.dp), fontSize = 13.sp, lineHeight = 17.sp, color = colors.muted)
+        }
+        Spacer(Modifier.width(10.dp))
+        if (picked != null) Text(
+            picked.label, Modifier.clip(CircleShape).background(colors.chipOn).padding(horizontal = 12.dp, vertical = 6.dp),
+            fontSize = 13.sp, fontWeight = FontWeight.Bold, color = colors.chipOnInk, maxLines = 1,
+        )
+        Spacer(Modifier.width(4.dp))
+        Icon(Ico.ArrowRight, null, Modifier.size(18.dp), tint = colors.muted)
+    }
+    if (open) Sheet(onDismiss = { open = false }, title = title, subtitle = hint) {
+        androidx.compose.foundation.layout.Column(Modifier.padding(horizontal = 12.dp), verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(4.dp)) {
+            for (c in choices) {
+                val on = c.id == selected
+                Row(
+                    Modifier.fillMaxWidth().clip(squircle(18.dp)).background(if (on) colors.chipOn else androidx.compose.ui.graphics.Color.Transparent)
+                        .clickable { open = false; if (!on) onSelect(c.id) }.padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    androidx.compose.foundation.layout.Column(Modifier.weight(1f)) {
+                        Text(c.label, fontSize = 16.sp, fontWeight = if (on) FontWeight.Bold else FontWeight.Medium, color = if (on) colors.chipOnInk else colors.foreground)
+                        if (c.detail != null) Text(c.detail, Modifier.padding(top = 2.dp), fontSize = 13.sp, color = if (on) colors.chipOnInk.copy(alpha = 0.8f) else colors.muted)
+                    }
+                    Box(
+                        Modifier.size(24.dp).clip(CircleShape).background(if (on) colors.accentFill else colors.field),
+                        contentAlignment = Alignment.Center,
+                    ) { if (on) Icon(Ico.Tick, null, Modifier.size(15.dp), tint = androidx.compose.ui.graphics.Color.White) }
+                }
+            }
+        }
+    }
+}

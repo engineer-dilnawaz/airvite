@@ -151,14 +151,11 @@ fun AppearancePage(node: Node) {
         }
     }
 
-    CardSection("Text size", "For messages in every chat.") {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("A", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = colors.muted)
-            Segmented(listOf("small" to "Small", "medium" to "Medium", "large" to "Large"), look.textSize, Modifier.weight(1f).padding(horizontal = 12.dp)) { id ->
-                node.save { store.setSetting("text_size", id) }
-            }
-            Text("A", fontSize = 20.sp, fontWeight = FontWeight.SemiBold, color = colors.muted)
-        }
+    Card {
+        ChoiceRow(
+            Ico.Edit, Color(0xFF7C3AED), "Text size", "For messages in every chat.",
+            listOf(Choice("small", "Small", "Fits more on screen"), Choice("medium", "Medium", "The usual size"), Choice("large", "Large", "Easier to read")), look.textSize,
+        ) { id -> node.save { store.setSetting("text_size", id) } }
     }
 
     CardSection("Chat wallpaper", "Behind the messages in every chat.") {
@@ -232,6 +229,13 @@ private fun ThemePreview(id: String, modifier: Modifier) {
     }
 }
 
+/** A few words on copying files up to this size. */
+private fun copyDetail(mb: Int) = when (mb) {
+    COPY_UP_TO_CHOICES_MB.first() -> "Streams more, keeps less on theirs"
+    COPY_UP_TO_CHOICES_MB.last() -> "Copies nearly everything"
+    else -> "A balance of both"
+}
+
 /** How chats behave: typing, files and pairing. How they look lives in Appearance. */
 @Composable
 fun ChatsSettingsPage(node: Node) {
@@ -242,47 +246,51 @@ fun ChatsSettingsPage(node: Node) {
         if (live) "See messages as they're typed." else "Others only see that you're typing.",
     ) { on -> node.save { setSwitch("live_typing", on) } }
 
-    // Copy or stream: files up to this are copied to the other phone; bigger ones stream from this one.
-    val copyUpTo = query(node, "$DEFAULT_COPY_UP_TO_MB") { node.store.setting(COPY_UP_TO_SETTING) ?: "$DEFAULT_COPY_UP_TO_MB" }
-    CardSection(
-        "Copy files up to",
-        "Bigger ones stream from this phone.",
-    ) {
-        Segmented(COPY_UP_TO_CHOICES_MB.map { "$it" to "$it MB" }, copyUpTo, Modifier.fillMaxWidth()) { mb -> node.save { store.setSetting(COPY_UP_TO_SETTING, mb) } }
-    }
-
-    // Previews of photos and videos not here yet: as wide as the screen, or smaller to save space.
-    val previewSize = query(node, "sharp") { node.store.setting(PREVIEW_SIZE_SETTING) ?: "sharp" }
-    CardSection(
-        "Streamed photo previews",
-        "Sharp fills the screen. Smaller saves space.",
-    ) {
-        Segmented(listOf("small" to "Small", "medium" to "Medium", "sharp" to "Sharp"), previewSize, Modifier.fillMaxWidth()) { size ->
-            if (size != previewSize) node.save {
+    GroupLabel("Files")
+    Card {
+        // Copy or stream: files up to this are copied to the other phone; bigger ones stream from this one.
+        val copyUpTo = query(node, "$DEFAULT_COPY_UP_TO_MB") { node.store.setting(COPY_UP_TO_SETTING) ?: "$DEFAULT_COPY_UP_TO_MB" }
+        ChoiceRow(
+            Ico.Stream, Color(0xFF2563EB), "Copy files up to", "Bigger ones stream.",
+            COPY_UP_TO_CHOICES_MB.map { Choice("$it", "$it MB", copyDetail(it)) }, copyUpTo,
+        ) { mb -> node.save { store.setSetting(COPY_UP_TO_SETTING, mb) } }
+        InfoDivider()
+        // Previews of photos and videos not here yet: as wide as the screen, or smaller to save space.
+        val previewSize = query(node, "sharp") { node.store.setting(PREVIEW_SIZE_SETTING) ?: "sharp" }
+        ChoiceRow(
+            Ico.Gallery, Color(0xFF7C3AED), "Streamed previews", "Of photos not here yet.",
+            listOf(Choice("small", "Small", "Least space"), Choice("medium", "Medium", "Clear in a chat"), Choice("sharp", "Sharp", "Fills the screen")), previewSize,
+        ) { size ->
+            node.save {
                 if (size == "sharp") store.clearSetting(PREVIEW_SIZE_SETTING) else store.setSetting(PREVIEW_SIZE_SETTING, size)
                 previews.clear()
             }
         }
-    }
-
-    // Auto-clean: how long this phone keeps the Wi-Fi Lounge's messages and files.
-    val clean = query(node, "0") { node.store.setting("lounge_clean") ?: "0" }
-    CardSection("Clean up the Wi-Fi Lounge", "From this phone only. Others keep theirs.") {
-        Segmented(listOf("0" to "Never", "1" to "1 day", "7" to "7 days", "30" to "30 days"), clean, Modifier.fillMaxWidth()) { days ->
+        InfoDivider()
+        // Auto-clean for chats: files older than this go from this phone; the messages stay and say so.
+        val files = query(node, "0") { node.store.setting("files_clean") ?: "0" }
+        ChoiceRow(
+            Ico.Trash, Color(0xFFEA580C), "Remove old files", "The messages stay.",
+            listOf(Choice("0", "Never"), Choice("30", "30 days"), Choice("90", "90 days"), Choice("180", "180 days")), files,
+        ) { days ->
             node.save {
-                store.setSetting("lounge_clean", days)
-                days.toInt().takeIf { it > 0 }?.let { lounge.clean(System.currentTimeMillis() - it * 86_400_000L) }
+                store.setSetting("files_clean", days)
+                days.toInt().takeIf { it > 0 }?.let { store.removeFiles(store.storedOlderThan(it)) }
             }
         }
     }
 
-    // Auto-clean for chats: files older than this go from this phone; the messages stay and say so.
-    val files = query(node, "0") { node.store.setting("files_clean") ?: "0" }
-    CardSection("Remove old files", "Messages stay. Laptops keep their copies.") {
-        Segmented(listOf("0" to "Never", "30" to "30 days", "90" to "90 days", "180" to "180 days"), files, Modifier.fillMaxWidth()) { days ->
+    GroupLabel("Wi-Fi Lounge")
+    Card {
+        // Auto-clean: how long this phone keeps the Wi-Fi Lounge's messages and files.
+        val clean = query(node, "0") { node.store.setting("lounge_clean") ?: "0" }
+        ChoiceRow(
+            Ico.Wifi, Color(0xFF0891B2), "Clean up", "Only on this phone.",
+            listOf(Choice("0", "Never"), Choice("1", "1 day"), Choice("7", "7 days"), Choice("30", "30 days")), clean,
+        ) { days ->
             node.save {
-                store.setSetting("files_clean", days)
-                days.toInt().takeIf { it > 0 }?.let { store.removeFiles(store.storedOlderThan(it)) }
+                store.setSetting("lounge_clean", days)
+                days.toInt().takeIf { it > 0 }?.let { lounge.clean(System.currentTimeMillis() - it * 86_400_000L) }
             }
         }
     }

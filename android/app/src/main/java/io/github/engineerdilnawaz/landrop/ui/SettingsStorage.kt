@@ -210,22 +210,11 @@ fun StoragePage(node: Node, go: Go) {
     val cap = query(node, storageCap(null)) { node.store.storageCap() }
     val kept = query(node, emptyList<KeptFile>()) { node.store.keptFromOthers() }
     val keptSize = kept.sumOf { it.size }
-    CardSection(
-        "Keep at most",
-        "Photos, videos and zip files others send you. Past this, the oldest go from this phone first; their messages stay and say so. Pinned ones stay.",
-    ) {
-        Text(
-            "${bytes(keptSize)}${cap?.let { " of ${storageCapLabel(it)}" }.orEmpty()} kept from others",
-            fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = colors.foreground,
-        )
-        if (cap != null) {
-            Spacer(Modifier.height(8.dp))
-            Box(Modifier.fillMaxWidth().height(6.dp).clip(Pill).background(colors.field)) {
-                if (keptSize > 0) Box(Modifier.fillMaxWidth((keptSize.toFloat() / cap).coerceIn(0.02f, 1f)).fillMaxHeight().clip(Pill).background(colors.accentFill))
-            }
-        }
-        Spacer(Modifier.height(14.dp))
-        Segmented(STORAGE_CAPS.map { storageCapSetting(it) to storageCapLabel(it) }, storageCapSetting(cap), Modifier.fillMaxWidth()) { picked ->
+    Card {
+        ChoiceRow(
+            Ico.Storage, Color(0xFF0891B2), "Keep at most", "${bytes(keptSize)} kept from others",
+            STORAGE_CAPS.map { Choice(storageCapSetting(it), storageCapLabel(it)) }, storageCapSetting(cap),
+        ) { picked ->
             val next = storageCap(picked)
             val going = (fitUnderCap(kept, 0, next) as? Fit.Remove)?.ids.orEmpty().toSet()
             if (going.isEmpty()) node.save { store.setSetting(STORAGE_CAP_SETTING, picked) }
@@ -247,6 +236,10 @@ fun StoragePage(node: Node, go: Go) {
                     freed(removed)
                 }
             }
+        }
+        // How full it is: a thin bar under the row.
+        if (cap != null) Box(Modifier.padding(start = 72.dp, end = 18.dp, bottom = 16.dp).fillMaxWidth().height(6.dp).clip(Pill).background(colors.field)) {
+            if (keptSize > 0) Box(Modifier.fillMaxWidth((keptSize.toFloat() / cap).coerceIn(0.02f, 1f)).fillMaxHeight().clip(Pill).background(colors.accentFill))
         }
     }
 
