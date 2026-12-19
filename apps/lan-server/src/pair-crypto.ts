@@ -387,3 +387,111 @@ export function openStream(key: Buffer, label: string, size: number): Transform 
     },
   });
 }
+// ---------- Streams: any run of a file's pieces, sealed as asked, so a video plays and jumps from its sender ----------
+
+/** The bytes in each piece of a streamed file: a range is asked for in whole pieces (the Android app's STREAM_PIECE). */
+export const STREAM_PIECE = PIECE;
+
+/** How many pieces a file of `size` bytes has. */
+export const pieceCount = (size: number): number => pieces(size);
+
+const pieceLength = (size: number, i: number) => (i === pieces(size) - 1 ? size - i * PIECE : PIECE);
+
+/** Whether [from, to] are pieces of a file of `size` bytes. */
+export const validPieces = (size: number, from: number, to: number): boolean =>
+  Number.isSafeInteger(from) && Number.isSafeInteger(to) && from >= 0 && to >= from && to < pieces(size);
+
+/** How many bytes pieces [from, to] of a file of `size` bytes are once sealed. */
+export const sealedPiecesSize = (size: number, from: number, to: number): number => {
+  let n = 8;
+  for (let i = from; i <= to; i++) n += pieceLength(size, i) + TAG;
+  return n;
+};
+
+/**
+ * Seals pieces [from, to] of a file of `size` bytes, whose plain bytes (from piece `from` on) are written to it, as the
+ * Android app's PairCrypto.sealPieces does: a fresh random 8-byte start, then each piece with the IV start‖its number
+ * and the label "<label>:<number>:<1 if the file's last, else 0>". Its number and the file's end are in what's
+ * checked, so no piece can be moved, swapped for another file's or the stream cut short unnoticed. Sealing [0, last]
+ * makes exactly what sealStream makes.
+ */
+export function sealPieces(key: Buffer, label: string, size: number, from: number, to: number): Transform {
+  if (!validPieces(size, from, to)) throw new Error("No such pieces");
+  const start = randomBytes(8);
+  const count = pieces(size);
+  let pending = Buffer.alloc(0);
+  let i = from;
+  const piece = (plain: Buffer) => {
+    const cipher = createCipheriv("aes-256-gcm", key, pieceIv(start, i)).setAAD(pieceLabel(label, i, i === count - 1));
+    i++;
+    return Buffer.concat([cipher.update(plain), cipher.final(), cipher.getAuthTag()]);
+  };
+  return new Transform({
+    construct(callback) {
+      this.push(start);
+      callback();
+    },
+    transform(chunk: Buffer, _encoding, callback) {
+      pending = Buffer.concat([pending, chunk]);
+      while (i <= to && pending.length >= pieceLength(size, i)) {
+        const length = pieceLength(size, i);
+        this.push(piece(pending.subarray(0, length)));
+        pending = pending.subarray(length);
+      }
+      if (i > to && pending.length) return callback(new Error("More bytes than the pieces have"));
+      callback();
+    },
+    flush(callback) {
+      // An empty file's only piece has nothing to wait for.
+      if (i === to && pieceLength(size, i) === 0) this.push(piece(Buffer.alloc(0)));
+      callback(i > to ? null : new Error("Shorter than it was"));
+    },
+  });
+}
+
+/**
+ * Opens what sealPieces (here or on a phone) made for pieces [from, to] of a file of `size` bytes, passing on each
+ * piece's plain bytes once it's checked; errors if anything is missing, extra or changed.
+ */
+export function openPieces(key: Buffer, label: string, size: number, from: number, to: number): Transform {
+  if (!validPieces(size, from, to)) throw new Error("No such pieces");
+  const count = pieces(size);
+  let start: Buffer | undefined;
+  let pending = Buffer.alloc(0);
+  let i = from;
+  const open = (push: (b: Buffer) => void) => {
+    if (!start) {
+      if (pending.length < 8) return;
+      start = pending.subarray(0, 8);
+      pending = pending.subarray(8);
+    }
+    while (i <= to && pending.length >= pieceLength(size, i) + TAG) {
+      const bytes = pending.subarray(0, pieceLength(size, i) + TAG);
+      pending = pending.subarray(bytes.length);
+      const decipher = createDecipheriv("aes-256-gcm", key, pieceIv(start, i)).setAAD(pieceLabel(label, i, i === count - 1));
+      decipher.setAuthTag(bytes.subarray(bytes.length - TAG));
+      push(Buffer.concat([decipher.update(bytes.subarray(0, bytes.length - TAG)), decipher.final()]));
+      i++;
+    }
+    if (i > to && pending.length) throw new Error("More bytes than the pieces have");
+  };
+  return new Transform({
+    transform(chunk: Buffer, _encoding, callback) {
+      pending = Buffer.concat([pending, chunk]);
+      try {
+        open((b) => this.push(b));
+        callback();
+      } catch (err) {
+        callback(err as Error);
+      }
+    },
+    flush(callback) {
+      try {
+        open((b) => this.push(b));
+      } catch (err) {
+        return callback(err as Error);
+      }
+      callback(i > to && !pending.length ? null : new Error("The pieces were cut short"));
+    },
+  });
+}

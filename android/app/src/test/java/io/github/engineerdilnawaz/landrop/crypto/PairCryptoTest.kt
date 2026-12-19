@@ -130,4 +130,26 @@ class PairCryptoTest {
             assertEquals(b.id, loungeSigner(mine))
         }
     }
+
+    /** Streams: pieces the laptops sealed open here, and the pieces this app sealed (the laptops' tests open them) still do. */
+    @Test
+    fun streamPiecesMatchTheLaptops() {
+        val sv = Json.parseToJsonElement(File("../../packages/protocol/fixtures/stream-vectors.json").readText()).jsonObject
+        val size = sv["size"]!!.jsonPrimitive.long
+        val label = "landrop-stream:${sv["messageId"]!!.jsonPrimitive.content}"
+        val plain = ByteArray(size.toInt()) { (it % 251).toByte() }
+        fun pieces(from: Long, to: Long) = plain.copyOfRange((from * C.STREAM_PIECE).toInt(), minOf(size, (to + 1) * C.STREAM_PIECE).toInt())
+        fun open(key: ByteArray, bytes: ByteArray, from: Long, to: Long) =
+            java.io.ByteArrayOutputStream().also { out -> C.openPieces(key, label, size, from, to, bytes.inputStream()) { _, p -> out.write(p) } }.toByteArray()
+
+        val from = sv["from"]!!.jsonPrimitive.long
+        val to = sv["to"]!!.jsonPrimitive.long
+        val byLaptop = C.unb64(sv["sealedPiecesByA"]!!.jsonPrimitive.content)
+        assertEquals(C.sealedPiecesSize(size, from, to), byLaptop.size.toLong())
+        assertTrue(pieces(from, to).contentEquals(open(C.sharedKey(b, a.publicKey), byLaptop, from, to)))
+        assertTrue(runCatching { open(C.sharedKey(b, a.publicKey), byLaptop, from - 1, to - 1) }.isFailure)
+
+        val byPhone = C.unb64(sv["sealedPiecesByB"]!!.jsonPrimitive.content)
+        assertTrue(pieces(0, 2).contentEquals(open(C.sharedKey(a, b.publicKey), byPhone, 0, 2)))
+    }
 }
