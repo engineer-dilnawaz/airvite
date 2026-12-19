@@ -121,7 +121,7 @@ export function TrashView({
     const kind = a && isAvailable(a) && !a.folder ? previewKind(a) : undefined;
     if (kind !== "image" && kind !== "video") return [];
     const sender = m.senderId === selfId ? "You" : nameOf(m.senderId, m.senderName);
-    return [{ id: m.id, name: a!.name, kind, src: urls(m.id).preview, title: `${sender} · ${formatDay(m.createdAt)} at ${formatTime(m.createdAt)}` }];
+    return [{ id: m.id, name: a!.name, kind, src: urls(m.id).preview, title: sender, when: `${formatDay(m.createdAt)}, ${formatTime(m.createdAt)}` }];
   });
 
   const avatar = (m: Message, own: boolean, startsRun: boolean) => {

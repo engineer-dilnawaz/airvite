@@ -29,8 +29,10 @@ export interface MediaItem {
   download?: string;
   /** Saved some other way than from `download`: someone's Lounge file, fetched to this computer first. */
   save?: () => void;
-  /** The header line: who sent it and when, or where it is in a folder. */
+  /** The header line: who sent it, or where it is in a folder. */
   title: string;
+  /** Under it, when it was sent ("Today, 7:36 PM"), in place of the file name: often a number that says nothing. */
+  when?: string;
   /** Streamed from its sender's device rather than uploaded: the header marks it. */
   live?: { own: boolean; senderName: string };
 }
@@ -230,7 +232,7 @@ export function MediaViewer({
           <p className="truncate text-[16px]">{current.title}</p>
           <p className="truncate text-[13px] text-[#8696a0]">
             {items.length > 1 && `${index + 1} of ${items.length} · `}
-            {a.name}
+            {current.when ?? a.name}
           </p>
         </div>
         {current.live && <StreamInfo key={current.id} name={a.name} own={current.live.own} senderName={current.live.senderName} look="header" />}
