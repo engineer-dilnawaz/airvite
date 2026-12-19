@@ -1,0 +1,453 @@
+--- previous run ---
+--------- beginning of main
+12-19 16:30:28.797 23033 23033 I Zygote  : Process 23033 created for io.github.engineerdilnawaz.landrop
+12-19 16:30:28.797 23033 23033 I ilnawaz.landrop: Late-enabling -Xcheck:jni
+12-19 16:30:28.806 23033 23033 I ilnawaz.landrop: Using generational CollectorTypeCMC GC.
+12-19 16:30:28.810 23033 23033 D nativeloader: Load libframework-connectivity-tiramisu-jni.so using APEX ns com_android_tethering for caller /apex/com.android.tethering/javalib/framework-connectivity-t.jar: ok
+12-19 16:30:28.824 23033 23033 D ApplicationLoaders: Returning zygote-cached class loader: /system_ext/framework/androidx.window.extensions.jar
+12-19 16:30:28.825 23033 23033 D ApplicationLoaders: Returning zygote-cached class loader: /system_ext/framework/androidx.window.sidecar.jar
+12-19 16:30:28.990 23033 23033 D nativeloader: Configuring clns-9 for other apk /data/app/~~1lxATo8Cf_FGi3f-sXHN1w==/io.github.engineerdilnawaz.landrop-Z5XRA_QCqlWLlHpqEoarnA==/base.apk. target_sdk_version=36, uses_libraries=, library_path=/data/app/~~1lxATo8Cf_FGi3f-sXHN1w==/io.github.engineerdilnawaz.landrop-Z5XRA_QCqlWLlHpqEoarnA==/lib/arm64:/data/app/~~1lxATo8Cf_FGi3f-sXHN1w==/io.github.engineerdilnawaz.landrop-Z5XRA_QCqlWLlHpqEoarnA==/base.apk!/lib/arm64-v8a, permitted_path=/data:/mnt/expand:/data/user/0/io.github.engineerdilnawaz.landrop
+12-19 16:30:28.995 23033 23033 V GraphicsEnvironment: Currently set values for:
+12-19 16:30:28.995 23033 23033 V GraphicsEnvironment:   angle_gl_driver_selection_pkgs=[]
+12-19 16:30:28.995 23033 23033 V GraphicsEnvironment:   angle_gl_driver_selection_values=[]
+12-19 16:30:28.995 23033 23033 V GraphicsEnvironment: io.github.engineerdilnawaz.landrop is not listed in per-application setting
+12-19 16:30:28.995 23033 23033 V GraphicsEnvironment: No special selections for ANGLE, returning default driver choice
+12-19 16:30:28.996 23033 23033 V GraphicsEnvironment: Neither updatable production driver nor prerelease driver is supported.
+12-19 16:30:29.020 23033 23033 D WM-WrkMgrInitializer: Initializing WorkManager with default configuration.
+12-19 16:30:29.047 23033 23033 D WM-PackageManagerHelper: Skipping component enablement for androidx.work.impl.background.systemjob.SystemJobService
+12-19 16:30:29.047 23033 23033 D WM-Schedulers: Created SystemJobScheduler and enabled SystemJobService
+12-19 16:30:29.048 23033 23048 D WM-ForceStopRunnable: The default process name was not specified.
+12-19 16:30:29.048 23033 23048 D WM-ForceStopRunnable: Performing cleanup operations.
+12-19 16:30:29.085 23033 23051 D WM-PackageManagerHelper: Skipping component enablement for androidx.work.impl.background.systemalarm.RescheduleReceiver
+12-19 16:30:29.109 23033 23033 I LANDropDev: Developer mode on: 0.0.0 on Google sdk_gphone64_arm64, Android 17
+12-19 16:30:29.110 23033 23050 I LANDropDev: network 101 available
+12-19 16:30:29.110 23033 23050 I LANDropDev: network 101 is wifi, internet true
+12-19 16:30:29.110 23033 23050 I LANDropDev: network 101 wlan0: fe80::33c7:fe9a:8845:b941/64, 10.0.2.16/24, fec0::e329:dc50:924d:7058/64, fec0::c405:2e59:d1af:92b3/64
+--------- beginning of system
+12-19 16:30:29.120 23033 23064 I DisplayManager: Choreographer implicitly registered for the refresh rate.
+12-19 16:30:29.132 23033 23063 W System.err: SLF4J(W): No SLF4J providers were found.
+12-19 16:30:29.132 23033 23063 W System.err: SLF4J(W): Defaulting to no-operation (NOP) logger implementation
+12-19 16:30:29.132 23033 23063 W System.err: SLF4J(W): See https://www.slf4j.org/codes.html#noProviders for further details.
+12-19 16:30:29.145 23033 23033 D CompatChangeReporter: Compat change id reported: 377864165; UID 10232; state: ENABLED
+12-19 16:30:29.151 23033 23064 I GFXSTREAM: [eglDisplay.cpp(297)] Opening libGLESv1_CM_emulation.so
+12-19 16:30:29.151 23033 23064 I GFXSTREAM: [eglDisplay.cpp(297)] Opening libGLESv2_emulation.so
+12-19 16:30:29.152 23033 23064 W libc    : Access denied finding property "vendor.mesa.virtgpu.kumquat"
+12-19 16:30:29.155 23033 23064 W HWUI    : Failed to choose config with EGL_SWAP_BEHAVIOR_PRESERVED, retrying without...
+12-19 16:30:29.156 23033 23064 W HWUI    : Failed to initialize 101010-2 format, error = EGL_SUCCESS
+12-19 16:30:29.162 23033 23033 W Notification: Bubbles work best with icons of TYPE_URI or TYPE_URI_ADAPTIVE_BITMAP. In the future, using an icon of this type will be required.
+12-19 16:30:29.177 23033 23033 W HWUI    : Unknown dataspace 0
+12-19 16:30:29.180 23033 23069 W libc    : Access denied finding property "vendor.mesa.virtgpu.kumquat"
+12-19 16:30:29.204 23033 23057 I LANDropDev: network Local wlan0:10.0.2.16/24 · dummy0= eth0=10.0.2.15 wlan0=10.0.2.16 · picked 10.0.2.16
+12-19 16:30:29.218 23033 23057 I LANDropDev: network Local wlan0:10.0.2.16/24 · dummy0= eth0=10.0.2.15 wlan0=10.0.2.16 · picked 10.0.2.16
+12-19 16:30:29.221 23033 23057 I LANDropDev: network Local wlan0:10.0.2.16/24 · dummy0= eth0=10.0.2.15 wlan0=10.0.2.16 · picked 10.0.2.16
+12-19 16:30:29.285 23033 23053 D BluetoothGattServer: registerCallback()
+12-19 16:30:29.286 23033 23044 D BluetoothGattServer: onServerRegistered(0)
+12-19 16:30:29.287 23033 23053 D BluetoothGattServer: addService(): service=8f3a6c10-5b2e-4d7a-9c41-6e2f0b7d1a30
+12-19 16:30:29.289 23033 23053 D BluetoothAdapter: isLeEnabled(): ON
+12-19 16:30:29.289 23033 23053 D BluetoothLeAdvertiser: TxPower == ADVERTISE_TX_POWER_MEDIUM
+12-19 16:30:29.289 23033 23053 D BluetoothAdapter: isLeEnabled(): ON
+12-19 16:30:29.290 23033 23044 D BluetoothGattServer: onServiceAdded(): status=0, handle=165, UUID=8f3a6c10-5b2e-4d7a-9c41-6e2f0b7d1a30
+12-19 16:30:29.292 23033 23053 D CompatChangeReporter: Compat change id reported: 386727721; UID 10232; state: ENABLED
+12-19 16:30:29.295 23033 23053 D BluetoothAdapter: isLeEnabled(): ON
+12-19 16:30:29.297 23033 23044 D BluetoothLeScanner: onScannerRegistered(status=0, scannerId=2): mScannerId=0
+12-19 16:30:29.483 23033 23033 D VRI[MainActivity]: WindowInsets changed: 1080x2424 statusBars:[0,142,0,0] navigationBars:[0,0,0,63] mandatorySystemGestures:[0,174,0,84] 
+12-19 16:30:29.530 23033 23033 I LANDropDev: screen home
+12-19 16:30:29.536 23033 23033 W WindowOnBackDispatcher: OnBackInvokedCallback is not enabled for the application.
+12-19 16:30:29.536 23033 23033 W WindowOnBackDispatcher: Set 'android:enableOnBackInvokedCallback="true"' in the application manifest.
+12-19 16:30:29.539 23033 23033 D WindowOnBackDispatcher: setTopOnBackInvokedCallback (unwrapped): android.view.ViewRootImpl$$ExternalSyntheticLambda14@a96a430
+12-19 16:30:29.550 23033 23033 I HWUI    : Using FreeType backend (prop=Auto)
+12-19 16:30:29.576 23033 23033 I Surface : Creating surface for consumer unnamed-23033-0 with slotExpansion=1 for 64 slots
+12-19 16:30:29.576 23033 23033 I Surface : Creating surface for consumer VRI[MainActivity]#0(BLAST Consumer)0 with slotExpansion=1 for 64 slots
+12-19 16:30:29.691 23033 23033 I ilnawaz.landrop: hiddenapi: Accessing hidden method Landroid/os/SystemProperties;->addChangeCallback(Ljava/lang/Runnable;)V (runtime_flags=0, domain=platform, api=unsupported) from Landroidx/compose/ui/platform/AndroidComposeView$Companion; (domain=app, TargetSdkVersion=36) using reflection: allowed
+12-19 16:30:29.693 23033 23033 I LANDropDev: tab Chats
+12-19 16:30:29.792 23033 23038 I ilnawaz.landrop: Compiler allocated 5303KB to compile void android.view.ViewRootImpl.performTraversals(long)
+12-19 16:30:29.839 23033 23098 I LANDropDev: network Local wlan0:10.0.2.16/24 · dummy0= eth0=10.0.2.15 wlan0=10.0.2.16 · picked 10.0.2.16
+12-19 16:30:31.944 23033 23033 D VRI[MainActivity]: visibilityChanged oldVisibility=true newVisibility=false
+12-19 16:30:32.736 23033 23059 I LANDropDev: network Local wlan0:10.0.2.16/24 · dummy0= eth0=10.0.2.15 wlan0=10.0.2.16 · picked 10.0.2.16
+12-19 16:30:34.228 23033 23155 D ProfileInstaller: Installing profile for io.github.engineerdilnawaz.landrop
+12-19 16:30:38.748 23033 23093 I LANDropDev: network Local wlan0:10.0.2.16/24 · dummy0= eth0=10.0.2.15 wlan0=10.0.2.16 · picked 10.0.2.16
+12-19 16:30:44.752 23033 23093 I LANDropDev: network Local wlan0:10.0.2.16/24 · dummy0= eth0=10.0.2.15 wlan0=10.0.2.16 · picked 10.0.2.16
+12-19 16:30:51.103 23033 23033 D ViewRootImpl: Skipping stats log for color mode
+12-19 16:30:51.103 23033 23033 W WindowOnBackDispatcher: OnBackInvokedCallback is not enabled for the application.
+12-19 16:30:51.103 23033 23033 W WindowOnBackDispatcher: Set 'android:enableOnBackInvokedCallback="true"' in the application manifest.
+12-19 16:30:51.117 23033 23033 I Surface : Creating surface for consumer unnamed-23033-1 with slotExpansion=1 for 64 slots
+12-19 16:30:51.118 23033 23033 I Surface : Creating surface for consumer VRI[MainActivity]#1(BLAST Consumer)1 with slotExpansion=1 for 64 slots
+12-19 16:30:51.190 23033 23033 D InsetsController: hide(ime())
+12-19 16:30:51.190 23033 23033 I ImeTracker: io.github.engineerdilnawaz.landrop:72e73f2e: onCancelled at PHASE_CLIENT_ALREADY_HIDDEN
+12-19 16:30:53.176 23033 23033 D VRI[MainActivity]: visibilityChanged oldVisibility=true newVisibility=false
+12-19 16:31:17.662 23033 23033 D VRI[FloatingActivity]: WindowInsets changed: 996x1680 
+12-19 16:31:17.674 23033 23033 I LANDropDev: screen home
+12-19 16:31:17.676 23033 23033 W WindowOnBackDispatcher: OnBackInvokedCallback is not enabled for the application.
+12-19 16:31:17.676 23033 23033 W WindowOnBackDispatcher: Set 'android:enableOnBackInvokedCallback="true"' in the application manifest.
+12-19 16:31:17.677 23033 23033 D WindowOnBackDispatcher: setTopOnBackInvokedCallback (unwrapped): android.view.ViewRootImpl$$ExternalSyntheticLambda14@92a8069
+12-19 16:31:17.687 23033 23033 I Surface : Creating surface for consumer unnamed-23033-2 with slotExpansion=1 for 64 slots
+12-19 16:31:17.688 23033 23033 I Surface : Creating surface for consumer VRI[FloatingActivity]#2(BLAST Consumer)2 with slotExpansion=1 for 64 slots
+12-19 16:31:17.710 23033 23033 I LANDropDev: tab Chats
+12-19 16:31:17.780 23033 23038 I ilnawaz.landrop: Compiler allocated 6799KB to compile void io.github.engineerdilnawaz.landrop.ui.ChatsScreenKt.ChatListRow(io.github.engineerdilnawaz.landrop.core.Node, io.github.engineerdilnawaz.landrop.ui.ChatRow, boolean, boolean, java.lang.String, boolean, boolean, kotlin.jvm.functions.Function0, kotlin.jvm.functions.Function0, androidx.compose.runtime.Composer, int)
+12-19 16:31:17.873 23033 23033 D InsetsController: hide(ime())
+12-19 16:31:17.873 23033 23033 I ImeTracker: io.github.engineerdilnawaz.landrop:107a8945: onCancelled at PHASE_CLIENT_ALREADY_HIDDEN
+12-19 16:31:32.875 23033 23059 I LANDropDev: network Local wlan0:10.0.2.16/24 · dummy0= eth0=10.0.2.15 wlan0=10.0.2.16 · picked 10.0.2.16
+12-19 16:31:35.882 23033 23059 I LANDropDev: network Local wlan0:10.0.2.16/24 · dummy0= eth0=10.0.2.15 wlan0=10.0.2.16 · picked 10.0.2.16
+12-19 16:31:38.888 23033 23079 I LANDropDev: network Local wlan0:10.0.2.16/24 · dummy0= eth0=10.0.2.15 wlan0=10.0.2.16 · picked 10.0.2.16
+12-19 16:31:39.358 23033 23033 I LANDropDev: screen chat/{chatId} pair:5eede1fb39877eec15a0310cf68453fc
+12-19 16:31:39.424 23033 23033 W WindowOnBackDispatcher: OnBackInvokedCallback is not enabled for the application.
+12-19 16:31:39.424 23033 23033 W WindowOnBackDispatcher: Set 'android:enableOnBackInvokedCallback="true"' in the application manifest.
+12-19 16:32:05.060 23033 23053 D ExifInterface: No image meets the size requirements of a thumbnail image.
+12-19 16:32:05.087 23033 23038 I ilnawaz.landrop: Method exceeds compiler instruction limit: 22764 in void io.github.engineerdilnawaz.landrop.ui.ChatScreenKt.ChatScreen(io.github.engineerdilnawaz.landrop.LanDropApp, java.lang.String, io.github.engineerdilnawaz.landrop.ui.Go, androidx.compose.runtime.Composer, int)
+12-19 16:32:05.185 23033 23038 I ilnawaz.landrop: Method exceeds compiler instruction limit: 22764 in void io.github.engineerdilnawaz.landrop.ui.ChatScreenKt.ChatScreen(io.github.engineerdilnawaz.landrop.LanDropApp, java.lang.String, io.github.engineerdilnawaz.landrop.ui.Go, androidx.compose.runtime.Composer, int)
+12-19 16:32:05.331 23033 23038 I ilnawaz.landrop: Compiler allocated 12MB to compile kotlin.Unit io.github.engineerdilnawaz.landrop.ui.ChatBubbleKt.ChatBubble$lambda$23$1$3$0(boolean, kotlin.jvm.functions.Function2, androidx.compose.animation.core.Animatable, float, boolean, boolean, io.github.engineerdilnawaz.landrop.ui.Attach, io.github.engineerdilnawaz.landrop.ui.Snippet, io.github.engineerdilnawaz.landrop.ui.Squircle, int, boolean, boolean, boolean, kotlin.jvm.functions.Function0, boolean, kotlin.jvm.functions.Function0, java.lang.String, kotlin.jvm.functions.Function0, kotlin.jvm.functions.Function0, kotlin.jvm.functions.Function0, androidx.compose.runtime.MutableState, android.content.Context, io.github.engineerdilnawaz.landrop.ui.Toaster, boolean, java.lang.String, io.github.engineerdilnawaz.landrop.core.Message, java.lang.String, java.lang.Boolean, long, kotlin.jvm.functions.Function1, long, boolean, boolean, kotlin.Pair, kotlin.jvm.functions.Function1, kotlin.jvm.functions.Function1, kotlin.jvm.functions.Function0, kotlin.jvm.functions.Function1, boolean, kotlin.jvm.functions.Function1, kotlin.jvm.functions.Function0, long, java.lang.String, androidx.compose.runtime.MutableState, androidx.compose.foundation.layout.BoxWithConstraintsScope, androidx.compose.runtime.Composer, int)
+12-19 16:32:05.352 23033 23038 I ilnawaz.landrop: Method exceeds compiler instruction limit: 22764 in void io.github.engineerdilnawaz.landrop.ui.ChatScreenKt.ChatScreen(io.github.engineerdilnawaz.landrop.LanDropApp, java.lang.String, io.github.engineerdilnawaz.landrop.ui.Go, androidx.compose.runtime.Composer, int)
+12-19 16:32:05.403 23033 23250 W libc    : Access denied finding property "vendor.mesa.virtgpu.kumquat"
+12-19 16:32:05.404 23033 23250 W HWUI    : Failed to choose config with EGL_SWAP_BEHAVIOR_PRESERVED, retrying without...
+12-19 16:32:05.404 23033 23250 W HWUI    : Failed to initialize 101010-2 format, error = EGL_SUCCESS
+12-19 16:32:05.406 23033 23248 W libc    : Access denied finding property "vendor.mesa.virtgpu.kumquat"
+12-19 16:32:07.150 23033 23033 D WindowOnBackDispatcher: setTopOnBackInvokedCallback (unwrapped): android.view.ViewRootImpl$$ExternalSyntheticLambda14@7935384
+12-19 16:32:07.155 23033 23033 I Surface : Creating surface for consumer unnamed-23033-3 with slotExpansion=1 for 64 slots
+12-19 16:32:07.155 23033 23033 I Surface : Creating surface for consumer VRI[FloatingActivity]#3(BLAST Consumer)3 with slotExpansion=1 for 64 slots
+12-19 16:32:07.172 23033 23033 D WindowOnBackDispatcher: setTopOnBackInvokedCallback (unwrapped): android.view.ViewRootImpl$$ExternalSyntheticLambda14@9651d70
+12-19 16:32:07.174 23033 23033 I Surface : Creating surface for consumer unnamed-23033-4 with slotExpansion=1 for 64 slots
+12-19 16:32:07.174 23033 23033 I Surface : Creating surface for consumer VRI[Pop-Up Window]#4(BLAST Consumer)4 with slotExpansion=1 for 64 slots
+12-19 16:32:07.224 23033 23033 D InsetsController: hide(ime())
+12-19 16:32:07.224 23033 23033 I ImeTracker: io.github.engineerdilnawaz.landrop:85a2d990: onCancelled at PHASE_CLIENT_ALREADY_HIDDEN
+12-19 16:32:07.252 23033 23033 W WindowOnBackDispatcher: OnBackInvokedCallback is not enabled for the application.
+12-19 16:32:07.252 23033 23033 W WindowOnBackDispatcher: Set 'android:enableOnBackInvokedCallback="true"' in the application manifest.
+12-19 16:32:08.943 23033 23072 I LANDropDev: network Local wlan0:10.0.2.16/24 · dummy0= eth0=10.0.2.15 wlan0=10.0.2.16 · picked 10.0.2.16
+12-19 16:32:10.475 23033 23033 D WindowOnBackDispatcher: setTopOnBackInvokedCallback (unwrapped): null
+12-19 16:32:10.541 23033 23033 D WindowOnBackDispatcher: setTopOnBackInvokedCallback (unwrapped): null
+12-19 16:32:10.564 23033 23222 D ExifInterface: No image meets the size requirements of a thumbnail image.
+12-19 16:32:10.567 23033 23038 I ilnawaz.landrop: Method exceeds compiler instruction limit: 22764 in void io.github.engineerdilnawaz.landrop.ui.ChatScreenKt.ChatScreen(io.github.engineerdilnawaz.landrop.LanDropApp, java.lang.String, io.github.engineerdilnawaz.landrop.ui.Go, androidx.compose.runtime.Composer, int)
+12-19 16:32:10.599 23033 23033 D InsetsController: hide(ime())
+12-19 16:32:10.599 23033 23033 I ImeTracker: io.github.engineerdilnawaz.landrop:4ce2781f: onCancelled at PHASE_CLIENT_ALREADY_HIDDEN
+12-19 16:32:12.604 23033 23033 D WindowOnBackDispatcher: setTopOnBackInvokedCallback (unwrapped): android.view.ViewRootImpl$$ExternalSyntheticLambda14@e63d1b3
+12-19 16:32:12.608 23033 23033 I Surface : Creating surface for consumer unnamed-23033-5 with slotExpansion=1 for 64 slots
+12-19 16:32:12.608 23033 23033 I Surface : Creating surface for consumer VRI[FloatingActivity]#5(BLAST Consumer)5 with slotExpansion=1 for 64 slots
+12-19 16:32:12.630 23033 23033 D WindowOnBackDispatcher: setTopOnBackInvokedCallback (unwrapped): android.view.ViewRootImpl$$ExternalSyntheticLambda14@e230269
+12-19 16:32:12.631 23033 23033 I Surface : Creating surface for consumer unnamed-23033-6 with slotExpansion=1 for 64 slots
+12-19 16:32:12.632 23033 23033 I Surface : Creating surface for consumer VRI[Pop-Up Window]#6(BLAST Consumer)6 with slotExpansion=1 for 64 slots
+12-19 16:32:12.687 23033 23033 D InsetsController: hide(ime())
+12-19 16:32:12.687 23033 23033 I ImeTracker: io.github.engineerdilnawaz.landrop:afae005c: onCancelled at PHASE_CLIENT_ALREADY_HIDDEN
+12-19 16:32:12.707 23033 23033 W WindowOnBackDispatcher: OnBackInvokedCallback is not enabled for the application.
+12-19 16:32:12.707 23033 23033 W WindowOnBackDispatcher: Set 'android:enableOnBackInvokedCallback="true"' in the application manifest.
+12-19 16:32:13.892 23033 23033 D WindowOnBackDispatcher: setTopOnBackInvokedCallback (unwrapped): null
+12-19 16:32:13.894 23033 23033 D WindowOnBackDispatcher: setTopOnBackInvokedCallback (unwrapped): null
+12-19 16:32:13.908 23033 23038 I ilnawaz.landrop: Method exceeds compiler instruction limit: 22764 in void io.github.engineerdilnawaz.landrop.ui.ChatScreenKt.ChatScreen(io.github.engineerdilnawaz.landrop.LanDropApp, java.lang.String, io.github.engineerdilnawaz.landrop.ui.Go, androidx.compose.runtime.Composer, int)
+12-19 16:32:13.920 23033 23033 D InsetsController: hide(ime())
+12-19 16:32:13.920 23033 23033 I ImeTracker: io.github.engineerdilnawaz.landrop:bbcbfc81: onCancelled at PHASE_CLIENT_ALREADY_HIDDEN
+12-19 16:32:20.394 23033 23039 W ilnawaz.landrop: Cleared Reference was only reachable from finalizer (only reported once)
+12-19 16:32:24.158 23033 23093 D ExifInterface: No image meets the size requirements of a thumbnail image.
+12-19 16:32:24.172 23033 23033 D InsetsController: hide(ime())
+12-19 16:32:24.172 23033 23033 I ImeTracker: io.github.engineerdilnawaz.landrop:363e6202: onCancelled at PHASE_CLIENT_ALREADY_HIDDEN
+12-19 16:32:24.529 23033 23038 I ilnawaz.landrop: Compiler allocated 8407KB to compile void io.github.engineerdilnawaz.landrop.ui.ChatScreenKt.Composer(io.github.engineerdilnawaz.landrop.ui.VoiceState, io.github.engineerdilnawaz.landrop.ui.VoiceDraft, kotlin.jvm.functions.Function1, java.lang.String, java.util.List, kotlin.jvm.functions.Function1, kotlin.jvm.functions.Function0, kotlin.jvm.functions.Function1, kotlin.jvm.functions.Function0, kotlin.Pair, java.lang.String, kotlin.jvm.functions.Function0, kotlin.jvm.functions.Function1, kotlin.jvm.functions.Function0, kotlin.jvm.functions.Function1, kotlin.jvm.functions.Function1, kotlin.jvm.functions.Function1, io.github.engineerdilnawaz.landrop.core.Message, boolean, java.lang.String, io.github.engineerdilnawaz.landrop.ui.Attach, kotlin.jvm.functions.Function0, kotlin.jvm.functions.Function0, kotlin.jvm.functions.Function0, androidx.compose.ui.focus.FocusRequester, kotlin.jvm.functions.Function0, androidx.compose.runtime.Composer, int, int, int, int)
+12-19 16:32:29.689 23033 23038 I ilnawaz.landrop: Method exceeds compiler instruction limit: 22764 in void io.github.engineerdilnawaz.landrop.ui.ChatScreenKt.ChatScreen(io.github.engineerdilnawaz.landrop.LanDropApp, java.lang.String, io.github.engineerdilnawaz.landrop.ui.Go, androidx.compose.runtime.Composer, int)
+12-19 16:32:32.711 23033 23033 D VRI[FloatingActivity]: visibilityChanged oldVisibility=true newVisibility=false
+12-19 16:33:12.101 23033 23243 I LANDropDev: network Local wlan0:10.0.2.16/24 · dummy0= eth0=10.0.2.15 wlan0=10.0.2.16 · picked 10.0.2.16
+12-19 16:33:15.838 23033 23033 D ViewRootImpl: Skipping stats log for color mode
+12-19 16:33:15.840 23033 23033 W WindowOnBackDispatcher: OnBackInvokedCallback is not enabled for the application.
+12-19 16:33:15.840 23033 23033 W WindowOnBackDispatcher: Set 'android:enableOnBackInvokedCallback="true"' in the application manifest.
+12-19 16:33:15.841 23033 23033 D VRI[FloatingActivity]: visibilityChanged oldVisibility=false newVisibility=true
+12-19 16:33:15.856 23033 23033 I Surface : Creating surface for consumer unnamed-23033-7 with slotExpansion=1 for 64 slots
+12-19 16:33:15.857 23033 23033 I Surface : Creating surface for consumer VRI[FloatingActivity]#7(BLAST Consumer)7 with slotExpansion=1 for 64 slots
+12-19 16:33:15.937 23033 23033 D InsetsController: hide(ime())
+12-19 16:33:15.937 23033 23033 I ImeTracker: io.github.engineerdilnawaz.landrop:9d012e5: onCancelled at PHASE_CLIENT_ALREADY_HIDDEN
+12-19 16:33:15.955 23033 23038 I ilnawaz.landrop: Method exceeds compiler instruction limit: 22764 in void io.github.engineerdilnawaz.landrop.ui.ChatScreenKt.ChatScreen(io.github.engineerdilnawaz.landrop.LanDropApp, java.lang.String, io.github.engineerdilnawaz.landrop.ui.Go, androidx.compose.runtime.Composer, int)
+12-19 16:33:17.238 23033 23033 D WindowOnBackDispatcher: setTopOnBackInvokedCallback (unwrapped): android.view.ViewRootImpl$$ExternalSyntheticLambda14@223fa66
+12-19 16:33:17.242 23033 23033 I Surface : Creating surface for consumer unnamed-23033-8 with slotExpansion=1 for 64 slots
+12-19 16:33:17.242 23033 23033 I Surface : Creating surface for consumer VRI[FloatingActivity]#8(BLAST Consumer)8 with slotExpansion=1 for 64 slots
+12-19 16:33:17.255 23033 23033 D WindowOnBackDispatcher: setTopOnBackInvokedCallback (unwrapped): android.view.ViewRootImpl$$ExternalSyntheticLambda14@d1627d4
+12-19 16:33:17.256 23033 23033 I Surface : Creating surface for consumer unnamed-23033-9 with slotExpansion=1 for 64 slots
+12-19 16:33:17.256 23033 23033 I Surface : Creating surface for consumer VRI[Pop-Up Window]#9(BLAST Consumer)9 with slotExpansion=1 for 64 slots
+12-19 16:33:17.288 23033 23033 D InsetsController: hide(ime())
+12-19 16:33:17.288 23033 23033 I ImeTracker: io.github.engineerdilnawaz.landrop:8a09c561: onCancelled at PHASE_CLIENT_ALREADY_HIDDEN
+12-19 16:33:17.335 23033 23033 W WindowOnBackDispatcher: OnBackInvokedCallback is not enabled for the application.
+12-19 16:33:17.335 23033 23033 W WindowOnBackDispatcher: Set 'android:enableOnBackInvokedCallback="true"' in the application manifest.
+12-19 16:33:18.110 23033 23243 I LANDropDev: network Local wlan0:10.0.2.16/24 · dummy0= eth0=10.0.2.15 wlan0=10.0.2.16 · picked 10.0.2.16
+12-19 16:33:24.119 23033 23072 I LANDropDev: network Local wlan0:10.0.2.16/24 · dummy0= eth0=10.0.2.15 wlan0=10.0.2.16 · picked 10.0.2.16
+12-19 16:33:27.123 23033 23222 I LANDropDev: network Local wlan0:10.0.2.16/24 · dummy0= eth0=10.0.2.15 wlan0=10.0.2.16 · picked 10.0.2.16
+12-19 16:34:06.570 23033 23033 D WindowOnBackDispatcher: setTopOnBackInvokedCallback (unwrapped): null
+12-19 16:34:06.572 23033 23033 D WindowOnBackDispatcher: setTopOnBackInvokedCallback (unwrapped): null
+12-19 16:34:06.604 23033 23033 D InsetsController: hide(ime())
+12-19 16:34:06.604 23033 23033 I ImeTracker: io.github.engineerdilnawaz.landrop:e6e3da8d: onCancelled at PHASE_CLIENT_ALREADY_HIDDEN
+12-19 16:34:08.502 23033 23033 I LANDropDev: screen home
+12-19 16:34:08.589 23033 23033 W WindowOnBackDispatcher: OnBackInvokedCallback is not enabled for the application.
+12-19 16:34:08.589 23033 23033 W WindowOnBackDispatcher: Set 'android:enableOnBackInvokedCallback="true"' in the application manifest.
+12-19 16:35:09.384 23033 23222 I LANDropDev: network Local wlan0:10.0.2.16/24 · dummy0= eth0=10.0.2.15 wlan0=10.0.2.16 · picked 10.0.2.16
+12-19 16:35:36.469 23033 23093 I LANDropDev: network Local wlan0:10.0.2.16/24 · dummy0= eth0=10.0.2.15 wlan0=10.0.2.16 · picked 10.0.2.16
+12-19 16:35:45.670 23033 23033 D VRI[FloatingActivity]: visibilityChanged oldVisibility=true newVisibility=false
+12-19 16:35:49.394 23033 23033 D ViewRootImpl: Skipping stats log for color mode
+12-19 16:35:49.395 23033 23033 W WindowOnBackDispatcher: OnBackInvokedCallback is not enabled for the application.
+12-19 16:35:49.395 23033 23033 W WindowOnBackDispatcher: Set 'android:enableOnBackInvokedCallback="true"' in the application manifest.
+12-19 16:35:49.406 23033 23033 I Surface : Creating surface for consumer unnamed-23033-10 with slotExpansion=1 for 64 slots
+12-19 16:35:49.406 23033 23033 I Surface : Creating surface for consumer VRI[FloatingActivity]#10(BLAST Consumer)10 with slotExpansion=1 for 64 slots
+12-19 16:35:49.654 23033 23033 D InsetsController: hide(ime())
+12-19 16:35:49.654 23033 23033 I ImeTracker: io.github.engineerdilnawaz.landrop:c7c50b62: onCancelled at PHASE_CLIENT_ALREADY_HIDDEN
+12-19 16:35:51.064 23033 23033 D VRI[FloatingActivity]: visibilityChanged oldVisibility=true newVisibility=false
+12-19 16:35:51.501 23033 23364 I LANDropDev: network Local wlan0:10.0.2.16/24 · dummy0= eth0=10.0.2.15 wlan0=10.0.2.16 · picked 10.0.2.16
+12-19 16:35:56.556 23033 23033 D ViewRootImpl: Skipping stats log for color mode
+12-19 16:35:56.557 23033 23033 W WindowOnBackDispatcher: OnBackInvokedCallback is not enabled for the application.
+12-19 16:35:56.557 23033 23033 W WindowOnBackDispatcher: Set 'android:enableOnBackInvokedCallback="true"' in the application manifest.
+12-19 16:35:56.568 23033 23033 I Surface : Creating surface for consumer unnamed-23033-11 with slotExpansion=1 for 64 slots
+12-19 16:35:56.569 23033 23033 I Surface : Creating surface for consumer VRI[FloatingActivity]#11(BLAST Consumer)11 with slotExpansion=1 for 64 slots
+12-19 16:35:56.820 23033 23033 D InsetsController: hide(ime())
+12-19 16:35:56.820 23033 23033 I ImeTracker: io.github.engineerdilnawaz.landrop:c5aaf49c: onCancelled at PHASE_CLIENT_ALREADY_HIDDEN
+12-19 16:35:58.381 23033 23033 D VRI[FloatingActivity]: visibilityChanged oldVisibility=true newVisibility=false
+12-19 16:36:00.510 23033 23241 I LANDropDev: network Local wlan0:10.0.2.16/24 · dummy0= eth0=10.0.2.15 wlan0=10.0.2.16 · picked 10.0.2.16
+12-19 16:36:03.512 23033 23093 I LANDropDev: network Local wlan0:10.0.2.16/24 · dummy0= eth0=10.0.2.15 wlan0=10.0.2.16 · picked 10.0.2.16
+12-19 16:36:03.782 23033 23033 D WindowOnBackDispatcher: setTopOnBackInvokedCallback (unwrapped): null
+12-19 16:36:03.784 23033 23033 D ViewRootImpl: Skipping stats log for color mode
+12-19 16:36:06.541 23033 23033 D ViewRootImpl: Skipping stats log for color mode
+12-19 16:36:06.541 23033 23033 W WindowOnBackDispatcher: OnBackInvokedCallback is not enabled for the application.
+12-19 16:36:06.541 23033 23033 W WindowOnBackDispatcher: Set 'android:enableOnBackInvokedCallback="true"' in the application manifest.
+12-19 16:36:06.565 23033 23033 I Surface : Creating surface for consumer unnamed-23033-12 with slotExpansion=1 for 64 slots
+12-19 16:36:06.566 23033 23033 I Surface : Creating surface for consumer VRI[MainActivity]#12(BLAST Consumer)12 with slotExpansion=1 for 64 slots
+12-19 16:36:06.655 23033 23033 D InsetsController: hide(ime())
+12-19 16:36:06.655 23033 23033 I ImeTracker: io.github.engineerdilnawaz.landrop:6a856146: onCancelled at PHASE_CLIENT_ALREADY_HIDDEN
+12-19 16:36:09.516 23033 23093 I LANDropDev: network Local wlan0:10.0.2.16/24 · dummy0= eth0=10.0.2.15 wlan0=10.0.2.16 · picked 10.0.2.16
+12-19 16:36:09.606 23033 23033 D VRI[MainActivity]: visibilityChanged oldVisibility=true newVisibility=false
+12-19 16:36:12.113 23033 23033 D VRI[MainActivity]: WindowInsets changed: 996x1804 statusBars:null navigationBars:null mandatorySystemGestures:null 
+12-19 16:36:12.129 23033 23033 W WindowOnBackDispatcher: OnBackInvokedCallback is not enabled for the application.
+12-19 16:36:12.129 23033 23033 W WindowOnBackDispatcher: Set 'android:enableOnBackInvokedCallback="true"' in the application manifest.
+12-19 16:36:12.167 23033 23033 I Surface : Creating surface for consumer unnamed-23033-13 with slotExpansion=1 for 64 slots
+12-19 16:36:12.168 23033 23033 I Surface : Creating surface for consumer VRI[MainActivity]#13(BLAST Consumer)13 with slotExpansion=1 for 64 slots
+12-19 16:36:12.339 23033 23033 D In
+--- this run ---
+--------- beginning of main
+12-19 16:37:16.522 23774 23774 I Zygote  : Process 23774 created for io.github.engineerdilnawaz.landrop
+12-19 16:37:16.523 23774 23774 I ilnawaz.landrop: Late-enabling -Xcheck:jni
+12-19 16:37:16.549 23774 23774 I ilnawaz.landrop: Using generational CollectorTypeCMC GC.
+12-19 16:37:16.558 23774 23774 D nativeloader: Load libframework-connectivity-tiramisu-jni.so using APEX ns com_android_tethering for caller /apex/com.android.tethering/javalib/framework-connectivity-t.jar: ok
+12-19 16:37:16.620 23774 23774 D ApplicationLoaders: Returning zygote-cached class loader: /system_ext/framework/androidx.window.extensions.jar
+12-19 16:37:16.621 23774 23774 D ApplicationLoaders: Returning zygote-cached class loader: /system_ext/framework/androidx.window.sidecar.jar
+12-19 16:37:16.888 23774 23774 D nativeloader: Configuring clns-9 for other apk /data/app/~~ybV9PgQn8vyF6oYMnGzZIQ==/io.github.engineerdilnawaz.landrop-HDX5iGfldO_44yfBEbz0JQ==/base.apk. target_sdk_version=36, uses_libraries=, library_path=/data/app/~~ybV9PgQn8vyF6oYMnGzZIQ==/io.github.engineerdilnawaz.landrop-HDX5iGfldO_44yfBEbz0JQ==/lib/arm64:/data/app/~~ybV9PgQn8vyF6oYMnGzZIQ==/io.github.engineerdilnawaz.landrop-HDX5iGfldO_44yfBEbz0JQ==/base.apk!/lib/arm64-v8a, permitted_path=/data:/mnt/expand:/data/user/0/io.github.engineerdilnawaz.landrop
+12-19 16:37:16.895 23774 23774 V GraphicsEnvironment: Currently set values for:
+12-19 16:37:16.895 23774 23774 V GraphicsEnvironment:   angle_gl_driver_selection_pkgs=[]
+12-19 16:37:16.895 23774 23774 V GraphicsEnvironment:   angle_gl_driver_selection_values=[]
+12-19 16:37:16.895 23774 23774 V GraphicsEnvironment: io.github.engineerdilnawaz.landrop is not listed in per-application setting
+12-19 16:37:16.895 23774 23774 V GraphicsEnvironment: No special selections for ANGLE, returning default driver choice
+12-19 16:37:16.896 23774 23774 V GraphicsEnvironment: Neither updatable production driver nor prerelease driver is supported.
+12-19 16:37:16.921 23774 23774 D WM-WrkMgrInitializer: Initializing WorkManager with default configuration.
+12-19 16:37:17.017 23774 23774 D WM-PackageManagerHelper: Skipping component enablement for androidx.work.impl.background.systemjob.SystemJobService
+12-19 16:37:17.017 23774 23774 D WM-Schedulers: Created SystemJobScheduler and enabled SystemJobService
+12-19 16:37:17.024 23774 23831 D WM-ForceStopRunnable: The default process name was not specified.
+12-19 16:37:17.060 23774 23831 D WM-ForceStopRunnable: Performing cleanup operations.
+12-19 16:37:17.159 23774 23831 D WM-PackageManagerHelper: Skipping component enablement for androidx.work.impl.background.systemalarm.RescheduleReceiver
+12-19 16:37:17.185 23774 23774 I LANDropDev: Developer mode on: 0.0.0 on Google sdk_gphone64_arm64, Android 17
+12-19 16:37:17.188 23774 23832 I LANDropDev: network 101 available
+12-19 16:37:17.188 23774 23832 I LANDropDev: network 101 is wifi, internet true
+12-19 16:37:17.188 23774 23832 I LANDropDev: network 101 wlan0: fe80::33c7:fe9a:8845:b941/64, 10.0.2.16/24, fec0::e329:dc50:924d:7058/64, fec0::c405:2e59:d1af:92b3/64
+--------- beginning of system
+12-19 16:37:17.196 23774 23848 I DisplayManager: Choreographer implicitly registered for the refresh rate.
+12-19 16:37:17.202 23774 23846 W System.err: SLF4J(W): No SLF4J providers were found.
+12-19 16:37:17.202 23774 23846 W System.err: SLF4J(W): Defaulting to no-operation (NOP) logger implementation
+12-19 16:37:17.202 23774 23846 W System.err: SLF4J(W): See https://www.slf4j.org/codes.html#noProviders for further details.
+12-19 16:37:17.214 23774 23848 I GFXSTREAM: [eglDisplay.cpp(297)] Opening libGLESv1_CM_emulation.so
+12-19 16:37:17.214 23774 23848 I GFXSTREAM: [eglDisplay.cpp(297)] Opening libGLESv2_emulation.so
+12-19 16:37:17.214 23774 23848 W libc    : Access denied finding property "vendor.mesa.virtgpu.kumquat"
+12-19 16:37:17.218 23774 23848 W HWUI    : Failed to choose config with EGL_SWAP_BEHAVIOR_PRESERVED, retrying without...
+12-19 16:37:17.219 23774 23848 W HWUI    : Failed to initialize 101010-2 format, error = EGL_SUCCESS
+12-19 16:37:17.220 23774 23774 D CompatChangeReporter: Compat change id reported: 377864165; UID 10232; state: ENABLED
+12-19 16:37:17.249 23774 23774 W Notification: Bubbles work best with icons of TYPE_URI or TYPE_URI_ADAPTIVE_BITMAP. In the future, using an icon of this type will be required.
+12-19 16:37:17.269 23774 23774 W HWUI    : Unknown dataspace 0
+12-19 16:37:17.281 23774 23854 W libc    : Access denied finding property "vendor.mesa.virtgpu.kumquat"
+12-19 16:37:17.325 23774 23841 I LANDropDev: network Local wlan0:10.0.2.16/24 · dummy0= eth0=10.0.2.15 wlan0=10.0.2.16 · picked 10.0.2.16
+12-19 16:37:17.335 23774 23841 I LANDropDev: network Local wlan0:10.0.2.16/24 · dummy0= eth0=10.0.2.15 wlan0=10.0.2.16 · picked 10.0.2.16
+12-19 16:37:17.337 23774 23841 I LANDropDev: network Local wlan0:10.0.2.16/24 · dummy0= eth0=10.0.2.15 wlan0=10.0.2.16 · picked 10.0.2.16
+12-19 16:37:17.391 23774 23837 D BluetoothGattServer: registerCallback()
+12-19 16:37:17.396 23774 23790 D BluetoothGattServer: onServerRegistered(0)
+12-19 16:37:17.396 23774 23837 D BluetoothGattServer: addService(): service=8f3a6c10-5b2e-4d7a-9c41-6e2f0b7d1a30
+12-19 16:37:17.397 23774 23837 D BluetoothAdapter: isLeEnabled(): ON
+12-19 16:37:17.397 23774 23837 D BluetoothLeAdvertiser: TxPower == ADVERTISE_TX_POWER_MEDIUM
+12-19 16:37:17.398 23774 23790 D BluetoothGattServer: onServiceAdded(): status=0, handle=165, UUID=8f3a6c10-5b2e-4d7a-9c41-6e2f0b7d1a30
+12-19 16:37:17.398 23774 23837 D BluetoothAdapter: isLeEnabled(): ON
+12-19 16:37:17.399 23774 23837 D CompatChangeReporter: Compat change id reported: 386727721; UID 10232; state: ENABLED
+12-19 16:37:17.399 23774 23837 D BluetoothAdapter: isLeEnabled(): ON
+12-19 16:37:17.401 23774 23790 D BluetoothLeScanner: onScannerRegistered(status=0, scannerId=2): mScannerId=0
+12-19 16:37:17.599 23774 23774 D VRI[MainActivity]: WindowInsets changed: 1080x2424 statusBars:[0,142,0,0] navigationBars:[0,0,0,63] mandatorySystemGestures:[0,174,0,84] 
+12-19 16:37:17.648 23774 23774 I LANDropDev: screen home
+12-19 16:37:17.655 23774 23774 W WindowOnBackDispatcher: OnBackInvokedCallback is not enabled for the application.
+12-19 16:37:17.655 23774 23774 W WindowOnBackDispatcher: Set 'android:enableOnBackInvokedCallback="true"' in the application manifest.
+12-19 16:37:17.657 23774 23774 D WindowOnBackDispatcher: setTopOnBackInvokedCallback (unwrapped): android.view.ViewRootImpl$$ExternalSyntheticLambda14@428e1db
+12-19 16:37:17.667 23774 23774 I HWUI    : Using FreeType backend (prop=Auto)
+12-19 16:37:17.700 23774 23774 I Surface : Creating surface for consumer unnamed-23774-0 with slotExpansion=1 for 64 slots
+12-19 16:37:17.700 23774 23774 I Surface : Creating surface for consumer VRI[MainActivity]#0(BLAST Consumer)0 with slotExpansion=1 for 64 slots
+12-19 16:37:17.826 23774 23774 I ilnawaz.landrop: hiddenapi: Accessing hidden method Landroid/os/SystemProperties;->addChangeCallback(Ljava/lang/Runnable;)V (runtime_flags=0, domain=platform, api=unsupported) from Landroidx/compose/ui/platform/AndroidComposeView$Companion; (domain=app, TargetSdkVersion=36) using reflection: allowed
+12-19 16:37:17.829 23774 23774 I LANDropDev: tab Chats
+12-19 16:37:17.840 23774 23774 I Choreographer: Skipped 31 frames!  The application may be doing too much work on its main thread.
+12-19 16:37:17.867 23774 23774 D InsetsController: hide(ime())
+12-19 16:37:17.868 23774 23774 I ImeTracker: io.github.engineerdilnawaz.landrop:62a3f996: onCancelled at PHASE_CLIENT_ALREADY_HIDDEN
+12-19 16:37:17.935 23774 23782 I ilnawaz.landrop: Compiler allocated 5303KB to compile void android.view.ViewRootImpl.performTraversals(long)
+12-19 16:37:18.702 23774 23880 I LANDropDev: network Local wlan0:10.0.2.16/24 · dummy0= eth0=10.0.2.15 wlan0=10.0.2.16 · picked 10.0.2.16
+12-19 16:37:20.571 23774 23774 D VRI[MainActivity]: visibilityChanged oldVisibility=true newVisibility=false
+12-19 16:37:21.707 23774 23842 I LANDropDev: network Local wlan0:10.0.2.16/24 · dummy0= eth0=10.0.2.15 wlan0=10.0.2.16 · picked 10.0.2.16
+12-19 16:37:22.875 23774 23914 D ProfileInstaller: Installing profile for io.github.engineerdilnawaz.landrop
+12-19 16:37:30.727 23774 23837 I LANDropDev: network Local wlan0:10.0.2.16/24 · dummy0= eth0=10.0.2.15 wlan0=10.0.2.16 · picked 10.0.2.16
+12-19 16:37:33.727 23774 23840 I LANDropDev: network Local wlan0:10.0.2.16/24 · dummy0= eth0=10.0.2.15 wlan0=10.0.2.16 · picked 10.0.2.16
+12-19 16:37:39.740 23774 23840 I LANDropDev: network Local wlan0:10.0.2.16/24 · dummy0= eth0=10.0.2.15 wlan0=10.0.2.16 · picked 10.0.2.16
+12-19 16:37:42.721 23774 23774 D VRI[FloatingActivity]: WindowInsets changed: 996x1680 
+12-19 16:37:42.760 23774 23774 I LANDropDev: screen home
+12-19 16:37:42.764 23774 23774 W WindowOnBackDispatcher: OnBackInvokedCallback is not enabled for the application.
+12-19 16:37:42.764 23774 23774 W WindowOnBackDispatcher: Set 'android:enableOnBackInvokedCallback="true"' in the application manifest.
+12-19 16:37:42.765 23774 23774 D WindowOnBackDispatcher: setTopOnBackInvokedCallback (unwrapped): android.view.ViewRootImpl$$ExternalSyntheticLambda14@8f8097
+12-19 16:37:42.765 23774 23882 I LANDropDev: network Local wlan0:10.0.2.16/24 · dummy0= eth0=10.0.2.15 wlan0=10.0.2.16 · picked 10.0.2.16
+12-19 16:37:42.777 23774 23774 I Surface : Creating surface for consumer unnamed-23774-1 with slotExpansion=1 for 64 slots
+12-19 16:37:42.777 23774 23774 I Surface : Creating surface for consumer VRI[FloatingActivity]#1(BLAST Consumer)1 with slotExpansion=1 for 64 slots
+12-19 16:37:42.803 23774 23774 I LANDropDev: tab Chats
+12-19 16:37:42.837 23774 23774 D InsetsController: hide(ime())
+12-19 16:37:42.837 23774 23774 I ImeTracker: io.github.engineerdilnawaz.landrop:d64174b9: onCancelled at PHASE_CLIENT_ALREADY_HIDDEN
+12-19 16:37:42.889 23774 23782 I ilnawaz.landrop: Compiler allocated 6799KB to compile void io.github.engineerdilnawaz.landrop.ui.ChatsScreenKt.ChatListRow(io.github.engineerdilnawaz.landrop.core.Node, io.github.engineerdilnawaz.landrop.ui.ChatRow, boolean, boolean, java.lang.String, boolean, boolean, kotlin.jvm.functions.Function0, kotlin.jvm.functions.Function0, androidx.compose.runtime.Composer, int)
+12-19 16:37:51.773 23774 23837 I LANDropDev: network Local wlan0:10.0.2.16/24 · dummy0= eth0=10.0.2.15 wlan0=10.0.2.16 · picked 10.0.2.16
+12-19 16:37:52.411 23774 23774 I LANDropDev: screen chat/{chatId} pair:5eede1fb39877eec15a0310cf68453fc
+12-19 16:37:52.478 23774 23774 W WindowOnBackDispatcher: OnBackInvokedCallback is not enabled for the application.
+12-19 16:37:52.478 23774 23774 W WindowOnBackDispatcher: Set 'android:enableOnBackInvokedCallback="true"' in the application manifest.
+12-19 16:37:52.674 23774 23993 W libc    : Access denied finding property "vendor.mesa.virtgpu.kumquat"
+12-19 16:37:52.676 23774 23993 W HWUI    : Failed to choose config with EGL_SWAP_BEHAVIOR_PRESERVED, retrying without...
+12-19 16:37:52.676 23774 23993 W HWUI    : Failed to initialize 101010-2 format, error = EGL_SUCCESS
+12-19 16:37:52.680 23774 23842 W libc    : Access denied finding property "vendor.mesa.virtgpu.kumquat"
+12-19 16:37:57.781 23774 23840 I LANDropDev: network Local wlan0:10.0.2.16/24 · dummy0= eth0=10.0.2.15 wlan0=10.0.2.16 · picked 10.0.2.16
+12-19 16:38:03.789 23774 23840 I LANDropDev: network Local wlan0:10.0.2.16/24 · dummy0= eth0=10.0.2.15 wlan0=10.0.2.16 · picked 10.0.2.16
+12-19 16:38:04.551 23774 23774 D InsetsController: show(ime())
+12-19 16:38:04.552 23774 23774 I ImeTracker: io.github.engineerdilnawaz.landrop:bf8b2201: onRequestShow at ORIGIN_CLIENT reason SHOW_SOFT_INPUT_BY_INSETS_API fromUser false userId 0 displayId 0
+12-19 16:38:04.552 23774 23774 D InsetsController: Setting requestedVisibleTypes to 511 (was 503)
+12-19 16:38:04.563 23774 23782 I ilnawaz.landrop: Method exceeds compiler instruction limit: 23004 in void io.github.engineerdilnawaz.landrop.ui.ChatScreenKt.ChatScreen(io.github.engineerdilnawaz.landrop.LanDropApp, java.lang.String, io.github.engineerdilnawaz.landrop.ui.Go, androidx.compose.runtime.Composer, int)
+12-19 16:38:04.569 23774 23774 I AssistStructure: Flattened final assist data: 556 bytes, containing 1 windows, 3 views
+12-19 16:38:04.570
+--- latest 500 lines ---
+--------- beginning of main
+12-19 16:37:16.522 23774 23774 I Zygote  : Process 23774 created for io.github.engineerdilnawaz.landrop
+12-19 16:37:16.523 23774 23774 I ilnawaz.landrop: Late-enabling -Xcheck:jni
+12-19 16:37:16.549 23774 23774 I ilnawaz.landrop: Using generational CollectorTypeCMC GC.
+12-19 16:37:16.558 23774 23774 D nativeloader: Load libframework-connectivity-tiramisu-jni.so using APEX ns com_android_tethering for caller /apex/com.android.tethering/javalib/framework-connectivity-t.jar: ok
+12-19 16:37:16.620 23774 23774 D ApplicationLoaders: Returning zygote-cached class loader: /system_ext/framework/androidx.window.extensions.jar
+12-19 16:37:16.621 23774 23774 D ApplicationLoaders: Returning zygote-cached class loader: /system_ext/framework/androidx.window.sidecar.jar
+12-19 16:37:16.888 23774 23774 D nativeloader: Configuring clns-9 for other apk /data/app/~~ybV9PgQn8vyF6oYMnGzZIQ==/io.github.engineerdilnawaz.landrop-HDX5iGfldO_44yfBEbz0JQ==/base.apk. target_sdk_version=36, uses_libraries=, library_path=/data/app/~~ybV9PgQn8vyF6oYMnGzZIQ==/io.github.engineerdilnawaz.landrop-HDX5iGfldO_44yfBEbz0JQ==/lib/arm64:/data/app/~~ybV9PgQn8vyF6oYMnGzZIQ==/io.github.engineerdilnawaz.landrop-HDX5iGfldO_44yfBEbz0JQ==/base.apk!/lib/arm64-v8a, permitted_path=/data:/mnt/expand:/data/user/0/io.github.engineerdilnawaz.landrop
+12-19 16:37:16.895 23774 23774 V GraphicsEnvironment: Currently set values for:
+12-19 16:37:16.895 23774 23774 V GraphicsEnvironment:   angle_gl_driver_selection_pkgs=[]
+12-19 16:37:16.895 23774 23774 V GraphicsEnvironment:   angle_gl_driver_selection_values=[]
+12-19 16:37:16.895 23774 23774 V GraphicsEnvironment: io.github.engineerdilnawaz.landrop is not listed in per-application setting
+12-19 16:37:16.895 23774 23774 V GraphicsEnvironment: No special selections for ANGLE, returning default driver choice
+12-19 16:37:16.896 23774 23774 V GraphicsEnvironment: Neither updatable production driver nor prerelease driver is supported.
+12-19 16:37:16.921 23774 23774 D WM-WrkMgrInitializer: Initializing WorkManager with default configuration.
+12-19 16:37:17.017 23774 23774 D WM-PackageManagerHelper: Skipping component enablement for androidx.work.impl.background.systemjob.SystemJobService
+12-19 16:37:17.017 23774 23774 D WM-Schedulers: Created SystemJobScheduler and enabled SystemJobService
+12-19 16:37:17.024 23774 23831 D WM-ForceStopRunnable: The default process name was not specified.
+12-19 16:37:17.060 23774 23831 D WM-ForceStopRunnable: Performing cleanup operations.
+12-19 16:37:17.159 23774 23831 D WM-PackageManagerHelper: Skipping component enablement for androidx.work.impl.background.systemalarm.RescheduleReceiver
+12-19 16:37:17.185 23774 23774 I LANDropDev: Developer mode on: 0.0.0 on Google sdk_gphone64_arm64, Android 17
+12-19 16:37:17.188 23774 23832 I LANDropDev: network 101 available
+12-19 16:37:17.188 23774 23832 I LANDropDev: network 101 is wifi, internet true
+12-19 16:37:17.188 23774 23832 I LANDropDev: network 101 wlan0: fe80::33c7:fe9a:8845:b941/64, 10.0.2.16/24, fec0::e329:dc50:924d:7058/64, fec0::c405:2e59:d1af:92b3/64
+--------- beginning of system
+12-19 16:37:17.196 23774 23848 I DisplayManager: Choreographer implicitly registered for the refresh rate.
+12-19 16:37:17.202 23774 23846 W System.err: SLF4J(W): No SLF4J providers were found.
+12-19 16:37:17.202 23774 23846 W System.err: SLF4J(W): Defaulting to no-operation (NOP) logger implementation
+12-19 16:37:17.202 23774 23846 W System.err: SLF4J(W): See https://www.slf4j.org/codes.html#noProviders for further details.
+12-19 16:37:17.214 23774 23848 I GFXSTREAM: [eglDisplay.cpp(297)] Opening libGLESv1_CM_emulation.so
+12-19 16:37:17.214 23774 23848 I GFXSTREAM: [eglDisplay.cpp(297)] Opening libGLESv2_emulation.so
+12-19 16:37:17.214 23774 23848 W libc    : Access denied finding property "vendor.mesa.virtgpu.kumquat"
+12-19 16:37:17.218 23774 23848 W HWUI    : Failed to choose config with EGL_SWAP_BEHAVIOR_PRESERVED, retrying without...
+12-19 16:37:17.219 23774 23848 W HWUI    : Failed to initialize 101010-2 format, error = EGL_SUCCESS
+12-19 16:37:17.220 23774 23774 D CompatChangeReporter: Compat change id reported: 377864165; UID 10232; state: ENABLED
+12-19 16:37:17.249 23774 23774 W Notification: Bubbles work best with icons of TYPE_URI or TYPE_URI_ADAPTIVE_BITMAP. In the future, using an icon of this type will be required.
+12-19 16:37:17.269 23774 23774 W HWUI    : Unknown dataspace 0
+12-19 16:37:17.281 23774 23854 W libc    : Access denied finding property "vendor.mesa.virtgpu.kumquat"
+12-19 16:37:17.325 23774 23841 I LANDropDev: network Local wlan0:10.0.2.16/24 · dummy0= eth0=10.0.2.15 wlan0=10.0.2.16 · picked 10.0.2.16
+12-19 16:37:17.335 23774 23841 I LANDropDev: network Local wlan0:10.0.2.16/24 · dummy0= eth0=10.0.2.15 wlan0=10.0.2.16 · picked 10.0.2.16
+12-19 16:37:17.337 23774 23841 I LANDropDev: network Local wlan0:10.0.2.16/24 · dummy0= eth0=10.0.2.15 wlan0=10.0.2.16 · picked 10.0.2.16
+12-19 16:37:17.391 23774 23837 D BluetoothGattServer: registerCallback()
+12-19 16:37:17.396 23774 23790 D BluetoothGattServer: onServerRegistered(0)
+12-19 16:37:17.396 23774 23837 D BluetoothGattServer: addService(): service=8f3a6c10-5b2e-4d7a-9c41-6e2f0b7d1a30
+12-19 16:37:17.397 23774 23837 D BluetoothAdapter: isLeEnabled(): ON
+12-19 16:37:17.397 23774 23837 D BluetoothLeAdvertiser: TxPower == ADVERTISE_TX_POWER_MEDIUM
+12-19 16:37:17.398 23774 23790 D BluetoothGattServer: onServiceAdded(): status=0, handle=165, UUID=8f3a6c10-5b2e-4d7a-9c41-6e2f0b7d1a30
+12-19 16:37:17.398 23774 23837 D BluetoothAdapter: isLeEnabled(): ON
+12-19 16:37:17.399 23774 23837 D CompatChangeReporter: Compat change id reported: 386727721; UID 10232; state: ENABLED
+12-19 16:37:17.399 23774 23837 D BluetoothAdapter: isLeEnabled(): ON
+12-19 16:37:17.401 23774 23790 D BluetoothLeScanner: onScannerRegistered(status=0, scannerId=2): mScannerId=0
+12-19 16:37:17.599 23774 23774 D VRI[MainActivity]: WindowInsets changed: 1080x2424 statusBars:[0,142,0,0] navigationBars:[0,0,0,63] mandatorySystemGestures:[0,174,0,84] 
+12-19 16:37:17.648 23774 23774 I LANDropDev: screen home
+12-19 16:37:17.655 23774 23774 W WindowOnBackDispatcher: OnBackInvokedCallback is not enabled for the application.
+12-19 16:37:17.655 23774 23774 W WindowOnBackDispatcher: Set 'android:enableOnBackInvokedCallback="true"' in the application manifest.
+12-19 16:37:17.657 23774 23774 D WindowOnBackDispatcher: setTopOnBackInvokedCallback (unwrapped): android.view.ViewRootImpl$$ExternalSyntheticLambda14@428e1db
+12-19 16:37:17.667 23774 23774 I HWUI    : Using FreeType backend (prop=Auto)
+12-19 16:37:17.700 23774 23774 I Surface : Creating surface for consumer unnamed-23774-0 with slotExpansion=1 for 64 slots
+12-19 16:37:17.700 23774 23774 I Surface : Creating surface for consumer VRI[MainActivity]#0(BLAST Consumer)0 with slotExpansion=1 for 64 slots
+12-19 16:37:17.826 23774 23774 I ilnawaz.landrop: hiddenapi: Accessing hidden method Landroid/os/SystemProperties;->addChangeCallback(Ljava/lang/Runnable;)V (runtime_flags=0, domain=platform, api=unsupported) from Landroidx/compose/ui/platform/AndroidComposeView$Companion; (domain=app, TargetSdkVersion=36) using reflection: allowed
+12-19 16:37:17.829 23774 23774 I LANDropDev: tab Chats
+12-19 16:37:17.840 23774 23774 I Choreographer: Skipped 31 frames!  The application may be doing too much work on its main thread.
+12-19 16:37:17.867 23774 23774 D InsetsController: hide(ime())
+12-19 16:37:17.868 23774 23774 I ImeTracker: io.github.engineerdilnawaz.landrop:62a3f996: onCancelled at PHASE_CLIENT_ALREADY_HIDDEN
+12-19 16:37:17.935 23774 23782 I ilnawaz.landrop: Compiler allocated 5303KB to compile void android.view.ViewRootImpl.performTraversals(long)
+12-19 16:37:18.702 23774 23880 I LANDropDev: network Local wlan0:10.0.2.16/24 · dummy0= eth0=10.0.2.15 wlan0=10.0.2.16 · picked 10.0.2.16
+12-19 16:37:20.571 23774 23774 D VRI[MainActivity]: visibilityChanged oldVisibility=true newVisibility=false
+12-19 16:37:21.707 23774 23842 I LANDropDev: network Local wlan0:10.0.2.16/24 · dummy0= eth0=10.0.2.15 wlan0=10.0.2.16 · picked 10.0.2.16
+12-19 16:37:22.875 23774 23914 D ProfileInstaller: Installing profile for io.github.engineerdilnawaz.landrop
+12-19 16:37:30.727 23774 23837 I LANDropDev: network Local wlan0:10.0.2.16/24 · dummy0= eth0=10.0.2.15 wlan0=10.0.2.16 · picked 10.0.2.16
+12-19 16:37:33.727 23774 23840 I LANDropDev: network Local wlan0:10.0.2.16/24 · dummy0= eth0=10.0.2.15 wlan0=10.0.2.16 · picked 10.0.2.16
+12-19 16:37:39.740 23774 23840 I LANDropDev: network Local wlan0:10.0.2.16/24 · dummy0= eth0=10.0.2.15 wlan0=10.0.2.16 · picked 10.0.2.16
+12-19 16:37:42.721 23774 23774 D VRI[FloatingActivity]: WindowInsets changed: 996x1680 
+12-19 16:37:42.760 23774 23774 I LANDropDev: screen home
+12-19 16:37:42.764 23774 23774 W WindowOnBackDispatcher: OnBackInvokedCallback is not enabled for the application.
+12-19 16:37:42.764 23774 23774 W WindowOnBackDispatcher: Set 'android:enableOnBackInvokedCallback="true"' in the application manifest.
+12-19 16:37:42.765 23774 23774 D WindowOnBackDispatcher: setTopOnBackInvokedCallback (unwrapped): android.view.ViewRootImpl$$ExternalSyntheticLambda14@8f8097
+12-19 16:37:42.765 23774 23882 I LANDropDev: network Local wlan0:10.0.2.16/24 · dummy0= eth0=10.0.2.15 wlan0=10.0.2.16 · picked 10.0.2.16
+12-19 16:37:42.777 23774 23774 I Surface : Creating surface for consumer unnamed-23774-1 with slotExpansion=1 for 64 slots
+12-19 16:37:42.777 23774 23774 I Surface : Creating surface for consumer VRI[FloatingActivity]#1(BLAST Consumer)1 with slotExpansion=1 for 64 slots
+12-19 16:37:42.803 23774 23774 I LANDropDev: tab Chats
+12-19 16:37:42.837 23774 23774 D InsetsController: hide(ime())
+12-19 16:37:42.837 23774 23774 I ImeTracker: io.github.engineerdilnawaz.landrop:d64174b9: onCancelled at PHASE_CLIENT_ALREADY_HIDDEN
+12-19 16:37:42.889 23774 23782 I ilnawaz.landrop: Compiler allocated 6799KB to compile void io.github.engineerdilnawaz.landrop.ui.ChatsScreenKt.ChatListRow(io.github.engineerdilnawaz.landrop.core.Node, io.github.engineerdilnawaz.landrop.ui.ChatRow, boolean, boolean, java.lang.String, boolean, boolean, kotlin.jvm.functions.Function0, kotlin.jvm.functions.Function0, androidx.compose.runtime.Composer, int)
+12-19 16:37:51.773 23774 23837 I LANDropDev: network Local wlan0:10.0.2.16/24 · dummy0= eth0=10.0.2.15 wlan0=10.0.2.16 · picked 10.0.2.16
+12-19 16:37:52.411 23774 23774 I LANDropDev: screen chat/{chatId} pair:5eede1fb39877eec15a0310cf68453fc
+12-19 16:37:52.478 23774 23774 W WindowOnBackDispatcher: OnBackInvokedCallback is not enabled for the application.
+12-19 16:37:52.478 23774 23774 W WindowOnBackDispatcher: Set 'android:enableOnBackInvokedCallback="true"' in the application manifest.
+12-19 16:37:52.674 23774 23993 W libc    : Access denied finding property "vendor.mesa.virtgpu.kumquat"
+12-19 16:37:52.676 23774 23993 W HWUI    : Failed to choose config with EGL_SWAP_BEHAVIOR_PRESERVED, retrying without...
+12-19 16:37:52.676 23774 23993 W HWUI    : Failed to initialize 101010-2 format, error = EGL_SUCCESS
+12-19 16:37:52.680 23774 23842 W libc    : Access denied finding property "vendor.mesa.virtgpu.kumquat"
+12-19 16:37:57.781 23774 23840 I LANDropDev: network Local wlan0:10.0.2.16/24 · dummy0= eth0=10.0.2.15 wlan0=10.0.2.16 · picked 10.0.2.16
+12-19 16:38:03.789 23774 23840 I LANDropDev: network Local wlan0:10.0.2.16/24 · dummy0= eth0=10.0.2.15 wlan0=10.0.2.16 · picked 10.0.2.16
+12-19 16:38:04.551 23774 23774 D InsetsController: show(ime())
+12-19 16:38:04.552 23774 23774 I ImeTracker: io.github.engineerdilnawaz.landrop:bf8b2201: onRequestShow at ORIGIN_CLIENT reason SHOW_SOFT_INPUT_BY_INSETS_API fromUser false userId 0 displayId 0
+12-19 16:38:04.552 23774 23774 D InsetsController: Setting requestedVisibleTypes to 511 (was 503)
+12-19 16:38:04.563 23774 23782 I ilnawaz.landrop: Method exceeds compiler instruction limit: 23004 in void io.github.engineerdilnawaz.landrop.ui.ChatScreenKt.ChatScreen(io.github.engineerdilnawaz.landrop.LanDropApp, java.lang.String, io.github.engineerdilnawaz.landrop.ui.Go, androidx.compose.runtime.Composer, int)
+12-19 16:38:04.569 23774 23774 I AssistStructure: Flattened final assist data: 556 bytes, containing 1 windows, 3 views
+12-19 16:38:04.570 23774 23774 I ImeTracker: io.github.engineerdilnawaz.landrop:a604c32d: onRequestShow at ORIGIN_CLIENT reason SHOW_SOFT_INPUT fromUser false userId 0 displayId 0
+12-19 16:38:04.570 23774 23774 D InsetsController: show(ime())
+12-19 16:38:04.570 23774 23774 I ImeTracker: io.github.engineerdilnawaz.landrop:a604c32d: onCancelled at PHASE_CLIENT_REPORT_REQUESTED_VISIBLE_TYPES
+12-19 16:38:04.593 23774 23774 D WindowOnBackDispatcher: setTopOnBackInvokedCallback (unwrapped): android.view.ImeBackAnimationController@d0be130
+12-19 16:38:04.617 23774 23774 D VRI[FloatingActivity]: WindowInsets changed: ime:[0,0,0,514] 
+12-19 16:38:05.614 23774 23840 E LANDrop : kept running after an error
+12-19 16:38:05.614 23774 23840 E LANDrop : java.lang.IllegalArgumentException: Not an uncompressed P-256 point
+12-19 16:38:05.614 23774 23840 E LANDrop : 	at io.github.engineerdilnawaz.landrop.crypto.PairCrypto.publicKeyOf(PairCrypto.kt:85)
+12-19 16:38:05.614 23774 23840 E LANDrop : 	at io.github.engineerdilnawaz.landrop.crypto.PairCrypto.sharedKey(PairCrypto.kt:271)
+12-19 16:38:05.614 23774 23840 E LANDrop : 	at io.github.engineerdilnawaz.landrop.core.Paired.keyFor(Paired.kt:67)
+12-19 16:38:05.614 23774 23840 E LANDrop : 	at io.github.engineerdilnawaz.landrop.core.Paired.sealedBody(Paired.kt:69)
+12-19 16:38:05.614 23774 23840 E LANDrop : 	at io.github.engineerdilnawaz.landrop.core.Paired.postTyping(Paired.kt:278)
+12-19 16:38:05.614 23774 23840 E LANDrop : 	at io.github.engineerdilnawaz.landrop.core.Paired.access$postTyping(Paired.kt:31)
+12-19 16:38:05.614 23774 23840 E LANDrop : 	at io.github.engineerdilnawaz.landrop.core.Paired$sendTyping$1.invokeSuspend(Paired.kt:272)
+12-19 16:38:05.614 23774 23840 E LANDrop : 	at kotlin.coroutines.jvm.internal.BaseContinuationImpl.resumeWith(ContinuationImpl.kt:34)
+12-19 16:38:05.614 23774 23840 E LANDrop : 	at kotlinx.coroutines.DispatchedTask.run(DispatchedTask.kt:100)
+12-19 16:38:05.614 23774 23840 E LANDrop : 	at kotlinx.coroutines.internal.LimitedDispatcher$Worker.run(LimitedDispatcher.kt:124)
+12-19 16:38:05.614 23774 23840 E LANDrop : 	at kotlinx.coroutines.scheduling.TaskImpl.run(Tasks.kt:89)
+12-19 16:38:05.614 23774 23840 E LANDrop : 	at kotlinx.coroutines.scheduling.CoroutineScheduler.runSafely(CoroutineScheduler.kt:586)
+12-19 16:38:05.614 23774 23840 E LANDrop : 	at kotlinx.coroutines.scheduling.CoroutineScheduler$Worker.executeTask(CoroutineScheduler.kt:798)
+12-19 16:38:05.614 23774 23840 E LANDrop : 	at kotlinx.coroutines.scheduling.CoroutineScheduler$Worker.runWorker(CoroutineScheduler.kt:717)
+12-19 16:38:05.614 23774 23840 E LANDrop : 	at kotlinx.coroutines.scheduling.CoroutineScheduler$Worker.run(CoroutineScheduler.kt:704)
+
+
+--- recovered from ---
+java.lang.IllegalArgumentException: Not an uncompressed P-256 point
+	at io.github.engineerdilnawaz.landrop.crypto.PairCrypto.publicKeyOf(PairCrypto.kt:85)
+	at io.github.engineerdilnawaz.landrop.crypto.PairCrypto.sharedKey(PairCrypto.kt:271)
+	at io.github.engineerdilnawaz.landrop.core.Paired.keyFor(Paired.kt:67)
+	at io.github.engineerdilnawaz.landrop.core.Paired.sealedBody(Paired.kt:69)
+	at io.github.engineerdilnawaz.landrop.core.Paired.postTyping(Paired.kt:278)
+	at io.github.engineerdilnawaz.landrop.core.Paired.access$postTyping(Paired.kt:31)
+	at io.github.engineerdilnawaz.landrop.core.Paired$sendTyping$1.invokeSuspend(Paired.kt:272)
+	at kotlin.coroutines.jvm.internal.BaseContinuationImpl.resumeWith(ContinuationImpl.kt:34)
+	at kotlinx.coroutines.DispatchedTask.run(DispatchedTask.kt:100)
+	at kotlinx.coroutines.internal.LimitedDispatcher$Worker.run(LimitedDispatcher.kt:124)
+	at kotlinx.coroutines.scheduling.TaskImpl.run(Tasks.kt:89)
+	at kotlinx.coroutines.scheduling.CoroutineScheduler.runSafely(CoroutineScheduler.kt:586)
+	at kotlinx.coroutines.scheduling.CoroutineScheduler$Worker.executeTask(CoroutineScheduler.kt:798)
+	at kotlinx.coroutines.scheduling.CoroutineScheduler$Worker.runWorker(CoroutineScheduler.kt:717)
+	at kotlinx.coroutines.scheduling.CoroutineScheduler$Worker.run(CoroutineScheduler.kt:704)
