@@ -246,6 +246,30 @@ fun ChatsSettingsPage(node: Node) {
         if (live) "See messages as they're typed." else "Others only see that you're typing.",
     ) { on -> node.save { setSwitch("live_typing", on) } }
 
+    // Floating LANDrop: Android's bubble, which opens the app small over any other.
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val floating = switchSetting(node, io.github.engineerdilnawaz.landrop.Floating.SETTING, false)
+    // Whether Android lets it bubble, looked at again on coming back from its settings.
+    var bubbles by remember { mutableStateOf(io.github.engineerdilnawaz.landrop.Floating.allowed(context)) }
+    androidx.lifecycle.compose.LifecycleResumeEffect(Unit) {
+        bubbles = io.github.engineerdilnawaz.landrop.Floating.allowed(context)
+        if (bubbles && floating) io.github.engineerdilnawaz.landrop.Floating.show(context)
+        onPauseOrDispose {}
+    }
+    SwitchCard(
+        Ico.Share, Color(0xFF0891B2), "Floating bubble", floating,
+        when {
+            floating && !bubbles -> "Bubbles are off for LANDrop in Android's settings. Turn them on there and it appears."
+            floating -> "LANDrop floats at the edge of the screen. Tap it to send from any app; drag it to ✕ to put it away."
+            else -> "Send from any app without leaving it, through a LANDrop bubble at the edge of the screen."
+        },
+    ) { on ->
+        node.save { setSwitch(io.github.engineerdilnawaz.landrop.Floating.SETTING, on) }
+        if (on) {
+            if (bubbles) io.github.engineerdilnawaz.landrop.Floating.show(context) else io.github.engineerdilnawaz.landrop.Floating.settings(context)
+        } else io.github.engineerdilnawaz.landrop.Floating.hide(context)
+    }
+
     GroupLabel("Files")
     Card {
         // Copy or stream: files up to this are copied to the other phone; bigger ones stream from this one.

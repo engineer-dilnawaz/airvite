@@ -75,6 +75,8 @@ class MainActivity : ComponentActivity() {
         route.value = intent.getStringExtra(ROUTE)
         shared.value = sharedOf(intent)
         LanDropService.start(this)
+        // Its floating bubble, if it's on: back after a restart, or after being dragged away.
+        if (app().node.store.switch(Floating.SETTING, false)) Floating.show(this)
         askNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
         val app = application as LanDropApp
         setContent {
@@ -116,6 +118,8 @@ class MainActivity : ComponentActivity() {
         val text = intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()?.trim()?.takeIf { it.isNotEmpty() }
         Shared(uris, text).takeIf { uris.isNotEmpty() || text != null }
     }.getOrNull()
+
+    private fun app() = application as LanDropApp
 
     companion object {
         const val ROUTE = "route"

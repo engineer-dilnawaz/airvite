@@ -1,0 +1,127 @@
+package io.github.engineerdilnawaz.landrop
+
+import android.Manifest
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.app.Person
+import androidx.core.content.pm.ShortcutInfoCompat
+import androidx.core.content.pm.ShortcutManagerCompat
+import androidx.core.graphics.drawable.IconCompat
+import io.github.engineerdilnawaz.landrop.ui.App
+import io.github.engineerdilnawaz.landrop.ui.LanDropTheme
+import io.github.engineerdilnawaz.landrop.ui.Look
+import io.github.engineerdilnawaz.landrop.ui.look
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+/**
+ * LANDrop floating over other apps, as Android's own bubble (the one Messenger uses): a round LANDrop mark at the
+ * screen's edge that opens the whole app in a small window, so something can be sent to a laptop without leaving the
+ * app in use. Turned on in Settings → Chats; Android asks nothing more, but the person can turn bubbles off for
+ * LANDrop, or (on Samsung) have floating notifications set to something else, and then it doesn't show.
+ */
+object Floating {
+    const val SETTING = "floating"
+    private const val CHANNEL = "floating"
+    private const val SHORTCUT = "floating"
+    private const val ID = 0x5eed_b0b
+
+    /** Android lets LANDrop's bubble show: bubbles on for the phone and not turned off for LANDrop. */
+    fun allowed(context: Context): Boolean {
+        val manager = context.getSystemService(NotificationManager::class.java) ?: return false
+        return when {
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> manager.bubblePreference != NotificationManager.BUBBLE_PREFERENCE_NONE
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.R -> @Suppress("DEPRECATION") manager.areBubblesAllowed()
+            else -> false
+        }
+    }
+
+    /** Android's page for LANDrop's bubbles, where they're turned on. */
+    fun settings(context: Context) = runCatching {
+        context.startActivity(
+            Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_BUBBLE_SETTINGS)
+                .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, context.packageName).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        )
+    }.isSuccess
+
+    /** Puts the bubble up (again): its notification is hidden, so all that shows is the bubble. */
+    fun show(context: Context) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
+        if (context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return
+        runCatching {
+            val manager = context.getSystemService(NotificationManager::class.java)
+            manager.createNotificationChannel(NotificationChannel(CHANNEL, "Floating LANDrop", NotificationManager.IMPORTANCE_HIGH).apply {
+                setShowBadge(false)
+                setSound(null, null)
+                enableVibration(false)
+            })
+            val icon = IconCompat.createWithResource(context, R.mipmap.ic_launcher)
+            val me = Person.Builder().setName("LANDrop").setIcon(icon).setImportant(true).build()
+            // A bubble belongs to a conversation, which Android knows by a long-lived shortcut.
+            ShortcutManagerCompat.pushDynamicShortcut(
+                context,
+                ShortcutInfoCompat.Builder(context, SHORTCUT)
+                    .setShortLabel("LANDrop").setLongLived(true).setIcon(icon).setPerson(me)
+                    .setIntent(Intent(context, MainActivity::class.java).setAction(Intent.ACTION_VIEW))
+                    .build(),
+            )
+            val open = PendingIntent.getActivity(
+                context, ID, Intent(context, FloatingActivity::class.java),
+                PendingIntent.FLAG_MUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+            )
+            val notification = NotificationCompat.Builder(context, CHANNEL)
+                .setSmallIcon(R.drawable.ic_notify)
+                .setContentTitle("LANDrop")
+                .setContentText("Tap the bubble to send to your devices")
+                .setShortcutId(SHORTCUT)
+                .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+                .setStyle(NotificationCompat.MessagingStyle(me).addMessage("Tap the bubble to send to your devices", System.currentTimeMillis(), me))
+                .setContentIntent(open)
+                .setSilent(true)
+                .setBubbleMetadata(
+                    NotificationCompat.BubbleMetadata.Builder(open, icon)
+                        .setDesiredHeight(640)
+                        .setSuppressNotification(true)
+                        .build(),
+                )
+                .build()
+            NotificationManagerCompat.from(context).notify(ID, notification)
+        }.onFailure { android.util.Log.w("Floating", "couldn't float", it) }
+    }
+
+    fun hide(context: Context) {
+        runCatching { NotificationManagerCompat.from(context).cancel(ID) }
+    }
+}
+
+/** The bubble's window: the whole of LANDrop, small, over whatever app is open. */
+class FloatingActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        enableEdgeToEdge()
+        super.onCreate(savedInstanceState)
+        val app = application as LanDropApp
+        LanDropService.start(this)
+        setContent {
+            val version by app.node.store.changes.collectAsState()
+            val look by produceState(Look(), version) { value = withContext(Dispatchers.IO) { app.node.store.look() } }
+            val route = androidx.compose.runtime.remember { mutableStateOf<String?>(null) }
+            val shared = androidx.compose.runtime.remember { mutableStateOf<io.github.engineerdilnawaz.landrop.ui.Shared?>(null) }
+            LanDropTheme(look) { App(app, route, shared) }
+        }
+    }
+}

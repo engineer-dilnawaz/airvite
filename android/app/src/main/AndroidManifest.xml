@@ -67,6 +67,16 @@
             android:exported="false"
             android:screenOrientation="portrait"
             android:theme="@android:style/Theme.Black.NoTitleBar" />
+        <!-- LANDrop in its floating bubble's window (Floating.kt). -->
+        <activity
+            android:name=".FloatingActivity"
+            android:exported="false"
+            android:allowEmbedded="true"
+            android:resizeableActivity="true"
+            android:documentLaunchMode="always"
+            android:configChanges="uiMode|orientation|screenSize|screenLayout|smallestScreenSize"
+            android:windowSoftInputMode="adjustResize"
+            android:theme="@style/App" />
         <activity
             android:name=".MainActivity"
             android:exported="true"
