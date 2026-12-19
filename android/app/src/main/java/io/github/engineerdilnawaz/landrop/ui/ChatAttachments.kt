@@ -657,12 +657,21 @@ private fun FileCard(f: Attach.File, mine: Boolean, ink: Color, name: String, on
             }
         }
         val hint = when {
-            f.state == FileState.Remote && f.note?.startsWith("waiting") == true -> "It comes by itself as soon as $name opens LANDrop again."
-            f.state == FileState.Offline -> if (mine) "You went offline, so this stopped streaming. Share it again to make it available."
+            f.state == FileState.Remote && f.note?.startsWith("waiting") == true -> "Arrives on its own when $name is back"
+            f.state == FileState.Offline -> if (mine) "Stopped streaming while you were offline. Share it again to make it available."
                 else "$name went offline. It opens again when they share it again."
             else -> null
         }
-        if (hint != null) Text(hint, Modifier.padding(start = 4.dp, end = 4.dp, bottom = 4.dp), fontSize = 12.5.sp, lineHeight = 17.sp, color = ink.soft)
+        // Said quietly under it, as a note rather than part of the file.
+        if (hint != null) Row(
+            Modifier.padding(start = 2.dp, end = 2.dp, top = 4.dp, bottom = 2.dp).clip(Squircle(10.dp)).background(ink.copy(alpha = 0.06f))
+                .padding(horizontal = 10.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(Ico.Clock, null, Modifier.size(14.dp), tint = ink.soft)
+            Spacer(Modifier.width(7.dp))
+            Text(hint, fontSize = 12.sp, lineHeight = 16.sp, color = ink.soft)
+        }
     }
 }
 
