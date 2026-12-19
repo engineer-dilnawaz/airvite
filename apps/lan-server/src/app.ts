@@ -17,7 +17,6 @@ import {
   isGroupId,
   CreateGroupRequestSchema,
   CreateMessageRequestSchema,
-  LoungeShareRequestSchema,
   ForwardMessageRequestSchema,
   HISTORY_LIMIT,
   MAX_AVATAR_BYTES,
@@ -1512,8 +1511,7 @@ export async function buildApp({
   // Its sender shares their Lounge file again: every LANDrop hears it can be fetched once more.
   app.post<{ Params: MessageParams }>(routes.loungeShare(":id"), async (request, reply) => {
     const { device } = authenticate(request);
-    const { expiresAt } = parse(LoungeShareRequestSchema, request.body ?? {});
-    toLounge(store.shareAgain(request.params.id, device.id, expiresAt));
+    toLounge(store.shareAgain(request.params.id, device.id));
     return reply.code(204).send();
   });
 

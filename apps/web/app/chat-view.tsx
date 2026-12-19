@@ -204,8 +204,6 @@ export function ChatView({
     canStream: boolean;
     /** Stream this one file, or upload it, whatever Settings says. */
     setStreams: (file: File, on: boolean) => void;
-    /** In the Wi-Fi Lounge: how long picked files stay offered to the other LANDrops. */
-    expiry?: { at: number; set: (at: number) => void };
     chooseFiles: (files: File[]) => void;
     cancelReply: () => void;
     /** Sends what's typed and picked, plus `extra` files (a voice message). */
@@ -887,7 +885,7 @@ export function ChatView({
           {files.length > 0 && (
             // In line with the message box: the attach and send buttons' width in from either side.
             <div className="mx-12">
-              <PickedTray files={files} streams={composer.streams} mustStream={composer.mustStream} canStream={composer.canStream} setStreams={composer.setStreams} removeFile={composer.removeFile} expiry={composer.expiry} />
+              <PickedTray files={files} streams={composer.streams} mustStream={composer.mustStream} canStream={composer.canStream} setStreams={composer.setStreams} removeFile={composer.removeFile} />
             </div>
           )}
           <div className="flex items-end gap-1.5">

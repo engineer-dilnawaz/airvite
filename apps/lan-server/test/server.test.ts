@@ -487,6 +487,32 @@ describe("group chat", () => {
     expect(latecomer.welcome.messages.map((m) => m.text)).toEqual(["sent before restart"]);
   });
 
+  // Lounge files are shared until their sender stops (0.2.27); one shared before that was offered for a day, and its
+  // sender counted on that: updating mustn't offer it to everyone again.
+  it("keeps the day's end of a Lounge file shared before files were shared until stopped", async () => {
+    const mac = await join_("Mac");
+    const res = await api(mac, "POST", routes.messages, { chatId: GROUP_CHAT_ID, attachment: { name: "old.pdf", size: 10, mimeType: "application/pdf" } });
+    const { id } = (await res.json()) as Message;
+    mac.socket.close();
+    await app.close();
+    // As an older LANDrop left it: no end stored, and the database from before the change.
+    const sentAt = Date.now() - 2 * 86_400_000;
+    const db = new DatabaseSync(join(dataDir, "landrop.db"));
+    db.prepare("UPDATE messages SET created_at = ?, att_expires_at = NULL WHERE id = ?").run(sentAt, id);
+    db.exec("PRAGMA user_version = 0");
+    db.close();
+    await start();
+    // One shared after the update has no end, and stays so across restarts.
+    const again = await join_("Mac again");
+    const fresh = (await (await api(again, "POST", routes.messages, { chatId: GROUP_CHAT_ID, attachment: { name: "new.pdf", size: 10, mimeType: "application/pdf" } })).json()) as Message;
+    again.socket.close();
+    await app.close();
+    await start();
+    const messages = (await join_("iPhone")).welcome.messages;
+    expect(messages.find((m) => m.id === id)?.attachment?.expiresAt).toBe(sentAt + 86_400_000);
+    expect(messages.find((m) => m.id === fresh.id)?.attachment?.expiresAt).toBeUndefined();
+  });
+
   it("tells joining devices everyone's current name, so a rename shows on earlier messages too", async () => {
     const identity = newIdentity();
     const phone = await join_("Old name", identity);

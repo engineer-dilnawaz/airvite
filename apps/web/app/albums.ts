@@ -1,4 +1,4 @@
-import { previewKind, type Message } from "@landrop/protocol";
+import { GROUP_CHAT_ID, previewKind, type Message } from "@landrop/protocol";
 
 /** Photos, videos and files sent within this long of the previous one join its album. */
 export const ALBUM_GAP_MS = 60_000;
@@ -20,7 +20,7 @@ export function tileKind(m: Message): TileKind | undefined {
   const a = m.attachment;
   if (!a || a.folder || m.text) return undefined;
   // A Wi-Fi Lounge file keeps its own card, with its Download button, until it's here.
-  if (a.expiresAt && a.status !== "ready" && a.status !== "live") return undefined;
+  if (m.chatId === GROUP_CHAT_ID && a.status !== "ready" && a.status !== "live") return undefined;
   const kind = previewKind(a);
   if (kind === "image" || kind === "video") return kind;
   return kind === "audio" ? undefined : "file";

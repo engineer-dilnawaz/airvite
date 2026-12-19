@@ -188,7 +188,8 @@ describe("files in the Wi-Fi Lounge", () => {
     const card = await john.window.waitFor("message:created", (e) => e.message.id === sent.id);
     // Only the card: nothing of it is on John's laptop until he asks.
     expect(card.message.attachment).toMatchObject({ name: "deck.pdf", size: bytes.length, status: "remote" });
-    expect(card.message.attachment!.expiresAt).toBeGreaterThan(Date.now());
+    // Shared until its sender stops, as on the phones: no end of its own.
+    expect(card.message.attachment!.expiresAt).toBeUndefined();
     expect((await fetch(john.base + routes.attachment(sent.id), { headers: { authorization: `Bearer ${john.window.token}` } })).status).not.toBe(200);
     expect((await john.window.api("POST", routes.loungeWant(sent.id))).status).toBe(204);
     await john.window.waitFor("message:updated", (e) => e.message.id === sent.id && e.message.attachment?.status === "ready");
@@ -266,10 +267,10 @@ describe("files in the Wi-Fi Lounge", () => {
     await john.window.waitFor("message:updated", (e) => e.message.id === sent.id && !!e.message.attachment?.stopped);
     // Only its sender can.
     expect((await john.window.api("POST", routes.loungeShare(sent.id), {})).status).not.toBe(204);
-    const until = Date.now() + 3_600_000;
-    expect((await me.window.api("POST", routes.loungeShare(sent.id), { expiresAt: until })).status).toBe(204);
+    expect((await me.window.api("POST", routes.loungeShare(sent.id), {})).status).toBe(204);
     const back = await john.window.waitFor("message:updated", (e) => e.message.id === sent.id && !e.message.attachment?.stopped);
-    expect(back.message.attachment).toMatchObject({ status: "remote", expiresAt: until });
+    expect(back.message.attachment).toMatchObject({ status: "remote" });
+    expect(back.message.attachment!.expiresAt).toBeUndefined();
     expect((await john.window.api("POST", routes.loungeWant(sent.id))).status).toBe(204);
     await john.window.waitFor("message:updated", (e) => e.message.id === sent.id && e.message.attachment?.status === "ready");
     expect((await bytesOf(john, sent.id)).equals(bytes)).toBe(true);

@@ -5,7 +5,6 @@ import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "r
 import {
   DEFAULT_LAN_PORT,
   GROUP_CHAT_ID,
-  LOUNGE_FILE_DEFAULT_MS,
   MAX_ATTACHMENT_BYTES,
   PROTOCOL_VERSION,
   chatMembers,
@@ -1269,8 +1268,6 @@ function LanDropPage() {
    */
   /** Files whose stream-or-upload the user chose in the composer, against what Settings would do. */
   const [streamChoice, setStreamChoice] = useState(new Map<File, boolean>());
-  /** How long files shared in the Wi-Fi Lounge stay offered: an hour from now, a day, or the time picked. Unset: a day. */
-  const [loungeExpiry, setLoungeExpiry] = useState<number>();
   /** Too big to upload: it can only stream. */
   const mustStream = (file: File) => file.size > MAX_ATTACHMENT_BYTES;
   /** Whether a file streams from this device rather than being uploaded, when sent to `chatId`. */
@@ -1362,8 +1359,6 @@ function LanDropPage() {
     }
 
     async function sendFiles(chatId: string) {
-      // The next files shared in the Lounge start again from a day.
-      if (chatId === GROUP_CHAT_ID) setLoungeExpiry(undefined);
       // Every file is announced before any uploads, so a batch shows as one whole album at once and its
       // progress only goes forward, instead of shrinking each time another file joins.
       const uploads: [string, File][] = [];
@@ -1371,13 +1366,12 @@ function LanDropPage() {
         for (const file of toUpload) {
           // Over the cap, the file isn't uploaded: it stays on this device and is streamed to whoever opens it.
           const live = streams(file, chatId);
-          const expiresAt = chatId === GROUP_CHAT_ID ? Math.max(loungeExpiry ?? Date.now() + LOUNGE_FILE_DEFAULT_MS, Date.now() + 60_000) : undefined;
           // A photo or video takes its small preview along, so the others see it before the file arrives.
           const thumb = await smallPreview(file);
           const request = {
             chatId,
             replyToId,
-            attachment: { name: file.name, size: file.size, mimeType: file.type || "application/octet-stream", live, ...(expiresAt && { expiresAt }), ...(thumb && { thumb }) },
+            attachment: { name: file.name, size: file.size, mimeType: file.type || "application/octet-stream", live, ...(thumb && { thumb }) },
           };
           const announcement = api<Message>(routes.messages, "POST", request);
           if (live) liveAnnouncementsRef.current.add(announcement);
@@ -1964,16 +1958,17 @@ function LanDropPage() {
               setSelection(undefined);
             } }]
         : []),
-      // Your own Wi-Fi Lounge file, stopped or ended but still here: offered again, for a day.
-      ...(pickedOne && pickedOne.senderId === selfId && pickedOne.attachment?.expiresAt && pickedOne.attachment.status === "ready" &&
-      (pickedOne.attachment.stopped || pickedOne.attachment.expiresAt <= Date.now())
+      // Your own Wi-Fi Lounge file, stopped or ended but still here: offered again, until you stop.
+      ...(pickedOne && pickedOne.chatId === GROUP_CHAT_ID && pickedOne.senderId === selfId && pickedOne.attachment && !pickedOne.attachment.folder &&
+      pickedOne.attachment.status === "ready" && (pickedOne.attachment.stopped || (pickedOne.attachment.expiresAt ?? Infinity) <= Date.now())
         ? [{ label: "Share again", icon: <RestartIcon size={22} />, onSelect: () => {
               void api(routes.loungeShare(pickedOne.id), "POST", {}).catch((err: Error) => dispatch({ type: "notice", notice: `Couldn't share it again: ${err.message}` }));
               setSelection(undefined);
             } }]
         : []),
       // Your own Wi-Fi Lounge file, not removed yet: no other LANDrop can fetch it from now on, and theirs say Removed.
-      ...(pickedOne && !pickedAlbum && pickedOne.senderId === selfId && pickedOne.attachment?.expiresAt && !pickedOne.attachment.stopped
+      ...(pickedOne && !pickedAlbum && pickedOne.chatId === GROUP_CHAT_ID && pickedOne.senderId === selfId && pickedOne.attachment &&
+      !pickedOne.attachment.folder && !pickedOne.attachment.stopped
         ? [{ label: "Stop sharing", icon: <TrashIcon />, danger: true, onSelect: () => setUnsharing(pickedOne.id) }]
         : []),
       ...(picked.length > 0 ? [{ label: "Delete", icon: <TrashIcon />, danger: true, onSelect: () => setConfirmingRemove(true) }] : []),
@@ -2471,7 +2466,6 @@ function LanDropPage() {
                 mustStream,
                 canStream: activeChat.id !== GROUP_CHAT_ID,
                 setStreams: (file, on) => setStreamChoice((all) => new Map(all).set(file, on)),
-                ...(activeChat.id === GROUP_CHAT_ID && { expiry: { at: loungeExpiry ?? Date.now() + LOUNGE_FILE_DEFAULT_MS, set: setLoungeExpiry } }),
                 chooseFiles,
                 cancelReply: () => setReplyTo(undefined),
                 send: (extra) => void send(extra),

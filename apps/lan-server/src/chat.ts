@@ -16,7 +16,6 @@ import {
   LOUNGE_FILE_DEFAULT_MS,
   LOUNGE_DELETED_TEXT,
   fetchedAtOnce,
-  LOUNGE_FILE_MAX_MS,
   routes,
   MAX_AVATAR_BYTES,
   MAX_GROUP_MEMBERS,
@@ -58,6 +57,14 @@ function setUpSchema(db: DatabaseSync): void {
     if (!existing.has(column.split(" ")[0])) db.exec(`ALTER TABLE messages ADD COLUMN ${column}`);
   }
   db.exec("CREATE INDEX IF NOT EXISTS messages_chat ON messages (chat_id, created_at)");
+  // Lounge files used to end, a day after sent unless their sender picked otherwise; now they're shared until stopped.
+  // Once, those shared before keep the end they had, so a file someone shared for a day isn't offered again.
+  if ((db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version < 1) {
+    db.prepare(
+      "UPDATE messages SET att_expires_at = created_at + ? WHERE chat_id = ? AND lounge_holder IS NULL AND att_name IS NOT NULL AND att_expires_at IS NULL",
+    ).run(LOUNGE_FILE_DEFAULT_MS, GROUP_CHAT_ID);
+    db.exec("PRAGMA user_version = 1");
+  }
   const deviceColumns = (db.prepare("PRAGMA table_info(devices)").all() as { name: string }[]).map((c) => c.name);
   if (!deviceColumns.includes("machine")) db.exec("ALTER TABLE devices ADD COLUMN machine TEXT");
   if (!deviceColumns.includes("avatar_at")) db.exec("ALTER TABLE devices ADD COLUMN avatar_at INTEGER");
@@ -965,17 +972,13 @@ export class ChatStore {
   createAttachment(
     sender: Device,
     chatId: string,
-    { live, folder, expiresAt, thumb, ...file }: Omit<Attachment, "status" | "sha256" | "folder" | "expiresAt"> & {
+    { live, folder, thumb, ...file }: Omit<Attachment, "status" | "sha256" | "folder" | "expiresAt"> & {
       live: boolean;
       folder?: { files: FolderFile[] };
-      expiresAt?: number;
     },
     replyToId?: string,
   ): Message {
     this.assertCanPost(chatId, sender.id);
-    // Only the Lounge's files are offered to other LANDrops, so only they end: by default a day from now, at most 30.
-    const now = this.clock();
-    const ends = chatId === GROUP_CHAT_ID && !folder ? Math.min(Math.max(expiresAt ?? now + LOUNGE_FILE_DEFAULT_MS, now + 60_000), now + LOUNGE_FILE_MAX_MS) : undefined;
     const message: Message = {
       id: randomUUID(),
       chatId,
@@ -991,11 +994,10 @@ export class ChatStore {
             folder: { files: folder.files.length },
             status: live ? "live" : "uploading",
           }
-        : { ...file, status: live ? "live" : "uploading", ...(ends && { expiresAt: ends }), ...(thumb && isMedia(file.mimeType) && { thumb }) },
+        : { ...file, status: live ? "live" : "uploading", ...(thumb && isMedia(file.mimeType) && { thumb }) },
       ...this.replyTo(replyToId, chatId),
     };
     this.insert(message);
-    if (ends) this.db.prepare("UPDATE messages SET att_expires_at = ? WHERE id = ?").run(ends, message.id);
     if (folder) this.db.prepare("INSERT INTO folder_lists (message_id, files) VALUES (?, ?)").run(message.id, JSON.stringify(folder.files));
     this.broadcast({ type: "message:created", message }, chatId);
     return message;
@@ -1284,8 +1286,7 @@ export class ChatStore {
     const row = this.db.prepare("SELECT * FROM messages WHERE id = ? AND chat_id = ? AND deleted IS NULL").get(id, GROUP_CHAT_ID) as unknown as MessageRow | undefined;
     const attachment = row && row.lounge_holder === null ? toMessage(row).attachment : undefined;
     if (!attachment || attachment.folder) throw new HttpError(404, "No such file");
-    // One shared before files had an end ends a day after it was sent.
-    if (attachment.stopped || (attachment.expiresAt ?? row!.created_at + LOUNGE_FILE_DEFAULT_MS) <= Date.now()) throw new HttpError(410, "No longer shared");
+    if (attachment.stopped || (attachment.expiresAt ?? Infinity) <= Date.now()) throw new HttpError(410, "No longer shared");
     if (!isAvailable(attachment)) throw new HttpError(409, "Not here yet");
     return attachment;
   }
@@ -1300,17 +1301,15 @@ export class ChatStore {
   }
 
   /**
-   * Its sender shares their Lounge file again, after stopping it or once it ended, until `expiresAt` (a day by default):
-   * the others can fetch it once more. Only while it's still here.
+   * Its sender shares their Lounge file again, after stopping it or once it ended, until they stop: the others can fetch
+   * it once more. Only while it's still here.
    */
-  shareAgain(id: string, deviceId: string, expiresAt?: number): Message {
+  shareAgain(id: string, deviceId: string): Message {
     const message = this.get(id);
     if (!message?.attachment || message.chatId !== GROUP_CHAT_ID || message.attachment.folder) throw new HttpError(404, "Attachment not found");
     if (message.senderId !== deviceId) throw new HttpError(403, "Only its sender can share it");
     if (message.attachment.status !== "ready") throw new HttpError(409, "It isn't on this AirVite any more");
-    const now = Date.now();
-    const ends = Math.min(Math.max(expiresAt ?? now + LOUNGE_FILE_DEFAULT_MS, now + 60_000), now + LOUNGE_FILE_MAX_MS);
-    this.db.prepare("UPDATE messages SET lounge_stopped = NULL, att_expires_at = ? WHERE id = ?").run(ends, id);
+    this.db.prepare("UPDATE messages SET lounge_stopped = NULL, att_expires_at = NULL WHERE id = ?").run(id);
     return this.emitUpdated(id);
   }
 
@@ -2135,8 +2134,7 @@ function loungeOf(row: MessageRow, holder: string, hostWindows: ReadonlySet<stri
   const own = row.lounge_holder === null;
   if (own && a.status !== "ready" && a.status !== "live" && !a.stopped) return undefined;
   const sha256 = own ? row.att_sha256 : row.lounge_sha256;
-  // One shared before files had an end ends a day after it was sent.
-  const expiresAt = a.expiresAt ?? (own ? m.createdAt + LOUNGE_FILE_DEFAULT_MS : undefined);
+  const expiresAt = a.expiresAt;
   return sign({
     ...said,
     file: { name: a.name, size: a.size, mimeType: a.mimeType, holder: row.lounge_holder ?? holder, ...(sha256 && { sha256 }), ...(expiresAt && { expiresAt }), ...(a.thumb && { thumb: a.thumb }) },

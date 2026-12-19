@@ -1,7 +1,7 @@
 "use client";
 
 import { useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { isAvailable, previewKind, type Attachment, type Message } from "@landrop/protocol";
+import { GROUP_CHAT_ID, isAvailable, previewKind, type Attachment, type Message } from "@landrop/protocol";
 import type { Progress } from "./landrop";
 // Live files used to twinkle; kept for a special case later.
 // import { SparkleField } from "./sparkle-field";
@@ -198,7 +198,7 @@ export function Bubble({
   const preview = a && (isAvailable(a) || uploading) && !previewFailed ? previewKind(a) : undefined;
   const mediaUrl = localPreview ?? previewUrl;
   // Someone else's photo or video on its way (a Lounge one keeps its own card): its sender's small preview, then the picture.
-  const arriving = !!a && !!a.thumb && !preview && !a.expiresAt && (a.status === "uploading" || a.status === "offline");
+  const arriving = !!a && !!a.thumb && !preview && message.chatId !== GROUP_CHAT_ID && (a.status === "uploading" || a.status === "offline");
   /** Photos and videos fill the bubble; voice messages sit inside it like text. */
   const media = !!album || preview === "image" || preview === "video" || arriving;
   const meta = <Meta at={message.createdAt} own={own} status={a?.status} receipt={receipt} pinned={pinned} edited={!!message.editedAt} left={left} />;
@@ -794,7 +794,7 @@ function Meta({
 /** What a Wi-Fi Lounge file's card says of it: where it is for others, or how long it's offered for its sender. */
 function loungeStatus(a: Attachment, own: boolean, senderName: string, ended: boolean): string | undefined {
   if (!a.expiresAt && !a.stopped && a.status !== "remote") return undefined;
-  if (own) return a.stopped ? "removed for everyone" : ended ? "no longer offered" : `shared until ${formatUntil(a.expiresAt!)}`;
+  if (own) return a.stopped ? "removed for everyone" : ended ? "no longer offered" : a.expiresAt ? `shared until ${formatUntil(a.expiresAt)}` : undefined;
   if (a.status === "ready" || a.status === "uploading") return undefined;
   if (a.stopped) return "no longer shared";
   if (ended) return "expired";

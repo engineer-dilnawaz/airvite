@@ -521,7 +521,7 @@ export const LoungeFileSchema = z.object({
   holder: z.string().min(1).max(64),
   /** Its bytes' checksum, when the holder knows it: a fetched copy is only kept if it matches. */
   sha256: z.string().regex(/^[0-9a-f]{64}$/).optional(),
-  /** When its sender stops offering it. */
+  /** When its sender stops offering it: set by AirVite before 0.2.27, and by older LANDrops; none now, until they stop. */
   expiresAt: z.number().int().positive().optional(),
   /** A photo's or video's small preview, so it shows before it's fetched. */
   thumb: ThumbSchema.optional(),
@@ -590,10 +590,7 @@ export const DELETE_FOR_EVERYONE_MS = 2 * 24 * 60 * 60 * 1000;
 export const TRASH_KEEP_MS = 30 * 24 * 60 * 60 * 1000;
 /** What a Lounge message deleted for everyone says on the wire, for LANDrops from before deleting for everyone. */
 export const LOUNGE_DELETED_TEXT = "This message was deleted";
-/** How long a file shared in the Lounge stays offered unless its sender picks otherwise, and the longest they can. */
-/** Sharing a Lounge file again: until when; a day from now when left out. */
-export const LoungeShareRequestSchema = z.object({ expiresAt: z.number().int().positive().optional() });
-
+/** How long a file shared in the Lounge stayed offered before files were shared until their sender stops (0.2.27). */
 export const LOUNGE_FILE_DEFAULT_MS = 86_400_000;
 /**
  * A voice note in the Lounge is fetched as soon as its card arrives, like a message, rather than on a tap: small audio,
@@ -601,7 +598,6 @@ export const LOUNGE_FILE_DEFAULT_MS = 86_400_000;
  */
 export const LOUNGE_AUDIO_AT_ONCE_BYTES = 10 * 1024 * 1024;
 export const fetchedAtOnce = (file: { mimeType: string; size: number }) => file.mimeType.startsWith("audio/") && file.size <= LOUNGE_AUDIO_AT_ONCE_BYTES;
-export const LOUNGE_FILE_MAX_MS = 30 * 86_400_000;
 /** What the Lounge's auto-clean can be set to, in days; 0 keeps everything. */
 export const LOUNGE_CLEAN_DAYS = [0, 1, 7, 30] as const;
 
@@ -806,8 +802,6 @@ export const CreateMessageRequestSchema = z.union([
         mimeType: z.string().max(255).default("application/octet-stream"),
         /** Streamed from the sender instead of uploaded; the only way to share a file over the upload cap. */
         live: z.boolean().default(false),
-        /** In the Wi-Fi Lounge: when the other LANDrops can no longer fetch it. Default LOUNGE_FILE_DEFAULT_MS from now. */
-        expiresAt: z.number().int().positive().optional(),
         /** A photo's or video's small preview, which goes with its message so others see it before the file. */
         thumb: ThumbSchema.optional(),
         /** What's in a folder, in the order its bytes are sent. */
@@ -818,7 +812,7 @@ export const CreateMessageRequestSchema = z.union([
   }),
 ]).refine(
   // Past the cap only live, except a file (not a folder) in the Wi-Fi Lounge: there it stays on the sender's own LANDrop until someone
-  // pulls it, and ends with its expiry or the Lounge's clean-up.
+  // pulls it, until they stop sharing it or the Lounge's clean-up removes it.
   (m) => !("attachment" in m) || m.attachment.live || (m.chatId === GROUP_CHAT_ID && !m.attachment.folder) || m.attachment.size <= (m.attachment.folder ? MAX_FOLDER_UPLOAD_BYTES : MAX_ATTACHMENT_BYTES),
   "Over the upload cap: share it live from the sender instead",
 );
