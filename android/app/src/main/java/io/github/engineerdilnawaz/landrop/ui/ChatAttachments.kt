@@ -647,14 +647,16 @@ private fun FileCard(f: Attach.File, mine: Boolean, ink: Color, name: String, on
                     maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
             }
-            // Keeping a copy here, while its sender is here to give it: one solid round button at its end.
-            if (f.download && f.stream != null) {
-                Spacer(Modifier.width(10.dp))
-                Box(
-                    Modifier.size(40.dp).clip(CircleShape).background(if (mine) Color.White.copy(alpha = 0.22f) else colors.accentFill).bubbleTap(onClick = onKeep),
-                    contentAlignment = Alignment.Center,
-                ) { Icon(Ico.Download, if (f.streamed) "Save a copy" else "Download", Modifier.size(20.dp), tint = Color.White) }
-            }
+        }
+        // On its sender's device and they're here: what can be done with it, said on its buttons. A kind LANDrop
+        // shows can be looked at from them (View) or kept here (Save); any other, only kept.
+        if (f.download && f.stream != null) Row(
+            Modifier.fillMaxWidth().padding(start = 2.dp, end = 2.dp, top = 6.dp, bottom = 2.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            if (previewOf(f.name) != null) FileAction(Ico.Eye, "View", Modifier.weight(1f), ink.copy(alpha = 0.08f), ink, onOpen)
+            FileAction(Ico.Download, if (previewOf(f.name) != null) "Save" else "Save a copy", Modifier.weight(1f),
+                if (mine) Color.White.copy(alpha = 0.22f) else colors.accentFill, Color.White, onKeep)
         }
         val hint = when {
             f.state == FileState.Remote && f.note?.startsWith("waiting") == true -> "Arrives on its own when $name is back"
@@ -675,10 +677,23 @@ private fun FileCard(f: Attach.File, mine: Boolean, ink: Color, name: String, on
     }
 }
 
+/** One of a file card's buttons: an icon and a word, filling its share of the row. */
+@Composable
+private fun FileAction(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, modifier: Modifier, fill: Color, tint: Color, onClick: () -> Unit) {
+    Row(
+        modifier.height(38.dp).clip(Pill).background(fill).bubbleTap(onClick = onClick),
+        horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(icon, null, Modifier.size(17.dp), tint = tint)
+        Spacer(Modifier.width(7.dp))
+        Text(label, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = tint)
+    }
+}
+
 /** A file's type as a page: its colour, a folded corner, and its extension along the foot. */
 @Composable
-private fun DocPage(colour: Color, label: Color, ext: String) {
-    Box(Modifier.size(width = 40.dp, height = 50.dp)) {
+internal fun DocPage(colour: Color, label: Color, ext: String, width: androidx.compose.ui.unit.Dp = 40.dp) {
+    Box(Modifier.size(width = width, height = width * 1.25f)) {
         androidx.compose.foundation.Canvas(Modifier.matchParentSize()) {
             val fold = size.width * 0.34f
             val r = 7.dp.toPx()
@@ -705,8 +720,8 @@ private fun DocPage(colour: Color, label: Color, ext: String) {
             drawPath(corner, Color.Black.copy(alpha = 0.22f))
         }
         Text(
-            ext, Modifier.align(Alignment.BottomCenter).padding(bottom = 6.dp),
-            fontSize = if (ext.length > 3) 9.sp else 10.sp, fontWeight = FontWeight.Bold, color = label, letterSpacing = 0.3.sp,
+            ext, Modifier.align(Alignment.BottomCenter).padding(bottom = width * 0.15f),
+            fontSize = (if (ext.length > 3) 9f else 10f).times(width.value / 40f).sp, fontWeight = FontWeight.Bold, color = label, letterSpacing = 0.3.sp,
         )
     }
 }

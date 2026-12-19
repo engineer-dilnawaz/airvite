@@ -164,8 +164,9 @@ fun MediaViewer(
                     Text(current?.from.orEmpty(), fontSize = 16.sp, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(
                         // When it was sent, not its file name (often a number that says nothing); and whether it streams.
+                        // One with no time (a photo inside a zip): where it is instead.
                         (if (items.size > 1) "${pager.currentPage + 1} of ${items.size} · " else "") +
-                            (current?.let { c -> chatDay(c.at) + ", " + java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT).format(java.util.Date(c.at)) + if (c.uri?.startsWith("http") == true) " · streamed" else if (sharing(c) == true) " · stopped" else "" }.orEmpty()),
+                            (current?.let { c -> if (c.at <= 0) c.name else chatDay(c.at) + ", " + java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT).format(java.util.Date(c.at)) + if (c.uri?.startsWith("http") == true) " · streamed" else if (sharing(c) == true) " · stopped" else "" }.orEmpty()),
                         fontSize = 13.sp, color = Color.White.copy(alpha = 0.7f), maxLines = 1, overflow = TextOverflow.Ellipsis,
                     )
                 }

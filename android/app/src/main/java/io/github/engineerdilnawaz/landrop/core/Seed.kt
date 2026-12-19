@@ -144,11 +144,35 @@ object Seed {
         add("Readme.txt", "text/plain", "Ⓒ Text from someone here") { f -> f.writeText((1..120).joinToString("\n") { "Line $it: " + lines[it % lines.size].replace('\n', ' ') }) }
         add("Prices.csv", "text/csv", "Ⓓ A table from someone here") { f -> f.writeText("Item,Price,Qty\n" + (1..60).joinToString("\n") { "Item $it,${it * 3}.50,${it % 7 + 1}" }) }
         add("Main.kt", "text/plain", "Ⓔ Code from someone here") { f -> f.writeText("fun main() {\n" + (1..80).joinToString("\n") { "    println(\"line $it\")" } + "\n}\n") }
-        add("Photos.zip", "application/zip", "Ⓕ A zip from someone here: opens its list of files") { f ->
-            java.util.zip.ZipOutputStream(f.outputStream()).use { z -> repeat(5) { i -> z.putNextEntry(java.util.zip.ZipEntry("note$i.txt")); z.write("note $i".toByteArray()); z.closeEntry() } }
-        }
+        add("Everything.zip", "application/zip", "Ⓕ A zip of every kind of file, in folders: opens its list") { f -> everything(f) }
         add("Installer.apk", "application/vnd.android.package-archive", "Ⓖ A file LANDrop can't show: tap asks to save it") { f -> f.writeBytes(ByteArray(48_000) { (it % 251).toByte() }) }
         return 14
+    }
+
+    /** A zip with a bit of everything in folders: photos, PDFs, a table, notes, code, music, a video, a nested zip. */
+    private fun everything(f: java.io.File) {
+        fun jpg(hue: Int, png: Boolean = false) = java.io.ByteArrayOutputStream().also {
+            picture(hue, 900).compress(if (png) android.graphics.Bitmap.CompressFormat.PNG else android.graphics.Bitmap.CompressFormat.JPEG, 85, it)
+        }.toByteArray()
+        fun pdfBytes(pages: Int) = java.io.File.createTempFile("seed", ".pdf").let { t -> pdf(t, pages); t.readBytes().also { t.delete() } }
+        val nested = java.io.ByteArrayOutputStream().also { b ->
+            java.util.zip.ZipOutputStream(b).use { z -> z.putNextEntry(java.util.zip.ZipEntry("old.txt")); z.write("old notes".toByteArray()); z.closeEntry() }
+        }.toByteArray()
+        val entries = listOf(
+            "Trip 2026/Day 1/Beach.jpg" to jpg(200), "Trip 2026/Day 1/Sunset.jpg" to jpg(20), "Trip 2026/Day 2/Hike.png" to jpg(120, png = true),
+            "Trip 2026/Day 2/Camp.jpg" to jpg(280), "Trip 2026/Itinerary.pdf" to pdfBytes(3),
+            "Work/Report Q4.pdf" to pdfBytes(8), "Work/Budget.csv" to ("Month,Spent,Left\n" + (1..12).joinToString("\n") { "Month $it,${it * 120},${2000 - it * 120}" }).toByteArray(),
+            "Work/Notes.md" to "# Notes\n\n- Ship the build\n- Test on the S25\n- Write it up\n".toByteArray(),
+            "Work/Slides.pptx" to ByteArray(20_000) { 7 }, "Work/Contract.docx" to ByteArray(14_000) { 3 },
+            "Code/README.md" to "# LANDrop test\n\nA little project.\n".toByteArray(),
+            "Code/src/Main.kt" to "fun main() {\n    println(\"Hello from the zip\")\n}\n".toByteArray(),
+            "Code/src/app.ts" to "export const hello = (name: string) => `Hi ${'$'}{name}`;\n".toByteArray(),
+            "Code/package.json" to "{\n  \"name\": \"seed\",\n  \"version\": \"1.0.0\"\n}\n".toByteArray(),
+            "Code/styles.css" to "body { margin: 0; font-family: sans-serif; }\n".toByteArray(),
+            "Music/Song.mp3" to ByteArray(180_000) { (it % 13).toByte() }, "Videos/Clip.mp4" to ByteArray(260_000) { (it % 17).toByte() },
+            "Backup/old.zip" to nested, "Setup.apk" to ByteArray(40_000) { 1 }, "cover.jpg" to jpg(320),
+        )
+        java.util.zip.ZipOutputStream(f.outputStream()).use { z -> for ((path, bytes) in entries) { z.putNextEntry(java.util.zip.ZipEntry(path)); z.write(bytes); z.closeEntry() } }
     }
 
     /** A PDF of `pages` pages, each a title and some lines, as a real one would have. */

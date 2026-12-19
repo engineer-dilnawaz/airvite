@@ -2,6 +2,7 @@ package io.github.engineerdilnawaz.landrop.ui
 
 import android.content.Context
 import android.net.Uri
+import androidx.compose.ui.graphics.asImageBitmap
 import io.github.engineerdilnawaz.landrop.core.Paired
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -388,77 +389,199 @@ private fun TableRow(cells: List<String>, widths: List<Dp>, numeric: List<Boolea
 
 private class ZipItem(val path: String, val folder: Boolean, val size: Long, val packed: Long)
 
+/** What kind of file a name is, as a zip's contents are counted and labelled. */
+private enum class ZipKind(val one: String, val many: String) {
+    Photo("Photo", "Photos"), Video("Video", "Videos"), Audio("Audio", "Audio"), Document("Document", "Documents"),
+    Code("Code", "Code"), Archive("Archive", "Archives"), Other("File", "Other"),
+}
+
+private fun kindOf(name: String): ZipKind = when (name.substringAfterLast('.', "").lowercase()) {
+    "jpg", "jpeg", "png", "gif", "webp", "heic", "bmp" -> ZipKind.Photo
+    "mp4", "mov", "mkv", "webm", "avi", "3gp" -> ZipKind.Video
+    "mp3", "m4a", "aac", "wav", "flac", "ogg", "opus" -> ZipKind.Audio
+    "pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "csv", "tsv", "txt", "md", "rtf", "pages", "numbers", "key" -> ZipKind.Document
+    "zip", "rar", "7z", "tar", "gz" -> ZipKind.Archive
+    else -> if (previewOf(name) == Preview.Text) ZipKind.Code else ZipKind.Other
+}
+
+private val ZipKind.icon @Composable get() = when (this) {
+    ZipKind.Photo -> Ico.Gallery; ZipKind.Video -> Ico.Video; ZipKind.Audio -> Ico.Music; ZipKind.Archive -> Ico.Folder
+    else -> Ico.Document
+}
+
+/** Whether a file inside a zip opens here: a picture, a PDF, text, code or a table. */
+private fun opensInZip(name: String) = kindOf(name) == ZipKind.Photo || previewOf(name).let { it == Preview.Text || it == Preview.Table || it == Preview.Pdf }
+
 /**
- * What's inside a zip, like a folder: its folders first, then its files with their sizes. A folder opens in place
- * (back comes out of it); a text or code file inside opens in the viewer, without unpacking the rest.
+ * What's inside a zip, like a folder: at its top, what it holds at a glance (how many files and folders, how big,
+ * and of what kinds); then its folders, then its files, pictures shown as themselves. A folder opens in place (back
+ * comes out of it); a picture, PDF, text, code or table inside opens here, without unpacking the rest.
  */
 @Composable
 private fun ZipView(name: String, uri: String, items: List<ZipItem>, onSave: (() -> Unit)?, onDismiss: () -> Unit) {
     val context = LocalContext.current
     val toaster = LocalToaster.current
     val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val zipFile = remember(uri, name) { File(context.cacheDir, "open-${uri.hashCode()}-$name") }
+    val junk = { p: String -> p.startsWith("__MACOSX") || p.endsWith(".DS_Store") }
     // A zip that's one folder (most are) opens straight into it.
     val root = remember(items) {
-        val tops = items.map { it.path.substringBefore('/') }.filter { !it.startsWith("__MACOSX") && it != ".DS_Store" }.toSet()
+        val tops = items.map { it.path.substringBefore('/') }.filter { !junk(it) }.toSet()
         tops.singleOrNull()?.takeIf { top -> items.any { it.path.startsWith("$top/") } }.orEmpty()
     }
     var path by remember { mutableStateOf(root) }
     var open by remember { mutableStateOf<Snippet?>(null) }
+    var table by remember { mutableStateOf<Pair<String, Table>?>(null) }
+    var pdf by remember { mutableStateOf<Pair<String, File>?>(null) }
+    var picture by remember { mutableStateOf<MediaItem?>(null) }
     // Back climbs out of folders, and closes the zip from where it opened.
     val up = { if (path.length > root.length) path = path.substringBeforeLast('/', "") else onDismiss() }
     BackHandler(onBack = up)
+    val files = remember(items) { items.filter { !it.folder && !junk(it.path) } }
     // Zips often list only files; their folders come from the paths.
     val here = remember(items, path) {
         val prefix = if (path.isEmpty()) "" else "$path/"
-        val inside = items.filter { it.path.startsWith(prefix) && it.path != path && !it.path.startsWith("__MACOSX") && !it.path.endsWith(".DS_Store") }
+        val inside = items.filter { it.path.startsWith(prefix) && it.path != path && !junk(it.path) }
         val folders = inside.map { it.path.removePrefix(prefix) }.filter { '/' in it }.map { it.substringBefore('/') }.toSet() +
             inside.filter { it.folder && '/' !in it.path.removePrefix(prefix) }.map { it.path.removePrefix(prefix) }
-        val files = inside.filter { !it.folder && '/' !in it.path.removePrefix(prefix) }
-        folders.sorted().map { ZipItem(prefix + it, true, 0, 0) } + files.sortedBy { it.path.lowercase() }
+        val shown = inside.filter { !it.folder && '/' !in it.path.removePrefix(prefix) }
+        folders.sorted().map { ZipItem(prefix + it, true, 0, 0) } + shown.sortedBy { it.path.lowercase() }
     }
-    val files = items.filter { !it.folder }
+    /** One file inside, unpacked into the cache to open. */
+    suspend fun unpack(e: ZipItem): File = withContext(Dispatchers.IO) {
+        File(context.cacheDir, "zip-${uri.hashCode()}-" + e.path.replace('/', '_')).also { out ->
+            if (out.length() != e.size) ZipFile(zipFile).use { z -> z.getInputStream(z.getEntry(e.path)).use { i -> out.outputStream().use { i.copyTo(it) } } }
+        }
+    }
+    fun openEntry(e: ZipItem) {
+        val short = e.path.substringAfterLast('/')
+        scope.launch {
+            runCatching {
+                when {
+                    kindOf(short) == ZipKind.Photo -> unpack(e).let { f ->
+                        picture = MediaItem(e.path, e.path.hashCode(), 1f, null, short.endsWith(".gif", true), short, 0L, "In $name", android.net.Uri.fromFile(f).toString())
+                    }
+                    previewOf(short) == Preview.Pdf -> pdf = short to unpack(e)
+                    previewOf(short) == Preview.Table -> table = short to withContext(Dispatchers.IO) {
+                        parseTable(readText(unpack(e).inputStream()), if (short.endsWith(".tsv", true)) '\t' else ',')
+                    }
+                    else -> open = withContext(Dispatchers.IO) { textSnippet(short, readText(unpack(e).inputStream())) }
+                }
+            }.onFailure { toaster.show("Couldn't open $short", alert = true) }
+        }
+    }
     Column(Modifier.fillMaxSize().background(colors.panel).clickable(enabled = false) {}) {
+        // Inside a folder: where, as a trail from the zip.
         Header(
             if (path == root) name else path.substringAfterLast('/'),
-            subtitle = if (path == root) "%,d files · %s unpacked".format(files.size, bytes(files.sumOf { it.size.coerceAtLeast(0) })) else name,
+            subtitle = if (path == root) "Zip file" else (listOf(name) + path.removePrefix(root).trim('/').split('/').dropLast(1)).joinToString("  ›  "),
             back = up,
         ) { SaveButton(onSave) }
-        if (here.isEmpty()) Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text("Nothing in here", fontSize = 15.sp, color = colors.muted) }
-        else LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(vertical = 8.dp)) {
+        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 8.dp)) {
+            if (path == root) item(key = "summary") { ZipSummary(files) }
+            if (here.isEmpty()) item { Box(Modifier.fillMaxWidth().padding(top = 80.dp), contentAlignment = Alignment.Center) { Text("Nothing in here", fontSize = 15.sp, color = colors.muted) } }
             items(here, key = { it.path }) { e ->
                 val short = e.path.substringAfterLast('/')
-                val ext = short.substringAfterLast('.', "").uppercase().take(4).ifEmpty { "FILE" }
+                val opens = !e.folder && opensInZip(short)
+                val count = if (e.folder) items.count { !it.folder && it.path.startsWith(e.path + "/") && !junk(it.path) } else 0
                 Row(
                     Modifier.fillMaxWidth().clickable {
                         when {
                             e.folder -> path = e.path
-                            previewOf(short) == Preview.Text -> scope.launch {
-                                open = withContext(Dispatchers.IO) {
-                                    runCatching { ZipFile(File(context.cacheDir, "open-${uri.hashCode()}-$name")).use { z -> textSnippet(short, readText(z.getInputStream(z.getEntry(e.path)))) } }.getOrNull()
-                                }
-                            }
+                            opens -> openEntry(e)
                             else -> toaster.show("Save the zip to open $short")
                         }
-                    }.padding(horizontal = 16.dp, vertical = 10.dp),
+                    }.padding(horizontal = 16.dp, vertical = 9.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Box(Modifier.size(44.dp).clip(Squircle(12.dp)).background(if (e.folder) Color(0xFFF59E0B) else extColour(ext)), contentAlignment = Alignment.Center) {
-                        if (e.folder) Icon(Ico.Folder, null, Modifier.size(22.dp), tint = Color.White)
-                        else Text(ext, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                    Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+                        when {
+                            e.folder -> Box(Modifier.size(46.dp).clip(Squircle(13.dp)).background(Color(0xFFF59E0B).copy(alpha = 0.16f)), contentAlignment = Alignment.Center) {
+                                Icon(Ico.Folder, null, Modifier.size(24.dp), tint = Color(0xFFB45309))
+                            }
+                            kindOf(short) == ZipKind.Photo -> ZipThumb(zipFile, e)
+                            else -> short.substringAfterLast('.', "").uppercase().take(4).ifEmpty { "FILE" }.let { ext -> DocPage(extColour(ext), Color.White, ext, 38.dp) }
+                        }
                     }
                     Spacer(Modifier.width(14.dp))
                     Column(Modifier.weight(1f)) {
-                        Text(short, fontSize = 15.sp, color = colors.foreground, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(short, fontSize = 15.sp, fontWeight = FontWeight.Medium, color = colors.foreground, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(
-                            if (e.folder) "Folder" else bytes(e.size.coerceAtLeast(0)) + if (previewOf(short) == Preview.Text) " · tap to view" else "",
+                            if (e.folder) (if (count == 1) "1 file" else "%,d files".format(count)) else "${kindOf(short).one} · ${bytes(e.size.coerceAtLeast(0))}",
                             fontSize = 12.5.sp, color = colors.muted,
                         )
                     }
-                    if (e.folder) Icon(Ico.ArrowRight, null, Modifier.size(18.dp), tint = colors.muted)
+                    when {
+                        e.folder -> Icon(Ico.ArrowRight, null, Modifier.size(18.dp), tint = colors.muted)
+                        opens -> Icon(Ico.Eye, "Open", Modifier.size(20.dp), tint = colors.muted)
+                    }
                 }
             }
             item { Spacer(Modifier.navigationBarsPadding()) }
         }
     }
     open?.let { SnippetViewer(it) { open = null } }
+    table?.let { (n, t) -> TableView(n, t, null) { table = null } }
+    pdf?.let { (n, f) -> PdfReader(n, f, { toaster.show(it) }, canShare = false) { pdf = null } }
+    picture?.let { MediaViewer(listOf(it), 0, canSave = false, canCopy = false) { picture = null } }
+}
+
+/** A zip's contents at a glance: how many files and folders, how big unpacked, and how many of each kind. */
+@Composable
+private fun ZipSummary(files: List<ZipItem>) {
+    val folders = files.flatMap { f -> f.path.split('/').dropLast(1).runningReduce { a, b -> "$a/$b" } }.toSet().size
+    val kinds = files.groupingBy { kindOf(it.path.substringAfterLast('/')) }.eachCount().entries.sortedBy { it.key.ordinal }
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp).clip(Squircle(20.dp)).background(colors.field).padding(16.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            DocPage(extColour("ZIP"), Color.White, "ZIP", 46.dp)
+            Spacer(Modifier.width(16.dp))
+            Column {
+                Text(
+                    (if (files.size == 1) "1 file" else "%,d files".format(files.size)) + if (folders > 0) " · " + (if (folders == 1) "1 folder" else "$folders folders") else "",
+                    fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = colors.foreground,
+                )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    "${bytes(files.sumOf { it.size.coerceAtLeast(0) })} unpacked · ${bytes(files.sumOf { it.packed.coerceAtLeast(0) })} zipped",
+                    fontSize = 13.sp, color = colors.muted,
+                )
+            }
+        }
+        if (kinds.isNotEmpty()) {
+            Spacer(Modifier.height(14.dp))
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)) {
+                for ((kind, n) in kinds) Row(
+                    Modifier.clip(Pill).background(colors.panel).padding(horizontal = 12.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(kind.icon, null, Modifier.size(15.dp), tint = colors.muted)
+                    Spacer(Modifier.width(6.dp))
+                    Text("$n ${if (n == 1) kind.one else kind.many}", fontSize = 13.sp, fontWeight = FontWeight.Medium, color = colors.foreground)
+                }
+            }
+        }
+    }
+}
+
+/** A picture inside a zip, drawn small from the zip itself, read off the main thread. */
+@Composable
+private fun ZipThumb(zip: File, e: ZipItem) {
+    val thumb by produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, zip, e.path) {
+        value = withContext(Dispatchers.IO) {
+            runCatching {
+                ZipFile(zip).use { z ->
+                    val bytes = z.getInputStream(z.getEntry(e.path)).use { it.readBytes() }
+                    val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+                    var sample = 1
+                    while (bounds.outWidth / (sample * 2) >= 128 && bounds.outHeight / (sample * 2) >= 128) sample *= 2
+                    android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size, android.graphics.BitmapFactory.Options().apply { inSampleSize = sample })?.asImageBitmap()
+                }
+            }.getOrNull()
+        }
+    }
+    Box(Modifier.size(46.dp).clip(Squircle(13.dp)).background(colors.field), contentAlignment = Alignment.Center) {
+        thumb?.let { androidx.compose.foundation.Image(it, null, Modifier.matchParentSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop) }
+            ?: Icon(Ico.Gallery, null, Modifier.size(20.dp), tint = colors.muted)
+    }
 }
