@@ -72,8 +72,69 @@ object Seed {
                 count += talk(store, r, gid, members, listOf(1500, 600, 200, 60, 15)[g % 5], now, unreadChance = 0.5)
             }
             count += talk(store, r, LOUNGE_CHAT_ID, devices.shuffled(r).take(20), 800, now, unreadChance = 0.6)
+            count += loungeMedia(store, devices, now)
         }
         return count
+    }
+
+    /**
+     * The Lounge's files in each state they can be in, newest in the chat, each captioned with which it is: someone
+     * else's on their device, asked for, downloaded, stopped, expired, failed, an album, and this phone's own.
+     */
+    private fun loungeMedia(store: Store, devices: List<Pair<String, String>>, now: Long): Int {
+        val (holder, who) = devices.first()
+        var t = now - 40 * 60_000L
+        var n = 0
+        fun add(mine: Boolean, name: String, mime: String, caption: String?, status: String = "remote", seconds: Int? = null,
+                wanted: Boolean = false, stopped: Boolean = false, expires: Long = now + 86_400_000, hue: Int = 0, picture: Boolean = true,
+                gap: Long = 3 * 60_000L) {
+            t += gap
+            val id = MARK + "m" + java.util.UUID.randomUUID().toString().replace("-", "")
+            val ratio = if (mime.startsWith("video/")) 16f / 9f else 4f / 3f
+            if (status == "ready") store.file(id).also { it.parentFile?.mkdirs() }.outputStream().use { picture(hue, 1200).compress(android.graphics.Bitmap.CompressFormat.JPEG, 85, it) }
+            val a = Attachment(
+                name, if (status == "ready") store.file(id).length() else 2_400_000L + hue * 10_000L, mime, null, status,
+                ratio = ratio.takeIf { picture }, seconds = seconds, expiresAt = expires, holder = if (mine) null else holder,
+                wanted = wanted, stopped = stopped, thumb = if (picture) thumb(hue) else null,
+            )
+            val (sid, sname) = if (mine) "self" to "You" else holder to who
+            store.addMessage(Message(id, LOUNGE_CHAT_ID, sid, sname, t, null, null, delivered = true, attachment = a))
+            if (caption != null) store.addMessage(Message(MARK + "m" + java.util.UUID.randomUUID().toString().replace("-", ""), LOUNGE_CHAT_ID, sid, sname, t + 1_000, caption, null, delivered = true))
+            n += if (caption != null) 2 else 1
+        }
+        add(false, "Beach.jpg", "image/jpeg", "① Photo on their device: tap Download", hue = 200)
+        add(false, "Trip.mp4", "video/mp4", "② Video on their device", seconds = 48, hue = 20)
+        add(false, "Sunset.jpg", "image/jpeg", "③ Asked for: waits for them to come back", wanted = true, hue = 30)
+        add(false, "Garden.jpg", "image/jpeg", "④ Downloaded: on this phone now", status = "ready", hue = 120)
+        add(false, "Party.jpg", "image/jpeg", "⑤ They stopped sharing it", stopped = true, hue = 300)
+        add(false, "Old.jpg", "image/jpeg", "⑥ Expired (from a laptop that set an end)", expires = now - 3_600_000, hue = 260)
+        add(false, "Broken.jpg", "image/jpeg", "⑦ Download failed", status = "failed", hue = 0)
+        add(false, "Report Q4.pdf", "application/pdf", "⑧ A document on their device", picture = false)
+        add(false, "Voice message.m4a", "audio/mp4", "⑨ Voice note on their device", seconds = 14, picture = false)
+        // An album: pictures from one person within a minute of each other, the caption after the last.
+        for (i in 0 until 5) add(false, "Album $i.jpg", "image/jpeg", if (i == 4) "⑩ An album of five" else null, hue = 40 + i * 50, gap = if (i == 0) 3 * 60_000L else 5_000L)
+        add(true, "My photo.jpg", "image/jpeg", "⑪ Yours, shared", status = "ready", hue = 160)
+        add(true, "Holiday.jpg", "image/jpeg", "⑫ Yours, you stopped sharing it", status = "ready", stopped = true, hue = 340)
+        return n
+    }
+
+    /** A plain picture to stand in for a photo: a soft gradient of one hue. */
+    private fun picture(hue: Int, width: Int): android.graphics.Bitmap {
+        val h = width * 3 / 4
+        val b = android.graphics.Bitmap.createBitmap(width, h, android.graphics.Bitmap.Config.ARGB_8888)
+        val c = android.graphics.Canvas(b)
+        val from = android.graphics.Color.HSVToColor(floatArrayOf(hue.toFloat(), 0.55f, 0.95f))
+        val to = android.graphics.Color.HSVToColor(floatArrayOf((hue + 40f) % 360f, 0.75f, 0.55f))
+        c.drawPaint(android.graphics.Paint().apply { shader = android.graphics.LinearGradient(0f, 0f, width.toFloat(), h.toFloat(), from, to, android.graphics.Shader.TileMode.CLAMP) })
+        c.drawCircle(width * 0.72f, h * 0.3f, h * 0.12f, android.graphics.Paint().apply { color = 0x88FFFFFF.toInt(); isAntiAlias = true })
+        return b
+    }
+
+    /** Its small preview, as a sender's travels with a Lounge message: a JPEG data URL. */
+    private fun thumb(hue: Int): String {
+        val out = java.io.ByteArrayOutputStream()
+        picture(hue, 96).compress(android.graphics.Bitmap.CompressFormat.JPEG, 70, out)
+        return "data:image/jpeg;base64," + android.util.Base64.encodeToString(out.toByteArray(), android.util.Base64.NO_WRAP)
     }
 
     /** `n` messages between this phone and `people`, newest at about now, going back in bursts and quiet spells. */
@@ -116,5 +177,6 @@ object Seed {
         db.execSQL("DELETE FROM routes WHERE device_id LIKE '$MARK%'")
         db.execSQL("DELETE FROM outbox WHERE device_id LIKE '$MARK%'")
         db.execSQL("DELETE FROM devices WHERE id LIKE '$MARK%'")
+        store.filesDir.listFiles { f -> f.name.startsWith(MARK) }?.forEach { it.delete() }
     }
 }
