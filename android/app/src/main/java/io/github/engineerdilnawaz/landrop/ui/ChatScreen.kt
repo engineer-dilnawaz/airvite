@@ -94,6 +94,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.runtime.produceState
@@ -383,9 +384,11 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
     val system = remember { context.getSystemService(android.content.ClipboardManager::class.java) }
     var composerFocused by remember { mutableStateOf(false) }
     var offer by remember { mutableStateOf<String?>(null) }
+    var offerAt by remember { mutableLongStateOf(0L) }
     fun checkClip() {
-        val d = system?.primaryClipDescription
+        val d = runCatching { system?.primaryClipDescription }.getOrNull()
         val at = d?.timestamp ?: 0L
+        offerAt = at
         offer = when {
             d == null || at == PasteOffer.handled || System.currentTimeMillis() - at > 3 * 60_000 -> null
             d.hasMimeType("image/gif") -> "gif"
@@ -400,8 +403,10 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
         onDispose { system?.removePrimaryClipChangedListener(listener) }
     }
     LaunchedEffect(composerFocused) { if (composerFocused) checkClip() }
-    // Back from copying in another app, still typing here: look again, since focus never changed.
-    androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_RESUME) { if (composerFocused) checkClip() }
+    // Back from copying in another app (or the bubble opened over it): look again. Android lets only the window in
+    // focus see the clipboard, so it's when the window gets focus, not when it resumes.
+    val windowFocused = androidx.compose.ui.platform.LocalWindowInfo.current.isWindowFocused
+    LaunchedEffect(windowFocused) { if (windowFocused) checkClip() }
     // A copied picture is offered only when it can be opened. Reading it is what Android announces as a paste, so
     // it's looked at only while you're typing here, once per copy.
     LaunchedEffect(offer, composerFocused) {
@@ -466,6 +471,31 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
         if (offer == "image" || offer == "gif") item.uri?.let(pickers.adopt)
         else item.coerceToText(context)?.toString()?.takeIf { it.isNotBlank() }?.let { draft = if (draft.isBlank()) it else "$draft $it" }
         offer = null
+    }
+    /** The copy offered above the message box, sent as it is: words as a message, a picture as a photo. */
+    fun sendCopy() {
+        val kind = offer ?: return
+        val item = runCatching { system?.primaryClip?.getItemAt(0) }.getOrNull()
+        PasteOffer.handled = offerAt
+        offer = null
+        if (kind == "image" || kind == "gif") {
+            val uri = item?.uri ?: return toaster.show("Couldn't open that copy. Paste it from the keyboard instead.", alert = true)
+            scope.launch {
+                val p = withContext(Dispatchers.IO) { describeFile(context, uri) }
+                    ?: return@launch toaster.show("Couldn't open that copy. Paste it from the keyboard instead.", alert = true)
+                val name = (if (kind == "gif") "Copied GIF" else "Copied image") + p.name.substringAfterLast('.', "").let { if (it.isEmpty()) "" else ".$it" }
+                node.paired.sendFiles(chatId, listOf(Paired.Pick(p.uri, name, p.size, p.mime, p.ratio, p.seconds)), "")
+            }
+            return
+        }
+        val words = item?.coerceToText(context)?.toString()?.trim().orEmpty()
+        when {
+            words.isEmpty() -> toaster.show("That copy is empty", alert = true)
+            words.length > MAX_TEXT_LENGTH && lounge -> toaster.show("That's too long for a message in the Lounge", alert = true)
+            words.length > MAX_TEXT_LENGTH -> scope.launch { node.paired.sendFiles(chatId, listOf(textAsFile(context, words)), "") }
+            lounge -> node.lounge.say(words)
+            else -> node.paired.sendText(chatId, words)
+        }
     }
     var info by remember { mutableStateOf<Message?>(null) }
     /** Your own Lounge file, asked to be removed for everyone: confirmed in a sheet first. */
@@ -1198,6 +1228,19 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
                     calm()
                     if (voice.start()) voice.lock() else toaster.show("Couldn't start recording", alert = true)
                 }
+                // A screenshot just taken or something just copied: sent in a tap, for what's on another app's screen
+                // right now. While typing, a copy is offered to paste into the message instead (over the message box).
+                if (editing == null && tray.isEmpty() && !composerFocused) SendOffer(
+                    copied = offer?.let { Copied(it, offerAt) },
+                    onSendShot = { uri ->
+                        scope.launch {
+                            val p = withContext(Dispatchers.IO) { describeFile(context, uri) } ?: return@launch toaster.show("Couldn't read that screenshot", alert = true)
+                            node.paired.sendFiles(chatId, listOf(Paired.Pick(p.uri, p.name, p.size, p.mime, p.ratio, p.seconds)), "")
+                        }
+                    },
+                    onSendCopy = ::sendCopy,
+                    onSkipCopy = { PasteOffer.handled = offerAt; offer = null },
+                )
                 Composer(
                     voice = voice.takeIf { editing == null },
                     // A voice note you were recording when you left: kept, to send or throw away.

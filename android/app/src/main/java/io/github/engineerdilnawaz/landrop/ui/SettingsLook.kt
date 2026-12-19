@@ -256,6 +256,11 @@ fun ChatsSettingsPage(node: Node) {
         if (bubbles && floating) io.github.engineerdilnawaz.landrop.Floating.show(context)
         onPauseOrDispose {}
     }
+    // Turning it on asks for what it needs: notifications (a bubble is one) and photos, so a screenshot just taken is
+    // offered in a chat. Without photos it still floats; without notifications Android won't show it.
+    val ask = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestMultiplePermissions()) {
+        if (bubbles) io.github.engineerdilnawaz.landrop.Floating.show(context) else io.github.engineerdilnawaz.landrop.Floating.settings(context)
+    }
     SwitchCard(
         Ico.Share, Color(0xFF0891B2), "Floating bubble", floating,
         when {
@@ -266,7 +271,10 @@ fun ChatsSettingsPage(node: Node) {
     ) { on ->
         node.save { setSwitch(io.github.engineerdilnawaz.landrop.Floating.SETTING, on) }
         if (on) {
-            if (bubbles) io.github.engineerdilnawaz.landrop.Floating.show(context) else io.github.engineerdilnawaz.landrop.Floating.settings(context)
+            val wanted = listOfNotNull(android.Manifest.permission.POST_NOTIFICATIONS.takeIf { android.os.Build.VERSION.SDK_INT >= 33 }, Screenshots.permission)
+                .filter { context.checkSelfPermission(it) != android.content.pm.PackageManager.PERMISSION_GRANTED }
+            if (wanted.isNotEmpty()) ask.launch(wanted.toTypedArray())
+            else if (bubbles) io.github.engineerdilnawaz.landrop.Floating.show(context) else io.github.engineerdilnawaz.landrop.Floating.settings(context)
         } else io.github.engineerdilnawaz.landrop.Floating.hide(context)
     }
 

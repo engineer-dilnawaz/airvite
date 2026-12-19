@@ -7,6 +7,11 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.LinearGradient
+import android.graphics.Paint
+import android.graphics.Shader
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -19,6 +24,7 @@ import androidx.compose.runtime.produceState
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.Person
+import androidx.core.content.ContextCompat
 import androidx.core.content.pm.ShortcutInfoCompat
 import androidx.core.content.pm.ShortcutManagerCompat
 import androidx.core.graphics.drawable.IconCompat
@@ -70,7 +76,8 @@ object Floating {
                 setSound(null, null)
                 enableVibration(false)
             })
-            val icon = IconCompat.createWithResource(context, R.mipmap.ic_launcher)
+            // Not LANDrop's own icon: Android puts that on the bubble's corner already, so it'd show twice.
+            val icon = avatar(context)
             val me = Person.Builder().setName("LANDrop").setIcon(icon).setImportant(true).build()
             // A bubble belongs to a conversation, which Android knows by a long-lived shortcut.
             ShortcutManagerCompat.pushDynamicShortcut(
@@ -102,6 +109,21 @@ object Floating {
                 .build()
             NotificationManagerCompat.from(context).notify(ID, notification)
         }.onFailure { android.util.Log.w("Floating", "couldn't float", it) }
+    }
+
+    /** A send arrow on LANDrop's green, for the bubble's face. */
+    private fun avatar(context: Context): IconCompat {
+        val size = (108 * context.resources.displayMetrics.density).toInt()
+        val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+        canvas.drawPaint(Paint().apply { shader = LinearGradient(0f, 0f, 0f, size.toFloat(), 0xFF34D399.toInt(), 0xFF047857.toInt(), Shader.TileMode.CLAMP) })
+        ContextCompat.getDrawable(context, R.drawable.sax_send_bold)?.mutate()?.run {
+            setTint(android.graphics.Color.WHITE)
+            val glyph = (size * 0.34f).toInt()
+            setBounds((size - glyph) / 2, (size - glyph) / 2, (size + glyph) / 2, (size + glyph) / 2)
+            draw(canvas)
+        }
+        return IconCompat.createWithAdaptiveBitmap(bitmap)
     }
 
     fun hide(context: Context) {
