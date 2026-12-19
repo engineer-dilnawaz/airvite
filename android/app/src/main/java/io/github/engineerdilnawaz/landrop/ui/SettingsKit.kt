@@ -84,17 +84,17 @@ fun GroupLabel(text: String, modifier: Modifier = Modifier) = Text(
 @Composable
 fun Segmented(options: List<Pair<String, String>>, selected: String, modifier: Modifier = Modifier, onSelect: (String) -> Unit) {
     val index = options.indexOfFirst { it.first == selected }.coerceAtLeast(0)
-    // The panel-coloured pill slides under the picked option.
+    // The accent's soft pill slides under the picked option, on a track set into the card.
     val at by animateFloatAsState(index.toFloat(), spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessMediumLow), label = "segment")
-    BoxWithConstraints(modifier.fillMaxWidth().clip(squircle(16.dp)).background(colors.field).padding(4.dp)) {
+    BoxWithConstraints(modifier.fillMaxWidth().clip(CircleShape).background(colors.panel).padding(4.dp)) {
         val each = maxWidth / options.size
-        Box(Modifier.offset(x = each * at).width(each).height(38.dp).clip(squircle(12.dp)).background(colors.panel))
+        Box(Modifier.offset(x = each * at).width(each).height(38.dp).clip(CircleShape).background(colors.chipOn))
         Row {
             for ((id, label) in options) {
                 val on = id == selected
-                val ink by animateColorAsState(if (on) colors.foreground else colors.muted, label = "segment ink")
-                Box(Modifier.weight(1f).height(38.dp).clip(squircle(12.dp)).clickable { onSelect(id) }, contentAlignment = Alignment.Center) {
-                    Text(label, fontSize = 14.sp, fontWeight = if (on) FontWeight.SemiBold else FontWeight.Medium, color = ink)
+                val ink by animateColorAsState(if (on) colors.chipOnInk else colors.muted, label = "segment ink")
+                Box(Modifier.weight(1f).height(38.dp).clip(CircleShape).clickable { onSelect(id) }, contentAlignment = Alignment.Center) {
+                    Text(label, fontSize = 14.sp, fontWeight = if (on) FontWeight.Bold else FontWeight.Medium, color = ink, maxLines = 1)
                 }
             }
         }

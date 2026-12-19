@@ -239,15 +239,14 @@ fun ChatsSettingsPage(node: Node) {
 
     SwitchCard(
         Ico.Chats, colors.accentFill, "Live typing", live,
-        if (live) "You see what others write as they type it, if they turned this on too, and they see yours."
-        else "Others only see that you're typing. Turn on to see each other's messages as they're written, with others who turned it on.",
+        if (live) "See messages as they're typed." else "Others only see that you're typing.",
     ) { on -> node.save { setSwitch("live_typing", on) } }
 
     // Copy or stream: files up to this are copied to the other phone; bigger ones stream from this one.
     val copyUpTo = query(node, "$DEFAULT_COPY_UP_TO_MB") { node.store.setting(COPY_UP_TO_SETTING) ?: "$DEFAULT_COPY_UP_TO_MB" }
     CardSection(
         "Copy files up to",
-        "Files this size or smaller are copied to the other phone and stay there. Bigger ones stream from this phone: they open at once, and only while this phone is on the Wi-Fi. For now streaming is between phones; laptops always get a copy.",
+        "Bigger ones stream from this phone.",
     ) {
         Segmented(COPY_UP_TO_CHOICES_MB.map { "$it" to "$it MB" }, copyUpTo, Modifier.fillMaxWidth()) { mb -> node.save { store.setSetting(COPY_UP_TO_SETTING, mb) } }
     }
@@ -255,8 +254,8 @@ fun ChatsSettingsPage(node: Node) {
     // Previews of photos and videos not here yet: as wide as the screen, or smaller to save space.
     val previewSize = query(node, "sharp") { node.store.setting(PREVIEW_SIZE_SETTING) ?: "sharp" }
     CardSection(
-        "Previews of streamed photos",
-        "Photos and videos still on their sender's device get a preview made here, kept only in the cache. Sharp ones fill the screen; smaller ones save space.",
+        "Streamed photo previews",
+        "Sharp fills the screen. Smaller saves space.",
     ) {
         Segmented(listOf("small" to "Small", "medium" to "Medium", "sharp" to "Sharp"), previewSize, Modifier.fillMaxWidth()) { size ->
             if (size != previewSize) node.save {
@@ -268,7 +267,7 @@ fun ChatsSettingsPage(node: Node) {
 
     // Auto-clean: how long this phone keeps the Wi-Fi Lounge's messages and files.
     val clean = query(node, "0") { node.store.setting("lounge_clean") ?: "0" }
-    CardSection("Clean up the Wi-Fi Lounge", "Messages and files said there go from this phone after this long. Everyone else keeps their own copy.") {
+    CardSection("Clean up the Wi-Fi Lounge", "From this phone only. Others keep theirs.") {
         Segmented(listOf("0" to "Never", "1" to "1 day", "7" to "7 days", "30" to "30 days"), clean, Modifier.fillMaxWidth()) { days ->
             node.save {
                 store.setSetting("lounge_clean", days)
@@ -279,7 +278,7 @@ fun ChatsSettingsPage(node: Node) {
 
     // Auto-clean for chats: files older than this go from this phone; the messages stay and say so.
     val files = query(node, "0") { node.store.setting("files_clean") ?: "0" }
-    CardSection("Remove old files", "Photos, videos and files in your chats go from this phone after this long. The messages stay, and the laptops in your chats keep their copies.") {
+    CardSection("Remove old files", "Messages stay. Laptops keep their copies.") {
         Segmented(listOf("0" to "Never", "30" to "30 days", "90" to "90 days", "180" to "180 days"), files, Modifier.fillMaxWidth()) { days ->
             node.save {
                 store.setSetting("files_clean", days)
