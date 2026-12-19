@@ -11,7 +11,7 @@
         <vector android:width="360dp" android:height="800dp" android:viewportWidth="360" android:viewportHeight="800">
             <path android:name="bg" android:pathData="M0,0 H360 V800 H0 Z" android:fillColor="@color/panel"/>
 <group android:name="grow" android:pivotX="180" android:pivotY="400">
-<group android:translateX="72.1" android:translateY="362.3" android:scaleX="1.45" android:scaleY="1.45">
+<group android:translateX="105.6" android:translateY="374" android:scaleX="1" android:scaleY="1">
 <group android:name="slide" android:translateX="35.4">
 <path android:name="a" android:pathData="M5,47 L23,5 L41,47" android:strokeWidth="9" android:strokeLineCap="round" android:strokeLineJoin="round" android:trimPathEnd="0"><aapt:attr name="android:strokeColor"><gradient android:type="linear" android:startX="0" android:startY="0" android:endX="46" android:endY="52"><item android:offset="0" android:color="#5EEAB0"/><item android:offset="0.5" android:color="#10B981"/><item android:offset="1" android:color="#047857"/></gradient></aapt:attr></path>
 <group android:name="bar" android:pivotX="23" android:pivotY="33" android:scaleX="0" android:scaleY="0"><path android:name="barp" android:pathData="M14,36 Q23,28 32,36" android:strokeWidth="6" android:strokeLineCap="round"><aapt:attr name="android:strokeColor"><gradient android:type="linear" android:startX="0" android:startY="0" android:endX="46" android:endY="52"><item android:offset="0" android:color="#5EEAB0"/><item android:offset="0.5" android:color="#10B981"/><item android:offset="1" android:color="#047857"/></gradient></aapt:attr></path></group>
