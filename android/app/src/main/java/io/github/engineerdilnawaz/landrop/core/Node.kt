@@ -199,7 +199,7 @@ class Node(private val context: Context, private val notify: Notifier) {
         onRevoked = ::forgetStreamed,
     )
     /** Sharp previews of photos and videos not here yet, made from the file while its sender is here. */
-    val previews = Previews(context, scope) { store.touch() }
+    val previews = Previews(context, scope, { store.setting(PREVIEW_SIZE_SETTING) }) { store.touch() }
     /** The Wi-Fi Lounge: the public channel this phone shares with every LANDrop on this Wi-Fi. */
     val lounge = Lounge(
         context, store, scope,

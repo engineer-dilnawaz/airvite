@@ -11,7 +11,12 @@ import kotlinx.coroutines.launch
  * phone. Kept as a picture file in the app's cache, not in the database: Android may clear it when space runs short,
  * and the bubble then shows the small one until it's made again.
  */
-class Previews(private val context: android.content.Context, private val scope: CoroutineScope, private val onMade: () -> Unit) {
+class Previews(
+    private val context: android.content.Context, private val scope: CoroutineScope,
+    /** The size picked in Settings → Chats: "small", "medium" or "sharp" (null). */
+    private val size: () -> String?,
+    private val onMade: () -> Unit,
+) {
     /** Tried in this run of the app, made or not: each is tried once. */
     private val tried = java.util.Collections.synchronizedSet(mutableSetOf<String>())
 
@@ -26,6 +31,13 @@ class Previews(private val context: android.content.Context, private val scope: 
         tried.remove(messageId)
     }
 
+    /** Every sharp preview, gone, to be made again at the size just picked in Settings. */
+    fun clear() {
+        java.io.File(context.cacheDir, "previews").deleteRecursively()
+        tried.clear()
+        onMade()
+    }
+
     /** Makes this message's sharp preview from `url`, where its sender serves it, unless it's made or tried already. */
     fun make(messageId: String, url: String, mime: String, size: Long) {
         if (!mime.startsWith("image/") && !mime.startsWith("video/")) return
@@ -33,7 +45,8 @@ class Previews(private val context: android.content.Context, private val scope: 
         scope.launch(Dispatchers.IO) {
             val out = file(messageId)
             if (out.isFile) return@launch
-            val side = context.resources.displayMetrics.let { minOf(it.widthPixels, it.heightPixels) }.coerceIn(480, MAX_PREVIEW_SIDE)
+            val screen = context.resources.displayMetrics.let { minOf(it.widthPixels, it.heightPixels) }.coerceIn(480, MAX_PREVIEW_SIDE)
+            val side = when (size()) { "small" -> 480; "medium" -> minOf(960, screen); else -> screen }
             val bitmap = remoteFrame(url, mime, size, side) ?: return@launch run { tried.remove(messageId); Unit }
             val made = runCatching {
                 out.parentFile?.mkdirs()
@@ -46,6 +59,9 @@ class Previews(private val context: android.content.Context, private val scope: 
         }
     }
 }
+
+/** Settings → Chats: how big the previews of photos and videos not here yet are made. */
+const val PREVIEW_SIZE_SETTING = "preview_size"
 
 /** A sharp preview is no wider than the screen, and never more than this. */
 private const val MAX_PREVIEW_SIDE = 1440

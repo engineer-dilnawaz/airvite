@@ -1,5 +1,6 @@
 package io.github.engineerdilnawaz.landrop.ui
 
+import io.github.engineerdilnawaz.landrop.core.PREVIEW_SIZE_SETTING
 import io.github.engineerdilnawaz.landrop.core.COPY_UP_TO_CHOICES_MB
 import io.github.engineerdilnawaz.landrop.core.COPY_UP_TO_SETTING
 import io.github.engineerdilnawaz.landrop.core.DEFAULT_COPY_UP_TO_MB
@@ -249,6 +250,20 @@ fun ChatsSettingsPage(node: Node) {
         "Files this size or smaller are copied to the other phone and stay there. Bigger ones stream from this phone: they open at once, and only while this phone is on the Wi-Fi. For now streaming is between phones; laptops always get a copy.",
     ) {
         Segmented(COPY_UP_TO_CHOICES_MB.map { "$it" to "$it MB" }, copyUpTo, Modifier.fillMaxWidth()) { mb -> node.save { store.setSetting(COPY_UP_TO_SETTING, mb) } }
+    }
+
+    // Previews of photos and videos not here yet: as wide as the screen, or smaller to save space.
+    val previewSize = query(node, "sharp") { node.store.setting(PREVIEW_SIZE_SETTING) ?: "sharp" }
+    CardSection(
+        "Previews of streamed photos",
+        "Photos and videos still on their sender's device get a preview made here, kept only in the cache. Sharp ones fill the screen; smaller ones save space.",
+    ) {
+        Segmented(listOf("small" to "Small", "medium" to "Medium", "sharp" to "Sharp"), previewSize, Modifier.fillMaxWidth()) { size ->
+            if (size != previewSize) node.save {
+                if (size == "sharp") store.clearSetting(PREVIEW_SIZE_SETTING) else store.setSetting(PREVIEW_SIZE_SETTING, size)
+                previews.clear()
+            }
+        }
     }
 
     // Auto-clean: how long this phone keeps the Wi-Fi Lounge's messages and files.
