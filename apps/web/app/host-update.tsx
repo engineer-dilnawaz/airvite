@@ -66,6 +66,8 @@ export interface DevState {
   issues: DevIssue[];
   uploading?: string;
   problem?: string;
+  /** A development build: Developer mode can fill the app with test data and take it out. */
+  testData?: boolean;
 }
 
 /** A screenshot the host app kept: its name there, and a picture to show. */
@@ -136,6 +138,8 @@ declare global {
         discard(names: string[]): Promise<void>;
         remove(id: string): Promise<void>;
         retry(): Promise<void>;
+        /** Development builds: adds the test data (true) or takes it out; what to tell the user. */
+        testData?(fill: boolean): Promise<string | undefined>;
         /** Every device's issues on the website, newest first; screenshots and recordings are repo paths. Older apps don't have it. */
         shared?(): Promise<DevIssue[] | undefined>;
         /** One of those repo paths' bytes, fetched by the host app. */

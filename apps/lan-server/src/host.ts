@@ -166,6 +166,8 @@ export async function startHost({
       await noteNetwork(join(dataDir, "networks", current), { gateway: network?.gateway, name });
     },
     networkState: settler.state,
+    /** Developer mode's test data, in or out of the current Wi-Fi's history: see buildApp. */
+    testData: (fill: boolean) => (app ? app.testData(fill) : Promise.reject(new Error("AirVite is switching networks; try again in a moment"))),
     async close() {
       clearInterval(timer);
       settler.close();

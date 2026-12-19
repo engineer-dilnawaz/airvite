@@ -6,6 +6,7 @@ import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { loungeSigner, signLounge, type Identity } from "./pair-crypto.js";
+import { fillTestData, isTestMessage, removeTestData } from "./test-data.js";
 import {
   MINE_CHAT_ID,
   GROUP_CHAT_ID,
@@ -1984,6 +1985,20 @@ export class ChatStore {
   private filePath(id: string): string {
     return join(this.filesDir, id);
   }
+
+  /**
+   * Developer mode's test data (test-data.ts), with this computer's window as the other side of every chat; and out
+   * again. Returns how many messages were added.
+   */
+  async fillTestData(): Promise<number> {
+    const self = this.hostDevice();
+    if (!self) throw new HttpError(409, "Open AirVite's window on this computer first");
+    return fillTestData(this.db, this.filesDir, { id: self, name: this.deviceName(self) ?? "This laptop" });
+  }
+
+  removeTestData(): Promise<void> {
+    return removeTestData(this.db, this.filesDir);
+  }
 }
 
 /** How many of another Wi-Fi's Lounge messages its read-only view shows: the newest. */
@@ -2117,6 +2132,8 @@ export function imageType(data: Buffer): string | undefined {
  * own windows (`hostWindows`) said goes as said by `holder`, so the others know it's this LANDrop and can open its chat.
  */
 function loungeOf(row: MessageRow, holder: string, hostWindows: ReadonlySet<string>, local: (id: string) => boolean, identity?: Identity): LoungeMessage | undefined {
+  // Developer mode's made-up messages stay on this computer.
+  if (isTestMessage(row.id)) return undefined;
   // Signed by another LANDrop: passed on exactly as signed, so every LANDrop can check it.
   if (row.lounge_card !== null) {
     try {

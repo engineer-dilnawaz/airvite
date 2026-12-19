@@ -194,6 +194,7 @@ async function start() {
     dir: join(app.getPath("userData"), "devmode"),
     machine: { version: app.getVersion(), device: MAC ? `Mac ${machineModel() ?? ""}`.trim() : "Windows PC", system: systemLine() },
     onState: (state) => chatWindow?.webContents.send("dev:state", state),
+    testData: !app.isPackaged,
     // The name this computer goes by in LANDrop, as its own server tells every device.
     nameNow: async () => {
       const health = (await fetch(`http://127.0.0.1:${PORT}${routes.health}`, { signal: AbortSignal.timeout(3_000) }).then((r) => r.json())) as { name?: unknown };
@@ -394,7 +395,7 @@ async function start() {
   ipcMain.handle("clipboard:copied", async (event) => {
     if (fromChat(event)) await copied.copied();
   });
-  ipcDevMode(fromChat);
+  ipcDevMode(fromChat, (fill) => server.testData(fill));
   // This computer's own network, for the pill at the top of its window: a window opened mid-change asks once.
   ipcMain.handle("network:get", (event) => (fromChat(event) ? server.networkState() : undefined));
   // The Wi-Fi sheet explains why LANDrop asks for Location before asking; only it may ask, and only on a Mac.
@@ -815,7 +816,7 @@ function keepShot(image: Electron.NativeImage): { name: string; url: string } | 
 }
 
 /** Developer mode's calls from the chat window, the only window that may make them. Nothing here may throw into the app. */
-function ipcDevMode(fromChat: (event: Electron.IpcMainInvokeEvent) => boolean) {
+function ipcDevMode(fromChat: (event: Electron.IpcMainInvokeEvent) => boolean, testData: (fill: boolean) => Promise<string>) {
   const guard =
     <A extends unknown[], R>(work: (...args: A) => R) =>
     async (event: Electron.IpcMainInvokeEvent, ...args: A) => {
@@ -881,6 +882,13 @@ function ipcDevMode(fromChat: (event: Electron.IpcMainInvokeEvent) => boolean) {
   ipcMain.handle("dev:discard", guard((names: unknown) => dev!.discard(Array.isArray(names) ? names.filter((s): s is string => typeof s === "string") : [])));
   ipcMain.handle("dev:delete", guard((id: unknown) => typeof id === "string" && dev!.delete(id)));
   ipcMain.handle("dev:retry", guard(() => dev!.retry()));
+  // Development builds only, as on the Android app's debug builds: made-up devices, chats and files to try the app with.
+  ipcMain.handle(
+    "dev:testData",
+    guard((fill: unknown) =>
+      dev!.on && !app.isPackaged && typeof fill === "boolean" ? testData(fill).catch((err: Error) => `Couldn't: ${err.message}`) : undefined,
+    ),
+  );
   // Every device's issues, and their pictures and recordings, from the website: the window can't fetch it across origins.
   ipcMain.handle("dev:shared", guard(() => (dev!.on ? readShared() : undefined)));
   ipcMain.handle("dev:remote", guard((path: unknown) => (dev!.on && typeof path === "string" ? readRemoteFile(path) : undefined)));

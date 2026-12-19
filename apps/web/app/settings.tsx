@@ -23,7 +23,7 @@ import { deviceDetails, deviceLines } from "./device-details";
 import { createPortal } from "react-dom";
 import { AVATARS, AVATAR_KINDS, AvatarArt, avatarPicture, defaultAvatar, findAvatars, suggestedAvatars, type AvatarId, type AvatarKind } from "./avatars";
 import { guessDeviceName, suggestNames } from "./device-name";
-import { Avatar, BackIcon, BellIcon, CameraIcon, ChatsIcon, ChevronIcon, CloseIcon, DoubleTickIcon, FILLED_BUTTON, formatBytes, ICON_BUTTON, ImageIcon, InfoIcon, InstallIcon, Logo, NewChatIcon, PeopleIcon, RestartIcon, SearchIcon, Segmented, StorageIcon, Sheet, Spinner, SunIcon, TEXT_BUTTON, TickIcon, UserIcon, useEscape, WifiIcon } from "./ui";
+import { Avatar, BackIcon, BellIcon, CameraIcon, ChatsIcon, ChevronIcon, CloseIcon, DoubleTickIcon, FILLED_BUTTON, formatBytes, ICON_BUTTON, ImageIcon, InfoIcon, InstallIcon, Logo, NewChatIcon, PeopleIcon, RestartIcon, SearchIcon, Segmented, StorageIcon, Sheet, Spinner, SunIcon, TEXT_BUTTON, TickIcon, Toast, UserIcon, useEscape, WifiIcon, type ToastNotice } from "./ui";
 import { ReleaseNotes, type UpdateState } from "./host-update";
 import { releaseFor } from "./whats-new";
 import { useDevMode } from "./dev-mode";
@@ -1394,7 +1394,24 @@ function DevModeSetting() {
   const state = useDevMode();
   const dev = typeof window !== "undefined" ? window.landrop?.dev : undefined;
   const [on, setOn] = useState<boolean>();
+  const [busy, setBusy] = useState(false);
+  const [toast, setToast] = useState<ToastNotice>();
   if (!dev || !state) return null;
+  const testData = (fill: boolean) => {
+    if (!dev.testData) return;
+    setBusy(true);
+    if (fill) setToast({ text: "Adding test data…", n: "adding", done: true });
+    void dev
+      .testData(fill)
+      .catch(() => undefined)
+      .then((said) => {
+        setBusy(false);
+        const ok = !!said && !said.startsWith("Couldn't");
+        setToast({ text: said ?? "Couldn't change the test data", n: fill ? "added" : "removed", done: ok });
+        // The window reads its chats again, with the test data in them or out.
+        if (ok) setTimeout(() => location.reload(), 1500);
+      });
+  };
   return (
     <div className="px-5 pb-8 pt-2 md:px-8">
       <SwitchRow
@@ -1409,6 +1426,30 @@ function DevModeSetting() {
             .then(() => setOn(undefined));
         }}
       />
+      {/* Development builds only, as the Android app's debug builds: a full history to try the app with, and out again. */}
+      {state.on && state.testData && dev.testData && (
+        <>
+          <h3 className="mb-2 mt-7 text-[13px] font-semibold uppercase tracking-wide text-muted">Test data</h3>
+          <div className="flex gap-2">
+            {([["Fill with test data", true], ["Remove test data", false]] as const).map(([label, fill]) => (
+              <button
+                key={label}
+                onClick={() => testData(fill)}
+                disabled={busy}
+                className="h-11 flex-1 rounded-full bg-chip-on px-4 text-[14.5px] font-semibold text-chip-on-ink transition-[filter] hover:brightness-95 active:scale-[0.99] disabled:opacity-50"
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          <p className="mt-2.5 text-[13px] leading-snug text-muted">
+            Adds 36 devices that aren&rsquo;t really here, each with a chat from one message to 2,000, ten groups of them and 800 Wi-Fi Lounge messages, with
+            replies, edits, deleted ones and unread ones, Lounge files in each state, and files kept here to open, a zip among them. None of it leaves
+            this computer. All of it comes out with Remove test data.
+          </p>
+        </>
+      )}
+      <Toast notice={toast} onGone={() => setToast(undefined)} />
     </div>
   );
 }

@@ -48,6 +48,8 @@ export interface DevState {
   issues: DevIssue[];
   uploading?: string;
   problem?: string;
+  /** A development build: Developer mode can fill the app with test data and take it out. */
+  testData?: boolean;
 }
 
 /** This computer, for each issue's issue.json and issue.md. */
@@ -222,12 +224,15 @@ export function devMode({
   post = postToWebsite,
   readStatus = readFromWebsite,
   nameNow = async () => undefined,
+  testData = false,
 }: {
   dir: string;
   machine: DevMachine;
   /** This computer's LANDrop name as it is now: it can be changed any time. */
   nameNow?: () => Promise<string | undefined>;
   onState: (state: DevState) => void;
+  /** A development build, where test data can be added: see DevState. */
+  testData?: boolean;
   post?: Post;
   readStatus?: ReadStatus;
 }) {
@@ -253,7 +258,7 @@ export function devMode({
       // A full disk or a folder removed underneath: Developer mode carries on without it.
     }
   };
-  const state = (): DevState => ({ on, issues, uploading, problem });
+  const state = (): DevState => ({ on, issues, uploading, problem, ...(testData && { testData }) });
   const changed = () => quietly(() => onState(state()));
   const save = (list: DevIssue[]) => {
     issues = list;

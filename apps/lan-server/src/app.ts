@@ -198,6 +198,8 @@ declare module "fastify" {
   interface FastifyInstance {
     /** The host is back on the same network after losing it: see buildApp. */
     networkBack(): void;
+    /** Developer mode's test data in this network's history, or out of it (test-data.ts); what to tell the user. */
+    testData(fill: boolean): Promise<string>;
   }
 }
 
@@ -2266,6 +2268,13 @@ export async function buildApp({
   };
 
   app.decorate("networkBack", networkBack);
+  app.decorate("testData", async (fill: boolean) => {
+    if (!fill) {
+      await store.removeTestData();
+      return "Test data removed";
+    }
+    return `Added ${(await store.fillTestData()).toLocaleString("en")} test messages`;
+  });
   return app;
 }
 
