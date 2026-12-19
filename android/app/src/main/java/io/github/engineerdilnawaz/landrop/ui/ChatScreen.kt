@@ -296,7 +296,10 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
     val progress by node.paired.progress.collectAsStateWithLifecycle()
     val here = heard.containsKey(guest?.laptop?.id ?: deviceId)
     // Where each Lounge file's sender is now, so a video plays straight from them.
-    val holders = if (lounge) heard.mapValues { it.value.url } else emptyMap()
+    val port by node.port.collectAsStateWithLifecycle()
+    // Debug builds: the test device that's "here" is served by this phone itself (see Seed).
+    val holders = if (!lounge) emptyMap() else heard.mapValues { it.value.url } +
+        (if (io.github.engineerdilnawaz.landrop.BuildConfig.DEBUG && port > 0) mapOf(io.github.engineerdilnawaz.landrop.core.Seed.HERE to "http://127.0.0.1:$port") else emptyMap())
     // Whose devices are here: a file streamed to this phone plays from its sender only then.
     val present = heard.keys
     // Your own streamed files they saved a copy of: no longer streaming from here.

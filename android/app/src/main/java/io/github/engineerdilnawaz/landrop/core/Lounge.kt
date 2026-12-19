@@ -508,6 +508,9 @@ class Lounge(
 
     /** This phone's own file that another LANDrop may fetch now: offered, all here, not stopped or ended. */
     fun servable(id: String): java.io.File {
+        // Debug builds: the test device that's "here" is this phone, serving the test files it holds.
+        if (io.github.engineerdilnawaz.landrop.BuildConfig.DEBUG) store.message(id)?.takeIf { it.attachment?.holder == Seed.HERE }
+            ?.let { return store.file(id).takeIf { f -> f.isFile } ?: throw PeerError(404, "No such file") }
         val m = store.message(id)?.takeIf { it.chatId == LOUNGE_CHAT_ID && it.senderId == "self" && !it.deleted } ?: throw PeerError(404, "No such file")
         val a = m.attachment?.takeIf { it.holder == null } ?: throw PeerError(404, "No such file")
         if (a.ended) throw PeerError(410, "No longer shared")

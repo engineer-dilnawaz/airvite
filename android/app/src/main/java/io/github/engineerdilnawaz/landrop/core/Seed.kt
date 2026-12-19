@@ -9,6 +9,11 @@ import kotlin.random.Random
  */
 object Seed {
     private const val MARK = "5eed"
+    /**
+     * The one made-up device that's "here": debug builds treat it as on the Wi-Fi, with this phone serving its files,
+     * so a file on another device can be tapped and opened from it.
+     */
+    const val HERE = MARK + "0000000000000000000000000000"
 
     private val names = listOf(
         "Ayesha's Pixel 8", "Omar's iPad", "Kitchen laptop", "Sara's Galaxy S24", "Bilal's MacBook Air", "Office PC",
@@ -73,6 +78,7 @@ object Seed {
             }
             count += talk(store, r, LOUNGE_CHAT_ID, devices.shuffled(r).take(20), 800, now, unreadChance = 0.6)
             count += loungeMedia(store, devices, now)
+            count += hereFiles(store, now)
         }
         return count
     }
@@ -83,7 +89,7 @@ object Seed {
      */
     private fun loungeMedia(store: Store, devices: List<Pair<String, String>>, now: Long): Int {
         val (holder, who) = devices.first()
-        var t = now - 40 * 60_000L
+        var t = now - 80 * 60_000L
         var n = 0
         fun add(mine: Boolean, name: String, mime: String, caption: String?, status: String = "remote", seconds: Int? = null,
                 wanted: Boolean = false, stopped: Boolean = false, expires: Long? = null, hue: Int = 0, picture: Boolean = true,
@@ -110,7 +116,7 @@ object Seed {
         add(false, "Old.jpg", "image/jpeg", "⑥ Expired (from a laptop that set an end)", expires = now - 3_600_000, hue = 260)
         add(false, "Notes.txt", "text/plain", "⑦ A text file on their device: tap to read it from them", picture = false)
         add(false, "Report Q4.pdf", "application/pdf", "⑧ A PDF on their device: tap to read it from them", picture = false)
-        add(false, "Backup.zip", "application/zip", "⑧b A zip: can only be saved", picture = false)
+        add(false, "Backup.zip", "application/zip", "⑧b A zip on their device", picture = false)
         add(false, "Setup.apk", "application/vnd.android.package-archive", "⑧c A file LANDrop can't show", picture = false)
         add(false, "Voice message.m4a", "audio/mp4", "⑨ Voice note: comes by itself when they're back", seconds = 14, wanted = true, picture = false)
         // An album: pictures from one person within a minute of each other, the caption after the last.
@@ -118,6 +124,48 @@ object Seed {
         add(true, "My photo.jpg", "image/jpeg", "⑪ Yours, shared", status = "ready", hue = 160)
         add(true, "Holiday.jpg", "image/jpeg", "⑫ Yours, you stopped sharing it", status = "ready", stopped = true, hue = 340)
         return n
+    }
+
+    /** Files on the device that's "here", to open from it: a PDF, text, a table, code, and a zip that can only be saved. */
+    private fun hereFiles(store: Store, now: Long): Int {
+        store.add(HERE, "Test sender (here)", "seed-key", "http://127.0.0.1:9")
+        var t = now - 5 * 60_000L
+        fun add(name: String, mime: String, caption: String, write: (java.io.File) -> Unit) {
+            t += 40_000L
+            val id = MARK + "m" + java.util.UUID.randomUUID().toString().replace("-", "")
+            val f = store.file(id).also { it.parentFile?.mkdirs() }
+            write(f)
+            store.addMessage(Message(id, LOUNGE_CHAT_ID, HERE, "Test sender (here)", t, null, null, delivered = true,
+                attachment = Attachment(name, f.length(), mime, null, "remote", holder = HERE)))
+            store.addMessage(Message(MARK + "m" + java.util.UUID.randomUUID().toString().replace("-", ""), LOUNGE_CHAT_ID, HERE, "Test sender (here)", t + 1_000, caption, null, delivered = true))
+        }
+        add("Menu.pdf", "application/pdf", "Ⓐ A PDF from someone here: tap to read it from them") { pdf(it, 12) }
+        add("Big manual.pdf", "application/pdf", "Ⓑ A long PDF: the ring shows while it comes") { pdf(it, 240) }
+        add("Readme.txt", "text/plain", "Ⓒ Text from someone here") { f -> f.writeText((1..120).joinToString("\n") { "Line $it: " + lines[it % lines.size].replace('\n', ' ') }) }
+        add("Prices.csv", "text/csv", "Ⓓ A table from someone here") { f -> f.writeText("Item,Price,Qty\n" + (1..60).joinToString("\n") { "Item $it,${it * 3}.50,${it % 7 + 1}" }) }
+        add("Main.kt", "text/plain", "Ⓔ Code from someone here") { f -> f.writeText("fun main() {\n" + (1..80).joinToString("\n") { "    println(\"line $it\")" } + "\n}\n") }
+        add("Photos.zip", "application/zip", "Ⓕ A zip from someone here: opens its list of files") { f ->
+            java.util.zip.ZipOutputStream(f.outputStream()).use { z -> repeat(5) { i -> z.putNextEntry(java.util.zip.ZipEntry("note$i.txt")); z.write("note $i".toByteArray()); z.closeEntry() } }
+        }
+        add("Installer.apk", "application/vnd.android.package-archive", "Ⓖ A file LANDrop can't show: tap asks to save it") { f -> f.writeBytes(ByteArray(48_000) { (it % 251).toByte() }) }
+        return 14
+    }
+
+    /** A PDF of `pages` pages, each a title and some lines, as a real one would have. */
+    private fun pdf(f: java.io.File, pages: Int) {
+        val doc = android.graphics.pdf.PdfDocument()
+        val title = android.graphics.Paint().apply { textSize = 28f; isFakeBoldText = true }
+        val body = android.graphics.Paint().apply { textSize = 13f; color = 0xFF333333.toInt() }
+        for (p in 1..pages) {
+            val page = doc.startPage(android.graphics.pdf.PdfDocument.PageInfo.Builder(595, 842, p).create())
+            val c = page.canvas
+            c.drawRect(0f, 0f, 595f, 90f, android.graphics.Paint().apply { color = android.graphics.Color.HSVToColor(floatArrayOf((p * 37f) % 360f, 0.4f, 0.95f)) })
+            c.drawText("Page $p of $pages", 40f, 60f, title)
+            for (l in 0 until 40) c.drawText(lines[(p + l) % lines.size].replace('\n', ' ').take(80), 40f, 130f + l * 17f, body)
+            doc.finishPage(page)
+        }
+        f.outputStream().use(doc::writeTo)
+        doc.close()
     }
 
     /** A plain picture to stand in for a photo: a soft gradient of one hue. */
