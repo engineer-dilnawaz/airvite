@@ -76,6 +76,8 @@ class MainActivity : ComponentActivity() {
         shared.value = sharedOf(intent)
         LanDropService.start(this)
         // Its floating bubble, if it's on: back after a restart, or after being dragged away.
+        // The app's colour is the home-screen icon's (Settings → Appearance → App icon).
+        AppIcon.current(this).let { if (app().node.store.setting("accent") != it) app().node.store.setSetting("accent", it) }
         if (app().node.store.switch(Floating.SETTING, false)) Floating.show(this)
         askNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
         val app = application as LanDropApp

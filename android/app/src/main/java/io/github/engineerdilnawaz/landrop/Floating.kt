@@ -76,7 +76,6 @@ object Floating {
                 setSound(null, null)
                 enableVibration(false)
             })
-            // Not LANDrop's own icon: Android puts that on the bubble's corner already, so it'd show twice.
             val icon = avatar(context)
             val me = Person.Builder().setName("LANDrop").setIcon(icon).setImportant(true).build()
             // A bubble belongs to a conversation, which Android knows by a long-lived shortcut.
@@ -111,22 +110,31 @@ object Floating {
         }.onFailure { android.util.Log.w("Floating", "couldn't float", it) }
     }
 
-    /** A send arrow on the app icon's colour, for the bubble's face. */
+    /**
+     * The app's mark on the home-screen icon's colour, for the bubble's face. Android puts the app's own icon on the
+     * bubble's corner; that one is a send arrow (the application icon in the manifest), so the mark shows once.
+     */
     private fun avatar(context: Context): IconCompat {
         val size = (108 * context.resources.displayMetrics.density).toInt()
         val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
-        // In the home-screen icon's colour, green or purple.
         val shades = if (AppIcon.current(context) == AppIcon.PURPLE) intArrayOf(0xFF8B9CFF.toInt(), 0xFF7C3AED.toInt(), 0xFF5B21B6.toInt())
             else intArrayOf(0xFF5EEAB0.toInt(), 0xFF10B981.toInt(), 0xFF047857.toInt())
         canvas.drawPaint(Paint().apply { shader = LinearGradient(0f, 0f, size * 0.6f, size.toFloat(), shades, null, Shader.TileMode.CLAMP) })
-        ContextCompat.getDrawable(context, R.drawable.sax_send_bold)?.mutate()?.run {
-            setTint(android.graphics.Color.WHITE)
-            val glyph = (size * 0.34f).toInt()
-            setBounds((size - glyph) / 2, (size - glyph) / 2, (size + glyph) / 2, (size + glyph) / 2)
+        ContextCompat.getDrawable(context, R.drawable.ic_launcher_foreground)?.mutate()?.run {
+            setBounds(0, 0, size, size)
             draw(canvas)
         }
         return IconCompat.createWithAdaptiveBitmap(bitmap)
+    }
+
+    /**
+     * Puts the bubble up again with a new face (the app icon's colour changed). Android keeps a bubble's picture while
+     * it's only updated, so it's taken down and put back a moment later.
+     */
+    fun refresh(context: Context) {
+        hide(context)
+        android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({ show(context.applicationContext) }, 400)
     }
 
     fun hide(context: Context) {

@@ -140,20 +140,6 @@ fun AppearancePage(node: Node) {
         }
     }
 
-    val accent = accents.firstOrNull { it.id == look.accent } ?: accents.first()
-    CardSection("Accent colour", "${accent.label} · buttons, your bubbles and highlights.") {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-            for (a in accents) {
-                val on = a.id == look.accent
-                // Picked: the swatch shrinks inside a ring of itself, with a gap of the card's colour between.
-                Box(
-                    Modifier.size(38.dp).clip(CircleShape).background(a.swatch).clickable { node.save { store.setSetting("accent", a.id) } }
-                        .let { if (on) it.padding(3.dp).clip(CircleShape).background(colors.bar).padding(3.dp).clip(CircleShape).background(a.swatch) else it },
-                )
-            }
-        }
-    }
-
     Card {
         ChoiceRow(
             Ico.Edit, Color(0xFF7C3AED), "Text size", "For messages in every chat.",
@@ -164,7 +150,7 @@ fun AppearancePage(node: Node) {
     // The home-screen icon, as it looks there: tap one to switch.
     val context = androidx.compose.ui.platform.LocalContext.current
     var icon by remember { mutableStateOf(io.github.engineerdilnawaz.landrop.AppIcon.current(context)) }
-    CardSection("App icon", "On your home screen.") {
+    CardSection("App icon", "On your home screen, and the app's colour: buttons, your bubbles and highlights.") {
         Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
             for ((id, label, shades) in listOf(
                 Triple(io.github.engineerdilnawaz.landrop.AppIcon.GREEN, "Green", listOf(Color(0xFF5EEAB0), Color(0xFF10B981), Color(0xFF047857))),
@@ -175,8 +161,8 @@ fun AppearancePage(node: Node) {
                     Modifier.clip(squircle(18.dp)).clickable {
                         icon = id
                         io.github.engineerdilnawaz.landrop.AppIcon.set(context, id)
-                        // The bubble takes the new colour too.
-                        node.save { if (store.switch(io.github.engineerdilnawaz.landrop.Floating.SETTING, false)) io.github.engineerdilnawaz.landrop.Floating.show(context) }
+                        // The app and the bubble take the new colour too.
+                        node.save { store.setSetting("accent", id); if (store.switch(io.github.engineerdilnawaz.landrop.Floating.SETTING, false)) io.github.engineerdilnawaz.landrop.Floating.refresh(context) }
                     }.padding(6.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {

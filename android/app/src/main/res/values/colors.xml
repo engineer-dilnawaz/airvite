@@ -2,4 +2,5 @@
 <resources>
     <color name="panel">#FBFCFC</color>
     <color name="accent_fill">#04855D</color>
+    <color name="app_badge">#1E293B</color>
 </resources>
