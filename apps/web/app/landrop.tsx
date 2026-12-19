@@ -2821,7 +2821,7 @@ function LanDropPage() {
             onOpenItem={(id) => {
               const m = albumMessages.find((x) => x.id === id)!;
               // A PDF or text file opens in its viewer, like its own bubble; any other file is offered for saving.
-              if (tileKind(m) === "file") return canOpenFile(m.attachment!.name, m.attachment!.mimeType) ? setReading(id) : saveMessages([m]);
+              if (tileKind(m) === "file") return canOpenFile(m.attachment!.name, m.attachment!.mimeType, m.attachment!.status === "ready") ? setReading(id) : saveMessages([m]);
               setViewingWithin(openAlbum.ids);
               setViewing(id);
             }}

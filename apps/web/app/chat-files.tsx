@@ -171,7 +171,7 @@ export function ChatFiles({
                 ? () => onShowMessage(m)
                 : a.folder
                   ? () => onOpenFolder(m)
-                  : canOpenFile(a.name, a.mimeType)
+                  : canOpenFile(a.name, a.mimeType, a.status === "ready")
                     ? () => onOpenFile(m)
                     : undefined;
               const row = (

@@ -1141,7 +1141,7 @@ const MessageRow = memo(function MessageRow({
         localPreview={localPreview}
         onOpenMedia={() => actions.onOpenMedia(m)}
         onOpenFolder={() => actions.onOpenFolder(m)}
-        onOpenFile={m.attachment && canOpenFile(m.attachment.name, m.attachment.mimeType) ? () => actions.onOpenFile(m) : undefined}
+        onOpenFile={m.attachment && canOpenFile(m.attachment.name, m.attachment.mimeType, m.attachment.status === "ready" && !m.attachment.folder) ? () => actions.onOpenFile(m) : undefined}
         onShareAgain={own && m.attachment?.status === "offline" && !m.attachment.folder ? () => actions.onShareAgain(m) : undefined}
         onWant={m.attachment?.status === "remote" && !m.attachment.wanted ? () => actions.onWant(m) : undefined}
         onCopied={() => actions.onCopied(m)}
