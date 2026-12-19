@@ -1,7 +1,7 @@
 "use client";
 
 import { AvatarArt, defaultAvatar } from "./avatars";
-import { Add, ArrowDown2, Edit2, User, ArrowLeft, Back, Camera, ClipboardText, Clock, Copy, Danger, Devices, DocumentDownload, Driver, Element3, DocumentText, EmojiHappy, Export, Eye, Folder2, Forward, Gallery, Import, InfoCircle, Lock1, MagicStar, Maximize4, MessageAdd1, Backward10Seconds, Forward10Seconds, VolumeHigh, VolumeSlash, Messages1, Mobile, Monitor, More, Radar2, Notification, Pause, People, Play, Refresh, RowVertical, Scan, SearchNormal1, Send2, Setting2, Sun1, TickSquare, Trash, Video, Wifi } from "iconsax-react";
+import { Add, ArrowDown2, Edit2, User, ArrowLeft, Back, Camera, ClipboardText, Clock, Copy, Danger, Devices, DocumentDownload, Driver, Element3, DocumentText, EmojiHappy, Export, Eye, Folder2, Forward, Gallery, Import, InfoCircle, Link1, Lock1, MagicStar, Maximize4, MessageAdd1, Backward10Seconds, Forward10Seconds, VolumeHigh, VolumeSlash, Messages1, Mobile, Monitor, More, Radar2, Notification, Pause, People, Play, Refresh, RowVertical, Scan, SearchNormal1, Send2, Setting2, Sun1, TickSquare, Trash, Video, Wifi } from "iconsax-react";
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { MAX_DEVICE_NAME_LENGTH } from "@landrop/protocol";
@@ -306,6 +306,7 @@ export const PhoneIcon = icon(Mobile, 14);
 /** A file streamed from its sender's device rather than uploaded. */
 export const StreamIcon = icon(Radar2, 16);
 export const InfoIcon = icon(InfoCircle, 20);
+export const LinkIcon = icon(Link1, 20);
 export const SelectIcon = icon(TickSquare, 20);
 export const ClockIcon = icon(Clock, 14);
 export const AlertIcon = icon(Danger, 14);

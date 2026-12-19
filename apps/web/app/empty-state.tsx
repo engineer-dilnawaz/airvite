@@ -10,6 +10,7 @@ export type EmptyKind =
   | "shared"
   | "media"
   | "files"
+  | "links"
   | "devices"
   | "folder";
 
@@ -127,6 +128,13 @@ function Art({ kind }: { kind: EmptyKind }) {
                 [31, 68, 18],
               ]}
             />
+          </>
+        )}
+        {kind === "links" && (
+          <>
+            {/* Two links of a chain, joined. */}
+            <rect x="14" y="36" width="42" height="24" rx="12" fill="none" stroke="currentColor" strokeWidth="8" />
+            <rect x="40" y="36" width="42" height="24" rx="12" fill="none" stroke="currentColor" strokeWidth="8" opacity=".6" className="empty-bob" />
           </>
         )}
         {kind === "devices" && (

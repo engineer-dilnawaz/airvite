@@ -5,9 +5,19 @@ import { useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { isAvailable, previewKind, type Message } from "@landrop/protocol";
 import { canOpenFile } from "./file-viewer";
-import { BackIcon, FolderIcon, PlayIcon, SaveIcon, StreamIcon, formatBytes, formatDay, useEscape } from "./ui";
+import { BackIcon, FolderIcon, LinkIcon, PlayIcon, SaveIcon, StreamIcon, formatBytes, formatDay, useEscape } from "./ui";
 
-type Tab = "media" | "files";
+type Tab = "media" | "files" | "links";
+
+/** A link in a message, as the Android app finds them: http(s) or a bare "www.", without trailing punctuation. */
+const LINK = /(https?:\/\/|www\.)[^\s<>"]+[^\s<>".,;:!?)\]]/g;
+
+/** Every link sent in a chat, newest first, each with the message it came in; "www." ones get https in front. */
+export function linksIn(messages: Message[]) {
+  return messages
+    .flatMap((m) => [...(m.text ?? "").matchAll(LINK)].map(([u]) => ({ url: u.startsWith("www.") ? `https://${u}` : u, message: m })))
+    .reverse();
+}
 
 /** What a chat's Media and files lists, newest first: its photos and videos, and every other file. */
 export function sharedIn(messages: Message[]) {
@@ -20,11 +30,11 @@ export function sharedIn(messages: Message[]) {
 
 /**
  * Everything shared in one chat, newest first, like WhatsApp's "Media, links and docs": photos and videos
- * in a grid, other files in a list. Pressing one opens it the same way as in the chat.
+ * in a grid, other files in a list, links found in messages. Pressing one opens it the same way as in the chat.
  */
 export function ChatFiles({
   title,
-  subtitle = "Media and files",
+  subtitle = "Media, files and links",
   intro,
   messages,
   selfId,
@@ -55,6 +65,7 @@ export function ChatFiles({
   useEscape(onClose);
   const kindOf = (m: Message) => previewKind(m.attachment!);
   const { media, files } = sharedIn(messages);
+  const links = linksIn(messages);
   const sender = (m: Message) => (m.senderId === selfId ? "You" : nameOf(m.senderId, m.senderName));
 
   return createPortal(
@@ -75,6 +86,7 @@ export function ChatFiles({
             [
               ["media", `Media (${media.length})`],
               ["files", `Files (${files.length})`],
+              ["links", `Links (${links.length})`],
             ] as const
           ).map(([id, label]) => (
             <button
@@ -122,6 +134,29 @@ export function ChatFiles({
                   </li>
                 );
               })}
+            </ul>
+          )
+        ) : tab === "links" ? (
+          links.length === 0 ? (
+            <EmptyState kind="links" title="No links yet">Links sent in this chat show up here.</EmptyState>
+          ) : (
+            <ul className="py-1">
+              {links.map(({ url, message: m }, i) => (
+                <li key={`${m.id}-${i}`} className="hover:bg-hover">
+                  <a href={url} target="_blank" rel="noopener noreferrer" className="flex items-center gap-4 px-5 py-2.5">
+                    <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-chip-on text-chip-on-ink">
+                      <LinkIcon />
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-[15px] font-medium">{url.replace(/^[a-z]+:\/\//i, "").split("/")[0].replace(/^www\./, "")}</span>
+                      <span className="block truncate text-[12.5px] text-[#027eb5] dark:text-[#53bdeb]">{url}</span>
+                      <span className="block truncate text-[12px] text-muted">
+                        {sender(m)} · {formatDay(m.createdAt)}
+                      </span>
+                    </span>
+                  </a>
+                </li>
+              ))}
             </ul>
           )
         ) : files.length === 0 ? (
