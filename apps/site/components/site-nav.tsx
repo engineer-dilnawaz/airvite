@@ -5,7 +5,7 @@ const LINKS = [
   { href: "#install", label: "Install" },
   { href: "#features", label: "How to use" },
   { href: "#help", label: "Help" },
-  { href: "https://github.com/engineer-dilnawaz/landrop", label: "GitHub" },
+  { href: "https://github.com/engineer-dilnawaz/airvite", label: "GitHub" },
 ];
 
 export function SiteNav() {
@@ -14,7 +14,7 @@ export function SiteNav() {
       <div className="mx-auto flex h-14 max-w-6xl items-center gap-6 px-5">
         <a href="#top" className="flex items-center gap-2.5 text-[17px] font-semibold tracking-tight">
           <Image src="/icon.svg" alt="" width={28} height={28} priority />
-          LANDrop
+          AirVite
         </a>
         <nav className="ml-auto hidden items-center gap-6 text-sm text-muted-foreground md:flex" aria-label="Page">
           {LINKS.map((link) => (

@@ -41,7 +41,7 @@ const readWifi = MAC ? (existsSync(WIFI_MODULE) ? wifiReader(WIFI_MODULE) : unde
 const ICON = MAC ? join(__dirname, "../assets/trayTemplate.png") : nativeImage.createFromPath(join(__dirname, "../assets/icon.png")).resize({ width: 32, height: 32 });
 const COMPUTER = MAC ? "Mac" : "computer";
 const TRAY = MAC ? "menu bar" : "system tray";
-const REPO = "engineer-dilnawaz/landrop";
+const REPO = "engineer-dilnawaz/airvite";
 const WEBSITE = "https://landdrop.vercel.app";
 // Overridable so feedback can be tried against a local stand-in; a development build never sends it otherwise.
 const FEEDBACK_API = process.env.LANDROP_FEEDBACK_URL ?? `${WEBSITE}/api/feedback`;

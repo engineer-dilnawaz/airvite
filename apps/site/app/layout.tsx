@@ -6,10 +6,10 @@ import "./globals.css";
 const inter = Inter({ subsets: ["latin"], variable: "--font-sans" });
 
 export const metadata: Metadata = {
-  title: "LANDrop: share anything across your Wi-Fi",
+  title: "AirVite: share anything across your Wi-Fi",
   description: "Chat and share files of any size with every phone and computer on your Wi-Fi. No cloud, no accounts, nothing to install on phones.",
   openGraph: {
-    title: "LANDrop",
+    title: "AirVite",
     description: "Chat and share files of any size with every device on your Wi-Fi. Nothing leaves your network.",
   },
   icons: { icon: "/icon.svg", apple: "/apple-touch-icon.png" },

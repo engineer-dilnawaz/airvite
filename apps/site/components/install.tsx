@@ -20,20 +20,20 @@ interface Step {
 
 const STEPS: Record<Os, Step[]> = {
   mac: [
-    { title: "Download LANDrop", body: <>Get the free installer for your Mac, a single <K>.dmg</K> file of about 120 MB. The page picks Apple silicon or Intel for you.</> },
-    { title: "Move it to Applications", body: "Open the downloaded file and drag the LANDrop icon onto the Applications folder." },
-    { title: "Allow it the first time", body: <>LANDrop isn’t notarized by Apple yet, so macOS asks first. Open it once, then go to System Settings, Privacy &amp; Security, and click <K>Open Anyway</K>.</> },
-    { title: "Let devices connect", body: <>When macOS asks whether LANDrop can accept incoming network connections, click <K>Allow</K>. Without it, phones can’t reach your Mac.</> },
-    { title: "Scan to join", body: "Click the LANDrop icon in the menu bar and choose Show QR Code. Any device on the same Wi-Fi scans it and opens LANDrop in its browser." },
-    { title: "Turn on notifications", body: <>macOS asks the first time LANDrop wants to alert you about a message: click <K>Allow</K>. If no alerts show up, open System Settings, Notifications, choose LANDrop and switch on <K>Allow Notifications</K>.</> },
+    { title: "Download AirVite", body: <>Get the free installer for your Mac, a single <K>.dmg</K> file of about 120 MB. The page picks Apple silicon or Intel for you.</> },
+    { title: "Move it to Applications", body: "Open the downloaded file and drag the AirVite icon onto the Applications folder." },
+    { title: "Allow it the first time", body: <>AirVite isn’t notarized by Apple yet, so macOS asks first. Open it once, then go to System Settings, Privacy &amp; Security, and click <K>Open Anyway</K>.</> },
+    { title: "Let devices connect", body: <>When macOS asks whether AirVite can accept incoming network connections, click <K>Allow</K>. Without it, phones can’t reach your Mac.</> },
+    { title: "Scan to join", body: "Click the AirVite icon in the menu bar and choose Show QR Code. Any device on the same Wi-Fi scans it and opens AirVite in its browser." },
+    { title: "Turn on notifications", body: <>macOS asks the first time AirVite wants to alert you about a message: click <K>Allow</K>. If no alerts show up, open System Settings, Notifications, choose AirVite and switch on <K>Allow Notifications</K>.</> },
   ],
   win: [
-    { title: "Download LANDrop", body: <>Get the free installer, <K>LANDrop-win-x64.exe</K>. It’s a single file of about 120 MB.</> },
-    { title: "Run the installer", body: "Open the downloaded file. LANDrop installs for your account, with no administrator password, and opens by itself." },
-    { title: "Allow it the first time", body: <>LANDrop isn’t code-signed yet, so Windows SmartScreen may warn. Click <K>More info</K>, then <K>Run anyway</K>.</> },
+    { title: "Download AirVite", body: <>Get the free installer, <K>LANDrop-win-x64.exe</K>. It’s a single file of about 120 MB.</> },
+    { title: "Run the installer", body: "Open the downloaded file. AirVite installs for your account, with no administrator password, and opens by itself." },
+    { title: "Allow it the first time", body: <>AirVite isn’t code-signed yet, so Windows SmartScreen may warn. Click <K>More info</K>, then <K>Run anyway</K>.</> },
     { title: "Let devices connect", body: <>When Windows Firewall asks, keep <K>Private networks</K> ticked and click <K>Allow access</K>. Without it, phones can’t reach this PC.</> },
-    { title: "Scan to join", body: "Click the LANDrop icon in the system tray (bottom right, under the ^ arrow if it’s hidden) and choose Show QR Code to Join. Any device on the same Wi-Fi scans it and opens LANDrop in its browser." },
-    { title: "Turn on notifications", body: "LANDrop alerts you about new messages. If none show up, open Settings, System, Notifications, switch on LANDrop, and check that Do not disturb is off." },
+    { title: "Scan to join", body: "Click the AirVite icon in the system tray (bottom right, under the ^ arrow if it’s hidden) and choose Show QR Code to Join. Any device on the same Wi-Fi scans it and opens AirVite in its browser." },
+    { title: "Turn on notifications", body: "AirVite alerts you about new messages. If none show up, open Settings, System, Notifications, switch on AirVite, and check that Do not disturb is off." },
   ],
 };
 
@@ -88,7 +88,7 @@ export function Install() {
           variant="outline"
           spacing={0}
           className="mt-8"
-          aria-label="Which computer will host LANDrop?"
+          aria-label="Which computer will host AirVite?"
         >
           <ToggleGroupItem value="mac" className="px-5">Mac</ToggleGroupItem>
           <ToggleGroupItem value="win" className="px-5">Windows</ToggleGroupItem>

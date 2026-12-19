@@ -47,7 +47,7 @@ describe("Get LANDrop", () => {
     // …the Android app from the web app's files…
     expect(res.body).toContain('href="/LANDrop.apk"');
     // …and what this laptop doesn't have from GitHub, saying it needs the internet.
-    expect(res.body).toContain("https://github.com/engineer-dilnawaz/landrop/releases/latest/download/LANDrop-win-x64.exe");
+    expect(res.body).toContain("https://github.com/engineer-dilnawaz/airvite/releases/latest/download/LANDrop-win-x64.exe");
     expect(res.body).toContain("needs internet");
   });
 

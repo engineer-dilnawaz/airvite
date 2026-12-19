@@ -104,16 +104,16 @@ const FEATURES: { id: string; label: string; Icon: typeof Messages1; title: stri
     label: "Lives in your menu bar",
     Icon: Monitor,
     title: "Always there, never in the way",
-    text: "LANDrop runs quietly in your menu bar or system tray, so devices can join whenever your computer is awake.",
+    text: "AirVite runs quietly in your menu bar or system tray, so devices can join whenever your computer is awake.",
     points: ["Show the join code in one click", "Start automatically when you log in", "Keep the computer awake while it’s plugged in"],
     visual: (
       <div className="w-full max-w-xs rounded-xl border bg-card p-1.5 text-sm shadow-lg">
         <p className="px-3 py-2 text-xs text-muted-foreground">Running at 192.168.1.24:4545</p>
         <p className="rounded-md bg-primary px-3 py-2 text-primary-foreground">Show QR Code to Join…</p>
-        <p className="px-3 py-2">Open LANDrop</p>
+        <p className="px-3 py-2">Open AirVite</p>
         <p className="flex items-center gap-2 px-3 py-2"><TickCircle size={16} color="currentColor" className="text-primary" />Start at Login</p>
         <p className="flex items-center gap-2 px-3 py-2"><TickCircle size={16} color="currentColor" className="text-primary" />Keep Computer Awake While Plugged In</p>
-        <p className="px-3 py-2">Quit LANDrop</p>
+        <p className="px-3 py-2">Quit AirVite</p>
       </div>
     ),
   },
@@ -124,7 +124,7 @@ export function Features() {
     <section id="features" className="scroll-mt-14 border-b bg-muted/30 py-20">
       <div className="mx-auto max-w-6xl px-5">
         <h2 className="max-w-2xl text-4xl font-semibold tracking-tighter sm:text-5xl">Everything you’d use a chat app for, minus the internet</h2>
-        <p className="mt-4 max-w-xl text-lg text-muted-foreground">Once devices have joined, LANDrop works like a group chat for everyone on your Wi-Fi, built for moving real files.</p>
+        <p className="mt-4 max-w-xl text-lg text-muted-foreground">Once devices have joined, AirVite works like a group chat for everyone on your Wi-Fi, built for moving real files.</p>
         <Tabs defaultValue="chat" orientation="vertical" className="mt-10 grid gap-8 lg:grid-cols-[260px_1fr]">
           <TabsList className="flex h-auto w-full flex-row gap-1 overflow-x-auto bg-transparent p-0 lg:flex-col lg:overflow-visible" aria-label="Features">
             {FEATURES.map(({ id, label, Icon }) => (

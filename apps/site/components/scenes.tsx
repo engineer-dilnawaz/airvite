@@ -73,13 +73,13 @@ function Download({ file, win = false }: { file: string; win?: boolean }) {
 
 function Drag() {
   return (
-    <Window title="LANDrop">
+    <Window title="AirVite">
       <div className="flex items-center justify-around px-3 pb-8 pt-7 text-center text-xs font-medium">
         <figure className="relative z-10 m-0">
           <div className="drag-icon">
             <Logo />
           </div>
-          LANDrop
+          AirVite
         </figure>
         <svg viewBox="0 0 70 20" className="h-5 w-[70px] text-muted-foreground" aria-hidden>
           <path d="M2 10h62m-8-7 8 7-8 7" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" strokeDasharray="4 4" />
@@ -106,7 +106,7 @@ function Privacy() {
         </div>
         <div className="flex items-center gap-3 rounded-lg bg-muted p-3 text-[13px]">
           <ShieldTick size={22} color="currentColor" className="shrink-0 text-muted-foreground" />
-          <p className="m-0 flex-1">“LANDrop” was blocked to protect your Mac.</p>
+          <p className="m-0 flex-1">“AirVite” was blocked to protect your Mac.</p>
           <FakeButton primary attention>
             Open Anyway
           </FakeButton>
@@ -120,7 +120,7 @@ function MacFirewall() {
   return (
     <div className="w-full max-w-[300px] rounded-xl border bg-card p-5 text-center shadow-xl">
       <Logo size={52} />
-      <h4 className="mt-2.5 text-[15px] font-semibold leading-snug">Do you want “LANDrop” to accept incoming network connections?</h4>
+      <h4 className="mt-2.5 text-[15px] font-semibold leading-snug">Do you want “AirVite” to accept incoming network connections?</h4>
       <p className="my-2 mb-4 text-[13px] text-muted-foreground">This lets phones and computers on your Wi-Fi reach it.</p>
       <div className="grid grid-cols-2 gap-2">
         <FakeButton>Deny</FakeButton>
@@ -166,7 +166,7 @@ function Qr() {
 function Join({ win = false }: { win?: boolean }) {
   return (
     <div className="flex flex-wrap items-center justify-center gap-6">
-      <Window title="Join LANDrop" win={win} className="w-auto">
+      <Window title="Join AirVite" win={win} className="w-auto">
         <div className="p-4 text-center text-xs text-muted-foreground">
           <Qr />
           <p className="mt-2">192.168.1.24:4545</p>
@@ -200,7 +200,7 @@ function MacNotifications() {
         <div className="flex items-center gap-3 rounded-lg bg-muted p-3 text-[13px]">
           <Logo size={30} />
           <p className="m-0 flex-1 leading-tight">
-            <b>LANDrop</b>
+            <b>AirVite</b>
             <br />
             <small className="text-xs text-muted-foreground">Allow Notifications</small>
           </p>
@@ -213,11 +213,11 @@ function MacNotifications() {
 
 function WinInstaller() {
   return (
-    <Window title="LANDrop Setup" win>
+    <Window title="AirVite Setup" win>
       <div className="flex items-center gap-4 p-5">
         <Logo />
         <div className="min-w-0 flex-1">
-          <p className="text-sm font-semibold">Installing LANDrop…</p>
+          <p className="text-sm font-semibold">Installing AirVite…</p>
           <p className="text-xs text-muted-foreground">It opens by itself when it’s done</p>
           <Progress />
         </div>
@@ -257,7 +257,7 @@ function WinFirewall() {
   return (
     <Window title="Windows Security Alert" win>
       <div className="p-5">
-        <p className="mb-2.5 text-[13px] leading-relaxed">Windows Defender Firewall has blocked some features of LANDrop. Allow it to communicate on:</p>
+        <p className="mb-2.5 text-[13px] leading-relaxed">Windows Defender Firewall has blocked some features of AirVite. Allow it to communicate on:</p>
         <Check on>Private networks, such as my home or work network</Check>
         <Check>Public networks, such as those in airports and coffee shops (not recommended)</Check>
         <div className="mt-3.5 flex justify-end gap-2">
@@ -282,7 +282,7 @@ function WinNotifications() {
         <div className="flex items-center gap-3 rounded-lg bg-muted p-3">
           <Logo size={30} />
           <p className="m-0 flex-1 leading-tight">
-            <b>LANDrop</b>
+            <b>AirVite</b>
             <br />
             <small className="text-xs text-muted-foreground">Banners and sounds</small>
           </p>

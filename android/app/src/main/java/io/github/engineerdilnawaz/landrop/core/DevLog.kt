@@ -124,7 +124,7 @@ object DevLog {
     private val _shared = MutableStateFlow<List<DevIssue>>(emptyList())
     val shared: StateFlow<List<DevIssue>> = _shared
     /** A folder's web address on GitHub: LANDrop's repo, on the branch kept for issues. */
-    fun webLink(folder: String) = "https://github.com/engineer-dilnawaz/landrop/tree/dev-issues/$folder"
+    fun webLink(folder: String) = "https://github.com/engineer-dilnawaz/airvite/tree/dev-issues/$folder"
 
     private val issuesFile get() = File(dir, "issues.json")
     fun shot(name: String) = File(dir, "shots/$name")

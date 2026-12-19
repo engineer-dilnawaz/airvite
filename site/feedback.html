@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Send feedback: LANDrop</title>
-  <meta name="description" content="Report a problem, suggest an idea or say anything about LANDrop.">
+  <title>Send feedback: AirVite</title>
+  <meta name="description" content="Report a problem, suggest an idea or say anything about AirVite.">
   <meta name="color-scheme" content="light dark">
   <link rel="icon" href="icon.svg" type="image/svg+xml">
   <style>
@@ -43,10 +43,10 @@
 </head>
 <body>
   <main>
-    <a class="back" href="/">← LANDrop</a>
+    <a class="back" href="/">← AirVite</a>
     <div id="form-view">
       <h1>Send feedback</h1>
-      <p>Found a problem, or wish LANDrop did something it doesn't? Pick what fits, and add a few words only if you want to. Only your choices and words are sent. <a href="privacy.html">Privacy</a></p>
+      <p>Found a problem, or wish AirVite did something it doesn't? Pick what fits, and add a few words only if you want to. Only your choices and words are sent. <a href="privacy.html">Privacy</a></p>
       <form id="f">
         <div class="kinds" role="radiogroup" aria-label="What is this about">
           <label><input type="radio" name="kind" value="problem" checked><span>Problem</span></label>
@@ -54,7 +54,7 @@
           <label><input type="radio" name="kind" value="other"><span>Something else</span></label>
         </div>
         <p class="q">Which part?</p>
-        <select id="area" aria-label="Which part of LANDrop">
+        <select id="area" aria-label="Which part of AirVite">
           <option value="">Choose one</option>
           <option value="joining">Joining or the QR code</option>
           <option value="sending">Sending files</option>
@@ -91,7 +91,7 @@
     <div class="done" id="done" hidden>
       <h1>Thank you</h1>
       <p>I read every one.</p>
-      <p><a href="/">Back to LANDrop</a></p>
+      <p><a href="/">Back to AirVite</a></p>
     </div>
   </main>
   <script>
@@ -101,7 +101,7 @@
       var problem = f.kind.value === "problem";
       problemOnly.hidden = !problem;
       msgLabel.textContent = problem ? "Anything else? (optional)" : "Tell me a little";
-      msg.placeholder = problem ? "What were you trying to do?" : f.kind.value === "idea" ? "What would make LANDrop better for you?" : "Anything you like";
+      msg.placeholder = problem ? "What were you trying to do?" : f.kind.value === "idea" ? "What would make AirVite better for you?" : "Anything you like";
     }
     Array.prototype.forEach.call(f.kind, function (r) { r.addEventListener("change", syncKind); });
     f.addEventListener("submit", function (e) {

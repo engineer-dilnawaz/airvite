@@ -26,7 +26,7 @@ exports.days = function days(n, from = new Date()) {
   return Array.from({ length: n }, (_, i) => new Date(from.getTime() - i * 86_400_000).toISOString().slice(0, 10));
 };
 
-const REPO = "engineer-dilnawaz/landrop";
+const REPO = "engineer-dilnawaz/airvite";
 
 /** Installer downloads from GitHub's release counts: { total, byAsset, byRelease }. Cached by the caller. */
 exports.downloads = async function downloads() {

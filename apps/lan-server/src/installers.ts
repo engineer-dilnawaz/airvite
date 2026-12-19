@@ -5,7 +5,7 @@ import type { FastifyInstance } from "fastify";
 import { routes } from "@landrop/protocol";
 
 /** Every release file, on GitHub; the way to get LANDrop when this laptop doesn't have the one asked for. */
-const RELEASE_DOWNLOADS = "https://github.com/engineer-dilnawaz/landrop/releases/latest/download/";
+const RELEASE_DOWNLOADS = "https://github.com/engineer-dilnawaz/airvite/releases/latest/download/";
 /** The Android app, which the release puts in the web app's files: served by the static files at /LANDrop.apk. */
 const APK = "LANDrop.apk";
 

@@ -18,7 +18,7 @@ const RECORD_BITS = 900_000;
 const RECORD_MAX_BYTES = 1_800_000;
 const FRAME_MS = 100;
 const BULLET = "• ";
-const REPO_TREE = "https://github.com/engineer-dilnawaz/landrop/tree/dev-issues/";
+const REPO_TREE = "https://github.com/engineer-dilnawaz/airvite/tree/dev-issues/";
 
 type Dev = NonNullable<NonNullable<Window["landrop"]>["dev"]>;
 

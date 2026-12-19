@@ -90,11 +90,11 @@ private const val VERSION_PATH = "/LANDrop-version.json"
 /** What's new as JSON, which a laptop serves from its web app's files. */
 private const val NOTES_PATH = "/whats-new.json"
 /** The newest release, read without signing in; GitHub allows a phone 60 such reads an hour. */
-private const val LATEST_RELEASE = "https://api.github.com/repos/engineer-dilnawaz/landrop/releases/latest"
+private const val LATEST_RELEASE = "https://api.github.com/repos/engineer-dilnawaz/airvite/releases/latest"
 /** A laptop's Get LANDrop page (apps/lan-server/src/installers.ts): every installer it has, no internet needed. */
 private const val GET_PATH = "/get"
 /** Where LANDrop is when no laptop here has the page. */
-private const val RELEASES_PAGE = "https://github.com/engineer-dilnawaz/landrop/releases/latest"
+private const val RELEASES_PAGE = "https://github.com/engineer-dilnawaz/airvite/releases/latest"
 /** Far bigger than LANDrop's app ever is: a laptop sending more isn't sending LANDrop, and it won't fill the phone. */
 private const val MAX_APK_BYTES = 300L * 1024 * 1024
 
