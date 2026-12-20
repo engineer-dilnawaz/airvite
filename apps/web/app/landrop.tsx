@@ -2009,7 +2009,7 @@ function LanDropPage() {
       .map((p) => ({ key: p.id, name: p.name, deviceIds: p.deviceIds, online: p.online, status: p.online ? "online" : formatLastSeen(p.lastSeen) })),
     ...(groupPicker === "add" && !pairedGroup ? [] : pairedDevices)
       .filter((d) => !d.unpaired && (groupPicker !== "add" || !openGroup?.members.includes(d.id)))
-      .map((d) => ({ key: d.id, name: d.name, deviceIds: [d.id], online: !!d.here, status: pairedStatus(d) ?? "", paired: true })),
+      .map((d) => ({ key: d.id, name: d.name, deviceIds: [d.id], online: !!d.here, status: pairedStatus(d) ?? "", paired: true, ...(d.noGroups && { cantJoin: true }) })),
   ].sort((a, b) => Number(b.online) - Number(a.online) || a.name.localeCompare(b.name));
   // A phone that has the app, paired here, is listed once, as the app: not again as the browser it first joined with.
   const appBrowsers = new Set(pairedDevices.flatMap((d) => (d.unpaired ? [] : (d.browsers ?? []))));

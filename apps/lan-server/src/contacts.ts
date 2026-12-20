@@ -235,6 +235,17 @@ export class ContactsStore {
     return !!this.db.prepare("SELECT 1 FROM settings WHERE key = ?").get(`streams:${id}`);
   }
 
+  /** A paired device refused a group's news (an older AirVite): shown in the group picker, but not picked. */
+  cantDoGroups(id: string): boolean {
+    return !!this.db.prepare("SELECT 1 FROM settings WHERE key = ?").get(`no_groups:${id}`);
+  }
+
+  /** Whether a device took a group's news, or refused it; or said it can be put in groups (routes.health `groups`). */
+  setCanDoGroups(id: string, can: boolean): void {
+    if (can) this.db.prepare("DELETE FROM settings WHERE key = ?").run(`no_groups:${id}`);
+    else this.db.prepare("INSERT INTO settings (key, value) VALUES (?, '1') ON CONFLICT (key) DO NOTHING").run(`no_groups:${id}`);
+  }
+
   /** What a paired device said, proving it's itself: one that stops saying so (an older app put back) gets copies again. */
   setPlaysStreams(id: string, on: boolean): boolean {
     if (on === this.playsStreams(id)) return false;

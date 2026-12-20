@@ -16,6 +16,8 @@ export interface Contact {
   status: string;
   /** A device paired with this computer: it goes in groups of paired devices, which their members keep end-to-end. */
   paired?: boolean;
+  /** A paired device that refused a group's news (an older AirVite): shown, but not picked. */
+  cantJoin?: boolean;
 }
 
 const FIELD =
@@ -133,14 +135,14 @@ export function GroupMembersSheet({
                     type="button"
                     role="checkbox"
                     aria-checked={on}
-                    disabled={otherKind(c)}
+                    disabled={otherKind(c) || c.cantJoin}
                     onClick={() => toggle(c.key)}
                     className={`flex w-full items-center gap-4 px-6 py-2.5 text-left transition-colors disabled:opacity-40 ${on ? "bg-chip-on/50" : "enabled:hover:bg-hover"}`}
                   >
                     <ChatAvatar chat={{ id: c.key, title: c.name, kind: "private", online: c.online }} />
                     <span className="min-w-0 flex-1">
                       <span className="block truncate text-[16px]">{c.name}</span>
-                      <span className="block truncate text-[13px] text-muted">{mixed && c.paired ? `Paired · ${c.status}` : c.status}</span>
+                      <span className="block truncate text-[13px] text-muted">{c.cantJoin ? "Can't join groups yet" : mixed && c.paired ? `Paired · ${c.status}` : c.status}</span>
                     </span>
                     <PickMark on={on} />
                   </button>

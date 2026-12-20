@@ -493,6 +493,7 @@ export async function buildApp({
       securityCode: securityCode(paired!.contacts.identity().publicKey, d.publicKey),
       ...(d.kind && { kind: d.kind }),
       ...(paired!.contacts.playsStreams(d.id) && { streams: true as const }),
+      ...(paired!.contacts.cantDoGroups(d.id) && { noGroups: true as const }),
       ...(browsers?.length && { browsers }),
       ...(avatarAt && { avatarAt }),
       ...(face && { face }),

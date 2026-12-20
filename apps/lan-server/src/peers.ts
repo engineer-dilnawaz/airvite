@@ -119,7 +119,7 @@ export async function probeHealth(url: string, id: string, contacts?: ContactsSt
     const challenge = randomBytes(16).toString("base64url");
     const res = await fetch(`${url}${api.health}?challenge=${challenge}`, { signal: AbortSignal.timeout(PROBE_TIMEOUT_MS) });
     if (!res.ok) return `answered ${res.status}`;
-    const health = (await res.json()) as { id?: string; proof?: string; streams?: boolean };
+    const health = (await res.json()) as { id?: string; proof?: string; streams?: boolean; groups?: boolean };
     if (health.id !== id) return "another AirVite answers there";
     const device = contacts?.byId(id);
     if (!device) return true;
@@ -131,6 +131,8 @@ export async function probeHealth(url: string, id: string, contacts?: ContactsSt
     }
     // Whether it plays streams, as it says now, once it's shown it's itself.
     contacts!.setPlaysStreams(id, health.streams === true);
+    // One updated to an AirVite that can be put in groups stops being greyed out; one that doesn't say so stays as it was.
+    if (health.groups === true) contacts!.setCanDoGroups(id, true);
     return true;
   } catch (err) {
     return err instanceof Error && err.name === "TimeoutError" ? "no answer" : "couldn't connect";

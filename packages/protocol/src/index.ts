@@ -186,6 +186,8 @@ export interface KnownDevice extends Device {
   kind?: "phone";
   /** A paired device that plays streamed files, as it said when last checked: files to it may stay on this computer (Stream). */
   streams?: true;
+  /** A paired device that refused a group's news (an older AirVite): it can't be put in groups yet. */
+  noGroups?: true;
   /**
    * A paired phone: the browsers on that same phone that joined this computer (found at the phone's address), so
    * Devices lists the phone once, as its app. This computer's own window only.

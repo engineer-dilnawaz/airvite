@@ -424,8 +424,11 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
         if (signed && !device.proves) contacts.markProves(id);
         // Refused for what it says (not who sent it): dropping it lets the rest through rather than blocking forever.
         // Another laptop at that address answers 421 instead, so it waits for the right one.
-        if (received) contacts.done(next.seq);
-        else return ctx.onUnreachable(id, res.status === 421 ? "another AirVite answers there" : `answered ${res.status}`);
+        if (received) {
+          contacts.done(next.seq);
+          // An older AirVite refuses a group's news: noted, so the group picker can say it can't join.
+          if (["group", "group:message", "group:read", "group:leave"].includes(next.event.type)) contacts.setCanDoGroups(id, res.status !== 400);
+        } else return ctx.onUnreachable(id, res.status === 421 ? "another AirVite answers there" : `answered ${res.status}`);
         // Each one it signs for: when it was last seen is what says a message was delivered.
         ctx.onReached(id, url);
         // The last part of a history reached the laptop that asked for it.
@@ -794,6 +797,7 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
         break;
       // A group made on phones, or changed by one of its members; or this laptop was put in one.
       case "group": {
+        contacts.setCanDoGroups(device.id, true);
         const here = contacts.phoneGroup(event.group.id);
         const merged = mergeGroup(here, event.group, event.added ?? [], device.id, self.id);
         if (!merged || JSON.stringify(merged) === JSON.stringify(here)) break;
@@ -803,6 +807,7 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
       }
       // Heard only from a member, in a group this laptop is in; anything else is dropped, never filed elsewhere.
       case "group:message": {
+        contacts.setCanDoGroups(device.id, true);
         const m = event.message;
         const group = contacts.phoneGroup(m.chatId);
         if (!group?.members.includes(self.id) || !group.members.includes(device.id)) break;
