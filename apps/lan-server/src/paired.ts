@@ -1147,7 +1147,21 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
       if (keeping.has(id)) throw new HttpError(409, "Already being saved");
       keeping.add(id);
       try {
-        await store(id, Readable.from(streamBytes(message, 0, a.size - 1)), a.size);
+        // How far it's got, to this laptop's window as an upload's is, a few times a second.
+        let done = 0;
+        let lastAt = 0;
+        const counted = async function* () {
+          for await (const chunk of streamBytes(message, 0, a.size - 1)) {
+            done += chunk.length;
+            const at = performance.now();
+            if (at - lastAt >= 250 || done === a.size) {
+              lastAt = at;
+              ctx.tellWindow(() => ({ type: "attachment:progress", messageId: id, bytesReceived: done, bytesPerSecond: 0 }));
+            }
+            yield chunk;
+          }
+        };
+        await store(id, Readable.from(counted()), a.size);
       } finally {
         keeping.delete(id);
       }

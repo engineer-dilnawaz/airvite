@@ -620,7 +620,7 @@ export function Bubble({
           </div>
         )}
         {onStream && (album ? album.tiles.every((t) => t.message.attachment?.streamed) : a?.streamed) && (
-          <StreamStrip messages={album ? album.tiles.map((t) => t.message) : [message]} own={own} senderName={senderName} act={onStream} allow={() => !gestureConsumedClick.current} />
+          <StreamStrip messages={album ? album.tiles.map((t) => t.message) : [message]} progress={album ? album.tiles.map((t) => t.progress) : [progress]} own={own} senderName={senderName} act={onStream} allow={() => !gestureConsumedClick.current} />
         )}
         {metaBelow && <div className="flex justify-end px-1.5 pb-0.5 pt-1">{meta}</div>}
         {/* Live files used to twinkle; kept for a special case later.
@@ -899,10 +899,13 @@ export function DocPage({ name }: { name: string }) {
  * own: streaming from this laptop (Stop sharing), stopped (Share again), or saved by them. One streamed to you:
  * streamed from its sender (Save copy, which keeps it here), offline while they're away, or stopped by them.
  */
-function StreamStrip({ messages, own, senderName, act, allow }: { messages: Message[]; own: boolean; senderName: string; act: (what: "keep" | "stop" | "share") => Promise<void>; allow: () => boolean }) {
+function StreamStrip({ messages, progress, own, senderName, act, allow }: { messages: Message[]; progress: (Progress | undefined)[]; own: boolean; senderName: string; act: (what: "keep" | "stop" | "share") => Promise<void>; allow: () => boolean }) {
   const [busy, setBusy] = useState(false);
   const files = messages.map((m) => m.attachment!);
   const these = files.length === 1 ? "this" : "these";
+  // Saving a copy: how much of it is here yet, as an upload shows.
+  const total = files.reduce((sum, f) => sum + f.size, 0);
+  const saved = files.reduce((sum, f, i) => sum + Math.min(progress[i]?.bytesReceived ?? 0, f.size), 0);
   const run = (what: "keep" | "stop" | "share") => {
     if (!allow() || busy) return;
     setBusy(true);
@@ -920,7 +923,7 @@ function StreamStrip({ messages, own, senderName, act, allow }: { messages: Mess
         ? [`${senderName} stopped sharing ${these}`, undefined]
         : files.some((f) => f.status === "offline")
           ? [`Offline: it plays when ${senderName} is back`, undefined]
-          : [`Streamed from ${senderName}`, ["keep", busy ? "Saving…" : files.length === 1 ? "Save copy" : "Save copies"] as const];
+          : [`Streamed from ${senderName}`, ["keep", busy ? `Saving ${total > 0 ? Math.floor((saved / total) * 100) : 0}%` : files.length === 1 ? "Save copy" : "Save copies"] as const];
   return (
     <div className="flex items-center gap-2 px-1.5 pt-1 text-[13px]">
       <span className="flex min-w-0 flex-1 items-center gap-1.5 opacity-75">
