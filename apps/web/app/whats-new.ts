@@ -56,6 +56,24 @@ export const RELEASES: { version: string; required?: boolean; features: Feature[
         tryIt: "On a laptop, tap New group and pick a paired phone.",
       },
       {
+        title: "The Wi-Fi Lounge, read from the phone",
+        on: "laptop",
+        description: "A phone's photos and videos in the Wi-Fi Lounge show as an album with sharp previews and play straight from the phone, and PDFs and text files open with View, all without keeping a copy until you Download.",
+        tryIt: "Share photos in the Wi-Fi Lounge from a phone and open one on the laptop.",
+      },
+      {
+        title: "Drafts and Forward, as on the phones",
+        on: "laptop",
+        description: "What you type and the files you pick stay as a chat's draft, even after a restart, and the chat list says Draft. Forward opens the chat you pick with the files in its message box, to add a caption first.",
+        tryIt: "Pick a photo in a chat, switch chats and come back.",
+      },
+      {
+        title: "Small things",
+        on: "laptop",
+        description: "Chat info has a Links tab; Devices has a search; typing wifi finds the Lounge; files look like pages in their type's colour; zips open inside AirVite; a photo or video full screen says who sent it and when, and a video's Details show its size and length.",
+        tryIt: "Open a chat's info, or a zip someone sent you.",
+      },
+      {
         title: "Keep your storage in check",
         description: "Settings → Storage → Keep at most removes the oldest photos, videos and zips others sent once you pass the limit. Nothing is removed until you choose one.",
         tryIt: "Open Settings → Storage.",
