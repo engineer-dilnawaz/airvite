@@ -1,0 +1,1 @@
+{"id":"ca32e35e-28c7-42ca-81f6-3d47f35f430d","title":"files which cannot be opened","points":["if the files are not supported by our app previewer then show a sheet with msg and a button to download as right now it gets downloaded without user consent"],"shots":1,"at":1797877614018,"device":"samsung SM-S731B","android":"17","version":"0.2.27-beta.1","test":true}
