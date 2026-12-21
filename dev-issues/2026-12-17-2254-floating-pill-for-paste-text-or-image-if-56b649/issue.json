@@ -14,7 +14,7 @@
   "status": "fixed",
   "fixedIn": "0.2.27",
   "commits": [
-    "47b71dc"
+    "f34a2dc"
   ],
   "fixNote": "In the laptop app's window, text or a picture just copied is offered above the message box with Send and ✕, as on Android."
 }
