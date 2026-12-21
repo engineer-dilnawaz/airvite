@@ -337,7 +337,7 @@ fun FilterChip(text: String, selected: Boolean, count: Int? = null, onClick: () 
         AnimatedVisibility(selected, enter = expandHorizontally() + fadeIn(), exit = shrinkHorizontally() + fadeOut()) {
             Icon(Ico.Tick, null, Modifier.padding(end = 6.dp).size(15.dp), tint = ink)
         }
-        Text(text, fontSize = 13.5.sp, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium, color = ink)
+        Text(text, fontSize = 13.5.sp, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium, color = ink, maxLines = 1, softWrap = false)
         if (count != null && count > 0) {
             Spacer(Modifier.width(6.dp))
             CountBadge(count)

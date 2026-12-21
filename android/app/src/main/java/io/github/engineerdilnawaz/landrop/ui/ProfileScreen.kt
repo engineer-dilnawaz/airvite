@@ -277,7 +277,11 @@ fun EditProfileScreen(node: Node, go: Go) {
             }
 
             GroupLabel("Name")
-            Row(Modifier.padding(horizontal = 16.dp).padding(bottom = 10.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            // Whole chips wrap to a new line on a narrow screen, as the name ideas below do; a chip's own text never wraps.
+            FlowRow(
+                Modifier.padding(horizontal = 16.dp).padding(bottom = 10.dp), horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
                 // The Bluetooth name can only be read once Nearby devices is allowed.
                 if (bluetoothName != null) FilterChip("Bluetooth name", source == NameSource.Bluetooth) { source = NameSource.Bluetooth }
                 FilterChip("Phone's name", source == NameSource.Phone) { source = NameSource.Phone }
