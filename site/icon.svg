@@ -1,8 +1,12 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
-  <defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#34d399"/><stop offset="1" stop-color="#047857"/></linearGradient></defs>
-  <rect x="0" y="0" width="1024" height="1024" rx="230" fill="url(#g)"/>
-  <g transform="translate(102.39999999999998 102.39999999999998) scale(0.9941747572815534)">
-    <path d="M412 230 C412 230 285 400 285 485 A127 127 0 0 0 539 485 C539 400 412 230 412 230 Z" fill="#fff"/>
-    <g fill="none" stroke="#fff" stroke-linecap="round" stroke-width="44"><path d="M160 300 A300 300 0 0 1 664 300" stroke-width="64" opacity="0.6"/></g>
+  <defs>
+    <linearGradient id="g" x1="0.2" y1="0" x2="0.8" y2="1"><stop offset="0" stop-color="#5EEAB0"/><stop offset="0.5" stop-color="#10B981"/><stop offset="1" stop-color="#047857"/></linearGradient>
+    <radialGradient id="shine" cx="0.25" cy="0.1" r="0.7"><stop offset="0" stop-color="#fff" stop-opacity="0.35"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></radialGradient>
+  </defs>
+  <rect x="0" y="0" width="1024" height="1024" rx="230" fill="url(#g)"/><rect x="0" y="0" width="1024" height="1024" rx="230" fill="url(#shine)"/>
+  <g transform="translate(512 512) scale(9.481481481481481) translate(-54 -55)" fill="none" stroke="#fff" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M22 78 L39 32 L56 78" stroke-width="9"/>
+    <path d="M52 32 L69 78 L86 32" stroke-width="9"/>
+    <path d="M30 63 Q39 55 48 63" stroke-width="6"/>
   </g>
 </svg>

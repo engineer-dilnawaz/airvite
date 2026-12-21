@@ -3,7 +3,7 @@ const store = require("./_store");
 // Issues from the Android app's Developer mode, committed to LANDrop's repo on their own branch. The phones hold no
 // token: this function does (DEV_ISSUES_TOKEN, a fine-grained token with Contents read and write on the repo).
 const API = process.env.GITHUB_API || "https://api.github.com";
-const REPO = process.env.DEV_ISSUES_REPO || "engineer-dilnawaz/landrop";
+const REPO = process.env.DEV_ISSUES_REPO || "engineer-dilnawaz/airvite";
 const BRANCH = "dev-issues";
 const FOLDER = /^dev-issues\/[0-9]{4}-[0-9]{2}-[0-9]{2}-[0-9]{4}-[a-z0-9-]{0,40}-[0-9a-f]{6}$/;
 const NAMES = /^(issue\.md|issue\.json|log\.txt|shot-[1-6]\.jpg|video-1\.mp4)$/;

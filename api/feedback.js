@@ -63,8 +63,10 @@ module.exports = async function handler(request, response) {
       ...(email ? { email } : {}),
       source,
       ...(PLATFORMS.has(body.platform) ? { platform: body.platform } : {}),
-      ...(typeof body.version === "string" && /^\d{1,3}\.\d{1,3}\.\d{1,5}$/.test(body.version) ? { version: body.version } : {}),
+      ...(typeof body.version === "string" && /^\d{1,3}\.\d{1,3}\.\d{1,5}(-beta\.\d{1,5})?$/.test(body.version) ? { version: body.version } : {}),
       ...(OS.has(body.os) ? { os: body.os } : {}),
+      // From AirVite Test, the beta.
+      ...(body.test === true ? { test: true } : {}),
     };
     await store.run([["LPUSH", "fb:items", JSON.stringify(item)], ["LTRIM", "fb:items", 0, KEEP - 1]]);
     return response.status(204).end();

@@ -19,12 +19,12 @@ export function Closing() {
         <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-x-6 gap-y-3 px-5 py-8 text-sm text-muted-foreground">
           <span className="flex items-center gap-2 font-medium text-foreground">
             <Image src="/icon.svg" alt="" width={20} height={20} />
-            LANDrop
+            AirVite
           </span>
           <span>Everything stays on your Wi-Fi.</span>
           <span className="ml-auto flex items-center gap-5">
-            <a className={cn(buttonVariants({ variant: "link" }), "h-auto p-0 text-muted-foreground")} href="https://github.com/engineer-dilnawaz/landrop">Source on GitHub</a>
-            <a className={cn(buttonVariants({ variant: "link" }), "h-auto p-0 text-muted-foreground")} href="https://github.com/engineer-dilnawaz/landrop/releases">Releases</a>
+            <a className={cn(buttonVariants({ variant: "link" }), "h-auto p-0 text-muted-foreground")} href="https://github.com/engineer-dilnawaz/airvite">Source on GitHub</a>
+            <a className={cn(buttonVariants({ variant: "link" }), "h-auto p-0 text-muted-foreground")} href="https://github.com/engineer-dilnawaz/airvite/releases">Releases</a>
             <span>Made by Dilnawaz Khan</span>
           </span>
         </div>

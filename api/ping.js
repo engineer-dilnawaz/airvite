@@ -34,12 +34,17 @@ module.exports = async function handler(request, response) {
   if (!store.configured) return response.status(204).end();
   const body = request.body && typeof request.body === "object" ? request.body : {};
   const id = typeof body.id === "string" && /^[0-9a-f-]{16,64}$/i.test(body.id) ? body.id : undefined;
-  const version = typeof body.version === "string" && /^\d{1,3}\.\d{1,3}\.\d{1,5}$/.test(body.version) ? body.version : undefined;
+  const version = typeof body.version === "string" && /^\d{1,3}\.\d{1,3}\.\d{1,5}(-beta\.\d{1,5})?$/.test(body.version) ? body.version : undefined;
   if (!id || !version || !OS.has(body.os) || !ARCH.has(body.arch)) return response.status(400).end();
   const country = /^[A-Z]{2}$/.test(String(request.headers["x-vercel-ip-country"])) ? request.headers["x-vercel-ip-country"] : "ZZ";
   const day = new Date().toISOString().slice(0, 10);
 
   try {
+    // AirVite Test, the beta, is only counted apart: everyone's numbers stay everyone's.
+    if (body.test === true) {
+      await store.run([["PFADD", `act:test:${day}`, id], ["EXPIRE", `act:test:${day}`, YEAR]]);
+      return response.status(204).end();
+    }
     const key = (suffix = "") => `act:${day}${suffix}`;
     const [fresh] = await store.run([
       ["PFADD", key(), id],

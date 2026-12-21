@@ -1,4 +1,16 @@
 {
+  "redirects": [
+    {
+      "source": "/",
+      "destination": "https://airvite.vercel.app/",
+      "permanent": false
+    },
+    {
+      "source": "/index.html",
+      "destination": "https://airvite.vercel.app/",
+      "permanent": false
+    }
+  ],
   "rewrites": [
     {
       "source": "/dashboard",

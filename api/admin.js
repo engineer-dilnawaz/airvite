@@ -32,13 +32,14 @@ module.exports = async function handler(request, response) {
       const results = await store.run(names.map((n) => ["PFCOUNT", ...days.map((d) => `act:${d}:${prefix}:${n}`)]));
       return Object.fromEntries(names.map((n, i) => [n, results[i]]).sort((a, b) => b[1] - a[1]));
     };
-    const [active7, active30, byOs, byVersion, byCountry, downloads] = await Promise.all([
+    const [active7, active30, byOs, byVersion, byCountry, downloads, testActive7] = await Promise.all([
       store.run([["PFCOUNT", ...days.slice(0, 7).map((d) => `act:${d}`)]]).then((r) => r[0]),
       store.run([["PFCOUNT", ...days.map((d) => `act:${d}`)]]).then((r) => r[0]),
       breakdown("os", oses),
       breakdown("v", versions),
       breakdown("c", countries),
       store.downloads().catch(() => undefined),
+      store.run([["PFCOUNT", ...days.slice(0, 7).map((d) => `act:test:${d}`)]]).then((r) => r[0]),
     ]);
     const series = days
       .map((day, i) => ({
@@ -97,7 +98,7 @@ module.exports = async function handler(request, response) {
         .filter(Boolean);
     const feedback = parse(fbRaw);
     const crashes = parse(crRaw);
-    return response.status(200).json({ configured: true, active7, active30, series, byOs, byVersion, byCountry, guestsByPlatform, downloads, feedback, crashes, perfByVersion });
+    return response.status(200).json({ configured: true, active7, active30, testActive7, series, byOs, byVersion, byCountry, guestsByPlatform, downloads, feedback, crashes, perfByVersion });
   } catch (err) {
     return response.status(500).json({ message: String(err.message || err) });
   }
