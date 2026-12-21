@@ -116,6 +116,18 @@ function Radio({ checked, onChange, label, hint }: { checked: boolean; onChange:
   );
 }
 
+/**
+ * Saving one photo, video or file needs no choice: it goes straight to Downloads (Files on an iPhone). Returns what to
+ * tell the user, or undefined when it isn't just one file ready to save, for the sheet to ask.
+ */
+export function saveOneNow(messages: Message[], downloadUrl: (id: string) => string): string | undefined {
+  const { savable, unavailable, folders } = pickSavable(messages);
+  const m = savable[0];
+  if (savable.length !== 1 || unavailable || folders || !m) return undefined;
+  download(downloadUrl(m.id), m.attachment!.name);
+  return `Saving 1 file to ${onIPhone() ? "Files" : "Downloads"}`;
+}
+
 /** A plain browser download of one link. */
 function download(url: string, name: string) {
   const link = document.createElement("a");

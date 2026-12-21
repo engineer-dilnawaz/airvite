@@ -66,7 +66,7 @@ import { PairSheet, type Pairing } from "./pair-sheet";
 import { FolderBrowser } from "./folder-browser";
 import { MediaViewer, type MediaItem } from "./media-viewer";
 import { AlbumView } from "./album";
-import { SaveSheet, onIPhone } from "./save-sheet";
+import { SaveSheet, onIPhone, saveOneNow } from "./save-sheet";
 import { FileViewer, canOpenFile } from "./file-viewer";
 import { ChatFiles } from "./chat-files";
 import { TrashView } from "./trash-view";
@@ -2222,14 +2222,17 @@ function LanDropPage() {
     setSelection(undefined);
   }
 
-  /** Asks how to save them: separate files, a folder or a zip, and where. */
+  /** Saves one file straight away; for several, asks how: separate files or one zip. */
   function saveMessages(messages: Message[]) {
     // Someone's Lounge files still on their device are fetched here first, as their Download does.
     const fetching = messages.filter(onSenderNow);
     for (const m of fetching) if (!m.attachment!.wanted) wantLounge(m);
     if (fetching.length) dispatch({ type: "notice", notice: fetching.length === 1 ? `Downloading “${fetching[0]!.attachment!.name}”` : `Downloading ${fetching.length} files` });
     const rest = messages.filter((m) => !onSenderNow(m));
-    if (rest.some((m) => m.attachment)) setSaving(rest);
+    if (!rest.some((m) => m.attachment)) return;
+    const saved = saveOneNow(rest, (id) => urls(id).download);
+    if (saved) dispatch({ type: "notice", notice: saved, done: true });
+    else setSaving(rest);
   }
 
   /**
