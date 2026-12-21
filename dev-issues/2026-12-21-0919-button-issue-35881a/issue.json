@@ -1,1 +1,18 @@
-{"id":"35881a94-c809-444b-9394-86793c34d27b","title":"button issue","points":["on this screen if banner button iseue"],"shots":1,"at":1797826772934,"device":"samsung SM-S731B","android":"17","version":"0.2.26"}
+{
+  "id": "35881a94-c809-444b-9394-86793c34d27b",
+  "title": "button issue",
+  "points": [
+    "on this screen if banner button iseue"
+  ],
+  "shots": 1,
+  "at": 1797826772934,
+  "device": "samsung SM-S731B",
+  "android": "17",
+  "version": "0.2.26",
+  "status": "fixed",
+  "fixedIn": "0.2.27",
+  "commits": [
+    "3427a2d"
+  ],
+  "fixNote": "Share address always sits below the hint, with space between, even with the mobile-data banner showing."
+}

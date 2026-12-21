@@ -1,1 +1,26 @@
-{"id":"b160e8d2-0b0f-421d-9c1d-f8568a768bba","title":"Recovered: java.lang.IllegalArgumentException: Not an uncompressed P-256 point","points":["Caught by the app, which kept running","java.lang.IllegalArgumentException: Not an uncompressed P-256 point","at io.github.engineerdilnawaz.landrop.crypto.PairCrypto.publicKeyOf(PairCrypto.kt:85)","at io.github.engineerdilnawaz.landrop.crypto.PairCrypto.sharedKey(PairCrypto.kt:271)","at io.github.engineerdilnawaz.landrop.core.Paired.keyFor(Paired.kt:67)","at io.github.engineerdilnawaz.landrop.core.Paired.sealedBody(Paired.kt:69)","at io.github.engineerdilnawaz.landrop.core.Paired.postTyping(Paired.kt:278)","at io.github.engineerdilnawaz.landrop.core.Paired.access$postTyping(Paired.kt:31)","at io.github.engineerdilnawaz.landrop.core.Paired$sendTyping$1.invokeSuspend(Paired.kt:272)"],"shots":0,"at":1797680285640,"device":"Google sdk_gphone64_arm64","android":"17","version":"0.0.0"}
+{
+  "id": "b160e8d2-0b0f-421d-9c1d-f8568a768bba",
+  "title": "Recovered: java.lang.IllegalArgumentException: Not an uncompressed P-256 point",
+  "points": [
+    "Caught by the app, which kept running",
+    "java.lang.IllegalArgumentException: Not an uncompressed P-256 point",
+    "at io.github.engineerdilnawaz.landrop.crypto.PairCrypto.publicKeyOf(PairCrypto.kt:85)",
+    "at io.github.engineerdilnawaz.landrop.crypto.PairCrypto.sharedKey(PairCrypto.kt:271)",
+    "at io.github.engineerdilnawaz.landrop.core.Paired.keyFor(Paired.kt:67)",
+    "at io.github.engineerdilnawaz.landrop.core.Paired.sealedBody(Paired.kt:69)",
+    "at io.github.engineerdilnawaz.landrop.core.Paired.postTyping(Paired.kt:278)",
+    "at io.github.engineerdilnawaz.landrop.core.Paired.access$postTyping(Paired.kt:31)",
+    "at io.github.engineerdilnawaz.landrop.core.Paired$sendTyping$1.invokeSuspend(Paired.kt:272)"
+  ],
+  "shots": 0,
+  "at": 1797680285640,
+  "device": "Google sdk_gphone64_arm64",
+  "android": "17",
+  "version": "0.0.0",
+  "status": "fixed",
+  "fixedIn": "0.2.27",
+  "commits": [
+    "596d3c2"
+  ],
+  "fixNote": "Only debug test data: made-up devices had fake keys. They now get real ones, and a bad key is skipped quietly."
+}

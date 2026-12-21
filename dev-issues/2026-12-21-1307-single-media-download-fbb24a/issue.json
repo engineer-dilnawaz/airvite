@@ -1,1 +1,20 @@
-{"id":"fbb24a22-9bd3-49a8-9a71-83228d2a575a","title":"Single media download","points":["It shouldn’t show the zip and folder download it should only be for multiple media download or grid download button"],"shots":1,"at":1797840451886,"device":"Mac Mac16,8","android":"macOS 27.2.1 (Apple silicon)","version":"0.2.99","video":0,"name":"Dilnawaz’s Mac"}
+{
+  "id": "fbb24a22-9bd3-49a8-9a71-83228d2a575a",
+  "title": "Single media download",
+  "points": [
+    "It shouldn’t show the zip and folder download it should only be for multiple media download or grid download button"
+  ],
+  "shots": 1,
+  "at": 1797840451886,
+  "device": "Mac Mac16,8",
+  "android": "macOS 27.2.1 (Apple silicon)",
+  "version": "0.2.99",
+  "video": 0,
+  "name": "Dilnawaz’s Mac",
+  "status": "fixed",
+  "fixedIn": "0.2.27",
+  "commits": [
+    "32840bb"
+  ],
+  "fixNote": "Saving one photo, video or file goes straight to Downloads; the separate-or-zip choice only shows for several."
+}

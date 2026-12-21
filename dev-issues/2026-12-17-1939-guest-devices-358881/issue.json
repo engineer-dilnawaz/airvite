@@ -1,1 +1,14 @@
-{"id":"358881c9-14ff-4f47-9723-fc999512bb5c","title":"Guest devices","points":["this list would be huge we can separate Guest connected devices and gets disappeared after 24h we have to change guest entire experience we will make it temporary and quick way of using app use and leave"],"shots":1,"at":1797518350522,"device":"samsung SM-S731B","android":"17","version":"0.2.24"}
+{
+  "id": "358881c9-14ff-4f47-9723-fc999512bb5c",
+  "title": "Guest devices",
+  "points": [
+    "this list would be huge we can separate Guest connected devices and gets disappeared after 24h we have to change guest entire experience we will make it temporary and quick way of using app use and leave"
+  ],
+  "shots": 1,
+  "at": 1797518350522,
+  "device": "samsung SM-S731B",
+  "android": "17",
+  "version": "0.2.24",
+  "status": "planned",
+  "fixNote": "Planned as guest mode: guests are temporary, use and leave, and disappear when the session ends; designed, not built yet."
+}

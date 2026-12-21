@@ -10,10 +10,10 @@
   "device": "samsung SM-S731B",
   "android": "17",
   "version": "0.2.24",
-  "status": "partly",
-  "fixedIn": "next release",
+  "status": "fixed",
+  "fixedIn": "0.2.27",
   "commits": [
     "bbdb814"
   ],
-  "fixNote": "Leave is in the group's chat info \u22ee and keeps the chat read only until deleted. Missed messages: the two phones were on different networks, not a bug. Adding a Mac to a group is built on the lounge-stream branch, not merged yet."
+  "fixNote": "Laptops can be in phone groups, make them and add devices, and both phones and laptops can Leave. To confirm in the 0.2.27 beta."
 }

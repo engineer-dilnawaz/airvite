@@ -1,1 +1,17 @@
-{"id":"0587f3a9-2bad-4f8b-98fd-e85406364257","title":"full screen is not visible due scroll","points":[],"shots":1,"at":1797700507772,"device":"samsung SM-S731B","android":"17","version":"0.2.99","name":"S25 FE Test Build"}
+{
+  "id": "0587f3a9-2bad-4f8b-98fd-e85406364257",
+  "title": "full screen is not visible due scroll",
+  "points": [],
+  "shots": 1,
+  "at": 1797700507772,
+  "device": "samsung SM-S731B",
+  "android": "17",
+  "version": "0.2.99",
+  "name": "S25 FE Test Build",
+  "status": "fixed",
+  "fixedIn": "0.2.27",
+  "commits": [
+    "3427a2d"
+  ],
+  "fixNote": "Connect's My code and Scan tabs scroll when the window is short, as in the bubble, so nothing is cut off."
+}
