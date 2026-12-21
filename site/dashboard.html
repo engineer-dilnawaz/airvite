@@ -263,7 +263,7 @@
         var chips = (f.tags || []).map(function (t) { return '<span class="hot">' + esc(TAGS[t] || t) + "</span>"; }).concat(f.area ? ["<span>" + esc(AREAS[f.area] || f.area) + "</span>"] : [], f.frequency ? ["<span>" + esc(FREQ[f.frequency] || f.frequency) + "</span>"] : []).join("");
         var dev = f.device ? ["device", "os", "browser", "screen", "language"].map(function (k) { return f.device[k]; }).filter(Boolean).join(", ") : "";
         var from = f.source === "app" ? "From the app" : "From the website";
-        return '<article class="fb"><div class="fb-top"><span class="kind ' + esc(f.kind) + '">' + esc(KINDS[f.kind] || f.kind) + "</span><span>" + from + "</span><span title=\"" + esc(new Date(f.at).toLocaleString()) + '">' + ago(f.at) + "</span></div>" +
+        return '<article class="fb"><div class="fb-top"><span class="kind ' + esc(f.kind) + '">' + esc(KINDS[f.kind] || f.kind) + "</span><span>" + from + "</span><span title=\"" + esc(new Date(f.at).toLocaleString()) + '">' + ago(f.at) + "</span>" + (f.test ? '<span class="tag">Test build</span>' : "") + "</div>" +
           (f.message ? '<p class="fb-msg">' + esc(f.message) + "</p>" : '<p class="fb-msg none">No message, they ticked options only.</p>') +
           (chips ? '<div class="chips">' + chips + "</div>" : "") +
           '<div class="fb-foot">' + (dev ? "<span>" + esc(dev) + "</span>" : "") + (f.version ? "<span>LANDrop " + esc(f.version) + "</span>" : "") + (f.email ? '<a href="mailto:' + esc(f.email) + '">Reply to ' + esc(f.email) + "</a>" : "") + "</div></article>";
@@ -279,7 +279,7 @@
         var foot = (where ? "<span>" + esc(where) + "</span>" : "") + (c.version ? "<span>LANDrop " + esc(c.version) + "</span>" : "") +
           (c.install ? '<span title="Install id">Install ' + esc(c.install.slice(0, 8)) + "</span>" : "") +
           (c.uptime !== undefined ? "<span>After " + esc(Math.round(c.uptime / 60)) + " min running</span>" : "") + (c.reason ? "<span>" + esc(c.reason) + "</span>" : "") + (c.asked ? '<span class="hot">Reported by the user</span>' : "");
-        return '<article class="fb"><div class="fb-top"><span class="kind problem">' + esc(CRASH_KINDS[c.kind] || c.kind) + '</span><span title="' + esc(new Date(c.at).toLocaleString()) + '">' + ago(c.at) + "</span></div>" +
+        return '<article class="fb"><div class="fb-top"><span class="kind problem">' + esc(CRASH_KINDS[c.kind] || c.kind) + '</span><span title="' + esc(new Date(c.at).toLocaleString()) + '">' + ago(c.at) + "</span>" + (c.test ? '<span class="tag">Test build</span>' : "") + "</div>" +
           '<p class="fb-msg">' + esc(c.message) + "</p>" +
           (c.stack ? '<details><summary>Stack trace</summary><pre style="white-space:pre-wrap;font:12px ui-monospace,monospace;margin:8px 0 0">' + esc(c.stack) + "</pre></details>" : "") +
           '<div class="fb-foot">' + foot + "</div></article>";
@@ -336,7 +336,7 @@
 
         "<section><div class=\"panel\"><div class=\"panel-head\"><div><h2>" + METRICS[state.metric][0] + " per day</h2><p class=\"lede\" style=\"margin:0\">" + METRICS[state.metric][1] + '</p></div><div class="seg" role="group" aria-label="What to chart">' +
           Object.keys(METRICS).map(function (k) { return '<button type="button" data-metric="' + k + '" aria-pressed="' + (k === state.metric) + '">' + METRICS[k][0].split(" ")[0] + "</button>"; }).join("") + "</div></div>" + chart(s, state.metric) +
-          '<p class="note">An active install is one Mac or PC that opened LANDrop that day. Numbers are anonymous counts.</p></div></section>' +
+          '<p class="note">An active install is one Mac or PC that opened LANDrop that day. Numbers are anonymous counts.' + (d.testActive7 ? " AirVite Test, the beta, isn't in them: " + num(d.testActive7) + " test install" + (d.testActive7 === 1 ? "" : "s") + " this week." : "") + '</p></div></section>' +
 
         '<section><h2>Who is using it</h2><p class="lede">Where your people are, and what they run LANDrop on.</p><div class="cols">' +
           "<div><h3 style=\"font:600 15px var(--sans);margin:0 0 8px\">Countries</h3>" + barRows(Object.entries(d.byCountry || {}).slice(0, 8).map(function (e) { return [country(e[0]), e[1]]; })) + "</div>" +

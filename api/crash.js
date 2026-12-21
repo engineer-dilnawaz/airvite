@@ -40,7 +40,7 @@ module.exports = async function handler(request, response) {
       message,
       ...(text(body.stack, 4000) ? { stack: text(body.stack, 4000) } : {}),
       ...(text(body.reason, 60) ? { reason: text(body.reason, 60) } : {}),
-      ...(typeof body.version === "string" && /^\d{1,3}\.\d{1,3}\.\d{1,5}$/.test(body.version) ? { version: body.version } : {}),
+      ...(typeof body.version === "string" && /^\d{1,3}\.\d{1,3}\.\d{1,5}(-beta\.\d{1,5})?$/.test(body.version) ? { version: body.version } : {}),
       ...(OS.has(body.os) ? { os: body.os } : {}),
       ...(text(body.system, 60) ? { system: text(body.system, 60) } : {}),
       ...(text(body.model, 40) ? { model: text(body.model, 40) } : {}),
@@ -48,6 +48,8 @@ module.exports = async function handler(request, response) {
       ...(install ? { install } : {}),
       // The user pressed Report: it's happening to them often enough to ask.
       ...(body.asked === true ? { asked: true } : {}),
+      // From AirVite Test, the beta.
+      ...(body.test === true ? { test: true } : {}),
     };
     await store.run([["LPUSH", "cr:items", JSON.stringify(item)], ["LTRIM", "cr:items", 0, KEEP - 1]]);
     return response.status(204).end();

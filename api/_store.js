@@ -38,6 +38,8 @@ exports.downloads = async function downloads() {
   const byRelease = {};
   let total = 0;
   for (const release of await response.json()) {
+    // Betas (AirVite Test) aren't downloads of AirVite.
+    if (release.prerelease) continue;
     for (const asset of release.assets) {
       if (!/\.(dmg|exe)$/.test(asset.name)) continue;
       total += asset.download_count;
