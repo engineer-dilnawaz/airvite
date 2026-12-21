@@ -19,6 +19,8 @@ export interface UsagePing {
   platforms: { ios: number; android: number; desktop: number; other: number };
   /** How LANDrop itself ran: memory, CPU and disk numbers, once there's about an hour of them (see perf.ts). */
   perf?: PerfSummary;
+  /** Sent by AirVite Test, the beta, so its installs are counted apart from everyone's. */
+  test?: true;
 }
 
 /** Returns whether the ping got through. */

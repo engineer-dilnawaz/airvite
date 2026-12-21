@@ -28,19 +28,21 @@ export interface Release {
   installerDigest?: string;
 }
 
-/** The installer a release attaches for this computer, named like LANDrop-mac-arm64.dmg. */
-function installerName(platform: NodeJS.Platform, arch: string): string | undefined {
-  if (platform === "darwin") return `LANDrop-mac-${arch === "arm64" ? "arm64" : "x64"}.dmg`;
-  if (platform === "win32") return "LANDrop-win-x64.exe";
+/**
+ * The installer a release attaches for this computer, named like LANDrop-mac-arm64.dmg; a beta's AirVite Test ones
+ * are named like AirVite-Test-mac-arm64.dmg, so neither app ever picks up the other's.
+ */
+function installerName(platform: NodeJS.Platform, arch: string, test = false): string | undefined {
+  const prefix = test ? "AirVite-Test" : "LANDrop";
+  if (platform === "darwin") return `${prefix}-mac-${arch === "arm64" ? "arm64" : "x64"}.dmg`;
+  if (platform === "win32") return `${prefix}-win-x64.exe`;
   return undefined;
 }
 
-export function releaseFrom(
-  json: { tag_name: string; html_url: string; assets?: { name: string; browser_download_url: string; digest?: string }[] },
-  platform: NodeJS.Platform = process.platform,
-  arch: string = process.arch,
-): Release {
-  const wanted = installerName(platform, arch);
+type GitHubRelease = { tag_name: string; html_url: string; prerelease?: boolean; draft?: boolean; assets?: { name: string; browser_download_url: string; digest?: string }[] };
+
+export function releaseFrom(json: GitHubRelease, platform: NodeJS.Platform = process.platform, arch: string = process.arch, test = false): Release {
+  const wanted = installerName(platform, arch, test);
   const installer = json.assets?.find((a) => a.name === wanted);
   return {
     version: json.tag_name.replace(/^v/, ""),
@@ -50,12 +52,25 @@ export function releaseFrom(
   };
 }
 
-/** Compares dotted version numbers, like 0.1.10 and 0.1.9. */
+/**
+ * AirVite Test's update: the newest beta pre-release (GitHub lists newest first) that has this computer's AirVite
+ * Test installer. Releases for everyone are never picked, so the beta stays the beta.
+ */
+export function newestBeta(releases: GitHubRelease[], platform: NodeJS.Platform = process.platform, arch: string = process.arch): Release | undefined {
+  const wanted = installerName(platform, arch, true);
+  const beta = releases.find((r) => r.prerelease && !r.draft && r.assets?.some((a) => a.name === wanted));
+  return beta && releaseFrom(beta, platform, arch, true);
+}
+
+/** Compares versions like 0.1.10 and 0.1.9; a beta (0.2.27-beta.3) comes after the one before it and before its own release. */
 export function isNewer(candidate: string, current: string): boolean {
-  const a = candidate.split(".").map(Number);
-  const b = current.split(".").map(Number);
-  for (let i = 0; i < Math.max(a.length, b.length); i++) {
-    if ((a[i] ?? 0) !== (b[i] ?? 0)) return (a[i] ?? 0) > (b[i] ?? 0);
-  }
-  return false;
+  const parse = (v: string) => {
+    const [main, beta] = v.split("-beta.");
+    const parts = main.split(".");
+    return [0, 1, 2].map((i) => Number(parts[i] ?? 0)).concat(beta === undefined ? Infinity : Number(beta));
+  };
+  const a = parse(candidate);
+  const b = parse(current);
+  const i = a.findIndex((n, j) => n !== b[j]);
+  return i >= 0 && a[i] > b[i];
 }

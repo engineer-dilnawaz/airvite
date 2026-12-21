@@ -773,9 +773,10 @@ export const RELEASES: { version: string; required?: boolean; features: Feature[
   },
 ];
 
+// A beta (0.2.27-beta.3, AirVite Test) has its release's notes.
 function newer(a: string, b: string): boolean {
-  const x = a.split(".").map(Number);
-  const y = b.split(".").map(Number);
+  const x = a.replace(/-.*/, "").split(".").map(Number);
+  const y = b.replace(/-.*/, "").split(".").map(Number);
   for (let i = 0; i < Math.max(x.length, y.length); i++) {
     if ((x[i] ?? 0) !== (y[i] ?? 0)) return (x[i] ?? 0) > (y[i] ?? 0);
   }

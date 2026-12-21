@@ -14,10 +14,11 @@ import { BrowserWindow, WebContentsView, Menu, Notification, Tray, app, nativeIm
 import QRCode from "qrcode";
 import { DEFAULT_CLIPBOARD_SETTINGS, cleanSettings, clipboardHistory, type ClipboardSettings } from "./clipboard-history";
 import { devMode, readRemoteFile, readShared } from "./dev-mode";
-import { describeMessage, isNewer, releaseFrom, type Release } from "./notices";
+import { describeMessage, isNewer, newestBeta, releaseFrom, type Release } from "./notices";
 import { perfRecorder } from "./perf";
 import { sendFeedback, sendUsagePing, type UsagePing } from "./usage";
 import { windowsWifiReader, wifiReader } from "./wifi-name";
+import { TEST } from "./variant";
 import { canReplaceInPlace, checksumOf, downloadInstaller, fileSha256, installOnMac, installOnWindows, runningBundle } from "./updater";
 
 /**
@@ -26,10 +27,14 @@ import { canReplaceInPlace, checksumOf, downloadInstaller, fileSha256, installOn
  * the computer from idling to sleep while plugged in.
  */
 
-// Overridable like the terminal server's, so a development build can run beside the installed app.
-const PORT = Number(process.env.LANDROP_PORT ?? DEFAULT_LAN_PORT);
+// Overridable like the terminal server's, so a development build can run beside the installed app. AirVite Test, the
+// beta, uses the next port, so it runs beside AirVite; devices find either by Bonjour, whatever its port.
+const PORT = Number(process.env.LANDROP_PORT ?? (TEST ? DEFAULT_LAN_PORT + 1 : DEFAULT_LAN_PORT));
 // The same place `npm start` uses, so history is shared whichever way LANDrop runs. Each network gets its own folder in it.
-const DATA_DIR = process.env.LANDROP_DATA_DIR ?? join(homedir(), ".landrop");
+// AirVite Test keeps its own, so a beta never reads or changes AirVite's history.
+const DATA_DIR = process.env.LANDROP_DATA_DIR ?? join(homedir(), TEST ? ".landrop-test" : ".landrop");
+/** The name in the menu, dialogs and tooltip. */
+const NAME = TEST ? "AirVite Test" : "AirVite";
 const WEB_DIR = app.isPackaged ? join(process.resourcesPath, "web") : join(__dirname, "../../web/out");
 const MAC = process.platform === "darwin";
 /** The Bluetooth helper built for this computer (native/): finds paired devices nearby where the Wi-Fi hides them. */
@@ -38,7 +43,9 @@ const BLUETOOTH_HELPER = join(app.isPackaged ? join(process.resourcesPath, "blue
 const WIFI_MODULE = join(app.isPackaged ? join(process.resourcesPath, "wifi") : join(__dirname, "../native/bin"), "landrop-wifi.node");
 const readWifi = MAC ? (existsSync(WIFI_MODULE) ? wifiReader(WIFI_MODULE) : undefined) : process.platform === "win32" ? windowsWifiReader() : undefined;
 // The Mac menu bar tints a template image to match; the Windows tray needs the full-colour icon.
-const ICON = MAC ? join(__dirname, "../assets/trayTemplate.png") : nativeImage.createFromPath(join(__dirname, "../assets/icon.png")).resize({ width: 32, height: 32 });
+const ICON = MAC
+  ? join(__dirname, TEST ? "../assets/trayTestTemplate.png" : "../assets/trayTemplate.png")
+  : nativeImage.createFromPath(join(__dirname, TEST ? "../assets/icon-test.png" : "../assets/icon.png")).resize({ width: 32, height: 32 });
 const COMPUTER = MAC ? "Mac" : "computer";
 const TRAY = MAC ? "menu bar" : "system tray";
 const REPO = "engineer-dilnawaz/airvite";
@@ -50,7 +57,9 @@ const FEEDBACK_API = process.env.LANDROP_FEEDBACK_URL ?? `${WEBSITE}/api/feedbac
 const USAGE_URL = process.env.LANDROP_USAGE_URL ?? `${WEBSITE}/api/ping`;
 // Overridable so crash reports can be tried against a local stand-in; a development build never sends them otherwise.
 const CRASH_URL = process.env.LANDROP_CRASH_URL ?? `${WEBSITE}/api/crash`;
-const RELEASES_URL = process.env.LANDROP_RELEASES_URL ?? `https://api.github.com/repos/${REPO}/releases/latest`;
+// GitHub's latest release is never a pre-release, so AirVite only updates to releases for everyone. AirVite Test reads
+// the list instead and takes the newest beta pre-release (newestBeta).
+const RELEASES_URL = process.env.LANDROP_RELEASES_URL ?? `https://api.github.com/repos/${REPO}/releases${TEST ? "?per_page=30" : "/latest"}`;
 
 /** How often a running LANDrop looks for a newer release. */
 const UPDATE_CHECK_MS = 6 * 60 * 60 * 1000;
@@ -122,15 +131,16 @@ for (const level of ["log", "info", "warn", "error"] as const) {
 }
 
 // Settings and the chat window's storage live in "Application Support/LANDrop", not under the package's name.
-// A development build gets its own, so it doesn't share settings or the single-instance lock with the installed app.
+// A development build gets its own, so it doesn't share settings or the single-instance lock with the installed app;
+// so does AirVite Test, in "LANDrop Test" (the lock lives in this folder).
 // The menu and dialogs use this name; without it Electron falls back to the package name, "@landrop/desktop".
-app.setName("AirVite");
-app.setPath("userData", join(app.getPath("appData"), app.isPackaged ? "LANDrop" : "LANDrop Dev"));
+app.setName(NAME);
+app.setPath("userData", join(app.getPath("appData"), `${TEST ? "LANDrop Test" : "LANDrop"}${app.isPackaged ? "" : " Dev"}`));
 
 // Windows shows toasts under this name; without it they appear as "electron.app.LANDrop". Windows only shows
 // toasts for an id a Start Menu shortcut carries: the installer's has this one, while a development build has
 // none, so it uses Electron's own path, the id Windows gives an unregistered app.
-if (process.platform === "win32") app.setAppUserModelId(app.isPackaged ? "app.landrop.desktop" : process.execPath);
+if (process.platform === "win32") app.setAppUserModelId(app.isPackaged ? (TEST ? "app.landrop.desktop.test" : "app.landrop.desktop") : process.execPath);
 
 // Every crash is reported (while usage sharing is on), so it can be fixed without anyone writing in.
 process.on("uncaughtException", (err) => {
@@ -269,6 +279,7 @@ async function start() {
           install: settings.usage ? settings.installId : undefined,
           version: app.getVersion(),
           os: process.platform,
+          ...(TEST && { test: true }),
         });
       },
     });
@@ -294,7 +305,7 @@ async function start() {
   if (wiped) await session.defaultSession.clearStorageData();
 
   app.setAboutPanelOptions({
-    applicationName: "AirVite",
+    applicationName: NAME,
     applicationVersion: app.getVersion(),
     version: "",
     copyright: "© 2026 AirVite",
@@ -449,7 +460,7 @@ async function start() {
   });
 
   tray = new Tray(ICON);
-  tray.setToolTip("AirVite");
+  tray.setToolTip(NAME);
   // Built on every click, so the address and checkboxes are always current.
   const popUp = () => tray?.popUpContextMenu(menu());
   tray.on("click", popUp);
@@ -641,7 +652,9 @@ async function latestRelease(): Promise<Release> {
     signal: AbortSignal.timeout(10_000),
   });
   if (!response.ok) throw new Error(`GitHub answered ${response.status}`);
-  return releaseFrom((await response.json()) as Parameters<typeof releaseFrom>[0]);
+  if (!TEST) return releaseFrom((await response.json()) as Parameters<typeof releaseFrom>[0]);
+  // No beta out yet: this one is as new as it gets.
+  return newestBeta((await response.json()) as Parameters<typeof newestBeta>[0]) ?? { version: app.getVersion(), url: `https://github.com/${REPO}/releases` };
 }
 
 async function checkForUpdates({ quiet = false } = {}) {
@@ -728,6 +741,7 @@ async function reportCrash(kind: CrashKind, error: unknown, reason?: string, ask
     model: machineModel(),
     uptime: process.uptime(),
     install: settings.installId,
+    ...(TEST && { test: true }),
   });
 }
 
@@ -934,6 +948,7 @@ async function reportUsage() {
       other: counts?.platforms?.other ?? 0,
     },
     ...(performance && { perf: performance }),
+    ...(TEST && { test: true }),
   });
   if (sent && performance) perf?.reset();
 }
@@ -953,7 +968,7 @@ function updateMenuItems(): MenuItemConstructorOptions[] {
 function setUpdateState(next: UpdateState) {
   updateState = next;
   chatWindow?.webContents.send("update:state", next);
-  tray?.setToolTip(next.phase === "downloading" ? `AirVite: downloading ${next.version}` : "AirVite");
+  tray?.setToolTip(next.phase === "downloading" ? `${NAME}: downloading ${next.version}` : NAME);
 }
 
 /**

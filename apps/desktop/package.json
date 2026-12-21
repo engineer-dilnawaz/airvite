@@ -6,14 +6,14 @@
   "author": "AirVite",
   "main": "dist/main.cjs",
   "scripts": {
-    "build": "esbuild src/main.ts src/preload.ts --bundle --minify --platform=node --format=cjs --target=node22 --external:electron --external:bufferutil --external:utf-8-validate --outdir=dist --out-extension:.js=.cjs",
+    "build": "node scripts/build.mjs",
     "start": "electron .",
-    "dist": "npm run build:bluetooth && electron-builder --mac",
+    "dist": "npm run build:bluetooth && electron-builder --config electron-builder.config.cjs --mac",
     "typecheck": "tsc -p .",
     "test": "vitest run",
     "icons": "electron scripts/make-icons.cjs",
-    "dist:mac-intel": "npm run build:bluetooth && electron-builder --mac --x64",
-    "dist:win": "npm run build:bluetooth:win && electron-builder --win --x64",
+    "dist:mac-intel": "npm run build:bluetooth && electron-builder --config electron-builder.config.cjs --mac --x64",
+    "dist:win": "npm run build:bluetooth:win && electron-builder --config electron-builder.config.cjs --win --x64",
     "build:bluetooth": "sh native/mac/build.sh",
     "build:bluetooth:win": "dotnet publish native/win/LandropBluetooth.csproj -c Release -r win-x64 -o native/bin"
   },
