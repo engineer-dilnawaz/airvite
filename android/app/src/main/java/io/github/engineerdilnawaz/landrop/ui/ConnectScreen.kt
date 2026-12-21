@@ -23,8 +23,11 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
@@ -34,6 +37,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -174,7 +178,13 @@ private fun MyCode(node: Node) {
         }
         return
     }
-    Column(Modifier.fillMaxSize().padding(horizontal = 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+    // A short window (the bubble, or with the mobile data notice up) scrolls the whole tab; a tall one keeps Share address
+    // at the bottom, after the words, never over them.
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+    Column(
+        Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).heightIn(min = maxHeight).padding(horizontal = 16.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
         Spacer(Modifier.height(4.dp))
         Column(
             Modifier.fillMaxWidth().clip(Squircle(32.dp)).background(colors.field).padding(start = 20.dp, end = 20.dp, top = 28.dp, bottom = 20.dp),
@@ -228,7 +238,7 @@ private fun MyCode(node: Node) {
         }
         Spacer(Modifier.height(14.dp))
         Text("Another device scans this code, or types the address in AirVite’s Join with a link.", Modifier.fillMaxWidth().padding(horizontal = 4.dp), fontSize = 13.5.sp, color = colors.muted)
-        Spacer(Modifier.weight(1f))
+        Spacer(Modifier.weight(1f).heightIn(min = 14.dp))
         Row(
             Modifier.padding(bottom = 12.dp).fillMaxWidth().height(54.dp).clip(Pill).background(colors.accentFill).clickable {
                 copy()
@@ -240,6 +250,7 @@ private fun MyCode(node: Node) {
             Spacer(Modifier.width(10.dp))
             Text("Share address", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
         }
+    }
     }
 }
 
@@ -468,7 +479,12 @@ private fun ScanCode(node: Node, onFound: (String) -> Unit) {
         }
     }
 
-    Column(Modifier.fillMaxSize().padding(start = 16.dp, end = 16.dp, bottom = 12.dp)) {
+    // In a short window the tab scrolls, and the camera keeps room enough to scan rather than squeezing to nothing.
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+    Column(
+        Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).heightIn(min = maxOf(maxHeight, 460.dp))
+            .padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
+    ) {
         Box(Modifier.weight(1f).fillMaxWidth().clip(Squircle(32.dp)).background(if (granted || still != null) Color.Black else colors.field), contentAlignment = Alignment.Center) {
             if (granted || still != null) {
                 val lift = with(LocalDensity.current) { 24.dp.toPx() }
@@ -530,6 +546,7 @@ private fun ScanCode(node: Node, onFound: (String) -> Unit) {
             runCatching { gallery.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
                 .onFailure { toaster.show("Couldn’t open the gallery", alert = true) }
         }
+    }
     }
 }
 
