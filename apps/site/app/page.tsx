@@ -1,3 +1,4 @@
+import { BetaTesting } from "@/components/beta";
 import { Closing } from "@/components/closing";
 import { Faq } from "@/components/faq";
 import { Features } from "@/components/features";
@@ -15,6 +16,7 @@ export default function Page() {
         <Install />
         <Features />
         <Faq />
+        <BetaTesting />
       </main>
       <Closing />
     </GuideProvider>
