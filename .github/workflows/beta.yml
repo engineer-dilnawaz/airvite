@@ -1,0 +1,71 @@
+name: Beta
+
+# Every push to the beta branch builds AirVite Test, the beta (the Android app, and the Mac and Windows apps), and
+# publishes it as a GitHub pre-release, v<next release>-beta.<run number>, for testing before main releases it to
+# everyone. GitHub's "latest release", which AirVite's updates and download links read, never points at a pre-release;
+# only AirVite Test looks for these. Its Android build number is this workflow's run number, so it only ever goes up.
+on:
+  push:
+    branches: [beta]
+    paths-ignore: ["**.md", "docs/**", "site/**", "apps/site/**", "api/**", "vercel.json", "LICENSE"]
+
+concurrency: beta
+
+jobs:
+  # The version the next release will have: release.yml numbers releases 0.2.<its run number>.
+  version:
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      upcoming: ${{ steps.next.outputs.upcoming }}
+      version: ${{ steps.next.outputs.upcoming }}-beta.${{ github.run_number }}
+    steps:
+      - id: next
+        run: |
+          last=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/release.yml/runs?per_page=1" --jq '.workflow_runs[0].run_number // 0')
+          echo "upcoming=0.2.$((last + 1))" >> "$GITHUB_OUTPUT"
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  build:
+    needs: [version]
+    uses: ./.github/workflows/build.yml
+    with:
+      version: ${{ needs.version.outputs.version }}
+      version-code: ${{ github.run_number }}
+      test: true
+    secrets: inherit
+
+  release:
+    needs: [version, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      UPCOMING: ${{ needs.version.outputs.upcoming }}
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: installers-*
+          merge-multiple: true
+      # The notes: What's new for the upcoming release, then every commit since the last release. Marked a
+      # pre-release and never the latest, so AirVite's own updates and download links stay on the last release.
+      - run: |
+          {
+            echo "AirVite Test $VERSION: the beta of AirVite $UPCOMING. It installs beside AirVite as AirVite Test, keeps its own data, and talks to every AirVite on the Wi-Fi."
+            echo
+            echo "## What's new in $UPCOMING"
+            jq -r --arg v "$UPCOMING" '.[] | select(.version == $v) | .features[] | "- **\(.title)**: \(.description)"' apps/web/public/whats-new.json | grep . || echo "- Nothing in What's new for $UPCOMING yet."
+            echo
+            echo "## Changes since the last release"
+            previous=$(git describe --tags --abbrev=0 --exclude '*-beta.*' 2>/dev/null || true)
+            git log ${previous:+$previous..}HEAD --no-merges --pretty='- %s'
+          } > notes.md
+          gh release create "v$VERSION" AirVite-Test-*.dmg AirVite-Test-*.exe AirVite-Test.apk apps/web/public/whats-new.json --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "AirVite Test $VERSION" --notes-file notes.md --prerelease --latest=false
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

@@ -1,0 +1,119 @@
+name: Build installers
+
+# The Android app and the Mac and Windows installers, built for release.yml (AirVite, for everyone) and beta.yml
+# (AirVite Test, the beta's pre-releases). Each uploads its files as installers-* artifacts for the caller to publish.
+on:
+  workflow_call:
+    inputs:
+      version:
+        description: "The version people see, like 0.2.27 or 0.2.27-beta.4"
+        required: true
+        type: string
+      version-code:
+        description: "The Android app's build number; it must go up with every build of the same app"
+        required: true
+        type: string
+      test:
+        description: "Build AirVite Test, the beta, which installs beside AirVite (see apps/desktop/src/variant.ts and -PtestApp)"
+        required: false
+        type: boolean
+        default: false
+
+env:
+  VERSION: ${{ inputs.version }}
+  # Read by the desktop app's build and electron-builder.config.cjs: AirVite Test's name, ids, icon and installer names.
+  AIRVITE_TEST: ${{ inputs.test && '1' || '0' }}
+  # The start of every Mac and Windows installer's name.
+  PREFIX: ${{ inputs.test && 'AirVite-Test' || 'LANDrop' }}
+
+jobs:
+  # The Android app, built first: every computer's LANDrop serves it to phones at /LANDrop.apk, so it goes in the web app's files.
+  # Signed with the one release key kept in secrets: Android only installs updates signed with the same key,
+  # and the app's fixed device id depends on it, so a build without it fails rather than ship another key.
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 17 }
+      - run: |
+          test -n "$ANDROID_KEYSTORE_BASE64" || { echo "::error::The ANDROID_KEYSTORE_BASE64 secret is missing"; exit 1; }
+          echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.keystore"
+          echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/release.keystore" >> "$GITHUB_ENV"
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+      - run: ./gradlew assembleRelease -PversionCode=${{ inputs.version-code }} -PversionName=$VERSION -PtestApp=${{ inputs.test }} --console=plain
+        working-directory: android
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+      # The version file is how an installed app knows the computer has a newer one to offer.
+      - if: ${{ !inputs.test }}
+        run: |
+          mv android/app/build/outputs/apk/release/app-release.apk LANDrop.apk
+          echo '{"versionCode": ${{ inputs.version-code }}}' > LANDrop-version.json
+      - if: ${{ !inputs.test }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: installers-android
+          path: |
+            LANDrop.apk
+            LANDrop-version.json
+      # AirVite Test's app: published as AirVite-Test.apk, and served by AirVite Test on the laptops for phones to
+      # install. No version file goes with it, so AirVite on a phone is never offered the beta by a laptop.
+      - if: ${{ inputs.test }}
+        run: |
+          mkdir web
+          cp android/app/build/outputs/apk/release/app-release.apk web/LANDrop.apk
+          mv android/app/build/outputs/apk/release/app-release.apk AirVite-Test.apk
+      - if: ${{ inputs.test }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: installers-android
+          path: AirVite-Test.apk
+      - if: ${{ inputs.test }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: web-android
+          path: web/LANDrop.apk
+
+  windows:
+    needs: [android]
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - uses: actions/download-artifact@v4
+        with: { name: "${{ inputs.test && 'web-android' || 'installers-android' }}", path: apps/web/public }
+      # Builds the Bluetooth helper (apps/desktop/native/win).
+      - uses: actions/setup-dotnet@v4
+        with: { dotnet-version: 8.0.x }
+      - run: npm ci
+      - run: npm pkg set version=$VERSION --workspace @landrop/desktop
+        shell: bash
+      - run: npm run dist:win
+      - uses: actions/upload-artifact@v4
+        with:
+          name: installers-win
+          path: apps/desktop/release/${{ env.PREFIX }}-win-x64.exe
+
+  mac:
+    needs: [android]
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - uses: actions/download-artifact@v4
+        with: { name: "${{ inputs.test && 'web-android' || 'installers-android' }}", path: apps/web/public }
+      - run: npm ci
+      - run: npm pkg set version=$VERSION --workspace @landrop/desktop
+      - run: npm run dist:mac && npm run dist:mac-intel
+      - uses: actions/upload-artifact@v4
+        with:
+          name: installers-mac
+          path: |
+            apps/desktop/release/${{ env.PREFIX }}-mac-arm64.dmg
+            apps/desktop/release/${{ env.PREFIX }}-mac-x64.dmg
