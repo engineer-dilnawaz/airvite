@@ -275,8 +275,9 @@ class Paired(
     private suspend fun postTyping(device: PairedDevice, event: PeerEvent) {
         val url = device.url ?: return
         if (device.unpaired) return
-        val body = sealedBody(device, event)
+        // Sealing is inside too: a device whose stored key won't load just isn't told, not an error on every keystroke.
         try {
+            val body = sealedBody(device, event)
             Net.postSigned(url, Routes.PEER_EVENTS, body, signed(device, "POST", Routes.PEER_EVENTS, body) + (TO_HEADER to device.id), TYPING_TIMEOUT_MS)
         } catch (_: Exception) {}
     }

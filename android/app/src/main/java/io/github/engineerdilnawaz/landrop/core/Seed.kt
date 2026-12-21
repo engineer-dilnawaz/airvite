@@ -1,5 +1,6 @@
 package io.github.engineerdilnawaz.landrop.core
 
+import io.github.engineerdilnawaz.landrop.crypto.PairCrypto
 import kotlin.random.Random
 
 /**
@@ -60,7 +61,8 @@ object Seed {
         var count = 0
         store.batch {
             for ((id, name) in devices) {
-                store.add(id, name, "seed-key", "http://127.0.0.1:9")
+                // A real public key, though nobody holds its other half: sealing to it works, and nothing ever arrives.
+                store.add(id, name, PairCrypto.newIdentity().publicKey, "http://127.0.0.1:9")
                 // Last seen anywhere from a minute to a month ago.
                 store.writableDatabase.execSQL("UPDATE devices SET last_seen = ? WHERE id = ?", arrayOf<Any>(now - r.nextLong(60_000, 30L * 86_400_000), id))
             }
@@ -128,7 +130,7 @@ object Seed {
 
     /** Files on the device that's "here", to open from it: a PDF, text, a table, code, and a zip that can only be saved. */
     private fun hereFiles(store: Store, now: Long): Int {
-        store.add(HERE, "Test sender (here)", "seed-key", "http://127.0.0.1:9")
+        store.add(HERE, "Test sender (here)", PairCrypto.newIdentity().publicKey, "http://127.0.0.1:9")
         var t = now - 5 * 60_000L
         fun add(name: String, mime: String, caption: String, write: (java.io.File) -> Unit) {
             t += 40_000L
