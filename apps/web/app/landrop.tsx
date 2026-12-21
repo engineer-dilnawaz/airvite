@@ -67,6 +67,7 @@ import { FolderBrowser } from "./folder-browser";
 import { MediaViewer, type MediaItem } from "./media-viewer";
 import { AlbumView } from "./album";
 import { SaveSheet, onIPhone, saveOneNow } from "./save-sheet";
+import { useCopyOffer } from "./copy-offer";
 import { FileViewer, canOpenFile } from "./file-viewer";
 import { ChatFiles } from "./chat-files";
 import { TrashView } from "./trash-view";
@@ -1209,6 +1210,12 @@ function LanDropPage() {
 
   // On the host computer: copies that match a "share automatically" rule go out as soon as they're copied.
   useAutoShare(state.connection === "online", state.clips, selfId, (text) => sendMessage({ type: "clip:share", text }));
+  // In the laptop app's window: something just copied in another app, offered above the message box to send in a tap.
+  const copyOffer = useCopyOffer(
+    (text) => void send([], { text }),
+    (file) => void send([file], { text: "" }),
+    (notice) => dispatch({ type: "notice", notice }),
+  );
 
   /** Sends one message over the live connection; offline, says so rather than dropping it silently. */
   /** Opens what an alert is about: a chat, or a tab. */
@@ -1399,16 +1406,19 @@ function LanDropPage() {
     dispatch({ type: "notice", notice: undefined });
   }
 
-  /** Sends the typed text and picked files, plus `extra` files such as a voice message just recorded. */
-  async function send(extra: File[] = []) {
+  /**
+   * Sends the typed text and picked files, plus `extra` files such as a voice message just recorded. With `only`, just
+   * those words and `extra` go (something copied, sent from above the message box), and the box and tray are left be.
+   */
+  async function send(extra: File[] = [], only?: { text: string }) {
     // The contact's browser that's open now, which may not be the one the chat was opened with.
     const chatId = activeChat?.id;
     if (!chatId) return;
     if (state.connection !== "online") {
       return dispatch({ type: "notice", notice: "Not connected to the AirVite host yet. Reconnecting…" });
     }
-    let body = (drafts[chatId] ?? "").trim();
-    if (editing?.chatId === chatId) {
+    let body = (only ? only.text : (drafts[chatId] ?? "")).trim();
+    if (!only && editing?.chatId === chatId) {
       const was = editing;
       if (!body) return;
       setEditing(undefined);
@@ -1421,7 +1431,7 @@ function LanDropPage() {
       }
       return;
     }
-    const toUpload = [...(trays[chatId] ?? NO_FILES), ...extra];
+    const toUpload = only ? [...extra] : [...(trays[chatId] ?? NO_FILES), ...extra];
     // A message has a limit; a file doesn't. A paste that long is asked about as it's pasted, so anything
     // still over it here was built up in the box: it goes as a file too, without making a fuss about it.
     if (body.length > MAX_TEXT_LENGTH) {
@@ -1430,20 +1440,22 @@ function LanDropPage() {
     }
     if (!body && toUpload.length === 0) return;
     // The reply quote goes on the first message sent: the text, or else the first attachment.
-    let replyToId = replyTo?.id;
-    const quoting = replyTo;
+    let replyToId = only ? undefined : replyTo?.id;
+    const quoting = only ? undefined : replyTo;
     /** How many of `toUpload` reached the host; the rest go back to the tray if sending stops. */
     let announced = 0;
-    setDrafts((d) => ({ ...d, [chatId]: "" }));
-    setTray(chatId, () => []);
-    // Other chats' drafts keep their Copy or Stream choices.
-    setStreamChoice((all) => {
-      const next = new Map(all);
-      toUpload.forEach((f) => next.delete(f));
-      return next;
-    });
-    setTrayWay(undefined);
-    setReplyTo(undefined);
+    if (!only) {
+      setDrafts((d) => ({ ...d, [chatId]: "" }));
+      setTray(chatId, () => []);
+      // Other chats' drafts keep their Copy or Stream choices.
+      setStreamChoice((all) => {
+        const next = new Map(all);
+        toUpload.forEach((f) => next.delete(f));
+        return next;
+      });
+      setTrayWay(undefined);
+      setReplyTo(undefined);
+    }
     try {
       // The files go first and the words after them, so text typed with photos shows as their album's
       // caption, like WhatsApp. The words are sent even if a file fails, so nothing typed is lost.
@@ -2728,6 +2740,7 @@ function LanDropPage() {
                 cancelReply: () => setReplyTo(undefined),
                 send: (extra) => void send(extra),
                 notice: (notice) => dispatch({ type: "notice", notice }),
+                offer: copyOffer,
               }}
               onBack={() => openChat(undefined)}
               onGroupInfo={() => setGroupInfo(true)}

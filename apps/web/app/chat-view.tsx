@@ -9,6 +9,7 @@ import { groupAlbums, tileKind } from "./albums";
 import { ChatAvatar, type ChatKind } from "./chat-list";
 import { canOpenFile } from "./file-viewer";
 import { PickedTray } from "./picked-tray";
+import { CopyOfferStrip, type CopyOffer } from "./copy-offer";
 import { MentionSuggestions, Mentions, composerMentions, mentionMatches, type MentionsHere } from "./mentions";
 import { mentionTyped, type Mentionable } from "@landrop/protocol/mentions";
 import type { Receipt } from "./receipts";
@@ -214,6 +215,8 @@ export function ChatView({
     /** Sends what's typed and picked, plus `extra` files (a voice message). */
     send: (extra?: File[]) => void;
     notice: (text: string) => void;
+    /** Something just copied in another app, to send in a tap (the laptop app's window only). */
+    offer?: CopyOffer;
   };
   /** Leaves the chat: back to the list on phones, the welcome screen on computers. */
   onBack: () => void;
@@ -898,6 +901,8 @@ export function ChatView({
       <footer className="relative z-10 bg-bar px-2 pt-1.5 pb-[max(0.375rem,env(safe-area-inset-bottom))] md:px-4">
         <MentionSuggestions matches={mentionChoices} onPick={pickMention} />
         <div className="flex flex-col gap-1.5">
+          {/* Not while you're typing, editing or picking files: then it's in the way, and ⌘V pastes it anyway. */}
+          {composer.offer && !files.length && !text.trim() && !editing && <CopyOfferStrip offer={composer.offer} />}
           {files.length > 0 && (
             // In line with the message box: the attach and send buttons' width in from either side.
             <div className="mx-12">

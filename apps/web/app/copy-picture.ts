@@ -1,3 +1,5 @@
+import { markOwnCopy } from "./copy-offer";
+
 /**
  * Whether this browser will put a picture on the clipboard at all: only a secure page (this device's own, or
  * https), with the permission not refused. Asked once, so the button is only offered where it works.
@@ -23,6 +25,8 @@ export function canCopyPictures(): Promise<boolean> {
 export async function copyPicture(url: string): Promise<boolean> {
   try {
     await navigator.clipboard.write([new ClipboardItem({ "image/png": asPng(url) })]);
+    // AirVite's own copy: not offered back to send as something just copied.
+    markOwnCopy();
     return true;
   } catch {
     return false;
