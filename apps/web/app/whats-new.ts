@@ -70,7 +70,7 @@ export const RELEASES: { version: string; required?: boolean; features: Feature[
       {
         title: "Small things",
         on: "laptop",
-        description: "Chat info has a Links tab; Devices has a search; typing wifi finds the Lounge; files look like pages in their type's colour; zips open inside AirVite; a photo or video full screen says who sent it and when, and a video's Details show its size and length.",
+        description: "In the laptop app, text or a picture you just copied is offered above the message box to send in one click. Chat info has a Links tab; Devices has a search; typing wifi finds the Lounge; files look like pages in their type's colour; zips open inside AirVite; a photo or video full screen says who sent it and when, and a video's Details show its size and length.",
         tryIt: "Open a chat's info, or a zip someone sent you.",
       },
       {
