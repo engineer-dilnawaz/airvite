@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  AirVite Test's mark (-PtestApp): the A and V of main/res/drawable/ic_launcher_foreground.xml moved up, over an
+  amber TEST pill (white on #B45309, 5:1), inside the 66dp circle every launcher shape keeps. Both the green and the
+  purple icon use it, and so does About.
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <group
+        android:pivotX="54"
+        android:pivotY="55"
+        android:scaleX="0.56"
+        android:scaleY="0.56"
+        android:translateY="-6">
+        <path
+            android:pathData="M22,78 L39,32 L56,78"
+            android:strokeColor="#FFFFFF"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round"
+            android:strokeWidth="9" />
+        <path
+            android:pathData="M52,32 L69,78 L86,32"
+            android:strokeColor="#FFFFFF"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round"
+            android:strokeWidth="9" />
+        <path
+            android:pathData="M30,63 Q39,55 48,63"
+            android:strokeColor="#FFFFFF"
+            android:strokeLineCap="round"
+            android:strokeWidth="6" />
+    </group>
+    <path
+        android:fillColor="#B45309"
+        android:pathData="M40,66 L68,66 A6,6 0 0 1 68,78 L40,78 A6,6 0 0 1 40,66 Z" />
+    <path
+        android:pathData="M43.25,69 L47.25,69 M45.25,69 L45.25,75 M52.75,69 L49.25,69 L49.25,75 L52.75,75 M49.25,72 L52.05,72 M58.35,69.8 C57.95,69.2 57.35,69 56.65,69 C55.65,69 54.95,69.6 54.95,70.4 C54.95,72.3 58.55,71.5 58.55,73.5 C58.55,74.4 57.75,75 56.65,75 C55.85,75 55.25,74.7 54.85,74.1 M60.75,69 L64.75,69 M62.75,69 L62.75,75"
+        android:strokeColor="#FFFFFF"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="1.5" />
+</vector>

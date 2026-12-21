@@ -106,6 +106,7 @@ fun FeedbackScreen(go: Go) {
             version = BuildConfig.VERSION_NAME,
             source = "app",
             platform = "android",
+            test = if (BuildConfig.TEST_APP) true else null,
         )
         sending = true
         scope.launch {

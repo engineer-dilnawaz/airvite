@@ -7,6 +7,7 @@ plugins {
 // The release signing key comes from the environment (CI secrets). It must never change: Android only
 // installs an update signed with the same key, and the app's fixed device id is tied to that key too.
 val keystore = System.getenv("ANDROID_KEYSTORE_PATH")
+val testApp = findProperty("testApp") == "true"
 
 android {
     namespace = "io.github.engineerdilnawaz.landrop"
@@ -14,11 +15,12 @@ android {
 
     defaultConfig {
         applicationId = "io.github.engineerdilnawaz.landrop"
-        // -PtestApp=true: "LANDrop Test", a separate app beside the installed LANDrop (whose data it never touches),
-        // for trying a branch on a phone that can't be cabled to this computer.
-        val testApp = findProperty("testApp") == "true"
+        // -PtestApp=true: "AirVite Test", a separate app beside the installed AirVite (whose data it never touches),
+        // for trying a branch on a phone that can't be cabled to this computer, and the beta's app (.github/workflows/beta.yml).
+        // Its launcher icons carry a TEST badge (src/testApp/res) and it only updates to beta pre-releases (Updates.kt).
         if (testApp) applicationIdSuffix = ".test"
         manifestPlaceholders["appLabel"] = if (testApp) "AirVite Test" else "AirVite"
+        buildConfigField("boolean", "TEST_APP", testApp.toString())
         minSdk = 29
         targetSdk = 36
         versionCode = (findProperty("versionCode") as String?)?.toInt() ?: 1
@@ -44,6 +46,12 @@ android {
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
         }
+    }
+
+    // AirVite Test's resources replace the app's own of the same name (build types outrank main).
+    if (testApp) {
+        sourceSets.getByName("debug").res.srcDir("src/testApp/res")
+        sourceSets.getByName("release").res.srcDir("src/testApp/res")
     }
 
     compileOptions {

@@ -90,7 +90,7 @@ fun AboutScreen(node: Node, go: Go) {
     val version = "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})"
     val id = node.store.identity.id
     fun copyVersion() {
-        copyText(context, "AirVite $version")
+        copyText(context, "${if (BuildConfig.TEST_APP) "AirVite Test" else "AirVite"} $version")
         versionCopied = true
         toaster.show("Version copied")
     }
@@ -180,7 +180,10 @@ fun AboutScreen(node: Node, go: Go) {
                     Image(painterResource(R.drawable.ic_launcher_foreground), null, Modifier.fillMaxSize().aspectRatio(1f))
                 }
                 Spacer(Modifier.height(16.dp))
-                Text("AirVite", fontSize = 24.sp, fontWeight = FontWeight.Bold, color = colors.foreground)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("AirVite", fontSize = 24.sp, fontWeight = FontWeight.Bold, color = colors.foreground)
+                    TestBadge()
+                }
                 Spacer(Modifier.height(6.dp))
                 Text(
                     "Files, chats and clips between your devices, straight over your Wi-Fi.",
@@ -208,7 +211,10 @@ fun AboutScreen(node: Node, go: Go) {
                 }
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
-                    Text("AirVite", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = colors.foreground)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("AirVite", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = colors.foreground)
+                        TestBadge()
+                    }
                     Text("Version $version", fontSize = 13.sp, color = colors.chipOnInk)
                 }
                 CopyTick(versionCopied, 17.dp, colors.chipOnInk)
@@ -519,4 +525,15 @@ private fun PrivacyPoint(icon: ImageVector, tint: Color, title: String, hint: St
             }
         }
     }
+}
+
+/** AirVite Test's (the beta's) mark beside the name, as on its icon: white on amber, 5:1. Nothing in AirVite itself. */
+@Composable
+private fun TestBadge() {
+    if (!BuildConfig.TEST_APP) return
+    Spacer(Modifier.width(8.dp))
+    Text(
+        "TEST", Modifier.clip(Pill).background(Color(0xFFB45309)).padding(horizontal = 8.dp, vertical = 2.dp),
+        fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.8.sp, color = Color.White,
+    )
 }

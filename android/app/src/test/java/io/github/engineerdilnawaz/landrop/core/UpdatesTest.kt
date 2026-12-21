@@ -68,4 +68,24 @@ class UpdatesTest {
         assertEquals(false, requiredBetween(json, mine = 20, to = 22))
         assertEquals(false, requiredBetween("""[{"version":"0.2.22","features":[]}]""", mine = 18, to = 22))
     }
+
+    @Test fun theBetaOnlyEverTakesABeta() {
+        // AirVite Test sees releases for everyone too. Their app is AirVite, another package, which Android would refuse
+        // to install over the beta: only the newest beta pre-release carrying AirVite Test's app is ever offered.
+        fun asset(name: String) = GhAsset(name, "https://github.com/x/$name")
+        val releases = listOf(
+            GhRelease("v0.2.27", listOf(asset("LANDrop.apk"))),
+            GhRelease("v0.2.28-beta.13", listOf(asset("AirVite-Test-mac-arm64.dmg")), prerelease = true),
+            GhRelease("v0.2.27-beta.12", listOf(asset(TEST_APK), asset("whats-new.json")), prerelease = true),
+            GhRelease("v0.2.27-beta.11", listOf(asset(TEST_APK)), prerelease = true),
+        )
+        val beta = newestBeta(releases)!!
+        assertEquals(12, beta.versionCode)
+        assertEquals("0.2.27-beta.12", beta.version)
+        assertEquals("https://github.com/x/$TEST_APK", beta.apk)
+        assertNull(newestBeta(listOf(GhRelease("v0.2.27-beta.9", listOf(asset(TEST_APK)), prerelease = false))))
+        // Its notes are its release's.
+        assertEquals("0.2.27", notesVersion(beta.version))
+        assertNull(betaBuildOf("v0.2.27"))
+    }
 }

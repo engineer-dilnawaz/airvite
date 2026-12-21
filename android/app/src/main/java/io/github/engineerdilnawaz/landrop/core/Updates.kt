@@ -80,8 +80,33 @@ data class Details(val notes: ReleaseNotes?, val required: Boolean)
 /** The build number in a release's tag: "v0.2.20" is 20, as release.yml makes both from one run number. */
 fun buildOf(tag: String): Int? = Regex("""^v?\d+\.\d+\.(\d+)$""").find(tag.trim())?.groupValues?.get(1)?.toIntOrNull()
 
-@Serializable private data class GhAsset(val name: String, @kotlinx.serialization.SerialName("browser_download_url") val url: String)
-@Serializable private data class GhRelease(@kotlinx.serialization.SerialName("tag_name") val tag: String, val assets: List<GhAsset> = emptyList())
+/** A beta's build number, from its tag: "v0.2.27-beta.12" is 12, as beta.yml makes both from one run number. */
+fun betaBuildOf(tag: String): Int? = Regex("""^v?\d+\.\d+\.\d+-beta\.(\d+)$""").find(tag.trim())?.groupValues?.get(1)?.toIntOrNull()
+
+/** The release a version's notes are under: a beta (0.2.27-beta.12) has its release's (0.2.27). */
+fun notesVersion(version: String): String = version.substringBefore("-beta.")
+
+@Serializable data class GhAsset(val name: String, @kotlinx.serialization.SerialName("browser_download_url") val url: String)
+@Serializable data class GhRelease(
+    @kotlinx.serialization.SerialName("tag_name") val tag: String,
+    val assets: List<GhAsset> = emptyList(),
+    val prerelease: Boolean = false,
+    val draft: Boolean = false,
+)
+
+/** AirVite Test's app, which each beta pre-release carries beside the laptops' AirVite Test installers. */
+const val TEST_APK = "AirVite-Test.apk"
+
+/**
+ * AirVite Test's update: the newest beta pre-release with its app (GitHub lists newest first). A release for everyone
+ * carries AirVite's app, another package Android wouldn't install over this one, so it's never offered.
+ */
+fun newestBeta(releases: List<GhRelease>): Offer? = releases.firstNotNullOfOrNull { r ->
+    val apk = r.assets.firstOrNull { it.name == TEST_APK }?.url
+    val code = betaBuildOf(r.tag)
+    if (!r.prerelease || r.draft || apk == null || code == null) null
+    else Offer(code, r.tag.removePrefix("v"), GITHUB, apk, r.assets.firstOrNull { it.name == "whats-new.json" }?.url)
+}
 
 @Serializable private data class ApkVersion(val versionCode: Int)
 
@@ -89,8 +114,10 @@ private const val APK_PATH = "/LANDrop.apk"
 private const val VERSION_PATH = "/LANDrop-version.json"
 /** What's new as JSON, which a laptop serves from its web app's files. */
 private const val NOTES_PATH = "/whats-new.json"
-/** The newest release, read without signing in; GitHub allows a phone 60 such reads an hour. */
+/** The newest release, read without signing in; GitHub allows a phone 60 such reads an hour. Never a pre-release. */
 private const val LATEST_RELEASE = "https://api.github.com/repos/engineer-dilnawaz/airvite/releases/latest"
+/** The newest releases, pre-releases too, for AirVite Test to find the newest beta in. */
+private const val RECENT_RELEASES = "https://api.github.com/repos/engineer-dilnawaz/airvite/releases?per_page=30"
 /** A laptop's Get LANDrop page (apps/lan-server/src/installers.ts): every installer it has, no internet needed. */
 private const val GET_PATH = "/get"
 /** Where LANDrop is when no laptop here has the page. */
@@ -104,6 +131,8 @@ object Updates {
      * serve none, so they just say no, and without the internet GitHub just doesn't answer.
      */
     suspend fun check(here: Collection<Seen>): Offer? = coroutineScope {
+        // AirVite Test only takes betas, which no laptop serves: laptops hand phones AirVite's own app.
+        if (BuildConfig.TEST_APP) return@coroutineScope best(listOfNotNull(beta()), BuildConfig.VERSION_CODE)
         val github = async { latest() }
         (here.distinctBy { it.url }.map { async { ask(it) } }.awaitAll() + github.await()).filterNotNull().let { best(it, BuildConfig.VERSION_CODE) }
     }
@@ -121,20 +150,31 @@ object Updates {
         Offer(code, release.tag.removePrefix("v"), GITHUB, apk, release.assets.firstOrNull { it.name == "whats-new.json" }?.url)
     }.getOrNull()
 
+    /** The newest beta pre-release on GitHub with AirVite Test's app. */
+    private suspend fun beta(): Offer? = runCatching {
+        val res = Net.client.get(RECENT_RELEASES) {
+            header("Accept", "application/vnd.github+json")
+            timeout { requestTimeoutMillis = 8_000; connectTimeoutMillis = 5_000 }
+        }
+        if (!res.status.isSuccess()) return null
+        newestBeta(wire.decodeFromString(kotlinx.serialization.builtins.ListSerializer(GhRelease.serializer()), res.bodyAsText()))
+    }.getOrNull()
+
     /** An offer's notes for its version, and whether it's a hard update, from where it's from; neither when they can't be had. */
     suspend fun details(offer: Offer): Details = offer.notes?.let { url ->
         runCatching {
             val res = Net.client.get(url) { timeout { requestTimeoutMillis = 8_000 } }
             if (!res.status.isSuccess()) return@runCatching null
             val json = res.bodyAsText()
-            Details(notesFor(json, offer.version), requiredBetween(json, BuildConfig.VERSION_CODE, offer.versionCode))
+            // A beta's build numbers aren't releases', so a beta is never a hard update.
+            Details(notesFor(json, notesVersion(offer.version)), !BuildConfig.TEST_APP && requiredBetween(json, BuildConfig.VERSION_CODE, offer.versionCode))
         }.getOrNull()
     } ?: Details(null, false)
 
     /** This version's own notes, which come with the app; a local build (0.0.0) shows the newest, to see how they look. */
     fun mine(context: Context): ReleaseNotes? {
         val json = runCatching { context.assets.open("whats-new.json").bufferedReader().use { it.readText() } }.getOrNull() ?: return null
-        return notesFor(json, BuildConfig.VERSION_NAME)
+        return notesFor(json, notesVersion(BuildConfig.VERSION_NAME))
             ?: if (BuildConfig.VERSION_NAME == "0.0.0") runCatching { wire.decodeFromString(kotlinx.serialization.builtins.ListSerializer(ReleaseNotes.serializer()), json).firstOrNull() }.getOrNull() else null
     }
 

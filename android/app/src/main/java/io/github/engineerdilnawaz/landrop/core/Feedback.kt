@@ -24,6 +24,8 @@ data class Feedback(
     // Set on every send: the wire format leaves out values equal to their defaults.
     val source: String,
     val platform: String,
+    /** Set by AirVite Test, the beta, so its feedback is told apart. */
+    val test: Boolean? = null,
 )
 
 /** Sends it; null when it arrived, otherwise words for a toast. */

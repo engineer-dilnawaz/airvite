@@ -126,7 +126,7 @@ fun SettingsScreen(node: Node, go: Go, modifier: Modifier = Modifier) {
             GroupHeading("Help")
             ListGroup {
                 ListRow(Ico.Feedback, Color(0xFF2563EB), "Send feedback", "Ideas and problems, straight to us") { go.settings("feedback") }
-                ListRow(Ico.Info, Color(0xFF475569), "About AirVite", "Version ${BuildConfig.VERSION_NAME} · what's new and updates") { go.settings("about") }
+                ListRow(Ico.Info, Color(0xFF475569), "About AirVite", "${if (BuildConfig.TEST_APP) "Test build · " else ""}Version ${BuildConfig.VERSION_NAME} · what's new and updates") { go.settings("about") }
                 val dev by io.github.engineerdilnawaz.landrop.core.DevLog.on.collectAsStateWithLifecycle()
                 ListRow(Ico.Danger, Color(0xFFEA580C), "Developer mode", "Log, crashes and issues for testing", if (dev) "On" else "Off") { go.settings("developer") }
             }

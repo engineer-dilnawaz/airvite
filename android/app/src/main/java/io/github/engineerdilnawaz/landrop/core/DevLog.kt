@@ -94,6 +94,8 @@ private data class DevIssueFile(
     val video: Long = 0,
     /** The device's LANDrop name, for telling whose issue it is; `device` is its model. */
     val name: String? = null,
+    /** Set by AirVite Test (-PtestApp, the beta). */
+    val test: Boolean? = null,
 )
 
 /**
@@ -341,13 +343,14 @@ object DevLog {
             issue.id, issue.title, issue.points, shots.size, issue.at, "${Build.MANUFACTURER} ${Build.MODEL}", Build.VERSION.RELEASE, BuildConfig.VERSION_NAME,
             video = recording?.length() ?: 0,
             name = runCatching { name() }.getOrNull()?.takeIf { it.isNotBlank() },
+            test = if (BuildConfig.TEST_APP) true else null,
         )
         val stamp = java.text.SimpleDateFormat("d MMM yyyy, h:mm a", java.util.Locale.US).format(java.util.Date(issue.at))
         val md = buildString {
             appendLine("# ${issue.title}")
             appendLine()
             appendLine("**Status:** to discuss  ")
-            appendLine("$stamp · AirVite ${BuildConfig.VERSION_NAME} · ${listOfNotNull(about.name, "${Build.MANUFACTURER} ${Build.MODEL}").joinToString(" · ")} · Android ${Build.VERSION.RELEASE}")
+            appendLine("$stamp · ${if (BuildConfig.TEST_APP) "AirVite Test" else "AirVite"} ${BuildConfig.VERSION_NAME} · ${listOfNotNull(about.name, "${Build.MANUFACTURER} ${Build.MODEL}").joinToString(" · ")} · Android ${Build.VERSION.RELEASE}")
             appendLine()
             issue.points.forEach { appendLine("- $it") }
             appendLine()
