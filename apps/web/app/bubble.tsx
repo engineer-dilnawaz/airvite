@@ -20,6 +20,7 @@ import {
   ChevronIcon,
   ClockIcon,
   CopyIcon,
+  EyeIcon,
   FolderIcon,
   ImageIcon,
   PlayIcon,
@@ -215,11 +216,19 @@ export function Bubble({
   const ended = !!a && (!!a.stopped || (!!a.expiresAt && a.expiresAt <= Date.now()));
   const lounge = a && loungeStatus(a, own, senderName, ended);
   // Someone's Lounge photo or video still on their device: shown read from there, once it comes near the screen. If it
-  // can't be (they went away), its card with its small preview and Download.
+  // can't be (they went away), its sender's small preview.
   const fromSender = !album && readFromSender(message);
   const [near, seen] = useSeen(fromSender);
   // Someone's Lounge PDF or text file still on their device: View reads it from there in the app's reader, kept nowhere.
-  const viewable = !album && !!onOpenFile && onSenderNow(message);
+  const viewable = !album && !!onOpenFile && onSenderNow(message) && !a?.away;
+  /**
+   * Someone's Wi-Fi Lounge photo or video not here yet, as the phones draw it: "Stream" in a strip over it (offline while
+   * its sender is away or can't be read from, or that it comes when they're back), then the picture alone; a click on it
+   * while they're away asks for it.
+   */
+  const loungeMedia =
+    !own && !!a && message.chatId === GROUP_CHAT_ID && !ended && (a.status === "remote" || a.status === "uploading") && (a.mimeType.startsWith("image/") || a.mimeType.startsWith("video/"));
+  const loungeStrip = "Stream" + (a?.status === "uploading" ? "" : a?.wanted ? " · comes when they're back" : a?.away || previewFailed ? " · offline" : "");
   const preview = a && (isAvailable(a) || uploading || fromSender) && !previewFailed ? previewKind(a) : undefined;
   const mediaUrl = localPreview ?? previewUrl;
   // A photo's or video's own shape once it has loaded (when the message didn't say), and its sender's preview's.
@@ -228,8 +237,8 @@ export function Bubble({
   const [thumbRatio, setThumbRatio] = useState<number>();
   /** As the phones' Picture: the shape it was sent with (else its own, else `fallback`), never taller than 4:5. */
   const pictureShape = (fallback: number) => Math.max(0.8, a?.ratio ?? (pictureLoaded && Number.isFinite(loaded.ratio) && loaded.ratio > 0 ? loaded.ratio : fallback));
-  // Someone else's photo or video on its way (a Lounge one keeps its own card): its sender's small preview, then the picture.
-  const arriving = !!a && !!a.thumb && !preview && message.chatId !== GROUP_CHAT_ID && (a.status === "uploading" || a.status === "offline");
+  // Someone else's photo or video on its way, or a Lounge one not read from its sender: its sender's small preview.
+  const arriving = !!a && !!a.thumb && !preview && (loungeMedia || (message.chatId !== GROUP_CHAT_ID && (a.status === "uploading" || a.status === "offline")));
   /** Photos and videos fill the bubble; voice messages sit inside it like text. */
   const media = !!album || preview === "image" || preview === "video" || arriving;
   // An album says it's sending while any of it is, and a failed one shows, like a single photo's; its time is its last one's.
@@ -388,6 +397,12 @@ export function Bubble({
         {onStream && (album ? album.tiles.every((t) => t.message.attachment?.streamed) : a?.streamed) && (
           <StreamStrip messages={album ? album.tiles.map((t) => t.message) : [message]} progress={album ? album.tiles.map((t) => t.progress) : [progress]} own={own} senderName={senderName} media={media} act={onStream} allow={() => !gestureConsumedClick.current} />
         )}
+        {loungeMedia && (preview || arriving) && (
+          <div className="m3 flex items-center gap-1.5 px-2 pb-1.5 pt-1 text-[13px] font-semibold">
+            <StreamIcon size={16} />
+            <span className="truncate">{loungeStrip}</span>
+          </div>
+        )}
         {album && <AlbumTiles tiles={album.tiles} onOpen={(id) => !gestureConsumedClick.current && album.onOpen(id)} />}
         {a && preview === "image" && (
           <div ref={near} className="relative">
@@ -409,6 +424,7 @@ export function Bubble({
               className="block w-[330px] max-w-full cursor-zoom-in rounded-(--media-radius) bg-field object-cover"
             />
             {!pictureLoaded && !(fromSender && a.thumb) && <PictureLoading />}
+            {loungeMedia && a.status === "uploading" && <Fetching size={a.size} progress={progress} />}
             {/* GIFs already loop in the bubble; the badge says why it's moving. */}
             {a.mimeType === "image/gif" && <span className={`${BADGE} ${a.status === "live" ? "left-11" : "left-2"} top-2`}>GIF</span>}
             {a.status === "live" && streamButton(true)}
@@ -436,27 +452,17 @@ export function Bubble({
               />
               {!pictureLoaded && !(fromSender && a.thumb) && <PictureLoading />}
               {/* Only the play mark, as on the phones: no length over the picture. */}
-              <span className="absolute inset-0 flex items-center justify-center">
-                <span className="flex size-[54px] items-center justify-center rounded-full bg-black/45 text-white">
-                  <PlayIcon size={27.5} />
+              {loungeMedia && a.status === "uploading" ? (
+                <Fetching size={a.size} progress={progress} />
+              ) : (
+                <span className="absolute inset-0 flex items-center justify-center">
+                  <span className="flex size-[54px] items-center justify-center rounded-full bg-black/45 text-white">
+                    <PlayIcon size={27.5} />
+                  </span>
                 </span>
-              </span>
+              )}
             </button>
             {a.status === "live" && streamButton(true)}
-          </div>
-        )}
-        {a && preview && fromSender && (onWant || a.status === "uploading") && (
-          // Seen from where it is: Download keeps a copy on this computer, as before.
-          <div className="flex flex-col px-1.5 pt-1">
-            {a.status === "uploading" && <UploadProgress size={a.size} progress={progress} />}
-            {onWant && (
-              <button
-                onClick={() => !gestureConsumedClick.current && onWant()}
-                className={`rounded-md py-1.5 text-[14px] font-medium ${linkButton}`}
-              >
-                Download
-              </button>
-            )}
           </div>
         )}
         {a && preview === "audio" && (
@@ -479,12 +485,14 @@ export function Bubble({
               alt={a.name}
               draggable={false}
               onLoad={(e) => setThumbRatio(e.currentTarget.naturalWidth / e.currentTarget.naturalHeight)}
+              // A Lounge one whose sender is away: a click asks for it, and it comes once they're back.
+              onClick={loungeMedia && onWant ? () => !gestureConsumedClick.current && onWant() : undefined}
               // As the phones: its preview's shape (a tall one cut to 4:5), on rounder corners than a picture here.
               style={{ aspectRatio: thumbRatio ? Math.max(0.8, thumbRatio) : undefined }}
-              className="block min-h-24 w-full rounded-[14px] bg-field object-cover"
+              className={`block min-h-24 w-full rounded-[14px] bg-field object-cover ${loungeMedia && onWant ? "cursor-pointer" : ""}`}
             />
-            <span className="absolute inset-0 flex items-center justify-center">
-              {a.status === "offline" ? (
+            <span className="pointer-events-none absolute inset-0 flex items-center justify-center">
+              {a.status === "offline" || (loungeMedia && a.status !== "uploading") ? (
                 // A video shows as one; where a streamed one is said in its strip; any other, that its sender is away.
                 a.mimeType.startsWith("video/") && (
                   <span className="flex size-[54px] items-center justify-center rounded-full bg-black/45 text-white">
@@ -504,8 +512,8 @@ export function Bubble({
             // quote over it stretches it, so its time sits at the bubble's edge (min-w-full only acts once laid out).
             className={`flex w-60 min-w-full max-w-full flex-col gap-1 md:w-72 ${message.text ? "mb-1" : ""}`}
           >
-            {/* A Lounge photo or video not fetched yet: its sender's small preview, so you know what it is first. */}
-            {a.thumb && a.status !== "ready" && (
+            {/* A photo or video not here yet: its sender's small preview, so you know what it is first; none once it's gone. */}
+            {a.thumb && a.status !== "ready" && !ended && (
               <div className="relative -mx-1 overflow-hidden rounded-md bg-black/5 dark:bg-black/20">
                 <img src={a.thumb} alt="" draggable={false} className="block max-h-64 w-full object-cover" />
                 {a.mimeType.startsWith("video/") && (
@@ -518,9 +526,18 @@ export function Bubble({
               </div>
             )}
             {/* As on the phones: the file's page, name and size straight on the bubble, with no card behind them. */}
-            <div className="flex items-center gap-3.5 pb-1 pl-1 pr-0.5 pt-1.5">
+            {/* Someone's Lounge file whose sender is away: quieter, as on the phones; a click asks for it, to come once they're back. */}
+            <div className={`flex items-center gap-3.5 pb-1 pl-1 pr-0.5 pt-1.5 ${a.away ? "opacity-55" : ""}`}>
               {/* A PDF, text or code file opens in LANDrop's viewer when its card is pressed. */}
-              <FileCardBody open={a.folder || !(isAvailable(a) || viewable) || !onOpenFile ? undefined : () => !gestureConsumedClick.current && onOpenFile()}>
+              <FileCardBody
+                open={
+                  a.away && onWant && !ended
+                    ? () => !gestureConsumedClick.current && onWant()
+                    : a.folder || !(isAvailable(a) || viewable) || !onOpenFile
+                      ? undefined
+                      : () => !gestureConsumedClick.current && onOpenFile()
+                }
+              >
               {a.folder ? (
                 <span className="flex size-10 shrink-0 items-center justify-center rounded-md bg-[#ffbc38] text-white">
                   <FolderIcon size={24} />
@@ -555,26 +572,31 @@ export function Bubble({
             )}
             {a.status === "uploading" && <UploadProgress size={a.size} progress={progress} />}
             {a.status === "remote" && a.wanted && (
-              <p className="text-[13px] leading-[18px] opacity-75">It comes by itself as soon as {senderName} opens AirVite again.</p>
+              // Said quietly under it, as a note rather than part of the file, as on the phones.
+              <p className="mx-0.5 mt-1 flex items-center gap-[7px] rounded-[10px] bg-current/6 px-2.5 py-[7px] text-[12px] leading-4">
+                <ClockIcon size={14} />
+                <span className="min-w-0 flex-1">Arrives on its own when {senderName} is back</span>
+              </p>
             )}
-            {(viewable || (onWant && !ended)) && (
-              <div className="-mx-1 flex">
+            {/* Its sender here: look at it from them, or keep it here, as the phones' View and Save. */}
+            {onWant && !ended && !a.away && (
+              <div className="flex gap-2 px-0.5 pb-0.5 pt-1.5">
                 {viewable && (
                   <button
                     onClick={() => !gestureConsumedClick.current && onOpenFile?.()}
-                    className={`flex-1 rounded-md py-2 text-[14px] font-medium ${linkButton}`}
+                    className="pill flex h-[38px] flex-1 items-center justify-center gap-[7px] bg-current/8 transition-colors hover:bg-current/14"
                   >
-                    View
+                    <EyeIcon size={17} />
+                    <span className="m3 text-[14px] font-semibold">View</span>
                   </button>
                 )}
-                {onWant && !ended && (
-                  <button
-                    onClick={() => !gestureConsumedClick.current && onWant()}
-                    className={`flex-1 rounded-md py-2 text-[14px] font-medium ${linkButton}`}
-                  >
-                    Download
-                  </button>
-                )}
+                <button
+                  onClick={() => !gestureConsumedClick.current && onWant()}
+                  className="pill flex h-[38px] flex-1 items-center justify-center gap-[7px] bg-accent-fill text-white"
+                >
+                  <SaveIcon size={17} />
+                  <span className="m3 text-[14px] font-semibold">{viewable ? "Save" : "Save a copy"}</span>
+                </button>
               </div>
             )}
             {a.status === "offline" && !a.streamed && (
@@ -951,7 +973,8 @@ function loungeStatus(a: Attachment, own: boolean, senderName: string, ended: bo
   if (a.status === "ready" || a.status === "uploading") return undefined;
   if (a.stopped) return "no longer shared";
   if (ended) return "expired";
-  if (a.status === "remote") return a.wanted ? `waiting for ${senderName}` : a.evicted ? "removed to save space" : `on ${senderName}'s device`;
+  // As the phones: who has it while they're here, offline while they're away, or waiting for them to come back.
+  if (a.status === "remote") return a.wanted ? "waiting" : a.evicted ? "removed to save space" : a.away ? "offline" : senderName;
   return undefined;
 }
 
@@ -1049,6 +1072,15 @@ function StreamStrip({ messages, progress, own, senderName, media, act, allow }:
         </button>
       )}
     </div>
+  );
+}
+
+/** Someone's Lounge photo or video being fetched here: its ring over the picture, as the phones. */
+function Fetching({ size, progress }: { size: number; progress?: Progress }) {
+  return (
+    <span className="pointer-events-none absolute inset-0 flex items-center justify-center">
+      <UploadRing size={size} progress={progress} label="Arriving" />
+    </span>
   );
 }
 

@@ -47,9 +47,16 @@ export function streamedHere(m: Message): boolean {
   return !!a?.streamed && a.status === "live" && !a.stopped;
 }
 
-/** One of those that's a photo, video or audio: shown or played read from its sender. */
+/** One of those that's a photo, video or audio: shown or played read from its sender, while they're on the Wi-Fi. */
 export function readFromSender(m: Message): boolean {
-  return (onSenderNow(m) || streamedHere(m)) && !!previewKind(m.attachment!);
+  return ((onSenderNow(m) && !m.attachment!.away) || streamedHere(m)) && !!previewKind(m.attachment!);
+}
+
+/** Someone's Lounge file not here yet as the chat shows it: `away` while its LANDrop isn't on the Wi-Fi (`here`). */
+export function loungeShown(m: Message, here: (holder: string) => boolean): Message {
+  const a = m.attachment;
+  if (!a?.holder || a.status === "ready" || here(a.holder)) return m;
+  return { ...m, attachment: { ...a, away: true } };
 }
 
 /** A file streamed to this laptop as the chat shows it: "offline" while its sender is away or after they stopped sharing it. */

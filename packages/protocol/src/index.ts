@@ -761,6 +761,10 @@ export interface Attachment {
   thumb?: string;
   /** A Lounge file removed here to stay within the storage limit: "remote" again, so it can be fetched once more. */
   evicted?: true;
+  /** A Wi-Fi Lounge file from another LANDrop: that LANDrop's id, so a window can tell whether it's on the Wi-Fi now. */
+  holder?: string;
+  /** Never sent: set by a window on someone's Lounge file whose LANDrop (`holder`) isn't on the Wi-Fi now. */
+  away?: true;
 }
 
 /** One file inside a shared folder. */

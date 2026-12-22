@@ -78,7 +78,7 @@ import { ClipboardPanel, useAutoShare } from "./clipboard";
 import { NotificationsPanel } from "./notifications";
 import { UpdateBar, WhatsNew } from "./host-update";
 import { DevBubble } from "./dev-mode";
-import { DEFAULT_LOUNGE_NAME, JOINED_AGAIN_AFTER_MS, endedHere, hidesEndedFiles, keepLoungeSeen, onSenderNow, readFromSender, readLoungeSeen, setHidesEndedFiles, streamShown } from "./lounge";
+import { DEFAULT_LOUNGE_NAME, JOINED_AGAIN_AFTER_MS, endedHere, hidesEndedFiles, keepLoungeSeen, loungeShown, onSenderNow, readFromSender, readLoungeSeen, setHidesEndedFiles, streamShown } from "./lounge";
 import { LoungeIntro, LoungeMembersSheet, loungeCounts } from "./lounge-info";
 import { RenameChatSheet } from "./rename-chat";
 import { WifiSheet, wifiLabel } from "./wifi-sheet";
@@ -1789,7 +1789,9 @@ function LanDropPage() {
   // As on the phones, the header says who's typing in a private chat or group, in place of its status; the Lounge's stays.
   if (activeChat && activeChat.kind !== "everyone") activeChat.typingStatus = typingLabel(activeChat.kind, activeTypists);
   const chatMessages = activeChat
-    ? state.messages.filter((m) => activeChat.chatIds.includes(m.chatId)).map((m) => streamShown(m, (id) => !!state.devices[id]?.here))
+    ? state.messages
+        .filter((m) => activeChat.chatIds.includes(m.chatId))
+        .map((m) => loungeShown(streamShown(m, (id) => !!state.devices[id]?.here), (holder) => state.lounge.some((p) => p.id === holder)))
     : [];
   // With Hide expired files on, the Lounge leaves out others' files that ended before they were fetched here.
   const shownMessages = hideEnded && activeChat?.id === GROUP_CHAT_ID ? chatMessages.filter((m) => !endedHere(m)) : chatMessages;
@@ -2068,7 +2070,8 @@ function LanDropPage() {
     (m.attachment
       ? m.attachment.status === "ready" || m.attachment.status === "live" || m.attachment.status === "uploading" || (m.attachment.status === "remote" && !m.attachment.stopped)
       : !!m.text);
-  const canSaveMessage = (m: Message) => !!m.attachment && isAvailable(m.attachment);
+  // Someone's Lounge file still on their device too: Save fetches it here, now or once they're back.
+  const canSaveMessage = (m: Message) => !!m.attachment && (isAvailable(m.attachment) || (!shownWifi && onSenderNow(m) && !m.attachment.wanted));
   /** One message picked, or one whole album: what Reply, Info and Pin act on. */
   const pickedOne =
     picked.length === 1

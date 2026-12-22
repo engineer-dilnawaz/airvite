@@ -2087,6 +2087,7 @@ function toMessage(row: MessageRow): Message {
         ...(row.lounge_stopped && { stopped: true as const }),
         ...(row.att_thumb !== null && { thumb: row.att_thumb }),
         ...(row.att_evicted && { evicted: true as const }),
+        ...(row.lounge_holder !== null && { holder: row.lounge_holder }),
       },
     }),
     ...(row.reply_to_id !== null && {
