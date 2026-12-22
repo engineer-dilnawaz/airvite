@@ -5,7 +5,7 @@ import { createPortal } from "react-dom";
 import { MediaViewer, type MediaItem } from "./media-viewer";
 import { MAX_ATTACHMENT_BYTES } from "@landrop/protocol";
 import { extension, typeColour } from "./bubble";
-import { BackIcon, CloseIcon, PlayIcon, PlusIcon, SoundIcon, StreamIcon, TrashIcon, UploadIcon, formatBytes } from "./ui";
+import { BackIcon, CloseIcon, RoundPickMark, PlayIcon, PlusIcon, SoundIcon, StreamIcon, TrashIcon, UploadIcon, formatBytes } from "./ui";
 
 /** Photos this big aren't drawn as thumbnails: decoding them would stall the page. */
 const MAX_THUMB_BYTES = 30 * 1024 * 1024;
@@ -346,7 +346,7 @@ function PickedGrid({
               onClick={() => setPicked(chosen.size === files.length ? new Set() : new Set(files.map((_, i) => i)))}
               className="pill flex items-center px-2.5 py-1.5 transition-colors hover:bg-hover"
             >
-              <RoundMark on={chosen.size === files.length} />
+              <RoundPickMark on={chosen.size === files.length} />
               <span className="m3 ml-2 text-[14px] font-semibold">Select all</span>
             </button>
             <button onClick={() => setPicked(undefined)} className="m3 pill px-3 py-2 text-[14px] font-semibold transition-colors hover:bg-hover">
@@ -417,7 +417,7 @@ function PickedGrid({
                   {/* ✕ and the select mark fade into each other. */}
                   <span key={String(selecting)} className="note-in absolute right-1.5 top-1.5">
                     {selecting ? (
-                      <RoundMark on={chosen.has(i)} />
+                      <RoundPickMark on={chosen.has(i)} />
                     ) : (
                       <span
                         role="button"
@@ -457,19 +457,6 @@ function PickedGrid({
       {viewing !== undefined && files[viewing] && <PickedViewer files={files} start={viewing} onRemove={(i) => onRemove(new Set([i]))} onClose={() => setViewing(undefined)} />}
     </div>,
     document.body,
-  );
-}
-
-/** The phones' PickMark: a round accent mark with a tick, or a faint empty disc. */
-function RoundMark({ on }: { on: boolean }) {
-  return (
-    <span className={`flex size-6 shrink-0 items-center justify-center rounded-full ${on ? "bg-accent-fill" : "bg-muted/35"}`}>
-      {on && (
-        <svg width={16} height={11} viewBox="0 0 16 11" aria-hidden className="text-white">
-          <path d="m1.5 5.5 3.5 3.5 7-7.5" fill="none" stroke="currentColor" strokeWidth={1.6} strokeLinecap="round" strokeLinejoin="round" />
-        </svg>
-      )}
-    </span>
   );
 }
 

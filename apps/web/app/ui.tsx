@@ -1,7 +1,7 @@
 "use client";
 
 import { AvatarArt, defaultAvatar } from "./avatars";
-import { Add, ArrowDown2, Edit2, User, ArrowLeft, Back, Camera, ClipboardText, Clock, Copy, Danger, Devices, DocumentDownload, Driver, Element3, DocumentText, EmojiHappy, Export, Eye, Folder2, Forward, Gallery, Import, InfoCircle, Link1, Link2, Lock1, Microphone2, Music, MagicStar, Maximize4, MessageAdd1, Backward10Seconds, Forward10Seconds, VolumeHigh, VolumeSlash, Messages1, Mobile, Monitor, More, Notification, Pause, People, Play, Refresh, RowVertical, Scan, SearchNormal1, Send2, Setting2, Sun1, TickSquare, Trash, Video, Wifi } from "iconsax-react";
+import { Add, ArrowDown2, Edit2, User, ArrowLeft, Back, Camera, ClipboardText, Clock, Copy, Danger, Devices, DocumentDownload, Driver, Element3, DocumentText, EmojiHappy, Export, Eye, Folder2, Forward, Gallery, Import, InfoCircle, Link1, Link2, Refresh2, Lock1, Microphone2, Music, MagicStar, Maximize4, MessageAdd1, Backward10Seconds, Forward10Seconds, VolumeHigh, VolumeSlash, Messages1, Mobile, Monitor, More, Notification, Pause, People, Play, Refresh, RowVertical, Scan, SearchNormal1, Send2, Setting2, Sun1, TickSquare, Trash, Video, Wifi } from "iconsax-react";
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { MAX_DEVICE_NAME_LENGTH } from "@landrop/protocol";
@@ -63,6 +63,37 @@ export function Sheet({
         onClick={(e) => e.stopPropagation()}
       >
         <span aria-hidden className="mx-auto mb-1 mt-2.5 block h-1 w-9 rounded-full bg-divider md:hidden" />
+        {children}
+      </div>
+    </div>,
+    document.body,
+  );
+}
+
+/**
+ * The phones' bottom sheet (Material's): up from the bottom over a dimmed scrim, 640 wide at most, its top corners 28
+ * round, with a grab handle. A click outside or Escape closes it.
+ */
+export function BottomSheet({ label, onClose, children }: { label: string; onClose: () => void; children: ReactNode }) {
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      e.stopPropagation();
+      onClose();
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [onClose]);
+  return createPortal(
+    <div className="sheet-backdrop fixed inset-0 z-50 flex items-end justify-center bg-[#0b141a]/50 dark:bg-black/60" onClick={onClose}>
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label={label}
+        onClick={(e) => e.stopPropagation()}
+        className="bottom-sheet w-full max-w-[640px] bg-panel pb-[calc(8px+env(safe-area-inset-bottom))] [border-radius:calc(28px*var(--sq))_calc(28px*var(--sq))_0_0]"
+      >
+        <span aria-hidden className="mx-auto my-[22px] block h-1 w-9 rounded-full bg-divider" />
         {children}
       </div>
     </div>,
@@ -318,6 +349,8 @@ export const UploadIcon = ({ size = 15 }: IconProps) => (
 );
 /** No longer paired: a broken link. */
 export const LinkOffIcon = icon(Link2, 16);
+/** History asked for or on its way. */
+export const HistoryIcon = icon(Refresh2, 20);
 export const MusicIcon = icon(Music, 24);
 export const MicIcon = icon(Microphone2, 24);
 export const InfoIcon = icon(InfoCircle, 20);
@@ -499,6 +532,19 @@ export function PickMark({ on, size = 24, off = "bg-muted/35" }: { on: boolean; 
   );
 }
 
+/** The phones' PickMark: a round accent mark with a white tick, or a faint empty disc. */
+export function RoundPickMark({ on }: { on: boolean }) {
+  return (
+    <span aria-hidden className={`flex size-6 shrink-0 items-center justify-center rounded-full transition-colors ${on ? "bg-accent-fill" : "bg-muted/35"}`}>
+      {on && (
+        <svg width={16} height={11} viewBox="0 0 16 11" className="pop-in text-white">
+          <path d="m1.5 5.5 3.5 3.5 7-7.5" fill="none" stroke="currentColor" strokeWidth={1.6} strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+      )}
+    </span>
+  );
+}
+
 /** Two ticks: delivered, or (in blue) read. */
 export const DoubleTickIcon = () => (
   <svg width={18} height={11} viewBox="0 0 18 11" aria-hidden>
@@ -621,7 +667,7 @@ export function linkify(text: string, own: boolean, biggerEmoji = true, mentions
       const who = f.who;
       out.push(
         f.self ? (
-          <span key={`${key}-m${f.start}`} className={`rounded px-0.5 font-semibold ${own ? "bg-black/15" : "bg-chip-on text-chip-on-ink"}`}>
+          <span key={`${key}-m${f.start}`} className={`font-semibold ${own ? "bg-white/25" : "bg-chip-on text-chip-on-ink"}`}>
             {said}
           </span>
         ) : who ? (
@@ -650,7 +696,7 @@ export function linkify(text: string, own: boolean, biggerEmoji = true, mentions
         href={part}
         target="_blank"
         rel="noopener noreferrer"
-        className={`underline underline-offset-2 ${own ? "" : "text-[#027eb5] dark:text-[#53bdeb]"}`}
+        className={`underline ${own ? "" : "text-[#027eb5] dark:text-[#53bdeb]"}`}
       >
         {part}
       </a>

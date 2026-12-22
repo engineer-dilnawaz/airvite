@@ -2,7 +2,6 @@
 
 import { parseJson } from "./json-viewer";
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { createPortal } from "react-dom";
 import { MAX_ATTACHMENT_BYTES, MAX_TEXT_LENGTH, isAvailable, isPhoneGroupChat, previewKind, type Message, type PairEvent } from "@landrop/protocol";
 import { Bubble, LONG_PRESS_MS, TIME_GAP_MS } from "./bubble";
 import type { AlbumTileData } from "./album";
@@ -19,6 +18,10 @@ import type { Progress } from "./landrop";
 import {
   Avatar,
   BackIcon,
+  DevicesIcon,
+  HistoryIcon,
+  PeopleIcon,
+  BottomSheet,
   CameraIcon,
   ChevronIcon,
   CloseIcon,
@@ -41,7 +44,7 @@ import {
   SendIcon,
   Sheet,
   Spinner,
-  PickMark,
+  RoundPickMark,
   colourFor,
   formatBytes,
   formatDay,
@@ -325,6 +328,14 @@ export function ChatView({
     if (kind === "video") return a.thumb ? { src: a.thumb, video: true } : local || isAvailable(a) ? { src: local ?? urls(m.id).preview, video: true, frame: true } : undefined;
     return undefined;
   };
+  /** A quoted message, as its quote in a bubble shows it: its kind's mark and small picture, and whether it's yours. */
+  const byId = useMemo(() => new Map(messages.map((m) => [m.id, m])), [messages]);
+  const quoteOf = (id: string): QuotedLook | undefined => {
+    const q = byId.get(id);
+    if (!q) return undefined;
+    const thumb = q.deleted ? undefined : quoteThumb(q);
+    return { icon: q.deleted ? undefined : quotedIcon(q.attachment, 14), thumb: thumb && <QuoteThumb thumb={thumb} />, self: q.senderId === selfId };
+  };
   /** Puts the picked person's name in place of the "@" being typed, and the cursor after it. */
   function pickMention(who: Mentionable) {
     const at = text.lastIndexOf("@", cursor - 1);
@@ -386,8 +397,12 @@ export function ChatView({
   const atBottom = bottom.chatId !== chat.id || bottom.at;
   const newBelow = atBottom ? 0 : messages.filter((m) => m.createdAt > bottom.seenUpTo && m.senderId !== selfId).length;
   const latest = useRef({ chatId: chat.id, newestAt: Infinity });
+  /** The day of the topmost message, floating at the top while scrolling and a moment after. */
+  const [floating, setFloating] = useState<{ at?: number; shown: boolean }>({ shown: false });
+  const dayAt = useRef<{ byId: Map<string, Message>; frame: number; timer?: ReturnType<typeof setTimeout> }>({ byId: new Map(), frame: 0 });
   useLayoutEffect(() => {
     latest.current = { chatId: chat.id, newestAt: messages[messages.length - 1]?.createdAt ?? 0 };
+    dayAt.current.byId = byId;
   });
   /** When this chat was opened: the rest of it landing just after snaps to the newest, later ones glide there. */
   const openedAt = useRef(0);
@@ -432,6 +447,19 @@ export function ChatView({
       atBottomRef.current = at;
       const { chatId, newestAt } = latest.current;
       setBottom((b) => (at ? { chatId, at, seenUpTo: newestAt } : b.chatId === chatId && !b.at ? b : { chatId, at, seenUpTo: b.chatId === chatId ? b.seenUpTo : newestAt }));
+      // The topmost message's day, read once a frame; not for the jump to the newest as a chat opens.
+      const day = dayAt.current;
+      if (Date.now() - openedAt.current < 600) return;
+      cancelAnimationFrame(day.frame);
+      day.frame = requestAnimationFrame(() => {
+        const top = scroller.getBoundingClientRect().top + 8;
+        const rows = contentRef.current?.querySelectorAll<HTMLElement>("[id^='message-']") ?? [];
+        const row = [...rows].find((el) => el.getBoundingClientRect().bottom > top);
+        const m = row && day.byId.get(row.id.slice("message-".length));
+        if (m) setFloating({ at: m.createdAt, shown: true });
+      });
+      clearTimeout(day.timer);
+      day.timer = setTimeout(() => setFloating((f) => ({ ...f, shown: false })), 1200);
     };
     const observer = new ResizeObserver(() => {
       if (atBottomRef.current) scroller.scrollTop = scroller.scrollHeight;
@@ -450,7 +478,7 @@ export function ChatView({
   const handlers = useRef<RowActions>(undefined!);
   const loadOlder = useRef<() => void>(undefined);
   useLayoutEffect(() => {
-    handlers.current = { onOpenMedia, onOpenFolder, onOpenFile, onShareAgain, onWant, onStream, onCopied, onCopyChoice, onReply, onLongPress, onOpenSender, onToggle: (m) => selection?.onToggle(m), onOpenAlbum, onLongPressAlbum, onToggleMany: (ms) => selection?.onToggleMany(ms), showMessage };
+    handlers.current = { onOpenMedia, onOpenFolder, onOpenFile, onShareAgain, onWant, onStream, onCopied, onCopyChoice, onReply, onLongPress, onOpenSender, onToggle: (m) => selection?.onToggle(m), onOpenAlbum, onLongPressAlbum, onToggleMany: (ms) => selection?.onToggleMany(ms), showMessage, quoteOf };
     loadOlder.current = () => {
       const top = messages[first];
       const el = top && document.getElementById(`message-${top.id}`);
@@ -476,6 +504,7 @@ export function ChatView({
     onLongPressAlbum: (ms) => handlers.current.onLongPressAlbum(ms),
     onToggleMany: (ms) => handlers.current.onToggleMany(ms),
     showMessage: (id) => handlers.current.showMessage(id),
+    quoteOf: (id) => handlers.current.quoteOf(id),
   }));
 
   // Photos and videos sent together are drawn as one album; regrouped only when the drawn messages change.
@@ -763,27 +792,30 @@ export function ChatView({
         {chat.paired?.historyAsk && !selection && (
           <HistoryBanner name={chat.title} total={chat.paired.historyAsk.total} bytes={chat.paired.historyAsk.bytes} onAnswer={chat.paired.historyAsk.onAnswer} />
         )}
-        <main ref={scrollerRef} style={{ paddingBottom: 8 + footerH }} className="flex-1 overflow-y-auto pl-3 pr-8 pt-2 md:pl-[7%] md:pr-[max(7%,2rem)]" aria-live="polite">
+        <main ref={scrollerRef} style={{ paddingBottom: 8 + footerH }} className="flex-1 overflow-y-auto px-2.5 pt-1" aria-live="polite">
           <div ref={contentRef} className="mx-auto flex max-w-4xl flex-col">
             {first > 0 && <div ref={topRef} aria-hidden className="h-px" />}
             {first === 0 && (
-            <div className="page-in mx-auto mb-3 mt-2 flex w-full max-w-md items-start gap-3 rounded-xl bg-panel/85 p-3 backdrop-blur">
-              <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-accent/10 text-accent">
-                <LockIcon />
+            // As the phones' scope cards: who can read it, on a squircle card 16 in from the sides, its icon on the
+            // accent's soft chip.
+            <div className="page-in mx-1.5 mb-3 mt-2 flex flex-col bg-panel/94 p-3.5 sq-22">
+              <div className="flex items-center">
+              <span className="flex size-10 shrink-0 items-center justify-center rounded-full bg-chip-on text-chip-on-ink">
+                {chat.kind === "everyone" ? <PeopleIcon size={20} /> : chat.relayedBy ? <DevicesIcon size={20} /> : <LockIcon size={20} />}
               </span>
-              <div className="min-w-0 text-left">
-                <p className="text-[13px] font-medium leading-5">
+              <div className="ml-3 min-w-0 flex-1 text-left">
+                <p className="m3 text-[15px] font-semibold text-foreground">
                   {chat.kind === "everyone"
-                    ? "Open to everyone here"
+                    ? "Everyone on this Wi-Fi"
                     : chat.kind === "group"
-                      ? "Just this group"
+                      ? "Just the devices in this group"
                       : chat.kind === "mine"
                         ? "Just you"
                         : chat.relayedBy
                           ? `Relayed by ${chat.relayedBy}`
                           : "Just the two of you"}
                 </p>
-                <p className="text-[12.5px] leading-[18px] text-muted">
+                <p className="text-[13px] leading-[18px] tracking-[0.5px] text-muted">
                   {chat.kind === "everyone"
                     ? "Messages here go to everyone on this Wi-Fi who opens AirVite. Nothing goes to the internet."
                     : chat.kind === "group" && isPhoneGroupChat(chat.id)
@@ -798,12 +830,14 @@ export function ChatView({
                         ? `Not end-to-end encrypted: ${chat.title} uses the AirVite app, and ${chat.relayedBy} passes your messages and files on, so it can read them. Nothing goes to the internet.`
                         : `Messages here are only between you and ${chat.title}, and stay on this Wi-Fi.`}
                 </p>
-                {chat.paired && !chat.paired.unpaired && !chat.paired.restoring && messages.length === 0 && (
-                  <button onClick={chat.paired.onAskHistory} className="mt-1.5 text-[13px] font-medium text-chip-on-ink hover:underline">
-                    Ask {chat.title} for your history
-                  </button>
-                )}
               </div>
+              </div>
+              {chat.paired && !chat.paired.unpaired && !chat.paired.restoring && messages.length === 0 && (
+                <button onClick={chat.paired.onAskHistory} className="pill mt-3 flex w-full items-center justify-center bg-chip-on py-2.5 text-chip-on-ink transition-[filter] hover:brightness-95">
+                  <HistoryIcon size={16} />
+                  <span className="m3 ml-2 text-[13px] font-semibold">Ask for your earlier messages</span>
+                </button>
+              )}
             </div>
             )}
             {items.map((item) => {
@@ -885,19 +919,33 @@ export function ChatView({
             )}
             <div ref={bottomRef} />
           </div>
-          {/* Floats at the bottom of the chat, over the messages, until every edit in it has been seen. */}
-          {unseenEdits.length > 0 && !selection && (
-            <div className="pointer-events-none sticky bottom-3 z-20 flex justify-center">
-              <button
-                onClick={nextEdit}
-                className="message-in pointer-events-auto flex items-center gap-1.5 rounded-full bg-accent-fill px-4 py-2 text-[13px] font-semibold text-white transition-transform active:scale-95"
-              >
-                <EditIcon size={16} />
-                {unseenEdits.length === 1 ? "1 message edited" : `${unseenEdits.length} messages edited`}
-              </button>
-            </div>
-          )}
         </main>
+        {/* While scrolling, the day of the topmost message floats at the top, then fades once you stop, as on the phones. */}
+        <div
+          aria-hidden
+          className="pointer-events-none absolute inset-x-0 top-0 z-10 flex justify-center"
+          style={{ opacity: floating.shown ? 1 : 0, transition: `opacity ${floating.shown ? 150 : 300}ms var(--ease-compose)` }}
+        >
+          {floating.at !== undefined && <DayChip at={floating.at} top={8} />}
+        </div>
+        {/* Bottom centre, over the messages, until every edit here has been looked at: never your bubbles' colour, so it
+            stands out over them (deep slate in light, soft light in dark), with ✕ to count them all as looked at. */}
+        <Reveal show={unseenEdits.length > 0 && !selection} kind="pop" from={0.9} className="pointer-events-none absolute inset-x-0 z-20 flex justify-center" style={{ bottom: 12 + footerH }}>
+          <span className="pill pointer-events-auto flex items-center bg-[#1f2b33] pl-4 pr-1 text-white dark:bg-[#e6ecef] dark:text-[#1f2b33]">
+            <button onClick={nextEdit} className="flex items-center">
+              <EditIcon size={16} />
+              <span className="m3 ml-1.5 text-[13px] font-semibold">{unseenEdits.length === 1 ? "1 message edited" : `${unseenEdits.length} messages edited`}</span>
+            </button>
+            <button
+              onClick={() => unseenEdits.forEach((m) => m.editedAt && markEditSeen(m.id, m.editedAt))}
+              aria-label="Dismiss"
+              title="Dismiss"
+              className="flex size-9 items-center justify-center rounded-full"
+            >
+              <CloseIcon size={16} />
+            </button>
+          </span>
+        </Reveal>
         {/* Bottom right, over the messages, as on the phones: the way back to the newest, with how many came from them
             since. It sits just over the message box, under the paste pill. */}
         <Reveal show={!atBottom} kind="pop" className="pointer-events-none absolute right-3 z-20" style={{ bottom: 4 + Math.max(0, footerH - pasteH) }}>
@@ -1052,6 +1100,9 @@ export function ChatView({
     </Mentions.Provider>
   );
 }
+
+/** How a quote in a bubble shows what it quotes. */
+type QuotedLook = { icon?: ReactNode; thumb?: ReactNode; self: boolean };
 
 /** A quoted photo's or video's small picture: its address, and whether it's a video (and so read for its first frame). */
 type QuoteThumbData = { src: string; video?: boolean; frame?: boolean };
@@ -1210,37 +1261,6 @@ function AttachMenu({ onFiles }: { onFiles: (files: File[]) => void }) {
   );
 }
 
-/**
- * The phones' bottom sheet (Material's): up from the bottom over a dimmed scrim, 640 wide at most, its top corners 28
- * round, with a grab handle. A click outside or Escape closes it.
- */
-function BottomSheet({ label, onClose, children }: { label: string; onClose: () => void; children: ReactNode }) {
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
-      e.stopPropagation();
-      onClose();
-    };
-    window.addEventListener("keydown", onKey, true);
-    return () => window.removeEventListener("keydown", onKey, true);
-  }, [onClose]);
-  return createPortal(
-    <div className="sheet-backdrop fixed inset-0 z-50 flex items-end justify-center bg-[#0b141a]/50 dark:bg-black/60" onClick={onClose}>
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-label={label}
-        onClick={(e) => e.stopPropagation()}
-        className="bottom-sheet w-full max-w-[640px] bg-panel pb-[calc(8px+env(safe-area-inset-bottom))] [border-radius:calc(28px*var(--sq))_calc(28px*var(--sq))_0_0]"
-      >
-        <span aria-hidden className="mx-auto my-[22px] block h-1 w-9 rounded-full bg-divider" />
-        {children}
-      </div>
-    </div>,
-    document.body,
-  );
-}
-
 /** Shows and hides what's in it as the phones' AnimatedVisibility does, kept on screen while it goes. */
 function Reveal({
   show,
@@ -1248,6 +1268,7 @@ function Reveal({
   className = "",
   style,
   onHeight,
+  from = 0.8,
   children,
 }: {
   show: boolean;
@@ -1257,6 +1278,8 @@ function Reveal({
   style?: React.CSSProperties;
   /** Its height as it changes, 0 once gone. Kept the same function. */
   onHeight?: (height: number) => void;
+  /** "pop": the scale it grows from and shrinks to. */
+  from?: number;
   children: ReactNode;
 }) {
   const [phase, setPhase] = useState<"entering" | "open" | "leaving" | "gone">(show ? "open" : "gone");
@@ -1298,7 +1321,7 @@ function Reveal({
       <div
         ref={ref}
         className={`ease-(--ease-compose) ${className}`}
-        style={{ ...style, opacity: open ? 1 : 0, scale: open ? "1" : "0.8", transition: `opacity ${open ? 200 : 160}ms, scale ${open ? 200 : 160}ms` }}
+        style={{ ...style, opacity: open ? 1 : 0, scale: open ? "1" : String(from), transition: `opacity ${open ? 200 : 160}ms, scale ${open ? 200 : 160}ms` }}
       >
         {kept}
       </div>
@@ -1486,6 +1509,8 @@ interface RowActions {
   onLongPressAlbum: (messages: Message[]) => void;
   onToggleMany: (messages: Message[]) => void;
   showMessage: (id: string) => boolean;
+  /** A quoted message's mark and small picture, and whether it's your own; undefined when it isn't here. */
+  quoteOf: (id: string) => QuotedLook | undefined;
 }
 
 /**
@@ -1529,6 +1554,7 @@ const MessageRow = memo(function MessageRow({
   return (
     <RowShell
       at={m.createdAt}
+      own={own}
       newDay={newDay}
       marks={marks}
       startsRun={startsRun}
@@ -1569,6 +1595,7 @@ const MessageRow = memo(function MessageRow({
           else actions.onLongPress(m);
         }}
         onQuoteTap={actions.showMessage}
+        quoted={m.replyTo && actions.quoteOf(m.replyTo.id)}
         receipt={receipt}
         avatar={rowAvatar(m, own, startsRun, groupLike, nameOf, actions)}
         deletedCount={deletedCount}
@@ -1628,6 +1655,7 @@ const AlbumRow = memo(
     return (
       <RowShell
         at={m.createdAt}
+        own={own}
         newDay={newDay}
         marks={marks}
         startsRun={startsRun}
@@ -1659,6 +1687,7 @@ const AlbumRow = memo(
             actions.onLongPressAlbum(picks);
           }}
           onQuoteTap={actions.showMessage}
+          quoted={m.replyTo && actions.quoteOf(m.replyTo.id)}
           receipt={receipt}
           avatar={rowAvatar(m, own, startsRun, groupLike, nameOf, actions)}
         />
@@ -1788,9 +1817,12 @@ export function RowShell({
   onToggle,
   onHold,
   label,
+  own = false,
   children,
 }: {
   at: number;
+  /** Your own: the picking mark sits on the left, in the room beside the bubble, as on the phones. */
+  own?: boolean;
   newDay: boolean;
   marks?: readonly PairMark[];
   startsRun: boolean;
@@ -1832,25 +1864,36 @@ export function RowShell({
     },
   };
   return (
-    <div className={`${startsRun ? "mt-3" : "mt-1"} ${recent ? "message-in" : ""}`}>
+    <div className={recent ? "message-in" : ""}>
       {marks && <PairMarks key={marks[marks.length - 1]!.key} marks={marks} />}
-      {newDay && (
-        <p className="mx-auto mb-3 mt-1 w-fit rounded-full bg-panel/85 px-3 py-[5px] text-center text-[11px] font-semibold tracking-wider text-muted uppercase backdrop-blur">
-          {formatDay(at)}
-        </p>
-      )}
-      <div {...hold} className={`relative rounded-lg transition-colors ${selecting ? "cursor-pointer" : ""} ${selected ? "bg-accent/15" : highlighted ? "bg-accent/30" : ""}`}>
+      {newDay && <DayChip at={at} />}
+      {/* As the phones' rows: 2 above and below inside the row (so a picked one is lit evenly), and 8 more before a new
+          run; lit across the whole width when picked, or briefly when found or gone to. */}
+      <div
+        {...hold}
+        className={`relative -mx-2.5 px-2.5 py-0.5 transition-colors duration-700 ${startsRun ? "mt-2" : ""} ${selecting ? "cursor-pointer" : ""} ${selected ? "bg-accent/15" : highlighted ? "bg-accent/18" : ""}`}
+      >
         {selecting && (
           <>
-            <span className="absolute -right-7 top-1/2 z-10 -translate-y-1/2">
-              <PickMark on={selected} />
+            {/* The mark sits in the empty space beside the bubble, so nothing moves. */}
+            <span className={`absolute top-1/2 z-10 -translate-y-1/2 ${own ? "left-4" : "right-4"}`}>
+              <RoundPickMark on={selected} />
             </span>
-            <button onClick={onToggle} aria-pressed={selected} aria-label={label} className="absolute inset-y-0 left-0 -right-7 z-20" />
+            <button onClick={onToggle} aria-pressed={selected} aria-label={label} className="absolute inset-0 z-20" />
           </>
         )}
         {children}
       </div>
     </div>
+  );
+}
+
+/** The day over its messages, as the phones' DayChip: a soft pill in small capitals, 16 above and 4 below. */
+function DayChip({ at, top = 16 }: { at: number; top?: number }) {
+  return (
+    <p style={{ marginTop: top }} className="pill mx-auto mb-1 w-fit bg-panel/85 px-3 py-[5px] text-center text-[11px] font-semibold leading-6 tracking-[0.6px] text-muted uppercase">
+      {formatDay(at)}
+    </p>
   );
 }
 

@@ -55,7 +55,7 @@ export function AlbumTiles({ tiles: sent, onOpen }: { tiles: AlbumTileData[]; on
   const more = tiles.length - SHOWN;
   const batch = batchProgress(tiles);
   return (
-    <div className="relative grid w-[min(330px,70vw)] max-w-full grid-cols-2 gap-[2px] overflow-hidden rounded-(--media-radius)">
+    <div className="relative grid w-[min(330px,70vw)] max-w-full grid-cols-2 gap-[3px]">
       {shown.map((tile, i) => {
         const last = i === shown.length - 1;
         return (
@@ -63,7 +63,9 @@ export function AlbumTiles({ tiles: sent, onOpen }: { tiles: AlbumTileData[]; on
             key={tile.message.id}
             tile={tile}
             // Three: the first runs down the left, beside the other two.
-            className={tiles.length === 3 && i === 0 ? "row-span-2 aspect-[1/2]" : "aspect-square"}
+            // As on the phones: two side by side at 4:5, three as one down the left beside two, four as a square of
+            // squares; each tile its own 14-round squircle, 3 apart.
+            className={`overflow-hidden sq-14 ${tiles.length === 3 && i === 0 ? "row-span-2 aspect-[1/2]" : tiles.length === 2 ? "aspect-[4/5]" : "aspect-square"}`}
             onOpen={() => onOpen(tile.message.id)}
             // The first one sent is where the bubble itself is.
             anchor={tile !== sent[0]}
@@ -71,7 +73,7 @@ export function AlbumTiles({ tiles: sent, onOpen }: { tiles: AlbumTileData[]; on
               last && batch ? (
                 <BatchRing fraction={batch.fraction} label={more > 0 ? `+${more}` : `${Math.floor(batch.fraction * 100)}%`} />
               ) : last && more > 0 ? (
-                <span className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/55 text-[28px] font-medium text-white">+{more}</span>
+                <span className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/50 text-[26px] font-semibold text-white">+{more}</span>
               ) : undefined
             }
           />

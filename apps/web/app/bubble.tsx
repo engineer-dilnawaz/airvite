@@ -16,12 +16,11 @@ import { onSenderNow, readFromSender } from "./lounge";
 import { canCopyPictures, copyPicture } from "./copy-picture";
 import { Mentions } from "./mentions";
 import {
-  AlertIcon,
+  BottomSheet,
   ChevronIcon,
   ClockIcon,
   CopyIcon,
   FolderIcon,
-  DoubleTickIcon,
   PlayIcon,
   ReplyIcon,
   MenuIcon,
@@ -105,6 +104,7 @@ export function Bubble({
   onReply,
   onLongPress,
   onQuoteTap,
+  quoted,
   onOpenMedia,
   onOpenFolder,
   onOpenFile,
@@ -155,6 +155,8 @@ export function Bubble({
   /** Press and hold, right-click, or the ⌄ button: the message's actions. */
   onLongPress: () => void;
   onQuoteTap: (id: string) => void;
+  /** What its reply quotes, when that's here: its mark and small picture, and whether it's your own. */
+  quoted?: { icon?: ReactNode; thumb?: ReactNode; self: boolean };
   /** Others' messages: their picture beside the first of a run, or the space it takes. */
   avatar?: ReactNode;
   /** Your own messages' ticks. */
@@ -192,7 +194,7 @@ export function Bubble({
   const shortText = expanded ? undefined : longText;
   /** Like WhatsApp, a message of just one to three emoji shows them big; more emoji a step up from text. */
   const emojis = message.text ? emojiOnlyCount(message.text) : 0;
-  const emojiSize = emojis === 0 ? "" : (["text-[48px] leading-[58px]", "text-[40px] leading-[50px]", "text-[34px] leading-[44px]"][emojis - 1] ?? "text-[24px] leading-8");
+  const emojiSize = emojis === 0 ? "" : (["text-[48px] leading-[56px] pb-3.5", "text-[40px] leading-[56px] pb-3.5", "text-[34px] leading-[56px] pb-3.5"][emojis - 1] ?? "text-[24px] leading-8");
   /** As on the phones: one to three emoji alone sit on the wall, with no bubble behind them. */
   const bare = emojis > 0 && emojis <= 3 && !message.attachment && !album && !message.replyTo;
   /** Your own solid bubble: its ink is white, so whatever's on it is drawn for that. */
@@ -227,6 +229,8 @@ export function Bubble({
     : a?.status;
   const at = albumLast && !message.text ? albumLast.createdAt : message.createdAt;
   const meta = <Meta at={at} own={own} bare={bare} status={status} receipt={receipt} pinned={pinned} edited={!!message.editedAt} left={left} />;
+  /** Didn't go: a file that stopped part way. WhatsApp's red "!" sits beside the bubble instead of its copy, as on the phones. */
+  const failed = own && status === "failed";
   /** A picture with no words: its time and ticks under it, in the bubble, as under words; never over it, as on the phones. */
   const metaBelow = media && !message.text;
 
@@ -291,15 +295,16 @@ export function Bubble({
   // nothing to reply to, copy or open.
   if (message.deleted || message.removed || loungeRemoved) {
     return (
-      <div id={`message-${message.id}`} className={`relative flex items-center gap-2 ${own ? "flex-row-reverse justify-start" : "justify-start"}`}>
-        {avatar && <span className="shrink-0 self-start">{avatar}</span>}
+      <div id={`message-${message.id}`} className={`relative flex items-center ${own ? "flex-row-reverse justify-start" : "justify-start"}`}>
+        {avatar && <span className="mr-2 shrink-0 self-start">{avatar}</span>}
         <div
           data-bubble
-          className={`flex max-w-[85%] flex-wrap items-end gap-x-2 ${shape} px-3 pb-1.5 pt-2 text-(length:--chat-text) leading-(--chat-leading) md:max-w-[65%] ${
+          // As the phones' DeletedBubble: 320 wide at most, the words kept clear of the time, which sits in the corner.
+          className={`relative flex max-w-[min(320px,85%)] ${shape} px-3 pb-1.5 pt-2 text-(length:--chat-text) leading-(--chat-leading) tracking-normal ${
             own ? "bg-bubble-out text-bubble-out-ink" : "bg-bubble-in text-foreground"
           }`}
         >
-          <span className="italic">
+          <span className="min-w-0 italic">
             {message.removed
               ? removedText(message.removed, nameOf(message.removed.by, "the host"))
               : loungeRemoved
@@ -312,7 +317,10 @@ export function Bubble({
                 ? "You deleted this message"
                 : "This message was deleted"}
           </span>
-          <span className="ml-auto">
+          <span aria-hidden className="invisible ml-3 h-0 shrink-0 overflow-hidden">
+            <Meta at={message.createdAt} own={own} left={left} />
+          </span>
+          <span className="absolute bottom-1 right-3">
             <Meta at={message.createdAt} own={own} left={left} />
           </span>
         </div>
@@ -323,35 +331,28 @@ export function Bubble({
   return (
     <div
       id={`message-${message.id}`}
-      className={`relative flex items-center gap-2 ${own ? "flex-row-reverse justify-start" : "justify-start"}`}
+      className={`relative flex items-center ${own ? "flex-row-reverse justify-start" : "justify-start"}`}
     >
-      <span
-        aria-hidden
-        className="pointer-events-none absolute left-0 top-1/2 flex size-8 -translate-y-1/2 items-center justify-center rounded-full bg-bar text-muted"
-        style={{ opacity: Math.max(0, dx) / SWIPE_TRIGGER_PX, transform: `translateY(-50%) scale(${dx >= SWIPE_TRIGGER_PX ? 1.15 : 1})` }}
-      >
-        <ReplyIcon size={18} />
+      <span aria-hidden className="pointer-events-none absolute left-2 top-1/2 -translate-y-1/2 text-muted" style={{ opacity: Math.min(1, Math.max(0, dx) / SWIPE_TRIGGER_PX) }}>
+        <ReplyIcon size={22} />
       </span>
       {/* Swiping left shows the actions, like press and hold. */}
-      <span
-        aria-hidden
-        className="pointer-events-none absolute right-0 top-1/2 flex size-8 -translate-y-1/2 items-center justify-center rounded-full bg-bar text-muted"
-        style={{ opacity: Math.max(0, -dx) / SWIPE_TRIGGER_PX, transform: `translateY(-50%) scale(${dx <= -SWIPE_TRIGGER_PX ? 1.15 : 1})` }}
-      >
-        <MenuIcon size={18} />
+      <span aria-hidden className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-muted" style={{ opacity: Math.min(1, Math.max(0, -dx) / SWIPE_TRIGGER_PX) }}>
+        <MenuIcon size={22} />
       </span>
-      {avatar && <span className="shrink-0 self-start">{avatar}</span>}
+      {avatar && <span className="mr-2 shrink-0 self-start">{avatar}</span>}
       <div
         {...handlers}
         data-bubble
         aria-label={own ? undefined : `${senderName}:`}
         style={{ transform: dx ? `translateX(${dx}px)` : undefined }}
         // "isolate" lets a live file's sparkles (see SparkleField below) sit between the bubble colour and its content.
-        className={`group relative isolate min-w-0 max-w-[85%] touch-pan-y touch-pinch-zoom ${shape} text-(length:--chat-text) leading-(--chat-leading) select-none [-webkit-touch-callout:none] [-webkit-user-select:none] ${
-          // A picture's bubble is no wider than the picture can be (330px and its frame), so a long quote or name over
-          // it can't leave the picture short of the bubble's edge: they fit its width instead, as on the phones.
-          media ? "md:max-w-[min(65%,338px)]" : "md:max-w-[65%]"
-        } ${
+        className={`group relative isolate min-w-0 touch-pan-y touch-pinch-zoom ${shape} text-(length:--chat-text) leading-(--chat-leading) tracking-normal select-none [-webkit-touch-callout:none] [-webkit-user-select:none] ${
+          // As the phones: 85% of the row at most, and 44 clear of its far side for the copy button, less the avatar's
+          // column (32 and 8) where there is one. A picture's bubble is no wider than the picture can be (330 and its
+          // frame), so a long quote or name over it can't leave the picture short of the bubble's edge.
+          avatar ? "max-w-[calc(min(85%,100%-44px)-40px)]" : "max-w-[min(85%,100%-44px)]"
+        } ${media ? "md:max-w-[min(85%,100%-84px,338px)]" : ""} ${
           dx ? "" : "transition-transform"
         } ${bare ? "text-foreground" : own ? "bg-bubble-out text-bubble-out-ink" : "bg-bubble-in text-foreground"} ${
           // Media fills the bubble with a thin frame. With sparkles, live media took a wider one ("p-2") so they showed.
@@ -367,11 +368,11 @@ export function Bubble({
           <ChevronIcon />
         </button>}
         {showSender && (
-          <p className={`truncate text-[13px] font-semibold ${media ? "px-2 pb-1 pt-0.5" : "pb-0.5"}`} style={{ color: colourFor(message.senderId ?? senderName) }}>
+          <p className="m3 truncate text-[13px] font-semibold" style={{ color: colourFor(message.senderId ?? senderName) }}>
             {senderName}
           </p>
         )}
-        {message.replyTo && <Quote reply={message.replyTo} nameOf={nameOf} solid={solid} media={media} onTap={() => onQuoteTap(message.replyTo!.id)} />}
+        {message.replyTo && <Quote reply={message.replyTo} quoted={quoted} nameOf={nameOf} solid={solid} media={media} onTap={() => onQuoteTap(message.replyTo!.id)} />}
         {/* Streamed: said in a strip of its own over the picture or file, never on it, as on the phones. */}
         {onStream && (album ? album.tiles.every((t) => t.message.attachment?.streamed) : a?.streamed) && (
           <StreamStrip messages={album ? album.tiles.map((t) => t.message) : [message]} progress={album ? album.tiles.map((t) => t.progress) : [progress]} own={own} senderName={senderName} media={media} act={onStream} allow={() => !gestureConsumedClick.current} />
@@ -487,7 +488,7 @@ export function Bubble({
               </div>
             )}
             {/* As on the phones: the file's page, name and size straight on the bubble, with no card behind them. */}
-            <div className="flex items-center gap-2.5 pb-1 pl-1 pr-0.5 pt-1.5">
+            <div className="flex items-center gap-3.5 pb-1 pl-1 pr-0.5 pt-1.5">
               {/* A PDF, text or code file opens in LANDrop's viewer when its card is pressed. */}
               <FileCardBody open={a.folder || !(isAvailable(a) || viewable) || !onOpenFile ? undefined : () => !gestureConsumedClick.current && onOpenFile()}>
               {a.folder ? (
@@ -499,12 +500,11 @@ export function Bubble({
               )}
               <div className="min-w-0 flex-1">
                 {/* Long names wrap at their words; only one with no break in it at all is cut anywhere. */}
-                <p className="line-clamp-2 text-[15px] font-semibold leading-5 break-words [overflow-wrap:anywhere]">{a.folder ? a.name.replace(/\.zip$/, "") : a.name}</p>
+                <p className="line-clamp-2 text-[15px] font-semibold leading-5 tracking-[0.5px] break-words [overflow-wrap:anywhere]">{a.folder ? a.name.replace(/\.zip$/, "") : a.name}</p>
                 {/* Faded on theirs; full white on your own solid bubble, where anything fainter drops under 4.5:1. */}
-                <p className={`mt-0.5 text-[12.5px] ${solid ? "" : "opacity-60"}`}>
+                <p className={`m3 mt-0.5 truncate text-[12.5px] ${a.status === "failed" ? (solid ? "" : "text-danger") : solid ? "" : "opacity-60"}`}>
                   {a.folder ? `${a.folder.files.toLocaleString()} ${a.folder.files === 1 ? "file" : "files"} · ` : `${extension(a.name).toUpperCase().slice(0, 4)} · `}
                   {formatBytes(a.size)}
-                  {a.status === "ready" && " · ✓ verified"}
                   {a.status === "failed" && " · didn't finish sending"}
                   {a.status === "live" && (own ? " · live from this device, keep AirVite open" : " · live while the sender is online")}
                   {a.status === "offline" && " · offline"}
@@ -572,18 +572,27 @@ export function Bubble({
           // WhatsApp-style time: floated into the last line when it fits, otherwise wrapped onto its own line.
           // Under a photo the bubble's edge is only the frame's 3px, so a caption holds its time inside it (flow-root,
           // no overhang) with a little room below, rather than letting it sit on the edge.
-          <p className={`whitespace-pre-wrap wrap-break-word ${media ? "flow-root px-2 pb-1 pt-1.5" : ""} ${emojiSize}`}>
-            <MessageWords text={shortText ?? message.text} own={own} biggerEmoji={emojis === 0} allow={() => !gestureConsumedClick.current} />
+          <p className={`relative whitespace-pre-wrap wrap-break-word ${media ? "px-2 pb-1 pt-1.5" : a ? "pl-0.5 pt-2" : ""} ${emojiSize}`}>
+            <MessageWords text={shortText ?? message.text} own={own} biggerEmoji={false} allow={() => !gestureConsumedClick.current} />
             {longText !== undefined && (
               <>
-                {expanded ? " " : "… "}
+                {expanded ? "  " : "… "}
                 <button onClick={() => setExpanded(!expanded)} className={`font-semibold ${solid ? "text-[#b5eaff]" : "text-[#02679f] dark:text-[#9ddcf8]"}`}>
                   {expanded ? "Read less" : "Read more"}
                 </button>
               </>
             )}
             {/* With a JSON button below, the time goes under that instead. */}
-            {!hasViewer && <span className={`float-right ml-2.5 mt-2 ${media ? "" : "-mb-1.5"}`}>{meta}</span>}
+            {!hasViewer && (
+              <>
+                {/* Exactly the time's room at the end (and 12 more), so it sits on the last line when that has space and
+                    wraps below it when it doesn't, never over the words. */}
+                <span aria-hidden className="invisible ml-3 inline-flex h-0 overflow-hidden align-bottom">
+                  {meta}
+                </span>
+                <span className={`absolute ${media ? "bottom-0.5 right-2" : "-bottom-0.5 right-0"}`}>{meta}</span>
+              </>
+            )}
           </p>
         )}
         {json !== undefined && (
@@ -617,10 +626,15 @@ export function Bubble({
           </span>
         )} */}
       </div>
-      {!browse && <QuickActions
+      {failed && (
+        <span role="img" aria-label="Didn't finish sending" title="Didn't finish sending" className="flex size-9 shrink-0 items-center justify-center">
+          <AlertDot />
+        </span>
+      )}
+      {!browse && !failed && <QuickActions
         text={message.text}
         picture={a && isAvailable(a) && previewKind(a) === "image" ? downloadUrl : undefined}
-        save={a && isAvailable(a) ? { url: downloadUrl, name: a.name } : undefined}
+        save={a && isAvailable(a) ? { url: downloadUrl, name: a.name, label: saveLabel(a) } : undefined}
         upload={uploading && preview ? { size: a!.size, progress } : undefined}
         onCopied={onCopied}
         onCopyChoice={onCopyChoice}
@@ -633,32 +647,68 @@ export function Bubble({
 }
 
 /**
- * A quoted message, as on the phones: a rounded inset, a slim bar in the sender's colour, who, then two lines of what it
- * says. On your own solid bubble only white reads, so the bar, name and words all go white on a deeper inset there.
+ * A quoted message, as the phones' ChatQuote: a rounded inset, a slim bar in the sender's colour (yours in the accent),
+ * who, then two lines of what it says after its kind's mark, and its small picture for a photo or video. On your own
+ * solid bubble only white reads, so the bar, name and words all go white on a deeper inset there.
  */
-function Quote({ reply, nameOf, solid, media, onTap }: { reply: NonNullable<Message["replyTo"]>; nameOf: (id: string | undefined, fallback: string) => string; solid: boolean; media: boolean; onTap: () => void }) {
-  const tint = solid ? "currentColor" : colourFor(reply.senderId ?? reply.senderName);
+function Quote({
+  reply,
+  quoted,
+  nameOf,
+  solid,
+  media,
+  onTap,
+}: {
+  reply: NonNullable<Message["replyTo"]>;
+  /** What it quotes, when it's here: its mark and picture. */
+  quoted?: { icon?: ReactNode; thumb?: ReactNode; self: boolean };
+  nameOf: (id: string | undefined, fallback: string) => string;
+  solid: boolean;
+  media: boolean;
+  onTap: () => void;
+}) {
+  const tint = solid ? "currentColor" : quoted?.self ? "var(--chip-on-ink)" : colourFor(reply.senderId ?? reply.senderName);
   return (
     <div className={media ? "px-1.5 pt-1" : ""}>
       <button
         onClick={onTap}
         style={{ "--quote": tint } as React.CSSProperties}
-        className={`mb-1.5 flex w-full items-stretch gap-2 rounded-[14px] py-[7px] pl-2 pr-1.5 text-left ${
+        className={`mb-1.5 flex w-full items-stretch py-[7px] pl-2 pr-1.5 text-left sq-14 ${
           solid ? "bg-black/18" : "bg-[color-mix(in_srgb,var(--quote)_8%,transparent)] dark:bg-[color-mix(in_srgb,var(--quote)_12%,transparent)]"
         }`}
       >
-        <span aria-hidden className="w-[3px] shrink-0 rounded-full bg-(--quote)" />
-        <span className="min-w-0 flex-1">
-          <span className="block truncate text-[13px] font-semibold text-(--quote)">{nameOf(reply.senderId, reply.senderName)}</span>
-          <span className={`mt-px line-clamp-2 text-[13.5px] leading-[18px] ${solid ? "opacity-90" : "opacity-80"}`}>{reply.preview}</span>
+        <span aria-hidden className="pill w-[3px] shrink-0 bg-(--quote)" />
+        <span className="ml-2 min-w-0 flex-1 self-center">
+          <span className="m3 block truncate text-[13px] font-semibold text-(--quote)">{quoted?.self ? "You" : nameOf(reply.senderId, reply.senderName)}</span>
+          <span className={`mt-px flex items-center tracking-[0.5px] ${solid ? "text-current/90" : "text-foreground/80"}`}>
+            {quoted?.icon && <span className="mr-1 shrink-0 self-start pt-0.5">{quoted.icon}</span>}
+            <span className="line-clamp-2 text-[13.5px] leading-[18px]">{reply.preview}</span>
+          </span>
         </span>
+        {quoted?.thumb && <span className="ml-2 shrink-0 self-center">{quoted.thumb}</span>}
       </button>
     </div>
   );
 }
 
+/** What saving an attachment saves, as the phones name it. */
+function saveLabel(a: Attachment): string {
+  const kind = previewKind(a);
+  return kind === "image" ? "Save photo" : kind === "video" ? "Save video" : kind === "audio" ? "Save audio" : a.folder ? "Save folder" : "Save file";
+}
+
+/** WhatsApp's "not sent" mark, as on the phones: a red disc with a white "!". */
+function AlertDot() {
+  return (
+    <svg width={22} height={22} viewBox="0 0 20 20" aria-hidden className="text-danger">
+      <circle cx="10" cy="10" r="10" fill="currentColor" />
+      <path d="M10 5.5V11M10 14.4v.1" stroke="#fff" strokeWidth={2.2} strokeLinecap="round" />
+    </svg>
+  );
+}
+
 const QUICK_ACTION =
-  "flex size-8 items-center justify-center rounded-full bg-panel/90 text-muted hover:text-foreground";
+  "mx-1.5 flex size-8 shrink-0 items-center justify-center rounded-full bg-panel/90 text-muted hover:text-foreground";
 
 /**
  * Copy and Save, always beside the bubble; the press-and-hold sheet has every action. While your photo
@@ -674,70 +724,96 @@ function QuickActions({
 }: {
   text?: string;
   picture?: string;
-  save?: { url: string; name: string };
+  save?: { url: string; name: string; label: string };
   upload?: { size: number; progress?: Progress };
   onCopied?: () => void;
   onCopyChoice?: () => void;
 }) {
   const [copied, setCopied] = useState(false);
-  const [copiedPicture, setCopiedPicture] = useState(false);
   const [copies, setCopies] = useState(false);
+  const [choosing, setChoosing] = useState(false);
   useEffect(() => {
     canCopyPictures().then(setCopies);
   }, []);
+  const saveLink = useRef<HTMLAnchorElement>(null);
   if (!text && !save && !upload) return null;
+  // A picture copies like words do, where the browser allows it: only over localhost or https, never plain LAN http.
+  const copiesPicture = !!picture && copies;
+  const copyWords = () => {
+    if (!text || !copyText(text)) return;
+    onCopied?.();
+    setCopied(true);
+    setTimeout(() => setCopied(false), 1500);
+  };
   return (
-    <div className="flex shrink-0 gap-1">
-      {/* A picture copies like words do, where the browser allows it: only over localhost or https, never plain LAN http. */}
-      {picture && copies && (
-        <button
-          onClick={() => {
-            // The fetch and re-encode stay inside the click: a browser only accepts a copy the person just asked for.
-            copyPicture(picture).then((ok) => {
-              if (!ok) return;
-              onCopied?.();
-              setCopiedPicture(true);
-              setTimeout(() => setCopiedPicture(false), 1500);
-            });
-          }}
-          aria-label={copiedPicture ? "Copied" : "Copy picture"}
-          title={copiedPicture ? "Copied" : "Copy picture"}
-          className={QUICK_ACTION}
-        >
-          {copiedPicture ? <TickIcon /> : <CopyIcon />}
+    <div className="flex shrink-0">
+      {save && <a ref={saveLink} href={save.url} download={save.name} className="hidden" tabIndex={-1} aria-hidden />}
+      {/* As on the phones, one button beside the bubble: save for what came with it (with a quick choice when it can be
+          copied too), else copy for words. */}
+      {save && (text || copiesPicture) ? (
+        <button onClick={() => setChoosing(true)} aria-label="Save or copy" title="Save or copy" className={QUICK_ACTION}>
+          <SaveIcon size={17} />
         </button>
-      )}
-      {text && (
+      ) : save ? (
+        <button onClick={() => saveLink.current?.click()} aria-label={save.label} title={save.label} className={QUICK_ACTION}>
+          <SaveIcon size={17} />
+        </button>
+      ) : text ? (
         <button
-          onClick={() => {
-            if (onCopyChoice) return onCopyChoice();
-            if (!copyText(text)) return;
-            onCopied?.();
-            setCopied(true);
-            setTimeout(() => setCopied(false), 1500);
-          }}
-          aria-label={copied ? "Copied" : "Copy message"}
+          onClick={() => (onCopyChoice ? onCopyChoice() : copyWords())}
+          aria-label={copied ? "Copied" : onCopyChoice ? "Copy or save" : "Copy message"}
           title={copied ? "Copied" : "Copy"}
           className={QUICK_ACTION}
         >
-          {copied ? <TickIcon /> : <CopyIcon />}
+          {copied ? <TickIcon /> : <CopyIcon size={17} />}
         </button>
-      )}
-      {save && (
-        <a
-          href={save.url}
-          download={save.name}
-          aria-label={`Save ${save.name}`}
-          title="Save"
-          className={QUICK_ACTION}
-        >
-          <SaveIcon />
-        </a>
+      ) : null}
+      {choosing && save && (
+        <BottomSheet label="Save or copy" onClose={() => setChoosing(false)}>
+          <button
+            onClick={() => {
+              setChoosing(false);
+              saveLink.current?.click();
+            }}
+            className={SHEET_ROW}
+          >
+            <SaveIcon size={22} />
+            <span className="m3 ml-4 text-[15px]">{save.label}</span>
+          </button>
+          {copiesPicture && (
+            <button
+              onClick={() => {
+                setChoosing(false);
+                // The fetch and re-encode stay inside the click: a browser only accepts a copy the person just asked for.
+                void copyPicture(picture!).then((ok) => ok && onCopied?.());
+              }}
+              className={SHEET_ROW}
+            >
+              <CopyIcon size={22} />
+              <span className="m3 ml-4 text-[15px]">Copy picture</span>
+            </button>
+          )}
+          {text && (
+            <button
+              onClick={() => {
+                setChoosing(false);
+                copyWords();
+              }}
+              className={SHEET_ROW}
+            >
+              <CopyIcon size={22} />
+              <span className="m3 ml-4 text-[15px]">Copy text</span>
+            </button>
+          )}
+        </BottomSheet>
       )}
       {upload && <UploadRing {...upload} />}
     </div>
   );
 }
+
+/** A row in the phones' sheets: an icon and words, 15, padded 24 by 14. */
+const SHEET_ROW = "flex w-full items-center px-6 py-3.5 text-left text-foreground transition-colors hover:bg-hover";
 
 /** How much of an upload the host has, as a ring with the percentage inside. */
 function UploadRing({ size, progress, label = "Uploading" }: { size: number; progress?: Progress; label?: string }) {
@@ -799,33 +875,38 @@ function Meta({
 }) {
   // Faded on theirs; full on your own solid bubble, where anything fainter drops under 4.5:1. Blue ticks are never faded.
   const faded = own && !bare ? "" : "opacity-60";
+  // As the phones' BubbleMeta: pinned, then one stamp ("21 days left · Edited 5:20 PM"), then the ticks, 3 apart; 11
+  // on a 24 line. Their ticks are 15 wide.
+  const ticks = (d: string, box: string) => (
+    <svg width={15} height={(15 * Number(box.split(" ")[3])) / Number(box.split(" ")[2])} viewBox={box} aria-hidden>
+      <path d={d} fill="none" stroke="currentColor" strokeWidth={1.6} strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
   return (
-    <span className="inline-flex items-center gap-1 text-[11px] leading-4">
+    <span className="m3 inline-flex h-6 items-center whitespace-nowrap text-[11px]">
       {pinned && (
-        <span aria-label="Pinned" title="Pinned" className={faded}>
+        <span aria-label="Pinned" title="Pinned" className={`mr-[3px] ${faded}`}>
           <PinIcon size={12} />
         </span>
       )}
-      {left && <span className={faded}>{left} ·</span>}
-      {edited && <span className={faded}>Edited</span>}
-      <time className={faded}>{formatTime(at)}</time>
+      <time className={faded}>
+        {left && `${left} · `}
+        {edited && "Edited "}
+        {formatTime(at)}
+      </time>
       {own &&
         (status === "uploading" ? (
-          <span aria-label="Sending" className={faded}>
-            <ClockIcon />
+          <span aria-label="Sending" className={`ml-[3px] ${faded}`}>
+            <ClockIcon size={15} />
           </span>
-        ) : status === "failed" ? (
-          <span aria-label="Didn't finish sending" className={bare ? "text-danger" : ""}>
-            <AlertIcon />
-          </span>
-        ) : receipt === "read" ? (
+        ) : status === "failed" ? null : receipt === "read" ? (
           // On your own solid bubble #53bdeb would vanish in light: the pale sky there, as on the phones.
-          <span aria-label="Read" className={bare ? "text-[#53bdeb]" : "text-[#b5eaff] dark:text-[#53bdeb]"}>
-            <DoubleTickIcon />
+          <span aria-label="Read" className={`ml-[3px] ${bare ? "text-[#53bdeb]" : "text-[#b5eaff] dark:text-[#53bdeb]"}`}>
+            {ticks("m1.5 5.5 3.5 3.5 7-7.5M7.8 8.2l.8.8 7-7.5", "0 0 18 11")}
           </span>
         ) : receipt ? (
-          <span aria-label={receipt === "delivered" ? "Delivered" : "Sent"} className={faded}>
-            {receipt === "delivered" ? <DoubleTickIcon /> : <TickIcon />}
+          <span aria-label={receipt === "delivered" ? "Delivered" : "Sent"} className={`ml-[3px] ${faded}`}>
+            {receipt === "delivered" ? ticks("m1.5 5.5 3.5 3.5 7-7.5M7.8 8.2l.8.8 7-7.5", "0 0 18 11") : ticks("m1.5 5.5 3.5 3.5 7-7.5", "0 0 16 11")}
           </span>
         ) : null)}
     </span>
