@@ -1078,8 +1078,9 @@ function HostNotifications() {
   }, [bridge]);
   if (!bridge || !state) return null;
   const change = (next: Partial<Omit<NotificationSettings, "about">> & { about?: Partial<NotifyAbout> }) => void bridge.set(next).then(setState);
-  const card = "mt-2 rounded-[22px] bg-bar px-4 pb-3 pt-1";
-  const label = "mb-1 ml-2 mt-6 text-[12px] font-semibold uppercase tracking-wide text-muted";
+  // The phones' PageSection: small capitals over a card of SwitchRows.
+  const card = "overflow-hidden sq-22 bg-bar py-1.5";
+  const label = "mb-1 ml-2 mt-4 text-[12px] font-semibold uppercase tracking-[0.8px] text-muted";
   return (
     <section aria-labelledby="notify-title" className="px-4 py-4">
       <h3 id="notify-title" className="sr-only">
@@ -1120,9 +1121,9 @@ function HostNotifications() {
 
       <h4 className={label}>Banners</h4>
       <div className={card}>
-        <SwitchRow label="Notifications" hint="Banner and sound for new messages" checked={state.notifications} onChange={(on) => change({ notifications: on })} />
-        <SwitchRow
-          label="Show message text"
+        <CardSwitchRow title="Notifications" hint="Banner and sound for new messages" checked={state.notifications} onChange={(on) => change({ notifications: on })} />
+        <CardSwitchRow
+          title="Show message text"
           hint={state.previews ? "Banners show what was written" : "Banners say only who wrote"}
           checked={state.previews && state.notifications}
           disabled={!state.notifications}
@@ -1130,19 +1131,21 @@ function HostNotifications() {
         />
       </div>
 
-      {/* Banners only: the Notifications tab keeps everything whatever these say. */}
-      <h4 className={label}>Notify me about</h4>
-      <div className={card}>
-        {NOTIFY_ABOUT.map(({ key, label, hint }) => (
-          <SwitchRow
-            key={key}
-            label={label}
-            hint={hint}
-            checked={state.about[key] && state.notifications}
-            disabled={!state.notifications}
-            onChange={(on) => change({ about: { [key]: on } })}
-          />
-        ))}
+      {/* Banners only: the Notifications tab keeps everything whatever these say. Off, they stay in view, dimmed. */}
+      <div className={state.notifications ? "" : "opacity-50"}>
+        <h4 className={label}>Notify me about</h4>
+        <div className={card}>
+          {NOTIFY_ABOUT.map(({ key, label, hint }) => (
+            <CardSwitchRow
+              key={key}
+              title={label}
+              hint={hint}
+              checked={state.about[key] && state.notifications}
+              disabled={!state.notifications}
+              onChange={(on) => change({ about: { [key]: on } })}
+            />
+          ))}
+        </div>
       </div>
     </section>
   );

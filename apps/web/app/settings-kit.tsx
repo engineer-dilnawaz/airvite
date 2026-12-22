@@ -62,15 +62,21 @@ export function SwitchCard({ icon, tint, title, hint, checked, onChange }: { ico
   );
 }
 
-/** The phones' SwitchRow, as a row in a card: its name and a few words, the switch at the end. */
-export function CardSwitchRow({ title, hint, checked, onChange }: { title: string; hint?: string; checked: boolean; onChange: (on: boolean) => void }) {
+/** The phones' SwitchRow, as a row in a card: its name and a few words, the switch at the end. Disabled, its name goes muted. */
+export function CardSwitchRow({ title, hint, checked, disabled, onChange }: { title: string; hint?: string; checked: boolean; disabled?: boolean; onChange: (on: boolean) => void }) {
   return (
-    <button role="switch" aria-checked={checked} onClick={() => onChange(!checked)} className="flex w-full items-center px-5 py-3 text-left transition-colors hover:bg-hover">
+    <button
+      role="switch"
+      aria-checked={checked}
+      disabled={disabled}
+      onClick={() => onChange(!checked)}
+      className="flex w-full items-center px-5 py-3 text-left transition-colors enabled:hover:bg-hover"
+    >
       <span className="min-w-0 flex-1">
-        <span className="block text-[16px]">{title}</span>
+        <span className={`block text-[16px] ${disabled ? "text-muted" : ""}`}>{title}</span>
         {hint && <span className="block text-[13px] text-muted">{hint}</span>}
       </span>
-      <span className="ml-4">
+      <span className={`ml-4 ${disabled ? "opacity-40" : ""}`}>
         <Toggle checked={checked} />
       </span>
     </button>
