@@ -9,6 +9,7 @@ import { groupAlbums, tileKind } from "./albums";
 import { ChatAvatar, type ChatKind } from "./chat-list";
 import { canOpenFile } from "./file-viewer";
 import { PickedTray } from "./picked-tray";
+import { MiniPlayer, useNowPlaying } from "./voice";
 import { CopyOfferCard, type CopyOffer } from "./copy-offer";
 import { MentionSuggestions, Mentions, composerMentions, mentionMatches, type MentionsHere } from "./mentions";
 import { mentionTyped, type Mentionable } from "@landrop/protocol/mentions";
@@ -394,6 +395,7 @@ export function ChatView({
    */
   const [bottom, setBottom] = useState({ chatId: chat.id, at: true, seenUpTo: Infinity });
   const atBottom = bottom.chatId !== chat.id || bottom.at;
+  const nowPlaying = useNowPlaying();
   const newBelow = atBottom ? 0 : messages.filter((m) => m.createdAt > bottom.seenUpTo && m.senderId !== selfId).length;
   const latest = useRef({ chatId: chat.id, newestAt: Infinity });
   /** The day of the topmost message, floating at the top while scrolling and a moment after. */
@@ -942,11 +944,16 @@ export function ChatView({
             </button>
           </span>
         </Reveal>
-        {/* Bottom right, over the messages, as on the phones: the way back to the newest, with how many came from them
-            since. It sits just over the message box, under the paste pill. */}
-        <Reveal show={!atBottom} kind="pop" className="pointer-events-none absolute right-3 z-20" style={{ bottom: 4 + Math.max(0, footerH - pasteH) }}>
-          <ToNewest count={newBelow} onClick={toNewest} />
-        </Reveal>
+        {/* Bottom right, over the messages, as on the phones: the playing audio once it's out of sight, then the way back
+            to the newest, with how many came from them since. They sit just over the message box, under the paste pill. */}
+        <div className="pointer-events-none absolute right-3 z-20 flex flex-col items-end" style={{ bottom: 4 + Math.max(0, footerH - pasteH) }}>
+          <Reveal show={!!nowPlaying && !nowPlaying.inView} kind="pop" from={0.9} className="pb-2.5">
+            {nowPlaying && <MiniPlayer playing={nowPlaying} />}
+          </Reveal>
+          <Reveal show={!atBottom} kind="pop">
+            <ToNewest count={newBelow} onClick={toNewest} />
+          </Reveal>
+        </div>
         {/* Floating over the messages, as on the phones: they scroll on behind it, under a soft fade so what passes behind
             reads as behind, and it measures itself so the newest one still clears it. Only what's on it takes clicks. */}
         <div ref={footerRef} className="composer-fade pointer-events-none absolute inset-x-0 bottom-0 z-10 flex flex-col">

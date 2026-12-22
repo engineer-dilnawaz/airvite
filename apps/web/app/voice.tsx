@@ -1,13 +1,33 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
-import { PauseIcon, PlayIcon } from "./ui";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { CloseIcon, PauseIcon, PlayIcon } from "./ui";
 
 export function formatClock(seconds: number): string {
   const s = Math.max(0, Math.floor(seconds));
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 }
 
+
+/**
+ * The chat's one player, as on the phones: starting an audio pauses whichever was playing. What's playing (or paused
+ * mid-way) stays "current" until it ends, is stopped from the small player, or its bubble leaves the page.
+ */
+export type NowPlaying = { id: string; audio: HTMLAudioElement; playing: boolean; progress: number; inView: boolean };
+let now: NowPlaying | undefined;
+const listeners = new Set<() => void>();
+function setNow(next: NowPlaying | undefined) {
+  now = next;
+  listeners.forEach((l) => l());
+}
+function update(id: string, change: Partial<NowPlaying>) {
+  if (now?.id === id) setNow({ ...now, ...change });
+}
+const subscribe = (l: () => void) => {
+  listeners.add(l);
+  return () => void listeners.delete(l);
+};
+export const useNowPlaying = () => useSyncExternalStore(subscribe, () => now, () => undefined);
 
 const BARS = 36;
 /** Bigger audio files aren't fetched a second time just to draw them; they get a stand-in shape. */
@@ -93,19 +113,39 @@ export function VoicePlayer({
 
   const progress = duration ? Math.min(1, time / duration) : 0;
   const playhead = Math.floor(progress * BARS);
+  const row = useRef<HTMLDivElement>(null);
+  useEffect(() => update(id, { progress }), [id, progress]);
+  // Scrolled out of sight while it's the one playing: the small player floats over the messages.
+  useEffect(() => {
+    const observer = new IntersectionObserver(([entry]) => update(id, { inView: entry.isIntersecting }));
+    observer.observe(row.current!);
+    return () => {
+      observer.disconnect();
+      // Its bubble gone (another chat, deleted): it stops with it.
+      if (now?.id === id) setNow(undefined);
+    };
+  }, [id]);
   return (
-    <div className="flex w-64 max-w-full items-center gap-3 py-1 md:w-72">
+    <div ref={row} className="flex w-64 max-w-full items-center gap-3 py-1 md:w-72">
       <audio
         ref={audio}
         src={src}
         preload="metadata"
         onLoadedMetadata={(e) => readDuration(e.currentTarget)}
         onTimeUpdate={(e) => duration && setTime(e.currentTarget.currentTime)}
-        onPlay={() => setPlaying(true)}
-        onPause={() => setPlaying(false)}
+        onPlay={(e) => {
+          setPlaying(true);
+          if (now && now.id !== id) now.audio.pause();
+          setNow({ id, audio: e.currentTarget, playing: true, progress, inView: now?.id === id ? now.inView : true });
+        }}
+        onPause={() => {
+          setPlaying(false);
+          update(id, { playing: false });
+        }}
         onEnded={() => {
           setPlaying(false);
           setTime(0);
+          if (now?.id === id) setNow(undefined);
         }}
         onError={onError}
       />
@@ -149,5 +189,42 @@ export function VoicePlayer({
         <span className={`text-[12px] tabular-nums ${own ? "" : "opacity-65"}`}>{formatClock(playing || time ? time : (duration ?? 0))}</span>
       </div>
     </div>
+  );
+}
+
+/**
+ * The playing audio, floating small over the messages once its bubble is out of sight, as on the phones: pause or play
+ * (a ring shows how far it's got), and close to stop.
+ */
+export function MiniPlayer({ playing: p }: { playing: NowPlaying }) {
+  const length = 2 * Math.PI * 16;
+  return (
+    <span className="pill pointer-events-auto flex items-center bg-panel p-1">
+      <button
+        onClick={() => (p.audio.paused ? void p.audio.play() : p.audio.pause())}
+        aria-label={p.playing ? "Pause" : "Play"}
+        title={p.playing ? "Pause" : "Play"}
+        className="relative flex size-9 items-center justify-center rounded-full text-accent-fill"
+      >
+        <svg aria-hidden width={32} height={32} viewBox="0 0 32 32" overflow="visible" className="absolute left-0.5 top-0.5 -rotate-90">
+          <circle cx={16} cy={16} r={16} fill="none" stroke="currentColor" strokeOpacity={0.2} strokeWidth={2.5} />
+          {p.progress > 0 && (
+            <circle cx={16} cy={16} r={16} fill="none" stroke="currentColor" strokeWidth={2.5} strokeLinecap="round" strokeDasharray={`${p.progress * length} ${length}`} />
+          )}
+        </svg>
+        {p.playing ? <PauseIcon size={15} /> : <PlayIcon size={15} />}
+      </button>
+      <button
+        onClick={() => {
+          p.audio.pause();
+          setNow(undefined);
+        }}
+        aria-label="Stop"
+        title="Stop"
+        className="flex size-9 items-center justify-center rounded-full text-muted"
+      >
+        <CloseIcon size={18} />
+      </button>
+    </span>
   );
 }
