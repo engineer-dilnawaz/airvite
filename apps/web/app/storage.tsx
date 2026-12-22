@@ -15,7 +15,9 @@ import {
 } from "@landrop/protocol";
 import { TOAST_AFTER_RELOAD_KEY, clearBrowserContent } from "./fresh-start";
 import { CARD, ChoiceRow, Divider, GroupLabel, TRACK, TileIcon } from "./settings-kit";
-import { BackIcon, ChatsIcon, ChevronIcon, ClipboardIcon, FILLED_BUTTON, FileIcon, ICON_BUTTON, ImageIcon, RestartIcon, SHEET_ITEM, Sheet, Spinner, StorageIcon, TEXT_BUTTON, TrashIcon, UserIcon, WifiIcon, formatBytes } from "./ui";
+import { BackIcon, ChatsIcon, ChevronIcon, ClipboardIcon, FILLED_BUTTON, FileIcon, ICON_BUTTON, ImageIcon, PlayIcon, RestartIcon, SHEET_ITEM, Sheet, Spinner, StorageIcon, TEXT_BUTTON, TickIcon, TrashIcon, UserIcon, WifiIcon, formatBytes, formatDay } from "./ui";
+import { extColour } from "./chat-files";
+import { Img, isHeic } from "./heic";
 
 type Api = <T>(path: string, method: string, body?: unknown) => Promise<T>;
 
@@ -53,13 +55,15 @@ export function StoragePage(props: {
   chatTitle: (chatId: string) => string;
   /** A chat's picture, as its row in the chat list shows it, at the phones' 44. */
   chatAvatar: (chatId: string) => ReactNode;
+  /** A stored photo's or video's picture, for a chat's files. */
+  preview: (messageId: string) => string;
   onOpenClipboard: () => void;
   onNotice: (text: string, done?: boolean) => void;
 }) {
   return props.isHost ? <HostStorage {...props} /> : <BrowserStorage serverBase={props.serverBase} onNotice={props.onNotice} />;
 }
 
-function HostStorage({ api, scanned, chatTitle, chatAvatar, onOpenClipboard, onNotice }: Parameters<typeof StoragePage>[0]) {
+function HostStorage({ api, scanned, chatTitle, chatAvatar, preview, onOpenClipboard, onNotice }: Parameters<typeof StoragePage>[0]) {
   const bridge = typeof window === "undefined" ? undefined : window.landrop?.storage;
   const [report, setReport] = useState<StorageReport>();
   const [local, setLocal] = useState<{ clipboard: number; cache: number }>();
@@ -88,7 +92,7 @@ function HostStorage({ api, scanned, chatTitle, chatAvatar, onOpenClipboard, onN
   const removeOlder = (days: StorageAge) => api<StorageRemoved>(routes.storageRemove, "POST", { olderThanDays: days }).then(removed);
 
   if (openChat) {
-    return <ChatFiles chatId={openChat} title={chatTitle(openChat)} api={api} onBack={() => setOpenChat(undefined)} onRemoved={removed} onNotice={onNotice} />;
+    return <ChatFiles chatId={openChat} title={chatTitle(openChat)} api={api} preview={preview} onBack={() => setOpenChat(undefined)} onRemoved={removed} onNotice={onNotice} />;
   }
   if (!report) {
     return (
@@ -425,6 +429,7 @@ function ChatFiles({
   chatId,
   title,
   api,
+  preview,
   onBack,
   onRemoved,
   onNotice,
@@ -432,6 +437,7 @@ function ChatFiles({
   chatId: string;
   title: string;
   api: Api;
+  preview: (messageId: string) => string;
   onBack: () => void;
   onRemoved: (freed: StorageRemoved) => void;
   onNotice: (text: string) => void;
@@ -472,20 +478,58 @@ function ChatFiles({
       ) : files.length === 0 ? (
         <p className="px-5 py-6 text-[14px] text-muted">No files are stored for this chat.</p>
       ) : (
-        <ul>
-          {files.map((f) => (
-            <li key={f.messageId}>
-              <label className="flex cursor-pointer items-center gap-4 px-5 py-2.5 hover:bg-hover">
-                <input type="checkbox" checked={picked.has(f.messageId)} onChange={() => toggle(f.messageId)} className="size-5 shrink-0 accent-(--color-accent)" />
-                <span className="min-w-0 flex-1">
-                  <span className="block truncate text-[15px]">{f.name}</span>
-                  <span className="block text-[13px] text-muted">{new Date(f.createdAt).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" })}</span>
-                </span>
-                <span className="shrink-0 text-[14px] tabular-nums text-muted">{formatBytes(f.size)}</span>
-              </label>
-            </li>
-          ))}
-        </ul>
+        <>
+          {/* Photos and videos as pictures, three across, as on the phone, so you can see what you're removing; a tick on the picked ones. */}
+          <ul className="grid grid-cols-3 gap-1 px-3 py-0.5">
+            {files.filter(isMedia).map((f) => {
+              const on = picked.has(f.messageId);
+              return (
+                <li key={f.messageId}>
+                  <button role="checkbox" aria-checked={on} aria-label={f.name} onClick={() => toggle(f.messageId)} className="relative block aspect-square w-full overflow-hidden bg-field sq-12">
+                    {f.mimeType.startsWith("image/") ? (
+                      <Img heic={isHeic(f.mimeType, f.name)} src={preview(f.messageId)} alt="" loading="lazy" draggable={false} className="size-full object-cover" />
+                    ) : (
+                      <>
+                        {/* "#t=0.1" makes iOS Safari show a frame instead of a blank box. */}
+                        <video src={`${preview(f.messageId)}#t=0.1`} muted playsInline preload="metadata" className="pointer-events-none size-full object-cover" />
+                        <span className="absolute inset-0 flex items-center justify-center text-white">
+                          <PlayIcon size={28} />
+                        </span>
+                      </>
+                    )}
+                    {on && <span className="absolute inset-0 bg-black/35" />}
+                    <span className={`absolute right-1.5 top-1.5 flex size-6 items-center justify-center pill text-white ${on ? "bg-accent-fill" : "bg-black/30"}`}>{on && <TickIcon />}</span>
+                    <span className="absolute bottom-1.5 left-1.5 pill bg-black/50 px-[7px] py-0.5 text-[11px] text-white">{formatBytes(f.size)}</span>
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+          {/* Other files as rows: their type in its colour, name, day and size. */}
+          <ul>
+            {files
+              .filter((f) => !isMedia(f))
+              .map((f) => {
+                const ext = (f.name.includes(".") ? f.name.slice(f.name.lastIndexOf(".") + 1) : "").toUpperCase().slice(0, 4) || "FILE";
+                return (
+                  <li key={f.messageId}>
+                    <label className="flex cursor-pointer items-center gap-3 px-5 py-2 hover:bg-hover">
+                      <span className="flex size-10 shrink-0 items-center justify-center text-[10px] font-bold text-white sq-10" style={{ background: extColour(ext) }}>
+                        {ext}
+                      </span>
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-[15px]">{f.name}</span>
+                        <span className="block text-[13px] text-muted">
+                          {formatDay(f.createdAt)} · {formatBytes(f.size)}
+                        </span>
+                      </span>
+                      <input type="checkbox" checked={picked.has(f.messageId)} onChange={() => toggle(f.messageId)} className="size-5 shrink-0 accent-(--color-accent)" />
+                    </label>
+                  </li>
+                );
+              })}
+          </ul>
+        </>
       )}
       {chosen.length > 0 && (
         <div className="sticky bottom-0 flex justify-end bg-panel px-5 py-3 md:bg-bar">
@@ -513,6 +557,8 @@ function ChatFiles({
     </div>
   );
 }
+
+const isMedia = (f: StorageFile) => f.mimeType.startsWith("image/") || f.mimeType.startsWith("video/");
 
 /** "12 photos and 3 videos", "a photo, 2 videos and 4 files". */
 export function describeFiles(files: Pick<StorageFile, "mimeType">[]): string {

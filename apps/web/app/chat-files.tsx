@@ -42,7 +42,7 @@ const EXT_COLOURS: [RegExp, string][] = [
   [/^(XLS|XLSX|CSV)$/, "#29A383"],
 ];
 /** The phones' extColour: a file's tile, coloured by its kind. */
-const extColour = (ext: string) => EXT_COLOURS.find(([kind]) => kind.test(ext))?.[1] ?? "#64748B";
+export const extColour = (ext: string) => EXT_COLOURS.find(([kind]) => kind.test(ext))?.[1] ?? "#64748B";
 
 /** What a chat's info shows of who it's with: the chat's own fields. */
 export type ChatInfoChat = Pick<OpenChat, "id" | "title" | "kind" | "icon" | "online" | "offline" | "connecting" | "subtitle">;

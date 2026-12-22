@@ -2904,6 +2904,7 @@ function LanDropPage() {
                   const chat = chats.find((c) => c.id === id);
                   return chat ? <ChatAvatar chat={{ ...chat, online: false, offline: false }} size="row" /> : <ChatAvatar chat={{ id, title: storageChatTitle(id), kind: "private", online: false }} size="row" />;
                 },
+                preview: (id) => urls(id).preview,
                 onOpenClipboard: () => goTo("clipboard"),
                 onNotice: (notice, done) => dispatch({ type: "notice", notice, done }),
               }}
