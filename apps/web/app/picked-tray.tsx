@@ -2,6 +2,7 @@
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+import { AttachSheet } from "./attach-sheet";
 import { MediaViewer, type MediaItem } from "./media-viewer";
 import { MAX_ATTACHMENT_BYTES } from "@landrop/protocol";
 import { extension, typeColour } from "./bubble";
@@ -305,7 +306,7 @@ function PickedGrid({
   const [viewing, setViewing] = useState<number>();
   const selecting = picked !== undefined;
   const chosen = picked ?? new Set<number>();
-  const inputRef = useRef<HTMLInputElement>(null);
+  const [adding, setAdding] = useState(false);
   const toggle = (i: number) => setPicked((p) => (p?.has(i) ? new Set([...p].filter((x) => x !== i)) : new Set([...(p ?? []), i])));
   // Nothing left: nothing to show.
   useEffect(() => {
@@ -313,14 +314,15 @@ function PickedGrid({
   }, [files.length, onClose]);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Escape" || viewing !== undefined) return;
+      // The Attach sheet over it, or a viewer, takes its own Escape first.
+      if (e.key !== "Escape" || viewing !== undefined || adding) return;
       e.stopPropagation();
       if (selecting) setPicked(undefined);
       else onClose();
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [selecting, viewing, onClose]);
+  }, [selecting, viewing, adding, onClose]);
   const swipe = useSwipeToChoose(way && !selecting && viewing === undefined ? way.choose : undefined);
   const hold = useRef<ReturnType<typeof setTimeout>>(undefined);
   const held = useRef(false);
@@ -328,17 +330,6 @@ function PickedGrid({
   return createPortal(
     <div role="dialog" aria-modal="true" aria-label="Attached" className="fixed inset-0 z-50" {...swipe}>
       <div className="wallpaper flex size-full flex-col">
-      <input
-        ref={inputRef}
-        type="file"
-        multiple
-        accept="image/*,video/*"
-        className="hidden"
-        onChange={(e) => {
-          onAdd([...(e.target.files ?? [])]);
-          e.target.value = "";
-        }}
-      />
       {/* Selecting swaps the header and the button under a quick fade; nothing else moves. */}
       <header key={String(selecting)} className={`${fade} flex h-16 shrink-0 items-center bg-panel pt-[env(safe-area-inset-top)] box-content ${selecting ? "pl-4 pr-2" : "pl-1 pr-2"}`}>
         {selecting ? (
@@ -454,9 +445,11 @@ function PickedGrid({
             }}
           />
         ) : (
-          <GridButton icon={<PlusIcon size={20} />} label="Add more" onClick={() => inputRef.current?.click()} />
+          <GridButton icon={<PlusIcon size={20} />} label="Add more" onClick={() => setAdding(true)} />
         )}
       </div>
+      {/* Add more offers what the + does: photos and videos, files, and the camera where there is one. */}
+      <AttachSheet open={adding} onClose={() => setAdding(false)} onFiles={onAdd} />
       {viewing !== undefined && files[viewing] && <PickedViewer files={files} start={viewing} onRemove={(i) => onRemove(new Set([i]))} onClose={() => setViewing(undefined)} />}
       </div>
     </div>,
