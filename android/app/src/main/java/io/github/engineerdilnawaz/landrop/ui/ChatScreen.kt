@@ -1304,12 +1304,13 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
                             // Each file's card goes to everyone once it's copied in; the bytes stay here until someone asks.
                             // The words are timed just after the files, as in a chat, so they show as their caption.
                             val at = System.currentTimeMillis()
-                            node.paired.sendFiles(chatId, tray.map { Paired.Pick(it.uri, it.name, it.size, it.mime, it.ratio, it.seconds, streams && (streamTray || it.tooBigToCopy)) }, "", at = at)
-                            if (draft.isNotBlank()) node.lounge.say(draft.trim(), replyTo?.id, at + tray.size)
+                            // The quote goes on the first file, as in a chat, so the words still show as their caption.
+                            node.paired.sendFiles(chatId, tray.map { Paired.Pick(it.uri, it.name, it.size, it.mime, it.ratio, it.seconds, streams && (streamTray || it.tooBigToCopy)) }, "", replyToId = replyTo?.id, at = at)
+                            if (draft.isNotBlank()) node.lounge.say(draft.trim(), null, at + tray.size)
                             tray = emptyList()
                         }
                         else if (tray.isNotEmpty()) {
-                            node.paired.sendFiles(chatId, tray.map { Paired.Pick(it.uri, it.name, it.size, it.mime, it.ratio, it.seconds, streams && (streamTray || it.tooBigToCopy)) }, draft.trim())
+                            node.paired.sendFiles(chatId, tray.map { Paired.Pick(it.uri, it.name, it.size, it.mime, it.ratio, it.seconds, streams && (streamTray || it.tooBigToCopy)) }, draft.trim(), replyToId = replyTo?.id)
                             tray = emptyList()
                         }
                         else if (lounge) node.lounge.say(draft.trim(), replyTo?.id)

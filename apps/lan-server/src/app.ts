@@ -1532,7 +1532,7 @@ export async function buildApp({
     if (isPairedChat(body.chatId)) {
       const { session, chat } = windowSession(request);
       const message =
-        "text" in body ? chat.sendText(session.device, body.chatId, body.text, body.replyToId) : chat.createAttachment(session.device, body.chatId, body.attachment);
+        "text" in body ? chat.sendText(session.device, body.chatId, body.text, body.replyToId) : chat.createAttachment(session.device, body.chatId, body.attachment, body.replyToId);
       return reply.code(201).send(message);
     }
     const { device, tab } = authenticate(request);

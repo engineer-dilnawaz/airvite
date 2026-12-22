@@ -886,6 +886,21 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
       .send(createReadStream(filePath(id), { start: from * STREAM_PIECE, end }).pipe(sealPieces(keyFor(device), streamLabel(id), a.size, from, to)));
   });
 
+  /** The quote for a message replying to `replyToId`, which must be in the same chat. */
+  function quote(chatId: string, replyToId: string | undefined): Pick<Message, "replyTo"> {
+    if (!replyToId) return {};
+    const original = contacts.message(replyToId);
+    if (original?.chatId !== chatId) throw new HttpError(400, "The message you replied to no longer exists");
+    return {
+      replyTo: {
+        id: original.id,
+        senderId: original.senderId,
+        senderName: original.senderName,
+        preview: (original.text ?? `📄 ${original.attachment?.name ?? "Attachment"}`).slice(0, 120),
+      },
+    };
+  }
+
   /**
    * One of this laptop's own files streamed: it's here (ready, kept in its paired chats' files), and everyone in the
    * chat is told its name, size, preview and shape, nothing copied, and reads it from here (routes.peerStream). Its
@@ -1041,6 +1056,7 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
       window: { id: string; name: string },
       chatId: string,
       attachment: { name: string; size: number; mimeType: string; live: boolean; folder?: unknown; thumb?: string; ratio?: number; seconds?: number },
+      replyToId?: string,
     ): Message {
       audience(chatId);
       if (attachment.folder) throw new HttpError(400, "Paired devices get files themselves: folders can't be sent to them yet");
@@ -1052,6 +1068,7 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
         senderId: "self",
         senderName: window.name,
         createdAt: now(),
+        ...quote(chatId, replyToId),
         attachment: {
           name: attachment.name,
           size: attachment.size,
@@ -1091,10 +1108,12 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
       const ready: Message = { ...message, attachment: { ...message.attachment, status: "ready", sha256 } };
       updated(ready);
       const { name, size, mimeType, thumb } = ready.attachment!;
+      const wireReply = ready.replyTo && { ...ready.replyTo, senderId: ready.replyTo.senderId === "self" ? self.id : ready.replyTo.senderId };
       const event = outgoing(ready.chatId, {
         id,
         createdAt: ready.createdAt,
         attachment: { name, size, mimeType, sha256, ...(thumb && { thumb }) },
+        ...(wireReply && { replyTo: wireReply }),
         vouch: vouch(ownKey, { id, createdAt: ready.createdAt, sha256 }),
       });
       for (const device of audience(ready.chatId)) tell(device.id, event);
@@ -1191,8 +1210,6 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
 
     sendText(window: { id: string; name: string }, chatId: string, text: string, replyToId?: string): Message {
       const devices = audience(chatId);
-      const original = replyToId ? contacts.message(replyToId) : undefined;
-      if (replyToId && original?.chatId !== chatId) throw new HttpError(400, "The message you replied to no longer exists");
       const message: Message = {
         id: randomUUID(),
         chatId,
@@ -1200,14 +1217,7 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
         senderName: window.name,
         createdAt: now(),
         text,
-        ...(original && {
-          replyTo: {
-            id: original.id,
-            senderId: original.senderId,
-            senderName: original.senderName,
-            preview: (original.text ?? `📄 ${original.attachment?.name ?? "Attachment"}`).slice(0, 120),
-          },
-        }),
+        ...quote(chatId, replyToId),
       };
       contacts.addMessage(message, ctx.networkId);
       ctx.tellWindow((w) => ({ type: "message:created", message: shown(message, w.device) }));
