@@ -3,6 +3,7 @@ package io.github.engineerdilnawaz.landrop.ui
 import io.github.engineerdilnawaz.landrop.core.COPY_UP_TO_SETTING
 import io.github.engineerdilnawaz.landrop.core.SEND_WAY_SETTING
 import io.github.engineerdilnawaz.landrop.core.DEFAULT_COPY_UP_TO_MB
+import io.github.engineerdilnawaz.landrop.core.copied
 import io.github.engineerdilnawaz.landrop.core.copyText
 import androidx.compose.foundation.content.contentReceiver
 import androidx.compose.foundation.content.hasMediaType
@@ -465,6 +466,12 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
     }
     LaunchedEffect(draft, draftLoaded) { delay(600); keepDraft(draft) }
     val keepNow by rememberUpdatedState({ keepDraft(draft) })
+    // The offered copy as the Copied history noted it (just after it was copied): what it says, or its picture.
+    val offerNoted = query(node, null as io.github.engineerdilnawaz.landrop.core.Copied?, offer, offerAt) {
+        node.store.copied().firstOrNull()?.takeIf { offer != null && it.at >= offerAt && (it.image != null) == (offer != "text") }
+    }
+    /** A copied picture open full screen from the offer above the message box. */
+    var copyViewing by remember { mutableStateOf<MediaItem?>(null) }
     DisposableEffect(chatId) { onDispose { keepNow() } }
     fun pasteOffer() {
         val clip = system?.primaryClip ?: return
@@ -1230,7 +1237,7 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
                 // A screenshot just taken or something just copied: sent in a tap, for what's on another app's screen
                 // right now. While typing, a copy is offered to paste into the message instead (over the message box).
                 if (editing == null && tray.isEmpty() && !composerFocused) SendOffer(
-                    copied = offer?.let { Copied(it, offerAt) },
+                    copied = offer?.let { Copied(it, offerAt, offerNoted?.text?.takeIf { _ -> it == "text" }, offerNoted?.image?.takeIf { _ -> it != "text" }?.let { f -> java.io.File(io.github.engineerdilnawaz.landrop.core.copiedDir(context), f) }) },
                     onSendShot = { uri ->
                         scope.launch {
                             val p = withContext(Dispatchers.IO) { describeFile(context, uri) } ?: return@launch toaster.show("Couldn't read that screenshot", alert = true)
@@ -1238,7 +1245,8 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
                         }
                     },
                     onSendCopy = ::sendCopy,
-                    onSkipCopy = { PasteOffer.handled = offerAt; offer = null },
+                    onSkipCopy = { PasteOffer.handled = offerAt; PasteOffer.dismissed = offerAt; offer = null },
+                    onView = { copyViewing = it },
                 )
                 Composer(
                     voice = voice.takeIf { editing == null },
@@ -1326,6 +1334,9 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
 
     }
 
+    // The copy put aside from above the message box, still fresh and still what's copied: Show copied brings it back.
+    val canShowCopied = menu && offer == null && editing == null && tray.isEmpty() && PasteOffer.dismissed != 0L &&
+        (runCatching { system?.primaryClipDescription?.timestamp }.getOrNull() ?: 0L).let { at -> at == PasteOffer.dismissed && System.currentTimeMillis() - at <= 3 * 60_000 }
     val trashed = query(node, 0, chatId, menu) { node.store.trashCount(chatId) }
     if (menu) ChatMenuSheet(
         // A guest has no pairing to end and no history to ask for.
@@ -1339,6 +1350,7 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
         onSecurityCode = device?.let { { securityCode = true } },
         onGroupInfo = if (inGroup) ({ groupInfo = true }) else null,
         trashed = trashed,
+        onShowCopied = if (canShowCopied) ({ PasteOffer.handled = 0L; PasteOffer.dismissed = 0L; checkClip() }) else null,
         onTrash = { go.trash(chatId) },
     )
     if (groupInfo) GroupInfoScreen(
@@ -1603,6 +1615,7 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
     }
     media?.let { (items, start) ->
         MediaViewer(items, start, onCopied = { key -> stored.lastOrNull { it.id == key }?.let { node.paired.copied(it) } }, sharing = ownSharing, onSharing = setSharing) { media = null }
+    copyViewing?.let { MediaViewer(listOf(it), 0, canSave = false, canCopy = false) { copyViewing = null } }
     }
     folder?.let { f -> FolderBrowser(f.uri!!, f.name) { folder = null } }
     audio?.let { (m, a) -> CompositionLocalProvider(LocalPlayer provides player) { AudioScreen(m, a) { audio = null } } }
@@ -2040,7 +2053,11 @@ private fun ToNewest(count: Int, onClick: () -> Unit) {
 }
 
 /** The copy last pasted or put aside (its clipboard time), in any chat: it isn't offered again until something new is copied. */
-private object PasteOffer { var handled = 0L }
+private object PasteOffer {
+    var handled = 0L
+    /** The copy put aside from above the message box (✕ or swiped away), which Show copied in the menu brings back. */
+    var dismissed = 0L
+}
 
 /** Nothing said yet: a wave, "No messages yet", and a button that says hi. */
 @Composable

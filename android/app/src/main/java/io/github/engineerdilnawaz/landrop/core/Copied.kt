@@ -141,10 +141,10 @@ private fun Store.setCopied(items: List<Copied>, dir: java.io.File? = null) {
     setSetting(KEY, wire.encodeToString(listOf, kept))
 }
 
-/** Adds text to the top; copying the same words again just moves them up. */
+/** Adds text to the top; copying the same words again just moves them up, with when they were copied now. */
 fun Store.addCopied(text: String) {
     val now = copied()
-    if (now.firstOrNull()?.text == text) return
+    if (now.firstOrNull()?.text == text) return setCopied(listOf(now.first().copy(at = System.currentTimeMillis())) + now.drop(1))
     setCopied(listOf(Copied(UUID.randomUUID().toString(), text, System.currentTimeMillis())) + now.filter { it.text != text })
 }
 
