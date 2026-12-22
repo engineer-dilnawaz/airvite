@@ -43,9 +43,10 @@ const CONTACT_DIRS = ["contacts/files", "contacts/clips"];
 
 /**
  * Empties those of `tables` the database has, and compacts it so nothing deleted is left in the file. One that can't
- * be read is deleted whole: its content must go, and the app couldn't have opened it anyway.
+ * be read is deleted whole (its content must go, and the app couldn't have opened it anyway), unless it holds what
+ * must stay (`keepIfUnreadable`: paired devices), which a passing error must never cost.
  */
-async function emptyTables(file: string, tables: string[]): Promise<void> {
+async function emptyTables(file: string, tables: string[], keepIfUnreadable = false): Promise<void> {
   if (!existsSync(file)) return;
   try {
     const db = new DatabaseSync(file);
@@ -59,6 +60,7 @@ async function emptyTables(file: string, tables: string[]): Promise<void> {
       db.close();
     }
   } catch {
+    if (keepIfUnreadable) return;
     await Promise.all(["", "-wal", "-shm"].map((end) => rm(file + end, { force: true })));
   }
 }
@@ -88,7 +90,7 @@ export async function wipeContent(dataDir: string, extraPaths: string[] = []): P
     await emptyTables(join(folder, "landrop.db"), NETWORK_TABLES);
     await Promise.all(NETWORK_DIRS.map((dir) => rm(join(folder, dir), { recursive: true, force: true })));
   }
-  await emptyTables(join(dataDir, "contacts.db"), CONTACT_TABLES);
+  await emptyTables(join(dataDir, "contacts.db"), CONTACT_TABLES, true);
   await Promise.all([...CONTACT_DIRS.map((dir) => join(dataDir, dir)), ...extraPaths].map((path) => rm(path, { recursive: true, force: true })));
 }
 
