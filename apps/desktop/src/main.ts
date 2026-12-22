@@ -1296,7 +1296,8 @@ function openChat(at?: string) {
     if (at) void chatWindow.webContents.executeJavaScript(`location.hash = ${JSON.stringify(at)}`).catch(() => {});
     return;
   }
-  chatWindow = new BrowserWindow({ width: 1100, height: 760, title: "AirVite", webPreferences: { preload: join(__dirname, "preload.cjs") } });
+  // Never narrower than an iPhone (390 points): the phone layout is the narrowest the page is drawn for.
+  chatWindow = new BrowserWindow({ width: 1100, height: 760, minWidth: 390, useContentSize: true, title: "AirVite", webPreferences: { preload: join(__dirname, "preload.cjs") } });
   chatWindow.on("closed", () => {
     closeGuest();
     chatWindow = undefined;
