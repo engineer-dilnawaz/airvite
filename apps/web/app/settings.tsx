@@ -22,7 +22,7 @@ import { deviceDetails, deviceLines } from "./device-details";
 import { createPortal } from "react-dom";
 import { AVATARS, AVATAR_KINDS, AvatarArt, avatarPicture, defaultAvatar, findAvatars, suggestedAvatars, type AvatarId, type AvatarKind } from "./avatars";
 import { guessDeviceName, suggestNames } from "./device-name";
-import { Avatar, BackIcon, BellIcon, CameraIcon, ChatsIcon, ChevronIcon, CloseIcon, DoubleTickIcon, FILLED_BUTTON, formatBytes, ICON_BUTTON, ImageIcon, InfoIcon, InstallIcon, Logo, NewChatIcon, PeopleIcon, RestartIcon, SearchIcon, Segmented, StorageIcon, Sheet, Spinner, StreamIcon, SunIcon, TEXT_BUTTON, TickIcon, Toast, UserIcon, useEscape, WifiIcon, type ToastNotice } from "./ui";
+import { Avatar, BackIcon, BellIcon, CameraIcon, ChatsIcon, ChevronIcon, CloseIcon, DoubleTickIcon, FILLED_BUTTON, formatBytes, ICON_BUTTON, ImageIcon, InfoIcon, InstallIcon, Logo, NewChatIcon, PeopleIcon, RestartIcon, SearchIcon, StorageIcon, Sheet, Spinner, StreamIcon, EditIcon, SunIcon, TEXT_BUTTON, TickIcon, Toast, UserIcon, useEscape, WifiIcon, type ToastNotice } from "./ui";
 import { CARD, CardSwitchRow, ChoiceRow, Divider, GroupLabel, SwitchCard } from "./settings-kit";
 import { ReleaseNotes, type NotifyAbout, type UpdateState } from "./host-update";
 import { releaseFor } from "./whats-new";
@@ -472,152 +472,219 @@ function FeedbackPage({ onSend }: { onSend: (feedback: FeedbackRequest) => Promi
   );
 }
 
+/**
+ * Settings → Appearance, as the phones' page: the live preview kept in sight on top, then Theme, Text size, Colour and
+ * Chat wallpaper, each in its card.
+ */
 function AppearancePage() {
   const theme = useTheme();
   const [accent, setAccent] = useLook("accent");
   const [text, setText] = useLook("text");
   const [wall, setWall] = useLook("wall");
   return (
-    <section aria-labelledby="theme-title" className="px-5 pb-5 pt-2">
-      {/* The real bubble and wallpaper styles, so the preview is exactly what chats will look like. Kept in sight, as on Android. */}
-      <div aria-hidden className="wallpaper sticky top-0 z-10 mt-3 flex flex-col gap-1 overflow-hidden rounded-xl px-4 py-4">
-        <div className="relative ml-2 w-fit max-w-[80%] rounded-(--bubble-radius) bg-bubble-in px-3 pt-2 pb-2 text-(length:--chat-text) leading-(--chat-leading)">
-          Did the photos come through? 📸
-          <span className="float-right mt-2 -mb-1.5 ml-2.5 text-[11px] leading-4 opacity-60">9:41</span>
-        </div>
-        <div className="relative mt-2 mr-2 w-fit max-w-[80%] self-end rounded-(--bubble-radius) bg-bubble-out px-3 pt-2 pb-2 text-(length:--chat-text) leading-(--chat-leading) text-bubble-out-ink">
-          All of them, thanks!
-          <span className="float-right mt-2 -mb-1.5 ml-2.5 inline-flex items-center gap-1 text-[11px] leading-4">
-            <span className="opacity-60">9:42</span>
-            <span className="text-[#53bdeb]">
-              <DoubleTickIcon />
-            </span>
-          </span>
-        </div>
-        <div className="relative mr-2 w-fit max-w-[80%] self-end rounded-(--bubble-radius) bg-bubble-out px-3 pt-2 pb-2 text-(length:--chat-text) leading-(--chat-leading) text-bubble-out-ink">
-          See you at 5
-          <span className="float-right mt-2 -mb-1.5 ml-2.5 inline-flex items-center gap-1 text-[11px] leading-4 opacity-60">
-            9:42
-            <TickIcon />
-          </span>
-        </div>
-      </div>
+    <section aria-label="Appearance" className="pb-3">
+      {/* Plays in again, from the start, whenever the theme, colour or size changes. */}
+      <AppearancePreview key={`${theme} ${accent} ${text}`} />
 
-      <h3 id="theme-title" className="mt-6 text-[15px] font-medium">
-        Theme
-      </h3>
-      <p className="mt-1 text-[13px] text-muted">System follows this device’s light or dark setting.</p>
-      <div className="mt-4 grid grid-cols-3 gap-3" role="radiogroup" aria-labelledby="theme-title">
-        {THEMES.map(([id, label]) => (
-          <button
-            key={id}
-            role="radio"
-            aria-checked={theme === id}
-            onClick={() => setTheme(id)}
-            className={`group relative flex flex-col items-stretch gap-2 rounded-xl p-2 text-left transition-all duration-300 ease-out hover:-translate-y-0.5 active:scale-[0.97] motion-reduce:transition-none ${
-              theme === id ? "bg-chip-on" : "bg-field"
-            }`}
-          >
-            <ThemePreview mode={id} />
-            <span className="flex items-center justify-between px-1 text-[14px] font-medium">
-              {label}
-              <span
-                aria-hidden
-                className={`flex size-5 items-center justify-center rounded-full transition-colors duration-300 ${
-                  theme === id ? "bg-accent-fill text-white" : "bg-muted/35"
-                }`}
+      <CardSection title="Theme" hint="System follows this device's light or dark setting.">
+        <div className="grid grid-cols-3 gap-2.5" role="radiogroup" aria-label="Theme">
+          {THEMES.map(([id, label]) => {
+            const on = theme === id;
+            return (
+              <button
+                key={id}
+                role="radio"
+                aria-checked={on}
+                onClick={() => setTheme(id)}
+                className={`flex flex-col items-center sq-20 p-2 transition-colors duration-300 ${on ? "bg-chip-on" : "bg-panel hover:bg-hover"}`}
               >
-                {theme === id && (
-                  <span className="pop-in">
-                    <TickIcon />
+                <ThemePreview mode={id} />
+                <span className="mb-0.5 mt-2 flex items-center">
+                  <span className={`text-[14px] font-medium ${on ? "text-chip-on-ink" : ""}`}>{label}</span>
+                  <span className="ml-1.5">
+                    <PickMark picked={on} size={18} />
                   </span>
-                )}
-              </span>
-            </span>
-          </button>
-        ))}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      </CardSection>
+
+      <div className={CARD}>
+        <ChoiceRow
+          icon={<EditIcon size={20} />}
+          tint="#7c3aed"
+          title="Text size"
+          hint="For messages in every chat."
+          choices={[
+            ["small", "Small", "Fits more on screen"],
+            ["medium", "Medium", "The usual size"],
+            ["large", "Large", "Easier to read"],
+          ]}
+          value={text}
+          onChange={setText}
+        />
       </div>
 
-      <h3 id="text-title" className="mt-6 text-[15px] font-medium">
-        Text size
-      </h3>
-      <p className="mt-1 text-[13px] text-muted">For messages in every chat.</p>
-      <Segmented
-        label="text-title"
-        options={[
-          ["small", "Small"],
-          ["medium", "Medium"],
-          ["large", "Large"],
-        ]}
-        value={text}
-        onChange={setText}
-      />
+      {/* The phones' App icon card: computers keep their own icon, so here it's the app's colour alone, shown as the icon. */}
+      <CardSection title="Colour" hint="Buttons, your bubbles and highlights.">
+        <div className="flex gap-4" role="radiogroup" aria-label="Colour">
+          {LOOKS.accent.map((id) => {
+            const on = accent === id;
+            const label = id[0].toUpperCase() + id.slice(1);
+            return (
+              <button key={id} role="radio" aria-checked={on} onClick={() => setAccent(id)} className="flex flex-col items-center sq-18 p-1.5 transition-colors hover:bg-hover">
+                <AppIconTile size={64} id={id}>
+                  {on && (
+                    <span className="absolute bottom-1 right-1 flex size-5 items-center justify-center pill bg-white" style={{ color: ICON_SHADES[id][2] }}>
+                      <TickIcon />
+                    </span>
+                  )}
+                </AppIconTile>
+                <span className={`mt-1.5 text-[13px] ${on ? "font-semibold" : "text-muted"}`}>{label}</span>
+              </button>
+            );
+          })}
+        </div>
+      </CardSection>
 
-      <h3 id="colour-title" className="mt-6 text-[15px] font-medium">
-        Colour
-      </h3>
-      <p className="mt-1 text-[13px] text-muted">Buttons, your bubbles and highlights.</p>
-      <div className="mt-3 flex gap-3" role="radiogroup" aria-labelledby="colour-title">
-        {LOOKS.accent.map((id) => (
-          <button
-            key={id}
-            role="radio"
-            aria-checked={accent === id}
-            aria-label={id[0].toUpperCase() + id.slice(1)}
-            title={id[0].toUpperCase() + id.slice(1)}
-            onClick={() => setAccent(id)}
-            className={`flex size-10 items-center justify-center rounded-full transition ${
-              accent === id ? "" : "hover:scale-105"
-            }`}
-            style={{ background: SWATCHES[id] }}
-          >
-            {accent === id && (
-              <svg width={16} height={16} viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth={3} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-                <path d="m5 12.5 4.5 4.5L19 7.5" />
-              </svg>
-            )}
-          </button>
-        ))}
-      </div>
-
-      <h3 id="wall-title" className="mt-6 text-[15px] font-medium">
-        Chat wallpaper
-      </h3>
-      <p className="mt-1 text-[13px] text-muted">Behind the messages in every chat.</p>
-      <div className="mt-3 grid grid-cols-3 gap-2" role="radiogroup" aria-labelledby="wall-title">
-        {WALLPAPERS.map(([id, label]) => (
-          // Each tile shows that wallpaper by setting it just on the tile.
-          <button
-            key={id}
-            role="radio"
-            aria-checked={wall === id}
-            onClick={() => setWall(id)}
-            className={`flex flex-col items-center gap-1.5 rounded-xl p-1.5 text-[13px] ${wall === id ? "bg-field font-medium" : "text-muted hover:bg-hover"}`}
-          >
-            <span className="block h-14 w-full overflow-hidden rounded-lg">
-              <span className={`wallpaper wall-tile wall-${id} block size-full`} />
-            </span>
-            {label}
-          </button>
-        ))}
-      </div>
-      <p className="mt-3 text-[13px] text-muted">Only changes how AirVite looks on this device.</p>
+      <CardSection title="Chat wallpaper" hint="Behind the messages in every chat.">
+        <div className="grid grid-cols-3 gap-2.5" role="radiogroup" aria-label="Chat wallpaper">
+          {WALLPAPERS.map(([id, label]) => {
+            const on = wall === id;
+            return (
+              // Picked: a tick in the corner, no outline (the app draws no borders).
+              <button key={id} role="radio" aria-checked={on} onClick={() => setWall(id)} className="flex flex-col items-center sq-18">
+                <span className="relative block aspect-square w-full overflow-hidden sq-18">
+                  <span className={`wallpaper wall-tile wall-${id} block size-full`} />
+                  {on && (
+                    <span className="absolute right-2 top-2 flex size-6 items-center justify-center pill bg-accent-fill text-white">
+                      <TickIcon />
+                    </span>
+                  )}
+                </span>
+                <span className={`mt-1.5 text-[13px] ${on ? "font-semibold text-chip-on-ink" : "text-muted"}`}>{label}</span>
+              </button>
+            );
+          })}
+        </div>
+      </CardSection>
+      <p className="px-6 py-2 text-[13px] text-muted">Only changes how AirVite looks on this computer.</p>
     </section>
   );
 }
 
-/** A miniature chat in the theme's own colours; "system" shows both halves. */
-function ThemePreview({ mode }: { mode: Theme }) {
-  const scene = (dark: boolean) => (
-    <div className={`absolute inset-0 flex flex-col gap-1.5 p-2 ${dark ? "bg-[#0e1418]" : "bg-[#efeae2]"}`}>
-      <span className={`h-1.5 w-8 rounded-full ${dark ? "bg-[#26313a]" : "bg-[#e3dccf]"}`} />
-      <span className={`h-3 w-14 rounded-md ${dark ? "bg-[#202b31]" : "bg-white"}`} />
-      <span className={`ml-auto h-3 w-10 rounded-md ${dark ? "bg-[#0a5c48]" : "bg-[#0a7153]"}`} />
-      <span className={`h-3 w-12 rounded-md ${dark ? "bg-[#202b31]" : "bg-white"}`} />
+/** The phones' CardSection: a rounded card with its name and a line about it on top, then its controls. */
+function CardSection({ title, hint, children }: { title: string; hint?: string; children: ReactNode }) {
+  return (
+    <div className="mx-4 my-1.5 sq-24 bg-bar p-4">
+      <h3 className="text-[16px] font-semibold">{title}</h3>
+      {hint && <p className="mt-0.5 text-[13px] text-muted">{hint}</p>}
+      <div className="mt-3.5">{children}</div>
     </div>
   );
+}
+
+/** The phones' PickMark: a tick on the accent when picked, else an empty circle. */
+function PickMark({ picked, size }: { picked: boolean; size: number }) {
   return (
-    <div aria-hidden className="relative h-20 overflow-hidden rounded-lg">
+    <span aria-hidden className={`flex items-center justify-center pill transition-colors duration-300 ${picked ? "bg-accent-fill text-white" : "bg-muted/35"}`} style={{ width: size, height: size }}>
+      {picked && (
+        <span className="pop-in scale-75">
+          <TickIcon />
+        </span>
+      )}
+    </span>
+  );
+}
+
+/**
+ * The live chat preview, kept above the choices so it stays in sight: the chat's own bubble styles on the chosen
+ * wallpaper. As on the phones, it plays in on arrival and again whenever the theme, colour or size changes: the other
+ * person types, their message lands, then yours pop in one by one.
+ */
+function AppearancePreview() {
+  const [step, setStep] = useState(0);
+  useEffect(() => {
+    const timers = [
+      setTimeout(() => setStep(1), 200),
+      setTimeout(() => setStep(2), 1200),
+      setTimeout(() => setStep(3), 1650),
+      setTimeout(() => setStep(4), 2000),
+    ];
+    return () => timers.forEach(clearTimeout);
+  }, []);
+  // Every bubble keeps its place while hidden, so the card never jumps as they arrive.
+  const appear = (shown: boolean, origin: string, className = "") => ({
+    className: `${className} transition-[opacity,transform] duration-300 ease-[cubic-bezier(0.34,1.56,0.64,1)] motion-reduce:transition-none ${shown ? "opacity-100 scale-100" : "opacity-0 scale-[0.6]"}`,
+    style: { transformOrigin: origin },
+  });
+  const bubble = "relative w-fit rounded-(--bubble-radius) px-3 pt-2 pb-2 text-(length:--chat-text) leading-(--chat-leading)";
+  return (
+    <div aria-hidden className="sticky top-0 z-10 bg-panel px-4 py-2">
+      <div className="wallpaper flex flex-col gap-1 overflow-hidden sq-28 px-2 py-2.5">
+        <div className="relative">
+          <div {...appear(step >= 2, "left bottom", "max-w-[80%]")}>
+            <div className={`${bubble} ml-2 bg-bubble-in`}>
+              Did the photos come through? 📸
+              <span className="float-right mt-2 -mb-1.5 ml-2.5 text-[11px] leading-4 opacity-60">9:41</span>
+            </div>
+          </div>
+          {step === 1 && (
+            <span className="message-in absolute left-2 top-0 flex bg-bubble-in px-4 py-3.5 [border-radius:calc(6px*var(--sq))_calc(20px*var(--sq))_calc(20px*var(--sq))_calc(20px*var(--sq))]">
+              {[0, 1, 2].map((i) => (
+                <span key={i} className={`typing-lift-${i} mx-[2.5px] block size-[7px] rounded-full bg-accent`} />
+              ))}
+            </span>
+          )}
+        </div>
+        <div {...appear(step >= 3, "right bottom", "mt-2 max-w-[80%] self-end")}>
+          <div className={`${bubble} mr-2 bg-bubble-out text-bubble-out-ink`}>
+            All of them, thanks!
+            <span className="float-right mt-2 -mb-1.5 ml-2.5 inline-flex items-center gap-1 text-[11px] leading-4">
+              <span className="opacity-60">9:42</span>
+              <span className="text-[#53bdeb]">
+                <DoubleTickIcon />
+              </span>
+            </span>
+          </div>
+        </div>
+        <div {...appear(step >= 4, "right bottom", "max-w-[80%] self-end")}>
+          <div className={`${bubble} mr-2 bg-bubble-out text-bubble-out-ink`}>
+            See you at 5
+            <span className="float-right mt-2 -mb-1.5 ml-2.5 inline-flex items-center gap-1 text-[11px] leading-4 opacity-60">
+              9:42
+              <TickIcon />
+            </span>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** A tiny chat in that theme's colours, as the phones draw it; System is split corner to corner. */
+function ThemePreview({ mode }: { mode: Theme }) {
+  const scene = (dark: boolean) => {
+    const bar = dark ? "#1d262c" : "#f0f2f5";
+    const bubbleIn = dark ? "#202b31" : "#ffffff";
+    const box = (left: number, top: number, width: number, height: number, background: string, radius = "6%") => (
+      <span className="absolute" style={{ left: `${left}%`, top: `${top}%`, width: `${width}%`, height: `${height}%`, background, borderRadius: `${radius} / ${radius === "6%" ? "8.3%" : radius}` }} />
+    );
+    return (
+      <div className="absolute inset-0" style={{ background: dark ? "#0e1418" : "#efeae2" }}>
+        {box(0, 0, 100, 16, bar, "0")}
+        <span className="absolute pill" style={{ left: "7%", top: "3%", width: "14%", aspectRatio: "1", background: "color-mix(in srgb, var(--accent-fill) 80%, transparent)" }} />
+        <span className="absolute rounded-[3px]" style={{ left: "8%", top: "26%", width: "58%", height: "13%", background: bubbleIn }} />
+        <span className="absolute rounded-[3px]" style={{ left: "34%", top: "45%", width: "58%", height: "13%", background: `color-mix(in srgb, var(--accent-fill) ${dark ? 55 : 30}%, transparent)` }} />
+        <span className="absolute rounded-[3px]" style={{ left: "8%", top: "64%", width: "44%", height: "13%", background: bubbleIn }} />
+        {box(0, 86, 100, 14, bar, "0")}
+      </div>
+    );
+  };
+  return (
+    <div aria-hidden className="relative aspect-[0.72] w-full overflow-hidden sq-16">
       {scene(mode === "dark")}
       {mode === "system" && <div className="absolute inset-0 [clip-path:polygon(100%_0,100%_100%,0_100%)]">{scene(true)}</div>}
     </div>
@@ -966,14 +1033,21 @@ export function SwitchRow({ label, hint, checked, disabled, onChange }: { label:
 }
 
 /** The app's icon in the picked colour, as the phones show it: its A and V on the icon's gradient. */
-function AppIconTile({ size }: { size: number }) {
+/** The app icon's three shades, per colour, as the phones' AppIconTile. */
+const ICON_SHADES: Record<LookValue<"accent">, [string, string, string]> = {
+  green: ["#5eeab0", "#10b981", "#047857"],
+  purple: ["#8b9cff", "#7c3aed", "#5b21b6"],
+};
+
+/** The app icon in a colour (the one picked, unless given), with anything else laid over it, as a picked mark. */
+function AppIconTile({ size, id, children }: { size: number; id?: LookValue<"accent">; children?: ReactNode }) {
   const [accent] = useLook("accent");
-  const shades = accent === "purple" ? ["#8b9cff", "#7c3aed", "#5b21b6"] : ["#5eeab0", "#10b981", "#047857"];
+  const shades = ICON_SHADES[id ?? accent];
   return (
     <span
       aria-hidden
-      className="flex shrink-0 items-center justify-center overflow-hidden"
-      style={{ width: size, height: size, borderRadius: size * 0.28, background: `linear-gradient(135deg, ${shades.join(", ")})` }}
+      className="relative flex shrink-0 items-center justify-center overflow-hidden"
+      style={{ width: size, height: size, borderRadius: size * 0.28, background: `radial-gradient(circle at 60% 25%, rgb(255 255 255 / 0.35), transparent 70%), linear-gradient(135deg, ${shades.join(", ")})` }}
     >
       <svg viewBox="0 0 108 108" width={size * 1.15} height={size * 1.15}>
         <g transform="translate(54 55) scale(0.7) translate(-54 -55)" fill="none" stroke="#fff" strokeLinecap="round" strokeLinejoin="round">
@@ -982,6 +1056,7 @@ function AppIconTile({ size }: { size: number }) {
           <path d="M30,63 Q39,55 48,63" strokeWidth={6} />
         </g>
       </svg>
+      {children}
     </span>
   );
 }
@@ -1072,12 +1147,6 @@ function HostNotifications() {
     </section>
   );
 }
-
-/** Each app colour's swatch: the app icon's green and purple. */
-const SWATCHES: Record<LookValue<"accent">, string> = {
-  green: "#10b981",
-  purple: "#7c3aed",
-};
 
 const WALLPAPERS: [LookValue<"wall">, string][] = [
   ["plain", "Plain"],
