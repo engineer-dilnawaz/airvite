@@ -1,13 +1,15 @@
 "use client";
 
-import { EmptyState } from "./empty-state";
-import { useState, type ReactNode } from "react";
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { isAvailable, previewKind, type Message } from "@landrop/protocol";
 import { canOpenFile } from "./file-viewer";
-import { DocPage } from "./bubble";
+import { ChatAvatar } from "./chat-list";
+import type { OpenChat } from "./chat-view";
+import { GroupIconArt } from "./group-icons";
+import { Divider } from "./settings-kit";
 import { Img, isHeic } from "./heic";
-import { BackIcon, FolderIcon, LinkIcon, PlayIcon, SaveIcon, StreamIcon, formatBytes, formatDay, useEscape } from "./ui";
+import { Avatar, BackIcon, DropdownMenu, FileIcon, FolderIcon, ImageIcon, LinkIcon, PeopleIcon, PlayIcon, StreamIcon, formatBytes, formatDay, useEscape } from "./ui";
 
 type Tab = "media" | "files" | "links";
 
@@ -30,14 +32,32 @@ export function sharedIn(messages: Message[]) {
   return { media, files: shared.filter((m) => !inMedia.has(m)) };
 }
 
+const EXT_COLOURS: [RegExp, string][] = [
+  [/^PDF$/, "#E5484D"],
+  [/^(MP3|WAV|M4A|AAC|FLAC|OGG)$/, "#E76F51"],
+  [/^(ZIP|RAR|7Z)$/, "#8E4EC6"],
+  [/^(DMG|EXE|APK)$/, "#3E63DD"],
+  [/^(MOV|MP4)$/, "#D6409F"],
+  [/^(DOC|DOCX|TXT)$/, "#0090FF"],
+  [/^(XLS|XLSX|CSV)$/, "#29A383"],
+];
+/** The phones' extColour: a file's tile, coloured by its kind. */
+const extColour = (ext: string) => EXT_COLOURS.find(([kind]) => kind.test(ext))?.[1] ?? "#64748B";
+
+/** What a chat's info shows of who it's with: the chat's own fields. */
+export type ChatInfoChat = Pick<OpenChat, "id" | "title" | "kind" | "icon" | "online" | "offline" | "connecting" | "subtitle">;
+
 /**
- * Everything shared in one chat, newest first, like WhatsApp's "Media, links and docs": photos and videos
- * in a grid, other files in a list, links found in messages. Pressing one opens it the same way as in the chat.
+ * Who a chat is with, opened from its name, as the phones' ChatFilesScreen: their face and whether they're here, then
+ * the photos, files and links sent in it under tabs that stay at the top, each opening as in the chat. The Wi-Fi
+ * Lounge's says who's in it and what it holds in place of whether it's here (`about`), and ends with its settings (`end`).
  */
 export function ChatFiles({
-  title,
-  subtitle = "Media, files and links",
-  intro,
+  chat,
+  about,
+  end,
+  onTitle,
+  menu,
   messages,
   selfId,
   nameOf,
@@ -48,10 +68,15 @@ export function ChatFiles({
   onShowMessage,
   onClose,
 }: {
-  title: string;
-  subtitle?: string;
-  /** Shown above the tabs, scrolling with them: the Wi-Fi Lounge's info. */
-  intro?: ReactNode;
+  chat: ChatInfoChat;
+  /** In place of the status under the name. */
+  about?: ReactNode;
+  /** After the tabs' lists. */
+  end?: ReactNode;
+  /** Clicking the big name: renaming the Lounge. */
+  onTitle?: () => void;
+  /** The ⋮ menu's items. */
+  menu: { label: string; onSelect: () => void; danger?: boolean }[];
   messages: Message[];
   selfId?: string;
   nameOf: (id: string | undefined, fallback: string) => string;
@@ -64,171 +89,268 @@ export function ChatFiles({
   onClose: () => void;
 }) {
   const [tab, setTab] = useState<Tab>("media");
+  // The name moves into the top bar once the big one has scrolled away.
+  const [folded, setFolded] = useState(false);
   useEscape(onClose);
   const kindOf = (m: Message) => previewKind(m.attachment!);
   const { media, files } = sharedIn(messages);
   const links = linksIn(messages);
   const sender = (m: Message) => (m.senderId === selfId ? "You" : nameOf(m.senderId, m.senderName));
+  const here = chat.kind === "private" && chat.online;
+  const status = chat.subtitle.charAt(0).toUpperCase() + chat.subtitle.slice(1);
 
   return createPortal(
-    <div role="dialog" aria-modal="true" aria-label={`${title}: ${subtitle.toLowerCase()}`} className="fixed inset-0 z-50 flex flex-col bg-panel text-foreground">
-      <header className="flex items-center gap-1 bg-bar px-2 pb-2 pt-[max(0.5rem,env(safe-area-inset-top))] md:px-6 md:pb-3 md:pt-3">
-        <button onClick={onClose} className="flex size-10 shrink-0 items-center justify-center rounded-full hover:bg-hover" aria-label="Back to the chat" title="Back">
-          <BackIcon />
-        </button>
-        <div className="min-w-0 flex-1 px-1">
-          <p className="truncate text-[17px] font-medium">{title}</p>
-          <p className="truncate text-[13px] text-muted">{subtitle}</p>
-        </div>
-      </header>
-      <div className="min-h-0 flex-1 overflow-y-auto pb-[env(safe-area-inset-bottom)]">
-        {intro}
-        <div role="tablist" aria-label="Show" className="sticky top-0 z-10 flex bg-bar px-2 md:px-6">
-          {(
-            [
-              ["media", `Media (${media.length})`],
-              ["files", `Files (${files.length})`],
-              ["links", `Links (${links.length})`],
-            ] as const
-          ).map(([id, label]) => (
-            <button
-              key={id}
-              role="tab"
-              aria-selected={tab === id}
-              onClick={() => setTab(id)}
-              className={`relative flex-1 py-3 text-[14px] font-medium md:flex-none md:px-6 ${tab === id ? "text-accent" : "text-muted"}`}
-            >
-              {label}
-              {tab === id && <span aria-hidden className="absolute inset-x-0 bottom-0 h-0.5 rounded-full bg-accent" />}
-            </button>
-          ))}
-        </div>
-        {tab === "media" ? (
-          media.length === 0 ? (
-            <EmptyState kind="media" title="No photos or videos yet">Photos and videos sent in this chat show up here.</EmptyState>
-          ) : (
-            <ul className="grid grid-cols-3 gap-0.5 p-0.5 sm:grid-cols-4 md:grid-cols-6">
-              {media.map((m) => {
-                const { preview } = urls(m.id);
-                return (
-                  <li key={m.id} className="relative aspect-square overflow-hidden bg-field">
-                    <button onClick={() => onOpenMedia(m)} className="block size-full" aria-label={`Open ${m.attachment!.name}`}>
-                      {kindOf(m) === "image" ? (
-                        <Img heic={isHeic(m.attachment!.mimeType, m.attachment!.name)} src={preview} alt="" loading="lazy" draggable={false} className="size-full object-cover" />
-                      ) : (
-                        <>
-                          {/* "#t=0.1" makes iOS Safari show a frame instead of a blank box. */}
-                          <video src={`${preview}#t=0.1`} muted playsInline preload="metadata" className="pointer-events-none size-full object-cover" />
-                          <span className="absolute inset-0 flex items-center justify-center">
-                            <span className="flex size-9 items-center justify-center rounded-full bg-black/45 pl-0.5 text-white">
-                              <PlayIcon size={20} />
+    <div role="dialog" aria-modal="true" aria-label={`${chat.title}: info`} className="fixed inset-0 z-50 flex flex-col bg-panel text-foreground">
+      <div className="mx-auto flex min-h-0 w-full max-w-3xl flex-1 flex-col">
+        <header className="flex h-16 shrink-0 items-center px-1 pt-[env(safe-area-inset-top)] box-content md:box-border md:pt-0">
+          <button onClick={onClose} aria-label="Back to the chat" title="Back" className="flex size-12 shrink-0 items-center justify-center rounded-full text-foreground">
+            <BackIcon />
+          </button>
+          <div aria-hidden={!folded} className={`flex min-w-0 flex-1 items-center transition-all duration-200 ${folded ? "translate-y-0 opacity-100" : "translate-y-3 opacity-0"}`}>
+            <InfoFace chat={chat} size="header" />
+            <span className="ml-3 min-w-0">
+              <span className="block truncate text-[16px] font-semibold">{chat.title}</span>
+              {!about && <span className={`block truncate text-[12.5px] ${here ? "text-chip-on-ink" : "text-muted"}`}>{status}</span>}
+            </span>
+          </div>
+          <DropdownMenu label="More" buttonClass="!size-12 !text-foreground" items={menu} />
+        </header>
+        <div className="min-h-0 flex-1 overflow-y-auto pb-[env(safe-area-inset-bottom)]" onScroll={(e) => setFolded(e.currentTarget.scrollTop > 160)}>
+          <div className="flex flex-col items-center px-6 text-center">
+            <InfoFace chat={chat} size="xl" />
+            {onTitle ? (
+              <button onClick={onTitle} title="Rename chat" className="mt-4 max-w-full px-2 transition-colors sq-10 hover:bg-hover">
+                <h2 className="line-clamp-2 text-[24px] font-bold">{chat.title}</h2>
+              </button>
+            ) : (
+              <h2 className="mt-4 line-clamp-2 text-[24px] font-bold">{chat.title}</h2>
+            )}
+            <div className="mt-1.5">
+              {about ?? (
+                <p className={`flex items-center justify-center text-[14px] ${here ? "text-chip-on-ink" : "text-muted"}`}>
+                  {here && <Pulse />}
+                  {status}
+                </p>
+              )}
+            </div>
+          </div>
+          {/* What's been sent: the tabs stay at the top as it all scrolls. */}
+          <div className="sticky top-0 z-10 mt-5 bg-panel px-2 pb-2.5">
+            <Tabs
+              items={[
+                ["media", "Media", media.length, <ImageIcon key="i" size={20} />],
+                ["files", "Files", files.length, <FileIcon key="i" size={20} />],
+                ["links", "Links", links.length, <LinkIcon key="i" size={20} />],
+              ]}
+              selected={tab}
+              onSelect={setTab}
+            />
+          </div>
+          {tab === "media" ? (
+            media.length === 0 ? (
+              <Empty icon={<ImageIcon size={26} />} text="No photos or videos yet" />
+            ) : (
+              <ul className="grid grid-cols-3 gap-[3px] px-3 sm:grid-cols-4">
+                {media.map((m) => {
+                  const { preview } = urls(m.id);
+                  return (
+                    <li key={m.id} className="relative aspect-square overflow-hidden bg-field sq-10">
+                      <button onClick={() => onOpenMedia(m)} className="block size-full" aria-label={`Open ${m.attachment!.name}`}>
+                        {kindOf(m) === "image" ? (
+                          <Img heic={isHeic(m.attachment!.mimeType, m.attachment!.name)} src={preview} alt="" loading="lazy" draggable={false} className="size-full object-cover" />
+                        ) : (
+                          <>
+                            {/* "#t=0.1" makes iOS Safari show a frame instead of a blank box. */}
+                            <video src={`${preview}#t=0.1`} muted playsInline preload="metadata" className="pointer-events-none size-full object-cover" />
+                            <span className="absolute inset-0 flex items-center justify-center">
+                              <span className="flex size-10 items-center justify-center pill bg-black/45 pl-0.5 text-white">
+                                <PlayIcon size={16} />
+                              </span>
                             </span>
+                          </>
+                        )}
+                        {m.attachment!.status === "live" && (
+                          // Streamed: kept where it was picked. On solid accent, clear over any picture.
+                          <span className="absolute left-1.5 top-1.5 flex size-6 items-center justify-center pill bg-accent-fill text-white" title="Streamed, not uploaded">
+                            <StreamIcon size={14} />
                           </span>
-                        </>
-                      )}
-                      {m.attachment!.status === "live" && (
-                        <span className="absolute left-1.5 top-1.5 flex size-6 items-center justify-center rounded-full bg-black/50 text-white" title="Streamed, not uploaded">
-                          <StreamIcon size={14} />
+                        )}
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            )
+          ) : tab === "links" ? (
+            links.length === 0 ? (
+              <Empty icon={<LinkIcon size={26} />} text="No links yet" />
+            ) : (
+              <ul>
+                {links.map(({ url, message: m }, i) => (
+                  <li key={`${m.id}-${i}`}>
+                    {i > 0 && <Divider />}
+                    <a href={url} target="_blank" rel="noopener noreferrer" className="flex items-center px-4 py-2.5 transition-colors hover:bg-hover">
+                      <span className="flex size-11 shrink-0 items-center justify-center bg-chip-on text-chip-on-ink sq-12">
+                        <LinkIcon size={20} />
+                      </span>
+                      <span className="ml-3 min-w-0 flex-1">
+                        <span className="block truncate text-[15px] font-medium">{url.replace(/^[a-z]+:\/\//i, "").split("/")[0].replace(/^www\./, "")}</span>
+                        <span className="block truncate text-[12.5px] text-[#027eb5] dark:text-[#53bdeb]">{url}</span>
+                        <span className="block truncate text-[12px] text-muted">
+                          {sender(m)} · {formatDay(m.createdAt)}
                         </span>
-                      )}
-                    </button>
+                      </span>
+                    </a>
+                  </li>
+                ))}
+              </ul>
+            )
+          ) : files.length === 0 ? (
+            <Empty icon={<FileIcon size={26} />} text="No files yet" />
+          ) : (
+            <ul>
+              {files.map((m, i) => {
+                const a = m.attachment!;
+                const offline = a.status === "offline";
+                const name = a.folder ? a.name.replace(/\.zip$/, "") : a.name;
+                const ext = a.folder ? "" : (a.name.includes(".") ? a.name.slice(a.name.lastIndexOf(".") + 1) : "").toUpperCase().slice(0, 4);
+                const opens = offline
+                  ? () => onShowMessage(m)
+                  : a.folder
+                    ? () => onOpenFolder(m)
+                    : canOpenFile(a.name, a.mimeType, a.status === "ready")
+                      ? () => onOpenFile(m)
+                      : undefined;
+                const row = (
+                  <>
+                    <span className="flex size-11 shrink-0 items-center justify-center text-[11px] font-bold text-white sq-12" style={{ background: a.folder ? "#ffbc38" : extColour(ext) }}>
+                      {a.folder ? <FolderIcon size={24} /> : ext || "FILE"}
+                    </span>
+                    <span className="ml-3 min-w-0 flex-1">
+                      <span className="block truncate text-[15px]">{name}</span>
+                      <span className="block truncate text-[12.5px] text-muted">
+                        {formatBytes(a.size)} · {sender(m)} · {formatDay(m.createdAt)}
+                        {offline && " · offline"}
+                      </span>
+                    </span>
+                    {a.status === "live" && (
+                      <span className="ml-3 shrink-0 text-accent" title="Streamed, not uploaded">
+                        <StreamIcon />
+                      </span>
+                    )}
+                  </>
+                );
+                const look = "flex w-full items-center px-4 py-2.5 text-left transition-colors hover:bg-hover";
+                return (
+                  <li key={m.id}>
+                    {i > 0 && <Divider />}
+                    {opens ? (
+                      <button onClick={opens} className={look}>
+                        {row}
+                      </button>
+                    ) : (
+                      <a href={urls(m.id).download} download={a.name} className={look}>
+                        {row}
+                      </a>
+                    )}
                   </li>
                 );
               })}
             </ul>
-          )
-        ) : tab === "links" ? (
-          links.length === 0 ? (
-            <EmptyState kind="links" title="No links yet">Links sent in this chat show up here.</EmptyState>
-          ) : (
-            <ul className="py-1">
-              {links.map(({ url, message: m }, i) => (
-                <li key={`${m.id}-${i}`} className="hover:bg-hover">
-                  <a href={url} target="_blank" rel="noopener noreferrer" className="flex items-center gap-4 px-5 py-2.5">
-                    <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-chip-on text-chip-on-ink">
-                      <LinkIcon />
-                    </span>
-                    <span className="min-w-0 flex-1">
-                      <span className="block truncate text-[15px] font-medium">{url.replace(/^[a-z]+:\/\//i, "").split("/")[0].replace(/^www\./, "")}</span>
-                      <span className="block truncate text-[12.5px] text-[#027eb5] dark:text-[#53bdeb]">{url}</span>
-                      <span className="block truncate text-[12px] text-muted">
-                        {sender(m)} · {formatDay(m.createdAt)}
-                      </span>
-                    </span>
-                  </a>
-                </li>
-              ))}
-            </ul>
-          )
-        ) : files.length === 0 ? (
-          <EmptyState kind="files" title="No files yet">Files sent in this chat show up here.</EmptyState>
-        ) : (
-          <ul className="py-1">
-            {files.map((m) => {
-              const a = m.attachment!;
-              const offline = a.status === "offline";
-              const opens = offline
-                ? () => onShowMessage(m)
-                : a.folder
-                  ? () => onOpenFolder(m)
-                  : canOpenFile(a.name, a.mimeType, a.status === "ready")
-                    ? () => onOpenFile(m)
-                    : undefined;
-              const row = (
-                <>
-                  {a.folder ? (
-                    <span className="flex size-10 shrink-0 items-center justify-center rounded-md bg-[#ffbc38] text-white">
-                      <FolderIcon size={24} />
-                    </span>
-                  ) : (
-                    <DocPage name={a.name} />
-                  )}
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate text-[15px]">{a.folder ? a.name.replace(/\.zip$/, "") : a.name}</span>
-                    <span className="block truncate text-[12.5px] text-muted">
-                      {formatBytes(a.size)} · {formatDay(m.createdAt)} · {sender(m)}
-                      {offline && " · offline"}
-                    </span>
-                  </span>
-                  {a.status === "live" && (
-                    <span className="shrink-0 text-accent" title="Streamed, not uploaded">
-                      <StreamIcon />
-                    </span>
-                  )}
-                </>
-              );
-              return (
-                <li key={m.id} className="flex items-center hover:bg-hover">
-                  {opens ? (
-                    <button onClick={opens} className="flex min-w-0 flex-1 items-center gap-4 py-2.5 pl-5 text-left">
-                      {row}
-                    </button>
-                  ) : (
-                    <a href={urls(m.id).download} download={a.name} className="flex min-w-0 flex-1 items-center gap-4 py-2.5 pl-5">
-                      {row}
-                    </a>
-                  )}
-                  {offline ? (
-                    <span className="mr-3 size-10 shrink-0" />
-                  ) : (
-                    <a
-                      href={urls(m.id).download}
-                      download={a.name}
-                      aria-label={`Save ${a.name}`}
-                      title="Save"
-                      className="mr-3 flex size-10 shrink-0 items-center justify-center rounded-full text-muted hover:bg-field hover:text-foreground"
-                    >
-                      <SaveIcon size={20} />
-                    </a>
-                  )}
-                </li>
-              );
-            })}
-          </ul>
-        )}
+          )}
+          {end}
+          <div className="h-8" />
+        </div>
       </div>
     </div>,
     document.body,
   );
 }
 
+/** The chat's face, as its header and the list draw it, at the info's 112 or the top bar's 40. */
+function InfoFace({ chat, size }: { chat: ChatInfoChat; size: "xl" | "header" }) {
+  if (size === "header") return <ChatAvatar chat={{ ...chat, offline: false }} size="header" />;
+  return (
+    // The dot sits on the square's corner, off the circle, as the phones' OnlineAvatar.
+    <span className="relative shrink-0">
+      {chat.kind === "everyone" ? (
+        <span aria-hidden className="flex size-28 items-center justify-center pill bg-chip-on text-chip-on-ink">
+          <PeopleIcon size={56} />
+        </span>
+      ) : chat.kind === "group" ? (
+        <GroupIconArt id={chat.icon} className="block size-28 rounded-full" />
+      ) : (
+        <Avatar name={chat.title} seed={chat.id} size="xl" />
+      )}
+      {chat.kind === "private" && (chat.online || chat.connecting) && (
+        <span aria-label={chat.online ? "online" : "connecting"} className="absolute bottom-0 right-0 flex size-4 items-center justify-center rounded-full bg-panel">
+          <span className={`size-2.5 rounded-full ${chat.online ? "bg-online" : "bg-connecting"}`} />
+        </span>
+      )}
+    </span>
+  );
+}
+
+/** The phones' Pulse: a dot with a ring that keeps spreading out of it, softly: they're here. */
+function Pulse() {
+  return (
+    <span aria-hidden className="relative mr-1.5 flex size-2.5 items-center justify-center">
+      <span className="live-ping absolute size-[4.5px] rounded-full bg-accent/60" />
+      <span className="size-[4.5px] rounded-full bg-accent" />
+    </span>
+  );
+}
+
+/** A tab with nothing in it: its icon on the soft accent, and what's missing. */
+function Empty({ icon, text }: { icon: ReactNode; text: string }) {
+  return (
+    <div className="page-in flex flex-col items-center py-[72px]">
+      <span className="flex size-14 items-center justify-center pill bg-chip-on text-chip-on-ink">{icon}</span>
+      <p className="mt-2.5 text-[14px] text-muted">{text}</p>
+    </div>
+  );
+}
+
+/**
+ * The phones' Tabs: the names spread across, the open one in full ink with an accent bar under it that slides and
+ * stretches to the next; counts sit in small pills beside the names.
+ */
+function Tabs<T extends string>({ items, selected, onSelect }: { items: [id: T, label: string, count: number, icon: ReactNode][]; selected: T; onSelect: (id: T) => void }) {
+  const labels = useRef(new Map<T, HTMLElement>());
+  const bar = useRef<HTMLSpanElement>(null);
+  // Moved by hand, not through state: the bar follows the label it measures.
+  useLayoutEffect(() => {
+    const label = labels.current.get(selected);
+    if (!label || !bar.current) return;
+    bar.current.style.transform = `translateX(${label.offsetLeft - 6}px)`;
+    bar.current.style.width = `${label.offsetWidth + 12}px`;
+  }, [selected]);
+  return (
+    <div role="tablist" aria-label="Show" className="relative flex">
+      {items.map(([id, label, count, icon]) => {
+        const on = id === selected;
+        return (
+          <button key={id} role="tab" aria-selected={on} onClick={() => onSelect(id)} className="flex h-13 flex-1 items-center justify-center">
+            <span
+              ref={(el) => {
+                if (el) labels.current.set(id, el);
+              }}
+              className={`flex items-center text-[15px] transition-colors ${on ? "font-semibold text-foreground" : "font-medium text-muted"}`}
+            >
+              <span className={`mr-2 ${on ? "text-chip-on-ink" : ""}`}>{icon}</span>
+              {label}
+              {count > 0 && (
+                <span className={`ml-1.5 pill px-[7px] py-px text-[11.5px] font-semibold ${on ? "bg-chip-on text-chip-on-ink" : "bg-field text-muted"}`}>{count > 999 ? "999+" : count}</span>
+              )}
+            </span>
+          </button>
+        );
+      })}
+      <span
+        ref={bar}
+        aria-hidden
+        className="absolute bottom-0 left-0 h-[3px] rounded-t-[3px] bg-accent transition-[transform,width] duration-300 ease-[cubic-bezier(0.34,1.3,0.64,1)]"
+      />
+    </div>
+  );
+}

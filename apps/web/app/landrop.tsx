@@ -57,7 +57,7 @@ import { sameName, type Mentionable } from "@landrop/protocol/mentions";
 import { guessDeviceName } from "./device-name";
 import { claimHandover, finishPasskey, moveToLocalName, passkeyLabel, shouldTryLocalName, startPasskey, takeArrival, type Arrival } from "./device-move";
 import { DevicePicker, JoinLinkPane, type PickableDevice } from "./device-picker";
-import { GroupInfoSheet, GroupMembersSheet, type Contact } from "./group-sheets";
+import { GroupInfoScreen, GroupMembersSheet, type Contact } from "./group-sheets";
 import { JoinPane } from "./join-dialog";
 import { PairRequestSheet } from "./pair-card";
 import { HistoryLogSheet } from "./history-log";
@@ -79,7 +79,7 @@ import { NotificationsPanel } from "./notifications";
 import { UpdateBar, WhatsNew } from "./host-update";
 import { DevBubble } from "./dev-mode";
 import { DEFAULT_LOUNGE_NAME, JOINED_AGAIN_AFTER_MS, endedHere, hidesEndedFiles, keepLoungeSeen, loungeShown, onSenderNow, readFromSender, readLoungeSeen, setHidesEndedFiles, streamShown } from "./lounge";
-import { LoungeIntro, LoungeMembersSheet, loungeCounts } from "./lounge-info";
+import { LoungeAbout, LoungeMembersSheet, LoungeSettings, loungeCounts } from "./lounge-info";
 import { RenameChatSheet } from "./rename-chat";
 import { WifiSendSheet, WifiSheet, wifiLabel } from "./wifi-sheet";
 import { MAX_PINNED_CHATS, pinChat, unpinChat, usePins } from "./pins";
@@ -1868,6 +1868,17 @@ function LanDropPage() {
     return { id, chatIds, title: name, kind: "private", online, subtitle: online ? "online" : formatLastSeen(lastSeen), ...(other.relayedBy && { relayedBy: other.relayedBy }) };
   })();
   const activeTypists = activeChat ? typistsIn(activeChat.chatIds) : [];
+  /** Clear or delete a chat: its sheet asks first. */
+  const holdChat = (chat: OpenChat) =>
+    setHeldChat(chats.find((c) => c.id === chat.id) ?? { id: chat.id, title: chat.title, kind: chat.kind, online: chat.online, unread: 0 });
+  /** A chat info's ⋮, as the phones': pin it, ask for its history, then the ones you can't take back. */
+  const infoMenu = (chat: OpenChat) => [
+    { label: pins.chats.includes(chat.id) ? "Unpin chat" : "Pin chat to top", onSelect: () => togglePinChat(chat.id) },
+    ...(chat.paired && !chat.paired.unpaired ? [{ label: `Ask ${chat.title} for history`, onSelect: chat.paired.onAskHistory }] : []),
+    ...(chat.kind === "group" && !chat.left ? [{ label: "Leave group", onSelect: () => openGroup && setLeaving(openGroup), danger: true }] : []),
+    ...(chat.left ? [{ label: "Delete group", onSelect: chat.left.onDelete, danger: true }] : [{ label: chat.kind === "private" ? "Delete chat" : "Clear chat", onSelect: () => holdChat(chat), danger: true }]),
+    ...(chat.paired && !chat.paired.unpaired ? [{ label: `Unpair ${chat.title}`, onSelect: chat.paired.onUnpair, danger: true }] : []),
+  ];
   // Those whose draft shows above the box don't need a "typing…" line too.
   if (activeChat) activeChat.typing = typingLabel(activeChat.kind, activeTypists.filter((t) => !t.draft && !t.attachments));
   // As on the phones, the header says who's typing in a private chat or group, in place of its status; the Lounge's stays.
@@ -2932,17 +2943,7 @@ function LanDropPage() {
               onShowFiles={() => setShowingFiles(true)}
               onShowTrash={activeChat.id !== MINE_CHAT_ID ? () => setShowingTrash(true) : undefined}
               onLeaveGroup={() => setLeaving(openGroup)}
-              onClearChat={() =>
-                setHeldChat(
-                  chats.find((c) => c.id === activeChat.id) ?? {
-                    id: activeChat.id,
-                    title: activeChat.title,
-                    kind: activeChat.kind,
-                    online: activeChat.online,
-                    unread: 0,
-                  },
-                )
-              }
+              onClearChat={() => holdChat(activeChat)}
               onOpenMedia={(m) => !shownWifi && setViewing(m.id)}
             onOpenFolder={(m) => !shownWifi && setOpenFolder(m.id)}
               onOpenFile={(m) => !shownWifi && setReading(m.id)}
@@ -3131,7 +3132,8 @@ function LanDropPage() {
 
         {showingFiles && activeChat && (
           <ChatFiles
-            title={activeChat.title}
+            chat={activeChat}
+            menu={infoMenu(activeChat)}
             messages={chatMessages}
             selfId={selfId}
             nameOf={nameOf}
@@ -3162,22 +3164,19 @@ function LanDropPage() {
         )}
         {showingLoungeInfo && activeChat?.id === GROUP_CHAT_ID && (
           <ChatFiles
-            title={activeChat.title}
-            subtitle="Lounge info"
-            intro={
-              <LoungeIntro
-                name={loungeName}
-                members={loungeMembers.length + 1}
-                counts={loungeCounts(chatMessages)}
+            chat={activeChat}
+            menu={infoMenu(activeChat)}
+            about={<LoungeAbout members={loungeMembers.length + 1} counts={loungeCounts(chatMessages)} onMembers={() => setShowingLoungeMembers(true)} />}
+            end={
+              <LoungeSettings
                 hideEnded={hideEnded}
                 onHideEnded={(on) => {
                   setHidesEndedFiles(on);
                   setHideEnded(on);
                 }}
-                onRename={() => setRenamingLounge(true)}
-                onMembers={() => setShowingLoungeMembers(true)}
               />
             }
+            onTitle={() => setRenamingLounge(true)}
             messages={chatMessages}
             selfId={selfId}
             nameOf={nameOf}
@@ -3486,11 +3485,17 @@ function LanDropPage() {
           />
         )}
         {groupInfo && openGroup && !groupPicker && !leaving && (
-          <GroupInfoSheet
+          <GroupInfoScreen
             group={openGroup}
             selfId={selfId}
-            nameOf={(id) => nameOf(id, openGroup.names?.[id] ?? "Unknown device")}
-            isOnline={(id) => isOnline(id) || !!state.devices[id]?.here}
+            nameOf={(id) => (id === selfId ? selfName ?? "You" : nameOf(id, openGroup.names?.[id] ?? "Unknown device"))}
+            statusOf={(id) => {
+              const device = state.devices[id];
+              if (device?.unpaired) return "Unpaired";
+              if (isOnline(id) || device?.here) return "Online";
+              const seen = device?.lastSeen && formatLastSeen(device.lastSeen);
+              return seen ? seen.charAt(0).toUpperCase() + seen.slice(1) : "";
+            }}
             left={!!openGroup.left}
             canAdd={
               !openGroup.left &&
@@ -3501,6 +3506,14 @@ function LanDropPage() {
             onRename={(name) => updateGroup(openGroup.id, { name })}
             onIcon={(icon) => updateGroup(openGroup.id, { icon })}
             onAdd={() => setGroupPicker("add")}
+            onFiles={() => {
+              setGroupInfo(false);
+              setShowingFiles(true);
+            }}
+            onOpen={(id) => {
+              setGroupInfo(false);
+              openSender(id);
+            }}
             onLeave={() => setLeaving(openGroup)}
             onClose={() => setGroupInfo(false)}
           />

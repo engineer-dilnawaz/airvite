@@ -3,8 +3,8 @@
 import { previewKind, type Message } from "@landrop/protocol";
 import type { Mentionable } from "@landrop/protocol/mentions";
 import { sharedIn } from "./chat-files";
-import { SwitchRow } from "./settings";
-import { Avatar, SHEET_ITEM, Sheet, WifiIcon } from "./ui";
+import { CardSwitchRow, GroupLabel } from "./settings-kit";
+import { Avatar, SHEET_ITEM, Sheet } from "./ui";
 
 const counted = (n: number, one: string) => `${n.toLocaleString()} ${one}${n === 1 ? "" : "s"}`;
 
@@ -23,53 +23,33 @@ export function loungeCounts(messages: Message[]): string {
     .join(" · ");
 }
 
-/** The top of the Wi-Fi Lounge's info, above its media: its name, who's in it, what's in it, and its settings here. */
-export function LoungeIntro({
-  name,
-  members,
-  counts,
-  hideEnded,
-  onHideEnded,
-  onRename,
-  onMembers,
-}: {
-  name: string;
-  members: number;
-  counts: string;
-  hideEnded: boolean;
-  onHideEnded: (on: boolean) => void;
-  onRename: () => void;
-  onMembers: () => void;
-}) {
+/** In the Wi-Fi Lounge's info, under its name: who's in it, which opens them, and what this device has of it. */
+export function LoungeAbout({ members, counts, onMembers }: { members: number; counts: string; onMembers: () => void }) {
   return (
     <>
-      <div className="flex flex-col items-center px-6 pt-6 text-center">
-        <span aria-hidden className="flex size-24 items-center justify-center rounded-full bg-accent-fill text-white">
-          <WifiIcon size={44} />
-        </span>
-        <button onClick={onRename} className="mt-3 max-w-full rounded-lg px-2 hover:bg-hover" title="Rename chat">
-          <h2 className="truncate text-[22px] font-medium">{name}</h2>
-        </button>
-        <button onClick={onMembers} className="mt-0.5 rounded-lg px-2 text-[15px] text-accent hover:bg-hover">
-          {counted(members, "member")}
-        </button>
-        {counts && <p className="mt-1 text-[13.5px] text-muted">{counts}</p>}
+      <button onClick={onMembers} className="px-2 py-0.5 text-[14px] font-semibold text-[#027eb5] transition-colors sq-10 hover:bg-hover dark:text-[#53bdeb]">
+        {counted(members, "member")}
+      </button>
+      {counts && <p className="mt-1 text-[13.5px] text-muted">{counts}</p>}
+    </>
+  );
+}
+
+/** The end of the Wi-Fi Lounge's info: its settings on this device. */
+export function LoungeSettings({ hideEnded, onHideEnded }: { hideEnded: boolean; onHideEnded: (on: boolean) => void }) {
+  return (
+    <>
+      <div className="pt-2">
+        <GroupLabel>Settings for this Lounge</GroupLabel>
       </div>
-      <section aria-labelledby="lounge-settings-title" className="px-6 pb-4 pt-5">
-        <h3 id="lounge-settings-title" className="text-[12px] font-semibold uppercase tracking-wide text-muted">
-          Settings for this Lounge
-        </h3>
-        <SwitchRow
-          label="Hide expired files"
-          hint={
-            hideEnded
-              ? "Files that ended before you got them are hidden on this device. Turn off to see them again."
-              : "Files that ended before you got them stay in the chat, marked as no longer shared."
-          }
+      <div className="mx-4 overflow-hidden sq-24 bg-bar">
+        <CardSwitchRow
+          title="Hide expired files"
+          hint="Files no longer shared, and never downloaded here, leave the Lounge on this computer. Everyone else still sees them."
           checked={hideEnded}
           onChange={onHideEnded}
         />
-      </section>
+      </div>
     </>
   );
 }

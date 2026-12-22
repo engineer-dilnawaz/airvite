@@ -2,9 +2,11 @@
 
 import { EmptyState } from "./empty-state";
 import { useState } from "react";
+import { createPortal } from "react-dom";
+import { GroupLabel } from "./settings-kit";
 import { MAX_GROUP_NAME_LENGTH, type Group } from "@landrop/protocol";
 import { ChatAvatar } from "./chat-list";
-import { Avatar, BackIcon, CloseIcon, EditIcon, FILLED_BUTTON, ICON_BUTTON, PickMark, PlusIcon, SHEET_ITEM, SearchIcon, Sheet, TEXT_BUTTON } from "./ui";
+import { Avatar, BackIcon, CloseIcon, EditIcon, FILLED_BUTTON, ICON_BUTTON, ImageIcon, LinkOffIcon, PickMark, PlusIcon, SearchIcon, Sheet, TEXT_BUTTON, useEscape } from "./ui";
 import { DEFAULT_GROUP_ICON, GROUP_ICONS, GroupIconArt, groupIcon, iconForName, type GroupIconId } from "./group-icons";
 
 /** A phone or computer to pick: every browser on it joins together, so the group shows wherever it's opened. */
@@ -258,24 +260,30 @@ function fallbackGroupName(names: string[]): string {
   return name.slice(0, MAX_GROUP_NAME_LENGTH);
 }
 
-/** A group's name and members, like WhatsApp's group info. */
-export function GroupInfoSheet({
+/**
+ * A group's info, full screen over its chat, as the phones' GroupInfoScreen: its icon and name, Rename, Add devices,
+ * Media and files, who's in it, and Leave. Clicking a member opens your own chat with them.
+ */
+export function GroupInfoScreen({
   group,
   selfId,
   nameOf,
-  isOnline,
+  statusOf,
   canAdd,
   left,
   onRename,
   onIcon,
   onAdd,
+  onFiles,
+  onOpen,
   onLeave,
   onClose,
 }: {
   group: Group;
   selfId?: string;
   nameOf: (id: string) => string;
-  isOnline: (id: string) => boolean;
+  /** "Online", "Last seen …", "Unpaired": how a member is doing, as their row says. */
+  statusOf: (id: string) => string;
   /** False when every device that has joined is already in it. */
   canAdd: boolean;
   /** This computer left it: only to look at. */
@@ -283,115 +291,158 @@ export function GroupInfoSheet({
   onRename: (name: string) => Promise<void>;
   onIcon: (icon: GroupIconId) => Promise<void>;
   onAdd: () => void;
+  onFiles: () => void;
+  onOpen: (id: string) => void;
   onLeave: () => void;
   onClose: () => void;
 }) {
+  useEscape(onClose);
   const [editing, setEditing] = useState(false);
   const [name, setName] = useState(group.name);
   const [choosingIcon, setChoosingIcon] = useState(false);
-  // You first, then online devices, then by name.
-  const members = [...group.members].sort(
-    (a, b) =>
-      Number(b === selfId) - Number(a === selfId) || Number(isOnline(b)) - Number(isOnline(a)) || nameOf(a).localeCompare(nameOf(b)),
-  );
+  // You first, then the others by name, as on the phones.
+  const others = group.members.filter((id) => id !== selfId).sort((a, b) => nameOf(a).toLowerCase().localeCompare(nameOf(b).toLowerCase()));
+  const count = others.length + 1;
+  const item = "flex w-full items-center px-6 py-3.5 text-left text-[15px] transition-colors hover:bg-hover";
 
-  return (
-    <Sheet labelledBy="group-info-title" onClose={onClose}>
-      <div className="flex flex-col items-center px-6 pt-3 text-center">
-        <button
-          onClick={() => setChoosingIcon((c) => !c)}
-          disabled={left}
-          aria-expanded={choosingIcon}
-          aria-label="Change the group's icon"
-          title="Change icon"
-          className="relative rounded-full transition-transform hover:scale-105 active:scale-95"
-        >
-          <span key={group.icon} className="pop-in block">
-            <GroupIconArt id={group.icon} className="size-24 rounded-full" />
-          </span>
-          <span className={`absolute -bottom-0.5 -right-0.5 size-8 ${left ? "hidden" : "flex"} items-center justify-center rounded-full bg-panel`}>
-            <span className="flex size-6.5 items-center justify-center rounded-full bg-accent-fill text-white">
-              <EditIcon size={14} />
-            </span>
-          </span>
-        </button>
-        {choosingIcon && (
-          <div className="pop-in mt-4 grid w-full grid-cols-6 gap-1.5" role="radiogroup" aria-label="Icon">
-            {GROUP_ICONS.map((g) => (
-              <button
-                key={g.id}
-                role="radio"
-                aria-checked={groupIcon(group.icon).id === g.id}
-                aria-label={g.label}
-                title={g.label}
-                onClick={() => {
-                  setChoosingIcon(false);
-                  if (g.id !== group.icon) void onIcon(g.id);
-                }}
-                className={`aspect-square rounded-2xl p-1 transition-all duration-200 hover:scale-105 active:scale-95 ${groupIcon(group.icon).id === g.id ? "bg-chip-on" : "hover:bg-hover"}`}
-              >
-                <GroupIconArt id={g.id} className="size-full rounded-full" />
-              </button>
-            ))}
-          </div>
-        )}
-        {editing ? (
-          <form
-            className="mt-3 flex w-full items-end gap-2"
-            onSubmit={async (e) => {
-              e.preventDefault();
-              const next = name.trim();
-              if (next && next !== group.name) await onRename(next);
-              setEditing(false);
-            }}
-          >
-            <input
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              maxLength={MAX_GROUP_NAME_LENGTH}
-              aria-label="Group name"
-              autoFocus
-              onFocus={(e) => e.target.select()}
-              className={FIELD}
-            />
-            <button type="submit" disabled={!name.trim()} className={TEXT_BUTTON}>
-              Save
-            </button>
-          </form>
-        ) : (
-          <button onClick={() => setEditing(true)} disabled={left} className="mt-3 rounded-lg px-2 enabled:hover:bg-hover" title={left ? undefined : "Rename group"}>
-            <h2 id="group-info-title" className="text-[22px] font-medium">
-              {group.name}
-            </h2>
+  return createPortal(
+    <div role="dialog" aria-modal="true" aria-labelledby="group-info-title" className="fixed inset-0 z-50 flex flex-col bg-panel text-foreground">
+      <div className="mx-auto flex min-h-0 w-full max-w-3xl flex-1 flex-col">
+        <header className="flex h-16 shrink-0 items-center pl-1 pr-2 pt-[env(safe-area-inset-top)] box-content md:box-border md:pt-0">
+          <button onClick={onClose} aria-label="Back to the chat" title="Back" className="flex size-12 shrink-0 items-center justify-center rounded-full text-foreground">
+            <BackIcon />
           </button>
-        )}
-        <p className="mt-1 text-[14px] text-muted">{left ? "You left this group" : `Group · ${group.members.length} devices`}</p>
-      </div>
-
-      <ul className="mt-4 max-h-[40dvh] overflow-y-auto" aria-label="Members">
-        {canAdd && (
-          <li>
-            <button onClick={onAdd} className={SHEET_ITEM}>
-              <span className="flex size-10 items-center justify-center rounded-full bg-accent-fill text-white">
-                <PlusIcon size={22} />
+          <h1 className="min-w-0 flex-1 truncate text-[22px] font-bold">Group info</h1>
+        </header>
+        <div className="min-h-0 flex-1 overflow-y-auto pb-[max(1.5rem,env(safe-area-inset-bottom))]">
+          <div className="flex flex-col items-center px-6 py-3 text-center">
+            <button
+              onClick={() => setChoosingIcon((c) => !c)}
+              disabled={left}
+              aria-expanded={choosingIcon}
+              aria-label="Change the group's icon"
+              title="Change icon"
+              className="relative pill transition-transform enabled:hover:scale-105 enabled:active:scale-95"
+            >
+              <span key={group.icon} className="pop-in block">
+                <GroupIconArt id={group.icon} className="size-24 rounded-full" />
               </span>
-              Add devices
+              <span className={`absolute -bottom-0.5 -right-0.5 size-8 ${left ? "hidden" : "flex"} items-center justify-center pill bg-panel`}>
+                <span className="flex size-6.5 items-center justify-center pill bg-accent-fill text-white">
+                  <EditIcon size={14} />
+                </span>
+              </span>
             </button>
-          </li>
-        )}
-        {members.map((id) => (
-          <li key={id} className="flex items-center gap-4 px-6 py-2.5">
-            <Avatar name={nameOf(id)} seed={id} />
-            <span className="min-w-0 flex-1 truncate text-[16px]">{id === selfId ? "You" : nameOf(id)}</span>
-            <span className="text-[13px] text-muted">{id === selfId || isOnline(id) ? "online" : ""}</span>
-          </li>
-        ))}
-      </ul>
-      {!left && (
-        <button onClick={onLeave} className={`${SHEET_ITEM} text-danger`}>
-          Leave group
+            {choosingIcon && (
+              <div className="pop-in mt-4 grid w-full max-w-md grid-cols-6 gap-1.5" role="radiogroup" aria-label="Icon">
+                {GROUP_ICONS.map((g) => (
+                  <button
+                    key={g.id}
+                    role="radio"
+                    aria-checked={groupIcon(group.icon).id === g.id}
+                    aria-label={g.label}
+                    title={g.label}
+                    onClick={() => {
+                      setChoosingIcon(false);
+                      if (g.id !== group.icon) void onIcon(g.id);
+                    }}
+                    className={`aspect-square rounded-2xl p-1 transition-all duration-200 hover:scale-105 active:scale-95 ${groupIcon(group.icon).id === g.id ? "bg-chip-on" : "hover:bg-hover"}`}
+                  >
+                    <GroupIconArt id={g.id} className="size-full rounded-full" />
+                  </button>
+                ))}
+              </div>
+            )}
+            {editing ? (
+              <form
+                className="mt-3 flex w-full max-w-md items-end gap-2"
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  const next = name.trim();
+                  if (next && next !== group.name) await onRename(next);
+                  setEditing(false);
+                }}
+              >
+                <input
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  maxLength={MAX_GROUP_NAME_LENGTH}
+                  aria-label="Group name"
+                  autoFocus
+                  onFocus={(e) => e.target.select()}
+                  className={FIELD}
+                />
+                <button type="submit" disabled={!name.trim()} className={TEXT_BUTTON}>
+                  Save
+                </button>
+              </form>
+            ) : (
+              <h2 id="group-info-title" className="mt-3 line-clamp-2 text-[22px] font-semibold">
+                {group.name}
+              </h2>
+            )}
+            <p className="mt-0.5 text-[14px] text-muted">{left ? "You left this group" : `Group · ${count} devices`}</p>
+          </div>
+          {/* One that left can still look, but changes nothing. */}
+          {!left && (
+            <button onClick={() => setEditing(true)} className={item}>
+              <EditIcon size={22} />
+              <span className="ml-4">Rename</span>
+            </button>
+          )}
+          {!left && canAdd && (
+            <button onClick={onAdd} className={item}>
+              <PlusIcon size={22} />
+              <span className="ml-4">Add devices</span>
+            </button>
+          )}
+          <button onClick={onFiles} className={item}>
+            <ImageIcon size={22} />
+            <span className="ml-4">Media and files</span>
+          </button>
+
+          <div className="pt-4">
+            <GroupLabel>{count} members</GroupLabel>
+          </div>
+          <ul aria-label="Members">
+            {selfId && <MemberRow name={nameOf(selfId)} seed={selfId} status="You" />}
+            {others.map((id) => (
+              <MemberRow key={id} name={nameOf(id)} seed={id} status={statusOf(id)} onClick={() => onOpen(id)} />
+            ))}
+          </ul>
+          {!left && (
+            <button onClick={onLeave} className={`${item} mt-3 text-danger`}>
+              <LinkOffIcon size={22} />
+              <span className="ml-4">Leave group</span>
+            </button>
+          )}
+        </div>
+      </div>
+    </div>,
+    document.body,
+  );
+}
+
+/** A member: face, name and how they're doing; clicking opens your own chat with them. */
+function MemberRow({ name, seed, status, onClick }: { name: string; seed: string; status: string; onClick?: () => void }) {
+  const body = (
+    <>
+      <Avatar name={name} seed={seed} size="row" />
+      <span className="ml-3.5 min-w-0 flex-1">
+        <span className="block truncate text-[15.5px] font-medium">{name}</span>
+        {status && <span className="block truncate text-[13px] text-muted">{status}</span>}
+      </span>
+    </>
+  );
+  return (
+    <li>
+      {onClick ? (
+        <button onClick={onClick} className="flex w-full items-center px-4 py-2.5 text-left transition-colors hover:bg-hover">
+          {body}
         </button>
+      ) : (
+        <div className="flex items-center px-4 py-2.5">{body}</div>
       )}
-    </Sheet>
+    </li>
   );
 }
