@@ -40,6 +40,8 @@ export function DevicePicker({
   onMerge,
   onRenameNetwork,
   networkAddresses,
+  wifiName,
+  onWifiNamed,
 }: {
   devices: PickableDevice[];
   /** Everything else on the Wi-Fi, from the host's last scan; undefined before the first. */
@@ -68,6 +70,10 @@ export function DevicePicker({
   onRenameNetwork?: (address: string, name: string) => Promise<void>;
   /** The host's addresses on its networks, for the copy-link button. */
   networkAddresses: () => Promise<string[]>;
+  /** Only on the host's own window: the Wi-Fi's name, once the app may read it. */
+  wifiName?: string;
+  /** The app has read the Wi-Fi's name again: the host is asked for it once more. */
+  onWifiNamed?: () => void;
 }) {
   const [tab, setTab] = useState<"landrop" | "local">("landrop");
   const [search, setSearch] = useState("");
@@ -89,7 +95,7 @@ export function DevicePicker({
     <div className="flex min-h-0 flex-1 flex-col">
       <header className="flex h-16 shrink-0 items-center gap-2 px-2 pt-[env(safe-area-inset-top)] box-content md:box-border md:pt-0">
         <div className="min-w-0 flex-1 pl-3">
-          <WifiTitle />
+          <WifiTitle name={wifiName} onNamed={onWifiNamed} />
         </div>
         <CopyLinkButton networkAddresses={networkAddresses} />
       </header>
@@ -717,13 +723,17 @@ function NameDeviceSheet({ device, onSave, onClose }: { device: NetworkDevice; o
 
 /**
  * The Devices title. In the LANDrop app on a Mac it says whether this computer is on a Wi-Fi, from its own network
- * state: macOS gives a Wi-Fi's name only to apps it lets read location, and not to LANDrop's helper, so no name.
- * Elsewhere (a browser, Windows) it stays Devices.
+ * state, and its name once macOS lets the app read it (Location access), as on Android. Clicking it asks for that
+ * access, opens Location settings if it was turned down, or reads the name again. Elsewhere (a browser, Windows) it
+ * stays Devices.
  */
-function WifiTitle() {
+function WifiTitle({ name, onNamed }: { name?: string; onNamed?: () => void }) {
   const network = typeof window === "undefined" ? undefined : window.landrop?.network;
+  const wifi = typeof window === "undefined" ? undefined : window.landrop?.wifi;
   const mac = typeof navigator !== "undefined" && navigator.userAgent.includes("Mac");
   const [state, setState] = useState<string>("local");
+  const [location, setLocation] = useState<"allowed" | "denied" | "ask" | "off">();
+  const [asking, setAsking] = useState(false);
   useEffect(() => {
     if (!network || !mac) return;
     const stop = network.onState(setState);
@@ -733,6 +743,37 @@ function WifiTitle() {
       .catch(() => {});
     return stop;
   }, [network, mac]);
+  useEffect(() => {
+    if (!wifi || !mac) return;
+    let cancelled = false;
+    wifi
+      .location()
+      .then((answer) => {
+        if (cancelled) return;
+        setLocation(answer);
+        // Allowed in System Settings since: the app read the name again.
+        if (answer === "allowed") onNamed?.();
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+    // Asked once each time Devices opens.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [wifi, mac]);
+  async function ask() {
+    if (!wifi || asking) return;
+    setAsking(true);
+    try {
+      const answer = await wifi.ask();
+      setLocation(answer);
+      if (answer === "allowed") onNamed?.();
+    } catch {
+      // Nothing changes: click again to try again.
+    } finally {
+      setAsking(false);
+    }
+  }
   if (!network || !mac)
     return (
       <>
@@ -742,19 +783,42 @@ function WifiTitle() {
         <p className="truncate text-[13px] text-muted">Pick one to start a private chat</p>
       </>
     );
-  return (
-    <div className="flex min-w-0 max-w-full items-center gap-2">
+  const onWifi = state === "local";
+  const hint =
+    !onWifi || !wifi || name
+      ? undefined
+      : location === "off"
+        ? "Turn on Location Services to show its name"
+        : location === "allowed"
+          ? undefined
+          : "Click to show its name";
+  const inner = (
+    <>
       <span className={`shrink-0 ${state === "none" ? "text-muted" : "text-chip-on-ink"}`}>
         <WifiIcon />
       </span>
       <span className="min-w-0">
         <h1 id="devices-title" className={`truncate text-[20px] font-semibold leading-tight tracking-tight ${state === "none" ? "" : "text-chip-on-ink"}`}>
-          {state === "none" ? "No Wi-Fi" : "Wi-Fi"}
+          {state === "none" ? "No Wi-Fi" : (onWifi && name) || "Wi-Fi"}
         </h1>
         <span className="block truncate text-[13px] text-muted">
-          {state === "none" ? "Join a Wi-Fi to find devices" : state === "switching" ? "Moving to the new Wi-Fi…" : "Pick one to start a private chat"}
+          {state === "none" ? "Join a Wi-Fi to find devices" : state === "switching" ? "Moving to the new Wi-Fi…" : (hint ?? "Pick one to start a private chat")}
         </span>
       </span>
-    </div>
+    </>
   );
+  // A newer app on a Wi-Fi: the title is a button, pressed in like the others.
+  if (wifi && onWifi)
+    return (
+      <button
+        type="button"
+        onClick={() => void ask()}
+        aria-busy={asking}
+        title={name ? "Read the Wi-Fi's name again" : "Show the Wi-Fi's name"}
+        className="-ml-2 flex min-w-0 max-w-full items-center gap-2 rounded-xl px-2 py-1 text-left transition hover:bg-hover active:scale-[0.98] active:bg-hover"
+      >
+        {inner}
+      </button>
+    );
+  return <div className="flex min-w-0 max-w-full items-center gap-2">{inner}</div>;
 }

@@ -1842,8 +1842,10 @@ function LanDropPage() {
    */
   const [pastWifi, setPastWifi] = useState<{ token: string; wifi: WifiNetwork; messages?: Message[] }>();
   const shownWifi = loungeOnHost && pastWifi?.token === token ? pastWifi : undefined;
+  // Read for the Lounge, and for the Devices title, which names the Wi-Fi.
+  const wifisOnHost = loungeOnHost || (state.isHost && panel === "devices");
   useEffect(() => {
-    if (!loungeOnHost || !token) return;
+    if (!wifisOnHost || !token) return;
     let cancelled = false;
     api<{ current: WifiNetwork; past: WifiNetwork[] }>(routes.wifis, "GET")
       .then((list) => !cancelled && setWifis(list))
@@ -1851,12 +1853,12 @@ function LanDropPage() {
     return () => {
       cancelled = true;
     };
-  }, [loungeOnHost, token, wifiNamed]);
+  }, [wifisOnHost, token, wifiNamed]);
   // Joining another Wi-Fi: its name shows without waiting for the sheet to open.
   useEffect(() => {
-    if (!loungeOnHost) return;
+    if (!wifisOnHost) return;
     return window.landrop?.network?.onState((state) => state === "local" && setWifiNamed((n) => n + 1));
-  }, [loungeOnHost]);
+  }, [wifisOnHost]);
   function pickWifi(wifi: WifiNetwork | undefined) {
     setWifiSheet(false);
     if (!wifi || !token) return setPastWifi(undefined);
@@ -2535,6 +2537,8 @@ function LanDropPage() {
           {panel === "devices" ? (
             <DevicePicker
               devices={pickableDevices}
+              wifiName={state.isHost && wifis && wifis.current.name !== wifis.current.address ? wifis.current.name : undefined}
+              onWifiNamed={() => setWifiNamed((n) => n + 1)}
               network={networkDevices}
               scanning={scanned !== `${networkScan}:${networkChanged}`}
               networkAddresses={fetchNetworkAddresses}
