@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.DisposableEffect
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Dispatchers
 import io.github.engineerdilnawaz.landrop.core.captureClipboard
 import io.github.engineerdilnawaz.landrop.core.clipboardSettings
@@ -150,6 +151,11 @@ fun App(app: LanDropApp, route: MutableState<String?>, shared: MutableState<Shar
     // How a history this phone asked for ended.
     LaunchedEffect(Unit) { node.paired.historyNews.collect { toaster.show(it.text, alert = it.alert) } }
     LaunchedEffect(Unit) { node.store.storageNews.collect { toaster.show(it, alert = true) } }
+    // Said once after the app started over on purpose (Settings → Storage → Clear all content now).
+    LaunchedEffect(Unit) {
+        val after = io.github.engineerdilnawaz.landrop.core.Wipe.TOAST_AFTER_RESTART
+        withContext(Dispatchers.IO) { node.store.setting(after)?.also { node.store.clearSetting(after) } }?.let { toaster.show(it) }
+    }
 
     // Developer mode notes each screen opened, so a log reads as the steps taken.
     DisposableEffect(nav) {

@@ -259,6 +259,47 @@ fun StoragePage(node: Node, go: Go) {
         oldest?.third ?: 0L, enabled = (oldest?.second ?: 0) > 0, opens = true,
     ) { pickingAge = true }
     FreeCard(Ico.Clipboard, Color(0xFFEC4899), "Clipboard history", "Clear it in Clipboard settings", u.clipboard, opens = true) { go.back(); go.tab(Tab.Clipboard) }
+
+    // Clearing at once, this phone's copy only: each confirmed once in the sheet below.
+    // Device authentication (screen lock or fingerprint) before these comes later.
+    GroupLabel("Clear content")
+    Card {
+        DangerRow(Ico.Wifi, "Clear Wi-Fi Lounge now", "Every Wi-Fi's Lounge, on this phone only") {
+            ask = StorageAsk(
+                "Clear the Wi-Fi Lounge?",
+                "Deletes this phone's copy of the Wi-Fi Lounge on every Wi-Fi: its messages, files and thumbnails. Your chats, settings and paired devices stay. Others on the Wi-Fi keep their copies. This only affects this phone and can't be undone.",
+                "Clear",
+            ) {
+                try {
+                    node.clearLounge()
+                    toaster.show("Wi-Fi Lounge cleared")
+                } catch (e: Exception) {
+                    if (e is kotlinx.coroutines.CancellationException) throw e
+                    toaster.show("Couldn't clear the Wi-Fi Lounge. Try again.", alert = true)
+                }
+                again()
+            }
+        }
+        InfoDivider()
+        DangerRow(Ico.Trash, "Clear all content now", "Chats, files, Lounge, clipboard and backups") {
+            ask = StorageAsk(
+                "Clear all content?",
+                "Deletes every chat and message, all files, the Wi-Fi Lounge, clipboard history, drafts, the notifications list, your backup and its recovery key. Your name, photo, settings and paired devices stay. This only affects this phone and can't be undone. AirVite starts again when it's done.",
+                "Clear everything",
+            ) {
+                val done = withContext(Dispatchers.IO) {
+                    runCatching {
+                        io.github.engineerdilnawaz.landrop.core.Wipe.clearNow(context, node.store)
+                        node.store.setSetting(io.github.engineerdilnawaz.landrop.core.Wipe.TOAST_AFTER_RESTART, "All content cleared")
+                    }.isSuccess
+                }
+                // Every chat, list and connection held in memory is read again from what's left. Whatever went before a
+                // failure stays gone, so it starts over either way; the toast says whether to try again.
+                if (!done) runCatching { node.store.setSetting(io.github.engineerdilnawaz.landrop.core.Wipe.TOAST_AFTER_RESTART, "Some content couldn't be cleared. Try again.") }
+                io.github.engineerdilnawaz.landrop.core.Wipe.restart(context)
+            }
+        }
+    }
     Spacer(Modifier.height(12.dp))
 
     if (pickingAge) {
@@ -425,6 +466,19 @@ private fun ChatStorageRow(node: Node, chatId: String, hint: String, size: Long,
         }
         Spacer(Modifier.width(10.dp))
         Icon(Ico.ArrowRight, null, Modifier.size(18.dp), tint = colors.muted)
+    }
+}
+
+/** A row that deletes for good: its icon and name in the danger colour, a few words under it. */
+@Composable
+private fun DangerRow(icon: ImageVector, title: String, hint: String, onClick: () -> Unit) {
+    Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+        TileIcon(icon, colors.danger)
+        Spacer(Modifier.width(14.dp))
+        Column(Modifier.weight(1f)) {
+            Text(title, fontSize = 15.5.sp, fontWeight = FontWeight.SemiBold, color = colors.danger)
+            Text(hint, fontSize = 13.5.sp, lineHeight = 19.sp, color = colors.muted)
+        }
     }
 }
 

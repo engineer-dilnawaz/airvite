@@ -214,6 +214,12 @@ class Node(private val context: Context, private val notify: Notifier) {
         onRevoked = ::forgetStreamed,
     )
 
+    /** Clears this phone's copy of the Wi-Fi Lounge, on every Wi-Fi, with what was streamed or previewed of its files. */
+    suspend fun clearLounge() {
+        val ids = lounge.clearAll().await()
+        withContext(Dispatchers.IO) { for (id in ids) { StreamCache.forget(id); previews.forget(id) } }
+    }
+
     /**
      * A file not on this phone, stopped by its sender (streamed here, or a Wi-Fi Lounge one): what's been read of it
      * and its sharp preview go, so nothing of it plays or shows any more.

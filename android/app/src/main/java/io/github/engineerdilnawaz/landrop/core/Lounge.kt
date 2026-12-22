@@ -523,6 +523,13 @@ class Lounge(
         for (m in store.messages(LOUNGE_CHAT_ID)) if (m.createdAt < before) { pulls.remove(m.id)?.cancel(); store.forgetMessage(m.id) }
     }
 
+    /** Settings → Storage → Clear Wi-Fi Lounge now: stops every fetch, then this phone's copy goes (see Store.clearLounge). */
+    fun clearAll() = scope.async {
+        pulls.values.forEach { it.cancel() }
+        pulls.clear()
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { store.clearLounge() }
+    }
+
     /** Catches up on what a LANDrop just found kept in the Lounge while this phone wasn't there to hear it. */
     fun catchUp(url: String) = scope.launch {
         val since = System.currentTimeMillis() - CATCH_UP_MS

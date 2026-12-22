@@ -56,36 +56,14 @@ object Wipe {
             val before = Store(context).use { store ->
                 if (due(store.setting(MARKER))) {
                     Log.i(TAG, "wiping data from before generation $DATA_GENERATION")
-                    val db = store.writableDatabase
-                    db.beginTransaction()
-                    try {
-                        for (table in TABLES) db.delete(table, null, null)
-                        val keys = db.rawQuery("SELECT key FROM kv", null).use { c -> buildList { while (c.moveToNext()) add(c.getString(0)) } }
-                        for (key in keys.filter(::isContent)) db.delete("kv", "key = ?", arrayOf(key))
-                        store.setSetting(FILES_BEFORE, System.currentTimeMillis().toString())
-                        store.setSetting(MARKER, DATA_GENERATION.toString())
-                        db.setTransactionSuccessful()
-                    } finally {
-                        db.endTransaction()
-                    }
-                    runCatching { BackupLock.forget() }.onFailure { Log.w(TAG, "couldn't drop the backup lock's key", it) }
+                    wipeRows(store)
                 }
                 store.setting(FILES_BEFORE)?.toLongOrNull()
             } ?: return
             val app = context.applicationContext
             kotlin.concurrent.thread(isDaemon = true, name = "airvite-wipe") {
                 try {
-                    Store(app).use { store ->
-                        deleteFiles(
-                            listOf(
-                                store.filesDir, File(app.filesDir, "chat-files"), File(store.filesDir.parentFile ?: store.filesDir, ".trash"),
-                                File(app.filesDir, "copied"), File(app.filesDir, "clips"), app.cacheDir,
-                            ),
-                            before,
-                        )
-                        runCatching { Backup.deleteCopy(before) }.onFailure { Log.w(TAG, "couldn't delete the old backup", it) }
-                        store.clearSetting(FILES_BEFORE)
-                    }
+                    Store(app).use { store -> wipeFiles(app, store, before) }
                 } catch (e: Exception) {
                     Log.w(TAG, "the wipe's files weren't all deleted; carrying on next start", e)
                 }
@@ -94,6 +72,61 @@ object Wipe {
             Log.w(TAG, "the one-time wipe failed; carrying on", e)
         }
     }
+
+    /**
+     * Settings → Storage → Clear all content now: the same wipe, while the app runs, on the Node's own open store. Call
+     * off the main thread; then restart the app ([restart]) so nothing held in memory lingers. A wipe cut short (the
+     * app killed mid-way) finishes its files at the next start, as runOnce carries on from FILES_BEFORE.
+     */
+    fun clearNow(context: Context, store: Store) {
+        val before = wipeRows(store)
+        wipeFiles(context.applicationContext, store, before)
+    }
+
+    /**
+     * The rows go in one transaction with the marker and the wipe's time (FILES_BEFORE); the backup lock's key goes
+     * after. Returns the wipe's time.
+     */
+    private fun wipeRows(store: Store): Long {
+        val at = System.currentTimeMillis()
+        val db = store.writableDatabase
+        db.beginTransaction()
+        try {
+            for (table in TABLES) db.delete(table, null, null)
+            val keys = db.rawQuery("SELECT key FROM kv", null).use { c -> buildList { while (c.moveToNext()) add(c.getString(0)) } }
+            for (key in keys.filter(::isContent)) db.delete("kv", "key = ?", arrayOf(key))
+            store.setSetting(FILES_BEFORE, at.toString())
+            store.setSetting(MARKER, DATA_GENERATION.toString())
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+        runCatching { BackupLock.forget() }.onFailure { Log.w(TAG, "couldn't drop the backup lock's key", it) }
+        return at
+    }
+
+    /** The files the wiped rows pointed at, and the backup copy, from before `before`; then FILES_BEFORE is cleared. */
+    private fun wipeFiles(app: Context, store: Store, before: Long) {
+        deleteFiles(
+            listOf(
+                store.filesDir, File(app.filesDir, "chat-files"), File(store.filesDir.parentFile ?: store.filesDir, ".trash"),
+                File(app.filesDir, "copied"), File(app.filesDir, "clips"), app.cacheDir,
+            ),
+            before,
+        )
+        runCatching { Backup.deleteCopy(before) }.onFailure { Log.w(TAG, "couldn't delete the old backup", it) }
+        store.clearSetting(FILES_BEFORE)
+    }
+
+    /** Starts the app over in a new process, on its first screen: every chat, list and connection read again from what's left. */
+    fun restart(context: Context) {
+        val launch = context.packageManager.getLaunchIntentForPackage(context.packageName) ?: return
+        context.startActivity(android.content.Intent.makeRestartActivityTask(launch.component))
+        Runtime.getRuntime().exit(0)
+    }
+
+    /** A toast to show once the app has started again (set before [restart]). */
+    const val TOAST_AFTER_RESTART = "toast_after_restart"
 
     /** The setting holding when the wipe happened, while its files are still being deleted. */
     const val FILES_BEFORE = "wipe_files_before"

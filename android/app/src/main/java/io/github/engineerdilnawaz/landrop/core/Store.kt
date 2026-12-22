@@ -774,6 +774,32 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 17
         }
     }
 
+    /**
+     * Settings → Storage → Clear Wi-Fi Lounge now: this phone's whole copy of the Lounge, on every Wi-Fi, goes for good
+     * (messages, their files and thumbnails, who saw them, and the Lounge's bin). Others keep theirs. Each message is
+     * remembered as forgotten, so another LANDrop catching up doesn't hand it back. Returns the ids that went.
+     */
+    fun clearLounge(): List<String> {
+        val db = writableDatabase
+        val group = arrayOf(LOUNGE_CHAT_ID)
+        val live = db.rawQuery("SELECT id, created_at FROM messages WHERE chat_id = ?", group).use { c -> buildList { while (c.moveToNext()) add(c.getString(0) to c.getLong(1)) } }
+        val binned = db.rawQuery("SELECT id FROM trash_at WHERE chat_id = ?", group).use { c -> buildList { while (c.moveToNext()) add(c.getString(0)) } }
+        db.beginTransaction()
+        try {
+            for ((id, at) in live) db.insertWithOnConflict("lounge_forgotten", null, ContentValues().apply { put("id", id); put("at", at) }, SQLiteDatabase.CONFLICT_REPLACE)
+            db.execSQL("DELETE FROM lounge_seen WHERE message_id IN (SELECT id FROM messages WHERE chat_id = ?)", group)
+            db.delete("messages", "chat_id = ?", group)
+            db.execSQL("DELETE FROM trash WHERE id IN (SELECT id FROM trash_at WHERE chat_id = ?)", group)
+            db.delete("trash_at", "chat_id = ?", group)
+            db.delete("reads", "chat_id = ?", group)
+            db.setTransactionSuccessful()
+        } finally { db.endTransaction() }
+        for ((id) in live) deleteFile(id)
+        for (id in binned) trashFile(id).delete()
+        changed()
+        return live.map { it.first }
+    }
+
     fun loungeForgotten(id: String): Boolean =
         readableDatabase.rawQuery("SELECT 1 FROM lounge_forgotten WHERE id = ?", arrayOf(id)).use { it.moveToFirst() }
 
