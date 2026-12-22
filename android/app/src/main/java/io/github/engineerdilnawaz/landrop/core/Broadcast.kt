@@ -33,7 +33,7 @@ class Broadcast(private val port: () -> Int, private val found: (url: String) ->
                 val packet = DatagramPacket(buffer, buffer.size)
                 try { s.receive(packet) } catch (_: Exception) { break }
                 when (val said = read(String(packet.data, 0, packet.length))) {
-                    is Ask -> port().takeIf { it > 0 }?.let { send("$ANSWER$it", packet.address) }
+                    is Ask -> port().takeIf { it > 0 }?.let { send("$ANSWERING$it", packet.address) }
                     is Answer -> found("http://${packet.address.hostAddress}:${said.port}")
                     null -> Unit
                 }
@@ -46,7 +46,7 @@ class Broadcast(private val port: () -> Int, private val found: (url: String) ->
         val now = System.currentTimeMillis()
         if (socket == null || now - lastAsked < ASK_EVERY_MS) return
         lastAsked = now
-        thread(isDaemon = true) { for (to in addresses()) send(ASK, to) }
+        thread(isDaemon = true) { for (to in addresses()) send(ASKING, to) }
     }
 
     private fun send(text: String, to: InetAddress) {
@@ -76,11 +76,15 @@ class Broadcast(private val port: () -> Int, private val found: (url: String) ->
         const val ASK = "landrop?1"
         const val ANSWER = "landrop!1:"
         const val ASK_EVERY_MS = 15_000L
+        /** A test build asks and answers in its own words ("-test" after each), so it and real AirVites never hear each other. */
+        private val SUFFIX = if (io.github.engineerdilnawaz.landrop.BuildConfig.TEST_APP) "-test" else ""
+        private val ASKING = ASK + SUFFIX
+        private val ANSWERING = ANSWER + SUFFIX
 
-        /** What a packet says: an ask, an answer with the port to try, or nothing LANDrop sent. */
+        /** What a packet says: an ask, an answer with the port to try, or nothing this kind of build sent. */
         fun read(text: String): Said? = when {
-            text == ASK -> Ask
-            text.startsWith(ANSWER) -> text.removePrefix(ANSWER).toIntOrNull()?.takeIf { it in 1..65535 }?.let(::Answer)
+            text == ASKING -> Ask
+            text.startsWith(ANSWERING) -> text.removePrefix(ANSWERING).toIntOrNull()?.takeIf { it in 1..65535 }?.let(::Answer)
             else -> null
         }
     }

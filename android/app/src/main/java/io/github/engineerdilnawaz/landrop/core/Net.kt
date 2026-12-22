@@ -136,8 +136,19 @@ object Net {
     /** Whether the LANDrop at `url` still answers, as `id`. */
     suspend fun answersAs(url: String, id: String, timeoutMs: Long = 2_000): Boolean = health(url, timeoutMs)?.id == id
 
-    suspend fun health(url: String, timeoutMs: Long = 2_000, challenge: String? = null): Health? = runCatching {
+    /**
+     * Its health, or null when nothing answers there or what answers is the other kind of build: every way of finding,
+     * reaching or pairing with another AirVite checks this, so test builds and real ones never connect.
+     */
+    suspend fun health(url: String, timeoutMs: Long = 2_000, challenge: String? = null): Health? =
+        anyHealth(url, timeoutMs, challenge)?.takeIf(::sameBuild)
+
+    /** Its health whichever kind of build it is. */
+    suspend fun anyHealth(url: String, timeoutMs: Long = 2_000, challenge: String? = null): Health? = runCatching {
         val res = client.get(url + Routes.HEALTH + (challenge?.let { "?challenge=$it" } ?: "")) { timeout { requestTimeoutMillis = timeoutMs; connectTimeoutMillis = timeoutMs } }
         wire.decodeFromString(Health.serializer(), res.bodyAsText())
     }.getOrNull()
+
+    /** Whether it's the same kind of build as this app: a test build (Health.test) or a real one. */
+    fun sameBuild(health: Health): Boolean = (health.test == true) == io.github.engineerdilnawaz.landrop.BuildConfig.TEST_APP
 }

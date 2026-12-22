@@ -90,6 +90,8 @@ val wire = Json {
     val groups: Boolean? = null,
     /** It plays streamed files (WireAttachment.live): files to it may stay with their sender. Older apps say nothing. */
     val streams: Boolean? = null,
+    /** True only from a test build: test builds and real ones never connect to each other (Net.sameBuild). */
+    val test: Boolean? = null,
 )
 @Serializable data class ErrorBody(val message: String)
 @Serializable data class Sealed(val sealed: String)

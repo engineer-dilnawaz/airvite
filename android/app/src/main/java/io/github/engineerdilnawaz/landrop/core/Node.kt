@@ -64,7 +64,11 @@ class Node(private val context: Context, private val notify: Notifier) {
         found = { info, askLink ->
             scope.launch {
                 val known = peers.get(info.id)
-                for (url in info.urls) peers.sighted(Seen(info.id, info.name, url, info.v, known?.face, known?.photo), "bluetooth")
+                for (url in info.urls) {
+                    // The other kind of build (test or real) answering there is skipped; one not answering yet is still tried.
+                    if (Net.anyHealth(url)?.let(Net::sameBuild) == false) continue
+                    peers.sighted(Seen(info.id, info.name, url, info.v, known?.face, known?.photo), "bluetooth")
+                }
                 if (info.d == true) linkIfStillAway(info, askLink)
             }
         },
@@ -248,6 +252,7 @@ class Node(private val context: Context, private val notify: Notifier) {
             Health(
                 ok = true, protocolVersion = PROTOCOL_VERSION, host = selfName(), id = store.identity.id, name = selfName(), face = store.identity.id,
                 avatarAt = photoVersion(), proof = challenge?.let { PairCrypto.proveHealth(store.identity, it) }, kind = "phone", streams = true,
+                test = true.takeIf { io.github.engineerdilnawaz.landrop.BuildConfig.TEST_APP },
             )
         },
         photo = { avatars.served(store.setting("avatar")) },

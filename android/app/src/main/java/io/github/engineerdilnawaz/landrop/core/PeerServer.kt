@@ -144,7 +144,10 @@ class PeerServer(
         post(Routes.PAIR_INCOMING) {
             val body = call.text()
             try {
-                withContext(loop) { pairing.incoming(parse(PairStart.serializer(), body), call.address) }
+                val start = parse(PairStart.serializer(), body)
+                // Only from an AirVite that answers back as the same kind of build (test or real): pairing needs it to anyway.
+                if (Net.health("http://${call.address}:${start.port}", 3_000) == null) throw PeerError(403, "Not reachable as an AirVite of this kind")
+                withContext(loop) { pairing.incoming(start, call.address) }
                 call.respondText("{}", ContentType.Application.Json, HttpStatusCode.Accepted)
             } catch (e: Exception) {
                 call.answer<Unit>(null) { throw e }
