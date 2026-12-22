@@ -1150,6 +1150,7 @@ const MessageRow = memo(function MessageRow({
         nameOf={nameOf}
         own={own}
         showSender={groupLike && !own && startsRun}
+        first={startsRun}
         progress={progress}
         pinned={pinned}
         downloadUrl={downloadUrl}
@@ -1246,6 +1247,7 @@ const AlbumRow = memo(
           nameOf={nameOf}
           own={own}
           showSender={groupLike && !own && startsRun}
+          first={startsRun}
           pinned={pinned}
           downloadUrl=""
           previewUrl=""
@@ -1432,10 +1434,10 @@ export function RowShell({
     },
   };
   return (
-    <div className={`${startsRun ? "mt-4" : "mt-1.5"} ${recent ? "message-in" : ""}`}>
+    <div className={`${startsRun ? "mt-3" : "mt-1"} ${recent ? "message-in" : ""}`}>
       {marks && <PairMarks key={marks[marks.length - 1]!.key} marks={marks} />}
       {newDay && (
-        <p className="mx-auto mb-3 mt-1 w-fit rounded-full bg-panel/85 px-3 py-1 text-center text-[11px] font-medium tracking-wider text-muted uppercase backdrop-blur">
+        <p className="mx-auto mb-3 mt-1 w-fit rounded-full bg-panel/85 px-3 py-[5px] text-center text-[11px] font-semibold tracking-wider text-muted uppercase backdrop-blur">
           {formatDay(at)}
         </p>
       )}

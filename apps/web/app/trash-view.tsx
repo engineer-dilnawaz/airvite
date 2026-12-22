@@ -205,6 +205,7 @@ export function TrashView({
                       nameOf={nameOf}
                       own={own}
                       showSender={groupLike && !own && startsRun}
+                      first={startsRun}
                       downloadUrl=""
                       previewUrl=""
                       album={{
@@ -244,6 +245,7 @@ export function TrashView({
                     nameOf={nameOf}
                     own={own}
                     showSender={groupLike && !own && startsRun}
+                    first={startsRun}
                     downloadUrl={download}
                     previewUrl={preview}
                     onOpenMedia={() => view(m.id)}

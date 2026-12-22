@@ -42,7 +42,10 @@ export function StreamInfo({
               ? "flex size-10 shrink-0 items-center justify-center rounded-full text-[#e9edef] hover:bg-white/10"
               : look === "bar"
                 ? "flex size-10 shrink-0 items-center justify-center rounded-full text-muted hover:bg-hover hover:text-foreground"
-                : "flex size-8 shrink-0 items-center justify-center rounded-full text-accent hover:bg-black/5 dark:hover:bg-black/20"
+                : own
+                  ? // The accent would vanish on your own solid bubble: its ink there.
+                    "flex size-8 shrink-0 items-center justify-center rounded-full hover:bg-black/10"
+                  : "flex size-8 shrink-0 items-center justify-center rounded-full text-accent hover:bg-black/5 dark:hover:bg-black/20"
         }
       >
         <StreamIcon size={look === "header" ? 22 : look === "bar" ? 20 : 16} />

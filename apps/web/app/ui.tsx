@@ -604,7 +604,7 @@ export function linkify(text: string, own: boolean, biggerEmoji = true, mentions
       const who = f.who;
       out.push(
         f.self ? (
-          <span key={`${key}-m${f.start}`} className={`rounded px-0.5 font-semibold ${own ? "bg-black/10 dark:bg-white/15" : "bg-chip-on text-chip-on-ink"}`}>
+          <span key={`${key}-m${f.start}`} className={`rounded px-0.5 font-semibold ${own ? "bg-black/15" : "bg-chip-on text-chip-on-ink"}`}>
             {said}
           </span>
         ) : who ? (
@@ -612,7 +612,8 @@ export function linkify(text: string, own: boolean, biggerEmoji = true, mentions
             key={`${key}-m${f.start}`}
             onClick={() => mentions!.onTap(who)}
             title={who.name}
-            className="font-semibold text-mention hover:underline"
+            // On your own solid bubble in light the violet would vanish: a pale violet there, as on the phones.
+            className={`font-semibold hover:underline ${own ? "text-[#ede7ff] dark:text-mention" : "text-mention"}`}
           >
             {said}
           </button>

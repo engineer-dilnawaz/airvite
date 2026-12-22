@@ -123,7 +123,7 @@ export function VoicePlayer({
               <span
                 key={i}
                 className={`voice-bar w-[3px] rounded-full transition-colors duration-150 ${
-                  i < playhead || (progress > 0 && i === playhead) ? "bg-accent" : "bg-current opacity-30"
+                  i < playhead || (progress > 0 && i === playhead) ? (own ? "bg-current" : "bg-accent") : "bg-current opacity-30"
                 } ${playing && i === playhead ? "voice-bar-live" : ""}`}
                 style={{ height: `${level * 100}%`, animationDelay: `${i * 12}ms` }}
               />
@@ -146,7 +146,7 @@ export function VoicePlayer({
             className="absolute inset-0 size-full cursor-pointer opacity-0"
           />
         </div>
-        <span className="text-[12px] tabular-nums opacity-65">{formatClock(playing || time ? time : (duration ?? 0))}</span>
+        <span className={`text-[12px] tabular-nums ${own ? "" : "opacity-65"}`}>{formatClock(playing || time ? time : (duration ?? 0))}</span>
       </div>
     </div>
   );
