@@ -762,7 +762,8 @@ export function DropdownMenu({
   label: string;
   /** More classes for its button. */
   buttonClass?: string;
-  items: { label: string; onSelect: () => void; danger?: boolean; icon?: ReactNode }[];
+  /** `shortcut` shows at the item's right end, as a menu shows its key. */
+  items: { label: string; onSelect: () => void; danger?: boolean; icon?: ReactNode; shortcut?: string }[];
 }) {
   const [open, setOpen] = useState(false);
   return (
@@ -790,6 +791,7 @@ export function DropdownMenu({
             >
               {item.icon && <span className={`flex size-6 shrink-0 items-center justify-center ${item.danger ? "" : "text-muted"}`}>{item.icon}</span>}
               {item.label}
+              {item.shortcut && <kbd className="ml-auto pl-4 font-sans text-[14px] text-muted">{item.shortcut}</kbd>}
             </button>
           ))}
         </Sheet>

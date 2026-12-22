@@ -151,7 +151,12 @@ export function ChatList({
             { label: "New group", onSelect: onNewGroup },
             ...(windowMode
               ? [
-                  { label: windowMode.phone ? "Full size" : "Phone mode", onSelect: () => void window.landrop?.window?.set({ phone: !windowMode.phone }) },
+                  {
+                    label: windowMode.phone ? "Full size" : "Phone mode",
+                    onSelect: () => void window.landrop?.window?.set({ phone: !windowMode.phone }),
+                    // The desktop app's key for it, from any app.
+                    shortcut: /Windows/.test(navigator.userAgent) ? "Ctrl+Alt+A" : "⌥⌘A",
+                  },
                   { label: windowMode.onTop ? "Stop keeping on top" : "Keep on top", onSelect: () => void window.landrop?.window?.set({ onTop: !windowMode.onTop }) },
                 ]
               : []),

@@ -11,7 +11,7 @@ import { startHost } from "@landrop/lan-server/host";
 import { isAllowedOrigin } from "@landrop/lan-server/origin";
 import { DEFAULT_LAN_PORT, MAX_CLIP_PICTURE_BYTES, routes } from "@landrop/protocol";
 import { hasShared, registerShareScheme, serveShared, shareIn, takeShared } from "./share-in";
-import { BrowserWindow, WebContentsView, Menu, globalShortcut, Notification, Tray, app, nativeImage, clipboard, dialog, ipcMain, powerMonitor, powerSaveBlocker, session, shell, ShareMenu, type MenuItemConstructorOptions } from "electron";
+import { BrowserWindow, WebContentsView, Menu, globalShortcut, screen, Notification, Tray, app, nativeImage, clipboard, dialog, ipcMain, powerMonitor, powerSaveBlocker, session, shell, ShareMenu, type MenuItemConstructorOptions } from "electron";
 import QRCode from "qrcode";
 import { DEFAULT_CLIPBOARD_SETTINGS, cleanSettings, clipboardHistory, type ClipboardSettings } from "./clipboard-history";
 import { devMode, readRemoteFile, readShared } from "./dev-mode";
@@ -388,8 +388,8 @@ async function start() {
   // Rebuilt on focus, so its checkboxes match changes made from the menu bar icon.
   app.on("browser-window-focus", () => Menu.setApplicationMenu(appMenu()));
   Menu.setApplicationMenu(appMenu());
-  // From any app: shows AirVite, or hides it when it's the window in front. Taken by another app, it's just not there.
-  if (!globalShortcut.register(SHOW_HIDE_KEY, toggleChat)) console.warn(`[window] ${SHOW_HIDE_KEY} is taken by another app`);
+  // From any app: phone mode on or off, bringing AirVite up. Taken by another app, it's just not there.
+  if (!globalShortcut.register(PHONE_KEY, togglePhoneMode)) console.warn(`[window] ${PHONE_KEY} is taken by another app`);
   // Only the chat window may read or change its own mode.
   ipcMain.handle("window:get", (event) => (event.sender === chatWindow?.webContents ? windowMode() : undefined));
   ipcMain.handle("window:set", (event, change: { phone?: unknown; onTop?: unknown }) => {
@@ -628,8 +628,7 @@ function quickActions(): MenuItemConstructorOptions[] {
   return [
     { label: "Open AirVite", accelerator: "CmdOrCtrl+O", click: () => openChat() },
     // The key works from any app (registered in start); here it's only shown.
-    { label: "Show or Hide AirVite", accelerator: SHOW_HIDE_KEY, registerAccelerator: false, click: toggleChat },
-    { label: "Phone Mode", type: "checkbox", checked: !!settings.phoneMode, click: (item) => setPhoneMode(item.checked) },
+    { label: "Phone Mode", type: "checkbox", checked: !!settings.phoneMode, accelerator: PHONE_KEY, registerAccelerator: false, click: (item) => setPhoneMode(item.checked) },
     { label: "Keep on Top", type: "checkbox", checked: !!settings.onTop, click: (item) => setOnTop(item.checked) },
     { label: "Show QR Code to Join…", accelerator: "CmdOrCtrl+J", click: () => void showQr() },
     {
@@ -1436,6 +1435,7 @@ function openChat(at?: string) {
   const size = settings.phoneMode ? PHONE_SIZE : { width: 1100, height: 760 };
   chatWindow = new BrowserWindow({ ...size, minWidth: PHONE_SIZE.width, useContentSize: true, title: "AirVite", webPreferences: { preload: join(__dirname, "preload.cjs") } });
   if (settings.onTop) chatWindow.setAlwaysOnTop(true, "floating");
+  if (settings.phoneMode) fitOnScreen(chatWindow);
   chatWindow.on("closed", () => {
     closeGuest();
     chatWindow = undefined;
@@ -1449,12 +1449,25 @@ function openChat(at?: string) {
 
 /** An iPhone's screen, in points: phone mode's window. */
 const PHONE_SIZE = { width: 390, height: 844 };
-const SHOW_HIDE_KEY = "Alt+CmdOrCtrl+A";
+const PHONE_KEY = "Alt+CmdOrCtrl+A";
 
-/** Shows the chat window, or hides it when it's already the one in front. */
-function toggleChat() {
-  if (chatWindow?.isVisible() && chatWindow.isFocused()) chatWindow.hide();
-  else openChat();
+/** The key: phone mode on or off, with the window brought up either way. */
+function togglePhoneMode() {
+  const open = !!chatWindow;
+  openChat();
+  // A window just opened is already in the mode last used; the key then only brings it up.
+  if (open) setPhoneMode(!settings.phoneMode);
+}
+
+/** Keeps a window wholly in its screen's free area, above the Dock or taskbar and below the menu bar, shrinking it to fit. */
+function fitOnScreen(window: BrowserWindow) {
+  const bounds = window.getBounds();
+  const area = screen.getDisplayMatching(bounds).workArea;
+  const width = Math.min(bounds.width, area.width);
+  const height = Math.min(bounds.height, area.height);
+  const x = Math.max(area.x, Math.min(bounds.x, area.x + area.width - width));
+  const y = Math.max(area.y, Math.min(bounds.y, area.y + area.height - height));
+  window.setBounds({ x, y, width, height }, true);
 }
 
 const windowMode = () => ({ phone: !!settings.phoneMode, onTop: !!settings.onTop });
@@ -1479,7 +1492,8 @@ function setPhoneMode(on: boolean) {
     if (chatWindow.isFullScreen()) chatWindow.setFullScreen(false);
     if (on) {
       settings.bigBounds = chatWindow.getBounds();
-      chatWindow.setContentSize(PHONE_SIZE.width, PHONE_SIZE.height, true);
+      chatWindow.setContentSize(PHONE_SIZE.width, PHONE_SIZE.height);
+      fitOnScreen(chatWindow);
     } else if (settings.bigBounds) chatWindow.setBounds(settings.bigBounds, true);
     else chatWindow.setContentSize(1100, 760, true);
   }
