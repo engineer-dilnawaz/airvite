@@ -3,6 +3,7 @@ package io.github.engineerdilnawaz.landrop.core
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
@@ -47,5 +48,14 @@ class BackupLockTest {
     fun ordinaryTextHasNoKey() {
         assertEquals(null, BackupLock.findKey("Meeting at 3 in room B, bring the slides"))
         assertEquals(null, BackupLock.findKey("A57V-RDM2-QNWS"))
+    }
+
+    // A long link's coded part can hold 32 key letters in a row; taken as a key, the link was never kept or shared
+    // (a tester's Google search link, 0.2.27).
+    @Test
+    fun aLongLinkIsNotTakenForAKey() {
+        val link = "https://www.google.com/search?q=color+hex&oq=color&gs_lcrp=EgZjaHJvbWUqBggBECMYJzIGCAAQRRg5MgYIARAjGCcyBggCECMYJzINCAMQABiRAhiABBiKBTIQCAQQABiRAhixAxiABBiKBTIQCAUQABiRAhixAxiABBiKBTISCAYQABhDGIMBGLEDGIAEGIoFMg8IBxAAGEMYsQMYgAQYigUyCggIEAAYsQMYgAQyDQgJEAAYgwEYsQMYgAQyCggKEAAYsQMYgAQyCggLEAAYsQMYgAQyBwgMEAAYgAQyDQgNEAAYgwEYsQMYgAQyDQgOEAAYgwEYsQMYgATSAQgyNjMwajBqOagCDrACAfEFhcPPA_odvBQ&client=ms-android-samsung-a1-terr1-rvo0cqb&sourceid=chrome-mobile&source=chrome.ob&ie=UTF-8"
+        assertEquals(null, BackupLock.findKey(link))
+        assertTrue(shouldAutoShare(link, AutoShare(links = true)))
     }
 }

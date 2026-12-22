@@ -39,7 +39,8 @@ object BackupLock {
      */
     fun findKey(text: String): String? = KEY_IN_TEXT.find(text.uppercase())?.value?.let(::normalize)
 
-    private val KEY_IN_TEXT = Regex("[A-HJ-NP-Z2-9]{4}(?:[- ]?[A-HJ-NP-Z2-9]{4}){7}")
+    // Standing on its own: 32 key letters inside a longer run (a long link's code, say) are no key.
+    private val KEY_IN_TEXT = Regex("(?<![A-Z0-9])[A-HJ-NP-Z2-9]{4}(?:[- ]?[A-HJ-NP-Z2-9]{4}){7}(?![A-Z0-9])")
 
     /** The encryption key a recovery key stands for. */
     fun keyFor(recovery: String): SecretKeySpec =
