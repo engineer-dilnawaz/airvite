@@ -31,6 +31,19 @@ export function osOf(userAgent: string | undefined): Os | undefined {
   return undefined;
 }
 
+/**
+ * Opening this laptop's address in an Android phone's browser jumps into the AirVite app, which joins this laptop
+ * itself: an intent link Chrome follows when the app is installed, else it comes back here with ?web=1 to the page,
+ * which offers the app. Undefined where the page is wanted: other systems, Firefox (which doesn't follow these links),
+ * the page asked for by name, or an address that isn't a plain host and port (so nothing odd from the request can get
+ * into the link).
+ */
+export function appJump(userAgent: string | undefined, host: string | undefined, web: boolean): string | undefined {
+  if (web || osOf(userAgent) !== "android" || /Firefox/.test(userAgent ?? "") || !host || !/^[A-Za-z0-9.-]+(:\d{1,5})?$|^\[[0-9A-Fa-f:.]+\](:\d{1,5})?$/.test(host)) return undefined;
+  const back = encodeURIComponent(`http://${host}/?web=1`);
+  return `intent://join?at=${encodeURIComponent(host)}#Intent;scheme=airvite;S.browser_fallback_url=${back};end`;
+}
+
 /** A file's size if it's a plain file there, else undefined: a missing installer just isn't offered from here. */
 const sizeOf = (path: string) => stat(path).then((s) => (s.isFile() ? s.size : undefined), () => undefined);
 

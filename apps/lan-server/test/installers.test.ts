@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { routes } from "@landrop/protocol";
 import { buildApp } from "../src/app.js";
-import { osOf } from "../src/installers.js";
+import { appJump, osOf } from "../src/installers.js";
 
 const MAC_UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15";
 const ANDROID_UA = "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36";
@@ -101,5 +101,39 @@ describe("Get LANDrop", () => {
     expect(osOf(MAC_UA)).toBe("mac");
     expect(osOf("Mozilla/5.0 (Windows NT 10.0; Win64; x64)")).toBe("windows");
     expect(osOf(undefined)).toBeUndefined();
+  });
+});
+
+describe("appJump", () => {
+  it("sends an Android browser into the app, coming back to the page (not round again) when the app isn't there", () => {
+    const link = appJump(ANDROID_UA, "192.168.0.42:4545", false)!;
+    expect(link).toBe("intent://join?at=192.168.0.42%3A4545#Intent;scheme=airvite;S.browser_fallback_url=http%3A%2F%2F192.168.0.42%3A4545%2F%3Fweb%3D1;end");
+    // The fallback asks for the page by name, which never jumps, or a phone without the app would loop.
+    expect(appJump(ANDROID_UA, "192.168.0.42:4545", true)).toBeUndefined();
+  });
+
+  it("leaves other systems and Firefox on the page", () => {
+    expect(appJump(MAC_UA, "192.168.0.42:4545", false)).toBeUndefined();
+    expect(appJump(IPHONE_UA, "192.168.0.42:4545", false)).toBeUndefined();
+    expect(appJump("Mozilla/5.0 (Android 14; Mobile; rv:133.0) Gecko/133.0 Firefox/133.0", "192.168.0.42:4545", false)).toBeUndefined();
+  });
+
+  it("never puts a host header that isn't a plain address into the link", () => {
+    expect(appJump(ANDROID_UA, "evil.example;S.browser_fallback_url=https://evil", false)).toBeUndefined();
+    expect(appJump(ANDROID_UA, "a/b", false)).toBeUndefined();
+    expect(appJump(ANDROID_UA, undefined, false)).toBeUndefined();
+  });
+
+  it("redirects only the page itself", async () => {
+    const app = await buildApp({ dataDir: await mkdtemp(join(tmpdir(), "landrop-jump-")) });
+    try {
+      const page = await app.inject({ url: "/", headers: { "user-agent": ANDROID_UA, host: "192.168.0.42:4545" } });
+      expect(page.statusCode).toBe(302);
+      expect(page.headers.location).toMatch(/^intent:\/\/join\?at=/);
+      const web = await app.inject({ url: "/?web=1", headers: { "user-agent": ANDROID_UA, host: "192.168.0.42:4545" } });
+      expect(web.statusCode).not.toBe(302);
+    } finally {
+      await app.close();
+    }
   });
 });

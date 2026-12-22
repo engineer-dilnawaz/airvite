@@ -93,7 +93,7 @@ import { registerPairing } from "./pairing.js";
 import { bluetoothFinder, type Radio } from "./bluetooth.js";
 import { registerStorage } from "./storage.js";
 import { planEviction, type CountedFile } from "./storage-cap.js";
-import { registerInstallers } from "./installers.js";
+import { appJump, registerInstallers } from "./installers.js";
 import { PEER_CONTENT_TYPE, registerPaired } from "./paired.js";
 import { relayGuests } from "./relay.js";
 
@@ -403,6 +403,13 @@ export async function buildApp({
   // Registered after the websocket plugin so its hooks still close rejected upgrade sockets.
   app.addHook("onRequest", async (request) => {
     if (!isAllowedOrigin(request.headers.origin)) throw new HttpError(403, "Origin not allowed");
+  });
+
+  // An Android phone's browser opening this laptop goes into the AirVite app when it has it.
+  app.addHook("onRequest", async (request, reply) => {
+    if (request.method !== "GET" || request.url.split("?")[0] !== "/") return;
+    const jump = appJump(request.headers["user-agent"], request.headers.host, "web" in (request.query as Record<string, unknown>));
+    if (jump) return reply.redirect(jump, 302);
   });
 
   if (webDir) {
