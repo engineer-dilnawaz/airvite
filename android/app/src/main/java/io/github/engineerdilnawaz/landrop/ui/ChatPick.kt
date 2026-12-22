@@ -229,10 +229,9 @@ fun PickedTray(
     }
 }
 
-/** A picked item's frame: the colour of your own sent bubbles round it, so each one stands clear of what's behind. */
+/** A picked item's shape: rounded, flat, with nothing drawn round it (the app draws no borders). */
 @Composable
-internal fun Modifier.pickedFrame(round: androidx.compose.ui.unit.Dp): Modifier =
-    clip(Squircle(round)).background(colors.bubbleOut).padding(3.dp).clip(Squircle(round - 3.dp))
+internal fun Modifier.pickedFrame(round: androidx.compose.ui.unit.Dp): Modifier = clip(Squircle(round))
 
 /** A sideways swipe anywhere on it picks Copy / Stream: right to Stream, left to Copy. */
 @Composable

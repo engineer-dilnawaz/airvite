@@ -167,13 +167,11 @@ export function PickedTray({
   );
 }
 
-/** A picked item's frame, as the phones' pickedFrame: the colour of your own sent bubbles round it, 3 wide. */
+/** A picked item's shape, as the phones' pickedFrame: rounded, flat, with nothing drawn round it. */
 function Frame({ round, className = "", children }: { round: number; className?: string; children: ReactNode }) {
   return (
-    <div className={`bg-bubble-out p-[3px] ${className}`} style={{ borderRadius: `calc(${round}px * var(--sq))` }}>
-      <div className="relative size-full overflow-hidden" style={{ borderRadius: `calc(${round - 3}px * var(--sq))` }}>
-        {children}
-      </div>
+    <div className={`relative overflow-hidden ${className}`} style={{ borderRadius: `calc(${round}px * var(--sq))` }}>
+      {children}
     </div>
   );
 }
