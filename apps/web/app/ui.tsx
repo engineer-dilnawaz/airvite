@@ -1,7 +1,7 @@
 "use client";
 
 import { AvatarArt, defaultAvatar } from "./avatars";
-import { Add, ArrowDown2, Edit2, User, ArrowLeft, Back, Camera, ClipboardText, Clock, Copy, Danger, Devices, DocumentDownload, Driver, Element3, DocumentText, EmojiHappy, Export, Eye, Folder2, Forward, Gallery, Import, InfoCircle, Link1, Lock1, MagicStar, Maximize4, MessageAdd1, Backward10Seconds, Forward10Seconds, VolumeHigh, VolumeSlash, Messages1, Mobile, Monitor, More, Radar2, Notification, Pause, People, Play, Refresh, RowVertical, Scan, SearchNormal1, Send2, Setting2, Sun1, TickSquare, Trash, Video, Wifi } from "iconsax-react";
+import { Add, ArrowDown2, Edit2, User, ArrowLeft, Back, Camera, ClipboardText, Clock, Copy, Danger, Devices, DocumentDownload, Driver, Element3, DocumentText, EmojiHappy, Export, Eye, Folder2, Forward, Gallery, Import, InfoCircle, Link1, Link2, Lock1, Microphone2, Music, MagicStar, Maximize4, MessageAdd1, Backward10Seconds, Forward10Seconds, VolumeHigh, VolumeSlash, Messages1, Mobile, Monitor, More, Notification, Pause, People, Play, Refresh, RowVertical, Scan, SearchNormal1, Send2, Setting2, Sun1, TickSquare, Trash, Video, Wifi } from "iconsax-react";
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { MAX_DEVICE_NAME_LENGTH } from "@landrop/protocol";
@@ -303,8 +303,23 @@ export const ChevronIcon = icon(ArrowDown2, 20);
 export const LockIcon = icon(Lock1, 16);
 export const ComputerIcon = icon(Monitor, 14);
 export const PhoneIcon = icon(Mobile, 14);
-/** A file streamed from its sender's device rather than uploaded. */
-export const StreamIcon = icon(Radar2, 16);
+/** A file streamed from its sender's device rather than uploaded: a dot sending out waves, as the phones draw it. */
+export const StreamIcon = ({ size = 16 }: IconProps) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden>
+    <path d="M10 12a2 2 0 1 0 4 0 2 2 0 1 0-4 0Z" fill="currentColor" />
+    <path d="M8.6 8.6a4.8 4.8 0 0 0 0 6.8M15.4 8.6a4.8 4.8 0 0 1 0 6.8M6 6a8.5 8.5 0 0 0 0 12M18 6a8.5 8.5 0 0 1 0 12" stroke="currentColor" strokeWidth={1.5} strokeLinecap="round" />
+  </svg>
+);
+/** Copy, as the phones draw it: a file going up to the other device. */
+export const UploadIcon = ({ size = 15 }: IconProps) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+    <path d="M12 15V4M7.5 8.5 12 4l4.5 4.5M4 14v3a3 3 0 0 0 3 3h10a3 3 0 0 0 3-3v-3" />
+  </svg>
+);
+/** No longer paired: a broken link. */
+export const LinkOffIcon = icon(Link2, 16);
+export const MusicIcon = icon(Music, 24);
+export const MicIcon = icon(Microphone2, 24);
 export const InfoIcon = icon(InfoCircle, 20);
 export const LinkIcon = icon(Link1, 20);
 export const SelectIcon = icon(TickSquare, 20);
@@ -387,6 +402,8 @@ const AVATAR_SIZES = {
   profile: "size-20 text-[30px]",
   list: "size-[49px] text-[18px]",
   header: "size-10 text-[15px]",
+  /** The @mention list's faces, as on the phones. */
+  mention: "size-7 text-[11px]",
   small: "size-8 text-[13px]",
 };
 

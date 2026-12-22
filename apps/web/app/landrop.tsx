@@ -1217,6 +1217,12 @@ function LanDropPage() {
     (text) => void send([], { text }),
     (file) => void send([file], { text: "" }),
     (notice) => dispatch({ type: "notice", notice }),
+    // Tapped to paste, as on the phones: the words after what's typed, a picture among what's picked.
+    (text) => {
+      const id = activeChat?.id;
+      if (id) setDrafts((d) => ({ ...d, [id]: (d[id] ?? "").trim() ? `${d[id]} ${text}` : text }));
+    },
+    (file) => chooseFiles([file]),
   );
 
   /** Sends one message over the live connection; offline, says so rather than dropping it silently. */

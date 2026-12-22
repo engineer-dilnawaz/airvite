@@ -573,6 +573,163 @@ body {
   }
 }
 
+/*
+ * The phones' shapes, by their own numbers: `sq-28` is the phones' Squircle(28.dp), drawn as a CSS squircle 1.6x as
+ * round where the browser has one (see above), else a plain 28px corner. `pill` is the phones' Pill: a plain round end
+ * at any length, never squircled.
+ */
+:root {
+  --sq: 1;
+}
+@supports (corner-shape: squircle) {
+  :root {
+    --sq: 1.6;
+  }
+}
+@utility sq-* {
+  border-radius: calc(--value(number) * 1px * var(--sq));
+}
+.pill {
+  border-radius: 9999px;
+  corner-shape: round;
+}
+/*
+ * Text as the phones draw it when it's given only a size: Material's body style under it, so its line is 24 tall and
+ * its letters 0.5 apart, whatever the size.
+ */
+.m3 {
+  line-height: 24px;
+  letter-spacing: 0.5px;
+}
+
+/*
+ * The phones' springs, as CSS easings over the time each takes to settle: Compose's spring(dampingRatio, stiffness).
+ * --spring-08-400: 0.8 / StiffnessMediumLow (the Copy / Stream switch). --spring-07-380: the + menu's rows popping in.
+ * --ease-compose: tween()'s FastOutSlowInEasing.
+ */
+:root {
+  --spring-08-400: linear(0, 0.0533, 0.1755, 0.3245, 0.474, 0.6093, 0.7235, 0.8146, 0.8838, 0.9341, 0.9688, 0.9913, 1.0049, 1.012, 1.0148, 1.015, 1.0136, 1.0115, 1.0092, 1.007, 1.0051, 1.0035, 1.0023, 1.0014, 1);
+  --spring-08-400-ms: 432ms;
+  --spring-07-380: linear(0, 0.0695, 0.2265, 0.4128, 0.592, 0.7445, 0.8626, 0.9465, 1.0004, 1.0307, 1.0438, 1.0457, 1.0409, 1.033, 1.0244, 1.0165, 1.0099, 1.005, 1.0016, 0.9995, 0.9983, 0.9979, 0.9979, 0.9982, 1);
+  --spring-07-380-ms: 506ms;
+  --ease-compose: cubic-bezier(0.4, 0, 0.2, 1);
+  /* spring() with no arguments: no bounce, StiffnessMedium (the paste pill settling back). */
+  --spring-1-1500: linear(0, 0.1139, 0.3197, 0.5151, 0.6697, 0.7819, 0.8592, 0.9106, 0.9439, 0.9652, 0.9786, 0.987, 1);
+  /* The + menu's icon circles: their colour at 12% (18% in dark). */
+  --attach-tint: 12%;
+}
+:root.dark {
+  --attach-tint: 18%;
+}
+
+/*
+ * Under the floating message box, as on the phones: a soft fade from clear, so the messages passing behind it read as
+ * behind. Black at 18% then 30% in light; the app's own colour at 80% then 95% in dark.
+ */
+.composer-fade {
+  background: linear-gradient(to bottom, transparent 0%, rgb(0 0 0 / 0.18) 35%, rgb(0 0 0 / 0.3) 100%);
+}
+:root.dark .composer-fade {
+  background: linear-gradient(to bottom, transparent 0%, color-mix(in srgb, var(--app) 80%, transparent) 35%, color-mix(in srgb, var(--app) 95%, transparent) 100%);
+}
+
+/*
+ * Someone typing, as the phones draw it: three dots taking turns over 1050ms, each rising 3px and going from 45% to
+ * full colour as its turn peaks (linear, restarting each round).
+ */
+@keyframes typing-lift-0 {
+  0% {
+    transform: translateY(-1.5px);
+    opacity: 0.725;
+  }
+  16.667% {
+    transform: translateY(-3px);
+    opacity: 1;
+  }
+  50%,
+  100% {
+    transform: none;
+    opacity: 0.45;
+  }
+}
+@keyframes typing-lift-1 {
+  0%,
+  16.667% {
+    transform: none;
+    opacity: 0.45;
+  }
+  50% {
+    transform: translateY(-3px);
+    opacity: 1;
+  }
+  83.333%,
+  100% {
+    transform: none;
+    opacity: 0.45;
+  }
+}
+@keyframes typing-lift-2 {
+  0%,
+  50% {
+    transform: none;
+    opacity: 0.45;
+  }
+  83.333% {
+    transform: translateY(-3px);
+    opacity: 1;
+  }
+  100% {
+    transform: translateY(-1.5px);
+    opacity: 0.725;
+  }
+}
+.typing-lift-0 {
+  animation: typing-lift-0 1050ms linear infinite;
+}
+.typing-lift-1 {
+  animation: typing-lift-1 1050ms linear infinite;
+}
+.typing-lift-2 {
+  animation: typing-lift-2 1050ms linear infinite;
+}
+
+/* A crossfade's incoming side, as the phones' Crossfade: what replaces something fades in over 220ms. */
+@keyframes note-in {
+  from {
+    opacity: 0;
+  }
+}
+.note-in {
+  animation: note-in 220ms var(--ease-compose) both;
+}
+
+/* The + menu's rows, as on the phones: each rises 24px into place and fades in, 35ms after the one above. */
+@keyframes attach-row-in {
+  from {
+    opacity: 0;
+    transform: translateY(24px);
+  }
+}
+.attach-row {
+  animation: attach-row-in var(--spring-07-380-ms) var(--spring-07-380) both;
+}
+
+/* The phones' bottom sheet (Material's): up from the bottom in 300ms, its scrim fading in with it. */
+@keyframes bottom-sheet-in {
+  from {
+    transform: translateY(100%);
+  }
+}
+.bottom-sheet {
+  animation: bottom-sheet-in 300ms var(--ease-compose);
+}
+@media (prefers-reduced-motion: reduce) {
+  .attach-row,
+  .bottom-sheet {
+    animation: none;
+  }
+}
+
 /* Voice message waveform: bars grow in when the message appears, and the one being played bounces. */
 @keyframes voice-bar-in {
   from {

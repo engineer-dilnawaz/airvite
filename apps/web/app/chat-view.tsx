@@ -2,6 +2,7 @@
 
 import { parseJson } from "./json-viewer";
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { MAX_ATTACHMENT_BYTES, MAX_TEXT_LENGTH, isAvailable, isPhoneGroupChat, previewKind, type Message, type PairEvent } from "@landrop/protocol";
 import { Bubble, LONG_PRESS_MS, TIME_GAP_MS } from "./bubble";
 import type { AlbumTileData } from "./album";
@@ -9,7 +10,7 @@ import { groupAlbums, tileKind } from "./albums";
 import { ChatAvatar, type ChatKind } from "./chat-list";
 import { canOpenFile } from "./file-viewer";
 import { PickedTray } from "./picked-tray";
-import { CopyOfferStrip, type CopyOffer } from "./copy-offer";
+import { CopyOfferCard, type CopyOffer } from "./copy-offer";
 import { MentionSuggestions, Mentions, composerMentions, mentionMatches, type MentionsHere } from "./mentions";
 import { mentionTyped, type Mentionable } from "@landrop/protocol/mentions";
 import type { Receipt } from "./receipts";
@@ -26,10 +27,15 @@ import {
   FileIcon,
   ICON_BUTTON,
   ImageIcon,
+  LinkOffIcon,
   LockIcon,
+  MicIcon,
+  MusicIcon,
+  ClipboardIcon,
+  FolderIcon,
   PinIcon,
+  PlayIcon,
   PlusIcon,
-  SHEET_ITEM,
   SearchIcon,
   TEXT_BUTTON,
   SendIcon,
@@ -43,7 +49,6 @@ import {
   textAsFile,
   EditIcon,
   ReplyIcon,
-  SoundIcon,
   VideoIcon,
   WifiIcon,
 } from "./ui";
@@ -85,17 +90,6 @@ function LetterByLetter({ text }: { text: string }) {
       )}
       <span aria-hidden className="caret" />
     </>
-  );
-}
-
-/** Three dots rising in turn, as in "typing…". */
-function TypingDots() {
-  return (
-    <span aria-hidden className="inline-flex items-center gap-[3px] align-middle">
-      <span className="typing-dot size-1.5 rounded-full bg-current" />
-      <span className="typing-dot size-1.5 rounded-full bg-current" />
-      <span className="typing-dot size-1.5 rounded-full bg-current" />
-    </span>
   );
 }
 
@@ -307,6 +301,30 @@ export function ChatView({
   useLayoutEffect(() => {
     if (tintRef.current && fieldRef.current) tintRef.current.scrollTop = fieldRef.current.scrollTop;
   });
+  /** Whether the message box is being typed in: a copy is then offered as a pill to paste, else as a card to send. */
+  const [focused, setFocused] = useState(false);
+  /** The floating footer (typing, offers, the message box) and the paste pill in it, measured: the messages clear them. */
+  const footerRef = useRef<HTMLDivElement>(null);
+  const [footerH, setFooterH] = useState(0);
+  const [pasteH, setPasteH] = useState(0);
+  useLayoutEffect(() => {
+    const el = footerRef.current;
+    if (!el) return;
+    const observer = new ResizeObserver(() => setFooterH(el.offsetHeight));
+    observer.observe(el);
+    setFooterH(el.offsetHeight);
+    return () => observer.disconnect();
+  }, []);
+  /** A photo or video quoted in the box: its small picture, a video's first frame. */
+  const quoteThumb = (m: Message): QuoteThumbData | undefined => {
+    const a = m.attachment;
+    if (!a) return undefined;
+    const kind = previewKind(a);
+    const local = localPreviews[m.id];
+    if (kind === "image") return local || isAvailable(a) ? { src: local ?? urls(m.id).preview } : a.thumb ? { src: a.thumb } : undefined;
+    if (kind === "video") return a.thumb ? { src: a.thumb, video: true } : local || isAvailable(a) ? { src: local ?? urls(m.id).preview, video: true, frame: true } : undefined;
+    return undefined;
+  };
   /** Puts the picked person's name in place of the "@" being typed, and the cursor after it. */
   function pickMention(who: Mentionable) {
     const at = text.lastIndexOf("@", cursor - 1);
@@ -360,11 +378,47 @@ export function ChatView({
   };
   const step = (by: number) => setSearch((s) => s && { ...s, at: Math.max(0, Math.min(matches.length - 1, at + by)) });
 
-  // Open at the newest message, and follow new ones as they arrive, like a chat app.
+  /**
+   * Whether the newest messages are in view (for the way back down), and the newest that was when you were last there:
+   * what's come from them since is counted on it. Kept per chat, so another opens at its newest.
+   */
+  const [bottom, setBottom] = useState({ chatId: chat.id, at: true, seenUpTo: Infinity });
+  const atBottom = bottom.chatId !== chat.id || bottom.at;
+  const newBelow = atBottom ? 0 : messages.filter((m) => m.createdAt > bottom.seenUpTo && m.senderId !== selfId).length;
+  const latest = useRef({ chatId: chat.id, newestAt: Infinity });
   useLayoutEffect(() => {
+    latest.current = { chatId: chat.id, newestAt: messages[messages.length - 1]?.createdAt ?? 0 };
+  });
+  /** When this chat was opened: the rest of it landing just after snaps to the newest, later ones glide there. */
+  const openedAt = useRef(0);
+  // Open at the newest message.
+  useLayoutEffect(() => {
+    openedAt.current = Date.now();
     atBottomRef.current = true;
     bottomRef.current?.scrollIntoView({ block: "end" });
-  }, [chat.id, messages.length]);
+  }, [chat.id]);
+  // A new message at the bottom, as on the phones: followed if you're already there or sent it; else the way down counts it.
+  const newest = messages[messages.length - 1];
+  useLayoutEffect(() => {
+    if (!newest || !(atBottomRef.current || newest.senderId === selfId)) return;
+    atBottomRef.current = true;
+    const scroller = scrollerRef.current!;
+    if (Date.now() - openedAt.current < 2000) scroller.scrollTop = scroller.scrollHeight;
+    else scroller.scrollTo({ top: scroller.scrollHeight, behavior: "smooth" });
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- only a new newest message
+  }, [newest?.id]);
+  // The message box growing or shrinking (a reply, picked files, more lines) keeps the newest message just above it.
+  useLayoutEffect(() => {
+    if (atBottomRef.current) scrollerRef.current!.scrollTop = scrollerRef.current!.scrollHeight;
+  }, [footerH]);
+  /** Back to the newest: from far up it lands near the bottom first, then glides the rest. */
+  function toNewest() {
+    const scroller = scrollerRef.current!;
+    const far = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight > scroller.clientHeight * 6;
+    if (far) scroller.scrollTop = scroller.scrollHeight - scroller.clientHeight * 3;
+    atBottomRef.current = true;
+    scroller.scrollTo({ top: scroller.scrollHeight, behavior: "smooth" });
+  }
 
   // Photos and videos finish loading after the chat opens and grow, pushing the newest message out
   // of view; so does the phone keyboard opening. Stay at the bottom unless the user scrolled up.
@@ -374,7 +428,10 @@ export function ChatView({
     const onScroll = () => {
       // The keyboard opening shrinks the list and the browser shifts it while it settles: that isn't the user scrolling up.
       if (scroller.clientHeight !== height) return;
-      atBottomRef.current = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 48;
+      const at = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 48;
+      atBottomRef.current = at;
+      const { chatId, newestAt } = latest.current;
+      setBottom((b) => (at ? { chatId, at, seenUpTo: newestAt } : b.chatId === chatId && !b.at ? b : { chatId, at, seenUpTo: b.chatId === chatId ? b.seenUpTo : newestAt }));
     };
     const observer = new ResizeObserver(() => {
       if (atBottomRef.current) scroller.scrollTop = scroller.scrollHeight;
@@ -706,7 +763,7 @@ export function ChatView({
         {chat.paired?.historyAsk && !selection && (
           <HistoryBanner name={chat.title} total={chat.paired.historyAsk.total} bytes={chat.paired.historyAsk.bytes} onAnswer={chat.paired.historyAsk.onAnswer} />
         )}
-        <main ref={scrollerRef} className="flex-1 overflow-y-auto pb-2 pl-3 pr-8 pt-2 md:pl-[7%] md:pr-[max(7%,2rem)]" aria-live="polite">
+        <main ref={scrollerRef} style={{ paddingBottom: 8 + footerH }} className="flex-1 overflow-y-auto pl-3 pr-8 pt-2 md:pl-[7%] md:pr-[max(7%,2rem)]" aria-live="polite">
           <div ref={contentRef} className="mx-auto flex max-w-4xl flex-col">
             {first > 0 && <div ref={topRef} aria-hidden className="h-px" />}
             {first === 0 && (
@@ -841,195 +898,233 @@ export function ChatView({
             </div>
           )}
         </main>
-        {/* Who's typing, just above the box: what they're writing as it forms (Live typing), or "typing…". It starts where
-            their bubbles do, past the avatar column (size-8 and the row's gap-2). */}
-        {(liveDrafts.length > 0 || chat.typing) && (
-          <div aria-live="polite" aria-label="Typing now" className="mx-auto flex max-h-48 w-full max-w-4xl shrink-0 flex-col items-start gap-1 overflow-y-auto px-3 pb-2 md:px-[7%]">
-            {liveDrafts.map((t) => (
-              <div key={t.id} className="message-in ml-10 max-w-[80%] rounded-(--bubble-radius) bg-bubble-in px-3 py-1.5 text-(length:--chat-text) leading-(--chat-leading)">
-                {chat.kind !== "private" && (
-                  <span className="flex items-center gap-2 text-[12.5px] font-medium" style={{ color: colourFor(t.id) }}>
-                    {t.name}
-                    <TypingDots />
-                  </span>
+        {/* Bottom right, over the messages, as on the phones: the way back to the newest, with how many came from them
+            since. It sits just over the message box, under the paste pill. */}
+        <Reveal show={!atBottom} kind="pop" className="pointer-events-none absolute right-3 z-20" style={{ bottom: 4 + Math.max(0, footerH - pasteH) }}>
+          <ToNewest count={newBelow} onClick={toNewest} />
+        </Reveal>
+        {/* Floating over the messages, as on the phones: they scroll on behind it, under a soft fade so what passes behind
+            reads as behind, and it measures itself so the newest one still clears it. Only what's on it takes clicks. */}
+        <div ref={footerRef} className="composer-fade pointer-events-none absolute inset-x-0 bottom-0 z-10 flex flex-col">
+          {/* Who's typing: what they're writing as it forms (Live typing), or three dots rising in turn. */}
+          {liveDrafts.map((t) =>
+            t.draft ? (
+              <p key={t.id} className="message-in ml-[50px] mr-12 mb-1.5 self-start whitespace-pre-wrap break-words bg-bubble-in px-3 py-2 text-(length:--chat-text) leading-(--chat-leading) tracking-normal text-muted [border-radius:calc(6px*var(--sq))_calc(20px*var(--sq))_calc(20px*var(--sq))_calc(20px*var(--sq))]">
+                <LetterByLetter text={t.draft} />
+                {t.attachments && ` · ${t.attachments}`}
+              </p>
+            ) : (
+              <TypingBubble key={t.id} />
+            ),
+          )}
+          {chat.typing && !liveDrafts.length && <TypingBubble />}
+          {(chat.paired?.restoring || chat.paired?.onShowCode) && (
+            <p role="status" className="pointer-events-auto mx-3 mb-1 flex flex-wrap items-center justify-center gap-x-2 self-center bg-panel px-4 py-2 text-center text-[13px] text-muted sq-14 dark:bg-field">
+              {chat.paired.restoring ? (
+                <>
+                  <Spinner size={12} /> Getting history… {chat.paired.restoring.got.toLocaleString()} of {chat.paired.restoring.total.toLocaleString()}
+                </>
+              ) : (
+                <>
+                  Is {chat.title} on this Wi-Fi? Scan this computer’s code with it.
+                  <button onClick={chat.paired.onShowCode} className="font-semibold text-foreground underline underline-offset-2">
+                    Show code
+                  </button>
+                </>
+              )}
+            </p>
+          )}
+          {wifi && !wifi.current ? (
+            <ClosedFooter title="Only to read">
+              {wifi.loading && <Spinner size={12} />} These messages are from {wifi.name}. You’re not on that Wi-Fi, so you can only read them.
+            </ClosedFooter>
+          ) : chat.left ? (
+            <ClosedFooter title="You left this group" action={{ label: "Delete chat", danger: true, onClick: chat.left.onDelete }}>
+              You can’t send or get messages here. What was said stays until you delete it.
+            </ClosedFooter>
+          ) : chat.paired?.unpaired ? (
+            // Pairing needs the other laptop here to answer: on another Wi-Fi, or away, there's no one to ask.
+            <ClosedFooter title="No longer paired" unpaired action={{ label: "Connect again", disabled: !chat.paired.here, onClick: chat.paired.onPairAgain }}>
+              Your messages with {chat.title} stay here. Pair again to keep talking.
+            </ClosedFooter>
+          ) : (
+            <>
+              {/* Not typing in the box: what was just copied, to send as it is. Not while editing or picking. */}
+              <Reveal show={!!composer.offer && !focused && !files.length && !editing} kind="expand" className="pointer-events-auto">
+                {composer.offer && (
+                  <div className="px-3 pt-1">
+                    <CopyOfferCard offer={composer.offer} />
+                  </div>
                 )}
-                <span className="block whitespace-pre-wrap break-words">
-                  {t.draft ? <LetterByLetter text={t.draft} /> : <span className="text-muted">Picking {t.attachments}</span>}
-                  {t.draft && t.attachments && <span className="text-muted"> · {t.attachments}</span>}
-                </span>
+              </Reveal>
+              {/* Typing in the box: a small pill to paste it in instead, dragged down to leave it be. Out of the way while
+                  the @ list is up, which floats where it was. */}
+              <Reveal show={!!composer.offer && focused && !mentionChoices.length} kind="expand" onHeight={setPasteH}>
+                {composer.offer && <PastePill kind={composer.offer.kind} onPaste={composer.offer.paste} onSkip={composer.offer.skip} />}
+              </Reveal>
+              {/* Floats over the messages just above the box, taking no room of its own. */}
+              <div className="relative h-0">
+                <MentionSuggestions matches={mentionChoices} onPick={pickMention} />
               </div>
-            ))}
-            {chat.typing && (
-              <span className="ml-10 flex items-center gap-2 rounded-(--bubble-radius) bg-bubble-in px-3 py-1.5 text-[13px] font-medium text-muted">
-                <span className="text-accent">
-                  <TypingDots />
-                </span>
-                {chat.typing}
-              </span>
-            )}
-          </div>
-        )}
-      </div>
-
-      {chat.paired?.restoring && (
-        <p role="status" className="flex items-center justify-center gap-2 bg-bar px-4 pt-2 text-[13px] text-muted">
-          <Spinner size={12} /> Getting history… {chat.paired.restoring.got.toLocaleString()} of {chat.paired.restoring.total.toLocaleString()}
-        </p>
-      )}
-      {chat.paired?.onShowCode && !chat.paired.restoring && (
-        <p role="status" className="flex flex-wrap items-center justify-center gap-x-2 bg-bar px-4 pt-2 text-[13px] text-muted">
-          Is {chat.title} on this Wi-Fi? Scan this computer’s code with it.
-          <button onClick={chat.paired.onShowCode} className="font-semibold text-foreground underline underline-offset-2">
-            Show code
-          </button>
-        </p>
-      )}
-      {wifi && !wifi.current ? (
-        <footer role="status" className="z-10 flex items-center justify-center gap-2 bg-bar px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] text-center text-[14px] text-muted">
-          {wifi.loading && <Spinner size={12} />}
-          These messages are from {wifi.name}. You’re not on that Wi-Fi, so you can only read them.
-        </footer>
-      ) : chat.left ? (
-        <footer className="z-10 flex items-center justify-center gap-3 bg-bar px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
-          <p className="text-[14px] text-muted">You left this group. You can still read it.</p>
-          <button onClick={chat.left.onDelete} className={`${FILLED_BUTTON} shrink-0 whitespace-nowrap`}>
-            Delete group
-          </button>
-        </footer>
-      ) : chat.paired?.unpaired ? (
-        <footer className="z-10 flex items-center justify-center gap-3 bg-bar px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
-          <p className="text-[14px] text-muted">
-            {chat.paired.here ? `You’re no longer paired with ${chat.title}.` : `Unpaired. ${chat.title} is offline now.`}
-          </p>
-          {/* Pairing needs the other laptop here to answer: on another Wi-Fi, or away, there's no one to ask. */}
-          <button onClick={chat.paired.onPairAgain} disabled={!chat.paired.here} className={`${FILLED_BUTTON} shrink-0 whitespace-nowrap`}>
-            Pair again
-          </button>
-        </footer>
-      ) : (
-      <footer className="relative z-10 bg-bar px-2 pt-1.5 pb-[max(0.375rem,env(safe-area-inset-bottom))] md:px-4">
-        <MentionSuggestions matches={mentionChoices} onPick={pickMention} />
-        <div className="flex flex-col gap-1.5">
-          {/* Not while you're typing, editing or picking files: then it's in the way, and ⌘V pastes it anyway. */}
-          {composer.offer && !files.length && !text.trim() && !editing && <CopyOfferStrip offer={composer.offer} />}
-          {/* One card holds it all, as on the phones: what you're replying to, what you picked, then +, the words and send. */}
-          <div className="flex flex-col overflow-hidden rounded-[28px] bg-panel dark:bg-field">
-                  {editing && <ReplyCard key={editing.id} reply={editing} title="Editing message" own editing cancelLabel="Cancel edit" onTap={() => showMessage(editing.id)} onCancel={composer.cancelEdit} />}
-                  {replyTo && (
+              <div className="pointer-events-auto px-3 pt-1 pb-[max(12px,env(safe-area-inset-bottom))]">
+                {/* One card holds it all, as on the phones: what you're replying to, what you picked, then +, the words and
+                    send. The whole of it grows and shrinks smoothly as they come and go. */}
+                <SmoothHeight className="bg-panel sq-28 dark:bg-field">
+                  {editing && <ReplyCard key={editing.id} reply={editing} title="Editing message" own editing cancelLabel="Cancel edit" thumbnail={quoteThumb(editing)} onTap={() => showMessage(editing.id)} onCancel={composer.cancelEdit} />}
+                  {replyTo && !editing && (
                     <ReplyCard
                       key={replyTo.id}
                       reply={replyTo}
                       title={replyTo.senderId === selfId ? "Replying to yourself" : `Replying to ${nameOf(replyTo.senderId, replyTo.senderName)}`}
                       own={replyTo.senderId === selfId}
-                      thumbnail={replyTo.attachment && isAvailable(replyTo.attachment) && previewKind(replyTo.attachment) === "image" ? urls(replyTo.id).preview : undefined}
+                      thumbnail={quoteThumb(replyTo)}
                       onTap={() => showMessage(replyTo.id)}
                       onCancel={composer.cancelReply}
                     />
                   )}
                   {files.length > 0 && (
-                    <PickedTray files={files} streams={composer.streams} mustStream={composer.mustStream} canStream={composer.canStream} setStreams={composer.setStreams} removeFile={composer.removeFile} way={composer.way} />
+                    <PickedTray files={files} streams={composer.streams} mustStream={composer.mustStream} canStream={composer.canStream} setStreams={composer.setStreams} removeFile={composer.removeFile} way={composer.way} onAdd={composer.chooseFiles} />
                   )}
-          <div className="flex items-end p-1.5">
-                <AttachMenu onFiles={composer.chooseFiles} />
-                <div className="relative flex min-h-[42px] min-w-0 flex-1 items-end pl-1 pr-2">
-                  {tinted && (
-                    // Same box as the textarea (padding, font, wrapping, scroll), so each letter sits under its own.
-                    <div
-                      ref={tintRef}
-                      aria-hidden
-                      className="pointer-events-none absolute inset-y-0 left-1 right-2 overflow-y-auto whitespace-pre-wrap break-words py-[11px] text-[15px] leading-5 [scrollbar-color:transparent_transparent]"
-                    >
-                      {tinted}
+                  <div className="flex items-end p-1.5">
+                    <AttachMenu onFiles={composer.chooseFiles} />
+                    <div className="relative flex min-h-11 min-w-0 flex-1 items-center pl-1 pr-2">
+                      {tinted && (
+                        // Same box as the textarea (padding, font, wrapping, scroll), so each letter sits under its own.
+                        <div
+                          ref={tintRef}
+                          aria-hidden
+                          className="pointer-events-none absolute inset-y-0 left-1 right-2 overflow-y-auto whitespace-pre-wrap break-words py-[11px] text-(length:--chat-text) leading-(--chat-leading) tracking-normal [scrollbar-color:transparent_transparent]"
+                        >
+                          {tinted}
+                        </div>
+                      )}
+                      <textarea
+                        ref={fieldRef}
+                        value={text}
+                        onChange={(e) => {
+                          composer.setText(e.target.value);
+                          setCursor(e.target.selectionEnd);
+                        }}
+                        onFocus={() => setFocused(true)}
+                        onBlur={() => setFocused(false)}
+                        onSelect={(e) => setCursor(e.currentTarget.selectionEnd)}
+                        onScroll={(e) => {
+                          if (tintRef.current) tintRef.current.scrollTop = e.currentTarget.scrollTop;
+                        }}
+                        onKeyDown={(e) => {
+                          // Someone to mention is showing: Tab or Enter puts the first one in, rather than sending "@Sa".
+                          if ((e.key === "Tab" || (e.key === "Enter" && !e.shiftKey && !touch())) && mentionChoices.length) {
+                            e.preventDefault();
+                            return pickMention(mentionChoices[0]);
+                          }
+                          // On phones Return adds a line, like WhatsApp; on computers Enter sends.
+                          if (e.key === "Enter" && !e.shiftKey && !touch()) {
+                            e.preventDefault();
+                            composer.send();
+                          }
+                        }}
+                        rows={1}
+                        placeholder={files.length ? "Add a caption" : "Type a message"}
+                        aria-label="Message"
+                        // Six lines, then it scrolls, as on the phones.
+                        className={`relative max-h-[calc(6*var(--chat-leading)+22px)] min-w-0 max-w-full flex-1 resize-none bg-transparent py-[11px] text-(length:--chat-text) leading-(--chat-leading) tracking-normal caret-accent outline-none placeholder:text-muted select-text [-webkit-user-select:text] [field-sizing:content] ${tinted ? "text-transparent" : ""}`}
+                      />
                     </div>
-                  )}
-                  <textarea
-                    ref={fieldRef}
-                    value={text}
-                    onChange={(e) => {
-                      composer.setText(e.target.value);
-                      setCursor(e.target.selectionEnd);
-                    }}
-                    onSelect={(e) => setCursor(e.currentTarget.selectionEnd)}
-                    onScroll={(e) => {
-                      if (tintRef.current) tintRef.current.scrollTop = e.currentTarget.scrollTop;
-                    }}
-                    onKeyDown={(e) => {
-                      // Someone to mention is showing: Tab or Enter puts the first one in, rather than sending "@Sa".
-                      if ((e.key === "Tab" || (e.key === "Enter" && !e.shiftKey && !touch())) && mentionChoices.length) {
-                        e.preventDefault();
-                        return pickMention(mentionChoices[0]);
-                      }
-                      // On phones Return adds a line, like WhatsApp; on computers Enter sends.
-                      if (e.key === "Enter" && !e.shiftKey && !touch()) {
-                        e.preventDefault();
-                        composer.send();
-                      }
-                    }}
-                    rows={1}
-                    placeholder={files.length ? "Add a caption" : "Type a message"}
-                    aria-label="Message"
-                    className={`relative max-h-36 min-h-[42px] min-w-0 max-w-full flex-1 resize-none bg-transparent py-[11px] text-[15px] leading-5 outline-none placeholder:text-muted select-text [-webkit-user-select:text] [field-sizing:content] ${tinted ? "text-transparent caret-foreground" : ""}`}
-                  />
-                </div>
-                {/* It wakes as you type: brightening and growing a touch, instead of switching on. */}
-                <button
-                  onClick={() => composer.send()}
-                  disabled={!text.trim() && !files.length}
-                  aria-label={editing ? "Save edit" : "Send"}
-                  className="flex size-[42px] shrink-0 items-center justify-center rounded-full bg-accent-fill text-white transition-[opacity,scale] duration-200 disabled:scale-[0.92] disabled:opacity-40"
-                >
-                  <SendIcon />
-                </button>
-          </div>
-          </div>
+                    {/* It wakes as you type: brightening and growing a touch, instead of switching on. */}
+                    <button
+                      onClick={() => composer.send()}
+                      disabled={!text.trim() && !files.length}
+                      aria-label={editing ? "Save edit" : "Send"}
+                      className="flex size-11 shrink-0 items-center justify-center rounded-full bg-accent-fill text-white transition-[opacity,scale] duration-180 ease-(--ease-compose) disabled:scale-[0.92] disabled:opacity-40"
+                    >
+                      <span className="translate-x-px">
+                        <SendIcon size={20} />
+                      </span>
+                    </button>
+                  </div>
+                </SmoothHeight>
+              </div>
+            </>
+          )}
         </div>
-      </footer>
-      )}
+      </div>
     </div>
     </Mentions.Provider>
   );
 }
 
-/**
- * Over the words, what you're answering (or editing), as on the phones: tinted with its sender's colour (yours in the
- * accent), a bar down the left, "Replying to …" with the reply mark, then one line of what it says with its kind's
- * icon, a thumbnail for a photo, and the cross. A click goes to it in the chat. Others' names are mixed toward black
- * (or white in dark mode) so every sender colour stays readable.
- */
-function ReplyCard({ reply, title, own = false, editing = false, thumbnail, onTap, onCancel, cancelLabel = "Cancel reply" }: { reply: Message; title: string; own?: boolean; editing?: boolean; thumbnail?: string; onTap: () => void; onCancel: () => void; cancelLabel?: string }) {
-  const colour = own ? "var(--chip-on-ink)" : colourFor(reply.senderId ?? reply.senderName);
-  const a = reply.attachment;
-  const text = reply.text ?? a?.name ?? "";
-  const kind = a && previewKind(a);
-  const kindIcon = !a ? null : kind === "image" ? <ImageIcon size={15} /> : kind === "video" ? <VideoIcon size={15} /> : kind === "audio" ? <SoundIcon size={15} /> : <FileIcon size={15} />;
+/** A quoted photo's or video's small picture: its address, and whether it's a video (and so read for its first frame). */
+type QuoteThumbData = { src: string; video?: boolean; frame?: boolean };
+
+/** As the phones' QuoteThumb: 44 square with 8 corners, a video with its small play mark. */
+export function QuoteThumb({ thumb, className = "" }: { thumb: QuoteThumbData; className?: string }) {
   return (
-    <div className="message-in p-1.5 pb-0">
+    <span className={`relative block size-11 shrink-0 overflow-hidden sq-8 ${className}`}>
+      {thumb.frame ? (
+        <video src={`${thumb.src}#t=0.1`} muted playsInline preload="metadata" className="pointer-events-none size-full object-cover" />
+      ) : (
+        // eslint-disable-next-line @next/next/no-img-element -- served by the LAN host
+        <img src={thumb.src} alt="" draggable={false} className="size-full object-cover" />
+      )}
+      {thumb.video && (
+        <span className="absolute inset-0 flex items-center justify-center">
+          <span className="flex size-5 items-center justify-center rounded-full bg-black/45 text-white">
+            <PlayIcon size={11} />
+          </span>
+        </span>
+      )}
+    </span>
+  );
+}
+
+/** What a quoted message carries, as a mark, as the phones' quotedIcon: none for words alone. */
+export function quotedIcon(a: Message["attachment"], size: number): ReactNode {
+  if (!a) return null;
+  const kind = previewKind(a);
+  const ext = a.name.slice(a.name.lastIndexOf(".") + 1).toLowerCase();
+  if (kind === "image" || ["jpg", "jpeg", "png", "webp", "gif", "heic", "heif", "bmp"].includes(ext)) return <ImageIcon size={size} />;
+  if (kind === "video" || a.mimeType.startsWith("video/")) return <VideoIcon size={size} />;
+  if (a.name.startsWith("Voice message")) return <MicIcon size={size} />;
+  if (kind === "audio" || a.mimeType.startsWith("audio/")) return <MusicIcon size={size} />;
+  if (a.mimeType === "inode/directory") return <FolderIcon size={size} />;
+  return <FileIcon size={size} />;
+}
+
+/**
+ * Over the words, what you're answering (or editing), as the phones' ReplyBar: tinted with its sender's colour (yours
+ * in the accent), a bar down the left, "Replying to …" with the reply mark, then one line of what it says with its
+ * kind's icon, its picture for a photo or video, and the cross. A click goes to it in the chat. Others' names are mixed
+ * toward black (or white in dark mode) so every sender colour reads at 4.5:1, which the phones' raw colours don't.
+ */
+function ReplyCard({ reply, title, own = false, editing = false, thumbnail, onTap, onCancel, cancelLabel = "Cancel reply" }: { reply: Message; title: string; own?: boolean; editing?: boolean; thumbnail?: QuoteThumbData; onTap: () => void; onCancel: () => void; cancelLabel?: string }) {
+  const colour = own || editing ? "var(--chip-on-ink)" : colourFor(reply.senderId ?? reply.senderName);
+  const a = reply.attachment;
+  const text = reply.text || (a ? quotedName(a) : "");
+  return (
+    <div className="px-1.5 pt-1.5">
       <div
-        className="flex items-center overflow-hidden rounded-[22px] py-2 pl-3 pr-0.5"
+        className="flex items-center overflow-hidden py-2 pl-3 pr-0.5 sq-22"
         style={{ background: `color-mix(in srgb, ${colour} 10%, transparent)`, ["--who" as string]: colour }}
       >
-        <button onClick={onTap} className="flex min-w-0 flex-1 items-stretch gap-2.5 text-left">
-          <span aria-hidden className="w-[3px] shrink-0 rounded-full" style={{ background: colour }} />
-          <span className="min-w-0 flex-1 self-center">
+        <button onClick={onTap} className="flex min-w-0 flex-1 items-stretch text-left">
+          <span aria-hidden className="pill w-[3px] shrink-0" style={{ background: colour }} />
+          <span className="ml-2.5 min-w-0 flex-1 self-center">
             <span
-              className={`flex items-center gap-1.5 text-[13px] font-semibold leading-[18px] ${
-                own ? "text-chip-on-ink" : "text-[color-mix(in_srgb,var(--who)_62%,black)] dark:text-[color-mix(in_srgb,var(--who)_55%,white)]"
+              className={`m3 flex items-center text-[13px] font-semibold ${
+                own || editing ? "text-chip-on-ink" : "text-[color-mix(in_srgb,var(--who)_62%,black)] dark:text-[color-mix(in_srgb,var(--who)_55%,white)]"
               }`}
             >
               <span className="shrink-0">{editing ? <EditIcon size={14} /> : <ReplyIcon size={14} />}</span>
-              <span className="truncate">{title}</span>
+              <span className="ml-[5px] truncate">{title}</span>
             </span>
-            <span className="mt-0.5 flex items-center gap-1 text-[14px] leading-5">
-              {kindIcon && <span className="shrink-0 text-muted">{kindIcon}</span>}
+            <span className="m3 mt-0.5 flex items-center text-[14px]">
+              {a && <span className="mr-1 shrink-0 text-muted">{quotedIcon(a, 15)}</span>}
               <span className="truncate text-foreground/80">{text}</span>
             </span>
           </span>
-          {thumbnail && (
-            // eslint-disable-next-line @next/next/no-img-element -- served by the LAN host
-            <img src={thumbnail} alt="" className="ml-0.5 size-11 shrink-0 self-center rounded-lg object-cover" />
-          )}
+          {thumbnail && <QuoteThumb thumb={thumbnail} className="ml-2 self-center" />}
         </button>
-        <button className="flex size-10 shrink-0 items-center justify-center rounded-full text-muted transition-all hover:bg-black/5 hover:text-foreground active:scale-90 dark:hover:bg-white/10" aria-label={cancelLabel} onClick={onCancel}>
+        <button className="flex size-10 shrink-0 items-center justify-center rounded-full text-muted transition-colors hover:text-foreground" aria-label={cancelLabel} title={cancelLabel} onClick={onCancel}>
           <CloseIcon size={18} />
         </button>
       </div>
@@ -1037,31 +1132,37 @@ function ReplyCard({ reply, title, own = false, editing = false, thumbnail, onTa
   );
 }
 
+/** A quoted attachment with no words, named as the phones' previewOf names it. */
+function quotedName(a: NonNullable<Message["attachment"]>): string {
+  const kind = previewKind(a);
+  if (a.mimeType === "image/gif") return "GIF";
+  if (kind === "image") return "Photo";
+  if (kind === "video") return "Video";
+  if (a.name.startsWith("Voice message")) return "Voice message";
+  return a.name;
+}
+
 /**
- * WhatsApp's "+" button: a sheet of things to attach. Choosing one closes the sheet at once and opens
- * the file picker for its kind. The pickers stay mounted outside the sheet, so a phone's picker or
- * camera can finish and deliver the files after the sheet is gone.
+ * The + menu, as the phones' AttachSheet: a sheet from the bottom with one row per way to attach, each a round tinted
+ * icon, its name and a line on what it sends, the rows rising in one after another. Choosing one closes it and opens
+ * the picker for its kind. The camera is offered only where there is one to open (phones and tablets in a browser).
+ * The pickers stay mounted outside the sheet, so a phone's picker can deliver the files after the sheet is gone.
  */
 function AttachMenu({ onFiles }: { onFiles: (files: File[]) => void }) {
   const [open, setOpen] = useState(false);
   const documentRef = useRef<HTMLInputElement>(null);
   const mediaRef = useRef<HTMLInputElement>(null);
   const cameraRef = useRef<HTMLInputElement>(null);
-  const choose = (input: React.RefObject<HTMLInputElement | null>) => {
-    setOpen(false);
-    input.current?.click();
-  };
   const received = (e: React.ChangeEvent<HTMLInputElement>) => {
     onFiles([...(e.target.files ?? [])]);
     e.target.value = "";
   };
-  const item = (label: string, icon: ReactNode, colour: string, input: React.RefObject<HTMLInputElement | null>, extra = "", hint = "") => (
-    <button onClick={() => choose(input)} className={`${SHEET_ITEM} ${extra}`}>
-      <span style={{ color: colour }}>{icon}</span>
-      {label}
-      {hint && <span className="ml-auto text-[12px] text-muted">{hint}</span>}
-    </button>
-  );
+  const camera = typeof window !== "undefined" && matchMedia("(pointer: coarse)").matches;
+  const options = [
+    { label: "Photos & videos", hint: "From your gallery, at full quality", icon: <ImageIcon size={23} />, tint: "#007bfc", input: mediaRef },
+    ...(camera ? [{ label: "Camera", hint: "Take a photo or record a video", icon: <CameraIcon size={23} />, tint: "#ff2e74", input: cameraRef }] : []),
+    { label: "Files", hint: "Documents, audio, anything; zip a folder to send it", icon: <FileIcon size={23} />, tint: "#7f66ff", input: documentRef },
+  ];
   return (
     <>
       <input ref={documentRef} type="file" multiple className="hidden" onChange={received} />
@@ -1073,18 +1174,292 @@ function AttachMenu({ onFiles }: { onFiles: (files: File[]) => void }) {
         aria-haspopup="dialog"
         aria-expanded={open}
         title={`Attach files of any size (over ${formatBytes(MAX_ATTACHMENT_BYTES)} they are shared live from this device)`}
-        className={`${ICON_BUTTON} size-[42px] transition-transform ${open ? "rotate-45 bg-hover" : ""}`}
+        className="flex size-11 shrink-0 items-center justify-center rounded-full text-muted transition-colors hover:text-foreground"
       >
         <PlusIcon />
       </button>
       {open && (
-        <Sheet label="Attach" onClose={() => setOpen(false)}>
-          {item("Document", <FileIcon />, "#7f66ff", documentRef, "", "To send a folder, zip it")}
-          {item("Photos & videos", <ImageIcon />, "#007bfc", mediaRef)}
-          {item("Camera", <CameraIcon />, "#ff2e74", cameraRef, "md:hidden")}
-        </Sheet>
+        <BottomSheet label="Attach" onClose={() => setOpen(false)}>
+          <div className="px-2 pb-3">
+            {options.map((o, i) => (
+              <button
+                key={o.label}
+                onClick={() => {
+                  setOpen(false);
+                  o.input.current?.click();
+                }}
+                style={{ animationDelay: `${35 * i}ms` }}
+                className="attach-row flex w-full items-center px-3 py-[9px] text-left transition-colors sq-18 hover:bg-hover"
+              >
+                <span
+                  className="flex size-12 shrink-0 items-center justify-center rounded-full"
+                  style={{ color: o.tint, background: `color-mix(in srgb, ${o.tint} var(--attach-tint), transparent)` }}
+                >
+                  {o.icon}
+                </span>
+                <span className="m3 ml-4 min-w-0 flex-1">
+                  <span className="block truncate text-[16px] font-semibold text-foreground">{o.label}</span>
+                  <span className="block truncate text-[13px] text-muted">{o.hint}</span>
+                </span>
+              </button>
+            ))}
+          </div>
+        </BottomSheet>
       )}
     </>
+  );
+}
+
+/**
+ * The phones' bottom sheet (Material's): up from the bottom over a dimmed scrim, 640 wide at most, its top corners 28
+ * round, with a grab handle. A click outside or Escape closes it.
+ */
+function BottomSheet({ label, onClose, children }: { label: string; onClose: () => void; children: ReactNode }) {
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      e.stopPropagation();
+      onClose();
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [onClose]);
+  return createPortal(
+    <div className="sheet-backdrop fixed inset-0 z-50 flex items-end justify-center bg-[#0b141a]/50 dark:bg-black/60" onClick={onClose}>
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label={label}
+        onClick={(e) => e.stopPropagation()}
+        className="bottom-sheet w-full max-w-[640px] bg-panel pb-[calc(8px+env(safe-area-inset-bottom))] [border-radius:calc(28px*var(--sq))_calc(28px*var(--sq))_0_0]"
+      >
+        <span aria-hidden className="mx-auto my-[22px] block h-1 w-9 rounded-full bg-divider" />
+        {children}
+      </div>
+    </div>,
+    document.body,
+  );
+}
+
+/** Shows and hides what's in it as the phones' AnimatedVisibility does, kept on screen while it goes. */
+function Reveal({
+  show,
+  kind,
+  className = "",
+  style,
+  onHeight,
+  children,
+}: {
+  show: boolean;
+  /** "expand": fades in (160ms) as it grows from nothing (200ms), and out (120ms) as it shrinks (160ms). "pop": fades and grows from 0.8 (200ms), and back (160ms). */
+  kind: "expand" | "pop";
+  className?: string;
+  style?: React.CSSProperties;
+  /** Its height as it changes, 0 once gone. Kept the same function. */
+  onHeight?: (height: number) => void;
+  children: ReactNode;
+}) {
+  const [phase, setPhase] = useState<"entering" | "open" | "leaving" | "gone">(show ? "open" : "gone");
+  if (show && (phase === "gone" || phase === "leaving")) setPhase("entering");
+  if (!show && (phase === "open" || phase === "entering")) setPhase("leaving");
+  // What it showed, kept while it goes, so it doesn't empty first.
+  const [kept, setKept] = useState(children);
+  if (show && children !== kept) setKept(children);
+  useEffect(() => {
+    if (phase === "entering") {
+      let inner = 0;
+      const outer = requestAnimationFrame(() => (inner = requestAnimationFrame(() => setPhase("open"))));
+      return () => {
+        cancelAnimationFrame(outer);
+        cancelAnimationFrame(inner);
+      };
+    }
+    if (phase === "leaving") {
+      const timer = setTimeout(() => setPhase("gone"), 160);
+      return () => clearTimeout(timer);
+    }
+  }, [phase]);
+  const mounted = phase !== "gone";
+  const open = phase === "open";
+  const ref = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el || !onHeight) return;
+    const observer = new ResizeObserver(() => onHeight(el.offsetHeight));
+    observer.observe(el);
+    return () => {
+      observer.disconnect();
+      onHeight(0);
+    };
+  }, [mounted, onHeight]);
+  if (!mounted) return null;
+  if (kind === "pop")
+    return (
+      <div
+        ref={ref}
+        className={`ease-(--ease-compose) ${className}`}
+        style={{ ...style, opacity: open ? 1 : 0, scale: open ? "1" : "0.8", transition: `opacity ${open ? 200 : 160}ms, scale ${open ? 200 : 160}ms` }}
+      >
+        {kept}
+      </div>
+    );
+  return (
+    <div
+      ref={ref}
+      className={`grid ease-(--ease-compose) ${className}`}
+      style={{ ...style, gridTemplateRows: open ? "1fr" : "0fr", opacity: open ? 1 : 0, transition: open ? "grid-template-rows 200ms, opacity 160ms" : "grid-template-rows 160ms, opacity 120ms" }}
+    >
+      <div className="flex min-h-0 flex-col justify-end overflow-hidden">{kept}</div>
+    </div>
+  );
+}
+
+/** Grows and shrinks to what's in it over 220ms, as the phones' animateContentSize: the message box's card. */
+function SmoothHeight({ className = "", children }: { className?: string; children: ReactNode }) {
+  const inner = useRef<HTMLDivElement>(null);
+  const [height, setHeight] = useState<number>();
+  useLayoutEffect(() => {
+    const el = inner.current!;
+    const observer = new ResizeObserver(() => setHeight(el.offsetHeight));
+    observer.observe(el);
+    setHeight(el.offsetHeight);
+    return () => observer.disconnect();
+  }, []);
+  return (
+    <div className={`overflow-hidden transition-[height] duration-220 ease-(--ease-compose) ${className}`} style={{ height }}>
+      <div ref={inner}>{children}</div>
+    </div>
+  );
+}
+
+/**
+ * Something just copied, while typing: a small pill over the message box, as on the phones. A click pastes it in;
+ * dragged down past 32px it's left be, and it fades the further it goes.
+ */
+function PastePill({ kind, onPaste, onSkip }: { kind: CopyOffer["kind"]; onPaste: () => void; onSkip: () => void }) {
+  const [drag, setDrag] = useState(0);
+  const [held, setHeld] = useState(false);
+  const from = useRef<{ y: number; moved: boolean }>(undefined);
+  return (
+    <div className="flex justify-center pt-1.5">
+      <button
+        onPointerDown={(e) => {
+          e.currentTarget.setPointerCapture(e.pointerId);
+          from.current = { y: e.clientY, moved: false };
+          setHeld(true);
+        }}
+        onPointerMove={(e) => {
+          if (!from.current) return;
+          const dy = Math.max(0, e.clientY - from.current.y);
+          if (dy > 4) from.current.moved = true;
+          setDrag(dy);
+        }}
+        onPointerUp={() => {
+          const moved = from.current?.moved;
+          from.current = undefined;
+          setHeld(false);
+          if (drag > 32) return onSkip();
+          setDrag(0);
+          if (!moved) onPaste();
+        }}
+        onPointerCancel={() => {
+          from.current = undefined;
+          setHeld(false);
+          setDrag(0);
+        }}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            onPaste();
+          }
+        }}
+        // Keeps the cursor in the message box.
+        onMouseDown={(e) => e.preventDefault()}
+        style={{
+          transform: `translateY(${drag}px)`,
+          opacity: 1 - Math.min(0.8, drag / 64),
+          transition: held ? "none" : "transform 178ms var(--spring-1-1500), opacity 178ms var(--spring-1-1500)",
+        }}
+        className="pill pointer-events-auto flex touch-none items-center bg-panel py-[9px] pl-3 pr-4 dark:bg-field"
+      >
+        <span className="text-chip-on-ink">{kind === "image" ? <ImageIcon size={18} /> : <ClipboardIcon size={18} />}</span>
+        <span className="m3 ml-2 text-[13.5px] font-semibold text-foreground">{kind === "image" ? "Tap to paste image" : "Tap to paste text"}</span>
+      </button>
+    </div>
+  );
+}
+
+/** Three dots rising and falling in turn in a small bubble from them, as the phones show someone typing. */
+function TypingBubble() {
+  return (
+    <span
+      aria-label="Typing"
+      className="message-in mb-1.5 ml-[50px] flex self-start bg-bubble-in px-4 py-3.5 [border-radius:calc(6px*var(--sq))_calc(20px*var(--sq))_calc(20px*var(--sq))_calc(20px*var(--sq))]"
+    >
+      {[0, 1, 2].map((i) => (
+        <span key={i} className={`typing-lift-${i} mx-[2.5px] block size-[7px] rounded-full bg-accent`} />
+      ))}
+    </span>
+  );
+}
+
+/** Back to the newest message, as on the phones: a round button, with how many came from them while you were up. */
+function ToNewest({ count, onClick }: { count: number; onClick: () => void }) {
+  return (
+    <span className="pointer-events-auto relative block">
+      <button onClick={onClick} aria-label="Newest messages" title="Newest messages" className="mr-0.5 mt-1.5 flex size-[42px] items-center justify-center rounded-full bg-panel text-foreground">
+        <ChevronIcon size={20} />
+      </button>
+      {count > 0 && (
+        <span className="pill absolute right-0 top-0 flex h-5 min-w-5 items-center justify-center bg-accent-fill px-1.5 text-[11.5px] font-bold leading-none tabular-nums text-white dark:bg-chip-on-ink dark:text-app">
+          {count > 99 ? "99+" : count}
+        </span>
+      )}
+    </span>
+  );
+}
+
+/**
+ * In place of the message box where you can't write, as the phones' footers: a title (with a broken link when no
+ * longer paired), what it means, and the way on, across the bottom on the panel.
+ */
+function ClosedFooter({
+  title,
+  unpaired = false,
+  action,
+  children,
+}: {
+  title: string;
+  unpaired?: boolean;
+  action?: { label: string; danger?: boolean; disabled?: boolean; onClick: () => void };
+  children: ReactNode;
+}) {
+  return (
+    <div role="status" className="pointer-events-auto flex flex-col items-center bg-panel px-6 pt-[18px] pb-[max(14px,env(safe-area-inset-bottom))] text-center">
+      <p className="m3 flex items-center text-[14px] font-semibold text-foreground">
+        {unpaired && (
+          <span className="mr-1.5 text-muted">
+            <LinkOffIcon size={16} />
+          </span>
+        )}
+        {title}
+      </p>
+      <p className="mt-1 line-clamp-3 flex items-center justify-center gap-2 text-[13px] leading-[18px] tracking-[0.5px] text-muted">{children}</p>
+      {action &&
+        (action.danger ? (
+          <button onClick={action.onClick} className="m3 mt-3 h-14 w-full bg-danger text-[16px] font-semibold text-panel transition-[filter] sq-18 hover:brightness-95">
+            {action.label}
+          </button>
+        ) : (
+          <button
+            onClick={action.onClick}
+            disabled={action.disabled}
+            className="m3 mt-3 w-full bg-accent-fill px-5 py-2.5 text-[14px] font-medium text-white transition-[filter] sq-12 hover:brightness-95 disabled:opacity-40"
+          >
+            {action.label}
+          </button>
+        ))}
+    </div>
   );
 }
 

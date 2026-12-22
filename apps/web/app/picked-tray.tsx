@@ -1,21 +1,29 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { MediaViewer, type MediaItem } from "./media-viewer";
 import { MAX_ATTACHMENT_BYTES } from "@landrop/protocol";
 import { extension, typeColour } from "./bubble";
-import { CloseIcon, PlayIcon, SoundIcon, StreamIcon, formatBytes } from "./ui";
+import { BackIcon, CloseIcon, PlayIcon, PlusIcon, SoundIcon, StreamIcon, TrashIcon, UploadIcon, formatBytes } from "./ui";
 
 /** Photos this big aren't drawn as thumbnails: decoding them would stall the page. */
 const MAX_THUMB_BYTES = 30 * 1024 * 1024;
 
 /** A photo or video that can be looked at full screen before it's sent. */
-const viewable = (f: File) => (f.type.startsWith("image/") || f.type.startsWith("video/"));
+const viewable = (f: File) => f.type.startsWith("image/") || f.type.startsWith("video/");
+
+/** Copy or Stream for everything picked: whether they stream, and the choice changing it. */
+type Way = { stream: boolean; choose: (stream: boolean) => void };
+
+/** "3 items · 12 MB". */
+const countLine = (files: File[]) => `${files.length} ${files.length === 1 ? "item" : "items"} · ${formatBytes(files.reduce((sum, f) => sum + f.size, 0))}`;
 
 /**
- * What's picked to send, inside the composer above the words, as on the phones: how many and how big, Clear all,
- * Copy or Stream where that's offered, then one small framed card each with its own ✕. A photo or video shows
- * itself; any other file its type, with its name under it. The row scrolls sideways when there are more than fit.
+ * What's picked to send, inside the composer above the words, as the phones' PickedTray: how many and how big, Clear
+ * all, Copy or Stream where files can stream, then one small framed card each with its own ✕: as many as fit across,
+ * the last one "+N View all" when there are more, which opens them all in a grid. A photo or video shows itself; any
+ * other file its type, with its name under it. A sideways drag across the tray picks Copy (left) or Stream (right).
  */
 export function PickedTray({
   files,
@@ -25,104 +33,100 @@ export function PickedTray({
   setStreams,
   removeFile,
   way,
+  onAdd,
 }: {
   files: File[];
   streams: (file: File) => boolean;
-  /** Whether each file may switch between uploading and streaming; not in the Wi-Fi Lounge. */
+  /** Whether picked files may stream from here instead of uploading; not in the Wi-Fi Lounge. */
   canStream: boolean;
   mustStream: (file: File) => boolean;
   setStreams: (file: File, on: boolean) => void;
   removeFile: (index: number) => void;
-  /** To paired phones that play streams, as on the phones: Copy (each one gets a copy) or Stream (it stays on this laptop). */
-  way?: { stream: boolean; choose: (stream: boolean) => void };
+  /** To paired phones that play streams: Copy (each one gets a copy) or Stream (it stays on this laptop), remembered. */
+  way?: Way;
+  /** More picked from the grid's Add more. */
+  onAdd: (files: File[]) => void;
 }) {
   /** The picked file open full screen, by its place in `files`. */
   const [viewing, setViewing] = useState<number>();
-  const total = files.reduce((sum, f) => sum + f.size, 0);
-  const streaming = files.filter(streams).length;
+  const [all, setAll] = useState(false);
+  // Elsewhere, as the phones have it: one Copy or Stream for everything picked; what's too big to copy streams anyway.
+  const choice: Way | undefined =
+    way ??
+    (canStream
+      ? {
+          stream: files.every(mustStream) || files.some((f) => !mustStream(f) && streams(f)),
+          choose: (on) => files.forEach((f) => !mustStream(f) && setStreams(f, on)),
+        }
+      : undefined);
+  const note = choice && (choice.stream ? "Plays from this laptop" : files.some(mustStream) ? `Over ${formatBytes(MAX_ATTACHMENT_BYTES)} streams` : "Theirs to keep");
+  // As many cards as fit across (76 wide, 8 apart), the last one View all when there are more.
+  const rowRef = useRef<HTMLDivElement>(null);
+  const [width, setWidth] = useState(0);
+  useLayoutEffect(() => {
+    const el = rowRef.current!;
+    const observer = new ResizeObserver(() => setWidth(el.clientWidth));
+    observer.observe(el);
+    setWidth(el.clientWidth);
+    return () => observer.disconnect();
+  }, []);
+  const fit = Math.max(2, Math.floor((width + 8) / 84));
+  const shown = files.length > fit ? files.slice(0, fit - 1) : files;
+  const swipe = useSwipeToChoose(choice?.choose);
+  // From the end, so each index still points at the file it meant.
+  const clear = () => files.forEach((_, i) => removeFile(files.length - 1 - i));
   return (
-    <section aria-label="Picked to send" className="pb-0.5 pt-3">
-      <div className="flex items-center gap-2 px-4 text-[13px]">
-        <span className="min-w-0 flex-1 truncate text-muted">
-          {files.length} {files.length === 1 ? "item" : "items"} · {formatBytes(total)}
-          {!way && streaming > 0 && ` · ${streaming} streaming`}
-        </span>
+    <section aria-label="Picked to send" className="pb-0.5 pt-3" {...swipe}>
+      <div className="m3 flex items-center px-4 text-[13px]">
+        <span className="min-w-0 flex-1 truncate text-muted">{countLine(files)}</span>
         {files.length > 1 && (
-          // From the end, so each index still points at the file it meant.
-          <button
-            onClick={() => files.forEach((_, i) => removeFile(files.length - 1 - i))}
-            className="rounded-full px-2 py-1 font-semibold text-chip-on-ink transition-colors hover:bg-hover"
-          >
+          <button onClick={clear} className="pill px-2 py-1 font-semibold text-chip-on-ink transition-colors hover:bg-hover">
             Clear all
           </button>
         )}
       </div>
-      {way && (
-        <div className="mt-2.5 flex items-center gap-2.5 px-4">
-          <SendWay stream={way.stream} choose={way.choose} />
-          {/* One line either way, so the composer never jumps. */}
-          <span key={String(way.stream)} className="message-in min-w-0 flex-1 truncate text-[12.5px] text-muted">
-            {way.stream ? "Plays from this laptop" : files.some(mustStream) ? `Over ${formatBytes(MAX_ATTACHMENT_BYTES)} streams` : "Theirs to keep"}
-          </span>
-        </div>
-      )}
-      <ul className="mt-2 flex snap-x gap-2 overflow-x-auto px-3 pb-1 [scrollbar-width:thin]">
-        {files.map((f, i) => {
-          const name = f.name;
-          const on = streams(f);
-          return (
-            <li key={`${f.name}-${f.size}-${i}`} className="group w-[76px] shrink-0 snap-start">
-              {/* Framed in the colour of your own sent bubbles, so each one stands clear of what's behind. */}
-              <div className="size-[76px] rounded-[14px] bg-bubble-out p-[3px]">
-                <div className="relative size-full overflow-hidden rounded-[11px] bg-field dark:bg-panel">
-                  {viewable(f) ? (
-                    <button onClick={() => setViewing(i)} aria-label={`Look at ${name}`} className="block size-full cursor-zoom-in">
-                      <Thumb file={f} />
-                    </button>
-                  ) : (
-                    <Thumb file={f} />
-                  )}
-                  <button
-                    aria-label={`Remove ${name}`}
-                    title="Remove"
-                    onClick={() => removeFile(i)}
-                    className="absolute right-1 top-1 flex size-[22px] items-center justify-center rounded-full bg-black/55 text-white hover:bg-black/70"
-                  >
-                    <CloseIcon size={13} />
-                  </button>
-                  {/* Stream this one from here instead of uploading it, or the other way round. The phones have no such
-                      switch, so it stays out of sight until the card is pointed at, unless it's on. */}
-                  {canStream && !way && <button
-                    role="switch"
-                    aria-checked={on}
-                    aria-label={`Stream ${name} instead of uploading it`}
-                    title={
-                      mustStream(f)
-                        ? "Too big to upload, so it streams from this device"
-                        : on
-                          ? "Streams from this device. Press to upload it instead"
-                          : "Uploads. Press to stream it from this device instead"
-                    }
-                    disabled={mustStream(f)}
-                    onClick={() => setStreams(f, !on)}
-                    className={`absolute left-1 top-1 flex size-[22px] items-center justify-center rounded-full text-white transition-opacity ${
-                      on ? "bg-accent-fill" : "bg-black/55 opacity-0 hover:bg-black/70 focus-visible:opacity-100 group-hover:opacity-100"
-                    } disabled:opacity-80`}
-                  >
-                    <StreamIcon size={13} />
-                  </button>}
-                </div>
-              </div>
-              {/* A photo or video shows itself; only other files need their name. */}
-              {!viewable(f) && (
-                <span className="mt-1 block truncate text-[11.5px] leading-4 text-muted" title={name}>
-                  {name}
-                </span>
+      {choice && note && <SendWayRow way={choice} note={note} className="mt-2.5" ground="bg-field dark:bg-panel" />}
+      <div ref={rowRef} className="mt-2 flex gap-2 px-3">
+        {shown.map((f, i) => (
+          <div key={`${f.name}-${f.size}-${i}`} className="w-[76px] shrink-0">
+            <Frame round={14} className="size-[76px]">
+              {viewable(f) ? (
+                <button onClick={() => setViewing(i)} aria-label={`Look at ${f.name}`} className="block size-full cursor-zoom-in">
+                  <Face file={f} />
+                </button>
+              ) : (
+                <Face file={f} />
               )}
-            </li>
-          );
-        })}
-      </ul>
+              <button
+                aria-label={`Remove ${f.name}`}
+                title="Remove"
+                onClick={() => removeFile(i)}
+                className="absolute right-1 top-1 flex size-[22px] items-center justify-center rounded-full bg-black/55 text-white"
+              >
+                <CloseIcon size={13} />
+              </button>
+            </Frame>
+            {/* A photo or video shows itself; only other files need their name. */}
+            {!viewable(f) && (
+              <span className="m3 mt-1 block truncate text-[11.5px] text-muted" title={f.name}>
+                {f.name}
+              </span>
+            )}
+          </div>
+        ))}
+        {/* The next one shows through, darkened under how many more there are and View all, all inside the card. */}
+        {shown.length < files.length && (
+          <button onClick={() => setAll(true)} aria-label={`View all ${files.length}`} className="block size-[76px] shrink-0 text-left">
+            <Frame round={14} className="size-full">
+              <Face file={files[shown.length]!} />
+              <span className="absolute inset-0 flex flex-col items-center justify-center bg-black/70 text-white">
+                <span className="m3 text-[18px] font-semibold">+{files.length - shown.length}</span>
+                <span className="m3 text-[11px] font-medium text-white/85">View all</span>
+              </span>
+            </Frame>
+          </button>
+        )}
+      </div>
       {viewing !== undefined && files[viewing] && (
         <PickedViewer
           files={files}
@@ -135,7 +139,132 @@ export function PickedTray({
           onClose={() => setViewing(undefined)}
         />
       )}
+      {all && (
+        <PickedGrid
+          files={files}
+          way={choice}
+          note={note}
+          onRemove={(gone) => [...gone].sort((a, b) => b - a).forEach(removeFile)}
+          onAdd={onAdd}
+          onClose={() => setAll(false)}
+        />
+      )}
     </section>
+  );
+}
+
+/** A picked item's frame, as the phones' pickedFrame: the colour of your own sent bubbles round it, 3 wide. */
+function Frame({ round, className = "", children }: { round: number; className?: string; children: ReactNode }) {
+  return (
+    <div className={`bg-bubble-out p-[3px] ${className}`} style={{ borderRadius: `calc(${round}px * var(--sq))` }}>
+      <div className="relative size-full overflow-hidden" style={{ borderRadius: `calc(${round - 3}px * var(--sq))` }}>
+        {children}
+      </div>
+    </div>
+  );
+}
+
+/**
+ * A sideways drag anywhere on it picks Copy or Stream, as the phones' swipeToChoose: right to Stream, left to Copy,
+ * once it's gone 32px across and twice as far across as down. The click it ends with then does nothing.
+ */
+function useSwipeToChoose(choose?: (stream: boolean) => void) {
+  const from = useRef<{ x: number; y: number; done: boolean }>(undefined);
+  const swallow = useRef(false);
+  if (!choose) return {};
+  return {
+    onPointerDownCapture: (e: React.PointerEvent) => {
+      from.current = { x: e.clientX, y: e.clientY, done: false };
+      swallow.current = false;
+    },
+    onPointerMoveCapture: (e: React.PointerEvent) => {
+      const f = from.current;
+      if (!f || f.done || !e.buttons) return;
+      const dx = e.clientX - f.x;
+      const dy = e.clientY - f.y;
+      if (Math.abs(dy) > 32) return void (from.current = undefined);
+      if (Math.abs(dx) > 32 && Math.abs(dx) > 2 * Math.abs(dy)) {
+        f.done = true;
+        swallow.current = true;
+        choose(dx > 0);
+      }
+    },
+    onPointerUpCapture: () => void (from.current = undefined),
+    onClickCapture: (e: React.MouseEvent) => {
+      if (!swallow.current) return;
+      swallow.current = false;
+      e.stopPropagation();
+      e.preventDefault();
+    },
+  };
+}
+
+/** Copy or Stream for everything picked, with one line saying what that means: the same height either way. */
+function SendWayRow({ way, note, className = "", ground }: { way: Way; note: string; className?: string; ground: string }) {
+  return (
+    <div className={`flex items-center px-4 ${className}`}>
+      <SendWay stream={way.stream} choose={way.choose} ground={ground} />
+      <span key={note} className="note-in m3 ml-2.5 min-w-0 flex-1 truncate text-[12.5px] text-muted">
+        {note}
+      </span>
+    </div>
+  );
+}
+
+/**
+ * Copy or Stream, as the phones' SendWay: a small pill whose lit half slides (springing, 0.8 damping) under whichever
+ * way is chosen, each half as wide as its own label. Copy sends each one a copy they keep; Stream keeps it on this
+ * laptop and they play or save it from here while it's here. A click or the arrow keys switch it.
+ */
+function SendWay({ stream, choose, ground }: { stream: boolean; choose: (stream: boolean) => void; ground: string }) {
+  const copyRef = useRef<HTMLButtonElement>(null);
+  const streamRef = useRef<HTMLButtonElement>(null);
+  const [widths, setWidths] = useState<[number, number]>([0, 0]);
+  // Where it first shows it's already in place; it slides only when the choice changes.
+  const [placed, setPlaced] = useState(false);
+  useLayoutEffect(() => {
+    const measure = () => setWidths([copyRef.current!.offsetWidth, streamRef.current!.offsetWidth]);
+    const observer = new ResizeObserver(measure);
+    observer.observe(copyRef.current!);
+    observer.observe(streamRef.current!);
+    measure();
+    const frame = requestAnimationFrame(() => setPlaced(true));
+    return () => {
+      observer.disconnect();
+      cancelAnimationFrame(frame);
+    };
+  }, []);
+  const motion = placed ? "var(--spring-08-400-ms) var(--spring-08-400)" : "0ms";
+  const half = (on: boolean) =>
+    `pill relative flex items-center px-3 py-1.5 transition-colors duration-180 ease-(--spring-1-1500) ${on ? "text-white" : "text-muted hover:text-foreground"}`;
+  return (
+    <div
+      role="radiogroup"
+      aria-label="Send as"
+      onKeyDown={(e) => {
+        if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+          e.preventDefault();
+          choose(e.key === "ArrowRight");
+        }
+      }}
+      className={`pill relative flex shrink-0 p-[3px] ${ground}`}
+    >
+      {widths[0] > 0 && (
+        <span
+          aria-hidden
+          className="pill absolute inset-y-[3px] left-[3px] bg-accent-fill"
+          style={{ width: widths[stream ? 1 : 0], translate: `${stream ? widths[0] : 0}px 0`, transition: `translate ${motion}, width ${motion}` }}
+        />
+      )}
+      <button ref={copyRef} role="radio" aria-checked={!stream} tabIndex={stream ? -1 : 0} title="Each one gets a copy to keep" onClick={() => choose(false)} className={half(!stream)}>
+        <UploadIcon size={15} />
+        <span className="m3 ml-1.5 text-[13px] font-semibold">Copy</span>
+      </button>
+      <button ref={streamRef} role="radio" aria-checked={stream} tabIndex={stream ? 0 : -1} title="Stays on this laptop; they play or save it from here" onClick={() => choose(true)} className={half(stream)}>
+        <StreamIcon size={15} />
+        <span className="m3 ml-1.5 text-[13px] font-semibold">Stream</span>
+      </button>
+    </div>
   );
 }
 
@@ -151,8 +280,215 @@ function PickedViewer({ files, start, onRemove, onClose }: { files: File[]; star
   return <MediaViewer items={items} startId={String(start)} onRemove={(id) => onRemove(Number(id))} onClose={onClose} />;
 }
 
-/** A photo's own picture, a video's first frame; for anything else, or a video that can't be read, what kind of file it is. */
-function Thumb({ file }: { file: File }) {
+/**
+ * Everything picked, full screen over the wallpaper, three across, as the phones' PickedGrid: a click opens a photo or
+ * video, each tile's ✕ removes it, Add more picks more, and Select (or press and hold one) marks some to remove, Select
+ * all marking them all and Cancel none. Copy or Stream sits above the items. Escape steps back.
+ */
+function PickedGrid({
+  files,
+  way,
+  note,
+  onRemove,
+  onAdd,
+  onClose,
+}: {
+  files: File[];
+  way?: Way;
+  note?: string;
+  onRemove: (indexes: Set<number>) => void;
+  onAdd: (files: File[]) => void;
+  onClose: () => void;
+}) {
+  const [picked, setPicked] = useState<Set<number>>();
+  const [viewing, setViewing] = useState<number>();
+  const selecting = picked !== undefined;
+  const chosen = picked ?? new Set<number>();
+  const inputRef = useRef<HTMLInputElement>(null);
+  const toggle = (i: number) => setPicked((p) => (p?.has(i) ? new Set([...p].filter((x) => x !== i)) : new Set([...(p ?? []), i])));
+  // Nothing left: nothing to show.
+  useEffect(() => {
+    if (!files.length) onClose();
+  }, [files.length, onClose]);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || viewing !== undefined) return;
+      e.stopPropagation();
+      if (selecting) setPicked(undefined);
+      else onClose();
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [selecting, viewing, onClose]);
+  const swipe = useSwipeToChoose(way && !selecting && viewing === undefined ? way.choose : undefined);
+  const hold = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const held = useRef(false);
+  const fade = "note-in";
+  return createPortal(
+    <div role="dialog" aria-modal="true" aria-label="Attached" className="wallpaper fixed inset-0 z-50 flex flex-col" {...swipe}>
+      <input
+        ref={inputRef}
+        type="file"
+        multiple
+        accept="image/*,video/*"
+        className="hidden"
+        onChange={(e) => {
+          onAdd([...(e.target.files ?? [])]);
+          e.target.value = "";
+        }}
+      />
+      {/* Selecting swaps the header and the button under a quick fade; nothing else moves. */}
+      <header key={String(selecting)} className={`${fade} flex h-16 shrink-0 items-center bg-panel pt-[env(safe-area-inset-top)] box-content ${selecting ? "pl-4 pr-2" : "pl-1 pr-2"}`}>
+        {selecting ? (
+          <>
+            <h2 className="m3 min-w-0 flex-1 truncate text-[22px] font-bold">{chosen.size ? `${chosen.size} selected` : "Select items"}</h2>
+            <button
+              onClick={() => setPicked(chosen.size === files.length ? new Set() : new Set(files.map((_, i) => i)))}
+              className="pill flex items-center px-2.5 py-1.5 transition-colors hover:bg-hover"
+            >
+              <RoundMark on={chosen.size === files.length} />
+              <span className="m3 ml-2 text-[14px] font-semibold">Select all</span>
+            </button>
+            <button onClick={() => setPicked(undefined)} className="m3 pill px-3 py-2 text-[14px] font-semibold transition-colors hover:bg-hover">
+              Cancel
+            </button>
+          </>
+        ) : (
+          <>
+            <button onClick={onClose} aria-label="Back" className="flex size-12 shrink-0 items-center justify-center rounded-full text-foreground">
+              <BackIcon />
+            </button>
+            <span className="min-w-0 flex-1">
+              <h2 className="m3 truncate text-[22px] font-bold">Attached</h2>
+              <p className="m3 truncate text-[13px] text-muted">{countLine(files)}</p>
+            </span>
+            <button onClick={() => setPicked(new Set())} className="m3 pill px-3 py-2 text-[14px] font-semibold transition-colors hover:bg-hover">
+              Select
+            </button>
+          </>
+        )}
+      </header>
+      <div className="min-h-0 flex-1 overflow-y-auto px-3 py-3">
+        {way && note && (
+          // Dimmed, not gone, while selecting.
+          <div className="-mx-3 mb-3 transition-opacity duration-180" style={{ opacity: selecting ? 0.35 : 1 }}>
+            <SendWayRow way={{ stream: way.stream, choose: (on) => !selecting && way.choose(on) }} note={note} ground="bg-panel" />
+          </div>
+        )}
+        <ul className="grid grid-cols-3 gap-2 pb-[76px]">
+          {files.map((f, i) => (
+            <li key={`${f.name}-${f.size}-${i}`}>
+              <button
+                onClick={() => {
+                  if (held.current) return void (held.current = false);
+                  if (selecting) toggle(i);
+                  else if (viewable(f)) setViewing(i);
+                }}
+                onPointerDown={() => {
+                  held.current = false;
+                  hold.current = setTimeout(() => {
+                    held.current = true;
+                    if (selecting) toggle(i);
+                    else setPicked(new Set([i]));
+                  }, 450);
+                }}
+                onPointerUp={() => clearTimeout(hold.current)}
+                onPointerLeave={() => clearTimeout(hold.current)}
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  if (selecting) toggle(i);
+                  else setPicked(new Set([i]));
+                }}
+                aria-label={f.name}
+                className="block aspect-square w-full text-left"
+              >
+                <Frame round={16} className="size-full">
+                  {viewable(f) ? (
+                    <Face file={f} />
+                  ) : (
+                    <span className="flex size-full flex-col items-center bg-panel px-2 pb-2.5">
+                      <span className="relative min-h-0 w-full flex-1">
+                        <Face file={f} />
+                      </span>
+                      <span className="m3 w-full truncate text-center text-[12px] font-medium text-foreground">{f.name}</span>
+                      <span className="m3 w-full truncate text-center text-[11px] text-muted">{formatBytes(f.size)}</span>
+                    </span>
+                  )}
+                  {/* ✕ and the select mark fade into each other. */}
+                  <span key={String(selecting)} className="note-in absolute right-1.5 top-1.5">
+                    {selecting ? (
+                      <RoundMark on={chosen.has(i)} />
+                    ) : (
+                      <span
+                        role="button"
+                        aria-label={`Remove ${f.name}`}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onRemove(new Set([i]));
+                        }}
+                        className="flex size-[26px] items-center justify-center rounded-full bg-black/55 text-white"
+                      >
+                        <CloseIcon size={14} />
+                      </span>
+                    )}
+                  </span>
+                </Frame>
+              </button>
+            </li>
+          ))}
+        </ul>
+      </div>
+      <div key={String(selecting)} className={`${fade} absolute inset-x-0 bottom-0 px-4 py-2.5 pb-[max(10px,env(safe-area-inset-bottom))]`}>
+        {selecting ? (
+          <GridButton
+            icon={<TrashIcon size={20} />}
+            label={chosen.size ? `Remove ${chosen.size}` : "Remove"}
+            danger
+            disabled={!chosen.size}
+            onClick={() => {
+              onRemove(chosen);
+              setPicked(undefined);
+            }}
+          />
+        ) : (
+          <GridButton icon={<PlusIcon size={20} />} label="Add more" onClick={() => inputRef.current?.click()} />
+        )}
+      </div>
+      {viewing !== undefined && files[viewing] && <PickedViewer files={files} start={viewing} onRemove={(i) => onRemove(new Set([i]))} onClose={() => setViewing(undefined)} />}
+    </div>,
+    document.body,
+  );
+}
+
+/** The phones' PickMark: a round accent mark with a tick, or a faint empty disc. */
+function RoundMark({ on }: { on: boolean }) {
+  return (
+    <span className={`flex size-6 shrink-0 items-center justify-center rounded-full ${on ? "bg-accent-fill" : "bg-muted/35"}`}>
+      {on && (
+        <svg width={16} height={11} viewBox="0 0 16 11" aria-hidden className="text-white">
+          <path d="m1.5 5.5 3.5 3.5 7-7.5" fill="none" stroke="currentColor" strokeWidth={1.6} strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+      )}
+    </span>
+  );
+}
+
+/** The full-width button at a grid's foot, as on the phones: solid accent, or the panel with red words for one that removes. */
+function GridButton({ icon, label, danger = false, disabled = false, onClick }: { icon: ReactNode; label: string; danger?: boolean; disabled?: boolean; onClick: () => void }) {
+  return (
+    <button
+      onClick={onClick}
+      disabled={disabled}
+      className={`pill flex w-full items-center justify-center py-[13px] transition-colors ${danger ? "bg-panel text-danger disabled:text-danger/40" : "bg-accent-fill text-white disabled:text-white/40"}`}
+    >
+      {icon}
+      <span className="m3 ml-2 text-[15px] font-semibold">{label}</span>
+    </button>
+  );
+}
+
+/** A picked file's face, filling its box: a photo itself, a video's first frame with its play mark, or its kind. */
+function Face({ file }: { file: File }) {
   const image = file.type.startsWith("image/") && file.size <= MAX_THUMB_BYTES;
   const video = file.type.startsWith("video/");
   const url = useMemo(() => (image || video ? URL.createObjectURL(file) : undefined), [file, image, video]);
@@ -161,74 +497,29 @@ function Thumb({ file }: { file: File }) {
 
   if (image && url) {
     // eslint-disable-next-line @next/next/no-img-element -- a local file, not optimisable by Next
-    return <img src={url} alt="" decoding="async" loading="lazy" draggable={false} className="size-full object-cover" />;
+    return <img src={url} alt="" decoding="async" loading="lazy" draggable={false} className="absolute inset-0 size-full bg-field object-cover dark:bg-panel" />;
   }
   if (video && url && !unreadable) {
-    // Only its header and one frame are read, never the whole file.
+    // Only its header and one frame are read, never the whole file. A video shows its play mark, not its length.
     return (
-      <>
+      <span className="absolute inset-0 bg-field dark:bg-panel">
         <video src={`${url}#t=0.1`} muted playsInline preload="metadata" onError={() => setUnreadable(true)} className="pointer-events-none size-full object-cover" />
         <span className="absolute inset-0 flex items-center justify-center">
-          <span className="flex size-8 items-center justify-center rounded-full bg-black/45 pl-0.5 text-white">
-            <PlayIcon size={14} />
+          <span className="flex size-8 items-center justify-center rounded-full bg-black/45 text-white">
+            <PlayIcon size={13} />
           </span>
         </span>
-      </>
+      </span>
     );
   }
   // Its type in its colour, as on the phones: a sound for audio, else the extension.
   const ext = extension(file.name).toUpperCase().slice(0, 4);
   const [page, ink] = typeColour(ext);
   return (
-    <span className="flex size-full items-center justify-center">
-      <span className="flex size-10 items-center justify-center rounded-[11px] text-[10px] font-bold" style={{ background: page, color: ink }}>
+    <span className="absolute inset-0 flex items-center justify-center bg-field dark:bg-panel">
+      <span className="flex size-10 items-center justify-center text-[10px] font-bold sq-11" style={{ background: page, color: ink }}>
         {file.type.startsWith("audio/") ? <SoundIcon size={20} /> : ext}
       </span>
     </span>
-  );
-}
-
-/**
- * Copy or Stream, as the phones' tray has it: a pill of two halves, the chosen one filled. Copy sends each one a copy
- * they keep; Stream keeps it on this laptop and they play or save it from here while it's here. A click or the arrow
- * keys switch it; it's remembered for next time.
- */
-function SendWay({ stream, choose }: { stream: boolean; choose: (stream: boolean) => void }) {
-  const half = (on: boolean) =>
-    `relative flex items-center justify-center gap-1.5 rounded-full px-3 py-1.5 text-[13px] font-semibold transition-colors duration-200 ${on ? "text-white" : "text-muted hover:text-foreground"}`;
-  return (
-    <div
-      role="radiogroup"
-      aria-label="Send as"
-      onKeyDown={(e) => {
-        if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
-          e.preventDefault();
-          choose(e.key === "ArrowRight");
-        }
-      }}
-      className="relative grid shrink-0 grid-cols-2 rounded-full bg-field p-[3px] dark:bg-panel"
-    >
-      <span
-        aria-hidden
-        className={`absolute inset-y-[3px] left-[3px] w-[calc(50%-3px)] rounded-full bg-accent-fill transition-transform duration-300 ease-[cubic-bezier(.3,1.3,.5,1)] ${stream ? "translate-x-full" : ""}`}
-      />
-      <button role="radio" aria-checked={!stream} tabIndex={stream ? -1 : 0} title="Each one gets a copy to keep" onClick={() => choose(false)} className={half(!stream)}>
-        <UploadIcon />
-        Copy
-      </button>
-      <button role="radio" aria-checked={stream} tabIndex={stream ? 0 : -1} title="Stays on this laptop; they play or save it from here" onClick={() => choose(true)} className={half(stream)}>
-        <StreamIcon size={15} />
-        Stream
-      </button>
-    </div>
-  );
-}
-
-/** The phones' Copy mark: an arrow up out of a tray. */
-function UploadIcon() {
-  return (
-    <svg width={15} height={15} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-      <path d="M12 15V4M7.5 8.5 12 4l4.5 4.5M4 14v3a3 3 0 0 0 3 3h10a3 3 0 0 0 3-3v-3" />
-    </svg>
   );
 }

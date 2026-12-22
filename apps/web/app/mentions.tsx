@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, type ReactNode } from "react";
+import { createContext, useEffect, useState, type ReactNode } from "react";
 import { findMentions, type Mentionable } from "@landrop/protocol/mentions";
 import { Avatar, FILLED_BUTTON, PeopleIcon, SHEET_ITEM, Sheet, WifiIcon } from "./ui";
 
@@ -33,24 +33,44 @@ export function mentionMatches(people: readonly Mentionable[], typed: string | u
  * tap in. It takes no room of its own, so nothing moves. Two with the same name are told apart by their pictures.
  */
 export function MentionSuggestions({ matches, onPick }: { matches: Mentionable[]; onPick: (who: Mentionable) => void }) {
-  if (!matches.length) return null;
+  // Kept while it fades out (100ms), so the card doesn't empty first; it fades in over 140ms.
+  const [shown, setShown] = useState(matches);
+  const ids = (list: Mentionable[]) => list.map((m) => m.id).join(" ");
+  if (matches.length && ids(matches) !== ids(shown)) setShown(matches);
+  const [open, setOpen] = useState(false);
+  const want = matches.length > 0;
+  useEffect(() => {
+    if (want) {
+      const frame = requestAnimationFrame(() => setOpen(true));
+      return () => cancelAnimationFrame(frame);
+    }
+    const frame = requestAnimationFrame(() => setOpen(false));
+    const timer = setTimeout(() => setShown([]), 100);
+    return () => {
+      cancelAnimationFrame(frame);
+      clearTimeout(timer);
+    };
+  }, [want]);
+  if (!shown.length) return null;
   return (
-    // About four and a half rows, then it scrolls.
+    // As on the phones: floating over the messages 6px above the message box's card, 12 in from its sides; about four
+    // and a half rows, then it scrolls.
     <ul
       role="listbox"
       aria-label="Mention someone"
-      className="message-in absolute inset-x-0 bottom-full mx-14 mb-1.5 max-h-56 overflow-y-auto overscroll-contain rounded-2xl bg-panel py-1 md:mx-16 dark:bg-field"
+      style={{ opacity: open ? 1 : 0, transition: `opacity ${open ? 140 : 100}ms var(--ease-compose)` }}
+      className={`absolute inset-x-3 bottom-0 mb-1.5 max-h-56 overflow-y-auto overscroll-contain bg-panel py-1 sq-20 dark:bg-field ${open ? "pointer-events-auto" : "pointer-events-none"}`}
     >
-      {matches.map((who) => (
+      {shown.map((who) => (
         <li key={who.id} role="option" aria-selected={false}>
           <button
             // Keeps the cursor in the message box.
             onMouseDown={(e) => e.preventDefault()}
             onClick={() => onPick(who)}
-            className="flex w-full items-center gap-3 px-3.5 py-2 text-left text-[15px] transition-colors hover:bg-hover active:bg-hover"
+            className="flex w-full items-center px-3.5 py-2.5 text-left transition-colors hover:bg-hover"
           >
-            <Avatar name={who.name} seed={who.id} />
-            <span className="truncate">{who.name}</span>
+            <Avatar name={who.name} seed={who.id} size="mention" />
+            <span className="m3 ml-3 truncate text-[15px] text-foreground">{who.name}</span>
           </button>
         </li>
       ))}
