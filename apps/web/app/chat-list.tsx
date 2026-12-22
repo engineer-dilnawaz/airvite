@@ -1,7 +1,8 @@
 "use client";
 
 import { InstallBanner, useInstallApp } from "./install-app";
-import { Fragment, useRef, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
+import type { WindowMode } from "./host-update";
 import { LONG_PRESS_MS } from "./bubble";
 import { EmptyState } from "./empty-state";
 import { GroupIconArt } from "./group-icons";
@@ -120,6 +121,7 @@ export function ChatList({
   const pressable = usePressAndHold(onOpen, onHold);
   const app = useInstallApp();
   const [query, setQuery] = useState("");
+  const windowMode = useWindowMode();
   const [filter, setFilter] = useState<(typeof FILTERS)[number]["id"]>("all");
   const q = query.trim().toLowerCase();
   const unreadChats = chats.filter((c) => c.unread > 0).length;
@@ -147,6 +149,12 @@ export function ChatList({
           items={[
             { label: "New chat", onSelect: onNewChat },
             { label: "New group", onSelect: onNewGroup },
+            ...(windowMode
+              ? [
+                  { label: windowMode.phone ? "Full size" : "Phone mode", onSelect: () => void window.landrop?.window?.set({ phone: !windowMode.phone }) },
+                  { label: windowMode.onTop ? "Stop keeping on top" : "Keep on top", onSelect: () => void window.landrop?.window?.set({ onTop: !windowMode.onTop }) },
+                ]
+              : []),
             { label: "Settings", onSelect: onSettings },
           ]}
         />
@@ -285,6 +293,18 @@ export function ChatList({
       </button>
     </div>
   );
+}
+
+/** The laptop app's own window: phone mode and Keep on top, kept current as the menu bar changes them. Elsewhere, nothing. */
+function useWindowMode(): WindowMode | undefined {
+  const [mode, setMode] = useState<WindowMode>();
+  useEffect(() => {
+    const bridge = window.landrop?.window;
+    if (!bridge) return;
+    void bridge.get().then(setMode);
+    return bridge.onMode(setMode);
+  }, []);
+  return mode;
 }
 
 /** Your own last message gets WhatsApp's tick instead of a "You:" label. */

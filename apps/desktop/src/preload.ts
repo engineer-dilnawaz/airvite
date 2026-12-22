@@ -106,6 +106,15 @@ contextBridge.exposeInMainWorld("landrop", {
     },
   },
   // Only the host's own chat window gets these; guests' browsers have no `window.landrop`.
+  window: {
+    get: (): Promise<{ phone: boolean; onTop: boolean }> => ipcRenderer.invoke("window:get"),
+    set: (change: { phone?: boolean; onTop?: boolean }): Promise<{ phone: boolean; onTop: boolean }> => ipcRenderer.invoke("window:set", change),
+    onMode: (listener: (mode: { phone: boolean; onTop: boolean }) => void): (() => void) => {
+      const handler = (_: unknown, mode: { phone: boolean; onTop: boolean }) => listener(mode);
+      ipcRenderer.on("window:mode", handler);
+      return () => void ipcRenderer.removeListener("window:mode", handler);
+    },
+  },
   notifications: {
     get: (): Promise<{ notifications: boolean; previews: boolean; about: NotifyAbout }> => ipcRenderer.invoke("notifications:get"),
     set: (change: { notifications?: boolean; previews?: boolean; about?: Partial<NotifyAbout> }): Promise<{ notifications: boolean; previews: boolean; about: NotifyAbout }> =>

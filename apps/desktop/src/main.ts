@@ -11,7 +11,7 @@ import { startHost } from "@landrop/lan-server/host";
 import { isAllowedOrigin } from "@landrop/lan-server/origin";
 import { DEFAULT_LAN_PORT, MAX_CLIP_PICTURE_BYTES, routes } from "@landrop/protocol";
 import { hasShared, registerShareScheme, serveShared, shareIn, takeShared } from "./share-in";
-import { BrowserWindow, WebContentsView, Menu, Notification, Tray, app, nativeImage, clipboard, dialog, ipcMain, powerMonitor, powerSaveBlocker, session, shell, ShareMenu, type MenuItemConstructorOptions } from "electron";
+import { BrowserWindow, WebContentsView, Menu, globalShortcut, Notification, Tray, app, nativeImage, clipboard, dialog, ipcMain, powerMonitor, powerSaveBlocker, session, shell, ShareMenu, type MenuItemConstructorOptions } from "electron";
 import QRCode from "qrcode";
 import { DEFAULT_CLIPBOARD_SETTINGS, cleanSettings, clipboardHistory, type ClipboardSettings } from "./clipboard-history";
 import { devMode, readRemoteFile, readShared } from "./dev-mode";
@@ -119,6 +119,14 @@ interface Settings {
   pendingUpdate?: { version: string; file: string; sha256?: string };
   /** Clipboard history: on or paused, how much to keep, and what to share as soon as it's copied (nothing unless chosen). */
   clipboard: ClipboardSettings;
+  /** Phone mode: the chat window at a phone's size, drawn as the phones are. */
+  phoneMode?: boolean;
+  /** The chat window stays above other apps' windows. Phone mode turns it on; leaving it puts back what it was. */
+  onTop?: boolean;
+  /** Keep on top as it was before phone mode turned it on. */
+  onTopBefore?: boolean;
+  /** The chat window's place and size before phone mode, to go back to. */
+  bigBounds?: { x: number; y: number; width: number; height: number };
   /** Developer mode (see dev-mode.ts): records the log and sends issues to LANDrop's repo. Off unless turned on in Settings. */
   devMode: boolean;
 }
@@ -360,6 +368,7 @@ async function start() {
   // is free for the next start. A close that hangs never keeps LANDrop open past 3 seconds.
   let closed = false;
   app.on("will-quit", (event) => {
+    globalShortcut.unregisterAll();
     if (closed) return;
     closed = true;
     event.preventDefault();
@@ -379,6 +388,16 @@ async function start() {
   // Rebuilt on focus, so its checkboxes match changes made from the menu bar icon.
   app.on("browser-window-focus", () => Menu.setApplicationMenu(appMenu()));
   Menu.setApplicationMenu(appMenu());
+  // From any app: shows AirVite, or hides it when it's the window in front. Taken by another app, it's just not there.
+  if (!globalShortcut.register(SHOW_HIDE_KEY, toggleChat)) console.warn(`[window] ${SHOW_HIDE_KEY} is taken by another app`);
+  // Only the chat window may read or change its own mode.
+  ipcMain.handle("window:get", (event) => (event.sender === chatWindow?.webContents ? windowMode() : undefined));
+  ipcMain.handle("window:set", (event, change: { phone?: unknown; onTop?: unknown }) => {
+    if (event.sender !== chatWindow?.webContents) return undefined;
+    if (typeof change?.phone === "boolean") setPhoneMode(change.phone);
+    if (typeof change?.onTop === "boolean") setOnTop(change.onTop);
+    return windowMode();
+  });
   // Only the chat window's settings page may read or change these.
   const notificationSettings = () => ({ notifications: settings.notifications, previews: settings.previews, about: notifyAbout() });
   ipcMain.handle("notifications:get", (event) => (event.sender === chatWindow?.webContents ? notificationSettings() : undefined));
@@ -608,6 +627,10 @@ function menu(): Menu {
 function quickActions(): MenuItemConstructorOptions[] {
   return [
     { label: "Open AirVite", accelerator: "CmdOrCtrl+O", click: () => openChat() },
+    // The key works from any app (registered in start); here it's only shown.
+    { label: "Show or Hide AirVite", accelerator: SHOW_HIDE_KEY, registerAccelerator: false, click: toggleChat },
+    { label: "Phone Mode", type: "checkbox", checked: !!settings.phoneMode, click: (item) => setPhoneMode(item.checked) },
+    { label: "Keep on Top", type: "checkbox", checked: !!settings.onTop, click: (item) => setOnTop(item.checked) },
     { label: "Show QR Code to Join…", accelerator: "CmdOrCtrl+J", click: () => void showQr() },
     {
       label: "Copy Join Address",
@@ -1410,7 +1433,9 @@ function openChat(at?: string) {
     return;
   }
   // Never narrower than an iPhone (390 points): the phone layout is the narrowest the page is drawn for.
-  chatWindow = new BrowserWindow({ width: 1100, height: 760, minWidth: 390, useContentSize: true, title: "AirVite", webPreferences: { preload: join(__dirname, "preload.cjs") } });
+  const size = settings.phoneMode ? PHONE_SIZE : { width: 1100, height: 760 };
+  chatWindow = new BrowserWindow({ ...size, minWidth: PHONE_SIZE.width, useContentSize: true, title: "AirVite", webPreferences: { preload: join(__dirname, "preload.cjs") } });
+  if (settings.onTop) chatWindow.setAlwaysOnTop(true, "floating");
   chatWindow.on("closed", () => {
     closeGuest();
     chatWindow = undefined;
@@ -1420,6 +1445,51 @@ function openChat(at?: string) {
   openLinks(chatWindow.webContents);
   void chatWindow.loadURL(`http://localhost:${PORT}/${at ?? ""}`);
   app.focus({ steal: true });
+}
+
+/** An iPhone's screen, in points: phone mode's window. */
+const PHONE_SIZE = { width: 390, height: 844 };
+const SHOW_HIDE_KEY = "Alt+CmdOrCtrl+A";
+
+/** Shows the chat window, or hides it when it's already the one in front. */
+function toggleChat() {
+  if (chatWindow?.isVisible() && chatWindow.isFocused()) chatWindow.hide();
+  else openChat();
+}
+
+const windowMode = () => ({ phone: !!settings.phoneMode, onTop: !!settings.onTop });
+
+/** Tells the chat window and the menus its mode changed. */
+function windowModeChanged() {
+  saveSettings();
+  Menu.setApplicationMenu(appMenu());
+  chatWindow?.webContents.send("window:mode", windowMode());
+}
+
+/** Phone mode: the window shrinks to a phone's size and comes on top; leaving it puts back its size, place and Keep on top. */
+function setPhoneMode(on: boolean) {
+  if (!!settings.phoneMode === on) return;
+  settings.phoneMode = on;
+  if (on) {
+    settings.onTopBefore = !!settings.onTop;
+    settings.onTop = true;
+  } else settings.onTop = !!settings.onTopBefore;
+  if (chatWindow) {
+    chatWindow.setAlwaysOnTop(settings.onTop, "floating");
+    if (chatWindow.isFullScreen()) chatWindow.setFullScreen(false);
+    if (on) {
+      settings.bigBounds = chatWindow.getBounds();
+      chatWindow.setContentSize(PHONE_SIZE.width, PHONE_SIZE.height, true);
+    } else if (settings.bigBounds) chatWindow.setBounds(settings.bigBounds, true);
+    else chatWindow.setContentSize(1100, 760, true);
+  }
+  windowModeChanged();
+}
+
+function setOnTop(on: boolean) {
+  settings.onTop = on;
+  chatWindow?.setAlwaysOnTop(on, "floating");
+  windowModeChanged();
 }
 
 /** The join QR code as a PNG, the same code the QR window shows. */

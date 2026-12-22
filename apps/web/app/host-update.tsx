@@ -86,10 +86,21 @@ export interface NotifyAbout {
   groups: boolean;
 }
 
+export interface WindowMode {
+  phone: boolean;
+  onTop: boolean;
+}
+
 declare global {
   interface Window {
     /** Present only in the LANDrop app on the host computer, not in a browser. */
     landrop?: {
+      /** The chat window's phone mode and Keep on top. */
+      window?: {
+        get(): Promise<WindowMode | undefined>;
+        set(change: Partial<WindowMode>): Promise<WindowMode | undefined>;
+        onMode(listener: (mode: WindowMode) => void): () => void;
+      };
       notifications?: {
         get(): Promise<{ notifications: boolean; previews: boolean; about: NotifyAbout }>;
         set(change: { notifications?: boolean; previews?: boolean; about?: Partial<NotifyAbout> }): Promise<{ notifications: boolean; previews: boolean; about: NotifyAbout }>;
