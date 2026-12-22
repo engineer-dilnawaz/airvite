@@ -147,7 +147,7 @@ function HostStorage({ api, scanned, chatTitle, chatAvatar, onOpenClipboard, onN
         {report.byChat.map((c, i) => (
           <div key={c.chatId}>
             {i > 0 && <Divider />}
-            <button onClick={() => setOpenChat(c.chatId)} className="flex w-full items-center px-4 py-3 text-left transition-colors hover:bg-hover">
+            <button onClick={() => setOpenChat(c.chatId)} className="group flex w-full items-center px-4 py-3 text-left transition-colors hover:bg-hover">
               {chatAvatar(c.chatId)}
               <span className="ml-3.5 min-w-0 flex-1">
                 <span className="flex items-center">
@@ -155,7 +155,7 @@ function HostStorage({ api, scanned, chatTitle, chatAvatar, onOpenClipboard, onN
                   <span className="ml-2 shrink-0 text-[14px] font-semibold tabular-nums">{formatBytes(c.bytes)}</span>
                 </span>
                 <span className="block text-[13px] text-muted">{c.files === 1 ? "1 file" : `${c.files.toLocaleString()} files`}</span>
-                <span className="mt-2 block h-1 overflow-hidden pill bg-field">
+                <span className={`mt-2 block h-1 overflow-hidden pill ${TRACK}`}>
                   <Fill fraction={Math.min(1, Math.max(0.03, biggest ? c.bytes / biggest : 0))} />
                 </span>
               </span>
@@ -363,7 +363,7 @@ function KeepAtMost({
   return (
     <div className={CARD}>
       {/* The whole card is the button, its bar included, so all of it lights up under the pointer. */}
-      <button onClick={() => setOpen(true)} className="block w-full text-left transition-colors hover:bg-hover">
+      <button onClick={() => setOpen(true)} className="group block w-full text-left transition-colors hover:bg-hover">
         <span className="flex items-center px-[18px] py-3.5">
           <TileIcon icon={<StorageIcon size={20} />} tint="#0891b2" size={40} />
           <span className="ml-3.5 min-w-0 flex-1">
@@ -376,7 +376,7 @@ function KeepAtMost({
           </span>
         </span>
         {kept.cap > 0 && (
-          <span className="mb-4 ml-[72px] mr-[18px] block h-1.5 overflow-hidden pill bg-field" role="img" aria-label="Kept from others, of the limit">
+          <span className={`mb-4 ml-[72px] mr-[18px] block h-1.5 overflow-hidden pill ${TRACK}`} role="img" aria-label="Kept from others, of the limit">
             {kept.bytes > 0 && <Fill fraction={Math.min(1, Math.max(0.02, kept.bytes / kept.cap))} />}
           </span>
         )}
@@ -394,10 +394,10 @@ function KeepAtMost({
                 <button
                   key={cap}
                   onClick={() => choose(cap)}
-                  className={`flex w-full items-center sq-18 px-4 py-3.5 text-left transition-colors ${on ? "bg-chip-on" : "hover:bg-hover"}`}
+                  className={`group flex w-full items-center sq-18 px-4 py-3.5 text-left transition-colors ${on ? "bg-chip-on" : "hover:bg-hover"}`}
                 >
                   <span className={`min-w-0 flex-1 text-[16px] ${on ? "font-bold text-chip-on-ink" : "font-medium"}`}>{storageCapLabel(cap)}</span>
-                  <span className={`flex size-6 shrink-0 items-center justify-center rounded-full ${on ? "bg-accent-fill text-white" : "bg-field"}`}>
+                  <span className={`flex size-6 shrink-0 items-center justify-center rounded-full ${on ? "bg-accent-fill text-white" : TRACK}`}>
                     {on && <TickIcon />}
                   </span>
                 </button>
@@ -637,6 +637,9 @@ function useEntered(): boolean {
 
 /** How bars fill as the page opens: quick, then settling, as the phones' (STORAGE_FILL there). */
 const FILL_MOTION = "duration-[900ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none";
+
+/** A bar's empty track, or a choice's empty circle: the field colour, a shade darker while its row is under the pointer, whose hover is that colour. */
+const TRACK = "bg-field transition-colors group-hover:bg-panel";
 
 /** A bar of several parts, uncovered from the left as it first shows. */
 function Reveal({ className, label, children }: { className: string; label: string; children: ReactNode }) {
