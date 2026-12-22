@@ -18,6 +18,7 @@ import { SelectionBar, type SelectionActions } from "./selection";
 import type { Progress } from "./landrop";
 import {
   Avatar,
+  Marquee,
   BackIcon,
   DevicesIcon,
   HistoryIcon,
@@ -760,6 +761,8 @@ export function ChatView({
             ...(onShowTrash ? [{ label: "Deleted for me", onSelect: onShowTrash }] : []),
             ...(chat.paired && !chat.paired.unpaired ? [{ label: `Ask ${chat.title} for history`, onSelect: chat.paired.onAskHistory }] : []),
             ...(chat.paired ? [{ label: "Security code", onSelect: chat.paired.onSecurityCode }] : []),
+            // Put aside from above the message box and still fresh: brought back.
+            ...(composer.offer?.dismissed && !files.length && !editing ? [{ label: "Show copied", onSelect: composer.offer.dismissed.restore }] : []),
             { label: chatPinned ? "Unpin chat" : "Pin chat to top", onSelect: onTogglePinChat },
             ...(chat.kind === "everyone" ? [{ label: "Rename chat", onSelect: onRename }] : []),
             { label: "Close chat", onSelect: onBack },
@@ -1022,7 +1025,7 @@ export function ChatView({
           ) : (
             <>
               {/* Not typing in the box: what was just copied, to send as it is. Not while editing or picking. */}
-              <Reveal show={!!composer.offer && !focused && !files.length && !editing} kind="expand" className="pointer-events-auto">
+              <Reveal show={!!composer.offer && !composer.offer.dismissed && !focused && !files.length && !editing} kind="expand" className="pointer-events-auto">
                 {composer.offer && (
                   <div className="px-3 pt-1">
                     <CopyOfferCard offer={composer.offer} />
@@ -1031,7 +1034,7 @@ export function ChatView({
               </Reveal>
               {/* Typing in the box: a small pill to paste it in instead, dragged down to leave it be. Out of the way while
                   the @ list is up, which floats where it was. */}
-              <Reveal show={!!composer.offer && focused && !mentionChoices.length} kind="expand" onHeight={setPasteH}>
+              <Reveal show={!!composer.offer && !composer.offer.dismissed && focused && !mentionChoices.length} kind="expand" onHeight={setPasteH}>
                 {composer.offer && <PastePill kind={composer.offer.kind} onPaste={composer.offer.paste} onSkip={composer.offer.skip} />}
               </Reveal>
               {/* Floats over the messages just above the box, taking no room of its own. */}
@@ -1307,43 +1310,6 @@ function AttachMenu({ onFiles }: { onFiles: (files: File[]) => void }) {
         </BottomSheet>
       )}
     </>
-  );
-}
-
-/**
- * One line that, too long to fit, scrolls by slowly round and round instead of being cut short, as the phones'
- * basicMarquee: after 1.5 s, at 28 a second, with 32 between the end and the start again, resting 1.2 s each time round.
- */
-function Marquee({ className, children }: { className: string; children: string }) {
-  const box = useRef<HTMLSpanElement>(null);
-  const line = useRef<HTMLSpanElement>(null);
-  const [over, setOver] = useState(false);
-  useLayoutEffect(() => {
-    const measure = () => setOver(line.current!.offsetWidth > box.current!.clientWidth);
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(box.current!);
-    observer.observe(line.current!);
-    return () => observer.disconnect();
-  }, [children]);
-  useEffect(() => {
-    if (!over || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-    const distance = line.current!.offsetWidth + 32;
-    const rest = 1200;
-    const total = rest + (distance / 28) * 1000;
-    const run = line.current!.parentElement!.animate(
-      [{ transform: "translateX(0)" }, { transform: "translateX(0)", offset: rest / total }, { transform: `translateX(-${distance}px)` }],
-      { duration: total, delay: 1500 - rest, iterations: Infinity, easing: "linear" },
-    );
-    return () => run.cancel();
-  }, [over, children]);
-  return (
-    <span ref={box} className={`block overflow-hidden whitespace-nowrap ${className}`}>
-      <span className="inline-flex">
-        <span ref={line} className="shrink-0">{children}</span>
-        {over && <span aria-hidden className="shrink-0 pl-8">{children}</span>}
-      </span>
-    </span>
   );
 }
 

@@ -2,7 +2,7 @@
 
 import { AvatarArt, defaultAvatar } from "./avatars";
 import { Add, ArrowDown2, Edit2, User, ArrowLeft, Back, Camera, ClipboardText, Clock, Copy, Danger, Devices, DocumentDownload, Driver, Element3, DocumentText, EmojiHappy, Export, Eye, Folder2, Forward, Gallery, Import, InfoCircle, Link1, Link2, Refresh2, Lock1, Microphone2, Music, MagicStar, Maximize4, MessageAdd1, Backward10Seconds, Forward10Seconds, VolumeHigh, VolumeSlash, Messages1, Mobile, Monitor, More, Notification, Pause, People, Play, Refresh, RowVertical, Scan, SearchNormal1, Send2, Setting2, Sun1, TickSquare, Trash, Video, Wifi } from "iconsax-react";
-import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { MAX_DEVICE_NAME_LENGTH } from "@landrop/protocol";
 import { findMentions } from "@landrop/protocol/mentions";
@@ -938,5 +938,42 @@ export function Toast({ notice, onGone }: { notice?: ToastNotice; onGone?: () =>
       )}
     </div>,
     document.body
+  );
+}
+
+/**
+ * One line that, too long to fit, scrolls by slowly round and round instead of being cut short, as the phones'
+ * basicMarquee: after 1.5 s, at 28 a second, with 32 between the end and the start again, resting 1.2 s each time round.
+ */
+export function Marquee({ className, children }: { className: string; children: string }) {
+  const box = useRef<HTMLSpanElement>(null);
+  const line = useRef<HTMLSpanElement>(null);
+  const [over, setOver] = useState(false);
+  useLayoutEffect(() => {
+    const measure = () => setOver(line.current!.offsetWidth > box.current!.clientWidth);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(box.current!);
+    observer.observe(line.current!);
+    return () => observer.disconnect();
+  }, [children]);
+  useEffect(() => {
+    if (!over || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    const distance = line.current!.offsetWidth + 32;
+    const rest = 1200;
+    const total = rest + (distance / 28) * 1000;
+    const run = line.current!.parentElement!.animate(
+      [{ transform: "translateX(0)" }, { transform: "translateX(0)", offset: rest / total }, { transform: `translateX(-${distance}px)` }],
+      { duration: total, delay: 1500 - rest, iterations: Infinity, easing: "linear" },
+    );
+    return () => run.cancel();
+  }, [over, children]);
+  return (
+    <span ref={box} className={`block overflow-hidden whitespace-nowrap ${className}`}>
+      <span className="inline-flex">
+        <span ref={line} className="shrink-0">{children}</span>
+        {over && <span aria-hidden className="shrink-0 pl-8">{children}</span>}
+      </span>
+    </span>
   );
 }
