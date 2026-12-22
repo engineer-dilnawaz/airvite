@@ -399,7 +399,7 @@ export function Bubble({
         {message.replyTo && <Quote reply={message.replyTo} quoted={quoted} nameOf={nameOf} solid={solid} media={media} onTap={() => onQuoteTap(message.replyTo!.id)} />}
         {/* Streamed: said in a strip of its own over the picture or file, never on it, as on the phones. */}
         {onStream && (album ? album.tiles.every((t) => t.message.attachment?.streamed) : a?.streamed) && (
-          <StreamStrip messages={album ? album.tiles.map((t) => t.message) : [message]} progress={album ? album.tiles.map((t) => t.progress) : [progress]} own={own} senderName={senderName} media={media} act={onStream} allow={() => !gestureConsumedClick.current} />
+          <StreamStrip messages={album ? album.tiles.map((t) => t.message) : [message]} own={own} media={media} act={onStream} allow={() => !gestureConsumedClick.current} />
         )}
         {loungeMedia && (preview || arriving) && (
           <div className="m3 flex items-center gap-1.5 px-2 pb-1.5 pt-1 text-[13px] font-semibold">
@@ -1044,31 +1044,20 @@ export function DocPage({ name, onOwnBubble = false, className = "h-[50px] w-10"
  * own: streaming from this laptop (Stop sharing), stopped (Share again), or saved by them. One streamed to you:
  * streamed from its sender (Save copy, which keeps it here), offline while they're away, or stopped by them.
  */
-function StreamStrip({ messages, progress, own, senderName, media, act, allow }: { messages: Message[]; progress: (Progress | undefined)[]; own: boolean; senderName: string; media: boolean; act: (what: "keep" | "stop" | "share") => Promise<void>; allow: () => boolean }) {
+function StreamStrip({ messages, own, media, act, allow }: { messages: Message[]; own: boolean; media: boolean; act: (what: "stop" | "share") => Promise<void>; allow: () => boolean }) {
   const [busy, setBusy] = useState(false);
   const files = messages.map((m) => m.attachment!);
-  const these = files.length === 1 ? "this" : "these";
-  // Saving a copy: how much of it is here yet, as an upload shows.
-  const total = files.reduce((sum, f) => sum + f.size, 0);
-  const saved = files.reduce((sum, f, i) => sum + Math.min(progress[i]?.bytesReceived ?? 0, f.size), 0);
-  const run = (what: "keep" | "stop" | "share") => {
+  const run = (what: "stop" | "share") => {
     if (!allow() || busy) return;
     setBusy(true);
     void act(what).finally(() => setBusy(false));
   };
-  const [line, action] = own
-    ? files.every((f) => f.kept)
-      ? [`Saved by ${files.length === 1 ? "them" : "them all"}: no longer read from here`, undefined]
-      : files.every((f) => f.stopped)
-        ? ["You stopped sharing " + these, ["share", "Share again"] as const]
-        : ["Streaming from this laptop", ["stop", "Stop sharing"] as const]
-    : files.every((f) => f.status === "ready")
-      ? ["Saved on this laptop", undefined]
-      : files.some((f) => f.stopped)
-        ? [`${senderName} stopped sharing ${these}`, undefined]
-        : files.some((f) => f.status === "offline")
-          ? [`Offline: it plays when ${senderName} is back`, undefined]
-          : [`Streamed from ${senderName}`, ["keep", busy ? `Saving ${total > 0 ? Math.floor((saved / total) * 100) : 0}%` : files.length === 1 ? "Save copy" : "Save copies"] as const];
+  const stopped = files.every((f) => f.stopped);
+  // As the phones word it: yours "Stream", stopped or not, with Stop sharing or Share again; theirs only over a picture,
+  // "Stream", offline while it can't be played from them. One saved here is no longer streamed, so it says nothing.
+  if (!own && (!media || files.every((f) => f.status === "ready"))) return null;
+  const line = "Stream" + (own ? (stopped ? " · stopped" : "") : files.some((f) => f.stopped || f.status === "offline") ? " · offline" : "");
+  const action = own ? (stopped ? (["share", "Share again"] as const) : (["stop", "Stop sharing"] as const)) : undefined;
   return (
     // At the top of its bubble, in the bubble's own ink so it reads on either, as on the phones.
     <div className={`m3 flex items-center gap-2 text-[13px] font-semibold ${media ? "px-2 pb-1.5 pt-1" : "pb-2"}`}>
