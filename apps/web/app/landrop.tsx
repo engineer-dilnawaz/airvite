@@ -1949,17 +1949,38 @@ function LanDropPage() {
    */
   const [pastWifi, setPastWifi] = useState<{ token: string; wifi: WifiNetwork; messages?: Message[] }>();
   const shownWifi = loungeOnHost && pastWifi?.token === token ? pastWifi : undefined;
+  /** All Wi-Fis: every other Wi-Fi's Lounge, once they've come, shown among this one's, only to read. */
+  const [allWifis, setAllWifis] = useState<{ token: string; messages?: Message[] }>();
+  const shownAll = loungeOnHost && allWifis?.token === token ? allWifis : undefined;
+  const elsewhereIds = useMemo(() => new Set(shownAll?.messages?.map((m) => m.id)), [shownAll?.messages]);
+  /** Another Wi-Fi's message, or any while another Wi-Fi is shown: only to read, as it isn't kept on this one. */
+  const readOnly = (m: Message) => !!shownWifi || elsewhereIds.has(m.id);
+  /** Which Lounge was picked last, kept as on the phones: restored once per Wi-Fi this computer is on. */
+  const restoredPick = useRef<string>(undefined);
   // Read for the Lounge, and for the Devices title, which names the Wi-Fi.
   const wifisOnHost = loungeOnHost || (state.isHost && panel === "devices");
   useEffect(() => {
     if (!wifisOnHost || !token) return;
     let cancelled = false;
     api<{ current: WifiNetwork; past: WifiNetwork[] }>(routes.wifis, "GET")
-      .then((list) => !cancelled && setWifis(list))
+      .then((list) => {
+        if (cancelled) return;
+        setWifis(list);
+        if (restoredPick.current === token) return;
+        restoredPick.current = token;
+        const saved = savedWifiPick();
+        if (saved === "all" && list.past.length) pickWifi("all", list.past);
+        else if (saved) {
+          const wifi = list.past.find((w) => w.id === saved);
+          if (wifi) pickWifi(wifi);
+        }
+      })
       .catch(() => {});
     return () => {
       cancelled = true;
     };
+    // pickWifi is new each render but only reads what's current when it runs.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [wifisOnHost, token, wifiNamed]);
   // Joining another Wi-Fi: its name shows without waiting for the sheet to open.
   useEffect(() => {
@@ -2034,25 +2055,37 @@ function LanDropPage() {
     dispatch({ type: "notice", notice: `It goes when you're back on ${wifis ? wifiLabel(wifi, [wifis.current, ...wifis.past]) : wifi.name}` });
   }
 
-  function pickWifi(wifi: WifiNetwork | undefined) {
+  /** Another Wi-Fi's Lounge, as kept on this computer: what this computer said there shows as yours, as it did then. */
+  async function wifiLounge(wifi: WifiNetwork): Promise<Message[]> {
+    const { messages, mine } = await api<{ messages: Message[]; mine: string[] }>(routes.wifiLounge(wifi.id), "GET");
+    const own = new Set(mine);
+    const asSelf = (id: string | undefined) => (id && selfId && own.has(id) ? selfId : id);
+    return messages.map((m) => ({
+      ...m,
+      senderId: asSelf(m.senderId)!,
+      ...(m.replyTo && { replyTo: { ...m.replyTo, senderId: asSelf(m.replyTo.senderId) } }),
+    }));
+  }
+
+  /** Shows this Wi-Fi's Lounge (undefined), another's, or all of them; remembered for next time. */
+  function pickWifi(pick: WifiNetwork | "all" | undefined, past = wifis?.past ?? []) {
     setWifiSheet(false);
-    if (!wifi || !token) return setPastWifi(undefined);
-    setPastWifi({ token, wifi });
-    api<{ messages: Message[]; mine: string[] }>(routes.wifiLounge(wifi.id), "GET")
-      .then(({ messages, mine }) => {
-        // What this computer said there shows as yours, as it did then.
-        const own = new Set(mine);
-        const asSelf = (id: string | undefined) => (id && selfId && own.has(id) ? selfId : id);
-        const shown = messages.map((m) => ({
-          ...m,
-          senderId: asSelf(m.senderId)!,
-          ...(m.replyTo && { replyTo: { ...m.replyTo, senderId: asSelf(m.replyTo.senderId) } }),
-        }));
-        setPastWifi((p) => (p?.wifi.id === wifi.id ? { ...p, messages: shown } : p));
-      })
+    setPastWifi(undefined);
+    setAllWifis(undefined);
+    saveWifiPick(pick === "all" ? "all" : pick?.id);
+    if (!pick || !token) return;
+    if (pick === "all") {
+      setAllWifis({ token });
+      Promise.all(past.map((wifi) => wifiLounge(wifi).catch(() => [] as Message[])))
+        .then((lists) => setAllWifis((p) => (p?.token === token ? { token, messages: lists.flat() } : p)));
+      return;
+    }
+    setPastWifi({ token, wifi: pick });
+    wifiLounge(pick)
+      .then((messages) => setPastWifi((p) => (p?.wifi.id === pick.id ? { ...p, messages } : p)))
       .catch((err: Error) => {
         setPastWifi(undefined);
-        dispatch({ type: "notice", notice: `Couldn't open the Lounge from ${wifi.name}: ${err.message}` });
+        dispatch({ type: "notice", notice: `Couldn't open the Lounge from ${pick.name}: ${err.message}` });
       });
   }
 
@@ -2891,13 +2924,15 @@ function LanDropPage() {
             <ChatView
               chat={shownWifi ? { ...activeChat, typing: undefined, typingStatus: undefined } : activeChat}
               liveDrafts={shownWifi ? [] : activeTypists.filter((t) => t.draft || t.attachments)}
-              messages={shownWifi ? (shownWifi.messages ?? []) : shownMessages}
+              messages={shownWifi ? (shownWifi.messages ?? []) : shownAll?.messages ? withElsewhere(shownMessages, shownAll.messages) : shownMessages}
               wifi={
-                loungeOnHost && wifis
+                // With one Wi-Fi, All and it are the same, so there's nothing to pick, as on the phones.
+                loungeOnHost && wifis && wifis.past.length > 0
                   ? {
-                      name: shownWifi ? wifiLabel(shownWifi.wifi, [wifis.current, ...wifis.past]) : wifiLabel(wifis.current, [wifis.current, ...wifis.past]),
+                      name: shownWifi ? wifiLabel(shownWifi.wifi, [wifis.current, ...wifis.past]) : shownAll ? "All Wi-Fis" : wifiLabel(wifis.current, [wifis.current, ...wifis.past]),
                       current: !shownWifi,
-                      loading: !!shownWifi && !shownWifi.messages,
+                      all: !!shownAll,
+                      loading: (!!shownWifi && !shownWifi.messages) || (!!shownAll && !shownAll.messages),
                       onOpen: () => setWifiSheet(true),
                     }
                   : undefined
@@ -2944,14 +2979,14 @@ function LanDropPage() {
               onShowTrash={activeChat.id !== MINE_CHAT_ID ? () => setShowingTrash(true) : undefined}
               onLeaveGroup={() => setLeaving(openGroup)}
               onClearChat={() => holdChat(activeChat)}
-              onOpenMedia={(m) => !shownWifi && setViewing(m.id)}
-            onOpenFolder={(m) => !shownWifi && setOpenFolder(m.id)}
-              onOpenFile={(m) => !shownWifi && setReading(m.id)}
-              onShareAgain={(m) => !shownWifi && shareAgain(m)}
-              onCopied={(m) => !shownWifi && reportCopy(m)}
+              onOpenMedia={(m) => !readOnly(m) && setViewing(m.id)}
+            onOpenFolder={(m) => !readOnly(m) && setOpenFolder(m.id)}
+              onOpenFile={(m) => !readOnly(m) && setReading(m.id)}
+              onShareAgain={(m) => !readOnly(m) && shareAgain(m)}
+              onCopied={(m) => !readOnly(m) && reportCopy(m)}
               onCopyChoice={(m) => setCopying([m])}
-              onWant={(m) => !shownWifi && wantLounge(m)}
-              onRetry={(ms) => !shownWifi && void retryUploads(ms)}
+              onWant={(m) => !readOnly(m) && wantLounge(m)}
+              onRetry={(ms) => !ms.some(readOnly) && void retryUploads(ms)}
               onStream={(ms, what) => streamAction(ms, what)}
               localPreviews={localPreviews}
               focusId={focusId}
@@ -2960,14 +2995,14 @@ function LanDropPage() {
                 // Shown: the address goes back to just the chat, so a reload doesn't jump there again.
                 history.replaceState(history.state, "", `#/chat/${encodeURIComponent(activeChat.id)}`);
               }}
-              receiptOf={(m) => (activeChat.kind === "mine" || shownWifi ? undefined : receiptOf(m, receiptContext))}
+              receiptOf={(m) => (activeChat.kind === "mine" || readOnly(m) ? undefined : receiptOf(m, receiptContext))}
               onOpenSender={openSender}
               mentions={shownWifi ? undefined : mentions}
               // Another Wi-Fi's Lounge is only to read: nothing there can be answered, changed or opened from here.
-              onReply={(m) => !shownWifi && setReplyTo(m)}
-              onLongPress={(m) => !shownWifi && holdMessages([m])}
-              onOpenAlbum={(ms, id) => !shownWifi && setOpenAlbum({ ids: ms.map((m) => m.id), startId: id })}
-              onLongPressAlbum={(ms) => !shownWifi && holdMessages(ms)}
+              onReply={(m) => !readOnly(m) && setReplyTo(m)}
+              onLongPress={(m) => !readOnly(m) && holdMessages([m])}
+              onOpenAlbum={(ms, id) => !ms.some(readOnly) && setOpenAlbum({ ids: ms.map((m) => m.id), startId: id })}
+              onLongPressAlbum={(ms) => !ms.some(readOnly) && holdMessages(ms)}
               chatPinned={pins.chats.includes(activeChat.id)}
               onRename={() => setRenamingLounge(true)}
               joined={
@@ -2996,8 +3031,8 @@ function LanDropPage() {
                       ...pickedActions,
                       filters: filterChips(chatMessages, new Set(picked.map((m) => m.id))),
                       ids: new Set(picked.map((m) => m.id)),
-                      onToggle: toggleSelected,
-                      onToggleMany: toggleManySelected,
+                      onToggle: (m: Message) => !readOnly(m) && toggleSelected(m),
+                      onToggleMany: (ms: Message[]) => toggleManySelected(ms.filter((m) => !readOnly(m))),
                       onCancel: () => setSelection(undefined),
                     }
                   : undefined
@@ -3423,7 +3458,7 @@ function LanDropPage() {
           />
         )}
         {wifiSheet && wifis && (
-          <WifiSheet current={wifis.current} past={wifis.past} pickedId={shownWifi?.wifi.id} onPick={pickWifi} onNamed={() => setWifiNamed((n) => n + 1)} onClose={() => setWifiSheet(false)} />
+          <WifiSheet current={wifis.current} past={wifis.past} pickedId={shownAll ? "all" : shownWifi?.wifi.id} onPick={(pick) => pickWifi(pick)} onNamed={() => setWifiNamed((n) => n + 1)} onClose={() => setWifiSheet(false)} />
         )}
         {renamingLounge && (
           <RenameChatSheet
@@ -3593,6 +3628,30 @@ function messagePreview(m: Message): string {
 }
 
 /** "last seen today at 3:20 PM", "last seen yesterday at …", or a date, like WhatsApp. */
+const WIFI_PICK_KEY = "airvite.lounge-wifi";
+/** The Lounge's last pick on this computer: "all", another Wi-Fi's id, or nothing for the one it's on. */
+function savedWifiPick(): string | undefined {
+  try {
+    return localStorage.getItem(WIFI_PICK_KEY) ?? undefined;
+  } catch {
+    return undefined;
+  }
+}
+function saveWifiPick(pick: string | undefined) {
+  try {
+    if (pick) localStorage.setItem(WIFI_PICK_KEY, pick);
+    else localStorage.removeItem(WIFI_PICK_KEY);
+  } catch {
+    // Not kept: the Lounge opens on this Wi-Fi next time.
+  }
+}
+
+/** This Wi-Fi's Lounge with the others' among it, by time; one kept on both shows once, as this Wi-Fi's. */
+function withElsewhere(here: Message[], elsewhere: Message[]): Message[] {
+  const ids = new Set(here.map((m) => m.id));
+  return [...here, ...elsewhere.filter((m) => !ids.has(m.id))].sort((a, b) => a.createdAt - b.createdAt);
+}
+
 function formatLastSeen(at: number): string {
   const date = new Date(at);
   const time = formatTime(at);

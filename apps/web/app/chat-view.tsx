@@ -287,7 +287,8 @@ export function ChatView({
    * The Wi-Fi Lounge on this computer's own window: whose Wi-Fi's messages show, and the pick of another. Another
    * Wi-Fi's (`current` false) is read only: no box to write in.
    */
-  wifi?: { name: string; current: boolean; loading?: boolean; onOpen: () => void };
+  /** `all`: every Wi-Fi's Lounge shown together, this one's among them. */
+  wifi?: { name: string; current: boolean; all?: boolean; loading?: boolean; onOpen: () => void };
   /** The clips shared on this Wi-Fi and where a shared picture is fetched from, for the + sheet's Clipboard picker. */
   clipboard?: { clips: SharedClip[]; pictureUrl: (id: string) => string };
   /** Set while messages are picked: which are, and what can be done with them. */
@@ -811,7 +812,7 @@ export function ChatView({
         <div className="z-10 flex shrink-0 bg-panel px-4 pb-2 pt-0.5">
           <button
             onClick={wifi.onOpen}
-            aria-label={`Messages from ${wifi.name}${wifi.current ? ", this Wi-Fi" : ""}. Show another Wi-Fi’s`}
+            aria-label={`Messages from ${wifi.name}${wifi.current && !wifi.all ? ", this Wi-Fi" : ""}. Show another Wi-Fi’s`}
             className="flex min-w-0 max-w-full items-center rounded-full bg-field py-[7px] pl-3 pr-2.5 transition-colors hover:bg-hover"
           >
             <span className="shrink-0 text-accent">
@@ -819,7 +820,7 @@ export function ChatView({
             </span>
             <span className="m3 ml-2 max-w-60 truncate text-[13.5px] font-medium text-foreground">
               {wifi.name}
-              {wifi.current && " · this Wi-Fi"}
+              {wifi.current && !wifi.all && " · this Wi-Fi"}
             </span>
             <span className="ml-1 shrink-0 text-muted">
               <ChevronIcon size={16} />

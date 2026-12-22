@@ -24,10 +24,10 @@ export function WifiSheet({
 }: {
   current: WifiNetwork;
   past: WifiNetwork[];
-  /** The other Wi-Fi shown now; undefined for this one. */
+  /** The other Wi-Fi shown now, or "all"; undefined for this one. */
   pickedId?: string;
-  /** Undefined goes back to this Wi-Fi's live Lounge. */
-  onPick: (wifi: WifiNetwork | undefined) => void;
+  /** Undefined goes back to this Wi-Fi's live Lounge; "all" shows every Wi-Fi's together. */
+  onPick: (wifi: WifiNetwork | "all" | undefined) => void;
   /** The app has read the Wi-Fi's name again: the list is read once more, so it shows the name and a Wi-Fi left a moment ago. */
   onNamed: () => void;
   onClose: () => void;
@@ -91,6 +91,23 @@ export function WifiSheet({
           </button>
         );
       })}
+      {past.length > 0 && (
+        // As the phones': every Wi-Fi's Lounge together, the others' only to read.
+        <button className={SHEET_ITEM} aria-pressed={pickedId === "all"} onClick={() => onPick("all")}>
+          <span className="flex size-10 shrink-0 items-center justify-center rounded-full bg-field text-muted">
+            <WifiIcon size={20} />
+          </span>
+          <span className="min-w-0 flex-1">
+            <span className="block truncate">All Wi-Fis</span>
+            <span className="block truncate text-[13px] text-muted">Every Wi-Fi this computer has been in the Lounge on</span>
+          </span>
+          {pickedId === "all" && (
+            <span className="shrink-0 text-chip-on-ink">
+              <TickIcon />
+            </span>
+          )}
+        </button>
+      )}
       {location && location !== "allowed" && (
         <div className="mx-4 mb-2 mt-3 rounded-2xl bg-field px-4 py-3.5">
           <p className="text-[14px] font-medium">Show Wi-Fi names</p>
