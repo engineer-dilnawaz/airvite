@@ -197,7 +197,7 @@ fun AttachView(id: String, a: Attach, mine: Boolean, ink: Color, name: String, o
             Box(Modifier.align(Alignment.Center).size(54.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.45f)), contentAlignment = Alignment.Center) {
                 PlayMark(playing = false, Color.White, 22.dp)
             }
-            Badge(clock(a.seconds), Modifier.align(Alignment.BottomStart).padding(8.dp))
+            // Only the play mark: no length over the picture.
         }
         is Attach.Album -> AlbumTiles(a, mine, name, onOpen, onItem)
         is Attach.Voice -> VoiceNote(id, a.seconds, mine, ink)
@@ -269,7 +269,7 @@ private val pictureColours = listOf(
     0xFFD9C2FF to 0xFF6D28D9, 0xFFFFC2D1 to 0xFFDB2777, 0xFFCDE7B0 to 0xFF4D7C0F,
 )
 
-/** A small dark label over a picture: GIF, a video's length, an album's count. */
+/** A small dark label over a picture: GIF, an album's count. */
 @Composable
 internal fun Badge(text: String, modifier: Modifier) = Text(
     text, modifier.clip(Pill).background(Color.Black.copy(alpha = 0.5f)).padding(horizontal = 8.dp, vertical = 3.dp),
@@ -337,7 +337,7 @@ private fun AlbumTiles(a: Attach.Album, mine: Boolean, name: String, onOpen: () 
 
 private val TileShape = Squircle(14.dp)
 
-/** A photo, a video with its length, or a file as its coloured type and name. */
+/** A photo, a video with its play mark, or a file as its coloured type and name. */
 @Composable
 private fun AlbumTile(t: Tile, modifier: Modifier, quiet: Boolean = false) {
     if (t.file != null) {
@@ -363,7 +363,6 @@ private fun AlbumTile(t: Tile, modifier: Modifier, quiet: Boolean = false) {
             Box(Modifier.align(Alignment.Center).size(40.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.45f)), contentAlignment = Alignment.Center) {
                 PlayMark(playing = false, Color.White, 16.dp)
             }
-            Badge(clock(it), Modifier.align(Alignment.BottomStart).padding(6.dp))
         }
     }
 }

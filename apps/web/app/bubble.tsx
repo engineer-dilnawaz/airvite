@@ -6,7 +6,7 @@ import type { Progress } from "./landrop";
 // Live files used to twinkle; kept for a special case later.
 // import { SparkleField } from "./sparkle-field";
 import type { Receipt } from "./receipts";
-import { VoicePlayer, formatClock } from "./voice";
+import { VoicePlayer } from "./voice";
 import { JsonViewer, parseJson } from "./json-viewer";
 import { detectSnippet } from "./snippets";
 import { SnippetViewer } from "./snippet-viewer";
@@ -43,14 +43,8 @@ export const TIME_GAP_MS = 15 * 60 * 1000;
 export const LONG_PRESS_MS = 450;
 const SWIPE_TRIGGER_PX = 56;
 const SWIPE_MAX_PX = 72;
-/** Small labels over a photo or video: "GIF", a video's length. */
+/** Small labels over a photo or video: "GIF". */
 const BADGE = "pointer-events-none absolute rounded-full bg-black/50 px-1.5 py-px text-[11px] font-medium text-white";
-
-const VideoIcon = () => (
-  <svg width={12} height={12} viewBox="0 0 24 24" fill="currentColor" aria-hidden>
-    <path d="M3 7a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Zm14 3.2 4-2.7v9l-4-2.7Z" />
-  </svg>
-);
 
 /** A message's words, with links, and in a group or the Lounge @names to tap, unless the press was a long press or swipe. */
 function MessageWords({ text, own, biggerEmoji, allow }: { text: string; own: boolean; biggerEmoji: boolean; allow: () => boolean }) {
@@ -183,7 +177,6 @@ export function Bubble({
   /** Set when the last press was a long press or swipe, so its trailing click doesn't also open the photo. */
   const gestureConsumedClick = useRef(false);
   const [previewFailed, setPreviewFailed] = useState(false);
-  const [videoLength, setVideoLength] = useState<number>();
   const [expanded, setExpanded] = useState(false);
   /** A message that is JSON gets a button that opens it full screen, formatted. */
   const json = useMemo(() => (message.text ? parseJson(message.text) : undefined), [message.text]);
@@ -414,22 +407,15 @@ export function Bubble({
                 muted
                 playsInline
                 preload="metadata"
-                onLoadedMetadata={(e) => Number.isFinite(e.currentTarget.duration) && setVideoLength(e.currentTarget.duration)}
                 onError={() => setPreviewFailed(true)}
                 className="pointer-events-none block max-h-80 max-w-full"
               />
+              {/* Only the play mark, as on the phones: no length over the picture. */}
               <span className="absolute inset-0 flex items-center justify-center">
-                <span className="flex size-14 items-center justify-center rounded-full bg-black/45 pl-1 text-white backdrop-blur-sm">
-                  <PlayIcon size={30} />
+                <span className="flex size-[54px] items-center justify-center rounded-full bg-black/45 pl-1 text-white">
+                  <PlayIcon size={28} />
                 </span>
               </span>
-
-              {videoLength !== undefined && (
-                <span className={`${BADGE} bottom-1.5 left-2 flex items-center gap-1`}>
-                  <VideoIcon />
-                  {formatClock(videoLength)}
-                </span>
-              )}
             </button>
             {a.status === "live" && streamButton(true)}
           </div>

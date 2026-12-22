@@ -1002,7 +1002,10 @@ internal fun AlbumTile(item: MediaItem, picked: Set<String>?, modifier: Modifier
         val preview = if ((item.thumb != null || item.sharp != null) && item.uri?.startsWith("http") != false) rememberPoster(item) else null
         if (preview != null) androidx.compose.foundation.Image(preview, null, Modifier.matchParentSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
         else Picture(item.seed, 1f, shape = RectangleShape, tallest = 1f, uri = item.uri)
-        if (item.video != null) Badge(clock(item.video), Modifier.align(Alignment.BottomStart).padding(6.dp))
+        // A video shows its play mark, not its length.
+        if (item.video != null) Box(Modifier.align(Alignment.Center).size(40.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.45f)), contentAlignment = Alignment.Center) {
+            PlayMark(playing = false, Color.White, 16.dp)
+        }
         if (item.gif) Badge("GIF", Modifier.align(Alignment.TopStart).padding(6.dp))
         // Streamed: kept on its sender's phone, played and opened from there. On solid accent, clear over any picture.
         else if (item.streamed) Box(

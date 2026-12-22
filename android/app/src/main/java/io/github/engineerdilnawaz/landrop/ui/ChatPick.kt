@@ -331,7 +331,10 @@ private fun PickedFace(p: Picked, modifier: Modifier) {
                 rememberThumbnail(p.uri, 512)?.let {
                     androidx.compose.foundation.Image(it, null, Modifier.matchParentSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
                 }
-                if (p.video) Badge(clock(p.seconds), Modifier.align(Alignment.BottomStart).padding(4.dp))
+                // A video shows its play mark, not its length.
+                if (p.video) Box(Modifier.align(Alignment.Center).size(32.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.45f)), contentAlignment = Alignment.Center) {
+                    PlayMark(playing = false, Color.White, 13.dp)
+                }
             }
             else -> {
                 val ext = p.name.substringAfterLast('.', "").uppercase().take(4).ifEmpty { "FILE" }
