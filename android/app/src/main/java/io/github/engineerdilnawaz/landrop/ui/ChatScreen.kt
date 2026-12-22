@@ -249,6 +249,14 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
         }
     }
     val netFilter = query(node, null as String?, chatId) { if (lounge) loungeFilter(node.store.setting("lounge_network"), node.store.loungeNetworks(), node.loungeNetwork()) else null }
+    /**
+     * On All Wi-Fis, a message from a Wi-Fi other than the one this phone is on: only to read, as on the laptops. A reply,
+     * reaction or delete for it would go to whoever is on this Wi-Fi, not to those it was said to.
+     */
+    fun elsewhere(m: Message): Boolean {
+        val here = netChips.firstOrNull { it.here }?.id ?: return false
+        return lounge && netFilter == null && m.network != null && m.network != here
+    }
     var pickingNet by remember { mutableStateOf(false) }
     /** Offline with All picked and more than one Wi-Fi to choose from: which one the words in the box wait for. */
     var choosingNet by remember { mutableStateOf(false) }
@@ -1124,9 +1132,9 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
                             query = if (searching) search else "",
                             animate = row.m.createdAt > opened,
                             // Unpaired, there's nowhere to reply, so a swipe right does nothing.
-                            onReply = { if (!unpaired) startReply(row.m) },
-                            onPick = { togglePick(row.m.id) },
-                            onActions = { calm(); swiped = row.m.id; actions = true },
+                            onReply = { if (!unpaired && !elsewhere(row.m)) startReply(row.m) },
+                            onPick = { if (!elsewhere(row.m)) togglePick(row.m.id) },
+                            onActions = { if (!elsewhere(row.m)) { calm(); swiped = row.m.id; actions = true } },
                             failed = false,
                             onRetry = {
                                 calm()
