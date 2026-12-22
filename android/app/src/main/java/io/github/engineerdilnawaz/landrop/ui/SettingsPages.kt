@@ -108,63 +108,66 @@ fun Node.save(write: Node.() -> Unit) { scope.launch { write() } }
 
 // ---------- Notifications ----------
 
-/** Notifications: a banner preview that shows what you'll get, the two switches, and the system's own settings. */
+/**
+ * Notifications: the system's own settings as a strip on top, a banner as it would arrive now (under the app icon
+ * picked in Appearance), the two main switches, then each kind.
+ */
 @Composable
 private fun NotificationsPage(node: Node) {
     val context = LocalContext.current
     val notify = switchSetting(node, "notify", true)
     val text = switchSetting(node, "notify_text", true)
+    // Read each time the page opens, so a colour just picked in Appearance shows here at once.
+    val icon = remember { io.github.engineerdilnawaz.landrop.AppIcon.current(context) }
 
-    // The preview: a notification as it would arrive now, or a quiet note when they're off.
-    Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp).clip(squircle(28.dp)).background(colors.wall).padding(16.dp)) {
-        if (notify) {
-            Row(
-                Modifier.fillMaxWidth().clip(squircle(20.dp)).background(colors.panel).padding(14.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Box(Modifier.size(40.dp).clip(squircle(12.dp)).background(colors.accentFill), contentAlignment = Alignment.Center) {
-                    Icon(Ico.Chats, null, Modifier.size(22.dp), tint = Color.White)
-                }
-                Spacer(Modifier.width(12.dp))
-                Column(Modifier.weight(1f)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("Office iMac", Modifier.weight(1f), fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = colors.foreground)
-                        Text("now", fontSize = 12.sp, color = colors.muted)
-                    }
-                    Text(if (text) "Sent you the slides for tomorrow" else "New message", fontSize = 13.5.sp, color = colors.muted, maxLines = 1)
-                }
-            }
-        } else {
-            Column(Modifier.fillMaxWidth().padding(vertical = 10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                Icon(Ico.Bell, null, Modifier.size(28.dp), tint = colors.muted)
-                Spacer(Modifier.height(6.dp))
-                Text("No banners or sounds", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = colors.muted)
-            }
-        }
-    }
-
-    SwitchCard(Ico.Bell, Color(0xFFDC2626), "Message notifications", notify, "A banner and a sound when a message arrives and its chat isn't open.") { on ->
-        node.save { setSwitch("notify", on) }
-    }
-    SwitchCard(
-        Ico.Eye, Color(0xFF7C3AED), "Show message text", text && notify,
-        if (text) "Banners show what was written." else "Banners only say who wrote, so the words stay private on the lock screen.",
-        enabled = notify,
-    ) { on -> node.save { setSwitch("notify_text", on) } }
-
+    // Sound, vibration and the lock screen are Android's to set: one tap away, above everything else here.
     Row(
-        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp).clip(squircle(24.dp)).background(colors.bar).clickable {
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp).clip(squircle(18.dp)).background(colors.chipOn).clickable {
             context.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName))
-        }.padding(16.dp),
+        }.padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        TileIcon(Ico.Sliders, Color(0xFF475569))
-        Spacer(Modifier.width(14.dp))
-        Column(Modifier.weight(1f)) {
-            Text("System notification settings", fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = colors.foreground)
-            Text("Sounds, vibration and the lock screen", fontSize = 13.sp, color = colors.muted)
+        Icon(Ico.Sliders, null, Modifier.size(20.dp), tint = colors.chipOnInk)
+        Spacer(Modifier.width(12.dp))
+        Text("Sound, vibration and lock screen", Modifier.weight(1f), fontSize = 14.sp, fontWeight = FontWeight.Medium, color = colors.chipOnInk)
+        Text("Open", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = colors.chipOnInk)
+        Icon(Ico.ArrowRight, null, Modifier.padding(start = 2.dp).size(16.dp), tint = colors.chipOnInk)
+    }
+
+    // The preview: a banner as Android shows it. Off, the same banner fades behind a pill that says so, so what
+    // turning them on brings back stays in view.
+    Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp).clip(squircle(28.dp)).background(colors.wall).padding(16.dp), contentAlignment = Alignment.Center) {
+        Row(
+            Modifier.fillMaxWidth().alpha(if (notify) 1f else 0.3f).clip(squircle(22.dp)).background(colors.panel).padding(14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            AppIconTile(icon, 40.dp)
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Office iMac", Modifier.weight(1f), fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = colors.foreground)
+                    Text("AirVite · now", fontSize = 12.sp, color = colors.muted)
+                }
+                Text(if (text) "Sent you the slides for tomorrow" else "New message", fontSize = 14.sp, color = colors.muted, maxLines = 1)
+            }
         }
-        Icon(Ico.ArrowRight, null, Modifier.size(18.dp), tint = colors.muted)
+        if (!notify) Row(
+            Modifier.clip(CircleShape).background(colors.foreground).padding(horizontal = 14.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(Ico.Bell, null, Modifier.size(16.dp), tint = colors.panel)
+            Spacer(Modifier.width(6.dp))
+            Text("Notifications are off", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = colors.panel)
+        }
+    }
+
+    // The two that decide everything below, as one short list like the kinds under them.
+    PageSection("Banners") {
+        SwitchRow("Notifications", "Banner and sound for new messages", notify) { on -> node.save { setSwitch("notify", on) } }
+        SwitchRow(
+            "Show message text", if (text) "Banners show what was written" else "Banners say only who wrote",
+            text && notify, enabled = notify,
+        ) { on -> node.save { setSwitch("notify_text", on) } }
     }
 
     // Each kind on its own, all on until turned off. With notifications off they stay in view, dimmed, so what comes

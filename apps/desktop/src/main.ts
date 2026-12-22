@@ -1250,13 +1250,16 @@ function openLinks(contents: Electron.WebContents) {
 }
 
 /**
- * The System Settings pages the Devices tab links to: Local Network access, Bluetooth access, and Bluetooth itself.
+ * The System Settings pages the window links to: Local Network access, Bluetooth access, Bluetooth itself, and notifications.
  * Only these: a page can't open any other app through the window.
  */
 const SETTINGS_PAGES = [
   "x-apple.systempreferences:com.apple.preference.security?Privacy_LocalNetwork",
   "x-apple.systempreferences:com.apple.preference.security?Privacy_Bluetooth",
   "x-apple.systempreferences:com.apple.BluetoothSettings",
+  // Settings › Notifications' strip: the system's own notification settings.
+  "x-apple.systempreferences:com.apple.Notifications-Settings.extension",
+  "ms-settings:notifications",
 ];
 
 function sameOrigin(a: string, b: string): boolean {

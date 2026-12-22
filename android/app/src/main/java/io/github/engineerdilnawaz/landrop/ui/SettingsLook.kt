@@ -166,12 +166,7 @@ fun AppearancePage(node: Node) {
                     }.padding(6.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    Box(
-                        Modifier.size(64.dp).clip(squircle(18.dp))
-                            .background(androidx.compose.ui.graphics.Brush.linearGradient(shades, start = androidx.compose.ui.geometry.Offset.Zero, end = androidx.compose.ui.geometry.Offset.Infinite))
-                            .background(androidx.compose.ui.graphics.Brush.radialGradient(listOf(Color.White.copy(alpha = 0.35f), Color.Transparent), center = androidx.compose.ui.geometry.Offset(40f, 16f), radius = 130f)),
-                    ) {
-                        Image(painterResource(io.github.engineerdilnawaz.landrop.R.drawable.ic_launcher_foreground), null, Modifier.matchParentSize().scale(1.15f))
+                    AppIconTile(id, 64.dp) {
                         if (on) Box(
                             Modifier.align(Alignment.BottomEnd).padding(4.dp).size(20.dp).clip(CircleShape).background(Color.White),
                             contentAlignment = Alignment.Center,
@@ -508,5 +503,20 @@ private fun DrawScope.pattern(id: String, ink: Color) {
                 y += step; row++
             }
         }
+    }
+}
+
+/** The app's icon in one of its colours (AppIcon.GREEN or PURPLE), as the home screen shows it, at `size`. */
+@Composable
+internal fun AppIconTile(id: String, size: androidx.compose.ui.unit.Dp, content: @Composable androidx.compose.foundation.layout.BoxScope.() -> Unit = {}) {
+    val shades = if (id == io.github.engineerdilnawaz.landrop.AppIcon.PURPLE) listOf(Color(0xFF8B9CFF), Color(0xFF7C3AED), Color(0xFF5B21B6))
+        else listOf(Color(0xFF5EEAB0), Color(0xFF10B981), Color(0xFF047857))
+    Box(
+        Modifier.size(size).clip(squircle(size * 0.28f))
+            .background(androidx.compose.ui.graphics.Brush.linearGradient(shades, start = androidx.compose.ui.geometry.Offset.Zero, end = androidx.compose.ui.geometry.Offset.Infinite))
+            .background(androidx.compose.ui.graphics.Brush.radialGradient(listOf(Color.White.copy(alpha = 0.35f), Color.Transparent), center = androidx.compose.ui.geometry.Offset(size.value * 0.6f, size.value * 0.25f), radius = size.value * 2f)),
+    ) {
+        Image(painterResource(io.github.engineerdilnawaz.landrop.R.drawable.ic_launcher_foreground), null, Modifier.matchParentSize().scale(1.15f))
+        content()
     }
 }

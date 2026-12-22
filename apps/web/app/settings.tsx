@@ -965,7 +965,36 @@ export function SwitchRow({ label, hint, checked, disabled, onChange }: { label:
   );
 }
 
-/** Pop-up alerts for new messages. They come from the host app, so only its own window offers them. */
+/** The app's icon in the picked colour, as the phones show it: its A and V on the icon's gradient. */
+function AppIconTile({ size }: { size: number }) {
+  const [accent] = useLook("accent");
+  const shades = accent === "purple" ? ["#8b9cff", "#7c3aed", "#5b21b6"] : ["#5eeab0", "#10b981", "#047857"];
+  return (
+    <span
+      aria-hidden
+      className="flex shrink-0 items-center justify-center overflow-hidden"
+      style={{ width: size, height: size, borderRadius: size * 0.28, background: `linear-gradient(135deg, ${shades.join(", ")})` }}
+    >
+      <svg viewBox="0 0 108 108" width={size * 1.15} height={size * 1.15}>
+        <g transform="translate(54 55) scale(0.7) translate(-54 -55)" fill="none" stroke="#fff" strokeLinecap="round" strokeLinejoin="round">
+          <path d="M22,78 L39,32 L56,78" strokeWidth={9} />
+          <path d="M52,32 L69,78 L86,32" strokeWidth={9} />
+          <path d="M30,63 Q39,55 48,63" strokeWidth={6} />
+        </g>
+      </svg>
+    </span>
+  );
+}
+
+/** The system's own notification settings: macOS's Notifications pane, or Windows' (both allowed by the host app). */
+const SYSTEM_NOTIFICATIONS = () =>
+  /Windows/.test(navigator.userAgent) ? "ms-settings:notifications" : "x-apple.systempreferences:com.apple.Notifications-Settings.extension";
+
+/**
+ * Notifications, as on the phones: the system's own settings as a strip on top, a banner as it would arrive now (under
+ * the app icon in the picked colour), the two main switches, then each kind. They come from the host app, so only its
+ * own window offers them.
+ */
 function HostNotifications() {
   const bridge = typeof window === "undefined" ? undefined : window.landrop?.notifications;
   const [state, setState] = useState<NotificationSettings>();
@@ -974,31 +1003,72 @@ function HostNotifications() {
   }, [bridge]);
   if (!bridge || !state) return null;
   const change = (next: Partial<Omit<NotificationSettings, "about">> & { about?: Partial<NotifyAbout> }) => void bridge.set(next).then(setState);
+  const card = "mt-2 rounded-[22px] bg-bar px-4 pb-3 pt-1";
+  const label = "mb-1 ml-2 mt-6 text-[12px] font-semibold uppercase tracking-wide text-muted";
   return (
-    <section aria-labelledby="notify-title" className="px-5 py-5">
+    <section aria-labelledby="notify-title" className="px-4 py-4">
       <h3 id="notify-title" className="sr-only">
         Notifications
       </h3>
-      <SwitchRow label="Notify me about new messages" checked={state.notifications} onChange={(on) => change({ notifications: on })} />
-      <SwitchRow
-        label="Show message text"
-        hint="Off hides the message, so a banner only says who wrote."
-        checked={state.previews}
-        disabled={!state.notifications}
-        onChange={(on) => change({ previews: on })}
-      />
-      {/* Banners only: the Notifications tab keeps everything whatever these say. */}
-      <h4 className="mb-2 mt-7 text-[13px] font-semibold uppercase tracking-wide text-muted">Notify me about</h4>
-      {NOTIFY_ABOUT.map(({ key, label, hint }) => (
+      <button
+        onClick={() => window.open(SYSTEM_NOTIFICATIONS())}
+        className="flex w-full items-center gap-3 rounded-[18px] bg-chip-on px-3.5 py-3 text-left text-[14px] font-medium text-chip-on-ink transition-opacity active:opacity-70"
+      >
+        <svg width={20} height={20} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" aria-hidden>
+          <path d="M4 7h9M17 7h3M4 17h3M11 17h9" />
+          <circle cx={15} cy={7} r={2} />
+          <circle cx={9} cy={17} r={2} />
+        </svg>
+        <span className="flex-1">Sound, alerts and lock screen</span>
+        <span className="font-semibold">Open ›</span>
+      </button>
+
+      {/* Off, the same banner fades behind a pill that says so, so what turning them on brings back stays in view. */}
+      <div className="relative mt-4 flex items-center justify-center rounded-[28px] bg-wall p-4">
+        <div className={`flex w-full items-center gap-3 rounded-[22px] bg-panel p-3.5 transition-opacity ${state.notifications ? "" : "opacity-30"}`}>
+          <AppIconTile size={40} />
+          <span className="min-w-0 flex-1">
+            <span className="flex items-center gap-2">
+              <span className="flex-1 truncate text-[15px] font-semibold">Office iMac</span>
+              <span className="shrink-0 text-[12px] text-muted">AirVite · now</span>
+            </span>
+            <span className="block truncate text-[14px] text-muted">{state.previews ? "Sent you the slides for tomorrow" : "New message"}</span>
+          </span>
+        </div>
+        {!state.notifications && (
+          <span className="absolute flex items-center gap-1.5 rounded-full bg-foreground px-3.5 py-2 text-[13px] font-semibold text-panel">
+            <BellIcon size={16} />
+            Notifications are off
+          </span>
+        )}
+      </div>
+
+      <h4 className={label}>Banners</h4>
+      <div className={card}>
+        <SwitchRow label="Notifications" hint="Banner and sound for new messages" checked={state.notifications} onChange={(on) => change({ notifications: on })} />
         <SwitchRow
-          key={key}
-          label={label}
-          hint={hint}
-          checked={state.about[key]}
+          label="Show message text"
+          hint={state.previews ? "Banners show what was written" : "Banners say only who wrote"}
+          checked={state.previews && state.notifications}
           disabled={!state.notifications}
-          onChange={(on) => change({ about: { [key]: on } })}
+          onChange={(on) => change({ previews: on })}
         />
-      ))}
+      </div>
+
+      {/* Banners only: the Notifications tab keeps everything whatever these say. */}
+      <h4 className={label}>Notify me about</h4>
+      <div className={card}>
+        {NOTIFY_ABOUT.map(({ key, label, hint }) => (
+          <SwitchRow
+            key={key}
+            label={label}
+            hint={hint}
+            checked={state.about[key] && state.notifications}
+            disabled={!state.notifications}
+            onChange={(on) => change({ about: { [key]: on } })}
+          />
+        ))}
+      </div>
     </section>
   );
 }
