@@ -184,7 +184,6 @@ export function ChatView({
   pinned,
   chatPinned,
   onTogglePinChat,
-  onRename,
   joined,
   mentions,
   wifi,
@@ -277,8 +276,6 @@ export function ChatView({
   /** This chat is pinned to the top of the list. */
   chatPinned: boolean;
   onTogglePinChat: () => void;
-  /** Names the shared chat; only that chat has it. */
-  onRename: () => void;
   /** In the Wi-Fi Lounge: someone who just came, shown under the header for a few seconds; it opens their profile. */
   joined?: { id: string; name: string; onOpen: () => void };
   /** A group's or the Lounge's @mentions; absent in other chats. Kept the same object while nothing in it changes. */
@@ -796,7 +793,6 @@ export function ChatView({
             // Put aside from above the message box and still fresh: brought back.
             ...(composer.offer?.dismissed && !files.length && !editing ? [{ label: "Show copied", onSelect: composer.offer.dismissed.restore }] : []),
             { label: chatPinned ? "Unpin chat" : "Pin chat to top", onSelect: onTogglePinChat },
-            ...(chat.kind === "everyone" ? [{ label: "Rename chat", onSelect: onRename }] : []),
             { label: "Close chat", onSelect: onBack },
             { label: chat.kind === "private" ? "Delete chat" : "Clear chat", onSelect: onClearChat, danger: true },
             ...(chat.kind === "group" && !chat.left ? [{ label: "Leave group", onSelect: onLeaveGroup, danger: true }] : []),

@@ -80,7 +80,6 @@ import { UpdateBar, WhatsNew } from "./host-update";
 import { DevBubble } from "./dev-mode";
 import { DEFAULT_LOUNGE_NAME, JOINED_AGAIN_AFTER_MS, endedHere, hidesEndedFiles, keepLoungeSeen, loungeShown, onSenderNow, readFromSender, readLoungeSeen, setHidesEndedFiles, streamShown } from "./lounge";
 import { LoungeAbout, LoungeMembersSheet, LoungeSettings, loungeCounts } from "./lounge-info";
-import { RenameChatSheet } from "./rename-chat";
 import { WifiSendSheet, WifiSheet, wifiLabel } from "./wifi-sheet";
 import { MAX_PINNED_CHATS, pinChat, unpinChat, usePins } from "./pins";
 import { StorageAskSheet } from "./storage";
@@ -645,8 +644,8 @@ function LanDropPage() {
   const [chatMenu, setChatMenu] = useState<ChatSummary>();
   /** The chats pinned to the top of the list on this device: a personal choice, up to two. */
   const pins = usePins();
-  /** What the chat everyone shares is called; anyone can rename it and every device sees it. */
-  const loungeName = state.meta[GROUP_CHAT_ID]?.name ?? DEFAULT_LOUNGE_NAME;
+  /** What the chat everyone shares is called: one name everywhere, as on the phones. */
+  const loungeName = DEFAULT_LOUNGE_NAME;
   /** A chat's name in Settings → Storage: the Lounge's, a group's, or the other person's. */
   const storageChatTitle = (id: string) => {
     if (id === GROUP_CHAT_ID) return loungeName;
@@ -654,7 +653,6 @@ function LanDropPage() {
     const other = Array.isArray(members) ? members.find((m) => m !== state.self?.id) : undefined;
     return state.groups[id]?.name ?? (other && state.devices[other]?.name) ?? "Chat";
   };
-  const [renamingLounge, setRenamingLounge] = useState(false);
   /** The laptop being paired with from this one, and its request once sent. */
   const [pairingWith, setPairingWith] = useState<{ id: string; name: string; requestId?: string }>();
   const [unpairing, setUnpairing] = useState<KnownDevice>();
@@ -2211,14 +2209,6 @@ function LanDropPage() {
       dispatch({ type: "notice", notice: `Couldn't ${messageId ? "pin" : "unpin"} the message: ${(err as Error).message}` });
     }
   }
-  async function nameLounge(name: string) {
-    try {
-      const meta = await api<ChatMeta>(routes.chatMeta(GROUP_CHAT_ID), "PATCH", { name: name.trim() || null });
-      dispatch({ type: "event", event: { type: "chat:meta", meta } });
-    } catch (err) {
-      dispatch({ type: "notice", notice: `Couldn't rename the chat: ${(err as Error).message}` });
-    }
-  }
   const openGroup = activeChat?.kind === "group" ? state.groups[activeChat.id] : undefined;
   /**
    * Phones and computers that can be put in a group: all of them for a new one, those not in it yet for the open one.
@@ -3004,7 +2994,6 @@ function LanDropPage() {
               onOpenAlbum={(ms, id) => !ms.some(readOnly) && setOpenAlbum({ ids: ms.map((m) => m.id), startId: id })}
               onLongPressAlbum={(ms) => !ms.some(readOnly) && holdMessages(ms)}
               chatPinned={pins.chats.includes(activeChat.id)}
-              onRename={() => setRenamingLounge(true)}
               joined={
                 joinedNow && {
                   ...joinedNow,
@@ -3211,7 +3200,6 @@ function LanDropPage() {
                 }}
               />
             }
-            onTitle={() => setRenamingLounge(true)}
             messages={chatMessages}
             selfId={selfId}
             nameOf={nameOf}
@@ -3463,16 +3451,6 @@ function LanDropPage() {
         {wifiSheet && wifis && (
           <WifiSheet current={wifis.current} past={wifis.past} pickedId={shownAll ? "all" : shownWifi?.wifi.id} onPick={(pick) => pickWifi(pick)} onNamed={() => setWifiNamed((n) => n + 1)} onClose={() => setWifiSheet(false)} />
         )}
-        {renamingLounge && (
-          <RenameChatSheet
-            current={loungeName}
-            onSave={(name) => {
-              void nameLounge(name);
-              setRenamingLounge(false);
-            }}
-            onClose={() => setRenamingLounge(false)}
-          />
-        )}
         {chatMenu && (
           <ChatActionsSheet
             title={chatMenu.title}
@@ -3482,14 +3460,6 @@ function LanDropPage() {
               togglePinChat(chatMenu.id);
               setChatMenu(undefined);
             }}
-            onRename={
-              chatMenu.kind === "everyone"
-                ? () => {
-                    setChatMenu(undefined);
-                    setRenamingLounge(true);
-                  }
-                : undefined
-            }
             onDelete={() => {
               setHeldChat(chatMenu);
               setChatMenu(undefined);

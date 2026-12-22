@@ -8,7 +8,6 @@ import { DocPage, LONG_PRESS_MS, extension } from "./bubble";
 import { readFromSender } from "./lounge";
 import { Img, isHeic } from "./heic";
 import type { Progress } from "./landrop";
-import { StreamInfo } from "./stream-info";
 import { BackIcon, FILLED_BUTTON, formatBytes, ImageIcon, PlayIcon, PickMark, TEXT_BUTTON, VideoIcon, useEscape } from "./ui";
 
 /** One photo, video or file in an album, with what it needs to be drawn. */
@@ -154,7 +153,6 @@ function Tile({
       <div id={anchor ? `message-${tile.message.id}` : undefined} className={`relative min-h-0 overflow-hidden bg-field ${className}`}>
         <FileTile tile={tile} onOpen={showable ? onOpen : undefined} />
         {overlay}
-        {a.status === "live" && <StreamInfo name={a.name} own={tile.own} senderName={tile.senderName} look="media" />}
       </div>
     );
   }
@@ -227,7 +225,6 @@ function Tile({
         </span>
       )}
       {overlay}
-      {a.status === "live" && <StreamInfo name={a.name} own={tile.own} senderName={tile.senderName} look="media" />}
     </div>
   );
 }

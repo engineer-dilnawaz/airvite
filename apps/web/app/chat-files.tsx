@@ -56,7 +56,6 @@ export function ChatFiles({
   chat,
   about,
   end,
-  onTitle,
   menu,
   messages,
   selfId,
@@ -73,8 +72,6 @@ export function ChatFiles({
   about?: ReactNode;
   /** After the tabs' lists. */
   end?: ReactNode;
-  /** Clicking the big name: renaming the Lounge. */
-  onTitle?: () => void;
   /** The ⋮ menu's items. */
   menu: { label: string; onSelect: () => void; danger?: boolean }[];
   messages: Message[];
@@ -118,13 +115,7 @@ export function ChatFiles({
         <div className="min-h-0 flex-1 overflow-y-auto pb-[env(safe-area-inset-bottom)]" onScroll={(e) => setFolded(e.currentTarget.scrollTop > 160)}>
           <div className="flex flex-col items-center px-6 text-center">
             <InfoFace chat={chat} size="xl" />
-            {onTitle ? (
-              <button onClick={onTitle} title="Rename chat" className="mt-4 max-w-full px-2 transition-colors sq-10 hover:bg-hover">
-                <h2 className="line-clamp-2 text-[24px] font-bold">{chat.title}</h2>
-              </button>
-            ) : (
-              <h2 className="mt-4 line-clamp-2 text-[24px] font-bold">{chat.title}</h2>
-            )}
+            <h2 className="mt-4 line-clamp-2 text-[24px] font-bold">{chat.title}</h2>
             <div className="mt-1.5">
               {about ?? (
                 <p className={`flex items-center justify-center text-[14px] ${here ? "text-chip-on-ink" : "text-muted"}`}>

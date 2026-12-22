@@ -194,7 +194,6 @@ export function ChatActionsSheet({
   pinned,
   deleteLabel,
   onPin,
-  onRename,
   onDelete,
   onClose,
 }: {
@@ -203,8 +202,6 @@ export function ChatActionsSheet({
   /** "Clear chat" or "Delete chat". */
   deleteLabel: string;
   onPin: () => void;
-  /** The shared chat can be renamed; others can't. */
-  onRename?: () => void;
   onDelete: () => void;
   onClose: () => void;
 }) {
@@ -215,12 +212,6 @@ export function ChatActionsSheet({
         <PinIcon size={20} />
         {pinned ? "Unpin from top" : "Pin to top"}
       </button>
-      {onRename && (
-        <button onClick={onRename} className={SHEET_ITEM}>
-          <EditIcon />
-          Rename chat
-        </button>
-      )}
       <button onClick={onDelete} className={`${SHEET_ITEM} text-danger`}>
         <TrashIcon />
         {deleteLabel}

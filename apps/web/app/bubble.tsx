@@ -11,7 +11,6 @@ import { AudioCard, isVoiceName } from "./audio-card";
 import { JsonViewer, parseJson } from "./json-viewer";
 import { detectSnippet } from "./snippets";
 import { SnippetViewer } from "./snippet-viewer";
-import { StreamInfo } from "./stream-info";
 import { AlbumTiles, useSeen, type AlbumTileData } from "./album";
 import { onSenderNow, readFromSender } from "./lounge";
 import { Img, isHeic } from "./heic";
@@ -199,8 +198,6 @@ export function Bubble({
   const snippet = useMemo(() => (json === undefined && message.text ? detectSnippet(message.text) : undefined), [json, message.text]);
   const [viewingSnippet, setViewingSnippet] = useState(false);
   /** Marks a live file; pressing it says what streamed means. */
-  const streamButton = (onMedia: boolean) =>
-    a && <StreamInfo name={a.name} own={own} senderName={senderName} look={onMedia ? "media" : "row"} allow={() => !gestureConsumedClick.current} />;
   const hasViewer = json !== undefined || snippet !== undefined;
   const longText = message.text ? truncateLongText(message.text) : undefined;
   const shortText = expanded ? undefined : longText;
@@ -433,7 +430,6 @@ export function Bubble({
             {loungeMedia && a.status === "uploading" && <Fetching size={a.size} progress={progress} />}
             {/* GIFs already loop in the bubble; the badge says why it's moving. */}
             {a.mimeType === "image/gif" && <span className={`${BADGE} ${a.status === "live" ? "left-11" : "left-2"} top-2`}>GIF</span>}
-            {a.status === "live" && streamButton(true)}
           </div>
         )}
         {a && preview === "video" && (
@@ -468,7 +464,6 @@ export function Bubble({
                 </span>
               )}
             </button>
-            {a.status === "live" && streamButton(true)}
           </div>
         )}
         {a && preview === "audio" && (
@@ -492,7 +487,6 @@ export function Bubble({
                   />
                 )}
               </div>
-              {a.status === "live" && streamButton(false)}
             </div>
             {!message.text && <div className="-mt-4 flex justify-end">{meta}</div>}
           </div>
@@ -580,7 +574,6 @@ export function Bubble({
                 </p>
               </div>
               </FileCardBody>
-              {a.status === "live" && streamButton(false)}
             </div>
             {/* Folders open inside LANDrop, like a folder on the computer; the zip is the secondary way. */}
             {a.folder && isAvailable(a) && (
@@ -908,7 +901,7 @@ function UploadRing({ size, progress, label = "Uploading" }: { size: number; pro
       aria-valuemin={0}
       aria-valuemax={100}
       aria-valuenow={percent}
-      title={percent >= 100 ? "Verifying…" : `${label}: ${percent}%`}
+      title={percent >= 100 ? "Verifying…" : `${percent}%`}
       className="relative flex size-10 items-center justify-center rounded-full bg-panel/90 text-foreground"
     >
       <svg viewBox="0 0 40 40" className="absolute inset-0 -rotate-90" aria-hidden>
