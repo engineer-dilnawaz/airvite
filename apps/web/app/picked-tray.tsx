@@ -3,6 +3,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { AttachSheet } from "./attach-sheet";
+import { FileViewer, canOpenFile } from "./file-viewer";
 import { MediaViewer, type MediaItem } from "./media-viewer";
 import { MAX_ATTACHMENT_BYTES } from "@landrop/protocol";
 import { DocPage, extension, typeColour } from "./bubble";
@@ -14,6 +15,15 @@ const MAX_THUMB_BYTES = 30 * 1024 * 1024;
 
 /** A photo or video that can be looked at full screen before it's sent. */
 const viewable = (f: File) => f.type.startsWith("image/") || f.type.startsWith("video/");
+/** A PDF, a zip or a text file: read in AirVite's own viewer before it's sent, as the phones do. */
+const readable = (f: File) => canOpenFile(f.name, f.type, true);
+
+/** A picked file in the viewer it opens in once sent, read straight from this computer; nothing to save, it's here. */
+function PickedFileViewer({ file, onClose }: { file: File; onClose: () => void }) {
+  const src = useMemo(() => URL.createObjectURL(file), [file]);
+  useEffect(() => () => URL.revokeObjectURL(src), [src]);
+  return <FileViewer name={file.name} mimeType={file.type} title={`Picked · ${formatBytes(file.size)}`} size={file.size} src={src} onClose={onClose} />;
+}
 
 /** Copy or Stream for everything picked: whether they stream, and the choice changing it. */
 type Way = { stream: boolean; choose: (stream: boolean) => void };
@@ -51,6 +61,7 @@ export function PickedTray({
 }) {
   /** The picked file open full screen, by its place in `files`. */
   const [viewing, setViewing] = useState<number>();
+  const [reading, setReading] = useState<File>();
   const [all, setAll] = useState(false);
   // Elsewhere, as the phones have it: one Copy or Stream for everything picked; what's too big to copy streams anyway.
   const choice: Way | undefined =
@@ -92,8 +103,8 @@ export function PickedTray({
         {shown.map((f, i) => (
           <div key={`${f.name}-${f.size}-${i}`} className="w-[76px] shrink-0">
             <Frame round={14} className="size-[76px]">
-              {viewable(f) ? (
-                <button onClick={() => setViewing(i)} aria-label={`Look at ${f.name}`} className="block size-full cursor-zoom-in">
+              {viewable(f) || readable(f) ? (
+                <button onClick={() => (viewable(f) ? setViewing(i) : setReading(f))} aria-label={`Look at ${f.name}`} className="block size-full cursor-zoom-in">
                   <Face file={f} />
                 </button>
               ) : (
@@ -129,6 +140,7 @@ export function PickedTray({
           </button>
         )}
       </div>
+      {reading && <PickedFileViewer file={reading} onClose={() => setReading(undefined)} />}
       {viewing !== undefined && files[viewing] && (
         <PickedViewer
           files={files}
@@ -307,6 +319,7 @@ function PickedGrid({
   const selecting = picked !== undefined;
   const chosen = picked ?? new Set<number>();
   const [adding, setAdding] = useState(false);
+  const [reading, setReading] = useState<File>();
   const toggle = (i: number) => setPicked((p) => (p?.has(i) ? new Set([...p].filter((x) => x !== i)) : new Set([...(p ?? []), i])));
   // Nothing left: nothing to show.
   useEffect(() => {
@@ -315,14 +328,14 @@ function PickedGrid({
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       // The Attach sheet over it, or a viewer, takes its own Escape first.
-      if (e.key !== "Escape" || viewing !== undefined || adding) return;
+      if (e.key !== "Escape" || viewing !== undefined || adding || reading) return;
       e.stopPropagation();
       if (selecting) setPicked(undefined);
       else onClose();
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [selecting, viewing, adding, onClose]);
+  }, [selecting, viewing, adding, reading, onClose]);
   const swipe = useSwipeToChoose(way && !selecting && viewing === undefined ? way.choose : undefined);
   const hold = useRef<ReturnType<typeof setTimeout>>(undefined);
   const held = useRef(false);
@@ -377,6 +390,7 @@ function PickedGrid({
                   if (held.current) return void (held.current = false);
                   if (selecting) toggle(i);
                   else if (viewable(f)) setViewing(i);
+                  else if (readable(f)) setReading(f);
                 }}
                 onPointerDown={() => {
                   held.current = false;
@@ -458,6 +472,7 @@ function PickedGrid({
       {/* Add more offers what the + does: photos and videos, files, and the camera where there is one. */}
       <AttachSheet open={adding} onClose={() => setAdding(false)} onFiles={onAdd} />
       {viewing !== undefined && files[viewing] && <PickedViewer files={files} start={viewing} onRemove={(i) => onRemove(new Set([i]))} onClose={() => setViewing(undefined)} />}
+      {reading && <PickedFileViewer file={reading} onClose={() => setReading(undefined)} />}
       </div>
     </div>,
     document.body,
