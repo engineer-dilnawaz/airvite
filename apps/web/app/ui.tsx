@@ -734,9 +734,12 @@ export function formatDuration(seconds: number): string {
 /** The ⋮ button: its actions open in a bottom sheet. */
 export function DropdownMenu({
   label,
+  buttonClass = "",
   items,
 }: {
   label: string;
+  /** More classes for its button. */
+  buttonClass?: string;
   items: { label: string; onSelect: () => void; danger?: boolean; icon?: ReactNode }[];
 }) {
   const [open, setOpen] = useState(false);
@@ -748,7 +751,7 @@ export function DropdownMenu({
         aria-haspopup="dialog"
         aria-expanded={open}
         title={label}
-        className={`${ICON_BUTTON} ${open ? "bg-field" : ""}`}
+        className={`${ICON_BUTTON} ${buttonClass} ${open ? "bg-field" : ""}`}
       >
         <MenuIcon />
       </button>

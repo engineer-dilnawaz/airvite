@@ -28,7 +28,6 @@ import {
   DropdownMenu,
   FILLED_BUTTON,
   FileIcon,
-  ICON_BUTTON,
   ImageIcon,
   LinkOffIcon,
   LockIcon,
@@ -647,8 +646,10 @@ export function ChatView({
           onCancel={selection.onCancel}
         />
       ) : search ? (
-      <header className="z-10 flex h-16 shrink-0 items-center gap-1 bg-bar px-2 pt-[env(safe-area-inset-top)] box-content md:box-border md:gap-2 md:px-4 md:pt-0">
-        <button onClick={() => setSearch(undefined)} className={`${ICON_BUTTON} text-foreground`} aria-label="Close search" title="Close search">
+      // As the phones' SearchBar: the field, then a round search button until it's searched, then which match of how
+      // many and steps to older and newer ones.
+      <header className="z-10 flex h-16 shrink-0 items-center bg-panel pl-1 pr-2 pt-[env(safe-area-inset-top)] box-content md:box-border md:pt-0">
+        <button onClick={() => setSearch(undefined)} className="flex size-12 shrink-0 items-center justify-center rounded-full text-foreground" aria-label="Close search" title="Close search">
           <BackIcon />
         </button>
         <input
@@ -671,45 +672,60 @@ export function ChatView({
           }}
           placeholder="Search this chat"
           aria-label="Search this chat"
-          className="h-10 min-w-0 flex-1 rounded-full bg-field px-4 text-[15px] outline-none placeholder:text-muted"
+          className="h-10 min-w-0 flex-1 bg-field px-3 text-[15px] tracking-[0.5px] text-foreground caret-accent outline-none placeholder:text-muted sq-16"
         />
-        <button onClick={runSearch} disabled={!search.query.trim()} className={ICON_BUTTON} aria-label="Search" title="Search">
-          <SearchIcon />
-        </button>
-        <span aria-live="polite" className="shrink-0 px-1 text-[13px] tabular-nums text-muted">
-          {needle ? (matches.length ? `${at + 1} of ${matches.length}` : "No results") : ""}
-        </span>
-        <button onClick={() => step(-1)} disabled={at <= 0} className={ICON_BUTTON} aria-label="Older match" title="Older match">
-          <span className="rotate-180">
-            <ChevronIcon />
-          </span>
-        </button>
-        <button onClick={() => step(1)} disabled={at < 0 || at >= matches.length - 1} className={ICON_BUTTON} aria-label="Newer match" title="Newer match">
-          <ChevronIcon />
-        </button>
+        {!(search.searched.trim() && search.query === search.searched) ? (
+          // Round like the send button, and it wakes the same way as you type.
+          <button
+            onClick={runSearch}
+            disabled={!search.query.trim()}
+            className="ml-2 flex size-10 shrink-0 items-center justify-center rounded-full bg-accent-fill text-white transition-[opacity,scale] duration-180 ease-(--ease-compose) disabled:scale-[0.92] disabled:opacity-40"
+            aria-label="Search"
+            title="Search"
+          >
+            <SearchIcon size={20} />
+          </button>
+        ) : (
+          <>
+            <span aria-live="polite" className="m3 shrink-0 pl-2.5 text-[13px] tabular-nums text-muted">
+              {matches.length ? `${at + 1} of ${matches.length}` : "No results"}
+            </span>
+            <button onClick={() => step(-1)} disabled={at <= 0} className="flex size-12 shrink-0 items-center justify-center rounded-full text-foreground disabled:text-muted/40" aria-label="Older match" title="Older match">
+              <span className="rotate-180">
+                <ChevronIcon size={24} />
+              </span>
+            </button>
+            <button onClick={() => step(1)} disabled={at < 0 || at >= matches.length - 1} className="flex size-12 shrink-0 items-center justify-center rounded-full text-foreground disabled:text-muted/40" aria-label="Newer match" title="Newer match">
+              <ChevronIcon size={24} />
+            </button>
+          </>
+        )}
       </header>
       ) : (
-      <header className="z-10 flex h-16 shrink-0 items-center gap-1 bg-bar px-2 pt-[env(safe-area-inset-top)] box-content md:box-border md:gap-3 md:px-4 md:pt-0">
-        <button onClick={onBack} className={`${ICON_BUTTON} text-foreground md:hidden`} aria-label="Back to chats">
+      // As the phones' ChatBar: back, who it is and whether they're here, search and the menu, on the panel. The laptop
+      // has its chat list beside it, so no back there.
+      <header className="z-10 flex h-16 shrink-0 items-center bg-panel px-1 pt-[env(safe-area-inset-top)] box-content md:box-border md:pl-2 md:pt-0">
+        <button onClick={onBack} className="flex size-12 shrink-0 items-center justify-center rounded-full text-foreground md:hidden" aria-label="Back to chats">
           <BackIcon />
         </button>
         {/* Like WhatsApp, a group's or the Lounge's name opens its info; any other chat's, what's been shared in it. */}
         <button
           onClick={chat.kind === "group" ? onGroupInfo : chat.kind === "everyone" ? onLoungeInfo : onShowFiles}
-          className="flex min-w-0 flex-1 items-center gap-3 text-left"
+          className="flex min-w-0 flex-1 items-center px-1 py-1.5 text-left transition-colors sq-14 hover:bg-hover"
           aria-label={chat.kind === "group" ? `${chat.title}: group info` : chat.kind === "everyone" ? `${chat.title}: info` : `${chat.title}: media and files`}
         >
           <ChatAvatar chat={chat} size="header" />
-          <span className="min-w-0 flex-1 pl-2 md:pl-0">
-            <span className="block truncate text-[16px] font-medium leading-tight">{chat.title}</span>
-            <span className="block truncate text-[13px] text-muted">{chat.subtitle}</span>
+          <span className="ml-3 min-w-0 flex-1">
+            <span className="m3 block truncate text-[16px] font-semibold text-foreground">{chat.title}</span>
+            <span className="m3 block truncate text-[13px] text-muted">{chat.subtitle}</span>
           </span>
         </button>
-        <button onClick={() => setSearch({ chatId: chat.id, query: "", searched: "", at: -1 })} className={ICON_BUTTON} aria-label="Search this chat" title="Search">
-          <SearchIcon />
+        <button onClick={() => setSearch({ chatId: chat.id, query: "", searched: "", at: -1 })} className="flex size-12 shrink-0 items-center justify-center rounded-full text-foreground" aria-label="Search this chat" title="Search">
+          <SearchIcon size={24} />
         </button>
         <DropdownMenu
           label="Chat menu"
+          buttonClass="!size-12 !text-foreground"
           items={wifi && !wifi.current ? [
             // A past Wi-Fi's Lounge is only to read: what the menu does would act on this Wi-Fi's.
             { label: "Close chat", onSelect: onBack },
@@ -733,59 +749,33 @@ export function ChatView({
       )}
 
       {wifi && !selection && (
-        <div className="z-10 flex shrink-0 justify-center bg-bar px-3 pb-2">
+        // As the phones': one pill under the header saying whose messages show; the Wi-Fis to pick from are in a sheet.
+        <div className="z-10 flex shrink-0 bg-panel px-4 pb-2 pt-0.5">
           <button
             onClick={wifi.onOpen}
             aria-label={`Messages from ${wifi.name}${wifi.current ? ", this Wi-Fi" : ""}. Show another Wi-Fi’s`}
-            className="flex min-w-0 max-w-full items-center gap-1.5 rounded-full bg-field px-3 py-1 text-[13px] transition-colors hover:bg-hover"
+            className="flex min-w-0 max-w-full items-center rounded-full bg-field py-[7px] pl-3 pr-2.5 transition-colors hover:bg-hover"
           >
-            <span className="shrink-0 text-muted">
-              <WifiIcon size={14} />
+            <span className="shrink-0 text-accent">
+              <WifiIcon size={16} />
             </span>
-            <span className="truncate">
+            <span className="m3 ml-2 max-w-60 truncate text-[13.5px] font-medium text-foreground">
               {wifi.name}
-              {wifi.current && <span className="text-muted"> · this Wi-Fi</span>}
+              {wifi.current && " · this Wi-Fi"}
             </span>
-            <span className="shrink-0 text-muted">
-              <ChevronIcon size={14} />
+            <span className="ml-1 shrink-0 text-muted">
+              <ChevronIcon size={16} />
             </span>
           </button>
         </div>
       )}
 
       {pinned && !selection && (
-        <div className="page-in z-10 flex shrink-0 items-center gap-1 bg-bar px-3 py-1.5">
-          <button
-            onClick={() => showMessage(pinned.id)}
-            aria-label="Go to the pinned message"
-            className="flex min-w-0 flex-1 items-center gap-3 rounded-lg px-2 py-1 text-left transition-colors hover:bg-hover"
-          >
-            <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-accent/10 text-accent">
-              <PinIcon size={16} />
-            </span>
-            <span className="min-w-0">
-              <span className="block text-[12px] font-medium leading-4 text-accent">Pinned · {pinned.sender}</span>
-              <span className="block truncate text-[13px] leading-[18px] text-muted">{pinned.preview}</span>
-            </span>
-          </button>
-          <button onClick={pinned.onUnpin} aria-label="Unpin message" title="Unpin" className={`${ICON_BUTTON} !size-8`}>
-            <CloseIcon size={16} />
-          </button>
-        </div>
+        <Notice icon={<PinIcon size={17} />} title={`Pinned · ${pinned.sender}`} body={pinned.preview} label="Go to the pinned message" onAction={() => showMessage(pinned.id)} onClose={pinned.onUnpin} closeLabel="Unpin message" />
       )}
 
       {joined && !selection && (
-        <button
-          key={joined.id}
-          onClick={joined.onOpen}
-          aria-live="polite"
-          className="page-in z-10 flex shrink-0 items-center gap-3 bg-bar px-5 py-2 text-left transition-colors hover:bg-hover"
-        >
-          <Avatar name={joined.name} seed={joined.id} />
-          <span className="min-w-0 truncate text-[14px]">
-            <span className="font-medium">{joined.name}</span> joined
-          </span>
-        </button>
+        <Notice key={joined.id} icon={<PeopleIcon size={17} />} title={chat.title} body={`${joined.name} joined`} label={`${joined.name} joined: their profile`} onAction={joined.onOpen} />
       )}
 
       <div className="wallpaper flex min-h-0 flex-1 flex-col">
@@ -1103,6 +1093,30 @@ export function ChatView({
 
 /** How a quote in a bubble shows what it quotes. */
 type QuotedLook = { icon?: ReactNode; thumb?: ReactNode; self: boolean };
+
+/**
+ * A notice under the header, as the phones' NoticeBanner: 60 tall on the panel, a slim accent mark down its left, its
+ * icon on the accent's soft chip, a small accent title over one line of what it's about, and ✕ when it can go.
+ */
+function Notice({ icon, title, body, label, onAction, onClose, closeLabel = "Dismiss" }: { icon: ReactNode; title: string; body: string; label: string; onAction: () => void; onClose?: () => void; closeLabel?: string }) {
+  return (
+    <div className="page-in z-10 flex h-[60px] shrink-0 items-center bg-panel">
+      <span aria-hidden className="pill ml-3 h-10 w-[3px] shrink-0 bg-accent-fill" />
+      <button onClick={onAction} aria-label={label} className={`flex h-full min-w-0 flex-1 items-center pl-2.5 text-left ${onClose ? "" : "pr-4"}`}>
+        <span className="flex size-[34px] shrink-0 items-center justify-center rounded-full bg-chip-on text-chip-on-ink">{icon}</span>
+        <span className="m3 ml-3 min-w-0 flex-1">
+          <span className="block truncate text-[12px] font-medium text-chip-on-ink">{title}</span>
+          <span className="block truncate text-[14px] text-foreground">{body}</span>
+        </span>
+      </button>
+      {onClose && (
+        <button onClick={onClose} aria-label={closeLabel} title={closeLabel} className="mr-1 flex size-12 shrink-0 items-center justify-center rounded-full text-muted">
+          <CloseIcon />
+        </button>
+      )}
+    </div>
+  );
+}
 
 /** A quoted photo's or video's small picture: its address, and whether it's a video (and so read for its first frame). */
 type QuoteThumbData = { src: string; video?: boolean; frame?: boolean };

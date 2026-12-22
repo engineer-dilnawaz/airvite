@@ -21,7 +21,7 @@
   --wall: #efeae2;
   --doodle: #e3dccf;
   --bubble-in: #ffffff;
-  --tick: #0ea5e9;
+  --tick: #53bdeb;
   /* Deep enough for 4.5:1 on every light surface, the grey groups included. */
   --danger: #c81e1e;
   --banner: #fbf3c6;
@@ -35,7 +35,7 @@
   /* The accent behind white text (buttons, badges): darkened just enough for 4.5:1 contrast. */
   --accent-fill: #04855d;
   /* Your own bubble: solid, with white ink, as on the phones (the accent fill deepened a little toward the slate). */
-  --bubble-out: #0a7153;
+  --bubble-out: #197053;
   --bubble-out-ink: #ffffff;
   --chip-on: #d9f7d2;
   --chip-on-ink: #047857;
@@ -65,7 +65,7 @@
   --banner: #422006;
   --banner-ink: #fde68a;
   --bubble-out: #0a5c48;
-  --bubble-out-ink: #ecfdf5;
+  --bubble-out-ink: #e9eef0;
   --chip-on: #0d4a39;
   --chip-on-ink: #6ee7b7;
   /* 4.7:1 or more on both bubbles with either colour. */
@@ -75,7 +75,7 @@
 :root[data-accent="purple"] {
   --accent: #7c3aed;
   --accent-fill: #7c3aed;
-  --bubble-out: #6837c3;
+  --bubble-out: #663cc0;
   --chip-on: #ede9fe;
   --chip-on-ink: #5b21b6;
 }
@@ -178,7 +178,8 @@ body {
 :root,
 .wall-doodles {
   --wall-mask: url("/doodles.svg");
-  --wall-size: 432px;
+  /* The phones' doodles: rings, a plus, a squiggle, a drop, dots and a turned square on a 144 tile. */
+  --wall-size: 144px;
   --wall-pattern: 1;
   /* How strongly the pattern shows behind a chat: soft but clearly there, so messages and banners still read first. */
   --wall-strength: 0.8;
@@ -211,25 +212,25 @@ body {
 }
 :root[data-wall="dots"],
 .wall-dots {
-  --wall-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='22' height='22'%3E%3Ccircle cx='3' cy='3' r='1.5'/%3E%3C/svg%3E");
+  --wall-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='22' height='22'%3E%3Ccircle cx='11' cy='11' r='1.5'/%3E%3C/svg%3E");
   --wall-size: 22px;
   --wall-pattern: 1;
 }
 :root[data-wall="grid"],
 .wall-grid {
-  --wall-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='32' height='32'%3E%3Cpath d='M32 0H0V32' fill='none' stroke='black' stroke-width='1'/%3E%3C/svg%3E");
+  --wall-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='32' height='32'%3E%3Cpath d='M0 0h32v1H1v31H0z'/%3E%3C/svg%3E");
   --wall-size: 32px;
   --wall-pattern: 1;
 }
 :root[data-wall="lines"],
 .wall-lines {
-  --wall-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14'%3E%3Cpath d='M-2 16 16 -2M-2 2 2 -2M12 16 16 12' fill='none' stroke='black' stroke-width='1.2'/%3E%3C/svg%3E");
+  --wall-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14'%3E%3Cpath d='M-2 16 16 -2M-2 2 2 -2M12 16 16 12' fill='none' stroke='black' stroke-width='1'/%3E%3C/svg%3E");
   --wall-size: 14px;
   --wall-pattern: 1;
 }
 :root[data-wall="waves"],
 .wall-waves {
-  --wall-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='40' height='14'%3E%3Cpath d='M0 7Q10 0 20 7T40 7' fill='none' stroke='black' stroke-width='1.3'/%3E%3C/svg%3E");
+  --wall-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='40' height='14'%3E%3Cpath d='M0 7Q10 2.333 20 7Q30 11.667 40 7' fill='none' stroke='black' stroke-width='1.2'/%3E%3C/svg%3E");
   --wall-size: 40px 14px;
   --wall-pattern: 1;
 }
