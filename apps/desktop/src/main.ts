@@ -257,6 +257,7 @@ async function start() {
       ...(existsSync(BLUETOOTH_HELPER) && { bluetooth: (bluetooth = helperRadio(BLUETOOTH_HELPER)) }),
       ...(readWifi && { readWifiName: async () => (await readWifi()).name }),
       extraResetFiles: ["settings.json", "clipboard.json", "perf.json"].map((file) => join(app.getPath("userData"), file)),
+      freshStartPaths: ["clipboard.json", "clipboard-pictures"].map((file) => join(app.getPath("userData"), file)),
       onReset: () => {
         wiped = true;
         settings = { ...DEFAULT_SETTINGS };

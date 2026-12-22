@@ -123,6 +123,10 @@ import {
   formatTime,
   textAsFile,
 } from "./ui";
+import { freshStart } from "./fresh-start";
+
+// Once for AirVite, before anything reads what this browser kept: chats' drafts and state go, settings stay.
+if (typeof window !== "undefined") freshStart();
 
 const LAN_PORT = Number(process.env.NEXT_PUBLIC_LANDROP_PORT ?? DEFAULT_LAN_PORT);
 /**

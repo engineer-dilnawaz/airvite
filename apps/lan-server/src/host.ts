@@ -9,7 +9,7 @@ import { ContactsStore } from "./contacts.js";
 import { bonjourDiscovery, type Discovery } from "./discovery.js";
 import { currentNetwork, type Network } from "./network.js";
 import { netSettler, type NetState } from "./net-state.js";
-import { cleanStart } from "./reset.js";
+import { cleanStart, freshStart } from "./reset.js";
 import { listWifis, NO_NETWORK, noteNetwork, pastLounge, readWifiName as readSystemWifiName } from "./wifis.js";
 
 /** How often the host looks whether this computer has moved to another network: soon enough to feel instant, as on the phones. */
@@ -49,6 +49,8 @@ type HostOptions = Omit<AppOptions, "dataDir" | "paired" | "wifis"> & {
   extraResetFiles?: string[];
   /** Called when this start cleared an older LANDrop's data, so the app can tell its user once. */
   onReset?: () => void;
+  /** The host app's own content (absolute paths) the one-time fresh start deletes too: its clipboard history. */
+  freshStartPaths?: string[];
 };
 
 /**
@@ -67,6 +69,7 @@ export async function startHost({
   onNetworkState,
   extraResetFiles = [],
   onReset,
+  freshStartPaths = [],
   test = false,
   discovery = bonjourDiscovery(test),
   bluetooth,
@@ -75,6 +78,8 @@ export async function startHost({
 }: HostOptions) {
   let resetNote = await cleanStart(dataDir, extraResetFiles);
   if (resetNote) onReset?.();
+  // Once for AirVite: chats and files go, settings and paired devices stay (see DATA_GENERATION).
+  await freshStart(dataDir, freshStartPaths);
   const takeResetNote = () => {
     const take = resetNote;
     resetNote = false;

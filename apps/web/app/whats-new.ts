@@ -18,8 +18,13 @@ export const RELEASES: { version: string; required?: boolean; features: Feature[
     version: "0.2.27",
     features: [
       {
+        title: "Fresh start with AirVite",
+        description: "This update clears chats, files, the Wi-Fi Lounge, clipboard history and backups on this device, once. Your settings and paired devices stay.",
+        tryIt: "Open a chat with a paired device: it's empty and ready, with no need to pair again.",
+      },
+      {
         title: "LANDrop is now AirVite",
-        description: "A new name and a new icon, an A and a V crossing, in green or purple. Your chats, files, pairings and settings stay as they were.",
+        description: "A new name and a new icon, an A and a V crossing, in green or purple. Your pairings and settings stay as they were.",
         tryIt: "Look for AirVite on your home screen, in the menu bar or in the system tray.",
       },
       {
