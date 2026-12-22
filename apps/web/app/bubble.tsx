@@ -7,6 +7,7 @@ import type { Progress } from "./landrop";
 // import { SparkleField } from "./sparkle-field";
 import type { Receipt } from "./receipts";
 import { VoicePlayer } from "./voice";
+import { AudioCard, isVoiceName } from "./audio-card";
 import { JsonViewer, parseJson } from "./json-viewer";
 import { detectSnippet } from "./snippets";
 import { SnippetViewer } from "./snippet-viewer";
@@ -36,6 +37,7 @@ import {
   copyText,
   emojiOnlyCount,
   formatBytes,
+  formatDay,
   formatTime,
   linkify,
   truncateLongText,
@@ -473,7 +475,22 @@ export function Bubble({
           <div className={message.text ? "mb-1" : ""}>
             <div className="flex items-center gap-1">
               <div className="min-w-0 flex-1">
-                <VoicePlayer id={message.id} src={previewUrl} size={a.size} own={own} onError={() => setPreviewFailed(true)} />
+                {isVoiceName(a.name) ? (
+                  <VoicePlayer id={message.id} src={previewUrl} size={a.size} own={own} onError={() => setPreviewFailed(true)} />
+                ) : (
+                  // An audio file, as the phones' card: its name, and full screen a click away.
+                  <AudioCard
+                    id={message.id}
+                    name={a.name}
+                    src={previewUrl}
+                    size={a.size}
+                    own={own}
+                    from={own ? "You" : senderName}
+                    when={`${formatDay(message.createdAt)}, ${formatTime(message.createdAt)}`}
+                    allow={() => !gestureConsumedClick.current}
+                    onError={() => setPreviewFailed(true)}
+                  />
+                )}
               </div>
               {a.status === "live" && streamButton(false)}
             </div>

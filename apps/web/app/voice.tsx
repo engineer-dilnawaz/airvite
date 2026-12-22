@@ -74,30 +74,29 @@ function useWaveform(src: string, seed: string, size: number) {
   return wave;
 }
 
-/** A voice message or audio file in a bubble: play/pause, its waveform (tap or drag to seek), and the time. */
-export function VoicePlayer({
-  id,
-  src,
-  size,
-  own,
-  onError,
-}: {
-  id: string;
-  src: string;
-  size: number;
-  own: boolean;
-  onError: () => void;
-}) {
+/** Each audio's speed, kept while the app is open, as on the phones. */
+const speeds = new Map<string, number>();
+/** 1x, 1.5x, 2x, then 1x again. */
+export const nextSpeed = (speed: number) => (speed === 1 ? 1.5 : speed === 1.5 ? 2 : 1);
+export const speedLabel = (speed: number) => `${speed}x`;
+
+/**
+ * One audio's playback, for the players drawn over it: its element (to render once), whether it plays, where it is,
+ * how long it is, its waveform, and play/pause, seeking and the speed. It plays as the chat's one player.
+ */
+export function useAudio({ id, src, size, onError }: { id: string; src: string; size: number; onError: () => void }) {
   const audio = useRef<HTMLAudioElement>(null);
   const [playing, setPlaying] = useState(false);
   const [time, setTime] = useState(0);
   const [metaDuration, setMetaDuration] = useState<number>();
+  const [speed, setSpeed] = useState(() => speeds.get(id) ?? 1);
   const wave = useWaveform(src, id, size);
   const duration = wave.duration ?? metaDuration;
 
   // Recordings made with MediaRecorder carry no duration in their header. If the waveform couldn't be
   // decoded to give it, seeking to the end makes the browser work it out; playback then starts from 0.
   const readDuration = (el: HTMLAudioElement) => {
+    el.playbackRate = speed;
     if (Number.isFinite(el.duration)) return setMetaDuration(el.duration);
     el.currentTime = Number.MAX_SAFE_INTEGER;
     el.addEventListener(
@@ -112,7 +111,6 @@ export function VoicePlayer({
   };
 
   const progress = duration ? Math.min(1, time / duration) : 0;
-  const playhead = Math.floor(progress * BARS);
   const row = useRef<HTMLDivElement>(null);
   useEffect(() => update(id, { progress }), [id, progress]);
   // Scrolled out of sight while it's the one playing: the small player floats over the messages.
@@ -125,32 +123,77 @@ export function VoicePlayer({
       if (now?.id === id) setNow(undefined);
     };
   }, [id]);
+
+  const element = (
+    <audio
+      ref={audio}
+      src={src}
+      preload="metadata"
+      onLoadedMetadata={(e) => readDuration(e.currentTarget)}
+      onTimeUpdate={(e) => duration && setTime(e.currentTarget.currentTime)}
+      onPlay={(e) => {
+        setPlaying(true);
+        if (now && now.id !== id) now.audio.pause();
+        setNow({ id, audio: e.currentTarget, playing: true, progress, inView: now?.id === id ? now.inView : true });
+      }}
+      onPause={() => {
+        setPlaying(false);
+        update(id, { playing: false });
+      }}
+      onEnded={() => {
+        setPlaying(false);
+        setTime(0);
+        if (now?.id === id) setNow(undefined);
+      }}
+      onError={onError}
+    />
+  );
+  return {
+    element,
+    row,
+    playing,
+    time,
+    duration,
+    progress,
+    bars: wave.bars,
+    speed,
+    toggle: () => (playing ? audio.current?.pause() : void audio.current?.play()),
+    /** To this many seconds in. */
+    seek: (t: number) => {
+      const at = Math.max(0, Math.min(duration ?? 0, t));
+      setTime(at);
+      if (audio.current) audio.current.currentTime = at;
+    },
+    nextSpeed: () => {
+      const next = nextSpeed(speed);
+      speeds.set(id, next);
+      setSpeed(next);
+      if (audio.current) audio.current.playbackRate = next;
+    },
+  };
+}
+
+/** A voice message in a bubble: play/pause, its waveform (tap or drag to seek), and the time. */
+export function VoicePlayer({
+  id,
+  src,
+  size,
+  own,
+  onError,
+}: {
+  id: string;
+  src: string;
+  size: number;
+  own: boolean;
+  onError: () => void;
+}) {
+  const { element, row, playing, time, duration, progress, bars, toggle, seek } = useAudio({ id, src, size, onError });
+  const playhead = Math.floor(progress * BARS);
   return (
     <div ref={row} className="flex w-64 max-w-full items-center gap-3 py-1 md:w-72">
-      <audio
-        ref={audio}
-        src={src}
-        preload="metadata"
-        onLoadedMetadata={(e) => readDuration(e.currentTarget)}
-        onTimeUpdate={(e) => duration && setTime(e.currentTarget.currentTime)}
-        onPlay={(e) => {
-          setPlaying(true);
-          if (now && now.id !== id) now.audio.pause();
-          setNow({ id, audio: e.currentTarget, playing: true, progress, inView: now?.id === id ? now.inView : true });
-        }}
-        onPause={() => {
-          setPlaying(false);
-          update(id, { playing: false });
-        }}
-        onEnded={() => {
-          setPlaying(false);
-          setTime(0);
-          if (now?.id === id) setNow(undefined);
-        }}
-        onError={onError}
-      />
+      {element}
       <button
-        onClick={() => (playing ? audio.current?.pause() : void audio.current?.play())}
+        onClick={toggle}
         aria-label={playing ? "Pause" : "Play voice message"}
         className={`flex size-10 shrink-0 items-center justify-center rounded-full ${own ? "bg-black/10 dark:bg-white/15" : "bg-accent-fill text-white"}`}
       >
@@ -159,7 +202,7 @@ export function VoicePlayer({
       <div className="flex min-w-0 flex-1 flex-col gap-0.5">
         <div className="relative h-8">
           <div aria-hidden className="flex h-full items-center justify-between">
-            {wave.bars.map((level, i) => (
+            {bars.map((level, i) => (
               <span
                 key={i}
                 className={`voice-bar w-[3px] rounded-full transition-colors duration-150 ${
@@ -178,11 +221,7 @@ export function VoicePlayer({
             value={time}
             disabled={!duration}
             aria-label="Position"
-            onChange={(e) => {
-              const t = Number(e.target.value);
-              setTime(t);
-              if (audio.current) audio.current.currentTime = t;
-            }}
+            onChange={(e) => seek(Number(e.target.value))}
             className="absolute inset-0 size-full cursor-pointer opacity-0"
           />
         </div>
