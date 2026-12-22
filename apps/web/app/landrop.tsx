@@ -792,6 +792,8 @@ function LanDropPage() {
   const identityRef = useRef<Identity | null>(null);
   /** Uploads in progress by message id, so they can be stopped if the connection drops. */
   const uploadsRef = useRef(new Map<string, { stopped: boolean; xhr?: XMLHttpRequest }>());
+  /** Your own files that didn't finish sending, kept while this window is open so tapping their red "!" sends them again. */
+  const failedFilesRef = useRef(new Map<string, File>());
   /** This page's id: live files are held in its memory, so they belong to it rather than to the device. */
   const tabIdRef = useRef<string>(undefined);
   /** This page was opened from the join QR code and hasn't told the host yet; undefined until the address is read. */
@@ -1555,11 +1557,30 @@ function LanDropPage() {
       const [, sha256] = await Promise.all([putFile(routes.attachmentData(messageId), file, control), hashFile(file, control)]);
       await api(routes.attachmentChecksum(messageId), "POST", { sha256 });
     } catch (err) {
-      if (!control.stopped) dispatch({ type: "notice", notice: `${file.name} failed to send: ${(err as Error).message}` });
+      if (!control.stopped) {
+        failedFilesRef.current.set(messageId, file);
+        dispatch({ type: "notice", notice: `${file.name} failed to send: ${(err as Error).message}` });
+      }
     } finally {
       uploadsRef.current.delete(messageId);
       // A folder was served from here while it uploaded; now the host has it, or it failed.
       liveFilesRef.current.delete(messageId);
+    }
+  }
+
+  /** The red "!" beside your own file that didn't finish sending: its upload starts over, from the file picked here. */
+  async function retryUploads(messages: Message[]) {
+    for (const m of messages.filter((x) => x.attachment?.status === "failed")) {
+      const file = failedFilesRef.current.get(m.id);
+      // Picked in a window since closed or reloaded: this one can't read it.
+      if (!file) return dispatch({ type: "notice", notice: "Couldn't read that file. Send it again" });
+      try {
+        await api(routes.attachmentRetry(m.id), "POST");
+      } catch (err) {
+        return dispatch({ type: "notice", notice: `Couldn't send it again: ${(err as Error).message}` });
+      }
+      failedFilesRef.current.delete(m.id);
+      void uploadAttachment(m.id, file);
     }
   }
 
@@ -2806,6 +2827,7 @@ function LanDropPage() {
               onCopied={(m) => !shownWifi && reportCopy(m)}
               onCopyChoice={(m) => setCopying([m])}
               onWant={(m) => !shownWifi && wantLounge(m)}
+              onRetry={(ms) => !shownWifi && void retryUploads(ms)}
               onStream={(ms, what) => streamAction(ms, what)}
               localPreviews={localPreviews}
               focusId={focusId}

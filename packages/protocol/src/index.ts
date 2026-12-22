@@ -1613,6 +1613,8 @@ export const routes = {
   forward: `${API_PREFIX}/messages/forward`,
   attachmentData: (id: string) => `${API_PREFIX}/messages/${id}/attachment/data`,
   attachmentChecksum: (id: string) => `${API_PREFIX}/messages/${id}/attachment/checksum`,
+  /** POST: your own file that didn't finish sending waits for its bytes again ("uploading"), to be uploaded once more. */
+  attachmentRetry: (id: string) => `${API_PREFIX}/messages/${id}/attachment/retry`,
   attachment: (id: string) => `${API_PREFIX}/messages/${id}/attachment`,
   attachmentPreview: (id: string) => `${API_PREFIX}/messages/${id}/attachment/preview`,
   /** GET ?ids=<id>,<id>…&name=<folder>&token=… → the chosen files' originals as one stored zip, inside `name` if given. */

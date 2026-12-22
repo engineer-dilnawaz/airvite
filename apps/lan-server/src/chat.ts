@@ -1132,6 +1132,14 @@ export class ChatStore {
     await this.fail(id);
   }
 
+  /** Send again: one of the sender's own files that didn't finish sending waits for its bytes once more. */
+  retryUpload(id: string, senderId: string): void {
+    const message = this.get(id);
+    if (!message?.attachment || message.senderId !== senderId) throw new HttpError(404, "Attachment not found");
+    if (message.attachment.status !== "failed") throw new HttpError(409, `Attachment is ${message.attachment.status}`);
+    this.setStatus(id, "uploading");
+  }
+
   /** The sender left, so its unfinished attachments (started or not) can't complete. */
   async failUploadsFrom(senderId: string): Promise<void> {
     const rows = this.db

@@ -165,6 +165,7 @@ export function ChatView({
   onOpenFile,
   onShareAgain,
   onWant,
+  onRetry,
   onStream,
   onCopied,
   onCopyChoice,
@@ -245,6 +246,8 @@ export function ChatView({
   onShareAgain: (message: Message) => void;
   /** Fetches a Wi-Fi Lounge file from its sender's LANDrop: now, or the moment they're back. */
   onWant: (message: Message) => void;
+  /** Your own files that didn't finish sending (one, or an album's): send them again. */
+  onRetry: (messages: Message[]) => void;
   /** Files streamed between paired devices: save copies of ones streamed here, or stop or start sharing your own. */
   onStream: (messages: Message[], what: "keep" | "stop" | "share") => Promise<void>;
   onCopied: (message: Message) => void;
@@ -495,7 +498,7 @@ export function ChatView({
   const handlers = useRef<RowActions>(undefined!);
   const loadOlder = useRef<() => void>(undefined);
   useLayoutEffect(() => {
-    handlers.current = { onOpenMedia, onOpenFolder, onOpenFile, onShareAgain, onWant, onStream, onCopied, onCopyChoice, onReply, onLongPress, onOpenSender, onToggle: (m) => selection?.onToggle(m), onOpenAlbum, onLongPressAlbum, onToggleMany: (ms) => selection?.onToggleMany(ms), showMessage, quoteOf: quoteLook.current };
+    handlers.current = { onOpenMedia, onOpenFolder, onOpenFile, onShareAgain, onWant, onRetry, onStream, onCopied, onCopyChoice, onReply, onLongPress, onOpenSender, onToggle: (m) => selection?.onToggle(m), onOpenAlbum, onLongPressAlbum, onToggleMany: (ms) => selection?.onToggleMany(ms), showMessage, quoteOf: quoteLook.current };
     loadOlder.current = () => {
       const top = messages[first];
       const el = top && document.getElementById(`message-${top.id}`);
@@ -510,6 +513,7 @@ export function ChatView({
     onOpenFile: (m) => handlers.current.onOpenFile(m),
     onShareAgain: (m) => handlers.current.onShareAgain(m),
     onWant: (m) => handlers.current.onWant(m),
+    onRetry: (ms) => handlers.current.onRetry(ms),
     onStream: (ms, what) => handlers.current.onStream(ms, what),
     onCopied: (m) => handlers.current.onCopied(m),
     onCopyChoice: (m) => handlers.current.onCopyChoice(m),
@@ -1597,6 +1601,7 @@ interface RowActions {
   onOpenFile: (message: Message) => void;
   onShareAgain: (message: Message) => void;
   onWant: (message: Message) => void;
+  onRetry: (messages: Message[]) => void;
   onStream: (messages: Message[], what: "keep" | "stop" | "share") => Promise<void>;
   /** Its words or picture were copied from the bubble: its sender may hear so. */
   onCopied: (message: Message) => void;
@@ -1682,6 +1687,7 @@ const MessageRow = memo(function MessageRow({
         onOpenFile={m.attachment && canOpenFile(m.attachment.name, m.attachment.mimeType, m.attachment.status === "ready" && !m.attachment.folder) ? () => actions.onOpenFile(m) : undefined}
         onShareAgain={own && m.attachment?.status === "offline" && !m.attachment.folder ? () => actions.onShareAgain(m) : undefined}
         onWant={m.attachment?.status === "remote" && !m.attachment.wanted ? () => actions.onWant(m) : undefined}
+        onRetry={() => actions.onRetry([m])}
         onStream={m.attachment?.streamed ? (what) => actions.onStream([m], what) : undefined}
         onCopied={() => actions.onCopied(m)}
         onCopyChoice={() => actions.onCopyChoice(m)}
@@ -1775,6 +1781,7 @@ const AlbumRow = memo(
           previewUrl=""
           album={{ tiles, onOpen: (id) => actions.onOpenAlbum(messages, id) }}
           onStream={messages.every((x) => x.attachment?.streamed) ? (what) => actions.onStream(messages, what) : undefined}
+          onRetry={() => actions.onRetry(messages)}
           onOpenMedia={() => actions.onOpenAlbum(messages, m.id)}
           onOpenFolder={() => {}}
           onReply={() => actions.onReply(m)}

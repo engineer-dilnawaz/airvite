@@ -1967,6 +1967,13 @@ export async function buildApp({
     return store.receive(request.params.id, device.id, request.raw, length === undefined ? undefined : Number(length));
   });
 
+  // Send again: your own file that didn't finish sending waits for its bytes once more, then uploads as before.
+  app.post<{ Params: MessageParams }>(routes.attachmentRetry(":id"), async (request, reply) => {
+    if (pairedChat?.owns(request.params.id)) windowSession(request).chat.retryUpload(request.params.id);
+    else store.retryUpload(request.params.id, authenticate(request).device.id);
+    return reply.code(204).send();
+  });
+
   app.put<{ Params: MessageParams }>(routes.streamData(":id"), async (request, reply) => {
     const { tab } = authenticate(request);
     await live.deliver(request.params.id, tab, request.raw, Number(request.headers["content-length"]));

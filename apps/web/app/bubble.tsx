@@ -117,6 +117,7 @@ export function Bubble({
   onOpenFile,
   onShareAgain,
   onWant,
+  onRetry,
   onStream,
   onCopied,
   onCopyChoice,
@@ -149,6 +150,8 @@ export function Bubble({
   onShareAgain?: () => void;
   /** A Wi-Fi Lounge file kept on its sender's LANDrop: fetch it here. */
   onWant?: () => void;
+  /** Your own file that didn't finish sending (or an album's): send it again. */
+  onRetry?: () => void;
   /**
    * A file streamed between paired devices (this one, or every file of an album): save a copy of one streamed here,
    * or stop sharing or share again your own. Settles when it's done.
@@ -680,9 +683,16 @@ export function Bubble({
         )} */}
       </div>
       {failed && (
-        <span role="img" aria-label="Didn't finish sending" title="Didn't finish sending" className="flex size-9 shrink-0 items-center justify-center">
+        <button
+          type="button"
+          aria-label="Didn't finish sending. Send again"
+          title="Didn't finish sending. Send again"
+          disabled={browse}
+          onClick={onRetry}
+          className="flex size-9 shrink-0 items-center justify-center rounded-full enabled:cursor-pointer enabled:active:opacity-60"
+        >
           <AlertDot />
-        </span>
+        </button>
       )}
       {!browse && !failed && <QuickActions
         text={message.text}

@@ -1085,6 +1085,13 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
       return shown(message, window);
     },
 
+    /** Send again: this laptop's own file that didn't finish sending waits for its bytes once more. */
+    retryUpload(id: string): void {
+      const message = contacts.message(id);
+      if (message?.senderId !== "self" || message.attachment?.status !== "failed") throw new HttpError(409, "That file can't be sent again");
+      updated({ ...message, attachment: { ...message.attachment, status: "uploading" } });
+    },
+
     async receiveUpload(id: string, body: Readable, contentLength: number | undefined): Promise<{ sha256: string }> {
       const message = contacts.message(id);
       if (message?.senderId !== "self" || message.attachment?.status !== "uploading") throw new HttpError(409, "That file isn't waiting for its bytes");
