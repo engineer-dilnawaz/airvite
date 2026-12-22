@@ -5,7 +5,7 @@ import { createPortal } from "react-dom";
 import { AttachSheet } from "./attach-sheet";
 import { MediaViewer, type MediaItem } from "./media-viewer";
 import { MAX_ATTACHMENT_BYTES } from "@landrop/protocol";
-import { extension, typeColour } from "./bubble";
+import { DocPage, extension, typeColour } from "./bubble";
 import { Img, isHeic } from "./heic";
 import { BackIcon, CloseIcon, RoundPickMark, PlayIcon, PlusIcon, SoundIcon, StreamIcon, TrashIcon, UploadIcon, formatBytes } from "./ui";
 
@@ -400,12 +400,19 @@ function PickedGrid({
                   {viewable(f) ? (
                     <Face file={f} />
                   ) : (
-                    <span className="flex size-full flex-col items-center bg-panel px-2 pb-2.5">
-                      <span className="relative min-h-0 w-full flex-1">
-                        <Face file={f} />
-                      </span>
-                      <span className="m3 w-full truncate text-center text-[12px] font-medium text-foreground">{f.name}</span>
-                      <span className="m3 w-full truncate text-center text-[11px] text-muted">{formatBytes(f.size)}</span>
+                    // Any other file: its page, large, on a wash of its type's colour, as on the phones. No name or size on
+                    // the tile; the button reads its name aloud.
+                    <span
+                      className="flex size-full items-center justify-center bg-panel"
+                      style={{ backgroundColor: `color-mix(in srgb, ${typeColour(extension(f.name).toUpperCase().slice(0, 4))[0]} var(--attach-tint), var(--panel))` }}
+                    >
+                      {f.type.startsWith("audio/") ? (
+                        <span className="flex size-[60px] items-center justify-center text-white sq-18" style={{ background: typeColour(extension(f.name).toUpperCase().slice(0, 4))[0] }}>
+                          <SoundIcon size={28} />
+                        </span>
+                      ) : (
+                        <DocPage name={f.name} className="h-[70px] w-14" />
+                      )}
                     </span>
                   )}
                   {/* ✕ and the select mark fade into each other. */}

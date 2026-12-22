@@ -1024,12 +1024,12 @@ export function typeColour(ext: string): [page: string, ink: string] {
 }
 
 /** A file's type as a page, as on the Android app: its colour, a folded corner, and its extension along the foot. */
-export function DocPage({ name, onOwnBubble = false }: { name: string; onOwnBubble?: boolean }) {
+export function DocPage({ name, onOwnBubble = false, className = "h-[50px] w-10" }: { name: string; onOwnBubble?: boolean; className?: string }) {
   const ext = extension(name).toUpperCase().slice(0, 4);
   // On your own solid bubble a type colour can match it and vanish, so the page goes white there, as on the phones.
   const [page, ink] = onOwnBubble ? ["#fff", "var(--bubble-out)"] : typeColour(ext);
   return (
-    <svg viewBox="0 0 40 50" className="h-[50px] w-10 shrink-0" aria-hidden>
+    <svg viewBox="0 0 40 50" className={`${className} shrink-0`} aria-hidden>
       <path d="M7 0H26.4L40 13.6V43Q40 50 33 50H7Q0 50 0 43V7Q0 0 7 0Z" fill={page} />
       <path d="M26.4 0V10.8Q26.4 13.6 29.2 13.6H40Z" fill="#000" opacity=".22" />
       <text x="20" y="44" textAnchor="middle" fontSize={ext.length > 3 ? 9 : 10} fontWeight="700" letterSpacing=".3" fill={ink}>

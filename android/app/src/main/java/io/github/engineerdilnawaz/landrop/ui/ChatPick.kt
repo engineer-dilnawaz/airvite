@@ -40,6 +40,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -394,17 +396,28 @@ fun PickedViewer(items: List<Picked>, at: Int, onDismiss: () -> Unit) {
 }
 
 /**
- * One picked item in the grid, a rounded square: a photo or video fills it, any other file shows its type in its colour
- * with its name and size under it. Its own ✕ removes it at once; while picking, a mark shows instead.
+ * One picked item in the grid, a rounded square: a photo or video fills it, any other file shows its type's page on a
+ * wash of its colour. Its own ✕ removes it at once; while picking, a mark shows instead.
  */
 @Composable
 private fun PickedTile(p: Picked, mark: Boolean?, onRemove: () -> Unit, onTap: () -> Unit, onLong: () -> Unit) {
     Box(Modifier.aspectRatio(1f).pickedFrame(16.dp).combinedClickable(onLongClick = onLong, onClick = onTap)) {
         if (p.picture) PickedFace(p, Modifier.matchParentSize())
-        else Column(Modifier.matchParentSize().background(colors.panel).padding(start = 8.dp, end = 8.dp, bottom = 10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            PickedFace(p, Modifier.weight(1f).fillMaxWidth())
-            Text(p.name, fontSize = 12.sp, fontWeight = FontWeight.Medium, color = colors.foreground, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(bytes(p.size), fontSize = 11.sp, color = colors.muted, maxLines = 1)
+        else {
+            // Any other file: its page, large, on a wash of its type's colour. No name or size on the tile; the name is
+            // read aloud, and shows when it's opened.
+            val ext = p.name.substringAfterLast('.', "").uppercase().take(4).ifEmpty { "FILE" }
+            val tint = extColour(ext)
+            Box(
+                Modifier.matchParentSize().background(colors.panel).background(tint.copy(alpha = if (colors.dark) 0.18f else 0.12f))
+                    .semantics { contentDescription = p.name },
+                contentAlignment = Alignment.Center,
+            ) {
+                if (p.audio) Box(Modifier.size(60.dp).clip(Squircle(18.dp)).background(tint), contentAlignment = Alignment.Center) {
+                    Icon(Ico.Sound, null, Modifier.size(28.dp), tint = Color.White)
+                }
+                else DocPage(tint, Color.White, ext, 56.dp)
+            }
         }
         // ✕ and the select mark fade into each other.
         androidx.compose.animation.Crossfade(mark != null, Modifier.align(Alignment.TopEnd).padding(6.dp), animationSpec = tween(180), label = "tile mark") { selecting ->
