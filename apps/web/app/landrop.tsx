@@ -2763,6 +2763,7 @@ function LanDropPage() {
                 chooseFiles,
                 cancelReply: () => setReplyTo(undefined),
                 send: (extra) => void send(extra),
+                wave: () => void send([], { text: "👋" }),
                 notice: (notice) => dispatch({ type: "notice", notice }),
                 offer: copyOffer,
               }}

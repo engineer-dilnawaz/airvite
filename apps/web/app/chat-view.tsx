@@ -216,6 +216,8 @@ export function ChatView({
     cancelReply: () => void;
     /** Sends what's typed and picked, plus `extra` files (a voice message). */
     send: (extra?: File[]) => void;
+    /** Sends a 👋 on its own, leaving the box be: Say hi in an empty chat. */
+    wave: () => void;
     notice: (text: string) => void;
     /** Something just copied in another app, to send in a tap (the laptop app's window only). */
     offer?: CopyOffer;
@@ -398,6 +400,8 @@ export function ChatView({
   const [bottom, setBottom] = useState({ chatId: chat.id, at: true, seenUpTo: Infinity });
   const atBottom = bottom.chatId !== chat.id || bottom.at;
   const nowPlaying = useNowPlaying();
+  /** An empty chat you can write in: it offers a wave. */
+  const canWave = messages.length === 0 && !(wifi && !wifi.current) && !chat.left && !chat.paired?.unpaired;
   const newBelow = atBottom ? 0 : messages.filter((m) => m.createdAt > bottom.seenUpTo && m.senderId !== selfId).length;
   const latest = useRef({ chatId: chat.id, newestAt: Infinity });
   /** The day of the topmost message, floating at the top while scrolling and a moment after. */
@@ -922,9 +926,16 @@ export function ChatView({
                 <PairMarks key={pairMarks.after[pairMarks.after.length - 1]!.key} marks={pairMarks.after} />
               </div>
             )}
+            {/* Nothing said yet: under the notes when there are some, else in the middle (below), as on the phones. */}
+            {canWave && pairMarks.after.length > 0 && <SayHi chat={chat} onWave={composer.wave} className="py-6" />}
             <div ref={bottomRef} />
           </div>
         </main>
+        {canWave && !pairMarks.after.length && (
+          <div className="pointer-events-none absolute inset-0 flex items-center justify-center py-6">
+            <SayHi chat={chat} onWave={composer.wave} />
+          </div>
+        )}
         {/* While scrolling, the day of the topmost message floats at the top, then fades once you stop, as on the phones. */}
         <div
           aria-hidden
@@ -1526,6 +1537,25 @@ function TypingBubble() {
         <span key={i} className={`typing-lift-${i} mx-[2.5px] block size-[7px] rounded-full bg-accent`} />
       ))}
     </span>
+  );
+}
+
+/** Nothing said yet, as on the phones: a wave, "No messages yet", and a button that says hi (not to yourself). */
+function SayHi({ chat, onWave, className = "" }: { chat: OpenChat; onWave: () => void; className?: string }) {
+  const mine = chat.kind === "mine";
+  return (
+    <div className={`m3 flex flex-col items-center ${className}`}>
+      <span className="text-[48px]">👋</span>
+      <span className="mt-3 text-[16px] font-semibold text-foreground">No messages yet</span>
+      <span className="mt-1 line-clamp-2 px-10 text-center text-[14px] text-muted">
+        {chat.kind === "everyone" ? "Say hi to everyone on this Wi-Fi" : mine ? "Keep notes, links and files for yourself. They stay on this computer." : `Say hi to ${chat.title}`}
+      </span>
+      {!mine && (
+        <button onClick={onWave} className="pill pointer-events-auto mt-4 bg-chip-on px-5 py-2.5 text-[14px] font-semibold text-chip-on-ink">
+          Say hi 👋
+        </button>
+      )}
+    </div>
   );
 }
 
