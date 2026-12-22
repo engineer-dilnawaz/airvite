@@ -1,6 +1,6 @@
 "use client";
 
-import { useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { GROUP_CHAT_ID, isAvailable, previewKind, type Attachment, type Message } from "@landrop/protocol";
 import type { Progress } from "./landrop";
 // Live files used to twinkle; kept for a special case later.
@@ -48,8 +48,12 @@ const BADGE = "pointer-events-none absolute rounded-full bg-black/50 px-1.5 py-p
 /** A message's words, with links, and in a group or the Lounge @names to tap, unless the press was a long press or swipe. */
 function MessageWords({ text, own, biggerEmoji, allow }: { text: string; own: boolean; biggerEmoji: boolean; allow: () => boolean }) {
   const mentions = useContext(Mentions);
-  return linkify(text, own, biggerEmoji, mentions && { ...mentions, onTap: (who) => allow() && mentions.onTap(who) });
+  const query = useContext(SearchWords);
+  return linkify(text, own, biggerEmoji, mentions && { ...mentions, onTap: (who) => allow() && mentions.onTap(who) }, query);
 }
+
+/** What's typed in the chat's search box while searching: marked in every message that says it. */
+export const SearchWords = createContext("");
 
 /** A file card's icon and name: a button that opens the file when LANDrop can show it. */
 function FileCardBody({ open, children }: { open?: () => void; children: ReactNode }) {

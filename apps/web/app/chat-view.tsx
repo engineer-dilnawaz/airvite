@@ -3,7 +3,7 @@
 import { parseJson } from "./json-viewer";
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { MAX_ATTACHMENT_BYTES, MAX_TEXT_LENGTH, isAvailable, isPhoneGroupChat, previewKind, type Message, type PairEvent } from "@landrop/protocol";
-import { Bubble, LONG_PRESS_MS, TIME_GAP_MS } from "./bubble";
+import { Bubble, LONG_PRESS_MS, SearchWords, TIME_GAP_MS } from "./bubble";
 import type { AlbumTileData } from "./album";
 import { groupAlbums, tileKind } from "./albums";
 import { ChatAvatar, type ChatKind } from "./chat-list";
@@ -538,12 +538,9 @@ export function ChatView({
     return { before, after: marks(events.slice(next)) };
   }, [chat.paired?.events, chat.title, messages]);
 
-  // Each match shown is brought to the middle of the chat.
+  // Each match shown is brought into view and flashes, as any message gone to.
   useEffect(() => {
-    if (!currentMatch) return;
-    const el = document.getElementById(`message-${currentMatch}`);
-    if (el) el.scrollIntoView({ block: "center", behavior: "smooth" });
-    else rowActions.showMessage(currentMatch);
+    if (currentMatch) rowActions.showMessage(currentMatch);
   }, [currentMatch, rowActions]);
 
   // Near the top of what's drawn, the next older page is added above.
@@ -588,25 +585,34 @@ export function ChatView({
     }
     // Stay on it: photos loading below mustn't pull the chat back down to the newest message.
     atBottomRef.current = false;
-    el.scrollIntoView({ block: "center", behavior: smooth ? "smooth" : "instant" });
-    el.animate([{ opacity: 0.35 }, { opacity: 1 }], { duration: 700, delay: 250 });
+    const row = el.closest<HTMLElement>("[data-row]") ?? el;
+    const scroller = scrollerRef.current!;
+    // As on the phones, it glides into place a third of the way down. From off screen it first lands most of a screen
+    // short of there, on the side you're coming from, so the glide is always short, eased, and in the right direction.
+    const height = scroller.clientHeight;
+    const target = scroller.scrollTop + row.getBoundingClientRect().top - scroller.getBoundingClientRect().top - height / 3;
+    const box = row.getBoundingClientRect();
+    const view = scroller.getBoundingClientRect();
+    if (smooth && (box.bottom < view.top || box.top > view.bottom)) scroller.scrollTop = target + (target < scroller.scrollTop ? height * 0.6 : -height * 0.6);
+    const done = () => {
+      // Then it flashes and fades: the accent at 18% across its row, gone over 1.4 s.
+      row.animate([{ backgroundColor: "color-mix(in srgb, var(--accent) 18%, transparent)" }, { backgroundColor: "transparent" }], { duration: 1400, easing: "cubic-bezier(0.4, 0, 0.2, 1)" });
+    };
+    if (!smooth) {
+      scroller.scrollTop = target;
+      done();
+    } else glide(scroller, target, done);
     return true;
   }
 
   // Others' edits not yet looked at, oldest first: the pill takes you to each in turn, and the one it took you to
-  // is highlighted for a moment, then fades.
+  // flashes and fades.
   const [seenEdits, markEditSeen] = useSeenEdits();
   const unseenEdits = messages.filter((m) => m.editedAt && !m.deleted && m.senderId !== selfId && seenEdits[m.id] !== m.editedAt);
-  // Kept with its chat, so opening another chat (or this one again) starts with nothing lit.
-  const [editFocusIn, setEditFocus] = useState<{ chatId: string; id: string }>();
-  const editFocus = editFocusIn?.chatId === chat.id ? editFocusIn.id : undefined;
   function nextEdit() {
     const m = unseenEdits[0];
     if (!m?.editedAt) return;
     markEditSeen(m.id, m.editedAt);
-    const focus = { chatId: chat.id, id: m.id };
-    setEditFocus(focus);
-    setTimeout(() => setEditFocus((f) => (f === focus ? undefined : f)), EDIT_LIT_MS);
     showMessage(m.id);
   }
 
@@ -636,6 +642,7 @@ export function ChatView({
 
   return (
     <Mentions.Provider value={mentions}>
+    <SearchWords.Provider value={search?.query ?? ""}>
     <div className="flex min-h-0 flex-1 flex-col" onPaste={attachPasted}>
       {longPaste !== undefined && (
         <LongPasteSheet
@@ -865,7 +872,6 @@ export function ChatView({
                     selecting={!!selection}
                     // Ticked when any of it is picked, so picking only its photos still shows.
                     selected={all.some((id) => selection?.ids.has(id))}
-                    highlighted={(!!currentMatch && all.includes(currentMatch)) || (!!editFocus && all.includes(editFocus))}
                     nameOf={nameOf}
                     progress={item.messages.map((x) => progress[x.id])}
                     pinned={!!pinned && all.includes(pinned.id)}
@@ -900,7 +906,6 @@ export function ChatView({
                   groupLike={chat.kind !== "private"}
                   selecting={!!selection}
                   selected={all.some((id) => selection?.ids.has(id))}
-                  highlighted={(!!currentMatch && all.includes(currentMatch)) || (!!editFocus && all.includes(editFocus))}
                   nameOf={nameOf}
                   progress={progress[m.id]}
                   pinned={!!pinned && all.includes(pinned.id)}
@@ -1102,6 +1107,7 @@ export function ChatView({
         </div>
       </div>
     </div>
+    </SearchWords.Provider>
     </Mentions.Provider>
   );
 }
@@ -1325,6 +1331,37 @@ function Marquee({ className, children }: { className: string; children: string 
       </span>
     </span>
   );
+}
+
+/** Scrolls to `to` over 560ms on Compose's FastOutSlowIn curve, as the phones' animateScrollBy(tween(560)), then `done`. */
+function glide(scroller: HTMLElement, to: number, done: () => void) {
+  const from = scroller.scrollTop;
+  const end = Math.max(0, Math.min(to, scroller.scrollHeight - scroller.clientHeight));
+  if (Math.abs(end - from) < 1 || matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    scroller.scrollTop = end;
+    return done();
+  }
+  const start = performance.now();
+  const step = (now: number) => {
+    const t = Math.min(1, (now - start) / 560);
+    scroller.scrollTop = from + (end - from) * fastOutSlowIn(t);
+    if (t < 1) requestAnimationFrame(step);
+    else done();
+  };
+  requestAnimationFrame(step);
+}
+
+/** cubic-bezier(0.4, 0, 0.2, 1) at time t: solves for the curve's x by Newton's method, then reads its y. */
+function fastOutSlowIn(t: number) {
+  const bez = (a: number, b: number, u: number) => 3 * a * u * (1 - u) ** 2 + 3 * b * u * u * (1 - u) + u ** 3;
+  let u = t;
+  for (let i = 0; i < 8; i++) {
+    const dx = 3 * 0.4 * (1 - u) ** 2 + 6 * (0.2 - 0.4) * u * (1 - u) + 3 * (1 - 0.2) * u * u;
+    if (Math.abs(dx) < 1e-6) break;
+    u -= (bez(0.4, 0.2, u) - t) / dx;
+    u = Math.max(0, Math.min(1, u));
+  }
+  return bez(0, 1, u);
 }
 
 /** Shows and hides what's in it as the phones' AnimatedVisibility does, kept on screen while it goes. */
@@ -1554,8 +1591,6 @@ function ClosedFooter({
 
 /** How many messages are drawn at first, and how many more each time the user scrolls near the top. */
 const PAGE = 60;
-/** How long an edit the "edited" pill took you to stays highlighted before it fades. */
-const EDIT_LIT_MS = 1500;
 
 interface RowActions {
   onOpenMedia: (message: Message) => void;
@@ -1594,7 +1629,6 @@ const MessageRow = memo(function MessageRow({
   groupLike,
   selecting,
   selected,
-  highlighted,
   nameOf,
   progress,
   pinned,
@@ -1627,7 +1661,6 @@ const MessageRow = memo(function MessageRow({
       recent={recent}
       selecting={selecting}
       selected={selected}
-      highlighted={highlighted}
       // A deleted message can't be picked: there's nothing left to copy, forward or delete.
       onToggle={() => !m.deleted && !m.removed && (caption ? actions.onToggleMany([m, caption]) : actions.onToggle(m))}
       onHold={() => !m.deleted && !m.removed && (caption ? actions.onLongPressAlbum([m, caption]) : actions.onLongPress(m))}
@@ -1686,7 +1719,6 @@ const AlbumRow = memo(
     groupLike,
     selecting,
     selected,
-    highlighted,
     nameOf,
     progress,
     pinned,
@@ -1728,8 +1760,7 @@ const AlbumRow = memo(
         recent={recent}
         selecting={selecting}
         selected={selected}
-        highlighted={highlighted}
-        onToggle={() => actions.onToggleMany(picks)}
+          onToggle={() => actions.onToggleMany(picks)}
         onHold={() => actions.onLongPressAlbum(picks)}
         label={`Select ${messages.length} photos and videos from ${senderName}`}
       >
@@ -1781,8 +1812,6 @@ interface RowLook {
   groupLike: boolean;
   selecting: boolean;
   selected: boolean;
-  /** The current search match. */
-  highlighted: boolean;
   nameOf: (id: string | undefined, fallback: string) => string;
   actions: RowActions;
 }
@@ -1879,7 +1908,6 @@ export function RowShell({
   recent,
   selecting,
   selected,
-  highlighted,
   onToggle,
   onHold,
   label,
@@ -1895,7 +1923,6 @@ export function RowShell({
   recent: boolean;
   selecting: boolean;
   selected: boolean;
-  highlighted: boolean;
   onToggle: () => void;
   /** Press and hold the empty space beside the bubble: picks it, like holding the bubble. */
   onHold: () => void;
@@ -1934,10 +1961,11 @@ export function RowShell({
       {marks && <PairMarks key={marks[marks.length - 1]!.key} marks={marks} />}
       {newDay && <DayChip at={at} />}
       {/* As the phones' rows: 2 above and below inside the row (so a picked one is lit evenly), and 8 more before a new
-          run; lit across the whole width when picked, or briefly when found or gone to. */}
+          run; lit across the whole width when picked (a found or gone-to one flashes, see showMessage). */}
       <div
         {...hold}
-        className={`relative -mx-2.5 px-2.5 py-0.5 transition-colors duration-700 ${startsRun ? "mt-2" : ""} ${selecting ? "cursor-pointer [&_.quick-actions]:invisible" : ""} ${selected ? "bg-accent/15" : highlighted ? "bg-accent/18" : ""}`}
+        data-row
+        className={`relative -mx-2.5 px-2.5 py-0.5 ${startsRun ? "mt-2" : ""} ${selecting ? "cursor-pointer [&_.quick-actions]:invisible" : ""} ${selected ? "bg-accent/15" : ""}`}
       >
         {selecting && (
           <>

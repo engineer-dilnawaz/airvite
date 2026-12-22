@@ -195,7 +195,6 @@ export function TrashView({
                     recent={false}
                     selecting={picking}
                     selected={all.some((id) => picked.has(id))}
-                    highlighted={false}
                     onToggle={() => toggle(all)}
                     onHold={() => toggle(all)}
                     label={`Select ${item.messages.length} photos and videos from ${senderName}`}
@@ -238,7 +237,6 @@ export function TrashView({
                   recent={false}
                   selecting={picking}
                   selected={all.some((id) => picked.has(id))}
-                  highlighted={false}
                   onToggle={() => toggle(all)}
                   onHold={() => toggle(all)}
                   label={`Select message from ${nameOf(m.senderId, m.senderName)}`}

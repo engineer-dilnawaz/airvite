@@ -643,8 +643,27 @@ const EMOJI_RUN = /((?:\p{Extended_Pictographic}|\p{Regional_Indicator})(?:\p{Ex
  * Turns links into links, and sets emoji a little bigger than the text around them, like WhatsApp. In a group or the
  * Lounge, a known name after "@" is bold in the mention colour and opens that person; a mention of you sits on a soft wash.
  */
-export function linkify(text: string, own: boolean, biggerEmoji = true, mentions?: MentionsHere) {
-  const plain = (part: string, key: string) =>
+export function linkify(text: string, own: boolean, biggerEmoji = true, mentions?: MentionsHere, query = "") {
+  // What's searched for, marked wherever it's said (not in links or @names), as the phones: a soft wash behind it.
+  const plain = (part: string, key: string): ReactNode => {
+    if (!query.trim()) return emoji(part, key);
+    const out: ReactNode[] = [];
+    const lower = part.toLowerCase();
+    const q = query.toLowerCase();
+    let at = 0;
+    for (let i = lower.indexOf(q); i >= 0; i = lower.indexOf(q, at)) {
+      out.push(emoji(part.slice(at, i), `${key}-q${at}`));
+      out.push(
+        <span key={`${key}-f${i}`} className={own ? "bg-white/35" : "bg-accent/30"}>
+          {emoji(part.slice(i, i + q.length), `${key}-f${i}`)}
+        </span>,
+      );
+      at = i + q.length;
+    }
+    out.push(emoji(part.slice(at), `${key}-q${at}`));
+    return out;
+  };
+  const emoji = (part: string, key: string) =>
     biggerEmoji
       ? part.split(EMOJI_RUN).map((piece, j) =>
           j % 2 === 1 ? (
