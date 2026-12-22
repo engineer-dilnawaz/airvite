@@ -40,12 +40,12 @@ interface NotificationSettings {
 
 /** The per-kind switches under "Notify me about", in the order they show. */
 const NOTIFY_ABOUT: { key: keyof NotifyAbout; label: string; hint: string }[] = [
-  { key: "messages", label: "Messages", hint: "New messages in your chats and groups" },
-  { key: "mentions", label: "Mentions and replies", hint: "When someone @mentions you or replies to you, even with Messages off" },
-  { key: "lounge", label: "Wi-Fi Lounge", hint: "New messages in the Lounge" },
-  { key: "clipboard", label: "Clipboard", hint: "Someone copies or stops sharing your shared clip" },
-  { key: "pairing", label: "Pairing and history", hint: "Requests to pair or for your chat history, and their answers" },
-  { key: "groups", label: "Groups", hint: "You're added to a group" },
+  { key: "messages", label: "Messages", hint: "Your chats and groups" },
+  { key: "mentions", label: "Mentions and replies", hint: "Even when Messages is off" },
+  { key: "lounge", label: "Wi-Fi Lounge", hint: "Everyone on this Wi-Fi" },
+  { key: "clipboard", label: "Clipboard", hint: "Your shared clip is copied or unshared" },
+  { key: "pairing", label: "Pairing and history", hint: "Requests and their answers" },
+  { key: "groups", label: "Groups", hint: "You're added to one" },
 ];
 
 // Both choices are classes on <html>, applied before first paint by the script in layout.tsx,

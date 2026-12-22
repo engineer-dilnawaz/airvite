@@ -152,7 +152,7 @@ fun ClipboardSettingsPage(node: io.github.engineerdilnawaz.landrop.core.Node) {
 
 /** A titled section of a settings page, its rows on one rounded panel. */
 @Composable
-private fun PageSection(title: String, hint: String? = null, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+internal fun PageSection(title: String, hint: String? = null, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
     Column(modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp)) {
         Text(title.uppercase(), Modifier.padding(start = 8.dp, bottom = 4.dp), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.8.sp, color = colors.muted)
         if (hint != null) Text(hint, Modifier.padding(start = 8.dp, end = 8.dp, bottom = 8.dp), fontSize = 13.sp, lineHeight = 18.sp, color = colors.muted)
