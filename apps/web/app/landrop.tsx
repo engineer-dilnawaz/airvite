@@ -123,7 +123,7 @@ import {
   formatTime,
   textAsFile,
 } from "./ui";
-import { freshStart } from "./fresh-start";
+import { TOAST_AFTER_RELOAD_KEY, freshStart } from "./fresh-start";
 
 // Once for AirVite, before anything reads what this browser kept: chats' drafts and state go, settings stay.
 if (typeof window !== "undefined") freshStart();
@@ -739,6 +739,17 @@ function LanDropPage() {
     const timer = setTimeout(() => dispatch({ type: "notice" }), toastMs(notice));
     return () => clearTimeout(timer);
   }, [state.notice, state.noticeAt, state.noticeDone]);
+  // Said once after the window reloaded on purpose (Settings → Storage → Clear all content now).
+  useEffect(() => {
+    try {
+      const notice = sessionStorage.getItem(TOAST_AFTER_RELOAD_KEY);
+      if (!notice) return;
+      sessionStorage.removeItem(TOAST_AFTER_RELOAD_KEY);
+      dispatch({ type: "notice", notice, done: true });
+    } catch {
+      // Storage blocked: nothing was left to say.
+    }
+  }, []);
   /** The VPN bar was put away for this VPN; a new one brings it back. */
   const [vpnSeen, setVpnSeen] = useState(false);
   const onVpn = state.vpn;

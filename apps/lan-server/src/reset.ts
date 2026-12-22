@@ -71,6 +71,17 @@ async function emptyTables(file: string, tables: string[]): Promise<void> {
 export async function freshStart(dataDir: string, extraPaths: string[] = []): Promise<boolean> {
   const marker = Number(await readFile(join(dataDir, GENERATION_MARKER), "utf8").catch(() => "0")) || 0;
   if (marker >= DATA_GENERATION) return false;
+  await wipeContent(dataDir, extraPaths);
+  await writeFile(join(dataDir, GENERATION_MARKER), String(DATA_GENERATION));
+  return true;
+}
+
+/**
+ * Deletes every chat and file in `dataDir` and the paths in `extraPaths`, keeping settings, names, photos and paired
+ * devices: the fresh start's wipe, and Settings → Storage → Clear all content now. Nothing may have the folder's
+ * databases open meanwhile (startHost closes them first).
+ */
+export async function wipeContent(dataDir: string, extraPaths: string[] = []): Promise<void> {
   const networks = await readdir(join(dataDir, "networks"), { withFileTypes: true }).catch(() => []);
   for (const network of networks.filter((n) => n.isDirectory())) {
     const folder = join(dataDir, "networks", network.name);
@@ -79,6 +90,42 @@ export async function freshStart(dataDir: string, extraPaths: string[] = []): Pr
   }
   await emptyTables(join(dataDir, "contacts.db"), CONTACT_TABLES);
   await Promise.all([...CONTACT_DIRS.map((dir) => join(dataDir, dir)), ...extraPaths].map((path) => rm(path, { recursive: true, force: true })));
-  await writeFile(join(dataDir, GENERATION_MARKER), String(DATA_GENERATION));
-  return true;
+}
+
+/** The Wi-Fi Lounge's chat id in each network's history. */
+const LOUNGE_CHAT_ID = "group";
+
+/**
+ * Settings → Storage → Clear Wi-Fi Lounge now, for the Wi-Fis this computer isn't on (the one it's on is cleared by
+ * its open history): each one's Lounge messages, what's tied to them, and their files. A history that can't be read
+ * is left as it is, never deleted: it holds that Wi-Fi's chats too.
+ */
+export async function clearPastLounges(dataDir: string, currentId: string): Promise<void> {
+  const networks = await readdir(join(dataDir, "networks"), { withFileTypes: true }).catch(() => []);
+  for (const network of networks.filter((n) => n.isDirectory() && n.name !== currentId)) {
+    const folder = join(dataDir, "networks", network.name);
+    const file = join(folder, "landrop.db");
+    if (!existsSync(file)) continue;
+    let ids: string[] = [];
+    try {
+      const db = new DatabaseSync(file);
+      try {
+        const have = new Set((db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as { name: string }[]).map((t) => t.name));
+        if (!have.has("messages")) continue;
+        ids = (db.prepare("SELECT id FROM messages WHERE chat_id = ?").all(LOUNGE_CHAT_ID) as { id: string }[]).map((r) => r.id);
+        db.exec("BEGIN");
+        for (const table of ["message_hides", "lounge_seen", "lounge_seen_told", "message_copies"])
+          if (have.has(table)) db.prepare(`DELETE FROM ${table} WHERE message_id IN (SELECT id FROM messages WHERE chat_id = ?)`).run(LOUNGE_CHAT_ID);
+        db.prepare("DELETE FROM messages WHERE chat_id = ?").run(LOUNGE_CHAT_ID);
+        db.exec("COMMIT");
+        db.exec("VACUUM");
+      } finally {
+        db.close();
+      }
+    } catch (err) {
+      console.error(`AirVite couldn't clear the Wi-Fi Lounge kept for ${network.name}:`, err);
+      continue;
+    }
+    for (const id of ids) await Promise.all([id, `${id}.part`].map((name) => rm(join(folder, "files", name), { force: true })));
+  }
 }

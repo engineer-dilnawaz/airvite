@@ -460,6 +460,16 @@ async function start() {
   ipcMain.handle("storage:clear-cache", async (event) => {
     if (fromChat(event)) await session.defaultSession.clearCache();
   });
+  // Settings → Storage → Clear Wi-Fi Lounge now / Clear all content now: the chat window only, never a guest's browser.
+  ipcMain.handle("storage:clear-lounge", async (event) => {
+    if (fromChat(event)) await server.clearLounge();
+  });
+  ipcMain.handle("storage:clear-content", async (event) => {
+    if (!fromChat(event)) return;
+    // The clipboard history in memory too, not only its files; then the host's chats, files and Lounge (see clearContent).
+    copied.clear();
+    await server.clearContent();
+  });
   ipcMain.handle("guest:leave", (event) => {
     if (event.sender === guest?.bar.webContents) closeGuest();
   });

@@ -66,6 +66,10 @@ contextBridge.exposeInMainWorld("landrop", {
   storage: {
     get: (): Promise<{ clipboard: number; cache: number } | undefined> => ipcRenderer.invoke("storage:get"),
     clearCache: (): Promise<void> => ipcRenderer.invoke("storage:clear-cache"),
+    /** This computer's copy of the Wi-Fi Lounge, on every Wi-Fi, goes. */
+    clearLounge: (): Promise<void> => ipcRenderer.invoke("storage:clear-lounge"),
+    /** Every chat, message, file, the Lounge, notifications and clipboard history go; settings and paired devices stay. The window reloads after. */
+    clearContent: (): Promise<void> => ipcRenderer.invoke("storage:clear-content"),
   },
   /** Developer mode: the log, crashes written down as issues, and issues sent to LANDrop's repo. The chat window only. */
   dev: {

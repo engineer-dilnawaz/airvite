@@ -17,10 +17,22 @@ const DRAFT_FILES_DB = "landrop.drafts";
 export function freshStart(): void {
   try {
     if (Number(localStorage.getItem(GENERATION_KEY)) >= DATA_GENERATION) return;
-    for (const key of CONTENT_KEYS) localStorage.removeItem(key);
-    if (typeof indexedDB !== "undefined") indexedDB.deleteDatabase(DRAFT_FILES_DB);
+    clearBrowserContent();
     localStorage.setItem(GENERATION_KEY, String(DATA_GENERATION));
   } catch {
     // Storage off or blocked: nothing was kept to delete.
   }
 }
+
+/** What this browser kept of chats (CONTENT_KEYS and the drafts' files): the fresh start's, and Clear all content now's. */
+export function clearBrowserContent(): void {
+  try {
+    for (const key of CONTENT_KEYS) localStorage.removeItem(key);
+    if (typeof indexedDB !== "undefined") indexedDB.deleteDatabase(DRAFT_FILES_DB);
+  } catch {
+    // Storage off or blocked: nothing was kept to delete.
+  }
+}
+
+/** A toast to show once the window has loaded again (after Clear all content now reloads it). */
+export const TOAST_AFTER_RELOAD_KEY = "landrop.toastAfterReload";

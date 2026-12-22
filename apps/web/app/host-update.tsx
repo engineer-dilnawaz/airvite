@@ -155,6 +155,8 @@ declare global {
       storage?: {
         get(): Promise<{ clipboard: number; cache: number } | undefined>;
         clearCache(): Promise<void>;
+        clearLounge?(): Promise<void>;
+        clearContent?(): Promise<void>;
       };
     };
   }

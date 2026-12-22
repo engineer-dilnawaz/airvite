@@ -6,7 +6,7 @@ import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it } from "vitest";
 import { ChatStore } from "../src/chat.js";
 import { ContactsStore } from "../src/contacts.js";
-import { DATA_GENERATION, freshStart } from "../src/reset.js";
+import { DATA_GENERATION, clearPastLounges, freshStart } from "../src/reset.js";
 
 // AirVite starts fresh once: every chat, file, the Wi-Fi Lounge and clipboard history go, with no migration, while the
 // person's settings, name, photo and paired devices stay, so they don't have to set up or pair again.
@@ -112,5 +112,84 @@ describe("fresh start for AirVite", () => {
     fillEveryTable(join(network, "landrop.db"));
     expect(await freshStart(dir)).toBe(true);
     expect(counts(join(network, "landrop.db")).messages).toBe(0);
+  });
+});
+
+// Settings → Storage's clear-all must work with AirVite running: the same wipe as the fresh start, with the server
+// still answering afterwards, so nobody has to quit and reopen it, and nothing that identifies or pairs them lost.
+describe("clearing all content while running", () => {
+  it("deletes every chat, file and the Lounge, keeps settings and paired devices, and comes back up", async () => {
+    const { startHost } = await import("../src/host.js");
+    const { fakeDiscovery } = await import("../src/discovery.js");
+    const { createServer } = await import("node:http");
+    const { dir, network, clipboard, pictures, settings } = await install();
+    // Already started once on this version: nothing is wiped at start.
+    await writeFile(join(dir, "data-version"), "2");
+    await writeFile(join(dir, "data-generation"), String(DATA_GENERATION));
+    // The running app reads JSON columns: "x" stands in for content everywhere else, but here it must parse.
+    for (const file of [join(network, "landrop.db"), join(dir, "contacts.db")]) {
+      const db = new DatabaseSync(file);
+      for (const table of tablesOf(db))
+        if ((db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[]).some((c) => c.name === "json")) db.exec(`UPDATE ${table} SET json = '{}'`);
+      db.close();
+    }
+    const chatsBefore = counts(join(network, "landrop.db"));
+    const contactsBefore = counts(join(dir, "contacts.db"));
+    const port = await new Promise<number>((resolve) => {
+      const probe = createServer().listen(0, "127.0.0.1", () => {
+        const { port } = probe.address() as { port: number };
+        probe.close(() => resolve(port));
+      });
+    });
+    const host = await startHost({ dataDir: dir, port, readNetwork: async () => ({ gateway: "home" }), discovery: fakeDiscovery(fakeDiscovery.bus()) });
+    try {
+      expect(counts(join(network, "landrop.db")).messages).toBe(1);
+      await host.clearContent([clipboard, pictures]);
+      const chats = counts(join(network, "landrop.db"));
+      for (const table of NETWORK_CONTENT) expect(chats[table], table).toBe(0);
+      // Who signs in here stays (devices away long enough are forgotten by the running app on their own, so not counted).
+      for (const kept of ["device_keys", "passkeys"]) expect(chats[kept], kept).toBe(chatsBefore[kept]);
+      const contacts = counts(join(dir, "contacts.db"));
+      for (const table of CONTACT_CONTENT) expect(contacts[table], table).toBe(0);
+      for (const kept of ["identity", "paired", "settings"]) expect(contacts[kept], kept).toBe(contactsBefore[kept]);
+      // The stores make their folders again on opening, empty.
+      expect(existsSync(join(network, "files", "photo.jpg"))).toBe(false);
+      expect(existsSync(join(dir, "contacts", "files", "f1"))).toBe(false);
+      expect(existsSync(clipboard)).toBe(false);
+      expect(existsSync(pictures)).toBe(false);
+      expect(existsSync(join(network, "avatars", "me"))).toBe(true);
+      expect(existsSync(join(dir, "contacts", "photos", "p1"))).toBe(true);
+      expect(existsSync(settings)).toBe(true);
+      // Up again on the same port, for the window that reloads.
+      expect((await fetch(`http://127.0.0.1:${port}${(await import("@landrop/protocol")).routes.health}`)).ok).toBe(true);
+    } finally {
+      await host.close();
+    }
+  });
+});
+
+// Clearing the Lounge is this computer's copy on every Wi-Fi it has been on, never another Wi-Fi's own chats.
+describe("clearing the Wi-Fi Lounge on other Wi-Fis", () => {
+  it("deletes their Lounge messages and files, and keeps their other chats", async () => {
+    const { dir, network } = await install();
+    const db = new DatabaseSync(join(network, "landrop.db"));
+    db.prepare("UPDATE messages SET id = 'lounge1', chat_id = 'group'").run();
+    db.exec("CREATE TEMP TABLE other AS SELECT * FROM messages; UPDATE other SET id = 'chat1', chat_id = 'dm:a'; INSERT INTO messages SELECT * FROM other;");
+    db.close();
+    await writeFile(join(network, "files", "lounge1"), "x");
+    await writeFile(join(network, "files", "chat1"), "x");
+    await clearPastLounges(dir, "elsewhere");
+    const left = new DatabaseSync(join(network, "landrop.db"));
+    expect((left.prepare("SELECT id FROM messages").all() as { id: string }[]).map((r) => r.id)).toEqual(["chat1"]);
+    left.close();
+    expect(existsSync(join(network, "files", "lounge1"))).toBe(false);
+    expect(existsSync(join(network, "files", "chat1"))).toBe(true);
+    // The Wi-Fi it's on now is left to its open history.
+    const { dir: dir2, network: here } = await install();
+    const db2 = new DatabaseSync(join(here, "landrop.db"));
+    db2.prepare("UPDATE messages SET chat_id = 'group'").run();
+    db2.close();
+    await clearPastLounges(dir2, "home");
+    expect(counts(join(here, "landrop.db")).messages).toBe(1);
   });
 });

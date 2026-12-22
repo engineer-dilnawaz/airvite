@@ -14,6 +14,7 @@ import {
   type StorageReport,
 } from "@landrop/protocol";
 import { RadioSetting } from "./settings";
+import { TOAST_AFTER_RELOAD_KEY, clearBrowserContent } from "./fresh-start";
 import { BackIcon, FILLED_BUTTON, ICON_BUTTON, Sheet, Spinner, TEXT_BUTTON, formatBytes } from "./ui";
 
 type Api = <T>(path: string, method: string, body?: unknown) => Promise<T>;
@@ -193,6 +194,56 @@ function HostStorage({ api, scanned, chatTitle, onOpenClipboard, onNotice }: Par
         />
         {local && <Row title="Clipboard history" hint="Clear it in Clipboard settings" size={local.clipboard} onClick={onOpenClipboard} />}
       </div>
+
+      {/* Clearing at once, this computer's copy only: each confirmed once in the sheet below. Only the app's own window
+          has the bridge, so a guest's browser never shows these. Device authentication (password or Touch ID) before
+          these comes later. */}
+      {bridge?.clearLounge && bridge.clearContent && (
+        <>
+          <Heading>Clear content</Heading>
+          <div className="-mx-5">
+            <DangerRow
+              title="Clear Wi-Fi Lounge now"
+              hint="Every Wi-Fi's Lounge, on this computer only"
+              onClick={() =>
+                setAsk({
+                  title: "Clear the Wi-Fi Lounge?",
+                  body: "Deletes this computer's copy of the Wi-Fi Lounge on every Wi-Fi: its messages, files and thumbnails. Your chats, settings and paired devices stay. Others on the Wi-Fi keep their copies. This only affects this computer and can't be undone.",
+                  action: "Clear",
+                  run: () =>
+                    bridge.clearLounge!().then(() => {
+                      onNotice("Wi-Fi Lounge cleared", true);
+                      measure();
+                    }),
+                })
+              }
+            />
+            <DangerRow
+              title="Clear all content now"
+              hint="Chats, files, Lounge, clipboard and drafts"
+              onClick={() =>
+                setAsk({
+                  title: "Clear all content?",
+                  body: "Deletes every chat and message, all files, the Wi-Fi Lounge, clipboard history, drafts and the notifications list. Your name, photo, settings and paired devices stay. This only affects this computer and can't be undone. AirVite reloads when it's done.",
+                  action: "Clear everything",
+                  run: async () => {
+                    await bridge.clearContent!();
+                    clearBrowserContent();
+                    try {
+                      sessionStorage.setItem(TOAST_AFTER_RELOAD_KEY, "All content cleared");
+                    } catch {
+                      // Storage blocked: it reloads without the toast.
+                    }
+                    // Every chat and list is read again from what's left.
+                    location.reload();
+                    await new Promise(() => {});
+                  },
+                })
+              }
+            />
+          </div>
+        </>
+      )}
       {ask && <Confirm ask={ask} onClose={() => setAsk(undefined)} onNotice={onNotice} />}
     </div>
   );
@@ -463,6 +514,18 @@ function Row({ title, hint, size, disabled, onClick }: { title: string; hint: st
         <span className="block text-[13px] text-muted">{hint}</span>
       </span>
       <span className="shrink-0 text-[14px] tabular-nums text-muted">{formatBytes(size)}</span>
+    </button>
+  );
+}
+
+/** A row that deletes for good: its name in the danger colour, a few words under it. */
+function DangerRow({ title, hint, onClick }: { title: string; hint: string; onClick: () => void }) {
+  return (
+    <button onClick={onClick} className="flex w-full items-center gap-4 px-5 py-3 text-left hover:bg-hover">
+      <span className="min-w-0 flex-1">
+        <span className="block truncate text-[15px] font-medium text-danger">{title}</span>
+        <span className="block text-[13px] text-muted">{hint}</span>
+      </span>
     </button>
   );
 }

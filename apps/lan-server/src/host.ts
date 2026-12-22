@@ -9,7 +9,7 @@ import { ContactsStore } from "./contacts.js";
 import { bonjourDiscovery, type Discovery } from "./discovery.js";
 import { currentNetwork, type Network } from "./network.js";
 import { netSettler, type NetState } from "./net-state.js";
-import { cleanStart, freshStart } from "./reset.js";
+import { cleanStart, clearPastLounges, freshStart, wipeContent } from "./reset.js";
 import { listWifis, NO_NETWORK, noteNetwork, pastLounge, readWifiName as readSystemWifiName } from "./wifis.js";
 
 /** How often the host looks whether this computer has moved to another network: soon enough to feel instant, as on the phones. */
@@ -86,7 +86,7 @@ export async function startHost({
     return take;
   };
   // Paired devices and their chats aren't any one network's: kept open while the networks' histories come and go.
-  const contacts = await ContactsStore.open(dataDir, options.onStorageProblem);
+  let contacts = await ContactsStore.open(dataDir, options.onStorageProblem);
   const paired = { contacts, discovery, bluetooth, ...(broadcast && { broadcast: broadcastFinder }) };
   let network = await readNetwork();
   let current = network ? idOf(network) : NO_NETWORK;
@@ -172,6 +172,40 @@ export async function startHost({
       await noteNetwork(join(dataDir, "networks", current), { gateway: network?.gateway, name });
     },
     networkState: settler.state,
+    /** Settings → Storage → Clear Wi-Fi Lounge now: this computer's copy of the Lounge, on every Wi-Fi it has been on. */
+    async clearLounge() {
+      await switching;
+      await app?.clearLounge();
+      await clearPastLounges(dataDir, current);
+    },
+    /**
+     * Settings → Storage → Clear all content now, while running: the server and paired chats close, the fresh start's
+     * wipe runs (chats, messages, files, the Lounge, notifications, clipboard pictures shared in chats, and the host
+     * app's `extraPaths`), then both open again on what's left. Settings, names, photos and paired devices stay.
+     * Network checks wait meanwhile. The window reloads after.
+     */
+    async clearContent(extraPaths: string[] = []) {
+      let done!: () => void;
+      const before = switching;
+      switching = new Promise<void>((resolve) => (done = resolve));
+      try {
+        await before;
+        await app?.close();
+        app = undefined;
+        contacts.close();
+        try {
+          await wipeContent(dataDir, [...freshStartPaths, ...extraPaths]);
+        } finally {
+          // Whatever happened, the app comes back up on what's there.
+          contacts = await ContactsStore.open(dataDir, options.onStorageProblem);
+          paired.contacts = contacts;
+          app = await open(current);
+        }
+      } finally {
+        done();
+        switching = undefined;
+      }
+    },
     /** Developer mode's test data, in or out of the current Wi-Fi's history: see buildApp. */
     testData: (fill: boolean) => (app ? app.testData(fill) : Promise.reject(new Error("AirVite is switching networks; try again in a moment"))),
     async close() {

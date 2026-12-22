@@ -206,6 +206,8 @@ declare module "fastify" {
     networkBack(): void;
     /** Developer mode's test data in this network's history, or out of it (test-data.ts); what to tell the user. */
     testData(fill: boolean): Promise<string>;
+    /** Settings → Storage → Clear Wi-Fi Lounge now: this Wi-Fi's Lounge, messages and files, goes from this computer. */
+    clearLounge(): Promise<void>;
   }
 }
 
@@ -2302,6 +2304,7 @@ export async function buildApp({
   };
 
   app.decorate("networkBack", networkBack);
+  app.decorate("clearLounge", () => store.cleanLounge(Number.MAX_SAFE_INTEGER));
   app.decorate("testData", async (fill: boolean) => {
     if (!fill) {
       await store.removeTestData();
