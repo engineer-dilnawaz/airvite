@@ -164,8 +164,9 @@ textarea,
 body {
   background: var(--app);
   color: var(--foreground);
-  font-family: "Inter", ui-sans-serif, -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, "Segoe UI", Roboto, sans-serif;
-  letter-spacing: -0.006em;
+  /* Roboto as on the phones (bundled in public/fonts), letters 0.5 apart as Material's body style sets them there. */
+  font-family: "Roboto", sans-serif;
+  letter-spacing: 0.5px;
   -webkit-font-smoothing: antialiased;
 }
 
