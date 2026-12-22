@@ -1386,6 +1386,8 @@ function LanDropPage() {
     // nothing streams from this page, which may close.
     if (chatId === GROUP_CHAT_ID) return false;
     if (mustStream(file)) return true;
+    // The chat with yourself keeps a copy of everything here: nobody else is there to stream to.
+    if (chatId === MINE_CHAT_ID) return false;
     // To phones that play streams: as picked in the tray, else as last picked, else when any of it is over Copy files up to.
     if (isPairedChat(chatId) && pairedCanStream(chatId)) return trayWay ?? sendWay() ?? (trays[chatId] ?? NO_FILES).some((f) => f.size > copyUpToBytes());
     const chosen = streamChoice.get(file);
@@ -2729,7 +2731,7 @@ function LanDropPage() {
                 removeFile: (index) => setTray(activeChat.id, (current) => current.filter((_, i) => i !== index)),
                 streams: (file) => streams(file, activeChat.id),
                 mustStream,
-                canStream: activeChat.id !== GROUP_CHAT_ID,
+                canStream: activeChat.id !== GROUP_CHAT_ID && activeChat.id !== MINE_CHAT_ID,
                 setStreams: (file, on) => setStreamChoice((all) => new Map(all).set(file, on)),
                 // To phones that play streams: one Copy or Stream for everything picked, remembered for next time.
                 way:
