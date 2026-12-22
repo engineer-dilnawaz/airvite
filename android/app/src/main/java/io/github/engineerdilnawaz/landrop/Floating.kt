@@ -120,8 +120,8 @@ object Floating {
     }
 
     /**
-     * The app's mark on the home-screen icon's colour, for the bubble's face. Android puts the app's own icon on the
-     * bubble's corner; that one is a send arrow (the application icon in the manifest), so the mark shows once.
+     * The app's mark on the home-screen icon's colour, for the bubble's face. Android puts the app's own icon (the AV
+     * mark, as on the home screen) on the bubble's corner.
      */
     private fun avatar(context: Context): IconCompat {
         val size = (108 * context.resources.displayMetrics.density).toInt()
