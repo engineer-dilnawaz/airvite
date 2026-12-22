@@ -347,7 +347,11 @@ export function Bubble({
         aria-label={own ? undefined : `${senderName}:`}
         style={{ transform: dx ? `translateX(${dx}px)` : undefined }}
         // "isolate" lets a live file's sparkles (see SparkleField below) sit between the bubble colour and its content.
-        className={`group relative isolate min-w-0 max-w-[85%] touch-pan-y touch-pinch-zoom ${shape} text-(length:--chat-text) leading-(--chat-leading) select-none [-webkit-touch-callout:none] [-webkit-user-select:none] md:max-w-[65%] ${
+        className={`group relative isolate min-w-0 max-w-[85%] touch-pan-y touch-pinch-zoom ${shape} text-(length:--chat-text) leading-(--chat-leading) select-none [-webkit-touch-callout:none] [-webkit-user-select:none] ${
+          // A picture's bubble is no wider than the picture can be (330px and its frame), so a long quote or name over
+          // it can't leave the picture short of the bubble's edge: they fit its width instead, as on the phones.
+          media ? "md:max-w-[min(65%,338px)]" : "md:max-w-[65%]"
+        } ${
           dx ? "" : "transition-transform"
         } ${bare ? "text-foreground" : own ? "bg-bubble-out text-bubble-out-ink" : "bg-bubble-in text-foreground"} ${
           // Media fills the bubble with a thin frame. With sparkles, live media took a wider one ("p-2") so they showed.
@@ -385,7 +389,8 @@ export function Bubble({
               onClick={() => !gestureConsumedClick.current && onOpenMedia()}
               // Its sender's small preview behind it until the sharp one is read from them.
               style={fromSender && a.thumb ? { backgroundImage: `url("${a.thumb}")`, backgroundSize: "cover", backgroundPosition: "center" } : undefined}
-              className="block max-h-80 min-h-24 min-w-40 max-w-full cursor-zoom-in rounded-(--media-radius) bg-black/10 object-cover md:max-w-[330px]"
+              // As wide as the bubble: a quote or name over it wider than the picture would otherwise leave a gap beside it.
+              className="block max-h-80 min-h-24 w-full min-w-40 max-w-full cursor-zoom-in rounded-(--media-radius) bg-black/10 object-cover md:max-w-[330px]"
             />
             {/* GIFs already loop in the bubble; the badge says why it's moving. */}
             {a.mimeType === "image/gif" && <span className={`${BADGE} ${a.status === "live" ? "left-11" : "left-2"} top-2`}>GIF</span>}
@@ -398,7 +403,7 @@ export function Bubble({
             <button
               onClick={() => !gestureConsumedClick.current && onOpenMedia()}
               aria-label={`Play ${a.name}`}
-              className="relative block min-h-24 min-w-40 max-w-full overflow-hidden rounded-(--media-radius) bg-black md:max-w-[330px]"
+              className="relative block min-h-24 w-full min-w-40 max-w-full overflow-hidden rounded-(--media-radius) bg-black md:max-w-[330px]"
             >
               {/* A still frame; it plays full screen. "#t=0.1" makes iOS Safari show that frame instead of a blank box. */}
               <video
@@ -408,7 +413,7 @@ export function Bubble({
                 playsInline
                 preload="metadata"
                 onError={() => setPreviewFailed(true)}
-                className="pointer-events-none block max-h-80 max-w-full"
+                className="pointer-events-none block max-h-80 w-full max-w-full object-cover"
               />
               {/* Only the play mark, as on the phones: no length over the picture. */}
               <span className="absolute inset-0 flex items-center justify-center">
@@ -464,8 +469,9 @@ export function Bubble({
         )}
         {a && !preview && !arriving && (
           <div
-            // Its own comfortable width, but never wider than the bubble: a narrow chat column shrinks it.
-            className={`flex w-60 max-w-full flex-col gap-1 md:w-72 ${message.text ? "mb-1" : ""}`}
+            // Its own comfortable width, but never wider than the bubble: a narrow chat column shrinks it, and a wider
+            // quote over it stretches it, so its time sits at the bubble's edge (min-w-full only acts once laid out).
+            className={`flex w-60 min-w-full max-w-full flex-col gap-1 md:w-72 ${message.text ? "mb-1" : ""}`}
           >
             {/* A Lounge photo or video not fetched yet: its sender's small preview, so you know what it is first. */}
             {a.thumb && a.status !== "ready" && (
