@@ -252,7 +252,7 @@ class Node(private val context: Context, private val notify: Notifier) {
             Health(
                 ok = true, protocolVersion = PROTOCOL_VERSION, host = selfName(), id = store.identity.id, name = selfName(), face = store.identity.id,
                 avatarAt = photoVersion(), proof = challenge?.let { PairCrypto.proveHealth(store.identity, it) }, kind = "phone", streams = true,
-                test = true.takeIf { io.github.engineerdilnawaz.landrop.BuildConfig.TEST_APP },
+                test = true.takeIf { Net.TEST_NETWORK },
             )
         },
         photo = { avatars.served(store.setting("avatar")) },

@@ -171,7 +171,7 @@ class Discovery(context: Context) {
 
     companion object {
         /** A test build has its own service type, so it and real AirVites never find each other (the laptops' "airvite-test"). */
-        private val TYPE = if (io.github.engineerdilnawaz.landrop.BuildConfig.TEST_APP) "_airvite-test._tcp" else "_landrop._tcp"
+        private val TYPE = if (Net.TEST_NETWORK) "_airvite-test._tcp" else "_landrop._tcp"
         private const val TAG = "LANDrop"
     }
 }

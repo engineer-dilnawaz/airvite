@@ -77,7 +77,7 @@ class Broadcast(private val port: () -> Int, private val found: (url: String) ->
         const val ANSWER = "landrop!1:"
         const val ASK_EVERY_MS = 15_000L
         /** A test build asks and answers in its own words ("-test" after each), so it and real AirVites never hear each other. */
-        private val SUFFIX = if (io.github.engineerdilnawaz.landrop.BuildConfig.TEST_APP) "-test" else ""
+        private val SUFFIX = if (Net.TEST_NETWORK) "-test" else ""
         private val ASKING = ASK + SUFFIX
         private val ANSWERING = ANSWER + SUFFIX
 

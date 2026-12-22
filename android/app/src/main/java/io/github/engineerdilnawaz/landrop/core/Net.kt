@@ -32,6 +32,9 @@ const val RECEIPT_HEADER = "x-landrop-receipt"
 const val TIME_HEADER = "x-landrop-time"
 
 object Net {
+    /** On the test side of the Wi-Fi: the AirVite Test app and dev builds, which never meet the real AirVite. */
+    val TEST_NETWORK = io.github.engineerdilnawaz.landrop.BuildConfig.TEST_APP || io.github.engineerdilnawaz.landrop.BuildConfig.DEBUG
+
     val client = HttpClient(OkHttp) {
         engine {
             preconfigured = okhttp3.OkHttpClient.Builder()
@@ -150,5 +153,5 @@ object Net {
     }.getOrNull()
 
     /** Whether it's the same kind of build as this app: a test build (Health.test) or a real one. */
-    fun sameBuild(health: Health): Boolean = (health.test == true) == io.github.engineerdilnawaz.landrop.BuildConfig.TEST_APP
+    fun sameBuild(health: Health): Boolean = (health.test == true) == TEST_NETWORK
 }
