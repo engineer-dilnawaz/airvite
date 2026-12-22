@@ -98,10 +98,10 @@ import { WelcomeStats } from "./welcome-stats";
 import {
   AvatarPhotos,
   ChatActionsSheet,
+  BottomSheet,
   ChatSheet,
   FILLED_BUTTON,
   Sheet,
-  SHEET_ITEM,
   TEXT_BUTTON,
   Toast,
   toastMs,
@@ -3404,18 +3404,21 @@ function LanDropPage() {
           </Sheet>
         )}
         {copying && (
-          <Sheet label={copying.length === 1 ? "Copy message" : `Copy ${copying.length} messages`} onClose={() => setCopying(undefined)}>
-            <div className="py-2">
-              <button onClick={() => copyPicked(copying)} className={SHEET_ITEM}>
-                <CopyIcon size={22} />
-                Copy text
-              </button>
-              <button onClick={() => savePickedText(copying)} className={SHEET_ITEM}>
-                <SaveIcon size={22} />
-                Save as .txt
-              </button>
-            </div>
-          </Sheet>
+          // As the phones': a bottom sheet, as a picture's Save or copy is.
+          <BottomSheet label={copying.length === 1 ? "Copy message" : `Copy ${copying.length} messages`} onClose={() => setCopying(undefined)}>
+            <h2 className="px-6 pb-2 text-[17px] font-medium">{copying.length === 1 ? "1 message" : `${copying.length} messages`}</h2>
+            <button onClick={() => copyPicked(copying)} className="flex w-full items-center px-6 py-3.5 text-left transition-colors hover:bg-hover">
+              <CopyIcon size={22} />
+              <span className="m3 ml-4 text-[15px]">Copy text</span>
+            </button>
+            <button onClick={() => savePickedText(copying)} className="flex w-full items-center px-6 py-3.5 text-left transition-colors hover:bg-hover">
+              <SaveIcon size={22} />
+              <span className="ml-4">
+                <span className="m3 block text-[15px]">Save as .txt</span>
+                <span className="block text-[13px] text-muted">To Downloads, to attach where pasting this much isn&apos;t allowed</span>
+              </span>
+            </button>
+          </BottomSheet>
         )}
         {askingHistory && (
           <Sheet labelledBy="history-title" onClose={() => setAskingHistory(undefined)}>

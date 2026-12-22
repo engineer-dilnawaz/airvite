@@ -7,7 +7,6 @@ import { EmptyState } from "./empty-state";
 import type { CopiedHistory } from "./host-update";
 import { ClipboardSettingsSheet } from "./clipboard-settings";
 import { canCopyPictures, copyPicture } from "./copy-picture";
-import { markOwnCopy } from "./copy-offer";
 import {
   Avatar,
   BackIcon,
@@ -264,8 +263,6 @@ export function ClipboardPanel({
     if (bridge?.writePicture) {
       const data = await bytes().catch(() => undefined);
       ok = !!data && (await bridge.writePicture(data).catch(() => false));
-      // AirVite's own copy: not offered back to send as something just copied.
-      if (ok) markOwnCopy();
     } else if (url) ok = await copyPicture(url);
     if (!ok) {
       onProblem("Couldn't copy that picture");

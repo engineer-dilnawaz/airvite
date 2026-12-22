@@ -9,17 +9,6 @@ import { ClipboardIcon, CloseIcon, ImageIcon, Marquee } from "./ui";
 const FRESH_MS = 3 * 60_000;
 const HANDLED_KEY = "landrop.copyOffer.handled";
 
-/**
- * When this window last put something on the clipboard itself (a Copy button, or ⌘C on a message): what the host app
- * records around then is AirVite's own copy, not one to offer back.
- */
-let ownCopyAt = 0;
-export const markOwnCopy = () => {
-  ownCopyAt = Date.now();
-};
-if (typeof document !== "undefined") document.addEventListener("copy", markOwnCopy, true);
-const isOwn = (at: number) => at >= ownCopyAt - 500 && at - ownCopyAt < 3000;
-
 /** A copy is told apart by its entry and when it was copied: the same text copied again later is a new copy. */
 const keyOf = (entry: { id: string; at: number }) => `${entry.id}@${entry.at}`;
 /** The copy put aside from above the message box (✕ or dragged down), which Show copied in the chat menu brings back. */
@@ -58,7 +47,7 @@ export type CopyOffer = {
 };
 
 /**
- * Text or a picture just copied on this computer, in another app, to send in a tap: the newest entry of the host app's
+ * Text or a picture just copied on this computer, in AirVite or another app, as on the phones, to send in a tap: the newest entry of the host app's
  * clipboard history, while it's fresh. Only in the laptop app's own window, which can watch the clipboard; a browser
  * tab can't without asking every time. Sent or put aside, a copy isn't offered again.
  */
@@ -84,7 +73,6 @@ export function useCopyOffer(
 
   const newest = history?.on ? history.items[0] : undefined;
   const fresh = newest && now - newest.at < FRESH_MS && (!!newest.image || !!newest.text.trim()) ? newest : undefined;
-  if (fresh && isOwn(fresh.at) && !handled().includes(keyOf(fresh))) markHandled(keyOf(fresh));
   const entry = fresh && (!handled().includes(keyOf(fresh)) || dismissedKey === keyOf(fresh)) ? fresh : undefined;
 
   // "Just now" turns into "2 min ago", and the offer goes once it's no longer fresh.
