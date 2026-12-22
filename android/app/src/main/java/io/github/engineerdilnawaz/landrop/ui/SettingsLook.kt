@@ -1,9 +1,8 @@
 package io.github.engineerdilnawaz.landrop.ui
 
+import io.github.engineerdilnawaz.landrop.core.SEND_WAY_SETTING
+import io.github.engineerdilnawaz.landrop.core.SEND_WAY_SWITCH_SETTING
 import io.github.engineerdilnawaz.landrop.core.PREVIEW_SIZE_SETTING
-import io.github.engineerdilnawaz.landrop.core.COPY_UP_TO_CHOICES_MB
-import io.github.engineerdilnawaz.landrop.core.COPY_UP_TO_SETTING
-import io.github.engineerdilnawaz.landrop.core.DEFAULT_COPY_UP_TO_MB
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -256,13 +255,6 @@ private fun ThemePreview(id: String, modifier: Modifier) {
     }
 }
 
-/** A few words on copying files up to this size. */
-private fun copyDetail(mb: Int) = when (mb) {
-    COPY_UP_TO_CHOICES_MB.first() -> "Streams more, keeps less on theirs"
-    COPY_UP_TO_CHOICES_MB.last() -> "Copies nearly everything"
-    else -> "A balance of both"
-}
-
 /** How chats behave: typing, files and pairing. How they look lives in Appearance. */
 @Composable
 fun ChatsSettingsPage(node: Node) {
@@ -328,12 +320,19 @@ fun ChatsSettingsPage(node: Node) {
 
     GroupLabel("Files")
     Card {
-        // Copy or stream: files up to this are copied to the other phone; bigger ones stream from this one.
-        val copyUpTo = query(node, "$DEFAULT_COPY_UP_TO_MB") { node.store.setting(COPY_UP_TO_SETTING) ?: "$DEFAULT_COPY_UP_TO_MB" }
+        // Copy or stream, to phones that play streams: what the picked tray's switch starts on, or every file without it.
+        val sendWay = query(node, "copy") { if (node.store.setting(SEND_WAY_SETTING) == "stream") "stream" else "copy" }
         ChoiceRow(
-            Ico.Stream, Color(0xFF2563EB), "Copy files up to", "Bigger ones stream.",
-            COPY_UP_TO_CHOICES_MB.map { Choice("$it", "$it MB", copyDetail(it)) }, copyUpTo,
-        ) { mb -> node.save { store.setSetting(COPY_UP_TO_SETTING, mb) } }
+            Ico.Stream, Color(0xFF2563EB), "Send files as", "To phones that play streams.",
+            listOf(Choice("copy", "Copy", "Theirs to keep"), Choice("stream", "Stream", "Plays from this phone")), sendWay,
+        ) { way -> node.save { store.setSetting(SEND_WAY_SETTING, way) } }
+        InfoDivider()
+        val showWay = switchSetting(node, SEND_WAY_SWITCH_SETTING, true)
+        SwitchRow(
+            "Show the Copy/Stream switch",
+            if (showWay) "Above the message box, to change it for what you're sending." else "Every file goes as Send files as.",
+            showWay,
+        ) { on -> node.save { setSwitch(SEND_WAY_SWITCH_SETTING, on) } }
         InfoDivider()
         // Previews of photos and videos not here yet: as wide as the screen, or smaller to save space.
         val previewSize = query(node, "sharp") { node.store.setting(PREVIEW_SIZE_SETTING) ?: "sharp" }

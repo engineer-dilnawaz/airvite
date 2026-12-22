@@ -39,9 +39,6 @@ export const MAX_ATTACHMENT_BYTES = 500 * 1024 * 1024;
 export const MAX_FOLDER_UPLOAD_BYTES = 2 * 1024 * 1024 * 1024;
 /** The most a file streamed between paired devices may be: it's never copied, so far more than any upload. */
 export const MAX_STREAM_BYTES = 2 ** 40;
-/** Settings → Chats → Copy files up to, in MB, as on the phones: bigger files sent to a paired phone stream, where they can. */
-export const COPY_UP_TO_CHOICES_MB = [50, 200, 500] as const;
-export const DEFAULT_COPY_UP_TO_MB = 200;
 /** The most files one zip of chosen messages may hold: their ids must fit in one download link. */
 export const MAX_ZIP_ITEMS = 300;
 /**

@@ -7,8 +7,6 @@ import {
   FEEDBACK_KINDS,
   FEEDBACK_TAGS,
   MAX_ATTACHMENT_BYTES,
-  COPY_UP_TO_CHOICES_MB,
-  DEFAULT_COPY_UP_TO_MB,
   MAX_DEVICE_NAME_LENGTH,
   MAX_FEEDBACK_LENGTH,
   type FeedbackArea,
@@ -999,84 +997,73 @@ const WALLPAPERS: [LookValue<"wall">, string][] = [
 
 /** WhatsApp's chat settings: how bubbles and the chat background look, with a preview. */
 const UPLOAD_KEY = "landrop.uploadUnderCap";
+const SEND_WAY_KEY = "landrop.sendWay";
+const SHOW_SEND_WAY_KEY = "landrop.showSendWay";
 
 /**
- * On (the default), files under the upload cap are copied to the host and stay after this device
- * leaves; bigger ones stream live. Off, everything streams live from this device. Kept per device.
+ * Settings → Chats → Send files as, as on the phones: Copy (the default) or Stream. What the Copy/Stream switch over
+ * picked files starts on, and how every file goes when the switch is hidden. Kept per device. Before this setting,
+ * the key held the last Copy or Stream picked for a paired phone, and Upload files turned off meant everything streamed.
  */
-export function uploadsUnderCap(): boolean {
+export function sendStream(): boolean {
   try {
-    return localStorage.getItem(UPLOAD_KEY) !== "off";
+    const way = localStorage.getItem(SEND_WAY_KEY);
+    if (way === "stream" || way === "copy") return way === "stream";
+    return localStorage.getItem(UPLOAD_KEY) === "off";
+  } catch {
+    return false;
+  }
+}
+
+/** Settings → Chats → Show the Copy/Stream switch: on (the default), picked files have it; off, they go as Send files as. */
+export function showSendWay(): boolean {
+  try {
+    return localStorage.getItem(SHOW_SEND_WAY_KEY) !== "off";
   } catch {
     return true;
   }
 }
 
-function SendingSetting() {
-  const [on, setOn] = useState(uploadsUnderCap);
+function SendWaySetting() {
+  const [stream, setStream] = useState(sendStream);
+  const [show, setShow] = useState(showSendWay);
   return (
-    <SwitchRow
-      label={`Upload files under ${formatBytes(MAX_ATTACHMENT_BYTES)}`}
-      hint={
-        on
-          ? `They're copied to the host and stay after you leave. Bigger files stream live from this device.`
-          : "Everything streams live from this device: it opens at once, and leaves the chat when this device goes offline."
-      }
-      checked={on}
-      onChange={(next) => {
-        save(UPLOAD_KEY, next ? "on" : "off");
-        setOn(next);
-      }}
-    />
-  );
-}
-
-const COPY_UP_TO_KEY = "landrop.copyUpToMb";
-const SEND_WAY_KEY = "landrop.sendWay";
-
-/** Settings → Chats → Copy files up to, as on the phones: files to a paired phone up to this are copied; bigger ones stream. */
-export function copyUpToBytes(): number {
-  try {
-    const mb = Number(localStorage.getItem(COPY_UP_TO_KEY));
-    return (COPY_UP_TO_CHOICES_MB.includes(mb as never) ? mb : DEFAULT_COPY_UP_TO_MB) * 1_000_000;
-  } catch {
-    return DEFAULT_COPY_UP_TO_MB * 1_000_000;
-  }
-}
-
-/** Copy or Stream, as last picked in the tray for a paired phone: what files go as from then on; unset until picked. */
-export function sendWay(): boolean | undefined {
-  try {
-    const way = localStorage.getItem(SEND_WAY_KEY);
-    return way === "stream" ? true : way === "copy" ? false : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
-export function setSendWay(stream: boolean) {
-  save(SEND_WAY_KEY, stream ? "stream" : "copy");
-}
-
-function CopyUpToSetting() {
-  const [mb, setMb] = useState(() => String(copyUpToBytes() / 1_000_000));
-  return (
-    <RadioSetting
-      id="copy-up-to"
-      title="Copy files up to"
-      options={COPY_UP_TO_CHOICES_MB.map((n) => [String(n), `${n} MB`, n === 50 ? "Bigger files stream more often, saving space on phones." : n === 500 ? "Most files are copied." : "Bigger ones stream."] as [string, string, string])}
-      value={mb}
-      onChange={(v) => {
-        save(COPY_UP_TO_KEY, v);
-        setMb(v);
-      }}
-      info={
-        <>
-          <p>To a paired phone, or a group of phones, that plays streams: files up to this are copied to them; bigger ones stream from this laptop, which keeps them, while it&rsquo;s here.</p>
-          <p>Copy or Stream above the message box changes it for what you&rsquo;re sending, and is remembered.</p>
-        </>
-      }
-    />
+    <>
+      <RadioSetting
+        id="send-way"
+        title="Send files as"
+        options={[
+          ["copy", "Copy", "Theirs to keep: each one gets a copy."],
+          ["stream", "Stream", "Plays from this device, which keeps it, while it’s here."],
+        ]}
+        value={stream ? "stream" : "copy"}
+        onChange={(v) => {
+          save(SEND_WAY_KEY, v);
+          setStream(v === "stream");
+        }}
+        info={
+          <>
+            <p>
+              <strong className="font-medium text-foreground">Copy:</strong> each one gets their own copy, which stays after this device leaves.
+            </p>
+            <p>
+              <strong className="font-medium text-foreground">Stream:</strong> the file stays here and plays from this device: it opens at once, and leaves the
+              chat when this device goes offline.
+            </p>
+            <p>Files over {formatBytes(MAX_ATTACHMENT_BYTES)} can only stream. Some chats can only take copies, like the Wi-Fi Lounge.</p>
+          </>
+        }
+      />
+      <SwitchRow
+        label="Show the Copy/Stream switch"
+        hint={show ? "Above the message box, to change it for what you’re sending." : "Every file goes as Send files as."}
+        checked={show}
+        onChange={(next) => {
+          save(SHOW_SEND_WAY_KEY, next ? "on" : "off");
+          setShow(next);
+        }}
+      />
+    </>
   );
 }
 
@@ -1278,8 +1265,7 @@ function ChatsPage({ paired }: { paired?: { settings: PairedSettings; onChange: 
   return (
     <section aria-label="Chats" className="px-5 pb-5 pt-2">
       <LiveTypingSetting />
-      <SendingSetting />
-      {paired && <CopyUpToSetting />}
+      <SendWaySetting />
       {paired && <PairedHistorySetting value={paired.settings.pairedHistory} onChange={(pairedHistory) => paired.onChange({ pairedHistory })} />}
       {paired && <LoungeCleanSetting value={paired.settings.loungeClean} onChange={(loungeClean) => paired.onChange({ loungeClean })} />}
       {/* Hidden for now: pairing always just asks (pairing.ts). Restore this to let people choose a code again.

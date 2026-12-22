@@ -89,7 +89,7 @@ import { ConfirmRemoveSheet, ConfirmUnshareSheet, ForwardSheet, SelectionBar, re
 import { activeFilters, pickWith, selectFilters } from "./select-filters";
 import { groupAlbums, tileKind } from "./albums";
 import { removedText } from "./bubble";
-import { Settings, SettingsDetail, copyUpToBytes, liveTyping, sendWay, setSendWay, uploadsUnderCap, type SettingsPage } from "./settings";
+import { Settings, SettingsDetail, liveTyping, sendStream, showSendWay, type SettingsPage } from "./settings";
 import { TYPING_SHOWS_MS, typingLabel, useTypingSender, type Typist } from "./typing";
 import { Sidebar } from "./sidebar";
 import { ConnectionBar, NetPill, VpnBar } from "./connection-bar";
@@ -1367,7 +1367,7 @@ function LanDropPage() {
   }, [trays, streamChoice]);
   /** Copy or Stream, picked in the tray for a paired phone or a phone group, for everything in it. */
   const [trayWay, setTrayWay] = useState<boolean>();
-  // Nothing picked any more, or another chat: the next files go as remembered again.
+  // Nothing picked any more, or another chat: the next files start on Send files as again.
   const trayPicked = ((chatId && trays[chatId]) || NO_FILES).length > 0;
   useEffect(() => {
     setTrayWay(undefined);
@@ -1398,15 +1398,17 @@ function LanDropPage() {
     if (mustStream(file)) return true;
     // The chat with yourself keeps a copy of everything here: nobody else is there to stream to.
     if (chatId === MINE_CHAT_ID) return false;
-    // To phones that play streams: as picked in the tray, else as last picked, else when any of it is over Copy files up to.
-    if (isPairedChat(chatId) && pairedCanStream(chatId)) return trayWay ?? sendWay() ?? (trays[chatId] ?? NO_FILES).some((f) => f.size > copyUpToBytes());
-    const chosen = streamChoice.get(file);
+    // Copy or Stream as switched over what's picked, else Send files as in Settings; with the switch hidden, always that.
+    const show = showSendWay();
+    // To phones that play streams: one way for everything picked.
+    if (isPairedChat(chatId) && pairedCanStream(chatId)) return (show ? trayWay : undefined) ?? sendStream();
+    const chosen = show ? streamChoice.get(file) : undefined;
     if (chosen !== undefined) return chosen;
     // A paired laptop keeps its own copy of every file, as does a phone with the LANDrop app: they're always uploaded, never streamed.
     const members = chatMembers(chatId);
     if (isPairedChat(chatId) || (Array.isArray(members) && members.some((id) => state.devices[id]?.relayedBy))) return false;
-    // With uploads turned off in Settings, every file streams from here: it opens at once and leaves when this device does.
-    return !uploadsUnderCap();
+    // Streamed, every file plays from here: it opens at once and leaves when this device does.
+    return sendStream();
   };
 
   /**
@@ -2754,17 +2756,14 @@ function LanDropPage() {
                 removeFile: (index) => setTray(activeChat.id, (current) => current.filter((_, i) => i !== index)),
                 streams: (file) => streams(file, activeChat.id),
                 mustStream,
-                canStream: activeChat.id !== GROUP_CHAT_ID && activeChat.id !== MINE_CHAT_ID,
+                canStream: activeChat.id !== GROUP_CHAT_ID && activeChat.id !== MINE_CHAT_ID && showSendWay(),
                 setStreams: (file, on) => setStreamChoice((all) => new Map(all).set(file, on)),
-                // To phones that play streams: one Copy or Stream for everything picked, remembered for next time.
+                // To phones that play streams: one Copy or Stream for everything picked, starting on Send files as.
                 way:
-                  isPairedChat(activeChat.id) && pairedCanStream(activeChat.id)
+                  isPairedChat(activeChat.id) && pairedCanStream(activeChat.id) && showSendWay()
                     ? {
                         stream: (trays[activeChat.id] ?? NO_FILES).some((f) => streams(f, activeChat.id)),
-                        choose: (on) => {
-                          setTrayWay(on);
-                          setSendWay(on);
-                        },
+                        choose: setTrayWay,
                       }
                     : undefined,
                 chooseFiles,

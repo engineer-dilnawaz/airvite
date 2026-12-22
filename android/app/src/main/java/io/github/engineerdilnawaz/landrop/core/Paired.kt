@@ -1443,13 +1443,14 @@ class Paired(
 /** A photo or video: what gets a small preview, drawn until the file itself is here. */
 fun isMedia(mime: String) = mime.startsWith("image/") || mime.startsWith("video/")
 
-/** Settings → Chats → Copy files up to, in MB: bigger files stream, where they can. */
-const val COPY_UP_TO_SETTING = "copy_up_to_mb"
-
-/** Copy or Stream, as last chosen in the picked tray ("copy" or "stream"): what files are sent as from then on. */
+/**
+ * Settings → Chats → Send files as ("copy", the default, or "stream"): what the picked tray's Copy/Stream switch starts on,
+ * and how every file goes when the switch is hidden. Before this setting it held the last Copy or Stream picked in the tray.
+ */
 const val SEND_WAY_SETTING = "send_way"
-const val DEFAULT_COPY_UP_TO_MB = 200
-val COPY_UP_TO_CHOICES_MB = listOf(50, 200, 500)
+
+/** Settings → Chats → Show the Copy/Stream switch: on (the default), the picked tray has it; off, files go as Send files as. */
+const val SEND_WAY_SWITCH_SETTING = "send_way_switch"
 
 /** How many pieces are asked for at once while streaming: 2 MB. */
 const val STREAM_BATCH = 32L
