@@ -6,6 +6,7 @@ import { VideoPlayer } from "./video-player";
 import { StreamInfo } from "./stream-info";
 import { BackIcon, CloseIcon, CopyIcon, PlayIcon, SaveIcon, TickIcon, TrashIcon, useEscape } from "./ui";
 import { canCopyPictures, copyPicture } from "./copy-picture";
+import { Img, isHeic } from "./heic";
 
 const MAX_ZOOM = 4;
 const DOUBLE_TAP_ZOOM = 2.5;
@@ -322,8 +323,7 @@ export function MediaViewer({
                   </span>
                 </>
               ) : (
-                // eslint-disable-next-line @next/next/no-img-element -- served by the LAN host
-                <img src={m.src} alt="" loading="lazy" draggable={false} className="size-full object-cover" />
+                <Img heic={isHeic(undefined, m.name)} src={m.src} alt="" loading="lazy" draggable={false} className="size-full object-cover" />
               )}
             </button>
           ))}
@@ -405,8 +405,8 @@ function Slide({
     );
   }
   return (
-    // eslint-disable-next-line @next/next/no-img-element -- served by the LAN host, not optimisable by Next
-    <img
+    <Img
+      heic={isHeic(undefined, a.name)}
       src={src}
       alt={a.name}
       draggable={false}

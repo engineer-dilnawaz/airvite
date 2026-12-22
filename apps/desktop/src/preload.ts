@@ -44,6 +44,10 @@ contextBridge.exposeInMainWorld("landrop", {
       return () => void ipcRenderer.removeListener("clipboard:state", handler);
     },
   },
+  /** A HEIC or HEIF photo as a JPEG no longer than `side`, made by the computer, to show it. The chat window only. */
+  picture: {
+    jpeg: (bytes: Uint8Array, side: number): Promise<Uint8Array | undefined> => ipcRenderer.invoke("picture:jpeg", bytes, side),
+  },
   /** This computer's own network ("local", "switching", "none"): its window can't tell, as its server stays up on localhost. */
   network: {
     get: (): Promise<string | undefined> => ipcRenderer.invoke("network:get"),

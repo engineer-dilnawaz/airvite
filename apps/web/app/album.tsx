@@ -6,6 +6,7 @@ import { isAvailable, type Message } from "@landrop/protocol";
 import type { TileKind } from "./albums";
 import { DocPage, LONG_PRESS_MS, extension } from "./bubble";
 import { readFromSender } from "./lounge";
+import { Img, isHeic } from "./heic";
 import type { Progress } from "./landrop";
 import { StreamInfo } from "./stream-info";
 import { BackIcon, FILLED_BUTTON, formatBytes, ImageIcon, PlayIcon, PickMark, TEXT_BUTTON, VideoIcon, useEscape } from "./ui";
@@ -172,8 +173,7 @@ function Tile({
             <img src={a.thumb} alt="" draggable={false} className="absolute inset-0 size-full object-cover" />
           )}
           {!seen ? null : tile.kind === "image" ? (
-            // eslint-disable-next-line @next/next/no-img-element -- served by the LAN host, not optimisable by Next
-            <img src={tile.src} alt="" loading="lazy" draggable={false} onLoad={onLoad} onError={onError} className={fit} />
+            <Img heic={isHeic(a.mimeType, a.name)} src={tile.src} alt="" loading="lazy" draggable={false} onLoad={onLoad} onError={onError} className={fit} />
           ) : (
             <>
               {/* A still frame; "#t=0.1" makes iOS Safari show it instead of a blank box. */}

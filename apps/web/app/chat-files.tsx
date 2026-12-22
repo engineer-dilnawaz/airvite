@@ -6,6 +6,7 @@ import { createPortal } from "react-dom";
 import { isAvailable, previewKind, type Message } from "@landrop/protocol";
 import { canOpenFile } from "./file-viewer";
 import { DocPage } from "./bubble";
+import { Img, isHeic } from "./heic";
 import { BackIcon, FolderIcon, LinkIcon, PlayIcon, SaveIcon, StreamIcon, formatBytes, formatDay, useEscape } from "./ui";
 
 type Tab = "media" | "files" | "links";
@@ -113,8 +114,7 @@ export function ChatFiles({
                   <li key={m.id} className="relative aspect-square overflow-hidden bg-field">
                     <button onClick={() => onOpenMedia(m)} className="block size-full" aria-label={`Open ${m.attachment!.name}`}>
                       {kindOf(m) === "image" ? (
-                        // eslint-disable-next-line @next/next/no-img-element -- served by the LAN host, not optimisable by Next
-                        <img src={preview} alt="" loading="lazy" draggable={false} className="size-full object-cover" />
+                        <Img heic={isHeic(m.attachment!.mimeType, m.attachment!.name)} src={preview} alt="" loading="lazy" draggable={false} className="size-full object-cover" />
                       ) : (
                         <>
                           {/* "#t=0.1" makes iOS Safari show a frame instead of a blank box. */}

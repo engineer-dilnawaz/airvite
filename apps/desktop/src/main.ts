@@ -1,7 +1,7 @@
 import { execFile, execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { readdir, stat, writeFile } from "node:fs/promises";
+import { readdir, rm, stat, writeFile } from "node:fs/promises";
 import { homedir, networkInterfaces, release, tmpdir } from "node:os";
 import { join } from "node:path";
 import { format } from "node:util";
@@ -20,6 +20,9 @@ import { sendFeedback, sendUsagePing, type UsagePing } from "./usage";
 import { windowsWifiReader, wifiReader } from "./wifi-name";
 import { TEST } from "./variant";
 import { canReplaceInPlace, checksumOf, downloadInstaller, fileSha256, installOnMac, installOnWindows, runningBundle } from "./updater";
+
+/** HEIC photos bigger than this aren't turned into JPEGs to show: as the window's own limit on previews. */
+const MAX_HEIC_BYTES = 30 * 1024 * 1024;
 
 /**
  * LANDrop for Mac and Windows: runs the LANDrop host from the menu bar or system tray, so phones on this
@@ -403,6 +406,21 @@ async function start() {
   ipcMain.handle("clipboard:write-picture", async (event, data: unknown) =>
     fromChat(event) && data instanceof Uint8Array && data.length <= MAX_CLIP_PICTURE_BYTES ? copied.writePicture(Buffer.from(data)) : false,
   );
+  // A HEIC or HEIF photo the window can't draw, as a JPEG made by the computer (macOS reads them; Windows with its
+  // HEIF extension). Nothing when it can't: the window makes one itself then. The photo itself is never changed.
+  ipcMain.handle("picture:jpeg", async (event, data: unknown, side: unknown) => {
+    if (!fromChat(event) || !(data instanceof Uint8Array) || data.length > MAX_HEIC_BYTES || typeof side !== "number" || !(side > 0 && side <= 4096)) return undefined;
+    const path = join(tmpdir(), `landrop-${randomUUID()}.heic`);
+    try {
+      await writeFile(path, data);
+      const picture = await nativeImage.createThumbnailFromPath(path, { width: side, height: side });
+      return picture.isEmpty() ? undefined : picture.toJPEG(85);
+    } catch {
+      return undefined;
+    } finally {
+      void rm(path, { force: true });
+    }
+  });
   ipcMain.handle("clipboard:copied", async (event) => {
     if (fromChat(event)) await copied.copied();
   });

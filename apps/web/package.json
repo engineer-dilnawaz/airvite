@@ -16,6 +16,7 @@
     "hash-wasm": "^4",
     "highlight.js": "^11.12.0",
     "iconsax-react": "^0.0.8",
+    "libheif-js": "^1.23.7",
     "marked": "^18.2.1",
     "next": "16.4.6",
     "pdfjs-dist": "^6.5.438",

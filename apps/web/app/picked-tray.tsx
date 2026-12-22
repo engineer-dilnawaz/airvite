@@ -5,6 +5,7 @@ import { createPortal } from "react-dom";
 import { MediaViewer, type MediaItem } from "./media-viewer";
 import { MAX_ATTACHMENT_BYTES } from "@landrop/protocol";
 import { extension, typeColour } from "./bubble";
+import { Img, isHeic } from "./heic";
 import { BackIcon, CloseIcon, RoundPickMark, PlayIcon, PlusIcon, SoundIcon, StreamIcon, TrashIcon, UploadIcon, formatBytes } from "./ui";
 
 /** Photos this big aren't drawn as thumbnails: decoding them would stall the page. */
@@ -486,8 +487,7 @@ function Face({ file }: { file: File }) {
   const [unreadable, setUnreadable] = useState(false);
 
   if (image && url) {
-    // eslint-disable-next-line @next/next/no-img-element -- a local file, not optimisable by Next
-    return <img src={url} alt="" decoding="async" loading="lazy" draggable={false} className="absolute inset-0 size-full bg-field object-cover dark:bg-panel" />;
+    return <Img heic={isHeic(file.type, file.name)} src={url} alt="" decoding="async" loading="lazy" draggable={false} className="absolute inset-0 size-full bg-field object-cover dark:bg-panel" />;
   }
   if (video && url && !unreadable) {
     // Only its header and one frame are read, never the whole file. A video shows its play mark, not its length.

@@ -13,6 +13,7 @@ import { SnippetViewer } from "./snippet-viewer";
 import { StreamInfo } from "./stream-info";
 import { AlbumTiles, useSeen, type AlbumTileData } from "./album";
 import { onSenderNow, readFromSender } from "./lounge";
+import { Img, isHeic } from "./heic";
 import { canCopyPictures, copyPicture } from "./copy-picture";
 import { Mentions } from "./mentions";
 import {
@@ -406,8 +407,8 @@ export function Bubble({
         {album && <AlbumTiles tiles={album.tiles} onOpen={(id) => !gestureConsumedClick.current && album.onOpen(id)} />}
         {a && preview === "image" && (
           <div ref={near} className="relative">
-            {/* eslint-disable-next-line @next/next/no-img-element -- served by the LAN host, not optimisable by Next */}
-            <img
+            <Img
+              heic={isHeic(a.mimeType, a.name)}
               src={seen ? mediaUrl : undefined}
               alt={a.name}
               loading="lazy"

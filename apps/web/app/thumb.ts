@@ -1,4 +1,5 @@
 import { MAX_THUMB_LENGTH } from "@landrop/protocol";
+import { heicToJpeg, isHeic } from "./heic";
 
 /**
  * Long sides of a preview, in pixels, the sharpest first: the biggest that fits in MAX_THUMB_LENGTH at a decent quality
@@ -25,7 +26,11 @@ export async function smallPreview(file: File): Promise<string | undefined> {
 
 async function fromImage(file: File) {
   if (file.size > MAX_DECODE_BYTES) return undefined;
-  const bitmap = await createImageBitmap(file);
+  // A HEIC photo this browser can't read is read from a JPEG of it, made off the page.
+  const bitmap = await createImageBitmap(file).catch(async (error) => {
+    if (!isHeic(file.type, file.name)) throw error;
+    return createImageBitmap(await heicToJpeg(await file.arrayBuffer()));
+  });
   try {
     return encode(bitmap, bitmap.width, bitmap.height);
   } finally {

@@ -111,6 +111,10 @@ declare global {
         /** Records what this window just put on the clipboard, even when it was there already; older apps don't have it. */
         copied?(): Promise<void>;
       };
+      /** A HEIC or HEIF photo as a JPEG no longer than `side`, made by the computer; older apps don't have it. */
+      picture?: {
+        jpeg(bytes: Uint8Array, side: number): Promise<Uint8Array | undefined>;
+      };
       /** This computer's own network, as the host sees it; older apps don't have it. */
       network?: {
         get(): Promise<HostNetwork | undefined>;
