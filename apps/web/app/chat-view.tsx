@@ -785,7 +785,10 @@ export function ChatView({
               // A run deleted together shows as its last one's deleted line, keyed and placed by its first.
               const m = item.kind === "deleted" ? item.messages[item.messages.length - 1]! : item.message;
               const head = item.kind === "deleted" ? item.messages[0]! : m;
+              const caption = item.kind === "message" ? item.caption : undefined;
               const ids = item.kind === "deleted" ? item.messages.map((x) => x.id) : [m.id];
+              // A photo's caption is picked, found and pinned with the photo it's drawn under.
+              const all = caption ? [m.id, caption.id] : ids;
               const newDay = !prev || new Date(prev.createdAt).toDateString() !== new Date(head.createdAt).toDateString();
               const own = m.senderId === selfId;
               const { download, preview } = urls(m.id);
@@ -793,19 +796,20 @@ export function ChatView({
                 <MessageRow
                   key={ids[0]}
                   message={m}
+                  caption={caption}
                   deletedCount={ids.length}
                   newDay={newDay}
-                  marks={ids.length > 1 ? marksFor(pairMarks.before, ids) : pairMarks.before.get(m.id)}
+                  marks={all.length > 1 ? marksFor(pairMarks.before, all) : pairMarks.before.get(m.id)}
                   startsRun={newDay || prev.senderId !== m.senderId || head.createdAt - prev.createdAt > TIME_GAP_MS}
-                  recent={i + ids.length - 1 >= messages.length - 6}
+                  recent={i + all.length - 1 >= messages.length - 6}
                   own={own}
                   groupLike={chat.kind !== "private"}
                   selecting={!!selection}
-                  selected={!!selection?.ids.has(m.id)}
-                  highlighted={currentMatch === m.id || editFocus === m.id}
+                  selected={all.some((id) => selection?.ids.has(id))}
+                  highlighted={(!!currentMatch && all.includes(currentMatch)) || (!!editFocus && all.includes(editFocus))}
                   nameOf={nameOf}
                   progress={progress[m.id]}
-                  pinned={pinned?.id === m.id}
+                  pinned={!!pinned && all.includes(pinned.id)}
                   downloadUrl={download}
                   previewUrl={preview}
                   localPreview={localPreviews[m.id]}
@@ -1101,6 +1105,7 @@ interface RowActions {
  */
 const MessageRow = memo(function MessageRow({
   message: m,
+  caption,
   newDay,
   marks,
   startsRun,
@@ -1121,6 +1126,8 @@ const MessageRow = memo(function MessageRow({
   deletedCount,
 }: RowLook & {
   message: Message;
+  /** Text sent with this photo or video, drawn under it. */
+  caption?: Message;
   progress?: Progress;
   pinned: boolean;
   downloadUrl: string;
@@ -1141,12 +1148,13 @@ const MessageRow = memo(function MessageRow({
       selected={selected}
       highlighted={highlighted}
       // A deleted message can't be picked: there's nothing left to copy, forward or delete.
-      onToggle={() => !m.deleted && !m.removed && actions.onToggle(m)}
-      onHold={() => !m.deleted && !m.removed && actions.onLongPress(m)}
+      onToggle={() => !m.deleted && !m.removed && (caption ? actions.onToggleMany([m, caption]) : actions.onToggle(m))}
+      onHold={() => !m.deleted && !m.removed && (caption ? actions.onLongPressAlbum([m, caption]) : actions.onLongPress(m))}
       label={`Select message from ${nameOf(m.senderId, m.senderName)}`}
     >
       <Bubble
-        message={m}
+        // With a caption, the bubble ends in its words and time, like WhatsApp.
+        message={caption ? { ...m, text: caption.text, createdAt: caption.createdAt } : m}
         nameOf={nameOf}
         own={own}
         showSender={groupLike && !own && startsRun}
@@ -1168,7 +1176,8 @@ const MessageRow = memo(function MessageRow({
         onLongPress={() => {
           // iOS may already have started selecting under the finger; clear it before the menu opens.
           window.getSelection()?.removeAllRanges();
-          actions.onLongPress(m);
+          if (caption) actions.onLongPressAlbum([m, caption]);
+          else actions.onLongPress(m);
         }}
         onQuoteTap={actions.showMessage}
         receipt={receipt}

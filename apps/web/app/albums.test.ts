@@ -83,8 +83,27 @@ describe("grouping photos and videos into albums", () => {
     expect(captionOf(message("a", 11_001, { text: "later" }))).toBeUndefined();
     expect(captionOf(message("b", 2_000, { text: "nice" }))).toBeUndefined();
     expect(captionOf(message("a", 2_000, { text: "re", ...reply }))).toBeUndefined();
-    // A single photo has no album to caption.
-    expect(kinds(groupAlbums([p("a", 0), message("a", 1_000, { text: "hi" })]))).toEqual([["message"], ["message"]]);
+  });
+
+  // Words typed with one picked photo go out just after it; split into a photo and then a text, they'd read as two
+  // unrelated messages, and a reply's quote would sit on the photo away from the words that answer it.
+  it("draws text sent with a single photo or video as its caption, quote and all", () => {
+    const captionOf = (first: Message, next: Message) => {
+      const items = groupAlbums([first, next]);
+      return items.length === 1 && items[0]!.kind === "message" ? items[0]!.caption : undefined;
+    };
+    const hello = message("a", 1_000, { text: "Hello" });
+    expect(captionOf(p("a", 0), hello)).toBe(hello);
+    expect(captionOf(p("a", 0, reply), hello)).toBe(hello);
+    expect(captionOf(v("a", 0), hello)).toBe(hello);
+    // Only pictures: a file's card, or words, keep the next words apart, and so do later or someone else's words.
+    expect(captionOf(message("a", 0, { attachment: file("a.pdf", "application/pdf") }), hello)).toBeUndefined();
+    expect(captionOf(message("a", 0, { text: "hi" }), hello)).toBeUndefined();
+    expect(captionOf(p("a", 0), message("a", 10_001, { text: "later" }))).toBeUndefined();
+    expect(captionOf(p("a", 0), message("b", 1_000, { text: "nice" }))).toBeUndefined();
+    expect(captionOf(p("a", 0), message("a", 1_000, { text: "re", ...reply }))).toBeUndefined();
+    // The next item still says where it starts, after the caption.
+    expect(groupAlbums([p("a", 0), hello, message("a", 2_000, { text: "and more" })]).map((i) => i.index)).toEqual([0, 2]);
   });
 
   it("lets only the first carry a reply quote", () => {

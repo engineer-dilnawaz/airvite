@@ -2065,10 +2065,17 @@ function LanDropPage() {
   const pickedOne =
     picked.length === 1
       ? picked[0]
-      : picked.length > 1 && groupAlbums(chatMessages).some((i) => i.kind === "album" && i.messages.length + (i.caption ? 1 : 0) === picked.length && i.messages.every((m) => picked.includes(m)))
+      : picked.length > 1 &&
+          groupAlbums(chatMessages).some((i) =>
+            i.kind === "album"
+              ? i.messages.length + (i.caption ? 1 : 0) === picked.length && i.messages.every((m) => picked.includes(m))
+              : // A photo and its caption.
+                i.kind === "message" && !!i.caption && picked.length === 2 && picked.includes(i.message) && picked.includes(i.caption),
+          )
         ? picked[0]
         : undefined;
-  const pickedAlbum = picked.length > 1 && !!pickedOne;
+  // A photo with its caption is one picture, not an album.
+  const pickedAlbum = !!pickedOne && picked.filter((m) => m.attachment).length > 1;
   /** The picked messages' actions: the bar's icons, and ⋮ for the rest. */
   const pickedActions: SelectionActions = {
     pin:

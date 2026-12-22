@@ -139,9 +139,10 @@ fun fold(messages: List<Message>, attachOf: (Message) -> Attach?): Folded {
         if (albumMedia(messages[i])) while (end < messages.size && joins(messages[end - 1], messages[end])) end++
         val run = messages.subList(i, end)
         if (run.size < 2 || run.none(::picture)) {
-            // A single photo or video takes the words sent moments after it as its caption too, in one bubble.
+            // A single photo or video takes the words sent moments after it as its caption too, in one bubble. It may
+            // quote a reply: a reply with a picked photo carries the quote on the photo and its words after it.
             val m = messages[i]
-            val single = m.text == null && m.attachment?.removed == false && m.replyTo == null &&
+            val single = m.text == null && m.attachment?.removed == false &&
                 m.attachment.mimeType.let { it.startsWith("image/") || it.startsWith("video/") }
             val words = messages.getOrNull(i + 1)?.takeIf { single && !m.deleted && caption(m, it) }
             if (words == null) { shown += m; i++; continue }

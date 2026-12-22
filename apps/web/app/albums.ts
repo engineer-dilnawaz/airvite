@@ -33,7 +33,7 @@ const isPicture = (m: Message) => ["image", "video"].includes(tileKind(m) ?? "")
 
 /** One thing drawn in the chat: a message, an album of consecutive photos and videos, or a run of deleted messages. */
 export type ChatItem =
-  | { kind: "message"; message: Message; index: number }
+  | { kind: "message"; message: Message; caption?: Message; index: number }
   | { kind: "deleted"; messages: Message[]; index: number }
   | { kind: "album"; messages: Message[]; caption?: Message; index: number };
 
@@ -86,8 +86,13 @@ export function groupAlbums(messages: Message[]): ChatItem[] {
       items.push({ kind: "album", messages: messages.slice(i, end), caption, index: i });
       i = caption ? end + 1 : end;
     } else {
-      items.push({ kind: "message", message: messages[i]!, index: i });
-      i++;
+      // A single photo or video takes the words sent moments after it as its caption too, in one bubble, as on the
+      // phones. It may quote a reply: a reply with a picked photo carries the quote on the photo and its words after it.
+      const m = messages[i]!;
+      const next = messages[i + 1];
+      const caption = next && isPicture(m) && isCaption(m, next) ? next : undefined;
+      items.push({ kind: "message", message: m, caption, index: i });
+      i = caption ? i + 2 : i + 1;
     }
   }
   return items;

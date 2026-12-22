@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import { TRASH_KEEP_MS, isAvailable, previewKind, type Message, type TrashedMessage } from "@landrop/protocol";
 import { Bubble, TIME_GAP_MS } from "./bubble";
-import { groupAlbums, tileKind } from "./albums";
+import { groupAlbums, tileKind, type ChatItem } from "./albums";
 import { RowShell } from "./chat-view";
 import { FileViewer, canOpenFile } from "./file-viewer";
 import { MediaViewer } from "./media-viewer";
@@ -84,7 +84,7 @@ export function TrashView({
   // Albums as in the chat; deleted notes each on their own, so each can be put back.
   const items = useMemo(
     () =>
-      groupAlbums(messages).flatMap((item) =>
+      groupAlbums(messages).flatMap((item): Exclude<ChatItem, { kind: "deleted" }>[] =>
         item.kind === "deleted" ? item.messages.map((message, n) => ({ kind: "message" as const, message, index: item.index + n })) : [item],
       ),
     [messages],
@@ -226,6 +226,9 @@ export function TrashView({
               }
               const a = m.attachment;
               const { download, preview } = urls(m.id);
+              // A photo's caption is drawn under it, and picked and put back with it.
+              const caption = item.kind === "message" ? item.caption : undefined;
+              const all = caption ? [m.id, caption.id] : [m.id];
               return (
                 <RowShell
                   key={m.id}
@@ -234,14 +237,14 @@ export function TrashView({
                   startsRun={startsRun}
                   recent={false}
                   selecting={picking}
-                  selected={picked.has(m.id)}
+                  selected={all.some((id) => picked.has(id))}
                   highlighted={false}
-                  onToggle={() => toggle([m.id])}
-                  onHold={() => toggle([m.id])}
+                  onToggle={() => toggle(all)}
+                  onHold={() => toggle(all)}
                   label={`Select message from ${nameOf(m.senderId, m.senderName)}`}
                 >
                   <Bubble
-                    message={m}
+                    message={caption ? { ...m, text: caption.text, createdAt: caption.createdAt } : m}
                     nameOf={nameOf}
                     own={own}
                     showSender={groupLike && !own && startsRun}
@@ -252,7 +255,7 @@ export function TrashView({
                     onOpenFolder={() => {}}
                     onOpenFile={a && isAvailable(a) && canOpenFile(a.name, a.mimeType) ? () => setReading(m) : undefined}
                     onReply={() => {}}
-                    onLongPress={() => toggle([m.id])}
+                    onLongPress={() => toggle(all)}
                     onQuoteTap={() => {}}
                     avatar={avatar(m, own, startsRun)}
                     browse

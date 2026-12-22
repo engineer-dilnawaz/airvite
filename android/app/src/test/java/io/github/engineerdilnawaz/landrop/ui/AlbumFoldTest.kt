@@ -50,6 +50,16 @@ class AlbumFoldTest {
         assertEquals(listOf("a", "w"), f.expand(listOf("a")))
     }
 
+    // A reply with a picked photo carries the quote on the photo and its words just after: still one bubble.
+    @Test
+    fun aQuotingPhotoStillTakesItsCaption() {
+        val quoting = lounge("a", now - 2_000).copy(replyTo = io.github.engineerdilnawaz.landrop.core.ReplyTo("q", "self", "You", "LANDrop-Test.apk"))
+        val f = folded(listOf(quoting, words("w", now - 1_999)))
+        assertEquals(1, f.messages.size)
+        assertEquals("look at this", f.messages.single().text)
+        assertEquals("q", f.messages.single().replyTo?.id)
+    }
+
     // Only words that come just after it: a later reply is its own message.
     @Test
     fun wordsLongAfterASinglePhotoStayTheirOwnMessage() {
