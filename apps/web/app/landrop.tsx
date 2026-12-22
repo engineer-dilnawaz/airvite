@@ -47,7 +47,7 @@ import {
   type BluetoothState,
   type WifiNetwork,
 } from "@landrop/protocol";
-import { ChatList, type ChatKind, type ChatSummary } from "./chat-list";
+import { ChatAvatar, ChatList, type ChatKind, type ChatSummary } from "./chat-list";
 import { AndroidAppOnly, useAndroidGate, useInstallApp } from "./install-app";
 import { parseJson } from "./json-viewer";
 import { mediaShape, smallPreview } from "./thumb";
@@ -2866,6 +2866,10 @@ function LanDropPage() {
                 serverBase: serverBase(),
                 scanned: state.storageScanned,
                 chatTitle: storageChatTitle,
+                chatAvatar: (id) => {
+                  const chat = chats.find((c) => c.id === id);
+                  return chat ? <ChatAvatar chat={{ ...chat, online: false, offline: false }} size="row" /> : <ChatAvatar chat={{ id, title: storageChatTitle(id), kind: "private", online: false }} size="row" />;
+                },
                 onOpenClipboard: () => goTo("clipboard"),
                 onNotice: (notice, done) => dispatch({ type: "notice", notice, done }),
               }}

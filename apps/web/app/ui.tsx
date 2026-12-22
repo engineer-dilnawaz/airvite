@@ -444,6 +444,8 @@ const AVATAR_SIZES = {
   profile: "size-20 text-[30px]",
   list: "size-[49px] text-[18px]",
   header: "size-10 text-[15px]",
+  /** Rows in Settings → Storage, as the phones' 44. */
+  row: "size-11 text-[16px]",
   /** The @mention list's faces, as on the phones. */
   mention: "size-7 text-[11px]",
   small: "size-8 text-[13px]",

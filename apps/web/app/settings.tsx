@@ -261,7 +261,7 @@ export function SettingsDetail({
 }) {
   const title = PAGES.find((p) => p.id === page)!.label;
   return (
-    <div className="flex min-h-0 flex-1 flex-col bg-panel md:bg-bar">
+    <div className="flex min-h-0 flex-1 flex-col bg-panel">
       <header className="flex h-16 shrink-0 items-center gap-1 px-2 pt-[env(safe-area-inset-top)] box-content md:box-border md:px-8 md:pt-0">
         <button onClick={onBack} className={`${ICON_BUTTON} text-foreground md:hidden`} aria-label="Back to settings">
           <BackIcon />

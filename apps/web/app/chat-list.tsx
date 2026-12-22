@@ -323,16 +323,16 @@ export function ChatAvatar({
   size = "list",
 }: {
   chat: Pick<ChatSummary, "id" | "title" | "kind" | "online" | "offline" | "connecting" | "icon">;
-  size?: "list" | "header";
+  size?: "list" | "header" | "row";
 }) {
-  const box = size === "list" ? "size-[49px]" : "size-10";
+  const box = size === "list" ? "size-[49px]" : size === "row" ? "size-11" : "size-10";
   const icon = size === "list" ? 26 : 22;
   return (
     <span className="relative shrink-0">
       {chat.kind === "everyone" ? (
         // The phones' LoungeMark: people on the soft accent, half the circle's size.
         <span aria-hidden className={`flex items-center justify-center pill bg-chip-on text-chip-on-ink ${box}`}>
-          <PeopleIcon size={size === "list" ? 24 : 20} />
+          <PeopleIcon size={size === "list" ? 24 : size === "row" ? 22 : 20} />
         </span>
       ) : chat.kind === "group" ? (
         <GroupIconArt id={chat.icon} className={`block rounded-full ${box}`} />

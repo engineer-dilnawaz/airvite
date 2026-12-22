@@ -13,20 +13,19 @@ import {
   type StorageRemoved,
   type StorageReport,
 } from "@landrop/protocol";
-import { RadioSetting } from "./settings";
 import { TOAST_AFTER_RELOAD_KEY, clearBrowserContent } from "./fresh-start";
-import { BackIcon, FILLED_BUTTON, ICON_BUTTON, Sheet, Spinner, TEXT_BUTTON, formatBytes } from "./ui";
+import { BackIcon, ChatsIcon, ChevronIcon, ClipboardIcon, FILLED_BUTTON, FileIcon, ICON_BUTTON, ImageIcon, RestartIcon, SHEET_ITEM, Sheet, Spinner, StorageIcon, TEXT_BUTTON, TickIcon, TrashIcon, UserIcon, WifiIcon, formatBytes } from "./ui";
 
 type Api = <T>(path: string, method: string, body?: unknown) => Promise<T>;
 
-/** The bar's parts, in order. Their colours are only fills: every word beside them stays in the page's own text colours. */
+/** The bar's parts, in order, as the phones' tiles. Their colours are only fills: every word beside them stays in the page's own text colours. */
 const PARTS = [
-  { key: "photosVideos", label: "Photos & videos", color: "var(--accent-fill)" },
-  { key: "documents", label: "Documents & other files", color: "#6366f1" },
-  { key: "chats", label: "Chats", color: "#f59e0b" },
-  { key: "clipboard", label: "Clipboard", color: "#ec4899" },
-  { key: "profilePhotos", label: "Profile photos", color: "#14b8a6" },
-  { key: "cache", label: "Cache", color: "var(--muted)" },
+  { key: "photosVideos", label: "Photos & videos", color: "var(--accent-fill)", icon: <ImageIcon size={22} /> },
+  { key: "documents", label: "Documents & files", color: "#6366f1", icon: <FileIcon size={22} /> },
+  { key: "chats", label: "Chats", color: "#f59e0b", icon: <ChatsIcon size={22} /> },
+  { key: "clipboard", label: "Clipboard", color: "#ec4899", icon: <ClipboardIcon size={22} /> },
+  { key: "profilePhotos", label: "Profile photos", color: "#14b8a6", icon: <UserIcon size={22} /> },
+  { key: "cache", label: "Cache", color: "#94a3b8", icon: <StorageIcon size={22} /> },
 ] as const;
 type Part = (typeof PARTS)[number]["key"];
 
@@ -51,18 +50,21 @@ export function StoragePage(props: {
   /** Files looked at so far while the host measures. */
   scanned?: number;
   chatTitle: (chatId: string) => string;
+  /** A chat's picture, as its row in the chat list shows it, at the phones' 44. */
+  chatAvatar: (chatId: string) => ReactNode;
   onOpenClipboard: () => void;
   onNotice: (text: string, done?: boolean) => void;
 }) {
   return props.isHost ? <HostStorage {...props} /> : <BrowserStorage serverBase={props.serverBase} onNotice={props.onNotice} />;
 }
 
-function HostStorage({ api, scanned, chatTitle, onOpenClipboard, onNotice }: Parameters<typeof StoragePage>[0]) {
+function HostStorage({ api, scanned, chatTitle, chatAvatar, onOpenClipboard, onNotice }: Parameters<typeof StoragePage>[0]) {
   const bridge = typeof window === "undefined" ? undefined : window.landrop?.storage;
   const [report, setReport] = useState<StorageReport>();
   const [local, setLocal] = useState<{ clipboard: number; cache: number }>();
   const [openChat, setOpenChat] = useState<string>();
   const [ask, setAsk] = useState<Ask>();
+  const [pickingAge, setPickingAge] = useState(false);
 
   const load = () => {
     api<StorageReport>(routes.storage, "GET").then(setReport, (err: Error) => onNotice(err.message));
@@ -96,117 +98,143 @@ function HostStorage({ api, scanned, chatTitle, onOpenClipboard, onNotice }: Par
     );
   }
 
-  const sizes: Record<Part, number | undefined> = { ...report, clipboard: local?.clipboard, cache: local?.cache };
-  const parts = PARTS.filter((p) => sizes[p.key] !== undefined);
-  const total = parts.reduce((n, p) => n + sizes[p.key]!, 0);
+  const sizes: Record<Part, number> = { ...report, clipboard: local?.clipboard ?? 0, cache: local?.cache ?? 0 };
+  const total = PARTS.reduce((n, p) => n + sizes[p.key], 0);
+  const shown = PARTS.filter((p) => sizes[p.key] > 0);
+  const biggest = Math.max(0, ...report.byChat.map((c) => c.bytes));
+  const oldest = report.olderThan.reduce<StorageReport["olderThan"][number] | undefined>((a, o) => (!a || o.bytes > a.bytes ? o : a), undefined);
+  const ages = report.olderThan.map((o) => o.days);
   return (
-    <div className="px-5 py-5">
-      <p className="text-[28px] font-semibold tabular-nums">{formatBytes(total)}</p>
-      <p className="text-[13px] text-muted">used by AirVite on this computer, for this Wi-Fi</p>
-      <div className="mt-4 flex h-3 overflow-hidden rounded-full bg-field" role="img" aria-label="Storage by kind">
-        {parts.map((p) => (
-          <span key={p.key} style={{ width: `${total ? (sizes[p.key]! / total) * 100 : 0}%`, background: p.color }} />
+    <div className="pb-3 pt-1">
+      {/* The total on top, with a bar of what makes it up: rounded parts with small gaps, the smallest still a sliver. */}
+      <div className={CARD}>
+        <div className="p-5">
+          <p className="text-[13px] font-semibold text-muted">On this computer</p>
+          <p className="mt-1 text-[34px] font-semibold leading-tight tabular-nums">{formatBytes(total)}</p>
+          <p className="text-[14px] text-muted">used by AirVite for this Wi-Fi</p>
+          <div className="mt-[18px] flex h-3 gap-[3px]" role="img" aria-label="Storage by kind">
+            {shown.length === 0 && <span className="pill flex-1 bg-field" />}
+            {shown.map((p) => (
+              <span key={p.key} className="pill" style={{ flexGrow: Math.max(sizes[p.key] / total, 0.02), flexBasis: 0, background: p.color }} />
+            ))}
+          </div>
+        </div>
+      </div>
+
+      {/* Two across, as small tiles: its icon and share on top, its size and name below. */}
+      <GroupLabel>What&apos;s using it</GroupLabel>
+      <div className="grid grid-cols-2 gap-2 px-4 py-1.5">
+        {PARTS.map((p) => {
+          const size = sizes[p.key];
+          return (
+            <div key={p.key} className="min-w-0 sq-20 bg-bar p-3.5">
+              <div className="flex items-center">
+                <TileIcon icon={p.icon} tint={p.color} />
+                <span className="flex-1" />
+                <span className="text-[13px] text-muted">{size > 0 && total > 0 ? share(size, total) : "Nothing yet"}</span>
+              </div>
+              <p className={`mt-2.5 text-[17px] font-semibold tabular-nums ${size > 0 ? "" : "text-muted"}`}>{formatBytes(size)}</p>
+              <p className="truncate text-[13.5px] text-muted">{p.label}</p>
+            </div>
+          );
+        })}
+      </div>
+
+      {/* Chats with files kept here, biggest first, each with a small bar against the biggest; click one to pick what to remove. */}
+      <GroupLabel>Chats</GroupLabel>
+      <div className={CARD}>
+        {report.byChat.length === 0 && <p className="p-[18px] text-[14px] text-muted">No files are kept on this computer.</p>}
+        {report.byChat.map((c, i) => (
+          <div key={c.chatId}>
+            {i > 0 && <Divider />}
+            <button onClick={() => setOpenChat(c.chatId)} className="flex w-full items-center px-4 py-3 text-left transition-colors hover:bg-hover">
+              {chatAvatar(c.chatId)}
+              <span className="ml-3.5 min-w-0 flex-1">
+                <span className="flex items-center">
+                  <span className="min-w-0 flex-1 truncate text-[15px] font-semibold">{chatTitle(c.chatId)}</span>
+                  <span className="ml-2 shrink-0 text-[14px] font-semibold tabular-nums">{formatBytes(c.bytes)}</span>
+                </span>
+                <span className="block text-[13px] text-muted">{c.files === 1 ? "1 file" : `${c.files.toLocaleString()} files`}</span>
+                <span className="mt-2 block h-1 overflow-hidden pill bg-field">
+                  <span className="block h-full pill bg-accent-fill" style={{ width: `${Math.min(1, Math.max(0.03, biggest ? c.bytes / biggest : 0)) * 100}%` }} />
+                </span>
+              </span>
+              <span className="ml-2.5 shrink-0 -rotate-90 text-muted">
+                <ChevronIcon size={18} />
+              </span>
+            </button>
+          </div>
         ))}
       </div>
-      <ul className="mt-4 grid gap-2 text-[14px]">
-        {parts.map((p) => (
-          <li key={p.key} className="flex items-center gap-3">
-            <span aria-hidden className="size-2.5 shrink-0 rounded-full" style={{ background: p.color }} />
-            <span className="flex-1">{p.label}</span>
-            <span className="tabular-nums text-muted">{formatBytes(sizes[p.key]!)}</span>
-          </li>
-        ))}
-      </ul>
 
       {report.kept && <KeepAtMost kept={report.kept} api={api} onAsk={setAsk} onChanged={measure} onNotice={onNotice} />}
 
-      <Heading>Chats</Heading>
-      {report.byChat.length === 0 ? (
-        <p className="text-[14px] text-muted">No files are stored for your chats.</p>
-      ) : (
-        <div className="-mx-5">
-          {report.byChat.map((c) => (
-            <Row key={c.chatId} onClick={() => setOpenChat(c.chatId)} title={chatTitle(c.chatId)} hint={`${c.files.toLocaleString()} ${c.files === 1 ? "file" : "files"}`} size={c.bytes} />
-          ))}
-        </div>
-      )}
-
-      <Heading>Free up space</Heading>
-      <div className="-mx-5">
-        {bridge && local && (
-          <Row
-            title="Clear cache"
-            hint="Safe: nothing is lost, AirVite just loads a little slower once"
-            size={local.cache}
-            disabled={!local.cache}
-            onClick={() =>
-              setAsk({
-                title: "Clear cache?",
-                body: `This frees ${formatBytes(local.cache)}. Nothing is lost: chats and files stay.`,
-                action: "Clear cache",
-                run: () =>
-                  bridge.clearCache().then(() => {
-                    onNotice(`Freed ${formatBytes(local.cache)}`, true);
-                    measure();
-                  }),
-              })
-            }
-          />
-        )}
-        {report.olderThan.map((o) => {
-          const { removable } = o;
-          // One press removes at most MAX_STORAGE_REMOVE, the oldest first; the confirmation says exactly which.
-          const some = removable.files < o.files;
-          const files = (n: number) => `${n.toLocaleString()} ${n === 1 ? "file" : "files"}`;
-          return (
-            <Row
-              key={o.days}
-              title={`Delete files older than ${o.days} days`}
-              hint={o.files ? `${files(o.files)}, for everyone` : "None that old"}
-              size={o.bytes}
-              disabled={!o.files}
-              onClick={() =>
-                setAsk({
-                  title: some
-                    ? `Delete the oldest ${files(removable.files)} of ${o.files.toLocaleString()} (${formatBytes(removable.bytes)}) for everyone?`
-                    : `Delete ${files(o.files)} (${formatBytes(o.bytes)}) for everyone?`,
-                  body: `${some ? `The oldest ${files(removable.files)} sent more than ${o.days} days ago are` : `Every file sent more than ${o.days} days ago is`} removed from every device's chats. The messages stay and say the file was removed. This can't be undone.${some ? " Run it again for the rest." : ""}`,
-                  action: "Delete for everyone",
-                  run: () => removeOlder(o.days),
-                })
-              }
-            />
-          );
-        })}
-        <Row
-          title="Delete other Wi-Fi networks' data"
-          hint={
-            report.otherNetworks.count
-              ? `Chats and files kept for ${report.otherNetworks.count} ${report.otherNetworks.count === 1 ? "network" : "networks"} this computer isn't on now`
-              : "Only this Wi-Fi's data is kept"
-          }
-          size={report.otherNetworks.bytes}
-          disabled={!report.otherNetworks.count}
+      <GroupLabel>Free up space</GroupLabel>
+      {bridge && local && (
+        <FreeCard
+          icon={<RestartIcon size={22} />}
+          tint="#475569"
+          title="Clear cache"
+          hint="Safe: nothing is lost, pictures just load a little slower once"
+          size={local.cache}
+          disabled={!local.cache}
           onClick={() =>
             setAsk({
-              title: `Delete data from ${report.otherNetworks.count} other ${report.otherNetworks.count === 1 ? "network" : "networks"} (${formatBytes(report.otherNetworks.bytes)})?`,
-              body: "Their chats and files are deleted from this computer. If you go back to one of those Wi-Fi networks, it starts empty. This can't be undone.",
-              action: "Delete",
-              run: () => api<StorageRemoved>(routes.storageOtherNetworks, "POST").then(removed),
+              title: "Clear cache?",
+              body: `This frees ${formatBytes(local.cache)}. Nothing is lost: chats and files stay.`,
+              action: "Clear cache",
+              run: () =>
+                bridge.clearCache().then(() => {
+                  onNotice(`Freed ${formatBytes(local.cache)}`, true);
+                  measure();
+                }),
             })
           }
         />
-        {local && <Row title="Clipboard history" hint="Clear it in Clipboard settings" size={local.clipboard} onClick={onOpenClipboard} />}
-      </div>
+      )}
+      {/* One card for old files: it opens a sheet to pick how old, each age with what it would free. */}
+      <FreeCard
+        icon={<TrashIcon size={22} />}
+        tint="#dc2626"
+        title="Delete old files"
+        hint={!oldest?.files ? `None older than ${ages[0]} days` : `Pick how old: ${ages.slice(0, -1).join(", ")} or ${ages.at(-1)} days`}
+        size={oldest?.bytes ?? 0}
+        disabled={!oldest?.files}
+        opens
+        onClick={() => setPickingAge(true)}
+      />
+      {/* This computer keeps each Wi-Fi's chats apart: the ones it isn't on now. */}
+      <FreeCard
+        icon={<WifiIcon size={22} />}
+        tint="#0891b2"
+        title="Other Wi-Fi networks' data"
+        hint={
+          report.otherNetworks.count
+            ? `Chats and files kept for ${report.otherNetworks.count} ${report.otherNetworks.count === 1 ? "network" : "networks"} this computer isn't on now`
+            : "Only this Wi-Fi's data is kept"
+        }
+        size={report.otherNetworks.bytes}
+        disabled={!report.otherNetworks.count}
+        onClick={() =>
+          setAsk({
+            title: `Delete data from ${report.otherNetworks.count} other ${report.otherNetworks.count === 1 ? "network" : "networks"} (${formatBytes(report.otherNetworks.bytes)})?`,
+            body: "Their chats and files are deleted from this computer. If you go back to one of those Wi-Fi networks, it starts empty. This can't be undone.",
+            action: "Delete",
+            run: () => api<StorageRemoved>(routes.storageOtherNetworks, "POST").then(removed),
+          })
+        }
+      />
+      {local && <FreeCard icon={<ClipboardIcon size={22} />} tint="#ec4899" title="Clipboard history" hint="Clear it in Clipboard settings" size={local.clipboard} opens onClick={onOpenClipboard} />}
 
       {/* Clearing at once, this computer's copy only: each confirmed in the sheet below, then by the computer's owner
           (Touch ID, the password or Windows Hello), which the app asks for itself. Only the app's own window has the
           bridge, so a guest's browser never shows these. */}
       {bridge?.clearLounge && bridge.clearContent && (
         <>
-          <Heading>Clear content</Heading>
-          <div className="-mx-5">
+          <GroupLabel>Clear content</GroupLabel>
+          <div className={CARD}>
             <DangerRow
+              icon={<WifiIcon size={22} />}
               title="Clear Wi-Fi Lounge now"
               hint="Every Wi-Fi's Lounge, on this computer only"
               onClick={() =>
@@ -223,7 +251,9 @@ function HostStorage({ api, scanned, chatTitle, onOpenClipboard, onNotice }: Par
                 })
               }
             />
+            <Divider />
             <DangerRow
+              icon={<TrashIcon size={22} />}
               title="Clear all content now"
               hint="Chats, files, Lounge, clipboard and drafts"
               onClick={() =>
@@ -250,14 +280,56 @@ function HostStorage({ api, scanned, chatTitle, onOpenClipboard, onNotice }: Par
           </div>
         </>
       )}
+
+      {pickingAge && (
+        <Sheet label="Delete old files" onClose={() => setPickingAge(false)}>
+          <div className="px-6 pb-2 pt-2">
+            <h2 className="text-[17px] font-medium">Delete old files</h2>
+            <p className="mt-1 text-[14px] text-muted">The messages stay and say the file was removed, for everyone.</p>
+          </div>
+          {report.olderThan.map((o) => {
+            const { removable } = o;
+            // One press removes at most MAX_STORAGE_REMOVE, the oldest first; the confirmation says exactly which.
+            const some = removable.files < o.files;
+            const files = (n: number) => `${n.toLocaleString()} ${n === 1 ? "file" : "files"}`;
+            return (
+              <button
+                key={o.days}
+                disabled={!o.files}
+                onClick={() => {
+                  setPickingAge(false);
+                  setAsk({
+                    title: some
+                      ? `Delete the oldest ${files(removable.files)} of ${o.files.toLocaleString()} (${formatBytes(removable.bytes)}) for everyone?`
+                      : `Delete ${files(o.files)} (${formatBytes(o.bytes)}) for everyone?`,
+                    body: `${some ? `The oldest ${files(removable.files)} sent more than ${o.days} days ago are` : `Every file sent more than ${o.days} days ago is`} removed from every device's chats. The messages stay and say the file was removed. This can't be undone.${some ? " Run it again for the rest." : ""}`,
+                    action: "Delete for everyone",
+                    run: () => removeOlder(o.days),
+                  });
+                }}
+                className={`${SHEET_ITEM} disabled:opacity-50 disabled:hover:bg-transparent`}
+              >
+                <span className={o.files ? "text-danger" : "text-muted"}>
+                  <TrashIcon size={22} />
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className={`block ${o.files ? "text-danger" : ""}`}>Older than {o.days} days</span>
+                  <span className="block text-[13px] text-muted">{o.files ? `${files(o.files)} · frees ${formatBytes(o.bytes)}` : "None that old"}</span>
+                </span>
+              </button>
+            );
+          })}
+        </Sheet>
+      )}
       {ask && <Confirm ask={ask} onClose={() => setAsk(undefined)} onNotice={onNotice} />}
     </div>
   );
 }
 
 /**
- * Keep at most: how much of the photos, videos and zips received from others this computer keeps. A lower limit
- * applies at once, so it first says how many files that removes.
+ * Keep at most: how much of the photos, videos and zips received from others this computer keeps, as the phones'
+ * choice row: the limit in a pill, picked in a sheet. A lower limit applies at once, so it first says how many files
+ * that removes. A thin bar under it says how full it is.
  */
 function KeepAtMost({
   kept,
@@ -272,8 +344,10 @@ function KeepAtMost({
   onChanged: () => void;
   onNotice: (text: string) => void;
 }) {
+  const [open, setOpen] = useState(false);
   const save = (cap: StorageCap) => api<PairedSettings>(routes.pairedSettings, "PUT", { storageCap: cap }).then(onChanged);
   const choose = (cap: StorageCap) => {
+    setOpen(false);
     if (cap === kept.cap) return;
     const removes = kept.removes.find((r) => r.cap === cap);
     if (!removes?.files) return void save(cap).catch((err: Error) => onNotice(err.message));
@@ -285,37 +359,51 @@ function KeepAtMost({
       run: () => save(cap),
     });
   };
+  const hint = `${formatBytes(kept.bytes)} kept from others`;
   return (
-    <>
-      <Heading>Keep at most</Heading>
-      <p className="text-[14px] tabular-nums">
-        {kept.cap ? `${formatBytes(kept.bytes)} of ${storageCapLabel(kept.cap)} kept from others` : `${formatBytes(kept.bytes)} kept from others`}
-      </p>
+    <div className={CARD}>
+      <button onClick={() => setOpen(true)} className="flex w-full items-center px-[18px] py-3.5 text-left transition-colors hover:bg-hover">
+        <TileIcon icon={<StorageIcon size={20} />} tint="#0891b2" size={40} />
+        <span className="ml-3.5 min-w-0 flex-1">
+          <span className="block text-[16px] font-semibold">Keep at most</span>
+          <span className="mt-0.5 block text-[13px] leading-[17px] text-muted">{hint}</span>
+        </span>
+        <span className="ml-2.5 shrink-0 pill bg-chip-on px-3 py-1.5 text-[13px] font-bold text-chip-on-ink">{storageCapLabel(kept.cap)}</span>
+        <span className="ml-1 shrink-0 -rotate-90 text-muted">
+          <ChevronIcon size={18} />
+        </span>
+      </button>
       {kept.cap > 0 && (
-        <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-field" role="img" aria-label="Kept from others, of the limit">
-          <span className="block h-full bg-accent-fill" style={{ width: `${Math.min(100, (kept.bytes / kept.cap) * 100)}%` }} />
+        <div className="mb-4 ml-[72px] mr-[18px] h-1.5 overflow-hidden pill bg-field" role="img" aria-label="Kept from others, of the limit">
+          {kept.bytes > 0 && <span className="block h-full pill bg-accent-fill" style={{ width: `${Math.min(1, Math.max(0.02, kept.bytes / kept.cap)) * 100}%` }} />}
         </div>
       )}
-      <RadioSetting
-        id="storage-cap"
-        title="Photos, videos and zips from others"
-        options={STORAGE_CAP_CHOICES.map(
-          (cap) => [String(cap), storageCapLabel(cap), cap ? "Over this, the oldest are removed first." : "Keep every one."] as const,
-        )}
-        value={String(kept.cap)}
-        onChange={(v) => choose(Number(v) as StorageCap)}
-        info={
-          <>
-            <p>Only photos, videos and zip files someone else sent you count, not the ones you sent. Pinned messages&apos; files are always kept.</p>
-            <p>When a new one goes over the limit, the oldest are removed and their messages say Removed to save space. A file bigger than the whole limit isn&apos;t kept.</p>
-            <p>
-              In chats on this computer&apos;s AirVite its copy is the only one, so a removed file goes for everyone in that chat. A Wi-Fi Lounge file can be
-              fetched again while its sender still shares it.
-            </p>
-          </>
-        }
-      />
-    </>
+      {open && (
+        <Sheet label="Keep at most" onClose={() => setOpen(false)}>
+          <div className="px-6 pb-2 pt-2">
+            <h2 className="text-[17px] font-medium">Keep at most</h2>
+            <p className="mt-1 text-[14px] text-muted">{hint}</p>
+          </div>
+          <div className="flex flex-col gap-1 px-3 pb-2">
+            {STORAGE_CAP_CHOICES.map((cap) => {
+              const on = cap === kept.cap;
+              return (
+                <button
+                  key={cap}
+                  onClick={() => choose(cap)}
+                  className={`flex w-full items-center sq-18 px-4 py-3.5 text-left transition-colors ${on ? "bg-chip-on" : "hover:bg-hover"}`}
+                >
+                  <span className={`min-w-0 flex-1 text-[16px] ${on ? "font-bold text-chip-on-ink" : "font-medium"}`}>{storageCapLabel(cap)}</span>
+                  <span className={`flex size-6 shrink-0 items-center justify-center rounded-full ${on ? "bg-accent-fill text-white" : "bg-field"}`}>
+                    {on && <TickIcon />}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </Sheet>
+      )}
+    </div>
   );
 }
 
@@ -508,29 +596,76 @@ function BrowserStorage({ serverBase, onNotice }: { serverBase: string; onNotice
   );
 }
 
-function Heading({ children }: { children: ReactNode }) {
-  return <h3 className="mb-1 mt-8 text-[13px] font-semibold uppercase tracking-wide text-muted">{children}</h3>;
+/** The phones' Card: a rounded panel 16 in from the sides. */
+const CARD = "mx-4 my-1.5 overflow-hidden sq-22 bg-bar";
+
+/** The phones' GroupLabel: small capitals over a card. */
+function GroupLabel({ children }: { children: ReactNode }) {
+  return <h3 className="px-6 pb-2 pt-5 text-[11px] font-semibold uppercase tracking-[0.8px] text-muted">{children}</h3>;
 }
 
-function Row({ title, hint, size, disabled, onClick }: { title: string; hint: string; size: number; disabled?: boolean; onClick: () => void }) {
+/** The phones' InfoDivider, between rows in a card. */
+function Divider() {
+  return <div aria-hidden className="ml-[18px] h-[0.5px] bg-muted/20" />;
+}
+
+/** The phones' TileIcon: the icon in its colour on a soft wash of it, lighter in dark mode. */
+function TileIcon({ icon, tint, size = 44 }: { icon: ReactNode; tint: string; size?: number }) {
   return (
-    <button onClick={onClick} disabled={disabled} className="flex w-full items-center gap-4 px-5 py-3 text-left hover:bg-hover disabled:opacity-50 disabled:hover:bg-transparent">
-      <span className="min-w-0 flex-1">
-        <span className="block truncate text-[15px]">{title}</span>
-        <span className="block text-[13px] text-muted">{hint}</span>
-      </span>
-      <span className="shrink-0 text-[14px] tabular-nums text-muted">{formatBytes(size)}</span>
-    </button>
+    <span
+      aria-hidden
+      className={`flex shrink-0 items-center justify-center text-(--tile) dark:text-[color-mix(in_srgb,var(--tile)_65%,white)] ${size === 44 ? "sq-14" : "sq-13"}`}
+      style={{ width: size, height: size, "--tile": tint, background: "color-mix(in srgb, currentColor 14%, transparent)" } as React.CSSProperties}
+    >
+      {icon}
+    </span>
   );
 }
 
-/** A row that deletes for good: its name in the danger colour, a few words under it. */
-function DangerRow({ title, hint, onClick }: { title: string; hint: string; onClick: () => void }) {
+/** "42%", or "<1%" for a sliver. */
+function share(part: number, total: number): string {
+  const pct = (part * 100) / total;
+  return pct < 1 ? "<1%" : `${Math.floor(pct)}%`;
+}
+
+/**
+ * One way to free space, as its own card: what it does, and what it would free in a pill on the right (the size alone
+ * for one that only leads elsewhere). Dimmed when there's nothing to free.
+ */
+function FreeCard({ icon, tint, title, hint, size, disabled, opens, onClick }: { icon: ReactNode; tint: string; title: string; hint: string; size: number; disabled?: boolean; opens?: boolean; onClick: () => void }) {
   return (
-    <button onClick={onClick} className="flex w-full items-center gap-4 px-5 py-3 text-left hover:bg-hover">
-      <span className="min-w-0 flex-1">
-        <span className="block truncate text-[15px] font-medium text-danger">{title}</span>
-        <span className="block text-[13px] text-muted">{hint}</span>
+    <div className={CARD}>
+      <button onClick={onClick} disabled={disabled} className="flex w-full items-center px-4 py-3.5 text-left transition-colors hover:bg-hover disabled:opacity-50 disabled:hover:bg-transparent">
+        <TileIcon icon={icon} tint={tint} />
+        <span className="ml-3.5 min-w-0 flex-1">
+          <span className="block text-[15.5px] font-semibold">{title}</span>
+          <span className="block text-[13.5px] leading-[19px] text-muted">{hint}</span>
+        </span>
+        {opens ? (
+          <>
+            <span className="ml-3 shrink-0 text-[14px] tabular-nums text-muted">{formatBytes(size)}</span>
+            <span className="ml-1.5 shrink-0 -rotate-90 text-muted">
+              <ChevronIcon size={18} />
+            </span>
+          </>
+        ) : !disabled ? (
+          <span className="ml-3 shrink-0 pill bg-chip-on px-3 py-1.5 text-[13px] font-semibold text-chip-on-ink">Frees {formatBytes(size)}</span>
+        ) : (
+          <span className="ml-3 shrink-0 text-[14px] tabular-nums text-muted">{formatBytes(size)}</span>
+        )}
+      </button>
+    </div>
+  );
+}
+
+/** A row that deletes for good: its icon and name in the danger colour, a few words under it. */
+function DangerRow({ icon, title, hint, onClick }: { icon: ReactNode; title: string; hint: string; onClick: () => void }) {
+  return (
+    <button onClick={onClick} className="flex w-full items-center px-4 py-3.5 text-left transition-colors hover:bg-hover">
+      <TileIcon icon={icon} tint="var(--danger)" />
+      <span className="ml-3.5 min-w-0 flex-1">
+        <span className="block text-[15.5px] font-semibold text-danger">{title}</span>
+        <span className="block text-[13.5px] leading-[19px] text-muted">{hint}</span>
       </span>
     </button>
   );
