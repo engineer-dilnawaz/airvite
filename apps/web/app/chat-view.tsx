@@ -398,7 +398,7 @@ export function ChatView({
   const latest = useRef({ chatId: chat.id, newestAt: Infinity });
   /** The day of the topmost message, floating at the top while scrolling and a moment after. */
   const [floating, setFloating] = useState<{ at?: number; shown: boolean }>({ shown: false });
-  const dayAt = useRef<{ byId: Map<string, Message>; frame: number; timer?: ReturnType<typeof setTimeout> }>({ byId: new Map(), frame: 0 });
+  const dayAt = useRef<{ byId: Map<string, Message>; frame: number; timer?: ReturnType<typeof setTimeout>; userAt: number }>({ byId: new Map(), frame: 0, userAt: 0 });
   useLayoutEffect(() => {
     latest.current = { chatId: chat.id, newestAt: messages[messages.length - 1]?.createdAt ?? 0 };
     dayAt.current.byId = byId;
@@ -448,7 +448,7 @@ export function ChatView({
       setBottom((b) => (at ? { chatId, at, seenUpTo: newestAt } : b.chatId === chatId && !b.at ? b : { chatId, at, seenUpTo: b.chatId === chatId ? b.seenUpTo : newestAt }));
       // The topmost message's day, read once a frame; not for the jump to the newest as a chat opens.
       const day = dayAt.current;
-      if (Date.now() - openedAt.current < 600) return;
+      if (Date.now() - openedAt.current < 600 || Date.now() - day.userAt > 1000) return;
       cancelAnimationFrame(day.frame);
       day.frame = requestAnimationFrame(() => {
         const top = scroller.getBoundingClientRect().top + 8;
@@ -465,10 +465,16 @@ export function ChatView({
       height = scroller.clientHeight;
     });
     scroller.addEventListener("scroll", onScroll, { passive: true });
+    // Only your own scrolling (a wheel, a finger, the scrollbar, the keys) floats the day; the chat keeping its newest in
+    // view as things load doesn't.
+    const byUser = () => void (dayAt.current.userAt = Date.now());
+    const userEvents = ["wheel", "touchmove", "pointerdown", "keydown"] as const;
+    for (const type of userEvents) scroller.addEventListener(type, byUser, { passive: true });
     observer.observe(scroller);
     observer.observe(contentRef.current!);
     return () => {
       scroller.removeEventListener("scroll", onScroll);
+      for (const type of userEvents) scroller.removeEventListener(type, byUser);
       observer.disconnect();
     };
   }, []);
@@ -1885,7 +1891,7 @@ export function RowShell({
           run; lit across the whole width when picked, or briefly when found or gone to. */}
       <div
         {...hold}
-        className={`relative -mx-2.5 px-2.5 py-0.5 transition-colors duration-700 ${startsRun ? "mt-2" : ""} ${selecting ? "cursor-pointer" : ""} ${selected ? "bg-accent/15" : highlighted ? "bg-accent/18" : ""}`}
+        className={`relative -mx-2.5 px-2.5 py-0.5 transition-colors duration-700 ${startsRun ? "mt-2" : ""} ${selecting ? "cursor-pointer [&_.quick-actions]:invisible" : ""} ${selected ? "bg-accent/15" : highlighted ? "bg-accent/18" : ""}`}
       >
         {selecting && (
           <>

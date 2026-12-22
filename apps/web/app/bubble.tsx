@@ -746,7 +746,7 @@ function QuickActions({
     setTimeout(() => setCopied(false), 1500);
   };
   return (
-    <div className="flex shrink-0">
+    <div className="quick-actions flex shrink-0">
       {save && <a ref={saveLink} href={save.url} download={save.name} className="hidden" tabIndex={-1} aria-hidden />}
       {/* As on the phones, one button beside the bubble: save for what came with it (with a quick choice when it can be
           copied too), else copy for words. */}

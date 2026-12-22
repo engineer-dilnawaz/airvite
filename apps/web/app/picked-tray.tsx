@@ -325,7 +325,8 @@ function PickedGrid({
   const held = useRef(false);
   const fade = "note-in";
   return createPortal(
-    <div role="dialog" aria-modal="true" aria-label="Attached" className="wallpaper fixed inset-0 z-50 flex flex-col" {...swipe}>
+    <div role="dialog" aria-modal="true" aria-label="Attached" className="fixed inset-0 z-50" {...swipe}>
+      <div className="wallpaper flex size-full flex-col">
       <input
         ref={inputRef}
         type="file"
@@ -368,7 +369,8 @@ function PickedGrid({
           </>
         )}
       </header>
-      <div className="min-h-0 flex-1 overflow-y-auto px-3 py-3">
+      {/* Three across as on the phones, within a phone-sized column (640, as the phones' sheets) on a wide window. */}
+      <div className="mx-auto min-h-0 w-full max-w-[640px] flex-1 overflow-y-auto px-3 py-3">
         {way && note && (
           // Dimmed, not gone, while selecting.
           <div className="-mx-3 mb-3 transition-opacity duration-180" style={{ opacity: selecting ? 0.35 : 1 }}>
@@ -455,6 +457,7 @@ function PickedGrid({
         )}
       </div>
       {viewing !== undefined && files[viewing] && <PickedViewer files={files} start={viewing} onRemove={(i) => onRemove(new Set([i]))} onClose={() => setViewing(undefined)} />}
+      </div>
     </div>,
     document.body,
   );
