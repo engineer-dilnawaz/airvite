@@ -107,23 +107,23 @@ export function ClipboardPicker({
 
   return createPortal(
     <div role="dialog" aria-modal="true" aria-label="Clipboard" className="fixed inset-0 z-50">
-      <div className="wallpaper flex size-full flex-col">
+      <div className="flex size-full flex-col bg-app">
         <div className="shrink-0 bg-panel pt-[env(safe-area-inset-top)]">
           {/* The same width as the list under it: the window's middle, as other full-screen views on computers. */}
-          <div className="mx-auto w-full max-w-3xl pb-3">
+          <div className="mx-auto w-full max-w-3xl">
             <header className="flex h-16 items-center pl-1 pr-2">
               <button onClick={onClose} aria-label="Back" className="flex size-12 shrink-0 items-center justify-center rounded-full text-foreground">
                 <BackIcon />
               </button>
               <h2 className="m3 min-w-0 flex-1 truncate text-[22px] font-bold">Clipboard</h2>
             </header>
-            <div className="px-3">
-              <label className="flex h-10 items-center gap-2.5 rounded-xl bg-field px-3 text-muted transition-colors focus-within:bg-hover">
+            <div>
+              <label className="mx-4 flex h-10 items-center gap-2.5 sq-16 bg-field px-3 text-muted transition-colors focus-within:bg-hover">
                 <SearchIcon size={18} />
                 <input
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
-                  placeholder="Search the clipboard"
+                  placeholder="Search"
                   aria-label="Search clipboard"
                   className="min-w-0 flex-1 bg-transparent text-[15px] text-foreground outline-none placeholder:text-muted select-text [-webkit-user-select:text]"
                 />
@@ -148,6 +148,7 @@ export function ClipboardPicker({
                 ]}
                 value={tab}
                 onChange={setTab}
+                className="mx-3 my-2.5"
               />
             </div>
           </div>
@@ -229,7 +230,7 @@ function Row({
           )
         )}
         <span className="min-w-0 flex-1">
-          <span className={`block text-[15px] text-foreground ${picture ? "font-medium" : "line-clamp-3 whitespace-pre-wrap break-words"}`}>{picture ? "Picture" : text}</span>
+          <span className={`block text-[15px] text-foreground ${picture ? "font-medium" : "line-clamp-3 whitespace-pre-wrap break-words"}`}>{picture ? "Picture" : text.trim()}</span>
           <span className="mt-0.5 block truncate text-[13px] text-muted">{meta}</span>
         </span>
       </button>

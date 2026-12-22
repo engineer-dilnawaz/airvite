@@ -153,7 +153,7 @@ private fun ClipRow(e: ClipEntry, rise: Boolean, order: Int, onClick: () -> Unit
         }
         Column(Modifier.weight(1f)) {
             Text(
-                if (e.picture != null) "Picture" else e.text, fontSize = 15.sp, lineHeight = 21.sp,
+                if (e.picture != null) "Picture" else e.text.trim(), fontSize = 15.sp, lineHeight = 21.sp,
                 fontWeight = if (e.picture != null) FontWeight.SemiBold else FontWeight.Normal,
                 color = colors.foreground, maxLines = 3, overflow = TextOverflow.Ellipsis,
             )

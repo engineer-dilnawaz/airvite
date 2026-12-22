@@ -814,24 +814,28 @@ export function Segmented<T extends string>({
   options,
   value,
   onChange,
+  className = "mt-3",
 }: {
   /** Id of the heading that names the choice. */
   label: string;
   options: readonly (readonly [T, string])[];
   value: T;
   onChange: (value: T) => void;
+  className?: string;
 }) {
-  const index = options.findIndex(([id]) => id === value);
+  const index = Math.max(0, options.findIndex(([id]) => id === value));
+  // Round ends (pill), as the phones' CircleShape: the app's squircle corners would soften them.
+  // As the phones' Segmented: the accent's soft pill slides under the picked option, on a round track 4 in from its edge.
   return (
     <div
-      className="relative mt-3 grid rounded-xl bg-field p-1"
+      className={`relative grid pill bg-panel p-1 ${className}`}
       style={{ gridTemplateColumns: `repeat(${options.length}, 1fr)` }}
       role="radiogroup"
       aria-labelledby={label}
     >
       <span
         aria-hidden
-        className="absolute inset-y-1 left-1 rounded-lg bg-panel transition-transform duration-300 ease-[cubic-bezier(0.32,0.72,0,1)] motion-reduce:transition-none"
+        className="absolute left-1 top-1 h-[38px] pill bg-chip-on transition-transform duration-[var(--spring-08-400-ms)] ease-[var(--spring-08-400)] motion-reduce:transition-none"
         style={{ width: `calc((100% - 0.5rem) / ${options.length})`, transform: `translateX(${index * 100}%)` }}
       />
       {options.map(([id, text]) => (
@@ -840,8 +844,8 @@ export function Segmented<T extends string>({
           role="radio"
           aria-checked={value === id}
           onClick={() => onChange(id)}
-          className={`relative rounded-lg py-2 text-[15px] transition-colors duration-300 ${
-            value === id ? "font-medium text-foreground" : "text-muted hover:text-foreground"
+          className={`relative h-[38px] truncate pill px-2 text-[14px] transition-colors duration-200 ${
+            value === id ? "font-bold text-chip-on-ink" : "font-medium text-muted hover:text-foreground"
           }`}
         >
           {text}
