@@ -1017,6 +1017,8 @@ function LanDropPage() {
           return void serveLiveRange(event, liveFilesRef.current, liveAnnouncementsRef.current, tokenRef.current);
         }
         if (event.type === "message:deleted") liveFilesRef.current.delete(event.messageId);
+        // The message being replied to was deleted (for you, or by everyone): there's nothing left to quote.
+        if (event.type === "message:deleted" || event.type === "message:hidden") setReplyTo((r) => (r?.id === event.messageId ? undefined : r));
         dispatch({ type: "event", event, using: event.type === "message:updated" && usedRef.current.has(event.message.id) });
         // Back after the host restarted: this page still holds the files it streamed, so they stream again.
         if (event.type === "session:welcome") {

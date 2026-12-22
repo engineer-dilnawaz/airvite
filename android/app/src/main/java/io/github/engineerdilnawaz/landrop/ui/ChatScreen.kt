@@ -362,6 +362,8 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
     var replyTo by remember { mutableStateOf<Message?>(null) }
     /** One of your own texts being changed: its words are in the box, and sending saves them instead. */
     var editing by remember { mutableStateOf<Message?>(null) }
+    // The message being replied to was deleted (for you, or by everyone): there's nothing left to quote.
+    LaunchedEffect(storedById) { replyTo?.let { r -> if (page != null && storedById[r.id]?.deleted != false) replyTo = null } }
     var picked by remember { mutableStateOf(emptySet<String>()) }
     var searching by remember { mutableStateOf(false) }
     // What's typed in the search box, and what was last searched for: results come only when you search.
