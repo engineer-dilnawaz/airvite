@@ -196,20 +196,39 @@ class Lounge(
     /** A file kept on another LANDrop was stopped by its sender: what's been read of it, and its preview, go. */
     private val onRevoked: (String) -> Unit = {},
 ) {
-    /** Says `text` in the Lounge: it's kept here, then handed to every LANDrop heard on this Wi-Fi. */
-    fun say(text: String, replyToId: String? = null, at: Long = System.currentTimeMillis()) = scope.launch {
+    /**
+     * Says `text` in the Lounge of `network` (the Wi-Fi this phone is on when not given): it's kept here, then handed to
+     * every LANDrop heard on this Wi-Fi. Said for a Wi-Fi this phone isn't on (or while on none), it waits here with a
+     * clock and goes by itself the moment this phone is back there.
+     */
+    fun say(text: String, replyToId: String? = null, at: Long = System.currentTimeMillis(), network: String? = null) = scope.launch {
         val words = text.trim().take(MAX_TEXT_LENGTH)
         if (words.isEmpty()) return@launch
+        val here = store.loungeNetwork()
+        val to = network ?: here ?: return@launch
         val original = replyToId?.let(store::message)?.takeIf { it.chatId == LOUNGE_CHAT_ID }
         val replyTo = original?.let { ReplyTo(it.id, it.senderId, whoWrote(it), it.text.orEmpty().take(200)) }
         val message = Message(
             id = UUID.randomUUID().toString(), chatId = LOUNGE_CHAT_ID, senderId = "self", senderName = selfName(),
-            createdAt = at, text = words, replyTo = replyTo, delivered = true,
+            createdAt = at, text = words, replyTo = replyTo, delivered = to == here, network = to,
         )
         store.addMessage(message)
         // This phone's own long-term id travels with it, signed by its key, so the others can tell its messages apart
         // and refuse fakes, and only this phone can change or delete them.
-        hand(LoungeMessage(message.id, store.identity.id, message.senderName, message.createdAt, words, replyTo).signedBy(store.identity))
+        if (message.delivered) hand(LoungeMessage(message.id, store.identity.id, message.senderName, message.createdAt, words, replyTo).signedBy(store.identity))
+    }
+
+    /**
+     * This phone's own Lounge messages that waited for this Wi-Fi go now, as they are (edited or deleted since), to every
+     * LANDrop heard here; each counts as sent once handed.
+     */
+    private fun sendWaiting() = scope.launch(kotlinx.coroutines.Dispatchers.IO) {
+        val here = store.loungeNetwork() ?: return@launch
+        for (m in store.messages(LOUNGE_CHAT_ID).filter { it.senderId == "self" && !it.delivered && it.network == here }) {
+            // Deleted before it went: nobody ever had it, so there's nothing to tell.
+            if (!m.deleted) card(m)?.let(::hand)
+            store.markDelivered(m.id)
+        }
     }
 
     /** New words for one of this phone's own Lounge messages: here, then on every LANDrop heard on this Wi-Fi. */
@@ -219,7 +238,8 @@ class Lounge(
         if (words.isEmpty() || words == m.text) return@launch
         val at = System.currentTimeMillis()
         store.editMessage(m.id, words, at)
-        hand(LoungeMessage(m.id, store.identity.id, whoWrote(m), m.createdAt, words, m.replyTo, at).signedBy(store.identity))
+        // Still waiting for its Wi-Fi: it goes as it is now when it goes, and never here.
+        if (m.delivered) hand(LoungeMessage(m.id, store.identity.id, whoWrote(m), m.createdAt, words, m.replyTo, at).signedBy(store.identity))
     }
 
     /**
@@ -233,7 +253,7 @@ class Lounge(
         val at = System.currentTimeMillis()
         pulls.remove(m.id)?.cancel()
         store.deleteMessage(m.id, at)
-        card(m.copy(text = null, replyTo = null, attachment = null, deleted = true, editedAt = at))?.let(::hand)
+        if (m.delivered) card(m.copy(text = null, replyTo = null, attachment = null, deleted = true, editedAt = at))?.let(::hand)
     }
 
     /** A reply's quote carries the name others see, never "You". */
@@ -578,6 +598,8 @@ class Lounge(
             // Heard (again, or somewhere new): what someone here asked for from it comes now.
             pullWaiting(id, seen.url)
         }
+        // Someone's here: what this phone said for this Wi-Fi while away goes now.
+        if (heard.keys.any { it != self }) sendWaiting()
     }
 
     /** One LANDrop's Lounge, as it happens. Dropped or never there: tried again, in case it comes back. */

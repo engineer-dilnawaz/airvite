@@ -1062,6 +1062,12 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 17
         }
     }
 
+    /** One of this phone's own Lounge messages that waited for its Wi-Fi went: it shows as sent. */
+    fun markDelivered(id: String) {
+        writableDatabase.update("messages", ContentValues().apply { put("delivered", 1) }, "id = ?", arrayOf(id))
+        changed()
+    }
+
     fun withNews(): List<String> =
         readableDatabase.rawQuery("SELECT DISTINCT device_id FROM outbox", null).use { c -> buildList { while (c.moveToNext()) add(c.getString(0)) } }
 

@@ -250,6 +250,24 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
     }
     val netFilter = query(node, null as String?, chatId) { if (lounge) loungeFilter(node.store.setting("lounge_network"), node.store.loungeNetworks(), node.loungeNetwork()) else null }
     var pickingNet by remember { mutableStateOf(false) }
+    /** Offline with All picked and more than one Wi-Fi to choose from: which one the words in the box wait for. */
+    var choosingNet by remember { mutableStateOf(false) }
+    /** Which Wi-Fi a Lounge message goes to: the one picked above, else this one, else the only one there's been. */
+    fun loungeTo(): String? = netFilter ?: node.loungeNetwork() ?: netChips.singleOrNull()?.id
+    /** Said for a Wi-Fi this phone isn't on: it waits, and the toast says where it'll go. */
+    fun toldWaiting(to: String) {
+        if (to != node.loungeNetwork()) toaster.show("It goes when you're back on ${netChips.firstOrNull { it.id == to }?.label ?: "that Wi-Fi"}")
+    }
+    /** Words for the Lounge, where they can go now or wait to; with nowhere to go yet, which Wi-Fi is asked first. */
+    fun loungeSay(words: String, replyToId: String? = null): Boolean {
+        val to = loungeTo() ?: run {
+            if (netChips.isEmpty()) toaster.show("Join a Wi-Fi to talk in the Lounge", alert = true) else choosingNet = true
+            return false
+        }
+        node.lounge.say(words, replyToId, network = to)
+        toldWaiting(to)
+        return true
+    }
     LaunchedEffect(chatId, version, limit) {
         page = withContext(Dispatchers.IO) {
             val network = if (lounge) loungeFilter(node.store.setting("lounge_network"), node.store.loungeNetworks(), node.loungeNetwork()) else null
@@ -501,7 +519,7 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
             words.isEmpty() -> toaster.show("That copy is empty", alert = true)
             words.length > MAX_TEXT_LENGTH && lounge -> toaster.show("That's too long for a message in the Lounge", alert = true)
             words.length > MAX_TEXT_LENGTH -> scope.launch { node.paired.sendFiles(chatId, listOf(textAsFile(context, words)), "") }
-            lounge -> node.lounge.say(words)
+            lounge -> loungeSay(words)
             else -> node.paired.sendText(chatId, words)
         }
     }
@@ -1020,6 +1038,18 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
                 }
                 SheetItem("All Wi-Fis", if (netFilter == null) Ico.Tick else null, hint = "Every Wi-Fi this phone has been in the Lounge on") { pick(LOUNGE_ALL_NETWORKS) }
             }
+            if (choosingNet) Sheet({ choosingNet = false }, "Send it on which Wi-Fi?") {
+                for (c in netChips) {
+                    val twin = netChips.count { it.label == c.label } > 1
+                    SheetItem(if (twin) "${c.label} · ${c.id.substringBefore('/')}" else c.label, Ico.Wifi, hint = "Goes when you're back on it") {
+                        choosingNet = false
+                        node.lounge.say(draft.trim(), replyTo?.id, network = c.id)
+                        toldWaiting(c.id)
+                        draft = ""
+                        replyTo = null
+                    }
+                }
+            }
 
             // At the newest message, pulled on past it and held: a voice note starts recording, hands-free.
             val canPullVoice = !unpaired && !leftGroup && editing == null && picked.isEmpty()
@@ -1114,11 +1144,12 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
                             avatar = { ChatFace(row.m, many, name, device?.face ?: deviceId, deviceId, ::openSender) },
                             sender = if (many) row.m.senderName else null,
                             // In a group, they turn once every member this phone reaches has it, and has read it.
-                            ticks = !many || inGroup,
+                            // In the Lounge only while one waits for its Wi-Fi: its clock.
+                            ticks = !many || inGroup || (lounge && !row.m.delivered),
                         )
                         is Line.Day -> DayChip(row.at)
                         is Line.Event -> EventChips(row.es, name)
-                        Line.Hi -> if (!unpaired) SayHi(lounge, mine, name, Modifier.fillMaxWidth().padding(vertical = 24.dp)) { calm(); if (lounge) node.lounge.say("👋") else node.paired.sendText(chatId, "👋") }
+                        Line.Hi -> if (!unpaired) SayHi(lounge, mine, name, Modifier.fillMaxWidth().padding(vertical = 24.dp)) { calm(); if (lounge) loungeSay("👋") else node.paired.sendText(chatId, "👋") }
                         Line.Scope -> if (lounge) LoungeScopeCard() else if (mine) MineScopeCard() else if (inGroup) GroupScopeCard(node.store.group(chatId)?.members.orEmpty().filter { node.paired.cantDoGroups(it) }.mapNotNull { node.store.byId(it)?.name }) { calm(); groupInfo = true } else if (relayed) RelayScopeCard(name, guest?.laptop?.name) else ScopeCard(
                             name, waiting = asked != null, canAsk = messages.isNotEmpty() && !unpaired, onAsk = askHistory,
                             onStop = { node.paired.stopWaiting(chatId); toaster.show("Stopped waiting for $name") },
@@ -1130,7 +1161,7 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
             // Nothing said yet: a quiet nudge in the middle, with a wave to start it; below the notes when there are some.
             if (ready && messages.isEmpty() && !unpaired && rows.firstOrNull() != Line.Hi) SayHi(
                 lounge, mine, name, Modifier.align(Alignment.Center).padding(vertical = 24.dp),
-            ) { calm(); if (lounge) node.lounge.say("👋") else node.paired.sendText(chatId, "👋") }
+            ) { calm(); if (lounge) loungeSay("👋") else node.paired.sendText(chatId, "👋") }
 
             // While scrolling, the day of the topmost message floats at the top, then fades once you stop.
             androidx.compose.animation.AnimatedVisibility(
@@ -1305,6 +1336,13 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
                             }
                             return@send
                         }
+                        // The Lounge's files go only where this phone is: their bytes stay here for whoever asks.
+                        if (lounge && tray.isNotEmpty() && loungeTo().let { it == null || it != node.loungeNetwork() }) {
+                            toaster.show("Photos and files go in the Lounge once you're on its Wi-Fi", alert = true)
+                            return@send
+                        }
+                        // Words alone with nowhere to go yet: they stay in the box while a Wi-Fi is picked for them.
+                        if (lounge && tray.isEmpty() && !loungeSay(draft.trim(), replyTo?.id)) return@send
                         // Picked things go with the words as their caption; words alone go to the other device.
                         if (lounge && tray.isNotEmpty()) {
                             // Each file's card goes to everyone once it's copied in; the bytes stay here until someone asks.
@@ -1319,8 +1357,7 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
                             node.paired.sendFiles(chatId, tray.map { Paired.Pick(it.uri, it.name, it.size, it.mime, it.ratio, it.seconds, streams && (streamTray || it.tooBigToCopy)) }, draft.trim(), replyToId = replyTo?.id)
                             tray = emptyList()
                         }
-                        else if (lounge) node.lounge.say(draft.trim(), replyTo?.id)
-                        else node.paired.sendText(chatId, draft.trim(), replyTo?.id)
+                        else if (!lounge) node.paired.sendText(chatId, draft.trim(), replyTo?.id)
                         draft = ""
                         replyTo = null
                     },
