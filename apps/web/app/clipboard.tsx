@@ -36,7 +36,7 @@ import {
 } from "./ui";
 
 /** "Just now", "30 min ago", "3 h ago", then the day and time. */
-function ago(at: number, now: number): string {
+export function ago(at: number, now: number): string {
   const minutes = Math.floor((now - at) / 60_000);
   if (minutes < 1) return "Just now";
   if (minutes < 60) return `${minutes} min ago`;
@@ -48,7 +48,7 @@ function ago(at: number, now: number): string {
  * Re-renders every half minute so "5 min ago" stays true while the tab is shown. Hidden, it waits, and catches up
  * the moment it's shown again: nobody reads a time on a window that isn't there.
  */
-function useNow(): number {
+export function useNow(): number {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     let timer: ReturnType<typeof setInterval> | undefined;
@@ -70,7 +70,7 @@ function useNow(): number {
 }
 
 /** The host app's private history, live. Undefined in a browser, where there is none. */
-function useCopiedHere(): [CopiedHistory | undefined, NonNullable<Window["landrop"]>["clipboard"]] {
+export function useCopiedHere(): [CopiedHistory | undefined, NonNullable<Window["landrop"]>["clipboard"]] {
   const bridge = typeof window === "undefined" ? undefined : window.landrop?.clipboard;
   const [history, setHistory] = useState<CopiedHistory>();
   useEffect(() => {
@@ -113,7 +113,7 @@ const PICTURE_WORDS = "picture image photo screenshot";
  * A copied picture of this computer's history, as a link the page can show: read from the host app once its row
  * scrolls into view, and let go when the row goes.
  */
-function useHistoryPicture(id: string, wanted: boolean, bridge: NonNullable<Window["landrop"]>["clipboard"] | undefined) {
+export function useHistoryPicture(id: string, wanted: boolean, bridge: NonNullable<Window["landrop"]>["clipboard"] | undefined) {
   const ref = useRef<HTMLLIElement>(null);
   const [url, setUrl] = useState<string>();
   useEffect(() => {

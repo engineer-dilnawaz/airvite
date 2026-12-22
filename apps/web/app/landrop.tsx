@@ -2847,6 +2847,7 @@ function LanDropPage() {
               }
               selfId={selfId}
               nameOf={nameOf}
+              clipboard={{ clips: state.clips, pictureUrl: (id) => `${serverBase()}${routes.clipPicture(id)}?token=${state.token}` }}
               progress={state.progress}
               urls={urls}
               composer={{

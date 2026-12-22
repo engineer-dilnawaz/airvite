@@ -2,13 +2,14 @@
 
 import { parseJson } from "./json-viewer";
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { MAX_ATTACHMENT_BYTES, MAX_TEXT_LENGTH, isAvailable, isPhoneGroupChat, previewKind, type Message, type PairEvent } from "@landrop/protocol";
+import { MAX_ATTACHMENT_BYTES, MAX_TEXT_LENGTH, isAvailable, isPhoneGroupChat, previewKind, type Message, type PairEvent, type SharedClip } from "@landrop/protocol";
 import { Bubble, LONG_PRESS_MS, SearchWords, TIME_GAP_MS } from "./bubble";
 import type { AlbumTileData } from "./album";
 import { groupAlbums, tileKind } from "./albums";
 import { ChatAvatar, type ChatKind } from "./chat-list";
 import { canOpenFile } from "./file-viewer";
 import { AttachSheet } from "./attach-sheet";
+import { ClipboardPicker, hasClipboard, type ClipPick } from "./clipboard-picker";
 import { PickedTray } from "./picked-tray";
 import { MiniPlayer, useNowPlaying } from "./voice";
 import { CopyOfferCard, type CopyOffer } from "./copy-offer";
@@ -187,6 +188,7 @@ export function ChatView({
   joined,
   mentions,
   wifi,
+  clipboard,
 }: {
   chat: OpenChat;
   /** Others' live drafts (with Live typing on) and what they've picked to send, as they change. */
@@ -286,6 +288,8 @@ export function ChatView({
    * Wi-Fi's (`current` false) is read only: no box to write in.
    */
   wifi?: { name: string; current: boolean; loading?: boolean; onOpen: () => void };
+  /** The clips shared on this Wi-Fi and where a shared picture is fetched from, for the + sheet's Clipboard picker. */
+  clipboard?: { clips: SharedClip[]; pictureUrl: (id: string) => string };
   /** Set while messages are picked: which are, and what can be done with them. */
   selection?: SelectionActions & {
     ids: ReadonlySet<string>;
@@ -348,6 +352,24 @@ export function ChatView({
   // Rows ask for their quote while they draw, before the effect below runs, so this one is kept current during render.
   const quoteLook = useRef(quoteOf);
   quoteLook.current = quoteOf;
+  /** The Clipboard picker from the + sheet is open. */
+  const [clipPicking, setClipPicking] = useState(false);
+  /**
+   * An entry chosen in the Clipboard picker goes into the box, not straight out: words join the draft (after a space
+   * when there's some already) with the box focused at their end; a picture joins what's picked, as a pasted one does.
+   */
+  function pickClip(pick: ClipPick) {
+    if ("text" in pick) {
+      const next = text.trim() ? `${text} ${pick.text}` : pick.text;
+      composer.setText(next);
+      requestAnimationFrame(() => {
+        fieldRef.current?.focus();
+        fieldRef.current?.setSelectionRange(next.length, next.length);
+      });
+      return;
+    }
+    void pick.picture().then((file) => (file ? composer.chooseFiles([file]) : composer.notice("That picture is no longer available")));
+  }
   /** Puts the picked person's name in place of the "@" being typed, and the cursor after it. */
   function pickMention(who: Mentionable) {
     const at = text.lastIndexOf("@", cursor - 1);
@@ -656,6 +678,10 @@ export function ChatView({
   return (
     <Mentions.Provider value={mentions}>
     <SearchWords.Provider value={search?.query ?? ""}>
+    {/* Outside the chat's paste catcher: pasting into its search box only searches. */}
+    {clipPicking && clipboard && (
+      <ClipboardPicker clips={clipboard.clips} selfId={selfId} nameOf={(id) => nameOf(id, "A device")} pictureUrl={clipboard.pictureUrl} onPick={pickClip} onClose={() => setClipPicking(false)} />
+    )}
     <div className="flex min-h-0 flex-1 flex-col" onPaste={attachPasted}>
       {longPaste !== undefined && (
         <LongPasteSheet
@@ -1066,7 +1092,7 @@ export function ChatView({
                     <PickedTray files={files} streams={composer.streams} mustStream={composer.mustStream} canStream={composer.canStream} setStreams={composer.setStreams} removeFile={composer.removeFile} way={composer.way} onAdd={composer.chooseFiles} />
                   )}
                   <div className="flex items-end p-1.5">
-                    <AttachMenu onFiles={composer.chooseFiles} />
+                    <AttachMenu onFiles={composer.chooseFiles} onClipboard={clipboard && hasClipboard(clipboard.clips, selfId) ? () => setClipPicking(true) : undefined} />
                     <div className="relative flex min-h-11 min-w-0 flex-1 items-center pl-1 pr-2">
                       {tinted && (
                         // Same box as the textarea (padding, font, wrapping, scroll), so each letter sits under its own.
@@ -1251,7 +1277,7 @@ function quotedName(a: NonNullable<Message["attachment"]>): string {
 }
 
 /** The + beside the message box: it opens the Attach sheet (attach-sheet.tsx), as the phones' + does. */
-function AttachMenu({ onFiles }: { onFiles: (files: File[]) => void }) {
+function AttachMenu({ onFiles, onClipboard }: { onFiles: (files: File[]) => void; onClipboard?: () => void }) {
   const [open, setOpen] = useState(false);
   return (
     <>
@@ -1265,7 +1291,7 @@ function AttachMenu({ onFiles }: { onFiles: (files: File[]) => void }) {
       >
         <PlusIcon />
       </button>
-      <AttachSheet open={open} onClose={() => setOpen(false)} onFiles={onFiles} />
+      <AttachSheet open={open} onClose={() => setOpen(false)} onFiles={onFiles} onClipboard={onClipboard} />
     </>
   );
 }
