@@ -1,5 +1,8 @@
 package io.github.engineerdilnawaz.landrop.ui
 
+import androidx.compose.animation.core.tween
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -153,6 +156,13 @@ fun StoragePage(node: Node, go: Go) {
         return
     }
 
+    // The bars fill in as the page first shows: quick, then settling (the laptops' FILL_MOTION).
+    var entered by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { entered = true }
+    val fill by androidx.compose.animation.core.animateFloatAsState(
+        if (entered) 1f else 0f, tween(900, easing = androidx.compose.animation.core.CubicBezierEasing(0.22f, 1f, 0.36f, 1f)), label = "storage fill",
+    )
+
     // The total on top, with a bar of what makes it up: rounded parts with small gaps, the smallest still a sliver.
     Card(Modifier.padding(top = 4.dp)) {
         Column(Modifier.padding(20.dp)) {
@@ -161,7 +171,10 @@ fun StoragePage(node: Node, go: Go) {
             Text(bytes(u.total), fontSize = 34.sp, fontWeight = FontWeight.SemiBold, color = colors.foreground)
             Text("used by AirVite", fontSize = 14.sp, color = colors.muted)
             Spacer(Modifier.height(18.dp))
-            Row(Modifier.fillMaxWidth().height(12.dp), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+            Row(
+                Modifier.fillMaxWidth().height(12.dp).drawWithContent { clipRect(right = size.width * fill) { this@drawWithContent.drawContent() } },
+                horizontalArrangement = Arrangement.spacedBy(3.dp),
+            ) {
                 val shown = PARTS.filter { it.size(u) > 0 }
                 if (shown.isEmpty()) Box(Modifier.weight(1f).fillMaxHeight().clip(Pill).background(colors.field))
                 for (part in shown) {
@@ -203,7 +216,7 @@ fun StoragePage(node: Node, go: Go) {
         val biggest = u.byChat.maxOfOrNull { it.third } ?: 0L
         u.byChat.forEachIndexed { i, (chatId, files, size) ->
             if (i > 0) InfoDivider()
-            ChatStorageRow(node, chatId, if (files == 1) "1 file" else "$files files", size, if (biggest > 0) size.toFloat() / biggest else 0f) { openChat = chatId }
+            ChatStorageRow(node, chatId, if (files == 1) "1 file" else "$files files", size, if (biggest > 0) size.toFloat() / biggest else 0f, fill) { openChat = chatId }
         }
     }
 
@@ -240,7 +253,7 @@ fun StoragePage(node: Node, go: Go) {
         }
         // How full it is: a thin bar under the row.
         if (cap != null) Box(Modifier.padding(start = 72.dp, end = 18.dp, bottom = 16.dp).fillMaxWidth().height(6.dp).clip(Pill).background(colors.field)) {
-            if (keptSize > 0) Box(Modifier.fillMaxWidth((keptSize.toFloat() / cap).coerceIn(0.02f, 1f)).fillMaxHeight().clip(Pill).background(colors.accentFill))
+            if (keptSize > 0) Box(Modifier.fillMaxWidth((keptSize.toFloat() / cap).coerceIn(0.02f, 1f) * fill).fillMaxHeight().clip(Pill).background(colors.accentFill))
         }
     }
 
@@ -446,7 +459,7 @@ private fun share(part: Long, total: Long): String {
 
 /** A chat with files kept here: its face, name and how many, its size, and a small bar of its share against the biggest. */
 @Composable
-private fun ChatStorageRow(node: Node, chatId: String, hint: String, size: Long, fraction: Float, onClick: () -> Unit) {
+private fun ChatStorageRow(node: Node, chatId: String, hint: String, size: Long, fraction: Float, fill: Float, onClick: () -> Unit) {
     val title = remember(chatId) { chatTitle(node, chatId) }
     val group = remember(chatId) { node.store.group(chatId) }
     Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -465,7 +478,7 @@ private fun ChatStorageRow(node: Node, chatId: String, hint: String, size: Long,
             Text(hint, fontSize = 13.sp, color = colors.muted)
             Spacer(Modifier.height(8.dp))
             Box(Modifier.fillMaxWidth().height(4.dp).clip(Pill).background(colors.field)) {
-                Box(Modifier.fillMaxWidth(fraction.coerceIn(0.03f, 1f)).fillMaxHeight().clip(Pill).background(colors.accentFill))
+                Box(Modifier.fillMaxWidth(fraction.coerceIn(0.03f, 1f) * fill).fillMaxHeight().clip(Pill).background(colors.accentFill))
             }
         }
         Spacer(Modifier.width(10.dp))

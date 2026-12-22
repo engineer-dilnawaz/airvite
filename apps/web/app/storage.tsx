@@ -112,12 +112,12 @@ function HostStorage({ api, scanned, chatTitle, chatAvatar, onOpenClipboard, onN
           <p className="text-[13px] font-semibold text-muted">On this computer</p>
           <p className="mt-1 text-[34px] font-semibold leading-tight tabular-nums">{formatBytes(total)}</p>
           <p className="text-[14px] text-muted">used by AirVite for this Wi-Fi</p>
-          <div className="mt-[18px] flex h-3 gap-[3px]" role="img" aria-label="Storage by kind">
+          <Reveal className="mt-[18px] flex h-3 gap-[3px]" label="Storage by kind">
             {shown.length === 0 && <span className="pill flex-1 bg-field" />}
             {shown.map((p) => (
               <span key={p.key} className="pill" style={{ flexGrow: Math.max(sizes[p.key] / total, 0.02), flexBasis: 0, background: p.color }} />
             ))}
-          </div>
+          </Reveal>
         </div>
       </div>
 
@@ -156,7 +156,7 @@ function HostStorage({ api, scanned, chatTitle, chatAvatar, onOpenClipboard, onN
                 </span>
                 <span className="block text-[13px] text-muted">{c.files === 1 ? "1 file" : `${c.files.toLocaleString()} files`}</span>
                 <span className="mt-2 block h-1 overflow-hidden pill bg-field">
-                  <span className="block h-full pill bg-accent-fill" style={{ width: `${Math.min(1, Math.max(0.03, biggest ? c.bytes / biggest : 0)) * 100}%` }} />
+                  <Fill fraction={Math.min(1, Math.max(0.03, biggest ? c.bytes / biggest : 0))} />
                 </span>
               </span>
               <span className="ml-2.5 shrink-0 -rotate-90 text-muted">
@@ -362,22 +362,25 @@ function KeepAtMost({
   const hint = `${formatBytes(kept.bytes)} kept from others`;
   return (
     <div className={CARD}>
-      <button onClick={() => setOpen(true)} className="flex w-full items-center px-[18px] py-3.5 text-left transition-colors hover:bg-hover">
-        <TileIcon icon={<StorageIcon size={20} />} tint="#0891b2" size={40} />
-        <span className="ml-3.5 min-w-0 flex-1">
-          <span className="block text-[16px] font-semibold">Keep at most</span>
-          <span className="mt-0.5 block text-[13px] leading-[17px] text-muted">{hint}</span>
+      {/* The whole card is the button, its bar included, so all of it lights up under the pointer. */}
+      <button onClick={() => setOpen(true)} className="block w-full text-left transition-colors hover:bg-hover">
+        <span className="flex items-center px-[18px] py-3.5">
+          <TileIcon icon={<StorageIcon size={20} />} tint="#0891b2" size={40} />
+          <span className="ml-3.5 min-w-0 flex-1">
+            <span className="block text-[16px] font-semibold">Keep at most</span>
+            <span className="mt-0.5 block text-[13px] leading-[17px] text-muted">{hint}</span>
+          </span>
+          <span className="ml-2.5 shrink-0 pill bg-chip-on px-3 py-1.5 text-[13px] font-bold text-chip-on-ink">{storageCapLabel(kept.cap)}</span>
+          <span className="ml-1 shrink-0 -rotate-90 text-muted">
+            <ChevronIcon size={18} />
+          </span>
         </span>
-        <span className="ml-2.5 shrink-0 pill bg-chip-on px-3 py-1.5 text-[13px] font-bold text-chip-on-ink">{storageCapLabel(kept.cap)}</span>
-        <span className="ml-1 shrink-0 -rotate-90 text-muted">
-          <ChevronIcon size={18} />
-        </span>
+        {kept.cap > 0 && (
+          <span className="mb-4 ml-[72px] mr-[18px] block h-1.5 overflow-hidden pill bg-field" role="img" aria-label="Kept from others, of the limit">
+            {kept.bytes > 0 && <Fill fraction={Math.min(1, Math.max(0.02, kept.bytes / kept.cap))} />}
+          </span>
+        )}
       </button>
-      {kept.cap > 0 && (
-        <div className="mb-4 ml-[72px] mr-[18px] h-1.5 overflow-hidden pill bg-field" role="img" aria-label="Kept from others, of the limit">
-          {kept.bytes > 0 && <span className="block h-full pill bg-accent-fill" style={{ width: `${Math.min(1, Math.max(0.02, kept.bytes / kept.cap)) * 100}%` }} />}
-        </div>
-      )}
       {open && (
         <Sheet label="Keep at most" onClose={() => setOpen(false)}>
           <div className="px-6 pb-2 pt-2">
@@ -620,6 +623,35 @@ function TileIcon({ icon, tint, size = 44 }: { icon: ReactNode; tint: string; si
       {icon}
     </span>
   );
+}
+
+/** True from the frame after it first shows, so what depends on it animates in from where it started. */
+function useEntered(): boolean {
+  const [entered, setEntered] = useState(false);
+  useEffect(() => {
+    const frame = requestAnimationFrame(() => setEntered(true));
+    return () => cancelAnimationFrame(frame);
+  }, []);
+  return entered;
+}
+
+/** How bars fill as the page opens: quick, then settling, as the phones' (STORAGE_FILL there). */
+const FILL_MOTION = "duration-[900ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none";
+
+/** A bar of several parts, uncovered from the left as it first shows. */
+function Reveal({ className, label, children }: { className: string; label: string; children: ReactNode }) {
+  const entered = useEntered();
+  return (
+    <div role="img" aria-label={label} className={`${className} transition-[clip-path] ${FILL_MOTION}`} style={{ clipPath: entered ? "inset(0 0 0 0)" : "inset(0 100% 0 0)" }}>
+      {children}
+    </div>
+  );
+}
+
+/** A bar's fill, growing from empty to `fraction` as it first shows. */
+function Fill({ fraction }: { fraction: number }) {
+  const entered = useEntered();
+  return <span className={`block h-full pill bg-accent-fill transition-[width] ${FILL_MOTION}`} style={{ width: `${entered ? fraction * 100 : 0}%` }} />;
 }
 
 /** "42%", or "<1%" for a sliver. */
