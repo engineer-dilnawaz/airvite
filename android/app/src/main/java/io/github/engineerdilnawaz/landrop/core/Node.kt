@@ -490,7 +490,7 @@ interface Notifier {
     fun loungeMessage(message: Message)
     fun pairRequest(view: PairView)
     /** A pairing request to this phone was answered or ended: its notification says how. */
-    fun pairAnswered(requestId: String, name: String, kind: NoteKind)
+    fun pairAnswered(requestId: String, deviceId: String, name: String, kind: NoteKind)
     fun historyRequest(from: PairedDevice)
     /** A device answered the history this phone asked for: declined, had none, or finished sending. */
     fun historyAnswer(from: PairedDevice, text: String)

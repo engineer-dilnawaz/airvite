@@ -57,7 +57,7 @@ class Pairing(
     private val onIncoming: (PairView) -> Unit,
     private val log: NoteLog,
     /** A request to this phone moved on (paired, declined, ended): its notification says so. */
-    private val onAnswered: (requestId: String, name: String, kind: NoteKind) -> Unit,
+    private val onAnswered: (requestId: String, deviceId: String, name: String, kind: NoteKind) -> Unit,
 ) {
     private class P(
         val requestId: String,
@@ -103,7 +103,7 @@ class Pairing(
     /** Notifications keeps one entry per request, updated as it goes; a request to this phone updates its notification too. */
     private fun noted(p: P, kind: NoteKind) {
         log.add(p.requestId, kind, p.otherId, p.otherName)
-        if (!p.asker && kind != NoteKind.PairRequest) onAnswered(p.requestId, p.otherName, kind)
+        if (!p.asker && kind != NoteKind.PairRequest) onAnswered(p.requestId, p.otherId, p.otherName, kind)
     }
 
     private fun end(p: P, reason: String?, tellOther: Boolean) {

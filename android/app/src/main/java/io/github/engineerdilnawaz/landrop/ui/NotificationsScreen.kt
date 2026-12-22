@@ -165,9 +165,15 @@ fun NotificationsScreen(node: Node, incoming: List<PairView>, asks: List<Paired.
     }
     fun open(note: Note) {
         if (note.source == null) node.notes.markRead(listOf(note.key))
-        when (note.kind.filter) {
-            Filter.Clipboard -> { go.back(); go.tab(Tab.Clipboard) }
-            Filter.Devices -> { go.back(); go.tab(Tab.Devices) }
+        when {
+            // Paired or unpaired: that chat. Declined or didn't finish: that device, flashed on Devices.
+            note.kind == Kind.Paired || note.kind == Kind.Unpaired -> if (paired.any { it.id == note.deviceId }) go.chat(pairChatId(note.deviceId))
+            note.kind == Kind.PairDeclined || note.kind == Kind.PairRefused || note.kind == Kind.PairEnded -> {
+                go.landing = Landing.Device(note.deviceId)
+                go.back(); go.tab(Tab.Devices)
+            }
+            note.kind.filter == Filter.Clipboard -> { go.back(); go.tab(Tab.Clipboard) }
+            note.kind.filter == Filter.Devices -> { go.back(); go.tab(Tab.Devices) }
             else -> if (paired.any { it.id == note.deviceId }) go.chat(pairChatId(note.deviceId))
         }
     }

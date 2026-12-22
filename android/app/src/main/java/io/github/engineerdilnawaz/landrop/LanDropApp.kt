@@ -93,7 +93,7 @@ class LanDropApp : Application(), Notifier {
                 .setContentText(text)
                 .setStyle(NotificationCompat.BigTextStyle().bigText(text))
                 .setCategory(NotificationCompat.CATEGORY_MESSAGE)
-                .setContentIntent(open("chat/${message.chatId}"))
+                .setContentIntent(open("chat/${message.chatId}/${message.id}"))
                 .setAutoCancel(true)
                 .build(),
         )
@@ -106,14 +106,14 @@ class LanDropApp : Application(), Notifier {
                 .setSmallIcon(R.drawable.ic_notify)
                 .setContentTitle("${view.name} wants to pair")
                 .setContentText("Waiting for your answer. Open AirVite to allow or decline.")
-                .setContentIntent(open("devices"))
+                .setContentIntent(open("pair/${view.requestId}"))
                 .setAutoCancel(true)
                 .setTimeoutAfter(10 * 60 * 1000L)
                 .build(),
         )
     }
 
-    override fun pairAnswered(requestId: String, name: String, kind: NoteKind) {
+    override fun pairAnswered(requestId: String, deviceId: String, name: String, kind: NoteKind) {
         val (title, text) = when (kind) {
             NoteKind.Paired -> "Paired with $name" to "You can chat now."
             NoteKind.PairDeclined -> "You declined $name" to "Not paired. Nothing was shared."
@@ -126,7 +126,8 @@ class LanDropApp : Application(), Notifier {
                 .setSmallIcon(R.drawable.ic_notify)
                 .setContentTitle(title)
                 .setContentText(text)
-                .setContentIntent(open("notifications"))
+                // Paired opens the new chat; declined or ended, that device on Devices.
+                .setContentIntent(open(if (kind == NoteKind.Paired) "chat/pair:$deviceId" else "device/$deviceId"))
                 .setSilent(true)
                 .setAutoCancel(true)
                 .build(),
@@ -141,7 +142,7 @@ class LanDropApp : Application(), Notifier {
                 .setSmallIcon(R.drawable.ic_notify)
                 .setContentTitle("${from.name} asks for your chat history")
                 .setContentText("Open AirVite to allow or decline.")
-                .setContentIntent(open("notifications"))
+                .setContentIntent(open("ask/${from.id}"))
                 .setAutoCancel(true)
                 .build(),
         )

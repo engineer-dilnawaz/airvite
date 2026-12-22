@@ -106,6 +106,7 @@ import io.github.engineerdilnawaz.landrop.core.PairView
 import io.github.engineerdilnawaz.landrop.core.PeerError
 import io.github.engineerdilnawaz.landrop.core.pairChatId
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -168,6 +169,51 @@ fun DevicesScreen(node: Node, incoming: List<PairView>, go: Go, modifier: Modifi
             var refreshing by remember { mutableStateOf(false) }
             val pull = androidx.compose.material3.pulltorefresh.rememberPullToRefreshState()
             val scope = androidx.compose.runtime.rememberCoroutineScope()
+            // Opened from a notification: that request's card, or that device's row brought into view and flashed.
+            var lit by remember { mutableStateOf<String?>(null) }
+            LaunchedEffect(go.landing, q, all, heard) {
+                val l = go.landing
+                if (l is Landing.Request) {
+                    go.landing = null
+                    scope.launch { list.animateScrollToItem(incoming.indexOfFirst { it.requestId == l.requestId }.coerceAtLeast(0)) }
+                }
+                if (l !is Landing.Device) return@LaunchedEffect
+                // A search could hide it: cleared first, and this runs again on the whole list.
+                if (q.isNotEmpty()) { search = ""; return@LaunchedEffect }
+                // The request cards and the Bluetooth card come first.
+                var index = incoming.size + 1
+                val sections = listOf(here, away, old)
+                if (sections.any { s -> s.any { it.id == l.id } }) {
+                    tab = "paired"
+                    if (old.any { it.id == l.id }) showOld = true
+                    for (group in sections) {
+                        if (group.isEmpty()) continue
+                        index++ // its label
+                        val at = group.indexOfFirst { it.id == l.id }
+                        if (at >= 0) { index += at; break }
+                        index += group.size
+                    }
+                } else if (nearby.any { it.id == l.id }) {
+                    tab = "nearby"
+                    // This phone, then the Wi-Fi's label.
+                    index += 2 + nearby.indexOfFirst { it.id == l.id }
+                } else return@LaunchedEffect // not listed yet: tried again as devices load, until it's dropped below
+                go.landing = null
+                // Not tied to this effect, which starts over whenever a device comes or goes.
+                scope.launch {
+                    // The tab's rows are laid out before scrolling to one of them.
+                    kotlinx.coroutines.withTimeoutOrNull(1_000) { androidx.compose.runtime.snapshotFlow { list.layoutInfo.totalItemsCount }.first { it > index } }
+                    list.animateScrollToItem(index)
+                    lit = null
+                    lit = l.id
+                }
+            }
+            // A device that never shows up isn't waited for: Devices just stays as it opened.
+            LaunchedEffect(go.landing) {
+                val l = go.landing as? Landing.Device ?: return@LaunchedEffect
+                kotlinx.coroutines.delay(3_000)
+                if (go.landing == l) go.landing = null
+            }
             androidx.compose.material3.pulltorefresh.PullToRefreshBox(
                 refreshing,
                 onRefresh = {
@@ -216,7 +262,7 @@ fun DevicesScreen(node: Node, incoming: List<PairView>, go: Go, modifier: Modifi
                             DeviceRow(
                                 d.name, d.face ?: d.id, d.id, online,
                                 if (d.unpaired) "Unpaired" else if (online) "Online" else offlineStatus(offline[d.id], d.lastSeen).replaceFirstChar { it.uppercase() },
-                                divider = i < group.lastIndex, away = !d.unpaired,
+                                divider = i < group.lastIndex, away = !d.unpaired, lit = lit == d.id,
                                 onClick = { go.chat(pairChatId(d.id)) },
                                 onHold = { removing = d },
                             ) {
@@ -246,7 +292,7 @@ fun DevicesScreen(node: Node, incoming: List<PairView>, go: Go, modifier: Modifi
                     else {
                         item(key = "wifi") { GroupLabel("On this Wi-Fi", nearby.size) }
                         itemsIndexed(nearby, key = { _, n -> "n" + n.id }) { i, seen ->
-                            DeviceRow(seen.name, seen.face ?: seen.id, seen.id, true, "Available", divider = i < nearby.lastIndex) {
+                            DeviceRow(seen.name, seen.face ?: seen.id, seen.id, true, "Available", divider = i < nearby.lastIndex, lit = lit == seen.id) {
                                 Box(Modifier.height(36.dp).clip(Pill).background(colors.accentFill).clickable { pair(seen.id) }.padding(horizontal = 18.dp), contentAlignment = Alignment.Center) {
                                     Text("Connect", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                                 }
@@ -305,11 +351,14 @@ private fun RoundIcon(icon: ImageVector, label: String, onClick: () -> Unit) {
 
 /** One device: its face with a green dot when it's here, its name, where it is, and one action on the right. */
 @Composable
-private fun DeviceRow(name: String, seed: String, deviceId: String, online: Boolean, status: String, divider: Boolean, away: Boolean = false, onClick: (() -> Unit)? = null, onHold: (() -> Unit)? = null, action: @Composable () -> Unit) {
+private fun DeviceRow(name: String, seed: String, deviceId: String, online: Boolean, status: String, divider: Boolean, away: Boolean = false, lit: Boolean = false, onClick: (() -> Unit)? = null, onHold: (() -> Unit)? = null, action: @Composable () -> Unit) {
     val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
+    // Flashed and faded when a notification brings you to it, as a message jumped to in a chat is.
+    val flash = remember { androidx.compose.animation.core.Animatable(0f) }
+    LaunchedEffect(lit) { if (lit) { flash.snapTo(1f); flash.animateTo(0f, tween(1400)) } }
     Column {
         Row(
-            Modifier.fillMaxWidth().let {
+            Modifier.fillMaxWidth().background(colors.accent.copy(alpha = 0.18f * flash.value)).let {
                 if (onClick != null) it.combinedClickable(
                     onLongClick = onHold?.let { hold -> { haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress); hold() } },
                     onClick = onClick,

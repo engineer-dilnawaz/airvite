@@ -92,6 +92,8 @@ class Go(private val nav: NavHostController, private val setTab: (Tab) -> Unit) 
     var alerts by mutableIntStateOf(0)
 
     fun tab(tab: Tab) = setTab(tab)
+    /** A tab, from wherever you are: whatever is open over the tabs closes first. */
+    fun home(tab: Tab) { nav.popBackStack("home", inclusive = false); setTab(tab) }
     /** Tapping the tab that's already open: its list goes back to the top. */
     val toTop = kotlinx.coroutines.flow.MutableSharedFlow<Tab>(extraBufferCapacity = 1)
     fun chat(chatId: String) = nav.navigate("chat/$chatId") { launchSingleTop = true }
@@ -105,6 +107,21 @@ class Go(private val nav: NavHostController, private val setTab: (Tab) -> Unit) 
     fun editProfile() = nav.navigate("profile/edit") { launchSingleTop = true }
     fun settings(page: String) = nav.navigate("settings/$page") { launchSingleTop = true }
     fun back() = nav.popBackStack()
+
+    /** Where a notification asked to land inside a screen; that screen takes it once it's open, and clears it. */
+    var landing by mutableStateOf<Landing?>(null)
+}
+
+/** A spot inside a screen that a notification opens on. */
+sealed interface Landing {
+    /** A message, brought into view and flashed. */
+    data class Message(val chatId: String, val id: String) : Landing
+    /** A paired chat with their history question open, to allow or decline. */
+    data class Ask(val chatId: String) : Landing
+    /** A device's row on Devices, brought into view and flashed. */
+    data class Device(val id: String) : Landing
+    /** A pairing request's card at the top of Devices. */
+    data class Request(val requestId: String) : Landing
 }
 
 /** Runs `scroll` (back to the top) when this tab is tapped while it's already open. */
@@ -177,7 +194,20 @@ fun App(app: LanDropApp, route: MutableState<String?>, shared: MutableState<Shar
             to == "devices" -> tab = Tab.Devices
             to == "notifications" -> go.notifications()
             to == "update" -> updateAsked++
-            to.startsWith("chat/") -> nav.navigate(to) { launchSingleTop = true }
+            // "chat/<chatId>/<messageId>": the chat, at that message.
+            to.startsWith("chat/") -> {
+                val chatId = to.removePrefix("chat/").substringBefore("/")
+                to.removePrefix("chat/").substringAfter("/", "").takeIf { it.isNotEmpty() }?.let { go.landing = Landing.Message(chatId, it) }
+                go.chat(chatId)
+            }
+            // Their history question: the paired chat, with Allow and Decline open.
+            to.startsWith("ask/") -> {
+                val chatId = pairChatId(to.removePrefix("ask/"))
+                go.landing = Landing.Ask(chatId)
+                go.chat(chatId)
+            }
+            to.startsWith("device/") -> { go.landing = Landing.Device(to.removePrefix("device/")); go.home(Tab.Devices) }
+            to.startsWith("pair/") -> { go.landing = Landing.Request(to.removePrefix("pair/")); go.home(Tab.Devices) }
         }
     }
 

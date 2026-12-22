@@ -657,6 +657,14 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
     }
     LaunchedEffect(rows) { pendingJump?.takeIf { id -> rows.any { it.key == id } }?.let(::jumpTo) }
     LaunchedEffect(matches, match) { matches.getOrNull(match)?.let(::jumpTo) }
+    // Opened from a notification: to its message, as a quote's jump does, or with their history question open.
+    LaunchedEffect(go.landing) {
+        when (val l = go.landing) {
+            is Landing.Message -> if (l.chatId == chatId) { go.landing = null; jumpTo(l.id) }
+            is Landing.Ask -> if (l.chatId == chatId) { go.landing = null; if (theyAsk != null) answering = true }
+            else -> {}
+        }
+    }
 
     fun togglePick(id: String) { calm(); picked = if (id in picked) picked - id else picked + id }
     fun togglePinChat() {
