@@ -96,6 +96,15 @@ contextBridge.exposeInMainWorld("landrop", {
       return () => void ipcRenderer.removeListener("dev:state", handler);
     },
   },
+  /** Files sent to AirVite from Finder's Open With or Windows' Send to, each fetched from its url. The chat window only. */
+  share: {
+    take: (): Promise<{ url: string; name: string; size: number }[]> => ipcRenderer.invoke("share:take"),
+    onFiles: (listener: () => void): (() => void) => {
+      const handler = () => listener();
+      ipcRenderer.on("share:files", handler);
+      return () => void ipcRenderer.removeListener("share:files", handler);
+    },
+  },
   // Only the host's own chat window gets these; guests' browsers have no `window.landrop`.
   notifications: {
     get: (): Promise<{ notifications: boolean; previews: boolean; about: NotifyAbout }> => ipcRenderer.invoke("notifications:get"),

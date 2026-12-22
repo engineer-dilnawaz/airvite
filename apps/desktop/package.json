@@ -55,7 +55,18 @@
         "NSLocalNetworkUsageDescription": "AirVite shares files with the phones and computers on your Wi-Fi, and recognises which Wi-Fi you're on so each one keeps its own chat history.",
         "NSBluetoothAlwaysUsageDescription": "AirVite uses Bluetooth to find the devices you've paired with when they're nearby, even where the Wi-Fi hides them.",
         "NSLocationUsageDescription": "macOS only tells apps the Wi-Fi's name with Location access. AirVite uses it to show which Wi-Fi each Lounge is from, and never reads or keeps where you are.",
-        "NSLocationWhenInUseUsageDescription": "macOS only tells apps the Wi-Fi's name with Location access. AirVite uses it to show which Wi-Fi each Lounge is from, and never reads or keeps where you are."
+        "NSLocationWhenInUseUsageDescription": "macOS only tells apps the Wi-Fi's name with Location access. AirVite uses it to show which Wi-Fi each Lounge is from, and never reads or keeps where you are.",
+        "CFBundleDocumentTypes": [
+          {
+            "CFBundleTypeName": "File",
+            "CFBundleTypeRole": "Viewer",
+            "LSHandlerRank": "Alternate",
+            "LSItemContentTypes": [
+              "public.data",
+              "public.content"
+            ]
+          }
+        ]
       },
       "icon": "assets/icon.png",
       "hardenedRuntime": false,
@@ -84,7 +95,8 @@
     },
     "nsis": {
       "oneClick": true,
-      "perMachine": false
+      "perMachine": false,
+      "include": "scripts/installer.nsh"
     }
   }
 }

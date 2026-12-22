@@ -86,7 +86,7 @@ export function SelectionBar({ count, pin, menu, filters, onCancel }: SelectionA
 const FORWARDED_KEY = "landrop.forwardedTo";
 
 /** Chat ids forwarded to before, the latest first, so Forward lists them on top next time. */
-function forwardedTo(): string[] {
+export function forwardedTo(): string[] {
   try {
     const kept = JSON.parse(localStorage.getItem(FORWARDED_KEY) ?? "[]");
     return Array.isArray(kept) ? kept.filter((id): id is string => typeof id === "string") : [];

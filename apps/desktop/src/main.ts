@@ -10,6 +10,7 @@ import { helperRadio } from "@landrop/lan-server/bluetooth";
 import { startHost } from "@landrop/lan-server/host";
 import { isAllowedOrigin } from "@landrop/lan-server/origin";
 import { DEFAULT_LAN_PORT, MAX_CLIP_PICTURE_BYTES, routes } from "@landrop/protocol";
+import { hasShared, registerShareScheme, serveShared, shareIn, takeShared } from "./share-in";
 import { BrowserWindow, WebContentsView, Menu, Notification, Tray, app, nativeImage, clipboard, dialog, ipcMain, powerMonitor, powerSaveBlocker, session, shell, ShareMenu, type MenuItemConstructorOptions } from "electron";
 import QRCode from "qrcode";
 import { DEFAULT_CLIPBOARD_SETTINGS, cleanSettings, clipboardHistory, type ClipboardSettings } from "./clipboard-history";
@@ -191,11 +192,38 @@ app.on("child-process-gone", (_event, details) => {
   void reportCrash("process", new Error(`${details.name ?? details.type} stopped: ${details.reason} (exit code ${details.exitCode})`), details.reason);
 });
 
+/** Windows' Send to starts AirVite with the files' paths after its own; Electron's own arguments aren't files and are left out. */
+const sentPaths = (argv: string[]) => (app.isPackaged && !MAC ? argv.slice(1) : []);
+
+/** Files sent to AirVite go to the chat window, which asks which chat they're for; a burst of them arrives as one. */
+let sharing: ReturnType<typeof setTimeout> | undefined;
+/** Set once the server is up and the chat window can open; files sent before then open it at the end of start. */
+let started = false;
+function shareFiles(paths: string[]) {
+  if (!shareIn(paths)) return false;
+  clearTimeout(sharing);
+  sharing = setTimeout(() => {
+    if (!started) return;
+    openChat();
+    chatWindow?.webContents.send("share:files");
+  }, 150);
+  return true;
+}
+
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
-  // Opening LANDrop again (from Finder or Launchpad) brings up the QR code.
-  app.on("second-instance", () => openChat());
+  registerShareScheme();
+  // Finder's Open With, one event per file, before or after the app is ready.
+  app.on("open-file", (event, path) => {
+    event.preventDefault();
+    shareFiles([path]);
+  });
+  shareFiles(sentPaths(process.argv));
+  // Opening LANDrop again (from Finder or Launchpad) brings up the QR code; with files sent to it, it asks where they go.
+  app.on("second-instance", (_event, argv) => {
+    if (!shareFiles(sentPaths(argv))) openChat();
+  });
   // Closing windows leaves LANDrop running in the menu bar.
   app.on("window-all-closed", () => {});
   app.whenReady().then(start, (err) => fail(err));
@@ -208,6 +236,7 @@ async function start() {
     // First run: defaults.
   }
   if (await installPendingUpdate()) return;
+  serveShared();
   dev = devMode({
     dir: join(app.getPath("userData"), "devmode"),
     machine: { version: app.getVersion(), device: MAC ? `Mac ${machineModel() ?? ""}`.trim() : "Windows PC", system: systemLine() },
@@ -399,6 +428,7 @@ async function start() {
   const copied = clipboardHistory(join(app.getPath("userData"), "clipboard.json"), copiedPictures, settings.clipboard, (state) =>
     chatWindow?.webContents.send("clipboard:state", state),
   );
+  ipcMain.handle("share:take", (event) => (fromChat(event) ? takeShared() : []));
   ipcMain.handle("clipboard:get", (event) => (fromChat(event) ? copied.state() : undefined));
   ipcMain.handle("clipboard:configure", (event, change: unknown) => {
     if (!fromChat(event)) return;
@@ -519,8 +549,9 @@ async function start() {
   setInterval(() => void reportUsage(), 24 * 60 * 60 * 1000).unref();
 
   if (app.isPackaged && !settings.askedAboutLogin) await askAboutLogin();
-  // Started by the Mac at login: stay quietly in the menu bar or tray.
-  if (!app.getLoginItemSettings().wasOpenedAtLogin) openChat();
+  // Started by the Mac at login: stay quietly in the menu bar or tray, unless files were sent to it.
+  started = true;
+  if (!app.getLoginItemSettings().wasOpenedAtLogin || hasShared()) openChat();
 }
 
 function menu(): Menu {

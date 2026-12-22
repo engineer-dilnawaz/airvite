@@ -161,6 +161,11 @@ declare global {
         error(error: { message: string; stack?: string }): Promise<void>;
         onState(listener: (state: DevState) => void): () => void;
       };
+      /** Files sent to AirVite from Finder's Open With or Windows' Send to, each fetched from its url. Older apps don't have it. */
+      share?: {
+        take(): Promise<{ url: string; name: string; size: number }[]>;
+        onFiles(listener: () => void): () => void;
+      };
       /** What the host app keeps besides the chats: its clipboard history and its cache. */
       storage?: {
         get(): Promise<{ clipboard: number; cache: number } | undefined>;

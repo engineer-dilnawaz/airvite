@@ -18,7 +18,7 @@ import {
   QrIcon,
   SearchIcon,
   TickIcon,
-  WifiIcon,
+  PeopleIcon,
   formatTime,
 } from "./ui";
 
@@ -54,9 +54,10 @@ export interface ChatSummary {
 }
 
 /** The search box over a list: a magnifier, the words, and a cross to clear them. */
-export function SearchField({ value, onChange, placeholder, label }: { value: string; onChange: (value: string) => void; placeholder: string; label: string }) {
+export function SearchField({ value, onChange, placeholder, label, className = "mx-3" }: { value: string; onChange: (value: string) => void; placeholder: string; label: string; className?: string }) {
+  // The phones' SearchField: 40 high on a Squircle(16).
   return (
-    <label className="mx-3 flex h-10 shrink-0 items-center gap-2.5 rounded-xl bg-field px-3 text-muted transition-colors focus-within:bg-hover">
+    <label className={`${className} flex h-10 shrink-0 items-center gap-2.5 sq-16 bg-field px-3 text-muted transition-colors focus-within:bg-hover`}>
       <SearchIcon size={18} />
       <input
         value={value}
@@ -329,8 +330,9 @@ export function ChatAvatar({
   return (
     <span className="relative shrink-0">
       {chat.kind === "everyone" ? (
-        <span aria-hidden className={`flex items-center justify-center rounded-full bg-accent-fill text-white ${box}`}>
-          <WifiIcon size={icon} />
+        // The phones' LoungeMark: people on the soft accent, half the circle's size.
+        <span aria-hidden className={`flex items-center justify-center pill bg-chip-on text-chip-on-ink ${box}`}>
+          <PeopleIcon size={size === "list" ? 24 : 20} />
         </span>
       ) : chat.kind === "group" ? (
         <GroupIconArt id={chat.icon} className={`block rounded-full ${box}`} />

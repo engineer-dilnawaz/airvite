@@ -85,6 +85,7 @@ import { WifiSendSheet, WifiSheet, wifiLabel } from "./wifi-sheet";
 import { MAX_PINNED_CHATS, pinChat, unpinChat, usePins } from "./pins";
 import { StorageAskSheet } from "./storage";
 import { loadTextDrafts, loadTrays, saveTextDrafts, saveTray, trayLabel, type KeptPick } from "./drafts";
+import { SendToScreen } from "./send-to";
 import { ConfirmRemoveSheet, ConfirmUnshareSheet, ForwardSheet, SelectionBar, rememberForwardedTo, type FilterChip, type SelectionActions } from "./selection";
 import { activeFilters, pickWith, selectFilters } from "./select-filters";
 import { groupAlbums, tileKind } from "./albums";
@@ -1458,9 +1459,10 @@ function LanDropPage() {
    * Sends the typed text and picked files, plus `extra` files such as a voice message just recorded. With `only`, just
    * those words and `extra` go (something copied, sent from above the message box), and the box and tray are left be.
    */
-  async function send(extra: File[] = [], only?: { text: string }) {
-    // The contact's browser that's open now, which may not be the one the chat was opened with.
-    const chatId = activeChat?.id;
+  async function send(extra: File[] = [], only?: { text: string }, to?: string) {
+    // The contact's browser that's open now, which may not be the one the chat was opened with; or files sent to
+    // AirVite, for the chat picked for them.
+    const chatId = to ?? activeChat?.id;
     if (!chatId) return;
     if (state.connection !== "online") {
       return dispatch({ type: "notice", notice: "Not connected to the AirVite host yet. Reconnecting…" });
@@ -1968,6 +1970,46 @@ function LanDropPage() {
       off?.();
     };
   }, [state.isHost]);
+  /** Files sent to AirVite from Finder or Windows' Send to, while their chat is picked. */
+  const [sharedIn, setSharedIn] = useState<{ url: string; name: string; size: number }[]>();
+  useEffect(() => {
+    const share = window.landrop?.share;
+    if (!share) return;
+    const take = () =>
+      void share
+        .take()
+        .then((files) => files.length && setSharedIn((was) => [...(was ?? []), ...files]))
+        .catch(() => {});
+    take();
+    return share.onFiles(take);
+  }, []);
+  /** Sends the files sent to AirVite to the chat picked, and opens it to see them go. */
+  async function sendSharedIn(target: ChatSummary) {
+    const files = sharedIn ?? [];
+    // The Lounge's files go only while this computer is on its Wi-Fi, as their bytes are fetched from here.
+    if (target.id === GROUP_CHAT_ID && state.isHost && (wifis?.current.id === NO_NETWORK_ID || (!!netState && netState !== "local"))) {
+      return dispatch({ type: "notice", notice: "Photos and files go in the Lounge once you're on its Wi-Fi" });
+    }
+    setSharedIn(undefined);
+    rememberForwardedTo(target.id);
+    openChat(target.id);
+    setGettingForward(files.length === 1 ? "Getting it ready" : `Getting ${files.length} files ready`);
+    const picks: File[] = [];
+    for (const f of files) {
+      try {
+        const res = await fetch(f.url);
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const blob = await res.blob();
+        picks.push(new File([blob], f.name, { type: blob.type || "application/octet-stream" }));
+      } catch {
+        // Counted below as not read.
+      }
+    }
+    setGettingForward(undefined);
+    const missed = files.length - picks.length;
+    if (missed) dispatch({ type: "notice", notice: `Couldn't read ${missed === 1 ? "a file" : `${missed} files`}` });
+    if (picks.length) await send(picks, { text: "" }, target.id);
+  }
   /** Words waiting to be given a Wi-Fi, while this computer is on none: the sheet asking which is open meanwhile. */
   const [choosingWifi, setChoosingWifi] = useState(false);
   /**
@@ -3466,6 +3508,9 @@ function LanDropPage() {
               setForwarding(undefined);
             }}
           />
+        )}
+        {sharedIn && (
+          <SendToScreen count={sharedIn.length} chats={chats.filter((c) => c.kind !== "mine")} onPick={(chat) => void sendSharedIn(chat)} onClose={() => setSharedIn(undefined)} />
         )}
         {state.storageAsk && (
           <StorageAskSheet
