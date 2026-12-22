@@ -623,14 +623,12 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
         }
     }
     // Others' edits not yet looked at: the pill takes you to each in turn, oldest first, and the one it took you to
-    // stays lit until the next or until you leave the chat.
+    // flashes and fades, as any message jumped to does.
     val unseenEdits = query(node, emptyList<Pair<String, Long>>(), chatId) { node.store.unseenEdits(chatId) }
-    var editFocus by remember(chatId) { mutableStateOf<String?>(null) }
     fun nextEdit() {
         val (id, at) = unseenEdits.firstOrNull() ?: return
         calm()
         scope.launch(Dispatchers.IO) { node.store.markEditSeen(id, at) }
-        editFocus = id
         jumpTo(id)
     }
     LaunchedEffect(rows) { pendingJump?.takeIf { id -> rows.any { it.key == id } }?.let(::jumpTo) }
@@ -1075,7 +1073,6 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
                             picked = row.m.id in picked,
                             picking = picked.isNotEmpty(),
                             highlighted = flash == row.m.id,
-                            held = editFocus == row.m.id,
                             query = if (searching) search else "",
                             animate = row.m.createdAt > opened,
                             // Unpaired, there's nowhere to reply, so a swipe right does nothing.

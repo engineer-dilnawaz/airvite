@@ -496,7 +496,7 @@ export function ChatView({
   }
 
   // Others' edits not yet looked at, oldest first: the pill takes you to each in turn, and the one it took you to
-  // stays highlighted until the next or until you leave the chat.
+  // is highlighted for a moment, then fades.
   const [seenEdits, markEditSeen] = useSeenEdits();
   const unseenEdits = messages.filter((m) => m.editedAt && !m.deleted && m.senderId !== selfId && seenEdits[m.id] !== m.editedAt);
   // Kept with its chat, so opening another chat (or this one again) starts with nothing lit.
@@ -506,7 +506,9 @@ export function ChatView({
     const m = unseenEdits[0];
     if (!m?.editedAt) return;
     markEditSeen(m.id, m.editedAt);
-    setEditFocus({ chatId: chat.id, id: m.id });
+    const focus = { chatId: chat.id, id: m.id };
+    setEditFocus(focus);
+    setTimeout(() => setEditFocus((f) => (f === focus ? undefined : f)), EDIT_LIT_MS);
     showMessage(m.id);
   }
 
@@ -1070,6 +1072,8 @@ function AttachMenu({ onFiles }: { onFiles: (files: File[]) => void }) {
 
 /** How many messages are drawn at first, and how many more each time the user scrolls near the top. */
 const PAGE = 60;
+/** How long an edit the "edited" pill took you to stays highlighted before it fades. */
+const EDIT_LIT_MS = 1500;
 
 interface RowActions {
   onOpenMedia: (message: Message) => void;
