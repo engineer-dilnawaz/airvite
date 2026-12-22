@@ -2,8 +2,8 @@ import { execFile } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import type { Message, WifiNetwork } from "@landrop/protocol";
-import { readPastLounge } from "./chat.js";
+import type { Device, Message, WifiNetwork } from "@landrop/protocol";
+import { HttpError, readPastLounge, sayInPastLounge as sayInLounge } from "./chat.js";
 
 /** What the host notes about each network beside its history: its name, its router's address, when last on it. */
 const META_FILE = "wifi.json";
@@ -76,6 +76,12 @@ export function pastLounge(dataDir: string, currentId: string, id: string): { me
   const file = join(dataDir, "networks", id, "landrop.db");
   if (!existsSync(file)) return undefined;
   return readPastLounge(file);
+}
+
+/** Words for another network's Lounge, kept there waiting (sayInLounge); never this one's, nor a name that isn't a network. */
+export function sayInPastLounge(dataDir: string, currentId: string, id: string, from: Device, text: string, replyToId?: string): Message {
+  if (!NETWORK_ID.test(id) || id === currentId || id === NO_NETWORK) throw new HttpError(404, "No Lounge kept for that Wi-Fi");
+  return sayInLounge(join(dataDir, "networks", id, "landrop.db"), from, text, replyToId);
 }
 
 /**

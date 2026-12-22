@@ -117,3 +117,28 @@ export function WifiSheet({
     </Sheet>
   );
 }
+
+/**
+ * Words for the Wi-Fi Lounge while this computer is on no Wi-Fi: which Wi-Fi's Lounge they wait for, as on the phones.
+ * They go by themselves the next time this computer is on it.
+ */
+export function WifiSendSheet({ wifis, onPick, onClose }: { wifis: WifiNetwork[]; onPick: (wifi: WifiNetwork) => void; onClose: () => void }) {
+  return (
+    <Sheet labelledBy="wifi-send-title" onClose={onClose}>
+      <h2 id="wifi-send-title" className="px-6 pb-2 pt-2 text-[17px] font-medium">
+        Send it on which Wi-Fi?
+      </h2>
+      {wifis.map((wifi) => (
+        <button key={wifi.id} className={SHEET_ITEM} onClick={() => onPick(wifi)}>
+          <span className="flex size-10 shrink-0 items-center justify-center rounded-full bg-field text-muted">
+            <WifiIcon size={20} />
+          </span>
+          <span className="min-w-0 flex-1">
+            <span className="block truncate">{wifiLabel(wifi, wifis)}</span>
+            <span className="block truncate text-[13px] text-muted">Goes when you&apos;re back on it</span>
+          </span>
+        </button>
+      ))}
+    </Sheet>
+  );
+}

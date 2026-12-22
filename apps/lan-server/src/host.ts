@@ -4,13 +4,14 @@ import { existsSync } from "node:fs";
 import { rename } from "node:fs/promises";
 import { networkInterfaces } from "node:os";
 import { join } from "node:path";
+import type { Device } from "@landrop/protocol";
 import { buildApp, type AppOptions } from "./app.js";
 import { ContactsStore } from "./contacts.js";
 import { bonjourDiscovery, type Discovery } from "./discovery.js";
 import { currentNetwork, type Network } from "./network.js";
 import { netSettler, type NetState } from "./net-state.js";
 import { cleanStart, clearPastLounges, freshStart, wipeContent } from "./reset.js";
-import { listWifis, NO_NETWORK, noteNetwork, pastLounge, readWifiName as readSystemWifiName } from "./wifis.js";
+import { listWifis, NO_NETWORK, noteNetwork, pastLounge, readWifiName as readSystemWifiName, sayInPastLounge } from "./wifis.js";
 
 /** How often the host looks whether this computer has moved to another network: soon enough to feel instant, as on the phones. */
 const NETWORK_CHECK_MS = 3_000;
@@ -95,8 +96,14 @@ export async function startHost({
     if (network) await adoptHistoryByAddress(dataDir, network);
     const folder = join(dataDir, "networks", id);
     // Other Wi-Fis' Lounges are read from their folders, read only, for this computer's own window.
-    const wifis = { list: () => listWifis(dataDir, id), lounge: (other: string) => pastLounge(dataDir, id, other) };
-    const app = await buildApp({ ...options, test, dataDir: folder, networkId: id, paired, takeResetNote, wifis });
+    const wifis = {
+      list: () => listWifis(dataDir, id),
+      lounge: (other: string) => pastLounge(dataDir, id, other),
+      say: (other: string, from: Device, text: string, replyToId?: string) => sayInPastLounge(dataDir, id, other, from, text, replyToId),
+    };
+    // Off every Wi-Fi (or between two), the Lounge's words wait to be handed over.
+    const online = () => settler.state() === "local";
+    const app = await buildApp({ ...options, test, dataDir: folder, networkId: id, paired, takeResetNote, wifis, online });
     await app.listen({ host: "0.0.0.0", port });
     // Its name is read after the server is up, so a slow answer never holds it back.
     if (id !== NO_NETWORK) {

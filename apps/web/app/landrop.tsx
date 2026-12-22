@@ -81,7 +81,7 @@ import { DevBubble } from "./dev-mode";
 import { DEFAULT_LOUNGE_NAME, JOINED_AGAIN_AFTER_MS, endedHere, hidesEndedFiles, keepLoungeSeen, loungeShown, onSenderNow, readFromSender, readLoungeSeen, setHidesEndedFiles, streamShown } from "./lounge";
 import { LoungeIntro, LoungeMembersSheet, loungeCounts } from "./lounge-info";
 import { RenameChatSheet } from "./rename-chat";
-import { WifiSheet, wifiLabel } from "./wifi-sheet";
+import { WifiSendSheet, WifiSheet, wifiLabel } from "./wifi-sheet";
 import { MAX_PINNED_CHATS, pinChat, unpinChat, usePins } from "./pins";
 import { StorageAskSheet } from "./storage";
 import { loadTextDrafts, loadTrays, saveTextDrafts, saveTray, trayLabel, type KeptPick } from "./drafts";
@@ -136,6 +136,8 @@ const LAN_PORT = Number(process.env.NEXT_PUBLIC_LANDROP_PORT ?? DEFAULT_LAN_PORT
 const serverHost = () => (process.env.NODE_ENV === "development" ? `${location.hostname}:${LAN_PORT}` : location.host);
 const HASH_SLICE_BYTES = 8 * 1024 * 1024;
 const RECONNECT_MS = 2000;
+/** The host's history while this computer is on no network (the server's NO_NETWORK). */
+const NO_NETWORK_ID = "no-network";
 const KEPT_DEVICES = "landrop:devices";
 function readKeptDevices(): NetworkDevice[] | undefined {
   try {
@@ -1471,6 +1473,30 @@ function LanDropPage() {
     // The reply quote goes on the first message sent: the text, or else the first attachment.
     let replyToId = only ? undefined : replyTo?.id;
     const quoting = only ? undefined : replyTo;
+    // The Wi-Fi Lounge away from its Wi-Fi, as on the phones: words wait for the Wi-Fi shown above them, or one picked
+    // now when this computer is on none; files go only while on it, as their bytes are fetched from here.
+    const loungeAway = chatId === GROUP_CHAT_ID && state.isHost && !!wifis && (!!shownWifi || wifis.current.id === NO_NETWORK_ID || (!!netState && netState !== "local"));
+    if (loungeAway && toUpload.length) {
+      return dispatch({ type: "notice", notice: "Photos and files go in the Lounge once you're on its Wi-Fi" });
+    }
+    const awayTo = !loungeAway ? undefined : shownWifi ? shownWifi.wifi : wifis!.current.id === NO_NETWORK_ID ? (wifis!.past.length === 1 ? wifis!.past[0] : null) : undefined;
+    if (awayTo === null) {
+      if (!wifis!.past.length) return dispatch({ type: "notice", notice: "Join a Wi-Fi to talk in the Lounge" });
+      // The words stay in the box, with their quote, until a Wi-Fi is picked for them.
+      return setChoosingWifi(true);
+    }
+    if (awayTo) {
+      try {
+        await sayInWifi(awayTo, body, replyToId);
+      } catch (err) {
+        return dispatch({ type: "notice", notice: `Couldn't send: ${(err as Error).message}` });
+      }
+      if (!only) {
+        setDrafts((d) => ({ ...d, [chatId]: "" }));
+        setReplyTo(undefined);
+      }
+      return;
+    }
     /** How many of `toUpload` reached the host; the rest go back to the tray if sending stops. */
     let announced = 0;
     if (!only) {
@@ -1493,7 +1519,8 @@ function LanDropPage() {
       } finally {
         if (body) {
           try {
-            await api<Message>(routes.messages, "POST", { chatId, text: body, replyToId });
+            const sent = await api<Message>(routes.messages, "POST", { chatId, text: body, replyToId });
+            if (sent.waiting && wifis) dispatch({ type: "notice", notice: `It goes when you're back on ${wifiLabel(wifis.current, [wifis.current, ...wifis.past])}` });
           } catch (err) {
             // Not sent, so it goes back in the box (before anything typed since), with its quote, to send again.
             setDrafts((d) => ({ ...d, [chatId]: d[chatId] ? `${body}\n${d[chatId]}` : body }));
@@ -1909,6 +1936,34 @@ function LanDropPage() {
     if (!wifisOnHost) return;
     return window.landrop?.network?.onState((state) => state === "local" && setWifiNamed((n) => n + 1));
   }, [wifisOnHost]);
+  // Whether this computer is on a Wi-Fi now: off it, what's said in the Lounge waits for it, as on the phones.
+  const [netState, setNetState] = useState<string>();
+  useEffect(() => {
+    if (!state.isHost) return;
+    let cancelled = false;
+    window.landrop?.network
+      ?.get()
+      .then((s) => !cancelled && setNetState(s))
+      .catch(() => {});
+    const off = window.landrop?.network?.onState((s) => setNetState(s));
+    return () => {
+      cancelled = true;
+      off?.();
+    };
+  }, [state.isHost]);
+  /** Words waiting to be given a Wi-Fi, while this computer is on none: the sheet asking which is open meanwhile. */
+  const [choosingWifi, setChoosingWifi] = useState(false);
+  /**
+   * Words for another Wi-Fi's Lounge, kept there waiting until this computer is back on it. They show at once when
+   * that Wi-Fi is the one shown, and the toast says where they'll go.
+   */
+  async function sayInWifi(wifi: WifiNetwork, text: string, replyToId?: string): Promise<void> {
+    const message = await api<Message>(routes.wifiLounge(wifi.id), "POST", { chatId: GROUP_CHAT_ID, text, replyToId });
+    const shown = selfId ? { ...message, senderId: selfId } : message;
+    setPastWifi((p) => (p?.wifi.id === wifi.id && p.messages ? { ...p, messages: [...p.messages, shown] } : p));
+    dispatch({ type: "notice", notice: `It goes when you're back on ${wifis ? wifiLabel(wifi, [wifis.current, ...wifis.past]) : wifi.name}` });
+  }
+
   function pickWifi(wifi: WifiNetwork | undefined) {
     setWifiSheet(false);
     if (!wifi || !token) return setPastWifi(undefined);
@@ -3282,6 +3337,23 @@ function LanDropPage() {
               </div>
             </div>
           </Sheet>
+        )}
+        {choosingWifi && wifis && (
+          <WifiSendSheet
+            wifis={wifis.past}
+            onClose={() => setChoosingWifi(false)}
+            onPick={(wifi) => {
+              setChoosingWifi(false);
+              const text = (drafts[GROUP_CHAT_ID] ?? "").trim();
+              if (!text) return;
+              sayInWifi(wifi, text.slice(0, MAX_TEXT_LENGTH), replyTo?.id)
+                .then(() => {
+                  setDrafts((d) => ({ ...d, [GROUP_CHAT_ID]: "" }));
+                  setReplyTo(undefined);
+                })
+                .catch((err: Error) => dispatch({ type: "notice", notice: `Couldn't send: ${err.message}` }));
+            }}
+          />
         )}
         {wifiSheet && wifis && (
           <WifiSheet current={wifis.current} past={wifis.past} pickedId={shownWifi?.wifi.id} onPick={pickWifi} onNamed={() => setWifiNamed((n) => n + 1)} onClose={() => setWifiSheet(false)} />

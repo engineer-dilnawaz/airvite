@@ -258,6 +258,7 @@ interface MessageRow {
   lounge_card: string | null;
   removed_auto: number | null;
   att_evicted: number | null;
+  lounge_waiting: number | null;
 }
 
 interface Upload {
@@ -382,6 +383,8 @@ const ADDED_COLUMNS = [
   "att_evicted INTEGER",
   // When its file was stored here, for the storage limit's oldest-first; older rows go by when they were sent.
   "att_stored_at INTEGER",
+  // This computer's own Lounge message said while away from this Wi-Fi: handed to the other LANDrops once back.
+  "lounge_waiting INTEGER",
 ];
 
 /** The kinds of device counted in the anonymous usage totals. */
@@ -919,7 +922,8 @@ export class ChatStore {
     return message;
   }
 
-  createText(sender: Device, chatId: string, text: string, replyToId?: string): Message {
+  /** `waiting`: said in the Lounge while this computer is on no Wi-Fi; it goes to the others once back (loungeSent). */
+  createText(sender: Device, chatId: string, text: string, replyToId?: string, waiting = false): Message {
     this.assertCanPost(chatId, sender.id);
     const message: Message = {
       id: randomUUID(),
@@ -929,8 +933,10 @@ export class ChatStore {
       createdAt: this.clock(),
       text,
       ...this.replyTo(replyToId, chatId),
+      ...(waiting && chatId === GROUP_CHAT_ID && { waiting: true as const }),
     };
     this.insert(message);
+    if (message.waiting) this.db.prepare("UPDATE messages SET lounge_waiting = 1 WHERE id = ?").run(message.id);
     this.broadcast({ type: "message:created", message }, chatId);
     return message;
   }
@@ -1244,6 +1250,18 @@ export class ChatStore {
   }
 
   /** A Lounge message as it goes to other LANDrops, or undefined if it can't go (yet): see loungeOf. */
+  /** This computer's own Lounge messages said while away, still to be handed to the other LANDrops. */
+  loungeWaiting(): Message[] {
+    const rows = this.db.prepare("SELECT * FROM messages WHERE chat_id = ? AND lounge_waiting = 1 ORDER BY created_at").all(GROUP_CHAT_ID) as unknown as MessageRow[];
+    return rows.map(toMessage);
+  }
+
+  /** One that waited went to the other LANDrops: its clock goes. */
+  loungeSent(id: string): void {
+    this.db.prepare("UPDATE messages SET lounge_waiting = NULL WHERE id = ?").run(id);
+    this.emitUpdated(id);
+  }
+
   loungeMessage(id: string, holder: string, identity?: Identity): LoungeMessage | undefined {
     const row = this.db.prepare("SELECT * FROM messages WHERE id = ? AND chat_id = ?").get(id, GROUP_CHAT_ID) as unknown as MessageRow | undefined;
     return row && loungeOf(row, holder, this.hostDevices(), (id) => this.hasDevice(id), identity);
@@ -2015,7 +2033,7 @@ const PAST_LOUNGE_LIMIT = 1000;
 const MESSAGE_COLUMNS: (keyof MessageRow)[] = [
   "text", "att_name", "att_size", "att_mime", "att_status", "att_sha256", "att_folder_files", "reply_to_id", "reply_sender_id",
   "reply_sender_name", "reply_preview", "deleted", "removed_by", "edited_at", "att_expires_at", "lounge_holder", "lounge_sha256",
-  "att_thumb", "att_wanted", "lounge_stopped",
+  "att_thumb", "att_wanted", "lounge_stopped", "lounge_waiting",
 ];
 
 /**
@@ -2024,6 +2042,44 @@ const MESSAGE_COLUMNS: (keyof MessageRow)[] = [
  * there. Its files can't be fetched from here: each shows as no longer offered. Undefined when the file is missing
  * or can't be read.
  */
+/**
+ * Words for another Wi-Fi's Lounge, said by this computer while away from it: kept in that Wi-Fi's history, waiting, as
+ * this computer's window there (one of `mine`); they go to the others the next time this computer is on that Wi-Fi.
+ */
+export function sayInPastLounge(dbFile: string, from: Device, text: string, replyToId?: string): Message {
+  if (!existsSync(dbFile)) throw new HttpError(404, "No Lounge kept for that Wi-Fi");
+  const db = new DatabaseSync(dbFile);
+  try {
+    // A history not opened since an older AirVite gets the columns it's missing, as opening it would.
+    setUpSchema(db);
+    const mine = (db.prepare("SELECT id FROM devices WHERE machine = ? ORDER BY last_seen DESC").all(HOST_MACHINE) as { id: string }[]).map((r) => r.id);
+    const senderId = mine.includes(from.id) ? from.id : mine[0];
+    if (!senderId) throw new HttpError(409, "This computer never spoke in that Wi-Fi's Lounge");
+    const quoted = replyToId
+      ? (db.prepare("SELECT id, sender_id, sender_name, text FROM messages WHERE id = ? AND chat_id = ? AND deleted IS NULL").get(replyToId, GROUP_CHAT_ID) as
+          | { id: string; sender_id: string; sender_name: string; text: string | null }
+          | undefined)
+      : undefined;
+    const message: Message = {
+      id: randomUUID(),
+      chatId: GROUP_CHAT_ID,
+      senderId,
+      senderName: from.name,
+      createdAt: Date.now(),
+      text,
+      ...(quoted && { replyTo: { id: quoted.id, senderId: quoted.sender_id, senderName: quoted.sender_name, preview: (quoted.text ?? "").slice(0, REPLY_PREVIEW_LENGTH) } }),
+      waiting: true,
+    };
+    db.prepare(
+      `INSERT INTO messages (id, chat_id, sender_id, sender_name, created_at, text, reply_to_id, reply_sender_id, reply_sender_name, reply_preview, lounge_waiting)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)`,
+    ).run(message.id, GROUP_CHAT_ID, senderId, from.name, message.createdAt, text, quoted?.id ?? null, quoted?.sender_id ?? null, quoted?.sender_name ?? null, message.replyTo?.preview ?? null);
+    return message;
+  } finally {
+    db.close();
+  }
+}
+
 export function readPastLounge(dbFile: string): { messages: Message[]; mine: string[] } | undefined {
   if (!existsSync(dbFile)) return undefined;
   let db: DatabaseSync | undefined;
@@ -2108,6 +2164,7 @@ function toMessage(row: MessageRow): Message {
     }),
     ...(row.deleted && { deleted: true as const }),
     ...(row.edited_at !== null && !row.deleted && { editedAt: row.edited_at }),
+    ...(row.lounge_waiting && { waiting: true as const }),
   };
 }
 

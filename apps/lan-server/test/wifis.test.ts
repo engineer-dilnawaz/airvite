@@ -130,4 +130,43 @@ describe("other Wi-Fis' Lounge", () => {
     expect((await get(laptop.token, routes.wifiLounge(homeId))).status).toBe(404);
     laptop.window.close();
   });
+
+  // Said away from a Wi-Fi, as on the phones: it waits with a clock in that Wi-Fi's history, and goes only once back.
+  it("keeps words for a past Wi-Fi's Lounge waiting there, as this computer's own, and only from its own window", async () => {
+    const officeLaptop = await chatAtOfficeThenGoHome();
+    const laptop = await join_("Laptop");
+    const say = (token: string, body: unknown) =>
+      fetch(base + routes.wifiLounge(officeId), { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify(body) });
+    const res = await say(laptop.token, { chatId: GROUP_CHAT_ID, text: "Back tomorrow" });
+    expect(res.status).toBe(201);
+    expect(await res.json()).toMatchObject({ text: "Back tomorrow", waiting: true, senderId: officeLaptop });
+    const { messages } = (await (await get(laptop.token, routes.wifiLounge(officeId))).json()) as { messages: Message[] };
+    expect(messages.at(-1)).toMatchObject({ text: "Back tomorrow", waiting: true });
+    // Files' bytes are fetched from here, so they go only while on that Wi-Fi.
+    expect((await say(laptop.token, { chatId: GROUP_CHAT_ID, attachment: { name: "a.pdf", size: 1, mimeType: "application/pdf" } })).status).toBe(400);
+    // Never this Wi-Fi's own Lounge by this way, and never from a guest.
+    expect((await fetch(base + routes.wifiLounge(homeId), { method: "POST", headers: { authorization: `Bearer ${laptop.token}`, "content-type": "application/json" }, body: JSON.stringify({ chatId: GROUP_CHAT_ID, text: "x" }) })).status).toBe(404);
+    fromHost = false;
+    const guest = await join_("Guest phone");
+    expect((await say(guest.token, { chatId: GROUP_CHAT_ID, text: "Not mine to say" })).status).toBe(403);
+    guest.window.close();
+    laptop.window.close();
+  });
+
+  it("keeps the Lounge's words waiting while the Wi-Fi is gone, and sends them once it's back", async () => {
+    const laptop = await join_("Laptop");
+    network = undefined as unknown as Network;
+    await new Promise((r) => setTimeout(r, 60));
+    const res = await post(laptop.token, { chatId: GROUP_CHAT_ID, text: "Said offline" });
+    expect(res.status).toBe(201);
+    const said = (await res.json()) as Message;
+    expect(said.waiting).toBe(true);
+    // A file can't wait: its bytes are fetched from here.
+    expect((await post(laptop.token, { chatId: GROUP_CHAT_ID, attachment: { name: "a.pdf", size: 1, mimeType: "application/pdf" } })).status).toBe(409);
+    network = office;
+    const sent = await laptop.window.waitFor("message:updated", (e) => e.message.id === said.id && !e.message.waiting);
+    expect(sent.message.text).toBe("Said offline");
+    laptop.window.close();
+  });
 });
+

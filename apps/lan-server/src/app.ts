@@ -164,7 +164,11 @@ export interface AppOptions {
   wifis?: {
     list: () => { current: WifiNetwork; past: WifiNetwork[] };
     lounge: (id: string) => { messages: Message[]; mine: string[] } | undefined;
+    /** Words for that Wi-Fi's Lounge, kept there waiting until this computer is back on it. */
+    say: (id: string, from: Device, text: string, replyToId?: string) => Message;
   };
+  /** Whether this computer is on a Wi-Fi now; off it, what's said in the Lounge waits for it. Always, without the host. */
+  online?: () => boolean;
 }
 
 interface Session {
@@ -235,6 +239,7 @@ export async function buildApp({
   takeResetNote,
   ownUrls = joinUrls,
   wifis,
+  online: onWifi,
 }: AppOptions) {
   const app = Fastify({
     // Shutdown must not wait on a client that never finishes reading a response (e.g. a sleeping phone).
@@ -923,6 +928,7 @@ export async function buildApp({
     const back = here && (!wasHere || was?.url !== now.url);
     if (back && now.url) {
       void catchUpLounge(now.url);
+      sendWaitingLounge();
       // Lounge files someone here asked for while it was away: they come now, from where they stopped.
       for (const fileId of store.wantedFrom(id)) void store.pullLounge(fileId, now.url);
     }
@@ -1057,6 +1063,15 @@ export async function buildApp({
     const lounge = wifis?.lounge(request.params.id);
     if (!lounge) throw new HttpError(404, "No Lounge kept for that Wi-Fi");
     return lounge;
+  });
+  // Said in another Wi-Fi's Lounge from this computer's own window: it waits there, and goes when this computer is back.
+  app.post<{ Params: { id: string } }>(routes.wifiLounge(":id"), async (request, reply) => {
+    onlyOwnWindow(request);
+    const { device } = authenticate(request);
+    const body = parse(CreateMessageRequestSchema, request.body);
+    if (!("text" in body)) throw new HttpError(400, "Photos and files go in the Lounge once you're on its Wi-Fi");
+    if (!wifis) throw new HttpError(404, "No Lounge kept for that Wi-Fi");
+    return reply.code(201).send(wifis.say(request.params.id, device, body.text, body.replyToId));
   });
 
   let networkScan: { at: number; devices: Promise<ScannedDevice[]> } | undefined;
@@ -1415,13 +1430,23 @@ export async function buildApp({
    * or a file's card once the file can be fetched.
    */
   function toLounge(message: Message) {
-    if (message.chatId !== GROUP_CHAT_ID) return;
+    // Still waiting for this Wi-Fi: it goes as it is then (edited or deleted since), and never before.
+    if (message.chatId !== GROUP_CHAT_ID || store.get(message.id)?.waiting) return;
     const m = store.loungeMessage(message.id, loungeId(), loungeIdentity());
     if (!m) return;
     toFollowers(m);
     const body = JSON.stringify({ messages: [m] });
     for (const d of loungePeers()) {
       void fetch(d.url + routes.lounge, { method: "POST", headers: { "content-type": "application/json" }, body, signal: AbortSignal.timeout(5000) }).catch(() => {});
+    }
+  }
+  /** This computer's own Lounge messages said while away go now that it's back on this Wi-Fi, to every LANDrop here. */
+  function sendWaitingLounge() {
+    if (onWifi?.() === false) return;
+    for (const m of store.loungeWaiting()) {
+      store.loungeSent(m.id);
+      // Deleted before it went: nobody ever had it, so there's nothing to tell.
+      if (!m.deleted) toLounge(m);
     }
   }
   /** Keeps what another LANDrop handed over or had kept; each new one shows here like any Lounge message. */
@@ -1552,9 +1577,12 @@ export async function buildApp({
     if ("attachment" in body && (body.attachment.live || body.attachment.folder) && relay?.passesOn(body.chatId)) {
       throw new HttpError(400, "Phones with the AirVite app get files themselves: folders and streamed files can't be sent to them yet");
     }
+    // Off the Wi-Fi, words for the Lounge wait for it; its files' bytes are fetched from here, so they go only while on it.
+    const away = body.chatId === GROUP_CHAT_ID && onWifi?.() === false;
+    if (away && "attachment" in body) throw new HttpError(409, "Photos and files go in the Lounge once you're on its Wi-Fi");
     const message =
       "text" in body
-        ? store.createText(device, body.chatId, body.text, body.replyToId)
+        ? store.createText(device, body.chatId, body.text, body.replyToId, away)
         : store.createAttachment(device, body.chatId, body.attachment, body.replyToId);
     // A folder's sender also serves it while it uploads, so it can be opened straight away.
     if (message.attachment?.status === "live" || message.attachment?.folder) live.own(message.id, tab);
@@ -2308,6 +2336,7 @@ export async function buildApp({
     peers.reconnect();
     for (const device of paired.contacts.withNews()) pairedChat?.reachable(device.id);
     askWhoIsHere();
+    sendWaitingLounge();
   };
 
   app.decorate("networkBack", networkBack);

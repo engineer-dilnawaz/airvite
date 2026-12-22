@@ -252,7 +252,7 @@ export function Bubble({
     ? albumStatuses.includes("uploading") ? "uploading" : albumStatuses.includes("failed") ? "failed" : albumLast!.attachment!.status
     : a?.status;
   const at = albumLast && !message.text ? albumLast.createdAt : message.createdAt;
-  const meta = <Meta at={at} own={own} bare={bare} status={status} receipt={receipt} pinned={pinned} edited={!!message.editedAt} left={left} />;
+  const meta = <Meta at={at} own={own} bare={bare} status={status} receipt={receipt} pinned={pinned} edited={!!message.editedAt} left={left} waiting={!!message.waiting} />;
   /** Didn't go: a file that stopped part way. WhatsApp's red "!" sits beside the bubble instead of its copy, as on the phones. */
   const failed = own && status === "failed";
   /** A picture with no words: its time and ticks under it, in the bubble, as under words; never over it, as on the phones. */
@@ -923,8 +923,11 @@ function Meta({
   bare = false,
   edited = false,
   left,
+  waiting = false,
 }: {
   at: number;
+  /** Your own Lounge message said away from its Wi-Fi: a clock until it goes, as on the phones. */
+  waiting?: boolean;
   /** Said first: "21 days left" in Deleted for me. */
   left?: string;
   /** Its sender changed what it says: "Edited" goes before the time, as on WhatsApp. */
@@ -958,8 +961,8 @@ function Meta({
         {formatTime(at)}
       </time>
       {own &&
-        (status === "uploading" ? (
-          <span aria-label="Sending" className={`ml-[3px] ${faded}`}>
+        (status === "uploading" || waiting ? (
+          <span aria-label={waiting ? "Waiting to send" : "Sending"} title={waiting ? "Waiting to send" : undefined} className={`ml-[3px] ${faded}`}>
             <ClockIcon size={15} />
           </span>
         ) : status === "failed" ? null : receipt === "read" ? (

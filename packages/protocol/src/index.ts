@@ -809,6 +809,11 @@ export interface Message {
    * by itself to stay within the storage limit (Settings → Storage → Keep at most): it shows "Removed to save space".
    */
   removed?: { by: string; name: string; mimeType: string; auto?: true };
+  /**
+   * This computer's own Wi-Fi Lounge message said while away from that Wi-Fi: kept here with a clock, and handed to the
+   * other LANDrops by itself once this computer is back on it.
+   */
+  waiting?: true;
 }
 
 const ReplyToIdSchema = z.string().uuid().optional();
@@ -1490,6 +1495,7 @@ export const routes = {
    * GET (this computer's own window only) → { messages: Message[], mine: string[] }: another Wi-Fi's Lounge, read only,
    * and which senders there were this computer's own windows. Its files can't be fetched from here.
    */
+  /** GET → that Wi-Fi's Lounge, read only. POST { text, replyToId? } → the Message kept there, waiting until this computer is back on it. */
   wifiLounge: (id: string) => `${API_PREFIX}/wifis/${id}/lounge`,
   /** POST PairStartRequest (this computer's window only) → { requestId }: asks an announced LANDrop to pair. */
   pairStart: `${API_PREFIX}/pair/start`,
