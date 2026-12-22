@@ -9,6 +9,7 @@ import androidx.compose.runtime.DisposableEffect
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Dispatchers
+import io.github.engineerdilnawaz.landrop.core.LOUNGE_CHAT_ID
 import io.github.engineerdilnawaz.landrop.core.captureClipboard
 import io.github.engineerdilnawaz.landrop.core.clipboardSettings
 import io.github.engineerdilnawaz.landrop.core.shouldAutoShare
@@ -305,26 +306,49 @@ fun App(app: LanDropApp, route: MutableState<String?>, shared: MutableState<Shar
             }
           }
 
-            // From the share sheet: pick a chat and it goes there, as a forward does.
+            // From the share sheet: pick a chat, a group or the Lounge and it goes there straight away.
             shared.value?.let { s ->
                 val chats = query(node, emptyList()) { node.store.paired().filter { !it.unpaired } }
+                val groups = query(node, emptyList()) {
+                    listOf(ForwardGroup(LOUNGE_CHAT_ID, "Wi-Fi Lounge", lounge = true)) +
+                        node.store.groups().filter { it.has(node.store.identity.id) }.map { ForwardGroup(it.id, it.name, it.icon) }
+                }
                 val last = query(node, emptyMap()) { node.store.lastMessages() }
                 val count = s.uris.size.coerceAtLeast(1)
                 val order = query(node, emptyList()) { forwardedTo(node.store) }
-                ForwardScreen(count, chats, last, onDismiss = { shared.value = null }, title = if (count == 1) "Send to" else "Send $count files to", forwardedTo = order) { to ->
+                fun shareTo(toChat: String, name: String) {
+                    val lounge = toChat == LOUNGE_CHAT_ID
+                    // The Lounge's files go only where this phone is: their bytes stay here for whoever asks.
+                    if (lounge && s.uris.isNotEmpty() && node.loungeNetwork() == null) {
+                        toaster.show("Photos and files go in the Lounge once you're on its Wi-Fi", alert = true)
+                        return
+                    }
                     shared.value = null
-                    val toChat = pairChatId(to.id)
                     node.save { forwardedTo(store, toChat) }
                     // Words too long for a message are left out rather than sent cut short.
                     val words = s.text?.takeIf { it.length <= MAX_TEXT_LENGTH }.orEmpty()
                     node.scope.launch {
                         val picks = kotlinx.coroutines.withContext(Dispatchers.IO) { s.uris.mapNotNull { describeFile(context, it) } }
-                        if (picks.isNotEmpty()) node.paired.sendFiles(toChat, picks.map { io.github.engineerdilnawaz.landrop.core.Paired.Pick(it.uri, it.name, it.size, it.mime, it.ratio, it.seconds) }, words)
-                        else if (words.isNotEmpty()) node.paired.sendText(toChat, words)
-                        else toaster.show(if (s.text != null) "That's too long for a message" else "Couldn't read that", alert = true)
+                        val sends = picks.map { io.github.engineerdilnawaz.landrop.core.Paired.Pick(it.uri, it.name, it.size, it.mime, it.ratio, it.seconds) }
+                        when {
+                            // In the Lounge the words follow the files, as in its chat, so they show as their caption.
+                            lounge && picks.isNotEmpty() -> {
+                                val at = System.currentTimeMillis()
+                                node.paired.sendFiles(toChat, sends, "", at = at)
+                                if (words.isNotEmpty()) node.lounge.say(words, null, at + picks.size)
+                            }
+                            picks.isNotEmpty() -> node.paired.sendFiles(toChat, sends, words)
+                            words.isNotEmpty() -> if (lounge) node.lounge.say(words) else node.paired.sendText(toChat, words)
+                            else -> toaster.show(if (s.text != null) "That's too long for a message" else "Couldn't read that", alert = true)
+                        }
                     }
-                    toaster.show("Sent to ${to.name}", action = "Open") { go.chat(toChat) }
+                    // Straight into the chat, to see them go.
+                    go.chat(toChat)
                 }
+                ForwardScreen(
+                    count, chats, last, onDismiss = { shared.value = null }, title = if (count == 1) "Send to" else "Send $count files to",
+                    groups = groups, onGroup = { shareTo(it.chatId, it.name) }, forwardedTo = order,
+                ) { to -> shareTo(pairChatId(to.id), to.name) }
             }
             PairSheet(node, views.values.filter { it.stage != PairView.Stage.Incoming }, go::chat)
             RestoreOffer(node)
