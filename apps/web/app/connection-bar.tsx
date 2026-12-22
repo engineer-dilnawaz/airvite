@@ -96,7 +96,8 @@ export function netPillAfter(before: HostNetwork, now: HostNetwork): NetPillShow
 }
 
 const NET_PILL: Record<NetPillShow, { text: string; className: string }> = {
-  switching: { text: "Switching networks…", className: "bg-bar text-foreground" },
+  // On the bar-coloured row, the switching pill takes the panel's colour so it still stands apart.
+  switching: { text: "Switching networks…", className: "bg-panel text-foreground" },
   none: { text: "No Wi-Fi · messages will wait", className: "bg-banner text-banner-ink" },
   back: { text: "Back on Wi-Fi", className: "bg-accent-fill text-white" },
 };
@@ -140,11 +141,13 @@ export function NetPill() {
   return (
     <div
       aria-hidden={!show}
-      className={`grid shrink-0 transition-[grid-template-rows,opacity] duration-300 ease-out motion-reduce:transition-none ${
-        show ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0"
+      // The window's own colour (the rail's and the open pane's), so only the pill seems to slide down and back up.
+      className={`grid shrink-0 bg-bar transition-[grid-template-rows] duration-300 ease-out motion-reduce:transition-none ${
+        show ? "grid-rows-[1fr]" : "grid-rows-[0fr]"
       }`}
     >
-      <div className="min-h-0 overflow-hidden">
+      {/* Only the pill fades: the row keeps the window's colour all the way, so no darker band shows as it opens. */}
+      <div className={`min-h-0 overflow-hidden transition-opacity duration-300 ease-out motion-reduce:transition-none ${show ? "opacity-100" : "opacity-0"}`}>
         <div className="flex justify-center pt-[max(0.375rem,env(safe-area-inset-top))] pb-1">
           <div
             role="status"
