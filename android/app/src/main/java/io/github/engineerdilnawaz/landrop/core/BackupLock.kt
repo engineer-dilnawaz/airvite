@@ -59,6 +59,11 @@ object BackupLock {
         String(cipher.doFinal(raw, 12, raw.size - 12))
     }.getOrNull()
 
+    /** Drops the vault's key, so a recovery key sealed before can never be opened again; a new one is made when needed. */
+    fun forget() {
+        KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.deleteEntry(ALIAS)
+    }
+
     private fun vaultKey(): SecretKey {
         val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
         (store.getKey(ALIAS, null) as? SecretKey)?.let { return it }
