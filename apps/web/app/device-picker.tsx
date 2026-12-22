@@ -42,8 +42,15 @@ export function DevicePicker({
   networkAddresses,
   wifiName,
   onWifiNamed,
+  host = false,
 }: {
+  /**
+   * Those on the same AirVite as this window: on the host's own window, the guests that joined it in a browser by its
+   * QR code or link (and phones it passes chats on to); on a guest's, the host and the other guests.
+   */
   devices: PickableDevice[];
+  /** This is the host's own window: the devices above are its guests. */
+  host?: boolean;
   /** Everything else on the Wi-Fi, from the host's last scan; undefined before the first. */
   network: NetworkDevice[] | undefined;
   /** A scan is running now: what's listed stays, and new finds appear below it. */
@@ -123,7 +130,7 @@ export function DevicePicker({
           <>
             <JoinWithLink onOpen={onJoinWithLink} />
             <DeviceSection
-              title="On AirVite"
+              title={host ? "Guests on this laptop" : "On the same AirVite"}
               devices={onLanDrop}
               onPick={merging ? toggle : onPick}
               selected={merging}
@@ -304,9 +311,9 @@ function LanDropSection({
   // Paired devices on top, the rest below, each group in the order the Wi-Fi turned them up.
   const sorted = [...devices].sort((a, b) => Number(isPairedId(b.landrop!.id)) - Number(isPairedId(a.landrop!.id)));
   return (
-    <section aria-label="Other AirVite devices" aria-busy={loading}>
+    <section aria-label="Running their own AirVite" aria-busy={loading}>
       <SectionTitle count={devices.length} loading={loading && !devices.length} open={open || loading} onToggle={() => setOpen(!open)}>
-        Other AirVite devices
+        Running their own AirVite
       </SectionTitle>
       <ul className="px-2" hidden={!open && !loading}>
         {sorted.map((d) => {

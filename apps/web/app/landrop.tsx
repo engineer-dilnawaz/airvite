@@ -2539,6 +2539,7 @@ function LanDropPage() {
           {panel === "devices" ? (
             <DevicePicker
               devices={pickableDevices}
+              host={state.isHost}
               wifiName={state.isHost && wifis && wifis.current.name !== wifis.current.address ? wifis.current.name : undefined}
               onWifiNamed={() => setWifiNamed((n) => n + 1)}
               network={networkDevices}
