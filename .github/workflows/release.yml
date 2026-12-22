@@ -39,6 +39,6 @@ jobs:
       - run: |
           previous=$(git describe --tags --abbrev=0 --exclude '*-beta.*' 2>/dev/null || true)
           git log ${previous:+$previous..}HEAD --no-merges --pretty='- %s' > notes.md
-          gh release create "v$VERSION" LANDrop-*.dmg LANDrop-*.exe LANDrop.apk apps/web/public/whats-new.json --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "LANDrop $VERSION" --notes-file notes.md
+          gh release create "v$VERSION" LANDrop-*.dmg LANDrop-*.exe LANDrop.apk apps/web/public/whats-new.json --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "AirVite $VERSION" --notes-file notes.md
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

@@ -73,9 +73,26 @@ export const RELEASES: { version: string; required?: boolean; features: Feature[
         tryIt: "Pick a photo in a chat, switch chats and come back.",
       },
       {
+        title: "Phone mode",
+        on: "laptop",
+        description: "Turn the AirVite window into a phone: the same screens as the phone app, kept on top of your other windows. ⌥⌘A (Ctrl+Alt+A on Windows) switches it on and off from any app.",
+        tryIt: "Press ⌥⌘A, or pick Phone mode from the ⋮ menu above your chats.",
+      },
+      {
+        title: "Every Wi-Fi's Lounge in one place",
+        description: "Once you've used the Wi-Fi Lounge on two Wi-Fis, its Wi-Fi pill offers All Wi-Fis: every Lounge you've been in, read together. Messages from other Wi-Fis are there to read; your pick is remembered.",
+        tryIt: "Open the Wi-Fi Lounge and tap the Wi-Fi name under its title.",
+      },
+      {
+        title: "Music and audio files",
+        on: "laptop",
+        description: "An audio file plays in its own card with a moving waveform, and opens to a full-screen player, as on the phone.",
+        tryIt: "Send a song or a recording to a chat and press play.",
+      },
+      {
         title: "Small things",
         on: "laptop",
-        description: "In the laptop app, text or a picture you just copied is offered above the message box to send in one click. Chat info has a Links tab; Devices has a search; typing wifi finds the Lounge; files look like pages in their type's colour; zips open inside AirVite; a photo or video full screen says who sent it and when, and a video's Details show its size and length.",
+        description: "In the laptop app, text or a picture you just copied is offered above the message box to send in one click. The chat list, Settings → Notifications and Storage look as on the phone; copying a message's text offers Copy or Save as .txt. Chat info has a Links tab; Devices has a search; typing wifi finds the Lounge; files look like pages in their type's colour; zips open inside AirVite; a photo or video full screen says who sent it and when, and a video's Details show its size and length.",
         tryIt: "Open a chat's info, or a zip someone sent you.",
       },
       {
@@ -98,7 +115,7 @@ export const RELEASES: { version: string; required?: boolean; features: Feature[
       {
         title: "Small things",
         on: "android",
-        description: "Photos and videos show their preview at once; files look like pages in their type's colour; zips open inside the app; videos turn sideways with the phone and scroll up to their details; unread counts and filters are clearer.",
+        description: "Photos and videos show their preview at once; files look like pages in their type's colour; zips open inside the app; videos turn sideways with the phone and scroll up to their details; unread counts and filters are clearer; tap a group's picture in Group info to change it; names in groups read clearly in both themes.",
         tryIt: "Open a chat with photos and files.",
       },
     ],
