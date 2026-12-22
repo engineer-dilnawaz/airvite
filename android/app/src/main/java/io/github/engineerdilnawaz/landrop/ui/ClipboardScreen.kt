@@ -408,7 +408,7 @@ private fun ClipFull(title: String, text: String, picture: String?, onCopy: () -
 }
 
 /** A web link's host, like "figma.com", when the whole clip is one link; null for anything else. */
-private fun linkHost(text: String): String? {
+internal fun linkHost(text: String): String? {
     val t = text.trim()
     if (!Regex("^https?://\\S+$").matches(t)) return null
     return runCatching { URI(t).host?.removePrefix("www.") }.getOrNull()

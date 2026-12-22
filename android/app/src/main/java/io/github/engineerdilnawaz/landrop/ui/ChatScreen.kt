@@ -398,6 +398,10 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
     // The message swiped left: its actions open straight away, without picking (marking) it.
     var swiped by remember { mutableStateOf<String?>(null) }
     var attach by remember { mutableStateOf(false) }
+    /** The + sheet was opened from Add more in the picked grid, where Clipboard isn't offered. */
+    var attachMore by remember { mutableStateOf(false) }
+    /** The Clipboard picker, full screen, from the composer's +. */
+    var clipPicking by remember { mutableStateOf(false) }
     var camera by remember { mutableStateOf(false) }
     // A copy made moments ago is offered for pasting while you type. Only what kind it is gets looked at (which
     // shows no "pasted" notice); the copy itself is read when you tap to paste it.
@@ -1313,7 +1317,7 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
                     replyAttach = (editing ?: replyTo)?.let { attachments[it.id] },
                     onQuote = { (editing ?: replyTo)?.let { calm(); jumpTo(it.id) } },
                     onCancelReply = { if (editing != null) { editing = null; draft = "" } else replyTo = null },
-                    onAttach = { calm(); attach = true },
+                    onAttach = { calm(); attachMore = false; attach = true },
                     focusRequester = composerFocus,
                     onSend = send@{
                         val words = draft.trim()
@@ -1538,14 +1542,21 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
         groups = forwardGroups, onGroup = { forwardTo(it.chatId, it.name) }, forwardedTo = forwardOrder,
     ) { to -> forwardTo(pairChatId(to.id), to.name) }
     trayViewing?.let { if (it < tray.size) PickedViewer(tray, it) { trayViewing = null } }
-    if (trayAll && tray.isNotEmpty()) PickedGrid(tray, onRemove = { gone -> tray = tray.filterIndexed { i, _ -> i !in gone } }, onAdd = { attach = true }, onPreview = ::previewPicked, streaming = if (streams && showWay) streamTray to chooseWay else null) { trayAll = false }
-    if (attach) AttachSheet(name, onDismiss = { attach = false }) { what ->
+    if (trayAll && tray.isNotEmpty()) PickedGrid(tray, onRemove = { gone -> tray = tray.filterIndexed { i, _ -> i !in gone } }, onAdd = { attachMore = true; attach = true }, onPreview = ::previewPicked, streaming = if (streams && showWay) streamTray to chooseWay else null) { trayAll = false }
+    if (attach) AttachSheet(name, onDismiss = { attach = false }, clipboard = !attachMore) { what ->
         when (what) {
             "Photos & videos" -> pickers.gallery()
             "Camera" -> camera = true
+            "Clipboard" -> clipPicking = true
             else -> pickers.files()
         }
     }
+    // Words go into the message box as a paste from the offer does; a picture joins what's picked. Nothing is sent.
+    if (clipPicking) ClipPicker(
+        node, onDismiss = { clipPicking = false },
+        onText = { words -> draft = if (draft.isBlank()) words else "$draft $words" },
+        onPicture = pickers.adopt,
+    )
     // Someone in the Lounge who joined a laptop's LANDrop from a browser: the phone can't reach them yet.
     browserGuest?.let { m ->
         Sheet({ browserGuest = null }) {

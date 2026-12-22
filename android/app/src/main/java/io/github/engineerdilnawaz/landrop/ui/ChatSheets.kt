@@ -134,12 +134,18 @@ fun SelectionSheet(
  * after another.
  */
 @Composable
-fun AttachSheet(name: String, onDismiss: () -> Unit, onPick: (String) -> Unit) =
+fun AttachSheet(
+    name: String, onDismiss: () -> Unit,
+    /** From the composer's +: Clipboard is offered too. Add more in the picked grid only adds photos and files. */
+    clipboard: Boolean = false,
+    onPick: (String) -> Unit,
+) =
     Sheet(onDismiss) {
-        val options = listOf(
+        val options = listOfNotNull(
             AttachChoice("Photos & videos", "From your gallery, at full quality", Ico.Gallery, Color(0xFF007BFC)),
             AttachChoice("Camera", "Take a photo or record a video", Ico.Camera, Color(0xFFFF2E74)),
             AttachChoice("Files", "Documents, audio, anything; zip a folder to send it", Ico.Document, Color(0xFF7F66FF)),
+            AttachChoice("Clipboard", "Something you copied, or a clip shared with you", Ico.Clipboard, Color(0xFFD97706)).takeIf { clipboard },
         )
         Column(Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, bottom = 12.dp)) {
             options.forEachIndexed { i, o -> AttachOption(o, i) { onDismiss(); onPick(o.label) } }
