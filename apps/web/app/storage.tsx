@@ -14,7 +14,8 @@ import {
   type StorageReport,
 } from "@landrop/protocol";
 import { TOAST_AFTER_RELOAD_KEY, clearBrowserContent } from "./fresh-start";
-import { BackIcon, ChatsIcon, ChevronIcon, ClipboardIcon, FILLED_BUTTON, FileIcon, ICON_BUTTON, ImageIcon, RestartIcon, SHEET_ITEM, Sheet, Spinner, StorageIcon, TEXT_BUTTON, TickIcon, TrashIcon, UserIcon, WifiIcon, formatBytes } from "./ui";
+import { CARD, ChoiceRow, Divider, GroupLabel, TRACK, TileIcon } from "./settings-kit";
+import { BackIcon, ChatsIcon, ChevronIcon, ClipboardIcon, FILLED_BUTTON, FileIcon, ICON_BUTTON, ImageIcon, RestartIcon, SHEET_ITEM, Sheet, Spinner, StorageIcon, TEXT_BUTTON, TrashIcon, UserIcon, WifiIcon, formatBytes } from "./ui";
 
 type Api = <T>(path: string, method: string, body?: unknown) => Promise<T>;
 
@@ -344,11 +345,8 @@ function KeepAtMost({
   onChanged: () => void;
   onNotice: (text: string) => void;
 }) {
-  const [open, setOpen] = useState(false);
   const save = (cap: StorageCap) => api<PairedSettings>(routes.pairedSettings, "PUT", { storageCap: cap }).then(onChanged);
   const choose = (cap: StorageCap) => {
-    setOpen(false);
-    if (cap === kept.cap) return;
     const removes = kept.removes.find((r) => r.cap === cap);
     if (!removes?.files) return void save(cap).catch((err: Error) => onNotice(err.message));
     const files = `${removes.files.toLocaleString()} ${removes.files === 1 ? "file" : "files"}`;
@@ -359,53 +357,24 @@ function KeepAtMost({
       run: () => save(cap),
     });
   };
-  const hint = `${formatBytes(kept.bytes)} kept from others`;
   return (
     <div className={CARD}>
-      {/* The whole card is the button, its bar included, so all of it lights up under the pointer. */}
-      <button onClick={() => setOpen(true)} className="group block w-full text-left transition-colors hover:bg-hover">
-        <span className="flex items-center px-[18px] py-3.5">
-          <TileIcon icon={<StorageIcon size={20} />} tint="#0891b2" size={40} />
-          <span className="ml-3.5 min-w-0 flex-1">
-            <span className="block text-[16px] font-semibold">Keep at most</span>
-            <span className="mt-0.5 block text-[13px] leading-[17px] text-muted">{hint}</span>
-          </span>
-          <span className="ml-2.5 shrink-0 pill bg-chip-on px-3 py-1.5 text-[13px] font-bold text-chip-on-ink">{storageCapLabel(kept.cap)}</span>
-          <span className="ml-1 shrink-0 -rotate-90 text-muted">
-            <ChevronIcon size={18} />
-          </span>
-        </span>
-        {kept.cap > 0 && (
-          <span className={`mb-4 ml-[72px] mr-[18px] block h-1.5 overflow-hidden pill ${TRACK}`} role="img" aria-label="Kept from others, of the limit">
-            {kept.bytes > 0 && <Fill fraction={Math.min(1, Math.max(0.02, kept.bytes / kept.cap))} />}
-          </span>
-        )}
-      </button>
-      {open && (
-        <Sheet label="Keep at most" onClose={() => setOpen(false)}>
-          <div className="px-6 pb-2 pt-2">
-            <h2 className="text-[17px] font-medium">Keep at most</h2>
-            <p className="mt-1 text-[14px] text-muted">{hint}</p>
-          </div>
-          <div className="flex flex-col gap-1 px-3 pb-2">
-            {STORAGE_CAP_CHOICES.map((cap) => {
-              const on = cap === kept.cap;
-              return (
-                <button
-                  key={cap}
-                  onClick={() => choose(cap)}
-                  className={`group flex w-full items-center sq-18 px-4 py-3.5 text-left transition-colors ${on ? "bg-chip-on" : "hover:bg-hover"}`}
-                >
-                  <span className={`min-w-0 flex-1 text-[16px] ${on ? "font-bold text-chip-on-ink" : "font-medium"}`}>{storageCapLabel(cap)}</span>
-                  <span className={`flex size-6 shrink-0 items-center justify-center rounded-full ${on ? "bg-accent-fill text-white" : TRACK}`}>
-                    {on && <TickIcon />}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-        </Sheet>
-      )}
+      <ChoiceRow
+        icon={<StorageIcon size={20} />}
+        tint="#0891b2"
+        title="Keep at most"
+        hint={`${formatBytes(kept.bytes)} kept from others`}
+        choices={STORAGE_CAP_CHOICES.map((cap) => [String(cap), storageCapLabel(cap)])}
+        value={String(kept.cap)}
+        onChange={(v) => choose(Number(v) as StorageCap)}
+        below={
+          kept.cap > 0 && (
+            <span className={`mb-4 ml-[72px] mr-[18px] block h-1.5 overflow-hidden pill ${TRACK}`} role="img" aria-label="Kept from others, of the limit">
+              {kept.bytes > 0 && <Fill fraction={Math.min(1, Math.max(0.02, kept.bytes / kept.cap))} />}
+            </span>
+          )
+        }
+      />
     </div>
   );
 }
@@ -599,32 +568,6 @@ function BrowserStorage({ serverBase, onNotice }: { serverBase: string; onNotice
   );
 }
 
-/** The phones' Card: a rounded panel 16 in from the sides. */
-const CARD = "mx-4 my-1.5 overflow-hidden sq-22 bg-bar";
-
-/** The phones' GroupLabel: small capitals over a card. */
-function GroupLabel({ children }: { children: ReactNode }) {
-  return <h3 className="px-6 pb-2 pt-5 text-[11px] font-semibold uppercase tracking-[0.8px] text-muted">{children}</h3>;
-}
-
-/** The phones' InfoDivider, between rows in a card. */
-function Divider() {
-  return <div aria-hidden className="ml-[18px] h-[0.5px] bg-muted/20" />;
-}
-
-/** The phones' TileIcon: the icon in its colour on a soft wash of it, lighter in dark mode. */
-function TileIcon({ icon, tint, size = 44 }: { icon: ReactNode; tint: string; size?: number }) {
-  return (
-    <span
-      aria-hidden
-      className={`flex shrink-0 items-center justify-center text-(--tile) dark:text-[color-mix(in_srgb,var(--tile)_65%,white)] ${size === 44 ? "sq-14" : "sq-13"}`}
-      style={{ width: size, height: size, "--tile": tint, background: "color-mix(in srgb, currentColor 14%, transparent)" } as React.CSSProperties}
-    >
-      {icon}
-    </span>
-  );
-}
-
 /** True from the frame after it first shows, so what depends on it animates in from where it started. */
 function useEntered(): boolean {
   const [entered, setEntered] = useState(false);
@@ -637,9 +580,6 @@ function useEntered(): boolean {
 
 /** How bars fill as the page opens: quick, then settling, as the phones' (STORAGE_FILL there). */
 const FILL_MOTION = "duration-[900ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none";
-
-/** A bar's empty track, or a choice's empty circle: the field colour, a shade darker while its row is under the pointer, whose hover is that colour. */
-const TRACK = "bg-field transition-colors group-hover:bg-panel";
 
 /** A bar of several parts, uncovered from the left as it first shows. */
 function Reveal({ className, label, children }: { className: string; label: string; children: ReactNode }) {

@@ -6,7 +6,6 @@ import {
   FEEDBACK_FREQUENCIES,
   FEEDBACK_KINDS,
   FEEDBACK_TAGS,
-  MAX_ATTACHMENT_BYTES,
   MAX_DEVICE_NAME_LENGTH,
   MAX_FEEDBACK_LENGTH,
   type FeedbackArea,
@@ -23,7 +22,8 @@ import { deviceDetails, deviceLines } from "./device-details";
 import { createPortal } from "react-dom";
 import { AVATARS, AVATAR_KINDS, AvatarArt, avatarPicture, defaultAvatar, findAvatars, suggestedAvatars, type AvatarId, type AvatarKind } from "./avatars";
 import { guessDeviceName, suggestNames } from "./device-name";
-import { Avatar, BackIcon, BellIcon, CameraIcon, ChatsIcon, ChevronIcon, CloseIcon, DoubleTickIcon, FILLED_BUTTON, formatBytes, ICON_BUTTON, ImageIcon, InfoIcon, InstallIcon, Logo, NewChatIcon, PeopleIcon, RestartIcon, SearchIcon, Segmented, StorageIcon, Sheet, Spinner, SunIcon, TEXT_BUTTON, TickIcon, Toast, UserIcon, useEscape, WifiIcon, type ToastNotice } from "./ui";
+import { Avatar, BackIcon, BellIcon, CameraIcon, ChatsIcon, ChevronIcon, CloseIcon, DoubleTickIcon, FILLED_BUTTON, formatBytes, ICON_BUTTON, ImageIcon, InfoIcon, InstallIcon, Logo, NewChatIcon, PeopleIcon, RestartIcon, SearchIcon, Segmented, StorageIcon, Sheet, Spinner, StreamIcon, SunIcon, TEXT_BUTTON, TickIcon, Toast, UserIcon, useEscape, WifiIcon, type ToastNotice } from "./ui";
+import { CARD, CardSwitchRow, ChoiceRow, Divider, GroupLabel, SwitchCard } from "./settings-kit";
 import { ReleaseNotes, type NotifyAbout, type UpdateState } from "./host-update";
 import { releaseFor } from "./whats-new";
 import { useDevMode } from "./dev-mode";
@@ -1122,34 +1122,25 @@ function SendWaySetting() {
   const [show, setShow] = useState(showSendWay);
   return (
     <>
-      <RadioSetting
-        id="send-way"
+      <ChoiceRow
+        icon={<StreamIcon size={20} />}
+        tint="#2563eb"
         title="Send files as"
-        options={[
-          ["copy", "Copy", "Theirs to keep: each one gets a copy."],
-          ["stream", "Stream", "Plays from this device, which keeps it, while it’s here."],
+        hint="To devices that play streams."
+        choices={[
+          ["copy", "Copy", "Theirs to keep"],
+          ["stream", "Stream", "Plays from this computer"],
         ]}
         value={stream ? "stream" : "copy"}
         onChange={(v) => {
           save(SEND_WAY_KEY, v);
           setStream(v === "stream");
         }}
-        info={
-          <>
-            <p>
-              <strong className="font-medium text-foreground">Copy:</strong> each one gets their own copy, which stays after this device leaves.
-            </p>
-            <p>
-              <strong className="font-medium text-foreground">Stream:</strong> the file stays here and plays from this device: it opens at once, and leaves the
-              chat when this device goes offline.
-            </p>
-            <p>Files over {formatBytes(MAX_ATTACHMENT_BYTES)} can only stream. Some chats can only take copies, like the Wi-Fi Lounge.</p>
-          </>
-        }
       />
-      <SwitchRow
-        label="Show the Copy/Stream switch"
-        hint={show ? "Above the message box, to change it for what you’re sending." : "Every file goes as Send files as."}
+      <Divider />
+      <CardSwitchRow
+        title="Show the Copy/Stream switch"
+        hint={show ? "Above the message box, to change it for what you're sending." : "Every file goes as Send files as."}
         checked={show}
         onChange={(next) => {
           save(SHOW_SEND_WAY_KEY, next ? "on" : "off");
@@ -1179,13 +1170,11 @@ export function liveTyping(): boolean {
 function LiveTypingSetting() {
   const [on, setOn] = useState(liveTyping);
   return (
-    <SwitchRow
-      label="Live typing"
-      hint={
-        on
-          ? "You see what others write as they type it, if they turned this on too, and they see yours."
-          : "Others only see that you're typing. Turn on to see each other's messages as they're written, with others who turned it on."
-      }
+    <SwitchCard
+      icon={<ChatsIcon size={22} />}
+      tint="var(--accent-fill)"
+      title="Live typing"
+      hint={on ? "See messages as they're typed." : "Others only see that you're typing."}
       checked={on}
       onChange={(next) => {
         save(LIVE_TYPING_KEY, next ? "on" : "off");
@@ -1199,23 +1188,19 @@ function LiveTypingSetting() {
 /** Auto-clean: how long this laptop keeps the Wi-Fi Lounge's messages and files. */
 function LoungeCleanSetting({ value, onChange }: { value: PairedSettings["loungeClean"]; onChange: (value: PairedSettings["loungeClean"]) => void }) {
   return (
-    <RadioSetting
-      id="lounge-clean"
-      title="Clean up the Wi-Fi Lounge"
-      options={[
-        ["0", "Never", "Keep everything said and shared in the Lounge."],
-        ["1", "After 1 day", "Messages and files go a day after they were sent."],
-        ["7", "After 7 days", "Messages and files go a week after they were sent."],
-        ["30", "After 30 days", "Messages and files go a month after they were sent."],
+    <ChoiceRow
+      icon={<WifiIcon size={20} />}
+      tint="#0891b2"
+      title="Clean up"
+      hint="Only on this computer."
+      choices={[
+        ["0", "Never"],
+        ["1", "1 day"],
+        ["7", "7 days"],
+        ["30", "30 days"],
       ]}
       value={String(value) as "0" | "1" | "7" | "30"}
       onChange={(v) => onChange(Number(v) as PairedSettings["loungeClean"])}
-      info={
-        <>
-          <p>The Wi-Fi Lounge belongs to no one: every AirVite on the Wi-Fi keeps its own copy. This only cleans up the copy on this laptop.</p>
-          <p>Files you shared stop being offered when they end, whatever this says; this frees the space they take here.</p>
-        </>
-      }
     />
   );
 }
@@ -1326,10 +1311,21 @@ export function RadioSetting<T extends string>({
 
 function ChatsPage({ paired }: { paired?: { settings: PairedSettings; onChange: (change: Partial<PairedSettings>) => void } }) {
   return (
-    <section aria-label="Chats" className="px-5 pb-5 pt-2">
+    // As the phones' Chats page: Live typing in its own card, then Files and the Wi-Fi Lounge.
+    <section aria-label="Chats" className="pb-3 pt-1">
       <LiveTypingSetting />
-      <SendWaySetting />
-      {paired && <LoungeCleanSetting value={paired.settings.loungeClean} onChange={(loungeClean) => paired.onChange({ loungeClean })} />}
+      <GroupLabel>Files</GroupLabel>
+      <div className={CARD}>
+        <SendWaySetting />
+      </div>
+      {paired && (
+        <>
+          <GroupLabel>Wi-Fi Lounge</GroupLabel>
+          <div className={CARD}>
+            <LoungeCleanSetting value={paired.settings.loungeClean} onChange={(loungeClean) => paired.onChange({ loungeClean })} />
+          </div>
+        </>
+      )}
       {/* Hidden for now: pairing always just asks (pairing.ts). Restore this to let people choose a code again.
       {paired && <PairModeSetting value={paired.settings.pairMode} onChange={(pairMode) => paired.onChange({ pairMode })} />}
       */}
