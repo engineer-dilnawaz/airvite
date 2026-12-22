@@ -70,6 +70,8 @@ export interface PairedContext {
   onHistoryNews(kind: "history-request" | "history-allowed" | "history-declined" | "history-restored" | "history-sent", device: PairedDevice, requestId: string): void;
   /** A paired device copied a clip, for the window's Notifications when it's one this laptop's user shared. */
   onClipCopied(id: string, device: PairedDevice): void;
+  /** A paired device put this laptop in a group made on phones, for the window's Notifications. */
+  onAddedToGroup?(group: PhoneGroup, device: PairedDevice): void;
   /** This laptop's clock: only ever something else in tests of a wrong one. */
   now?: () => number;
   /** Whether a paired device is here now. */
@@ -803,6 +805,8 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
         if (!merged || JSON.stringify(merged) === JSON.stringify(here)) break;
         contacts.savePhoneGroup(merged);
         ctx.tellWindow((w) => ({ type: "group:updated", group: shownGroup(merged, w.device) }));
+        // mergeGroup only keeps a group this laptop is in, so not being in it before means it was just added.
+        if (!here?.members.includes(self.id)) ctx.onAddedToGroup?.(merged, device);
         break;
       }
       // Heard only from a member, in a group this laptop is in; anything else is dropped, never filed elsewhere.

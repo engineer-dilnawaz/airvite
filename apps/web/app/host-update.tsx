@@ -76,13 +76,23 @@ export interface DevShot {
   url: string;
 }
 
+/** Which kinds of notification the host app shows as banners (the desktop app's own copy is in its notices.ts). */
+export interface NotifyAbout {
+  messages: boolean;
+  mentions: boolean;
+  lounge: boolean;
+  clipboard: boolean;
+  pairing: boolean;
+  groups: boolean;
+}
+
 declare global {
   interface Window {
     /** Present only in the LANDrop app on the host computer, not in a browser. */
     landrop?: {
       notifications?: {
-        get(): Promise<{ notifications: boolean; previews: boolean }>;
-        set(change: { notifications?: boolean; previews?: boolean }): Promise<{ notifications: boolean; previews: boolean }>;
+        get(): Promise<{ notifications: boolean; previews: boolean; about: NotifyAbout }>;
+        set(change: { notifications?: boolean; previews?: boolean; about?: Partial<NotifyAbout> }): Promise<{ notifications: boolean; previews: boolean; about: NotifyAbout }>;
       };
       update?: {
         get(): Promise<UpdateState | undefined>;

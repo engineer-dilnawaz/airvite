@@ -1182,10 +1182,11 @@ export interface AppNotification {
     | "history-declined"
     | "history-restored"
     | "history-sent"
-    | "files-removed";
-  /** Who joined, copied, stopped sharing, asks to pair, or the paired laptop a history request is with. */
+    | "files-removed"
+    | "group-added";
+  /** Who joined, copied, stopped sharing, asks to pair, added you to a group, or the paired laptop a history request is with. */
   deviceId: string;
-  /** The start of the clipboard entry it's about; for pairing and history, the other laptop's name (it isn't a device here). */
+  /** The start of the clipboard entry it's about; for pairing and history, the other laptop's name (it isn't a device here); for a group, its name. */
   excerpt?: string;
   /** Where tapping it goes: an address in the app, like "#/clipboard" or "#/chat/<id>". */
   link: string;
@@ -1256,6 +1257,8 @@ export function describeNotification(n: Pick<AppNotification, "kind" | "deviceId
     // The excerpt is the chat's name, or how many chats, like "3 chats".
     case "files-removed":
       return `${who} removed ${n.count === 1 ? "a file" : `${n.count ?? "some"} files`} from ${n.excerpt ?? "your chats"} to free up space`;
+    case "group-added":
+      return `${who} added you to ${n.excerpt ?? "a group"}`;
   }
 }
 

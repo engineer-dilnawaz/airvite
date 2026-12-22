@@ -14,7 +14,7 @@ import { BrowserWindow, WebContentsView, Menu, Notification, Tray, app, nativeIm
 import QRCode from "qrcode";
 import { DEFAULT_CLIPBOARD_SETTINGS, cleanSettings, clipboardHistory, type ClipboardSettings } from "./clipboard-history";
 import { devMode, readRemoteFile, readShared } from "./dev-mode";
-import { describeMessage, isNewer, newestBeta, releaseFrom, type Release } from "./notices";
+import { DEFAULT_NOTIFY_ABOUT, describeMessage, isNewer, newestBeta, releaseFrom, wantsMessage, wantsNotification, type NotifyAbout, type Release } from "./notices";
 import { perfRecorder } from "./perf";
 import { sendFeedback, sendUsagePing, type UsagePing } from "./usage";
 import { windowsWifiReader, wifiReader } from "./wifi-name";
@@ -76,6 +76,8 @@ interface Settings {
   notifications: boolean;
   /** Show the message itself in notifications, not just that one arrived. */
   previews: boolean;
+  /** Which kinds get a banner while notifications are on. Missing from older settings files: every kind is on then. */
+  notifyAbout?: NotifyAbout;
   /** The newest release the user was already told about, so each one is announced once. */
   announcedVersion?: string;
   /** The version that last ran, so the first launch after an update can show what's new. */
@@ -323,12 +325,19 @@ async function start() {
   app.on("browser-window-focus", () => Menu.setApplicationMenu(appMenu()));
   Menu.setApplicationMenu(appMenu());
   // Only the chat window's settings page may read or change these.
-  const notificationSettings = () => ({ notifications: settings.notifications, previews: settings.previews });
+  const notificationSettings = () => ({ notifications: settings.notifications, previews: settings.previews, about: notifyAbout() });
   ipcMain.handle("notifications:get", (event) => (event.sender === chatWindow?.webContents ? notificationSettings() : undefined));
-  ipcMain.handle("notifications:set", (event, change: { notifications?: unknown; previews?: unknown }) => {
+  ipcMain.handle("notifications:set", (event, change: { notifications?: unknown; previews?: unknown; about?: Record<string, unknown> }) => {
     if (event.sender !== chatWindow?.webContents) return undefined;
     if (typeof change?.notifications === "boolean") settings.notifications = change.notifications;
     if (typeof change?.previews === "boolean") settings.previews = change.previews;
+    // Only the known switches, and only true or false, are kept.
+    const about = notifyAbout();
+    for (const key of Object.keys(about) as (keyof NotifyAbout)[]) {
+      const on = change?.about?.[key];
+      if (typeof on === "boolean") about[key] = on;
+    }
+    settings.notifyAbout = about;
     saveSettings();
     return notificationSettings();
   });
@@ -654,9 +663,14 @@ function trackWindow(window: BrowserWindow) {
   });
 }
 
+/** The per-kind switches, each on unless turned off: a settings file from before them has none. */
+function notifyAbout(): NotifyAbout {
+  return { ...DEFAULT_NOTIFY_ABOUT, ...settings.notifyAbout };
+}
+
 /** Tells the user a message arrived, unless they're already looking at LANDrop. */
 function notifyMessage(event: Parameters<typeof describeMessage>[0]) {
-  if (!settings.notifications || !Notification.isSupported() || chatWindow?.isFocused()) return;
+  if (!settings.notifications || !wantsMessage(event, notifyAbout()) || !Notification.isSupported() || chatWindow?.isFocused()) return;
   const { title, body } = describeMessage(event, settings.previews);
   const notification = new Notification({ title, body });
   // Opens on the message itself, as the web app's address for it says.
@@ -667,8 +681,8 @@ function notifyMessage(event: Parameters<typeof describeMessage>[0]) {
 }
 
 /** Tells the user about something new in the Notifications tab, like a new device joining. Opens what it's about. */
-function notifyUpdate({ text, link }: { text: string; link: string }) {
-  if (!settings.notifications || !Notification.isSupported() || chatWindow?.isFocused()) return;
+function notifyUpdate({ kind, text, link }: { kind: Parameters<typeof wantsNotification>[0]; text: string; link: string }) {
+  if (!settings.notifications || !wantsNotification(kind, notifyAbout()) || !Notification.isSupported() || chatWindow?.isFocused()) return;
   const notification = new Notification({ title: "AirVite", body: text });
   notification.on("click", () => openChat(link));
   notification.show();

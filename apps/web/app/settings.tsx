@@ -24,7 +24,7 @@ import { createPortal } from "react-dom";
 import { AVATARS, AVATAR_KINDS, AvatarArt, avatarPicture, defaultAvatar, findAvatars, suggestedAvatars, type AvatarId, type AvatarKind } from "./avatars";
 import { guessDeviceName, suggestNames } from "./device-name";
 import { Avatar, BackIcon, BellIcon, CameraIcon, ChatsIcon, ChevronIcon, CloseIcon, DoubleTickIcon, FILLED_BUTTON, formatBytes, ICON_BUTTON, ImageIcon, InfoIcon, InstallIcon, Logo, NewChatIcon, PeopleIcon, RestartIcon, SearchIcon, Segmented, StorageIcon, Sheet, Spinner, SunIcon, TEXT_BUTTON, TickIcon, Toast, UserIcon, useEscape, WifiIcon, type ToastNotice } from "./ui";
-import { ReleaseNotes, type UpdateState } from "./host-update";
+import { ReleaseNotes, type NotifyAbout, type UpdateState } from "./host-update";
 import { releaseFor } from "./whats-new";
 import { useDevMode } from "./dev-mode";
 import { StoragePage } from "./storage";
@@ -35,7 +35,18 @@ export type Theme = "system" | "light" | "dark";
 interface NotificationSettings {
   notifications: boolean;
   previews: boolean;
+  about: NotifyAbout;
 }
+
+/** The per-kind switches under "Notify me about", in the order they show. */
+const NOTIFY_ABOUT: { key: keyof NotifyAbout; label: string; hint: string }[] = [
+  { key: "messages", label: "Messages", hint: "New messages in your chats and groups" },
+  { key: "mentions", label: "Mentions and replies", hint: "When someone @mentions you or replies to you, even with Messages off" },
+  { key: "lounge", label: "Wi-Fi Lounge", hint: "New messages in the Lounge" },
+  { key: "clipboard", label: "Clipboard", hint: "Someone copies or stops sharing your shared clip" },
+  { key: "pairing", label: "Pairing and history", hint: "Requests to pair or for your chat history, and their answers" },
+  { key: "groups", label: "Groups", hint: "You're added to a group" },
+];
 
 // Both choices are classes on <html>, applied before first paint by the script in layout.tsx,
 // which also follows the device while the theme is "system".
@@ -962,7 +973,7 @@ function HostNotifications() {
     void bridge?.get().then(setState);
   }, [bridge]);
   if (!bridge || !state) return null;
-  const change = (next: Partial<NotificationSettings>) => void bridge.set(next).then(setState);
+  const change = (next: Partial<Omit<NotificationSettings, "about">> & { about?: Partial<NotifyAbout> }) => void bridge.set(next).then(setState);
   return (
     <section aria-labelledby="notify-title" className="px-5 py-5">
       <h3 id="notify-title" className="sr-only">
@@ -976,6 +987,18 @@ function HostNotifications() {
         disabled={!state.notifications}
         onChange={(on) => change({ previews: on })}
       />
+      {/* Banners only: the Notifications tab keeps everything whatever these say. */}
+      <h4 className="mb-2 mt-7 text-[13px] font-semibold uppercase tracking-wide text-muted">Notify me about</h4>
+      {NOTIFY_ABOUT.map(({ key, label, hint }) => (
+        <SwitchRow
+          key={key}
+          label={label}
+          hint={hint}
+          checked={state.about[key]}
+          disabled={!state.notifications}
+          onChange={(on) => change({ about: { [key]: on } })}
+        />
+      ))}
     </section>
   );
 }

@@ -1,8 +1,36 @@
-import type { Message } from "@landrop/protocol";
+import { GROUP_CHAT_ID, type AppNotification, type Message } from "@landrop/protocol";
+
+/** Which kinds of notification the user wants as pop-up banners; the Notifications tab keeps every one regardless. */
+export interface NotifyAbout {
+  messages: boolean;
+  /** Mentions and replies to the user's own messages, even with Messages or Wi-Fi Lounge off. */
+  mentions: boolean;
+  lounge: boolean;
+  clipboard: boolean;
+  /** Pairing and chat-history requests, and how they ended. */
+  pairing: boolean;
+  groups: boolean;
+}
+
+export const DEFAULT_NOTIFY_ABOUT: NotifyAbout = { messages: true, mentions: true, lounge: true, clipboard: true, pairing: true, groups: true };
+
+/** Whether a new message gets a banner: one aimed at the user goes by Mentions, else the Lounge's own switch or Messages. */
+export function wantsMessage(event: { message: Message; mentioned?: true; repliedToMe?: true }, about: NotifyAbout): boolean {
+  if ((event.mentioned || event.repliedToMe) && about.mentions) return true;
+  return event.message.chatId === GROUP_CHAT_ID ? about.lounge : about.messages;
+}
+
+/** Whether something new in the Notifications tab gets a banner. A new device and files removed to save space always do. */
+export function wantsNotification(kind: AppNotification["kind"], about: NotifyAbout): boolean {
+  if (kind.startsWith("clip-")) return about.clipboard;
+  if (kind.startsWith("pair-") || kind.startsWith("history-")) return about.pairing;
+  if (kind.startsWith("group-")) return about.groups;
+  return true;
+}
 
 /** What a new-message notification says. `preview: false` hides the message itself, for shared screens. */
 export function describeMessage(
-  { message, groupName, again, mentioned }: { message: Message; groupName?: string; again?: true; mentioned?: true },
+  { message, groupName, again, mentioned }: { message: Message; groupName?: string; again?: true; mentioned?: true; repliedToMe?: true },
   preview: boolean,
 ): { title: string; body: string } {
   // Named with an @mention: the title says so, so it isn't lost among the chat's others.

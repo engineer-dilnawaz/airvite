@@ -41,6 +41,7 @@ import {
   NotificationsReadRequestSchema,
   describeNotification,
   type AppNotification,
+  type Group,
   PasskeyRegisterRequestSchema,
   PasskeyRestoreRequestSchema,
   RenameNetworkDeviceRequestSchema,
@@ -53,6 +54,7 @@ import {
   pairChatId,
   isPairedChat,
   isPhoneGroupChat,
+  phoneGroupChatId,
   EditMessageRequestSchema,
   routes,
   type Attachment,
@@ -135,8 +137,9 @@ export interface AppOptions {
    * so the host app can tell its user about it. `groupName` is set when the chat is a group. `again` is
    * set when it's a streamed file that went offline and is being shared again. `mentioned` is set when it names
    * the host's user with an @mention in a group or the Wi-Fi Lounge; `groupName` is then the Lounge's name there.
+   * `repliedToMe` is set when it replies to one of the host's own messages.
    */
-  onMessage?: (event: { message: Message; groupName?: string; again?: true; mentioned?: true }) => void;
+  onMessage?: (event: { message: Message; groupName?: string; again?: true; mentioned?: true; repliedToMe?: true }) => void;
   /**
    * Passes a device's feedback on to the developer; true if it was sent. Without it (tests, a development build),
    * the feedback route answers that it is not available.
@@ -153,8 +156,8 @@ export interface AppOptions {
   clock?: () => number;
   /** The history file couldn't be saved to (disk full, access refused) or had vanished; the host app tells its user. */
   onStorageProblem?: (problem: StorageProblem) => void;
-  /** Something new in the Notifications tab of this computer's own LANDrop, worded, so the host app can show an alert. */
-  onNotification?: (notification: { text: string; link: string }) => void;
+  /** Something new in the Notifications tab of this computer's own LANDrop, worded, so the host app can show an alert. Its kind lets the app's switches pick which to show. */
+  onNotification?: (notification: { kind: AppNotification["kind"]; text: string; link: string }) => void;
   /** True the first time it's asked after a start that cleared an older LANDrop's data, so the window says so once. */
   takeResetNote?: () => boolean;
   /**
@@ -281,7 +284,7 @@ export async function buildApp({
     const notification = store.notify(deviceId, n);
     sendToDevice(deviceId, { type: "notification:created", notification });
     if (hostDeviceIds.has(deviceId)) {
-      onNotification?.({ text: describeNotification(n, (id) => store.deviceName(id) ?? paired?.contacts.byId(id)?.name ?? "A device"), link: n.link });
+      onNotification?.({ kind: n.kind, text: describeNotification(n, (id) => store.deviceName(id) ?? paired?.contacts.byId(id)?.name ?? "A device"), link: n.link });
     }
   };
   /** Sends to every connected device, or only to the members of a private chat or group (plus any devices in `alsoTo`). */
@@ -634,7 +637,12 @@ export async function buildApp({
       },
       onMessage: (message, groupName) => {
         const mentioned = !!groupName && mentionsMe(message.text, selfName());
-        onMessage?.({ message, ...(groupName && { groupName }), ...(mentioned && { mentioned: true as const }) });
+        // This laptop's own messages are stored as "self" in its paired chats.
+        const repliedToMe = message.replyTo?.senderId === "self";
+        onMessage?.({ message, ...(groupName && { groupName }), ...(mentioned && { mentioned: true as const }), ...(repliedToMe && { repliedToMe: true as const }) });
+      },
+      onAddedToGroup: (group, device) => {
+        for (const id of hostDeviceIds) notifyDevice(id, { kind: "group-added", deviceId: device.id, excerpt: group.name, link: `#/chat/${encodeURIComponent(phoneGroupChatId(group.id))}` });
       },
       onHistoryNews: (kind, device, requestId) => {
         // Each opens the chat with them, where a request waiting for an answer shows Allow and Decline. A request's link
@@ -1384,11 +1392,13 @@ export async function buildApp({
     if (members === "everyone" || (members && members.some((id) => hostDeviceIds.has(id)))) {
       const { chatId, text } = event.message;
       const mentioned = (members === "everyone" || isGroupId(chatId)) && mentionsMe(text, selfName());
+      const repliedToMe = !!event.message.replyTo?.senderId && hostDeviceIds.has(event.message.replyTo.senderId);
       const loungeName = () => store.metaFor("").find((m) => m.chatId === GROUP_CHAT_ID)?.name ?? "Wi-Fi Lounge";
       onMessage({
         ...event,
         groupName: store.groupName(chatId) ?? (mentioned && chatId === GROUP_CHAT_ID ? loungeName() : undefined),
         ...(mentioned && { mentioned: true as const }),
+        ...(repliedToMe && { repliedToMe: true as const }),
       });
     }
   };
@@ -1739,7 +1749,9 @@ export async function buildApp({
     }
     const { device } = authenticate(request);
     const { name, members, icon } = create;
-    return reply.code(201).send(store.createGroup(device.id, name, members, icon));
+    const group = store.createGroup(device.id, name, members, icon);
+    tellHostAdded(group, device.id, []);
+    return reply.code(201).send(group);
   });
 
   // A device may send a few a day; that is plenty for feedback and stops a stuck button flooding the developer.
@@ -1762,8 +1774,19 @@ export async function buildApp({
       return chat.updateGroup(session.device, request.params.id, parse(UpdateGroupRequestSchema, request.body));
     }
     const { device } = authenticate(request);
-    return store.updateGroup(request.params.id, device.id, parse(UpdateGroupRequestSchema, request.body));
+    const before = store.members(request.params.id);
+    const group = store.updateGroup(request.params.id, device.id, parse(UpdateGroupRequestSchema, request.body));
+    tellHostAdded(group, device.id, Array.isArray(before) ? before : []);
+    return group;
   });
+
+  /** This computer's own user was just put in a group by someone else: their Notifications tab, and an alert, say so. */
+  function tellHostAdded(group: Group, by: string, before: string[]) {
+    for (const id of hostDeviceIds) {
+      if (id === by || before.includes(id) || !group.members.includes(id)) continue;
+      notifyDevice(id, { kind: "group-added", deviceId: by, excerpt: group.name, link: `#/chat/${encodeURIComponent(group.id)}` });
+    }
+  }
 
   app.patch<{ Params: { chatId: string } }>(routes.chatMeta(":chatId"), async (request) => {
     const { device } = authenticate(request);

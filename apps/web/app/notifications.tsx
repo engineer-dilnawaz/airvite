@@ -2,7 +2,7 @@
 
 import { describeNotification, pairChatId, type AppNotification } from "@landrop/protocol";
 import { useState, type ReactNode } from "react";
-import { Avatar, BellIcon, ClipboardIcon, ChevronIcon, formatDay, formatTime } from "./ui";
+import { Avatar, BellIcon, ClipboardIcon, ChevronIcon, PeopleIcon, formatDay, formatTime } from "./ui";
 
 type Kind = AppNotification["kind"];
 
@@ -35,6 +35,7 @@ function category(kind: Kind): { label: string; icon: ReactNode } {
   if (kind === "files-removed") return { label: "Storage", icon: <StorageIcon /> };
   if (kind.startsWith("clip")) return { label: "Clipboard", icon: <ClipboardIcon size={12} /> };
   if (kind.startsWith("pair")) return { label: "Pairing", icon: <LinkIcon /> };
+  if (kind === "group-added") return { label: "Groups", icon: <PeopleIcon size={12} /> };
   return { label: "Chat history", icon: <HistoryIcon /> };
 }
 

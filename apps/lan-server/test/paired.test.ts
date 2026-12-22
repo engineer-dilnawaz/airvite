@@ -546,7 +546,7 @@ describe("talking to a paired laptop", () => {
   // or I only learn it if I happen to look at the clip.
   it("tells me in Notifications, by the laptop's name, when the paired laptop copies what I shared", async () => {
     const bus = fakeDiscovery.bus();
-    const alerts: { text: string; link: string }[] = [];
+    const alerts: { kind: string; text: string; link: string }[] = [];
     const me = await laptop(bus, "Sayyam's Mac", undefined, "home", { onNotification: (n) => alerts.push(n) });
     const john = await laptop(bus, "John's MacBook");
     open.push(me, john);
@@ -557,7 +557,7 @@ describe("talking to a paired laptop", () => {
     const { notification } = await me.window.waitFor("notification:created", (e) => e.notification.kind === "clip-copied");
     // Tapping it opens Clipboard › Shared at that very entry.
     expect(notification).toMatchObject({ deviceId: john.id, excerpt: "wifi password 1234", link: `#/clipboard/shared/${shared.clip.id}` });
-    expect(alerts).toContainEqual({ text: "John's MacBook copied “wifi password 1234”", link: `#/clipboard/shared/${shared.clip.id}` });
+    expect(alerts).toContainEqual({ kind: "clip-copied", text: "John's MacBook copied “wifi password 1234”", link: `#/clipboard/shared/${shared.clip.id}` });
   });
 
   // Bonjour can be blocked on some Wi-Fis: then a scan of the network finds John by the id his LANDrop reports.
