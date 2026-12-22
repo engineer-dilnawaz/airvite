@@ -2509,7 +2509,7 @@ function LanDropPage() {
       dispatch({ type: "notice", notice: (err as Error).message });
     }
   }
-  /** "Paired chats history" and how Pair confirms, read when Settings opens on this laptop's own window. */
+  /** The host's own settings (how Pair confirms, Lounge auto-clean, storage limit), read when Settings opens on this laptop's own window. */
   const [pairedSettings, setPairedSettings] = useState<PairedSettings>();
   useEffect(() => {
     if (panel !== "settings" || !state.isHost || !state.token) return;
@@ -2518,8 +2518,6 @@ function LanDropPage() {
   async function changePairedSettings(change: Partial<PairedSettings>) {
     try {
       setPairedSettings(await api<PairedSettings>(routes.pairedSettings, "PUT", change));
-      // The chats come again with the new history choice: connecting again brings the list as it is now.
-      if (change.pairedHistory) socketRef.current?.close();
     } catch (err) {
       dispatch({ type: "notice", notice: (err as Error).message });
     }

@@ -574,15 +574,6 @@ export class ContactsStore {
 
   // ---------- Settings and replay protection ----------
 
-  pairedHistory(): PairedSettings["pairedHistory"] {
-    const row = this.db.prepare("SELECT value FROM settings WHERE key = 'pairedHistory'").get() as { value: string } | undefined;
-    return row?.value === "perWifi" ? "perWifi" : "everywhere";
-  }
-
-  setPairedHistory(value: PairedSettings["pairedHistory"]): void {
-    this.db.prepare("INSERT INTO settings (key, value) VALUES ('pairedHistory', ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value").run(value);
-  }
-
   loungeClean(): PairedSettings["loungeClean"] {
     const row = this.db.prepare("SELECT value FROM settings WHERE key = 'loungeClean'").get() as { value: string } | undefined;
     const days = Number(row?.value);

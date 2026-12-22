@@ -496,9 +496,10 @@ export const storageCapLabel = (cap: number) => (cap === 0 ? "No limit" : cap >=
 export const countsTowardStorageCap = (file: { mimeType: string; name: string }) =>
   /^(image|video)\//i.test(file.mimeType) || /^application\/(x-)?zip$/i.test(file.mimeType) || /\.zip$/i.test(file.name);
 
-/** Paired chats show every message, or only the ones that reached this computer on the Wi-Fi it's on now. */
+/** The host's own settings, changed from its window. */
 export const PairedSettingsSchema = z.object({
-  pairedHistory: z.enum(["everywhere", "perWifi"]),
+  /** No longer a setting: paired chats always show every message, whichever Wi-Fi it was sent on. Accepted and ignored for older windows. */
+  pairedHistory: z.enum(["everywhere", "perWifi"]).optional(),
   /** How Pair confirms: the other person accepts (the default), typing the code shown on the other laptop, or comparing codes on both. */
   pairMode: z.enum(["ask", "compare", "type"]),
   /** Auto-clean: the Wi-Fi Lounge's messages and files go after this many days (LOUNGE_CLEAN_DAYS); 0 keeps them. */

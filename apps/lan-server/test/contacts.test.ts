@@ -136,11 +136,4 @@ describe("the contacts store", () => {
     expect(store.rememberNonce("n1", Date.now())).toBe(true);
     expect(store.rememberNonce("n1", Date.now())).toBe(false);
   });
-
-  it("remembers the history setting, one conversation everywhere by default", async () => {
-    const store = await open();
-    expect(store.pairedHistory()).toBe("everywhere");
-    store.setPairedHistory("perWifi");
-    expect(store.pairedHistory()).toBe("perWifi");
-  });
 });

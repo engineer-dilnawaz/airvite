@@ -1274,9 +1274,7 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
     /** A chat's Deleted for me; what's been there TRASH_KEEP_MS goes for good first, files and all. */
     async trashed(window: { id: string; name: string }, chatId: string): Promise<TrashedMessage[]> {
       for (const id of contacts.emptyTrash(now() - TRASH_KEEP_MS)) await rm(filePath(id), { force: true });
-      // As the chat itself: only this Wi-Fi's when kept per Wi-Fi.
-      const filter = contacts.pairedHistory() === "perWifi" ? { network: ctx.networkId } : {};
-      return contacts.trashed(chatId, now() - TRASH_KEEP_MS, filter).map((t) => ({ ...t, message: shown(t.message, window) }));
+      return contacts.trashed(chatId, now() - TRASH_KEEP_MS).map((t) => ({ ...t, message: shown(t.message, window) }));
     },
 
     /** Puts a message back from Deleted for me. */
@@ -1438,12 +1436,11 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
       return clip?.image && { path: contacts.clipPath(id), mimeType: clip.image.mimeType, size: clip.image.size };
     },
 
-    /** This laptop's paired chats as one window tab sees them: only this Wi-Fi's messages when set per Wi-Fi. */
+    /** This laptop's paired chats as one window tab sees them: every message, whichever Wi-Fi it was sent on. */
     history(window: { id: string; name: string }): Message[] {
-      const filter = contacts.pairedHistory() === "perWifi" ? { network: ctx.networkId } : {};
       const groups = contacts.phoneGroups().filter((g) => !g.deleted);
       const chats = [...contacts.paired().map((d) => pairChatId(d.id)), ...groups.map((g) => phoneGroupChatId(g.id)), MINE_CHAT_ID];
-      return chats.flatMap((chatId) => contacts.messages(chatId, filter).map((m) => shown(m, window)));
+      return chats.flatMap((chatId) => contacts.messages(chatId).map((m) => shown(m, window)));
     },
 
 

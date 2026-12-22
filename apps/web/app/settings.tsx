@@ -1127,8 +1127,6 @@ function LoungeCleanSetting({ value, onChange }: { value: PairedSettings["lounge
   );
 }
 
-type PairedHistory = PairedSettings["pairedHistory"];
-
 /** How Pair confirms with another laptop: typing the code it shows, or comparing codes on both screens. */
 function PairModeSetting({ value, onChange }: { value: PairedSettings["pairMode"]; onChange: (value: PairedSettings["pairMode"]) => void }) {
   return (
@@ -1163,34 +1161,6 @@ function PairModeSetting({ value, onChange }: { value: PairedSettings["pairMode"
     />
   );
 }
-function PairedHistorySetting({ value, onChange }: { value: PairedHistory; onChange: (value: PairedHistory) => void }) {
-  return (
-    <RadioSetting
-      id="paired-history"
-      title="Paired chats history"
-      options={[
-        ["everywhere", "One conversation everywhere", "Every message shows, whichever Wi-Fi it was sent on."],
-        ["perWifi", "Separate per Wi-Fi", "Only this Wi-Fi’s messages show; the rest are hidden, not deleted."],
-      ]}
-      value={value}
-      onChange={onChange}
-      info={
-        <>
-          <p>A paired laptop’s chat follows you from one Wi-Fi to another: home, office, a café.</p>
-          <p>
-            <strong className="font-medium text-foreground">One conversation everywhere:</strong> you see the whole chat, wherever each message was
-            sent.
-          </p>
-          <p>
-            <strong className="font-medium text-foreground">Separate per Wi-Fi:</strong> you see only the messages sent on the Wi-Fi you’re on now.
-            The others are hidden, never deleted, and come back when you switch back.
-          </p>
-        </>
-      }
-    />
-  );
-}
-
 /** A setting with a few choices, one at a time: a title with an info button, then a radio list, each with a line under it. */
 export function RadioSetting<T extends string>({
   id,
@@ -1266,7 +1236,6 @@ function ChatsPage({ paired }: { paired?: { settings: PairedSettings; onChange: 
     <section aria-label="Chats" className="px-5 pb-5 pt-2">
       <LiveTypingSetting />
       <SendWaySetting />
-      {paired && <PairedHistorySetting value={paired.settings.pairedHistory} onChange={(pairedHistory) => paired.onChange({ pairedHistory })} />}
       {paired && <LoungeCleanSetting value={paired.settings.loungeClean} onChange={(loungeClean) => paired.onChange({ loungeClean })} />}
       {/* Hidden for now: pairing always just asks (pairing.ts). Restore this to let people choose a code again.
       {paired && <PairModeSetting value={paired.settings.pairMode} onChange={(pairMode) => paired.onChange({ pairMode })} />}

@@ -836,7 +836,6 @@ export async function buildApp({
     };
   });
   const pairedSettings = () => ({
-    pairedHistory: paired!.contacts.pairedHistory(),
     pairMode: paired!.contacts.pairMode(),
     loungeClean: paired!.contacts.loungeClean(),
     storageCap: paired!.contacts.storageCap(),
@@ -863,8 +862,8 @@ export async function buildApp({
   });
   app.put(routes.pairedSettings, async (request) => {
     windowSession(request);
-    const { pairedHistory, pairMode, loungeClean, storageCap } = parse(PairedSettingsSchema.partial(), request.body);
-    if (pairedHistory) paired!.contacts.setPairedHistory(pairedHistory);
+    // pairedHistory from an older window is ignored: paired chats always show every message.
+    const { pairMode, loungeClean, storageCap } = parse(PairedSettingsSchema.partial(), request.body);
     if (pairMode) paired!.contacts.setPairMode(pairMode);
     if (loungeClean !== undefined) {
       paired!.contacts.setLoungeClean(loungeClean);

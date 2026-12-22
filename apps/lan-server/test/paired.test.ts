@@ -889,8 +889,9 @@ describe("talking to a paired laptop", () => {
       guest.close();
     });
 
-    // Hidden, not deleted: switching back shows every message again.
-    it("shows only this Wi-Fi's messages when set per Wi-Fi, and all of them again when switched back", async () => {
+    // One conversation everywhere: a paired chat follows you between Wi-Fis, so nothing said elsewhere may go missing.
+    // An older window still sending the removed "per Wi-Fi" choice is ignored rather than refused.
+    it("shows every message whichever Wi-Fi it was sent on, and ignores the old per-Wi-Fi choice", async () => {
       const bus = fakeDiscovery.bus();
       const me = await laptop(bus, "Sayyam's Mac", undefined, "office");
       const john = await laptop(bus, "John's MacBook");
@@ -900,11 +901,9 @@ describe("talking to a paired laptop", () => {
       const elsewhere: Message = { id: crypto.randomUUID(), chatId: pairChatId(john.id), senderId: "self", senderName: "", createdAt: Date.now() - 1000, text: "said at home" };
       me.contacts.addMessage(elsewhere, "home");
       const ids = async () => (await welcome(me)).messages.filter((m) => m.chatId === pairChatId(john.id)).map((m) => m.id);
-      expect(await (await me.window.api("GET", routes.pairedSettings)).json()).toEqual({ pairedHistory: "everywhere", pairMode: "ask", loungeClean: 0, storageCap: DEFAULT_STORAGE_CAP_BYTES });
+      expect(await (await me.window.api("GET", routes.pairedSettings)).json()).toEqual({ pairMode: "ask", loungeClean: 0, storageCap: DEFAULT_STORAGE_CAP_BYTES });
       expect(await ids()).toEqual([elsewhere.id, here.id]);
       expect((await me.window.api("PUT", routes.pairedSettings, { pairedHistory: "perWifi" })).status).toBe(200);
-      expect(await ids()).toEqual([here.id]);
-      expect((await me.window.api("PUT", routes.pairedSettings, { pairedHistory: "everywhere" })).status).toBe(200);
       expect(await ids()).toEqual([elsewhere.id, here.id]);
     });
   });
