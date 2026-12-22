@@ -281,7 +281,7 @@ function PickedViewer({ files, start, onRemove, onClose }: { files: File[]; star
 }
 
 /**
- * Everything picked, full screen over the wallpaper, three across, as the phones' PickedGrid: a click opens a photo or
+ * Everything picked, full screen over the wallpaper, three across or more to fill the window, as the phones' PickedGrid: a click opens a photo or
  * video, each tile's ✕ removes it, Add more picks more, and Select (or press and hold one) marks some to remove, Select
  * all marking them all and Cancel none. Copy or Stream sits above the items. Escape steps back.
  */
@@ -369,15 +369,15 @@ function PickedGrid({
           </>
         )}
       </header>
-      {/* Three across as on the phones, within a phone-sized column (640, as the phones' sheets) on a wide window. */}
-      <div className="mx-auto min-h-0 w-full max-w-[640px] flex-1 overflow-y-auto px-3 py-3">
+      {/* Filling the window as the phones' grid fills the phone: three across at the least, more as it widens. */}
+      <div className="min-h-0 w-full flex-1 overflow-y-auto px-3 py-3">
         {way && note && (
           // Dimmed, not gone, while selecting.
           <div className="-mx-3 mb-3 transition-opacity duration-180" style={{ opacity: selecting ? 0.35 : 1 }}>
             <SendWayRow way={{ stream: way.stream, choose: (on) => !selecting && way.choose(on) }} note={note} ground="bg-panel" />
           </div>
         )}
-        <ul className="grid grid-cols-3 gap-2 pb-[76px]">
+        <ul className="grid grid-cols-[repeat(auto-fill,minmax(min(180px,calc((100%_-_16px)/3)),1fr))] gap-2 pb-[76px]">
           {files.map((f, i) => (
             <li key={`${f.name}-${f.size}-${i}`}>
               <button
@@ -440,7 +440,7 @@ function PickedGrid({
           ))}
         </ul>
       </div>
-      <div key={String(selecting)} className={`${fade} absolute inset-x-0 bottom-0 px-4 py-2.5 pb-[max(10px,env(safe-area-inset-bottom))]`}>
+      <div key={String(selecting)} className={`${fade} absolute inset-x-0 bottom-0 mx-auto max-w-[452px] px-4 py-2.5 pb-[max(10px,env(safe-area-inset-bottom))]`}>
         {selecting ? (
           <GridButton
             icon={<TrashIcon size={20} />}
