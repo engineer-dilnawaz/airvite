@@ -73,6 +73,10 @@ function HostStorage({ api, scanned, chatTitle, onOpenClipboard, onNotice }: Par
     load();
   };
   useEffect(load, []);
+  /** The owner didn't confirm it's them: backing out leaves everything as it was; not being asked at all says so. */
+  const notConfirmed = (why: string) => {
+    if (why === "failed") onNotice("Couldn't check it's you, so nothing was cleared. Try again.");
+  };
 
   const removed = (freed: StorageRemoved) => {
     onNotice(freed.files ? `Freed ${formatBytes(freed.bytes)}` : "Nothing was left to remove", true);
@@ -195,9 +199,9 @@ function HostStorage({ api, scanned, chatTitle, onOpenClipboard, onNotice }: Par
         {local && <Row title="Clipboard history" hint="Clear it in Clipboard settings" size={local.clipboard} onClick={onOpenClipboard} />}
       </div>
 
-      {/* Clearing at once, this computer's copy only: each confirmed once in the sheet below. Only the app's own window
-          has the bridge, so a guest's browser never shows these. Device authentication (password or Touch ID) before
-          these comes later. */}
+      {/* Clearing at once, this computer's copy only: each confirmed in the sheet below, then by the computer's owner
+          (Touch ID, the password or Windows Hello), which the app asks for itself. Only the app's own window has the
+          bridge, so a guest's browser never shows these. */}
       {bridge?.clearLounge && bridge.clearContent && (
         <>
           <Heading>Clear content</Heading>
@@ -211,7 +215,8 @@ function HostStorage({ api, scanned, chatTitle, onOpenClipboard, onNotice }: Par
                   body: "Deletes this computer's copy of the Wi-Fi Lounge on every Wi-Fi: its messages, files and thumbnails. Your chats, settings and paired devices stay. Others on the Wi-Fi keep their copies. This only affects this computer and can't be undone.",
                   action: "Clear",
                   run: () =>
-                    bridge.clearLounge!().then(() => {
+                    bridge.clearLounge!().then((not) => {
+                      if (not) return notConfirmed(not);
                       onNotice("Wi-Fi Lounge cleared", true);
                       measure();
                     }),
@@ -227,7 +232,8 @@ function HostStorage({ api, scanned, chatTitle, onOpenClipboard, onNotice }: Par
                   body: "Deletes every chat and message, all files, the Wi-Fi Lounge, clipboard history, drafts and the notifications list. Your name, photo, settings and paired devices stay. This only affects this computer and can't be undone. AirVite reloads when it's done.",
                   action: "Clear everything",
                   run: async () => {
-                    await bridge.clearContent!();
+                    const not = await bridge.clearContent!();
+                    if (not) return notConfirmed(not);
                     clearBrowserContent();
                     try {
                       sessionStorage.setItem(TOAST_AFTER_RELOAD_KEY, "All content cleared");

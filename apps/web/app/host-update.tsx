@@ -170,8 +170,9 @@ declare global {
       storage?: {
         get(): Promise<{ clipboard: number; cache: number } | undefined>;
         clearCache(): Promise<void>;
-        clearLounge?(): Promise<void>;
-        clearContent?(): Promise<void>;
+        /** Nothing when it's done; why not when the owner didn't confirm it's them, or couldn't be asked. */
+        clearLounge?(): Promise<"cancelled" | "failed" | undefined | void>;
+        clearContent?(): Promise<"cancelled" | "failed" | undefined | void>;
       };
     };
   }

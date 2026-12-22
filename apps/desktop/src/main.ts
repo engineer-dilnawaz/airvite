@@ -47,6 +47,32 @@ const MAC = process.platform === "darwin";
 /** The Bluetooth helper built for this computer (native/): finds paired devices nearby where the Wi-Fi hides them. */
 const BLUETOOTH_HELPER = join(app.isPackaged ? join(process.resourcesPath, "bluetooth") : join(__dirname, "../native/bin"), MAC ? "landrop-bluetooth" : "landrop-bluetooth.exe");
 /** The Mac's Wi-Fi name module (native/mac/wifi): since macOS 15 only an app with Location access is told the name. */
+const OWNER_HELPER = join(app.isPackaged ? join(process.resourcesPath, "owner") : join(__dirname, "../native/bin"), "landrop-owner");
+
+/**
+ * This computer's owner confirming it's them before so much goes at once: Touch ID or the login password on a Mac,
+ * Windows Hello (face, fingerprint or PIN) on Windows. A computer with nothing to ask with goes ahead, as the sheet
+ * before this already asked. "failed" when it couldn't ask at all.
+ */
+function confirmOwner(reason: string): Promise<"confirmed" | "cancelled" | "failed"> {
+  return new Promise((resolve) => {
+    const done = (err: (Error & { code?: unknown }) | null) =>
+      resolve(!err || err.code === 2 ? "confirmed" : err.code === 1 ? "cancelled" : "failed");
+    if (MAC) return void execFile(OWNER_HELPER, [reason], done);
+    // Windows Hello through PowerShell; the reason is fixed here, never from a page, so quoting it is enough.
+    const script = `
+      Add-Type -AssemblyName System.Runtime.WindowsRuntime
+      $v = [Windows.Security.Credentials.UI.UserConsentVerifier,Windows.Security.Credentials.UI,ContentType=WindowsRuntime]
+      $asTask = [System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object { $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation\`1' } | Select-Object -First 1
+      function Await($op, $type) { $t = $asTask.MakeGenericMethod($type).Invoke($null, @($op)); $t.Wait(-1) | Out-Null; $t.Result }
+      $can = Await ($v::CheckAvailabilityAsync()) ([Windows.Security.Credentials.UI.UserConsentVerifierAvailability])
+      if ($can -ne 'Available') { exit 2 }
+      $r = Await ($v::RequestVerificationAsync('AirVite wants to ${reason.replace(/'/g, "''")}')) ([Windows.Security.Credentials.UI.UserConsentVerificationResult])
+      if ($r -eq 'Verified') { exit 0 } else { exit 1 }`;
+    execFile("powershell.exe", ["-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(script, "utf16le").toString("base64")], { windowsHide: true }, done);
+  });
+}
+
 const WIFI_MODULE = join(app.isPackaged ? join(process.resourcesPath, "wifi") : join(__dirname, "../native/bin"), "landrop-wifi.node");
 const readWifi = MAC ? (existsSync(WIFI_MODULE) ? wifiReader(WIFI_MODULE) : undefined) : process.platform === "win32" ? windowsWifiReader() : undefined;
 // The Mac menu bar tints a template image to match; the Windows tray needs the full-colour icon.
@@ -499,12 +525,18 @@ async function start() {
   ipcMain.handle("storage:clear-cache", async (event) => {
     if (fromChat(event)) await session.defaultSession.clearCache();
   });
-  // Settings → Storage → Clear Wi-Fi Lounge now / Clear all content now: the chat window only, never a guest's browser.
+  // Settings → Storage → Clear Wi-Fi Lounge now / Clear all content now: the chat window only, never a guest's browser,
+  // and only once this computer's owner confirms it's them. Says why it didn't, when it didn't.
   ipcMain.handle("storage:clear-lounge", async (event) => {
-    if (fromChat(event)) await server.clearLounge();
+    if (!fromChat(event)) return;
+    const owner = await confirmOwner("clear the Wi-Fi Lounge on this computer");
+    if (owner !== "confirmed") return owner;
+    await server.clearLounge();
   });
   ipcMain.handle("storage:clear-content", async (event) => {
     if (!fromChat(event)) return;
+    const owner = await confirmOwner("clear all its chats, files and clipboard history");
+    if (owner !== "confirmed") return owner;
     // The clipboard history in memory too, not only its files; then the host's chats, files and Lounge (see clearContent).
     copied.clear();
     await server.clearContent();

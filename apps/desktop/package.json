@@ -78,6 +78,10 @@
         {
           "from": "native/bin/landrop-wifi.node",
           "to": "wifi/landrop-wifi.node"
+        },
+        {
+          "from": "native/bin/landrop-owner",
+          "to": "owner/landrop-owner"
         }
       ]
     },
