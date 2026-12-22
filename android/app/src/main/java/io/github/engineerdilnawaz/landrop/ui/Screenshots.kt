@@ -7,7 +7,7 @@ import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
@@ -38,10 +38,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -59,7 +59,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
@@ -139,21 +138,27 @@ fun SendOffer(copied: Copied?, onSendShot: (Uri) -> Unit, onSendCopy: () -> Unit
         fun send() { if (copy != null) onSendCopy() else if (s != null) { Screenshots.handled += s.uri.toString(); changed++; onSendShot(s.uri) } }
         fun skip() { if (copy != null) onSkipCopy() else if (s != null) { Screenshots.handled += s.uri.toString(); changed++ } }
         // Swiped down: it follows the finger, and let go far enough (or flung) it slides the rest of the way out and goes.
-        val scope = rememberCoroutineScope()
-        val drag = remember { Animatable(0f) }
+        // The finger's offset, set as it moves (not queued, so a slow drag's last moves can't land after the finger
+        // lifts and stop the slide out halfway).
+        var drag by remember { mutableFloatStateOf(0f) }
         var height by remember { mutableIntStateOf(0) }
         val away = with(LocalDensity.current) { 32.dp.toPx() }
         Row(
             Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 4.dp)
                 .onSizeChanged { height = it.height }
-                .offset { IntOffset(0, drag.value.roundToInt()) }
-                .graphicsLayer { alpha = 1f - (drag.value / height.coerceAtLeast(1)).coerceIn(0f, 1f) }
+                .offset { IntOffset(0, drag.roundToInt()) }
+                .graphicsLayer { alpha = 1f - (drag / height.coerceAtLeast(1)).coerceIn(0f, 1f) }
                 .draggable(
-                    rememberDraggableState { scope.launch { drag.snapTo((drag.value + it).coerceAtLeast(0f)) } },
+                    rememberDraggableState { drag = (drag + it).coerceAtLeast(0f) },
                     Orientation.Vertical,
                     onDragStopped = { velocity ->
-                        if (drag.value > away || velocity > 1200f) { drag.animateTo(height.toFloat(), tween(140)); skip() }
-                        else drag.animateTo(0f, spring())
+                        val going = drag > away || velocity > 1200f
+                        // Put aside even if the slide is cut short: it never stays stuck halfway.
+                        try {
+                            animate(drag, if (going) height.toFloat() else 0f, animationSpec = if (going) tween(140) else spring()) { v, _ -> drag = v }
+                        } finally {
+                            if (going) skip()
+                        }
                     },
                 )
                 .clip(Squircle(22.dp)).background(if (colors.dark) colors.field else colors.panel).padding(8.dp),
