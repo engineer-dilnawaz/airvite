@@ -340,6 +340,9 @@ export function ChatView({
     const thumb = q.deleted ? undefined : quoteThumb(q);
     return { icon: q.deleted ? undefined : quotedIcon(q.attachment, 14), thumb: thumb && <QuoteThumb thumb={thumb} />, self: q.senderId === selfId };
   };
+  // Rows ask for their quote while they draw, before the effect below runs, so this one is kept current during render.
+  const quoteLook = useRef(quoteOf);
+  quoteLook.current = quoteOf;
   /** Puts the picked person's name in place of the "@" being typed, and the cursor after it. */
   function pickMention(who: Mentionable) {
     const at = text.lastIndexOf("@", cursor - 1);
@@ -491,7 +494,7 @@ export function ChatView({
   const handlers = useRef<RowActions>(undefined!);
   const loadOlder = useRef<() => void>(undefined);
   useLayoutEffect(() => {
-    handlers.current = { onOpenMedia, onOpenFolder, onOpenFile, onShareAgain, onWant, onStream, onCopied, onCopyChoice, onReply, onLongPress, onOpenSender, onToggle: (m) => selection?.onToggle(m), onOpenAlbum, onLongPressAlbum, onToggleMany: (ms) => selection?.onToggleMany(ms), showMessage, quoteOf };
+    handlers.current = { onOpenMedia, onOpenFolder, onOpenFile, onShareAgain, onWant, onStream, onCopied, onCopyChoice, onReply, onLongPress, onOpenSender, onToggle: (m) => selection?.onToggle(m), onOpenAlbum, onLongPressAlbum, onToggleMany: (ms) => selection?.onToggleMany(ms), showMessage, quoteOf: quoteLook.current };
     loadOlder.current = () => {
       const top = messages[first];
       const el = top && document.getElementById(`message-${top.id}`);
@@ -517,7 +520,7 @@ export function ChatView({
     onLongPressAlbum: (ms) => handlers.current.onLongPressAlbum(ms),
     onToggleMany: (ms) => handlers.current.onToggleMany(ms),
     showMessage: (id) => handlers.current.showMessage(id),
-    quoteOf: (id) => handlers.current.quoteOf(id),
+    quoteOf: (id) => quoteLook.current(id),
   }));
 
   // Photos and videos sent together are drawn as one album; regrouped only when the drawn messages change.
