@@ -159,7 +159,7 @@ function Tile({
   }
   return (
     // In the chat, each tile is where search and quotes scroll to.
-    <div ref={near} id={anchor ? `message-${tile.message.id}` : undefined} className={`relative min-h-0 overflow-hidden bg-black/20 ${className}`}>
+    <div ref={near} id={anchor ? `message-${tile.message.id}` : undefined} className={`relative min-h-0 overflow-hidden ${showable ? "bg-field" : "bg-black/20"} ${className}`}>
       {showable ? (
         <button
           onClick={onOpen}
@@ -179,8 +179,8 @@ function Tile({
               {/* A still frame; "#t=0.1" makes iOS Safari show it instead of a blank box. */}
               <video src={`${tile.src}#t=0.1`} muted playsInline preload="metadata" onLoadedData={onLoad} onError={onError} className={`pointer-events-none ${fit}`} />
               {!overlay && loaded && <span className="absolute inset-0 flex items-center justify-center">
-                <span className="flex size-10 items-center justify-center rounded-full bg-black/45 pl-0.5 text-white backdrop-blur-sm">
-                  <PlayIcon size={22} />
+                <span className="flex size-10 items-center justify-center rounded-full bg-black/45 text-white">
+                  <PlayIcon size={20} />
                 </span>
               </span>}
             </>
@@ -204,8 +204,12 @@ function Tile({
             !loaded &&
             !(fromSender && a.thumb) && (
               // Which it is shows in the middle while it comes, so a grid still loading reads at a glance.
-              <span aria-hidden className="shimmer pointer-events-none absolute inset-0 flex items-center justify-center text-black/50 dark:text-white/70">
-                {!overlay && (tile.kind === "video" ? <VideoIcon size={28} /> : <ImageIcon size={28} />)}
+              <span aria-hidden className="picture-loading pointer-events-none absolute inset-0 flex items-center justify-center">
+                {!overlay && (
+                  <span className="relative">
+                    <ImageIcon size={28} />
+                  </span>
+                )}
               </span>
             )
           )}

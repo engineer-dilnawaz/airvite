@@ -21,6 +21,7 @@ import {
   ClockIcon,
   CopyIcon,
   FolderIcon,
+  ImageIcon,
   PlayIcon,
   ReplyIcon,
   MenuIcon,
@@ -43,7 +44,7 @@ export const LONG_PRESS_MS = 450;
 const SWIPE_TRIGGER_PX = 56;
 const SWIPE_MAX_PX = 72;
 /** Small labels over a photo or video: "GIF". */
-const BADGE = "pointer-events-none absolute rounded-full bg-black/50 px-1.5 py-px text-[11px] font-medium text-white";
+const BADGE = "m3 pill pointer-events-none absolute bg-black/50 px-2 py-[3px] text-[11.5px] font-semibold text-white";
 
 /** A message's words, with links, and in a group or the Lounge @names to tap, unless the press was a long press or swipe. */
 function MessageWords({ text, own, biggerEmoji, allow }: { text: string; own: boolean; biggerEmoji: boolean; allow: () => boolean }) {
@@ -221,6 +222,12 @@ export function Bubble({
   const viewable = !album && !!onOpenFile && onSenderNow(message);
   const preview = a && (isAvailable(a) || uploading || fromSender) && !previewFailed ? previewKind(a) : undefined;
   const mediaUrl = localPreview ?? previewUrl;
+  // A photo's or video's own shape once it has loaded (when the message didn't say), and its sender's preview's.
+  const [loaded, setLoaded] = useState<{ src: string; ratio: number }>();
+  const pictureLoaded = loaded?.src === mediaUrl;
+  const [thumbRatio, setThumbRatio] = useState<number>();
+  /** As the phones' Picture: the shape it was sent with (else its own, else `fallback`), never taller than 4:5. */
+  const pictureShape = (fallback: number) => Math.max(0.8, a?.ratio ?? (pictureLoaded && Number.isFinite(loaded.ratio) && loaded.ratio > 0 ? loaded.ratio : fallback));
   // Someone else's photo or video on its way (a Lounge one keeps its own card): its sender's small preview, then the picture.
   const arriving = !!a && !!a.thumb && !preview && message.chatId !== GROUP_CHAT_ID && (a.status === "uploading" || a.status === "offline");
   /** Photos and videos fill the bubble; voice messages sit inside it like text. */
@@ -391,12 +398,17 @@ export function Bubble({
               loading="lazy"
               draggable={false}
               onError={() => setPreviewFailed(true)}
+              onLoad={(e) => setLoaded({ src: mediaUrl, ratio: e.currentTarget.naturalWidth / e.currentTarget.naturalHeight })}
               onClick={() => !gestureConsumedClick.current && onOpenMedia()}
-              // Its sender's small preview behind it until the sharp one is read from them.
-              style={fromSender && a.thumb ? { backgroundImage: `url("${a.thumb}")`, backgroundSize: "cover", backgroundPosition: "center" } : undefined}
-              // As wide as the bubble: a quote or name over it wider than the picture would otherwise leave a gap beside it.
-              className="block max-h-80 min-h-24 w-full min-w-40 max-w-full cursor-zoom-in rounded-(--media-radius) bg-black/10 object-cover md:max-w-[330px]"
+              style={{
+                aspectRatio: pictureShape(4 / 3),
+                // Its sender's small preview behind it until the sharp one is read from them.
+                ...(fromSender && a.thumb && { backgroundImage: `url("${a.thumb}")`, backgroundSize: "cover", backgroundPosition: "center" }),
+              }}
+              // As the phones: the bubble's width at its own shape, a tall one cut to 4:5.
+              className="block w-[330px] max-w-full cursor-zoom-in rounded-(--media-radius) bg-field object-cover"
             />
+            {!pictureLoaded && !(fromSender && a.thumb) && <PictureLoading />}
             {/* GIFs already loop in the bubble; the badge says why it's moving. */}
             {a.mimeType === "image/gif" && <span className={`${BADGE} ${a.status === "live" ? "left-11" : "left-2"} top-2`}>GIF</span>}
             {a.status === "live" && streamButton(true)}
@@ -408,7 +420,8 @@ export function Bubble({
             <button
               onClick={() => !gestureConsumedClick.current && onOpenMedia()}
               aria-label={`Play ${a.name}`}
-              className="relative block min-h-24 w-full min-w-40 max-w-full overflow-hidden rounded-(--media-radius) bg-black md:max-w-[330px]"
+              style={{ aspectRatio: pictureShape(16 / 10) }}
+              className="relative block w-[330px] max-w-full overflow-hidden rounded-(--media-radius) bg-field"
             >
               {/* A still frame; it plays full screen. "#t=0.1" makes iOS Safari show that frame instead of a blank box. */}
               <video
@@ -418,12 +431,14 @@ export function Bubble({
                 playsInline
                 preload="metadata"
                 onError={() => setPreviewFailed(true)}
-                className="pointer-events-none block max-h-80 w-full max-w-full object-cover"
+                onLoadedData={(e) => setLoaded({ src: mediaUrl, ratio: e.currentTarget.videoWidth / e.currentTarget.videoHeight })}
+                className="pointer-events-none block size-full object-cover"
               />
+              {!pictureLoaded && !(fromSender && a.thumb) && <PictureLoading />}
               {/* Only the play mark, as on the phones: no length over the picture. */}
               <span className="absolute inset-0 flex items-center justify-center">
-                <span className="flex size-[54px] items-center justify-center rounded-full bg-black/45 pl-1 text-white">
-                  <PlayIcon size={28} />
+                <span className="flex size-[54px] items-center justify-center rounded-full bg-black/45 text-white">
+                  <PlayIcon size={27.5} />
                 </span>
               </span>
             </button>
@@ -459,17 +474,28 @@ export function Bubble({
           // The picture's own shape at the width it will have, so nothing moves when it lands.
           <div className="relative w-[330px] max-w-full">
             {/* eslint-disable-next-line @next/next/no-img-element -- a data URL that came with the message */}
-            <img src={a.thumb} alt={a.name} draggable={false} className="block max-h-80 min-h-24 w-full rounded-(--media-radius) bg-black/10 object-cover" />
+            <img
+              src={a.thumb}
+              alt={a.name}
+              draggable={false}
+              onLoad={(e) => setThumbRatio(e.currentTarget.naturalWidth / e.currentTarget.naturalHeight)}
+              // As the phones: its preview's shape (a tall one cut to 4:5), on rounder corners than a picture here.
+              style={{ aspectRatio: thumbRatio ? Math.max(0.8, thumbRatio) : undefined }}
+              className="block min-h-24 w-full rounded-[14px] bg-field object-cover"
+            />
             <span className="absolute inset-0 flex items-center justify-center">
               {a.status === "offline" ? (
-                <span className="rounded-full bg-black/55 px-2.5 py-1 text-[12px] font-medium text-white">
-                  {a.streamed ? (a.stopped ? "Stopped sharing" : "Offline") : `Comes when ${senderName} is back`}
-                </span>
+                // A video shows as one; where a streamed one is said in its strip; any other, that its sender is away.
+                a.mimeType.startsWith("video/") && (
+                  <span className="flex size-[54px] items-center justify-center rounded-full bg-black/45 text-white">
+                    <PlayIcon size={27.5} />
+                  </span>
+                )
               ) : (
                 <UploadRing size={a.size} progress={progress} label="Arriving" />
               )}
             </span>
-            {a.mimeType.startsWith("video/") && <span className={`${BADGE} left-2 top-2`}>Video</span>}
+            {a.status === "offline" && !a.streamed && <span className={`${BADGE} bottom-2 left-2`}>{senderName} is offline</span>}
           </div>
         )}
         {a && !preview && !arriving && (
@@ -1008,7 +1034,7 @@ function StreamStrip({ messages, progress, own, senderName, media, act, allow }:
           : [`Streamed from ${senderName}`, ["keep", busy ? `Saving ${total > 0 ? Math.floor((saved / total) * 100) : 0}%` : files.length === 1 ? "Save copy" : "Save copies"] as const];
   return (
     // At the top of its bubble, in the bubble's own ink so it reads on either, as on the phones.
-    <div className={`flex items-center gap-2 text-[13px] font-semibold ${media ? "px-2 pb-1.5 pt-1" : "pb-2"}`}>
+    <div className={`m3 flex items-center gap-2 text-[13px] font-semibold ${media ? "px-2 pb-1.5 pt-1" : "pb-2"}`}>
       <span className="flex min-w-0 flex-1 items-center gap-1.5">
         <StreamIcon size={16} />
         <span className="truncate">{line}</span>
@@ -1023,5 +1049,16 @@ function StreamStrip({ messages, progress, own, senderName, media, act, allow }:
         </button>
       )}
     </div>
+  );
+}
+
+/** A photo or video still loading, as the phones: a light sweeping over the field colour, a small picture icon in the middle. */
+function PictureLoading() {
+  return (
+    <span aria-hidden className="picture-loading pointer-events-none absolute inset-0 flex items-center justify-center rounded-(--media-radius)">
+      <span className="relative">
+        <ImageIcon size={28} />
+      </span>
+    </span>
   );
 }

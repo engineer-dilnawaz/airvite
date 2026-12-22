@@ -1241,3 +1241,36 @@ body {
     opacity: 0;
   }
 }
+
+/*
+ * A photo or video still loading, as the phones' PictureLoading: the field colour with a soft light sweeping across it
+ * left to right every 1.4 s (white at 50% in light, 6% in dark), a small picture icon in the middle.
+ */
+.picture-loading {
+  overflow: hidden;
+  background-color: var(--field);
+  color: color-mix(in srgb, var(--muted) 50%, transparent);
+}
+.picture-loading::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(to bottom right, transparent, rgb(255 255 255 / 0.5), transparent);
+  animation: picture-sweep 1400ms linear infinite;
+}
+:root.dark .picture-loading::before {
+  background: linear-gradient(to bottom right, transparent, rgb(255 255 255 / 0.06), transparent);
+}
+@keyframes picture-sweep {
+  from {
+    transform: translateX(-150%);
+  }
+  to {
+    transform: translateX(150%);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .picture-loading::before {
+    animation: none;
+  }
+}
