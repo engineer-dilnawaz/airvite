@@ -120,12 +120,22 @@ class Toaster {
     fun dismiss() { current = null }
 }
 
+/** A switch's change with the system's on or off tick, felt as it flips. */
+@Composable
+fun toggleHaptics(onChange: (Boolean) -> Unit): (Boolean) -> Unit {
+    val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
+    return { on -> haptics.performHapticFeedback(if (on) androidx.compose.ui.hapticfeedback.HapticFeedbackType.ToggleOn else androidx.compose.ui.hapticfeedback.HapticFeedbackType.ToggleOff); onChange(on) }
+}
+
 val LocalToaster = staticCompositionLocalOf { Toaster() }
 
 @Composable
 fun ToastHost(toaster: Toaster, modifier: Modifier = Modifier) {
     val toast = toaster.current
+    val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
     LaunchedEffect(toast) {
+        // Something went wrong: felt as well as seen.
+        if (toast?.alert == true) haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.Reject)
         if (toast == null || toast.alert) return@LaunchedEffect
         delay((1000L + toast.text.length * 45L).coerceIn(1600L, 6000L))
         toaster.dismiss()
@@ -459,8 +469,9 @@ fun Header(title: String, subtitle: String? = null, back: (() -> Unit)? = null, 
 /** On/off with a label and a hint underneath; the switch is flat, accent when on. */
 @Composable
 fun SwitchRow(title: String, hint: String?, checked: Boolean, enabled: Boolean = true, onChange: (Boolean) -> Unit) {
+    val flip = toggleHaptics(onChange)
     Row(
-        Modifier.fillMaxWidth().clickable(enabled = enabled) { onChange(!checked) }.padding(horizontal = 20.dp, vertical = 12.dp),
+        Modifier.fillMaxWidth().clickable(enabled = enabled) { flip(!checked) }.padding(horizontal = 20.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {
@@ -469,7 +480,7 @@ fun SwitchRow(title: String, hint: String?, checked: Boolean, enabled: Boolean =
         }
         Spacer(Modifier.width(16.dp))
         Switch(
-            checked, onChange, enabled = enabled,
+            checked, flip, enabled = enabled,
             colors = SwitchDefaults.colors(
                 checkedTrackColor = colors.accent, checkedThumbColor = Color.White, checkedBorderColor = Color.Transparent,
                 uncheckedTrackColor = colors.muted.copy(alpha = 0.35f), uncheckedThumbColor = Color.White, uncheckedBorderColor = Color.Transparent,
@@ -535,6 +546,7 @@ fun Modifier.swipeTabs(ids: List<String>, selected: String, onSelect: (String) -
 @Composable
 fun Tabs(items: List<TabItem>, selected: String, modifier: Modifier = Modifier, onSelect: (String) -> Unit) {
     val density = LocalDensity.current
+    val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
     // Where each tab's name sits, measured, so the bar can travel to it.
     val spots = remember(items.size) { mutableStateListOf(*Array(items.size) { 0f to 0f }) }
     val index = items.indexOfFirst { it.id == selected }.coerceAtLeast(0)
@@ -547,7 +559,7 @@ fun Tabs(items: List<TabItem>, selected: String, modifier: Modifier = Modifier, 
                 val on = i == index
                 val ink by animateColorAsState(if (on) colors.foreground else colors.muted, label = "tab ink")
                 Box(
-                    Modifier.weight(1f).height(52.dp).clickable(interactionSource = null, indication = null) { onSelect(t.id) },
+                    Modifier.weight(1f).height(52.dp).clickable(interactionSource = null, indication = null) { if (!on) haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.SegmentTick); onSelect(t.id) },
                     contentAlignment = Alignment.Center,
                 ) {
                     Row(

@@ -400,16 +400,17 @@ internal fun SwitchCard(
     icon: ImageVector, tint: Color, title: String, on: Boolean, hint: String, enabled: Boolean = true,
     actions: (@Composable RowScope.() -> Unit)? = null, onChange: (Boolean) -> Unit,
 ) {
+    val flip = toggleHaptics(onChange)
     Column(
         Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp).clip(squircle(24.dp)).background(colors.bar)
-            .clickable(enabled = enabled) { onChange(!on) }.alpha(if (enabled) 1f else 0.5f).padding(16.dp),
+            .clickable(enabled = enabled) { flip(!on) }.alpha(if (enabled) 1f else 0.5f).padding(16.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             TileIcon(icon, tint)
             Spacer(Modifier.width(14.dp))
             Text(title, Modifier.weight(1f), fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = colors.foreground)
             Switch(
-                on, onChange, enabled = enabled,
+                on, flip, enabled = enabled,
                 colors = SwitchDefaults.colors(
                     checkedTrackColor = colors.accent, checkedThumbColor = Color.White, checkedBorderColor = Color.Transparent,
                     uncheckedTrackColor = colors.muted.copy(alpha = 0.35f), uncheckedThumbColor = Color.White, uncheckedBorderColor = Color.Transparent,

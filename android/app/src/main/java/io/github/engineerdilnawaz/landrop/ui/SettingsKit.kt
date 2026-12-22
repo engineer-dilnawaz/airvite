@@ -86,6 +86,7 @@ fun Segmented(options: List<Pair<String, String>>, selected: String, modifier: M
     val index = options.indexOfFirst { it.first == selected }.coerceAtLeast(0)
     // The accent's soft pill slides under the picked option, on a track set into the card.
     val at by animateFloatAsState(index.toFloat(), spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessMediumLow), label = "segment")
+    val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
     BoxWithConstraints(modifier.fillMaxWidth().clip(CircleShape).background(colors.panel).padding(4.dp)) {
         val each = maxWidth / options.size
         Box(Modifier.offset(x = each * at).width(each).height(38.dp).clip(CircleShape).background(colors.chipOn))
@@ -93,7 +94,7 @@ fun Segmented(options: List<Pair<String, String>>, selected: String, modifier: M
             for ((id, label) in options) {
                 val on = id == selected
                 val ink by animateColorAsState(if (on) colors.chipOnInk else colors.muted, label = "segment ink")
-                Box(Modifier.weight(1f).height(38.dp).clip(CircleShape).clickable { onSelect(id) }, contentAlignment = Alignment.Center) {
+                Box(Modifier.weight(1f).height(38.dp).clip(CircleShape).clickable { if (!on) haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.SegmentTick); onSelect(id) }, contentAlignment = Alignment.Center) {
                     Text(label, fontSize = 14.sp, fontWeight = if (on) FontWeight.Bold else FontWeight.Medium, color = ink, maxLines = 1)
                 }
             }

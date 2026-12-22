@@ -264,7 +264,7 @@ fun MicButton(voice: VoiceState) {
                     awaitEachGesture {
                         val down = awaitFirstDown()
                         // Locked: this is the send button.
-                        if (voice.phase == VoicePhase.Locked) { voice.send(); return@awaitEachGesture }
+                        if (voice.phase == VoicePhase.Locked) { haptics.performHapticFeedback(HapticFeedbackType.Confirm); voice.send(); return@awaitEachGesture }
                         if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
                             ask.launch(Manifest.permission.RECORD_AUDIO); return@awaitEachGesture
                         }
@@ -279,13 +279,13 @@ fun MicButton(voice: VoiceState) {
                             change.consume()
                             if (voice.phase == VoicePhase.Holding) {
                                 voice.slideX = dx.coerceAtMost(0f); voice.slideY = dy.coerceAtMost(0f)
-                                if (dx < -cancelPx) { voice.throwAway(); haptics.performHapticFeedback(HapticFeedbackType.LongPress) }
-                                else if (dy < -lockPx) { voice.lock(); haptics.performHapticFeedback(HapticFeedbackType.LongPress) }
+                                if (dx < -cancelPx) { voice.throwAway(); haptics.performHapticFeedback(HapticFeedbackType.Reject) }
+                                else if (dy < -lockPx) { voice.lock(); haptics.performHapticFeedback(HapticFeedbackType.GestureThresholdActivate) }
                             }
                             if (!change.pressed) { upAt = change.uptimeMillis; break }
                         }
                         // A tap, not a hold: it carries on hands-free, as if locked, with the bin and Send to end it.
-                        if (voice.phase == VoicePhase.Holding) { if (upAt - down.uptimeMillis < TAP_MS) voice.lock() else voice.send() }
+                        if (voice.phase == VoicePhase.Holding) { if (upAt - down.uptimeMillis < TAP_MS) voice.lock() else { haptics.performHapticFeedback(HapticFeedbackType.Confirm); voice.send() } }
                     }
                 },
             contentAlignment = Alignment.Center,

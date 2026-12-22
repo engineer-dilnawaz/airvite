@@ -168,6 +168,13 @@ fun DevicesScreen(node: Node, incoming: List<PairView>, go: Go, modifier: Modifi
             // Pulled down, in either tab: looks for devices again, turning at least a moment so it's seen to.
             var refreshing by remember { mutableStateOf(false) }
             val pull = androidx.compose.material3.pulltorefresh.rememberPullToRefreshState()
+            // Pulled far enough to look again: a tick as it catches, before letting go.
+            val pullHaptics = androidx.compose.ui.platform.LocalHapticFeedback.current
+            LaunchedEffect(pull) {
+                androidx.compose.runtime.snapshotFlow { pull.distanceFraction >= 1f }.collect { caught ->
+                    if (caught && !refreshing) pullHaptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.GestureThresholdActivate)
+                }
+            }
             val scope = androidx.compose.runtime.rememberCoroutineScope()
             // Opened from a notification: that request's card, or that device's row brought into view and flashed.
             var lit by remember { mutableStateOf<String?>(null) }

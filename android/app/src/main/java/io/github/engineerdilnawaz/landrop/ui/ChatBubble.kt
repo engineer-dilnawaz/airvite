@@ -345,7 +345,7 @@ fun ChatBubble(
                     ) { change, delta ->
                         val before = swipe.value
                         val next = (before + delta).coerceIn(-max, max)
-                        if (abs(before) < trigger && abs(next) >= trigger) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        if (abs(before) < trigger && abs(next) >= trigger) haptics.performHapticFeedback(HapticFeedbackType.GestureThresholdActivate)
                         scope.launch { swipe.snapTo(next) }
                         change.consume()
                     }

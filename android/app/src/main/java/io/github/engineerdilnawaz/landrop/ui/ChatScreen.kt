@@ -1189,7 +1189,7 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
             val held = remember { androidx.compose.animation.core.Animatable(0f) }
             LaunchedEffect(armed) {
                 if (!armed) { held.snapTo(0f); return@LaunchedEffect }
-                haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
+                haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.GestureThresholdActivate)
                 held.animateTo(1f, tween(PULL_VOICE_HOLD_MS, easing = androidx.compose.animation.core.LinearEasing))
                 pulled = 0f
                 pullStarts++
@@ -2007,9 +2007,11 @@ private fun Composer(
             if (voice != null && (!canSend || voice.phase != VoicePhase.Idle)) { MicButton(voice); return@Row }
             // It wakes as you type: brightening and growing a touch, instead of switching on.
             val awake by androidx.compose.animation.core.animateFloatAsState(if (canSend) 1f else 0f, tween(180), label = "send")
+            // Sent: one crisp confirming click under the thumb.
+            val sendHaptics = androidx.compose.ui.platform.LocalHapticFeedback.current
             Box(
                 Modifier.size(44.dp).graphicsLayer { alpha = 0.4f + 0.6f * awake; scaleX = 0.92f + 0.08f * awake; scaleY = scaleX }
-                    .clip(CircleShape).background(colors.accentFill).clickable(enabled = canSend, onClick = onSend),
+                    .clip(CircleShape).background(colors.accentFill).clickable(enabled = canSend) { sendHaptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.Confirm); onSend() },
                 contentAlignment = Alignment.Center,
             ) { Icon(Ico.SendBold, "Send", Modifier.size(20.dp).offset(x = 1.dp), tint = Color.White) }
         }
