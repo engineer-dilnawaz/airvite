@@ -32,6 +32,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -61,6 +62,7 @@ import io.github.engineerdilnawaz.landrop.core.Node
 import io.github.engineerdilnawaz.landrop.core.copied
 import io.github.engineerdilnawaz.landrop.core.removeCopied
 import java.net.URI
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 /**
@@ -173,6 +175,31 @@ fun ClipboardScreen(node: Node, go: Go, modifier: Modifier) {
         }) {
             val list = androidx.compose.foundation.lazy.grid.rememberLazyGridState()
             ToTopOnRetap(go, Tab.Clipboard) { list.animateScrollToItem(0) }
+            // Opened from a notification: Shared, with the clip someone copied brought into view and flashed.
+            var lit by remember { mutableStateOf<String?>(null) }
+            LaunchedEffect(go.landing, clips, sharedShown.size) {
+                val l = go.landing as? Landing.Clip ?: return@LaunchedEffect
+                tab = "shared"
+                if (l.id == null) { go.landing = null; return@LaunchedEffect }
+                // A search or a filter could hide it: cleared first, and this runs again on the whole list.
+                if (q.isNotEmpty() || filtered) { search = ""; kinds = emptySet(); since = ClipSince.Any; who = emptySet(); return@LaunchedEffect }
+                val index = sharedShown.indexOfFirst { it.id == l.id && mine(it) }
+                if (index < 0) return@LaunchedEffect // not loaded yet: tried again as the clips load, until it's dropped below
+                go.landing = null
+                // Not tied to this effect, which starts over whenever the list changes.
+                ui.launch {
+                    kotlinx.coroutines.withTimeoutOrNull(1_000) { androidx.compose.runtime.snapshotFlow { list.layoutInfo.totalItemsCount }.first { it > index } }
+                    list.animateScrollToItem(index)
+                    lit = null
+                    lit = l.id
+                }
+            }
+            // A clip that's gone by now isn't waited for: Shared just stays as it opened.
+            LaunchedEffect(go.landing) {
+                val l = go.landing as? Landing.Clip ?: return@LaunchedEffect
+                kotlinx.coroutines.delay(3_000)
+                if (go.landing == l) go.landing = null
+            }
             LazyVerticalGrid(
                 GridCells.Fixed(if (grid) 2 else 1),
                 Modifier.fillMaxSize().swipeTabs(listOf("copied", "shared"), tab) { tab = it },
@@ -225,6 +252,7 @@ fun ClipboardScreen(node: Node, go: Go, modifier: Modifier) {
                             picture = picture,
                             onOpen = { full = c }, onCopy = { copyShared(c) }, onHold = { holding = c },
                             below = if (own) ({ CopiedBy(by, names) { whoCopied = c } }) else null,
+                            lit = own && lit == c.id,
                         ) {
                             if (own) RoundAction(Ico.Unshare, "Stop sharing", on = true, onCard = grid) { unshare(c) }
                         }
@@ -415,9 +443,14 @@ private fun RoundAction(icon: ImageVector, label: String, on: Boolean = false, o
 private fun ClipItem(
     grid: Boolean, text: String, divider: Boolean, lead: @Composable () -> Unit, meta: String, metaAccent: Boolean = false,
     picture: String? = null,
-    onOpen: () -> Unit, onCopy: () -> Unit, onHold: () -> Unit, below: (@Composable () -> Unit)? = null, actions: @Composable () -> Unit = {},
+    onOpen: () -> Unit, onCopy: () -> Unit, onHold: () -> Unit, below: (@Composable () -> Unit)? = null, lit: Boolean = false,
+    actions: @Composable () -> Unit = {},
 ) {
     val haptics = LocalHapticFeedback.current
+    // Flashed and faded when a notification brings you to it, as a device on Devices is.
+    val flash = remember { androidx.compose.animation.core.Animatable(0f) }
+    LaunchedEffect(lit) { if (lit) { flash.snapTo(1f); flash.animateTo(0f, androidx.compose.animation.core.tween(1400)) } }
+    val wash = colors.accent.copy(alpha = 0.18f * flash.value)
     var copied by rememberCopied()
     val press = Modifier.combinedClickable(onLongClick = { haptics.performHapticFeedback(HapticFeedbackType.LongPress); onHold() }, onClick = onOpen)
     val host = linkHost(text)
@@ -436,7 +469,7 @@ private fun ClipItem(
         }
     }
     if (grid) {
-        Column(Modifier.fillMaxWidth().aspectRatio(1f).clip(Squircle(24.dp)).background(colors.field).then(press).padding(14.dp)) {
+        Column(Modifier.fillMaxWidth().aspectRatio(1f).clip(Squircle(24.dp)).background(colors.field).background(wash).then(press).padding(14.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 lead()
                 Spacer(Modifier.width(8.dp))
@@ -464,7 +497,7 @@ private fun ClipItem(
         return
     }
     Column {
-        Row(Modifier.fillMaxWidth().then(press).padding(start = 20.dp, end = 16.dp, top = 14.dp, bottom = 14.dp), verticalAlignment = Alignment.Top) {
+        Row(Modifier.fillMaxWidth().background(wash).then(press).padding(start = 20.dp, end = 16.dp, top = 14.dp, bottom = 14.dp), verticalAlignment = Alignment.Top) {
             lead()
             Spacer(Modifier.width(14.dp))
             Column(Modifier.weight(1f)) {

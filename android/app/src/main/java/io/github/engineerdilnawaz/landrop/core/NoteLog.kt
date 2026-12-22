@@ -12,11 +12,15 @@ enum class NoteKind {
     HistoryRequest, HistorySent, HistoryRefused,
     HistoryAsked, HistoryAllowed, HistoryRestored, HistoryDeclined, HistoryEmpty,
     ClipCopied, ClipUnshared, Joined,
+    GroupAdded,
 }
 
-/** One entry. [id] is the request's id where there is one, so its entry is updated in place; [count] is messages. */
+/**
+ * One entry. [id] is the request's id where there is one, so its entry is updated in place (a group's id for being
+ * added to it); [count] is messages; [excerpt] is the clip's words or the group's name, quoted under it.
+ */
 @Serializable
-data class Note(val id: String, val kind: NoteKind, val deviceId: String, val name: String, val at: Long, val count: Int? = null)
+data class Note(val id: String, val kind: NoteKind, val deviceId: String, val name: String, val at: Long, val count: Int? = null, val excerpt: String? = null)
 
 /** What happened, kept across restarts for the Notifications list: newest first, the last [MAX] kept, as on the laptops. */
 class NoteLog(private val store: Store) {
@@ -41,8 +45,8 @@ class NoteLog(private val store: Store) {
     }
 
     @Synchronized
-    fun add(id: String, kind: NoteKind, deviceId: String, name: String, count: Int? = null) {
-        _notes.value = (listOf(Note(id, kind, deviceId, name, System.currentTimeMillis(), count)) + _notes.value.filter { it.id != id }).take(MAX)
+    fun add(id: String, kind: NoteKind, deviceId: String, name: String, count: Int? = null, excerpt: String? = null) {
+        _notes.value = (listOf(Note(id, kind, deviceId, name, System.currentTimeMillis(), count, excerpt?.take(200))) + _notes.value.filter { it.id != id }).take(MAX)
         store.setSetting(KEY, json.encodeToString(_notes.value))
     }
 

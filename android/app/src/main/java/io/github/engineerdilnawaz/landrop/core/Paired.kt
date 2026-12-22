@@ -59,6 +59,12 @@ class Paired(
     private val onGroupMessage: (Message, Group) -> Unit = { _, _ -> },
     /** A file streamed to this phone was stopped by its sender: what's been read of it, and its preview, go. */
     private val onRevoked: (String) -> Unit = {},
+    /** A paired device copied one of this phone's shared clips. */
+    private val onClipCopied: (Clip, PairedDevice) -> Unit = { _, _ -> },
+    /** A paired device stopped sharing one of its clips. */
+    private val onClipUnshared: (PairedDevice) -> Unit = {},
+    /** A member put this phone in a group. */
+    private val onGroupAdded: (Group, PairedDevice) -> Unit = { _, _ -> },
 ) {
     private val self get() = store.identity
     /** The one thread the store's news is handled on, as the laptops' server handles it. */
@@ -1189,8 +1195,17 @@ class Paired(
                 fetchPicture(device, clip)
             }
             is PeerEvent.ClipUnshare -> {
-                if (pictures[event.id]?.deviceId == device.id) pictures.remove(event.id).also { keepPictures() }
-                if (store.removeClip(event.id, device.id)) java.io.File(clipsDir(context), event.id).takeIf { it.isFile }?.delete()
+                // Its words, read before it goes, for the Notifications entry.
+                val text = store.clips().firstOrNull { it.id == event.id && it.deviceId == device.id }?.let { it.text.ifEmpty { "Picture" } }
+                val pending = pictures[event.id]?.deviceId == device.id
+                if (pending) pictures.remove(event.id).also { keepPictures() }
+                val removed = store.removeClip(event.id, device.id)
+                if (removed) java.io.File(clipsDir(context), event.id).takeIf { it.isFile }?.delete()
+                // Only a clip that was listed here is news: one still on its way was never seen.
+                if (removed) {
+                    log.add("unshared:${event.id}", NoteKind.ClipUnshared, device.id, device.name, excerpt = text)
+                    onClipUnshared(device)
+                }
             }
             // Only one of this phone's own streamed files, in the chat with them.
             is PeerEvent.StreamKept -> store.message(event.messageId)
@@ -1202,7 +1217,14 @@ class Paired(
                 store.message(id)?.takeIf { (it.chatId == chatId || isGroupId(it.chatId)) && it.senderId == device.id }
                     ?.let { revoke(it.id, stopped = event is PeerEvent.StreamStopped) }
             }
-            is PeerEvent.ClipCopied -> _copies.update { it + (event.id to (it[event.id].orEmpty() + (device.id to event.at))) }
+            is PeerEvent.ClipCopied -> {
+                _copies.update { it + (event.id to (it[event.id].orEmpty() + (device.id to event.at))) }
+                // Only one of this phone's own shared clips is news here.
+                store.clips().firstOrNull { it.id == event.id && it.deviceId == "self" }?.let { clip ->
+                    log.add("copied:${clip.id}:${device.id}:${event.at}", NoteKind.ClipCopied, device.id, device.name, excerpt = clip.text.ifEmpty { "Picture" })
+                    onClipCopied(clip, device)
+                }
+            }
             PeerEvent.Unpair -> {
                 store.unpair(device.id)
                 log.add("unpaired:${device.id}:${System.currentTimeMillis()}", NoteKind.Unpaired, device.id, device.name)
@@ -1268,6 +1290,11 @@ class Paired(
                 val here = store.group(event.group.id)
                 val merged = Groups.merge(here, event.group, event.added.orEmpty(), device.id, self.id) ?: return
                 if (merged != here) store.saveGroup(merged)
+                // This phone wasn't in it before (new to it, or back after leaving): it was just added.
+                if (here?.has(self.id) != true) {
+                    log.add(merged.id, NoteKind.GroupAdded, device.id, device.name, excerpt = merged.name)
+                    onGroupAdded(merged, device)
+                }
             }
             // Heard only from a member, in a group this phone is in.
             is PeerEvent.GroupMessage -> {

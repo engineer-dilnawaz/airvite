@@ -31,6 +31,8 @@ class LanDropApp : Application(), Notifier {
         manager.createNotificationChannel(NotificationChannel(MESSAGES, "Messages", NotificationManager.IMPORTANCE_HIGH))
         manager.createNotificationChannel(NotificationChannel(PAIRING, "Pairing", NotificationManager.IMPORTANCE_HIGH))
         manager.createNotificationChannel(NotificationChannel(HISTORY, "Chat history", NotificationManager.IMPORTANCE_HIGH))
+        manager.createNotificationChannel(NotificationChannel(CLIPBOARD, "Clipboard", NotificationManager.IMPORTANCE_DEFAULT))
+        manager.createNotificationChannel(NotificationChannel(GROUPS, "Groups", NotificationManager.IMPORTANCE_DEFAULT))
         manager.createNotificationChannel(NotificationChannel(NETWORK, "Network", NotificationManager.IMPORTANCE_DEFAULT))
         manager.createNotificationChannel(NotificationChannel(UPDATES, "Updates", NotificationManager.IMPORTANCE_LOW))
         forgetWebApp(manager)
@@ -68,22 +70,40 @@ class LanDropApp : Application(), Notifier {
         NotificationManagerCompat.from(this).notify(id, notification)
     }
 
-    override fun message(message: Message, from: PairedDevice) = said(message, from.name)
+    /**
+     * Settings › Notifications: banners of this kind wanted. Nothing when they're off altogether; otherwise each kind
+     * has its own switch under Notify me about, on until turned off.
+     */
+    private fun wants(kind: String) = node.store.switch("notify", true) && node.store.switch(kind, true)
 
-    override fun relayMessage(message: Message) = said(message, message.senderName)
+    /**
+     * Whether a message is about you: it @mentions you or replies to one of yours. Those come through on Mentions and
+     * replies even with Messages or Wi-Fi Lounge off, so being asked something directly isn't missed.
+     */
+    private fun aboutMe(message: Message) =
+        message.replyTo?.senderId.let { it == "self" || it == node.store.identity.id } ||
+            runCatching { io.github.engineerdilnawaz.landrop.ui.mentionsMe(message.text, node.selfName()) }.getOrDefault(false)
 
-    override fun groupMessage(message: Message, group: io.github.engineerdilnawaz.landrop.core.Group) = said(message, "${group.name} · ${message.senderName}${mentioned(message)}")
+    override fun message(message: Message, from: PairedDevice) = said(message, from.name, "notify_messages")
 
-    override fun loungeMessage(message: Message) = said(message, "$LOUNGE_NAME · ${message.senderName}${mentioned(message)}")
+    override fun relayMessage(message: Message) = said(message, message.senderName, "notify_messages")
+
+    override fun groupMessage(message: Message, group: io.github.engineerdilnawaz.landrop.core.Group) = said(message, "${group.name} · ${message.senderName}${mentioned(message)}", "notify_messages")
+
+    override fun loungeMessage(message: Message) = said(message, "$LOUNGE_NAME · ${message.senderName}${mentioned(message)}", "notify_lounge")
 
     /** Named with an @mention: the notification says so, so it isn't lost among the group's others. */
     private fun mentioned(message: Message) =
         if (runCatching { io.github.engineerdilnawaz.landrop.ui.mentionsMe(message.text, node.selfName()) }.getOrDefault(false)) " mentioned you" else ""
 
-    /** A message arrived in a chat that isn't the one on screen: who wrote, and their words unless they're kept back. */
-    private fun said(message: Message, title: String) {
-        // Settings → Notifications: none at all, or only who wrote.
-        if (openChat == message.chatId || !node.store.switch("notify", true)) return
+    /**
+     * A message arrived in a chat that isn't the one on screen: who wrote, and their words unless they're kept back.
+     * [kind] is the switch it follows (Messages or Wi-Fi Lounge), unless it's about you and Mentions and replies is on.
+     */
+    private fun said(message: Message, title: String, kind: String) {
+        // Settings → Notifications: none at all, only some kinds, or only who wrote.
+        if (openChat == message.chatId) return
+        if (!(wants(kind) || (aboutMe(message) && wants("notify_mentions")))) return
         val text = if (node.store.switch("notify_text", true)) message.text else "New message"
         post(
             message.chatId.hashCode(),
@@ -100,6 +120,7 @@ class LanDropApp : Application(), Notifier {
     }
 
     override fun pairRequest(view: PairView) {
+        if (!wants("notify_pairing")) return
         post(
             view.requestId.hashCode(),
             NotificationCompat.Builder(this, PAIRING)
@@ -119,6 +140,7 @@ class LanDropApp : Application(), Notifier {
             NoteKind.PairDeclined -> "You declined $name" to "Not paired. Nothing was shared."
             else -> "$name's pairing request ended" to "It was cancelled or ran out of time. Not paired."
         }
+        if (!wants("notify_pairing")) return
         // Same id as the request's notification, so it's replaced rather than added; quietly.
         post(
             requestId.hashCode(),
@@ -135,7 +157,7 @@ class LanDropApp : Application(), Notifier {
     }
 
     override fun historyRequest(from: PairedDevice) {
-        if (!node.store.switch("notify", true)) return
+        if (!wants("notify_pairing")) return
         post(
             "history:${from.id}".hashCode(),
             NotificationCompat.Builder(this, HISTORY)
@@ -149,7 +171,7 @@ class LanDropApp : Application(), Notifier {
     }
 
     override fun historyAnswer(from: PairedDevice, text: String) {
-        if (openChat == "pair:${from.id}" || !node.store.switch("notify", true)) return
+        if (openChat == "pair:${from.id}" || !wants("notify_pairing")) return
         post(
             "history-answer:${from.id}".hashCode(),
             NotificationCompat.Builder(this, HISTORY)
@@ -163,7 +185,7 @@ class LanDropApp : Application(), Notifier {
     }
 
     override fun unpaired(from: PairedDevice) {
-        if (!node.store.switch("notify", true)) return
+        if (!wants("notify_pairing")) return
         post(
             "unpaired:${from.id}".hashCode(),
             NotificationCompat.Builder(this, PAIRING)
@@ -171,6 +193,53 @@ class LanDropApp : Application(), Notifier {
                 .setContentTitle("${from.name} unpaired")
                 .setContentText("Your chat stays to read. Pair again to keep talking.")
                 .setContentIntent(open("chat/pair:${from.id}"))
+                .setAutoCancel(true)
+                .build(),
+        )
+    }
+
+    /** A paired device copied what this phone shared: tapped, Clipboard › Shared opens at that clip, flashed. */
+    override fun clipCopied(clip: io.github.engineerdilnawaz.landrop.core.Clip, by: PairedDevice) {
+        if (!wants("notify_clipboard")) return
+        // Its words only when banners may show what was written, as for messages.
+        val what = if (clip.text.isEmpty()) "Picture" else if (node.store.switch("notify_text", true)) clip.text else "A clip you shared"
+        post(
+            "clip-copied:${clip.id}".hashCode(),
+            NotificationCompat.Builder(this, CLIPBOARD)
+                .setSmallIcon(R.drawable.ic_notify)
+                .setContentTitle("${by.name} copied what you shared")
+                .setContentText(what)
+                .setContentIntent(open("clip/${clip.id}"))
+                .setAutoCancel(true)
+                .build(),
+        )
+    }
+
+    /** A paired device stopped sharing a clip: it's gone, so tapped, Clipboard › Shared opens. */
+    override fun clipUnshared(by: PairedDevice) {
+        if (!wants("notify_clipboard")) return
+        post(
+            "clip-unshared:${by.id}".hashCode(),
+            NotificationCompat.Builder(this, CLIPBOARD)
+                .setSmallIcon(R.drawable.ic_notify)
+                .setContentTitle("${by.name} stopped sharing a clip")
+                .setContentText("It's no longer on your Clipboard.")
+                .setContentIntent(open("clip/"))
+                .setAutoCancel(true)
+                .build(),
+        )
+    }
+
+    /** A member put this phone in a group: tapped, that group's chat opens. */
+    override fun groupAdded(group: io.github.engineerdilnawaz.landrop.core.Group, by: PairedDevice) {
+        if (!wants("notify_groups")) return
+        post(
+            "group-added:${group.id}".hashCode(),
+            NotificationCompat.Builder(this, GROUPS)
+                .setSmallIcon(R.drawable.ic_notify)
+                .setContentTitle("${by.name} added you to ${group.name}")
+                .setContentText("Open the group to chat.")
+                .setContentIntent(open("chat/${group.id}"))
                 .setAutoCancel(true)
                 .build(),
         )
@@ -219,6 +288,8 @@ class LanDropApp : Application(), Notifier {
         const val MESSAGES = "messages"
         const val PAIRING = "pairing"
         const val HISTORY = "history"
+        const val CLIPBOARD = "clipboard"
+        const val GROUPS = "groups"
         const val NETWORK = "network"
         const val UPDATES = "updates"
     }

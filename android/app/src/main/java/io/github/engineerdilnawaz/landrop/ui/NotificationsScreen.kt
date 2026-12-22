@@ -61,7 +61,7 @@ private val Kind.filter get() = when (this) {
     Kind.PairRequest, Kind.HistoryRequest -> Filter.Requests
     Kind.PairAsked, Kind.Paired, Kind.PairDeclined, Kind.PairRefused, Kind.PairEnded, Kind.Unpaired -> Filter.Devices
     Kind.ClipCopied, Kind.ClipUnshared -> Filter.Clipboard
-    Kind.Joined -> Filter.Devices
+    Kind.Joined, Kind.GroupAdded -> Filter.Devices
     else -> Filter.History
 }
 
@@ -100,6 +100,7 @@ private fun Note.what(): String = when (kind) {
     Kind.ClipCopied -> "Copied what you shared"
     Kind.ClipUnshared -> "Stopped sharing a clip"
     Kind.Joined -> "Joined AirVite on this Wi-Fi"
+    Kind.GroupAdded -> "Added you to a group"
 }
 
 @Composable
@@ -109,6 +110,7 @@ private fun Kind.icon(): ImageVector = when (this) {
     Kind.ClipCopied -> Ico.Copy
     Kind.ClipUnshared -> Ico.Clipboard
     Kind.Joined -> Ico.Wifi
+    Kind.GroupAdded -> Ico.People
     Kind.HistoryDeclined -> Ico.Close
     Kind.HistoryRestored, Kind.HistorySent -> Ico.Tick
     else -> Ico.History
@@ -149,7 +151,7 @@ fun NotificationsScreen(node: Node, incoming: List<PairView>, asks: List<Paired.
         asks.map { Note(it.requestId, Kind.HistoryRequest, it.deviceId, it.name, it.at, total = it.total, source = it) } +
         // Everything that happened stays listed for reference; a live request shows as its card instead.
         log.filter { n -> incoming.none { it.requestId == n.id } && asks.none { it.requestId == n.id } }
-            .map { Note("log:${it.id}:${it.kind}", it.kind, it.deviceId, it.name, it.at, total = it.count) }
+            .map { Note("log:${it.id}:${it.kind}", it.kind, it.deviceId, it.name, it.at, excerpt = it.excerpt, total = it.count) }
     val all = live.map { if (it.key in read) it.copy(fresh = false) else it }.sortedByDescending { it.at }
     val requests = all.filter { it.source != null }
     val rest = all.filter { it.source == null }
@@ -172,6 +174,8 @@ fun NotificationsScreen(node: Node, incoming: List<PairView>, asks: List<Paired.
                 go.landing = Landing.Device(note.deviceId)
                 go.back(); go.tab(Tab.Devices)
             }
+            // Its entry's id is the group's: that group's chat.
+            note.kind == Kind.GroupAdded -> go.chat(note.key.removePrefix("log:").substringBeforeLast(":"))
             note.kind.filter == Filter.Clipboard -> { go.back(); go.tab(Tab.Clipboard) }
             note.kind.filter == Filter.Devices -> { go.back(); go.tab(Tab.Devices) }
             else -> if (paired.any { it.id == note.deviceId }) go.chat(pairChatId(note.deviceId))

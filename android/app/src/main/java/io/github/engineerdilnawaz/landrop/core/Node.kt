@@ -201,6 +201,9 @@ class Node(private val context: Context, private val notify: Notifier) {
         onRelayMessage = notify::relayMessage,
         onGroupMessage = notify::groupMessage,
         onRevoked = ::forgetStreamed,
+        onClipCopied = notify::clipCopied,
+        onClipUnshared = notify::clipUnshared,
+        onGroupAdded = notify::groupAdded,
     )
     /** Sharp previews of photos and videos not here yet, made from the file while its sender is here. */
     val previews = Previews(context, scope, { store.setting(PREVIEW_SIZE_SETTING) }) { store.touch() }
@@ -496,4 +499,10 @@ interface Notifier {
     fun historyAnswer(from: PairedDevice, text: String)
     /** A paired device unpaired from this phone. */
     fun unpaired(from: PairedDevice)
+    /** A paired device copied one of this phone's shared clips. */
+    fun clipCopied(clip: Clip, by: PairedDevice)
+    /** A paired device stopped sharing one of its clips. */
+    fun clipUnshared(by: PairedDevice)
+    /** A member put this phone in a group. */
+    fun groupAdded(group: Group, by: PairedDevice)
 }

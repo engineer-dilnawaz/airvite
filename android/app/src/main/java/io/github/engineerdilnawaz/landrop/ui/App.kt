@@ -122,6 +122,8 @@ sealed interface Landing {
     data class Device(val id: String) : Landing
     /** A pairing request's card at the top of Devices. */
     data class Request(val requestId: String) : Landing
+    /** Clipboard › Shared, with this phone's shared clip [id] brought into view and flashed; null for just the tab. */
+    data class Clip(val id: String?) : Landing
 }
 
 /** Runs `scroll` (back to the top) when this tab is tapped while it's already open. */
@@ -208,6 +210,8 @@ fun App(app: LanDropApp, route: MutableState<String?>, shared: MutableState<Shar
             }
             to.startsWith("device/") -> { go.landing = Landing.Device(to.removePrefix("device/")); go.home(Tab.Devices) }
             to.startsWith("pair/") -> { go.landing = Landing.Request(to.removePrefix("pair/")); go.home(Tab.Devices) }
+            // "clip/<clipId>", or "clip/" for Shared alone.
+            to.startsWith("clip/") -> { go.landing = Landing.Clip(to.removePrefix("clip/").ifEmpty { null }); go.home(Tab.Clipboard) }
         }
     }
 

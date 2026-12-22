@@ -165,6 +165,22 @@ private fun NotificationsPage(node: Node) {
         }
         Icon(Ico.ArrowRight, null, Modifier.size(18.dp), tint = colors.muted)
     }
+
+    // Each kind on its own, all on until turned off. With notifications off they stay in view, dimmed, so what comes
+    // back when they're turned on is plain. The Notifications list keeps everything whatever these say.
+    GroupLabel("Notify me about")
+    for ((key, look) in listOf(
+        "notify_messages" to Triple(Ico.Chats, Color(0xFF2563EB), "Messages" to "New messages in your chats and groups"),
+        "notify_mentions" to Triple(Ico.Reply, Color(0xFF0891B2), "Mentions and replies" to "When someone @mentions you or replies to you, even with Messages off"),
+        "notify_lounge" to Triple(Ico.Wifi, Color(0xFF15803D), "Wi-Fi Lounge" to "New messages in the Lounge"),
+        "notify_clipboard" to Triple(Ico.Clipboard, Color(0xFFB45309), "Clipboard" to "Someone copies or stops sharing your shared clip"),
+        "notify_pairing" to Triple(Ico.Link, Color(0xFF4F46E5), "Pairing and history" to "Requests to pair or for your chat history, and their answers"),
+        "notify_groups" to Triple(Ico.People, Color(0xFFDB2777), "Groups" to "You're added to a group"),
+    )) {
+        val (icon, tint, words) = look
+        val on = switchSetting(node, key, true)
+        SwitchCard(icon, tint, words.first, on && notify, words.second, enabled = notify) { want -> node.save { setSwitch(key, want) } }
+    }
 }
 
 // ---------- Developer mode ----------
