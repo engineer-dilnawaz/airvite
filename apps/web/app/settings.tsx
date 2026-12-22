@@ -116,8 +116,8 @@ export type SettingsPage = "profile" | "appearance" | "chats" | "notifications" 
 
 const PAGES: { id: SettingsPage; label: string; hint: string; icon: ReactNode }[] = [
   { id: "profile", label: "Profile", hint: "Your name and avatar", icon: <PeopleIcon /> },
-  { id: "appearance", label: "Appearance", hint: "Light, dark or follow this device", icon: <SunIcon /> },
-  { id: "chats", label: "Chats", hint: "Live typing, sending files, paired chats and how chats look", icon: <ChatsIcon /> },
+  { id: "appearance", label: "Appearance", hint: "Theme, colour, text size, wallpaper", icon: <SunIcon /> },
+  { id: "chats", label: "Chats", hint: "Live typing, sending files, paired chats", icon: <ChatsIcon /> },
   { id: "notifications", label: "Notifications", hint: "Alerts for new messages", icon: <BellIcon /> },
   { id: "storage", label: "Storage", hint: "What AirVite keeps, and freeing up space", icon: <StorageIcon /> },
   { id: "peers", label: "Diagnostics", hint: "Other AirVites this computer knows, and how it reaches them", icon: <WifiIcon /> },
@@ -263,7 +263,7 @@ export function SettingsDetail({
         <div key={page} className="page-in mx-auto w-full max-w-xl">
           {page === "profile" && <ProfilePage selfName={selfName} selfId={selfId} onRename={onRename} onPhoto={onPhoto} />}
           {page === "appearance" && <AppearancePage />}
-          {page === "chats" && <ChatLooks paired={paired} />}
+          {page === "chats" && <ChatsPage paired={paired} />}
           {page === "notifications" && <HostNotifications />}
           {page === "storage" && <StoragePage {...storage} />}
           {page === "peers" && peers && <PeerDiagnostics {...peers} />}
@@ -465,12 +465,39 @@ function FeedbackPage({ onSend }: { onSend: (feedback: FeedbackRequest) => Promi
 
 function AppearancePage() {
   const theme = useTheme();
+  const [accent, setAccent] = useLook("accent");
+  const [text, setText] = useLook("text");
+  const [wall, setWall] = useLook("wall");
   return (
-    <section aria-labelledby="theme-title" className="px-5 py-5">
-      <h3 id="theme-title" className="text-[15px] font-medium">
+    <section aria-labelledby="theme-title" className="px-5 pb-5 pt-2">
+      {/* The real bubble and wallpaper styles, so the preview is exactly what chats will look like. Kept in sight, as on Android. */}
+      <div aria-hidden className="wallpaper sticky top-0 z-10 mt-3 flex flex-col gap-1 overflow-hidden rounded-xl px-4 py-4">
+        <div className="relative ml-2 w-fit max-w-[80%] rounded-(--bubble-radius) bg-bubble-in px-3 pt-2 pb-2 text-(length:--chat-text) leading-(--chat-leading)">
+          Did the photos come through? 📸
+          <span className="float-right mt-2 -mb-1.5 ml-2.5 text-[11px] leading-4 opacity-60">9:41</span>
+        </div>
+        <div className="relative mt-2 mr-2 w-fit max-w-[80%] self-end rounded-(--bubble-radius) bg-bubble-out px-3 pt-2 pb-2 text-(length:--chat-text) leading-(--chat-leading) text-bubble-out-ink">
+          All of them, thanks!
+          <span className="float-right mt-2 -mb-1.5 ml-2.5 inline-flex items-center gap-1 text-[11px] leading-4">
+            <span className="opacity-60">9:42</span>
+            <span className="text-[#53bdeb]">
+              <DoubleTickIcon />
+            </span>
+          </span>
+        </div>
+        <div className="relative mr-2 w-fit max-w-[80%] self-end rounded-(--bubble-radius) bg-bubble-out px-3 pt-2 pb-2 text-(length:--chat-text) leading-(--chat-leading) text-bubble-out-ink">
+          See you at 5
+          <span className="float-right mt-2 -mb-1.5 ml-2.5 inline-flex items-center gap-1 text-[11px] leading-4 opacity-60">
+            9:42
+            <TickIcon />
+          </span>
+        </div>
+      </div>
+
+      <h3 id="theme-title" className="mt-6 text-[15px] font-medium">
         Theme
       </h3>
-      <p className="mt-1 text-[13px] text-muted">Choose how AirVite looks. System follows this device’s light or dark setting.</p>
+      <p className="mt-1 text-[13px] text-muted">System follows this device’s light or dark setting.</p>
       <div className="mt-4 grid grid-cols-3 gap-3" role="radiogroup" aria-labelledby="theme-title">
         {THEMES.map(([id, label]) => (
           <button
@@ -501,6 +528,71 @@ function AppearancePage() {
           </button>
         ))}
       </div>
+
+      <h3 id="text-title" className="mt-6 text-[15px] font-medium">
+        Text size
+      </h3>
+      <p className="mt-1 text-[13px] text-muted">For messages in every chat.</p>
+      <Segmented
+        label="text-title"
+        options={[
+          ["small", "Small"],
+          ["medium", "Medium"],
+          ["large", "Large"],
+        ]}
+        value={text}
+        onChange={setText}
+      />
+
+      <h3 id="colour-title" className="mt-6 text-[15px] font-medium">
+        Colour
+      </h3>
+      <p className="mt-1 text-[13px] text-muted">Buttons, your bubbles and highlights.</p>
+      <div className="mt-3 flex gap-3" role="radiogroup" aria-labelledby="colour-title">
+        {LOOKS.accent.map((id) => (
+          <button
+            key={id}
+            role="radio"
+            aria-checked={accent === id}
+            aria-label={id[0].toUpperCase() + id.slice(1)}
+            title={id[0].toUpperCase() + id.slice(1)}
+            onClick={() => setAccent(id)}
+            className={`flex size-10 items-center justify-center rounded-full transition ${
+              accent === id ? "" : "hover:scale-105"
+            }`}
+            style={{ background: SWATCHES[id] }}
+          >
+            {accent === id && (
+              <svg width={16} height={16} viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth={3} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+                <path d="m5 12.5 4.5 4.5L19 7.5" />
+              </svg>
+            )}
+          </button>
+        ))}
+      </div>
+
+      <h3 id="wall-title" className="mt-6 text-[15px] font-medium">
+        Chat wallpaper
+      </h3>
+      <p className="mt-1 text-[13px] text-muted">Behind the messages in every chat.</p>
+      <div className="mt-3 grid grid-cols-3 gap-2" role="radiogroup" aria-labelledby="wall-title">
+        {WALLPAPERS.map(([id, label]) => (
+          // Each tile shows that wallpaper by setting it just on the tile.
+          <button
+            key={id}
+            role="radio"
+            aria-checked={wall === id}
+            onClick={() => setWall(id)}
+            className={`flex flex-col items-center gap-1.5 rounded-xl p-1.5 text-[13px] ${wall === id ? "bg-field font-medium" : "text-muted hover:bg-hover"}`}
+          >
+            <span className="block h-14 w-full overflow-hidden rounded-lg">
+              <span className={`wallpaper wall-tile wall-${id} block size-full`} />
+            </span>
+            {label}
+          </button>
+        ))}
+      </div>
+      <p className="mt-3 text-[13px] text-muted">Only changes how AirVite looks on this device.</p>
     </section>
   );
 }
@@ -1182,126 +1274,17 @@ export function RadioSetting<T extends string>({
   );
 }
 
-function ChatLooks({ paired }: { paired?: { settings: PairedSettings; onChange: (change: Partial<PairedSettings>) => void } }) {
-  const [accent, setAccent] = useLook("accent");
-  const [text, setText] = useLook("text");
-  const [wall, setWall] = useLook("wall");
-  // How chats work and how they look are told apart, so neither list buries the other.
-  const [part, setPart] = useState<"behaviour" | "appearance">("behaviour");
+function ChatsPage({ paired }: { paired?: { settings: PairedSettings; onChange: (change: Partial<PairedSettings>) => void } }) {
   return (
-    <section aria-labelledby="chats-title" className="px-5 pb-5 pt-2">
-      <h3 id="chats-title" className="sr-only">
-        Chats
-      </h3>
-      <Segmented
-        label="chats-title"
-        options={[
-          ["behaviour", "Behaviour"],
-          ["appearance", "Appearance"],
-        ]}
-        value={part}
-        onChange={setPart}
-      />
-      {part === "behaviour" ? (
-        <div key="behaviour" className="page-in mt-2">
-          <LiveTypingSetting />
-          <SendingSetting />
-          {paired && <CopyUpToSetting />}
-          {paired && <PairedHistorySetting value={paired.settings.pairedHistory} onChange={(pairedHistory) => paired.onChange({ pairedHistory })} />}
-          {paired && <LoungeCleanSetting value={paired.settings.loungeClean} onChange={(loungeClean) => paired.onChange({ loungeClean })} />}
-          {/* Hidden for now: pairing always just asks (pairing.ts). Restore this to let people choose a code again.
-          {paired && <PairModeSetting value={paired.settings.pairMode} onChange={(pairMode) => paired.onChange({ pairMode })} />}
-          */}
-        </div>
-      ) : (
-        <div key="appearance" className="page-in mt-2">
-          {/* The real bubble and wallpaper styles, so the preview is exactly what chats will look like. */}
-          <div aria-hidden className="wallpaper mt-3 flex flex-col gap-1 overflow-hidden rounded-xl px-4 py-4">
-            <div className="relative ml-2 w-fit max-w-[80%] rounded-(--bubble-radius) bg-bubble-in px-3 pt-2 pb-2 text-(length:--chat-text) leading-(--chat-leading)">
-              Did the photos come through? 📸
-              <span className="float-right mt-2 -mb-1.5 ml-2.5 text-[11px] leading-4 opacity-60">9:41</span>
-            </div>
-            <div className="relative mt-2 mr-2 w-fit max-w-[80%] self-end rounded-(--bubble-radius) bg-bubble-out px-3 pt-2 pb-2 text-(length:--chat-text) leading-(--chat-leading) text-bubble-out-ink">
-              All of them, thanks!
-              <span className="float-right mt-2 -mb-1.5 ml-2.5 inline-flex items-center gap-1 text-[11px] leading-4">
-                <span className="opacity-60">9:42</span>
-                <span className="text-[#53bdeb]">
-                  <DoubleTickIcon />
-                </span>
-              </span>
-            </div>
-            <div className="relative mr-2 w-fit max-w-[80%] self-end rounded-(--bubble-radius) bg-bubble-out px-3 pt-2 pb-2 text-(length:--chat-text) leading-(--chat-leading) text-bubble-out-ink">
-              See you at 5
-              <span className="float-right mt-2 -mb-1.5 ml-2.5 inline-flex items-center gap-1 text-[11px] leading-4 opacity-60">
-                9:42
-                <TickIcon />
-              </span>
-            </div>
-          </div>
-
-          <h3 id="colour-title" className="mt-5 text-[14px] text-muted">
-            Colour
-          </h3>
-          <div className="mt-3 flex gap-3" role="radiogroup" aria-labelledby="colour-title">
-            {LOOKS.accent.map((id) => (
-              <button
-                key={id}
-                role="radio"
-                aria-checked={accent === id}
-                aria-label={id[0].toUpperCase() + id.slice(1)}
-                title={id[0].toUpperCase() + id.slice(1)}
-                onClick={() => setAccent(id)}
-                className={`flex size-10 items-center justify-center rounded-full transition ${
-                  accent === id ? "" : "hover:scale-105"
-                }`}
-                style={{ background: SWATCHES[id] }}
-              >
-                {accent === id && (
-                  <svg width={16} height={16} viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth={3} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-                    <path d="m5 12.5 4.5 4.5L19 7.5" />
-                  </svg>
-                )}
-              </button>
-            ))}
-          </div>
-
-          <h3 id="text-title" className="mt-5 text-[14px] text-muted">
-            Text size
-          </h3>
-          <Segmented
-            label="text-title"
-            options={[
-              ["small", "Small"],
-              ["medium", "Medium"],
-              ["large", "Large"],
-            ]}
-            value={text}
-            onChange={setText}
-          />
-
-          <h3 id="wall-title" className="mt-5 text-[14px] text-muted">
-            Wallpaper
-          </h3>
-          <div className="mt-3 grid grid-cols-3 gap-2" role="radiogroup" aria-labelledby="wall-title">
-            {WALLPAPERS.map(([id, label]) => (
-              // Each tile shows that wallpaper by setting it just on the tile.
-              <button
-                key={id}
-                role="radio"
-                aria-checked={wall === id}
-                onClick={() => setWall(id)}
-                className={`flex flex-col items-center gap-1.5 rounded-xl p-1.5 text-[13px] ${wall === id ? "bg-field font-medium" : "text-muted hover:bg-hover"}`}
-              >
-                <span className="block h-14 w-full overflow-hidden rounded-lg">
-                  <span className={`wallpaper wall-tile wall-${id} block size-full`} />
-                </span>
-                {label}
-              </button>
-            ))}
-          </div>
-          <p className="mt-3 text-[13px] text-muted">Only changes how AirVite looks on this device.</p>
-        </div>
-      )}
+    <section aria-label="Chats" className="px-5 pb-5 pt-2">
+      <LiveTypingSetting />
+      <SendingSetting />
+      {paired && <CopyUpToSetting />}
+      {paired && <PairedHistorySetting value={paired.settings.pairedHistory} onChange={(pairedHistory) => paired.onChange({ pairedHistory })} />}
+      {paired && <LoungeCleanSetting value={paired.settings.loungeClean} onChange={(loungeClean) => paired.onChange({ loungeClean })} />}
+      {/* Hidden for now: pairing always just asks (pairing.ts). Restore this to let people choose a code again.
+      {paired && <PairModeSetting value={paired.settings.pairMode} onChange={(pairMode) => paired.onChange({ pairMode })} />}
+      */}
     </section>
   );
 }
