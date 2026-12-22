@@ -50,6 +50,7 @@ import io.github.engineerdilnawaz.landrop.core.MINE_CHAT_ID
 import io.github.engineerdilnawaz.landrop.core.LOUNGE_CHAT_ID
 import io.github.engineerdilnawaz.landrop.core.LOUNGE_NAME
 import io.github.engineerdilnawaz.landrop.core.ChatCounts
+import io.github.engineerdilnawaz.landrop.core.isMedia
 import io.github.engineerdilnawaz.landrop.core.PeerError
 import io.github.engineerdilnawaz.landrop.core.isGroupId
 import kotlinx.coroutines.launch
@@ -91,10 +92,12 @@ fun ChatFilesScreen(node: Node, chatId: String, go: Go) {
     val here = if (guestId != null) guest?.online == true else heard.containsKey(deviceId)
     val messages = stored
     // Each file as the chat draws it: what's on this phone, and what's streamed (your own from where you picked it,
-    // theirs from them while they're here).
+    // theirs from them while they're here). In the Lounge, others' photos and videos not fetched yet too, from their
+    // previews and played from whoever shares them, as the chat shows them.
     val attachments = remember(messages, heard) {
-        messages.filter { it.attachment?.let { a -> a.ready || a.live } == true }.mapNotNull { m ->
-            attachOf(m, node.store::file, null, here, streamAt = { id -> if (m.senderId in heard) node.streamUrl(id) else null })?.let { m.id to it }
+        val holders = if (lounge) heard.mapValues { it.value.url } else emptyMap()
+        messages.filter { it.attachment?.let { a -> a.ready || a.live || (a.holder != null && isMedia(a.mimeType)) } == true }.mapNotNull { m ->
+            attachOf(m, node.store::file, null, here, holders::get, streamAt = { id -> if (m.senderId in heard) node.streamUrl(id) else null }, previewAt = node.previews::at)?.let { m.id to it }
         }.toMap()
     }
     val media = remember(messages, attachments) { mediaOf(messages, attachments) }

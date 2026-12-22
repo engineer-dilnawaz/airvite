@@ -1020,9 +1020,9 @@ internal fun mediaOf(messages: List<io.github.engineerdilnawaz.landrop.core.Mess
         is Attach.Photo -> listOf(MediaItem(m.id, a.seed, a.ratio, null, a.gif, from, m.createdAt, mediaName(m.createdAt, 0, if (a.gif) "gif" else "jpg"), a.uri))
         is Attach.Video -> listOf(MediaItem(m.id, a.seed, a.ratio, a.seconds, false, from, m.createdAt, mediaName(m.createdAt, 0, "mp4"), a.uri, size = m.attachment?.size ?: 0))
         is Attach.Album -> albumItems(m, a, from)
-        // Streamed to this phone: shown from its sender's preview, opened from them while they're here.
-        // Stopped by its sender (nothing of it left to show): not among them.
-        is Attach.File -> if (a.streamed && (a.thumb != null || a.stream != null) && (a.video || isPhotoName(a.name))) listOf(
+        // Streamed to this phone, or a Lounge one not here yet: shown from its sender's preview, opened from them
+        // while they're here. Stopped by its sender (nothing of it left to show): not among them.
+        is Attach.File -> if ((a.streamed || a.held) && (a.thumb != null || a.stream != null) && (a.video || isPhotoName(a.name))) listOf(
             MediaItem(
                 m.id, m.id.hashCode(), m.attachment?.ratio ?: if (a.video) 16f / 10f else 4f / 3f, if (a.video) m.attachment?.seconds ?: 0 else null,
                 a.name.endsWith(".gif", true), from, m.createdAt, a.name, a.stream, a.thumb, sharp = a.preview, size = m.attachment?.size ?: 0,
