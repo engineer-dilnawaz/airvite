@@ -115,7 +115,8 @@ fun StorageCapQuestion(node: Node) {
 }
 
 /** One confirm: what it says will happen, and doing it. */
-private class StorageAsk(val title: String, val body: String, val action: String, val run: suspend () -> Unit)
+/** `owner`: so much goes that the phone's fingerprint, face or screen lock is asked for first. */
+private class StorageAsk(val title: String, val body: String, val action: String, val owner: Boolean = false, val run: suspend () -> Unit)
 
 /**
  * Settings → Storage on the phone: what LANDrop keeps here, chats by size, and freeing space. Everything is this phone's
@@ -260,15 +261,14 @@ fun StoragePage(node: Node, go: Go) {
     ) { pickingAge = true }
     FreeCard(Ico.Clipboard, Color(0xFFEC4899), "Clipboard history", "Clear it in Clipboard settings", u.clipboard, opens = true) { go.back(); go.tab(Tab.Clipboard) }
 
-    // Clearing at once, this phone's copy only: each confirmed once in the sheet below.
-    // Device authentication (screen lock or fingerprint) before these comes later.
+    // Clearing at once, this phone's copy only: each confirmed in the sheet below, then with the phone's own lock.
     GroupLabel("Clear content")
     Card {
         DangerRow(Ico.Wifi, "Clear Wi-Fi Lounge now", "Every Wi-Fi's Lounge, on this phone only") {
             ask = StorageAsk(
                 "Clear the Wi-Fi Lounge?",
                 "Deletes this phone's copy of the Wi-Fi Lounge on every Wi-Fi: its messages, files and thumbnails. Your chats, settings and paired devices stay. Others on the Wi-Fi keep their copies. This only affects this phone and can't be undone.",
-                "Clear",
+                "Clear", owner = true,
             ) {
                 try {
                     node.clearLounge()
@@ -285,7 +285,7 @@ fun StoragePage(node: Node, go: Go) {
             ask = StorageAsk(
                 "Clear all content?",
                 "Deletes every chat and message, all files, the Wi-Fi Lounge, clipboard history, drafts, the notifications list, your backup and its recovery key. Your name, photo, settings and paired devices stay. This only affects this phone and can't be undone. AirVite starts again when it's done.",
-                "Clear everything",
+                "Clear everything", owner = true,
             ) {
                 val done = withContext(Dispatchers.IO) {
                     runCatching {
@@ -324,8 +324,12 @@ fun StoragePage(node: Node, go: Go) {
         var busy by remember(a) { mutableStateOf(false) }
         Sheet({ if (!busy) ask = null }, a.title, a.body) {
             SheetButtons(if (busy) "Working…" else a.action, danger = true, enabled = !busy, onCancel = { ask = null }) {
-                busy = true
-                scope.launch { a.run(); ask = null }
+                val go = {
+                    busy = true
+                    scope.launch { a.run(); ask = null }
+                }
+                // Backing out of the lock leaves the sheet open, to try again or cancel.
+                if (a.owner) confirmIt(context, a.title) { go() } else go()
             }
         }
     }

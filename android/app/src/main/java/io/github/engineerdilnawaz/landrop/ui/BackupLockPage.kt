@@ -227,7 +227,7 @@ private fun shareKey(context: Context, key: String) {
  * The phone's own fingerprint, face or screen lock before something sensitive. A phone with no screen lock has nothing
  * to ask, so it goes ahead.
  */
-private fun confirmIt(context: Context, title: String, then: () -> Unit) {
+internal fun confirmIt(context: Context, title: String, then: () -> Unit) {
     val secure = context.getSystemService(KeyguardManager::class.java)?.isDeviceSecure == true
     if (!secure || Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return then()
     BiometricPrompt.Builder(context)
