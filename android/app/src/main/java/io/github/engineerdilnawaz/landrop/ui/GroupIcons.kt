@@ -1,6 +1,20 @@
 package io.github.engineerdilnawaz.landrop.ui
 
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.Text
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
@@ -54,4 +68,28 @@ fun iconForName(name: String): GroupIcon? {
 fun GroupIconArt(id: String?, modifier: Modifier = Modifier) {
     val icon = groupIcon(id)
     Image(painterResource(icon.res), icon.label, modifier.clip(CircleShape))
+}
+
+/** Every group icon, five across with its name: the one picked on the soft accent. A tap picks one. */
+@Composable
+fun GroupIconGrid(selected: String?, onPick: (String) -> Unit) {
+    Column(Modifier.padding(horizontal = 12.dp)) {
+        for (row in GROUP_ICONS.chunked(5)) {
+            Row(Modifier.fillMaxWidth()) {
+                for (g in row) {
+                    val on = g.id == selected
+                    Column(
+                        Modifier.weight(1f).clip(Squircle(16.dp)).background(if (on) colors.chipOn else Color.Transparent)
+                            .clickable { onPick(g.id) }.padding(vertical = 8.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        GroupIconArt(g.id, Modifier.size(52.dp))
+                        Spacer(Modifier.height(4.dp))
+                        Text(g.label, fontSize = 11.5.sp, color = if (on) colors.chipOnInk else colors.muted, maxLines = 1)
+                    }
+                }
+                repeat(5 - row.size) { Spacer(Modifier.weight(1f)) }
+            }
+        }
+    }
 }

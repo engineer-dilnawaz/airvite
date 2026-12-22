@@ -160,25 +160,7 @@ fun NewGroupScreen(
                     }
                 }
                 GroupLabel(if (chosenIcon == null && iconForName(finalName) != null) "Icon · suggested from the name" else "Icon")
-                Column(Modifier.padding(horizontal = 12.dp)) {
-                    for (row in GROUP_ICONS.chunked(5)) {
-                        Row(Modifier.fillMaxWidth()) {
-                            for (g in row) {
-                                val on = g.id == icon
-                                Column(
-                                    Modifier.weight(1f).clip(Squircle(16.dp)).background(if (on) colors.chipOn else Color.Transparent)
-                                        .clickable { chosenIcon = g.id }.padding(vertical = 8.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                ) {
-                                    GroupIconArt(g.id, Modifier.size(52.dp))
-                                    Spacer(Modifier.height(4.dp))
-                                    Text(g.label, fontSize = 11.5.sp, color = if (on) colors.chipOnInk else colors.muted, maxLines = 1)
-                                }
-                            }
-                            repeat(5 - row.size) { Spacer(Modifier.weight(1f)) }
-                        }
-                    }
-                }
+                GroupIconGrid(icon) { chosenIcon = it }
                 Spacer(Modifier.height(8.dp))
             }
             Box(Modifier.fillMaxWidth().background(colors.panel).padding(horizontal = 16.dp, vertical = 12.dp).navigationBarsPadding()) {

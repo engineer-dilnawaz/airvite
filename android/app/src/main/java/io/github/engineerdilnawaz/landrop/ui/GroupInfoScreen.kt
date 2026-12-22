@@ -2,6 +2,11 @@ package io.github.engineerdilnawaz.landrop.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.Icon
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -63,20 +68,38 @@ fun GroupInfoScreen(node: Node, groupId: String, onFiles: () -> Unit, onOpenChat
     var renaming by remember { mutableStateOf(false) }
     var adding by remember { mutableStateOf(false) }
     var leaving by remember { mutableStateOf(false) }
+    var choosingIcon by remember { mutableStateOf(false) }
     val name = group?.name.orEmpty()
 
     Column(Modifier.fillMaxSize().background(colors.panel).clickable(interactionSource = null, indication = null) {}) {
         Header("Group info", back = onDismiss)
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).navigationBarsPadding()) {
+            // One left can still look, but changes nothing.
+            val member = group?.has(selfId) == true
             Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                GroupIconArt(group?.icon, Modifier.size(96.dp))
+                // Tapped, its icons open under it to pick another, as on the laptops; the pen says it can be changed.
+                Box(Modifier.clip(CircleShape).clickable(enabled = member, onClickLabel = "Change the group's icon") { choosingIcon = !choosingIcon }) {
+                    GroupIconArt(group?.icon, Modifier.size(96.dp))
+                    if (member) Box(
+                        Modifier.align(Alignment.BottomEnd).size(32.dp).clip(CircleShape).background(colors.panel).padding(3.dp)
+                            .clip(CircleShape).background(colors.accentFill),
+                        contentAlignment = Alignment.Center,
+                    ) { Icon(Ico.Edit, null, Modifier.size(14.dp), tint = Color.White) }
+                }
+                androidx.compose.animation.AnimatedVisibility(choosingIcon && member) {
+                    Column {
+                        Spacer(Modifier.height(16.dp))
+                        GroupIconGrid(group?.icon) { id ->
+                            choosingIcon = false
+                            node.paired.updateGroup(groupId, icon = id)
+                        }
+                    }
+                }
                 Spacer(Modifier.height(12.dp))
                 Text(name, fontSize = 22.sp, fontWeight = FontWeight.SemiBold, color = colors.foreground, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 Spacer(Modifier.height(2.dp))
                 Text("Group · ${members.size + 1} devices", fontSize = 14.sp, color = colors.muted)
             }
-            // One left can still look, but changes nothing.
-            val member = group?.has(selfId) == true
             if (member) SheetItem("Rename", Ico.Edit) { renaming = true }
             if (member) SheetItem("Add devices", Ico.Add) { adding = true }
             SheetItem("Media and files", Ico.Gallery, onClick = onFiles)
