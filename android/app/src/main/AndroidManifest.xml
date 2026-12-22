@@ -87,6 +87,13 @@
             android:configChanges="uiMode|orientation|screenSize|screenLayout|smallestScreenSize"
             android:launchMode="singleTop"
             android:windowSoftInputMode="adjustResize">
+            <!-- A computer's page opened in the browser jumps here (airvite://join?at=…), to join that computer. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="airvite" android:host="join" />
+            </intent-filter>
             <!-- In the share sheet: a screenshot, photos, files or words go to a chat picked here. -->
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />

@@ -213,6 +213,19 @@ fun App(app: LanDropApp, route: MutableState<String?>, shared: MutableState<Shar
             to.startsWith("pair/") -> { go.landing = Landing.Request(to.removePrefix("pair/")); go.home(Tab.Devices) }
             // "clip/<clipId>", or "clip/" for Shared alone.
             to.startsWith("clip/") -> { go.landing = Landing.Clip(to.removePrefix("clip/").ifEmpty { null }); go.home(Tab.Clipboard) }
+            // From a computer's page in the browser: that computer, joined as Join with a link does, lit up in Devices.
+            to.startsWith("join/") -> {
+                val at = to.removePrefix("join/")
+                go.home(Tab.Devices)
+                // Not tied to this effect, which starts over as the route is cleared.
+                node.scope.launch {
+                    val id = node.addByAddress(at)
+                    kotlinx.coroutines.withContext(Dispatchers.Main) {
+                        if (id != null) go.landing = Landing.Device(id)
+                        else toaster.show("No AirVite answered at $at. Check that it's open and on this Wi-Fi.", alert = true)
+                    }
+                }
+            }
         }
     }
 

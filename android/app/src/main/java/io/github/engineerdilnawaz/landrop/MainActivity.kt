@@ -69,7 +69,7 @@ class MainActivity : ComponentActivity() {
         installSplashScreen().setOnExitAnimationListener { it.remove() }
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
-        route.value = intent.getStringExtra(ROUTE)
+        route.value = routeOf(intent)
         shared.value = sharedOf(intent)
         LanDropService.start(this)
         // Its floating bubble, if it's on: back after a restart, or after being dragged away.
@@ -112,9 +112,18 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        intent.getStringExtra(ROUTE)?.let { route.value = it }
+        routeOf(intent)?.let { route.value = it }
         sharedOf(intent)?.let { shared.value = it }
     }
+
+    /**
+     * Where an intent opens the app: a notification's route, or "join/<address>" from a computer's page opened in the
+     * browser (airvite://join?at=192.168.0.42:4545), whose address must be a plain host and port.
+     */
+    private fun routeOf(intent: Intent?): String? = intent?.getStringExtra(ROUTE) ?: runCatching {
+        val link = intent?.data?.takeIf { intent.action == Intent.ACTION_VIEW && it.scheme == "airvite" && it.host == "join" } ?: return null
+        link.getQueryParameter("at")?.takeIf { Regex("^[A-Za-z0-9.-]+(:\\d{1,5})?$").matches(it) }?.let { "join/$it" }
+    }.getOrNull()
 
     /** The files or words in a share sheet's intent; null for any other intent, or one that can't be read. */
     private fun sharedOf(intent: Intent?): Shared? = runCatching {
