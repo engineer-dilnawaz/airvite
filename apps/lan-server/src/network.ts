@@ -23,23 +23,23 @@ const KNOCK_MS = 700;
 /** A scanned device with its hardware address, which the host keeps to itself. */
 export type ScannedDevice = NetworkDevice & { mac?: string };
 
-export async function scanNetwork(port: number): Promise<ScannedDevice[]> {
+export async function scanNetwork(port: number, test = false): Promise<ScannedDevice[]> {
   const subnets = localSubnets();
   const own = new Set(subnets.map((s) => s.address));
   const hosts = subnets.flatMap(hostsOf).filter((a) => !own.has(a));
   const gateway = readRoutes().then(parseGateway);
   // The LANDrop app on macOS is shown an empty table (see neighboursReadable), so there it asks every address instead.
-  if (!(await neighboursReadable())) return discover(hosts, port, await gateway);
+  if (!(await neighboursReadable())) return discover(hosts, port, await gateway, test);
   await knock(hosts);
   const found = parseNeighbours(await readNeighbours()).filter((n) => !own.has(n.address) && subnets.some((s) => inSubnet(n.address, s)));
-  return describe(found, port, await gateway, false);
+  return describe(found, port, await gateway, false, undefined, test);
 }
 
 /**
  * Finds devices without the system's table: anything that answers a knock on LANDrop's port (even
  * by refusing it), Bonjour or NetBIOS is there. Hardware addresses stay unknown this way.
  */
-async function discover(hosts: string[], port: number, gateway: string | undefined): Promise<ScannedDevice[]> {
+async function discover(hosts: string[], port: number, gateway: string | undefined, test: boolean): Promise<ScannedDevice[]> {
   const [knocked, bonjour, netbios] = await Promise.all([
     knockTcp(hosts, port, KNOCK_MS),
     bonjourNames(hosts, NAME_TIMEOUT_MS),
@@ -47,7 +47,7 @@ async function discover(hosts: string[], port: number, gateway: string | undefin
   ]);
   // The router often ignores knocks, but its address is known from the routing table.
   const found = hosts.filter((a) => a === gateway || knocked.has(a) || bonjour.has(a) || netbios.has(a)).map((address) => ({ address }));
-  return describe(found, port, gateway, true, { bonjour, netbios, open: new Set([...knocked].filter(([, r]) => r === "open").map(([a]) => a)) });
+  return describe(found, port, gateway, true, { bonjour, netbios, open: new Set([...knocked].filter(([, r]) => r === "open").map(([a]) => a)) }, test);
 }
 
 /**
@@ -61,6 +61,7 @@ async function describe(
   gateway: string | undefined,
   discovered: boolean,
   known?: { bonjour: Map<string, string>; netbios: Map<string, string>; open: Set<string> },
+  test = false,
 ): Promise<ScannedDevice[]> {
   const addresses = found.map((n) => n.address);
   const answers = known
@@ -70,7 +71,7 @@ async function describe(
     found.map(async ({ address, mac }) => {
       // A knock that wasn't accepted means nothing listens on LANDrop's port, so there's no LANDrop to ask.
       const ask = !discovered || known!.open.has(address);
-      const [routerName, landrop, [bonjour, netbios]] = await Promise.all([nameOf(address), ask ? probeLanDrop(address, port) : undefined, answers]);
+      const [routerName, landrop, [bonjour, netbios]] = await Promise.all([nameOf(address), ask ? probeLanDrop(address, port, undefined, test) : undefined, answers]);
       const name = bonjour.get(address) ?? netbios.get(address) ?? routerName;
       // What a LANDrop says it is beats a guess from its name or address.
       const kind = landrop ? (landrop.phone ? "phone" : "computer") : kindOf({ address, mac, name }, gateway);
@@ -83,12 +84,14 @@ async function describe(
  * Whether another computer at this address is running LANDrop on the same port, and its name.
  * Only `ok` and `host` of the health answer are needed, which every released version sends; `id` comes with pairing.
  */
-export async function probeLanDrop(address: string, port: number, timeoutMs = 1000): Promise<{ name: string; url: string; id?: string; phone?: true } | undefined> {
+export async function probeLanDrop(address: string, port: number, timeoutMs = 1000, test = false): Promise<{ name: string; url: string; id?: string; phone?: true } | undefined> {
   const url = `http://${address}:${port}`;
   try {
     const res = await fetch(url + routes.health, { signal: AbortSignal.timeout(timeoutMs) });
-    const body = (await res.json()) as { ok?: unknown; host?: unknown; id?: unknown; kind?: unknown };
+    const body = (await res.json()) as { ok?: unknown; host?: unknown; id?: unknown; kind?: unknown; test?: unknown };
     if (body.ok !== true || typeof body.host !== "string") return undefined;
+    // A test build (AirVite Test, the dev app) and a real one aren't AirVites to each other.
+    if ((body.test === true) !== test) return undefined;
     // The Android app says it's a phone: it serves no page to open, only messages.
     return { name: body.host.replace(/\.local$/, ""), url, ...(typeof body.id === "string" && { id: body.id }), ...(body.kind === "phone" && { phone: true as const }) };
   } catch {

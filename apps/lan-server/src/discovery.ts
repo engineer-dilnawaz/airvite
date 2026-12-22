@@ -40,10 +40,13 @@ export interface Discovery {
   stop(): Promise<void>;
 }
 
+/** Bonjour service types: test builds (AirVite Test, the dev app) announce and look for their own, never the real one. */
 const SERVICE_TYPE = "landrop";
+const TEST_SERVICE_TYPE = "airvite-test";
 
 /** Bonjour (mDNS), which macOS, Windows and Android all speak. */
-export function bonjourDiscovery(): Discovery {
+export function bonjourDiscovery(test = false): Discovery {
+  const type = test ? TEST_SERVICE_TYPE : SERVICE_TYPE;
   // A reply sent as the network changes (joining a hotspot, Wi-Fi dropping) can fail with EADDRNOTAVAIL: the address it
   // was for is gone. The library throws that by default, which crashed the app; the next announcement goes out anyway.
   const bonjour = new Bonjour({}, () => {});
@@ -59,7 +62,7 @@ export function bonjourDiscovery(): Discovery {
     for (const listener of listeners) listener(seen);
   };
   const browse = () => {
-    const found = bonjour.find({ type: SERVICE_TYPE }, heard);
+    const found = bonjour.find({ type }, heard);
     found.on("txt-update", heard);
     found.on("down", (service: Service) => {
       const txt = (service.txt ?? {}) as Record<string, string>;
@@ -83,7 +86,7 @@ export function bonjourDiscovery(): Discovery {
       // A host name of its own: by default it's the computer's, and answering for that beside the system's own
       // responder makes macOS think another computer has its name, rename itself and put up an alert each time.
       const host = `landrop-${id.slice(0, 12).replace(/[^a-z0-9-]/gi, "")}.local`;
-      published = bonjour.publish({ name: `LANDrop ${id.slice(0, 12)}`, type: SERVICE_TYPE, port, host, txt: { id, name, v: String(v), ...(a && { a: String(a) }), ...(f && { f }) }, probe: false });
+      published = bonjour.publish({ name: `LANDrop ${id.slice(0, 12)}`, type, port, host, txt: { id, name, v: String(v), ...(a && { a: String(a) }), ...(f && { f }) }, probe: false });
     },
     onSeen(listener) {
       listeners.add(listener);

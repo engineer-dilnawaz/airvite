@@ -24,6 +24,7 @@ import { HttpError } from "./chat.js";
 import type { ContactsStore, PairedDevice } from "./contacts.js";
 import type { Seen } from "./discovery.js";
 import { commit, deviceIdOf, digits, nonce, passkeyCommit } from "./pair-crypto.js";
+import { OTHER_BUILD, probeHealth } from "./peers.js";
 
 /** How long a request waits for the other person to answer. */
 const PAIR_EXPIRY_MS = 10 * 60 * 1000;
@@ -77,6 +78,8 @@ export interface PairingContext {
   /** What this laptop is called to others: its window's name. */
   selfName(): string;
   port(): number;
+  /** This is a test build (AirVite Test, the dev app): only other test builds may pair with it, and real ones with real. */
+  test: boolean;
   /** Where a request from another LANDrop came from. */
   addressOf(request: FastifyRequest): string;
   /** Another laptop asks to pair: kept in the window's Alerts, so a request closed by mistake can be opened again. */
@@ -381,11 +384,14 @@ export function registerPairing(app: FastifyInstance, ctx: PairingContext) {
     if (start.v < PROTOCOL_VERSION) throw new HttpError(426, OUTDATED);
     if (deviceIdOf(start.publicKey) !== start.fromId) throw new HttpError(400, "That id isn't this key's");
     if ([...pairings.values()].some((p) => p.other.id === start.fromId)) throw new HttpError(409, "Already answering a request from that device");
+    // A test build and a real one never pair: the asker's own health answer says which it is.
+    const asker = `http://${ctx.addressOf(request)}:${start.port}`;
+    if ((await probeHealth(asker, start.fromId, undefined, ctx.test)) === OTHER_BUILD) throw new HttpError(403, OTHER_BUILD);
     begin({
       requestId: start.requestId,
       role: "asked",
       mode: start.ask && start.mode === "compare" ? "ask" : start.mode,
-      other: { id: start.fromId, name: start.name, url: `http://${ctx.addressOf(request)}:${start.port}`, publicKey: start.publicKey, kind: start.kind },
+      other: { id: start.fromId, name: start.name, url: asker, publicKey: start.publicKey, kind: start.kind },
       mine: nonce(),
     });
     ctx.tellWindow({ type: "pair:incoming", requestId: start.requestId, name: start.name, mode: pairings.get(start.requestId)!.mode });

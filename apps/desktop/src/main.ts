@@ -35,7 +35,10 @@ const MAX_HEIC_BYTES = 30 * 1024 * 1024;
 const PORT = Number(process.env.LANDROP_PORT ?? (TEST ? DEFAULT_LAN_PORT + 1 : DEFAULT_LAN_PORT));
 // The same place `npm start` uses, so history is shared whichever way LANDrop runs. Each network gets its own folder in it.
 // AirVite Test keeps its own, so a beta never reads or changes AirVite's history.
-const DATA_DIR = process.env.LANDROP_DATA_DIR ?? join(homedir(), TEST ? ".landrop-test" : ".landrop");
+// The unpackaged dev app (`npx electron .`) keeps its own too, so trying things never touches the installed app's history.
+const DATA_DIR = process.env.LANDROP_DATA_DIR ?? join(homedir(), TEST ? ".landrop-test" : app.isPackaged ? ".landrop" : ".landrop-dev");
+/** AirVite Test and the dev app only ever meet each other on the Wi-Fi, never a real AirVite (see startHost's `test`). */
+const TEST_NETWORK = TEST || !app.isPackaged;
 /** The name in the menu, dialogs and tooltip. */
 const NAME = TEST ? "AirVite Test" : "AirVite";
 const WEB_DIR = app.isPackaged ? join(process.resourcesPath, "web") : join(__dirname, "../../web/out");
@@ -249,6 +252,7 @@ async function start() {
     server = await startHost({
       dataDir: DATA_DIR,
       port: PORT,
+      test: TEST_NETWORK,
       broadcast: true,
       ...(existsSync(BLUETOOTH_HELPER) && { bluetooth: (bluetooth = helperRadio(BLUETOOTH_HELPER)) }),
       ...(readWifi && { readWifiName: async () => (await readWifi()).name }),

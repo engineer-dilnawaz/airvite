@@ -67,7 +67,8 @@ export async function startHost({
   onNetworkState,
   extraResetFiles = [],
   onReset,
-  discovery = bonjourDiscovery(),
+  test = false,
+  discovery = bonjourDiscovery(test),
   bluetooth,
   broadcast = false,
   ...options
@@ -90,7 +91,7 @@ export async function startHost({
     const folder = join(dataDir, "networks", id);
     // Other Wi-Fis' Lounges are read from their folders, read only, for this computer's own window.
     const wifis = { list: () => listWifis(dataDir, id), lounge: (other: string) => pastLounge(dataDir, id, other) };
-    const app = await buildApp({ ...options, dataDir: folder, networkId: id, paired, takeResetNote, wifis });
+    const app = await buildApp({ ...options, test, dataDir: folder, networkId: id, paired, takeResetNote, wifis });
     await app.listen({ host: "0.0.0.0", port });
     // Its name is read after the server is up, so a slow answer never holds it back.
     if (id !== NO_NETWORK) {

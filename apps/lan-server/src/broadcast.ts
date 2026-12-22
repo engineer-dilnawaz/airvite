@@ -1,4 +1,4 @@
-import { BROADCAST_ANSWER, BROADCAST_ASK, BROADCAST_PORT } from "@landrop/protocol";
+import { BROADCAST_ANSWER, BROADCAST_ASK, BROADCAST_PORT, BROADCAST_TEST_SUFFIX } from "@landrop/protocol";
 import { createSocket, type Socket } from "node:dgram";
 import { networkInterfaces } from "node:os";
 
@@ -13,11 +13,18 @@ export function broadcastAddresses(): string[] {
   return [...new Set(["255.255.255.255", ...subnets.map((n) => toIp((toInt(n!.address) | ~toInt(n!.netmask)) >>> 0))])];
 }
 
-/** What a packet says: an ask, an answer with the port to try, or nothing LANDrop sent. */
-export function readPacket(text: string): "ask" | number | undefined {
-  if (text === BROADCAST_ASK) return "ask";
-  if (!text.startsWith(BROADCAST_ANSWER)) return undefined;
-  const port = Number(text.slice(BROADCAST_ANSWER.length));
+/** The ask and answer a build sends: a test build's end in BROADCAST_TEST_SUFFIX, so test and real never hear each other. */
+export const packetsFor = (test = false) => {
+  const suffix = test ? BROADCAST_TEST_SUFFIX : "";
+  return { ask: BROADCAST_ASK + suffix, answer: BROADCAST_ANSWER + suffix };
+};
+
+/** What a packet says: an ask, an answer with the port to try, or nothing LANDrop sent (or a build of the other kind). */
+export function readPacket(text: string, test = false): "ask" | number | undefined {
+  const { ask, answer } = packetsFor(test);
+  if (text === ask) return "ask";
+  if (!text.startsWith(answer)) return undefined;
+  const port = Number(text.slice(answer.length));
   return Number.isInteger(port) && port > 0 && port < 65536 ? port : undefined;
 }
 
@@ -25,7 +32,8 @@ export function readPacket(text: string): "ask" | number | undefined {
  * The Wi-Fi asked who runs LANDrop (see BROADCAST_PORT): this computer answers others' asks with its port, and asks
  * itself when told to, at most every ASK_EVERY_MS. `found` gets each address that answered, still to be checked.
  */
-export function broadcastFinder(options: { port: () => number | undefined; found: (url: string) => void; onError?: (err: Error) => void }) {
+export function broadcastFinder(options: { port: () => number | undefined; found: (url: string) => void; onError?: (err: Error) => void; test?: boolean }) {
+  const packets = packetsFor(options.test);
   let socket: Socket | undefined;
   let ready = false;
   let lastAsked = 0;
@@ -34,10 +42,10 @@ export function broadcastFinder(options: { port: () => number | undefined; found
     socket = createSocket({ type: "udp4", reuseAddr: true });
     socket.on("error", (err) => options.onError?.(err));
     socket.on("message", (packet, from) => {
-      const said = readPacket(packet.toString());
+      const said = readPacket(packet.toString(), options.test);
       if (said === "ask") {
         const port = options.port();
-        if (port) socket?.send(`${BROADCAST_ANSWER}${port}`, from.port, from.address);
+        if (port) socket?.send(`${packets.answer}${port}`, from.port, from.address);
       } else if (said !== undefined) {
         options.found(`http://${from.address}:${said}`);
       }
@@ -51,7 +59,7 @@ export function broadcastFinder(options: { port: () => number | undefined; found
   }
   const send = () => {
     lastAsked = Date.now();
-    for (const address of broadcastAddresses()) socket?.send(BROADCAST_ASK, BROADCAST_PORT, address, (err) => err && options.onError?.(err));
+    for (const address of broadcastAddresses()) socket?.send(packets.ask, BROADCAST_PORT, address, (err) => err && options.onError?.(err));
   };
   return {
     /** Asks now, or once ASK_EVERY_MS has passed since the last ask. */

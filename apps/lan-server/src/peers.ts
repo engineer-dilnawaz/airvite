@@ -103,23 +103,30 @@ export interface PeerDirectoryOptions {
   network: string;
   /** Whether `id` answers at `url` as itself: true, or why not. */
   probe?: (url: string, id: string) => Promise<true | string>;
+  /** This is a test build (AirVite Test, the dev app): only other test builds are peers, and a real one only real ones. */
+  test?: boolean;
   /** Something about `id` changed: whether it's here, its routes, its face. */
   onChange: (id: string) => void;
   graceMs?: number;
   now?: () => number;
 }
 
+/** probeHealth's answer for an AirVite of the other kind: a test build (AirVite Test, the dev app) to a real one, or back. */
+export const OTHER_BUILD = "a test build and a real one don't connect";
+
 /**
  * Asks a LANDrop's health route whether it's there and is who it should be. A paired device is asked to prove it,
  * by signing a fresh challenge with the key it paired with: an answer that only claims its id is someone else's,
  * once it has proved itself before. (One that never has is on an older LANDrop, and is taken at its word.)
  */
-export async function probeHealth(url: string, id: string, contacts?: ContactsStore): Promise<true | string> {
+export async function probeHealth(url: string, id: string, contacts?: ContactsStore, test = false): Promise<true | string> {
   try {
     const challenge = randomBytes(16).toString("base64url");
     const res = await fetch(`${url}${api.health}?challenge=${challenge}`, { signal: AbortSignal.timeout(PROBE_TIMEOUT_MS) });
     if (!res.ok) return `answered ${res.status}`;
-    const health = (await res.json()) as { id?: string; proof?: string; streams?: boolean; groups?: boolean };
+    const health = (await res.json()) as { id?: string; proof?: string; streams?: boolean; groups?: boolean; test?: boolean };
+    // Test builds and real ones never treat each other as peers.
+    if ((health.test === true) !== test) return OTHER_BUILD;
     if (health.id !== id) return "another AirVite answers there";
     const device = contacts?.byId(id);
     if (!device) return true;
@@ -156,11 +163,18 @@ export class PeerDirectory {
   private readonly graceMs: number;
   private readonly now: () => number;
   private readonly probe: (url: string, id: string) => Promise<true | string>;
+  /** Those that answered as a build of the other kind (test or real): never here, whatever finds them. */
+  private readonly otherBuild = new Set<string>();
 
   constructor(private readonly options: PeerDirectoryOptions) {
     this.graceMs = options.graceMs ?? PEER_GRACE_MS;
     this.now = options.now ?? Date.now;
-    this.probe = options.probe ?? ((url, id) => probeHealth(url, id, options.contacts));
+    const probe = options.probe ?? ((url, id) => probeHealth(url, id, options.contacts, options.test));
+    this.probe = async (url, id) => {
+      const answer = await probe(url, id);
+      if (answer === OTHER_BUILD) this.otherBuild.add(id);
+      return answer;
+    };
     const now = this.now();
     for (const p of options.contacts.knownPeers()) {
       // One never paired is no use remembered: Bonjour finds it again if it's still around.
@@ -175,6 +189,7 @@ export class PeerDirectory {
 
   /** Here, reaching or away, as the window shows it. */
   state(id: string): PeerState {
+    if (this.otherBuild.has(id)) return "away";
     const peer = this.peers.get(id);
     return peer ? shown(peer, this.now()) : "away";
   }
@@ -193,6 +208,7 @@ export class PeerDirectory {
 
   /** Where to reach it now: its best route. */
   url(id: string): string | undefined {
+    if (this.otherBuild.has(id)) return undefined;
     const peer = this.peers.get(id);
     return peer && lastKnownGood(peer, this.options.network)?.url;
   }
@@ -204,6 +220,7 @@ export class PeerDirectory {
 
   /** A way of finding peers says it's at `url` now, and how it describes itself. */
   sighted(id: string, url: string, source: PeerRouteSource, info: { name: string; v: number; avatarAt?: number; face?: string }): void {
+    if (this.otherBuild.has(id)) return;
     const now = this.now();
     if (source === "bonjour") this.listed.add(id);
     const peer = this.routed(id, url, source, info.name, now);
@@ -220,6 +237,7 @@ export class PeerDirectory {
 
   /** It sent a request from `address`: it's here, and may be reached there on the port it was last reached at. */
   heardFrom(id: string, address: string): void {
+    if (this.otherBuild.has(id)) return;
     const best = this.url(id);
     if (!best) return;
     const url = new URL(best);

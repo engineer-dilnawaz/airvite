@@ -112,10 +112,15 @@ export interface AppOptions {
   networkId?: string;
   /** The built web app. Served at "/", so devices open one address for both the app and the API. */
   webDir?: string;
+  /**
+   * A test build (AirVite Test, or the unpackaged dev app): says `test: true` on routes.health, and only ever treats
+   * other test builds as peers, as a real one only real ones.
+   */
+  test?: boolean;
   /** Where the host app keeps the installer it updated with, offered on routes.getLanDrop; none in tests and the terminal server. */
   installersDir?: string;
   /** Lists the other devices on the host's network, checking each for LANDrop on this port; tests substitute their own. */
-  scanNetwork?: (port: number) => Promise<ScannedDevice[]>;
+  scanNetwork?: (port: number, test?: boolean) => Promise<ScannedDevice[]>;
   /** This laptop's addresses on the Wi-Fi, as it tells a paired device over Bluetooth; tests substitute their own. */
   ownUrls?: (port: number) => string[];
   /** Whether the system lets this app see the network's devices (macOS Local Network access); tests substitute their own. */
@@ -213,6 +218,7 @@ export async function buildApp({
   appVersion,
   networkId,
   webDir,
+  test = false,
   installersDir,
   scanNetwork = scanHostNetwork,
   neighboursReadable = hostNeighboursReadable,
@@ -419,6 +425,8 @@ export async function buildApp({
     host: hostname(),
     ...(appVersion && { version: appVersion }),
     ...(networkId && { network: networkId }),
+    // Another AirVite reads this before taking this one as a peer: a test build and a real one never connect.
+    ...(test && { test: true }),
     // Lets a network scan recognise a paired laptop when Bonjour can't be heard on this Wi-Fi, and show it as
     // Bonjour would: its name, the id its default face is drawn from, and when its photo last changed.
     ...(paired && { id: paired.contacts.identity().id, ...announcedFace() }),
@@ -443,7 +451,7 @@ export async function buildApp({
   const askWhoIsHere = () => {
     if (paired?.contacts.paired().some((d) => !d.unpaired && !peers?.here(d.id))) asking?.ask();
   };
-  const peers = paired && new PeerDirectory({ contacts: paired.contacts, network: networkId ?? "unknown", graceMs: peerGraceMs, onChange: (id) => peerChanged(id) });
+  const peers = paired && new PeerDirectory({ contacts: paired.contacts, network: networkId ?? "unknown", test, graceMs: peerGraceMs, onChange: (id) => peerChanged(id) });
   /** Whether this computer's window was open to hear it. */
   const tellWindow = (event: ServerEvent) => {
     const data = JSON.stringify(event);
@@ -570,6 +578,7 @@ export async function buildApp({
       },
       selfName,
       port,
+      test,
       addressOf: (request) => normalizeAddress(request.socket.remoteAddress),
       onPaired: (device) => {
         // Pairing just talked to it there.
@@ -644,7 +653,7 @@ export async function buildApp({
         const reachedAt = peers?.get(id)?.lastReachedAt ?? 0;
         if (!app.server.listening || Date.now() - reachedAt < FALLBACK_SCAN_MS || Date.now() - lastFallbackScan < FALLBACK_SCAN_MS) return;
         lastFallbackScan = Date.now();
-        void scanNetwork((app.server.address() as { port: number }).port)
+        void scanNetwork((app.server.address() as { port: number }).port, test)
           .then((devices) => {
             for (const d of devices) {
               const found = d.landrop?.id && paired!.contacts.byId(d.landrop.id);
@@ -953,12 +962,14 @@ export async function buildApp({
     // Where Bonjour isn't heard, the Wi-Fi is asked who runs LANDrop. An answer is only an address: what's there is
     // asked who it is, and kept as a paired device's route only once it proves it.
     asking = paired.broadcast?.({
+      test,
       port: () => (app.server.listening ? port() : undefined),
       found: (url) => {
         if (closed) return;
         void fetch(`${url}${routes.health}`, { signal: AbortSignal.timeout(1_500) })
-          .then((res) => res.json() as Promise<{ id?: string }>)
-          .then(({ id }) => {
+          .then((res) => res.json() as Promise<{ id?: string; test?: boolean }>)
+          .then(({ id, test: theirs }) => {
+            if ((theirs === true) !== test) return;
             const device = id ? paired.contacts.byId(id) : undefined;
             if (device && !device.unpaired && !peers.here(device.id)) void peers.offered(device.id, url, "broadcast");
           })
@@ -1053,7 +1064,7 @@ export async function buildApp({
     // "Scan again" asks for a fresh scan; opening the picker reuses a recent one.
     const fresh = (request.query as { fresh?: string }).fresh === "1";
     if (fresh || !networkScan || Date.now() - networkScan.at > NETWORK_SCAN_TTL_MS) {
-      const devices = scanNetwork((app.server.address() as { port: number }).port);
+      const devices = scanNetwork((app.server.address() as { port: number }).port, test);
       networkScan = { at: Date.now(), devices };
       devices.catch(() => (networkScan = undefined)); // try again next time
     }
@@ -1070,7 +1081,7 @@ export async function buildApp({
     // One that quit without a goodbye (crashed, lost power) is forgotten once it doesn't answer as itself.
     const forWindow = authenticate(request).host;
     const candidates = forWindow && peers ? peers.hereNow() : [];
-    const answered = await Promise.all(candidates.map((d) => probeHealth(d.url, d.id, paired!.contacts)));
+    const answered = await Promise.all(candidates.map((d) => probeHealth(d.url, d.id, paired!.contacts, test)));
     const alive = candidates.filter((d, i) => {
       if (answered[i] === true) return true;
       peers!.failed(d.id, answered[i] as string);

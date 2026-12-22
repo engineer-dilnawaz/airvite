@@ -89,6 +89,8 @@ export const BROADCAST_PORT = 45454;
 export const BROADCAST_ASK = "landrop?1";
 /** An answer: this, then the port, like "landrop!1:4545". */
 export const BROADCAST_ANSWER = "landrop!1:";
+/** What test builds (AirVite Test, the dev app) append to BROADCAST_ASK and BROADCAST_ANSWER, so they never hear real ones. */
+export const BROADCAST_TEST_SUFFIX = "-test";
 /** This laptop's Bluetooth, for the diagnostics: "unavailable" when there's no helper for it, or it stopped. */
 export type BluetoothState = "on" | "off" | "unsupported" | "denied" | "unavailable";
 /** Whether another LANDrop can be reached now: "reaching" while trying, after being away or quiet a while. */
