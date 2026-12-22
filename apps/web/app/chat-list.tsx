@@ -158,28 +158,36 @@ export function ChatList({
       <SearchField value={query} onChange={setQuery} placeholder="Search chats and messages" label="Search chats" />
       {/* Scrolls sideways when the column is too narrow for every chip, like WhatsApp. */}
       <div
-        className="flex shrink-0 gap-1.5 overflow-x-auto px-3 pb-2 pt-3 [scrollbar-width:none]"
+        className="flex shrink-0 gap-2 overflow-x-auto px-4 pb-1 pt-3 [scrollbar-width:none]"
         role="group"
         aria-label="Filter chats"
       >
-        {FILTERS.map((f) => (
-          <button
-            key={f.id}
-            onClick={() => setFilter(f.id)}
-            aria-pressed={filter === f.id}
-            className={`flex h-8 shrink-0 items-center gap-1.5 rounded-xl px-2.5 text-[13px] font-medium transition-colors active:scale-95 ${
-              filter === f.id ? "bg-foreground text-panel" : "bg-field text-muted hover:bg-hover hover:text-foreground"
-            }`}
-          >
-            {f.label}
-            {f.id === "unread" && unreadChats > 0 && (
-              <span className={`rounded-md px-1.5 text-[11px] font-semibold tabular-nums ${filter === f.id ? "bg-panel/20" : "bg-accent-fill text-white"}`}>{unreadChats}</span>
-            )}
-          </button>
-        ))}
+        {FILTERS.map((f) => {
+          const on = filter === f.id;
+          // The phones' FilterChip: picked is the accent's soft tint with its ink and a tick sliding in; otherwise a quiet field.
+          return (
+            <button
+              key={f.id}
+              onClick={(e) => {
+                setFilter(f.id);
+                e.currentTarget.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "smooth" });
+              }}
+              aria-pressed={on}
+              className={`flex h-[34px] shrink-0 items-center pill px-3.5 text-[13.5px] transition-colors ${
+                on ? "bg-chip-on font-semibold text-chip-on-ink" : "bg-field font-medium text-muted hover:bg-hover"
+              }`}
+            >
+              <span className={`flex overflow-hidden transition-all duration-200 ${on ? "mr-1.5 w-[15px] opacity-100" : "w-0 opacity-0"}`}>
+                <TickIcon />
+              </span>
+              {f.label}
+              {f.id === "unread" && unreadChats > 0 && <CountBadge count={unreadChats} className="ml-1.5" />}
+            </button>
+          );
+        })}
       </div>
 
-      <ul className="flex flex-1 flex-col gap-0.5 overflow-y-auto px-2 pb-20 md:pb-2" aria-label="Chats">
+      <ul className="flex flex-1 flex-col overflow-y-auto px-2 pb-20 md:pb-2" aria-label="Chats">
         {shown.map((chat, i) => (
           <Fragment key={chat.id}>
             {/* With pinned chats, the list reads in two groups. */}
@@ -233,12 +241,14 @@ export function ChatList({
                           <PinIcon size={16} />
                         </span>
                       )}
-                      {chat.unread > 0 && <UnreadBadge count={chat.unread} />}
+                      {chat.unread > 0 && <CountBadge count={chat.unread} label={`${chat.unread} unread`} />}
                     </span>
                   )}
                 </div>
               </div>
             </button>
+            {/* Between rows, a hairline from under the name to the edge, as on the phone. */}
+            {!!shown[i + 1] && shown[i + 1].pinned === chat.pinned && <div aria-hidden className="ml-[74px] mr-3 h-px bg-divider" />}
           </li>
           </Fragment>
         ))}
@@ -307,11 +317,15 @@ function GroupLabel({ children }: { children: ReactNode }) {
   );
 }
 
-function UnreadBadge({ count }: { count: number }) {
+/**
+ * The phones' CountBadge: a bright accent pill, round for one digit and growing for more, capped at 99+. Dark ink on the
+ * pale accent in dark mode so it glows on the dark list; white on the accent fill in light. Both 4.5:1 or more.
+ */
+function CountBadge({ count, label, className = "" }: { count: number; label?: string; className?: string }) {
   return (
     <span
-      className="flex h-5 min-w-5 shrink-0 items-center justify-center rounded-lg bg-accent-fill px-1.5 text-[12px] font-semibold tabular-nums text-white"
-      aria-label={`${count} unread`}
+      className={`flex h-5 min-w-5 shrink-0 items-center justify-center pill bg-accent-fill px-1.5 text-[11.5px] font-bold leading-none tabular-nums text-white dark:bg-chip-on-ink dark:text-app ${className}`}
+      aria-label={label}
     >
       {count > 99 ? "99+" : count}
     </span>
