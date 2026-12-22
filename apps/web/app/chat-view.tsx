@@ -110,6 +110,8 @@ export interface OpenChat {
   subtitle: string;
   /** "typing…" or "Sam is typing…", shown above the message box, for those whose drafts don't show there. */
   typing?: string;
+  /** Anyone typing, in the header in place of the subtitle (in the accent): "typing…" or "Sam is typing…". */
+  typingStatus?: string;
   /** A chat with a paired laptop: what only those chats can do. */
   paired?: PairedChat;
   /** A group of paired devices this computer left: read only, until it's deleted. */
@@ -725,7 +727,7 @@ export function ChatView({
           <ChatAvatar chat={chat} size="header" />
           <span className="ml-3 min-w-0 flex-1">
             <span className="m3 block truncate text-[16px] font-semibold text-foreground">{chat.title}</span>
-            <span className="m3 block truncate text-[13px] text-muted">{chat.subtitle}</span>
+            <Marquee className={`m3 text-[13px] ${chat.typingStatus ? "text-accent" : "text-muted"}`}>{chat.typingStatus ?? chat.subtitle}</Marquee>
           </span>
         </button>
         <button onClick={() => setSearch({ chatId: chat.id, query: "", searched: "", at: -1 })} className="flex size-12 shrink-0 items-center justify-center rounded-full text-foreground" aria-label="Search this chat" title="Search">
@@ -1285,6 +1287,43 @@ function AttachMenu({ onFiles }: { onFiles: (files: File[]) => void }) {
         </BottomSheet>
       )}
     </>
+  );
+}
+
+/**
+ * One line that, too long to fit, scrolls by slowly round and round instead of being cut short, as the phones'
+ * basicMarquee: after 1.5 s, at 28 a second, with 32 between the end and the start again, resting 1.2 s each time round.
+ */
+function Marquee({ className, children }: { className: string; children: string }) {
+  const box = useRef<HTMLSpanElement>(null);
+  const line = useRef<HTMLSpanElement>(null);
+  const [over, setOver] = useState(false);
+  useLayoutEffect(() => {
+    const measure = () => setOver(line.current!.offsetWidth > box.current!.clientWidth);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(box.current!);
+    observer.observe(line.current!);
+    return () => observer.disconnect();
+  }, [children]);
+  useEffect(() => {
+    if (!over || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    const distance = line.current!.offsetWidth + 32;
+    const rest = 1200;
+    const total = rest + (distance / 28) * 1000;
+    const run = line.current!.parentElement!.animate(
+      [{ transform: "translateX(0)" }, { transform: "translateX(0)", offset: rest / total }, { transform: `translateX(-${distance}px)` }],
+      { duration: total, delay: 1500 - rest, iterations: Infinity, easing: "linear" },
+    );
+    return () => run.cancel();
+  }, [over, children]);
+  return (
+    <span ref={box} className={`block overflow-hidden whitespace-nowrap ${className}`}>
+      <span className="inline-flex">
+        <span ref={line} className="shrink-0">{children}</span>
+        {over && <span aria-hidden className="shrink-0 pl-8">{children}</span>}
+      </span>
+    </span>
   );
 }
 

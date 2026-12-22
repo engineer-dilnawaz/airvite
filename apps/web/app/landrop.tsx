@@ -1711,7 +1711,6 @@ function LanDropPage() {
         .map(([id, t]) => ({ id, name: nameOf(id, "Someone"), ...t })),
     );
 
-  const others = state.online.filter((d) => d.id !== selfId);
   const activeChat = ((): (OpenChat & { chatIds: string[] }) | undefined => {
     if (!chatId || !selfId) return undefined;
     const group = state.groups[chatId];
@@ -1766,7 +1765,8 @@ function LanDropPage() {
         title: loungeName,
         kind: "everyone",
         online: false,
-        subtitle: others.length ? [...others.map((d) => d.name), "You"].join(", ") : "Only you are online",
+        // However many are here, the Lounge is the whole Wi-Fi, so that's what it says, as on the phones.
+        subtitle: "Everyone on this Wi-Fi",
       };
     }
     const otherId = members?.find((id) => id !== selfId);
@@ -1786,6 +1786,8 @@ function LanDropPage() {
   const activeTypists = activeChat ? typistsIn(activeChat.chatIds) : [];
   // Those whose draft shows above the box don't need a "typing…" line too.
   if (activeChat) activeChat.typing = typingLabel(activeChat.kind, activeTypists.filter((t) => !t.draft && !t.attachments));
+  // As on the phones, the header says who's typing in a private chat or group, in place of its status; the Lounge's stays.
+  if (activeChat && activeChat.kind !== "everyone") activeChat.typingStatus = typingLabel(activeChat.kind, activeTypists);
   const chatMessages = activeChat
     ? state.messages.filter((m) => activeChat.chatIds.includes(m.chatId)).map((m) => streamShown(m, (id) => !!state.devices[id]?.here))
     : [];
@@ -2715,7 +2717,7 @@ function LanDropPage() {
             />
           ) : activeChat ? (
             <ChatView
-              chat={shownWifi ? { ...activeChat, typing: undefined } : activeChat}
+              chat={shownWifi ? { ...activeChat, typing: undefined, typingStatus: undefined } : activeChat}
               liveDrafts={shownWifi ? [] : activeTypists.filter((t) => t.draft || t.attachments)}
               messages={shownWifi ? (shownWifi.messages ?? []) : shownMessages}
               wifi={
