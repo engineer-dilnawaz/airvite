@@ -488,9 +488,11 @@ private fun ScanCode(node: Node, onFound: (String) -> Unit) {
         Box(Modifier.weight(1f).fillMaxWidth().clip(Squircle(32.dp)).background(if (granted || still != null) Color.Black else colors.field), contentAlignment = Alignment.Center) {
             if (granted || still != null) {
                 val lift = with(LocalDensity.current) { 24.dp.toPx() }
-                if (granted) CameraScanner(lift, paused = captured, onCode = { text, picture -> read(text, picture) }, modifier = Modifier.fillMaxSize())
+                // The camera's picture is on screen: only then does the line sweep, so it never scans a blank square.
+                var cameraOn by remember { mutableStateOf(false) }
+                if (granted) CameraScanner(lift, paused = captured, onCode = { text, picture -> read(text, picture) }, onStreaming = { cameraOn = it }, modifier = Modifier.fillMaxSize())
                 still?.let { Image(it, null, Modifier.fillMaxSize().background(Color.Black), contentScale = if (fromGallery) ContentScale.Fit else ContentScale.Crop) }
-                if (!fromGallery) Viewfinder(Modifier.fillMaxSize(), lift, captured)
+                if (!fromGallery) Viewfinder(Modifier.fillMaxSize(), lift, captured, sweeping = cameraOn)
                 // What's happening, on a dark pill over the picture so it reads on anything the camera sees.
                 Row(
                     Modifier.align(Alignment.BottomCenter).padding(20.dp).clip(Pill).background(Color.Black.copy(alpha = 0.6f)).padding(horizontal = 18.dp, vertical = 11.dp),
@@ -555,7 +557,7 @@ private fun ScanCode(node: Node, onFound: (String) -> Unit) {
  * sweeping through while it looks. On capture the corners turn accent and draw in, and the square flashes once.
  */
 @Composable
-private fun Viewfinder(modifier: Modifier, lift: Float, captured: Boolean) {
+private fun Viewfinder(modifier: Modifier, lift: Float, captured: Boolean, sweeping: Boolean) {
     val accent = colors.accent
     val transition = rememberInfiniteTransition(label = "sweep")
     // One turn down and back up. Where the line is and which way its glow trails both come from this one value, so
@@ -598,7 +600,7 @@ private fun Viewfinder(modifier: Modifier, lift: Float, captured: Boolean) {
                 corner, style = Stroke(5.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
             )
         }
-        if (!captured) {
+        if (!captured && sweeping) {
             val pad = 18.dp.toPx()
             val turn = phase * 2 * PI.toFloat()
             val y = full.top + pad + (full.height - 2 * pad) * (1 - cos(turn)) / 2
@@ -620,7 +622,7 @@ private fun Viewfinder(modifier: Modifier, lift: Float, captured: Boolean) {
  * reading goes on throughout, so a code that was blurry is caught as soon as it's sharp.
  */
 @Composable
-private fun CameraScanner(lift: Float, paused: Boolean, onCode: (String, Bitmap?) -> Unit, modifier: Modifier) {
+private fun CameraScanner(lift: Float, paused: Boolean, onCode: (String, Bitmap?) -> Unit, onStreaming: (Boolean) -> Unit, modifier: Modifier) {
     val context = LocalContext.current
     val owner = LocalLifecycleOwner.current
     val latest by rememberUpdatedState(onCode)
@@ -635,6 +637,8 @@ private fun CameraScanner(lift: Float, paused: Boolean, onCode: (String, Bitmap?
     }
     // A soft grey shimmer until the camera's first picture is on screen.
     var streaming by remember { mutableStateOf(false) }
+    val told by rememberUpdatedState(onStreaming)
+    LaunchedEffect(streaming) { told(streaming) }
     var camera by remember { mutableStateOf<LifecycleCameraController?>(null) }
     // Where the last tap was, shown as a soft dot that fades while the camera focuses there.
     var tapped by remember { mutableStateOf<androidx.compose.ui.geometry.Offset?>(null) }
