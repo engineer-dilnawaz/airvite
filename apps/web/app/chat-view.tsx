@@ -42,6 +42,9 @@ import {
   formatTime,
   textAsFile,
   EditIcon,
+  ReplyIcon,
+  SoundIcon,
+  VideoIcon,
   WifiIcon,
 } from "./ui";
 import { useSeenEdits } from "./seen-edits";
@@ -909,33 +912,32 @@ export function ChatView({
         <div className="flex flex-col gap-1.5">
           {/* Not while you're typing, editing or picking files: then it's in the way, and ⌘V pastes it anyway. */}
           {composer.offer && !files.length && !text.trim() && !editing && <CopyOfferStrip offer={composer.offer} />}
-          {files.length > 0 && (
-            // In line with the message box: the attach and send buttons' width in from either side.
-            <div className="mx-12">
-              <PickedTray files={files} streams={composer.streams} mustStream={composer.mustStream} canStream={composer.canStream} setStreams={composer.setStreams} removeFile={composer.removeFile} way={composer.way} />
-            </div>
-          )}
-          <div className="flex items-end gap-1.5">
-                <AttachMenu onFiles={composer.chooseFiles} />
-                {/* The reply sits inside the field, on top of what you type, so it lines up with it exactly. */}
-                <div className={`flex min-w-0 flex-1 flex-col bg-panel md:bg-field dark:bg-field ${replyTo || editing ? "rounded-2xl" : "rounded-lg"}`}>
-                  {editing && <ReplyCard key={editing.id} reply={editing} sender="Edit message" cancelLabel="Cancel edit" onCancel={composer.cancelEdit} />}
+          {/* One card holds it all, as on the phones: what you're replying to, what you picked, then +, the words and send. */}
+          <div className="flex flex-col overflow-hidden rounded-[28px] bg-panel dark:bg-field">
+                  {editing && <ReplyCard key={editing.id} reply={editing} title="Editing message" own editing cancelLabel="Cancel edit" onTap={() => showMessage(editing.id)} onCancel={composer.cancelEdit} />}
                   {replyTo && (
                     <ReplyCard
                       key={replyTo.id}
                       reply={replyTo}
-                      sender={replyTo.senderId === selfId ? "You" : nameOf(replyTo.senderId, replyTo.senderName)}
+                      title={replyTo.senderId === selfId ? "Replying to yourself" : `Replying to ${nameOf(replyTo.senderId, replyTo.senderName)}`}
+                      own={replyTo.senderId === selfId}
                       thumbnail={replyTo.attachment && isAvailable(replyTo.attachment) && previewKind(replyTo.attachment) === "image" ? urls(replyTo.id).preview : undefined}
+                      onTap={() => showMessage(replyTo.id)}
                       onCancel={composer.cancelReply}
                     />
                   )}
-                <div className="relative flex min-h-[42px] items-end px-3">
+                  {files.length > 0 && (
+                    <PickedTray files={files} streams={composer.streams} mustStream={composer.mustStream} canStream={composer.canStream} setStreams={composer.setStreams} removeFile={composer.removeFile} way={composer.way} />
+                  )}
+          <div className="flex items-end p-1.5">
+                <AttachMenu onFiles={composer.chooseFiles} />
+                <div className="relative flex min-h-[42px] min-w-0 flex-1 items-end pl-1 pr-2">
                   {tinted && (
                     // Same box as the textarea (padding, font, wrapping, scroll), so each letter sits under its own.
                     <div
                       ref={tintRef}
                       aria-hidden
-                      className="pointer-events-none absolute inset-y-0 left-3 right-3 overflow-y-auto whitespace-pre-wrap break-words py-[11px] text-[15px] leading-5 [scrollbar-color:transparent_transparent]"
+                      className="pointer-events-none absolute inset-y-0 left-1 right-2 overflow-y-auto whitespace-pre-wrap break-words py-[11px] text-[15px] leading-5 [scrollbar-color:transparent_transparent]"
                     >
                       {tinted}
                     </div>
@@ -964,20 +966,21 @@ export function ChatView({
                       }
                     }}
                     rows={1}
-                    placeholder="Type a message"
+                    placeholder={files.length ? "Add a caption" : "Type a message"}
                     aria-label="Message"
                     className={`relative max-h-36 min-h-[42px] min-w-0 max-w-full flex-1 resize-none bg-transparent py-[11px] text-[15px] leading-5 outline-none placeholder:text-muted select-text [-webkit-user-select:text] [field-sizing:content] ${tinted ? "text-transparent caret-foreground" : ""}`}
                   />
                 </div>
-                </div>
+                {/* It wakes as you type: brightening and growing a touch, instead of switching on. */}
                 <button
                   onClick={() => composer.send()}
                   disabled={!text.trim() && !files.length}
                   aria-label={editing ? "Save edit" : "Send"}
-                  className="flex size-[42px] shrink-0 items-center justify-center rounded-full bg-accent-fill text-white disabled:opacity-40"
+                  className="flex size-[42px] shrink-0 items-center justify-center rounded-full bg-accent-fill text-white transition-[opacity,scale] duration-200 disabled:scale-[0.92] disabled:opacity-40"
                 >
                   <SendIcon />
                 </button>
+          </div>
           </div>
         </div>
       </footer>
@@ -988,34 +991,45 @@ export function ChatView({
 }
 
 /**
- * The message being replied to, on top of the message field: tinted with its sender's colour, a bar down
- * the left, a thumbnail for a photo, and the cancel button inside. Names are mixed toward black (or white
- * in dark mode) so every sender colour stays readable.
+ * Over the words, what you're answering (or editing), as on the phones: tinted with its sender's colour (yours in the
+ * accent), a bar down the left, "Replying to …" with the reply mark, then one line of what it says with its kind's
+ * icon, a thumbnail for a photo, and the cross. A click goes to it in the chat. Others' names are mixed toward black
+ * (or white in dark mode) so every sender colour stays readable.
  */
-function ReplyCard({ reply, sender, thumbnail, onCancel, cancelLabel = "Cancel reply" }: { reply: Message; sender: string; thumbnail?: string; onCancel: () => void; cancelLabel?: string }) {
-  const colour = colourFor(reply.senderId ?? reply.senderName);
-  const text = reply.text ?? reply.attachment?.name ?? "";
+function ReplyCard({ reply, title, own = false, editing = false, thumbnail, onTap, onCancel, cancelLabel = "Cancel reply" }: { reply: Message; title: string; own?: boolean; editing?: boolean; thumbnail?: string; onTap: () => void; onCancel: () => void; cancelLabel?: string }) {
+  const colour = own ? "var(--chip-on-ink)" : colourFor(reply.senderId ?? reply.senderName);
+  const a = reply.attachment;
+  const text = reply.text ?? a?.name ?? "";
+  const kind = a && previewKind(a);
+  const kindIcon = !a ? null : kind === "image" ? <ImageIcon size={15} /> : kind === "video" ? <VideoIcon size={15} /> : kind === "audio" ? <SoundIcon size={15} /> : <FileIcon size={15} />;
   return (
     <div className="message-in p-1.5 pb-0">
       <div
-        className="relative flex min-h-14 items-center gap-3 overflow-hidden rounded-xl py-2 pl-4 pr-1.5 text-[13px] leading-[18px]"
+        className="flex items-center overflow-hidden rounded-[22px] py-2 pl-3 pr-0.5"
         style={{ background: `color-mix(in srgb, ${colour} 10%, transparent)`, ["--who" as string]: colour }}
       >
-        <span aria-hidden className="absolute inset-y-2 left-1.5 w-1 rounded-full" style={{ background: colour }} />
-        <div className="min-w-0 flex-1">
-          <p className="truncate font-semibold text-[color-mix(in_srgb,var(--who)_62%,black)] dark:text-[color-mix(in_srgb,var(--who)_55%,white)]">
-            {sender}
-          </p>
-          <p className="line-clamp-2 break-words text-foreground/72">
-            {!reply.text && reply.attachment && (thumbnail ? "📷 " : "📄 ")}
-            {text}
-          </p>
-        </div>
-        {thumbnail && (
-          // eslint-disable-next-line @next/next/no-img-element -- served by the LAN host
-          <img src={thumbnail} alt="" className="size-11 shrink-0 rounded-lg object-cover" />
-        )}
-        <button className="flex size-8 shrink-0 items-center justify-center self-start rounded-full text-muted transition-all hover:bg-black/5 hover:text-foreground active:scale-90 dark:hover:bg-white/10" aria-label={cancelLabel} onClick={onCancel}>
+        <button onClick={onTap} className="flex min-w-0 flex-1 items-stretch gap-2.5 text-left">
+          <span aria-hidden className="w-[3px] shrink-0 rounded-full" style={{ background: colour }} />
+          <span className="min-w-0 flex-1 self-center">
+            <span
+              className={`flex items-center gap-1.5 text-[13px] font-semibold leading-[18px] ${
+                own ? "text-chip-on-ink" : "text-[color-mix(in_srgb,var(--who)_62%,black)] dark:text-[color-mix(in_srgb,var(--who)_55%,white)]"
+              }`}
+            >
+              <span className="shrink-0">{editing ? <EditIcon size={14} /> : <ReplyIcon size={14} />}</span>
+              <span className="truncate">{title}</span>
+            </span>
+            <span className="mt-0.5 flex items-center gap-1 text-[14px] leading-5">
+              {kindIcon && <span className="shrink-0 text-muted">{kindIcon}</span>}
+              <span className="truncate text-foreground/80">{text}</span>
+            </span>
+          </span>
+          {thumbnail && (
+            // eslint-disable-next-line @next/next/no-img-element -- served by the LAN host
+            <img src={thumbnail} alt="" className="ml-0.5 size-11 shrink-0 self-center rounded-lg object-cover" />
+          )}
+        </button>
+        <button className="flex size-10 shrink-0 items-center justify-center rounded-full text-muted transition-all hover:bg-black/5 hover:text-foreground active:scale-90 dark:hover:bg-white/10" aria-label={cancelLabel} onClick={onCancel}>
           <CloseIcon size={18} />
         </button>
       </div>
@@ -1059,7 +1073,7 @@ function AttachMenu({ onFiles }: { onFiles: (files: File[]) => void }) {
         aria-haspopup="dialog"
         aria-expanded={open}
         title={`Attach files of any size (over ${formatBytes(MAX_ATTACHMENT_BYTES)} they are shared live from this device)`}
-        className={`${ICON_BUTTON} size-[42px] text-foreground transition-transform ${open ? "rotate-45 bg-field" : ""}`}
+        className={`${ICON_BUTTON} size-[42px] transition-transform ${open ? "rotate-45 bg-hover" : ""}`}
       >
         <PlusIcon />
       </button>

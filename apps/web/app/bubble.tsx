@@ -864,7 +864,7 @@ export function extension(name: string): string {
  * A file type's colour, as on the Android app, with the ink its label reads in on it: white where white reaches
  * 4.5:1, black where it doesn't (PDFs, audio, video, documents and tables).
  */
-function typeColour(ext: string): [page: string, ink: string] {
+export function typeColour(ext: string): [page: string, ink: string] {
   if (ext === "PDF") return ["#e5484d", "#000"];
   if (["MP3", "WAV", "M4A", "AAC", "FLAC", "OGG"].includes(ext)) return ["#e76f51", "#000"];
   if (["ZIP", "RAR", "7Z"].includes(ext)) return ["#8e4ec6", "#fff"];
