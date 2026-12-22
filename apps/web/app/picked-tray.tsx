@@ -331,7 +331,7 @@ function PickedGrid({
     <div role="dialog" aria-modal="true" aria-label="Attached" className="fixed inset-0 z-50" {...swipe}>
       <div className="wallpaper flex size-full flex-col">
       {/* Selecting swaps the header and the button under a quick fade; nothing else moves. */}
-      <header key={String(selecting)} className={`${fade} flex h-16 shrink-0 items-center bg-panel pt-[env(safe-area-inset-top)] box-content ${selecting ? "pl-4 pr-2" : "pl-1 pr-2"}`}>
+      <header key={`head-${selecting}`} className={`${fade} flex h-16 shrink-0 items-center bg-panel pt-[env(safe-area-inset-top)] box-content ${selecting ? "pl-4 pr-2" : "pl-1 pr-2"}`}>
         {selecting ? (
           <>
             <h2 className="m3 min-w-0 flex-1 truncate text-[22px] font-bold">{chosen.size ? `${chosen.size} selected` : "Select items"}</h2>
@@ -439,7 +439,7 @@ function PickedGrid({
           ))}
         </ul>
       </div>
-      <div key={String(selecting)} className={`${fade} absolute inset-x-0 bottom-0 mx-auto max-w-[452px] px-4 py-2.5 pb-[max(10px,env(safe-area-inset-bottom))]`}>
+      <div key={`foot-${selecting}`} className={`${fade} absolute inset-x-0 bottom-0 mx-auto max-w-[452px] px-4 py-2.5 pb-[max(10px,env(safe-area-inset-bottom))]`}>
         {selecting ? (
           <GridButton
             icon={<TrashIcon size={20} />}
