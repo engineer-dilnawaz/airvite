@@ -602,9 +602,15 @@ export async function buildApp({
       onIncoming: ({ requestId, fromId, name }) => {
         for (const id of hostDeviceIds) notifyDevice(id, { kind: "pair-request", deviceId: fromId, excerpt: name, link: `#/pair/${requestId}` });
       },
-      // The pairing's one notification says how it went; once paired, it opens the chat.
+      // The pairing's one notification says how it went; once paired, it opens the chat. One that ended without pairing
+      // opens Devices at that device, where it can be asked again.
       onPairNews: ({ requestId, kind, deviceId, name }) => {
-        const link = kind === "pair-done" ? `#/chat/${encodeURIComponent(pairChatId(deviceId))}` : `#/pair/${requestId}`;
+        const link =
+          kind === "pair-done"
+            ? `#/chat/${encodeURIComponent(pairChatId(deviceId))}`
+            : kind === "pair-asked"
+              ? `#/pair/${requestId}`
+              : `#/devices/${encodeURIComponent(deviceId)}`;
         for (const id of hostDeviceIds) {
           const notification = store.renotify(id, `#/pair/${requestId}`, { kind, deviceId, excerpt: name, link });
           sendToDevice(id, { type: "notification:created", notification });
@@ -631,12 +637,16 @@ export async function buildApp({
         onMessage?.({ message, ...(groupName && { groupName }), ...(mentioned && { mentioned: true as const }) });
       },
       onHistoryNews: (kind, device, requestId) => {
-        for (const id of hostDeviceIds) notifyDevice(id, { kind, deviceId: device.id, excerpt: device.name, link: `#/history/${encodeURIComponent(requestId)}` });
+        // Each opens the chat with them, where a request waiting for an answer shows Allow and Decline. A request's link
+        // also names it, so Notifications can answer it in place.
+        const chat = `#/chat/${encodeURIComponent(pairChatId(device.id))}`;
+        const link = kind === "history-request" ? `${chat}/history/${encodeURIComponent(requestId)}` : chat;
+        for (const id of hostDeviceIds) notifyDevice(id, { kind, deviceId: device.id, excerpt: device.name, link });
         tellWindow({ type: "device:updated", device: listed(device) });
       },
       onClipCopied: (id, device) => {
         const clip = store.sharedClip(id);
-        if (clip && hostDeviceIds.has(clip.deviceId)) notifyDevice(clip.deviceId, { kind: "clip-copied", deviceId: device.id, excerpt: excerptOf(clip.text), link: "#/clipboard" });
+        if (clip && hostDeviceIds.has(clip.deviceId)) notifyDevice(clip.deviceId, { kind: "clip-copied", deviceId: device.id, excerpt: excerptOf(clip.text), link: `#/clipboard/shared/${encodeURIComponent(id)}` });
       },
       onUnpaired: (id, byThem) => {
         const device = paired!.contacts.byId(id);
@@ -1304,7 +1314,7 @@ export async function buildApp({
         if (!copied) return;
         sendToDevice(copied.sharer, { type: "clip:copied", id: message.id, copy: copied.copy });
         const clip = store.sharedClip(message.id);
-        notifyDevice(copied.sharer, { kind: "clip-copied", deviceId: copied.copy.deviceId, excerpt: clip && excerptOf(clip.text), link: "#/clipboard" });
+        notifyDevice(copied.sharer, { kind: "clip-copied", deviceId: copied.copy.deviceId, excerpt: clip && excerptOf(clip.text), link: `#/clipboard/shared/${encodeURIComponent(message.id)}` });
         return;
       }
 
@@ -1320,7 +1330,7 @@ export async function buildApp({
         // Everyone else who could see it hears it's gone.
         for (const other of store.directory()) {
           if (other.id === session.device.id) continue;
-          notifyDevice(other.id, { kind: "clip-unshared", deviceId: session.device.id, excerpt: clip && excerptOf(clip.text), link: "#/clipboard" });
+          notifyDevice(other.id, { kind: "clip-unshared", deviceId: session.device.id, excerpt: clip && excerptOf(clip.text), link: "#/clipboard/shared" });
         }
         return;
       }

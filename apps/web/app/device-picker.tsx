@@ -6,7 +6,7 @@ import { ChatAvatar, SearchField, nameMatches } from "./chat-list";
 import { useEffect, useState, type ReactNode } from "react";
 import { shareableLinks } from "./join-dialog";
 import { MAX_DEVICE_NAME_LENGTH, joinLinkFrom, pairChatId, routes } from "@landrop/protocol";
-import { BackIcon, ChevronIcon, CopyIcon, copyText, DevicesIcon, EditIcon, FILLED_BUTTON, ICON_BUTTON, Segmented, Sheet, Spinner, TEXT_BUTTON, TickIcon, WifiIcon } from "./ui";
+import { BackIcon, ChevronIcon, CopyIcon, copyText, DevicesIcon, EditIcon, FILLED_BUTTON, flashRow, ICON_BUTTON, Segmented, Sheet, Spinner, TEXT_BUTTON, TickIcon, WifiIcon } from "./ui";
 
 export interface PickableDevice {
   /** The private chat with this device. */
@@ -43,6 +43,8 @@ export function DevicePicker({
   wifiName,
   onWifiNamed,
   host = false,
+  focus,
+  onFocused,
 }: {
   /**
    * Those on the same AirVite as this window: on the host's own window, the guests that joined it in a browser by its
@@ -81,6 +83,9 @@ export function DevicePicker({
   wifiName?: string;
   /** The app has read the Wi-Fi's name again: the host is asked for it once more. */
   onWifiNamed?: () => void;
+  /** A notification about pairing with this device: its row is brought into view and flashes, once it's listed. */
+  focus?: { deviceId: string };
+  onFocused?: () => void;
 }) {
   const [tab, setTab] = useState<"landrop" | "local">("landrop");
   const [search, setSearch] = useState("");
@@ -98,6 +103,14 @@ export function DevicePicker({
   const found = devices.filter((d) => nameMatches(d.name, q));
   const onLanDrop = [...found.filter((d) => d.online), ...found.filter((d) => !d.online)];
   const otherLanDrops = network?.filter((d) => d.landrop && nameMatches(d.landrop.name, q)) ?? [];
+  // Unfiltered first; a device the Wi-Fi scan hasn't turned up (yet) is waited for until the scan is done.
+  useEffect(() => {
+    if (!focus) return;
+    if (search) return setSearch("");
+    const row = document.getElementById(`device-${focus.deviceId}`);
+    if (row) flashRow(row);
+    if (row || !scanning) onFocused?.();
+  });
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <header className="flex h-16 shrink-0 items-center gap-2 px-2 pt-[env(safe-area-inset-top)] box-content md:box-border md:pt-0">
@@ -347,6 +360,7 @@ function LanDropSection({
           return (
             <li
               key={d.address + url}
+              id={id && `device-${id}`}
               className={`flex h-[68px] items-center gap-3.5 rounded-2xl px-3 transition-colors ${isPaired && id ? "hover:bg-hover active:bg-field" : ""}`}
             >
               {/* A paired device's row opens its chat; Unpair stays its own button. */}

@@ -401,12 +401,14 @@ describe("notifications", () => {
     const { clip } = await other.waitFor("clip:shared");
     other.socket.send(JSON.stringify({ type: "clip:copied", id: clip.id }));
     const copied = (await sharer.waitFor("notification:created", (e) => e.notification.kind === "clip-copied")).notification;
-    expect(copied).toMatchObject({ kind: "clip-copied", deviceId: other.welcome.self.id, excerpt: "the wifi password is on the fridge", link: "#/clipboard" });
+    expect(copied).toMatchObject({ kind: "clip-copied", deviceId: other.welcome.self.id, excerpt: "the wifi password is on the fridge", link: `#/clipboard/shared/${clip.id}` });
     expect(describeNotification(copied, () => "Other")).toBe("Other copied “the wifi password is on the fridge”");
 
     sharer.socket.send(JSON.stringify({ type: "clip:unshare", id: clip.id }));
     const gone = (await other.waitFor("notification:created", (e) => e.notification.kind === "clip-unshared")).notification;
     expect(gone.deviceId).toBe(sharer.welcome.self.id);
+    // It's gone, so its tab opens at the top rather than at the entry.
+    expect(gone.link).toBe("#/clipboard/shared");
     for (const x of [sharer, other]) x.socket.close();
   });
 

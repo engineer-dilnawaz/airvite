@@ -109,6 +109,15 @@ export const TEXT_BUTTON =
 export const FILLED_BUTTON =
   "rounded-lg bg-accent-fill px-5 py-2.5 text-[14px] font-medium text-white transition-all hover:brightness-90 active:scale-[0.97] disabled:opacity-40";
 
+/**
+ * Brings a row a notification points at into view and flashes it, as a message gone to in a chat does: the accent at
+ * 18% behind it, fading to its own colour over 1.4 s.
+ */
+export function flashRow(row: HTMLElement) {
+  row.scrollIntoView({ block: "center" });
+  row.animate([{ offset: 0, backgroundColor: "color-mix(in srgb, var(--accent) 18%, transparent)" }], { duration: 1400, easing: "cubic-bezier(0.4, 0, 0.2, 1)" });
+}
+
 /** WhatsApp-style dialog with a text field for choosing your name in the chat. */
 export function RenameDialog({
   current,

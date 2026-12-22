@@ -236,7 +236,8 @@ export function registerStorage(
         deviceId: by,
         count,
         excerpt: one ? chatName(one) : `${chats.length} chats`,
-        link: one ? `#/chat/${encodeURIComponent(one)}` : "#/alerts",
+        // Settings › Storage, where what's kept and for how long is set.
+        link: "#/settings/storage",
       });
     }
     return { files, bytes };

@@ -555,8 +555,9 @@ describe("talking to a paired laptop", () => {
     const shared = await john.window.waitFor("clip:shared", (e) => e.clip.text === "wifi password 1234");
     john.window.send({ type: "clip:copied", id: shared.clip.id });
     const { notification } = await me.window.waitFor("notification:created", (e) => e.notification.kind === "clip-copied");
-    expect(notification).toMatchObject({ deviceId: john.id, excerpt: "wifi password 1234", link: "#/clipboard" });
-    expect(alerts).toContainEqual({ text: "John's MacBook copied “wifi password 1234”", link: "#/clipboard" });
+    // Tapping it opens Clipboard › Shared at that very entry.
+    expect(notification).toMatchObject({ deviceId: john.id, excerpt: "wifi password 1234", link: `#/clipboard/shared/${shared.clip.id}` });
+    expect(alerts).toContainEqual({ text: "John's MacBook copied “wifi password 1234”", link: `#/clipboard/shared/${shared.clip.id}` });
   });
 
   // Bonjour can be blocked on some Wi-Fis: then a scan of the network finds John by the id his LANDrop reports.
@@ -669,8 +670,9 @@ describe("talking to a paired laptop", () => {
       expect((await me.window.api("DELETE", routes.chat(pairChatId(john.id)))).status).toBe(204);
       const alert = (l: Laptop, kind: string) => l.window.waitFor("notification:created", (e) => e.notification.kind === kind);
       const asked = await ask(me, john);
-      expect((await alert(john, "history-request")).notification).toMatchObject({ deviceId: me.id, excerpt: me.name, link: `#/history/${asked.requestId}` });
-      expect((await alert(me, "history-allowed")).notification).toMatchObject({ deviceId: john.id, link: `#/history/${asked.requestId}` });
+      // Each step opens the chat with them; the request's link also names it, so it can be answered from Notifications.
+      expect((await alert(john, "history-request")).notification).toMatchObject({ deviceId: me.id, excerpt: me.name, link: `#/chat/${encodeURIComponent(pairChatId(me.id))}/history/${asked.requestId}` });
+      expect((await alert(me, "history-allowed")).notification).toMatchObject({ deviceId: john.id, link: `#/chat/${encodeURIComponent(pairChatId(john.id))}` });
       await alert(me, "history-restored");
       await alert(john, "history-sent");
       const mine = (await (await me.window.api("GET", routes.historyLog(asked.requestId))).json()) as HistoryLog;

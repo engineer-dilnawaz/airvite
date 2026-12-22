@@ -693,6 +693,30 @@ function LanDropPage() {
     setInviting(false);
     setPanel(next);
   };
+  /** Where a notification's link points inside Clipboard › Shared or Devices, until that tab has shown it. */
+  const [clipFocus, setClipFocus] = useState<{ clipId?: string }>();
+  const [deviceFocus, setDeviceFocus] = useState<{ deviceId: string }>();
+  /**
+   * Opens a tab an address points at: #/clipboard and #/alerts as they are, Clipboard › Shared (at one entry), Devices
+   * at one device, or Settings › Storage. Uses only setters, so the address listener set up once can call it.
+   */
+  function openTabLink(link: string): boolean {
+    const tab = TAB_LINKS[link];
+    const shared = /^#\/clipboard\/shared(?:\/([^/]+))?$/.exec(link);
+    const device = /^#\/devices\/([^/]+)$/.exec(link);
+    if (tab) goTo(tab);
+    else if (shared) {
+      goTo("clipboard");
+      setClipFocus({ clipId: shared[1] && decodeURIComponent(shared[1]) });
+    } else if (device) {
+      goTo("devices");
+      setDeviceFocus({ deviceId: decodeURIComponent(device[1]) });
+    } else if (link === "#/settings/storage") {
+      goTo("settings");
+      setSettingsPage("storage");
+    } else return false;
+    return true;
+  }
   const picking = panel === "devices";
   const showJoinLink = picking && joiningLink;
   /** The picker's "Not on LANDrop" list; undefined while a scan runs. */
@@ -1073,13 +1097,7 @@ function LanDropPage() {
     const heartbeat = setInterval(() => document.visibilityState === "visible" && check(), PING_EVERY_MS);
     const onHash = () => {
       // A link to a tab opens it, and leaves the address as it was before.
-      const tab = TAB_LINKS[location.hash];
-      if (tab) {
-        history.replaceState(history.state, "", location.pathname + location.search);
-        setSettingsPage(undefined);
-        setInviting(false);
-        setPanel(tab);
-      }
+      if (openTabLink(location.hash)) history.replaceState(history.state, "", location.pathname + location.search);
       // The desktop's alert for a request to pair: show that request again (it may still be arriving).
       const pair = /^#\/pair\/([^/]+)/.exec(location.hash);
       if (pair) {
@@ -1256,8 +1274,7 @@ function LanDropPage() {
       goTo("chats");
       return openChat(decodeURIComponent(chat[1]));
     }
-    const tab = TAB_LINKS[link];
-    if (tab) goTo(tab);
+    openTabLink(link);
   }
   const newAlerts = state.notifications.filter((n) => !n.read).length;
   // Looking at the Alerts tab reads them, on every tab of this device.
@@ -2651,6 +2668,8 @@ function LanDropPage() {
               host={state.isHost}
               wifiName={state.isHost && wifis && wifis.current.name !== wifis.current.address ? wifis.current.name : undefined}
               onWifiNamed={() => setWifiNamed((n) => n + 1)}
+              focus={deviceFocus}
+              onFocused={() => setDeviceFocus(undefined)}
               network={networkDevices}
               scanning={scanned !== `${networkScan}:${networkChanged}`}
               networkAddresses={fetchNetworkAddresses}
@@ -2742,11 +2761,11 @@ function LanDropPage() {
                 open={(link) => {
                   const pair = /^#\/pair\/(.+)$/.exec(link);
                   if (pair) return !!state.pairings[decodeURIComponent(pair[1]!)];
-                  const history = /^#\/history\/(.+)$/.exec(link);
+                  const history = /\/history\/([^/]+)$/.exec(link);
                   return !!history && state.historyAsks.some((a) => a.requestId === decodeURIComponent(history[1]!));
                 }}
                 onAnswerHistory={(link, allowed) => {
-                  const history = /^#\/history\/(.+)$/.exec(link);
+                  const history = /\/history\/([^/]+)$/.exec(link);
                   const ask = history && state.historyAsks.find((a) => a.requestId === decodeURIComponent(history[1]!));
                   if (ask) void answerHistory(ask, allowed);
                 }}
@@ -2778,6 +2797,8 @@ function LanDropPage() {
                   const socket = socketRef.current;
                   if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: "clip:copied", id } satisfies ClientMessage));
                 }}
+                focus={clipFocus}
+                onFocused={() => setClipFocus(undefined)}
               />
               <BottomTabs panel={panel} unread={totalUnread} alerts={newAlerts} onPanel={goTo} />
             </>

@@ -29,6 +29,7 @@ import {
   TrashIcon,
   TickIcon,
   copyText,
+  flashRow,
   useEscape,
   formatDay,
   formatTime,
@@ -199,6 +200,8 @@ export function ClipboardPanel({
   onCopied,
   onCopiedShared,
   onMessage,
+  focus,
+  onFocused,
 }: {
   clips: SharedClip[];
   selfId?: string;
@@ -218,6 +221,9 @@ export function ClipboardPanel({
   onCopiedShared: (id: string) => void;
   /** Opens a private chat with this device. */
   onMessage: (deviceId: string) => void;
+  /** A notification pointing into Shared: that tab from the top, or at the entry `clipId` (which flashes there). */
+  focus?: { clipId?: string };
+  onFocused: () => void;
 }) {
   const [history, bridge] = useCopiedHere();
   const [tab, setTab] = useState<Tab>("here");
@@ -226,6 +232,20 @@ export function ClipboardPanel({
   const [settingsOpen, setSettingsOpen] = useState(false);
   const now = useNow();
   const showing: Tab = bridge ? tab : "shared";
+  const scrollerRef = useRef<HTMLDivElement>(null);
+  // First onto Shared with nothing filtered out, then to the entry once it's drawn. One gone since is just the top.
+  useEffect(() => {
+    if (!focus) return;
+    if (tab !== "shared" || query) {
+      setTab("shared");
+      setQuery("");
+      return;
+    }
+    const row = focus.clipId && clips.some((c) => c.id === focus.clipId) ? document.getElementById(`clip-${focus.clipId}`) : null;
+    if (row) flashRow(row);
+    else scrollerRef.current?.scrollTo({ top: 0 });
+    onFocused();
+  });
   const q = query.trim().toLowerCase();
   const matches = (text: string, picture?: boolean) => !q || text.toLowerCase().includes(q) || (!!picture && PICTURE_WORDS.includes(q));
   const copy = (text: string) => {
@@ -396,7 +416,7 @@ export function ClipboardPanel({
           </div>
         )}
 
-        <div className="flex-1 overflow-y-auto pb-4">
+        <div ref={scrollerRef} className="flex-1 overflow-y-auto pb-4">
           {showing === "here" && history ? (
             <>
               <p className="flex items-start gap-1.5 px-5 pb-2 pt-1 text-[12.5px] leading-[18px] text-muted">
@@ -482,6 +502,7 @@ export function ClipboardPanel({
                       <ClipRow
                         view={view}
                         key={c.id}
+                        anchor={`clip-${c.id}`}
                         text={c.text}
                         picture={c.image ? { url: pictureUrl(c.id), save: !canCopyPicture } : undefined}
                         meta={`${c.deviceId === selfId ? "You" : nameOf(c.deviceId)} · ${ago(c.at, now)}`}
@@ -546,6 +567,7 @@ const LIST: Record<View, string> = {
  */
 function ClipRow({
   view,
+  anchor,
   text,
   picture,
   meta,
@@ -556,6 +578,8 @@ function ClipRow({
   below,
 }: {
   view: View;
+  /** The row's element id, for a notification to find it by. */
+  anchor?: string;
   text: string;
   /**
    * A picture in place of words: this computer's copy (`from`, read through the host app) or a shared one (`url`).
@@ -579,6 +603,7 @@ function ClipRow({
   return (
     <li
       ref={rowRef}
+      id={anchor}
       className={
         view === "grid"
           ? "flex flex-col rounded-2xl bg-field px-3.5 py-3 transition-colors [&_.chip]:bg-panel [&_.chip:hover]:bg-hover"
