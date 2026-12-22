@@ -1,0 +1,1 @@
+{"id":"61cc137e-34c2-4526-8df7-b52a4e3c5364","title":"while camera load to open","points":["Don't start the scanning bar animation keep it hidden while camera is not loaded and open"],"shots":1,"at":1797929433757,"device":"samsung SM-S731B","android":"17","version":"0.2.27-beta.1","test":true}
