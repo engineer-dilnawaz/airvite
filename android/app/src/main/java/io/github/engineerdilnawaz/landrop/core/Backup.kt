@@ -59,10 +59,9 @@ object Backup {
     /** Documents/LANDrop, for the system's folder picker to open at. */
     val folder: android.net.Uri = android.provider.DocumentsContract.buildDocumentUri("com.android.externalstorage.documents", "primary:Documents/$name")
 
-    /** Deletes this app's backup copy in Documents/LANDrop (and any half-written one); its chat files are left to the caller. */
-    fun deleteCopy() {
-        file.delete()
-        home.listFiles { f -> f.name.startsWith(".backup-") }?.forEach { it.delete() }
+    /** Deletes this app's backup copy in Documents/LANDrop (and any half-written one) written before `before`; its chat files are left to the caller. */
+    fun deleteCopy(before: Long) {
+        (listOf(file) + home.listFiles { f -> f.name.startsWith(".backup-") }.orEmpty()).filter { it.lastModified() < before }.forEach { it.delete() }
     }
 
     /** A backup in Documents/LANDrop: seen even when it can't be opened yet. */

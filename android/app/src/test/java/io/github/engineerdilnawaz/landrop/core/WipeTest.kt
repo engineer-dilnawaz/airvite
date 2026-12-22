@@ -49,33 +49,41 @@ class WipeTest {
         for (k in kept) assertFalse(k, Wipe.isContent(k))
     }
 
-    // The chats' files go but the folder's .nomedia stays (else they'd show in the Gallery); whole content folders empty.
+    // The chats' files go but the folder's .nomedia stays (else they'd show in the Gallery), and so does anything made
+    // after the wipe: finishing a deletion cut short on a later start must never take a new chat's files.
     @Test
-    fun deletesChatFilesAndContentFolders() {
+    fun deletesOnlyFilesFromBeforeTheWipe() {
         val root = Files.createTempDirectory("wipe").toFile()
         try {
-            val chatFiles = File(root, "Files").apply { mkdirs() }
-            File(chatFiles, ".nomedia").createNewFile()
-            File(chatFiles, "msg1").writeText("x")
-            File(chatFiles, "msg2.part").writeText("x")
-            val clips = File(root, "clips").apply { mkdirs() }
-            File(clips, "c1").writeText("x")
-            val cache = File(root, "cache").apply { mkdirs() }
-            File(cache, "previews").mkdirs()
-            File(cache, "previews/m1.jpg").writeText("x")
-            val avatar = File(root, "avatar.jpg").apply { writeText("me") }
-            val avatars = File(root, "avatars").apply { mkdirs() }
-            File(avatars, "d1").writeText("them")
+            val before = System.currentTimeMillis()
+            fun old(f: File) = f.also { it.parentFile.mkdirs(); it.writeText("x"); it.setLastModified(before - 60_000) }
+            fun new(f: File) = f.also { it.parentFile.mkdirs(); it.writeText("x"); it.setLastModified(before + 60_000) }
+            val chatFiles = File(root, "Files")
+            val nomedia = old(File(chatFiles, ".nomedia"))
+            old(File(chatFiles, "msg1")); old(File(chatFiles, "msg2.part"))
+            val newChat = new(File(chatFiles, "msg3"))
+            old(File(root, "clips/c1"))
+            old(File(root, "cache/previews/m1.jpg"))
+            val newPreview = new(File(root, "cache/previews/m3.jpg"))
+            val avatar = old(File(root, "avatar.jpg"))
+            val theirs = old(File(root, "avatars/d1"))
 
-            Wipe.deleteFiles(listOf(chatFiles, File(root, "missing")), listOf(clips, cache))
+            Wipe.deleteFiles(listOf(chatFiles, File(root, "clips"), File(root, "cache"), File(root, "missing")), before)
 
-            assertEquals(listOf(".nomedia"), chatFiles.list()!!.toList())
-            assertEquals(0, clips.list()!!.size)
-            assertEquals(0, cache.list()!!.size)
+            assertEquals(setOf(".nomedia", "msg3"), chatFiles.list()!!.toSet())
+            assertTrue(nomedia.exists() && newChat.exists() && newPreview.exists())
+            assertEquals(0, File(root, "clips").list()!!.size)
+            assertFalse(File(root, "cache/previews/m1.jpg").exists())
             assertTrue(avatar.exists())
-            assertTrue(File(avatars, "d1").exists())
+            assertTrue(theirs.exists())
         } finally {
             root.deleteRecursively()
         }
+    }
+
+    // The note of when the wipe happened is bookkeeping, not content: it must survive until the files are gone.
+    @Test
+    fun keepsItsOwnBookkeeping() {
+        assertFalse(Wipe.isContent("setting.${Wipe.FILES_BEFORE}"))
     }
 }
