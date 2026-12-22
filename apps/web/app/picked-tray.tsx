@@ -135,15 +135,30 @@ function PickedViewer({ files, start, onRemove, onClose }: { files: File[]; star
   return <MediaViewer items={items} startId={String(start)} onRemove={(id) => onRemove(Number(id))} onClose={onClose} />;
 }
 
-/** A photo's own picture; for anything else, what kind of file it is. */
+/** A photo's own picture, a video's first frame; for anything else, or a video that can't be read, what kind of file it is. */
 function Thumb({ file }: { file: File }) {
   const image = file.type.startsWith("image/") && file.size <= MAX_THUMB_BYTES;
-  const url = useMemo(() => (image ? URL.createObjectURL(file) : undefined), [file, image]);
+  const video = file.type.startsWith("video/");
+  const url = useMemo(() => (image || video ? URL.createObjectURL(file) : undefined), [file, image, video]);
   useEffect(() => () => void (url && URL.revokeObjectURL(url)), [url]);
+  const [unreadable, setUnreadable] = useState(false);
 
   if (image && url) {
     // eslint-disable-next-line @next/next/no-img-element -- a local file, not optimisable by Next
     return <img src={url} alt="" decoding="async" loading="lazy" draggable={false} className="size-full object-cover" />;
+  }
+  if (video && url && !unreadable) {
+    // Only its header and one frame are read, never the whole file.
+    return (
+      <>
+        <video src={`${url}#t=0.1`} muted playsInline preload="metadata" onError={() => setUnreadable(true)} className="pointer-events-none size-full object-cover" />
+        <span className="absolute inset-0 flex items-center justify-center">
+          <span className="flex size-9 items-center justify-center rounded-full bg-black/45 pl-0.5 text-white">
+            <PlayIcon size={20} />
+          </span>
+        </span>
+      </>
+    );
   }
   const ext = (file.name.match(/\.([a-z0-9]{1,5})$/i)?.[1] ?? "File").toUpperCase();
   return (
