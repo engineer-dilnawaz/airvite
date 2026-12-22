@@ -427,7 +427,8 @@ const AVATAR_COLOURS = [
 export function colourFor(seed: string): string {
   let hash = 0;
   for (const ch of seed) hash = (hash * 31 + ch.charCodeAt(0)) | 0;
-  return AVATAR_COLOURS[Math.abs(hash) % AVATAR_COLOURS.length];
+  // The same one of twelve as the phones pick, in the shade that reads in this theme.
+  return `var(--name-${Math.abs(hash) % AVATAR_COLOURS.length})`;
 }
 
 const AVATAR_SIZES = {

@@ -42,6 +42,19 @@
   /* An @mentioned name in message text: violet whatever the accent, 5.7:1 or more on both bubbles with every one. */
   --mention: #5b3cc4;
   color-scheme: light;
+  /* People's names, as the phones' twelve, each a shade darker where it would read under 4.5:1 on a light bubble. */
+  --name-0: #d04246;
+  --name-1: #c15310;
+  --name-2: #c73c94;
+  --name-3: #8e4ec6;
+  --name-4: #6e56cf;
+  --name-5: #3e63dd;
+  --name-6: #0076d1;
+  --name-7: #007e9b;
+  --name-8: #0e8275;
+  --name-9: #218269;
+  --name-10: #378446;
+  --name-11: #8a6e62;
 }
 
 :root.dark {
@@ -70,6 +83,19 @@
   --chip-on-ink: #6ee7b7;
   /* 4.7:1 or more on both bubbles with either colour. */
   --mention: #d8ccff;
+  /* …and a shade lighter on a dark one. */
+  --name-0: #ea696d;
+  --name-1: #f76b15;
+  --name-2: #df68b3;
+  --name-3: #ad7ed5;
+  --name-4: #9785dc;
+  --name-5: #728de6;
+  --name-6: #0a94ff;
+  --name-7: #00a2c7;
+  --name-8: #12a594;
+  --name-9: #2ba484;
+  --name-10: #46a758;
+  --name-11: #a98b7f;
 }
 /* The app colour chosen in Settings, the app icon's green (the default above) or purple. */
 :root[data-accent="purple"] {
@@ -129,6 +155,19 @@
   --color-chip-on: var(--chip-on);
   --color-chip-on-ink: var(--chip-on-ink);
   --color-mention: var(--mention);
+  /* People's names (colourFor): listed here so the build keeps them. */
+  --color-name-0: var(--name-0);
+  --color-name-1: var(--name-1);
+  --color-name-2: var(--name-2);
+  --color-name-3: var(--name-3);
+  --color-name-4: var(--name-4);
+  --color-name-5: var(--name-5);
+  --color-name-6: var(--name-6);
+  --color-name-7: var(--name-7);
+  --color-name-8: var(--name-8);
+  --color-name-9: var(--name-9);
+  --color-name-10: var(--name-10);
+  --color-name-11: var(--name-11);
 }
 
 /* Flat by design: no focus outlines either. */

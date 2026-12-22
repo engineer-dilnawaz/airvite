@@ -82,16 +82,25 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
 
-/** Name colours, as the laptop's colourFor (ui.tsx): a signed 31-hash of the id picks one of twelve. */
-private val nameColours = listOf(
-    0xFFE5484D, 0xFFF76B15, 0xFFD6409F, 0xFF8E4EC6, 0xFF6E56CF, 0xFF3E63DD,
-    0xFF0090FF, 0xFF00A2C7, 0xFF12A594, 0xFF29A383, 0xFF46A758, 0xFFA18072,
+/**
+ * Name colours, as the laptop's colourFor (ui.tsx): a signed 31-hash of the id picks one of twelve, each in the shade
+ * that reads at 4.5:1 or more on its bubble: a little darker on a light one, a little lighter on a dark one.
+ */
+private val nameColoursLight = listOf(
+    0xFFD04246, 0xFFC15310, 0xFFC73C94, 0xFF8E4EC6, 0xFF6E56CF, 0xFF3E63DD,
+    0xFF0076D1, 0xFF007E9B, 0xFF0E8275, 0xFF218269, 0xFF378446, 0xFF8A6E62,
+).map(::Color)
+private val nameColoursDark = listOf(
+    0xFFEA696D, 0xFFF76B15, 0xFFDF68B3, 0xFFAD7ED5, 0xFF9785DC, 0xFF728DE6,
+    0xFF0A94FF, 0xFF00A2C7, 0xFF12A594, 0xFF2BA484, 0xFF46A758, 0xFFA98B7F,
 ).map(::Color)
 
+@Composable
 fun nameColour(id: String): Color {
     var hash = 0
     for (c in id) hash = hash * 31 + c.code
-    return nameColours[abs(hash % nameColours.size)]
+    val shades = if (colors.dark) nameColoursDark else nameColoursLight
+    return shades[abs(hash % shades.size)]
 }
 
 /** "You" for this phone's own, else the sender's name. */
