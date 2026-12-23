@@ -221,7 +221,8 @@ export function ChatFiles({
                       <span className="block truncate text-[15px]">{name}</span>
                       <span className="block truncate text-[12.5px] text-muted">
                         {formatBytes(a.size)} · {sender(m)} · {formatDay(m.createdAt)}
-                        {offline && " · offline"}
+                        {/* A streamed one that can't be read now, stopped by its sender or with them away, says so, as on the phones. */}
+                        {(offline || a.stopped || (a.streamed && m.senderId !== selfId && !here)) && " · streaming off"}
                       </span>
                     </span>
                     {a.status === "live" && (

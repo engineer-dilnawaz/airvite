@@ -3218,6 +3218,7 @@ function LanDropPage() {
             end={
               <LoungeSettings
                 hideEnded={hideEnded}
+                expired={chatMessages.filter(endedHere).length}
                 onHideEnded={(on) => {
                   setHidesEndedFiles(on);
                   setHideEnded(on);

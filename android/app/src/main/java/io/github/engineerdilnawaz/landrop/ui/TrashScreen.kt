@@ -201,7 +201,7 @@ fun TrashScreen(node: Node, chatId: String, go: Go) {
     preview?.let { (n, u, k) -> FilePreview(n, u, k, onSave = null) { preview = null } }
     pdf?.let { (name, uri) ->
         val file by androidx.compose.runtime.produceState<java.io.File?>(null, name, uri) { value = runCatching { cacheCopy(context, uri, name) }.getOrNull() }
-        PdfReader(name, file, { toaster.show("Put it back to share it") }, canShare = false) { pdf = null }
+        PdfReader(name, file, canShare = false) { pdf = null }
     }
     }
 }

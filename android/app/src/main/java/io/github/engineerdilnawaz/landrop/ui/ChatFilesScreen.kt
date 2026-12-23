@@ -241,7 +241,9 @@ fun ChatFilesScreen(node: Node, chatId: String, go: Go) {
                             Spacer(Modifier.width(12.dp))
                             Column(Modifier.weight(1f)) {
                                 Text(f.name, fontSize = 15.sp, color = colors.foreground, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text("${bytes(f.size)} · ${whoSent(m.senderId, m.senderName)} · ${chatDay(m.createdAt)}", fontSize = 12.5.sp, color = colors.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                // A streamed one that can't be read now, stopped by its sender or with them away, says so.
+                                val off = f.unshared || (f.streamed && f.stream == null && m.senderId != "self")
+                                Text("${bytes(f.size)} · ${whoSent(m.senderId, m.senderName)} · ${chatDay(m.createdAt)}${if (off) " · streaming off" else ""}", fontSize = 12.5.sp, color = colors.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                         }
                     }
@@ -267,8 +269,10 @@ fun ChatFilesScreen(node: Node, chatId: String, go: Go) {
                     if (lounge) {
                         GroupLabel("Settings for this Lounge", Modifier.padding(top = 8.dp))
                         Column(Modifier.padding(horizontal = 16.dp).fillMaxWidth().clip(Squircle(24.dp)).background(colors.bar)) {
+                            // How many it is, so it's clear what the switch does here.
+                            val expired = stored.count(::expiredElsewhere)
                             SwitchRow(
-                                "Hide expired files", "Files no longer shared, and never downloaded here, leave the Lounge on this phone. Everyone else still sees them.", hideExpired,
+                                "Hide expired files", expiredHint(expired, hideExpired, "phone"), hideExpired,
                             ) { on -> node.save { setSwitch("lounge_hide_expired", on) } }
                         }
                     }
@@ -282,7 +286,7 @@ fun ChatFilesScreen(node: Node, chatId: String, go: Go) {
         }
         pdf?.let { (file, uri) ->
             val doc by produceState<java.io.File?>(null, uri) { value = runCatching { cacheCopy(context, uri, file) }.getOrNull() }
-            PdfReader(file, doc, soon) { pdf = null }
+            PdfReader(file, doc) { pdf = null }
         }
     }
 
@@ -354,3 +358,12 @@ private fun Empty(icon: ImageVector, text: String) {
     }
 }
 
+/** What Hide expired files does, with how many of the Lounge's files it is: as the laptops say it. */
+internal fun expiredHint(expired: Int, hiding: Boolean, device: String): String {
+    val files = if (expired == 1) "1 expired file" else "$expired expired files"
+    return when {
+        expired == 0 -> "Files no longer shared, and never downloaded here, leave the Lounge on this $device. Everyone else still sees them."
+        hiding -> "$files hidden on this $device. Everyone else still sees them."
+        else -> "$files would leave the Lounge on this $device. Everyone else still sees them."
+    }
+}

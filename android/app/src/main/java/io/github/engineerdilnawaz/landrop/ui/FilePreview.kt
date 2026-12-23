@@ -550,7 +550,7 @@ private fun ZipView(name: String, uri: String, items: List<ZipItem>, onSave: (()
     }
     open?.let { SnippetViewer(it) { open = null } }
     table?.let { (n, t) -> TableView(n, t, null) { table = null } }
-    pdf?.let { (n, f) -> PdfReader(n, f, { toaster.show(it) }, canShare = false) { pdf = null } }
+    pdf?.let { (n, f) -> PdfReader(n, f, canShare = false) { pdf = null } }
     picture?.let { MediaViewer(listOf(it), 0, canSave = false, canCopy = false) { picture = null } }
     sound?.let { (m, a) -> AudioScreen(m, a) { sound = null } }
 }

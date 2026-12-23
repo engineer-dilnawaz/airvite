@@ -195,7 +195,7 @@ private fun lines(newestFirst: List<Message>, allLoaded: Boolean, events: List<i
 private const val JOINED_SHOWN_MS = 4_000L
 
 /** A Lounge file no longer shared and never fetched here: what Hide expired files leaves out. */
-private fun expiredElsewhere(m: Message) = m.attachment?.let { it.holder != null && it.ended && !it.ready } == true
+internal fun expiredElsewhere(m: Message) = m.attachment?.let { it.holder != null && it.ended && !it.ready } == true
 
 /** What a confirm sheet is asking. */
 private enum class Ask { Clear, Unpair, Remove, DeleteGroup }
@@ -1633,7 +1633,7 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
     pdf?.let { name ->
         val context = androidx.compose.ui.platform.LocalContext.current
         val file by produceState<java.io.File?>(null, name, pdfUri) { value = pdfUri?.let { runCatching { cacheCopy(context, it, name) }.getOrNull() } }
-        PdfReader(name, file, soon, canShare = !previewingPicked) { pdf = null }
+        PdfReader(name, file, canShare = !previewingPicked) { pdf = null }
     }
     streamed?.let { (m, a) ->
         val from = whoSent(m.senderId, m.senderName)
