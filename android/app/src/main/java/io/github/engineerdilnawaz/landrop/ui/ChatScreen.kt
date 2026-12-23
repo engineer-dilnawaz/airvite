@@ -240,6 +240,8 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
     // appears already at its newest message instead of scrolling there. A bigger page keeps the one before on screen.
     var limit by rememberSaveable(chatId) { mutableIntStateOf(PAGE) }
     var page by remember(chatId) { mutableStateOf<List<Message>?>(null) }
+    /** Whether there are older messages than the page holds. */
+    var older by remember(chatId) { mutableStateOf(false) }
     // The Lounge's Hide expired files (its info's setting), read with the page so nothing shows and then goes.
     var hideExpired by remember(chatId) { mutableStateOf(false) }
     val version by node.store.changes.collectAsStateWithLifecycle()
@@ -295,13 +297,14 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
                         asked += PAGE
                         got = node.store.newestMessages(chatId, asked, network)
                     }
-                    if (got.size == asked) got.drop(1) else got
+                    older = got.size == asked
+                    if (older) got.drop(1) else got
                 }
             }
         }
     }
     val stored = remember(page, hideExpired) { page.orEmpty().let { p -> if (hideExpired) p.filterNot(::expiredElsewhere) else p } }
-    val allLoaded = page != null && page.orEmpty().size < limit
+    val allLoaded = page != null && !older
     val theyRead = query(node, 0L, chatId) { if (inGroup) node.paired.groupReadUpTo(chatId) else node.store.readUpTo(chatId, deviceId) }
     val pinnedChats = query(node, emptyList()) { node.store.list("pinned_chats") }
     val pinnedIds = query(node, emptyList(), chatId) { node.store.list("pinned_messages:$chatId") }
@@ -619,8 +622,10 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
     }
 
     val newestFirst = remember(messages) { messages.asReversed() }
-    val events = query(node, emptyList(), chatId) { if (many) emptyList() else node.store.chatEvents(deviceId) }
-    val rows = remember(newestFirst, allLoaded, events) { lines(newestFirst, allLoaded, events) }
+    val events = query(node, null as List<io.github.engineerdilnawaz.landrop.core.ChatEvent>?, chatId) { if (many) emptyList() else node.store.chatEvents(deviceId) }
+    // Drawn once the messages and the chat's events are both read: with the messages alone it was shorter, so it sat at
+    // the top, then jumped to the bottom a moment later when the card and the "Paired with" line came.
+    val rows = remember(newestFirst, allLoaded, events, page) { if (events == null || page == null) emptyList() else lines(newestFirst, allLoaded, events) }
     val byId = remember(messages) { messages.associateBy { it.id } }
     // In the Lounge, others' messages on screen with the app in front are said to be seen (gathered, once each): their
     // sender sees who in Message info. Albums count for every photo in them.
