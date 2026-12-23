@@ -1,1 +1,19 @@
-{"id":"fde54a1c-a4fc-4b38-9b19-58041bf2cdc1","title":"Paired with system chip","points":["icon and text alignment issue"],"shots":1,"at":1797876968335,"device":"samsung SM-S731B","android":"17","version":"0.2.27-beta.1","test":true}
+{
+  "id": "fde54a1c-a4fc-4b38-9b19-58041bf2cdc1",
+  "title": "Paired with system chip",
+  "points": [
+    "icon and text alignment issue"
+  ],
+  "shots": 1,
+  "at": 1797876968335,
+  "device": "samsung SM-S731B",
+  "android": "17",
+  "version": "0.2.27-beta.1",
+  "test": true,
+  "status": "fixed",
+  "fixedIn": "next release",
+  "commits": [
+    "58008a6"
+  ],
+  "fixNote": "A Paired with note too long for one line wraps beside its icon, which stays by the first line, and its time stays whole."
+}

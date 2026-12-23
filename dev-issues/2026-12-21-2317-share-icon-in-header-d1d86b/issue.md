@@ -1,6 +1,6 @@
 # share icon in header
 
-**Status:** to discuss  
+**Status:** fixed (next release)  
 21 Dec 2026, 11:17 PM · AirVite Test 0.2.27-beta.1 · samsung SM-S731B · Android 17
 
 - what is it about and why it says coming soon

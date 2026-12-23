@@ -1,1 +1,20 @@
-{"id":"72594299-d2bd-4156-a0e2-156b43ee77d4","title":"it should have validation","points":["only valid link should be typed"],"shots":1,"at":1797878926034,"device":"Mac Mac16,8","android":"macOS 27.2.1 (Apple silicon)","version":"0.2.27-beta.1","video":0,"name":"Dilnawaz’s MacBook Pro"}
+{
+  "id": "72594299-d2bd-4156-a0e2-156b43ee77d4",
+  "title": "it should have validation",
+  "points": [
+    "only valid link should be typed"
+  ],
+  "shots": 1,
+  "at": 1797878926034,
+  "device": "Mac Mac16,8",
+  "android": "macOS 27.2.1 (Apple silicon)",
+  "version": "0.2.27-beta.1",
+  "video": 0,
+  "name": "Dilnawaz\u2019s MacBook Pro",
+  "status": "fixed",
+  "fixedIn": "next release",
+  "commits": [
+    "7bc4d34"
+  ],
+  "fixNote": "The laptop's address field takes only digits, dots and the port's colon; a pasted full link keeps just its address."
+}

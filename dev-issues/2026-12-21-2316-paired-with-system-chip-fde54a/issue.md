@@ -1,6 +1,6 @@
 # Paired with system chip
 
-**Status:** to discuss  
+**Status:** fixed (next release)  
 21 Dec 2026, 11:16 PM · AirVite Test 0.2.27-beta.1 · samsung SM-S731B · Android 17
 
 - icon and text alignment issue

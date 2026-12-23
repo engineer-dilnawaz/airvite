@@ -1,6 +1,6 @@
 # in hide expired files
 
-**Status:** to discuss  
+**Status:** fixed (next release)  
 Dec 21, 2026, 11:40 PM · AirVite 0.2.27-beta.1 · Dilnawaz’s MacBook Pro · Mac Mac16,8 · macOS 27.2.1 (Apple silicon)
 
 - in sub title show the counts of the files which are expired and which would be hidden

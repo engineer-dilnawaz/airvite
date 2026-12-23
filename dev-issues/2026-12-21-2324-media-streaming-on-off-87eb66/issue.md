@@ -1,6 +1,6 @@
 # Media streaming on & off
 
-**Status:** to discuss  
+**Status:** fixed (next release)  
 Dec 21, 2026, 11:24 PM · AirVite 0.2.27-beta.1 · Dilnawaz’s MacBook Pro · Mac Mac16,8 · macOS 27.2.1 (Apple silicon)
 
 - The receiver should get notified about something goes streamed off or on

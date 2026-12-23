@@ -1,1 +1,21 @@
-{"id":"e889f894-6b32-4a67-a815-da7868e49ff5","title":"in pdf bubble","points":["we have save copy and bubble right side save icon both have same action then why to show in two places"],"shots":1,"at":1797878289666,"device":"Mac Mac16,8","android":"macOS 27.2.1 (Apple silicon)","version":"0.2.27-beta.1","video":0,"name":"Dilnawaz’s MacBook Pro"}
+{
+  "id": "e889f894-6b32-4a67-a815-da7868e49ff5",
+  "title": "in pdf bubble",
+  "points": [
+    "we have save copy and bubble right side save icon both have same action then why to show in two places"
+  ],
+  "shots": 1,
+  "at": 1797878289666,
+  "device": "Mac Mac16,8",
+  "android": "macOS 27.2.1 (Apple silicon)",
+  "version": "0.2.27-beta.1",
+  "video": 0,
+  "name": "Dilnawaz\u2019s MacBook Pro",
+  "status": "fixed",
+  "fixedIn": "next release",
+  "commits": [
+    "58008a6",
+    "56f3a65"
+  ],
+  "fixNote": "A streamed file keeps only Save copy on its card; the second save button beside it is gone, on both apps."
+}

@@ -1,1 +1,19 @@
-{"id":"d1d86b86-e0a5-4846-91de-461913ed6f94","title":"share icon in header","points":["what is it about and why it says coming soon"],"shots":1,"at":1797877068325,"device":"samsung SM-S731B","android":"17","version":"0.2.27-beta.1","test":true}
+{
+  "id": "d1d86b86-e0a5-4846-91de-461913ed6f94",
+  "title": "share icon in header",
+  "points": [
+    "what is it about and why it says coming soon"
+  ],
+  "shots": 1,
+  "at": 1797877068325,
+  "device": "samsung SM-S731B",
+  "android": "17",
+  "version": "0.2.27-beta.1",
+  "test": true,
+  "status": "fixed",
+  "fixedIn": "next release",
+  "commits": [
+    "b1ce1a3"
+  ],
+  "fixNote": "Share in the PDF viewer opens Android's share sheet with the PDF under its own name."
+}

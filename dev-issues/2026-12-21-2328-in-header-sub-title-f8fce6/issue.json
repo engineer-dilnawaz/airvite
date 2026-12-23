@@ -1,1 +1,19 @@
-{"id":"f8fce64f-9b23-4613-950a-4bc55124f54e","title":"in header sub title","points":["we have folder>folder this should be click able like clicking on any directory user should be taken to that instead of keep hitting back button"],"shots":1,"at":1797877739642,"device":"samsung SM-S731B","android":"17","version":"0.2.27-beta.1","test":true}
+{
+  "id": "f8fce64f-9b23-4613-950a-4bc55124f54e",
+  "title": "in header sub title",
+  "points": [
+    "we have folder>folder this should be click able like clicking on any directory user should be taken to that instead of keep hitting back button"
+  ],
+  "shots": 1,
+  "at": 1797877739642,
+  "device": "samsung SM-S731B",
+  "android": "17",
+  "version": "0.2.27-beta.1",
+  "test": true,
+  "status": "fixed",
+  "fixedIn": "next release",
+  "commits": [
+    "15e3da4"
+  ],
+  "fixNote": "Each folder in the path under the title can be tapped to jump back there, in zips and folders, on both apps."
+}

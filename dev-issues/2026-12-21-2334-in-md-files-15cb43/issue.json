@@ -1,1 +1,19 @@
-{"id":"15cb4327-c9b3-4ade-a846-761b8c79beb8","title":"in MD files","points":["the links should be click able like taking us to respective section in both android and laptop both miss this feature"],"shots":1,"at":1797878098318,"device":"samsung SM-S731B","android":"17","version":"0.2.27-beta.1","test":true}
+{
+  "id": "15cb4327-c9b3-4ade-a846-761b8c79beb8",
+  "title": "in MD files",
+  "points": [
+    "the links should be click able like taking us to respective section in both android and laptop both miss this feature"
+  ],
+  "shots": 1,
+  "at": 1797878098318,
+  "device": "samsung SM-S731B",
+  "android": "17",
+  "version": "0.2.27-beta.1",
+  "test": true,
+  "status": "fixed",
+  "fixedIn": "next release",
+  "commits": [
+    "20cd2b8"
+  ],
+  "fixNote": "Links in Markdown files work: #heading links scroll to the heading, web links open in the browser, on both apps."
+}

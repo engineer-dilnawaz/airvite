@@ -1,1 +1,19 @@
-{"id":"7f348665-2340-495f-ab6a-096246ae6804","title":"app logo","points":["whenever I change it the floating icon shows itself idk why but this should have the mature and good ux whenever user asks for it only then show"],"shots":1,"at":1797875492042,"device":"samsung SM-S731B","android":"17","version":"0.2.27-beta.1","test":true}
+{
+  "id": "7f348665-2340-495f-ab6a-096246ae6804",
+  "title": "app logo",
+  "points": [
+    "whenever I change it the floating icon shows itself idk why but this should have the mature and good ux whenever user asks for it only then show"
+  ],
+  "shots": 1,
+  "at": 1797875492042,
+  "device": "samsung SM-S731B",
+  "android": "17",
+  "version": "0.2.27-beta.1",
+  "test": true,
+  "status": "fixed",
+  "fixedIn": "next release",
+  "commits": [
+    "0aa552f"
+  ],
+  "fixNote": "Changing the icon only refreshes the floating bubble if it's up; one you dragged away stays away until turned on in Settings."
+}
