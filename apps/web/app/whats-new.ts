@@ -36,14 +36,19 @@ export const RELEASES: { version: string; required?: boolean; features: Feature[
       {
         title: "Stream big files between phones",
         on: "android",
-        description: "Send a copy, or stream from your phone: a streamed video plays at once on the other phone, read from yours, and you can stop sharing it any time. Settings → Chats sets how big a file is copied before it streams.",
+        description: "Send a copy, or stream from your phone: a streamed video plays at once on the other phone, read from yours, and you can stop sharing it any time. Settings → Chats sets whether files go as a copy or a stream.",
         tryIt: "Pick a video in a chat with a paired phone and swipe the pill to Stream.",
       },
       {
         title: "Stream between laptops and phones",
         on: "laptop",
-        description: "Videos and photos a paired phone streams play on your laptop at once, read from the phone, with Save copy to keep them. Send your own as Copy or Stream: streamed, they stay on this laptop and you can stop sharing them any time. Settings → Chats sets how big a file is copied before it streams.",
+        description: "Videos and photos a paired phone streams play on your laptop at once, read from the phone, with Save copy to keep them. Send your own as Copy or Stream: streamed, they stay on this laptop and you can stop sharing them any time. Settings → Chats sets whether files go as a copy or a stream.",
         tryIt: "Pick a video in a chat with a paired phone and choose Stream above the message box.",
+      },
+      {
+        title: "Hundreds of files at once",
+        description: "Send hundreds of photos and files in one go: they go a few at a time, so nothing freezes, and files sent together show as one grid, pictures or not. On phones, what you send, save or download shows how far it's got in a notification.",
+        tryIt: "Pick a hundred photos and PDFs together and send them.",
       },
       {
         title: "Delete for me, and get it back",
