@@ -9,6 +9,6 @@
   "device": "samsung SM-S731B",
   "android": "17",
   "version": "0.2.24",
-  "status": "planned",
-  "fixNote": "Planned as guest mode: guests are temporary, use and leave, and disappear when the session ends; designed, not built yet."
+  "status": "closed",
+  "fixNote": "Moved to the roadmap as guest mode: guests are temporary, use and leave, and disappear when the session ends. Tracked there, not here."
 }
