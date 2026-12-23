@@ -1119,6 +1119,8 @@ internal fun AlbumTile(item: MediaItem, picked: Set<String>?, modifier: Modifier
         if (!shown) Box(Modifier.matchParentSize().background(colors.field)) { PictureLoading() }
         else if (preview != null) androidx.compose.foundation.Image(preview, null, Modifier.matchParentSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
         else Picture(item.seed, 1f, shape = RectangleShape, tallest = 1f, uri = item.uri)
+        // A GIF or sticker plays over its still once it's read.
+        if (shown && item.gif) item.uri?.let { src -> rememberAnimated(src)?.let { Animated(it, Modifier.matchParentSize()) } }
         // A video shows its play mark, not its length.
         if (item.video != null) Box(Modifier.align(Alignment.Center).size(40.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.45f)), contentAlignment = Alignment.Center) {
             PlayMark(playing = false, Color.White, 16.dp)

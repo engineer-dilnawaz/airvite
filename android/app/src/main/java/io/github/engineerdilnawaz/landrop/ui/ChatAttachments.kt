@@ -385,6 +385,8 @@ private fun AlbumTile(t: Tile, modifier: Modifier, quiet: Boolean = false, count
         // Its picture still being read from its sender: the light sweeping across its place, as the album's page has.
         else if (t.uri == null && (preview != null || t.stream != null || t.preview != null)) Box(Modifier.matchParentSize().background(colors.field)) { PictureLoading() }
         else Picture(t.seed, null, Modifier.matchParentSize(), shape = TileShape, uri = t.uri)
+        // A GIF or sticker plays over its still once it's read, as a lone one does in its bubble.
+        if (t.moving != null && !t.stopped) (t.uri ?: t.stream)?.let { src -> rememberAnimated(src)?.let { Animated(it, Modifier.matchParentSize()) } }
         t.seconds?.takeUnless { quiet }?.let {
             Box(Modifier.align(Alignment.Center).size(40.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.45f)), contentAlignment = Alignment.Center) {
                 PlayMark(playing = false, Color.White, 16.dp)
