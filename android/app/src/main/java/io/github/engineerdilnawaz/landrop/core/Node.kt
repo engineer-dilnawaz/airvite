@@ -215,7 +215,10 @@ class Node(private val context: Context, private val notify: Notifier) {
         onMessage = notify::loungeMessage,
         moved = paired::moved,
         onRevoked = ::forgetStreamed,
+        onTransfer = { ids, title -> transfers.follow(ids, title) },
     )
+    /** Files moving because of a tap, in a notification with a progress bar (Android's transfer jobs from 14). */
+    val transfers = Transfers(context, scope, paired.progress)
 
     /** Clears this phone's copy of the Wi-Fi Lounge, on every Wi-Fi, with what was streamed or previewed of its files. */
     suspend fun clearLounge() {
@@ -231,6 +234,8 @@ class Node(private val context: Context, private val notify: Notifier) {
         scope.launch(Dispatchers.IO) {
             StreamCache.forget(messageId)
             previews.forget(messageId)
+            // A copy being saved of it, part-way: it won't be shared again to finish.
+            java.io.File(store.filesDir, "$messageId.part").delete()
         }
     }
 
@@ -244,6 +249,7 @@ class Node(private val context: Context, private val notify: Notifier) {
         scope.launch(Dispatchers.IO) { store.changes.debounce(3_000).collect { if (store.setting("restore_offer") != "pending") Backup.write(context, store) } }
         // This phone's own Lounge files are offered once they're copied in.
         paired.onLoungeFile = { lounge.offer(it) }
+        paired.onTransfer = transfers::follow
         // Auto-clean: the Lounge keeps only as many days as it's set to, and chats' files too, checked now and every hour.
         scope.launch {
             while (true) {
@@ -283,6 +289,7 @@ class Node(private val context: Context, private val notify: Notifier) {
     fun start() {
         if (started || (store.setting("restore_offer") == "pending" && Backup.exists())) return
         started = true
+        TransferLocks(context).follow(scope, paired.progress)
         scope.launch(Dispatchers.IO) { avatars.load() }
         scope.launch {
             paired.loadAsks()

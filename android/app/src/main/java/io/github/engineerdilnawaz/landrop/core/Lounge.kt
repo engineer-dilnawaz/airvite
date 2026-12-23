@@ -195,6 +195,8 @@ class Lounge(
     private val moved: (String, Float?) -> Unit,
     /** A file kept on another LANDrop was stopped by its sender: what's been read of it, and its preview, go. */
     private val onRevoked: (String) -> Unit = {},
+    /** A file asked for with a tap started coming, under a title for its notification (see Transfers). */
+    private val onTransfer: (Collection<String>, String) -> Unit = { _, _ -> },
 ) {
     /**
      * Says `text` in the Lounge of `network` (the Wi-Fi this phone is on when not given): it's kept here, then handed to
@@ -459,6 +461,7 @@ class Lounge(
         val m = store.message(messageId)?.takeIf { it.chatId == LOUNGE_CHAT_ID } ?: return@launch
         val a = m.attachment?.takeIf { it.status == "remote" && it.holder != null && !it.ended } ?: return@launch
         if (!a.wanted) store.setAttachment(m.id, a.copy(wanted = true))
+        onTransfer(listOf(m.id), "Downloading")
         peers().firstOrNull { it.id == a.holder }?.let { pull(m.id, it.url) }
     }
 

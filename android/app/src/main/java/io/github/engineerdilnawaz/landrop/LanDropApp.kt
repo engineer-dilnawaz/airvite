@@ -35,6 +35,7 @@ class LanDropApp : Application(), Notifier {
         manager.createNotificationChannel(NotificationChannel(GROUPS, "Groups", NotificationManager.IMPORTANCE_DEFAULT))
         manager.createNotificationChannel(NotificationChannel(NETWORK, "Network", NotificationManager.IMPORTANCE_DEFAULT))
         manager.createNotificationChannel(NotificationChannel(UPDATES, "Updates", NotificationManager.IMPORTANCE_LOW))
+        manager.createNotificationChannel(NotificationChannel(TRANSFERS, "Files moving", NotificationManager.IMPORTANCE_LOW).apply { setShowBadge(false) })
         forgetWebApp(manager)
         // Chats restored from Documents/LANDrop wait to be swapped in here, before the database opens.
         io.github.engineerdilnawaz.landrop.core.Backup.swapInRestored(this)
@@ -292,5 +293,6 @@ class LanDropApp : Application(), Notifier {
         const val GROUPS = "groups"
         const val NETWORK = "network"
         const val UPDATES = "updates"
+        const val TRANSFERS = "transfers"
     }
 }

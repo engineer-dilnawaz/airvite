@@ -71,13 +71,26 @@ fun previewOf(name: String): Preview? = when (val ext = name.substringAfterLast(
 }
 
 fun openFile(context: Context, uri: String): InputStream? =
-    // A file streamed to this phone is read from its sender, through this phone's own stream proxy.
-    if (uri.startsWith("http")) java.net.URL(uri).openStream() else context.contentResolver.openInputStream(Uri.parse(uri))
+    // A file streamed to this phone is read from its sender, through this phone's own stream proxy: given up on if it
+    // stalls longer than the proxy waits on the sender, rather than waited on for ever.
+    if (uri.startsWith("http")) (java.net.URL(uri).openConnection() as java.net.HttpURLConnection).run {
+        connectTimeout = 8_000
+        readTimeout = 45_000
+        inputStream
+    } else context.contentResolver.openInputStream(Uri.parse(uri))
 
 /** A copy in the cache, for readers that need a real file (PDF, ZIP). */
 suspend fun cacheCopy(context: Context, uri: String, name: String): File = withContext(Dispatchers.IO) {
     File(context.cacheDir, "open-${uri.hashCode()}-$name").also { f ->
-        if (!f.exists()) openFile(context, uri)!!.use { input -> f.outputStream().use { input.copyTo(it) } }
+        if (f.exists()) return@also
+        // Written aside and moved in whole, so one cut short (its sender left, the app closed) isn't kept as the file.
+        val part = File(f.path + ".part")
+        try {
+            openFile(context, uri)!!.use { input -> part.outputStream().use { input.copyTo(it) } }
+            if (!part.renameTo(f)) throw java.io.IOException("Couldn't keep it")
+        } finally {
+            part.delete()
+        }
     }
 }
 

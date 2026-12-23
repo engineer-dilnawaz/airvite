@@ -32,6 +32,10 @@
     <!-- Messages and pairing requests while LANDrop is closed. -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <!-- Keeps the processor and Wi-Fi awake only while a file is moving (TransferLocks). -->
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- Files sent, saved or downloaded with a tap run as Android's user-initiated transfer jobs (Transfers). -->
+    <uses-permission android:name="android.permission.RUN_USER_INITIATED_JOBS" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_REMOTE_MESSAGING" />
     <!-- Fingerprint or screen lock before the backup's recovery key is shown again or the lock turned off. -->
     <uses-permission android:name="android.permission.USE_BIOMETRIC" />
@@ -138,6 +142,10 @@
             android:name=".LanDropService"
             android:exported="false"
             android:foregroundServiceType="remoteMessaging" />
+        <service
+            android:name=".core.TransferJob"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.files"

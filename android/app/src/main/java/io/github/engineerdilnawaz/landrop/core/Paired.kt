@@ -12,6 +12,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 
@@ -53,6 +54,8 @@ class Paired(
     private val onHint: (id: String, url: String) -> Unit = { _, _ -> },
     /** One of this phone's own Wi-Fi Lounge files is all here: offer it. Set once the Lounge exists. */
     var onLoungeFile: (String) -> Unit = {},
+    /** Files of these messages started moving with a tap, under a title for their notification (see Transfers). */
+    var onTransfer: (Collection<String>, String) -> Unit = { _, _ -> },
     /** A paired laptop's guest said something to this phone, through that laptop. */
     private val onRelayMessage: (Message) -> Unit = {},
     /** A member said something in a group. */
@@ -432,8 +435,8 @@ class Paired(
     fun moved(id: String, fraction: Float?) = _progress.update { if (fraction == null) it - id else it + (id to fraction) }
 
     /** Calls `on` with each 1% step of `total` bytes, so screens redraw a hundred times at most. */
-    private class Meter(private val total: Long, private val on: (Float) -> Unit) {
-        private var done = 0L
+    private class Meter(private val total: Long, start: Long = 0L, private val on: (Float) -> Unit) {
+        private var done = start
         private var shown = -1
         fun add(n: Int) {
             done += n
@@ -458,6 +461,7 @@ class Paired(
         // A reply (a voice note, say) quotes the message on the first file, as words do.
         val original = replyToId?.let(store::message)?.takeIf { it.chatId == chatId }
         val replyTo = original?.let { ReplyTo(it.id, it.senderId, it.senderName, (it.text ?: "📄 Attachment").take(120)) }
+        val copied = mutableListOf<String>()
         val copies = picks.mapIndexed { i, p ->
             // A picked file's permission ends with the app, so it's kept until the copy is made: a retry after a restart still reads it.
             runCatching { context.contentResolver.takePersistableUriPermission(android.net.Uri.parse(p.uri), android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) }
@@ -466,8 +470,10 @@ class Paired(
             val attachment = Attachment(shortName(p.name), p.size, p.mimeType.take(255), null, if (streamed) "live" else "uploading", p.uri, p.ratio, p.seconds, expiresAt = expiresAt.takeIf { chatId == LOUNGE_CHAT_ID })
             val message = Message(UUID.randomUUID().toString(), chatId, "self", selfName(), now + i, null, replyTo.takeIf { i == 0 }, delivered = false, attachment = attachment)
             store.addMessage(message)
-            if (streamed) streamOut(message) else copyIn(message)
+            if (streamed) streamOut(message) else copyIn(message)?.also { copied += message.id }
         }
+        // Your own chat keeps its copy here: nothing goes anywhere.
+        if (chatId != MINE_CHAT_ID) onTransfer(copied, if (copied.size == 1) "Sending a file" else "Sending ${copied.size} files")
         // The words go once the files have, so the other side hears them in the order they're drawn.
         copies.forEach { it?.join() }
         if (caption.isNotBlank()) sendText(chatId, caption.trim(), at = now + picks.size).join()
@@ -594,6 +600,8 @@ class Paired(
     }
 
     private val fetching = mutableSetOf<String>()
+    /** Files fetch a few at a time: hundreds at once share the Wi-Fi no faster and hold every IO thread. */
+    private val fetchSlots = kotlinx.coroutines.sync.Semaphore(FILES_AT_ONCE)
 
     /** Fetches a file a paired device sent, keeping it only if it matches the checksum it gave; tried again whenever it's here. */
     private fun fetchFile(device: PairedDevice, message: Message) {
@@ -604,11 +612,12 @@ class Paired(
         if (!store.allowedBySize(message)) return
         fetching.add(message.id)
         val path = Routes.peerFile(message.id)
-        val headers = signed(device, "GET", path, "")
         val key = keyFor(device)
         scope.launch(kotlinx.coroutines.Dispatchers.IO) {
             val part = java.io.File(store.filesDir, "${message.id}.part")
-            val sha256 = runCatching {
+            val sha256 = fetchSlots.withPermit { runCatching {
+                // Signed once its turn comes, so the time it carries is still now.
+                val headers = kotlinx.coroutines.withContext(loop) { signed(device, "GET", path, "") }
                 Net.getStream(url, path, headers) { input ->
                     val digest = java.security.MessageDigest.getInstance("SHA-256")
                     val meter = Meter(a.size) { moved(message.id, it) }
@@ -617,7 +626,7 @@ class Paired(
                     }
                     PairCrypto.hex(digest.digest())
                 }
-            }.getOrNull()
+            }.getOrNull() }
             moved(message.id, null)
             val kept = sha256 == a.sha256 && part.renameTo(store.file(message.id))
             if (!kept) part.delete()
@@ -701,12 +710,27 @@ class Paired(
         // Still readable where it was picked; opened again for the answer, so nothing stays open if that never comes.
         read()?.close() ?: throw PeerError(410, "No longer shared")
         return ServedFile(PairCrypto.sealedPiecesSize(a.size, from, to)) { out ->
-            (read() ?: throw java.io.IOException("No longer shared")).buffered().use {
-                var skip = from * PairCrypto.STREAM_PIECE
-                while (skip > 0) { val n = it.skip(skip); if (n <= 0) throw java.io.IOException("Shorter than it was"); skip -= n }
+            (openAt(uri, from * PairCrypto.STREAM_PIECE) ?: throw java.io.IOException("No longer shared")).buffered().use {
                 PairCrypto.sealPieces(keyFor(device), streamLabel(id), a.size, from, to, it, out)
             }
         }
+    }
+
+    /** A picked file read from `at` on: straight there where it can be (a file), else past all before it (a pipe). */
+    private fun openAt(uri: android.net.Uri, at: Long): java.io.InputStream? {
+        runCatching { context.contentResolver.openFileDescriptor(uri, "r") }.getOrNull()?.let { fd ->
+            val input = android.os.ParcelFileDescriptor.AutoCloseInputStream(fd)
+            if (runCatching { input.channel.position(at) }.isSuccess) return input
+            input.close()
+        }
+        val input = runCatching { context.contentResolver.openInputStream(uri) }.getOrNull() ?: return null
+        var skip = at
+        while (skip > 0) {
+            val n = input.skip(skip)
+            if (n <= 0) { input.close(); throw java.io.IOException("Shorter than it was") }
+            skip -= n
+        }
+        return input
     }
 
     class ServedFile(val length: Long, val write: (java.io.OutputStream) -> Unit)
@@ -767,13 +791,19 @@ class Paired(
     fun keepStreamed(messageId: String) = scope.launch {
         val a = store.message(messageId)?.attachment?.takeIf { it.live } ?: return@launch
         if (!keeping.add(messageId)) return@launch
+        onTransfer(listOf(messageId), "Saving a copy")
         val part = java.io.File(store.filesDir, "$messageId.part")
+        // null: cut short, and what came stays for the next try; false: not the file it said, so none of it stays.
         val kept = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
             runCatching {
-                val meter = Meter(a.size) { moved(messageId, it) }
+                // Carries on after the whole pieces an earlier try saved (each was checked as it was opened).
+                val piece = PairCrypto.STREAM_PIECE.toLong()
+                val done = if (part.length() <= a.size) part.length() / piece else 0L
+                java.io.RandomAccessFile(part, "rw").use { it.setLength(done * piece) }
+                val meter = Meter(a.size, done * piece) { moved(messageId, it) }
                 val count = PairCrypto.pieceCount(a.size)
-                part.outputStream().buffered().use { out ->
-                    var from = 0L
+                java.io.FileOutputStream(part, true).buffered().use { out ->
+                    var from = done
                     while (from < count) {
                         val to = minOf(count - 1, from + STREAM_BATCH - 1)
                         streamPieces(messageId, from, to) { _, bytes -> out.write(bytes); meter.add(bytes.size) }
@@ -781,11 +811,12 @@ class Paired(
                     }
                 }
                 part.length() == a.size && part.renameTo(store.file(messageId))
-            }.getOrDefault(false)
+            }.getOrNull()
         }
         moved(messageId, null)
         keeping.remove(messageId)
-        if (!kept) { part.delete(); return@launch }
+        if (kept == false) part.delete()
+        if (kept != true) return@launch
         // Deleted meanwhile: not kept.
         if (store.message(messageId)?.deleted != false) return@launch run { store.file(messageId).delete(); Unit }
         val measured = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { measure(context, android.net.Uri.fromFile(store.file(messageId)), a.mimeType) }
@@ -1481,6 +1512,9 @@ const val SEND_WAY_SWITCH_SETTING = "send_way_switch"
 
 /** How many pieces are asked for at once while streaming: 2 MB. */
 const val STREAM_BATCH = 32L
+
+/** Files fetched from paired devices at once. */
+const val FILES_AT_ONCE = 3
 /** A streamed photo bigger than this isn't read whole just to make its preview. */
 const val MAX_PREVIEWED_PHOTO_BYTES = 40L * 1024 * 1024
 
