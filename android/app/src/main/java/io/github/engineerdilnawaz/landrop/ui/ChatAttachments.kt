@@ -256,7 +256,7 @@ internal fun Picture(
 
 /** While a picture loads: a gentle light sweeping across the field colour, with a small picture icon in the middle. */
 @Composable
-private fun androidx.compose.foundation.layout.BoxScope.PictureLoading() {
+internal fun androidx.compose.foundation.layout.BoxScope.PictureLoading() {
     val sweep by androidx.compose.animation.core.rememberInfiniteTransition(label = "loading")
         .animateFloat(-1f, 2f, androidx.compose.animation.core.infiniteRepeatable(tween(1400, easing = LinearEasing)), label = "sweep")
     val glow = if (colors.dark) Color.White.copy(alpha = 0.06f) else Color.White.copy(alpha = 0.5f)
@@ -365,9 +365,9 @@ private fun AlbumTile(t: Tile, modifier: Modifier, quiet: Boolean = false, count
         // Not here: its sender's preview, or a streamed photo that came without one, read from them.
         val sharp = if (t.uri == null) t.preview?.let { rememberThumbnail(it) } else null
         val preview = if (t.uri == null) sharp ?: rememberPreview(t.thumb) ?: t.stream?.takeIf { t.seconds == null }?.let { rememberThumbnail(it, 720) } else null
-        if (preview != null) androidx.compose.foundation.Image(preview, null, Modifier.matchParentSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+        if (preview != null && SlowPictures.shown()) androidx.compose.foundation.Image(preview, null, Modifier.matchParentSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
         // Its picture still being read from its sender: the light sweeping across its place, as the album's page has.
-        else if (t.uri == null && (t.stream != null || t.preview != null)) Box(Modifier.matchParentSize().background(colors.field)) { PictureLoading() }
+        else if (t.uri == null && (preview != null || t.stream != null || t.preview != null)) Box(Modifier.matchParentSize().background(colors.field)) { PictureLoading() }
         else Picture(t.seed, null, Modifier.matchParentSize(), shape = TileShape, uri = t.uri)
         t.seconds?.takeUnless { quiet }?.let {
             Box(Modifier.align(Alignment.Center).size(40.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.45f)), contentAlignment = Alignment.Center) {
@@ -1100,4 +1100,19 @@ fun Modifier.stoppedBlur(on: Boolean = true): Modifier {
     val amount by androidx.compose.animation.core.animateFloatAsState(if (on) 1f else 0f, tween(300), label = "stopped")
     return if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) blur((6 * amount).dp, androidx.compose.ui.draw.BlurredEdgeTreatment.Rectangle)
     else graphicsLayer { alpha = 1f - 0.45f * amount }
+}
+
+/**
+ * Debug builds only, from Developer mode: each album cell's picture held back a moment after it's read, so how a cell
+ * shimmers and its picture replaces it can be watched. Off, and in every other build, nothing waits.
+ */
+object SlowPictures {
+    var on by androidx.compose.runtime.mutableStateOf(false)
+
+    /** Whether a cell's picture, read, may show: at once, unless this is on, and then a moment after it's drawn. */
+    @Composable
+    fun shown(): Boolean {
+        if (!io.github.engineerdilnawaz.landrop.BuildConfig.DEBUG || !on) return true
+        return androidx.compose.runtime.produceState(false) { kotlinx.coroutines.delay(1500); value = true }.value
+    }
 }

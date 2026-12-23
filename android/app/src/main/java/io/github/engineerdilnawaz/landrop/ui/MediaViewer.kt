@@ -1000,7 +1000,9 @@ internal fun AlbumTile(item: MediaItem, picked: Set<String>?, modifier: Modifier
     Box(modifier.graphicsLayer { scaleX = press; scaleY = press }.then(if (framed) Modifier.pickedFrame(16.dp) else Modifier.clip(Squircle(10.dp))).combinedClickable(onLongClick = onLong, onClick = onTap)) {
         // Streamed to this phone: its sender's preview, kept here.
         val preview = if ((item.thumb != null || item.sharp != null) && item.uri?.startsWith("http") != false) rememberPoster(item) else null
-        if (preview != null) androidx.compose.foundation.Image(preview, null, Modifier.matchParentSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+        val shown = SlowPictures.shown()
+        if (!shown) Box(Modifier.matchParentSize().background(colors.field)) { PictureLoading() }
+        else if (preview != null) androidx.compose.foundation.Image(preview, null, Modifier.matchParentSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
         else Picture(item.seed, 1f, shape = RectangleShape, tallest = 1f, uri = item.uri)
         // A video shows its play mark, not its length.
         if (item.video != null) Box(Modifier.align(Alignment.Center).size(40.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.45f)), contentAlignment = Alignment.Center) {

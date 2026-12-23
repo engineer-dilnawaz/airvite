@@ -216,6 +216,13 @@ private fun DeveloperPage(node: Node) {
     if (io.github.engineerdilnawaz.landrop.BuildConfig.DEBUG) {
         val toaster = LocalToaster.current
         var busy by remember { mutableStateOf(false) }
+        GroupLabel("Pictures")
+        Card {
+            SwitchRow(
+                "Slow album pictures", "Each album cell shimmers for a moment before its picture shows, to see how it loads. Off again when the app restarts.",
+                SlowPictures.on,
+            ) { SlowPictures.on = it }
+        }
         GroupLabel("Test data")
         Card {
             Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
