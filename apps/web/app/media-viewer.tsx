@@ -123,8 +123,12 @@ export function MediaViewer({
     return () => window.removeEventListener("keydown", onKey);
   });
 
+  // Opened at one of hundreds: the strip starts there, not sliding past all those before it, each loading as it went.
+  // From then on it glides to the one shown.
+  const stripPlaced = useRef(false);
   useEffect(() => {
-    strip.current?.children[index]?.scrollIntoView({ block: "nearest", inline: "center", behavior: "smooth" });
+    strip.current?.children[index]?.scrollIntoView({ block: "nearest", inline: "center", behavior: stripPlaced.current ? "smooth" : "instant" });
+    stripPlaced.current = true;
   }, [index]);
 
   // A message deleted while it's open closes the viewer.

@@ -97,7 +97,15 @@ export function VideoPlayer({ src, name, about, fullScreen, onFullScreen, playPa
   const showControls = shown || !playing || scrub !== undefined;
 
   return (
-    <div className="flex size-full flex-col">
+    // Scrolled like a page, as on the phones: up brings its details in under it, down takes them away.
+    <div
+      className="flex size-full flex-col"
+      onWheel={(e) => {
+        if (Math.abs(e.deltaY) < WHEEL_TURN || Math.abs(e.deltaY) < Math.abs(e.deltaX)) return;
+        if (e.deltaY > 0 && !details) setDetails(true);
+        else if (e.deltaY < 0 && details) setDetails(false);
+      }}
+    >
     <div onPointerMove={wake} onPointerDown={wake} className="relative flex min-h-0 w-full flex-1 items-center justify-center">
       <video
         ref={video}
@@ -183,7 +191,7 @@ export function VideoPlayer({ src, name, about, fullScreen, onFullScreen, playPa
           <button onClick={() => skip(SKIP_SECONDS)} className={BUTTON} aria-label="Ahead 10 seconds" title="Ahead 10 seconds (L)">
             <Ahead10Icon size={22} />
           </button>
-          <span className="px-2 text-[13px] tabular-nums text-white/90">
+          <span className="shrink-0 whitespace-nowrap px-2 text-[13px] tabular-nums text-white/90">
             {formatClock(fraction * length)} / {formatClock(length)}
           </span>
           <span className="flex-1" />
@@ -215,6 +223,9 @@ export function VideoPlayer({ src, name, about, fullScreen, onFullScreen, playPa
   );
 }
 
+
+/** A wheel or trackpad scroll this far up or down shows or hides a video's details. */
+const WHEEL_TURN = 8;
 /** A video's details under it, as on the phones: who sent it and when, its length, picture size, file size and where it is. */
 function Details({ name, about, length, picture, onClose }: {
   name: string;
