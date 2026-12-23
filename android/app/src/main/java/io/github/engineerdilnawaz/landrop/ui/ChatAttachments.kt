@@ -129,7 +129,9 @@ data class Tile(val seed: Int, val seconds: Int? = null, val file: String? = nul
                 /** Your own streamed one you stopped sharing. */
                 val stopped: Boolean = false,
                 /** The message it came in, for a photo or video. */
-                val message: String? = null) {
+                val message: String? = null,
+                /** "gif" or "webp" (a sticker) for one that moves: it plays full screen. */
+                val moving: String? = null) {
     val picture get() = file == null
 }
 

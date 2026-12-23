@@ -1199,7 +1199,8 @@ internal suspend fun saveMediaToGallery(
 internal fun albumItems(m: io.github.engineerdilnawaz.landrop.core.Message, a: Attach.Album, from: String) =
     a.tiles.filter { it.picture }.mapIndexed { i, t ->
         val video = t.seconds != null
-        MediaItem("${m.id}/$i", t.seed, if (i % 2 == 0) 4f / 3f else 3f / 4f, t.seconds, false, from, m.createdAt, mediaName(m.createdAt, i, if (video) "mp4" else "jpg"), t.uri ?: t.stream, t.thumb, t.streamed, t.message ?: m.id, t.preview, stopped = t.streamed && t.stopped && m.senderId != "self")
+        val stopped = t.streamed && t.stopped && m.senderId != "self"
+        MediaItem("${m.id}/$i", t.seed, if (i % 2 == 0) 4f / 3f else 3f / 4f, t.seconds, t.moving != null && !stopped, from, m.createdAt, mediaName(m.createdAt, i, if (video) "mp4" else t.moving ?: "jpg"), t.uri ?: t.stream, t.thumb, t.streamed, t.message ?: m.id, t.preview, stopped = stopped)
     }
 
 /** A camera-style file name for a sample photo or video: IMG_20261206_142530.jpg. */
