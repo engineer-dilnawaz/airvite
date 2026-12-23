@@ -11,6 +11,10 @@
   "version": "0.2.27-beta.1",
   "video": 0,
   "name": "Dilnawaz\u2019s MacBook Pro",
-  "status": "planned",
-  "fixNote": "Part done: a stopped stream stays in place, blurred, \"Stream \u00b7 stopped\", the same on both apps (2b627fd). Planned for later: when stopping, the sender picks whether receivers keep seeing the preview or it's hidden, with \"remember my choice\" and a Settings option to change it."
+  "status": "fixed",
+  "fixNote": "A stopped stream stays in place, blurred, \"Stream \u00b7 stopped\", the same on both apps. The sender's keep-or-hide preview choice is a later idea, kept in the backlog notes.",
+  "fixedIn": "next release",
+  "commits": [
+    "2b627fd"
+  ]
 }
