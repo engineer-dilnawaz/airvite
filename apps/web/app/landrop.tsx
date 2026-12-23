@@ -1,6 +1,7 @@
 "use client";
 
 import { createSHA256 } from "hash-wasm";
+import pLimit from "p-limit";
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import {
   DEFAULT_LAN_PORT,
@@ -1557,15 +1558,20 @@ function LanDropPage() {
       // Every file is announced before any uploads, so a batch shows as one whole album at once and its
       // progress only goes forward, instead of shrinking each time another file joins.
       const uploads: [string, File][] = [];
+      // A photo or video takes its small preview along, so the others see it before the file arrives; a streamed one
+      // its shape and length too, as nothing of it is there to measure. A few are made at once, ahead of the announcing.
+      const previewQueue = pLimit(PREVIEWS_AT_ONCE);
+      const previews = toUpload.map((file) => {
+        const keptHere = streams(file, chatId) && isPairedChat(chatId);
+        return previewQueue(() => Promise.all([smallPreview(file), keptHere ? mediaShape(file) : {}]));
+      });
       try {
-        for (const file of toUpload) {
+        for (const [i, file] of toUpload.entries()) {
           // Over the cap, the file isn't uploaded: it stays on this device and is streamed to whoever opens it.
           const live = streams(file, chatId);
           // Streamed to a paired phone: kept on this laptop, its sender, and read from here; uploaded here like a copy.
           const keptHere = live && isPairedChat(chatId);
-          // A photo or video takes its small preview along, so the others see it before the file arrives; a streamed
-          // one its shape and length too, as nothing of it is there to measure.
-          const [thumb, shape] = await Promise.all([smallPreview(file), keptHere ? mediaShape(file) : {}]);
+          const [thumb, shape] = await previews[i];
           const request = {
             chatId,
             replyToId,
@@ -1587,6 +1593,7 @@ function LanDropPage() {
           if (!live || keptHere) uploads.push([message.id, file]);
         }
       } finally {
+        previewQueue.clearQueue();
         // Even if a later file couldn't be announced, the ones that were still go.
         for (const [id, file] of uploads) void uploadAttachment(id, file);
       }
@@ -1597,9 +1604,12 @@ function LanDropPage() {
     const control: { stopped: boolean; xhr?: XMLHttpRequest } = { stopped: false };
     uploadsRef.current.set(messageId, control);
     try {
-      // Upload and hash in parallel: the host hashes what arrives, we hash the original.
-      const [, sha256] = await Promise.all([putFile(routes.attachmentData(messageId), file, control), hashFile(file, control)]);
-      await api(routes.attachmentChecksum(messageId), "POST", { sha256 });
+      await uploadQueue(async () => {
+        if (control.stopped) throw new Error("Stopped");
+        // Upload and hash in parallel: the host hashes what arrives, we hash the original.
+        const [, sha256] = await Promise.all([putFile(routes.attachmentData(messageId), file, control), hashFile(file, control)]);
+        await api(routes.attachmentChecksum(messageId), "POST", { sha256 });
+      });
     } catch (err) {
       if (!control.stopped) {
         failedFilesRef.current.set(messageId, file);
@@ -3708,6 +3718,11 @@ function randomHex(bytes: number): string {
 }
 
 // ---------- Helpers ----------
+
+/** Files upload a few at a time, each hashed in its turn: hundreds at once run out of memory and take every connection
+ *  the browser allows the host, so streams and messages wait behind them. */
+const uploadQueue = pLimit(3);
+const PREVIEWS_AT_ONCE = 4;
 
 /** Request bodies bigger than this are sent gzipped. */
 const GZIP_OVER_BYTES = 1024 * 1024;

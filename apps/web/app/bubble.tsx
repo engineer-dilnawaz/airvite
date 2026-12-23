@@ -234,6 +234,8 @@ export function Bubble({
   const loungeStrip = "Stream" + (a?.status === "uploading" ? "" : a?.wanted ? " · comes when they're back" : a?.away || previewFailed ? " · offline" : "");
   const preview = a && (isAvailable(a) || uploading || fromSender) && !previewFailed ? previewKind(a) : undefined;
   const mediaUrl = localPreview ?? previewUrl;
+  // A video with its sender's still shows that, shaped by it, as on the phones: the video isn't read until it's played.
+  const stillOnly = !!a?.thumb && !localPreview;
   // A photo's or video's own shape once it has loaded (when the message didn't say), and its sender's preview's.
   const [loaded, setLoaded] = useState<{ src: string; ratio: number }>();
   const pictureLoaded = loaded?.src === mediaUrl;
@@ -442,17 +444,28 @@ export function Bubble({
               className="relative block w-[330px] max-w-full overflow-hidden rounded-(--media-radius) bg-field"
             >
               {/* A still frame; it plays full screen. "#t=0.1" makes iOS Safari show that frame instead of a blank box. */}
-              <video
-                src={seen ? `${mediaUrl}#t=0.1` : undefined}
-                poster={fromSender ? a.thumb : undefined}
-                muted
-                playsInline
-                preload="metadata"
-                onError={() => setPreviewFailed(true)}
-                onLoadedData={(e) => setLoaded({ src: mediaUrl, ratio: e.currentTarget.videoWidth / e.currentTarget.videoHeight })}
-                className="pointer-events-none block size-full object-cover"
-              />
-              {!pictureLoaded && !(fromSender && a.thumb) && <PictureLoading />}
+              {stillOnly ? (
+                // eslint-disable-next-line @next/next/no-img-element -- a data URL that came with the message
+                <img
+                  src={a.thumb}
+                  alt=""
+                  draggable={false}
+                  onLoad={(e) => setLoaded({ src: mediaUrl, ratio: e.currentTarget.naturalWidth / e.currentTarget.naturalHeight })}
+                  className="pointer-events-none block size-full object-cover"
+                />
+              ) : (
+                <video
+                  src={seen ? `${mediaUrl}#t=0.1` : undefined}
+                  poster={fromSender ? a.thumb : undefined}
+                  muted
+                  playsInline
+                  preload="metadata"
+                  onError={() => setPreviewFailed(true)}
+                  onLoadedData={(e) => setLoaded({ src: mediaUrl, ratio: e.currentTarget.videoWidth / e.currentTarget.videoHeight })}
+                  className="pointer-events-none block size-full object-cover"
+                />
+              )}
+              {!pictureLoaded && !((fromSender || stillOnly) && a.thumb) && <PictureLoading />}
               {/* Only the play mark, as on the phones: no length over the picture. */}
               {loungeMedia && a.status === "uploading" ? (
                 <Fetching size={a.size} progress={progress} />
