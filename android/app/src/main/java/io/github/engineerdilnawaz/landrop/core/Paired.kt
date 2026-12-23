@@ -513,15 +513,21 @@ class Paired(
         val copied = mutableListOf<String>()
         // One id for the whole pick, so it shows as one album wherever it's seen, however long it takes to send.
         val albumId = if (picks.size > 1) UUID.randomUUID().toString() else null
-        val copies = picks.mapIndexed { i, p ->
+        // Streamed only between phones, in your chat with one or a group of them; anything else is copied.
+        val streams = canStream(chatId)
+        val name = selfName()
+        val messages = picks.mapIndexed { i, p ->
+            val streamed = p.stream && streams
+            val attachment = Attachment(shortName(p.name), p.size, p.mimeType.take(255), null, if (streamed) "live" else "uploading", p.uri, p.ratio, p.seconds, expiresAt = expiresAt.takeIf { chatId == LOUNGE_CHAT_ID })
+            Message(UUID.randomUUID().toString(), chatId, "self", name, now + i, null, replyTo.takeIf { i == 0 }, delivered = false, attachment = attachment, albumId = albumId)
+        }
+        // The whole pick drawn at once, its album whole the moment Send is tapped: one write and one redraw, not one
+        // for every file, which built a big album up slowly.
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { store.batch { messages.forEach { store.addMessage(it) } } }
+        val copies = picks.zip(messages).map { (p, message) ->
             // A picked file's permission ends with the app, so it's kept until the copy is made: a retry after a restart still reads it.
             runCatching { context.contentResolver.takePersistableUriPermission(android.net.Uri.parse(p.uri), android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) }
-            // Streamed only between phones, in your chat with one or a group of them; anything else is copied.
-            val streamed = p.stream && canStream(chatId)
-            val attachment = Attachment(shortName(p.name), p.size, p.mimeType.take(255), null, if (streamed) "live" else "uploading", p.uri, p.ratio, p.seconds, expiresAt = expiresAt.takeIf { chatId == LOUNGE_CHAT_ID })
-            val message = Message(UUID.randomUUID().toString(), chatId, "self", selfName(), now + i, null, replyTo.takeIf { i == 0 }, delivered = false, attachment = attachment, albumId = albumId)
-            store.addMessage(message)
-            if (streamed) streamOut(message) else copyIn(message)?.also { copied += message.id }
+            if (message.attachment!!.status == "live") streamOut(message) else copyIn(message)?.also { copied += message.id }
         }
         // Your own chat keeps its copy here: nothing goes anywhere.
         if (chatId != MINE_CHAT_ID) onTransfer(copied, if (copied.size == 1) "Sending a file" else "Sending ${"%,d".format(copied.size)} files")
