@@ -1,6 +1,6 @@
 "use client";
 
-import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { isAvailable, previewKind, type Message } from "@landrop/protocol";
 import { ChatAvatar } from "./chat-list";
@@ -8,7 +8,7 @@ import type { OpenChat } from "./chat-view";
 import { GroupIconArt } from "./group-icons";
 import { Divider } from "./settings-kit";
 import { Img, isHeic } from "./heic";
-import { Avatar, BackIcon, DropdownMenu, FileIcon, FolderIcon, ImageIcon, LinkIcon, PeopleIcon, PlayIcon, StreamIcon, formatBytes, formatDay, useEscape } from "./ui";
+import { Avatar, BackIcon, ChatsIcon, DropdownMenu, FileIcon, FolderIcon, ImageIcon, LinkIcon, PeopleIcon, PlayIcon, StreamIcon, VideoIcon, formatBytes, formatDay, useEscape } from "./ui";
 import { VideoStill } from "./video-still";
 
 type Tab = "media" | "files" | "links";
@@ -30,6 +30,42 @@ export function sharedIn(messages: Message[]) {
   const media = shared.filter((m) => isAvailable(m.attachment!) && !m.attachment!.folder && /^(image|video)$/.test(previewKind(m.attachment!) ?? ""));
   const inMedia = new Set(media);
   return { media, files: shared.filter((m) => !inMedia.has(m)) };
+}
+
+export const counted = (n: number, one: string) => `${n.toLocaleString()} ${one}${n === 1 ? "" : "s"}`;
+
+export type CountPart = { n: number; one: "message" | "photo" | "video" | "file" };
+
+/** What this device has of a chat: its messages, photos, videos and files, zero parts left out. */
+export function chatCounts(messages: Message[]): CountPart[] {
+  const { media, files } = sharedIn(messages);
+  const videos = media.filter((m) => previewKind(m.attachment!) === "video").length;
+  const parts: CountPart[] = [
+    { n: messages.filter((m) => !m.deleted).length, one: "message" },
+    { n: media.length - videos, one: "photo" },
+    { n: videos, one: "video" },
+    { n: files.length, one: "file" },
+  ];
+  return parts.filter((p) => p.n);
+}
+
+const COUNT_ICONS = { message: ChatsIcon, photo: ImageIcon, video: VideoIcon, file: FileIcon };
+
+/** What a chat holds as chips ("1,204 messages", "310 photos"…), as the phones: a chip that doesn't fit goes whole to the next line. */
+export function CountChips({ parts, className = "" }: { parts: CountPart[]; className?: string }) {
+  return (
+    <div className={`flex flex-wrap justify-center gap-1.5 ${className}`}>
+      {parts.map(({ n, one }) => {
+        const Icon = COUNT_ICONS[one];
+        return (
+          <span key={one} className="flex items-center rounded-full bg-field py-[5px] pl-[9px] pr-[11px] text-[13px] text-muted">
+            <Icon size={15} />
+            <span className="ml-[5px] font-semibold text-foreground">{n.toLocaleString()}</span>&nbsp;{n === 1 ? one : `${one}s`}
+          </span>
+        );
+      })}
+    </div>
+  );
 }
 
 const EXT_COLOURS: [RegExp, string][] = [
@@ -95,6 +131,14 @@ export function ChatFiles({
   const sender = (m: Message) => (m.senderId === selfId ? "You" : nameOf(m.senderId, m.senderName));
   const here = chat.kind === "private" && chat.online;
   const status = chat.subtitle.charAt(0).toUpperCase() + chat.subtitle.slice(1);
+  // Who it's with: what the chat holds in place of whether they're here, as the phones; your own chat and a group say what they are.
+  const stats = chat.kind === "private" ? chatCounts(messages) : [];
+  const presence = (
+    <p className={`flex items-center justify-center text-[14px] leading-5 ${here ? "text-chip-on-ink" : "text-muted"}`}>
+      {here && <Pulse />}
+      <span className="line-clamp-2">{status}</span>
+    </p>
+  );
 
   return createPortal(
     <div role="dialog" aria-modal="true" aria-label={`${chat.title}: info`} className="fixed inset-0 z-50 flex flex-col bg-panel text-foreground">
@@ -117,12 +161,15 @@ export function ChatFiles({
             <InfoFace chat={chat} size="xl" />
             <h2 className="mt-4 line-clamp-2 text-[24px] font-bold">{chat.title}</h2>
             <div className="mt-1.5">
-              {about ?? (
-                <p className={`flex items-center justify-center text-[14px] ${here ? "text-chip-on-ink" : "text-muted"}`}>
-                  {here && <Pulse />}
-                  {status}
-                </p>
-              )}
+              {about ??
+                (!stats.length ? (
+                  presence
+                ) : here ? (
+                  // Here: the dot on the face says so, so the line says what the chat holds.
+                  <CountChips parts={stats} />
+                ) : (
+                  <StatsThenStatus stats={stats} status={presence} />
+                ))}
             </div>
           </div>
           {/* What's been sent: the tabs stay at the top as it all scrolls. */}
@@ -331,6 +378,43 @@ function Tabs<T extends string>({ items, selected, onSelect }: { items: [id: T, 
         aria-hidden
         className="absolute bottom-0 left-0 h-[3px] rounded-t-[3px] bg-accent transition-[transform,width] duration-300 ease-[cubic-bezier(0.34,1.3,0.64,1)]"
       />
+    </div>
+  );
+}
+
+const STATS_SHOWN_MS = 2_500;
+
+/**
+ * Away, as the phones: the chat's counts, then whether they're here on a second slide it turns to once by itself;
+ * after that it's swiped. Dots say which is shown.
+ */
+function StatsThenStatus({ stats, status }: { stats: CountPart[]; status: ReactNode }) {
+  const strip = useRef<HTMLDivElement>(null);
+  const [page, setPage] = useState(0);
+  useEffect(() => {
+    const turn = setTimeout(() => {
+      const el = strip.current;
+      if (el && el.scrollLeft === 0) el.scrollTo({ left: el.clientWidth, behavior: "smooth" });
+    }, STATS_SHOWN_MS);
+    return () => clearTimeout(turn);
+  }, []);
+  return (
+    <div className="flex w-full flex-col items-center">
+      <div
+        ref={strip}
+        onScroll={(e) => setPage(Math.round(e.currentTarget.scrollLeft / e.currentTarget.clientWidth))}
+        className="flex h-[66px] w-full snap-x snap-mandatory overflow-x-auto [scrollbar-width:none]"
+      >
+        <div className="flex w-full shrink-0 snap-center items-center justify-center">
+          <CountChips parts={stats} />
+        </div>
+        <div className="flex w-full shrink-0 snap-center items-center justify-center">{status}</div>
+      </div>
+      <div className="mt-1.5 flex gap-[5px]" aria-hidden>
+        {[0, 1].map((i) => (
+          <span key={i} className={`size-1.5 rounded-full ${page === i ? "bg-foreground" : "bg-muted/40"}`} />
+        ))}
+      </div>
     </div>
   );
 }

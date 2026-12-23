@@ -415,6 +415,7 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
         },
       }),
       ...(m.replyTo && { replyTo: { ...m.replyTo, senderId: m.replyTo.senderId === self.id ? "self" : m.replyTo.senderId } }),
+      ...(m.albumId && { albumId: m.albumId }),
     };
   };
 
@@ -566,6 +567,7 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
           ...(m.text && { text: m.text }),
           ...(file && { attachment: { name: file.name, size: file.size, mimeType: file.mimeType, sha256: file.sha256, ...(file.thumb && { thumb: file.thumb }) } }),
           ...(m.replyTo && { replyTo: { ...m.replyTo, senderId: theirId(m.replyTo.senderId) } }),
+          ...(m.albumId && { albumId: m.albumId }),
         },
       ];
     });
@@ -605,6 +607,7 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
       },
           }),
         ...(m.replyTo && { replyTo: { ...m.replyTo, senderId: ours(m.replyTo.senderId) } }),
+        ...(m.albumId && { albumId: m.albumId }),
       };
       if (!message.text && !message.attachment) continue;
       if (senderId !== "self" && m.vouch) contacts.keepVouch(m.id, m.vouch, moved(m.createdAt, message));
@@ -1005,6 +1008,7 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
         ...(a.seconds && { seconds: a.seconds }),
       },
       ...(wireReply && { replyTo: wireReply }),
+      ...(message.albumId && { albumId: message.albumId }),
       vouch: vouch(ownKey, { id: message.id, createdAt: message.createdAt }),
     });
     for (const device of audience(message.chatId)) tell(device.id, event);
@@ -1153,6 +1157,7 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
       chatId: string,
       attachment: { name: string; size: number; mimeType: string; live: boolean; folder?: unknown; thumb?: string; ratio?: number; seconds?: number; path?: string },
       replyToId?: string,
+      albumId?: string,
     ): Message {
       audience(chatId);
       if (attachment.folder) throw new HttpError(400, "Paired devices get files themselves: folders can't be sent to them yet");
@@ -1176,6 +1181,7 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
           ...(streamed && attachment.ratio && isMedia(attachment.mimeType) && { ratio: attachment.ratio }),
           ...(streamed && attachment.seconds && attachment.mimeType.startsWith("video/") && { seconds: attachment.seconds }),
         },
+        ...(albumId && { albumId }),
       };
       contacts.addMessage(message, ctx.networkId);
       const source = streamed ? sourceAt(attachment.path, attachment.size) : undefined;
@@ -1185,8 +1191,8 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
     },
 
     /** A whole pick, saved as one: all of it is sent, or, if any of it can't be, none, never half an album. */
-    createAttachments(window: { id: string; name: string }, chatId: string, attachments: Parameters<typeof this.createAttachment>[2][], replyToId?: string): Message[] {
-      return contacts.transaction(() => attachments.map((a, i) => this.createAttachment(window, chatId, a, i === 0 ? replyToId : undefined)));
+    createAttachments(window: { id: string; name: string }, chatId: string, attachments: Parameters<typeof this.createAttachment>[2][], replyToId?: string, albumId?: string): Message[] {
+      return contacts.transaction(() => attachments.map((a, i) => this.createAttachment(window, chatId, a, i === 0 ? replyToId : undefined, albumId)));
     },
 
     /** Send again: this laptop's own file that didn't finish sending waits for its bytes once more. */
@@ -1225,6 +1231,7 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
         createdAt: ready.createdAt,
         attachment: { name, size, mimeType, sha256, ...(thumb && { thumb }) },
         ...(wireReply && { replyTo: wireReply }),
+        ...(ready.albumId && { albumId: ready.albumId }),
         vouch: vouch(ownKey, { id, createdAt: ready.createdAt, sha256 }),
       });
       for (const device of audience(ready.chatId)) tell(device.id, event);

@@ -51,7 +51,8 @@ export function batchProgress(tiles: AlbumTileData[]): { sent: number; total: nu
  * four or more as a 2×2 grid with "+N" over the fourth. While your batch uploads, one ring on the last tile
  * shows it all. Pressing any tile opens the album at it.
  */
-export function AlbumTiles({ tiles: sent, onOpen }: { tiles: AlbumTileData[]; onOpen: (id: string) => void }) {
+/** `onOpen(id, true)`: a photo or video opens full screen, as on the phones; `+N`, a file, or a batch still sending opens the album. */
+export function AlbumTiles({ tiles: sent, onOpen }: { tiles: AlbumTileData[]; onOpen: (id: string, item?: boolean) => void }) {
   const tiles = picturesFirst(sent);
   const shown = tiles.slice(0, SHOWN);
   const more = tiles.length - SHOWN;
@@ -68,7 +69,7 @@ export function AlbumTiles({ tiles: sent, onOpen }: { tiles: AlbumTileData[]; on
             // As on the phones: two side by side at 4:5, three as one down the left beside two, four as a square of
             // squares; each tile its own 14-round squircle, 3 apart.
             className={`overflow-hidden sq-14 ${tiles.length === 3 && i === 0 ? "row-span-2 aspect-[1/2]" : tiles.length === 2 ? "aspect-[4/5]" : "aspect-square"}`}
-            onOpen={() => onOpen(tile.message.id)}
+            onOpen={() => onOpen(tile.message.id, !batch && tile.kind !== "file" && !(last && more > 0))}
             // The first one sent is where the bubble itself is.
             anchor={tile !== sent[0]}
             overlay={

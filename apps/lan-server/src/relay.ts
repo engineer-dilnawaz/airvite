@@ -147,6 +147,7 @@ export function relayGuests(ctx: RelayContext) {
           ...(message.text && { text: message.text }),
           ...(a && { attachment: { name: a.name, size: a.size, mimeType: a.mimeType, sha256: a.sha256, ...(a.thumb && { thumb: a.thumb }) } }),
           ...(message.replyTo && { replyTo: { ...message.replyTo, preview: message.replyTo.preview.slice(0, 200) } }),
+          ...(message.albumId && { albumId: message.albumId }),
         },
       });
     },
@@ -176,7 +177,7 @@ export function relayGuests(ctx: RelayContext) {
         ? { name: a.name, size: a.size, mimeType: a.mimeType || "application/octet-stream", ...(a.thumb && a.thumb.length <= MAX_THUMB_LENGTH && isMedia(a.mimeType) && { thumb: a.thumb }) }
         : undefined;
       if (!m.text && !file) return;
-      store.receiveRelayed({ id: device.id, name: device.name }, { id: m.id, chatId, createdAt: m.createdAt, text: m.text, attachment: file, replyToId: m.replyTo?.id });
+      store.receiveRelayed({ id: device.id, name: device.name }, { id: m.id, chatId, createdAt: m.createdAt, text: m.text, attachment: file, replyToId: m.replyTo?.id, albumId: m.albumId });
       if (file) void fetchFile(device, m.id, file.size, m.attachment!.sha256!);
     },
 

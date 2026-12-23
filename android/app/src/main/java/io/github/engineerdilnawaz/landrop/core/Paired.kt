@@ -479,13 +479,15 @@ class Paired(
         val original = replyToId?.let(store::message)?.takeIf { it.chatId == chatId }
         val replyTo = original?.let { ReplyTo(it.id, it.senderId, it.senderName, (it.text ?: "📄 Attachment").take(120)) }
         val copied = mutableListOf<String>()
+        // One id for the whole pick, so it shows as one album wherever it's seen, however long it takes to send.
+        val albumId = if (picks.size > 1) UUID.randomUUID().toString() else null
         val copies = picks.mapIndexed { i, p ->
             // A picked file's permission ends with the app, so it's kept until the copy is made: a retry after a restart still reads it.
             runCatching { context.contentResolver.takePersistableUriPermission(android.net.Uri.parse(p.uri), android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) }
             // Streamed only between phones, in your chat with one or a group of them; anything else is copied.
             val streamed = p.stream && canStream(chatId)
             val attachment = Attachment(shortName(p.name), p.size, p.mimeType.take(255), null, if (streamed) "live" else "uploading", p.uri, p.ratio, p.seconds, expiresAt = expiresAt.takeIf { chatId == LOUNGE_CHAT_ID })
-            val message = Message(UUID.randomUUID().toString(), chatId, "self", selfName(), now + i, null, replyTo.takeIf { i == 0 }, delivered = false, attachment = attachment)
+            val message = Message(UUID.randomUUID().toString(), chatId, "self", selfName(), now + i, null, replyTo.takeIf { i == 0 }, delivered = false, attachment = attachment, albumId = albumId)
             store.addMessage(message)
             if (streamed) streamOut(message) else copyIn(message)?.also { copied += message.id }
         }
@@ -526,14 +528,14 @@ class Paired(
         val wireReply = message.replyTo?.let { if (it.senderId == "self") it.copy(senderId = self.id) else it }
         if (isGroupId(message.chatId)) return@launch toMembers(
             message.chatId, audience(message.chatId),
-            PeerEvent.GroupMessage(PeerMessage(message.id, message.chatId, message.createdAt, text = words, attachment = file, replyTo = wireReply)), message.id,
+            PeerEvent.GroupMessage(PeerMessage(message.id, message.chatId, message.createdAt, text = words, attachment = file, replyTo = wireReply, albumId = message.albumId)), message.id,
         )
         for (device in audience(message.chatId)) tell(
             device.id,
             PeerEvent.Message(
                 PeerMessage(
                     id = message.id, chatId = pairChatId(self.id), createdAt = message.createdAt, text = words, attachment = file, replyTo = wireReply,
-                    vouch = PairCrypto.vouch(self.ownMessageKey, message.id, message.createdAt, null, null),
+                    albumId = message.albumId, vouch = PairCrypto.vouch(self.ownMessageKey, message.id, message.createdAt, null, null),
                 ),
             ),
             message.id,
@@ -598,16 +600,16 @@ class Paired(
                 val wireReply = message.replyTo?.let { if (it.senderId == "self") it.copy(senderId = self.id) else it }
                 if (isGroupId(message.chatId)) return@withContext toMembers(
                     message.chatId, audience(message.chatId),
-                    PeerEvent.GroupMessage(PeerMessage(message.id, message.chatId, message.createdAt, attachment = file, replyTo = wireReply)), message.id,
+                    PeerEvent.GroupMessage(PeerMessage(message.id, message.chatId, message.createdAt, attachment = file, replyTo = wireReply, albumId = message.albumId)), message.id,
                 )
                 for (device in audience(message.chatId)) tell(
                     device.id,
                     // To a guest, through the laptop that passes it on; it fetches the file from here, as a paired device does.
-                    if (chatMembers(message.chatId) != null) PeerEvent.Relay(RelayMessage(message.id, message.chatId, message.createdAt, attachment = file, replyTo = wireReply))
+                    if (chatMembers(message.chatId) != null) PeerEvent.Relay(RelayMessage(message.id, message.chatId, message.createdAt, attachment = file, replyTo = wireReply, albumId = message.albumId))
                     else PeerEvent.Message(
                         PeerMessage(
                             id = message.id, chatId = pairChatId(self.id), createdAt = message.createdAt, attachment = file, replyTo = wireReply,
-                            vouch = PairCrypto.vouch(self.ownMessageKey, message.id, message.createdAt, null, sha256),
+                            albumId = message.albumId, vouch = PairCrypto.vouch(self.ownMessageKey, message.id, message.createdAt, null, sha256),
                         ),
                     ),
                     message.id,
@@ -1049,6 +1051,7 @@ class Paired(
                 replyTo = m.replyTo?.let { it.copy(senderId = theirId(it.senderId)) },
                 vouch = theirVouch?.vouch,
                 fileSha256 = m.attachment?.sha256.takeIf { file == null && theirVouch != null },
+                albumId = m.albumId,
             )
         }
     }
@@ -1103,7 +1106,7 @@ class Paired(
             if (senderId == "self" && m.vouch != PairCrypto.vouch(self.ownMessageKey, m.id, m.createdAt, text, m.attachment?.sha256 ?: m.fileSha256)) continue
             val replyTo = m.replyTo?.let { it.copy(senderId = ours(it.senderId)) }
             val at = if (senderId == "self") m.createdAt else arrived(m.createdAt)
-            val message = Message(m.id, chatId, senderId, if (senderId == "self") selfName() else device.name, at, text, replyTo, delivered = true, attachment = attachment)
+            val message = Message(m.id, chatId, senderId, if (senderId == "self") selfName() else device.name, at, text, replyTo, delivered = true, attachment = attachment, albumId = albumOf(m.albumId))
             if (store.addMessage(message, m.vouch.takeIf { senderId != "self" }, m.createdAt.takeIf { it != at })) {
                 restored++
                 fetchFile(device, message)
@@ -1246,7 +1249,7 @@ class Paired(
                 val at = arrived(m.createdAt)
                 // A streamed file's words are only for older apps, which can't play it.
                 val text = m.text.takeUnless { attachment?.live == true }
-                val message = Message(m.id, chatId, device.id, device.name, at, text, replyTo, delivered = true, attachment = attachment)
+                val message = Message(m.id, chatId, device.id, device.name, at, text, replyTo, delivered = true, attachment = attachment, albumId = albumOf(m.albumId))
                 if (store.addMessage(message, m.vouch, m.createdAt.takeIf { it != at })) {
                     heardTyping(chatId, null)
                     onMessage(message, device)
@@ -1359,7 +1362,7 @@ class Paired(
                 if (m.text == null && attachment == null) return
                 val replyTo = m.replyTo?.let { if (it.senderId == self.id) it.copy(senderId = "self") else it }
                 val at = arrived(m.createdAt)
-                val message = Message(m.id, m.chatId, guestId, name, at, m.text, replyTo, delivered = true, attachment = attachment)
+                val message = Message(m.id, m.chatId, guestId, name, at, m.text, replyTo, delivered = true, attachment = attachment, albumId = albumOf(m.albumId))
                 if (store.addMessage(message)) {
                     onRelayMessage(message)
                     fetchFile(device, message)
@@ -1392,7 +1395,7 @@ class Paired(
                 if (m.text == null && attachment == null) return
                 val replyTo = m.replyTo?.let { if (it.senderId == self.id) it.copy(senderId = "self") else it }
                 val text = m.text.takeUnless { attachment?.live == true }
-                val message = Message(m.id, group.id, device.id, device.name, arrived(m.createdAt), text, replyTo, delivered = true, attachment = attachment)
+                val message = Message(m.id, group.id, device.id, device.name, arrived(m.createdAt), text, replyTo, delivered = true, attachment = attachment, albumId = albumOf(m.albumId))
                 if (store.addMessage(message)) {
                     heardTyping(group.id, null)
                     onGroupMessage(message, group)
@@ -1536,6 +1539,8 @@ class Paired(
         private const val HISTORY_BATCH = 200
         private const val HISTORY_BATCH_BYTES = 512 * 1024
         private val UUID_PATTERN = Regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
+        /** The pick a message from another device says it was sent in; a malformed one is dropped, not the message. */
+        private fun albumOf(id: String?) = id?.takeIf(UUID_PATTERN::matches)
         /** A device's id, as a laptop's guests have one. */
         private val DEVICE_ID = Regex("^[0-9a-f]{32}$")
         /** The laptops' MAX_RELAYED_GUESTS and MAX_DEVICE_NAME_LENGTH. */

@@ -278,6 +278,7 @@ interface MessageRow {
   removed_auto: number | null;
   att_evicted: number | null;
   lounge_waiting: number | null;
+  album_id: string | null;
 }
 
 interface Upload {
@@ -404,6 +405,8 @@ const ADDED_COLUMNS = [
   "att_stored_at INTEGER",
   // This computer's own Lounge message said while away from this Wi-Fi: handed to the other LANDrops once back.
   "lounge_waiting INTEGER",
+  // The pick it was sent in (Message.albumId).
+  "album_id TEXT",
 ];
 
 /** The kinds of device counted in the anonymous usage totals. */
@@ -972,7 +975,7 @@ export class ChatStore {
    */
   receiveRelayed(
     sender: Device,
-    m: { id: string; chatId: string; createdAt: number; text?: string; attachment?: { name: string; size: number; mimeType: string; thumb?: string }; replyToId?: string },
+    m: { id: string; chatId: string; createdAt: number; text?: string; attachment?: { name: string; size: number; mimeType: string; thumb?: string }; replyToId?: string; albumId?: string },
   ): Message {
     this.assertCanPost(m.chatId, sender.id);
     // A reply to something no longer here still arrives, without its quote.
@@ -989,6 +992,7 @@ export class ChatStore {
       ...(m.text !== undefined && { text: m.text }),
       ...(m.attachment && { attachment: { ...m.attachment, status: "uploading" as const } }),
       ...replyTo,
+      ...(m.albumId && { albumId: m.albumId }),
     };
     this.insert(message);
     this.broadcast({ type: "message:created", message }, m.chatId);
@@ -1005,6 +1009,7 @@ export class ChatStore {
       path?: string;
     },
     replyToId?: string,
+    albumId?: string,
   ): Message {
     this.assertCanPost(chatId, sender.id);
     const message: Message = {
@@ -1024,6 +1029,7 @@ export class ChatStore {
           }
         : { ...file, status: live ? "live" : "uploading", ...(thumb && isMedia(file.mimeType) && { thumb }) },
       ...this.replyTo(replyToId, chatId),
+      ...(albumId && { albumId }),
     };
     this.insert(message);
     if (folder) this.db.prepare("INSERT INTO folder_lists (message_id, files) VALUES (?, ?)").run(message.id, JSON.stringify(folder.files));
@@ -1995,8 +2001,8 @@ export class ChatStore {
     this.db
       .prepare(
         `INSERT INTO messages (id, chat_id, sender_id, sender_name, created_at, text, att_name, att_size, att_mime, att_status,
-                               att_folder_files, att_thumb, reply_to_id, reply_sender_id, reply_sender_name, reply_preview)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                               att_folder_files, att_thumb, reply_to_id, reply_sender_id, reply_sender_name, reply_preview, album_id)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         m.id,
@@ -2015,6 +2021,7 @@ export class ChatStore {
         m.replyTo?.senderId ?? null,
         m.replyTo?.senderName ?? null,
         m.replyTo?.preview ?? null,
+        m.albumId ?? null,
       );
   }
 
@@ -2183,6 +2190,7 @@ function toMessage(row: MessageRow): Message {
         preview: row.reply_preview!,
       },
     }),
+    ...(row.album_id !== null && { albumId: row.album_id }),
     ...(row.deleted && { deleted: true as const }),
     ...(row.edited_at !== null && !row.deleted && { editedAt: row.edited_at }),
     ...(row.lounge_waiting && { waiting: true as const }),

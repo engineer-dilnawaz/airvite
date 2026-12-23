@@ -102,8 +102,9 @@ private const val ALBUM_GAP_MS = 60_000L
 private const val CAPTION_GAP_MS = 10_000L
 
 /**
- * Groups runs of two or more photos, videos and files from the same sender, each within a minute of the one before, on
- * the same day, whether pictures, files or both, as the laptops' groupAlbums does (apps/web/app/albums.ts).
+ * Groups runs of two or more photos, videos and files sent in one pick (by its albumId; messages from before there was
+ * one, from the same sender, each within a minute of the one before, on the same day), whether pictures, files or both,
+ * as the laptops' groupAlbums does (apps/web/app/albums.ts).
  * Words sent moments after an album become its caption. `messages` is oldest first.
  */
 fun fold(messages: List<Message>, attachOf: (Message) -> Attach?): Folded {
@@ -117,8 +118,10 @@ fun fold(messages: List<Message>, attachOf: (Message) -> Attach?): Folded {
     fun albumMedia(m: Message) = m.text == null && m.attachment != null && !m.attachment.removed && !m.attachment.mimeType.startsWith("audio/") &&
         (!remote(m) || (!m.attachment.ended && !m.attachment.stopped && m.attachment.mimeType.let { it.startsWith("image/") || it.startsWith("video/") }))
     fun picture(m: Message) = albumMedia(m) && m.attachment!!.mimeType.let { it.startsWith("image/") || it.startsWith("video/") }
-    fun joins(prev: Message, next: Message) = albumMedia(next) && next.replyTo == null && next.senderId == prev.senderId &&
-        next.createdAt - prev.createdAt <= ALBUM_GAP_MS && chatSameDay(prev.createdAt, next.createdAt)
+    fun samePick(prev: Message, next: Message) = next.senderId == prev.senderId &&
+        if (prev.albumId != null || next.albumId != null) prev.albumId == next.albumId
+        else next.createdAt - prev.createdAt <= ALBUM_GAP_MS && chatSameDay(prev.createdAt, next.createdAt)
+    fun joins(prev: Message, next: Message) = albumMedia(next) && next.replyTo == null && samePick(prev, next)
     fun caption(last: Message, next: Message) = next.text != null && next.attachment == null && next.replyTo == null &&
         next.senderId == last.senderId && next.createdAt - last.createdAt <= CAPTION_GAP_MS && chatSameDay(last.createdAt, next.createdAt)
 
@@ -129,8 +132,7 @@ fun fold(messages: List<Message>, attachOf: (Message) -> Attach?): Folded {
         var end = i + 1
         // An album deleted for everyone would leave a deleted line per photo: a run of them shows as one.
         if (messages[i].deleted) {
-            while (end < messages.size && messages[end].deleted && messages[end].senderId == messages[i].senderId &&
-                messages[end].createdAt - messages[end - 1].createdAt <= ALBUM_GAP_MS && chatSameDay(messages[end - 1].createdAt, messages[end].createdAt)) end++
+            while (end < messages.size && messages[end].deleted && samePick(messages[end - 1], messages[end])) end++
             if (end - i > 1) members[messages[i].id] = messages.subList(i, end).map { it.id }
             shown += messages[end - 1].copy(id = messages[i].id)
             i = end

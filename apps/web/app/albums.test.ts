@@ -38,6 +38,15 @@ describe("grouping photos and videos into albums", () => {
     expect(kinds(groupAlbums([p("a", 0), p("a", 60_001), p("a", 61_000)]))).toEqual([["message"], ["album", 2]]);
   });
 
+  // A pick of thousands takes minutes to send: by its id it stays one album, where the minute's gap broke it into many,
+  // and two picks sent moments apart stay two.
+  it("groups by the pick a file was sent in, however far apart its files are", () => {
+    const x = { albumId: "x" };
+    expect(kinds(groupAlbums([p("a", 0, x), p("a", 90_000, x), p("a", 200_000, x)]))).toEqual([["album", 3]]);
+    expect(kinds(groupAlbums([p("a", 0, x), p("a", 1, x), p("a", 2, { albumId: "y" }), p("a", 3, { albumId: "y" })]))).toEqual([["album", 2], ["album", 2]]);
+    expect(kinds(groupAlbums([p("a", 0), p("a", 1, x), p("a", 2, x)]))).toEqual([["message"], ["album", 2]]);
+  });
+
   it("doesn't mix senders", () => {
     expect(kinds(groupAlbums([p("a", 0), p("a", 1), p("b", 2), p("b", 3)]))).toEqual([["album", 2], ["album", 2]]);
   });

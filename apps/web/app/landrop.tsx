@@ -71,7 +71,7 @@ import { AlbumView } from "./album";
 import { SaveSheet, onIPhone, saveOneNow } from "./save-sheet";
 import { useCopyOffer } from "./copy-offer";
 import { CantShowSheet, FileViewer, canOpenFile } from "./file-viewer";
-import { ChatFiles } from "./chat-files";
+import { ChatFiles, chatCounts } from "./chat-files";
 import { TrashView } from "./trash-view";
 import { MessageInfoSheet } from "./message-info";
 import { receiptOf, recipientsOf, type ReceiptContext, type Reads } from "./receipts";
@@ -81,7 +81,7 @@ import { NotificationsPanel } from "./notifications";
 import { UpdateBar, WhatsNew } from "./host-update";
 import { DevBubble } from "./dev-mode";
 import { DEFAULT_LOUNGE_NAME, JOINED_AGAIN_AFTER_MS, endedHere, hidesEndedFiles, keepLoungeSeen, loungeShown, onSenderNow, readFromSender, readLoungeSeen, setHidesEndedFiles, streamShown } from "./lounge";
-import { LoungeAbout, LoungeMembersSheet, LoungeSettings, loungeCounts } from "./lounge-info";
+import { LoungeAbout, LoungeMembersSheet, LoungeSettings } from "./lounge-info";
 import { WifiSendSheet, WifiSheet, wifiLabel } from "./wifi-sheet";
 import { MAX_PINNED_CHATS, pinChat, unpinChat, usePins } from "./pins";
 import { StorageAskSheet } from "./storage";
@@ -1577,6 +1577,8 @@ function LanDropPage() {
       // A photo or video takes its small preview along, so the others see it before the file arrives; a streamed one
       // its shape and length too, as nothing of it is there to measure. A few are made at once, ahead of the announcing.
       const previewQueue = pLimit(PREVIEWS_AT_ONCE);
+      // One id for the whole pick, so it shows as one album wherever it's seen, however many requests carry it.
+      const albumId = toUpload.length > 1 ? randomUuid() : undefined;
       const previews = toUpload.map((file, i) => {
         const keptHere = streams(file, chatId) && isPairedChat(chatId);
         // Past the first few hundred, none: making them all held a big pick back for minutes before any of it went.
@@ -1606,7 +1608,7 @@ function LanDropPage() {
           const shown = toUpload.map((file, i): Message => {
             const id = `${HOLDING}${at0}-${i}`;
             if (/^(image|video)\//.test(file.type)) shownFrom.set(file, URL.createObjectURL(file));
-            return { id, chatId, senderId: selfId ?? "", senderName: state.self?.name ?? "", createdAt: at0 + i, attachment: { name: file.name, size: file.size, mimeType: file.type || "application/octet-stream", status: "uploading" } };
+            return { id, chatId, senderId: selfId ?? "", senderName: state.self?.name ?? "", createdAt: at0 + i, attachment: { name: file.name, size: file.size, mimeType: file.type || "application/octet-stream", status: "uploading" }, ...(albumId && { albumId }) };
           });
           const ids = new Set(shown.map((m) => m.id));
           setLocalPreviews((all) => ({ ...all, ...Object.fromEntries(shown.flatMap((m, i) => (shownFrom.has(toUpload[i]!) ? [[m.id, shownFrom.get(toUpload[i]!)!]] : []))) }));
@@ -1615,7 +1617,7 @@ function LanDropPage() {
           try {
             const attachments = await Promise.all(toUpload.map(attachmentOf));
             for (let at = 0; at < attachments.length; at += MAX_PICK) {
-              const { messages } = await api<{ messages: Message[] }>(routes.messagesMany, "POST", { chatId, replyToId, attachments: attachments.slice(at, at + MAX_PICK) });
+              const { messages } = await api<{ messages: Message[] }>(routes.messagesMany, "POST", { chatId, replyToId, albumId, attachments: attachments.slice(at, at + MAX_PICK) });
               replyToId = undefined;
               const sentAs = new Map(messages.map((m, j) => [shown[at + j]!.id, m.id]));
               setHolding((all) => all.map((h) => (sentAs.has(h.message.id) ? { ...h, sent: sentAs.get(h.message.id) } : h)));
@@ -1634,7 +1636,7 @@ function LanDropPage() {
         for (const [i, file] of toUpload.entries()) {
           const attachment = await attachmentOf(file, i);
           const { live } = attachment;
-          const announcement = api<Message>(routes.messages, "POST", { chatId, replyToId, attachment });
+          const announcement = api<Message>(routes.messages, "POST", { chatId, replyToId, attachment, albumId });
           if (live) liveAnnouncementsRef.current.add(announcement);
           const message = await announcement.finally(() => liveAnnouncementsRef.current.delete(announcement));
           announced++;
@@ -3086,7 +3088,13 @@ function LanDropPage() {
               // Another Wi-Fi's Lounge is only to read: nothing there can be answered, changed or opened from here.
               onReply={(m) => !readOnly(m) && setReplyTo(m)}
               onLongPress={(m) => !readOnly(m) && holdMessages([m])}
-              onOpenAlbum={(ms, id) => !ms.some(readOnly) && setOpenAlbum({ ids: ms.map((m) => m.id), startId: id })}
+              onOpenAlbum={(ms, id, item) => {
+                if (ms.some(readOnly)) return;
+                if (!item) return setOpenAlbum({ ids: ms.map((m) => m.id), startId: id });
+                // Swiped through the album's own photos and videos, as on the phones.
+                setViewingWithin(ms.map((m) => m.id));
+                setViewing(id);
+              }}
               onLongPressAlbum={(ms) => !ms.some(readOnly) && holdMessages(ms)}
               chatPinned={pins.chats.includes(activeChat.id)}
               joined={
@@ -3290,7 +3298,7 @@ function LanDropPage() {
           <ChatFiles
             chat={activeChat}
             menu={infoMenu(activeChat)}
-            about={<LoungeAbout members={loungeMembers.length + 1} counts={loungeCounts(chatMessages)} onMembers={() => setShowingLoungeMembers(true)} />}
+            about={<LoungeAbout members={loungeMembers.length + 1} counts={chatCounts(chatMessages)} onMembers={() => setShowingLoungeMembers(true)} />}
             end={
               <LoungeSettings
                 hideEnded={hideEnded}
@@ -3808,6 +3816,12 @@ function saveIdentity(identity: Identity) {
 /** crypto.getRandomValues works on plain-HTTP LAN pages, unlike crypto.randomUUID. */
 function randomHex(bytes: number): string {
   return [...crypto.getRandomValues(new Uint8Array(bytes))].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+/** A random (version 4) UUID, made as randomHex is. */
+function randomUuid(): string {
+  const h = randomHex(16);
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-4${h.slice(13, 16)}-${((parseInt(h[16]!, 16) & 3) | 8).toString(16)}${h.slice(17, 20)}-${h.slice(20)}`;
 }
 
 // ---------- Helpers ----------

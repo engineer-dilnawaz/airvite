@@ -39,6 +39,17 @@ class AlbumFoldTest {
         assertEquals(listOf("b", "c"), (f.attachments["b"] as Attach.Album).fetch)
     }
 
+    // A pick of thousands takes minutes to send: by its id it stays one album, where the minute's gap broke it into many,
+    // and two picks sent moments apart stay two.
+    @Test
+    fun aPickIsOneAlbumByItsIdHoweverLongItTook() {
+        fun picked(id: String, at: Long, album: String?) = lounge(id, at).copy(albumId = album)
+        val start = now - 600_000
+        assertEquals(1, folded(listOf(picked("a", start, "x"), picked("b", start + 90_000, "x"), picked("c", start + 200_000, "x"))).messages.size)
+        assertEquals(2, folded(listOf(picked("a", start, "x"), picked("b", start + 1, "x"), picked("c", start + 2, "y"), picked("d", start + 3, "y"))).messages.size)
+        assertEquals(2, folded(listOf(picked("a", start, null), picked("b", start + 1, "x"), picked("c", start + 2, "x"))).messages.size)
+    }
+
     private fun words(id: String, at: Long, text: String = "look at this") = Message(id, "group", "panda", "Brave Panda", at, text, null, delivered = true)
 
     // Words sent with a single photo are its caption: one bubble, as on the sender's, not a photo and then a text.

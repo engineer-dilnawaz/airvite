@@ -1602,7 +1602,7 @@ export async function buildApp({
     if (isPairedChat(body.chatId)) {
       const { session, chat } = windowSession(request);
       const message =
-        "text" in body ? chat.sendText(session.device, body.chatId, body.text, body.replyToId) : chat.createAttachment(session.device, body.chatId, body.attachment, body.replyToId);
+        "text" in body ? chat.sendText(session.device, body.chatId, body.text, body.replyToId) : chat.createAttachment(session.device, body.chatId, body.attachment, body.replyToId, body.albumId);
       return reply.code(201).send(message);
     }
     const { device, tab } = authenticate(request);
@@ -1616,7 +1616,7 @@ export async function buildApp({
     const message =
       "text" in body
         ? store.createText(device, body.chatId, body.text, body.replyToId, away)
-        : store.createAttachment(device, body.chatId, body.attachment, body.replyToId);
+        : store.createAttachment(device, body.chatId, body.attachment, body.replyToId, body.albumId);
     // A folder's sender also serves it while it uploads, so it can be opened straight away.
     if (message.attachment?.status === "live" || message.attachment?.folder) live.own(message.id, tab);
     // Indexed now, while its list is in hand, so the first person to open it doesn't wait.
@@ -1634,7 +1634,7 @@ export async function buildApp({
     const { session, chat } = windowSession(request);
     // All or none: one over the cap would otherwise leave the album half sent.
     if (body.attachments.some((a) => !a.live && a.size > MAX_ATTACHMENT_BYTES)) throw new HttpError(400, "Too big to copy: over 500 MB. Stream it instead");
-    const messages = chat.createAttachments(session.device, body.chatId, body.attachments, body.replyToId);
+    const messages = chat.createAttachments(session.device, body.chatId, body.attachments, body.replyToId, body.albumId);
     return reply.code(201).send({ messages });
   });
 

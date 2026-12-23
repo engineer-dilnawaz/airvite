@@ -37,19 +37,21 @@ export type ChatItem =
   | { kind: "deleted"; messages: Message[]; index: number }
   | { kind: "album"; messages: Message[]; caption?: Message; index: number };
 
-/** Whether `next` belongs in the album that `prev` ends. */
-const joins = (prev: Message, next: Message) =>
-  isAlbumMedia(next) &&
-  !next.replyTo &&
+/**
+ * Whether `prev` and `next` were sent in one pick: by the pick's id, which every file of it carries however long it
+ * took; messages from before there was one go by their sender and time, within a minute, on the same day.
+ */
+const samePick = (prev: Message, next: Message) =>
   next.senderId === prev.senderId &&
-  next.createdAt - prev.createdAt <= ALBUM_GAP_MS &&
-  new Date(prev.createdAt).toDateString() === new Date(next.createdAt).toDateString();
+  (prev.albumId || next.albumId
+    ? prev.albumId === next.albumId
+    : next.createdAt - prev.createdAt <= ALBUM_GAP_MS && new Date(prev.createdAt).toDateString() === new Date(next.createdAt).toDateString());
 
-/** Whether deleted `next` was sent with deleted `prev`, as an album is: same sender, within a minute, same day. */
-const joinsDeleted = (prev: Message, next: Message) =>
-  next.senderId === prev.senderId &&
-  next.createdAt - prev.createdAt <= ALBUM_GAP_MS &&
-  new Date(prev.createdAt).toDateString() === new Date(next.createdAt).toDateString();
+/** Whether `next` belongs in the album that `prev` ends. */
+const joins = (prev: Message, next: Message) => isAlbumMedia(next) && !next.replyTo && samePick(prev, next);
+
+/** Whether deleted `next` was sent with deleted `prev`, as an album is. */
+const joinsDeleted = samePick;
 
 /** Whether `next` is text sent with the album that `last` ends: same sender, moments later, quoting nothing. */
 const isCaption = (last: Message, next: Message) =>

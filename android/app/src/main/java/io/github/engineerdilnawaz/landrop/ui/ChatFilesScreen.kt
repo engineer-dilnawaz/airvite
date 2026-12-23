@@ -23,6 +23,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -68,7 +69,7 @@ fun ChatFilesScreen(node: Node, chatId: String, go: Go) {
     val guestId = remember(chatId) { node.paired.guestIn(chatId) }
     val deviceId = guestId ?: chatId.removePrefix("pair:")
     val device = query(node, null, chatId) { node.store.byId(deviceId) }
-    val stored = query(node, emptyList(), chatId) { node.store.messages(chatId) }
+    val stored = query(node, emptyList(), chatId) { node.store.filesAndLinks(chatId) }
     val pinnedChats = query(node, emptyList()) { node.store.list("pinned_chats") }
     val heard by node.peers.here.collectAsStateWithLifecycle()
     val offline by node.peers.offline.collectAsStateWithLifecycle()
@@ -80,7 +81,7 @@ fun ChatFilesScreen(node: Node, chatId: String, go: Go) {
     val inGroup = isGroupId(chatId)
     // The Wi-Fi Lounge: no one device behind it; its members are the LANDrops heard here now, and you.
     val lounge = chatId == LOUNGE_CHAT_ID
-    val counts = query(node, null as ChatCounts?, chatId) { if (lounge) node.store.counts(chatId) else null }
+    val counts = query(node, null as ChatCounts?, chatId) { node.store.counts(chatId) }
     val hideExpired = switchSetting(node, "lounge_hide_expired", false)
     val people = remember(heard) { heard.values.sortedBy { it.name.lowercase() } }
     var members by remember { mutableStateOf(false) }
@@ -182,17 +183,23 @@ fun ChatFilesScreen(node: Node, chatId: String, go: Go) {
                                 Modifier.clip(Squircle(10.dp)).clickable { members = true }.padding(horizontal = 8.dp, vertical = 2.dp),
                                 fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = colors.link,
                             )
-                            counts?.let { c ->
-                                val line = listOf(c.messages to "message", c.photos to "photo", c.videos to "video", c.files to "file")
-                                    .filter { it.first > 0 }.joinToString(" · ") { (k, what) -> "%,d %s".format(k, if (k == 1) what else "${what}s") }
-                                if (line.isNotEmpty()) Text(line, Modifier.padding(top = 4.dp), fontSize = 13.5.sp, color = colors.muted, textAlign = TextAlign.Center)
+                            counts?.takeIf { countParts(it).isNotEmpty() }?.let { c -> CountChips(c, Modifier.padding(top = 8.dp)) }
+                        } else {
+                            val stats = counts?.takeIf { countParts(it).isNotEmpty() }
+                            val presence = @Composable {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    if (here && !unpaired) { Pulse(10.dp); Spacer(Modifier.width(6.dp)) }
+                                    Text(status, fontSize = 14.sp, lineHeight = 20.sp, color = if (here && !unpaired) colors.chipOnInk else colors.muted, maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+                                }
                             }
-                        } else Row(verticalAlignment = Alignment.CenterVertically) {
-                            if (here && !unpaired) { Pulse(10.dp); Spacer(Modifier.width(6.dp)) }
-                            Text(
-                                status,
-                                fontSize = 14.sp, color = if (here && !unpaired) colors.chipOnInk else colors.muted,
-                            )
+                            when {
+                                // Your own chat and a group say what they are; an empty chat has nothing to count.
+                                mine || inGroup || stats == null -> presence()
+                                // Here: the dot on the face says so, so the line says what the chat holds.
+                                here && !unpaired -> CountChips(stats)
+                                // Away: what the chat holds, then when they were last here, turned to by itself once and then by swiping.
+                                else -> StatsThenStatus(stats, presence)
+                            }
                         }
                     }
                     Spacer(Modifier.height(20.dp))
@@ -376,3 +383,50 @@ internal fun expiredHint(expired: Int, hiding: Boolean, device: String): String 
         else -> "$files would leave the Lounge on this $device. Everyone else still sees them."
     }
 }
+
+/** A chat's messages, photos, videos and files, leaving out what it has none of. */
+private fun countParts(c: ChatCounts) = listOf(c.messages to "message", c.photos to "photo", c.videos to "video", c.files to "file").filter { it.first > 0 }
+
+/** What a chat holds as chips ("1,204 messages", "310 photos"…): a chip that doesn't fit goes whole to the next line. */
+@Composable
+private fun CountChips(c: ChatCounts, modifier: Modifier = Modifier) {
+    androidx.compose.foundation.layout.FlowRow(
+        modifier, horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally), verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        for ((k, what) in countParts(c)) Row(
+            Modifier.clip(CircleShape).background(colors.field).padding(start = 9.dp, end = 11.dp, top = 5.dp, bottom = 5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            val icon = when (what) { "message" -> Ico.Chats; "photo" -> Ico.Gallery; "video" -> Ico.Video; else -> Ico.Document }
+            Icon(icon, null, Modifier.size(15.dp), tint = colors.muted)
+            Spacer(Modifier.width(5.dp))
+            Text("%,d".format(k), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = colors.foreground)
+            Text(" " + if (k == 1) what else "${what}s", fontSize = 13.sp, color = colors.muted)
+        }
+    }
+}
+
+/** The chat's counts, then `status` on a second slide it turns to once by itself; after that it's swiped. Dots say which is shown. */
+@Composable
+private fun StatsThenStatus(stats: ChatCounts, status: @Composable () -> Unit) {
+    val pager = androidx.compose.foundation.pager.rememberPagerState { 2 }
+    LaunchedEffect(Unit) {
+        kotlinx.coroutines.delay(STATS_SHOWN_MS)
+        if (!pager.isScrollInProgress && pager.currentPage == 0) pager.animateScrollToPage(1)
+    }
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        androidx.compose.foundation.pager.HorizontalPager(pager, Modifier.fillMaxWidth().height(66.dp)) { page ->
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                if (page == 0) CountChips(stats)
+                else status()
+            }
+        }
+        Row(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+            repeat(2) { i ->
+                Box(Modifier.size(6.dp).clip(CircleShape).background(if (pager.currentPage == i) colors.foreground else colors.muted.copy(alpha = 0.4f)))
+            }
+        }
+    }
+}
+
+private const val STATS_SHOWN_MS = 2_500L

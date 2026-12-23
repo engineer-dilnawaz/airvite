@@ -801,6 +801,8 @@ export interface Message {
   text?: string;
   attachment?: Attachment;
   replyTo?: ReplyPreview;
+  /** Sent in one pick with others: they share this id and show as one album. Older messages have none and are grouped by time. */
+  albumId?: string;
   /** Removed for everyone: what it said and carried is gone, and it shows as "This message was deleted". */
   deleted?: true;
   /** Its sender changed what it says, last at this time: it shows "Edited". */
@@ -819,6 +821,8 @@ export interface Message {
 }
 
 const ReplyToIdSchema = z.string().uuid().optional();
+/** The pick a file was sent in, made by the window that picked it: the same for every file of it, in however many requests. */
+const AlbumIdSchema = z.string().uuid().optional();
 
 /** A relative path that can't climb out of the folder when it's unzipped. */
 const FolderFileSchema = z.object({
@@ -863,6 +867,7 @@ export const CreateMessageRequestSchema = z.union([
     chatId: ChatIdSchema,
     replyToId: ReplyToIdSchema,
     attachment: NewAttachmentSchema,
+    albumId: AlbumIdSchema,
   }),
 ]).refine(
   // Past the cap only live, except a file (not a folder) in the Wi-Fi Lounge: there it stays on the sender's own LANDrop until someone
@@ -882,6 +887,7 @@ export const MAX_PICK = 1000;
 export const CreateMessagesRequestSchema = z.object({
   chatId: ChatIdSchema,
   replyToId: ReplyToIdSchema,
+  albumId: AlbumIdSchema,
   attachments: z.array(NewAttachmentSchema).min(1).max(MAX_PICK),
 });
 export type CreateMessagesRequest = z.input<typeof CreateMessagesRequestSchema>;
@@ -928,6 +934,8 @@ const PeerMessageSchema = z.object({
       replyTo: z
         .object({ id: z.string().uuid(), senderId: z.string().max(64).optional(), senderName: z.string().max(200), preview: z.string().max(200) })
         .optional(),
+      /** The pick it was sent in (Message.albumId). Older apps send none; a wrong one is dropped, not refused. */
+      albumId: z.string().uuid().optional().catch(undefined),
       /** The sender's word that it sent this, which only it can check: kept, and given back with a history. */
       vouch: z.string().regex(/^[A-Za-z0-9_-]{43}$/).optional(),
     });

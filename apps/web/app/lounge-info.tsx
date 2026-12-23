@@ -1,36 +1,18 @@
 "use client";
 
-import { previewKind, type Message } from "@landrop/protocol";
 import type { Mentionable } from "@landrop/protocol/mentions";
-import { sharedIn } from "./chat-files";
+import { CountChips, counted, type CountPart } from "./chat-files";
 import { CardSwitchRow, GroupLabel } from "./settings-kit";
 import { Avatar, SHEET_ITEM, Sheet } from "./ui";
 
-const counted = (n: number, one: string) => `${n.toLocaleString()} ${one}${n === 1 ? "" : "s"}`;
-
-/** "1,000 messages · 30 photos · 40 videos · 15 files": what this device has of the Lounge, zero parts left out. */
-export function loungeCounts(messages: Message[]): string {
-  const { media, files } = sharedIn(messages);
-  const videos = media.filter((m) => previewKind(m.attachment!) === "video").length;
-  return [
-    [messages.filter((m) => !m.deleted).length, "message"],
-    [media.length - videos, "photo"],
-    [videos, "video"],
-    [files.length, "file"],
-  ]
-    .filter(([n]) => n)
-    .map(([n, one]) => counted(n as number, one as string))
-    .join(" · ");
-}
-
 /** In the Wi-Fi Lounge's info, under its name: who's in it, which opens them, and what this device has of it. */
-export function LoungeAbout({ members, counts, onMembers }: { members: number; counts: string; onMembers: () => void }) {
+export function LoungeAbout({ members, counts, onMembers }: { members: number; counts: CountPart[]; onMembers: () => void }) {
   return (
     <>
       <button onClick={onMembers} className="px-2 py-0.5 text-[14px] font-semibold text-[#027eb5] transition-colors sq-10 hover:bg-hover dark:text-[#53bdeb]">
         {counted(members, "member")}
       </button>
-      {counts && <p className="mt-1 text-[13.5px] text-muted">{counts}</p>}
+      {counts.length > 0 && <CountChips parts={counts} className="mt-2" />}
     </>
   );
 }

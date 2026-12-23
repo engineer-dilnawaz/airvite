@@ -129,6 +129,8 @@ val wire = Json {
     val attachment: WireAttachment? = null,
     val replyTo: ReplyTo? = null,
     val vouch: String? = null,
+    /** The pick it was sent in (Message.albumId). Older apps send none. */
+    val albumId: String? = null,
 )
 @Serializable data class WireClip(val id: String, val text: String, val at: Long)
 /** A shared clipboard picture's kind ("image/png" or "image/jpeg"), size and checksum: its bytes are fetched apart. */
@@ -150,6 +152,7 @@ const val MAX_CLIP_PICTURE_BYTES = 10L * 1024 * 1024
     val attachment: WireAttachment? = null,
     val replyTo: ReplyTo? = null,
     val senderName: String? = null,
+    val albumId: String? = null,
 )
 /**
  * A group of paired devices as its members tell each other of it: the laptops' Group, plus the names the sender knows
@@ -178,6 +181,7 @@ const val MAX_CLIP_PICTURE_BYTES = 10L * 1024 * 1024
     val network: String? = null,
     /** The checksum of a file left out because only messages were asked for: part of what the vouch covers. */
     val fileSha256: String? = null,
+    val albumId: String? = null,
 )
 
 @Serializable sealed interface PeerEvent {

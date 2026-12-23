@@ -176,7 +176,7 @@ export function Bubble({
   /** This is the chat's pinned message: a pin shows beside its time. */
   pinned?: boolean;
   /** Photos and videos sent together: drawn as tiles, with the last one's time and ticks. */
-  album?: { tiles: AlbumTileData[]; onOpen: (id: string) => void };
+  album?: { tiles: AlbumTileData[]; onOpen: (id: string, item?: boolean) => void };
   /** Messages deleted for everyone together (an album), drawn as this one deleted line. */
   deletedCount?: number;
   /** Only to look at (Deleted for me): no swipe, no ⌄ actions, no Copy or Save beside it. */
@@ -413,7 +413,7 @@ export function Bubble({
             <span className="truncate">{loungeStrip}</span>
           </div>
         )}
-        {album && <AlbumTiles tiles={album.tiles} onOpen={(id) => !gestureConsumedClick.current && album.onOpen(id)} />}
+        {album && <AlbumTiles tiles={album.tiles} onOpen={(id, item) => !gestureConsumedClick.current && album.onOpen(id, item)} />}
         {a && preview === "image" && (
           <div ref={near} className={`relative ${streamBlur(stoppedStream)}`}>
             <Img

@@ -268,8 +268,8 @@ export function ChatView({
   receiptOf: (message: Message) => Receipt | undefined;
   onReply: (message: Message) => void;
   onLongPress: (message: Message) => void;
-  /** Opens an album's view at one of its items. */
-  onOpenAlbum: (messages: Message[], startId: string) => void;
+  /** Opens an album's view at one of its items, or with `item`, that item full screen, as the phones do. */
+  onOpenAlbum: (messages: Message[], startId: string, item?: boolean) => void;
   /** Press and hold on an album: the album's actions. */
   onLongPressAlbum: (messages: Message[]) => void;
   /** The chat's pinned message, shown as a banner under the header. */
@@ -543,7 +543,7 @@ export function ChatView({
     onLongPress: (m) => handlers.current.onLongPress(m),
     onOpenSender: (id) => handlers.current.onOpenSender(id),
     onToggle: (m) => handlers.current.onToggle(m),
-    onOpenAlbum: (ms, id) => handlers.current.onOpenAlbum(ms, id),
+    onOpenAlbum: (ms, id, item) => handlers.current.onOpenAlbum(ms, id, item),
     onLongPressAlbum: (ms) => handlers.current.onLongPressAlbum(ms),
     onToggleMany: (ms) => handlers.current.onToggleMany(ms),
     showMessage: (id) => handlers.current.showMessage(id),
@@ -1622,7 +1622,7 @@ interface RowActions {
   onLongPress: (message: Message) => void;
   onOpenSender: (deviceId: string) => void;
   onToggle: (message: Message) => void;
-  onOpenAlbum: (messages: Message[], startId: string) => void;
+  onOpenAlbum: (messages: Message[], startId: string, item?: boolean) => void;
   onLongPressAlbum: (messages: Message[]) => void;
   onToggleMany: (messages: Message[]) => void;
   showMessage: (id: string) => boolean;
@@ -1791,7 +1791,7 @@ const AlbumRow = memo(
           pinned={pinned}
           downloadUrl=""
           previewUrl=""
-          album={{ tiles, onOpen: (id) => actions.onOpenAlbum(messages, id) }}
+          album={{ tiles, onOpen: (id, item) => actions.onOpenAlbum(messages, id, item) }}
           onStream={messages.some((x) => x.attachment?.streamed) ? (what) => actions.onStream(messages, what) : undefined}
           onRetry={() => actions.onRetry(messages)}
           onOpenMedia={() => actions.onOpenAlbum(messages, m.id)}

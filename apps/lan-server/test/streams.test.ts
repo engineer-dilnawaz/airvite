@@ -1,4 +1,4 @@
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdtemp, rename, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -301,13 +301,16 @@ describe("streaming files between paired devices", () => {
       await until(() => !!john.contacts.message(sent.id)?.attachment?.stopped);
     });
     // An album of hundreds once reached the phone a file at a time, its count and stops climbing for a minute.
-    it("sends a whole pick, and a stop for all of it, as one batch each", async () => {
+    // A pick that takes longer than a minute to send once showed as several albums: it carries one id to the other side.
+    it("sends a whole pick, and a stop for all of it, as one batch each, as one album", async () => {
       const { me, john } = await laptops();
       const paths = await Promise.all(Array.from({ length: 120 }, () => fileOnDisk(randomBytes(64))));
       const posts = vi.spyOn(globalThis, "fetch");
       const peerPosts = () => posts.mock.calls.filter(([url]) => String(url).endsWith(routes.peerEvents)).length;
+      const albumId = randomUUID();
       const res = await me.window.api("POST", routes.messagesMany, {
         chatId: pairChatId(john.id),
+        albumId,
         attachments: paths.map((path) => ({ name: "trip.mp4", size: 64, mimeType: "video/mp4", live: true, path })),
       });
       expect(res.status).toBe(201);
@@ -315,6 +318,7 @@ describe("streaming files between paired devices", () => {
       expect(messages).toHaveLength(120);
       await until(() => john.contacts.messages(pairChatId(me.id)).length === 120);
       expect(peerPosts()).toBe(1);
+      expect(john.contacts.messages(pairChatId(me.id)).every((m) => m.albumId === albumId)).toBe(true);
 
       expect((await me.window.api("POST", routes.streamShareMany, { ids: messages.map((m) => m.id), shared: false })).status).toBe(204);
       await until(() => john.contacts.messages(pairChatId(me.id)).every((m) => m.attachment?.stopped));
