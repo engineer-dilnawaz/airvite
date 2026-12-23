@@ -1,4 +1,5 @@
 import { GROUP_CHAT_ID, previewKind, type Message } from "@landrop/protocol";
+import { isVoiceName } from "./audio-card";
 import { readFromSender } from "./lounge";
 
 /** Photos, videos and files sent within this long of the previous one join its album. */
@@ -14,8 +15,8 @@ export const CAPTION_GAP_MS = 10_000;
 export type TileKind = "image" | "video" | "file";
 
 /**
- * How a message shows as an album tile, or undefined if it keeps its own bubble: folders, voice notes and
- * audio (played in the chat), and anything with text of its own to lose.
+ * How a message shows as an album tile, or undefined if it keeps its own bubble: folders, voice notes (played in the
+ * chat), and anything with text of its own to lose. An audio file sent with others is a file in their grid.
  */
 export function tileKind(m: Message): TileKind | undefined {
   const a = m.attachment;
@@ -25,7 +26,7 @@ export function tileKind(m: Message): TileKind | undefined {
   // shared, keeps its own card.
   if (m.chatId === GROUP_CHAT_ID && a.status !== "ready" && a.status !== "live") return readFromSender(m) && (kind === "image" || kind === "video") ? kind : undefined;
   if (kind === "image" || kind === "video") return kind;
-  return kind === "audio" ? undefined : "file";
+  return kind === "audio" && isVoiceName(a.name) ? undefined : "file";
 }
 
 export const isAlbumMedia = (m: Message) => tileKind(m) !== undefined;

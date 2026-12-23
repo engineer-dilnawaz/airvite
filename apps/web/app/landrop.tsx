@@ -90,6 +90,7 @@ import { SendToScreen } from "./send-to";
 import { ConfirmRemoveSheet, ConfirmUnshareSheet, ForwardSheet, SelectionBar, rememberForwardedTo, type FilterChip, type SelectionActions } from "./selection";
 import { activeFilters, pickWith, selectFilters } from "./select-filters";
 import { groupAlbums, tileKind } from "./albums";
+import { AudioPage } from "./audio-card";
 import { removedText } from "./bubble";
 import { Settings, SettingsDetail, liveTyping, sendStream, showSendWay, type SettingsPage } from "./settings";
 import { TYPING_SHOWS_MS, typingLabel, useTypingSender, type Typist } from "./typing";
@@ -811,6 +812,8 @@ function LanDropPage() {
   const [reading, setReading] = useState<string>();
   /** A file AirVite can't show, tapped: it asks before saving. */
   const [cantShow, setCantShow] = useState<Message>();
+  /** An audio file opened from an album: its full-screen player. */
+  const [listening, setListening] = useState<Message>();
   /**
    * Your own photos and videos, shown from the file on this device: at once while they upload, and
    * afterwards without loading again. Object URLs point at the file on disk; nothing is copied.
@@ -3220,7 +3223,9 @@ function LanDropPage() {
             }
             onOpenItem={(id) => {
               const m = albumMessages.find((x) => x.id === id)!;
-              // A PDF or text file opens in its viewer, like its own bubble; any other file asks first.
+              // An audio file plays full screen, as from its own card; a PDF or text file opens in its viewer, like its
+              // own bubble; any other file asks first.
+              if (previewKind(m.attachment!) === "audio") return setListening(m);
               if (tileKind(m) === "file") return openFile(m);
               setViewingWithin(openAlbum.ids);
               setViewing(id);
@@ -3229,6 +3234,21 @@ function LanDropPage() {
             onClose={() => {
               setOpenAlbum(undefined);
               setSelection(undefined);
+            }}
+          />
+        )}
+        {listening && (
+          <AudioPage
+            id={listening.id}
+            name={listening.attachment!.name}
+            src={localPreviews[listening.id] ?? urls(listening.id).preview}
+            size={listening.attachment!.size}
+            from={listening.senderId === selfId ? "You" : nameOf(listening.senderId, listening.senderName)}
+            when={`${formatDay(listening.createdAt)}, ${formatTime(listening.createdAt)}`}
+            onClose={() => setListening(undefined)}
+            onError={() => {
+              setListening(undefined);
+              setCantShow(listening);
             }}
           />
         )}

@@ -106,6 +106,15 @@ class AlbumFoldTest {
         assertEquals(3, (f.attachments["a"] as Attach.Album).tiles.size)
     }
 
+    // A song sent with photos is in their grid as a file, but a voice note is something said: it keeps its own bubble.
+    @Test
+    fun audioFilesJoinTheirAlbumButVoiceNotesDoNot() {
+        val song = { id: String, at: Long -> copied(id, at, "audio/mpeg") }
+        val voice = copied("v", now - 2_000, "audio/mp4").let { it.copy(attachment = it.attachment!!.copy(name = "Voice message.m4a")) }
+        val f = fold(listOf(streamed("a", now - 4_000), song("b", now - 3_000), voice, song("c", now - 1_000), song("d", now - 500))) { null }
+        assertEquals(listOf("a", "v", "c"), f.messages.map { it.id })
+    }
+
     // Stopped by its sender, an album streamed here stays one album, each tile its picture (blurred when drawn), saying
     // it's stopped: nothing in the chat moves as it's stopped and shared again.
     @Test

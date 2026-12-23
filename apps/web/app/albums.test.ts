@@ -55,11 +55,18 @@ describe("grouping photos and videos into albums", () => {
   it("puts files in with the photos, and ends an album at a text, a voice note or a folder", () => {
     const text = message("b", 2, { text: "look" });
     const pdf = message("a", 4, { attachment: file("a.pdf", "application/pdf") });
-    const voice = message("a", 6, { attachment: file("voice.webm", "audio/webm") });
+    const voice = message("a", 6, { attachment: file("Voice message.webm", "audio/webm") });
     const folder = message("a", 9, { attachment: file("Trip.zip", "application/zip", 1000, { folder: { files: 3 } }) });
     expect(kinds(groupAlbums([p("a", 0), p("a", 1), text, p("a", 3), pdf, p("a", 5), voice, p("a", 7), p("a", 8), folder]))).toEqual([
       ["album", 2], ["message"], ["album", 3], ["message"], ["album", 2], ["message"],
     ]);
+  });
+
+  // A song sent with photos is in their grid as a file, but a voice note is something said: it keeps its own bubble.
+  it("puts audio files in with the others, but not voice notes", () => {
+    const song = (at: number) => message("a", at, { attachment: file("Song.mp3", "audio/mpeg") });
+    const voice = message("a", 2, { attachment: file("Voice message.webm", "audio/webm") });
+    expect(kinds(groupAlbums([p("a", 0), song(1), voice, song(3), song(4)]))).toEqual([["album", 2], ["message"], ["album", 2]]);
   });
 
   // A bunch of files sent together is one grid too, as photos are, rather than a bubble each down the chat.

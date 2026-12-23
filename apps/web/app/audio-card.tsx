@@ -137,6 +137,17 @@ export function AudioCard({
   );
 }
 
+/** An audio file opened from an album's grid: straight to its full-screen player. */
+export function AudioPage({ id, name, src, size, from, when, onClose, onError }: { id: string; name: string; src: string; size: number; from: string; when: string; onClose: () => void; onError: () => void }) {
+  const player = useAudio({ id, src, size, onError });
+  return (
+    <>
+      {player.element}
+      <AudioScreen name={name} size={size} from={from} when={when} player={player} onClose={onClose} />
+    </>
+  );
+}
+
 /**
  * An audio file full screen, as the phones' AudioScreen: its cover (the type on a gradient that breathes while playing),
  * name and size, a big waveform to click or drag through, its times, and back 10 s, play/pause, ahead 10 s and the

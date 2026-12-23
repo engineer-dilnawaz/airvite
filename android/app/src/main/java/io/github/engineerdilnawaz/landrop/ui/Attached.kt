@@ -115,7 +115,8 @@ fun fold(messages: List<Message>, attachOf: (Message) -> Attach?): Folded {
     fun remote(m: Message) = m.attachment!!.holder != null && !m.attachment.ready
     // What's streamed to this phone joins too, as on the laptops: a photo or video shown from its sender's preview, and
     // kept when its sender stops it (blurred); any other file as its card, opened or saved from its sender.
-    fun albumMedia(m: Message) = m.text == null && m.attachment != null && !m.attachment.removed && !m.attachment.mimeType.startsWith("audio/") &&
+    // A song or recording sent with others is a file in their grid; a voice note keeps its own bubble, played in the chat.
+    fun albumMedia(m: Message) = m.text == null && m.attachment != null && !m.attachment.removed && !(m.attachment.mimeType.startsWith("audio/") && isVoiceName(m.attachment.name)) &&
         (!remote(m) || (!m.attachment.ended && !m.attachment.stopped && m.attachment.mimeType.let { it.startsWith("image/") || it.startsWith("video/") }))
     fun picture(m: Message) = albumMedia(m) && m.attachment!!.mimeType.let { it.startsWith("image/") || it.startsWith("video/") }
     fun samePick(prev: Message, next: Message) = next.senderId == prev.senderId &&
