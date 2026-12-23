@@ -934,7 +934,8 @@ export function Toast({ notice, onGone }: { notice?: ToastNotice; onGone?: () =>
           <path d="M10 5.5v5.5M10 14.4v.1" pathLength={1} className="copied-tick" fill="none" stroke="white" strokeWidth="2.2" strokeLinecap="round" />
         )}
       </svg>
-      <span className="min-w-0 py-0.5 leading-5">{text}</span>
+      {/* A long file name with no spaces wraps inside the pill rather than running out of it. */}
+      <span className="min-w-0 py-0.5 leading-5 [overflow-wrap:anywhere]">{text}</span>
       {action && (
         <button onClick={action.onPress} className="shrink-0 rounded-full px-3 py-1 font-semibold underline underline-offset-2 hover:bg-panel/15">
           {action.label}
