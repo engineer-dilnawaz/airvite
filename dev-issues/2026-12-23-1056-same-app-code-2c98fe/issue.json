@@ -1,1 +1,20 @@
-{"id":"2c98feda-7d07-495e-9c88-8f32ba799569","title":"Same app code","points":["in public lounge both devices can see each other msgs"],"shots":1,"at":1798005360807,"device":"Mac Mac16,8","android":"macOS 27.2.1 (Apple silicon)","version":"0.2.27-beta.2","video":0,"name":"Dilnawaz’s MacBook Pro"}
+{
+  "id": "2c98feda-7d07-495e-9c88-8f32ba799569",
+  "title": "Same app code",
+  "points": [
+    "in public lounge both devices can see each other msgs"
+  ],
+  "shots": 1,
+  "at": 1798005360807,
+  "device": "Mac Mac16,8",
+  "android": "macOS 27.2.1 (Apple silicon)",
+  "version": "0.2.27-beta.2",
+  "video": 0,
+  "name": "Dilnawaz\u2019s MacBook Pro",
+  "status": "fixed",
+  "fixedIn": "next release",
+  "commits": [
+    "56110d5"
+  ],
+  "fixNote": "Same cause as \"I can send msgs from s25 to mac\": the Lounge goes through the Wi-Fi, so it worked, while the private chat was blocked by the Mac taking the S25 for another build. To confirm on the S25 and Mac."
+}

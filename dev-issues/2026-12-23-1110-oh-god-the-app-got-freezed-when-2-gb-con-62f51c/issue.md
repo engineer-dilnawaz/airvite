@@ -1,6 +1,6 @@
 # Oh god the app got freezed when 2 GB content was streamed
 
-**Status:** to discuss  
+**Status:** fixed (next release)  
 Dec 23, 2026, 11:10 AM · AirVite 0.2.27-beta.2 · Dilnawaz’s MacBook Pro · Mac Mac16,8 · macOS 27.2.1 (Apple silicon)
 
 - this is highly unacceptable that our app claims 40GB and 2GB attachment made the app froze and error and receiver has nothing until everything loaded or idk what I thought it would be instantly shown to receiver if streaming is being used

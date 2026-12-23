@@ -1,1 +1,20 @@
-{"id":"65cefc1e-c4da-4777-b013-25e4766e05c0","title":"I can send msgs from s25 to mac","points":["But mac msgs are not received in s25 and my indicator of s25 says I am offline why"],"shots":1,"at":1798005138871,"device":"Mac Mac16,8","android":"macOS 27.2.1 (Apple silicon)","version":"0.2.27-beta.2","video":0,"name":"Dilnawaz’s MacBook Pro"}
+{
+  "id": "65cefc1e-c4da-4777-b013-25e4766e05c0",
+  "title": "I can send msgs from s25 to mac",
+  "points": [
+    "But mac msgs are not received in s25 and my indicator of s25 says I am offline why"
+  ],
+  "shots": 1,
+  "at": 1798005138871,
+  "device": "Mac Mac16,8",
+  "android": "macOS 27.2.1 (Apple silicon)",
+  "version": "0.2.27-beta.2",
+  "video": 0,
+  "name": "Dilnawaz\u2019s MacBook Pro",
+  "status": "fixed",
+  "fixedIn": "next release",
+  "commits": [
+    "56110d5"
+  ],
+  "fixNote": "Found it: the S25 test app was taken for the other kind of build (real AirVite vs Test) when the real AirVite answered at its old address, so the Mac stopped sending to it and showed it offline. The Mac now checks it's the same phone before anything else. To confirm on the S25 and Mac."
+}

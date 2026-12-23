@@ -1,1 +1,22 @@
-{"id":"62f51c1d-fa88-47ac-b3df-9e4bf421b83c","title":"Oh god the app got freezed when 2 GB content was streamed","points":["this is highly unacceptable that our app claims 40GB and 2GB attachment made the app froze and error and receiver has nothing until everything loaded or idk what I thought it would be instantly shown to receiver if streaming is being used","also in error toast see the error is going outisde the container too"],"shots":2,"at":1798006229887,"device":"Mac Mac16,8","android":"macOS 27.2.1 (Apple silicon)","version":"0.2.27-beta.2","video":0,"name":"Dilnawaz’s MacBook Pro"}
+{
+  "id": "62f51c1d-fa88-47ac-b3df-9e4bf421b83c",
+  "title": "Oh god the app got freezed when 2 GB content was streamed",
+  "points": [
+    "this is highly unacceptable that our app claims 40GB and 2GB attachment made the app froze and error and receiver has nothing until everything loaded or idk what I thought it would be instantly shown to receiver if streaming is being used",
+    "also in error toast see the error is going outisde the container too"
+  ],
+  "shots": 2,
+  "at": 1798006229887,
+  "device": "Mac Mac16,8",
+  "android": "macOS 27.2.1 (Apple silicon)",
+  "version": "0.2.27-beta.2",
+  "video": 0,
+  "name": "Dilnawaz\u2019s MacBook Pro",
+  "status": "fixed",
+  "fixedIn": "next release",
+  "commits": [
+    "2205085",
+    "b040cda"
+  ],
+  "fixNote": "The freeze came from every file uploading and being checksummed at once (out of memory). Files now go 3 at a time; tested with 900 files / 1.8 GB, no freeze. The error text now wraps inside its notice."
+}

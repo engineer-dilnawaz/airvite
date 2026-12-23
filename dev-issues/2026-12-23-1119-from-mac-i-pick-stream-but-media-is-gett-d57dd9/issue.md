@@ -1,6 +1,6 @@
 # from mac I pick stream but media is getting copied
 
-**Status:** to discuss  
+**Status:** fixed (next release)  
 Dec 23, 2026, 11:19 AM · AirVite 0.2.27-beta.2 · Dilnawaz’s MacBook Pro · Mac Mac16,8 · macOS 27.2.1 (Apple silicon)
 
 - and not bubble header with stream tag like android app

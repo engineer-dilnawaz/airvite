@@ -1,1 +1,20 @@
-{"id":"354d2308-8fca-4030-901e-5d410ab1dd13","title":"settings has stream by default","points":["But in chat it selects copy mismatch by default it should be stream just like setting"],"shots":2,"at":1798005831518,"device":"Mac Mac16,8","android":"macOS 27.2.1 (Apple silicon)","version":"0.2.27-beta.2","video":0,"name":"Dilnawaz’s MacBook Pro"}
+{
+  "id": "354d2308-8fca-4030-901e-5d410ab1dd13",
+  "title": "settings has stream by default",
+  "points": [
+    "But in chat it selects copy mismatch by default it should be stream just like setting"
+  ],
+  "shots": 2,
+  "at": 1798005831518,
+  "device": "Mac Mac16,8",
+  "android": "macOS 27.2.1 (Apple silicon)",
+  "version": "0.2.27-beta.2",
+  "video": 0,
+  "name": "Dilnawaz\u2019s MacBook Pro",
+  "status": "fixed",
+  "fixedIn": "next release",
+  "commits": [
+    "2d88133"
+  ],
+  "fixNote": "The Mac now checks once whether a paired phone plays streams when it hears from it, so the chat starts on what Settings says. Copy or Stream is only offered where Stream really streams."
+}

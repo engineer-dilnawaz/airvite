@@ -1,1 +1,20 @@
-{"id":"6cee588d-bfc9-469a-8df8-fc59f84598e9","title":"Files still are not full sent only 100 and 30 and rest gone or idk what happened","points":["Very very bad thing that our app core feature got failed on just 2GB what if its 200GB or 500GB our app should almost feel instant 800GB or 1TB streaming should be buttery smooth"],"shots":1,"at":1798006360454,"device":"Mac Mac16,8","android":"macOS 27.2.1 (Apple silicon)","version":"0.2.27-beta.2","video":0,"name":"Dilnawaz’s MacBook Pro"}
+{
+  "id": "6cee588d-bfc9-469a-8df8-fc59f84598e9",
+  "title": "Files still are not full sent only 100 and 30 and rest gone or idk what happened",
+  "points": [
+    "Very very bad thing that our app core feature got failed on just 2GB what if its 200GB or 500GB our app should almost feel instant 800GB or 1TB streaming should be buttery smooth"
+  ],
+  "shots": 1,
+  "at": 1798006360454,
+  "device": "Mac Mac16,8",
+  "android": "macOS 27.2.1 (Apple silicon)",
+  "version": "0.2.27-beta.2",
+  "video": 0,
+  "name": "Dilnawaz\u2019s MacBook Pro",
+  "status": "fixed",
+  "fixedIn": "next release",
+  "commits": [
+    "2205085"
+  ],
+  "fixNote": "Same cause as the freeze: past ~130 files the laptop ran out of memory and the rest never went. Tested with 900 files: 900 of 900 sent."
+}
