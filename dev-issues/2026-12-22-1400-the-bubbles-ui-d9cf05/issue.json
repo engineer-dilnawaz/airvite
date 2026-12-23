@@ -1,1 +1,24 @@
-{"id":"d9cf0545-2c68-4a12-bc1f-edf35bf3aeb6","title":"The bubbles UI","points":["in laptop make sure the UI of android and laptop matches everything should be same no difference"],"shots":1,"at":1797930003309,"device":"Mac Mac16,8","android":"macOS 27.2.1 (Apple silicon)","version":"0.2.27-beta.1","video":0,"name":"Dilnawaz’s MacBook Pro"}
+{
+  "id": "d9cf0545-2c68-4a12-bc1f-edf35bf3aeb6",
+  "title": "The bubbles UI",
+  "points": [
+    "in laptop make sure the UI of android and laptop matches everything should be same no difference"
+  ],
+  "shots": 1,
+  "at": 1797930003309,
+  "device": "Mac Mac16,8",
+  "android": "macOS 27.2.1 (Apple silicon)",
+  "version": "0.2.27-beta.1",
+  "video": 0,
+  "name": "Dilnawaz\u2019s MacBook Pro",
+  "status": "fixed",
+  "fixedIn": "next release",
+  "commits": [
+    "ce4fe3e",
+    "f913a2b",
+    "346d226",
+    "e481c21",
+    "b515a86"
+  ],
+  "fixNote": "Laptop bubbles brought in line with the phone's; confirmed by the developer."
+}
