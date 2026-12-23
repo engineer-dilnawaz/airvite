@@ -565,7 +565,8 @@ private fun saveLabel(a: Attach): String? = when (a) {
     is Attach.Video -> "Save video"
     is Attach.Audio -> "Save audio"
     is Attach.Folder -> "Save folder"
-    is Attach.File -> if (a.state == FileState.Ready) "Save file" else null
+    // One streamed or still on its sender has Save on its card: no second one beside it.
+    is Attach.File -> if (a.state == FileState.Ready && !a.streamed && !a.held) "Save file" else null
     is Attach.Album -> if (a.sending != null) null else "Save all ${a.tiles.size}"
     else -> null
 }
@@ -688,18 +689,20 @@ private fun EventChip(e: io.github.engineerdilnawaz.landrop.core.ChatEvent, text
             Modifier.clip(Pill).background(colors.panel.copy(alpha = 0.85f))
                 .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
                 .padding(horizontal = 12.dp, vertical = 5.dp),
-            verticalAlignment = Alignment.CenterVertically,
+            // Too long for one line, it wraps beside the icon, which stays by its first line.
+            verticalAlignment = Alignment.Top,
         ) {
-            Icon(icon, null, Modifier.size(13.dp), tint = colors.muted)
+            Icon(icon, null, Modifier.padding(top = 1.5.dp).size(13.dp), tint = colors.muted)
             Spacer(Modifier.width(6.dp))
             val ink = colors.chipOnInk
             Text(
                 modifier = Modifier.weight(1f, fill = false),
                 text = buildAnnotatedString {
-                    append("$text · ${chatDay(e.at)}, ${chatTime(e.at)}")
+                    // When stays whole ("Today, 11:05 pm"), never a lone "pm" on a line of its own.
+                    append("$text · ${"${chatDay(e.at)}, ${chatTime(e.at)}".replace(' ', '\u00A0')}")
                     if (more > 0) withStyle(SpanStyle(color = ink, fontWeight = FontWeight.SemiBold)) { append(" · and $more more") }
                 },
-                fontSize = 12.sp, lineHeight = 16.sp, color = colors.muted, textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                fontSize = 12.sp, lineHeight = 16.sp, color = colors.muted,
             )
         }
     }
