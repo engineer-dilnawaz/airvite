@@ -104,6 +104,9 @@ data class Clip(val id: String, val text: String, val at: Long, val deviceId: St
  */
 data class ChatEvent(val kind: String, val at: Long, val count: Int? = null)
 
+/** What a chat page gives a preview as, before its message's id: read with Store.thumb when it's drawn. */
+const val THUMB_REF = "thumb:"
+
 /**
  * Everything this phone keeps, in one SQLite database: its identity, its name and settings, paired devices and their
  * chats, the outbox of news still to deliver, and what's been read. The phone's own counterpart of a laptop's
@@ -504,6 +507,16 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 17
         network = getString(23),
     )
 
+    /**
+     * As messageColumns, but each sender's small preview as only where to read it ("thumb:" and its message's id): a
+     * chat's page holds whole albums of them, read here only as each comes on screen (see thumb).
+     */
+    private val pageColumns by lazy { messageColumns.replace("att_thumb", "CASE WHEN att_thumb IS NULL THEN NULL ELSE '$THUMB_REF' || id END") }
+
+    /** A message's small preview from its sender, a data URL; read on its own, for a page that holds only where it is. */
+    fun thumb(id: String): String? =
+        readableDatabase.rawQuery("SELECT att_thumb FROM messages WHERE id = ?", arrayOf(id)).use { if (it.moveToFirst()) it.getString(0) else null }
+
     private val messageColumns = "id, chat_id, sender_id, sender_name, created_at, text, reply_to, delivered, " +
         "att_name, att_size, att_mime, att_sha256, att_status, att_source, att_ratio, att_seconds, deleted, edited_at, " +
         "att_expires_at, lounge_holder, att_wanted, lounge_stopped, att_thumb, lounge_network"
@@ -540,7 +553,7 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 17
      */
     fun newestMessages(chatId: String, limit: Int, network: String? = null): List<Message> =
         rows(
-            "SELECT $messageColumns FROM messages WHERE chat_id = ?" + (if (network != null) " AND lounge_network = ?" else "") +
+            "SELECT $pageColumns FROM messages WHERE chat_id = ?" + (if (network != null) " AND lounge_network = ?" else "") +
                 " ORDER BY created_at DESC, rowid DESC LIMIT ?",
             listOfNotNull(chatId, network, "$limit").toTypedArray(),
         ) { message() }.asReversed()

@@ -107,10 +107,12 @@ class AlbumFoldTest {
         assertEquals("Stream · stopped", album.streamLabel(mine = false))
     }
 
-    // A streamed file that's no photo or video keeps its own card, to save from its sender.
+    // A streamed document sent with photos is in their album, as on the laptops, not a card of its own beside it: a
+    // pick is one bubble, and stopping it stops all of it.
     @Test
-    fun aStreamedDocumentKeepsItsOwnCard() {
+    fun aStreamedDocumentJoinsItsAlbum() {
         val f = folded(listOf(streamed("a", now - 3_000), streamed("b", now - 2_000, mime = "application/pdf")))
-        assertEquals(2, f.messages.size)
+        assertEquals(1, f.messages.size)
+        assertEquals(listOf("a", "b"), f.members["a"])
     }
 }

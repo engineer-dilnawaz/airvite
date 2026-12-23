@@ -366,6 +366,8 @@ private fun AlbumTile(t: Tile, modifier: Modifier, quiet: Boolean = false, count
         val sharp = if (t.uri == null) t.preview?.let { rememberThumbnail(it) } else null
         val preview = if (t.uri == null) sharp ?: rememberPreview(t.thumb) ?: t.stream?.takeIf { t.seconds == null }?.let { rememberThumbnail(it, 720) } else null
         if (preview != null) androidx.compose.foundation.Image(preview, null, Modifier.matchParentSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+        // Its picture still being read from its sender: the light sweeping across its place, as the album's page has.
+        else if (t.uri == null && (t.stream != null || t.preview != null)) Box(Modifier.matchParentSize().background(colors.field)) { PictureLoading() }
         else Picture(t.seed, null, Modifier.matchParentSize(), shape = TileShape, uri = t.uri)
         t.seconds?.takeUnless { quiet }?.let {
             Box(Modifier.align(Alignment.Center).size(40.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.45f)), contentAlignment = Alignment.Center) {
@@ -1008,15 +1010,25 @@ internal fun rememberQuotePicture(a: Attach?): ImageBitmap? = when (a) {
     else -> null
 }
 
-/** A sender's small preview of a Lounge or streamed photo or video (a data URL), as a picture; null without one. */
+/**
+ * A sender's small preview of a Lounge or streamed photo or video (a data URL), as a picture; null without one. A
+ * chat page's gives only where it is (THUMB_REF), read here as it's drawn: one small row, as the decoding is, so its
+ * bubble is its full shape from its first frame instead of growing once it's read.
+ */
 @Composable
-internal fun rememberPreview(thumb: String?) = remember(thumb) {
-    thumb?.let { t ->
-        runCatching {
-            val raw = android.util.Base64.decode(t.substringAfter(','), android.util.Base64.DEFAULT)
-            android.graphics.BitmapFactory.decodeByteArray(raw, 0, raw.size)?.asImageBitmap()
-        }.getOrNull()
+internal fun rememberPreview(thumb: String?): ImageBitmap? {
+    val store = (androidx.compose.ui.platform.LocalContext.current.applicationContext as io.github.engineerdilnawaz.landrop.LanDropApp).node.store
+    return remember(thumb) {
+        val ref = thumb?.takeIf { it.startsWith(io.github.engineerdilnawaz.landrop.core.THUMB_REF) }?.removePrefix(io.github.engineerdilnawaz.landrop.core.THUMB_REF)
+        decodePreview(if (ref != null) runCatching { store.thumb(ref) }.getOrNull() else thumb)
     }
+}
+
+private fun decodePreview(thumb: String?): ImageBitmap? = thumb?.let { t ->
+    runCatching {
+        val raw = android.util.Base64.decode(t.substringAfter(','), android.util.Base64.DEFAULT)
+        android.graphics.BitmapFactory.decodeByteArray(raw, 0, raw.size)?.asImageBitmap()
+    }.getOrNull()
 }
 
 /** Secondary words in a bubble: faded in theirs; full white in your own solid one, where any fading drops under 4.5:1. */

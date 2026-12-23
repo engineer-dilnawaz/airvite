@@ -1,7 +1,5 @@
 package io.github.engineerdilnawaz.landrop.ui
 
-import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.geometry.Offset
 import io.github.engineerdilnawaz.landrop.core.SEND_WAY_SETTING
 import io.github.engineerdilnawaz.landrop.core.SEND_WAY_SWITCH_SETTING
 import io.github.engineerdilnawaz.landrop.core.copyText
@@ -242,11 +240,6 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
     // appears already at its newest message instead of scrolling there. A bigger page keeps the one before on screen.
     var limit by rememberSaveable(chatId) { mutableIntStateOf(PAGE) }
     var page by remember(chatId) { mutableStateOf<List<Message>?>(null) }
-    // Its newest message alone, read in a moment: who sent it and whether it's a picture shape the bubbles shown while
-    // the rest is read.
-    val newest by produceState<Message?>(null, chatId) {
-        value = withContext(Dispatchers.IO) { runCatching { node.store.newestMessages(chatId, 1).firstOrNull() }.getOrNull() }
-    }
     /** Whether there are older messages than the page holds. */
     var older by remember(chatId) { mutableStateOf(false) }
     // The Lounge's Hide expired files (its info's setting), read with the page so nothing shows and then goes.
@@ -1221,15 +1214,6 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
                         )
                     }
                 }
-            }
-
-            // Still reading its messages: bubbles' shapes where they'll be, fading as the chat comes in over them. Held
-            // back a moment, so a chat read at once never flashes them.
-            androidx.compose.animation.AnimatedVisibility(
-                events == null || page == null, Modifier.matchParentSize(),
-                enter = fadeIn(tween(150, delayMillis = 80)), exit = fadeOut(tween(200)),
-            ) {
-                ChatLoading(newest, Modifier.padding(bottom = 8.dp + with(LocalDensity.current) { footer.toDp() }))
             }
 
             // Nothing said yet: a quiet nudge in the middle, with a wave to start it; below the notes when there are some.
@@ -2386,33 +2370,4 @@ fun streamNewsText(news: List<Pair<String, Boolean>>): String {
     val off = news.count { it.second }
     val on = news.size - off
     return "${news.size} media stream ${if (off > 0 && on > 0) "off/on" else if (off > 0) "off" else "on"}"
-}
-
-/**
- * While a chat's messages are read: a few bubbles' shapes on its wallpaper with a light sweeping across them, as a
- * picture loading has, the newest laid out as its newest message is (yours or theirs, a picture or words), so the chat
- * comes in where they were. Nothing here takes a touch: the header and the message box work meanwhile.
- */
-@Composable
-private fun ChatLoading(newest: Message?, modifier: Modifier) {
-    val sweep by rememberInfiniteTransition(label = "loading").animateFloat(-1f, 2f, infiniteRepeatable(tween(1400, easing = LinearEasing)), label = "sweep")
-    val glow = if (colors.dark) Color.White.copy(alpha = 0.06f) else Color.White.copy(alpha = 0.5f)
-    val mine = newest?.senderId == "self"
-    val picture = newest?.attachment?.mimeType?.let { it.startsWith("image/") || it.startsWith("video/") } == true
-    // Oldest first: whose, how wide, how tall.
-    val shapes = listOf(
-        Triple(!mine, 190.dp, 40.dp), Triple(mine, 250.dp, 58.dp), Triple(!mine, 150.dp, 40.dp),
-        if (picture) Triple(mine, 280.dp, 280.dp) else Triple(mine, 220.dp, 40.dp),
-    )
-    Column(modifier.fillMaxSize().padding(horizontal = 8.dp), verticalArrangement = Arrangement.Bottom) {
-        for ((yours, width, height) in shapes) Box(
-            Modifier.align(if (yours) Alignment.End else Alignment.Start).padding(vertical = 3.dp).size(width, height)
-                .clip(androidx.compose.foundation.shape.RoundedCornerShape(18.dp))
-                .background((if (yours) colors.bubbleOut else colors.bubbleIn).copy(alpha = 0.7f))
-                .drawWithContent {
-                    val x = size.width * sweep
-                    drawRect(Brush.linearGradient(listOf(Color.Transparent, glow, Color.Transparent), start = Offset(x - size.width / 2, 0f), end = Offset(x + size.width / 2, size.height)))
-                },
-        )
-    }
 }
