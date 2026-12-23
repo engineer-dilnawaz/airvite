@@ -876,6 +876,7 @@ fun AlbumGrid(
     // Saved goes back to All once nothing of it is stopped any more.
     val show = if (picking == "saved" && !mixed) "all" else picking
     var filtering by remember { mutableStateOf(false) }
+    var more by remember { mutableStateOf(false) }
     BackHandler { if (picked != null) picked = null else onDismiss() }
     fun toggle(key: String) { picked = picked.orEmpty().let { if (key in it) it - key else it + key } }
     // What the grid shows, each with where it sits in the album, which is what opening one goes by.
@@ -899,15 +900,9 @@ fun AlbumGrid(
         picked != null,
         header = { picking ->
             if (picking) SelectingHeader(p.size, shown.isNotEmpty() && p.size == shown.size, onAll = { picked = if (it) shownMedia.map { m -> m.key }.toSet() else emptySet() }) { picked = null }
+            // Select and Download all under ⋮, so the name has the room; the filter floats at the foot.
             else Header("Album", subtitle = (listOf(from) + parts).joinToString(" · "), back = onDismiss) {
-                // In the accent while a filter is on, so a shorter grid is never a surprise.
-                IconButton(onClick = { filtering = true }) {
-                    Icon(Ico.Sliders, "Filter", Modifier.size(22.dp), tint = if (show != "all") colors.chipOnInk else colors.foreground)
-                }
-                Text(
-                    "Select", Modifier.clip(Pill).clickable(enabled = shown.isNotEmpty()) { picked = emptySet() }.padding(horizontal = 10.dp, vertical = 8.dp),
-                    fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = if (shown.isNotEmpty()) colors.foreground else colors.muted,
-                )
+                IconButton(onClick = { more = true }) { Icon(Ico.More, "More", tint = colors.foreground) }
             }
         },
         footer = { picking ->
@@ -923,16 +918,15 @@ fun AlbumGrid(
                         if (again) Ico.Stream else Ico.Unshare, if (again) "Share again" else "Stop sharing", danger = !again, modifier = Modifier.weight(1f),
                     ) { onSharing(own.filter { sharing(it) == again }, !again); picked = null }
                 }
-            } else if (shownMedia.any { !it.stopped } || shownFiles.any { it !in stoppedFiles }) GridButton(Ico.Save, "Download all") {
-                scope.launch {
-                    // What its sender stopped sharing isn't yours to keep: only the rest go.
-                    val keep = shownMedia.filterNot { it.stopped }
-                    if (keep.isNotEmpty()) saveMediaToGallery(context, toaster, keep)
-                    val these = shownFiles.filterNot { it in stoppedFiles }
-                    if (these.isNotEmpty()) {
-                        val saved = onSaveFiles(these)
-                        toaster.show(if (saved == these.size) "Saved ${if (saved == 1) "1 file" else "${saved.grouped()} files"} to Downloads" else "Couldn't save ${(these.size - saved).grouped()} of ${these.size.grouped()} files", alert = saved != these.size)
-                    }
+            } else Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                // The filter, floating at the foot: its kind named while one is on, so a shorter grid is never a surprise.
+                Row(
+                    Modifier.clip(Pill).background(colors.accentFill).clickable { filtering = true }.padding(horizontal = 22.dp, vertical = 13.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(Ico.Sliders, null, Modifier.size(20.dp), tint = Color.White)
+                    Spacer(Modifier.size(8.dp))
+                    Text(if (show == "all") "Filter" else "Filter · ${showLabel(show)}", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
                 }
             }
         },
@@ -956,6 +950,22 @@ fun AlbumGrid(
             )
         }
     }
+    if (more) Sheet({ more = false }, "Album") {
+        SheetItem("Select", Ico.TickSquare, enabled = shown.isNotEmpty() || shownFiles.isNotEmpty()) { more = false; picked = emptySet() }
+        if (shownMedia.any { !it.stopped } || shownFiles.any { it !in stoppedFiles }) SheetItem("Download all", Ico.Save) {
+            more = false
+            scope.launch {
+                // What its sender stopped sharing isn't yours to keep: only the rest go.
+                val keep = shownMedia.filterNot { it.stopped }
+                if (keep.isNotEmpty()) saveMediaToGallery(context, toaster, keep)
+                val these = shownFiles.filterNot { it in stoppedFiles }
+                if (these.isNotEmpty()) {
+                    val saved = onSaveFiles(these)
+                    toaster.show(if (saved == these.size) "Saved ${if (saved == 1) "1 file" else "${saved.grouped()} files"} to Downloads" else "Couldn't save ${(these.size - saved).grouped()} of ${these.size.grouped()} files", alert = saved != these.size)
+                }
+            }
+        }
+    }
     if (filtering) Sheet({ filtering = false }, "Show") {
         // Only the kinds this album has.
         val kinds = listOfNotNull(
@@ -969,6 +979,9 @@ fun AlbumGrid(
         for ((id, label) in kinds) RadioRow(label, null, show == id) { picking = id; filtering = false }
     }
 }
+
+/** A filter's name, as its row in the Show sheet says it. */
+private fun showLabel(show: String) = when (show) { "photos" -> "Photos"; "videos" -> "Videos"; "files" -> "Files"; "saved" -> "Saved"; else -> "All" }
 
 private const val STREAM_CACHE_PIECE = 2L * 1024 * 1024
 

@@ -9,7 +9,7 @@ import { extColour } from "./chat-files";
 import { readFromSender } from "./lounge";
 import { Img, isHeic } from "./heic";
 import type { Progress } from "./landrop";
-import { BackIcon, FILLED_BUTTON, formatBytes, ImageIcon, PlayIcon, PickMark, SHEET_ITEM, Sheet, SlidersIcon, StreamIcon, TEXT_BUTTON, VideoIcon, useEscape } from "./ui";
+import { BackIcon, formatBytes, ImageIcon, MenuIcon, PlayIcon, PickMark, SHEET_ITEM, SaveIcon, SelectIcon, Sheet, SlidersIcon, StreamIcon, VideoIcon, useEscape } from "./ui";
 import { VideoStill } from "./video-still";
 
 /** One photo, video or file in an album, with what it needs to be drawn. */
@@ -329,6 +329,7 @@ export function AlbumView({
   // and some copied here, only what's saved (what Download all still saves). Picking and Download all act on what's shown.
   const [picking, setPicking] = useState<AlbumShow>("all");
   const [filtering, setFiltering] = useState(false);
+  const [more, setMore] = useState(false);
   const streamedStopped = (t: AlbumTileData) => !!t.message.attachment!.streamed && !!t.message.attachment!.stopped;
   const mixed = tiles.some((t) => !t.message.attachment!.streamed) && tiles.some(streamedStopped);
   // Saved goes back to All once nothing of it is stopped any more.
@@ -360,25 +361,10 @@ export function AlbumView({
             <p className="truncate text-[17px] font-medium">{title}</p>
             <p className="truncate text-[13px] text-muted">{batch ? `${batch.sent}/${batch.total} sent` : subtitle}</p>
           </div>
-          {/* In the accent while a filter is on, so a shorter grid is never a surprise. */}
-          <button
-            onClick={() => setFiltering(true)}
-            aria-label="Filter"
-            title="Filter"
-            className={`flex size-10 shrink-0 items-center justify-center rounded-full hover:bg-hover ${show !== "all" ? "text-chip-on-ink" : ""}`}
-          >
-            <SlidersIcon size={22} />
+          {/* Select and Download all under ⋮, as on the phones, so the name has the room; the filter floats at the foot. */}
+          <button onClick={() => setMore(true)} aria-label="More" title="More" className="flex size-10 shrink-0 items-center justify-center rounded-full hover:bg-hover">
+            <MenuIcon />
           </button>
-          <button onClick={() => onPick([])} disabled={!shown.length} className={TEXT_BUTTON}>
-            Select
-          </button>
-          {/* Every item goes to the popup, so it can say which aren't available yet; none its sender stopped sharing,
-              which aren't yours to keep. With nothing to save, no button, as on the phones. */}
-          {savable.length > 0 && (
-            <button onClick={() => onSave(shown.filter((t) => t.own || !streamedStopped(t)).map((t) => t.message))} className={FILLED_BUTTON}>
-              Download all
-            </button>
-          )}
         </header>
       )}
       {batch && (
@@ -388,7 +374,7 @@ export function AlbumView({
       )}
       <ul
         ref={list}
-        className={`grid min-h-0 flex-1 auto-rows-min grid-cols-3 gap-0.5 overflow-y-auto p-0.5 pb-[env(safe-area-inset-bottom)] sm:grid-cols-4 md:grid-cols-5 ${picked ? "!pt-12" : ""}`}
+        className={`grid min-h-0 flex-1 auto-rows-min grid-cols-3 gap-0.5 overflow-y-auto p-0.5 pb-[calc(5.5rem+env(safe-area-inset-bottom))] sm:grid-cols-4 md:grid-cols-5 ${picked ? "!pt-12" : ""}`}
       >
         {picturesFirst(shown).map((tile) => {
           const id = tile.message.id;
@@ -456,6 +442,46 @@ export function AlbumView({
           );
         })}
       </ul>
+      {!picked && (
+        // The filter, floating at the foot: its kind named while one is on, so a shorter grid is never a surprise.
+        <button
+          onClick={() => setFiltering(true)}
+          className="absolute bottom-[max(1.25rem,env(safe-area-inset-bottom))] left-1/2 flex -translate-x-1/2 items-center gap-2 pill bg-accent-fill px-[22px] py-[13px] text-[15px] font-semibold text-white"
+        >
+          <SlidersIcon size={20} />
+          {show === "all" ? "Filter" : `Filter · ${kinds.find(([id]) => id === show)?.[1]}`}
+        </button>
+      )}
+      {more && (
+        <Sheet label="Album" onClose={() => setMore(false)}>
+          <h2 className="px-6 pb-2 pt-2 text-[17px] font-medium">Album</h2>
+          <button
+            disabled={!shown.length}
+            onClick={() => {
+              setMore(false);
+              onPick([]);
+            }}
+            className={`${SHEET_ITEM} disabled:text-muted`}
+          >
+            <SelectIcon size={22} />
+            Select
+          </button>
+          {/* Every item goes to the popup, so it can say which aren't available yet; none its sender stopped sharing,
+              which aren't yours to keep. With nothing to save, no row, as on the phones. */}
+          {savable.length > 0 && (
+            <button
+              onClick={() => {
+                setMore(false);
+                onSave(shown.filter((t) => t.own || !streamedStopped(t)).map((t) => t.message));
+              }}
+              className={SHEET_ITEM}
+            >
+              <SaveIcon size={22} />
+              Download all
+            </button>
+          )}
+        </Sheet>
+      )}
       {filtering && (
         // One under another; picking one shows it and closes, as the phones' sheet.
         <Sheet label="Show" onClose={() => setFiltering(false)}>
