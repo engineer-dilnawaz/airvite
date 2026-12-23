@@ -400,7 +400,7 @@ export function ChatView({
   // newest page follows new messages, so a chat left open doesn't grow without end.
   const [paging, setPaging] = useState<{ chatId: string; fromId: string }>();
   const anchored = paging?.chatId === chat.id ? messages.findIndex((m) => m.id === paging.fromId) : -1;
-  const first = anchored >= 0 ? anchored : Math.max(0, messages.length - PAGE);
+  const first = albumStart(messages, anchored >= 0 ? anchored : Math.max(0, messages.length - PAGE));
   /** Draws messages from `index` on, so older ones can be scrolled to. */
   const showFrom = (index: number) => {
     const from = messages[Math.max(0, index)];
@@ -1595,6 +1595,16 @@ function ClosedFooter({
 
 /** How many messages are drawn at first, and how many more each time the user scrolls near the top. */
 const PAGE = 60;
+
+/**
+ * Where drawing starts: never inside an album, which would otherwise start one later with every file that came in, its
+ * bubble going and coming back and its count changing.
+ */
+function albumStart(messages: Message[], index: number) {
+  let at = index;
+  while (at > 0 && groupAlbums(messages.slice(at - 1, at + 1)).length === 1) at--;
+  return at;
+}
 
 interface RowActions {
   onOpenMedia: (message: Message) => void;

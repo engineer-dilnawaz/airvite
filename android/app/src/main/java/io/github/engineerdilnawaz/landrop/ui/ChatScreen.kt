@@ -287,7 +287,15 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
                 page = withContext(Dispatchers.IO) {
                     val network = if (lounge) loungeFilter(node.store.setting("lounge_network"), node.store.loungeNetworks(), node.loungeNetwork()) else null
                     hideExpired = lounge && node.store.switch("lounge_hide_expired", false)
-                    node.store.newestMessages(chatId, limit, network)
+                    // A page never starts inside an album: as files kept coming, its first message, so its key and its
+                    // count, changed each time, and the bubble went and came back. One more is read to see.
+                    var asked = limit + 1
+                    var got = node.store.newestMessages(chatId, asked, network)
+                    while (got.size == asked && fold(got.take(2)) { null }.members[got[0].id]?.contains(got[1].id) == true) {
+                        asked += PAGE
+                        got = node.store.newestMessages(chatId, asked, network)
+                    }
+                    if (got.size == asked) got.drop(1) else got
                 }
             }
         }
