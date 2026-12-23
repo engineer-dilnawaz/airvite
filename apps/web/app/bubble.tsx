@@ -724,7 +724,8 @@ export function Bubble({
       {!browse && !failed && <QuickActions
         text={message.text}
         picture={a && isAvailable(a) && previewKind(a) === "image" ? downloadUrl : undefined}
-        save={a && isAvailable(a) ? { url: downloadUrl, name: a.name, label: saveLabel(a) } : undefined}
+        // A file read from its sender has Save copy on its card: no second save beside it, as on the phones.
+        save={a && isAvailable(a) && !(fromSender && !["image", "video"].includes(previewKind(a) ?? "")) ? { url: downloadUrl, name: a.name, label: saveLabel(a) } : undefined}
         upload={uploading && preview ? { size: a!.size, progress } : undefined}
         onCopied={onCopied}
         onCopyChoice={onCopyChoice}
