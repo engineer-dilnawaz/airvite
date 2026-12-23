@@ -391,10 +391,13 @@ const STATS_SHOWN_MS = 2_500;
 function StatsThenStatus({ stats, status }: { stats: CountPart[]; status: ReactNode }) {
   const strip = useRef<HTMLDivElement>(null);
   const [page, setPage] = useState(0);
+  // Dragged with a mouse, as a finger swipes it: a trackpad scrolls it already.
+  const drag = useRef<{ x: number; left: number }>(undefined);
+  const turnTo = (to: number) => strip.current?.scrollTo({ left: to * strip.current.clientWidth, behavior: "smooth" });
   useEffect(() => {
     const turn = setTimeout(() => {
       const el = strip.current;
-      if (el && el.scrollLeft === 0) el.scrollTo({ left: el.clientWidth, behavior: "smooth" });
+      if (el && el.scrollLeft === 0 && !drag.current) turnTo(1);
     }, STATS_SHOWN_MS);
     return () => clearTimeout(turn);
   }, []);
@@ -403,16 +406,39 @@ function StatsThenStatus({ stats, status }: { stats: CountPart[]; status: ReactN
       <div
         ref={strip}
         onScroll={(e) => setPage(Math.round(e.currentTarget.scrollLeft / e.currentTarget.clientWidth))}
-        className="flex h-[66px] w-full snap-x snap-mandatory overflow-x-auto [scrollbar-width:none]"
+        onPointerDown={(e) => {
+          if (e.pointerType !== "mouse" || e.button !== 0) return;
+          drag.current = { x: e.clientX, left: e.currentTarget.scrollLeft };
+          e.currentTarget.style.scrollSnapType = "none";
+          e.currentTarget.setPointerCapture(e.pointerId);
+        }}
+        onPointerMove={(e) => {
+          if (drag.current) e.currentTarget.scrollLeft = drag.current.left - (e.clientX - drag.current.x);
+        }}
+        onPointerUp={(e) => {
+          const d = drag.current;
+          if (!d) return;
+          drag.current = undefined;
+          e.currentTarget.style.scrollSnapType = "";
+          const moved = e.clientX - d.x;
+          turnTo(Math.abs(moved) > 30 ? (moved < 0 ? 1 : 0) : Math.round(d.left / e.currentTarget.clientWidth));
+        }}
+        onPointerCancel={(e) => {
+          drag.current = undefined;
+          e.currentTarget.style.scrollSnapType = "";
+        }}
+        className="flex h-[66px] w-full cursor-grab snap-x snap-mandatory overflow-x-auto [scrollbar-width:none] active:cursor-grabbing"
       >
         <div className="flex w-full shrink-0 snap-center items-center justify-center">
           <CountChips parts={stats} />
         </div>
         <div className="flex w-full shrink-0 snap-center items-center justify-center">{status}</div>
       </div>
-      <div className="mt-1.5 flex gap-[5px]" aria-hidden>
+      <div className="mt-0.5 flex">
         {[0, 1].map((i) => (
-          <span key={i} className={`size-1.5 rounded-full ${page === i ? "bg-foreground" : "bg-muted/40"}`} />
+          <button key={i} onClick={() => turnTo(i)} aria-label={i ? "When they were last here" : "What the chat holds"} className="flex size-4 items-center justify-center">
+            <span className={`size-1.5 rounded-full ${page === i ? "bg-foreground" : "bg-muted/40"}`} />
+          </button>
         ))}
       </div>
     </div>
