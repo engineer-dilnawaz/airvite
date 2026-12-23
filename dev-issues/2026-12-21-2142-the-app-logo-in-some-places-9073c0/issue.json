@@ -1,1 +1,17 @@
-{"id":"9073c0bc-7ab3-47a2-a433-d7df16cae37f","title":"The app logo in some places","points":[],"shots":1,"at":1797871332118,"device":"samsung SM-S731B","android":"17","version":"0.2.27-beta.1","test":true}
+{
+  "id": "9073c0bc-7ab3-47a2-a433-d7df16cae37f",
+  "title": "The app logo in some places",
+  "points": [],
+  "shots": 1,
+  "at": 1797871332118,
+  "device": "samsung SM-S731B",
+  "android": "17",
+  "version": "0.2.27-beta.1",
+  "test": true,
+  "status": "fixed",
+  "fixedIn": "0.2.27-beta.2",
+  "commits": [
+    "174c87f"
+  ],
+  "fixNote": "The AirVite mark replaced the old icon across the app (notifications, floating bubble, settings); confirmed by the developer."
+}
