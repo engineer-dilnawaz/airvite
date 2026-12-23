@@ -584,7 +584,11 @@ function offlineSubtitle(d: KnownDevice): string {
   return `${seen} · not on this Wi-Fi`;
 }
 
+/** The id of a sent pick's photo or video shown before the host has it. */
+const HOLDING = "holding:";
+
 /** An Android phone's browser gets only the app (see useAndroidGate); everyone else, the page. */
+
 export default function LanDrop() {
   const gate = useAndroidGate();
   if (gate === "app") return <AndroidAppOnly />;
@@ -812,6 +816,9 @@ function LanDropPage() {
    * afterwards without loading again. Object URLs point at the file on disk; nothing is copied.
    */
   const [localPreviews, setLocalPreviews] = useState<Record<string, string>>({});
+  // A pick sent to a paired device shows at once, from the files here, while every preview is made to send it whole;
+  // each gives way to its message once the host has it.
+  const [holding, setHolding] = useState<{ message: Message; sent?: string }[]>([]);
   /** A message the address points at, to bring into view once the chat shows it. */
   const [focusId, setFocusId] = useState<string>();
   const socketRef = useRef<WebSocket | null>(null);
@@ -1565,6 +1572,8 @@ function LanDropPage() {
       // Every file is announced before any uploads, so a batch shows as one whole album at once and its
       // progress only goes forward, instead of shrinking each time another file joins.
       const uploads: [string, File][] = [];
+      // Each held photo's or video's picture, made from its file once.
+      const shownFrom = new Map<File, string>();
       // A photo or video takes its small preview along, so the others see it before the file arrives; a streamed one
       // its shape and length too, as nothing of it is there to measure. A few are made at once, ahead of the announcing.
       const previewQueue = pLimit(PREVIEWS_AT_ONCE);
@@ -1589,15 +1598,33 @@ function LanDropPage() {
       try {
         if (isPairedChat(chatId)) {
           // A paired chat takes the whole pick at once, once every preview is ready: the others see one whole album
-          // arrive, not one file at a time.
-          const attachments = await Promise.all(toUpload.map(attachmentOf));
-          for (let at = 0; at < attachments.length; at += MAX_PICK) {
-            const { messages } = await api<{ messages: Message[] }>(routes.messagesMany, "POST", { chatId, replyToId, attachments: attachments.slice(at, at + MAX_PICK) });
-            replyToId = undefined;
-            for (const [j, message] of messages.entries()) {
-              announced++;
-              sent(message, toUpload[at + j]!, attachments[at + j]!.live, attachments[at + j]!.live);
+          // arrive, not one file at a time. Here it shows straight away, from the files.
+          const at0 = Date.now();
+          const shown = toUpload.map((file, i): Message => {
+            const id = `${HOLDING}${at0}-${i}`;
+            if (/^(image|video)\//.test(file.type)) shownFrom.set(file, URL.createObjectURL(file));
+            return { id, chatId, senderId: selfId ?? "", senderName: state.self?.name ?? "", createdAt: at0 + i, attachment: { name: file.name, size: file.size, mimeType: file.type || "application/octet-stream", status: "uploading" } };
+          });
+          const ids = new Set(shown.map((m) => m.id));
+          setLocalPreviews((all) => ({ ...all, ...Object.fromEntries(shown.flatMap((m, i) => (shownFrom.has(toUpload[i]!) ? [[m.id, shownFrom.get(toUpload[i]!)!]] : []))) }));
+          // Those held before whose messages have come are let go.
+          setHolding((all) => [...all.filter((h) => !h.sent || !onHost.has(h.sent)), ...shown.map((message) => ({ message }))]);
+          try {
+            const attachments = await Promise.all(toUpload.map(attachmentOf));
+            for (let at = 0; at < attachments.length; at += MAX_PICK) {
+              const { messages } = await api<{ messages: Message[] }>(routes.messagesMany, "POST", { chatId, replyToId, attachments: attachments.slice(at, at + MAX_PICK) });
+              replyToId = undefined;
+              const sentAs = new Map(messages.map((m, j) => [shown[at + j]!.id, m.id]));
+              setHolding((all) => all.map((h) => (sentAs.has(h.message.id) ? { ...h, sent: sentAs.get(h.message.id) } : h)));
+              for (const [j, message] of messages.entries()) {
+                announced++;
+                sent(message, toUpload[at + j]!, attachments[at + j]!.live, attachments[at + j]!.live);
+              }
             }
+          } catch (err) {
+            // Not sent: what was shown goes, and its files go back to the tray.
+            setHolding((all) => all.filter((h) => !ids.has(h.message.id) || h.sent));
+            throw err;
           }
           return;
         }
@@ -1622,7 +1649,8 @@ function LanDropPage() {
         // Your own photos show from the file here at once, streamed or not, instead of loading back.
         const kind = message.attachment ? previewKind(message.attachment) : undefined;
         if (kind === "image" || kind === "video") {
-          const url = URL.createObjectURL(file);
+          // The same picture as was shown while it was held, so it isn't drawn again.
+          const url = shownFrom.get(file) ?? URL.createObjectURL(file);
           setLocalPreviews((all) => ({ ...all, [message.id]: url }));
         }
         // A live file needs no word here: its stream icon says so, and explains when pressed. One read from where it is
@@ -1926,8 +1954,10 @@ function LanDropPage() {
   if (activeChat) activeChat.typing = typingLabel(activeChat.kind, activeTypists.filter((t) => !t.draft && !t.attachments));
   // As on the phones, the header says who's typing in a private chat or group, in place of its status; the Lounge's stays.
   if (activeChat && activeChat.kind !== "everyone") activeChat.typingStatus = typingLabel(activeChat.kind, activeTypists);
+  const onHost = new Set(holding.length ? state.messages.map((m) => m.id) : []);
+  const held = holding.filter((h) => !h.sent || !onHost.has(h.sent)).map((h) => h.message);
   const chatMessages = activeChat
-    ? state.messages
+    ? (held.length ? [...state.messages, ...held] : state.messages)
         .filter((m) => activeChat.chatIds.includes(m.chatId))
         .map((m) => loungeShown(streamShown(m, (id) => !!state.devices[id]?.here), (holder) => state.lounge.some((p) => p.id === holder)))
     : [];
@@ -1997,7 +2027,7 @@ function LanDropPage() {
   const shownAll = loungeOnHost && allWifis?.token === token ? allWifis : undefined;
   const elsewhereIds = useMemo(() => new Set(shownAll?.messages?.map((m) => m.id)), [shownAll?.messages]);
   /** Another Wi-Fi's message, or any while another Wi-Fi is shown: only to read, as it isn't kept on this one. */
-  const readOnly = (m: Message) => !!shownWifi || elsewhereIds.has(m.id);
+  const readOnly = (m: Message) => !!shownWifi || elsewhereIds.has(m.id) || m.id.startsWith(HOLDING);
   /** Which Lounge was picked last, kept as on the phones: restored once per Wi-Fi this computer is on. */
   const restoredPick = useRef<string>(undefined);
   // Read for the Lounge, and for the Devices title, which names the Wi-Fi.
@@ -2508,7 +2538,8 @@ function LanDropPage() {
    */
   async function streamAction(messages: Message[], what: "keep" | "stop" | "share") {
     const mine = what !== "keep";
-    const chosen = messages.filter((m) => (mine ? m.senderId === selfId : m.senderId !== selfId && m.attachment?.status === "live"));
+    // Of an album partly copied, only what's streamed is stopped or shared again.
+    const chosen = messages.filter((m) => (mine ? m.senderId === selfId && !!m.attachment?.streamed : m.senderId !== selfId && m.attachment?.status === "live"));
     // An album's stop, or share again, goes as one: the others hear it once, not once per file.
     if (what !== "keep" && chosen.length > 1 && chosen.every((m) => isPairedChat(m.chatId))) {
       for (let at = 0; at < chosen.length; at += MAX_PICK) {

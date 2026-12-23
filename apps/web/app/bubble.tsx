@@ -401,8 +401,9 @@ export function Bubble({
           </p>
         )}
         {message.replyTo && <Quote reply={message.replyTo} quoted={quoted} nameOf={nameOf} solid={solid} media={media} onTap={() => onQuoteTap(message.replyTo!.id)} />}
-        {/* Streamed: said in a strip of its own over the picture or file, never on it, as on the phones. */}
-        {onStream && (album ? album.tiles.every((t) => t.message.attachment?.streamed) : a?.streamed) && (
+        {/* Streamed: said in a strip of its own over the picture or file, never on it, as on the phones; an album with
+            any of it streamed says how many. */}
+        {onStream && (album ? album.tiles.some((t) => t.message.attachment?.streamed) : a?.streamed) && (
           <StreamStrip messages={album ? album.tiles.map((t) => t.message) : [message]} own={own} media={media} act={onStream} allow={() => !gestureConsumedClick.current} />
         )}
         {loungeMedia && (preview || arriving) && (

@@ -1686,7 +1686,8 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
             from, items, files,
             onSaveFiles = {
                 files.count { n ->
-                    val uri = stored.lastOrNull { it.attachment?.name == n }?.let { m -> (attachments[m.id] as? Attach.File)?.uri }
+                    // One streamed to this phone is saved from its sender, while they share it.
+                    val uri = stored.lastOrNull { it.attachment?.name == n }?.let { m -> (attachments[m.id] as? Attach.File)?.let { it.uri ?: it.stream } }
                     uri != null && saveToDownloads(context, uri, n)
                 }
             },

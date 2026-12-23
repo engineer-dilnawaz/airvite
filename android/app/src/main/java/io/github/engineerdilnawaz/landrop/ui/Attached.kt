@@ -112,10 +112,9 @@ fun fold(messages: List<Message>, attachOf: (Message) -> Attach?): Folded {
     // A Lounge file not here yet joins only as a photo or video it can still be fetched as (the album offers the
     // download); any other keeps its own card, with its Download, or saying it's gone.
     fun remote(m: Message) = m.attachment!!.holder != null && !m.attachment.ready
-    // A photo or video streamed to this phone joins too, shown from its sender's preview, and stays when its sender
-    // stops it (blurred); any other streamed file keeps its own card, to save from its sender.
+    // What's streamed to this phone joins too, as on the laptops: a photo or video shown from its sender's preview, and
+    // kept when its sender stops it (blurred); any other file as its card, opened or saved from its sender.
     fun albumMedia(m: Message) = m.text == null && m.attachment != null && !m.attachment.removed && !m.attachment.mimeType.startsWith("audio/") &&
-        !(m.attachment.live && m.senderId != "self" && !m.attachment.mimeType.let { it.startsWith("image/") || it.startsWith("video/") }) &&
         (!remote(m) || (!m.attachment.ended && !m.attachment.stopped && m.attachment.mimeType.let { it.startsWith("image/") || it.startsWith("video/") }))
     fun picture(m: Message) = albumMedia(m) && m.attachment!!.mimeType.let { it.startsWith("image/") || it.startsWith("video/") }
     fun joins(prev: Message, next: Message) = albumMedia(next) && next.replyTo == null && next.senderId == prev.senderId &&
