@@ -10,6 +10,7 @@ import io.ktor.server.cio.CIO
 import io.ktor.server.engine.EmbeddedServer
 import io.ktor.server.engine.embeddedServer
 import io.ktor.server.response.respond
+import io.ktor.server.response.respondBytes
 import io.ktor.server.routing.get
 import io.ktor.server.routing.routing
 import io.ktor.utils.io.ByteWriteChannel
@@ -38,6 +39,8 @@ class StreamProxy(private val paired: Paired, private val store: Store) {
                     val a = if (call.parameters["secret"] == secret) withContext(Dispatchers.IO) { store.message(id) }?.attachment?.takeIf { it.live } else null
                     if (a == null) return@get call.respond(HttpStatusCode.NotFound)
                     val size = a.size
+                    // An empty file: nothing to read from its sender.
+                    if (size == 0L) return@get call.respondBytes(ByteArray(0), runCatching { ContentType.parse(a.mimeType) }.getOrDefault(ContentType.Application.OctetStream))
                     // One range, as players ask: "bytes=a-b" or "bytes=a-"; none is the whole file.
                     val asked = call.request.headers[HttpHeaders.Range]?.let { Regex("""bytes=(\d*)-(\d*)""").matchEntire(it.trim()) }
                     val first = asked?.groupValues?.get(1)?.toLongOrNull() ?: 0L

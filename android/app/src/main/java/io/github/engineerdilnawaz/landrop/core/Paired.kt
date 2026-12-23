@@ -1115,7 +1115,7 @@ class Paired(
      * arrive; or, where `streams` (your chat with a phone, or a group), a streamed one, which stays with its sender.
      */
     private fun incoming(a: WireAttachment?, streams: Boolean = false): Attachment? =
-        if (a?.live == true) a.takeIf { streams && it.sha256 == null && it.size in 1..MAX_STREAM_BYTES && it.name.isNotEmpty() }
+        if (a?.live == true) a.takeIf { streams && it.sha256 == null && it.size in 0..MAX_STREAM_BYTES && it.name.isNotEmpty() }
             ?.let { Attachment(
                 shortName(it.name), it.size, it.mimeType.take(255), null, "live", thumb = validThumb(it.thumb, MAX_STREAM_THUMB_LENGTH)?.takeIf { _ -> isMedia(it.mimeType) },
                 // Only sensible values: a length of up to a day, a shape no flatter or taller than 1:10.

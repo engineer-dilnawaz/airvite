@@ -383,7 +383,7 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
   const received = (device: PairedDevice, m: Extract<PeerEvent, { type: "message" }>["message"], chatId: string): Message => {
     const a = m.attachment;
     // Streamed: it stays with its sender and is read from there whenever it's opened. Its words are only for older apps.
-    const streamed = a?.live && !a.folder && a.size >= 1 && a.size <= MAX_STREAM_BYTES ? a : undefined;
+    const streamed = a?.live && !a.folder && a.size <= MAX_STREAM_BYTES ? a : undefined;
     return {
       id: m.id,
       chatId,
@@ -962,7 +962,8 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
     return reply
       .header("content-type", "application/octet-stream")
       .header("content-length", sealedPiecesSize(a.size, from, to))
-      .send(through(createReadStream(await readPath(message), { start: from * STREAM_PIECE, end }), sealPieces(keyFor(device), streamLabel(id), a.size, from, to)));
+      // An empty file's one piece has nothing to read.
+      .send(through(end < 0 ? Readable.from([]) : createReadStream(await readPath(message), { start: from * STREAM_PIECE, end }), sealPieces(keyFor(device), streamLabel(id), a.size, from, to)));
   });
 
   /** The quote for a message replying to `replyToId`, which must be in the same chat. */
@@ -1155,7 +1156,8 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
     ): Message {
       audience(chatId);
       if (attachment.folder) throw new HttpError(400, "Paired devices get files themselves: folders can't be sent to them yet");
-      const streamed = attachment.live && canStream(chatId) && attachment.size >= 1 && attachment.size <= MAX_STREAM_BYTES;
+      // An empty file streams too, when asked: so stopping a pick stops all of it.
+      const streamed = attachment.live && canStream(chatId) && attachment.size <= MAX_STREAM_BYTES;
       if (!streamed && attachment.size > MAX_ATTACHMENT_BYTES) throw new HttpError(400, "Too big to copy: over 500 MB. Stream it instead, to devices that play streams");
       const message: Message = {
         id: randomUUID(),

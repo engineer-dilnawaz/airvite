@@ -96,6 +96,14 @@ describe("streaming files between paired devices", () => {
     expect(existsSync(join(john.contacts.filesDir, sent.id))).toBe(false);
   });
 
+  it("streams an empty file picked to stream, rather than copying it, so stopping the pick leaves nothing to save", async () => {
+    const { me, john } = await laptops();
+    const sent = await stream(me, john, "notes.txt", Buffer.alloc(0));
+    expect(sent.attachment).toMatchObject({ status: "ready", streamed: true, size: 0 });
+    await john.window.waitFor("message:created", (e) => e.message.id === sent.id);
+    expect(await read(john, sent.id)).toEqual({ status: 200, bytes: Buffer.alloc(0) });
+  });
+
   it("serves pieces only to a paired device in the chat, and only pieces the file has", async () => {
     const { me, john } = await laptops();
     const bytes = randomBytes(2 * STREAM_PIECE + 5);
@@ -168,7 +176,7 @@ describe("streaming files between paired devices", () => {
   });
 
   // A phone's stream carries a sharper preview (about 480 pixels) than a copied file's: it's kept, as is its words' absence.
-  it("takes a phone's larger stream preview, and drops a streamed file that says it's empty", async () => {
+  it("takes a phone's larger stream preview, and an empty streamed file as a stream", async () => {
     const { me, john } = await laptops();
     const send = (message: unknown) => {
       const body = JSON.stringify({ sealed: seal(sharedKey(me.contacts.identity(), john.contacts.identity().publicKey), JSON.stringify({ type: "message", message }), `landrop-event:${me.id}`) });
@@ -185,11 +193,11 @@ describe("streaming files between paired devices", () => {
     await until(() => !!john.contacts.message(id));
     expect(john.contacts.message(id)).toMatchObject({ attachment: { status: "live", streamed: true, thumb, ratio: 0.75, size: 5_000_000_000 } });
     expect(john.contacts.message(id)?.text).toBeUndefined();
-    // Empty: nothing to stream, so only its words are kept.
+    // Empty, and sent to stream with the rest: a stream too, so its sender stopping the pick stops all of it.
     const empty = "6d2e8f1a-6b3c-4d7e-9f0a-1b2c3d4e5f6a";
     expect((await send({ ...base, id: empty, attachment: { name: "e.jpg", size: 0, mimeType: "image/jpeg", live: true } })).status).toBe(204);
     await until(() => !!john.contacts.message(empty));
-    expect(john.contacts.message(empty)?.attachment).toBeUndefined();
+    expect(john.contacts.message(empty)?.attachment).toMatchObject({ status: "live", streamed: true, size: 0 });
   });
 
   // In a group made on phones, each member reads it from the sender; a member that doesn't play streams makes it a copy.
