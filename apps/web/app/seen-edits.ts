@@ -3,8 +3,8 @@ import { useCallback, useState } from "react";
 const KEY = "landrop.seenEdits";
 /** Streams others stopped or shared again that were looked at from the "stream off/on" pill, the same way. */
 export const SEEN_STREAMS_KEY = "landrop.seenStreams";
-/** Enough for any chat's recent edits; the oldest are let go. */
-const KEEP = 500;
+/** Enough for any chat's recent edits, and an album of hundreds' streams counted whole; the oldest are let go. */
+const KEEP = 10_000;
 
 /**
  * Others' edits this device was taken to from the "edited" pill, by message, with the edit's time: an edit made

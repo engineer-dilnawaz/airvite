@@ -106,7 +106,10 @@ data class MediaItem(val key: String, val seed: Int, val ratio: Float, val video
     val sharp: String? = null,
     /** Its size in bytes, when the message says (0: worked out from the file here, if it is). */
     val size: Long = 0,
-    /** Streamed and stopped by its sender, whoever that is: blurred where it is, as in the chat. */
+    /**
+     * Streamed to you and stopped by its sender: blurred where it is, as in the chat, and never opened full screen,
+     * since they took it back.
+     */
     val stopped: Boolean = false)
 
 /** Its picture until it's here: the sharp preview made here once loaded, its sender's small one until then. */
@@ -902,15 +905,17 @@ fun AlbumGrid(
                 val again = own.isNotEmpty() && own.all { sharing(it) == true }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     GridButton(Ico.Save, if (p.isEmpty()) "Save" else "Save ${p.size}", enabled = p.isNotEmpty(), modifier = Modifier.weight(1f)) {
-                        scope.launch { saveMediaToGallery(context, toaster, shownMedia.filter { it.key in p }); picked = null }
+                        scope.launch { saveMediaToGallery(context, toaster, shownMedia.filter { it.key in p && !it.stopped }); picked = null }
                     }
                     if (own.isNotEmpty()) GridButton(
                         if (again) Ico.Stream else Ico.Unshare, if (again) "Share again" else "Stop sharing", danger = !again, modifier = Modifier.weight(1f),
                     ) { onSharing(own.filter { sharing(it) == again }, !again); picked = null }
                 }
-            } else if (shown.isNotEmpty() || shownFiles.isNotEmpty()) GridButton(Ico.Save, "Download all") {
+            } else if (shownMedia.any { !it.stopped } || shownFiles.isNotEmpty()) GridButton(Ico.Save, "Download all") {
                 scope.launch {
-                    if (shownMedia.isNotEmpty()) saveMediaToGallery(context, toaster, shownMedia)
+                    // What its sender stopped sharing isn't yours to keep: only the rest go.
+                    val keep = shownMedia.filterNot { it.stopped }
+                    if (keep.isNotEmpty()) saveMediaToGallery(context, toaster, keep)
                     if (shownFiles.isNotEmpty()) {
                         val saved = onSaveFiles()
                         toaster.show(if (saved == files.size) "Saved ${if (saved == 1) "1 file" else "$saved files"} to Downloads" else "Couldn't save ${files.size - saved} of ${files.size} files", alert = saved != files.size)
@@ -922,7 +927,7 @@ fun AlbumGrid(
         items(shown.size, key = { shown[it].value.key }) { n ->
             val (i, item) = shown[n]
             AlbumTile(item, picked, Modifier.aspectRatio(1f).then(if (sharing(item) == true || item.stopped) Modifier.stoppedBlur() else Modifier), onLong = { if (picked == null) picked = setOf(item.key) else toggle(item.key) }) {
-                if (picked != null) toggle(item.key) else onOpen(i)
+                if (picked != null) toggle(item.key) else if (!item.stopped) onOpen(i)
             }
         }
         if (shownFiles.isNotEmpty()) item(span = { GridItemSpan(maxLineSpan) }) { AlbumFiles(shownFiles, onFile) }
@@ -1024,7 +1029,7 @@ internal fun mediaOf(messages: List<io.github.engineerdilnawaz.landrop.core.Mess
     when (val a = attachments[m.id]) {
         is Attach.Photo -> listOf(MediaItem(m.id, a.seed, a.ratio, null, a.gif, from, m.createdAt, mediaName(m.createdAt, 0, if (a.gif) "gif" else "jpg"), a.uri))
         is Attach.Video -> listOf(MediaItem(m.id, a.seed, a.ratio, a.seconds, false, from, m.createdAt, mediaName(m.createdAt, 0, "mp4"), a.uri, size = m.attachment?.size ?: 0))
-        is Attach.Album -> albumItems(m, a, from)
+        is Attach.Album -> albumItems(m, a, from).filterNot { it.stopped }
         // Streamed to this phone, or a Lounge one not here yet: shown from its sender's preview, opened from them
         // while they're here. Stopped by its sender (nothing of it left to show): not among them.
         is Attach.File -> if ((a.streamed || a.held) && (a.thumb != null || a.stream != null) && (a.video || isPhotoName(a.name))) listOf(
@@ -1084,7 +1089,7 @@ internal suspend fun saveMediaToGallery(
 internal fun albumItems(m: io.github.engineerdilnawaz.landrop.core.Message, a: Attach.Album, from: String) =
     a.tiles.filter { it.picture }.mapIndexed { i, t ->
         val video = t.seconds != null
-        MediaItem("${m.id}/$i", t.seed, if (i % 2 == 0) 4f / 3f else 3f / 4f, t.seconds, false, from, m.createdAt, mediaName(m.createdAt, i, if (video) "mp4" else "jpg"), t.uri ?: t.stream, t.thumb, t.streamed, t.message ?: m.id, t.preview, stopped = t.streamed && t.stopped)
+        MediaItem("${m.id}/$i", t.seed, if (i % 2 == 0) 4f / 3f else 3f / 4f, t.seconds, false, from, m.createdAt, mediaName(m.createdAt, i, if (video) "mp4" else "jpg"), t.uri ?: t.stream, t.thumb, t.streamed, t.message ?: m.id, t.preview, stopped = t.streamed && t.stopped && m.senderId != "self")
     }
 
 /** A camera-style file name for a sample photo or video: IMG_20261206_142530.jpg. */

@@ -3204,10 +3204,15 @@ function LanDropPage() {
               const sender = m.senderId === selfId ? "You" : nameOf(m.senderId, m.senderName);
               const live = m.attachment!.status === "live" ? { own: m.senderId === selfId, senderName: nameOf(m.senderId, m.senderName) } : undefined;
               const save = fromSender && !m.attachment!.wanted ? () => saveMessages([m]) : undefined;
-              return [{ id: m.id, name: m.attachment!.name, kind, src: preview, download: fromSender ? undefined : download, save, title: sender, when: `${formatDay(m.createdAt)}, ${formatTime(m.createdAt)}${live ? " · streamed" : ""}`, size: m.attachment!.size, live }];
+              const stopped = m.senderId === selfId && m.attachment!.streamed ? !!m.attachment!.stopped : undefined;
+              return [{ id: m.id, name: m.attachment!.name, kind, src: preview, download: fromSender ? undefined : download, save, title: sender, when: `${formatDay(m.createdAt)}, ${formatTime(m.createdAt)}${live ? " · streamed" : stopped ? " · stopped" : ""}`, size: m.attachment!.size, live, stopped }];
             })}
             startId={viewing}
             onCopied={(id) => reportCopy(chatMessages.find((m) => m.id === id))}
+            onSharing={(id, stop) => {
+              const m = chatMessages.find((x) => x.id === id);
+              if (m) void streamAction([m], stop ? "stop" : "share");
+            }}
             onClose={() => {
               setViewing(undefined);
               setViewingWithin(undefined);

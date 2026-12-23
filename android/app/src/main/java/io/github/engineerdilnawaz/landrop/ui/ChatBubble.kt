@@ -396,7 +396,7 @@ fun ChatBubble(
                         }
                         else if (!picking && copyable) {
                             // Beside the bubble: copy for words, save for what came with it, and a quick choice when it has both.
-                            val saves = attach?.let { saveLabel(it) }
+                            val saves = attach?.let { saveLabel(it, mine) }
                             // A picture can be copied as well as saved, so it gets the same choice words do.
                             val copiesPicture = onCopyPicture != null && attach is Attach.Photo
                             when {
@@ -560,14 +560,15 @@ fun Modifier.bubbleTap(enabled: Boolean = true, onClick: () -> Unit): Modifier {
 }
 
 /** What saving this message's attachment would save, or null while it can't be (still sending, failed, offline). */
-private fun saveLabel(a: Attach): String? = when (a) {
+private fun saveLabel(a: Attach, mine: Boolean): String? = when (a) {
     is Attach.Photo -> "Save photo"
     is Attach.Video -> "Save video"
     is Attach.Audio -> "Save audio"
     is Attach.Folder -> "Save folder"
     // One streamed or still on its sender has Save on its card: no second one beside it.
     is Attach.File -> if (a.state == FileState.Ready && !a.streamed && !a.held) "Save file" else null
-    is Attach.Album -> if (a.sending != null) null else "Save all ${a.tiles.size}"
+    // What its sender stopped sharing isn't yours to keep: only the rest are saved, and nothing to save, no button.
+    is Attach.Album -> a.tiles.count { mine || !(it.streamed && it.stopped) }.let { n -> if (a.sending != null || n == 0) null else "Save all $n" }
     else -> null
 }
 

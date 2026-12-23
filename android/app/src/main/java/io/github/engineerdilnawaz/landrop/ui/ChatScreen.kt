@@ -576,6 +576,12 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
     var snippet by remember { mutableStateOf<Snippet?>(null) }
     // What's open full screen over the chat: photos and videos, an album's grid, or a PDF.
     var media by remember { mutableStateOf<Pair<List<MediaItem>, Int>?>(null) }
+    /** One of an album's photos or videos, full screen among the rest; one its sender stopped sharing stays shut. */
+    fun openAlbumItem(items: List<MediaItem>, i: Int) {
+        val item = items.getOrNull(i)?.takeIf { !it.stopped } ?: return
+        val open = items.filterNot { it.stopped }
+        media = open to open.indexOf(item)
+    }
     /** A file streamed to this phone, its sheet open: play it, or Save a copy. */
     var streamed by remember { mutableStateOf<Pair<Message, Attach.File>?>(null) }
     fun playStreamed(m: Message, a: Attach.File) {
@@ -1183,7 +1189,7 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
                             onSnippet = { calm(); snippet = it },
                             onOpen = { calm(); attachments[row.m.id]?.let { a -> openAttachment(row.m, a) } },
                             quote = row.m.replyTo?.let { r -> storedById[r.id]?.let { o -> previewOf(o, attachments[o.id]) to attachments[o.id] } },
-                            onOpenItem = { i -> calm(); (attachments[row.m.id] as? Attach.Album)?.let { a -> media = albumItems(row.m, a, whoSent(row.m.senderId, row.m.senderName)) to i } },
+                            onOpenItem = { i -> calm(); (attachments[row.m.id] as? Attach.Album)?.let { a -> openAlbumItem(albumItems(row.m, a, whoSent(row.m.senderId, row.m.senderName)), i) } },
                             // Your own streamed file, an album opened up: stopped when all of it is; Stop sharing and Share
                             // again right on it.
                             streamStopped = if (row.m.senderId != "self") null else folded.expand(listOf(row.m.id))
@@ -1533,7 +1539,8 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
             is Attach.File -> a.uri?.let { toDownloads += it to a.name }
             is Attach.Audio -> a.asset?.let { toDownloads += it to a.name }
             is Attach.Album -> {
-                toGallery += albumItems(m, a, "").filter { it.uri != null }
+                // What its sender stopped sharing isn't yours to keep.
+                toGallery += albumItems(m, a, "").filter { it.uri != null && !it.stopped }
                 a.tiles.filter { it.file != null && it.uri != null }.forEach { toDownloads += it.uri!! to it.file!! }
             }
             else -> Unit
@@ -1678,7 +1685,7 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
                 }
             },
             onFile = { n -> stored.lastOrNull { it.attachment?.name == n }?.let { m -> attachments[m.id]?.let { openAttachment(m, it) } } },
-            onOpen = { media = items to it },
+            onOpen = { openAlbumItem(items, it) },
             sharing = ownSharing, onSharing = setSharing,
         ) { album = null }
     }

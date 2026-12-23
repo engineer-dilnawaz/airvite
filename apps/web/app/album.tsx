@@ -342,10 +342,13 @@ export function AlbumView({
           <button onClick={() => onPick([])} className={TEXT_BUTTON}>
             Select
           </button>
-          {/* Every item goes to the popup, so it can say which aren't available yet. */}
-          <button onClick={() => onSave(tiles.map((t) => t.message))} disabled={!savable.length} className={FILLED_BUTTON}>
-            Download all
-          </button>
+          {/* Every item goes to the popup, so it can say which aren't available yet; none its sender stopped sharing,
+              which aren't yours to keep. With nothing to save, no button, as on the phones. */}
+          {savable.length > 0 && (
+            <button onClick={() => onSave(tiles.filter((t) => t.own || !(t.message.attachment!.streamed && t.message.attachment!.stopped)).map((t) => t.message))} className={FILLED_BUTTON}>
+              Download all
+            </button>
+          )}
         </header>
       )}
       {batch && (

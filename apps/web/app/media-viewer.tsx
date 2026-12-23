@@ -38,6 +38,8 @@ export interface MediaItem {
   size?: number;
   /** Streamed from its sender's device rather than uploaded: the header marks it. */
   live?: { own: boolean; senderName: string };
+  /** Your own streamed one: whether you've stopped sharing it, for Stop sharing or Share again in the header. */
+  stopped?: boolean;
 }
 
 /**
@@ -49,6 +51,7 @@ export function MediaViewer({
   startId,
   onRemove,
   onCopied,
+  onSharing,
   canCopy = true,
   onClose,
 }: {
@@ -59,6 +62,8 @@ export function MediaViewer({
   onRemove?: (id: string) => void;
   /** The one on screen was copied. */
   onCopied?: (id: string) => void;
+  /** Stop sharing (true) or share again (false) your own streamed one on screen, as the phones do. */
+  onSharing?: (id: string, stop: boolean) => void;
   /** False to only look (Deleted for me): no Copy; with no `download`, no Save either. */
   canCopy?: boolean;
   onClose: () => void;
@@ -239,6 +244,12 @@ export function MediaViewer({
           </p>
         </div>
         {current.live && <StreamInfo key={current.id} name={a.name} own={current.live.own} senderName={current.live.senderName} look="header" />}
+        {/* Your own streamed one: Stop sharing, or Share again, for just this one. */}
+        {current.stopped !== undefined && onSharing && (
+          <button onClick={() => onSharing(current.id, !current.stopped)} className="shrink-0 rounded-full bg-white/14 px-3 py-1.5 text-[13px] font-semibold text-white">
+            {current.stopped ? "Share again" : "Stop sharing"}
+          </button>
+        )}
         {!isVideo && canCopy && <CopyPictureButton key={current.id} url={download ?? current.src} onCopied={() => onCopied?.(current.id)} />}
         {download && (
           <a href={download} download={a.name} className={BUTTON} aria-label={`Save ${a.name}`} title="Save">

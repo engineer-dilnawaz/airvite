@@ -672,9 +672,12 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 17
         return messages(chatId).filter { it.id in news && !it.deleted && it.senderId != "self" }.map { it.id to (it.attachment?.stopped == true) }
     }
 
-    /** A stream stopped or shared again by its sender: news until looked at. The newest 500 are kept. */
+    /**
+     * A stream stopped or shared again by its sender: news until looked at. The newest 10,000 are kept: an album of
+     * hundreds, counted whole (500 once cut a big one short).
+     */
     fun noteStreamNews(id: String, at: Long) {
-        put("stream_news", wire.encodeToString((streamNews() - id + (id to at)).entries.toList().takeLast(500).associate { it.key to it.value }))
+        put("stream_news", wire.encodeToString((streamNews() - id + (id to at)).entries.toList().takeLast(10_000).associate { it.key to it.value }))
         changed()
     }
 
