@@ -118,8 +118,8 @@ fun SettingsScreen(node: Node, go: Go, modifier: Modifier = Modifier) {
                 ) { go.settings("clipboard") }
                 ListRow(Ico.Storage, Color(0xFF0891B2), "Storage", used?.let { "${bytes(it)} used · free up space" } ?: "What AirVite keeps on this phone") { go.settings("storage") }
                 if (Backup.available) {
-                    val locked = query(node, false) { node.store.setting(Backup.LOCK) != null }
-                    ListRow(Ico.Lock, Color(0xFF059669), "Backup lock", if (locked) "Only your recovery key opens your backup" else "Lock your backup with a recovery key", if (locked) "On" else "Off") { go.settings("backup") }
+                    val every = query(node, io.github.engineerdilnawaz.landrop.core.BackupWork.DEFAULT) { io.github.engineerdilnawaz.landrop.core.BackupWork.every(node.store) }
+                    ListRow(Ico.History, Color(0xFF059669), "Chat backup", "Back up now, how often, and the backup lock", scheduleLabel(every)) { go.settings("chat_backup") }
                 }
             }
 
@@ -169,12 +169,12 @@ private fun GroupHeading(text: String) = Text(
 
 /** Rows that belong together, on one rounded panel. */
 @Composable
-private fun ListGroup(content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit) =
+internal fun ListGroup(content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit) =
     Column(Modifier.fillMaxWidth().clip(Squircle(24.dp)).background(colors.bar).padding(vertical = 4.dp), content = content)
 
 /** One setting: its icon, its name and what's inside, what it's set to now on the right, and an arrow. */
 @Composable
-private fun ListRow(icon: ImageVector, tint: Color, title: String, hint: String, value: String? = null, onClick: () -> Unit) {
+internal fun ListRow(icon: ImageVector, tint: Color, title: String, hint: String, value: String? = null, onClick: () -> Unit) {
     Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
         TileIcon(icon, tint, 40.dp)
         Spacer(Modifier.width(14.dp))

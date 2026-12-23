@@ -5,6 +5,7 @@ import android.os.Build
 import android.os.Environment
 import android.provider.DocumentsContract
 import android.util.Log
+import io.github.engineerdilnawaz.landrop.crypto.PairCrypto
 import java.io.File
 import java.security.MessageDigest
 import java.security.SecureRandom
@@ -13,14 +14,14 @@ import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
 import javax.crypto.Cipher
 import javax.crypto.CipherInputStream
-import javax.crypto.CipherOutputStream
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
 
 /**
  * What survives Android's "Clear storage": the app's own folders go with it, so LANDrop keeps a copy in the phone's
  * Documents/LANDrop. Chats, the phone's identity (so it's still the same phone to its paired devices), profile photos
- * and clipboard pictures go in one encrypted file there, rewritten soon after each change; chat files themselves live
+ * and clipboard pictures go in one encrypted file there, rewritten on its schedule ([BackupWork]) or when the user
+ * taps Back up; chat files themselves live
  * in Documents/LANDrop/Files, once, hidden from the Gallery. Deleting this copy is the user's choice.
  *
  * Locked with a key inside the app: other apps reading the folder see only scrambled bytes, but anyone who takes the
@@ -33,6 +34,13 @@ object Backup {
     private const val MAGIC = "LDB1"
     /** Locked with the user's recovery key (see [BackupLock]) instead of the built-in one. */
     private const val MAGIC_LOCKED = "LDB2"
+    /** Encrypted a piece at a time ([PairCrypto.sealFile]), so it's never held in memory whole; then its plain size. */
+    private const val MAGIC_PIECES = "LDB3"
+    private const val MAGIC_PIECES_LOCKED = "LDB4"
+    private const val PIECES_LABEL = "landrop-backup"
+    /** How much of the banner's bar each step fills: the snapshot, the zip, then the encrypting. */
+    private const val SNAPSHOT_SHARE = 0.1f
+    private const val ZIP_SHARE = 0.45f
 
     /** What [restoreFrom] says when the backup is locked and needs its recovery key. */
     const val LOCKED = "locked"
@@ -168,21 +176,32 @@ object Backup {
      * locked one needs its [recovery] key, which is sealed again here with this install's vault, so backups go on locked.
      */
     private fun unpack(context: Context, input: java.io.InputStream, db: File, recovery: String?) {
-        val raw = input.buffered()
-        val magic = ByteArray(4).also { raw.read(it) }
+        val raw = java.io.DataInputStream(input.buffered())
+        val magic = ByteArray(4).also { raw.readFully(it) }
+        val pieces = String(magic) == MAGIC_PIECES || String(magic) == MAGIC_PIECES_LOCKED
         val locked = when (String(magic)) {
-            MAGIC -> false
-            MAGIC_LOCKED -> true
+            MAGIC, MAGIC_PIECES -> false
+            MAGIC_LOCKED, MAGIC_PIECES_LOCKED -> true
             else -> throw IllegalArgumentException("not a LANDrop backup")
         }
         if (locked && recovery == null) throw Locked()
-        val iv = ByteArray(12).also { raw.read(it) }
-        val cipher = Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.DECRYPT_MODE, if (locked) BackupLock.keyFor(recovery!!) else key, GCMParameterSpec(128, iv)) }
+        val openWith = if (locked) BackupLock.keyFor(recovery!!) else key
         // Into a scratch folder first: a copy that fails half way changes nothing.
         val scratch = File(context.cacheDir, "restore").apply { deleteRecursively(); mkdirs() }
         val restored = File(scratch, DB)
+        val zipped = File(context.cacheDir, "restore.zip").apply { delete() }
         try {
-            ZipInputStream(CipherInputStream(raw, cipher)).use { zip ->
+            // Written a piece at a time: opened the same way into a file, every piece checked, never held in memory whole.
+            // One from before is opened in one go, as it was written.
+            val plain = if (pieces) {
+                val size = raw.readLong()
+                zipped.outputStream().buffered().use { PairCrypto.openFile(openWith.encoded, PIECES_LABEL, size, raw, it) }
+                zipped.inputStream().buffered()
+            } else {
+                val iv = ByteArray(12).also { raw.readFully(it) }
+                CipherInputStream(raw, Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.DECRYPT_MODE, openWith, GCMParameterSpec(128, iv)) })
+            }
+            ZipInputStream(plain).use { zip ->
                 generateSequence { zip.nextEntry }.forEach { entry ->
                     val out = File(scratch, entry.name).canonicalFile
                     require(out.path.startsWith(scratch.canonicalPath)) { "bad entry" }
@@ -195,6 +214,8 @@ object Backup {
             scratch.deleteRecursively()
             // A wrong key fails the check that ends every encrypted copy, so nothing unchecked is ever used.
             throw if (locked) WrongKey() else e
+        } finally {
+            zipped.delete()
         }
         db.parentFile?.mkdirs()
         restored.copyTo(db, overwrite = true)
@@ -216,38 +237,75 @@ object Backup {
         if (!pending.renameTo(db)) Log.w(TAG, "couldn't swap in the restored chats")
     }
 
-    /** Writes the copy: a consistent snapshot of the database and the small folders, encrypted, swapped in whole. */
+    /** A backup being written, or one just finished: the banner over the app shows it. */
+    sealed interface Progress {
+        /** How far it is, 0 to 1. */
+        data class Running(val done: Float) : Progress
+        data class Done(val at: Long) : Progress
+        data class Failed(val at: Long) : Progress
+    }
+    val progress = kotlinx.coroutines.flow.MutableStateFlow<Progress?>(null)
+
+    /**
+     * Writes the copy: a consistent snapshot of the database and the small folders, zipped, then encrypted a piece at a
+     * time and swapped in whole. Encrypted in one go, Android held the whole copy in memory until the end, and a big
+     * history ran the app out of memory. Whether it was written.
+     */
     @Synchronized
-    fun write(context: Context, store: Store) {
-        if (!available || !(home.isDirectory || home.mkdirs())) return
+    fun write(context: Context, store: Store): Boolean {
+        if (!available || !(home.isDirectory || home.mkdirs())) return false
         // Paused, but restored from a folder handed back then: that folder clears the old copy, so the backup goes on.
         if (store.setting("backup_blocked") != null) store.setting(TREE)?.let { clearOld(context, android.net.Uri.parse(it)) }
-        runCatching {
-            val snapshot = File(context.cacheDir, "backup.db").apply { delete() }
+        progress.value = Progress.Running(0f)
+        // Said in whole percents: the banner needn't redraw for every piece.
+        fun at(done: Float) {
+            val now = (progress.value as? Progress.Running)?.done ?: 0f
+            if ((done * 100).toInt() > (now * 100).toInt()) progress.value = Progress.Running(done)
+        }
+        val snapshot = File(context.cacheDir, "backup.db").apply { delete() }
+        val zipped = File(context.cacheDir, "backup.zip").apply { delete() }
+        val written = runCatching {
             store.readableDatabase.execSQL("VACUUM INTO '${snapshot.path.replace("'", "''")}'")
+            at(SNAPSHOT_SHARE)
             // Locked: with the recovery key, opened from its seal. Never quietly with the built-in key instead.
             val recovery = store.setting(LOCK)?.let { BackupLock.open(it) ?: error("the backup lock's key can't be opened") }
-            val iv = ByteArray(12).also { SecureRandom().nextBytes(it) }
-            val cipher = Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.ENCRYPT_MODE, recovery?.let(BackupLock::keyFor) ?: key, GCMParameterSpec(128, iv)) }
-            // A new name each time: one left from before a Clear storage can't be written over.
-            val temp = File(home, ".backup-${System.nanoTime()}.tmp")
-            temp.outputStream().buffered().use { raw ->
-                raw.write((if (recovery != null) MAGIC_LOCKED else MAGIC).toByteArray())
-                raw.write(iv)
-                ZipOutputStream(CipherOutputStream(raw, cipher)).use { zip ->
-                    fun put(name: String, from: File) {
-                        zip.putNextEntry(ZipEntry(name))
-                        from.inputStream().use { it.copyTo(zip) }
-                        zip.closeEntry()
+            // Profile photos, copied and shared clipboard pictures (not half-fetched ones), under files/ as they are in the app's own folder.
+            val small = listOf("avatar.jpg", "avatars", "copied", "clips").map { File(context.filesDir, it) }.filter { it.exists() }
+                .flatMap { top -> top.walkTopDown().filter { it.isFile && !it.name.endsWith(".part") }.toList() }
+            val total = snapshot.length() + small.sumOf { it.length() }
+            var read = 0L
+            ZipOutputStream(zipped.outputStream().buffered()).use { zip ->
+                val buffer = ByteArray(64 * 1024)
+                fun put(name: String, from: File) {
+                    zip.putNextEntry(ZipEntry(name))
+                    from.inputStream().use { input ->
+                        while (true) {
+                            val n = input.read(buffer).takeIf { it > 0 } ?: break
+                            zip.write(buffer, 0, n)
+                            read += n
+                            at(SNAPSHOT_SHARE + ZIP_SHARE * read / maxOf(1L, total))
+                        }
                     }
-                    put(DB, snapshot)
-                    // Profile photos, copied and shared clipboard pictures (not half-fetched ones), under files/ as they are in the app's own folder.
-                    listOf("avatar.jpg", "avatars", "copied", "clips").map { File(context.filesDir, it) }.filter { it.exists() }.forEach { top ->
-                        top.walkTopDown().filter { it.isFile && !it.name.endsWith(".part") }.forEach { put("files/" + it.relativeTo(context.filesDir).path, it) }
-                    }
+                    zip.closeEntry()
                 }
+                put(DB, snapshot)
+                small.forEach { put("files/" + it.relativeTo(context.filesDir).path, it) }
             }
             snapshot.delete()
+            // A new name each time: one left from before a Clear storage can't be written over.
+            val temp = File(home, ".backup-${System.nanoTime()}.tmp")
+            val size = zipped.length()
+            var sealed = 0L
+            temp.outputStream().buffered().use { raw ->
+                val out = java.io.DataOutputStream(raw)
+                out.write((if (recovery != null) MAGIC_PIECES_LOCKED else MAGIC_PIECES).toByteArray())
+                out.writeLong(size)
+                val sealWith = (recovery?.let(BackupLock::keyFor) ?: key).encoded
+                zipped.inputStream().buffered().use { input ->
+                    PairCrypto.sealFile(sealWith, PIECES_LABEL, size, input, out) { n -> sealed += n; at(SNAPSHOT_SHARE + ZIP_SHARE + (1 - SNAPSHOT_SHARE - ZIP_SHARE) * sealed / maxOf(1L, size)) }
+                }
+                out.flush()
+            }
             // Always the one file. After Clear storage the old one can't be replaced until the user hands the folder back
             // (Start fresh, or the Settings note): till then the backup waits rather than leaving a second file.
             val replaced = temp.renameTo(file) || (file.delete() && temp.renameTo(file))
@@ -256,7 +314,12 @@ object Backup {
             // Extra copies an earlier version wrote beside it.
             if (replaced) home.listFiles()?.filter { it != file && (it.name.startsWith("LANDrop backup") || (it.name.startsWith(".backup-") && it != temp)) }?.forEach { it.delete() }
             temp.delete()
-        }.onFailure { Log.w(TAG, "couldn't write the backup", it) }
+            replaced
+        }.onFailure { Log.w(TAG, "couldn't write the backup", it) }.getOrDefault(false)
+        snapshot.delete()
+        zipped.delete()
+        progress.value = if (written) Progress.Done(System.currentTimeMillis()) else Progress.Failed(System.currentTimeMillis())
+        return written
     }
 
     /** Chat files still in the app's own folder (from before) move to Documents/LANDrop/Files, a few at a time. */

@@ -244,7 +244,9 @@ fun App(app: LanDropApp, route: MutableState<String?>, shared: MutableState<Shar
           val net = netShow(node)
           Column(Modifier.fillMaxSize()) {
             if (vpn) VpnBanner()
-            val banner = NetBanner(net, underStatusBar = !vpn) || vpn
+            val netShown = NetBanner(net, underStatusBar = !vpn)
+            // The backup's pill under it, taking the status bar's room only when it's the first.
+            val banner = BackupBanner(underStatusBar = !vpn && !netShown) || netShown || vpn
             // The banner has taken the top of the screen, so the screen under it doesn't leave room for it again.
             Box(Modifier.weight(1f).then(if (banner) Modifier.consumeWindowInsets(WindowInsets.statusBars) else Modifier)) {
             NavHost(

@@ -75,6 +75,7 @@ fun SettingsPage(node: Node, page: String, go: Go) {
         "storage" -> "Storage"
         "developer" -> "Developer mode"
         "clipboard" -> "Clipboard"
+        "chat_backup" -> "Chat backup"
         else -> "Settings"
     }
     Column(Modifier.fillMaxSize().background(colors.panel)) {
@@ -90,6 +91,7 @@ fun SettingsPage(node: Node, page: String, go: Go) {
                 "storage" -> StoragePage(node, go)
                 "developer" -> DeveloperPage(node)
                 "clipboard" -> ClipboardSettingsPage(node)
+                "chat_backup" -> ChatBackupPage(node, go)
             }
             Spacer(Modifier.height(32.dp))
         }

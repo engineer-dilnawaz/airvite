@@ -54,6 +54,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.height
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.ui.graphics.StrokeCap
+import io.github.engineerdilnawaz.landrop.core.Backup
 import io.github.engineerdilnawaz.landrop.core.NetWatch.Net
 import io.github.engineerdilnawaz.landrop.core.Node
 import kotlinx.coroutines.delay
@@ -168,3 +175,82 @@ private fun Mark(state: NetShow, ink: Color) {
 }
 
 private const val BACK_MS = 2_000L
+
+/**
+ * While the chats are backed up, a pill like the network's under it: how far, in words and a thin bar; then for a moment
+ * "Chats backed up", or that it couldn't be. Returns whether it's on screen, as [NetBanner] does.
+ */
+@Composable
+fun BackupBanner(underStatusBar: Boolean): Boolean {
+    val state by Backup.progress.collectAsStateWithLifecycle()
+    // An ended one shows for a moment after it ends, never on coming back to the app later.
+    var recent by remember { mutableStateOf(false) }
+    LaunchedEffect(state) {
+        val ended = (state as? Backup.Progress.Done)?.at ?: (state as? Backup.Progress.Failed)?.at
+        recent = ended != null && System.currentTimeMillis() - ended < ENDED_MS
+        if (recent) {
+            delay(ENDED_MS)
+            recent = false
+        }
+    }
+    val show = state.takeIf { it is Backup.Progress.Running || recent }
+    // Kept while it slides away, so the words don't vanish before the pill does.
+    var last by remember { mutableStateOf(show ?: Backup.Progress.Done(0)) }
+    if (show != null) last = show
+    val visible = remember { MutableTransitionState(show != null) }
+    visible.targetState = show != null
+    val shown = visible.currentState || visible.targetState
+    if (underStatusBar && shown) Spacer(Modifier.windowInsetsTopHeight(WindowInsets.statusBars))
+    val size = tween<IntSize>(320, easing = FastOutSlowInEasing)
+    AnimatedVisibility(
+        visible,
+        enter = expandVertically(size, expandFrom = Alignment.Top) + fadeIn(tween(320)),
+        exit = shrinkVertically(size, shrinkTowards = Alignment.Top) + fadeOut(tween(220)),
+    ) {
+        Box(Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 4.dp), contentAlignment = Alignment.Center) {
+            val now = last
+            val fill by animateColorAsState(
+                when (now) { is Backup.Progress.Done -> colors.accentFill; is Backup.Progress.Running -> colors.bar; else -> colors.banner }, tween(350), label = "fill",
+            )
+            val ink by animateColorAsState(
+                when (now) { is Backup.Progress.Done -> Color.White; is Backup.Progress.Running -> colors.foreground; else -> colors.bannerInk }, tween(350), label = "ink",
+            )
+            val done by animateFloatAsState((now as? Backup.Progress.Running)?.done ?: 1f, tween(300), label = "done")
+            Row(
+                Modifier.clip(RoundedCornerShape(50)).background(fill).padding(start = 6.dp, end = 16.dp, top = 6.dp, bottom = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(Modifier.size(26.dp).clip(CircleShape).background(ink.copy(alpha = 0.16f)), contentAlignment = Alignment.Center) {
+                    when (now) {
+                        is Backup.Progress.Running -> CircularProgressIndicator(Modifier.size(14.dp), color = colors.accent, strokeWidth = 2.dp)
+                        is Backup.Progress.Done -> Icon(Ico.Tick, null, Modifier.size(15.dp), tint = ink)
+                        is Backup.Progress.Failed -> Icon(Ico.History, null, Modifier.size(15.dp), tint = ink)
+                    }
+                }
+                Spacer(Modifier.width(10.dp))
+                // As wide as its words, the bar under them; even digits, so the pill doesn't twitch as the number grows.
+                Column(Modifier.width(IntrinsicSize.Max)) {
+                    Text(
+                        when (now) {
+                            is Backup.Progress.Running -> "Backing up chats · ${(now.done * 100).toInt()}%"
+                            is Backup.Progress.Done -> "Chats backed up"
+                            is Backup.Progress.Failed -> "Couldn't back up · try again in Settings"
+                        },
+                        color = ink, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
+                        style = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum"),
+                    )
+                    if (now is Backup.Progress.Running) {
+                        Spacer(Modifier.height(4.dp))
+                        LinearProgressIndicator(
+                            progress = { done }, Modifier.fillMaxWidth().height(3.dp),
+                            color = colors.accent, trackColor = ink.copy(alpha = 0.15f), strokeCap = StrokeCap.Round, gapSize = 0.dp, drawStopIndicator = {},
+                        )
+                    }
+                }
+            }
+        }
+    }
+    return shown
+}
+
+private const val ENDED_MS = 2_500L

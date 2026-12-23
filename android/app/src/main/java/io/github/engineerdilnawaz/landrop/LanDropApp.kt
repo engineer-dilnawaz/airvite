@@ -46,6 +46,7 @@ class LanDropApp : Application(), Notifier {
         io.github.engineerdilnawaz.landrop.core.DevLog.name = { node.store.name() }
         if (node.store.switch("dev_mode", false)) io.github.engineerdilnawaz.landrop.core.DevLog.start(this)
         io.github.engineerdilnawaz.landrop.core.UpdateCheck.schedule(this)
+        io.github.engineerdilnawaz.landrop.core.BackupWork.let { it.schedule(this, it.every(node.store)) }
     }
 
     /**
