@@ -74,7 +74,9 @@ import org.json.JSONArray
 import org.json.JSONObject
 import kotlin.math.abs
 import kotlin.math.sin
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
 
 /**
  * What a message carries besides its words, drawn as the laptop draws it: photos and videos fill the bubble, voice
@@ -575,12 +577,13 @@ class Player(private val context: android.content.Context? = null) {
     }
 
     private suspend fun play(id: String, sound: String, context: android.content.Context) {
+        // Off the main thread: one streamed from its sender is read over the network. Gone or unreadable, it just stops.
         val mp = media.takeIf { mediaFor == id } ?: run {
             release()
-            android.media.MediaPlayer().apply {
-                setDataSource(context, android.net.Uri.parse(sound))
-                prepare()
-            }.also { media = it; mediaFor = id }
+            val made = android.media.MediaPlayer()
+            val ready = withContext(Dispatchers.IO) { runCatching { made.setDataSource(context, android.net.Uri.parse(sound)); made.prepare() }.isSuccess }
+            if (!ready) { made.release(); return finish(id) }
+            made.also { media = it; mediaFor = id }
         }
         val length = mp.duration.coerceAtLeast(1)
         var ended = false

@@ -606,6 +606,12 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
     // A file LANDrop can't show, tapped: it asks before anything is copied.
     var cantShow by remember { mutableStateOf<Pair<Message, Attach.File>?>(null) }
     var audio by remember { mutableStateOf<Pair<Message, Attach.Audio>?>(null) }
+    // A song or recording on its sender's phone plays from them full screen, as a video does, rather than asking to save it.
+    fun listenStreamed(m: Message, a: Attach.File): Boolean {
+        val stream = a.stream?.takeIf { m.attachment?.mimeType?.startsWith("audio/") == true } ?: return false
+        audio = m to Attach.Audio(a.name, m.attachment?.seconds ?: 0, a.size, stream)
+        return true
+    }
     // The keyboard comes up only when you tap the message box or the search field, never by itself.
     fun startReply(m: Message?) { calm(); replyTo = m }
 
@@ -883,6 +889,7 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
             // Stopped by its sender: nothing to open until they share it again.
             if (m.attachment?.stopped == true) return toaster.show("${m.senderName} stopped sharing it")
             if (a.video && a.stream != null) return playStreamed(m, a)
+            if (listenStreamed(m, a)) return
             // A photo opens full screen, read from its sender.
             if (a.stream != null && isPhotoName(a.name)) {
                 val at = m.attachment
@@ -902,6 +909,7 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
                 media = listOf(MediaItem(m.id, m.id.hashCode(), at?.ratio ?: (16f / 10f), at?.seconds ?: 0, false, whoSent(m.senderId, m.senderName), m.createdAt, a.name, a.stream, at?.thumb, sharp = a.preview, size = at?.size ?: 0)) to 0
                 return
             }
+            if (listenStreamed(m, a)) return
             // A photo is fetched and opens once here; a PDF, text or table opens from them to look at; anything else asks.
             if (!a.video && isPhotoName(a.name)) {
                 if (a.download) node.lounge.want(m.id)
@@ -1746,9 +1754,11 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
         if (stopped.isEmpty()) return@LaunchedEffect
         val gone = media?.first?.firstNotNullOfOrNull { stopped[it.key.substringBefore('/')] ?: folded.members[it.key.substringBefore('/')]?.firstNotNullOfOrNull(stopped::get) }
             ?: streamed?.first?.let { stopped[it.id] }
+            ?: audio?.first?.takeIf { audio?.second?.asset?.startsWith("http") == true }?.let { stopped[it.id] }
         if (gone != null) {
             media = null
             streamed = null
+            if (audio?.first?.id == gone.id) { player.stop(); audio = null }
             toaster.show("${gone.senderName} stopped sharing it")
         }
     }
