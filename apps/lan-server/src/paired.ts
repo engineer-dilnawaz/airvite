@@ -31,6 +31,8 @@ const TIME_HEADER = "x-landrop-time";
 const through = (source: Readable, step: Transform) => linkStreams(source, step, () => {});
 
 const SEND_TIMEOUT_MS = 10_000;
+/** A full batch, sealed: base64 adds a third. */
+const PEER_EVENTS_BODY_BYTES = 2 * MAX_PEER_BATCH_BYTES;
 /** Typing that can't reach the other laptop in this long is dropped: stale news of typing is wrong news. */
 const TYPING_TIMEOUT_MS = 3_000;
 /** A history goes in parts of at most this many messages and about this many bytes, well under a request's limit. */
@@ -512,7 +514,8 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
   };
   const tell = (id: string, event: PeerEvent) => {
     contacts.enqueue(id, event);
-    void flush(id);
+    // After what's being done now, so a whole pick or a stop for a whole album goes as one batch.
+    setImmediate(() => void flush(id));
   };
   const retry = setInterval(() => {
     for (const device of contacts.withNews()) void flush(device.id);
@@ -709,7 +712,7 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
     })();
   }
 
-  app.post(routes.peerEvents, async (request, reply) => {
+  app.post(routes.peerEvents, { bodyLimit: PEER_EVENTS_BODY_BYTES }, async (request, reply) => {
     // Meant for another laptop that used to be at this address: say so, and the sender keeps it for that one.
     if (request.headers[TO_HEADER] !== self.id) throw new HttpError(421, "Not this laptop");
     const device = fromPaired(request, reply);

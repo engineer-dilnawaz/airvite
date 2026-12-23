@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable } from "node:stream";
 import { GROUP_CHAT_ID, pairChatId, phoneGroupChatId, routes, type Message } from "@landrop/protocol";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { fakeDiscovery } from "../src/discovery.js";
 import { openPieces, seal, sharedKey, signedHeaders, STREAM_PIECE } from "../src/pair-crypto.js";
 import { probeHealth } from "../src/peers.js";
@@ -291,6 +291,27 @@ describe("streaming files between paired devices", () => {
       await writeFile(path, randomBytes(bytes.length));
       expect((await read(john, sent.id)).status).not.toBe(200);
       await until(() => !!john.contacts.message(sent.id)?.attachment?.stopped);
+    });
+    // An album of hundreds once reached the phone a file at a time, its count and stops climbing for a minute.
+    it("sends a whole pick, and a stop for all of it, as one batch each", async () => {
+      const { me, john } = await laptops();
+      const paths = await Promise.all(Array.from({ length: 120 }, () => fileOnDisk(randomBytes(64))));
+      const posts = vi.spyOn(globalThis, "fetch");
+      const peerPosts = () => posts.mock.calls.filter(([url]) => String(url).endsWith(routes.peerEvents)).length;
+      const res = await me.window.api("POST", routes.messagesMany, {
+        chatId: pairChatId(john.id),
+        attachments: paths.map((path) => ({ name: "trip.mp4", size: 64, mimeType: "video/mp4", live: true, path })),
+      });
+      expect(res.status).toBe(201);
+      const { messages } = (await res.json()) as { messages: Message[] };
+      expect(messages).toHaveLength(120);
+      await until(() => john.contacts.messages(pairChatId(me.id)).length === 120);
+      expect(peerPosts()).toBe(1);
+
+      expect((await me.window.api("POST", routes.streamShareMany, { ids: messages.map((m) => m.id), shared: false })).status).toBe(204);
+      await until(() => john.contacts.messages(pairChatId(me.id)).every((m) => m.attachment?.stopped));
+      expect(peerPosts()).toBe(2);
+      posts.mockRestore();
     });
 
     it("is uploaded as before when no such file is there, and the place is never kept outside paired chats", async () => {

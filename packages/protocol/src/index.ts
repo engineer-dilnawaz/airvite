@@ -830,36 +830,39 @@ const FolderFileSchema = z.object({
   size: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
 });
 
+/** A file a window sends: its message, made here before any of its bytes come. */
+const NewAttachmentSchema = z
+  .object({
+    name: z.string().min(1).max(MAX_FILE_NAME_LENGTH),
+    size: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
+    mimeType: z.string().max(255).default("application/octet-stream"),
+    /**
+     * Streamed from the sender instead of uploaded; the only way to share a file over the upload cap. In a chat with a
+     * paired phone or a phone group, Stream: kept on this computer, the sender, and read from it by the others.
+     */
+    live: z.boolean().default(false),
+    /** A streamed photo's or video's shape and a video's length, measured by the window that picked it. */
+    ratio: z.number().positive().max(100).optional(),
+    seconds: z.number().int().nonnegative().max(1_000_000).optional(),
+    /** A photo's or video's small preview, which goes with its message so others see it before the file. */
+    thumb: ThumbSchema.optional(),
+    /** What's in a folder, in the order its bytes are sent. */
+    folder: z.object({ files: z.array(FolderFileSchema).min(1) }).optional(),
+    /**
+     * Streamed to a paired chat from this computer's own window: where the file is on this computer, so it's read from
+     * there instead of uploaded. Ignored anywhere else, or where no such file is.
+     */
+    path: z.string().min(1).max(4096).optional(),
+  })
+  .refine((a) => !a.folder || a.folder.files.reduce((sum, f) => sum + f.size, 0) === a.size, "The folder's files don't add up to its size")
+  .refine((a) => !a.folder || new Set(a.folder.files.map((f) => f.path)).size === a.folder.files.length, "The folder lists a file twice");
+
 export const CreateMessageRequestSchema = z.union([
   z.object({ chatId: ChatIdSchema, text: z.string().trim().min(1).max(MAX_TEXT_LENGTH), replyToId: ReplyToIdSchema }),
   z.object({
     chatId: ChatIdSchema,
     replyToId: ReplyToIdSchema,
-    attachment: z
-      .object({
-        name: z.string().min(1).max(MAX_FILE_NAME_LENGTH),
-        size: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
-        mimeType: z.string().max(255).default("application/octet-stream"),
-        /**
-         * Streamed from the sender instead of uploaded; the only way to share a file over the upload cap. In a chat with a
-         * paired phone or a phone group, Stream: kept on this computer, the sender, and read from it by the others.
-         */
-        live: z.boolean().default(false),
-        /** A streamed photo's or video's shape and a video's length, measured by the window that picked it. */
-        ratio: z.number().positive().max(100).optional(),
-        seconds: z.number().int().nonnegative().max(1_000_000).optional(),
-        /** A photo's or video's small preview, which goes with its message so others see it before the file. */
-        thumb: ThumbSchema.optional(),
-        /** What's in a folder, in the order its bytes are sent. */
-        folder: z.object({ files: z.array(FolderFileSchema).min(1) }).optional(),
-        /**
-         * Streamed to a paired chat from this computer's own window: where the file is on this computer, so it's read from
-         * there instead of uploaded. Ignored anywhere else, or where no such file is.
-         */
-        path: z.string().min(1).max(4096).optional(),
-      })
-      .refine((a) => !a.folder || a.folder.files.reduce((sum, f) => sum + f.size, 0) === a.size, "The folder's files don't add up to its size")
-      .refine((a) => !a.folder || new Set(a.folder.files.map((f) => f.path)).size === a.folder.files.length, "The folder lists a file twice"),
+    attachment: NewAttachmentSchema,
   }),
 ]).refine(
   // Past the cap only live, except a file (not a folder) in the Wi-Fi Lounge: there it stays on the sender's own LANDrop until someone
@@ -869,6 +872,21 @@ export const CreateMessageRequestSchema = z.union([
 );
 export type CreateMessageRequest = z.input<typeof CreateMessageRequestSchema>;
 export const StreamShareRequestSchema = z.object({ shared: z.boolean() });
+
+/** At most this many files are sent, or stopped and shared again, in one request; a bigger pick goes in several. */
+export const MAX_PICK = 1000;
+/**
+ * POST routes.messagesMany: a whole pick to a paired chat, made in one go, so the others hear it as one album at once
+ * instead of one file at a time. Each file as CreateMessageRequest's; the answer is their messages, in order.
+ */
+export const CreateMessagesRequestSchema = z.object({
+  chatId: ChatIdSchema,
+  replyToId: ReplyToIdSchema,
+  attachments: z.array(NewAttachmentSchema).min(1).max(MAX_PICK),
+});
+export type CreateMessagesRequest = z.input<typeof CreateMessagesRequestSchema>;
+/** POST routes.streamShareMany: stop sharing, or share again, many of your own streamed files at once (an album). */
+export const StreamShareManyRequestSchema = z.object({ ids: z.array(z.string().uuid()).min(1).max(MAX_PICK), shared: z.boolean() });
 
 /** Live drafts are cut to their last this many characters. */
 export const MAX_LIVE_DRAFT = 300;
@@ -1068,8 +1086,8 @@ export const SinglePeerEventSchema = z.union([
 export type SinglePeerEvent = z.infer<typeof SinglePeerEventSchema>;
 
 /** At most this many pieces of news go in one batch, and at most this much of their JSON. */
-export const MAX_PEER_BATCH = 100;
-export const MAX_PEER_BATCH_BYTES = 512 * 1024;
+export const MAX_PEER_BATCH = 1000;
+export const MAX_PEER_BATCH_BYTES = 8 * 1024 * 1024;
 /**
  * The news that may go in a batch: a chat's own, heard the same alone or together. A group's goes alone, as its
  * refusal (400) means something.
@@ -1595,6 +1613,8 @@ export const routes = {
   networkName: `${API_PREFIX}/network/name`,
   ws: `${API_PREFIX}/ws`,
   messages: `${API_PREFIX}/messages`,
+  messagesMany: `${API_PREFIX}/messages/many`,
+  streamShareMany: `${API_PREFIX}/messages/stream/share`,
   /** POST CreateGroupRequest → Group. */
   groups: `${API_PREFIX}/groups`,
   /** PATCH UpdateChatMetaRequest → ChatMeta, for any chat the device is in. */

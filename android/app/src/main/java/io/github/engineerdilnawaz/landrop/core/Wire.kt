@@ -11,8 +11,8 @@ import kotlinx.serialization.json.Json
 const val PROTOCOL_VERSION = 12
 
 /** At most this many pieces of news go in one batch, and at most this much of their JSON (the protocol package's). */
-const val MAX_PEER_BATCH = 100
-const val MAX_PEER_BATCH_BYTES = 512 * 1024
+const val MAX_PEER_BATCH = 1000
+const val MAX_PEER_BATCH_BYTES = 8 * 1024 * 1024
 const val API = "/api/v1"
 const val PASSKEY_ROUNDS = 20
 const val PEER_CONTENT_TYPE = "application/landrop-peer+json"

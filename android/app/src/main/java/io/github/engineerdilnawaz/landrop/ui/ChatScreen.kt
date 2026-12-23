@@ -557,10 +557,8 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
         ?.takeIf { !it.removed && if (lounge) it.holder == null else it.live }
     /** Stops sharing those, or shares them again, as either kind is. */
     fun setShared(ids: List<String>, stop: Boolean) {
-        ids.forEach { id ->
-            if (lounge) { if (stop) node.lounge.stopSharing(id) else node.lounge.shareAgain(id) }
-            else if (stop) node.paired.stopStreaming(id) else node.paired.streamAgain(id)
-        }
+        if (lounge) ids.forEach { id -> if (stop) node.lounge.stopSharing(id) else node.lounge.shareAgain(id) }
+        else node.paired.shareStreaming(ids, stop)
         toaster.show(if (stop) "Stopped sharing" else "Shared again")
     }
     var ask by remember { mutableStateOf<Ask?>(null) }
@@ -1744,7 +1742,8 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
             Column(Modifier.padding(horizontal = 24.dp, vertical = 12.dp)) {
                 BigButton("Stop sharing", danger = true) {
                     unsharing = null
-                    folded.expand(listOf(id)).forEach { if (lounge) node.lounge.stopSharing(it) else node.paired.stopStreaming(it) }
+                    val ids = folded.expand(listOf(id))
+                    if (lounge) ids.forEach { node.lounge.stopSharing(it) } else node.paired.shareStreaming(ids, stop = true)
                 }
                 Spacer(Modifier.height(10.dp))
                 BigButton("Cancel", secondary = true) { unsharing = null }

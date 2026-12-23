@@ -22,6 +22,7 @@ import {
   MAX_AVATAR_BYTES,
   MAX_CLIP_PICTURE_BYTES,
   MAX_FOLDER_LIST_BYTES,
+  MAX_ATTACHMENT_BYTES,
   MAX_TEXT_LENGTH,
   MarkReadRequestSchema,
   PairedSettingsSchema,
@@ -32,6 +33,8 @@ import {
   type PeersReport,
   SubmitChecksumRequestSchema,
   StreamShareRequestSchema,
+  StreamShareManyRequestSchema,
+  CreateMessagesRequestSchema,
   UpdateChatMetaRequestSchema,
   MergeDevicesRequestSchema,
   HandoverRequestSchema,
@@ -1624,6 +1627,17 @@ export async function buildApp({
     return reply.code(201).send(message);
   });
 
+  // A whole pick to a paired chat in one go: the others hear it as one album, not one file at a time.
+  app.post(routes.messagesMany, { bodyLimit: MAX_FOLDER_LIST_BYTES, preParsing: gunzipBody }, async (request, reply) => {
+    const body = parse(CreateMessagesRequestSchema, request.body);
+    if (!isPairedChat(body.chatId)) throw new HttpError(400, "Only a paired chat takes a whole pick at once");
+    const { session, chat } = windowSession(request);
+    // All or none: one over the cap would otherwise leave the album half sent.
+    if (body.attachments.some((a) => !a.live && a.size > MAX_ATTACHMENT_BYTES)) throw new HttpError(400, "Too big to copy: over 500 MB. Stream it instead");
+    const messages = body.attachments.map((a, i) => chat.createAttachment(session.device, body.chatId, a, i === 0 ? body.replyToId : undefined));
+    return reply.code(201).send({ messages });
+  });
+
   /** Whether a message this device can see carries a folder. */
   const isFolder = (id: string, deviceId: string) => {
     try {
@@ -2072,6 +2086,14 @@ export async function buildApp({
     if (!pairedChat?.owns(request.params.id)) throw new HttpError(404, "Message not found");
     const { shared } = parse(StreamShareRequestSchema, request.body);
     windowSession(request).chat.shareStreamed(request.params.id, shared);
+    return reply.code(204).send();
+  });
+
+  // An album's streams stopped, or shared again, at once: the others hear it once, not once per file.
+  app.post(routes.streamShareMany, async (request, reply) => {
+    const { ids, shared } = parse(StreamShareManyRequestSchema, request.body);
+    const { chat } = windowSession(request);
+    for (const id of ids) if (pairedChat?.owns(id)) chat.shareStreamed(id, shared);
     return reply.code(204).send();
   });
 

@@ -13,6 +13,7 @@ import {
   isGroupId,
   isPairChat,
   isPairedChat,
+  MAX_PICK,
   isPhoneGroupChat,
   MINE_CHAT_ID,
   type TrashedMessage,
@@ -1575,40 +1576,58 @@ function LanDropPage() {
           return [thumb, !keptHere ? {} : shape.ratio ? shape : await mediaShape(file)] as const;
         });
       });
+      // Over the cap, a file isn't uploaded: it stays on this device and is streamed to whoever opens it. Streamed to a
+      // paired phone: kept on this laptop, its sender, and read from here. In the app, from where the file is on this
+      // computer, nothing uploaded; in a browser, which can't say where it is, uploaded here like a copy.
+      const attachmentOf = async (file: File, i: number) => {
+        const live = streams(file, chatId);
+        const keptHere = live && isPairedChat(chatId);
+        const path = keptHere ? window.landrop?.files?.path(file) : undefined;
+        const [thumb, shape] = await previews[i]!;
+        return { name: file.name, size: file.size, mimeType: file.type || "application/octet-stream", live, ...(thumb && { thumb }), ...shape, ...(path && { path }) };
+      };
       try {
+        if (isPairedChat(chatId)) {
+          // A paired chat takes the whole pick at once, once every preview is ready: the others see one whole album
+          // arrive, not one file at a time.
+          const attachments = await Promise.all(toUpload.map(attachmentOf));
+          for (let at = 0; at < attachments.length; at += MAX_PICK) {
+            const { messages } = await api<{ messages: Message[] }>(routes.messagesMany, "POST", { chatId, replyToId, attachments: attachments.slice(at, at + MAX_PICK) });
+            replyToId = undefined;
+            for (const [j, message] of messages.entries()) {
+              announced++;
+              sent(message, toUpload[at + j]!, attachments[at + j]!.live, attachments[at + j]!.live);
+            }
+          }
+          return;
+        }
         for (const [i, file] of toUpload.entries()) {
-          // Over the cap, the file isn't uploaded: it stays on this device and is streamed to whoever opens it.
-          const live = streams(file, chatId);
-          // Streamed to a paired phone: kept on this laptop, its sender, and read from here. In the app, from where the
-          // file is on this computer, nothing uploaded; in a browser, which can't say where it is, uploaded here like a copy.
-          const keptHere = live && isPairedChat(chatId);
-          const path = keptHere ? window.landrop?.files?.path(file) : undefined;
-          const [thumb, shape] = await previews[i];
-          const request = {
-            chatId,
-            replyToId,
-            attachment: { name: file.name, size: file.size, mimeType: file.type || "application/octet-stream", live, ...(thumb && { thumb }), ...shape, ...(path && { path }) },
-          };
-          const announcement = api<Message>(routes.messages, "POST", request);
-          if (live && !keptHere) liveAnnouncementsRef.current.add(announcement);
+          const attachment = await attachmentOf(file, i);
+          const { live } = attachment;
+          const announcement = api<Message>(routes.messages, "POST", { chatId, replyToId, attachment });
+          if (live) liveAnnouncementsRef.current.add(announcement);
           const message = await announcement.finally(() => liveAnnouncementsRef.current.delete(announcement));
           announced++;
           replyToId = undefined;
-          if (live && !keptHere) liveFilesRef.current.set(message.id, file);
-          // Your own photos show from the file here at once, streamed or not, instead of loading back.
-          const kind = message.attachment ? previewKind(message.attachment) : undefined;
-          if (kind === "image" || kind === "video") {
-            const url = URL.createObjectURL(file);
-            setLocalPreviews((all) => ({ ...all, [message.id]: url }));
-          }
-          // A live file needs no word here: its stream icon says so, and explains when pressed. One read from where it is
-          // here is ready at once: nothing to upload.
-          if (!live || (keptHere && message.attachment?.status !== "ready")) uploads.push([message.id, file]);
+          sent(message, file, live, false);
         }
       } finally {
         previewQueue.clearQueue();
         // Even if a later file couldn't be announced, the ones that were still go.
         for (const [id, file] of uploads) void uploadAttachment(id, file);
+      }
+      /** A file the host now has a message for: shown from here at once, and uploaded unless it's read from where it is. */
+      function sent(message: Message, file: File, live: boolean, keptHere: boolean) {
+        if (live && !keptHere) liveFilesRef.current.set(message.id, file);
+        // Your own photos show from the file here at once, streamed or not, instead of loading back.
+        const kind = message.attachment ? previewKind(message.attachment) : undefined;
+        if (kind === "image" || kind === "video") {
+          const url = URL.createObjectURL(file);
+          setLocalPreviews((all) => ({ ...all, [message.id]: url }));
+        }
+        // A live file needs no word here: its stream icon says so, and explains when pressed. One read from where it is
+        // here is ready at once: nothing to upload.
+        if (!live || (keptHere && message.attachment?.status !== "ready")) uploads.push([message.id, file]);
       }
     }
   }
@@ -2490,6 +2509,15 @@ function LanDropPage() {
   async function streamAction(messages: Message[], what: "keep" | "stop" | "share") {
     const mine = what !== "keep";
     const chosen = messages.filter((m) => (mine ? m.senderId === selfId : m.senderId !== selfId && m.attachment?.status === "live"));
+    // An album's stop, or share again, goes as one: the others hear it once, not once per file.
+    if (what !== "keep" && chosen.length > 1 && chosen.every((m) => isPairedChat(m.chatId))) {
+      for (let at = 0; at < chosen.length; at += MAX_PICK) {
+        await api(routes.streamShareMany, "POST", { ids: chosen.slice(at, at + MAX_PICK).map((m) => m.id), shared: what === "share" }).catch((err: Error) =>
+          dispatch({ type: "notice", notice: `Couldn't ${what === "stop" ? "stop sharing" : "share"} them: ${err.message}` }),
+        );
+      }
+      return;
+    }
     await Promise.all(
       chosen.map((m) =>
         (what === "keep" ? api(routes.streamKeep(m.id), "POST") : api(routes.streamShare(m.id), "POST", { shared: what === "share" })).catch((err: Error) =>

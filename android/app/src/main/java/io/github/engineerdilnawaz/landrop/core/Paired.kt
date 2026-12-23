@@ -783,11 +783,25 @@ class Paired(
     /** Share one of this phone's own streamed files again: everyone it was streamed to can play it from here once more. */
     fun streamAgain(messageId: String) = scope.launch { shareStreamed(messageId, stopped = false) }
 
-    private fun shareStreamed(messageId: String, stopped: Boolean) {
+    /**
+     * Stop sharing, or share again, many of this phone's own streamed files at once (an album): saved together, and
+     * everyone hears it as one batch, not once per file.
+     */
+    fun shareStreaming(ids: List<String>, stop: Boolean) = scope.launch {
+        val told = mutableSetOf<String>()
+        store.batch { for (id in ids) shareStreamed(id, stop, told) }
+        for (id in told) launch { flush(id) }
+    }
+
+    /** [told], when given, collects who's to hear it instead of sending at once: they're sent to after, together. */
+    private fun shareStreamed(messageId: String, stopped: Boolean, told: MutableSet<String>? = null) {
         val m = store.message(messageId)?.takeIf { it.senderId == "self" && !it.deleted } ?: return
         val a = m.attachment?.takeIf { it.live && it.stopped != stopped } ?: return
         store.setAttachment(messageId, a.copy(stopped = stopped))
-        for (device in audience(m.chatId)) tell(device.id, if (stopped) PeerEvent.StreamStopped(messageId) else PeerEvent.StreamShared(messageId))
+        for (device in audience(m.chatId)) {
+            val event = if (stopped) PeerEvent.StreamStopped(messageId) else PeerEvent.StreamShared(messageId)
+            if (told == null) tell(device.id, event) else { store.enqueue(device.id, event); told += device.id }
+        }
     }
 
     /**
