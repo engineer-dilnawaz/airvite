@@ -1,5 +1,7 @@
 package io.github.engineerdilnawaz.landrop.ui
 
+import androidx.compose.foundation.MarqueeSpacing
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.asComposeRenderEffect
 
@@ -1065,7 +1067,8 @@ fun StreamStrip(label: String, ink: Color, modifier: Modifier = Modifier, action
     Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Icon(Ico.Stream, null, Modifier.size(16.dp), tint = ink)
         Spacer(Modifier.width(6.dp))
-        Text(label, Modifier.weight(1f), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        // Too long to fit beside its button: it scrolls, so all of it can be read, as the chat's status does.
+        Text(label, Modifier.weight(1f).basicMarquee(iterations = Int.MAX_VALUE, initialDelayMillis = 1500, spacing = MarqueeSpacing(32.dp), velocity = 28.dp), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = ink, maxLines = 1)
         if (action != null) {
             Spacer(Modifier.width(8.dp))
             Text(

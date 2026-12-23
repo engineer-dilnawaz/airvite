@@ -27,6 +27,7 @@ import {
   PlayIcon,
   ReplyIcon,
   MenuIcon,
+  Marquee,
   SaveIcon,
   StreamIcon,
   PinIcon,
@@ -1106,7 +1107,8 @@ function StreamStrip({ messages, own, media, act, allow }: { messages: Message[]
     <div className={`m3 flex items-center gap-2 text-[13px] font-semibold ${media ? "px-2 pb-1.5 pt-1" : "pb-2"}`}>
       <span className="flex min-w-0 flex-1 items-center gap-1.5">
         <StreamIcon size={16} />
-        <span className="truncate">{line}</span>
+        {/* Too long to fit beside its button: it scrolls, so all of it can be read, as on the phones. */}
+        <Marquee className="min-w-0 flex-1">{line}</Marquee>
       </span>
       {action && (
         <button

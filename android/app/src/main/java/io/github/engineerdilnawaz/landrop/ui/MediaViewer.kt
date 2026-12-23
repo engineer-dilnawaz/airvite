@@ -852,6 +852,8 @@ fun AlbumGrid(
     from: String, items: List<MediaItem>, files: List<String>,
     /** Its files streamed to you and stopped by their sender: blurred, not opened, not saved, as its photos are. */
     stoppedFiles: Set<String>,
+    /** Its files copied here rather than streamed: yours to keep whatever their sender does. */
+    savedFiles: Set<String>,
     /** Puts these of the album's files (not its photos and videos) in Downloads; how many went. */
     onSaveFiles: suspend (List<String>) -> Int,
     onFile: (String) -> Unit, onOpen: (Int) -> Unit,
@@ -864,17 +866,21 @@ fun AlbumGrid(
     val context = androidx.compose.ui.platform.LocalContext.current
     val toaster = LocalToaster.current
     var picked by remember { mutableStateOf<Set<String>?>(null) }
-    var show by rememberSaveable { mutableStateOf("all") }
+    var picking by rememberSaveable { mutableStateOf("all") }
+    // Some of it stopped by its sender and some copied here: Saved shows what Download all still saves.
+    val mixed = (items.any { !it.streamed } || savedFiles.isNotEmpty()) && (items.any { it.stopped } || stoppedFiles.isNotEmpty())
+    // Saved goes back to All once nothing of it is stopped any more.
+    val show = if (picking == "saved" && !mixed) "all" else picking
     var filtering by remember { mutableStateOf(false) }
     BackHandler { if (picked != null) picked = null else onDismiss() }
     fun toggle(key: String) { picked = picked.orEmpty().let { if (key in it) it - key else it + key } }
     // What the grid shows, each with where it sits in the album, which is what opening one goes by.
     val shown = remember(items, show) {
         items.withIndex().filter { (_, m) ->
-            when (show) { "photos" -> m.video == null; "videos" -> m.video != null; "files" -> false; else -> true }
+            when (show) { "photos" -> m.video == null; "videos" -> m.video != null; "files" -> false; "saved" -> !m.streamed; else -> true }
         }
     }
-    val shownFiles = if (show == "all" || show == "files") files else emptyList()
+    val shownFiles = when (show) { "all", "files" -> files; "saved" -> files.filter { it in savedFiles }; else -> emptyList() }
     val shownMedia = shown.map { it.value }
     val videos = items.count { it.video != null }
     val photos = items.size - videos
@@ -953,9 +959,10 @@ fun AlbumGrid(
             ("photos" to "Photos").takeIf { items.any { it.video == null } },
             ("videos" to "Videos").takeIf { items.any { it.video != null } },
             ("files" to "Files").takeIf { files.isNotEmpty() },
+            ("saved" to "Saved").takeIf { mixed },
         )
         // One under another; picking one shows it and closes.
-        for ((id, label) in kinds) RadioRow(label, null, show == id) { show = id; filtering = false }
+        for ((id, label) in kinds) RadioRow(label, null, show == id) { picking = id; filtering = false }
     }
 }
 
