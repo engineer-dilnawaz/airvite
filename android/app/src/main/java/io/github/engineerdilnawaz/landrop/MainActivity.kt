@@ -76,11 +76,13 @@ class MainActivity : ComponentActivity() {
         // The app's colour is the home-screen icon's (Settings → Appearance → App icon).
         AppIcon.current(this).let { if (app().node.store.setting("accent") != it) app().node.store.setSetting("accent", it) }
         if (app().node.store.switch(Floating.SETTING, false)) Floating.restore(this)
-        askNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
         val app = application as LanDropApp
         // The opening plays when the app starts fresh; not when coming back to it, nor when opened to go somewhere
         // (a notification, something shared to it).
         val intro = mutableStateOf(savedInstanceState == null && route.value == null && shared.value == null)
+        // Android's questions wait for the app itself: none over the opening.
+        val ask = { askNotifications.launch(Manifest.permission.POST_NOTIFICATIONS) }
+        if (!intro.value) ask()
         val purple = AppIcon.current(this) == AppIcon.PURPLE
         setContent {
             // The look is read off the main thread, again whenever a setting changes.
@@ -92,7 +94,7 @@ class MainActivity : ComponentActivity() {
             LanDropTheme(look) {
                 androidx.compose.foundation.layout.Box {
                     App(app, route, shared)
-                    if (intro.value) Intro(purple) { intro.value = false }
+                    if (intro.value) Intro(purple) { if (intro.value) { intro.value = false; ask() } }
                 }
             }
         }
