@@ -125,9 +125,11 @@ export async function probeHealth(url: string, id: string, contacts?: ContactsSt
     const res = await fetch(`${url}${api.health}?challenge=${challenge}`, { signal: AbortSignal.timeout(PROBE_TIMEOUT_MS) });
     if (!res.ok) return `answered ${res.status}`;
     const health = (await res.json()) as { id?: string; proof?: string; streams?: boolean; groups?: boolean; test?: boolean };
+    // Someone else at its old address (a phone running both AirVite and AirVite Test, say): only a wrong address, not
+    // a reason to think it's the other kind of build.
+    if (health.id !== id) return "another AirVite answers there";
     // Test builds and real ones never treat each other as peers.
     if ((health.test === true) !== test) return OTHER_BUILD;
-    if (health.id !== id) return "another AirVite answers there";
     const device = contacts?.byId(id);
     if (!device) return true;
     if (health.proof === undefined) {

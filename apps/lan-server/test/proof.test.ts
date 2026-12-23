@@ -2,7 +2,7 @@ import { pairChatId, PROTOCOL_VERSION, routes } from "@landrop/protocol";
 import { createServer, type Server } from "node:http";
 import { afterEach, describe, expect, it } from "vitest";
 import { fakeDiscovery } from "../src/discovery.js";
-import { probeHealth } from "../src/peers.js";
+import { PeerDirectory, probeHealth } from "../src/peers.js";
 import { laptop, type Laptop } from "./peers.js";
 
 const open: Laptop[] = [];
@@ -35,7 +35,37 @@ async function impostor(id: string, proof?: string) {
   return { url: `http://127.0.0.1:${(server.address() as { port: number }).port}`, got };
 }
 
+/** An AirVite answering its health as `id`, a test build or a real one. */
+async function answering(id: string, test: boolean) {
+  const server = createServer((req, res) =>
+    res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ ok: true, protocolVersion: PROTOCOL_VERSION, id, ...(test && { test: true }) })),
+  );
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  servers.push(server);
+  return `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+}
+
 describe("proving who answers", () => {
+  // A phone with both AirVite and AirVite Test: the real app can answer at an address the test one had. That's only a
+  // wrong address: the laptop running AirVite Test still finds the phone's AirVite Test, and isn't left calling it
+  // offline (and sending it nothing) for as long as it runs.
+  it("takes another app at a paired device's old address as a wrong address, not the other kind of build", async () => {
+    const me = await laptop(fakeDiscovery.bus(), "Sayyam's Mac");
+    open.push(me);
+    const phone = "p".repeat(32);
+    me.contacts.add({ id: phone, name: "S25", publicKey: me.contacts.identity().publicKey });
+    const realApp = await answering("r".repeat(32), false);
+    expect(await probeHealth(realApp, phone, me.contacts, true)).toBe("another AirVite answers there");
+    const directory = new PeerDirectory({ contacts: me.contacts, network: "home", onChange: () => {}, test: true });
+    directory.sighted(phone, realApp, "bonjour", { name: "S25", v: PROTOCOL_VERSION });
+    await until(() => directory.get(phone)?.lastError !== undefined || directory.state(phone) === "away");
+    const testApp = await answering(phone, true);
+    directory.sighted(phone, testApp, "bonjour", { name: "S25", v: PROTOCOL_VERSION });
+    await until(() => directory.here(phone));
+    expect(directory.url(phone)).toBe(testApp);
+    directory.close();
+  });
+
   it("believes a paired laptop only once it signs, and never an impostor after", async () => {
     const [me, john] = await Promise.all(["Sayyam's Mac", "John's MacBook"].map((n) => laptop(fakeDiscovery.bus(), n)));
     open.push(me, john);
