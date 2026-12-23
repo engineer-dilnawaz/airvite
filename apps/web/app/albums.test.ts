@@ -53,10 +53,10 @@ describe("grouping photos and videos into albums", () => {
     ]);
   });
 
-  // Files on their own stay files: their bubbles show the name, size and a way to open them.
-  it("leaves files with no photo or video among them as their own bubbles", () => {
+  // A bunch of files sent together is one grid too, as photos are, rather than a bubble each down the chat.
+  it("groups files sent together with no photo or video among them", () => {
     const pdf = (at: number) => message("a", at, { attachment: file("a.pdf", "application/pdf") });
-    expect(kinds(groupAlbums([pdf(0), pdf(1), pdf(2), p("a", 70_000)]))).toEqual([["message"], ["message"], ["message"], ["message"]]);
+    expect(kinds(groupAlbums([pdf(0), pdf(1), pdf(2), p("a", 70_000)]))).toEqual([["album", 3], ["message"]]);
     expect(kinds(groupAlbums([pdf(0), pdf(1), p("a", 2)]))).toEqual([["album", 3]]);
   });
 

@@ -102,7 +102,7 @@ private const val CAPTION_GAP_MS = 10_000L
 
 /**
  * Groups runs of two or more photos, videos and files from the same sender, each within a minute of the one before, on
- * the same day, with at least one photo or video among them, as the laptops' groupAlbums does (apps/web/app/albums.ts).
+ * the same day, whether pictures, files or both, as the laptops' groupAlbums does (apps/web/app/albums.ts).
  * Words sent moments after an album become its caption. `messages` is oldest first.
  */
 fun fold(messages: List<Message>, attachOf: (Message) -> Attach?): Folded {
@@ -138,7 +138,7 @@ fun fold(messages: List<Message>, attachOf: (Message) -> Attach?): Folded {
         }
         if (albumMedia(messages[i])) while (end < messages.size && joins(messages[end - 1], messages[end])) end++
         val run = messages.subList(i, end)
-        if (run.size < 2 || run.none(::picture)) {
+        if (run.size < 2) {
             // A single photo or video takes the words sent moments after it as its caption too, in one bubble. It may
             // quote a reply: a reply with a picked photo carries the quote on the photo and its words after it.
             val m = messages[i]

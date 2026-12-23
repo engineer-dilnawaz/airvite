@@ -62,7 +62,7 @@ const isCaption = (last: Message, next: Message) =>
 
 /**
  * Groups runs of two or more photos, videos and files from the same sender, each within a minute of the
- * one before, on the same day, with at least one photo or video among them; only the first may quote a reply. `index` is where each item starts in `messages`.
+ * one before, on the same day, whether pictures, files or both; only the first may quote a reply. `index` is where each item starts in `messages`.
  */
 export function groupAlbums(messages: Message[]): ChatItem[] {
   const items: ChatItem[] = [];
@@ -78,8 +78,8 @@ export function groupAlbums(messages: Message[]): ChatItem[] {
       }
     }
     if (isAlbumMedia(messages[i]!)) while (end < messages.length && joins(messages[end - 1]!, messages[end]!)) end++;
-    // Files join photos and videos sent with them; on their own they keep their bubbles.
-    if (end - i > 1 && messages.slice(i, end).some(isPicture)) {
+    // Photos, videos and files sent together share one grid, taking less room than a bubble each.
+    if (end - i > 1) {
       const last = messages[end - 1]!;
       const next = messages[end];
       const caption = next && isCaption(last, next) ? next : undefined;

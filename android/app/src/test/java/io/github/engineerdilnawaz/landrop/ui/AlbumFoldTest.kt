@@ -81,6 +81,20 @@ class AlbumFoldTest {
         assertTrue(album.tiles.all { it.thumb != null })
     }
 
+    private fun copied(id: String, at: Long, mime: String) = Message(
+        id, "pair:s25", "s25", "S25", at, null, null, delivered = true,
+        attachment = Attachment("$id.pdf", 1_000, mime, "ab".repeat(32), "ready"),
+    )
+
+    // A bunch of files sent together is one grid too, as photos are, rather than a card each down the chat.
+    @Test
+    fun filesSentTogetherShowAsOneAlbumWithNoPhotoAmongThem() {
+        // Which messages fold is the same whatever each file looks like, so none is worked out here (that needs a device).
+        val f = fold(listOf(copied("a", now - 3_000, "application/pdf"), copied("b", now - 2_000, "application/zip"), copied("c", now - 1_000, "text/plain"))) { null }
+        assertEquals(1, f.messages.size)
+        assertEquals(3, (f.attachments["a"] as Attach.Album).tiles.size)
+    }
+
     // A streamed file that's no photo or video keeps its own card, to save from its sender.
     @Test
     fun aStreamedDocumentKeepsItsOwnCard() {

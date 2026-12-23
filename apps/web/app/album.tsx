@@ -4,7 +4,8 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { isAvailable, type Message } from "@landrop/protocol";
 import type { TileKind } from "./albums";
-import { DocPage, LONG_PRESS_MS, extension } from "./bubble";
+import { LONG_PRESS_MS, extension } from "./bubble";
+import { extColour } from "./chat-files";
 import { readFromSender } from "./lounge";
 import { Img, isHeic } from "./heic";
 import type { Progress } from "./landrop";
@@ -150,8 +151,8 @@ function Tile({
   const fit = `size-full object-cover transition-opacity duration-200 motion-reduce:transition-none ${loaded ? "" : "opacity-0"}`;
   if (tile.kind === "file") {
     return (
-      <div id={anchor ? `message-${tile.message.id}` : undefined} className={`relative min-h-0 overflow-hidden bg-field ${className}`}>
-        <FileTile tile={tile} onOpen={showable ? onOpen : undefined} />
+      <div id={anchor ? `message-${tile.message.id}` : undefined} className={`relative min-h-0 overflow-hidden ${className}`}>
+        <FileTile tile={tile} onOpen={showable ? onOpen : undefined} counted={!!overlay} />
         {overlay}
       </div>
     );
@@ -174,8 +175,14 @@ function Tile({
             <Img heic={isHeic(a.mimeType, a.name)} src={tile.src} alt="" loading="lazy" draggable={false} onLoad={onLoad} onError={onError} className={fit} />
           ) : (
             <>
-              {/* A still frame; "#t=0.1" makes iOS Safari show it instead of a blank box. */}
-              <video src={`${tile.src}#t=0.1`} muted playsInline preload="metadata" onLoadedData={onLoad} onError={onError} className={`pointer-events-none ${fit}`} />
+              {a.thumb && !tile.local ? (
+                // The still its sender made, as on the phones: the video itself isn't read until it's played.
+                // eslint-disable-next-line @next/next/no-img-element -- a data URL that came with the message
+                <img src={a.thumb} alt="" draggable={false} onLoad={onLoad} onError={onError} className={fit} />
+              ) : (
+                // A still frame; "#t=0.1" makes iOS Safari show it instead of a blank box.
+                <video src={`${tile.src}#t=0.1`} muted playsInline preload="metadata" onLoadedData={onLoad} onError={onError} className={`pointer-events-none ${fit}`} />
+              )}
               {!overlay && loaded && <span className="absolute inset-0 flex items-center justify-center">
                 <span className="flex size-10 items-center justify-center rounded-full bg-black/45 text-white">
                   <PlayIcon size={20} />
@@ -247,23 +254,24 @@ export function useSeen<T extends HTMLElement = HTMLDivElement>(lazy: boolean) {
 }
 
 /** A PDF or other file in an album: its type, name and size, like its own bubble's card. Pressing it opens it. */
-function FileTile({ tile, onOpen }: { tile: AlbumTileData; onOpen?: () => void }) {
+function FileTile({ tile, onOpen, counted }: { tile: AlbumTileData; onOpen?: () => void; counted?: boolean }) {
   const a = tile.message.attachment!;
   const status = a.status === "offline" ? "Offline" : a.status === "failed" ? "Didn't finish sending" : a.status === "uploading" ? "Sending…" : formatBytes(a.size);
-  const badge = <DocPage name={a.name} />;
+  const ext = extension(a.name).toUpperCase().slice(0, 4) || "FILE";
+  const colour = extColour(ext);
   const Body = onOpen ? "button" : "div";
+  // As on the phones: only its type, in its colour, on a wash of that colour; its name and size show when it's opened.
   return (
     <Body
-      {...(onOpen ? { onClick: onOpen, "aria-label": `Open ${a.name}` } : {})}
-      className={`flex h-full w-full flex-col items-center justify-center gap-1.5 p-2 text-center text-foreground ${onOpen ? "cursor-pointer hover:bg-hover" : ""}`}
+      {...(onOpen ? { onClick: onOpen } : {})}
+      aria-label={`${onOpen ? "Open " : ""}${a.name}, ${status}`}
+      title={a.name}
+      style={{ background: `color-mix(in srgb, ${colour} 16%, transparent)` }}
+      className={`flex h-full w-full items-center justify-center ${onOpen ? "cursor-pointer" : ""}`}
     >
-      {badge}
-      <span className="min-w-0 w-full">
-        {/* Long names wrap at their words, as in a file's own bubble: never cut mid-extension. */}
-        <span className="block line-clamp-2 break-words [overflow-wrap:anywhere] text-[12.5px] leading-4">
-          {a.name}
-        </span>
-        <span className="block text-[11.5px] leading-4 text-muted">{status}</span>
+      <span className="flex size-14 items-center justify-center text-[13px] font-bold text-white sq-16" style={{ background: colour }}>
+        {/* Under "+N" the count says it instead. */}
+        {!counted && ext}
       </span>
     </Body>
   );

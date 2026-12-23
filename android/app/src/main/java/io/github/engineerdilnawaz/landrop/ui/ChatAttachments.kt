@@ -294,8 +294,9 @@ private fun AlbumTiles(a: Attach.Album, mine: Boolean, name: String, onOpen: () 
     fun Cell(i: Int, modifier: Modifier) = Box(modifier.bubbleTap {
         if (onItem != null && a.sending == null && shown[i].picture && !(i == shown.lastIndex && more > 0)) onItem(i) else onOpen()
     }) {
-        AlbumTile(shown[i], Modifier.matchParentSize().then(if (some && shown[i].stopped) Modifier.greyedOut() else Modifier), quiet = a.sending != null)
-        if (i == shown.lastIndex && more > 0) Box(Modifier.matchParentSize().clip(TileShape).background(Color.Black.copy(alpha = 0.5f)), contentAlignment = Alignment.Center) {
+        val counted = i == shown.lastIndex && more > 0
+        AlbumTile(shown[i], Modifier.matchParentSize().then(if (some && shown[i].stopped) Modifier.greyedOut() else Modifier), quiet = a.sending != null, counted = counted)
+        if (counted) Box(Modifier.matchParentSize().clip(TileShape).background(Color.Black.copy(alpha = 0.5f)), contentAlignment = Alignment.Center) {
                 Text("+$more", fontSize = 26.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
             }
     }
@@ -339,17 +340,15 @@ private val TileShape = Squircle(14.dp)
 
 /** A photo, a video with its play mark, or a file as its coloured type and name. */
 @Composable
-private fun AlbumTile(t: Tile, modifier: Modifier, quiet: Boolean = false) {
+private fun AlbumTile(t: Tile, modifier: Modifier, quiet: Boolean = false, counted: Boolean = false) {
     if (t.file != null) {
         val ext = t.file.substringAfterLast('.', "").uppercase().take(4).ifEmpty { "FILE" }
-        Column(
-            modifier.clip(TileShape).background(colors.field).padding(10.dp),
-            verticalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Box(Modifier.size(36.dp).clip(Squircle(10.dp)).background(extColour(ext)), contentAlignment = Alignment.Center) {
-                Text(ext, fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color.White)
+        // Only its type, in its colour, on a wash of that colour; its name and size show when it's opened.
+        Box(modifier.clip(TileShape).background(extColour(ext).copy(alpha = 0.16f)), contentAlignment = Alignment.Center) {
+            Box(Modifier.size(56.dp).clip(Squircle(16.dp)).background(extColour(ext)), contentAlignment = Alignment.Center) {
+                // Under "+N" the count says it instead.
+                if (!counted) Text(ext, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color.White)
             }
-            Text(t.file, fontSize = 12.5.sp, lineHeight = 16.sp, color = colors.foreground, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
         return
     }
