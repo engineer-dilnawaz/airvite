@@ -1076,6 +1076,11 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 17
         readableDatabase.rawQuery("SELECT MAX(vouch_sent_at) FROM messages WHERE chat_id = ? AND created_at <= ?", arrayOf(chatId, upTo.toString()))
             .use { if (it.moveToFirst() && !it.isNull(0)) maxOf(upTo, it.getLong(0)) else upTo }
 
+    /** When the newest message from someone else in a chat was sent, or null when there's none: how far opening it reads. */
+    fun newestFromOthers(chatId: String): Long? =
+        readableDatabase.rawQuery("SELECT MAX(created_at) FROM messages WHERE chat_id = ? AND sender_id != 'self'", arrayOf(chatId))
+            .use { if (it.moveToFirst() && !it.isNull(0)) it.getLong(0) else null }
+
     fun readUpTo(chatId: String, deviceId: String): Long =
         readableDatabase.rawQuery("SELECT up_to FROM reads WHERE chat_id = ? AND device_id = ?", arrayOf(chatId, deviceId)).use { if (it.moveToFirst()) it.getLong(0) else 0L }
 

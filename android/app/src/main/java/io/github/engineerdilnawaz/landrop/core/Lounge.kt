@@ -682,7 +682,7 @@ class Lounge(
 
     /** The Lounge is open on screen: what's there is read. Nobody is told — there is nobody to tell. */
     fun read() = scope.launch {
-        val upTo = store.messages(LOUNGE_CHAT_ID).lastOrNull { it.senderId != "self" }?.createdAt ?: return@launch
+        val upTo = store.newestFromOthers(LOUNGE_CHAT_ID) ?: return@launch
         if (upTo > store.readUpTo(LOUNGE_CHAT_ID, "self")) store.markRead(LOUNGE_CHAT_ID, "self", upTo)
     }
 

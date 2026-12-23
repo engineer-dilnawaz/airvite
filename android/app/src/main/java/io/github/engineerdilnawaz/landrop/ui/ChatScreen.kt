@@ -290,11 +290,12 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
                     val network = if (lounge) loungeFilter(node.store.setting("lounge_network"), node.store.loungeNetworks(), node.loungeNetwork()) else null
                     hideExpired = lounge && node.store.switch("lounge_hide_expired", false)
                     // A page never starts inside an album: as files kept coming, its first message, so its key and its
-                    // count, changed each time, and the bubble went and came back. One more is read to see.
+                    // count, changed each time, and the bubble went and came back. One more is read to see. Twice as many
+                    // each time: a step at a time, an album of 10,000 was read 50 times over and the phone ran out of memory.
                     var asked = limit + 1
                     var got = node.store.newestMessages(chatId, asked, network)
                     while (got.size == asked && fold(got.take(2)) { null }.members[got[0].id]?.contains(got[1].id) == true) {
-                        asked += PAGE
+                        asked *= 2
                         got = node.store.newestMessages(chatId, asked, network)
                     }
                     older = got.size == asked

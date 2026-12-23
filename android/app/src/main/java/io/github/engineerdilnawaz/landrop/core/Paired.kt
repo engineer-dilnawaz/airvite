@@ -320,7 +320,7 @@ class Paired(
     }
 
     fun read(chatId: String) = scope.launch {
-        val upTo = store.messages(chatId).lastOrNull { it.senderId != "self" }?.createdAt ?: return@launch
+        val upTo = store.newestFromOthers(chatId) ?: return@launch
         if (upTo <= store.readUpTo(chatId, "self")) return@launch
         store.markRead(chatId, "self", upTo)
         // Nobody else reads the chat with yourself.
