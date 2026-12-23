@@ -121,7 +121,10 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.engineerdilnawaz.landrop.LanDropApp
 import io.github.engineerdilnawaz.landrop.BuildConfig
@@ -276,11 +279,17 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
         toldWaiting(to)
         return true
     }
-    LaunchedEffect(chatId, version, limit) {
-        page = withContext(Dispatchers.IO) {
-            val network = if (lounge) loungeFilter(node.store.setting("lounge_network"), node.store.loungeNetworks(), node.loungeNetwork()) else null
-            hideExpired = lounge && node.store.switch("lounge_hide_expired", false)
-            node.store.newestMessages(chatId, limit, network)
+    // Like query(): each read finishes before the next, so a chat never stays blank while files pour in.
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(chatId, limit) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            node.store.changes.collect {
+                page = withContext(Dispatchers.IO) {
+                    val network = if (lounge) loungeFilter(node.store.setting("lounge_network"), node.store.loungeNetworks(), node.loungeNetwork()) else null
+                    hideExpired = lounge && node.store.switch("lounge_hide_expired", false)
+                    node.store.newestMessages(chatId, limit, network)
+                }
+            }
         }
     }
     val stored = remember(page, hideExpired) { page.orEmpty().let { p -> if (hideExpired) p.filterNot(::expiredElsewhere) else p } }

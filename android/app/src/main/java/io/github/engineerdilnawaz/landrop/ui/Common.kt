@@ -13,6 +13,10 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -36,11 +40,20 @@ import java.util.Date
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-/** Reads from the store off the main thread, again whenever it changes: screens never wait on the database. */
+/**
+ * Reads from the store off the main thread, again whenever it changes: screens never wait on the database. Each read
+ * finishes before the next starts, changes meanwhile folding into one more: restarting on every change left a screen
+ * blank while files kept arriving faster than one read took.
+ */
 @Composable
 fun <T> query(node: Node, initial: T, vararg keys: Any?, read: () -> T): T {
-    val version by node.store.changes.collectAsStateWithLifecycle()
-    return produceState(initial, version, *keys) { value = withContext(Dispatchers.IO) { read() } }.value
+    val latest by rememberUpdatedState(read)
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    return produceState(initial, lifecycle, *keys) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            node.store.changes.collect { value = withContext(Dispatchers.IO) { latest() } }
+        }
+    }.value
 }
 
 /** The avatars, in apps/web/app/avatars.tsx's order: a seed picks the same one there and here. */
