@@ -1184,6 +1184,11 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
       return shown(source ? streamOut(message) : message, window);
     },
 
+    /** A whole pick, saved as one: all of it is sent, or, if any of it can't be, none, never half an album. */
+    createAttachments(window: { id: string; name: string }, chatId: string, attachments: Parameters<typeof this.createAttachment>[2][], replyToId?: string): Message[] {
+      return contacts.transaction(() => attachments.map((a, i) => this.createAttachment(window, chatId, a, i === 0 ? replyToId : undefined)));
+    },
+
     /** Send again: this laptop's own file that didn't finish sending waits for its bytes once more. */
     retryUpload(id: string): void {
       const message = contacts.message(id);

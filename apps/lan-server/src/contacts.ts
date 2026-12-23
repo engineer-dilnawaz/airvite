@@ -146,6 +146,11 @@ export class ContactsStore {
     return this.self;
   }
 
+  /** Many writes saved as one: all of them, or none. */
+  transaction<T>(op: () => T): T {
+    return this.db.transaction(op);
+  }
+
   // ---------- Paired devices ----------
 
   paired(): PairedDevice[] {

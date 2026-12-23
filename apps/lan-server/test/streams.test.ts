@@ -322,6 +322,19 @@ describe("streaming files between paired devices", () => {
       posts.mockRestore();
     });
 
+    // A pick once failed partway and left 492 of its 1,000 sent: half an album the sender never meant to send that way.
+    it("sends none of a pick when any of it can't be sent", async () => {
+      const { me, john } = await laptops();
+      const path = await fileOnDisk(randomBytes(64));
+      const attachments: Record<string, unknown>[] = Array.from({ length: 1000 }, () => ({ name: "trip.mp4", size: 64, mimeType: "video/mp4", live: true, path }));
+      attachments[500] = { name: "trip", size: 64, mimeType: "application/octet-stream", live: false, folder: { files: [{ path: "a.txt", size: 64 }] } };
+      const res = await me.window.api("POST", routes.messagesMany, { chatId: pairChatId(john.id), attachments });
+      expect(res.status).toBe(400);
+      expect(me.contacts.messages(pairChatId(john.id))).toHaveLength(0);
+      await new Promise((r) => setTimeout(r, 200));
+      expect(john.contacts.messages(pairChatId(me.id))).toHaveLength(0);
+    });
+
     it("is uploaded as before when no such file is there, and the place is never kept outside paired chats", async () => {
       const { me, john } = await laptops();
       const bytes = randomBytes(1000);

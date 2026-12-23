@@ -158,6 +158,8 @@ export class StoreDatabase {
     for (const dir of this.kind.dirs) mkdirSync(join(this.dataDir, dir), { recursive: true });
     const db = new DatabaseSync(join(this.dataDir, this.kind.file));
     try {
+      // Another program reading the file for a moment (a backup, a database viewer) is waited out, not an error.
+      db.exec("PRAGMA busy_timeout = 2000");
       this.kind.schema(db);
     } catch (err) {
       db.close();
@@ -209,6 +211,23 @@ export class StoreDatabase {
 
   exec(sql: string): void {
     this.attempt((db) => db.exec(sql));
+  }
+
+  /** Many writes saved as one: all of them, or, if any fails, none. Also far quicker than saving each alone. */
+  transaction<T>(op: () => T): T {
+    this.exec("BEGIN IMMEDIATE");
+    try {
+      const result = op();
+      this.exec("COMMIT");
+      return result;
+    } catch (err) {
+      try {
+        this.db.exec("ROLLBACK");
+      } catch {
+        // Already ended: nothing was kept.
+      }
+      throw err;
+    }
   }
 
   close(): void {

@@ -1634,7 +1634,7 @@ export async function buildApp({
     const { session, chat } = windowSession(request);
     // All or none: one over the cap would otherwise leave the album half sent.
     if (body.attachments.some((a) => !a.live && a.size > MAX_ATTACHMENT_BYTES)) throw new HttpError(400, "Too big to copy: over 500 MB. Stream it instead");
-    const messages = body.attachments.map((a, i) => chat.createAttachment(session.device, body.chatId, a, i === 0 ? body.replyToId : undefined));
+    const messages = chat.createAttachments(session.device, body.chatId, body.attachments, body.replyToId);
     return reply.code(201).send({ messages });
   });
 
