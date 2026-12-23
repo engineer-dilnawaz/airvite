@@ -2199,15 +2199,15 @@ internal fun lastHere(at: Long): String {
     }
 }
 
-/** Back to the newest message, with how many came from them while you were scrolled up. */
+/** Back to the newest message, with how many came from them while you were scrolled up; or, up, back to the top. */
 @Composable
-private fun ToNewest(count: Int, onClick: () -> Unit) {
+internal fun ToNewest(count: Int, up: Boolean = false, onClick: () -> Unit) {
     Box {
         Box(
             Modifier.padding(top = 6.dp, end = 2.dp).size(42.dp).clip(CircleShape).background(colors.panel)
                 .clickable(interactionSource = null, indication = null, onClick = onClick),
             contentAlignment = Alignment.Center,
-        ) { Icon(Ico.ArrowDown, "Newest messages", Modifier.size(20.dp), tint = colors.foreground) }
+        ) { Icon(if (up) Ico.ArrowUp else Ico.ArrowDown, if (up) "Back to the top" else "Newest messages", Modifier.size(20.dp), tint = colors.foreground) }
         if (count > 0) Box(Modifier.align(Alignment.TopEnd)) { CountBadge(count) }
     }
 }

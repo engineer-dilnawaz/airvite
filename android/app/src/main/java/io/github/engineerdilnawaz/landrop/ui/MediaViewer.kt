@@ -898,7 +898,7 @@ fun AlbumGrid(
     val p = picked.orEmpty()
     // As the composer's Attached: on the chat's wallpaper, each in your bubble's frame, Download all at the foot.
     WallpaperGrid(
-        picked != null,
+        picked != null, toTop = true,
         header = { picking ->
             if (picking) SelectingHeader(p.size, shown.isNotEmpty() && p.size == shown.size, onAll = { picked = if (it) shownMedia.map { m -> m.key }.toSet() else emptySet() }) { picked = null }
             // Select and Download all under ⋮, so the name has the room; the filter floats at the foot.

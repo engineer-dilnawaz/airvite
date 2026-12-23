@@ -1351,7 +1351,7 @@ function fastOutSlowIn(t: number) {
 }
 
 /** Shows and hides what's in it as the phones' AnimatedVisibility does, kept on screen while it goes. */
-function Reveal({
+export function Reveal({
   show,
   kind,
   className = "",
@@ -1534,12 +1534,15 @@ function SayHi({ chat, onWave, className = "" }: { chat: OpenChat; onWave: () =>
   );
 }
 
-/** Back to the newest message, as on the phones: a round button, with how many came from them while you were up. */
-function ToNewest({ count, onClick }: { count: number; onClick: () => void }) {
+/** Back to the newest message, as on the phones: a round button, with how many came from them while you were up; or, up, back to the top. */
+export function ToNewest({ count, up, onClick }: { count: number; up?: boolean; onClick: () => void }) {
+  const label = up ? "Back to the top" : "Newest messages";
   return (
     <span className="pointer-events-auto relative block">
-      <button onClick={onClick} aria-label="Newest messages" title="Newest messages" className="mr-0.5 mt-1.5 flex size-[42px] items-center justify-center rounded-full bg-panel text-foreground">
-        <ChevronIcon size={20} />
+      <button onClick={onClick} aria-label={label} title={label} className="mr-0.5 mt-1.5 flex size-[42px] items-center justify-center rounded-full bg-panel text-foreground">
+        <span className={up ? "rotate-180" : undefined}>
+          <ChevronIcon size={20} />
+        </span>
       </button>
       {count > 0 && (
         <span className="pill absolute right-0 top-0 flex h-5 min-w-5 items-center justify-center bg-accent-fill px-1.5 text-[11.5px] font-bold leading-none tabular-nums text-white dark:bg-chip-on-ink dark:text-app">

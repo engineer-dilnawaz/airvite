@@ -6,6 +6,7 @@ import { isAvailable, previewKind, type Message } from "@landrop/protocol";
 import type { TileKind } from "./albums";
 import { LONG_PRESS_MS, extension, streamBlur } from "./bubble";
 import { extColour } from "./chat-files";
+import { Reveal, ToNewest } from "./chat-view";
 import { readFromSender } from "./lounge";
 import { Img, isHeic } from "./heic";
 import type { Progress } from "./landrop";
@@ -318,6 +319,8 @@ export function AlbumView({
   onClose: () => void;
 }) {
   const list = useRef<HTMLUListElement>(null);
+  // A couple of rows down: the way back to the top shows, as the chat's back to the newest.
+  const [down, setDown] = useState(false);
   const press = useRef<{ timer: ReturnType<typeof setTimeout>; held: boolean; x: number; y: number }>(undefined);
   // While picking, the action bar's own Escape stops picking first.
   useEscape(onClose);
@@ -382,6 +385,7 @@ export function AlbumView({
       )}
       <ul
         ref={list}
+        onScroll={(e) => setDown(e.currentTarget.scrollTop > 240)}
         className={`grid min-h-0 flex-1 auto-rows-min grid-cols-3 gap-0.5 overflow-y-auto p-0.5 pb-[calc(5.5rem+env(safe-area-inset-bottom))] sm:grid-cols-4 md:grid-cols-5 ${picked ? "!pt-12" : ""}`}
       >
         {picturesFirst(shown).map((tile) => {
@@ -460,6 +464,21 @@ export function AlbumView({
           {show === "all" ? "Filter" : `Filter · ${kinds.find(([id]) => id === show)?.[1]}`}
         </button>
       )}
+      <div className="pointer-events-none absolute bottom-[calc(max(1.25rem,env(safe-area-inset-bottom))+3.125rem)] right-3 z-10">
+        <Reveal show={down} kind="pop">
+          <ToNewest
+            count={0}
+            up
+            onClick={() => {
+              const ul = list.current;
+              if (!ul) return;
+              // From far down, land near the top first, then glide the rest.
+              if (ul.scrollTop > 4000) ul.scrollTop = 2000;
+              ul.scrollTo({ top: 0, behavior: "smooth" });
+            }}
+          />
+        </Reveal>
+      </div>
       {more && (
         <Sheet label="Album" onClose={() => setMore(false)}>
           <h2 className="px-6 pb-2 pt-2 text-[17px] font-medium">Album</h2>

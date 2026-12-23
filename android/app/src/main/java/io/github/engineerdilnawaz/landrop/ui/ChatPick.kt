@@ -514,6 +514,8 @@ fun openOutside(context: Context, uri: String, mime: String?, onFail: (String) -
 @Composable
 internal fun WallpaperGrid(
     selecting: Boolean, modifier: Modifier = Modifier,
+    /** A round button back to the top, once scrolled a couple of rows down, as the chat's back to the newest. */
+    toTop: Boolean = false,
     header: @Composable (selecting: Boolean) -> Unit,
     footer: @Composable (selecting: Boolean) -> Unit,
     grid: androidx.compose.foundation.lazy.grid.LazyGridScope.() -> Unit,
@@ -526,8 +528,9 @@ internal fun WallpaperGrid(
         ChatWallpaper(LocalLook.current.wallpaper, Modifier.fillMaxSize())
         // Selecting swaps the header and the button under a quick fade; nothing else moves.
         val fade = androidx.compose.animation.fadeIn(tween(180)) togetherWith androidx.compose.animation.fadeOut(tween(140))
+        val state = androidx.compose.foundation.lazy.grid.rememberLazyGridState()
         LazyVerticalGrid(
-            GridCells.Fixed(3), Modifier.fillMaxSize(),
+            GridCells.Fixed(3), Modifier.fillMaxSize(), state,
             contentPadding = with(density) { PaddingValues(start = 12.dp, end = 12.dp, top = top.toDp() + 12.dp, bottom = bottom.toDp() + 12.dp) },
             horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp),
             content = grid,
@@ -537,6 +540,23 @@ internal fun WallpaperGrid(
             selecting, Modifier.align(Alignment.BottomCenter).fillMaxWidth().onSizeChanged { bottom = it.height }.navigationBarsPadding().padding(horizontal = 16.dp, vertical = 10.dp),
             transitionSpec = { fade }, label = "grid button",
         ) { footer(it) }
+        if (toTop) {
+            val scope = androidx.compose.runtime.rememberCoroutineScope()
+            val down by remember { androidx.compose.runtime.derivedStateOf { state.firstVisibleItemIndex >= 6 } }
+            androidx.compose.animation.AnimatedVisibility(
+                down, Modifier.align(Alignment.BottomEnd).padding(end = 12.dp, bottom = with(density) { bottom.toDp() } + 4.dp),
+                enter = androidx.compose.animation.fadeIn(tween(200)) + androidx.compose.animation.scaleIn(tween(200), initialScale = 0.8f),
+                exit = androidx.compose.animation.fadeOut(tween(160)) + androidx.compose.animation.scaleOut(tween(160), targetScale = 0.8f),
+            ) {
+                ToNewest(0, up = true) {
+                    scope.launch {
+                        // From far down, land near the top first, then glide the rest.
+                        if (state.firstVisibleItemIndex > 60) state.scrollToItem(30)
+                        state.animateScrollToItem(0)
+                    }
+                }
+            }
+        }
     }
 }
 
