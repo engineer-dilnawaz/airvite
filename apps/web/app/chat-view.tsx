@@ -1039,10 +1039,10 @@ export function ChatView({
           {/* Who's typing: what they're writing as it forms (Live typing), or three dots rising in turn. */}
           {liveDrafts.map((t) =>
             t.draft || t.attachments ? (
-              <div key={t.id} className="message-in ml-[50px] mr-12 mb-1.5 self-start bg-bubble-in px-3 py-2 [border-radius:calc(6px*var(--sq))_calc(20px*var(--sq))_calc(20px*var(--sq))_calc(20px*var(--sq))]">
+              <div key={t.id} className="message-in ml-[50px] mr-12 mb-1.5 max-w-[calc(100%-50px-3rem)] self-start bg-bubble-in px-3 py-2 [border-radius:calc(6px*var(--sq))_calc(20px*var(--sq))_calc(20px*var(--sq))_calc(20px*var(--sq))]">
                 {t.draft && (
                   // Two lines at most, the newest: what's being typed now stays in sight, and earlier lines go up out of it.
-                  <p className="flex max-h-[calc(2*var(--chat-leading))] flex-col justify-end overflow-hidden whitespace-pre-wrap break-words text-(length:--chat-text) leading-(--chat-leading) tracking-normal text-muted">
+                  <p className="flex max-h-[calc(2*var(--chat-leading))] flex-col justify-end overflow-hidden whitespace-pre-wrap [overflow-wrap:anywhere] text-(length:--chat-text) leading-(--chat-leading) tracking-normal text-muted">
                     <span>
                       <LetterByLetter text={t.draft} />
                     </span>
