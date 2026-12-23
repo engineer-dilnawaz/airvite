@@ -1569,7 +1569,11 @@ function LanDropPage() {
       const previewQueue = pLimit(PREVIEWS_AT_ONCE);
       const previews = toUpload.map((file) => {
         const keptHere = streams(file, chatId) && isPairedChat(chatId);
-        return previewQueue(() => Promise.all([smallPreview(file), keptHere ? mediaShape(file) : {}]));
+        return previewQueue(async () => {
+          const { thumb, ...shape } = await smallPreview(file);
+          // The shape comes from the preview's own decoding; measured apart only when that couldn't.
+          return [thumb, !keptHere ? {} : shape.ratio ? shape : await mediaShape(file)] as const;
+        });
       });
       try {
         for (const [i, file] of toUpload.entries()) {

@@ -13,33 +13,46 @@ const SIDES = [
 /** Photos bigger than this aren't decoded for a preview: it would take too long. */
 const MAX_DECODE_BYTES = 40 * 1024 * 1024;
 
+type Shape = { ratio?: number; seconds?: number };
+type Preview = Shape & { thumb?: string };
+
 /**
- * A photo's or video's small preview, as a JPEG data URL of at most MAX_THUMB_LENGTH characters, sent with its message.
- * Undefined when it can't be made in a few seconds: the others then see the file's card until it arrives.
+ * A photo's or video's small preview, as a JPEG data URL of at most MAX_THUMB_LENGTH characters, sent with its message,
+ * and its shape, measured from the same decoding. Empty when it can't be made in a few seconds: the others then see the
+ * file's card until it arrives.
  */
-export async function smallPreview(file: File): Promise<string | undefined> {
+export async function smallPreview(file: File): Promise<Preview> {
   const work = file.type.startsWith("image/") ? fromImage(file) : file.type.startsWith("video/") ? fromVideo(file) : undefined;
-  if (!work) return undefined;
-  const timeout = new Promise<undefined>((r) => setTimeout(() => r(undefined), 4000));
-  return Promise.race([work.catch(() => undefined), timeout]);
+  if (!work) return {};
+  const timeout = new Promise<Preview>((r) => setTimeout(() => r({}), 4000));
+  return Promise.race([work.catch((): Preview => ({})), timeout]);
 }
 
-async function fromImage(file: File) {
-  if (file.size > MAX_DECODE_BYTES) return undefined;
+/** Only shapes the others take: a sane ratio, and a length in whole seconds. */
+function shapeOf(width: number, height: number, duration?: number): Shape {
+  const ratio = width && height ? width / height : 0;
+  return {
+    ...(ratio > 0 && ratio <= 100 && { ratio: Math.round(ratio * 1000) / 1000 }),
+    ...(duration !== undefined && Number.isFinite(duration) && { seconds: Math.round(duration) }),
+  };
+}
+
+async function fromImage(file: File): Promise<Preview> {
+  if (file.size > MAX_DECODE_BYTES) return {};
   // A HEIC photo this browser can't read is read from a JPEG of it, made off the page.
   const bitmap = await createImageBitmap(file).catch(async (error) => {
     if (!isHeic(file.type, file.name)) throw error;
     return createImageBitmap(await heicToJpeg(await file.arrayBuffer()));
   });
   try {
-    return encode(bitmap, bitmap.width, bitmap.height);
+    return { thumb: encode(bitmap, bitmap.width, bitmap.height), ...shapeOf(bitmap.width, bitmap.height) };
   } finally {
     bitmap.close();
   }
 }
 
 /** A frame from just after the start, read from the file where it is, without loading the whole video. */
-async function fromVideo(file: File) {
+async function fromVideo(file: File): Promise<Preview> {
   const url = URL.createObjectURL(file);
   const video = document.createElement("video");
   video.muted = true;
@@ -55,7 +68,7 @@ async function fromVideo(file: File) {
       video.onseeked = resolve;
       video.onerror = reject;
     });
-    return encode(video, video.videoWidth, video.videoHeight);
+    return { thumb: encode(video, video.videoWidth, video.videoHeight), ...shapeOf(video.videoWidth, video.videoHeight, video.duration) };
   } finally {
     video.removeAttribute("src");
     video.load();
@@ -84,16 +97,14 @@ function encode(source: CanvasImageSource, width: number, height: number) {
  * A photo's or video's shape (width / height) and a video's length in whole seconds, for a streamed file's message: the
  * others have nothing of it to measure until they play it. Read from the file's header, never the whole file.
  */
-export async function mediaShape(file: File): Promise<{ ratio?: number; seconds?: number }> {
+export async function mediaShape(file: File): Promise<Shape> {
   const url = URL.createObjectURL(file);
-  type Shape = { ratio?: number; seconds?: number };
   const work: Promise<Shape> = file.type.startsWith("video/")
-    ? new Promise<{ ratio?: number; seconds?: number }>((resolve, reject) => {
+    ? new Promise<Shape>((resolve, reject) => {
         const video = document.createElement("video");
         video.preload = "metadata";
         video.onloadedmetadata = () => {
-          const { videoWidth: w, videoHeight: h, duration } = video;
-          resolve({ ...(w && h && { ratio: w / h }), ...(Number.isFinite(duration) && { seconds: Math.round(duration) }) });
+          resolve(shapeOf(video.videoWidth, video.videoHeight, video.duration));
           video.removeAttribute("src");
           video.load();
         };
@@ -101,18 +112,16 @@ export async function mediaShape(file: File): Promise<{ ratio?: number; seconds?
         video.src = url;
       })
     : file.type.startsWith("image/")
-      ? new Promise<{ ratio?: number }>((resolve, reject) => {
+      ? new Promise<Shape>((resolve, reject) => {
           const image = new Image();
-          image.onload = () => resolve(image.naturalWidth && image.naturalHeight ? { ratio: image.naturalWidth / image.naturalHeight } : {});
+          image.onload = () => resolve(shapeOf(image.naturalWidth, image.naturalHeight));
           image.onerror = reject;
           image.src = url;
         })
       : Promise.resolve({});
   const timeout = new Promise<Shape>((r) => setTimeout(() => r({}), 4000));
   try {
-    const shape: Shape = await Promise.race([work.catch((): Shape => ({})), timeout]);
-    // Only shapes the others take: a sane ratio.
-    return { ...(shape.ratio && shape.ratio > 0 && shape.ratio <= 100 && { ratio: Math.round(shape.ratio * 1000) / 1000 }), ...(shape.seconds !== undefined && { seconds: shape.seconds }) };
+    return await Promise.race([work.catch((): Shape => ({})), timeout]);
   } finally {
     URL.revokeObjectURL(url);
   }
