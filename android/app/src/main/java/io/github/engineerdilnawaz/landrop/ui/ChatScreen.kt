@@ -1395,7 +1395,7 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
                     streaming = if (streams && showWay) streamTray to chooseWay else null,
                     paste = offer.takeIf { composerFocused },
                     onPaste = ::pasteOffer,
-                    onImages = { uris -> uris.forEach(pickers.adopt) },
+                    onImages = { uris -> keepInserted(context, scope, uris, pickers.adopt) { toaster.show("Couldn't add that", alert = true) } },
                     onPasteHeight = { pasteStrip = it },
                     onSkipPaste = { PasteOffer.handled = system?.primaryClipDescription?.timestamp ?: 0L; offer = null },
                     onFocus = { composerFocused = it },

@@ -123,6 +123,32 @@ fun pickedSummary(tray: List<Picked>): String? {
     return "${tray.size.grouped()} $kind${if (tray.size == 1) "" else "s"} picked"
 }
 
+/**
+ * A GIF or sticker put in from the keyboard is the keyboard's, readable only while it's being handed over: it's
+ * opened then, and copied into the app's own keeping (off the main thread), so its preview, full screen and sending
+ * all read a file that stays. Copies over a week old are cleared as new ones come.
+ */
+fun keepInserted(context: android.content.Context, scope: kotlinx.coroutines.CoroutineScope, uris: List<Uri>, onKept: (Uri) -> Unit, onFail: () -> Unit) {
+    val opened = uris.mapNotNull { u -> runCatching { context.contentResolver.getType(u) to context.contentResolver.openInputStream(u)!! }.getOrNull() }
+    if (opened.size < uris.size) onFail()
+    scope.launch {
+        val dir = java.io.File(context.cacheDir, "keyboard")
+        for ((type, input) in opened) {
+            val kept = withContext(Dispatchers.IO) {
+                runCatching {
+                    dir.mkdirs()
+                    dir.listFiles()?.filter { it.lastModified() < System.currentTimeMillis() - 7 * 86_400_000L }?.forEach { it.delete() }
+                    val ext = type?.let { android.webkit.MimeTypeMap.getSingleton().getExtensionFromMimeType(it) } ?: "png"
+                    val file = java.io.File(dir, "${java.util.UUID.randomUUID()}.$ext")
+                    input.use { i -> file.outputStream().use { i.copyTo(it) } }
+                    androidx.core.content.FileProvider.getUriForFile(context, "${context.packageName}.files", file)
+                }.getOrNull()
+            }
+            if (kept != null) onKept(kept) else onFail()
+        }
+    }
+}
+
 /** The ways to pick: the gallery, the camera (photo or video), the file manager. */
 class Pickers(
     val gallery: () -> Unit,

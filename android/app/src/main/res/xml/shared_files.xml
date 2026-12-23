@@ -2,6 +2,8 @@
 <!-- Where the camera saves a photo or video taken from a chat, before it's sent. -->
 <paths>
     <cache-path name="camera" path="camera/" />
+    <!-- A GIF or sticker from the keyboard, kept here at once: the keyboard lets it be read only for a moment. -->
+    <cache-path name="keyboard" path="keyboard/" />
     <!-- Pictures from the Clipboard tab's Copied list, put back on the clipboard. -->
     <files-path name="copied" path="copied/" />
     <!-- Shared clipboard pictures, this phone's own and paired devices', put on the clipboard for other apps to paste. -->
