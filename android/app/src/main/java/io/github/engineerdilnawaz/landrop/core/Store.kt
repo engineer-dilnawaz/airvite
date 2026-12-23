@@ -113,6 +113,9 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 17
     /** Where the chats' files are kept, one per message, named by its id: Documents/LANDrop/Files (see [Backup]). */
     val filesDir = Backup.filesDir(context)
     val cacheDir: java.io.File = context.cacheDir
+
+    // Reads don't wait behind writes, nor writes behind reads: files pouring in and the screens showing them go together.
+    init { setWriteAheadLoggingEnabled(true) }
     private val oldFiles = java.io.File(context.filesDir, "chat-files")
     /** A message's file, found where it was kept before while those are still moving over. */
     fun file(messageId: String) = java.io.File(filesDir, messageId).let { now ->
@@ -572,7 +575,8 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 17
     /** The last message of each chat, for the chat list. */
     fun lastMessages(): Map<String, Message> =
         readableDatabase.rawQuery(
-            "SELECT $messageColumns FROM messages m WHERE rowid = (SELECT rowid FROM messages WHERE chat_id = m.chat_id ORDER BY created_at DESC, rowid DESC LIMIT 1)",
+            // One look per chat in its index, not one per message.
+            "SELECT $messageColumns FROM messages WHERE rowid IN (SELECT (SELECT rowid FROM messages WHERE chat_id = c.chat_id ORDER BY created_at DESC, rowid DESC LIMIT 1) FROM (SELECT DISTINCT chat_id FROM messages) c)",
             null,
         ).use { c -> buildMap { while (c.moveToNext()) c.message().let { put(it.chatId, it) } } }
 
