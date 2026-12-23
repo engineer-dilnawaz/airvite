@@ -2,8 +2,10 @@
 
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Ahead10Icon, BackIcon, Back10Icon, PauseIcon, PlayIcon, formatBytes, useEscape } from "./ui";
+import { Ahead10Icon, BackIcon, Back10Icon, CloseIcon, PauseIcon, PlayIcon, formatBytes, useEscape } from "./ui";
 import { formatClock, speedLabel, useAudio } from "./voice";
+import { extension } from "./bubble";
+import { extColour } from "./chat-files";
 
 /** A voice message, as the phones tell one from an audio file: recorded in AirVite, or an iPhone's voice memo. */
 export const isVoiceName = (name: string) => name.startsWith("Voice message") || /^Voice \d{4}-\d{2}-\d{2} at \d{2}\.\d{2}\.\d{2}\.m4a$/.test(name);
@@ -312,6 +314,145 @@ function Aura({ top, bottom, playing }: { top: string; bottom: string; playing: 
         />
       ))}
       <span className="absolute inset-0" style={{ background: "linear-gradient(to bottom, transparent 65%, var(--panel))" }} />
+    </div>
+  );
+}
+
+/**
+ * A song in an album's grid, as on the phones: its type, with a play button that plays it right there. The one playing
+ * shows a wave swaying in place of its type; the strip above the filter has its controls. Anywhere else opens it full
+ * screen. Its player is made only once it's played: an album of thousands doesn't load thousands.
+ */
+export function AlbumAudioTile({ id, name, src, size, current, onOpen }: { id: string; name: string; src: string; size: number; current: boolean; onOpen?: () => void }) {
+  const [armed, setArmed] = useState(false);
+  const [failed, setFailed] = useState(false);
+  if (armed && !failed) return <PlayingAudioTile id={id} name={name} src={src} size={size} current={current} onOpen={onOpen} onError={() => setFailed(true)} />;
+  return <AudioTileFace name={name} onOpen={onOpen} onPlay={failed ? undefined : () => setArmed(true)} />;
+}
+
+function PlayingAudioTile({ id, name, src, size, current, onOpen, onError }: { id: string; name: string; src: string; size: number; current: boolean; onOpen?: () => void; onError: () => void }) {
+  const player = useAudio({ id, src, size, onError });
+  // Pressed play to get here: it starts at once.
+  const started = useRef(false);
+  useEffect(() => {
+    if (started.current) return;
+    started.current = true;
+    player.toggle();
+  });
+  return (
+    <AudioTileFace name={name} onOpen={onOpen} onPlay={player.toggle} row={player.row} playing={player.playing} bars={current ? player.bars : undefined}>
+      {player.element}
+    </AudioTileFace>
+  );
+}
+
+function AudioTileFace({
+  name,
+  onOpen,
+  onPlay,
+  row,
+  playing = false,
+  bars,
+  children,
+}: {
+  name: string;
+  onOpen?: () => void;
+  onPlay?: () => void;
+  row?: React.RefObject<HTMLDivElement | null>;
+  playing?: boolean;
+  /** The one playing: its wave sways where its type was. */
+  bars?: number[];
+  children?: React.ReactNode;
+}) {
+  const ext = /^[a-z0-9]{1,4}$/i.test(extension(name)) ? extension(name).toUpperCase() : "FILE";
+  const colour = extColour(ext);
+  return (
+    <div
+      ref={row}
+      role="button"
+      tabIndex={0}
+      onClick={onOpen}
+      onKeyDown={(e) => e.key === "Enter" && onOpen?.()}
+      aria-label={`Open ${name}`}
+      title={name}
+      // The one playing on its cover's colours, as the strip above the filter.
+      style={{ background: bars ? `linear-gradient(90deg, ${art(name)[0]}, ${art(name)[1]})` : `color-mix(in srgb, ${colour} 16%, transparent)` }}
+      className="relative flex size-full cursor-pointer items-center justify-center transition-[background] duration-300"
+    >
+      {children}
+      <span className="flex size-14 items-center justify-center text-[13px] font-bold text-white sq-16" style={{ background: bars ? "rgb(255 255 255 / 0.18)" : colour }}>
+        {bars ? <Wave bars={bars} count={5} progress={1} playing={playing} on="#fff" off="#fff" className="audio-tile-in h-[26px] w-8" /> : ext}
+      </span>
+      {onPlay && (
+        <button
+          onClick={(e) => {
+            e.stopPropagation();
+            onPlay();
+          }}
+          aria-label={playing ? `Pause ${name}` : `Play ${name}`}
+          className="absolute bottom-2 right-2 flex size-[34px] items-center justify-center rounded-full bg-accent-fill text-white"
+        >
+          {playing ? <PauseIcon size={16} /> : <PlayIcon size={16} />}
+        </button>
+      )}
+    </div>
+  );
+}
+
+/**
+ * The album's song playing, floating above its filter on its cover's colours, as on the phones: play or pause, its name
+ * and time, a wave swaying while it plays, and ✕ to stop it; a line along its foot fills as it plays. A click on it
+ * opens it full screen.
+ */
+/** A song's cover colours, as its full-screen player and strip draw it. */
+const art = (name: string) => ART_COLOURS[hashOf(name) % ART_COLOURS.length];
+
+export function NowPlayingStrip({ name, audio, playing, progress, onStop, onOpen }: { name: string; audio: HTMLAudioElement; playing: boolean; progress: number; onStop: () => void; onOpen: () => void }) {
+  const [top, bottom] = ART_COLOURS[hashOf(name) % ART_COLOURS.length];
+  const length = Number.isFinite(audio.duration) ? audio.duration : 0;
+  const shape = [0.5, 0.9, 0.65, 1, 0.55, 0.8];
+  return (
+    <div
+      role="button"
+      tabIndex={0}
+      onClick={onOpen}
+      onKeyDown={(e) => e.key === "Enter" && onOpen()}
+      aria-label={`Open ${name}`}
+      className="pointer-events-auto w-full max-w-[480px] cursor-pointer overflow-hidden text-white sq-20"
+      style={{ background: `linear-gradient(90deg, ${top}, ${bottom})` }}
+    >
+      <div className="flex items-center pb-[9px] pl-2.5 pr-0.5 pt-2.5">
+        <button
+          onClick={(e) => {
+            e.stopPropagation();
+            void (audio.paused ? audio.play() : audio.pause());
+          }}
+          aria-label={playing ? "Pause" : "Play"}
+          className="flex size-[42px] shrink-0 items-center justify-center rounded-full bg-white"
+          style={{ color: bottom }}
+        >
+          {playing ? <PauseIcon size={18} /> : <PlayIcon size={18} />}
+        </button>
+        <span className="ml-3 min-w-0 flex-1">
+          <span className="block truncate text-[14.5px] font-semibold">{name}</span>
+          <span className="block text-[12.5px] tabular-nums text-white/85">{length ? `${formatClock(progress * length)} / ${formatClock(length)}` : playing ? "Playing" : "Paused"}</span>
+        </span>
+        <Wave bars={shape} count={6} progress={1} playing={playing} on="#fff" off="#fff" className="ml-2 h-[22px] w-9" />
+        <button
+          onClick={(e) => {
+            e.stopPropagation();
+            onStop();
+          }}
+          aria-label="Stop"
+          title="Stop"
+          className="flex size-12 shrink-0 items-center justify-center rounded-full"
+        >
+          <CloseIcon size={20} />
+        </button>
+      </div>
+      <div className="h-[3px] bg-white/30">
+        <div className="h-full bg-white" style={{ width: `${Math.min(1, progress) * 100}%` }} />
+      </div>
     </div>
   );
 }

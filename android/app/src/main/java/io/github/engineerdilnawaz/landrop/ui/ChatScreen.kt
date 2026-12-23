@@ -1693,25 +1693,36 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
         val m = storedById[id]
         val a = attachments[id] as? Attach.Album
         val items = remember(m, a) { if (m != null && a != null) albumItems(m, a, from) else emptyList() }
-        val files = remember(a) { a?.tiles?.mapNotNull { it.file }.orEmpty() }
-        val stoppedFiles = remember(a) { a?.tiles?.filter { it.stopped }?.mapNotNull { it.file }?.toSet().orEmpty() }
-        val savedFiles = remember(a) { a?.tiles?.filter { !it.streamed }?.mapNotNull { it.file }?.toSet().orEmpty() }
-        val audioFiles = remember(a) { files.filter { n -> stored.lastOrNull { it.attachment?.name == n }?.attachment?.mimeType?.startsWith("audio/") == true }.toSet() }
+        // Each file by its message: an album can hold several of the same name.
+        val files = remember(a) { a?.tiles?.mapNotNull { t -> t.file?.let { name -> t.message?.let { AlbumFile(it, name) } } }.orEmpty() }
+        val stoppedFiles = remember(a) { a?.tiles?.filter { it.file != null && it.stopped }?.mapNotNull { it.message }?.toSet().orEmpty() }
+        val savedFiles = remember(a) { a?.tiles?.filter { it.file != null && !it.streamed }?.mapNotNull { it.message }?.toSet().orEmpty() }
+        val audioFiles = remember(a) {
+            files.mapNotNull { f ->
+                storedById[f.id]?.takeIf { it.attachment?.mimeType?.startsWith("audio/") == true }?.let { m ->
+                    // Played from here once copied, else from its sender while they share it.
+                    val sound = when (val x = attachments[m.id]) { is Attach.Audio -> x.asset; is Attach.File -> x.uri ?: x.stream; else -> null }
+                    f.id to AlbumAudio(m.id, sound, m.attachment?.seconds ?: 0)
+                }
+            }.toMap()
+        }
         // Deleted while open: the page closes.
         LaunchedEffect(a == null) { if (a == null) album = null }
-        AlbumGrid(
-            from, m?.createdAt ?: 0L, items, files, stoppedFiles, savedFiles, audioFiles,
-            onSaveFiles = { these ->
-                these.count { n ->
-                    // One streamed to this phone is saved from its sender, while they share it.
-                    val uri = stored.lastOrNull { it.attachment?.name == n }?.let { m -> (attachments[m.id] as? Attach.File)?.let { it.uri ?: it.stream } }
-                    uri != null && saveToDownloads(context, uri, n)
-                }
-            },
-            onFile = { n -> stored.lastOrNull { it.attachment?.name == n }?.let { m -> attachments[m.id]?.let { openAttachment(m, it) } } },
-            onOpen = { openAlbumItem(items, it) },
-            sharing = ownSharing, onSharing = setSharing,
-        ) { album = null }
+        CompositionLocalProvider(LocalPlayer provides player) {
+            AlbumGrid(
+                from, m?.createdAt ?: 0L, items, files, stoppedFiles, savedFiles, audioFiles,
+                onSaveFiles = { these ->
+                    these.count { f ->
+                        // One streamed to this phone is saved from its sender, while they share it.
+                        val uri = (attachments[f.id] as? Attach.File)?.let { it.uri ?: it.stream }
+                        uri != null && saveToDownloads(context, uri, f.name)
+                    }
+                },
+                onFile = { f -> storedById[f.id]?.let { m -> attachments[m.id]?.let { openAttachment(m, it) } } },
+                onOpen = { openAlbumItem(items, it) },
+                sharing = ownSharing, onSharing = setSharing,
+            ) { album = null }
+        }
     }
     pdf?.let { name ->
         val context = androidx.compose.ui.platform.LocalContext.current

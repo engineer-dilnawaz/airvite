@@ -47,7 +47,7 @@ import androidx.compose.ui.unit.sp
 import io.github.engineerdilnawaz.landrop.core.Message
 import kotlin.math.abs
 
-private val artColours = listOf(
+internal val artColours = listOf(
     0xFF7C4DFF to 0xFF2F80ED, 0xFFE76F51 to 0xFFDB2777, 0xFF2A9D8F to 0xFF04855D, 0xFF6D28D9 to 0xFFDB2777, 0xFF0090FF to 0xFF12A594,
 )
 

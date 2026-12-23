@@ -38,6 +38,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -853,16 +854,16 @@ private fun SeekBar(value: Float, loaded: Float, modifier: Modifier = Modifier, 
  */
 @Composable
 fun AlbumGrid(
-    from: String, at: Long, items: List<MediaItem>, files: List<String>,
+    from: String, at: Long, items: List<MediaItem>, files: List<AlbumFile>,
     /** Its files streamed to you and stopped by their sender: blurred, not opened, not saved, as its photos are. */
     stoppedFiles: Set<String>,
     /** Its files copied here rather than streamed: yours to keep whatever their sender does. */
     savedFiles: Set<String>,
-    /** Its songs and recordings, which Audio shows apart from its other files. */
-    audioFiles: Set<String>,
+    /** Its songs and recordings, by message: Audio shows them apart from its other files, and each plays in its tile. */
+    audioFiles: Map<String, AlbumAudio>,
     /** Puts these of the album's files (not its photos and videos) in Downloads; how many went. */
-    onSaveFiles: suspend (List<String>) -> Int,
-    onFile: (String) -> Unit, onOpen: (Int) -> Unit,
+    onSaveFiles: suspend (List<AlbumFile>) -> Int,
+    onFile: (AlbumFile) -> Unit, onOpen: (Int) -> Unit,
     /** Your own streamed one: whether you've stopped sharing it (null for anything else), and to stop or share again. */
     sharing: (MediaItem) -> Boolean? = { null },
     onSharing: (List<MediaItem>, stop: Boolean) -> Unit = { _, _ -> },
@@ -888,14 +889,15 @@ fun AlbumGrid(
         }
     }
     val shownFiles = when (show) {
-        "all" -> files; "files" -> files.filter { it !in audioFiles }; "audio" -> files.filter { it in audioFiles }
-        "saved" -> files.filter { it in savedFiles }; else -> emptyList()
+        "all" -> files; "files" -> files.filter { it.id !in audioFiles }; "audio" -> files.filter { it.id in audioFiles }
+        "saved" -> files.filter { it.id in savedFiles }; else -> emptyList()
     }
     val shownMedia = shown.map { it.value }
     // As on the laptops: who sent it, and "Today · 6 photos".
     val kind = when { files.isNotEmpty() -> "items"; items.all { it.video == null } -> "photos"; else -> "photos and videos" }
     val subtitle = "${dayLabel(at)} · ${(items.size + files.size).grouped()} $kind"
     val p = picked.orEmpty()
+    val playingId = LocalPlayer.current.current
     // As the composer's Attached: on the chat's wallpaper, each in your bubble's frame, Download all at the foot.
     WallpaperGrid(
         picked != null, toTop = true,
@@ -919,7 +921,21 @@ fun AlbumGrid(
                         if (again) Ico.Stream else Ico.Unshare, if (again) "Share again" else "Stop sharing", danger = !again, modifier = Modifier.weight(1f),
                     ) { onSharing(own.filter { sharing(it) == again }, !again); picked = null }
                 }
-            } else Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+            } else Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+                // The song playing, floating over the grid just above the filter: its controls wherever you scroll.
+                val now = playingId?.let { id -> files.firstOrNull { it.id == id } }
+                val sound = now?.let { audioFiles[it.id] }
+                androidx.compose.animation.AnimatedVisibility(
+                    now != null && sound != null,
+                    enter = androidx.compose.animation.fadeIn(tween(220)) + androidx.compose.animation.expandVertically(tween(260), expandFrom = Alignment.Bottom),
+                    exit = androidx.compose.animation.fadeOut(tween(160)) + androidx.compose.animation.shrinkVertically(tween(220), shrinkTowards = Alignment.Bottom),
+                ) {
+                    // Kept while it leaves, so it doesn't empty as it goes.
+                    val last = remember { mutableStateOf(now to sound) }
+                    if (now != null && sound != null) last.value = now to sound
+                    val (f, s) = last.value
+                    if (f != null && s != null) NowPlayingStrip(f.name, s, Modifier.padding(bottom = 12.dp)) { onFile(f) }
+                }
                 // The filter, floating at the foot: its kind named while one is on, so a shorter grid is never a surprise.
                 Row(
                     Modifier.clip(Pill).background(colors.accentFill).clickable { filtering = true }.padding(horizontal = 22.dp, vertical = 13.dp),
@@ -939,10 +955,13 @@ fun AlbumGrid(
             }
         }
         // Its files after its photos and videos, a tile each in the same grid, as in the chat and on the laptops.
-        items(shownFiles.size, key = { "file:$it:${shownFiles[it]}" }) { n ->
-            val name = shownFiles[n]
-            val stopped = name in stoppedFiles
-            FileTypeTile(name, Modifier.aspectRatio(1f).pickedFrame(16.dp).stoppedBlur(stopped).clickable(enabled = !stopped, onClickLabel = "Open $name") { if (picked == null) onFile(name) })
+        items(shownFiles.size, key = { "file:${shownFiles[it].id}" }) { n ->
+            val f = shownFiles[n]
+            val stopped = f.id in stoppedFiles
+            val look = Modifier.pickedFrame(16.dp).stoppedBlur(stopped).clickable(enabled = !stopped, onClickLabel = "Open ${f.name}") { if (picked == null) onFile(f) }
+            val sound = audioFiles[f.id]
+            if (sound != null) AlbumAudioTile(f.name, sound, stopped, picked == null, Modifier.aspectRatio(1f).then(look))
+            else FileTypeTile(f.name, Modifier.aspectRatio(1f).then(look))
         }
         if (shown.isEmpty() && shownFiles.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
             Text(
@@ -953,13 +972,13 @@ fun AlbumGrid(
     }
     if (more) Sheet({ more = false }, "Album") {
         SheetItem("Select", Ico.TickSquare, enabled = shown.isNotEmpty() || shownFiles.isNotEmpty()) { more = false; picked = emptySet() }
-        if (shownMedia.any { !it.stopped } || shownFiles.any { it !in stoppedFiles }) SheetItem("Download all", Ico.Save) {
+        if (shownMedia.any { !it.stopped } || shownFiles.any { it.id !in stoppedFiles }) SheetItem("Download all", Ico.Save) {
             more = false
             scope.launch {
                 // What its sender stopped sharing isn't yours to keep: only the rest go.
                 val keep = shownMedia.filterNot { it.stopped }
                 if (keep.isNotEmpty()) saveMediaToGallery(context, toaster, keep)
-                val these = shownFiles.filterNot { it in stoppedFiles }
+                val these = shownFiles.filterNot { it.id in stoppedFiles }
                 if (these.isNotEmpty()) {
                     val saved = onSaveFiles(these)
                     toaster.show(if (saved == these.size) "Saved ${if (saved == 1) "1 file" else "${saved.grouped()} files"} to Downloads" else "Couldn't save ${(these.size - saved).grouped()} of ${these.size.grouped()} files", alert = saved != these.size)
@@ -974,7 +993,7 @@ fun AlbumGrid(
             ("photos" to "Photos").takeIf { items.any { it.video == null } },
             ("videos" to "Videos").takeIf { items.any { it.video != null } },
             ("audio" to "Audio").takeIf { audioFiles.isNotEmpty() },
-            ("files" to "Files").takeIf { files.any { it !in audioFiles } },
+            ("files" to "Files").takeIf { files.any { it.id !in audioFiles } },
             ("saved" to "Saved").takeIf { mixed },
         )
         // One under another; picking one shows it and closes.
@@ -983,6 +1002,83 @@ fun AlbumGrid(
 }
 
 /** A filter's name, as its row in the Show sheet says it. */
+/** An album's file: its message and name (an album can hold several of one name). */
+data class AlbumFile(val id: String, val name: String)
+
+/** An album's song or recording: which message it is, where it plays from (null while it can't), and its length. */
+data class AlbumAudio(val id: String, val sound: String?, val seconds: Int)
+
+/**
+ * A song in an album's grid: its type, with a play button that plays it right there. The one playing shows a wave
+ * swaying in place of its type; the strip above the filter has its controls. Anywhere else on it opens it full screen.
+ */
+@Composable
+private fun AlbumAudioTile(name: String, a: AlbumAudio, stopped: Boolean, canPlay: Boolean, modifier: Modifier) {
+    val player = LocalPlayer.current
+    val current = player.current == a.id
+    val playing = player.isPlaying(a.id)
+    val ext = fileExt(name)
+    val colour = extColour(ext)
+    val (top, bottom) = artColours[abs(name.hashCode()) % artColours.size]
+    // The one playing on its cover's colours, as the strip above the filter.
+    val lit by androidx.compose.animation.core.animateFloatAsState(if (current) 1f else 0f, tween(300), label = "lit")
+    Box(
+        modifier.background(colour.copy(alpha = 0.16f)).drawBehind { if (lit > 0f) drawRect(Brush.horizontalGradient(listOf(Color(top), Color(bottom))), alpha = lit) },
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(Modifier.size(56.dp).clip(Squircle(16.dp)).background(androidx.compose.ui.graphics.lerp(colour, Color.White.copy(alpha = 0.18f), lit)), contentAlignment = Alignment.Center) {
+            androidx.compose.animation.Crossfade(current, label = "song") { on ->
+                if (on) Wave(name, 1f, playing, Color.White, Color.White, Modifier.size(32.dp, 26.dp), count = 5)
+                else Text(ext, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color.White)
+            }
+        }
+        if (a.sound != null && !stopped) Box(
+            Modifier.align(Alignment.BottomEnd).padding(8.dp).size(34.dp).clip(CircleShape).background(colors.accentFill)
+                .clickable(enabled = canPlay, onClickLabel = if (playing) "Pause" else "Play") { player.toggle(a.id, name, a.seconds, a.sound) },
+            contentAlignment = Alignment.Center,
+        ) { PlayMark(playing, Color.White, 12.dp) }
+    }
+}
+
+/**
+ * The album's song playing, floating above its filter on its cover's colours: play or pause, its name and time, a wave
+ * swaying while it plays, and ✕ to stop it; a line along its foot fills as it plays. A tap on it opens it full screen.
+ */
+@Composable
+private fun NowPlayingStrip(name: String, a: AlbumAudio, modifier: Modifier = Modifier, onOpen: () -> Unit) {
+    val player = LocalPlayer.current
+    val playing = player.isPlaying(a.id)
+    val progress = player.at(a.id)
+    val (top, bottom) = artColours[abs(name.hashCode()) % artColours.size]
+    Column(
+        modifier.widthIn(max = 480.dp).fillMaxWidth().clip(Squircle(20.dp))
+            .background(Brush.horizontalGradient(listOf(Color(top), Color(bottom)))).clickable(onClickLabel = "Open $name", onClick = onOpen),
+    ) {
+        Row(Modifier.padding(start = 10.dp, end = 2.dp, top = 10.dp, bottom = 9.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                Modifier.size(42.dp).clip(CircleShape).background(Color.White).clickable(onClickLabel = if (playing) "Pause" else "Play") {
+                    player.toggle(a.id, name, a.seconds, a.sound)
+                },
+                contentAlignment = Alignment.Center,
+            ) { PlayMark(playing, Color(bottom), 15.dp) }
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(name, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                val seconds = player.length(a.id, a.seconds)
+                Text(
+                    if (seconds > 0) "${clock((progress * seconds).toInt())} / ${clock(seconds)}" else if (playing) "Playing" else "Paused",
+                    fontSize = 12.5.sp, color = Color.White.copy(alpha = 0.85f), maxLines = 1,
+                )
+            }
+            Wave(name, 1f, playing, Color.White, Color.White, Modifier.padding(start = 8.dp).size(36.dp, 22.dp), count = 6)
+            IconButton(onClick = { player.stop() }) { Icon(Ico.Close, "Stop", Modifier.size(20.dp), tint = Color.White) }
+        }
+        Box(Modifier.fillMaxWidth().height(3.dp).background(Color.White.copy(alpha = 0.3f))) {
+            Box(Modifier.fillMaxWidth(progress.coerceIn(0f, 1f)).fillMaxHeight().background(Color.White))
+        }
+    }
+}
+
 private fun showLabel(show: String) = when (show) { "photos" -> "Photos"; "videos" -> "Videos"; "files" -> "Files"; "audio" -> "Audio"; "saved" -> "Saved"; else -> "All" }
 
 private const val STREAM_CACHE_PIECE = 2L * 1024 * 1024

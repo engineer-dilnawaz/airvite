@@ -28,6 +28,13 @@ const subscribe = (l: () => void) => {
   return () => void listeners.delete(l);
 };
 export const useNowPlaying = () => useSyncExternalStore(subscribe, () => now, () => undefined);
+/** Stops the one playing, as the small player's ✕ does: it keeps how far it got. */
+export function stopNow() {
+  now?.audio.pause();
+  setNow(undefined);
+}
+/** Which one is current, changing only when another starts or it ends: not with every tick of its time. */
+export const useNowPlayingId = () => useSyncExternalStore(subscribe, () => now?.id, () => undefined);
 
 const BARS = 36;
 /** Bigger audio files aren't fetched a second time just to draw them; they get a stand-in shape. */
@@ -116,7 +123,8 @@ export function useAudio({ id, src, size, onError }: { id: string; src: string; 
   // Scrolled out of sight while it's the one playing: the small player floats over the messages.
   useEffect(() => {
     const observer = new IntersectionObserver(([entry]) => update(id, { inView: entry.isIntersecting }));
-    observer.observe(row.current!);
+    // Played full screen with no bubble of its own (from an album's grid): always in sight.
+    if (row.current) observer.observe(row.current);
     return () => {
       observer.disconnect();
       // Its bubble gone (another chat, deleted): it stops with it.
@@ -133,7 +141,8 @@ export function useAudio({ id, src, size, onError }: { id: string; src: string; 
       onTimeUpdate={(e) => duration && setTime(e.currentTarget.currentTime)}
       onPlay={(e) => {
         setPlaying(true);
-        if (now && now.id !== id) now.audio.pause();
+        // Another, or the same one played elsewhere (its album tile and full screen): one sound at a time.
+        if (now && now.audio !== e.currentTarget) now.audio.pause();
         setNow({ id, audio: e.currentTarget, playing: true, progress, inView: now?.id === id ? now.inView : true });
       }}
       onPause={() => {

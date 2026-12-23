@@ -5,7 +5,9 @@ import { createPortal } from "react-dom";
 import { isAvailable, previewKind, type Message } from "@landrop/protocol";
 import type { TileKind } from "./albums";
 import { LONG_PRESS_MS, extension, streamBlur } from "./bubble";
+import { AlbumAudioTile, NowPlayingStrip } from "./audio-card";
 import { extColour } from "./chat-files";
+import { stopNow, useNowPlaying, useNowPlayingId } from "./voice";
 import { Reveal, ToNewest } from "./chat-view";
 import { readFromSender } from "./lounge";
 import { Img, isHeic } from "./heic";
@@ -347,6 +349,9 @@ export function AlbumView({
     : show === "saved" ? !t.message.attachment!.streamed
     : true,
   );
+  // The song playing: its tile sways, and its strip floats above the filter.
+  const playingId = useNowPlayingId();
+  const playingTile = playingId ? tiles.find((t) => t.message.id === playingId && audio(t)) : undefined;
   const kinds: [AlbumShow, string][] = [
     ["all", "All"],
     ...(tiles.some((t) => t.kind === "image") ? [["photos", "Photos"] as [AlbumShow, string]] : []),
@@ -386,7 +391,7 @@ export function AlbumView({
       <ul
         ref={list}
         onScroll={(e) => setDown(e.currentTarget.scrollTop > 240)}
-        className={`grid min-h-0 flex-1 auto-rows-min grid-cols-3 gap-0.5 overflow-y-auto p-0.5 pb-[calc(5.5rem+env(safe-area-inset-bottom))] sm:grid-cols-4 md:grid-cols-5 ${picked ? "!pt-12" : ""}`}
+        className={`grid min-h-0 flex-1 auto-rows-min grid-cols-3 gap-0.5 overflow-y-auto p-0.5 ${playingTile && !picked ? "pb-[calc(10.5rem+env(safe-area-inset-bottom))]" : "pb-[calc(5.5rem+env(safe-area-inset-bottom))]"} sm:grid-cols-4 md:grid-cols-5 ${picked ? "!pt-12" : ""}`}
       >
         {picturesFirst(shown).map((tile) => {
           const id = tile.message.id;
@@ -438,7 +443,13 @@ export function AlbumView({
                 }
               }}
             >
-              <Tile tile={tile} className="aspect-square" onOpen={() => onOpenItem(id)} />
+              {audio(tile) ? (
+                <div className="aspect-square">
+                  <AlbumAudioTile id={id} name={tile.message.attachment!.name} src={tile.src} size={tile.message.attachment!.size} current={id === playingId} onOpen={() => onOpenItem(id)} />
+                </div>
+              ) : (
+                <Tile tile={tile} className="aspect-square" onOpen={() => onOpenItem(id)} />
+              )}
               {/* Streamed: kept on its sender's device, played and opened from there, as on the phones. */}
               {tile.kind !== "file" && (tile.message.attachment?.streamed || tile.message.attachment?.status === "live") && tile.message.attachment.mimeType !== "image/gif" && (
                 <span aria-label="Streamed" className="pointer-events-none absolute left-1.5 top-1.5 flex size-6 items-center justify-center rounded-full bg-accent-fill text-white">
@@ -454,18 +465,9 @@ export function AlbumView({
           );
         })}
       </ul>
-      {!picked && (
-        // The filter, floating at the foot: its kind named while one is on, so a shorter grid is never a surprise.
-        <button
-          onClick={() => setFiltering(true)}
-          className="absolute bottom-[max(1.25rem,env(safe-area-inset-bottom))] left-1/2 flex -translate-x-1/2 items-center gap-2 pill bg-accent-fill px-[22px] py-[13px] text-[15px] font-semibold text-white"
-        >
-          <SlidersIcon size={20} />
-          {show === "all" ? "Filter" : `Filter · ${kinds.find(([id]) => id === show)?.[1]}`}
-        </button>
-      )}
-      <div className="pointer-events-none absolute bottom-[calc(max(1.25rem,env(safe-area-inset-bottom))+3.125rem)] right-3 z-10">
-        <Reveal show={down} kind="pop">
+      {/* At the foot, floating over the grid: the way back to the top, the song playing, and the filter. */}
+      <div className="pointer-events-none absolute inset-x-0 bottom-[max(1.25rem,env(safe-area-inset-bottom))] z-10 flex flex-col items-center px-4">
+        <Reveal show={down} kind="pop" className="self-end">
           <ToNewest
             count={0}
             up
@@ -478,6 +480,19 @@ export function AlbumView({
             }}
           />
         </Reveal>
+        <Reveal show={!picked && !!playingTile} kind="expand" className="w-full">
+          <div className="flex justify-center pt-2.5">{playingTile && <AlbumNowPlaying tile={playingTile} onOpen={() => onOpenItem(playingTile.message.id)} />}</div>
+        </Reveal>
+        {!picked && (
+          // The filter: its kind named while one is on, so a shorter grid is never a surprise.
+          <button
+            onClick={() => setFiltering(true)}
+            className="pointer-events-auto mt-3 flex items-center gap-2 pill bg-accent-fill px-[22px] py-[13px] text-[15px] font-semibold text-white"
+          >
+            <SlidersIcon size={20} />
+            {show === "all" ? "Filter" : `Filter · ${kinds.find(([id]) => id === show)?.[1]}`}
+          </button>
+        )}
       </div>
       {more && (
         <Sheet label="Album" onClose={() => setMore(false)}>
@@ -540,3 +555,10 @@ export function AlbumView({
 }
 
 type AlbumShow = "all" | "photos" | "videos" | "audio" | "files" | "saved";
+
+/** The strip of the album's song playing, kept current with its time; only it redraws as the song plays. */
+function AlbumNowPlaying({ tile, onOpen }: { tile: AlbumTileData; onOpen: () => void }) {
+  const p = useNowPlaying();
+  if (!p) return null;
+  return <NowPlayingStrip name={tile.message.attachment!.name} audio={p.audio} playing={p.playing} progress={p.progress} onStop={stopNow} onOpen={onOpen} />;
+}

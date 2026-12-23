@@ -350,8 +350,7 @@ private val TileShape = Squircle(14.dp)
  */
 @Composable
 internal fun FileTypeTile(name: String, modifier: Modifier, counted: Boolean = false) {
-    // As the laptops' extension(): up to four after a dot that isn't the first.
-    val ext = name.substringAfterLast('.', "").takeIf { name.lastIndexOf('.') > 0 && it.length in 1..4 && it.all(Char::isLetterOrDigit) }?.uppercase() ?: "FILE"
+    val ext = fileExt(name)
     Box(modifier.background(extColour(ext).copy(alpha = 0.16f)), contentAlignment = Alignment.Center) {
         Box(Modifier.size(56.dp).clip(Squircle(16.dp)).background(extColour(ext)), contentAlignment = Alignment.Center) {
             // Under "+N" the count says it instead.
@@ -359,6 +358,10 @@ internal fun FileTypeTile(name: String, modifier: Modifier, counted: Boolean = f
         }
     }
 }
+
+/** As the laptops' extension(): up to four after a dot that isn't the first, else FILE. */
+internal fun fileExt(name: String) =
+    name.substringAfterLast('.', "").takeIf { name.lastIndexOf('.') > 0 && it.length in 1..4 && it.all(Char::isLetterOrDigit) }?.uppercase() ?: "FILE"
 
 /** A photo, a video with its play mark, or a file as its coloured type and name. */
 @Composable
@@ -534,11 +537,15 @@ class Player(private val context: android.content.Context? = null) {
     private val progress = mutableStateMapOf<String, Float>()
     private val speeds = mutableStateMapOf<String, Float>()
     private val sounds = mutableMapOf<String, String>()
+    private val lengths = mutableStateMapOf<String, Int>()
     private var media: android.media.MediaPlayer? = null
     private var mediaFor: String? = null
 
     fun at(id: String) = progress[id] ?: 0f
     fun isPlaying(id: String) = playing && current == id
+
+    /** Its length in seconds, as read from the sound once played: one sent without saying gets it then. */
+    fun length(id: String, said: Int) = lengths[id] ?: said
 
     fun toggle(id: String, title: String, seconds: Int, sound: String? = null) {
         sound?.let { sounds[id] = it }
@@ -586,6 +593,7 @@ class Player(private val context: android.content.Context? = null) {
             made.also { media = it; mediaFor = id }
         }
         val length = mp.duration.coerceAtLeast(1)
+        lengths[id] = length / 1000
         var ended = false
         mp.setOnCompletionListener { ended = true }
         mp.seekTo((at(id) * length).toInt())
