@@ -365,7 +365,7 @@ private fun AlbumTile(t: Tile, modifier: Modifier, quiet: Boolean = false, count
         // Not here: its sender's preview, or a streamed photo that came without one, read from them.
         val sharp = if (t.uri == null) t.preview?.let { rememberThumbnail(it) } else null
         val preview = if (t.uri == null) sharp ?: rememberPreview(t.thumb) ?: t.stream?.takeIf { t.seconds == null }?.let { rememberThumbnail(it, 720) } else null
-        if (preview != null && SlowPictures.shown()) androidx.compose.foundation.Image(preview, null, Modifier.matchParentSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+        if (preview != null && SlowPictures.shown(t.message ?: "${t.seed}")) androidx.compose.foundation.Image(preview, null, Modifier.matchParentSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
         // Its picture still being read from its sender: the light sweeping across its place, as the album's page has.
         else if (t.uri == null && (preview != null || t.stream != null || t.preview != null)) Box(Modifier.matchParentSize().background(colors.field)) { PictureLoading() }
         else Picture(t.seed, null, Modifier.matchParentSize(), shape = TileShape, uri = t.uri)
@@ -1108,11 +1108,13 @@ fun Modifier.stoppedBlur(on: Boolean = true): Modifier {
  */
 object SlowPictures {
     var on by androidx.compose.runtime.mutableStateOf(false)
+    /** Pictures already shown: held back once, the first time, as a real first read would be; never again on scrolling back. */
+    private val seen = java.util.Collections.synchronizedSet(HashSet<String>())
 
-    /** Whether a cell's picture, read, may show: at once, unless this is on, and then a moment after it's drawn. */
+    /** Whether the picture `key` names, read, may show: at once, unless this is on and it's its first time. */
     @Composable
-    fun shown(): Boolean {
-        if (!io.github.engineerdilnawaz.landrop.BuildConfig.DEBUG || !on) return true
-        return androidx.compose.runtime.produceState(false) { kotlinx.coroutines.delay(1500); value = true }.value
+    fun shown(key: String): Boolean {
+        if (!io.github.engineerdilnawaz.landrop.BuildConfig.DEBUG || !on || key in seen) return true
+        return androidx.compose.runtime.produceState(false, key) { kotlinx.coroutines.delay(1500); seen += key; value = true }.value
     }
 }

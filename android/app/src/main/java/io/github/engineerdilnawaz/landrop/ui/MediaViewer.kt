@@ -1000,7 +1000,7 @@ internal fun AlbumTile(item: MediaItem, picked: Set<String>?, modifier: Modifier
     Box(modifier.graphicsLayer { scaleX = press; scaleY = press }.then(if (framed) Modifier.pickedFrame(16.dp) else Modifier.clip(Squircle(10.dp))).combinedClickable(onLongClick = onLong, onClick = onTap)) {
         // Streamed to this phone: its sender's preview, kept here.
         val preview = if ((item.thumb != null || item.sharp != null) && item.uri?.startsWith("http") != false) rememberPoster(item) else null
-        val shown = SlowPictures.shown()
+        val shown = SlowPictures.shown(item.message)
         if (!shown) Box(Modifier.matchParentSize().background(colors.field)) { PictureLoading() }
         else if (preview != null) androidx.compose.foundation.Image(preview, null, Modifier.matchParentSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
         else Picture(item.seed, 1f, shape = RectangleShape, tallest = 1f, uri = item.uri)
