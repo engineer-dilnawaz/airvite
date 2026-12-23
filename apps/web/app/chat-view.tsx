@@ -60,6 +60,7 @@ import {
 } from "./ui";
 import { SEEN_STREAMS_KEY, useSeenEdits } from "./seen-edits";
 import { HistoryBanner } from "./pair-card";
+import { VideoStill } from "./video-still";
 
 /**
  * Browsers name every pasted screenshot or copied image "image.png"; give each a distinct,
@@ -1217,7 +1218,7 @@ export function QuoteThumb({ thumb, className = "" }: { thumb: QuoteThumbData; c
   return (
     <span className={`relative block size-11 shrink-0 overflow-hidden sq-8 ${className}`}>
       {thumb.frame ? (
-        <video src={`${thumb.src}#t=0.1`} muted playsInline preload="metadata" className="pointer-events-none size-full object-cover" />
+        <VideoStill src={thumb.src} className="pointer-events-none size-full object-cover" />
       ) : (
         // eslint-disable-next-line @next/next/no-img-element -- served by the LAN host
         <img src={thumb.src} alt="" draggable={false} className="size-full object-cover" />

@@ -9,6 +9,7 @@ import { MAX_ATTACHMENT_BYTES } from "@landrop/protocol";
 import { DocPage, extension, typeColour } from "./bubble";
 import { Img, isHeic } from "./heic";
 import { BackIcon, CloseIcon, RoundPickMark, PlayIcon, PlusIcon, SoundIcon, StreamIcon, TrashIcon, UploadIcon, formatBytes } from "./ui";
+import { VideoStill } from "./video-still";
 
 /** Photos this big aren't drawn as thumbnails: decoding them would stall the page. */
 const MAX_THUMB_BYTES = 30 * 1024 * 1024;
@@ -506,7 +507,7 @@ function Face({ file }: { file: File }) {
     // Only its header and one frame are read, never the whole file. A video shows its play mark, not its length.
     return (
       <span className="absolute inset-0 bg-field dark:bg-panel">
-        <video src={`${url}#t=0.1`} muted playsInline preload="metadata" onError={() => setUnreadable(true)} className="pointer-events-none size-full object-cover" />
+        <VideoStill src={url} onError={() => setUnreadable(true)} className="pointer-events-none size-full object-cover" />
         <span className="absolute inset-0 flex items-center justify-center">
           <span className="flex size-8 items-center justify-center rounded-full bg-black/45 text-white">
             <PlayIcon size={13} />

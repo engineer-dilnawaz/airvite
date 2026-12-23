@@ -7,6 +7,7 @@ import { StreamInfo } from "./stream-info";
 import { BackIcon, CloseIcon, CopyIcon, Marquee, PlayIcon, SaveIcon, TickIcon, TrashIcon, useEscape } from "./ui";
 import { canCopyPictures, copyPicture } from "./copy-picture";
 import { Img, isHeic } from "./heic";
+import { VideoStill } from "./video-still";
 
 const MAX_ZOOM = 4;
 const DOUBLE_TAP_ZOOM = 2.5;
@@ -324,7 +325,7 @@ export function MediaViewer({
             >
               {m.kind === "video" ? (
                 <>
-                  <video src={`${m.src}#t=0.1`} preload="metadata" muted playsInline className="size-full object-cover" />
+                  <VideoStill src={m.src} className="size-full object-cover" />
                   <span className="absolute inset-0 flex items-center justify-center text-white">
                     <span className="flex rounded-full bg-black/45 p-1">
                       <PlayIcon size={12} />

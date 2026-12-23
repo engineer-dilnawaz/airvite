@@ -18,6 +18,7 @@ import { CARD, ChoiceRow, Divider, GroupLabel, TRACK, TileIcon } from "./setting
 import { BackIcon, ChatsIcon, ChevronIcon, ClipboardIcon, FILLED_BUTTON, FileIcon, ICON_BUTTON, ImageIcon, PlayIcon, RestartIcon, SHEET_ITEM, Sheet, Spinner, StorageIcon, TEXT_BUTTON, TickIcon, TrashIcon, UserIcon, WifiIcon, formatBytes, formatDay } from "./ui";
 import { extColour } from "./chat-files";
 import { Img, isHeic } from "./heic";
+import { VideoStill } from "./video-still";
 
 type Api = <T>(path: string, method: string, body?: unknown) => Promise<T>;
 
@@ -490,8 +491,7 @@ function ChatFiles({
                       <Img heic={isHeic(f.mimeType, f.name)} src={preview(f.messageId)} alt="" loading="lazy" draggable={false} className="size-full object-cover" />
                     ) : (
                       <>
-                        {/* "#t=0.1" makes iOS Safari show a frame instead of a blank box. */}
-                        <video src={`${preview(f.messageId)}#t=0.1`} muted playsInline preload="metadata" className="pointer-events-none size-full object-cover" />
+                        <VideoStill src={preview(f.messageId)} className="pointer-events-none size-full object-cover" />
                         <span className="absolute inset-0 flex items-center justify-center text-white">
                           <PlayIcon size={28} />
                         </span>

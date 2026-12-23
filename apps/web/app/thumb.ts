@@ -1,4 +1,5 @@
 import { MAX_THUMB_LENGTH } from "@landrop/protocol";
+import pLimit from "p-limit";
 import { heicToJpeg, isHeic } from "./heic";
 
 /**
@@ -54,26 +55,57 @@ async function fromImage(file: File): Promise<Preview> {
 /** A frame from just after the start, read from the file where it is, without loading the whole video. */
 async function fromVideo(file: File): Promise<Preview> {
   const url = URL.createObjectURL(file);
+  try {
+    return await atFrame(url, (video) => ({ thumb: encode(video, video.videoWidth, video.videoHeight), ...shapeOf(video.videoWidth, video.videoHeight, video.duration) }));
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+/**
+ * Opens the video at `url` on a frame from just after the start, hands it to `read`, then lets the video go at once: a
+ * page may only have a few dozen at a time, and each holds its decoder and memory while it's there.
+ */
+async function atFrame<T>(url: string, read: (video: HTMLVideoElement) => T, timeoutMs = 4000): Promise<T> {
   const video = document.createElement("video");
   video.muted = true;
   video.preload = "metadata";
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<never>((_, reject) => (timer = setTimeout(() => reject(new Error("too slow")), timeoutMs)));
   try {
     video.src = url;
-    await new Promise((resolve, reject) => {
-      video.onloadeddata = resolve;
-      video.onerror = reject;
-    });
+    await Promise.race([new Promise((resolve, reject) => { video.onloadeddata = resolve; video.onerror = reject; }), late]);
     video.currentTime = Math.min(0.5, (video.duration || 1) / 2);
-    await new Promise((resolve, reject) => {
-      video.onseeked = resolve;
-      video.onerror = reject;
-    });
-    return { thumb: encode(video, video.videoWidth, video.videoHeight), ...shapeOf(video.videoWidth, video.videoHeight, video.duration) };
+    await Promise.race([new Promise((resolve, reject) => { video.onseeked = resolve; video.onerror = reject; }), late]);
+    return read(video);
   } finally {
+    clearTimeout(timer);
     video.removeAttribute("src");
     video.load();
-    URL.revokeObjectURL(url);
   }
+}
+
+/** Stills already made, by the video's address, the most recently shown last; the oldest go past STILLS_KEPT. */
+const stills = new Map<string, Promise<string | undefined>>();
+const STILLS_KEPT = 400;
+/** Videos read for a still at once. */
+const stillQueue = pLimit(2);
+
+/**
+ * A still of the video at `url`, as a small JPEG, for a tile: made once, a couple at a time. A tile kept a <video> each,
+ * and scrolling an album of thousands piled up hundreds of them until the page stopped.
+ */
+export function videoStill(url: string): Promise<string | undefined> {
+  const kept = stills.get(url);
+  if (kept) {
+    stills.delete(url);
+    stills.set(url, kept);
+    return kept;
+  }
+  const made = stillQueue(() => atFrame(url, (video) => encode(video, video.videoWidth, video.videoHeight))).catch(() => undefined);
+  stills.set(url, made);
+  if (stills.size > STILLS_KEPT) stills.delete(stills.keys().next().value!);
+  return made;
 }
 
 function encode(source: CanvasImageSource, width: number, height: number) {

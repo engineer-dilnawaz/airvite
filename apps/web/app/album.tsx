@@ -10,6 +10,7 @@ import { readFromSender } from "./lounge";
 import { Img, isHeic } from "./heic";
 import type { Progress } from "./landrop";
 import { BackIcon, FILLED_BUTTON, formatBytes, ImageIcon, PlayIcon, PickMark, StreamIcon, TEXT_BUTTON, VideoIcon, useEscape } from "./ui";
+import { VideoStill } from "./video-still";
 
 /** One photo, video or file in an album, with what it needs to be drawn. */
 export interface AlbumTileData {
@@ -183,8 +184,8 @@ function Tile({
                 // eslint-disable-next-line @next/next/no-img-element -- a data URL that came with the message
                 <img src={a.thumb} alt="" draggable={false} onLoad={onLoad} onError={onError} className={fit} />
               ) : (
-                // A still frame; "#t=0.1" makes iOS Safari show it instead of a blank box.
-                <video src={`${tile.src}#t=0.1`} muted playsInline preload="metadata" onLoadedData={onLoad} onError={onError} className={`pointer-events-none ${fit}`} />
+                // A still made from the video once, not a <video> kept for each tile.
+                <VideoStill src={tile.src} onLoad={onLoad} onError={onError} className={`pointer-events-none ${fit}`} />
               )}
               {!overlay && loaded && <span className="absolute inset-0 flex items-center justify-center">
                 <span className="flex size-10 items-center justify-center rounded-full bg-black/45 text-white">

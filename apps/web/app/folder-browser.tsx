@@ -8,6 +8,7 @@ import { CantShowSheet } from "./file-viewer";
 import { MediaViewer, type MediaItem } from "./media-viewer";
 import { TextViewer, isTextName } from "./text-viewer";
 import { BackIcon, CloseIcon, FolderIcon, SaveIcon, formatBytes, useEscape } from "./ui";
+import { VideoStill } from "./video-still";
 
 /** Kinds the folder can show inline; the host decides for itself what it will actually serve inline. */
 const MEDIA: Record<string, "image" | "video"> = {
@@ -163,7 +164,7 @@ export function FolderBrowser({
                       // eslint-disable-next-line @next/next/no-img-element -- served by the LAN host
                       <img src={fileUrl(f.path, true)} alt="" loading="lazy" className="size-full object-cover" />
                     ) : kind === "video" ? (
-                      <video src={`${fileUrl(f.path, true)}#t=0.1`} preload="metadata" muted playsInline className="size-full object-cover" />
+                      <VideoStill src={fileUrl(f.path, true)} className="size-full object-cover" />
                     ) : (
                       extension(name).slice(0, 4) || "file"
                     )}

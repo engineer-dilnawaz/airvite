@@ -9,6 +9,7 @@ import { GroupIconArt } from "./group-icons";
 import { Divider } from "./settings-kit";
 import { Img, isHeic } from "./heic";
 import { Avatar, BackIcon, DropdownMenu, FileIcon, FolderIcon, ImageIcon, LinkIcon, PeopleIcon, PlayIcon, StreamIcon, formatBytes, formatDay, useEscape } from "./ui";
+import { VideoStill } from "./video-still";
 
 type Tab = "media" | "files" | "links";
 
@@ -150,8 +151,7 @@ export function ChatFiles({
                           <Img heic={isHeic(m.attachment!.mimeType, m.attachment!.name)} src={preview} alt="" loading="lazy" draggable={false} className="size-full object-cover" />
                         ) : (
                           <>
-                            {/* "#t=0.1" makes iOS Safari show a frame instead of a blank box. */}
-                            <video src={`${preview}#t=0.1`} muted playsInline preload="metadata" className="pointer-events-none size-full object-cover" />
+                            <VideoStill src={preview} className="pointer-events-none size-full object-cover" />
                             <span className="absolute inset-0 flex items-center justify-center">
                               <span className="flex size-10 items-center justify-center pill bg-black/45 pl-0.5 text-white">
                                 <PlayIcon size={16} />
