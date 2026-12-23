@@ -27,6 +27,8 @@ class StreamProxy(private val paired: Paired, private val store: Store) {
     private var server: EmbeddedServer<*, *>? = null
     private val secret = ByteArray(16).also(java.security.SecureRandom()::nextBytes).joinToString("") { "%02x".format(it) }
     @Volatile private var port = 0
+    // Its own lane: hundreds of tiles asking at once wait their turn here, not in the threads everything else shares.
+    private val serving = Dispatchers.IO.limitedParallelism(STREAMS_AT_ONCE)
 
     suspend fun start() {
         val s = embeddedServer(CIO, port = 0, host = "127.0.0.1") {
@@ -55,7 +57,7 @@ class StreamProxy(private val paired: Paired, private val store: Store) {
                             HttpHeaders.AcceptRanges to listOf("bytes"),
                             *(if (asked != null) arrayOf(HttpHeaders.ContentRange to listOf("bytes $first-$last/$size")) else emptyArray()),
                         )
-                        override suspend fun writeTo(channel: ByteWriteChannel) = withContext(Dispatchers.IO) {
+                        override suspend fun writeTo(channel: ByteWriteChannel) = withContext(serving) {
                             val out = channel.toOutputStream()
                             val piece = io.github.engineerdilnawaz.landrop.crypto.PairCrypto.STREAM_PIECE.toLong()
                             var from = first / piece
@@ -87,3 +89,6 @@ class StreamProxy(private val paired: Paired, private val store: Store) {
     /** Where a player reads a file streamed to this phone; null until started. */
     fun url(messageId: String): String? = port.takeIf { it > 0 }?.let { "http://127.0.0.1:$it/s/$secret/$messageId" }
 }
+
+/** Streamed files served to this phone's players and previews at once; the rest wait their turn. */
+private const val STREAMS_AT_ONCE = 8

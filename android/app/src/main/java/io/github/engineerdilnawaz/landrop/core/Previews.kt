@@ -19,6 +19,9 @@ class Previews(
 ) {
     /** Tried in this run of the app, made or not: each is tried once. */
     private val tried = java.util.Collections.synchronizedSet(mutableSetOf<String>())
+    // A few at a time, in their own lane: an album of hundreds once took every shared thread, and the chats, the
+    // stream each preview reads through and the messages arriving all waited behind them.
+    private val making = Dispatchers.IO.limitedParallelism(PREVIEWS_AT_ONCE)
 
     private fun file(messageId: String) = java.io.File(context.cacheDir, "previews/$messageId.jpg")
 
@@ -42,7 +45,7 @@ class Previews(
     fun make(messageId: String, url: String, mime: String, size: Long) {
         if (!mime.startsWith("image/") && !mime.startsWith("video/")) return
         if (!tried.add(messageId)) return
-        scope.launch(Dispatchers.IO) {
+        scope.launch(making) {
             val out = file(messageId)
             if (out.isFile) return@launch
             val screen = context.resources.displayMetrics.let { minOf(it.widthPixels, it.heightPixels) }.coerceIn(480, MAX_PREVIEW_SIDE)
@@ -66,3 +69,4 @@ const val PREVIEW_SIZE_SETTING = "preview_size"
 /** A sharp preview is no wider than the screen, and never more than this. */
 private const val MAX_PREVIEW_SIDE = 1440
 private const val PREVIEW_QUALITY = 85
+private const val PREVIEWS_AT_ONCE = 2

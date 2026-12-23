@@ -361,7 +361,7 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
             val a = m.attachment?.takeIf { !it.removed && !it.ready } ?: continue
             val url = when {
                 a.holder != null && !a.ended && !a.stopped -> holders[a.holder]?.let { it + io.github.engineerdilnawaz.landrop.core.Routes.loungeFile(m.id) }
-                a.live && m.senderId != "self" && m.senderId in present -> node.streamUrl(m.id)
+                a.live && !a.stopped && m.senderId != "self" && m.senderId in present -> node.streamUrl(m.id)
                 else -> null
             } ?: continue
             node.previews.make(m.id, url, a.mimeType, a.size)
