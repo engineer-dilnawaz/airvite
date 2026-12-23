@@ -60,6 +60,11 @@ export interface PairedContext {
   tellWindow(event: (window: WindowSession) => ServerEvent | undefined): void;
   /** A paired device's message arrived, for the host app's notification; in a group made on phones, with its name. */
   onMessage(message: Message, groupName?: string): void;
+  /**
+   * A paired device stopped sharing streams in a chat (off), or shared them again (on): one notice for a batch, for the
+   * host app's notification, `message` the first of them.
+   */
+  onStreamNews?(message: Message, streams: { off: number; on: number }, groupName?: string): void;
   /** Where a paired device is reached now: its best route in the peer directory. */
   urlOf(id: string): string | undefined;
   /** A request to it at `url` worked. */
@@ -100,6 +105,9 @@ export interface PairedContext {
  * messages stored as sent by "self" and shown to the window as its device on this Wi-Fi. What the other laptop
  * must hear waits in the outbox and goes in order, once, whenever it's reachable.
  */
+/** How long after the last of a batch of streams stopped or shared again the host app hears of them all, as one. */
+const STREAM_NEWS_MS = 1500;
+
 export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
   const { contacts } = ctx;
   const self = contacts.identity();
@@ -977,13 +985,28 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
     return ready;
   }
 
-  /** A file streamed to this laptop, stopped or shared again by its sender. */
+  /**
+   * A file streamed to this laptop, stopped or shared again by its sender: marked when, for the chat's strip, and told
+   * to the host app once for a batch (an album stopped is one notice).
+   */
   function revoke(message: Message, stopped: boolean): void {
     const a = message.attachment;
     if (!a?.streamed || a.status !== "live" || !!a.stopped === stopped) return;
     const { stopped: _was, ...rest } = a;
-    updated({ ...message, attachment: stopped ? { ...rest, stopped: true } : rest });
+    updated({ ...message, attachment: { ...rest, ...(stopped && { stopped: true as const }), streamChangedAt: now() } });
+    const news = streamNews.get(message.chatId) ?? { first: message, off: new Set<string>(), on: new Set<string>() };
+    (stopped ? news.on : news.off).delete(message.id);
+    (stopped ? news.off : news.on).add(message.id);
+    clearTimeout(news.timer);
+    news.timer = setTimeout(() => {
+      streamNews.delete(message.chatId);
+      ctx.onStreamNews?.(news.first, { off: news.off.size, on: news.on.size }, groupOf(message.chatId)?.name);
+    }, STREAM_NEWS_MS);
+    news.timer.unref?.();
+    streamNews.set(message.chatId, news);
   }
+  /** Streams stopped or shared again in each chat, gathered until they've stopped coming, for one notice. */
+  const streamNews = new Map<string, { first: Message; off: Set<string>; on: Set<string>; timer?: ReturnType<typeof setTimeout> }>();
 
   /**
    * Bytes [start, end] of a file streamed to this laptop, read from its sender a run of pieces at a time as they're

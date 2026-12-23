@@ -29,6 +29,7 @@ import {
   CameraIcon,
   ChevronIcon,
   CloseIcon,
+  StreamIcon,
   DropdownMenu,
   FILLED_BUTTON,
   FileIcon,
@@ -58,7 +59,7 @@ import {
   VideoIcon,
   WifiIcon,
 } from "./ui";
-import { useSeenEdits } from "./seen-edits";
+import { SEEN_STREAMS_KEY, useSeenEdits } from "./seen-edits";
 import { HistoryBanner } from "./pair-card";
 
 /**
@@ -648,6 +649,15 @@ export function ChatView({
     markEditSeen(m.id, m.editedAt);
     showMessage(m.id);
   }
+  // Streams others stopped sharing or shared again, not yet looked at: a pill of its own, the same way, as on the phones.
+  const [seenStreams, markStreamSeen] = useSeenEdits(SEEN_STREAMS_KEY);
+  const unseenStreams = messages.filter((m) => m.attachment?.streamChangedAt && !m.deleted && m.senderId !== selfId && seenStreams[m.id] !== m.attachment.streamChangedAt);
+  function nextStream() {
+    const m = unseenStreams[0];
+    if (!m?.attachment?.streamChangedAt) return;
+    markStreamSeen(m.id, m.attachment.streamChangedAt);
+    showMessage(m.id);
+  }
 
   // A notification or link pointing at a message: shown once it has arrived (the chat may still be loading).
   useEffect(() => {
@@ -988,6 +998,23 @@ export function ChatView({
             </button>
             <button
               onClick={() => unseenEdits.forEach((m) => m.editedAt && markEditSeen(m.id, m.editedAt))}
+              aria-label="Dismiss"
+              title="Dismiss"
+              className="flex size-9 items-center justify-center rounded-full"
+            >
+              <CloseIcon size={16} />
+            </button>
+          </span>
+        </Reveal>
+        {/* Over the edited pill when both show: amber, so it's told apart from it and from your bubbles at a glance. */}
+        <Reveal show={unseenStreams.length > 0 && !selection} kind="pop" from={0.9} className="pointer-events-none absolute inset-x-0 z-20 flex justify-center" style={{ bottom: 12 + footerH + (unseenEdits.length > 0 && !selection ? 46 : 0) }}>
+          <span className="pill pointer-events-auto flex items-center bg-[#f5b83d] pl-4 pr-1 text-[#1f2b33]">
+            <button onClick={nextStream} className="flex items-center">
+              <StreamIcon size={16} />
+              <span className="m3 ml-1.5 text-[13px] font-semibold">{streamNewsText(unseenStreams)}</span>
+            </button>
+            <button
+              onClick={() => unseenStreams.forEach((m) => m.attachment?.streamChangedAt && markStreamSeen(m.id, m.attachment.streamChangedAt))}
               aria-label="Dismiss"
               title="Dismiss"
               className="flex size-9 items-center justify-center rounded-full"
@@ -2024,4 +2051,11 @@ function LongPasteSheet({ text, onConfirm, onClose }: { text: string; onConfirm:
       </div>
     </Sheet>
   );
+}
+
+/** Streams stopped or shared again, as the pill says it: "3 media stream off", "…on", or "off/on" when it's some of each. */
+function streamNewsText(messages: readonly Message[]): string {
+  const off = messages.filter((m) => m.attachment?.stopped).length;
+  const on = messages.length - off;
+  return `${messages.length} media stream ${off && on ? "off/on" : off ? "off" : "on"}`;
 }

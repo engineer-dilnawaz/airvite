@@ -669,6 +669,14 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
         scope.launch(Dispatchers.IO) { node.store.markEditSeen(id, at) }
         jumpTo(id)
     }
+    // Streams they stopped sharing or shared again, not yet looked at: a pill of its own, the same way.
+    val unseenStreams = query(node, emptyList<Pair<String, Boolean>>(), chatId) { node.store.unseenStreamNews(chatId) }
+    fun nextStream() {
+        val (id, _) = unseenStreams.firstOrNull() ?: return
+        calm()
+        scope.launch(Dispatchers.IO) { node.store.markStreamNewsSeen(listOf(id)) }
+        jumpTo(id)
+    }
     LaunchedEffect(rows) { pendingJump?.takeIf { id -> rows.any { it.key == id } }?.let(::jumpTo) }
     LaunchedEffect(matches, match) { matches.getOrNull(match)?.let(::jumpTo) }
     // Opened from a notification: to its message, as a quote's jump does, or with their history question open.
@@ -1231,6 +1239,28 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
                     Text(if (unseenEdits.size == 1) "1 message edited" else "${unseenEdits.size} messages edited", color = on, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                     // Closing it counts every edit as looked at, so it's back only when something's edited again.
                     IconButton(onClick = { val all = unseenEdits; scope.launch(Dispatchers.IO) { node.store.markEditsSeen(all) } }, Modifier.size(36.dp)) {
+                        Icon(Ico.Close, "Dismiss", Modifier.size(16.dp), tint = on)
+                    }
+                }
+            }
+
+            // Over the edited pill when both show: amber, so it's told apart from it and from your bubbles at a glance.
+            val editsShown = unseenEdits.isNotEmpty() && picked.isEmpty() && pulled <= 0f
+            androidx.compose.animation.AnimatedVisibility(
+                unseenStreams.isNotEmpty() && picked.isEmpty() && pulled <= 0f,
+                Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp + (if (editsShown) 46.dp else 0.dp) + with(LocalDensity.current) { footer.toDp() }),
+                enter = fadeIn(tween(200)) + scaleIn(tween(200), initialScale = 0.9f), exit = fadeOut(tween(160)) + scaleOut(tween(160), targetScale = 0.9f),
+            ) {
+                val on = Color(0xFF1F2B33)
+                Row(
+                    Modifier.clip(Pill).background(Color(0xFFF5B83D)).clickable { nextStream() }.padding(start = 16.dp, end = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(Ico.Stream, null, Modifier.size(16.dp), tint = on)
+                    Spacer(Modifier.width(6.dp))
+                    Text(streamNewsText(unseenStreams), color = on, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    // Closing it counts them all as looked at, so it's back only when a stream changes again.
+                    IconButton(onClick = { val all = unseenStreams.map { it.first }; scope.launch(Dispatchers.IO) { node.store.markStreamNewsSeen(all) } }, Modifier.size(36.dp)) {
                         Icon(Ico.Close, "Dismiss", Modifier.size(16.dp), tint = on)
                     }
                 }
@@ -2287,4 +2317,11 @@ private fun PullVoiceHint(stretch: Float, held: Float, modifier: Modifier) {
             fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = ink,
         )
     }
+}
+
+/** Streams stopped or shared again (id, stopped now), as the pill and its notification say it: "3 media stream off", "…on", or "off/on" for both. */
+fun streamNewsText(news: List<Pair<String, Boolean>>): String {
+    val off = news.count { it.second }
+    val on = news.size - off
+    return "${news.size} media stream ${if (off > 0 && on > 0) "off/on" else if (off > 0) "off" else "on"}"
 }

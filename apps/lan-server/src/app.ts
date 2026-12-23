@@ -139,7 +139,8 @@ export interface AppOptions {
    * the host's user with an @mention in a group or the Wi-Fi Lounge; `groupName` is then the Lounge's name there.
    * `repliedToMe` is set when it replies to one of the host's own messages.
    */
-  onMessage?: (event: { message: Message; groupName?: string; again?: true; mentioned?: true; repliedToMe?: true }) => void;
+  /** `streams`: not a new message but streams its sender stopped (off) or shared again (on), one notice for a batch. */
+  onMessage?: (event: { message: Message; groupName?: string; again?: true; mentioned?: true; repliedToMe?: true; streams?: { off: number; on: number } }) => void;
   /**
    * Passes a device's feedback on to the developer; true if it was sent. Without it (tests, a development build),
    * the feedback route answers that it is not available.
@@ -648,6 +649,7 @@ export async function buildApp({
         const repliedToMe = message.replyTo?.senderId === "self";
         onMessage?.({ message, ...(groupName && { groupName }), ...(mentioned && { mentioned: true as const }), ...(repliedToMe && { repliedToMe: true as const }) });
       },
+      onStreamNews: (message, streams, groupName) => onMessage?.({ message, streams, ...(groupName && { groupName }) }),
       onAddedToGroup: (group, device) => {
         for (const id of hostDeviceIds) notifyDevice(id, { kind: "group-added", deviceId: device.id, excerpt: group.name, link: `#/chat/${encodeURIComponent(phoneGroupChatId(group.id))}` });
       },

@@ -204,6 +204,7 @@ class Node(private val context: Context, private val notify: Notifier) {
         onClipCopied = notify::clipCopied,
         onClipUnshared = notify::clipUnshared,
         onGroupAdded = notify::groupAdded,
+        onStreamNews = { chatId, from -> notify.streamNews(chatId, store.group(chatId)?.let { "${from.name} in ${it.name}" } ?: from.name) },
     )
     /** Sharp previews of photos and videos not here yet, made from the file while its sender is here. */
     val previews = Previews(context, scope, { store.setting(PREVIEW_SIZE_SETTING) }) { store.touch() }
@@ -512,4 +513,6 @@ interface Notifier {
     fun clipUnshared(by: PairedDevice)
     /** A member put this phone in a group. */
     fun groupAdded(group: Group, by: PairedDevice)
+    /** Streams in a chat stopped or shared again by their sender, `title` who: one notice for those not looked at yet. */
+    fun streamNews(chatId: String, title: String)
 }

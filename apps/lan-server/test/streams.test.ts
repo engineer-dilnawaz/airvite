@@ -125,6 +125,25 @@ describe("streaming files between paired devices", () => {
     expect(await read(john, sent.id)).toEqual({ status: 200, bytes });
   });
 
+  // Stopping an album shares nothing new: the receiver hears it once, not once a photo, and each says when, for its strip.
+  it("tells the receiver's laptop once when a batch of streams stops, with how many, and marks each with when", async () => {
+    const bus = fakeDiscovery.bus();
+    const heard: { message: Message; streams?: { off: number; on: number } }[] = [];
+    const me = await laptop(bus, "Sayyam's Mac");
+    const john = await laptop(bus, "John's MacBook", undefined, "home", { onMessage: (e) => heard.push(e) });
+    open.push(me, john);
+    pairDirectly(me, john);
+    expect(await probeHealth(john.base, john.id, me.contacts)).toBe(true);
+    expect(await probeHealth(me.base, me.id, john.contacts)).toBe(true);
+    const sent: Message[] = [];
+    for (const name of ["a.mp4", "b.mp4", "c.mp4"]) sent.push(await stream(me, john, name, randomBytes(1000)));
+    await until(() => sent.every((m) => !!john.contacts.message(m.id)));
+    for (const m of sent) expect((await me.window.api("POST", routes.streamShare(m.id), { shared: false })).status).toBe(204);
+    await until(() => heard.some((e) => e.streams), 5000);
+    expect(heard.filter((e) => e.streams).map((e) => e.streams)).toEqual([{ off: 3, on: 0 }]);
+    for (const m of sent) expect(john.contacts.message(m.id)?.attachment).toMatchObject({ stopped: true, streamChangedAt: expect.any(Number) });
+  });
+
   // Save copy: read whole from the sender and kept, so it stays when they go; the sender's bubble stops saying it streams.
   it("saves a copy, which the sender hears of", async () => {
     const { me, john } = await laptops();

@@ -68,6 +68,8 @@ class Paired(
     private val onClipUnshared: (PairedDevice) -> Unit = {},
     /** A member put this phone in a group. */
     private val onGroupAdded: (Group, PairedDevice) -> Unit = { _, _ -> },
+    /** Streams stopped or shared again in a chat, by `from`: one notice for a batch (an album stopped is one). */
+    private val onStreamNews: (chatId: String, from: PairedDevice) -> Unit = { _, _ -> },
 ) {
     private val self get() = store.identity
     /** The one thread the store's news is handled on, as the laptops' server handles it. */
@@ -775,12 +777,22 @@ class Paired(
         for (device in audience(m.chatId)) tell(device.id, if (stopped) PeerEvent.StreamStopped(messageId) else PeerEvent.StreamShared(messageId))
     }
 
-    /** A file streamed to this phone, stopped or shared again by its sender. Stopped, nothing read of it stays. */
-    private fun revoke(messageId: String, stopped: Boolean) {
-        val a = store.message(messageId)?.attachment?.takeIf { it.live && it.stopped != stopped } ?: return
+    /**
+     * A file streamed to this phone, stopped or shared again by its sender. Stopped, nothing read of it stays. It's news
+     * for the chat's pill, and for a notification once a batch of them has stopped coming.
+     */
+    private fun revoke(messageId: String, stopped: Boolean, from: PairedDevice? = null) {
+        val m = store.message(messageId) ?: return
+        val a = m.attachment?.takeIf { it.live && it.stopped != stopped } ?: return
         store.setAttachment(messageId, a.copy(stopped = stopped))
         if (stopped) onRevoked(messageId)
+        if (from == null) return
+        store.noteStreamNews(messageId, System.currentTimeMillis())
+        streamNewsDue.remove(m.chatId)?.cancel()
+        streamNewsDue[m.chatId] = scope.launch { delay(STREAM_NEWS_MS); streamNewsDue.remove(m.chatId); onStreamNews(m.chatId, from) }
     }
+    /** Each chat's notice of streams stopped or shared again, waiting for the rest of its batch. */
+    private val streamNewsDue = java.util.concurrent.ConcurrentHashMap<String, Job>()
 
     private data class Streaming(val url: String, val path: String, val headers: Map<String, String>, val key: ByteArray, val size: Long)
 
@@ -1248,7 +1260,7 @@ class Paired(
             is PeerEvent.StreamStopped, is PeerEvent.StreamShared -> {
                 val id = if (event is PeerEvent.StreamStopped) event.messageId else (event as PeerEvent.StreamShared).messageId
                 store.message(id)?.takeIf { (it.chatId == chatId || isGroupId(it.chatId)) && it.senderId == device.id }
-                    ?.let { revoke(it.id, stopped = event is PeerEvent.StreamStopped) }
+                    ?.let { revoke(it.id, stopped = event is PeerEvent.StreamStopped, from = device) }
             }
             is PeerEvent.ClipCopied -> {
                 _copies.update { it + (event.id to (it[event.id].orEmpty() + (device.id to event.at))) }
@@ -1475,6 +1487,8 @@ class Paired(
         private const val TYPING_TIMEOUT_MS = 3_000L
         /** How long "typing…" shows after the last word of it, as on the laptops. */
         private const val TYPING_SHOWS_MS = 6_000L
+        /** How long after the last of a batch of streams stopped or shared again its notice goes, as one; as on the laptops. */
+        private const val STREAM_NEWS_MS = 1_500L
         const val MAX_LIVE_DRAFT = 300
         /** A history goes in parts of at most this many messages and about this many bytes, as on the laptops. */
         private const val HISTORY_BATCH = 200

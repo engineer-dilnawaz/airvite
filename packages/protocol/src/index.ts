@@ -746,6 +746,8 @@ export interface Attachment {
   wanted?: true;
   /** A Lounge file, or a file streamed between paired devices, its sender stopped sharing: nobody can read it from them any more. */
   stopped?: true;
+  /** A file streamed to this computer: when its sender last stopped sharing it or shared it again, for the chat's "stream off/on" strip. */
+  streamChangedAt?: number;
   /**
    * Streamed between paired devices (Copy or Stream, in a chat with a paired phone or a phone group): it stays on its
    * sender, and the others read it from there, a run of sealed pieces at a time, whenever it's opened. "live" while it

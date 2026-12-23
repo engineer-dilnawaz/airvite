@@ -11,7 +11,7 @@ export const GENERATION_KEY = "landrop.dataGeneration";
  * each chat was read, pinned chats, chats last forwarded to, edits and Lounge messages already seen, and copy offers
  * handled. Everything else (identity, name, photo, appearance, preferences) stays.
  */
-export const CONTENT_KEYS = ["landrop.drafts", "landrop.read", "landrop.pinned.chats", "landrop.forwardedTo", "landrop.seenEdits", "landrop.loungeSeen", "landrop.copyOffer.handled"];
+export const CONTENT_KEYS = ["landrop.drafts", "landrop.read", "landrop.pinned.chats", "landrop.forwardedTo", "landrop.seenEdits", "landrop.seenStreams", "landrop.loungeSeen", "landrop.copyOffer.handled"];
 const DRAFT_FILES_DB = "landrop.drafts";
 
 export function freshStart(): void {

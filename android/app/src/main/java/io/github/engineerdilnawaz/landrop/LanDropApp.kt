@@ -120,6 +120,24 @@ class LanDropApp : Application(), Notifier {
         )
     }
 
+    /** Streams stopped or shared again where you aren't looking: "3 media stream off", as the chat's pill says it. */
+    override fun streamNews(chatId: String, title: String) {
+        if (openChat == chatId || !wants("notify_messages")) return
+        val news = node.store.unseenStreamNews(chatId).takeIf { it.isNotEmpty() } ?: return
+        post(
+            "stream:$chatId".hashCode(),
+            NotificationCompat.Builder(this, MESSAGES)
+                .setSmallIcon(R.drawable.ic_notify)
+                .setContentTitle(title)
+                .setContentText(io.github.engineerdilnawaz.landrop.ui.streamNewsText(news))
+                .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+                .setOnlyAlertOnce(true)
+                .setContentIntent(open("chat/$chatId/${news.first().first}"))
+                .setAutoCancel(true)
+                .build(),
+        )
+    }
+
     override fun pairRequest(view: PairView) {
         if (!wants("notify_pairing")) return
         post(

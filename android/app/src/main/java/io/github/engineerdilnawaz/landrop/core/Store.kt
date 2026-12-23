@@ -658,6 +658,31 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 17
         changed()
     }
 
+    /**
+     * Others' streams stopped or shared again in a chat, not yet looked at from the "stream off/on" pill, oldest first,
+     * with whether each is stopped now.
+     */
+    fun unseenStreamNews(chatId: String): List<Pair<String, Boolean>> {
+        val news = streamNews()
+        if (news.isEmpty()) return emptyList()
+        return messages(chatId).filter { it.id in news && !it.deleted && it.senderId != "self" }.map { it.id to (it.attachment?.stopped == true) }
+    }
+
+    /** A stream stopped or shared again by its sender: news until looked at. The newest 500 are kept. */
+    fun noteStreamNews(id: String, at: Long) {
+        put("stream_news", wire.encodeToString((streamNews() - id + (id to at)).entries.toList().takeLast(500).associate { it.key to it.value }))
+        changed()
+    }
+
+    /** Looked at from the pill, or every one at once when it's closed. */
+    fun markStreamNewsSeen(ids: Collection<String>) {
+        put("stream_news", wire.encodeToString(streamNews() - ids.toSet()))
+        changed()
+    }
+
+    private fun streamNews(): Map<String, Long> =
+        get("stream_news")?.let { runCatching { wire.decodeFromString<Map<String, Long>>(it) }.getOrNull() }.orEmpty()
+
     private fun seenEdits(): Map<String, Long> =
         get("seen_edits")?.let { runCatching { wire.decodeFromString<Map<String, Long>>(it) }.getOrNull() }.orEmpty()
 

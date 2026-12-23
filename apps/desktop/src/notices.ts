@@ -30,12 +30,13 @@ export function wantsNotification(kind: AppNotification["kind"], about: NotifyAb
 
 /** What a new-message notification says. `preview: false` hides the message itself, for shared screens. */
 export function describeMessage(
-  { message, groupName, again, mentioned }: { message: Message; groupName?: string; again?: true; mentioned?: true; repliedToMe?: true },
+  { message, groupName, again, mentioned, streams }: { message: Message; groupName?: string; again?: true; mentioned?: true; repliedToMe?: true; streams?: { off: number; on: number } },
   preview: boolean,
 ): { title: string; body: string } {
   // Named with an @mention: the title says so, so it isn't lost among the chat's others.
   const title = groupName && mentioned ? `${groupName} · ${message.senderName} mentioned you` : groupName ? `${message.senderName} in ${groupName}` : message.senderName;
   const { attachment, text } = message;
+  if (streams) return { title, body: streamNewsText(streams) };
   if (again && attachment) return { title, body: preview ? `Shared “${attachment.name}” again` : "Shared a file again" };
   if (!preview) return { title, body: "New message" };
   if (!attachment) return { title, body: text ?? "New message" };
@@ -44,6 +45,11 @@ export function describeMessage(
   if (attachment.mimeType.startsWith("video/")) return { title, body: "Sent a video" };
   if (attachment.mimeType.startsWith("audio/")) return { title, body: "Sent an audio message" };
   return { title, body: `Sent a file: ${attachment.name}` };
+}
+
+/** Streams stopped or shared again, as the chat's strip says it: "3 media stream off", "…on", or "off/on" for both. */
+export function streamNewsText({ off, on }: { off: number; on: number }): string {
+  return `${off + on} media stream ${off && on ? "off/on" : off ? "off" : "on"}`;
 }
 
 export interface Release {
