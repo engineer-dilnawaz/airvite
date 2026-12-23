@@ -1,1 +1,20 @@
-{"id":"616effd0-382b-47fa-b134-656b8612e9fe","title":"in this case when replying","points":["a replying case when send the msg the replying bubble gets disappeared can we fix it and it happens in both android laptop"],"shots":1,"at":1797923224777,"device":"samsung SM-S731B","android":"17","version":"0.2.27-beta.1","test":true}
+{
+  "id": "616effd0-382b-47fa-b134-656b8612e9fe",
+  "title": "in this case when replying",
+  "points": [
+    "a replying case when send the msg the replying bubble gets disappeared can we fix it and it happens in both android laptop"
+  ],
+  "shots": 1,
+  "at": 1797923224777,
+  "device": "samsung SM-S731B",
+  "android": "17",
+  "version": "0.2.27-beta.1",
+  "test": true,
+  "status": "fixed",
+  "fixedIn": "0.2.27-beta.2",
+  "commits": [
+    "ab440a3",
+    "9da9aa4"
+  ],
+  "fixNote": "A reply with media keeps its quote in one bubble, on both apps."
+}

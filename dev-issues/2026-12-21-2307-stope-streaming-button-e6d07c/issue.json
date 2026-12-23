@@ -1,1 +1,20 @@
-{"id":"e6d07cb6-ff7b-4038-a2a5-d708f3db7a67","title":"Stope streaming button","points":["Laptop stop streaming button sucks it should be same as android app"],"shots":1,"at":1797876461038,"device":"Mac Mac16,8","android":"macOS 27.2.1 (Apple silicon)","version":"0.2.27-beta.1","video":0,"name":"Dilnawaz’s MacBook Pro"}
+{
+  "id": "e6d07cb6-ff7b-4038-a2a5-d708f3db7a67",
+  "title": "Stope streaming button",
+  "points": [
+    "Laptop stop streaming button sucks it should be same as android app"
+  ],
+  "shots": 1,
+  "at": 1797876461038,
+  "device": "Mac Mac16,8",
+  "android": "macOS 27.2.1 (Apple silicon)",
+  "version": "0.2.27-beta.1",
+  "video": 0,
+  "name": "Dilnawaz\u2019s MacBook Pro",
+  "status": "fixed",
+  "fixedIn": "0.2.27-beta.2",
+  "commits": [
+    "abb27d2"
+  ],
+  "fixNote": "The laptop's stream strip matches the phone: Stream / stopped / offline with Stop sharing / Share again."
+}

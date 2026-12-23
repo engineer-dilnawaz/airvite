@@ -1,1 +1,19 @@
-{"id":"cfaa7d2c-c27d-48b5-9471-683de783051d","title":"android app","points":["overall app haptic feedbacks add"],"shots":1,"at":1797913321804,"device":"samsung SM-S731B","android":"17","version":"0.2.27-beta.1","test":true}
+{
+  "id": "cfaa7d2c-c27d-48b5-9471-683de783051d",
+  "title": "android app",
+  "points": [
+    "overall app haptic feedbacks add"
+  ],
+  "shots": 1,
+  "at": 1797913321804,
+  "device": "samsung SM-S731B",
+  "android": "17",
+  "version": "0.2.27-beta.1",
+  "test": true,
+  "status": "fixed",
+  "fixedIn": "0.2.27-beta.2",
+  "commits": [
+    "2c6116d"
+  ],
+  "fixNote": "System haptics across the Android app."
+}

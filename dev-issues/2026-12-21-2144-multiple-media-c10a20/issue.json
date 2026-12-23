@@ -1,1 +1,20 @@
-{"id":"c10a2059-a8c5-4aa9-bb22-24c4a8d1fb75","title":"Multiple media","points":["Multiple media copy and stream switch ain't showing"],"shots":1,"at":1797871442442,"device":"samsung SM-S731B","android":"17","version":"0.2.27-beta.1","test":true}
+{
+  "id": "c10a2059-a8c5-4aa9-bb22-24c4a8d1fb75",
+  "title": "Multiple media",
+  "points": [
+    "Multiple media copy and stream switch ain't showing"
+  ],
+  "shots": 1,
+  "at": 1797871442442,
+  "device": "samsung SM-S731B",
+  "android": "17",
+  "version": "0.2.27-beta.1",
+  "test": true,
+  "status": "fixed",
+  "fixedIn": "next release",
+  "commits": [
+    "4e2eca6",
+    "2d88133"
+  ],
+  "fixNote": "One Copy/Stream switch for everything picked, on the laptop too, wherever streaming is possible."
+}

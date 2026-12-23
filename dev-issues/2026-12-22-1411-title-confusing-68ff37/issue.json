@@ -1,1 +1,20 @@
-{"id":"68ff3744-ca1a-4198-99e7-ceb76b847709","title":"Title confusing","points":["we have on air vite and other devices on airvite this should be clear like on airvite I believe these are guest devices which got connected using my laptop qr code scan so we might need to rephrase to clear both groups"],"shots":1,"at":1797930696355,"device":"Mac Mac16,8","android":"macOS 27.2.1 (Apple silicon)","version":"0.2.27-beta.1","video":0,"name":"Dilnawaz’s MacBook Pro"}
+{
+  "id": "68ff3744-ca1a-4198-99e7-ceb76b847709",
+  "title": "Title confusing",
+  "points": [
+    "we have on air vite and other devices on airvite this should be clear like on airvite I believe these are guest devices which got connected using my laptop qr code scan so we might need to rephrase to clear both groups"
+  ],
+  "shots": 1,
+  "at": 1797930696355,
+  "device": "Mac Mac16,8",
+  "android": "macOS 27.2.1 (Apple silicon)",
+  "version": "0.2.27-beta.1",
+  "video": 0,
+  "name": "Dilnawaz\u2019s MacBook Pro",
+  "status": "fixed",
+  "fixedIn": "0.2.27-beta.2",
+  "commits": [
+    "9c77fa8"
+  ],
+  "fixNote": "Renamed: \"Guests on this laptop\" and \"Running their own AirVite\"."
+}

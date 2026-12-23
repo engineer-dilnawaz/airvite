@@ -1,1 +1,19 @@
-{"id":"3dc87d66-12b5-4990-8054-97244fa42b24","title":"if I have replied and composer shows it","points":["the composer should remove it if I delete a bubble for me"],"shots":1,"at":1797913496384,"device":"samsung SM-S731B","android":"17","version":"0.2.27-beta.1","test":true}
+{
+  "id": "3dc87d66-12b5-4990-8054-97244fa42b24",
+  "title": "if I have replied and composer shows it",
+  "points": [
+    "the composer should remove it if I delete a bubble for me"
+  ],
+  "shots": 1,
+  "at": 1797913496384,
+  "device": "samsung SM-S731B",
+  "android": "17",
+  "version": "0.2.27-beta.1",
+  "test": true,
+  "status": "fixed",
+  "fixedIn": "0.2.27-beta.2",
+  "commits": [
+    "6c42862"
+  ],
+  "fixNote": "Deleting the message you're replying to takes its quote out of the composer, on both apps."
+}

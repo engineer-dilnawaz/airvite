@@ -1,1 +1,20 @@
-{"id":"3171f8a1-0864-47ce-9830-5da084e571ff","title":"The UI differs","points":["Laptop has different and Android has different i like the android version but in android dont show the time in video in thumbnails here hide that and only show play icon and do the similar ui in laptops too"],"shots":1,"at":1797922793558,"device":"samsung SM-S731B","android":"17","version":"0.2.27-beta.1","test":true}
+{
+  "id": "3171f8a1-0864-47ce-9830-5da084e571ff",
+  "title": "The UI differs",
+  "points": [
+    "Laptop has different and Android has different i like the android version but in android dont show the time in video in thumbnails here hide that and only show play icon and do the similar ui in laptops too"
+  ],
+  "shots": 1,
+  "at": 1797922793558,
+  "device": "samsung SM-S731B",
+  "android": "17",
+  "version": "0.2.27-beta.1",
+  "test": true,
+  "status": "fixed",
+  "fixedIn": "0.2.27-beta.2",
+  "commits": [
+    "69e9a28",
+    "e481c21"
+  ],
+  "fixNote": "Video thumbnails show only the play mark, no length, on both apps."
+}

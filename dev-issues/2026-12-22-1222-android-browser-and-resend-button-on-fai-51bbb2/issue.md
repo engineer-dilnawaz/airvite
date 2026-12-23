@@ -1,6 +1,6 @@
 # android browser and resend button on failure
 
-**Status:** to discuss  
+**Status:** fixed (0.2.27-beta.2)  
 22 Dec 2026, 12:22 PM · AirVite Test 0.2.27-beta.1 · samsung SM-S731B · Android 17
 
 - for some reason if the media gets failed to send then there should be a resend button bubble left side where we show download button

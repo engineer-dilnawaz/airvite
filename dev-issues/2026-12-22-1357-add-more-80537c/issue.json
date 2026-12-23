@@ -1,1 +1,19 @@
-{"id":"80537cf8-adc0-4c84-ae59-f7c3dbb95250","title":"Add more","points":["it should have the ability to add more from gallery and files and camera not just gallery only"],"shots":1,"at":1797929869387,"device":"samsung SM-S731B","android":"17","version":"0.2.27-beta.1","test":true}
+{
+  "id": "80537cf8-adc0-4c84-ae59-f7c3dbb95250",
+  "title": "Add more",
+  "points": [
+    "it should have the ability to add more from gallery and files and camera not just gallery only"
+  ],
+  "shots": 1,
+  "at": 1797929869387,
+  "device": "samsung SM-S731B",
+  "android": "17",
+  "version": "0.2.27-beta.1",
+  "test": true,
+  "status": "fixed",
+  "fixedIn": "0.2.27-beta.2",
+  "commits": [
+    "9df09f9"
+  ],
+  "fixNote": "Add more offers Photos & videos, Camera and Files."
+}

@@ -1,1 +1,20 @@
-{"id":"ebc4bdbd-e3d7-475c-b42d-1506b934a3db","title":"Laptop wifi title","points":["the title is not clickable even after premission granted and on click add click effect and it should run function to perform its job"],"shots":1,"at":1797930796678,"device":"Mac Mac16,8","android":"macOS 27.2.1 (Apple silicon)","version":"0.2.27-beta.1","video":0,"name":"Dilnawaz’s MacBook Pro"}
+{
+  "id": "ebc4bdbd-e3d7-475c-b42d-1506b934a3db",
+  "title": "Laptop wifi title",
+  "points": [
+    "the title is not clickable even after premission granted and on click add click effect and it should run function to perform its job"
+  ],
+  "shots": 1,
+  "at": 1797930796678,
+  "device": "Mac Mac16,8",
+  "android": "macOS 27.2.1 (Apple silicon)",
+  "version": "0.2.27-beta.1",
+  "video": 0,
+  "name": "Dilnawaz\u2019s MacBook Pro",
+  "status": "fixed",
+  "fixedIn": "0.2.27-beta.2",
+  "commits": [
+    "2b710e5"
+  ],
+  "fixNote": "The Wi-Fi title is pressable: it asks for Location, opens settings, or reads the name again."
+}

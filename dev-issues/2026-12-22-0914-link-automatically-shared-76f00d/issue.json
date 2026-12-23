@@ -1,1 +1,20 @@
-{"id":"76f00db2-27ef-4e10-8d22-284d4efdeb4b","title":"link automatically shared","points":["clipboard dont consider it link but which is a valid link \"https://www.google.com/search?q=color+hex&oq=color&gs_lcrp=EgZjaHJvbWUqBggBECMYJzIGCAAQRRg5MgYIARAjGCcyBggCECMYJzINCAMQABiRAhiABBiKBTIQCAQQABiRAhixAxiABBiKBTIQCAUQABiRAhixAxiABBiKBTISCAYQABhDGIMBGLEDGIAEGIoFMg8IBxAAGEMYsQMYgAQYigUyCggIEAAYsQMYgAQyDQgJEAAYgwEYsQMYgAQyCggKEAAYsQMYgAQyCggLEAAYsQMYgAQyBwgMEAAYgAQyDQgNEAAYgwEYsQMYgAQyDQgOEAAYgwEYsQMYgATSAQgyNjMwajBqOagCDrACAfEFhcPPA_odvBQ&client=ms-android-samsung-a1-terr1-rvo0cqb&sourceid=chrome-mobile&source=chrome.ob&ie=UTF-8\"","it should consider all kind of links even complex ones too"],"shots":1,"at":1797912844169,"device":"samsung SM-S731B","android":"17","version":"0.2.27-beta.1","test":true}
+{
+  "id": "76f00db2-27ef-4e10-8d22-284d4efdeb4b",
+  "title": "link automatically shared",
+  "points": [
+    "clipboard dont consider it link but which is a valid link \"https://www.google.com/search?q=color+hex&oq=color&gs_lcrp=EgZjaHJvbWUqBggBECMYJzIGCAAQRRg5MgYIARAjGCcyBggCECMYJzINCAMQABiRAhiABBiKBTIQCAQQABiRAhixAxiABBiKBTIQCAUQABiRAhixAxiABBiKBTISCAYQABhDGIMBGLEDGIAEGIoFMg8IBxAAGEMYsQMYgAQYigUyCggIEAAYsQMYgAQyDQgJEAAYgwEYsQMYgAQyCggKEAAYsQMYgAQyCggLEAAYsQMYgAQyBwgMEAAYgAQyDQgNEAAYgwEYsQMYgAQyDQgOEAAYgwEYsQMYgATSAQgyNjMwajBqOagCDrACAfEFhcPPA_odvBQ&client=ms-android-samsung-a1-terr1-rvo0cqb&sourceid=chrome-mobile&source=chrome.ob&ie=UTF-8\"",
+    "it should consider all kind of links even complex ones too"
+  ],
+  "shots": 1,
+  "at": 1797912844169,
+  "device": "samsung SM-S731B",
+  "android": "17",
+  "version": "0.2.27-beta.1",
+  "test": true,
+  "status": "fixed",
+  "fixedIn": "0.2.27-beta.2",
+  "commits": [
+    "a2d34a0"
+  ],
+  "fixNote": "Long links like that search link are kept as links, no longer taken for a recovery key."
+}

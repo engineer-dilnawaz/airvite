@@ -1,1 +1,20 @@
-{"id":"a7155921-353b-4512-935e-9287d4d000fd","title":"in this edited highlights","points":["make sure the highlight gets disappeared after 1s or 2s as it stay highlighted which is awkward"],"shots":1,"at":1797922924073,"device":"samsung SM-S731B","android":"17","version":"0.2.27-beta.1","test":true}
+{
+  "id": "a7155921-353b-4512-935e-9287d4d000fd",
+  "title": "in this edited highlights",
+  "points": [
+    "make sure the highlight gets disappeared after 1s or 2s as it stay highlighted which is awkward"
+  ],
+  "shots": 1,
+  "at": 1797922924073,
+  "device": "samsung SM-S731B",
+  "android": "17",
+  "version": "0.2.27-beta.1",
+  "test": true,
+  "status": "fixed",
+  "fixedIn": "0.2.27-beta.2",
+  "commits": [
+    "c947930",
+    "b31d828"
+  ],
+  "fixNote": "The edited highlight fades away after a moment."
+}

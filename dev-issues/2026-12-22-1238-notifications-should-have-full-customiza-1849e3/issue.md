@@ -1,6 +1,6 @@
 # Notifications should have full customization
 
-**Status:** to discuss  
+**Status:** fixed (0.2.27-beta.2)  
 Dec 22, 2026, 12:38 PM · AirVite 0.2.27-beta.1 · Dilnawaz’s MacBook Pro · Mac Mac16,8 · macOS 27.2.1 (Apple silicon)
 
 - like someone added me in group

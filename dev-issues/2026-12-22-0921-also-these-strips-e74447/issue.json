@@ -1,1 +1,21 @@
-{"id":"e74447b2-bcb5-4e32-8a9b-076d4dab2886","title":"also these strips","points":["for copy strips these should have a swipe down to close and also in chat vertical dots and option to show again if there is any"],"shots":1,"at":1797913277418,"device":"samsung SM-S731B","android":"17","version":"0.2.27-beta.1","test":true}
+{
+  "id": "e74447b2-bcb5-4e32-8a9b-076d4dab2886",
+  "title": "also these strips",
+  "points": [
+    "for copy strips these should have a swipe down to close and also in chat vertical dots and option to show again if there is any"
+  ],
+  "shots": 1,
+  "at": 1797913277418,
+  "device": "samsung SM-S731B",
+  "android": "17",
+  "version": "0.2.27-beta.1",
+  "test": true,
+  "status": "fixed",
+  "fixedIn": "0.2.27-beta.2",
+  "commits": [
+    "6409c86",
+    "31d3876",
+    "53eebc9"
+  ],
+  "fixNote": "Swipe the strip down to put it away; Show copied in the chat's \u22ee brings it back."
+}

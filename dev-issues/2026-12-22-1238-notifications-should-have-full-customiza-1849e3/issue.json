@@ -1,1 +1,24 @@
-{"id":"1849e327-99b9-41b1-8b4f-8ca74d6ea6ab","title":"Notifications should have full customization","points":["like someone added me in group","all kind of special events notification switch but not tons of which would confuse user","needed in both apps laptop android"],"shots":1,"at":1797925106177,"device":"Mac Mac16,8","android":"macOS 27.2.1 (Apple silicon)","version":"0.2.27-beta.1","video":0,"name":"Dilnawaz’s MacBook Pro"}
+{
+  "id": "1849e327-99b9-41b1-8b4f-8ca74d6ea6ab",
+  "title": "Notifications should have full customization",
+  "points": [
+    "like someone added me in group",
+    "all kind of special events notification switch but not tons of which would confuse user",
+    "needed in both apps laptop android"
+  ],
+  "shots": 1,
+  "at": 1797925106177,
+  "device": "Mac Mac16,8",
+  "android": "macOS 27.2.1 (Apple silicon)",
+  "version": "0.2.27-beta.1",
+  "video": 0,
+  "name": "Dilnawaz\u2019s MacBook Pro",
+  "status": "fixed",
+  "fixedIn": "0.2.27-beta.2",
+  "commits": [
+    "36015f2",
+    "9b4387f",
+    "d36c0c9"
+  ],
+  "fixNote": "Notify me about: six switches (groups and the other special events) on both apps."
+}

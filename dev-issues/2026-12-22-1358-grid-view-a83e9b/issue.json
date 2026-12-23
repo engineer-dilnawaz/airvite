@@ -1,1 +1,19 @@
-{"id":"a83e9bbd-fcd1-4da7-83f5-3f329e0d867a","title":"Grid view","points":["attachments files grid video is missing fix that"],"shots":1,"at":1797929928311,"device":"samsung SM-S731B","android":"17","version":"0.2.27-beta.1","test":true}
+{
+  "id": "a83e9bbd-fcd1-4da7-83f5-3f329e0d867a",
+  "title": "Grid view",
+  "points": [
+    "attachments files grid video is missing fix that"
+  ],
+  "shots": 1,
+  "at": 1797929928311,
+  "device": "samsung SM-S731B",
+  "android": "17",
+  "version": "0.2.27-beta.1",
+  "test": true,
+  "status": "fixed",
+  "fixedIn": "0.2.27-beta.2",
+  "commits": [
+    "80ef56b"
+  ],
+  "fixNote": "Videos show in the attachments grid with their first frame and a play mark."
+}

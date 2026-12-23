@@ -1,1 +1,20 @@
-{"id":"84d0f4bf-6d49-4659-8f9f-abb919035c43","title":"while disconnected I cannot send the msgs","points":["the msg sending should be allowed and queued if router specific is selected that should be queued for and if all WiFi is selected then show a share without clearing composer like asking user to select a router to queue msg and once user is selected with that router then the msg would be shared automatically"],"shots":1,"at":1797929718036,"device":"samsung SM-S731B","android":"17","version":"0.2.27-beta.1","test":true}
+{
+  "id": "84d0f4bf-6d49-4659-8f9f-abb919035c43",
+  "title": "while disconnected I cannot send the msgs",
+  "points": [
+    "the msg sending should be allowed and queued if router specific is selected that should be queued for and if all WiFi is selected then show a share without clearing composer like asking user to select a router to queue msg and once user is selected with that router then the msg would be shared automatically"
+  ],
+  "shots": 1,
+  "at": 1797929718036,
+  "device": "samsung SM-S731B",
+  "android": "17",
+  "version": "0.2.27-beta.1",
+  "test": true,
+  "status": "fixed",
+  "fixedIn": "0.2.27-beta.2",
+  "commits": [
+    "0cc3600",
+    "11a93ff"
+  ],
+  "fixNote": "Lounge messages queue for the picked Wi-Fi; with All Wi-Fis it asks which one and keeps the words in the box."
+}

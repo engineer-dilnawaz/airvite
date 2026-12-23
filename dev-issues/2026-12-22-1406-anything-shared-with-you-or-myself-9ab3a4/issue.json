@@ -1,1 +1,20 @@
-{"id":"9ab3a410-59a4-492a-92b2-5f010db333fd","title":"anything shared with You or myself","points":["it make no sense to show here stream it would always be copied"],"shots":1,"at":1797930366252,"device":"Mac Mac16,8","android":"macOS 27.2.1 (Apple silicon)","version":"0.2.27-beta.1","video":0,"name":"Dilnawaz’s MacBook Pro"}
+{
+  "id": "9ab3a410-59a4-492a-92b2-5f010db333fd",
+  "title": "anything shared with You or myself",
+  "points": [
+    "it make no sense to show here stream it would always be copied"
+  ],
+  "shots": 1,
+  "at": 1797930366252,
+  "device": "Mac Mac16,8",
+  "android": "macOS 27.2.1 (Apple silicon)",
+  "version": "0.2.27-beta.1",
+  "video": 0,
+  "name": "Dilnawaz\u2019s MacBook Pro",
+  "status": "fixed",
+  "fixedIn": "0.2.27-beta.2",
+  "commits": [
+    "766a50a"
+  ],
+  "fixNote": "The chat with yourself no longer offers Stream: it always keeps a copy."
+}

@@ -1,1 +1,21 @@
-{"id":"b067e242-bb1f-4435-a65f-8e46704788dd","title":"A quick way to share something with AirVite Devices","points":["from laptop when I select multiple files or single and right click can we add an item in context menu to share in our app same goes in android if possibe"],"shots":0,"at":1797928738437,"device":"Mac Mac16,8","android":"macOS 27.2.1 (Apple silicon)","version":"0.2.27-beta.1","video":0,"name":"Dilnawaz’s MacBook Pro"}
+{
+  "id": "b067e242-bb1f-4435-a65f-8e46704788dd",
+  "title": "A quick way to share something with AirVite Devices",
+  "points": [
+    "from laptop when I select multiple files or single and right click can we add an item in context menu to share in our app same goes in android if possibe"
+  ],
+  "shots": 0,
+  "at": 1797928738437,
+  "device": "Mac Mac16,8",
+  "android": "macOS 27.2.1 (Apple silicon)",
+  "version": "0.2.27-beta.1",
+  "video": 0,
+  "name": "Dilnawaz\u2019s MacBook Pro",
+  "status": "fixed",
+  "fixedIn": "0.2.27-beta.2",
+  "commits": [
+    "665f33a",
+    "4f0c6ac"
+  ],
+  "fixNote": "Finder Open With / Windows Send to \u2192 AirVite opens a Send to screen; Android's share sheet lists groups and the Lounge."
+}

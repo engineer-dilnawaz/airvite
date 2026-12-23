@@ -1,6 +1,6 @@
 # text you copied
 
-**Status:** to discuss  
+**Status:** fixed (0.2.27-beta.2)  
 22 Dec 2026, 9:19 AM · AirVite Test 0.2.27-beta.1 · samsung SM-S731B · Android 17
 
 - in strip sub title user should be able to see the copied content and in main title merge time with it and for image the icon container should be replaced with image same size as container is but on click of that container should show the image full screen

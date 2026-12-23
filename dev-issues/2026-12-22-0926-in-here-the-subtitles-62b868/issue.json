@@ -1,1 +1,19 @@
-{"id":"62b86819-509a-4a44-89bd-0c811df3585f","title":"in here the subtitles","points":["getting elipsis it should auto scroll like marquee when ellipsis"],"shots":1,"at":1797913606501,"device":"samsung SM-S731B","android":"17","version":"0.2.27-beta.1","test":true}
+{
+  "id": "62b86819-509a-4a44-89bd-0c811df3585f",
+  "title": "in here the subtitles",
+  "points": [
+    "getting elipsis it should auto scroll like marquee when ellipsis"
+  ],
+  "shots": 1,
+  "at": 1797913606501,
+  "device": "samsung SM-S731B",
+  "android": "17",
+  "version": "0.2.27-beta.1",
+  "test": true,
+  "status": "fixed",
+  "fixedIn": "0.2.27-beta.2",
+  "commits": [
+    "7c49b7a"
+  ],
+  "fixNote": "A header subtitle too long to fit scrolls like a marquee, as on the phone."
+}
