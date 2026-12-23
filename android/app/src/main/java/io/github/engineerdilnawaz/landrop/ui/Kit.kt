@@ -136,7 +136,9 @@ fun ToastHost(toaster: Toaster, modifier: Modifier = Modifier) {
     LaunchedEffect(toast) {
         // Something went wrong: felt as well as seen.
         if (toast?.alert == true) haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.Reject)
-        if (toast == null || toast.alert) return@LaunchedEffect
+        // Errors go by themselves too, as on the laptop (the mic's "Tap the mic once…" after a pull, about 2 s); only
+        // an error with something to do stays until it's done or closed.
+        if (toast == null || (toast.alert && toast.action != null)) return@LaunchedEffect
         delay((1000L + toast.text.length * 45L).coerceIn(1600L, 6000L))
         toaster.dismiss()
     }
