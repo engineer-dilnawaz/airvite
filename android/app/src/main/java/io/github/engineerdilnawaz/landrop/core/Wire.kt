@@ -8,7 +8,11 @@ import kotlinx.serialization.json.Json
  * What LANDrops say to each other, as packages/protocol defines it (PairStartSchema, PeerEventSchema, …). Optional
  * fields are left out rather than sent as null, as the laptops expect.
  */
-const val PROTOCOL_VERSION = 11
+const val PROTOCOL_VERSION = 12
+
+/** At most this many pieces of news go in one batch, and at most this much of their JSON (the protocol package's). */
+const val MAX_PEER_BATCH = 100
+const val MAX_PEER_BATCH_BYTES = 512 * 1024
 const val API = "/api/v1"
 const val PASSKEY_ROUNDS = 20
 const val PEER_CONTENT_TYPE = "application/landrop-peer+json"
@@ -223,4 +227,9 @@ const val MAX_CLIP_PICTURE_BYTES = 10L * 1024 * 1024
     @Serializable @SerialName("group:leave") data class GroupLeave(val groupId: String, val at: Long) : PeerEvent
     /** The sender is typing in a group, or stopped. Sent as it happens, never queued; no draft, which isn't for everyone. */
     @Serializable @SerialName("group:typing") data class GroupTyping(val chatId: String, val typing: Boolean) : PeerEvent
+    /** A chat's own news, heard the same alone or together: it may go in a batch. A group's goes alone, as its refusal means something. */
+    val batched: Boolean get() = this is Message || this is Delete || this is Edit || this is Read || this is Copied ||
+        this is StreamKept || this is StreamStopped || this is StreamShared
+    /** Several pieces of news in order, sealed and signed once; each is read alone, so one that can't be is skipped. */
+    @Serializable @SerialName("batch") data class Batch(val events: List<kotlinx.serialization.json.JsonElement>) : PeerEvent
 }

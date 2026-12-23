@@ -5,7 +5,7 @@ import { isAbsolute, join } from "node:path";
 import { Readable, Transform, pipeline as linkStreams } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
-import { DELETE_FOR_EVERYONE_MS, MAX_ATTACHMENT_BYTES, MAX_GROUP_MEMBERS, MAX_GROUP_NAME_LENGTH, MAX_STREAM_BYTES, MAX_THUMB_LENGTH, TRASH_KEEP_MS, type TrashedMessage, isMedia, isPairChat, isPhoneGroupChat, MINE_CHAT_ID, pairChatId, PeerEventSchema, phoneGroupChatId, type SharedClip, routes, SealedPeerEventSchema, WhereAnswerSchema, WhereAskSchema, type Attachment, type ChatRead, type Group, type HistoryMessage, type Message, type MessageInfo, type PeerEvent, type ServerEvent } from "@landrop/protocol";
+import { BATCHED_PEER_EVENTS, DELETE_FOR_EVERYONE_MS, MAX_ATTACHMENT_BYTES, MAX_GROUP_MEMBERS, MAX_GROUP_NAME_LENGTH, MAX_PEER_BATCH, MAX_PEER_BATCH_BYTES, MAX_STREAM_BYTES, MAX_THUMB_LENGTH, TRASH_KEEP_MS, type TrashedMessage, isMedia, isPairChat, isPhoneGroupChat, MINE_CHAT_ID, pairChatId, PeerEventSchema, phoneGroupChatId, SinglePeerEventSchema, type SharedClip, routes, SealedPeerEventSchema, WhereAnswerSchema, WhereAskSchema, type Attachment, type ChatRead, type Group, type HistoryMessage, type Message, type MessageInfo, type PeerEvent, type ServerEvent } from "@landrop/protocol";
 import { HttpError } from "./chat.js";
 import type { ContactsStore, PairedDevice } from "./contacts.js";
 import { leaveGroup, mergeGroup, newGroupId, toWire, type PhoneGroup } from "./phone-groups.js";
@@ -444,12 +444,16 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
         // A closed app stops between messages; the new one carries on from the outbox.
         if (closed) return;
         const device = contacts.byId(id);
-        const next = contacts.next(id);
+        const waiting = contacts.waiting(id, MAX_PEER_BATCH);
+        const next = waiting[0];
         // Once unpaired, only the news of it still goes.
         if (!device || !next || (device.unpaired && next.event.type !== "unpair")) return;
         const url = ctx.urlOf(id);
         if (!url) return ctx.onUnreachable(id, "no address known");
-        const body = sealedBody(device, next.event);
+        // A chat's news goes together, as much of what's waiting in a row as fits a batch: an album of hundreds, or
+        // a stop for all of it, is a few requests, not one each.
+        const going = batchOf(waiting);
+        const body = sealedBody(device, going.length > 1 ? { type: "batch", events: going.map((w) => w.event) } : next.event);
         const send = () => {
           const sentAt = now();
           const headers = signFor(device, "POST", routes.peerEvents, body);
@@ -477,7 +481,7 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
         // Refused for what it says (not who sent it): dropping it lets the rest through rather than blocking forever.
         // Another laptop at that address answers 421 instead, so it waits for the right one.
         if (received) {
-          contacts.done(next.seq);
+          for (const w of going) contacts.done(w.seq);
           // An older AirVite refuses a group's news: noted, so the group picker can say it can't join.
           if (["group", "group:message", "group:read", "group:leave"].includes(next.event.type)) contacts.setCanDoGroups(id, res.status !== 400);
         } else return ctx.onUnreachable(id, res.status === 421 ? "another AirVite answers there" : `answered ${res.status}`);
@@ -496,6 +500,16 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
       sending.delete(id);
     }
   }
+  /** The first of what's waiting, and the batchable news after it while it fits one batch. */
+  const batchOf = <W extends { event: PeerEvent; length: number }>(waiting: W[]) => {
+    const batched = (event: PeerEvent) => (BATCHED_PEER_EVENTS as readonly string[]).includes(event.type);
+    let bytes = waiting[0]!.length;
+    let n = 1;
+    if (batched(waiting[0]!.event)) {
+      while (n < waiting.length && batched(waiting[n]!.event) && bytes + waiting[n]!.length <= MAX_PEER_BATCH_BYTES) bytes += waiting[n++]!.length;
+    }
+    return waiting.slice(0, n);
+  };
   const tell = (id: string, event: PeerEvent) => {
     contacts.enqueue(id, event);
     void flush(id);
@@ -711,211 +725,219 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
     }
     const result = PeerEventSchema.safeParse(parsed);
     if (!result.success) throw new HttpError(400, "Unknown news");
-    const event = result.data;
     const chatId = pairChatId(device.id);
-    switch (event.type) {
-      case "message": {
-        const m = event.message;
-        const message = received(device, m, chatId);
-        if (!message.text && !message.attachment) break;
-        if (m.vouch) contacts.keepVouch(m.id, m.vouch, moved(m.createdAt, message));
-        if (contacts.addMessage(message, ctx.networkId)) {
-          ctx.tellWindow((w) => ({ type: "message:created", message: shown(message, w.device) }));
-          ctx.onMessage(message);
-          void fetchFile(device, message);
+    const events = result.data.type === "batch" ? result.data.events.map((e) => SinglePeerEventSchema.safeParse(e).data) : [result.data];
+    // A batch is heard piece by piece, in order; one that can't be read, or is refused, is skipped, not the rest.
+    for (const event of events) {
+      if (!event) continue;
+      try {
+        switch (event.type) {
+          case "message": {
+            const m = event.message;
+            const message = received(device, m, chatId);
+            if (!message.text && !message.attachment) break;
+            if (m.vouch) contacts.keepVouch(m.id, m.vouch, moved(m.createdAt, message));
+            if (contacts.addMessage(message, ctx.networkId)) {
+              ctx.tellWindow((w) => ({ type: "message:created", message: shown(message, w.device) }));
+              ctx.onMessage(message);
+              void fetchFile(device, message);
+            }
+            break;
+          }
+          case "delete": {
+            // Its own message in your chat, or in a group made on phones you share.
+            // One deleted here for me is deleted for both all the same: it can't be put back.
+            const message = contacts.message(event.messageId) ?? contacts.trashedMessage(event.messageId);
+            if ((message?.chatId === chatId || (message && isPhoneGroupChat(message.chatId))) && message.senderId === device.id) {
+              contacts.deleteMessage(message.id);
+              await rm(filePath(message.id), { force: true });
+              ctx.tellWindow(() => ({ type: "message:deleted", messageId: message.id, chatId: message.chatId }));
+            }
+            break;
+          }
+          case "copied": {
+            // Only one of this laptop's own messages in the chat with them counts.
+            const message = contacts.message(event.messageId);
+            if (message?.chatId === chatId && message.senderId === "self") {
+              contacts.addCopy(message.id, device.id, Date.now());
+              ctx.tellWindow(() => ({ type: "message:copied", chatId, messageId: message.id }));
+            }
+            break;
+          }
+          case "read": {
+            contacts.markRead(chatId, device.id, event.upTo);
+            ctx.tellWindow(() => ({ type: "chat:read", read: { chatId, deviceId: device.id, upTo: event.upTo } }));
+            break;
+          }
+          case "typing": {
+            const { typing, draft, attachments } = event;
+            ctx.tellWindow((w) => ({
+              type: "typing",
+              chatId,
+              deviceId: device.id,
+              typing,
+              ...(draft !== undefined && w.liveTyping && { draft }),
+              ...(attachments && w.liveTyping && { attachments }),
+            }));
+            break;
+          }
+          case "clip:share": {
+            const clip = { ...event.clip, deviceId: device.id };
+            if (contacts.addClip(clip)) ctx.tellWindow(() => ({ type: "clip:shared", clip: { ...clip, copies: [] } }));
+            break;
+          }
+          case "clip:picture": {
+            const clip = { ...event.clip, text: "", deviceId: device.id };
+            if (!contacts.addPendingClip(clip)) break;
+            void fetchPicture(device, clip);
+            break;
+          }
+          case "clip:unshare": {
+            contacts.removePendingClip(event.id, device.id);
+            if (contacts.removeClip(event.id, device.id)) ctx.tellWindow(() => ({ type: "clip:unshared", id: event.id }));
+            break;
+          }
+          case "clip:copied": {
+            // Not kept with the clip: who copied it shows while the window is open, and Notifications keeps a note.
+            ctx.tellWindow(() => ({ type: "clip:copied", id: event.id, copy: { deviceId: device.id, at: event.at } }));
+            ctx.onClipCopied(event.id, device);
+            break;
+          }
+          case "edit": {
+            // Only its sender changes what a message says, and only while it still says something.
+            const message = contacts.message(event.messageId);
+            if (!message || (message.chatId !== chatId && !isPhoneGroupChat(message.chatId))) break;
+            if (message.senderId !== device.id || message.deleted || message.text === undefined || message.attachment) break;
+            // Their word that the new words are theirs, so a history given back still proves it.
+            contacts.replaceVouch(message.id, event.vouch);
+            updated({ ...message, text: event.text, editedAt: now() });
+            break;
+          }
+          case "unpair": {
+            contacts.unpair(device.id);
+            ctx.onUnpaired(device.id, true);
+            break;
+          }
+          case "history:request": {
+            asks.set(device.id, { requestId: event.requestId, wantFiles: event.wantFiles });
+            contacts.logHistory(event.requestId, { deviceId: device.id, role: "gave", wantFiles: event.wantFiles, askedAt: Date.now() });
+            ctx.onHistoryNews("history-request", device, event.requestId);
+            const messages = givable(device, event.wantFiles);
+            const bytes = messages.reduce((sum, m) => sum + (m.attachment?.size ?? 0), 0);
+            ctx.tellWindow(() => ({ type: "history:asked", requestId: event.requestId, deviceId: device.id, total: messages.length, bytes }));
+            break;
+          }
+          case "history:answer": {
+            const asked = contacts.historyAsked(device.id);
+            if (asked?.requestId !== event.requestId) break;
+            const now = Date.now();
+            if (!event.allowed || !event.total) {
+              contacts.setHistoryAsked(device.id, undefined);
+              contacts.logHistory(event.requestId, { answeredAt: now, allowed: event.allowed, total: event.total ?? 0, files: 0, doneAt: now, restored: 0, restoredFiles: 0 });
+              ctx.onHistoryNews(event.allowed ? "history-restored" : "history-declined", device, event.requestId);
+              progress(device, 0, 0, event.allowed ? undefined : true);
+              break;
+            }
+            contacts.logHistory(event.requestId, { answeredAt: now, allowed: true, total: event.total, ...(event.files !== undefined && { files: event.files }), restored: 0, restoredFiles: 0 });
+            ctx.onHistoryNews("history-allowed", device, event.requestId);
+            contacts.setHistoryAsked(device.id, { ...asked, total: event.total });
+            progress(device, asked.got, event.total);
+            break;
+          }
+          case "history:batch": {
+            const asked = contacts.historyAsked(device.id);
+            if (asked?.requestId !== event.requestId) break;
+            const added = merge(device, event.messages, asked.wantFiles);
+            const log = contacts.historyLog(event.requestId);
+            contacts.logHistory(event.requestId, {
+              restored: (log?.restored ?? 0) + added.restored,
+              restoredFiles: (log?.restoredFiles ?? 0) + added.restoredFiles,
+              ...(event.done && { doneAt: Date.now() }),
+            });
+            if (event.done) ctx.onHistoryNews("history-restored", device, event.requestId);
+            const got = asked.got + event.messages.length;
+            const total = Math.max(asked.total ?? got, got);
+            contacts.setHistoryAsked(device.id, event.done ? undefined : { ...asked, got });
+            progress(device, got, total);
+            break;
+          }
+          case "relay":
+          case "relay:read":
+            await ctx.onRelay?.(device, event);
+            break;
+          // A group made on phones, or changed by one of its members; or this laptop was put in one.
+          case "group": {
+            contacts.setCanDoGroups(device.id, true);
+            const here = contacts.phoneGroup(event.group.id);
+            const merged = mergeGroup(here, event.group, event.added ?? [], device.id, self.id);
+            if (!merged || JSON.stringify(merged) === JSON.stringify(here)) break;
+            contacts.savePhoneGroup(merged);
+            ctx.tellWindow((w) => ({ type: "group:updated", group: shownGroup(merged, w.device) }));
+            // mergeGroup only keeps a group this laptop is in, so not being in it before means it was just added.
+            if (!here?.members.includes(self.id)) ctx.onAddedToGroup?.(merged, device);
+            break;
+          }
+          // Heard only from a member, in a group this laptop is in; anything else is dropped, never filed elsewhere.
+          case "group:message": {
+            contacts.setCanDoGroups(device.id, true);
+            const m = event.message;
+            const group = contacts.phoneGroup(m.chatId);
+            if (!group?.members.includes(self.id) || !group.members.includes(device.id)) break;
+            const message = received(device, m, phoneGroupChatId(group.id));
+            if (!message.text && !message.attachment) break;
+            if (contacts.addMessage(message, ctx.networkId)) {
+              ctx.tellWindow((w) => ({ type: "message:created", message: shown(message, w.device) }));
+              ctx.onMessage(message, group.name);
+              void fetchFile(device, message);
+            }
+            break;
+          }
+          // Shown as it's heard, only from a member, in a group this laptop is in; never with a draft.
+          case "group:typing": {
+            const group = contacts.phoneGroup(event.chatId);
+            if (!group?.members.includes(self.id) || !group.members.includes(device.id)) break;
+            ctx.tellWindow(() => ({ type: "typing", chatId: phoneGroupChatId(group.id), deviceId: device.id, typing: event.typing }));
+            break;
+          }
+          case "group:read": {
+            const group = contacts.phoneGroup(event.chatId);
+            if (!group?.members.includes(device.id)) break;
+            const read = { chatId: phoneGroupChatId(group.id), deviceId: device.id, upTo: event.upTo };
+            contacts.markRead(read.chatId, device.id, event.upTo);
+            ctx.tellWindow(() => ({ type: "chat:read", read }));
+            break;
+          }
+          // Only a device itself leaves; from then on it hears nothing more of the group.
+          case "group:leave": {
+            const group = contacts.phoneGroup(event.groupId);
+            const left = group && leaveGroup(group, device.id, Math.min(event.at, now()));
+            if (!left) break;
+            contacts.savePhoneGroup(left);
+            if (left.members.includes(self.id)) ctx.tellWindow((w) => ({ type: "group:updated", group: shownGroup(left, w.device) }));
+            break;
+          }
+          // Only one of this laptop's own streamed files, in the chat with them: it's theirs now, no longer read from here.
+          case "stream:kept": {
+            const message = contacts.message(event.messageId);
+            const a = message?.attachment;
+            if (message?.chatId === chatId && message.senderId === "self" && a?.streamed && !a.kept) updated({ ...message, attachment: { ...a, kept: true } });
+            break;
+          }
+          // Only its own streamed file, in your chat or a group you share.
+          case "stream:stopped":
+          case "stream:shared": {
+            const message = contacts.message(event.messageId);
+            if (message && (message.chatId === chatId || isPhoneGroupChat(message.chatId)) && message.senderId === device.id) {
+              revoke(message, event.type === "stream:stopped");
+            }
+            break;
+          }
+          default:
+            break;
         }
-        break;
+      } catch (err) {
+        if (result.data.type !== "batch" || !(err instanceof HttpError)) throw err;
       }
-      case "delete": {
-        // Its own message in your chat, or in a group made on phones you share.
-        // One deleted here for me is deleted for both all the same: it can't be put back.
-        const message = contacts.message(event.messageId) ?? contacts.trashedMessage(event.messageId);
-        if ((message?.chatId === chatId || (message && isPhoneGroupChat(message.chatId))) && message.senderId === device.id) {
-          contacts.deleteMessage(message.id);
-          await rm(filePath(message.id), { force: true });
-          ctx.tellWindow(() => ({ type: "message:deleted", messageId: message.id, chatId: message.chatId }));
-        }
-        break;
-      }
-      case "copied": {
-        // Only one of this laptop's own messages in the chat with them counts.
-        const message = contacts.message(event.messageId);
-        if (message?.chatId === chatId && message.senderId === "self") {
-          contacts.addCopy(message.id, device.id, Date.now());
-          ctx.tellWindow(() => ({ type: "message:copied", chatId, messageId: message.id }));
-        }
-        break;
-      }
-      case "read": {
-        contacts.markRead(chatId, device.id, event.upTo);
-        ctx.tellWindow(() => ({ type: "chat:read", read: { chatId, deviceId: device.id, upTo: event.upTo } }));
-        break;
-      }
-      case "typing": {
-        const { typing, draft, attachments } = event;
-        ctx.tellWindow((w) => ({
-          type: "typing",
-          chatId,
-          deviceId: device.id,
-          typing,
-          ...(draft !== undefined && w.liveTyping && { draft }),
-          ...(attachments && w.liveTyping && { attachments }),
-        }));
-        break;
-      }
-      case "clip:share": {
-        const clip = { ...event.clip, deviceId: device.id };
-        if (contacts.addClip(clip)) ctx.tellWindow(() => ({ type: "clip:shared", clip: { ...clip, copies: [] } }));
-        break;
-      }
-      case "clip:picture": {
-        const clip = { ...event.clip, text: "", deviceId: device.id };
-        if (!contacts.addPendingClip(clip)) break;
-        void fetchPicture(device, clip);
-        break;
-      }
-      case "clip:unshare": {
-        contacts.removePendingClip(event.id, device.id);
-        if (contacts.removeClip(event.id, device.id)) ctx.tellWindow(() => ({ type: "clip:unshared", id: event.id }));
-        break;
-      }
-      case "clip:copied": {
-        // Not kept with the clip: who copied it shows while the window is open, and Notifications keeps a note.
-        ctx.tellWindow(() => ({ type: "clip:copied", id: event.id, copy: { deviceId: device.id, at: event.at } }));
-        ctx.onClipCopied(event.id, device);
-        break;
-      }
-      case "edit": {
-        // Only its sender changes what a message says, and only while it still says something.
-        const message = contacts.message(event.messageId);
-        if (!message || (message.chatId !== chatId && !isPhoneGroupChat(message.chatId))) break;
-        if (message.senderId !== device.id || message.deleted || message.text === undefined || message.attachment) break;
-        // Their word that the new words are theirs, so a history given back still proves it.
-        contacts.replaceVouch(message.id, event.vouch);
-        updated({ ...message, text: event.text, editedAt: now() });
-        break;
-      }
-      case "unpair": {
-        contacts.unpair(device.id);
-        ctx.onUnpaired(device.id, true);
-        break;
-      }
-      case "history:request": {
-        asks.set(device.id, { requestId: event.requestId, wantFiles: event.wantFiles });
-        contacts.logHistory(event.requestId, { deviceId: device.id, role: "gave", wantFiles: event.wantFiles, askedAt: Date.now() });
-        ctx.onHistoryNews("history-request", device, event.requestId);
-        const messages = givable(device, event.wantFiles);
-        const bytes = messages.reduce((sum, m) => sum + (m.attachment?.size ?? 0), 0);
-        ctx.tellWindow(() => ({ type: "history:asked", requestId: event.requestId, deviceId: device.id, total: messages.length, bytes }));
-        break;
-      }
-      case "history:answer": {
-        const asked = contacts.historyAsked(device.id);
-        if (asked?.requestId !== event.requestId) break;
-        const now = Date.now();
-        if (!event.allowed || !event.total) {
-          contacts.setHistoryAsked(device.id, undefined);
-          contacts.logHistory(event.requestId, { answeredAt: now, allowed: event.allowed, total: event.total ?? 0, files: 0, doneAt: now, restored: 0, restoredFiles: 0 });
-          ctx.onHistoryNews(event.allowed ? "history-restored" : "history-declined", device, event.requestId);
-          progress(device, 0, 0, event.allowed ? undefined : true);
-          break;
-        }
-        contacts.logHistory(event.requestId, { answeredAt: now, allowed: true, total: event.total, ...(event.files !== undefined && { files: event.files }), restored: 0, restoredFiles: 0 });
-        ctx.onHistoryNews("history-allowed", device, event.requestId);
-        contacts.setHistoryAsked(device.id, { ...asked, total: event.total });
-        progress(device, asked.got, event.total);
-        break;
-      }
-      case "history:batch": {
-        const asked = contacts.historyAsked(device.id);
-        if (asked?.requestId !== event.requestId) break;
-        const added = merge(device, event.messages, asked.wantFiles);
-        const log = contacts.historyLog(event.requestId);
-        contacts.logHistory(event.requestId, {
-          restored: (log?.restored ?? 0) + added.restored,
-          restoredFiles: (log?.restoredFiles ?? 0) + added.restoredFiles,
-          ...(event.done && { doneAt: Date.now() }),
-        });
-        if (event.done) ctx.onHistoryNews("history-restored", device, event.requestId);
-        const got = asked.got + event.messages.length;
-        const total = Math.max(asked.total ?? got, got);
-        contacts.setHistoryAsked(device.id, event.done ? undefined : { ...asked, got });
-        progress(device, got, total);
-        break;
-      }
-      case "relay":
-      case "relay:read":
-        await ctx.onRelay?.(device, event);
-        break;
-      // A group made on phones, or changed by one of its members; or this laptop was put in one.
-      case "group": {
-        contacts.setCanDoGroups(device.id, true);
-        const here = contacts.phoneGroup(event.group.id);
-        const merged = mergeGroup(here, event.group, event.added ?? [], device.id, self.id);
-        if (!merged || JSON.stringify(merged) === JSON.stringify(here)) break;
-        contacts.savePhoneGroup(merged);
-        ctx.tellWindow((w) => ({ type: "group:updated", group: shownGroup(merged, w.device) }));
-        // mergeGroup only keeps a group this laptop is in, so not being in it before means it was just added.
-        if (!here?.members.includes(self.id)) ctx.onAddedToGroup?.(merged, device);
-        break;
-      }
-      // Heard only from a member, in a group this laptop is in; anything else is dropped, never filed elsewhere.
-      case "group:message": {
-        contacts.setCanDoGroups(device.id, true);
-        const m = event.message;
-        const group = contacts.phoneGroup(m.chatId);
-        if (!group?.members.includes(self.id) || !group.members.includes(device.id)) break;
-        const message = received(device, m, phoneGroupChatId(group.id));
-        if (!message.text && !message.attachment) break;
-        if (contacts.addMessage(message, ctx.networkId)) {
-          ctx.tellWindow((w) => ({ type: "message:created", message: shown(message, w.device) }));
-          ctx.onMessage(message, group.name);
-          void fetchFile(device, message);
-        }
-        break;
-      }
-      // Shown as it's heard, only from a member, in a group this laptop is in; never with a draft.
-      case "group:typing": {
-        const group = contacts.phoneGroup(event.chatId);
-        if (!group?.members.includes(self.id) || !group.members.includes(device.id)) break;
-        ctx.tellWindow(() => ({ type: "typing", chatId: phoneGroupChatId(group.id), deviceId: device.id, typing: event.typing }));
-        break;
-      }
-      case "group:read": {
-        const group = contacts.phoneGroup(event.chatId);
-        if (!group?.members.includes(device.id)) break;
-        const read = { chatId: phoneGroupChatId(group.id), deviceId: device.id, upTo: event.upTo };
-        contacts.markRead(read.chatId, device.id, event.upTo);
-        ctx.tellWindow(() => ({ type: "chat:read", read }));
-        break;
-      }
-      // Only a device itself leaves; from then on it hears nothing more of the group.
-      case "group:leave": {
-        const group = contacts.phoneGroup(event.groupId);
-        const left = group && leaveGroup(group, device.id, Math.min(event.at, now()));
-        if (!left) break;
-        contacts.savePhoneGroup(left);
-        if (left.members.includes(self.id)) ctx.tellWindow((w) => ({ type: "group:updated", group: shownGroup(left, w.device) }));
-        break;
-      }
-      // Only one of this laptop's own streamed files, in the chat with them: it's theirs now, no longer read from here.
-      case "stream:kept": {
-        const message = contacts.message(event.messageId);
-        const a = message?.attachment;
-        if (message?.chatId === chatId && message.senderId === "self" && a?.streamed && !a.kept) updated({ ...message, attachment: { ...a, kept: true } });
-        break;
-      }
-      // Only its own streamed file, in your chat or a group you share.
-      case "stream:stopped":
-      case "stream:shared": {
-        const message = contacts.message(event.messageId);
-        if (message && (message.chatId === chatId || isPhoneGroupChat(message.chatId)) && message.senderId === device.id) {
-          revoke(message, event.type === "stream:stopped");
-        }
-        break;
-      }
-      default:
-        break;
     }
     return reply.code(204).send();
   });

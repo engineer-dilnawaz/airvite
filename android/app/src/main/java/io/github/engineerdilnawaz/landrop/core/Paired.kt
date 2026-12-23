@@ -108,11 +108,15 @@ class Paired(
         try {
             while (true) {
                 val device = store.byId(id) ?: return
-                val next = store.next(id) ?: return
+                val waiting = store.waiting(id, MAX_PEER_BATCH)
+                val next = waiting.firstOrNull() ?: return
                 // Once unpaired, only the news of it still goes.
                 if (device.unpaired && next.event !is PeerEvent.Unpair) return
                 val url = device.url ?: return onUnreachable(id)
-                val body = sealedBody(device, next.event)
+                // A chat's news goes together, as much of what's waiting in a row as fits a batch: an album of hundreds,
+                // or a stop for all of it, is a few requests, not one each.
+                val going = batchOf(waiting)
+                val body = sealedBody(device, if (going.size > 1) PeerEvent.Batch(going.map { wire.encodeToJsonElement(PeerEvent.serializer(), it.event) }) else next.event)
                 val sentAt = System.currentTimeMillis()
                 var headers = signed(device, "POST", Routes.PEER_EVENTS, body)
                 var answer = Net.postSignedReceipt(url, Routes.PEER_EVENTS, body, headers + (TO_HEADER to device.id), SEND_TIMEOUT_MS)
@@ -138,7 +142,7 @@ class Paired(
                 val signedFor = PairCrypto.receiptValid(keyFor(device), headers.getValue("x-landrop-nonce"), receipt)
                 if (!signedFor && (store.proves(id) || receipt != null)) return onUnreachable(id)
                 if (signedFor && !store.proves(id)) store.markProves(id)
-                store.done(next, heard)
+                store.batch { for (item in going) store.done(item, heard) }
                 if (!reported) onReached(id, url).also { reported = true }
             }
         } catch (e: Exception) {
@@ -146,6 +150,15 @@ class Paired(
         } finally {
             sending.remove(id)
         }
+    }
+
+    /** The first of what's waiting, and the batchable news after it while it fits one batch. */
+    private fun batchOf(waiting: List<Store.Outgoing>): List<Store.Outgoing> {
+        if (!waiting.first().event.batched) return waiting.take(1)
+        var bytes = waiting.first().length
+        var n = 1
+        while (n < waiting.size && waiting[n].event.batched && bytes + waiting[n].length <= MAX_PEER_BATCH_BYTES) bytes += waiting[n++].length
+        return waiting.take(n)
     }
 
     /**
@@ -1195,6 +1208,18 @@ class Paired(
             throw PeerError(400, "Not sealed for this device, or unknown news")
         }
         val chatId = pairChatId(device.id)
+        // A batch is heard piece by piece, in order, saved as one: a piece that can't be read, or is refused, is
+        // skipped, not the rest.
+        if (event is PeerEvent.Batch) store.batch {
+            for (piece in event.events) {
+                val one = runCatching { wire.decodeFromJsonElement(PeerEvent.serializer(), piece) }.getOrNull()?.takeIf { it !is PeerEvent.Batch } ?: continue
+                try { hear(device, one, chatId) } catch (e: Exception) { if (e is kotlinx.coroutines.CancellationException) throw e }
+            }
+        } else hear(device, event, chatId)
+    }
+
+    /** One piece of news from a paired device, alone or in a batch. */
+    private fun hear(device: PairedDevice, event: PeerEvent, chatId: String) {
         when (event) {
             is PeerEvent.Message -> {
                 val m = event.message
@@ -1365,6 +1390,7 @@ class Paired(
             is PeerEvent.GroupLeave -> store.group(event.groupId)
                 ?.let { Groups.leave(it, device.id, minOf(event.at, System.currentTimeMillis())) }
                 ?.let(store::saveGroup)
+            is PeerEvent.Batch -> {}
         }
     }
 

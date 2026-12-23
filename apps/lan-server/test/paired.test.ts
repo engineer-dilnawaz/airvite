@@ -270,6 +270,33 @@ describe("talking to a paired laptop", () => {
     expect(texts(me, john)).toEqual([]);
   });
 
+  // An album of hundreds once went one request each, waiting for each answer: minutes, with the phone redrawing per file.
+  it("sends a pile of waiting news in a few batches, all heard once and in order", async () => {
+    const { bus, me, john } = await laptops();
+    const johnsDir = john.dataDir;
+    await john.close();
+    open.splice(open.indexOf(john), 1);
+    const sent = Array.from({ length: 150 }, (_, i) => `photo ${i}`);
+    for (const text of sent) await say(me, john, text);
+    const posts = vi.spyOn(globalThis, "fetch");
+    const back = await laptop(bus, "John's MacBook", johnsDir);
+    open.push(back);
+    await until(() => texts(back, me).length === 150);
+    expect(texts(back, me)).toEqual(sent);
+    await until(() => me.contacts.withNews().length === 0);
+    const requests = posts.mock.calls.filter(([url]) => String(url).endsWith(routes.peerEvents)).length;
+    posts.mockRestore();
+    expect(requests).toBeLessThanOrEqual(3);
+  });
+
+  it("hears the rest of a batch when one piece of it can't be read", async () => {
+    const { me, john } = await laptops();
+    const message = (text: string) => ({ type: "message", message: { id: randomUUID(), chatId: pairChatId(me.id), createdAt: Date.now(), text } });
+    const res = await forge(john, me, { type: "batch", events: [message("first"), { type: "from-the-future" }, message("second")] });
+    expect(res.status).toBe(204);
+    expect(texts(me, john)).toEqual(["first", "second"]);
+  });
+
   // The outbox lives with the paired contacts, not with any Wi-Fi's history, so a switch can't lose or double it.
   it("loses nothing when this laptop moves to another Wi-Fi while messages wait", async () => {
     const bus = fakeDiscovery.bus();

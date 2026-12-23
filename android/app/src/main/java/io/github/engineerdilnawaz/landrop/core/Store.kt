@@ -1060,7 +1060,7 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 17
 
     // ---------- Outbox ----------
 
-    data class Outgoing(val seq: Long, val event: PeerEvent, val messageId: String?)
+    data class Outgoing(val seq: Long, val event: PeerEvent, val messageId: String?, val length: Int = 0)
 
     /** Everything still waiting to go for one message, dropped: it's no longer to be sent. */
     fun unqueue(messageId: String) {
@@ -1076,6 +1076,11 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 17
     fun next(deviceId: String): Outgoing? =
         readableDatabase.rawQuery("SELECT seq, event, message_id FROM outbox WHERE device_id = ? ORDER BY seq LIMIT 1", arrayOf(deviceId))
             .use { if (it.moveToFirst()) Outgoing(it.getLong(0), wire.decodeFromString(it.getString(1)), it.getString(2)) else null }
+
+    /** What's waiting for a device, oldest first, at most `limit` of it. */
+    fun waiting(deviceId: String, limit: Int): List<Outgoing> =
+        readableDatabase.rawQuery("SELECT seq, event, message_id FROM outbox WHERE device_id = ? ORDER BY seq LIMIT ?", arrayOf(deviceId, "$limit"))
+            .use { c -> buildList { while (c.moveToNext()) c.getString(1).let { add(Outgoing(c.getLong(0), wire.decodeFromString(it), c.getString(2), it.length)) } } }
 
     /**
      * It was heard: off the outbox, and its message shows as delivered once every device it went to has it (a group's).

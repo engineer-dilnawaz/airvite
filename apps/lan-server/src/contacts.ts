@@ -580,6 +580,12 @@ export class ContactsStore {
     return row && { seq: row.seq, event: JSON.parse(row.event) as ContactsOutboxEvent };
   }
 
+  /** What's waiting for a device, oldest first, at most `limit` of it. */
+  waiting(deviceId: string, limit: number): { seq: number; event: ContactsOutboxEvent; length: number }[] {
+    const rows = this.db.prepare("SELECT seq, event FROM outbox WHERE device_id = ? ORDER BY seq LIMIT ?").all(deviceId, limit) as { seq: number; event: string }[];
+    return rows.map((row) => ({ seq: row.seq, event: JSON.parse(row.event) as ContactsOutboxEvent, length: row.event.length }));
+  }
+
   done(seq: number): void {
     this.db.prepare("DELETE FROM outbox WHERE seq = ?").run(seq);
   }

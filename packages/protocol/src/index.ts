@@ -5,7 +5,7 @@ import { z } from "zod";
  * Bump PROTOCOL_VERSION on any incompatible change; the server refuses
  * clients that speak a different version instead of misinterpreting them.
  */
-export const PROTOCOL_VERSION = 11;
+export const PROTOCOL_VERSION = 12;
 export const DEFAULT_LAN_PORT = 4545;
 
 /**
@@ -971,7 +971,8 @@ const WireGroupSchema = z.object({
 });
 export type WireGroup = z.infer<typeof WireGroupSchema>;
 
-export const PeerEventSchema = z.union([
+/** One piece of news between paired devices. */
+export const SinglePeerEventSchema = z.union([
   z.object({ type: z.literal("message"), message: PeerMessageSchema }),
   z.object({ type: z.literal("delete"), messageId: z.string().uuid() }),
   /** A file streamed from the sender's device left with it, or came back when they shared it again. */
@@ -1063,6 +1064,25 @@ export const PeerEventSchema = z.union([
   z.object({ type: z.literal("stream:kept"), messageId: z.string().uuid() }),
   z.object({ type: z.literal("stream:stopped"), messageId: z.string().uuid() }),
   z.object({ type: z.literal("stream:shared"), messageId: z.string().uuid() }),
+]);
+export type SinglePeerEvent = z.infer<typeof SinglePeerEventSchema>;
+
+/** At most this many pieces of news go in one batch, and at most this much of their JSON. */
+export const MAX_PEER_BATCH = 100;
+export const MAX_PEER_BATCH_BYTES = 512 * 1024;
+/**
+ * The news that may go in a batch: a chat's own, heard the same alone or together. A group's goes alone, as its
+ * refusal (400) means something.
+ */
+export const BATCHED_PEER_EVENTS = ["message", "delete", "edit", "read", "copied", "stream:kept", "stream:stopped", "stream:shared"] as const;
+
+/**
+ * News between paired devices: one piece, or a batch of them in order (an album of hundreds, a stop for all of it),
+ * sealed and signed once. Each piece of a batch is read alone, so one that can't be is skipped, not the rest.
+ */
+export const PeerEventSchema = z.union([
+  SinglePeerEventSchema,
+  z.object({ type: z.literal("batch"), events: z.array(z.unknown()).min(1).max(MAX_PEER_BATCH) }),
 ]);
 export type PeerEvent = z.infer<typeof PeerEventSchema>;
 
