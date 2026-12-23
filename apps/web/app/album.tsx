@@ -391,7 +391,7 @@ export function AlbumView({
       <ul
         ref={list}
         onScroll={(e) => setDown(e.currentTarget.scrollTop > 240)}
-        className={`grid min-h-0 flex-1 auto-rows-min grid-cols-3 gap-0.5 overflow-y-auto p-0.5 ${playingTile && !picked ? "pb-[calc(10.5rem+env(safe-area-inset-bottom))]" : "pb-[calc(5.5rem+env(safe-area-inset-bottom))]"} sm:grid-cols-4 md:grid-cols-5 ${picked ? "!pt-12" : ""}`}
+        className={`wallpaper grid min-h-0 flex-1 auto-rows-min grid-cols-[repeat(auto-fill,minmax(min(180px,calc((100%_-_16px)/3)),1fr))] gap-2 overflow-y-auto px-3 pt-3 ${playingTile && !picked ? "pb-[calc(10.5rem+env(safe-area-inset-bottom))]" : "pb-[calc(5.5rem+env(safe-area-inset-bottom))]"} ${picked ? "!pt-12" : ""}`}
       >
         {picturesFirst(shown).map((tile) => {
           const id = tile.message.id;
@@ -400,7 +400,8 @@ export function AlbumView({
             <li
               key={id}
               data-id={id}
-              className={`relative select-none transition-colors [-webkit-touch-callout:none] ${on ? "opacity-80" : ""}`}
+              // As on the phones: on the chat's wallpaper, each in your bubble's rounded frame.
+              className={`relative select-none overflow-hidden transition-colors sq-16 [-webkit-touch-callout:none] ${on ? "opacity-80" : ""}`}
               // Press and hold, or right-click: pick this one, like WhatsApp.
               onPointerDown={(e) => {
                 const p = {
