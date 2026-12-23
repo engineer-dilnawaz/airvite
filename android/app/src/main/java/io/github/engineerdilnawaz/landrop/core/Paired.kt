@@ -327,7 +327,7 @@ class Paired(
             for (d in audience(chatId)) if (!cantDoGroups(d.id)) launch { postTyping(d, PeerEvent.GroupTyping(chatId, typing)) }
             return@launch
         }
-        postTyping(device(chatId), PeerEvent.Typing(typing, draft?.takeLast(MAX_LIVE_DRAFT), picked))
+        postTyping(device(chatId), PeerEvent.Typing(typing, draft?.takeLast(MAX_LIVE_DRAFT)?.let { if (it.firstOrNull()?.isLowSurrogate() == true) it.drop(1) else it }, picked))
     }
 
     private suspend fun postTyping(device: PairedDevice, event: PeerEvent) {

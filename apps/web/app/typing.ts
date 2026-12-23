@@ -53,6 +53,13 @@ function useLiveTyping(): boolean {
   return on;
 }
 
+/** The draft's end, as much as goes: never starting on the second half of an emoji. */
+function lastOf(text: string) {
+  const end = text.slice(-MAX_LIVE_DRAFT);
+  const first = end.charCodeAt(0);
+  return first >= 0xdc00 && first <= 0xdfff ? end.slice(1) : end;
+}
+
 /**
  * Tells the host while this device types in the open chat: when the text or picked files change (not merely on
  * opening a chat with an old draft), and "stopped" once the box is empty or the chat is left. With Live typing on,
@@ -79,7 +86,7 @@ export function useTypingSender(socketRef: RefObject<WebSocket | null>, chatId: 
     const flush = () => {
       sendOn(socketRef, 
         typing
-          ? { type: "typing", chatId, typing: true, ...(live && { draft: text.slice(-MAX_LIVE_DRAFT), ...(attachments && { attachments }) }) }
+          ? { type: "typing", chatId, typing: true, ...(live && { draft: lastOf(text), ...(attachments && { attachments }) }) }
           : { type: "typing", chatId, typing: false },
       );
       last.current = { chatId, at: Date.now(), typing };

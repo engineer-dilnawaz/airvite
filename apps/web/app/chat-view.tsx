@@ -76,6 +76,14 @@ function namePasted(file: File): File {
  * Someone's live draft, growing a letter at a time even when several arrive at once (fast typing); a paste shows
  * at once, and so does anything deleted or changed.
  */
+/** Whole characters as they're seen: an emoji (even one built of several, like a family or a skin tone) is one. */
+const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+const lastGrapheme = (text: string) => {
+  let last = "";
+  for (const { segment } of graphemes.segment(text)) last = segment;
+  return last;
+};
+
 function LetterByLetter({ text }: { text: string }) {
   // Starts empty, so a draft that appears in one go still types itself out.
   const [shown, setShown] = useState("");
@@ -83,16 +91,19 @@ function LetterByLetter({ text }: { text: string }) {
     const behind = text.length - shown.length;
     if (shown === text) return;
     const typed = text.startsWith(shown) && behind <= 40;
-    const timer = setTimeout(() => setShown(typed ? text.slice(0, shown.length + 1) : text), typed ? 35 : 0);
+    // One whole character at a time: half an emoji draws as nothing.
+    const next = () => shown + (graphemes.segment(text.slice(shown.length))[Symbol.iterator]().next().value?.segment ?? "");
+    const timer = setTimeout(() => setShown(typed ? next() : text), typed ? 35 : 0);
     return () => clearTimeout(timer);
   }, [text, shown]);
   // The newest letter eases in; the rest is plain text, so long drafts stay cheap.
+  const newest = lastGrapheme(shown);
   return (
     <>
-      {shown.slice(0, -1)}
+      {shown.slice(0, shown.length - newest.length)}
       {shown && (
         <span key={shown.length} className="letter-in">
-          {shown.slice(-1)}
+          {newest}
         </span>
       )}
       <span aria-hidden className="caret" />
