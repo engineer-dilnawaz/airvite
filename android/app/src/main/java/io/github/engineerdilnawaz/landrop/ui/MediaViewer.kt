@@ -438,9 +438,9 @@ private fun ZoomablePhoto(item: MediaItem, current: Boolean, onZoom: (Boolean) -
         ) else Picture(
             item.seed, null,
             Modifier.aspectRatio(ratio).graphicsLayer { scaleX = scale.value; scaleY = scale.value; translationX = pan.x; translationY = pan.y },
-            shape = RoundedCornerShape(4.dp), uri = item.uri,
+            shape = RoundedCornerShape(4.dp), uri = item.uri, gif = item.gif,
         ) {
-            if (item.gif) Badge("GIF", Modifier.align(Alignment.TopStart).padding(12.dp))
+            if (item.gif && !item.name.endsWith(".webp", true)) Badge("GIF", Modifier.align(Alignment.TopStart).padding(12.dp))
         }
     }
 }

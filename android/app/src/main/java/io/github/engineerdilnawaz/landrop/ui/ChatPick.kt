@@ -85,6 +85,8 @@ data class Picked(
     val video get() = mime.startsWith("video/")
     val audio get() = mime.startsWith("audio/")
     val picture get() = image || video
+    /** A GIF, or a WebP that may be an animated sticker: tried as a moving picture first. */
+    val moves get() = mime == "image/gif" || mime == "image/webp"
 }
 
 /**
@@ -365,7 +367,10 @@ private fun PickedFace(p: Picked, modifier: Modifier) {
     Box(modifier.background(if (colors.dark) colors.panel else colors.field)) {
         when {
             p.picture -> {
-                rememberThumbnail(p.uri, 512)?.let {
+                // A GIF or an animated sticker plays, as in the chat; anything else shows its picture.
+                val moving = if (p.moves) rememberAnimated(p.uri) else null
+                if (moving != null) Animated(moving, Modifier.matchParentSize())
+                else rememberThumbnail(p.uri, 512)?.let {
                     androidx.compose.foundation.Image(it, null, Modifier.matchParentSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
                 }
                 // A video shows its play mark, not its length.
@@ -425,7 +430,7 @@ fun PickedViewer(items: List<Picked>, at: Int, onDismiss: () -> Unit) {
     val now = remember { System.currentTimeMillis() }
     val media = remember(items) { items.withIndex().filter { it.value.picture } }
     MediaViewer(
-        media.map { (i, p) -> MediaItem("${p.uri}#$i", p.uri.hashCode(), p.ratio, if (p.video) p.seconds else null, p.mime == "image/gif", "You", now, p.name, p.uri) },
+        media.map { (i, p) -> MediaItem("${p.uri}#$i", p.uri.hashCode(), p.ratio, if (p.video) p.seconds else null, p.moves, "You", now, p.name, p.uri) },
         media.indexOfFirst { it.index == at }.coerceAtLeast(0), canSave = false, onDismiss = onDismiss,
     )
 }

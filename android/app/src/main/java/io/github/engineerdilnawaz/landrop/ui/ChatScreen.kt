@@ -1390,8 +1390,9 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
                     picked = tray,
                     onRemovePicked = { i -> tray = tray.filterIndexed { j, _ -> j != i } },
                     onClearPicked = { tray = emptyList() },
-                    onOpenPicked = { i -> openPicked(context, tray, i, onFail = { toaster.show(it, alert = true) }, preview = ::previewPicked) { trayViewing = i } },
-                    onViewAllPicked = { trayAll = true },
+                    // What's picked opens over the chat: the keyboard goes down for it.
+                    onOpenPicked = { i -> calm(); openPicked(context, tray, i, onFail = { toaster.show(it, alert = true) }, preview = ::previewPicked) { trayViewing = i } },
+                    onViewAllPicked = { calm(); trayAll = true },
                     streaming = if (streams && showWay) streamTray to chooseWay else null,
                     paste = offer.takeIf { composerFocused },
                     onPaste = ::pasteOffer,
