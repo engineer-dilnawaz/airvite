@@ -9,7 +9,7 @@ import { extColour } from "./chat-files";
 import { readFromSender } from "./lounge";
 import { Img, isHeic } from "./heic";
 import type { Progress } from "./landrop";
-import { BackIcon, FILLED_BUTTON, formatBytes, ImageIcon, PlayIcon, PickMark, TEXT_BUTTON, VideoIcon, useEscape } from "./ui";
+import { BackIcon, FILLED_BUTTON, formatBytes, ImageIcon, PlayIcon, PickMark, StreamIcon, TEXT_BUTTON, VideoIcon, useEscape } from "./ui";
 
 /** One photo, video or file in an album, with what it needs to be drawn. */
 export interface AlbumTileData {
@@ -260,7 +260,8 @@ export function useSeen<T extends HTMLElement = HTMLDivElement>(lazy: boolean) {
 function FileTile({ tile, onOpen, counted }: { tile: AlbumTileData; onOpen?: () => void; counted?: boolean }) {
   const a = tile.message.attachment!;
   const status = a.status === "offline" ? "Offline" : a.status === "failed" ? "Didn't finish sending" : a.status === "uploading" ? "Sending…" : formatBytes(a.size);
-  const ext = extension(a.name).toUpperCase().slice(0, 4) || "FILE";
+  // A name with no plain extension ("notes", "a.me(work)") says FILE, as on the phones.
+  const ext = /^[a-z0-9]{1,4}$/i.test(extension(a.name)) ? extension(a.name).toUpperCase() : "FILE";
   const colour = extColour(ext);
   const Body = onOpen ? "button" : "div";
   // As on the phones: only its type, in its colour, on a wash of that colour; its name and size show when it's opened.
@@ -411,6 +412,12 @@ export function AlbumView({
               }}
             >
               <Tile tile={tile} className="aspect-square" onOpen={() => onOpenItem(id)} />
+              {/* Streamed: kept on its sender's device, played and opened from there, as on the phones. */}
+              {tile.kind !== "file" && (tile.message.attachment?.streamed || tile.message.attachment?.status === "live") && tile.message.attachment.mimeType !== "image/gif" && (
+                <span aria-label="Streamed" className="pointer-events-none absolute left-1.5 top-1.5 flex size-6 items-center justify-center rounded-full bg-accent-fill text-white">
+                  <StreamIcon size={14} />
+                </span>
+              )}
               {picked && (
                 <span className="pointer-events-none absolute right-1 top-1">
                   <PickMark on={on} size={28} off="bg-black/40" />

@@ -465,7 +465,7 @@ fun Header(
         if (back != null) IconButton(onClick = back) { Icon(Ico.Back, "Back", tint = colors.foreground) }
         Column(Modifier.weight(1f)) {
             Text(title, fontSize = 22.sp, fontWeight = FontWeight.Bold, color = titleColor, maxLines = 1)
-            if (trail != null) trail() else if (subtitle != null) Text(subtitle, fontSize = 13.sp, color = colors.muted, maxLines = 1)
+            if (trail != null) trail() else if (subtitle != null) Text(subtitle, fontSize = 13.sp, color = colors.muted, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
         }
         actions()
     }

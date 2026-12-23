@@ -1791,7 +1791,7 @@ const AlbumRow = memo(
           downloadUrl=""
           previewUrl=""
           album={{ tiles, onOpen: (id) => actions.onOpenAlbum(messages, id) }}
-          onStream={messages.every((x) => x.attachment?.streamed) ? (what) => actions.onStream(messages, what) : undefined}
+          onStream={messages.some((x) => x.attachment?.streamed) ? (what) => actions.onStream(messages, what) : undefined}
           onRetry={() => actions.onRetry(messages)}
           onOpenMedia={() => actions.onOpenAlbum(messages, m.id)}
           onOpenFolder={() => {}}

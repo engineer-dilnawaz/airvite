@@ -930,7 +930,11 @@ fun AlbumGrid(
                 if (picked != null) toggle(item.key) else if (!item.stopped) onOpen(i)
             }
         }
-        if (shownFiles.isNotEmpty()) item(span = { GridItemSpan(maxLineSpan) }) { AlbumFiles(shownFiles, onFile) }
+        // Its files after its photos and videos, a tile each in the same grid, as in the chat and on the laptops.
+        items(shownFiles.size, key = { "file:$it:${shownFiles[it]}" }) { n ->
+            val name = shownFiles[n]
+            FileTypeTile(name, Modifier.aspectRatio(1f).pickedFrame(16.dp).clickable(onClickLabel = "Open $name") { if (picked == null) onFile(name) })
+        }
         if (shown.isEmpty() && shownFiles.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
             Text(
                 "Nothing like that in this album", Modifier.fillMaxWidth().padding(vertical = 48.dp), fontSize = 14.sp, color = colors.muted,
@@ -948,28 +952,6 @@ fun AlbumGrid(
         )
         // One under another; picking one shows it and closes.
         for ((id, label) in kinds) RadioRow(label, null, show == id) { show = id; filtering = false }
-    }
-}
-
-/** The files sent with an album's photos: each as its type and name, opening on a tap. */
-@Composable
-private fun AlbumFiles(files: List<String>, onFile: (String) -> Unit) {
-    // On a white card of its own, readable over the wallpaper.
-    Column(Modifier.fillMaxWidth().padding(top = 8.dp).clip(Squircle(16.dp)).background(colors.panel).padding(vertical = 6.dp)) {
-        Text("FILES", Modifier.padding(horizontal = 16.dp, vertical = 8.dp), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.6.sp, color = colors.muted)
-        for (name in files) {
-            val ext = name.substringAfterLast('.', "").uppercase().take(4).ifEmpty { "FILE" }
-            Row(
-                Modifier.fillMaxWidth().clickable { onFile(name) }.padding(horizontal = 16.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Box(Modifier.size(44.dp).clip(Squircle(12.dp)).background(extColour(ext)), contentAlignment = Alignment.Center) {
-                    Text(ext, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color.White)
-                }
-                Spacer(Modifier.width(14.dp))
-                Text(name, Modifier.weight(1f), fontSize = 15.sp, color = colors.foreground, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            }
-        }
     }
 }
 

@@ -339,20 +339,26 @@ private fun AlbumTiles(a: Attach.Album, mine: Boolean, name: String, onOpen: () 
 
 private val TileShape = Squircle(14.dp)
 
+/**
+ * A file in an album: only its type, in its colour, on a wash of that colour; its name and size show when it's opened.
+ * A name with no plain extension ("notes", "a.me(work)") says FILE.
+ */
+@Composable
+internal fun FileTypeTile(name: String, modifier: Modifier, counted: Boolean = false) {
+    // As the laptops' extension(): up to four after a dot that isn't the first.
+    val ext = name.substringAfterLast('.', "").takeIf { name.lastIndexOf('.') > 0 && it.length in 1..4 && it.all(Char::isLetterOrDigit) }?.uppercase() ?: "FILE"
+    Box(modifier.background(extColour(ext).copy(alpha = 0.16f)), contentAlignment = Alignment.Center) {
+        Box(Modifier.size(56.dp).clip(Squircle(16.dp)).background(extColour(ext)), contentAlignment = Alignment.Center) {
+            // Under "+N" the count says it instead.
+            if (!counted) Text(ext, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color.White)
+        }
+    }
+}
+
 /** A photo, a video with its play mark, or a file as its coloured type and name. */
 @Composable
 private fun AlbumTile(t: Tile, modifier: Modifier, quiet: Boolean = false, counted: Boolean = false) {
-    if (t.file != null) {
-        val ext = t.file.substringAfterLast('.', "").uppercase().take(4).ifEmpty { "FILE" }
-        // Only its type, in its colour, on a wash of that colour; its name and size show when it's opened.
-        Box(modifier.clip(TileShape).background(extColour(ext).copy(alpha = 0.16f)), contentAlignment = Alignment.Center) {
-            Box(Modifier.size(56.dp).clip(Squircle(16.dp)).background(extColour(ext)), contentAlignment = Alignment.Center) {
-                // Under "+N" the count says it instead.
-                if (!counted) Text(ext, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color.White)
-            }
-        }
-        return
-    }
+    if (t.file != null) return FileTypeTile(t.file, modifier.clip(TileShape), counted)
     Box(modifier.clip(TileShape)) {
         // Not here: its sender's preview, or a streamed photo that came without one, read from them.
         val sharp = if (t.uri == null) t.preview?.let { rememberThumbnail(it) } else null
