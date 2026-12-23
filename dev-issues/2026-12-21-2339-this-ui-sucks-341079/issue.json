@@ -1,1 +1,17 @@
-{"id":"341079df-286f-465f-858f-c5ae0e29d269","title":"This UI sucks","points":["it seems we have stretched this UI to draw it fix it"],"shots":1,"at":1797878359107,"device":"Mac Mac16,8","android":"macOS 27.2.1 (Apple silicon)","version":"0.2.27-beta.1","video":0,"name":"Dilnawaz’s MacBook Pro"}
+{
+  "id": "341079df-286f-465f-858f-c5ae0e29d269",
+  "title": "This UI sucks",
+  "points": [
+    "it seems we have stretched this UI to draw it fix it"
+  ],
+  "shots": 1,
+  "at": 1797878359107,
+  "device": "Mac Mac16,8",
+  "android": "macOS 27.2.1 (Apple silicon)",
+  "version": "0.2.27-beta.1",
+  "video": 0,
+  "name": "Dilnawaz\u2019s MacBook Pro",
+  "status": "fixed",
+  "fixedIn": "next release",
+  "fixNote": "Marked fixed by the developer."
+}
