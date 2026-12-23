@@ -636,6 +636,12 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
             // Just opened (the rest of the chat landing a moment late): snap, so it opens at the newest. Later: glide.
             if (System.currentTimeMillis() - opened < 2000) list.scrollToItem(0) else list.animateScrollToItem(0)
         }
+    }
+    // Read up to the newest from them, by when it was sent: one that was held up arrives sent before what's already
+    // here (your own reply since), so it isn't the newest in the chat, but it's still read once it's on screen.
+    val newestTheirs = remember(messages) { messages.maxOfOrNull { if (it.senderId == "self") 0L else it.createdAt } }
+    LaunchedEffect(newestTheirs) {
+        if (newestTheirs == null) return@LaunchedEffect
         if (lounge) node.lounge.read() else node.paired.read(chatId)
     }
 
