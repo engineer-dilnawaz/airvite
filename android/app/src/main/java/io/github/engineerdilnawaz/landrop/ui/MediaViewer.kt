@@ -850,8 +850,10 @@ private fun SeekBar(value: Float, loaded: Float, modifier: Modifier = Modifier, 
 @Composable
 fun AlbumGrid(
     from: String, items: List<MediaItem>, files: List<String>,
-    /** Puts the album's files (not its photos and videos) in Downloads; how many went. */
-    onSaveFiles: suspend () -> Int,
+    /** Its files streamed to you and stopped by their sender: blurred, not opened, not saved, as its photos are. */
+    stoppedFiles: Set<String>,
+    /** Puts these of the album's files (not its photos and videos) in Downloads; how many went. */
+    onSaveFiles: suspend (List<String>) -> Int,
     onFile: (String) -> Unit, onOpen: (Int) -> Unit,
     /** Your own streamed one: whether you've stopped sharing it (null for anything else), and to stop or share again. */
     sharing: (MediaItem) -> Boolean? = { null },
@@ -911,14 +913,15 @@ fun AlbumGrid(
                         if (again) Ico.Stream else Ico.Unshare, if (again) "Share again" else "Stop sharing", danger = !again, modifier = Modifier.weight(1f),
                     ) { onSharing(own.filter { sharing(it) == again }, !again); picked = null }
                 }
-            } else if (shownMedia.any { !it.stopped } || shownFiles.isNotEmpty()) GridButton(Ico.Save, "Download all") {
+            } else if (shownMedia.any { !it.stopped } || shownFiles.any { it !in stoppedFiles }) GridButton(Ico.Save, "Download all") {
                 scope.launch {
                     // What its sender stopped sharing isn't yours to keep: only the rest go.
                     val keep = shownMedia.filterNot { it.stopped }
                     if (keep.isNotEmpty()) saveMediaToGallery(context, toaster, keep)
-                    if (shownFiles.isNotEmpty()) {
-                        val saved = onSaveFiles()
-                        toaster.show(if (saved == files.size) "Saved ${if (saved == 1) "1 file" else "$saved files"} to Downloads" else "Couldn't save ${files.size - saved} of ${files.size} files", alert = saved != files.size)
+                    val these = shownFiles.filterNot { it in stoppedFiles }
+                    if (these.isNotEmpty()) {
+                        val saved = onSaveFiles(these)
+                        toaster.show(if (saved == these.size) "Saved ${if (saved == 1) "1 file" else "$saved files"} to Downloads" else "Couldn't save ${these.size - saved} of ${these.size} files", alert = saved != these.size)
                     }
                 }
             }
@@ -933,7 +936,8 @@ fun AlbumGrid(
         // Its files after its photos and videos, a tile each in the same grid, as in the chat and on the laptops.
         items(shownFiles.size, key = { "file:$it:${shownFiles[it]}" }) { n ->
             val name = shownFiles[n]
-            FileTypeTile(name, Modifier.aspectRatio(1f).pickedFrame(16.dp).clickable(onClickLabel = "Open $name") { if (picked == null) onFile(name) })
+            val stopped = name in stoppedFiles
+            FileTypeTile(name, Modifier.aspectRatio(1f).pickedFrame(16.dp).stoppedBlur(stopped).clickable(enabled = !stopped, onClickLabel = "Open $name") { if (picked == null) onFile(name) })
         }
         if (shown.isEmpty() && shownFiles.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
             Text(

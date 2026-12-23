@@ -160,7 +160,9 @@ fun fold(messages: List<Message>, attachOf: (Message) -> Attach?): Folded {
                     uri = (kind as? Attach.Photo)?.uri ?: (kind as? Attach.Video)?.uri, thumb = m.attachment!!.thumb.takeIf { !m.attachment.ready },
                     stream = (kind as? Attach.File)?.stream, streamed = m.attachment.live || remote(m), preview = (kind as? Attach.File)?.preview,
                     stopped = (m.attachment.live || (m.senderId == "self" && m.chatId == io.github.engineerdilnawaz.landrop.core.LOUNGE_CHAT_ID)) && m.attachment.ended, message = m.id)
-                else -> Tile(m.id.hashCode(), file = m.attachment!!.name)
+                // A file streamed to this phone and stopped by its sender, as its photos and videos are.
+                else -> Tile(m.id.hashCode(), file = m.attachment!!.name, streamed = m.attachment.live,
+                    stopped = m.attachment.live && m.attachment.ended && m.senderId != "self")
             }
         }
         // While any of it is on its way, one ring shows how far the whole album has got.
