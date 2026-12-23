@@ -1,6 +1,9 @@
 package io.github.engineerdilnawaz.landrop.ui
 
-import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -554,13 +557,17 @@ private fun JoinSheet(node: Node, close: () -> Unit) {
             error = "That isn’t an address on this Wi-Fi. It looks like 192.168.0.42 or http://192.168.0.42:4545."
             return
         }
+        // What's wrong stays put while it checks: clearing it here would hide it and show it again on every Join.
         busy = true
-        error = null
         scope.launch {
-            val ok = withContext(Dispatchers.IO) { node.addByAddress(typed) } != null
+            val id = withContext(Dispatchers.IO) { runCatching { node.addByAddress(typed) }.getOrNull() }
             busy = false
-            if (ok) close()
-            else error = "No AirVite answered there. Check the address, that AirVite is open on that device, and that both are on the same Wi-Fi."
+            // Only another device that answered closes the sheet; this phone answers its own link too.
+            when (id) {
+                null -> error = "No AirVite answered there. Check the address, that AirVite is open on that device, and that both are on the same Wi-Fi."
+                node.store.identity.id -> error = "That’s this phone’s own link. Paste the other device’s."
+                else -> close()
+            }
         }
     }
     fun type(key: String) { if (!busy && address.length < 64) { address += key; error = null } }
@@ -586,13 +593,14 @@ private fun JoinSheet(node: Node, close: () -> Unit) {
             Box(Modifier.padding(start = 1.dp).size(width = 2.dp, height = 20.dp).graphicsLayer { alpha = if (blink.value > 0.5f) 1f else 0f }.background(colors.accent))
             if (address.isEmpty()) Text("192.168.0.42:4545", Modifier.padding(start = 2.dp), color = colors.muted.copy(alpha = 0.6f), fontSize = 16.sp)
         }
-        AnimatedVisibility(error != null) {
-            Text(error.orEmpty(), Modifier.padding(horizontal = 24.dp, vertical = 4.dp), color = colors.danger, fontSize = 13.sp)
+        // One line under the field, the hint or what's wrong: it fades and resizes smoothly only when its text changes,
+        // so pressing Join again with the same problem doesn't replay it, and the sheet never jumps.
+        AnimatedContent(error, Modifier.fillMaxWidth(), transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "join-note") { problem ->
+            Text(
+                problem ?: "The port is 4545 unless the other device shows another.",
+                Modifier.padding(horizontal = 24.dp, vertical = 4.dp), color = if (problem != null) colors.danger else colors.muted, fontSize = 13.sp,
+            )
         }
-        if (error == null) Text(
-            "The port is 4545 unless the other device shows another.",
-            Modifier.padding(horizontal = 24.dp, vertical = 4.dp), color = colors.muted, fontSize = 13.sp,
-        )
         Spacer(Modifier.height(8.dp))
         Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             for (row in listOf(listOf("1", "2", "3"), listOf("4", "5", "6"), listOf("7", "8", "9"))) {

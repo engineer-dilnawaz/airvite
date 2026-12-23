@@ -587,7 +587,14 @@ export function JoinLinkPane({ onClose }: { onClose: () => void }) {
             autoFocus
             value={text}
             onChange={(e) => {
-              setText(e.target.value.replace(/^\s*[a-z]+:\/\//i, ""));
+              // Only what an address is made of goes in, as on the phone's keypad: digits, dots and the port's colon.
+              // A pasted link keeps just its address: the "http://" before it and any "/…" after it are dropped.
+              setText(
+                e.target.value
+                  .replace(/^\s*[a-z]+:\/\//i, "")
+                  .replace(/\/.*$/, "")
+                  .replace(/[^\d.:]/g, ""),
+              );
               setProblem(undefined);
             }}
             inputMode="url"
