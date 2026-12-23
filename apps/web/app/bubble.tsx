@@ -560,7 +560,7 @@ export function Bubble({
             {/* As on the phones: the file's page, name and size straight on the bubble, with no card behind them. */}
             {/* Someone's Lounge file whose sender is away: quieter, as on the phones; a click asks for it, to come once they're back. */}
             <div className={`flex items-center gap-3.5 pb-1 pl-1 pr-0.5 pt-1.5 ${a.away ? "opacity-55" : ""}`}>
-              {/* A PDF, text or code file opens in LANDrop's viewer when its card is pressed. */}
+              {/* A PDF, text or code file opens in LANDrop's viewer when its card is pressed; any other asks to save it. */}
               <FileCardBody
                 open={
                   a.away && onWant && !ended

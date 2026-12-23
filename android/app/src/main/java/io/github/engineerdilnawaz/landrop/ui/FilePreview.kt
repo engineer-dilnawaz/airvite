@@ -53,7 +53,7 @@ import java.io.File
 import java.io.InputStream
 import java.util.zip.ZipFile
 
-/** What LANDrop can show inside the app. Anything else is saved to Downloads instead. */
+/** What LANDrop can show inside the app. Anything else asks first: another app, or Downloads ([CantShowSheet]). */
 enum class Preview { Pdf, Text, Table, Zip }
 
 private val textExts = setOf(
@@ -133,6 +133,38 @@ suspend fun saveToDownloads(context: Context, uri: String, name: String): Boolea
 /** Saves a file into Downloads; where it went there, to open it from, or null when it couldn't be saved. */
 suspend fun downloadTo(context: Context, uri: String, name: String): Uri? =
     intoDownloads(context, name) { out -> openFile(context, uri)!!.use { it.copyTo(out) } }
+
+/**
+ * Hands a file to the app the person picks for it, through Android's chooser. Chat files are kept under their ids, where
+ * no other app can read them, so `write` first puts a copy under its own name in the cache the app shares files from.
+ * The copy is made off the main thread; `onFail` says when it couldn't be.
+ */
+suspend fun openWithApp(context: Context, name: String, onFail: (String) -> Unit, write: (java.io.OutputStream) -> Unit) {
+    val shared = withContext(Dispatchers.IO) {
+        runCatching {
+            val file = File(File(File(context.cacheDir, "share"), "open").apply { mkdirs() }, name.replace('/', '_'))
+            file.outputStream().use(write)
+            androidx.core.content.FileProvider.getUriForFile(context, "${context.packageName}.files", file)
+        }.getOrNull()
+    } ?: return onFail("Couldn't open $name")
+    // No type known (a file with no extension): any app that opens files may be offered.
+    val mime = android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(name.substringAfterLast('.', "").lowercase()) ?: "*/*"
+    val view = android.content.Intent(android.content.Intent.ACTION_VIEW).setDataAndType(shared, mime).addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    runCatching { context.startActivity(android.content.Intent.createChooser(view, "Open with").addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) }
+        .onFailure { onFail("No app on this phone opens that") }
+}
+
+/**
+ * What a tap on a file AirVite can't show asks: open it in another app on this phone, or save it to Downloads.
+ * Nothing is copied anywhere until one is picked.
+ */
+@Composable
+fun CantShowSheet(name: String, onDismiss: () -> Unit, onOpen: () -> Unit, onSave: () -> Unit) =
+    Sheet(onDismiss, "AirVite can't show “$name”") {
+        SheetItem("Open with another app", Ico.Share) { onDismiss(); onOpen() }
+        SheetItem("Save to Downloads", Ico.Save) { onDismiss(); onSave() }
+        SheetItem("Cancel", Ico.Close, onClick = onDismiss)
+    }
 
 /** Saves a long message as a .txt in Downloads, to attach where pasting that much isn't allowed. */
 suspend fun saveTextToDownloads(context: Context, text: String, name: String): Boolean =
@@ -455,6 +487,8 @@ private fun ZipView(name: String, uri: String, items: List<ZipItem>, onSave: (()
     var pdf by remember { mutableStateOf<Pair<String, File>?>(null) }
     var picture by remember { mutableStateOf<MediaItem?>(null) }
     var sound by remember { mutableStateOf<Pair<io.github.engineerdilnawaz.landrop.core.Message, Attach.Audio>?>(null) }
+    /** A file inside AirVite can't show, tapped: it asks what to do with it. */
+    var asking by remember { mutableStateOf<ZipItem?>(null) }
     // Back climbs out of folders, and closes the zip from where it opened.
     val up = { if (path.length > root.length) path = path.substringBeforeLast('/', "") else onDismiss() }
     BackHandler(onBack = up)
@@ -521,7 +555,7 @@ private fun ZipView(name: String, uri: String, items: List<ZipItem>, onSave: (()
                         when {
                             e.folder -> path = e.path
                             opens -> openEntry(e)
-                            else -> toaster.show("Save the zip to open $short")
+                            else -> asking = e
                         }
                     }.padding(horizontal = 16.dp, vertical = 9.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -557,6 +591,16 @@ private fun ZipView(name: String, uri: String, items: List<ZipItem>, onSave: (()
     pdf?.let { (n, f) -> PdfReader(n, f, canShare = false) { pdf = null } }
     picture?.let { MediaViewer(listOf(it), 0, canSave = false, canCopy = false) { picture = null } }
     sound?.let { (m, a) -> AudioScreen(m, a) { sound = null } }
+    asking?.let { e ->
+        val short = e.path.substringAfterLast('/')
+        // Only that one file comes out of the zip, and only once an action is picked.
+        val unpackTo: (java.io.OutputStream) -> Unit = { out -> ZipFile(zipFile).use { z -> z.getInputStream(z.getEntry(e.path)).use { it.copyTo(out) } } }
+        CantShowSheet(
+            short, onDismiss = { asking = null },
+            onOpen = { scope.launch { openWithApp(context, short, { toaster.show(it, alert = true) }, unpackTo) } },
+            onSave = { scope.launch { if (intoDownloads(context, short, unpackTo) != null) toaster.show("Saved $short to Downloads") else toaster.show("Couldn't save $short", alert = true) } },
+        )
+    }
 }
 
 /** A zip's contents at a glance: how many files and folders, how big unpacked, and how many of each kind. */

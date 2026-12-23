@@ -7,7 +7,6 @@ import { Bubble, LONG_PRESS_MS, SearchWords, TIME_GAP_MS } from "./bubble";
 import type { AlbumTileData } from "./album";
 import { groupAlbums, tileKind } from "./albums";
 import { ChatAvatar, type ChatKind } from "./chat-list";
-import { canOpenFile } from "./file-viewer";
 import { AttachSheet } from "./attach-sheet";
 import { ClipboardPicker, hasClipboard, type ClipPick } from "./clipboard-picker";
 import { PickedTray } from "./picked-tray";
@@ -1686,7 +1685,7 @@ const MessageRow = memo(function MessageRow({
         localPreview={localPreview}
         onOpenMedia={() => actions.onOpenMedia(m)}
         onOpenFolder={() => actions.onOpenFolder(m)}
-        onOpenFile={m.attachment && canOpenFile(m.attachment.name, m.attachment.mimeType, m.attachment.status === "ready" && !m.attachment.folder) ? () => actions.onOpenFile(m) : undefined}
+        onOpenFile={m.attachment ? () => actions.onOpenFile(m) : undefined}
         onShareAgain={own && m.attachment?.status === "offline" && !m.attachment.folder ? () => actions.onShareAgain(m) : undefined}
         onWant={m.attachment?.status === "remote" && !m.attachment.wanted ? () => actions.onWant(m) : undefined}
         onRetry={() => actions.onRetry([m])}

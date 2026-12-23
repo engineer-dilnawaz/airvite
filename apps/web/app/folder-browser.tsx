@@ -4,6 +4,7 @@ import { EmptyState } from "./empty-state";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { FolderFile, FolderListing, Message } from "@landrop/protocol";
+import { CantShowSheet } from "./file-viewer";
 import { MediaViewer, type MediaItem } from "./media-viewer";
 import { TextViewer, isTextName } from "./text-viewer";
 import { BackIcon, CloseIcon, FolderIcon, SaveIcon, formatBytes, useEscape } from "./ui";
@@ -50,6 +51,8 @@ export function FolderBrowser({
   const [viewing, setViewing] = useState<string>();
   /** A text or code file open for reading. */
   const [reading, setReading] = useState<FolderFile>();
+  /** A file AirVite can't show, tapped: it asks before saving. */
+  const [asking, setAsking] = useState<string>();
   useEscape(() => (viewing || reading ? undefined : dir ? setDir(dir.split("/").slice(0, -1).join("/")) : onClose()));
 
   useEffect(() => {
@@ -173,18 +176,13 @@ export function FolderBrowser({
               );
               return (
                 <li key={f.path} className="flex items-center hover:bg-hover">
-                  {kind || text ? (
-                    <button
-                      onClick={() => (kind ? setViewing(f.path) : setReading(f))}
-                      className="flex min-w-0 flex-1 items-center gap-4 py-2.5 pl-5 text-left"
-                    >
-                      {row}
-                    </button>
-                  ) : (
-                    <a href={fileUrl(f.path)} download={name} className="flex min-w-0 flex-1 items-center gap-4 py-2.5 pl-5">
-                      {row}
-                    </a>
-                  )}
+                  {/* What AirVite can't show asks before saving, so a tap never downloads by itself. */}
+                  <button
+                    onClick={() => (kind ? setViewing(f.path) : text ? setReading(f) : setAsking(f.path))}
+                    className="flex min-w-0 flex-1 items-center gap-4 py-2.5 pl-5 text-left"
+                  >
+                    {row}
+                  </button>
                   <a
                     href={fileUrl(f.path)}
                     download={name}
@@ -223,6 +221,7 @@ export function FolderBrowser({
           onClose={() => setReading(undefined)}
         />
       )}
+      {asking && <CantShowSheet name={fileName(asking)} download={fileUrl(asking)} onClose={() => setAsking(undefined)} />}
     </div>,
     document.body,
   );

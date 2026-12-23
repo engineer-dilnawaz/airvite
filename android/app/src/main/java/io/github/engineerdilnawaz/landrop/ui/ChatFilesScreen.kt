@@ -129,6 +129,8 @@ fun ChatFilesScreen(node: Node, chatId: String, go: Go) {
     var tab by rememberSaveable { mutableIntStateOf(0) }
     var viewing by remember { mutableStateOf<Int?>(null) }
     var pdf by remember { mutableStateOf<Pair<String, String>?>(null) }
+    // A file LANDrop can't show, tapped: its name and where it is; it asks before anything is copied.
+    var cantShow by remember { mutableStateOf<Pair<String, String>?>(null) }
     var ask by remember { mutableStateOf<String?>(null) }
     val soon = { what: String -> toaster.show("$what is coming soon") }
     val list = androidx.compose.foundation.lazy.rememberLazyListState()
@@ -226,10 +228,10 @@ fun ChatFilesScreen(node: Node, chatId: String, go: Go) {
                         val ext = f.name.substringAfterLast('.', "").uppercase().take(4)
                         Row(
                             Modifier.fillMaxWidth().clickable {
-                                // As in the chat: what LANDrop shows opens here, the rest goes to Downloads.
+                                // As in the chat: what LANDrop shows opens here, the rest asks first.
                                 when (val kind = previewOf(f.name)) {
                                     Preview.Pdf -> if (f.uri != null) pdf = f.name to f.uri else toaster.show("That file isn't on this phone yet")
-                                    null -> f.uri?.let { u -> scope.launch { toaster.show(if (saveToDownloads(context, u, f.name)) "Saved ${f.name} to Downloads" else "Couldn't save ${f.name}") } } ?: toaster.show("That file isn't on this phone yet")
+                                    null -> if (f.uri != null) cantShow = f.name to f.uri else toaster.show("That file isn't on this phone yet")
                                     else -> if (f.uri != null) preview = Triple(f.name, f.uri, kind) else toaster.show("That file isn't on this phone yet")
                                 }
                             }.padding(horizontal = 16.dp, vertical = 10.dp),
@@ -287,6 +289,13 @@ fun ChatFilesScreen(node: Node, chatId: String, go: Go) {
         pdf?.let { (file, uri) ->
             val doc by produceState<java.io.File?>(null, uri) { value = runCatching { cacheCopy(context, uri, file) }.getOrNull() }
             PdfReader(file, doc) { pdf = null }
+        }
+        cantShow?.let { (n, u) ->
+            CantShowSheet(
+                n, onDismiss = { cantShow = null },
+                onOpen = { scope.launch { openWithApp(context, n, { toaster.show(it, alert = true) }) { out -> openFile(context, u)!!.use { it.copyTo(out) } } } },
+                onSave = { scope.launch { toaster.show(if (saveToDownloads(context, u, n)) "Saved $n to Downloads" else "Couldn't save $n") } },
+            )
         }
     }
 

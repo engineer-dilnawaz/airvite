@@ -573,6 +573,8 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
     /** The file shown is only picked to send: it's on this phone already, so no Save or Share. */
     var previewingPicked by remember { mutableStateOf(false) }
     var folder by remember { mutableStateOf<Attach.Folder?>(null) }
+    // A file LANDrop can't show, tapped: it asks before anything is copied.
+    var cantShow by remember { mutableStateOf<Pair<Message, Attach.File>?>(null) }
     var audio by remember { mutableStateOf<Pair<Message, Attach.Audio>?>(null) }
     // The keyboard comes up only when you tap the message box or the search field, never by itself.
     fun startReply(m: Message?) { calm(); replyTo = m }
@@ -885,10 +887,10 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
             is Attach.Album -> whoSent(m.senderId, m.senderName).let { from -> album = Triple(from, albumItems(m, a, from), a.tiles.mapNotNull { it.file }) }
             is Attach.Audio -> audio = m to a
             is Attach.Folder -> if (a.uri != null) folder = a
-            // What LANDrop can show opens here; anything else goes to Downloads.
+            // What LANDrop can show opens here; anything else asks first: another app, or Downloads.
             is Attach.File -> when (val kind = previewOf(a.name)) {
                 Preview.Pdf -> if (a.uri != null) { previewingPicked = false; pdf = a.name; pdfUri = a.uri } else notYet()
-                null -> openOrDownload(m, a)
+                null -> if (a.uri != null) cantShow = m to a else notYet()
                 else -> if (a.uri != null) { previewingPicked = false; preview = Triple(a.name, a.uri, kind) } else notYet()
             }
             else -> Unit
@@ -1713,6 +1715,13 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
     }
     copyViewing?.let { MediaViewer(listOf(it), 0, canSave = false, canCopy = false) { copyViewing = null } }
     folder?.let { f -> FolderBrowser(f.uri!!, f.name) { folder = null } }
+    cantShow?.let { (m, f) ->
+        CantShowSheet(
+            f.name, onDismiss = { cantShow = null },
+            onOpen = { f.uri?.let { u -> scope.launch { openWithApp(context, f.name, { toaster.show(it, alert = true) }) { out -> openFile(context, u)!!.use { it.copyTo(out) } } } } },
+            onSave = { openOrDownload(m, f) },
+        )
+    }
     audio?.let { (m, a) -> CompositionLocalProvider(LocalPlayer provides player) { AudioScreen(m, a) { audio = null } } }
     // Stopping sharing your own Lounge file: the others' cards say Removed. A copy someone already fetched stays theirs.
     // Your own streamed one: refused from now on, and whoever it went to can't play it, nor keep what they'd loaded.

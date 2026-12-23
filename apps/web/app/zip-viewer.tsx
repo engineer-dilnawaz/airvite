@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { DocPage } from "./bubble";
+import { CantShowSheet } from "./file-viewer";
 import { MediaViewer } from "./media-viewer";
 import { PdfViewer, isPdf } from "./pdf-viewer";
 import { TextViewer, isTextName } from "./text-viewer";
@@ -58,6 +59,8 @@ export function ZipViewer({ name, title, size, src, download, onClose }: {
   const [open, setOpen] = useState<{ entry: ZipEntry; url: string }>();
   const [busy, setBusy] = useState<string>();
   const [toast, setToast] = useState<ToastNotice>();
+  /** A file inside AirVite can't show, tapped: it asks before saving. */
+  const [asking, setAsking] = useState<ZipEntry>();
 
   useEffect(() => {
     let cancelled = false;
@@ -122,6 +125,20 @@ export function ZipViewer({ name, title, size, src, download, onClose }: {
       say(`Couldn't open ${short}. ${(err as Error).message}`);
     } finally {
       setBusy(undefined);
+    }
+  }
+
+  /** Saves one file from inside the zip, got out on its own as when it opens here. */
+  async function saveEntry(e: ZipEntry) {
+    const short = leaf(e.path);
+    if (e.size > MAX_OPEN_BYTES) return say(`${short} is too big to save on its own. Save the zip instead.`);
+    try {
+      const url = URL.createObjectURL(await unzipEntry(read, e, ""));
+      const link = Object.assign(document.createElement("a"), { href: url, download: short });
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    } catch (err) {
+      say(`Couldn't save ${short}. ${(err as Error).message}`);
     }
   }
 
@@ -208,7 +225,8 @@ export function ZipViewer({ name, title, size, src, download, onClose }: {
                 return (
                   <li key={e.path}>
                     <button
-                      onClick={() => (opens ? void openEntry(e) : say(`Save the zip to open ${short}`))}
+                      // One AirVite can't show asks first, where the zip may be saved; nothing comes out of it until then.
+                      onClick={() => (opens ? void openEntry(e) : download ? setAsking(e) : say(`Save the zip to open ${short}`))}
                       aria-busy={busy === e.path}
                       className="flex w-full items-center gap-3.5 px-4 py-2 text-left hover:bg-hover md:px-5"
                     >
@@ -258,6 +276,7 @@ export function ZipViewer({ name, title, size, src, download, onClose }: {
       {open && opened && !isPdf(opened) && isTextName(opened) && kindOf(opened) !== "Photo" && (
         <TextViewer name={opened} path={opened} title={where} size={open.entry.size} src={open.url} fileUrl={() => ""} onClose={() => setOpen(undefined)} backLabel="Back to the zip" />
       )}
+      {asking && <CantShowSheet name={leaf(asking.path)} onSave={() => void saveEntry(asking)} onClose={() => setAsking(undefined)} />}
       <Toast notice={toast} onGone={() => setToast(undefined)} />
     </div>,
     document.body,

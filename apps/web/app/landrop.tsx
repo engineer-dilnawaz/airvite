@@ -69,7 +69,7 @@ import { MediaViewer, type MediaItem } from "./media-viewer";
 import { AlbumView } from "./album";
 import { SaveSheet, onIPhone, saveOneNow } from "./save-sheet";
 import { useCopyOffer } from "./copy-offer";
-import { FileViewer, canOpenFile } from "./file-viewer";
+import { CantShowSheet, FileViewer, canOpenFile } from "./file-viewer";
 import { ChatFiles } from "./chat-files";
 import { TrashView } from "./trash-view";
 import { MessageInfoSheet } from "./message-info";
@@ -804,6 +804,8 @@ function LanDropPage() {
   const [viewing, setViewing] = useState<string>();
   /** The PDF, text or code file open in the viewer. */
   const [reading, setReading] = useState<string>();
+  /** A file AirVite can't show, tapped: it asks before saving. */
+  const [cantShow, setCantShow] = useState<Message>();
   /**
    * Your own photos and videos, shown from the file on this device: at once while they upload, and
    * afterwards without loading again. Object URLs point at the file on disk; nothing is copied.
@@ -1773,6 +1775,9 @@ function LanDropPage() {
     download: `${serverBase()}${routes.attachment(messageId)}?token=${state.token}`,
     preview: `${serverBase()}${routes.attachmentPreview(messageId)}?token=${state.token}`,
   });
+  // A file AirVite can show opens in its viewer; any other file asks first, as on the phone, so nothing downloads by itself.
+  const openFile = (m: Message) =>
+    canOpenFile(m.attachment!.name, m.attachment!.mimeType, m.attachment!.status === "ready" && !m.attachment!.folder) ? setReading(m.id) : setCantShow(m);
 
   // Paired laptops have chats of their own (pair:<id>), apart from the Wi-Fi's devices.
   const otherDevices = selfId ? Object.values(state.devices).filter((d) => d.id !== selfId && !d.paired) : [];
@@ -2995,7 +3000,7 @@ function LanDropPage() {
               onClearChat={() => holdChat(activeChat)}
               onOpenMedia={(m) => !readOnly(m) && setViewing(m.id)}
             onOpenFolder={(m) => !readOnly(m) && setOpenFolder(m.id)}
-              onOpenFile={(m) => !readOnly(m) && setReading(m.id)}
+              onOpenFile={(m) => !readOnly(m) && openFile(m)}
               onShareAgain={(m) => !readOnly(m) && shareAgain(m)}
               onCopied={(m) => !readOnly(m) && reportCopy(m)}
               onCopyChoice={(m) => setCopying([m])}
@@ -3129,8 +3134,8 @@ function LanDropPage() {
             }
             onOpenItem={(id) => {
               const m = albumMessages.find((x) => x.id === id)!;
-              // A PDF or text file opens in its viewer, like its own bubble; any other file is offered for saving.
-              if (tileKind(m) === "file") return canOpenFile(m.attachment!.name, m.attachment!.mimeType, m.attachment!.status === "ready") ? setReading(id) : saveMessages([m]);
+              // A PDF or text file opens in its viewer, like its own bubble; any other file asks first.
+              if (tileKind(m) === "file") return openFile(m);
               setViewingWithin(openAlbum.ids);
               setViewing(id);
             }}
@@ -3187,7 +3192,7 @@ function LanDropPage() {
             nameOf={nameOf}
             urls={urls}
             onOpenMedia={(m) => setViewing(m.id)}
-            onOpenFile={(m) => setReading(m.id)}
+            onOpenFile={openFile}
             onOpenFolder={(m) => setOpenFolder(m.id)}
             onShowMessage={(m) => openChat(m.chatId, m.id)}
             onClose={() => setShowingFiles(false)}
@@ -3230,7 +3235,7 @@ function LanDropPage() {
             nameOf={nameOf}
             urls={urls}
             onOpenMedia={(m) => setViewing(m.id)}
-            onOpenFile={(m) => setReading(m.id)}
+            onOpenFile={openFile}
             onOpenFolder={(m) => setOpenFolder(m.id)}
             onShowMessage={(m) => openChat(m.chatId, m.id)}
             onClose={() => setShowingLoungeInfo(false)}
@@ -3264,6 +3269,9 @@ function LanDropPage() {
             }
             onClose={() => setReading(undefined)}
           />
+        )}
+        {cantShow?.attachment && (
+          <CantShowSheet name={cantShow.attachment.name} download={urls(cantShow.id).download} onClose={() => setCantShow(undefined)} />
         )}
 
         {dragging && (

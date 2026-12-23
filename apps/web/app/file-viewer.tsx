@@ -3,6 +3,7 @@
 import { PdfViewer, isPdf } from "./pdf-viewer";
 import { TextViewer, isTextName } from "./text-viewer";
 import { ZipViewer, isZip } from "./zip-viewer";
+import { CloseIcon, SHEET_ITEM, SaveIcon, Sheet } from "./ui";
 
 /**
  * Whether LANDrop can show a file itself: a PDF, or text such as .txt, .md or code; and a zip once it's kept on the
@@ -28,4 +29,46 @@ export function FileViewer({ name, mimeType, title, size, src, download, live, o
   if (isPdf(name, mimeType)) return <PdfViewer name={name} title={title} size={size} src={src} download={download} live={live} onClose={onClose} />;
   // A file on its own has no folder for a README's pictures to come from.
   return <TextViewer name={name} path={name} title={title} size={size} src={src} download={download} fileUrl={() => ""} live={live} onClose={onClose} backLabel="Back to the chat" />;
+}
+
+/**
+ * What a tap on a file AirVite can't show asks, as on the phone: save it, or leave it. Nothing downloads until Save is
+ * pressed. The phone also offers another app to open it; a browser has no way to hand a file to one.
+ */
+export function CantShowSheet({ name, download, onSave, onClose }: {
+  name: string;
+  /** Its address, saved as it is; or `onSave` for one that must be got out first, such as a file inside a zip. */
+  download?: string;
+  onSave?: () => void;
+  onClose: () => void;
+}) {
+  return (
+    <Sheet labelledBy="cant-show-title" onClose={onClose}>
+      <h2 id="cant-show-title" className="px-6 pb-1 pt-1 text-[17px] font-medium [overflow-wrap:anywhere]">
+        AirVite can’t show “{name}”
+      </h2>
+      {download ? (
+        <a href={download} download={name} onClick={onClose} className={SHEET_ITEM} autoFocus>
+          <SaveIcon size={20} />
+          Save
+        </a>
+      ) : (
+        <button
+          onClick={() => {
+            onClose();
+            onSave?.();
+          }}
+          className={SHEET_ITEM}
+          autoFocus
+        >
+          <SaveIcon size={20} />
+          Save
+        </button>
+      )}
+      <button onClick={onClose} className={`${SHEET_ITEM} text-muted`}>
+        <CloseIcon size={20} />
+        Cancel
+      </button>
+    </Sheet>
+  );
 }

@@ -3,7 +3,6 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { isAvailable, previewKind, type Message } from "@landrop/protocol";
-import { canOpenFile } from "./file-viewer";
 import { ChatAvatar } from "./chat-list";
 import type { OpenChat } from "./chat-view";
 import { GroupIconArt } from "./group-icons";
@@ -205,13 +204,8 @@ export function ChatFiles({
                 const offline = a.status === "offline";
                 const name = a.folder ? a.name.replace(/\.zip$/, "") : a.name;
                 const ext = a.folder ? "" : (a.name.includes(".") ? a.name.slice(a.name.lastIndexOf(".") + 1) : "").toUpperCase().slice(0, 4);
-                const opens = offline
-                  ? () => onShowMessage(m)
-                  : a.folder
-                    ? () => onOpenFolder(m)
-                    : canOpenFile(a.name, a.mimeType, a.status === "ready")
-                      ? () => onOpenFile(m)
-                      : undefined;
+                // A file AirVite can't show asks before saving, so a tap never downloads by itself.
+                const opens = offline ? () => onShowMessage(m) : a.folder ? () => onOpenFolder(m) : () => onOpenFile(m);
                 const row = (
                   <>
                     <span className="flex size-11 shrink-0 items-center justify-center text-[11px] font-bold text-white sq-12" style={{ background: a.folder ? "#ffbc38" : extColour(ext) }}>
@@ -236,15 +230,9 @@ export function ChatFiles({
                 return (
                   <li key={m.id}>
                     {i > 0 && <Divider />}
-                    {opens ? (
-                      <button onClick={opens} className={look}>
-                        {row}
-                      </button>
-                    ) : (
-                      <a href={urls(m.id).download} download={a.name} className={look}>
-                        {row}
-                      </a>
-                    )}
+                    <button onClick={opens} className={look}>
+                      {row}
+                    </button>
                   </li>
                 );
               })}
