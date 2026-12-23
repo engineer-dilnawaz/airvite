@@ -449,7 +449,7 @@ fun ChatBubble(
                                 )
                             }
                             // Stopped: greyed out, so it's plain at a glance it no longer plays for anyone.
-                            Box(if (streamStopped == true) Modifier.stoppedBlur() else Modifier) {
+                            Box(Modifier.stoppedBlur(streamStopped == true)) {
                                 AttachView(m.id, attach, mine, ink, m.senderName, onOpen, onSoon, whole = browse, onItem = onOpenItem, onKeep = onKeep)
                                 // A voice message's time shares the row with its length.
                                 if (attach is Attach.Voice && text.isEmpty()) Box(Modifier.align(Alignment.BottomEnd).padding(bottom = 2.dp)) { meta(metaInk) }

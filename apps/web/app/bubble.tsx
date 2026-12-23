@@ -413,7 +413,7 @@ export function Bubble({
         )}
         {album && <AlbumTiles tiles={album.tiles} onOpen={(id) => !gestureConsumedClick.current && album.onOpen(id)} />}
         {a && preview === "image" && (
-          <div ref={near} className={`relative ${stoppedStream ? STOPPED_BLUR : ""}`}>
+          <div ref={near} className={`relative ${streamBlur(stoppedStream)}`}>
             <Img
               heic={isHeic(a.mimeType, a.name)}
               // Stopped before it was read here: its sender's small preview, as nothing more can be read.
@@ -440,7 +440,7 @@ export function Bubble({
         )}
         {a && preview === "video" && (
           // Relative, so a live video's stream button sits over it without nesting inside the play button.
-          <div ref={near} className={`relative ${stoppedStream ? STOPPED_BLUR : ""}`}>
+          <div ref={near} className={`relative ${streamBlur(stoppedStream)}`}>
             <button
               onClick={() => !gestureConsumedClick.current && !(stoppedStream && !own) && onOpenMedia()}
               aria-label={`Play ${a.name}`}
@@ -1069,8 +1069,12 @@ export function DocPage({ name, onOwnBubble = false, className = "h-[50px] w-10"
   );
 }
 
-/** A stopped stream's picture, as on the phones: softly blurred, still in its place, kept inside its corners. */
-export const STOPPED_BLUR = "overflow-hidden rounded-(--media-radius) [&_img]:blur-[6px] [&_video]:blur-[6px]";
+/**
+ * A stopped stream's picture, as on the phones: softly blurred, still in its place, kept inside its corners; the blur
+ * eases in and out as it's stopped and shared again, rather than snapping.
+ */
+export const streamBlur = (stopped: boolean) =>
+  `overflow-hidden rounded-(--media-radius) [&_img]:transition-[filter,opacity] [&_video]:transition-[filter,opacity] [&_img]:duration-300 [&_video]:duration-300 motion-reduce:[&_img]:transition-none motion-reduce:[&_video]:transition-none ${stopped ? "[&_img]:blur-[6px] [&_video]:blur-[6px]" : ""}`;
 
 /**
  * Under a file streamed between paired devices, as on the phones: where it's read from, and what can be done. Your

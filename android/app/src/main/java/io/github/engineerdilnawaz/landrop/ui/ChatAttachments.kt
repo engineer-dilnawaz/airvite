@@ -296,7 +296,7 @@ private fun AlbumTiles(a: Attach.Album, mine: Boolean, name: String, onOpen: () 
         if (onItem != null && a.sending == null && shown[i].picture && !(i == shown.lastIndex && more > 0)) onItem(i) else onOpen()
     }) {
         val counted = i == shown.lastIndex && more > 0
-        AlbumTile(shown[i], Modifier.matchParentSize().then(if (shown[i].stopped && (some || !mine)) Modifier.stoppedBlur() else Modifier), quiet = a.sending != null, counted = counted)
+        AlbumTile(shown[i], Modifier.matchParentSize().stoppedBlur(shown[i].stopped && (some || !mine)), quiet = a.sending != null, counted = counted)
         if (counted) Box(Modifier.matchParentSize().clip(TileShape).background(Color.Black.copy(alpha = 0.5f)), contentAlignment = Alignment.Center) {
                 Text("+$more", fontSize = 26.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
             }
@@ -1073,6 +1073,10 @@ fun StreamStrip(label: String, ink: Color, modifier: Modifier = Modifier, action
  * A stopped stream: softly blurred where it is, so the chat doesn't move and it still reads as what it was. Before
  * Android 12, which can't blur here, faded instead.
  */
-fun Modifier.stoppedBlur(): Modifier =
-    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) blur(6.dp, androidx.compose.ui.draw.BlurredEdgeTreatment.Rectangle)
-    else graphicsLayer { alpha = 0.55f }
+@Composable
+fun Modifier.stoppedBlur(on: Boolean = true): Modifier {
+    // Eased in and out, so a stop or a share again never snaps.
+    val amount by androidx.compose.animation.core.animateFloatAsState(if (on) 1f else 0f, tween(300), label = "stopped")
+    return if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) blur((6 * amount).dp, androidx.compose.ui.draw.BlurredEdgeTreatment.Rectangle)
+    else graphicsLayer { alpha = 1f - 0.45f * amount }
+}

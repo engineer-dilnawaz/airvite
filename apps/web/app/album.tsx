@@ -4,7 +4,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { isAvailable, type Message } from "@landrop/protocol";
 import type { TileKind } from "./albums";
-import { LONG_PRESS_MS, STOPPED_BLUR, extension } from "./bubble";
+import { LONG_PRESS_MS, extension, streamBlur } from "./bubble";
 import { extColour } from "./chat-files";
 import { readFromSender } from "./lounge";
 import { Img, isHeic } from "./heic";
@@ -166,7 +166,7 @@ function Tile({
         <button
           onClick={stoppedStream && !tile.own ? undefined : onOpen}
           aria-label={`Open ${a.name}`}
-          className={`relative block h-full w-full ${stoppedStream && !tile.own ? "cursor-default" : "cursor-zoom-in"} ${stoppedStream ? STOPPED_BLUR : ""}`}
+          className={`relative block h-full w-full ${stoppedStream && !tile.own ? "cursor-default" : "cursor-zoom-in"} ${streamBlur(stoppedStream)}`}
         >
           {/* Its sender's small preview, until the sharp one is read from them, or if it can't be. */}
           {(fromSender || stoppedStream) && a.thumb && !loaded && (

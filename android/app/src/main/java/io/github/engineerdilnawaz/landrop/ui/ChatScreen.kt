@@ -588,8 +588,8 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
         val at = m.attachment
         media = listOf(MediaItem(m.id, m.id.hashCode(), at?.ratio ?: (16f / 10f), at?.seconds ?: 0, false, whoSent(m.senderId, m.senderName), m.createdAt, a.name, a.stream, at?.thumb, sharp = a.preview, size = at?.size ?: 0)) to 0
     }
-    // An album open as a page: who sent it, its photos and videos, and the files sent with them.
-    var album by remember { mutableStateOf<Triple<String, List<MediaItem>, List<String>>?>(null) }
+    // An album open as a page: who sent it and its message, read live so a stop or a share again shows as it happens.
+    var album by remember { mutableStateOf<Pair<String, String>?>(null) }
     var pdf by remember { mutableStateOf<String?>(null) }
     var pdfUri by remember { mutableStateOf<String?>(null) }
     // A text, code, table or zip file open over the chat: its name, where it is, and how it's shown.
@@ -910,7 +910,7 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
         if (a is Attach.Album && a.fetch.isNotEmpty()) { a.fetch.forEach(node.lounge::want); return }
         when (a) {
             is Attach.Photo, is Attach.Video -> chatMedia().let { all -> media = all to all.indexOfFirst { it.key == m.id }.coerceAtLeast(0) }
-            is Attach.Album -> whoSent(m.senderId, m.senderName).let { from -> album = Triple(from, albumItems(m, a, from), a.tiles.mapNotNull { it.file }) }
+            is Attach.Album -> whoSent(m.senderId, m.senderName).let { from -> album = from to m.id }
             is Attach.Audio -> audio = m to a
             is Attach.Folder -> if (a.uri != null) folder = a
             // What LANDrop can show opens here; anything else asks first: another app, or Downloads.
@@ -1675,7 +1675,13 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
         ownShared(item.message)?.ended
     }
     val setSharing: (List<MediaItem>, Boolean) -> Unit = { items, stop -> setShared(items.map { it.message }, stop) }
-    album?.let { (from, items, files) ->
+    album?.let { (from, id) ->
+        val m = storedById[id]
+        val a = attachments[id] as? Attach.Album
+        val items = remember(m, a) { if (m != null && a != null) albumItems(m, a, from) else emptyList() }
+        val files = remember(a) { a?.tiles?.mapNotNull { it.file }.orEmpty() }
+        // Deleted while open: the page closes.
+        LaunchedEffect(a == null) { if (a == null) album = null }
         AlbumGrid(
             from, items, files,
             onSaveFiles = {
