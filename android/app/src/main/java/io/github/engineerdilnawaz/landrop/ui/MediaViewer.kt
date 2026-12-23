@@ -105,7 +105,9 @@ data class MediaItem(val key: String, val seed: Int, val ratio: Float, val video
     /** A sharp preview made here (see Previews): shown in place of the small one once it's loaded. */
     val sharp: String? = null,
     /** Its size in bytes, when the message says (0: worked out from the file here, if it is). */
-    val size: Long = 0)
+    val size: Long = 0,
+    /** Streamed and stopped by its sender, whoever that is: blurred where it is, as in the chat. */
+    val stopped: Boolean = false)
 
 /** Its picture until it's here: the sharp preview made here once loaded, its sender's small one until then. */
 @Composable
@@ -919,7 +921,7 @@ fun AlbumGrid(
     ) {
         items(shown.size, key = { shown[it].value.key }) { n ->
             val (i, item) = shown[n]
-            AlbumTile(item, picked, Modifier.aspectRatio(1f).then(if (sharing(item) == true) Modifier.stoppedBlur() else Modifier), onLong = { if (picked == null) picked = setOf(item.key) else toggle(item.key) }) {
+            AlbumTile(item, picked, Modifier.aspectRatio(1f).then(if (sharing(item) == true || item.stopped) Modifier.stoppedBlur() else Modifier), onLong = { if (picked == null) picked = setOf(item.key) else toggle(item.key) }) {
                 if (picked != null) toggle(item.key) else onOpen(i)
             }
         }
@@ -1082,7 +1084,7 @@ internal suspend fun saveMediaToGallery(
 internal fun albumItems(m: io.github.engineerdilnawaz.landrop.core.Message, a: Attach.Album, from: String) =
     a.tiles.filter { it.picture }.mapIndexed { i, t ->
         val video = t.seconds != null
-        MediaItem("${m.id}/$i", t.seed, if (i % 2 == 0) 4f / 3f else 3f / 4f, t.seconds, false, from, m.createdAt, mediaName(m.createdAt, i, if (video) "mp4" else "jpg"), t.uri ?: t.stream, t.thumb, t.streamed, t.message ?: m.id, t.preview)
+        MediaItem("${m.id}/$i", t.seed, if (i % 2 == 0) 4f / 3f else 3f / 4f, t.seconds, false, from, m.createdAt, mediaName(m.createdAt, i, if (video) "mp4" else "jpg"), t.uri ?: t.stream, t.thumb, t.streamed, t.message ?: m.id, t.preview, stopped = t.streamed && t.stopped)
     }
 
 /** A camera-style file name for a sample photo or video: IMG_20261206_142530.jpg. */
