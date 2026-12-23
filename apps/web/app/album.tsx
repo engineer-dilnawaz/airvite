@@ -9,7 +9,7 @@ import { extColour } from "./chat-files";
 import { readFromSender } from "./lounge";
 import { Img, isHeic } from "./heic";
 import type { Progress } from "./landrop";
-import { BackIcon, FILLED_BUTTON, formatBytes, ImageIcon, PlayIcon, PickMark, StreamIcon, TEXT_BUTTON, VideoIcon, useEscape } from "./ui";
+import { BackIcon, FILLED_BUTTON, formatBytes, ImageIcon, PlayIcon, PickMark, SHEET_ITEM, Sheet, SlidersIcon, StreamIcon, TEXT_BUTTON, VideoIcon, useEscape } from "./ui";
 import { VideoStill } from "./video-still";
 
 /** One photo, video or file in an album, with what it needs to be drawn. */
@@ -325,8 +325,26 @@ export function AlbumView({
     list.current?.querySelector(`[data-id="${CSS.escape(startId)}"]`)?.scrollIntoView({ block: "center" });
   }, [startId]);
 
+  // The filter, as the phones' AlbumGrid: only photos, videos or files, or, when some of it was stopped by its sender
+  // and some copied here, only what's saved (what Download all still saves). Picking and Download all act on what's shown.
+  const [picking, setPicking] = useState<AlbumShow>("all");
+  const [filtering, setFiltering] = useState(false);
+  const streamedStopped = (t: AlbumTileData) => !!t.message.attachment!.streamed && !!t.message.attachment!.stopped;
+  const mixed = tiles.some((t) => !t.message.attachment!.streamed) && tiles.some(streamedStopped);
+  // Saved goes back to All once nothing of it is stopped any more.
+  const show = picking === "saved" && !mixed ? "all" : picking;
+  const shown = tiles.filter((t) =>
+    show === "photos" ? t.kind === "image" : show === "videos" ? t.kind === "video" : show === "files" ? t.kind === "file" : show === "saved" ? !t.message.attachment!.streamed : true,
+  );
+  const kinds: [AlbumShow, string][] = [
+    ["all", "All"],
+    ...(tiles.some((t) => t.kind === "image") ? [["photos", "Photos"] as [AlbumShow, string]] : []),
+    ...(tiles.some((t) => t.kind === "video") ? [["videos", "Videos"] as [AlbumShow, string]] : []),
+    ...(tiles.some((t) => t.kind === "file") ? [["files", "Files"] as [AlbumShow, string]] : []),
+    ...(mixed ? [["saved", "Saved"] as [AlbumShow, string]] : []),
+  ];
   // Someone's Lounge photos still on their device can be downloaded too.
-  const savable = tiles.filter((t) => isAvailable(t.message.attachment!) || readFromSender(t.message));
+  const savable = shown.filter((t) => isAvailable(t.message.attachment!) || readFromSender(t.message));
   const batch = batchProgress(tiles);
 
   return createPortal(
@@ -342,13 +360,22 @@ export function AlbumView({
             <p className="truncate text-[17px] font-medium">{title}</p>
             <p className="truncate text-[13px] text-muted">{batch ? `${batch.sent}/${batch.total} sent` : subtitle}</p>
           </div>
-          <button onClick={() => onPick([])} className={TEXT_BUTTON}>
+          {/* In the accent while a filter is on, so a shorter grid is never a surprise. */}
+          <button
+            onClick={() => setFiltering(true)}
+            aria-label="Filter"
+            title="Filter"
+            className={`flex size-10 shrink-0 items-center justify-center rounded-full hover:bg-hover ${show !== "all" ? "text-chip-on-ink" : ""}`}
+          >
+            <SlidersIcon size={22} />
+          </button>
+          <button onClick={() => onPick([])} disabled={!shown.length} className={TEXT_BUTTON}>
             Select
           </button>
           {/* Every item goes to the popup, so it can say which aren't available yet; none its sender stopped sharing,
               which aren't yours to keep. With nothing to save, no button, as on the phones. */}
           {savable.length > 0 && (
-            <button onClick={() => onSave(tiles.filter((t) => t.own || !(t.message.attachment!.streamed && t.message.attachment!.stopped)).map((t) => t.message))} className={FILLED_BUTTON}>
+            <button onClick={() => onSave(shown.filter((t) => t.own || !streamedStopped(t)).map((t) => t.message))} className={FILLED_BUTTON}>
               Download all
             </button>
           )}
@@ -363,7 +390,7 @@ export function AlbumView({
         ref={list}
         className={`grid min-h-0 flex-1 auto-rows-min grid-cols-3 gap-0.5 overflow-y-auto p-0.5 pb-[env(safe-area-inset-bottom)] sm:grid-cols-4 md:grid-cols-5 ${picked ? "!pt-12" : ""}`}
       >
-        {picturesFirst(tiles).map((tile) => {
+        {picturesFirst(shown).map((tile) => {
           const id = tile.message.id;
           const on = !!picked?.has(id);
           return (
@@ -429,7 +456,34 @@ export function AlbumView({
           );
         })}
       </ul>
+      {filtering && (
+        // One under another; picking one shows it and closes, as the phones' sheet.
+        <Sheet label="Show" onClose={() => setFiltering(false)}>
+          <h2 className="px-6 pb-2 pt-2 text-[17px] font-medium">Show</h2>
+          <div role="radiogroup" aria-label="Show">
+            {kinds.map(([id, label]) => (
+              <button
+                key={id}
+                role="radio"
+                aria-checked={show === id}
+                onClick={() => {
+                  setPicking(id);
+                  setFiltering(false);
+                }}
+                className={`${SHEET_ITEM} justify-between`}
+              >
+                {label}
+                <span className={`flex size-5 items-center justify-center rounded-full ${show === id ? "bg-accent-fill" : "bg-field"}`}>
+                  {show === id && <span className="size-2 rounded-full bg-white" />}
+                </span>
+              </button>
+            ))}
+          </div>
+        </Sheet>
+      )}
     </div>,
     document.body,
   );
 }
+
+type AlbumShow = "all" | "photos" | "videos" | "files" | "saved";
