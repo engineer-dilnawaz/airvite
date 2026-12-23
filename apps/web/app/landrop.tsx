@@ -1577,8 +1577,11 @@ function LanDropPage() {
       // A photo or video takes its small preview along, so the others see it before the file arrives; a streamed one
       // its shape and length too, as nothing of it is there to measure. A few are made at once, ahead of the announcing.
       const previewQueue = pLimit(PREVIEWS_AT_ONCE);
-      const previews = toUpload.map((file) => {
+      const previews = toUpload.map((file, i) => {
         const keptHere = streams(file, chatId) && isPairedChat(chatId);
+        // Past the first few hundred, none: making them all held a big pick back for minutes before any of it went.
+        // A streamed photo without one is shown from the photo itself on the other side.
+        if (i >= PREVIEWED_OF_A_PICK) return Promise.resolve([undefined, {}] as const);
         return previewQueue(async () => {
           const { thumb, ...shape } = await smallPreview(file);
           // The shape comes from the preview's own decoding; measured apart only when that couldn't.
@@ -3813,6 +3816,8 @@ function randomHex(bytes: number): string {
  *  the browser allows the host, so streams and messages wait behind them. */
 const uploadQueue = pLimit(3);
 const PREVIEWS_AT_ONCE = 4;
+/** How many of one pick take a small preview along; the rest go without, so a pick of thousands is sent at once. */
+const PREVIEWED_OF_A_PICK = 300;
 
 /** Request bodies bigger than this are sent gzipped. */
 const GZIP_OVER_BYTES = 1024 * 1024;
