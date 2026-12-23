@@ -74,6 +74,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import kotlin.math.abs
 import kotlin.math.sin
+import kotlinx.coroutines.sync.withPermit
 
 /**
  * What a message carries besides its words, drawn as the laptop draws it: photos and videos fill the bubble, voice
@@ -365,6 +366,12 @@ private fun AlbumTile(t: Tile, modifier: Modifier, quiet: Boolean = false, count
         // Not here: its sender's preview, or a streamed photo that came without one, read from them.
         val sharp = if (t.uri == null) t.preview?.let { rememberThumbnail(it) } else null
         val preview = if (t.uri == null) sharp ?: rememberPreview(t.thumb) ?: t.stream?.takeIf { t.seconds == null }?.let { rememberThumbnail(it, 720) } else null
+        // A streamed photo that came without its preview gets one kept, once it's drawn: only those on screen, never a
+        // whole chat's at once, which ran the phone out of memory.
+        if (t.uri == null && t.thumb == null && t.stream != null && t.seconds == null) t.message?.let { id ->
+            val node = (androidx.compose.ui.platform.LocalContext.current.applicationContext as io.github.engineerdilnawaz.landrop.LanDropApp).node
+            LaunchedEffect(id) { node.paired.previewStreamed(id) }
+        }
         if (preview != null && SlowPictures.shown(t.message ?: "${t.seed}")) androidx.compose.foundation.Image(preview, null, Modifier.matchParentSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
         // Its picture still being read from its sender: the light sweeping across its place, as the album's page has.
         else if (t.uri == null && (preview != null || t.stream != null || t.preview != null)) Box(Modifier.matchParentSize().background(colors.field)) { PictureLoading() }
@@ -961,6 +968,12 @@ private val pictures = object : android.util.LruCache<String, androidx.compose.u
     override fun sizeOf(key: String, value: androidx.compose.ui.graphics.ImageBitmap) = value.width * value.height * 4
 }
 
+/**
+ * Pictures read at once. Each holds its whole file and its decoding while it's read: a screen of streamed photos read
+ * all together, without their senders' small previews, ran the app out of memory.
+ */
+private val decoding = kotlinx.coroutines.sync.Semaphore(3)
+
 /** A picked photo or video's picture, read off the main thread at a screen-friendly size; null while it loads. */
 @Composable
 internal fun rememberThumbnail(uri: String, px: Int = 1080): androidx.compose.ui.graphics.ImageBitmap? {
@@ -970,7 +983,8 @@ internal fun rememberThumbnail(uri: String, px: Int = 1080): androidx.compose.ui
         // Its own picture, not the one before: the state outlives a change of `uri`.
         value = pictures.get(key)
         if (value != null) return@produceState
-        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        // Waiting its turn; scrolled away meanwhile, it leaves the queue. Read by another tile while it waited: shown from there.
+        value = decoding.withPermit { pictures.get(key) ?: kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
             runCatching {
                 // Streamed from its sender: the picture itself, read through this phone's stream proxy.
                 if (uri.startsWith("http")) android.graphics.ImageDecoder.decodeBitmap(
@@ -993,7 +1007,7 @@ internal fun rememberThumbnail(uri: String, px: Int = 1080): androidx.compose.ui
                     r.getScaledFrameAtTime(0, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC, px, px)!!
                 }
             }.getOrNull()?.asImageBitmap()?.also { pictures.put(key, it) }
-        }
+        } }
     }.value
 }
 

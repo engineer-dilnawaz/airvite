@@ -870,6 +870,7 @@ class Paired(
     }
 
     private val previewing = mutableSetOf<String>()
+    private val previewTurns = kotlinx.coroutines.sync.Semaphore(2)
 
     /**
      * A photo streamed to this phone that came without its preview (an older LANDrop, or one Android had no thumbnail
@@ -880,7 +881,8 @@ class Paired(
             ?.takeIf { it.live && it.thumb == null && it.mimeType.startsWith("image/") && it.size in 1..MAX_PREVIEWED_PHOTO_BYTES } ?: return@launch
         if (!previewing.add(messageId)) return@launch
         try {
-            val thumb = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            // A few at a time: each holds its whole photo while it's read.
+            val thumb = previewTurns.withPermit { kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                 runCatching {
                     val out = java.io.ByteArrayOutputStream(a.size.toInt())
                     val count = PairCrypto.pieceCount(a.size)
@@ -897,7 +899,7 @@ class Paired(
                     }
                     try { previewOf(bitmap)?.let { it to bitmap.width.toFloat() / bitmap.height.coerceAtLeast(1) } } finally { bitmap.recycle() }
                 }.getOrNull()
-            } ?: return@launch
+            } } ?: return@launch
             // Saved or deleted meanwhile: nothing to add to.
             val now = store.message(messageId)?.takeIf { !it.deleted }?.attachment?.takeIf { it.live } ?: return@launch
             store.setAttachment(messageId, now.copy(thumb = thumb.first, ratio = now.ratio ?: thumb.second))

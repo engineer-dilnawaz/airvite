@@ -290,16 +290,26 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
                     val network = if (lounge) loungeFilter(node.store.setting("lounge_network"), node.store.loungeNetworks(), node.loungeNetwork()) else null
                     hideExpired = lounge && node.store.switch("lounge_hide_expired", false)
                     // A page never starts inside an album: as files kept coming, its first message, so its key and its
-                    // count, changed each time, and the bubble went and came back. One more is read to see. Twice as many
-                    // each time: a step at a time, an album of 10,000 was read 50 times over and the phone ran out of memory.
+                    // count, changed each time, and the bubble went and came back. One more is read to see; when it's in
+                    // the page's first album, the page goes back to where that album starts, reading further back only
+                    // while the album runs past what's read. Growing the page and looking again landed inside another
+                    // album each time, and a chat of albums was read whole until the phone ran out of memory.
                     var asked = limit + 1
                     var got = node.store.newestMessages(chatId, asked, network)
-                    while (got.size == asked && fold(got.take(2)) { null }.members[got[0].id]?.contains(got[1].id) == true) {
-                        asked *= 2
-                        got = node.store.newestMessages(chatId, asked, network)
+                    fun joined(i: Int) = fold(listOf(got[i], got[i + 1])) { null }.members[got[i].id]?.contains(got[i + 1].id) == true
+                    // got[start] is the page's first message; got[start - 1], when there is one, only shows whether there's more.
+                    var start = if (got.size == asked) 1 else 0
+                    while (start > 0 && joined(start - 1)) {
+                        start--
+                        if (start == 0 && got.size == asked) {
+                            val read = got.size
+                            asked *= 2
+                            got = node.store.newestMessages(chatId, asked, network)
+                            start = got.size - read
+                        }
                     }
-                    older = got.size == asked
-                    if (older) got.drop(1) else got
+                    older = start > 0
+                    got.drop(start)
                 }
             }
         }
@@ -361,11 +371,6 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
         }
     }
     val messages = folded.messages
-    // A photo streamed here without its preview gets one made, once, while its sender is here to read it from.
-    LaunchedEffect(stored, present) {
-        stored.orEmpty().filter { m -> m.senderId in present && m.attachment?.let { it.live && it.thumb == null && it.mimeType.startsWith("image/") } == true }
-            .forEach { node.paired.previewStreamed(it.id) }
-    }
     // A photo or video not here yet (a Lounge file on its sender's device, or one streamed here) gets a sharp preview,
     // as wide as the screen, made once from the file while its sender is here.
     LaunchedEffect(stored, holders, present) {
