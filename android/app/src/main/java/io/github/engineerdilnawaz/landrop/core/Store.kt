@@ -508,6 +508,21 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 17
         "att_name, att_size, att_mime, att_sha256, att_status, att_source, att_ratio, att_seconds, deleted, edited_at, " +
         "att_expires_at, lounge_holder, att_wanted, lounge_stopped, att_thumb, lounge_network"
 
+    /**
+     * Many messages, read whole as of one moment. Their previews fill a cursor's window after a few dozen, and the next
+     * window is read by running the query again: a chat cleared or a message deleted in between left a row missing, and
+     * reading it crashed. In a transaction every window is read from the same moment.
+     */
+    private fun <T> rows(sql: String, args: Array<String>?, read: Cursor.() -> T): List<T> {
+        val db = writableDatabase
+        db.beginTransactionNonExclusive()
+        try {
+            return db.rawQuery(sql, args).use { c -> buildList { while (c.moveToNext()) add(c.read()) } }
+        } finally {
+            db.endTransaction()
+        }
+    }
+
     private fun ContentValues.attachment(a: Attachment?) {
         put("att_name", a?.name); put("att_size", a?.size); put("att_mime", a?.mimeType); put("att_sha256", a?.sha256)
         put("att_status", a?.status); put("att_source", a?.source); put("att_ratio", a?.ratio); put("att_seconds", a?.seconds)
@@ -517,19 +532,18 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 17
     }
 
     fun messages(chatId: String): List<Message> =
-        readableDatabase.rawQuery("SELECT $messageColumns FROM messages WHERE chat_id = ? ORDER BY created_at, rowid", arrayOf(chatId))
-            .use { c -> buildList { while (c.moveToNext()) add(c.message()) } }
+        rows("SELECT $messageColumns FROM messages WHERE chat_id = ? ORDER BY created_at, rowid", arrayOf(chatId)) { message() }
 
     /**
      * The newest `limit` messages of a chat, oldest first: a chat opens on a page of these, not on all of them. In the
      * Lounge, `network` keeps to those said or heard on one Wi-Fi.
      */
     fun newestMessages(chatId: String, limit: Int, network: String? = null): List<Message> =
-        readableDatabase.rawQuery(
+        rows(
             "SELECT $messageColumns FROM messages WHERE chat_id = ?" + (if (network != null) " AND lounge_network = ?" else "") +
                 " ORDER BY created_at DESC, rowid DESC LIMIT ?",
             listOfNotNull(chatId, network, "$limit").toTypedArray(),
-        ).use { c -> buildList { while (c.moveToNext()) add(c.message()) }.asReversed() }
+        ) { message() }.asReversed()
 
     /** The Wi-Fis the Lounge has messages from, most recently used first: one filter chip each. */
     fun loungeNetworks(): List<String> =
@@ -574,18 +588,17 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 17
 
     /** The last message of each chat, for the chat list. */
     fun lastMessages(): Map<String, Message> =
-        readableDatabase.rawQuery(
+        rows(
             // One look per chat in its index, not one per message.
             "SELECT $messageColumns FROM messages WHERE rowid IN (SELECT (SELECT rowid FROM messages WHERE chat_id = c.chat_id ORDER BY created_at DESC, rowid DESC LIMIT 1) FROM (SELECT DISTINCT chat_id FROM messages) c)",
             null,
-        ).use { c -> buildMap { while (c.moveToNext()) c.message().let { put(it.chatId, it) } } }
+        ) { message() }.associateBy { it.chatId }
 
     /** For search: each chat's newest message whose words contain `q` (any case). */
     fun newestMatches(q: String): Map<String, Message> {
         val like = "%" + q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
-        return readableDatabase.rawQuery(
-            "SELECT $messageColumns FROM messages WHERE text LIKE ? ESCAPE '\\' ORDER BY created_at, rowid", arrayOf(like),
-        ).use { c -> buildMap { while (c.moveToNext()) c.message().let { put(it.chatId, it) } } }
+        return rows("SELECT $messageColumns FROM messages WHERE text LIKE ? ESCAPE '\\' ORDER BY created_at, rowid", arrayOf(like)) { message() }
+            .associateBy { it.chatId }
     }
 
     /** Adds a message unless one with its id is already here; true when it's new. */
@@ -626,8 +639,7 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 17
 
     /** Files of a paired device that haven't arrived yet, and this phone's own still being copied in. */
     fun waitingFiles(chatId: String): List<Message> =
-        readableDatabase.rawQuery("SELECT $messageColumns FROM messages WHERE chat_id = ? AND att_status = 'uploading' ORDER BY created_at", arrayOf(chatId))
-            .use { c -> buildList { while (c.moveToNext()) add(c.message()) } }
+        rows("SELECT $messageColumns FROM messages WHERE chat_id = ? AND att_status = 'uploading' ORDER BY created_at", arrayOf(chatId)) { message() }
 
     /** Where this phone's own unsent files are read from, so their permission is kept until they're copied. */
     fun unsentSources(): Set<String> =
@@ -770,10 +782,10 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 17
     /** A chat's messages deleted for me, oldest first, each with when it was deleted. */
     fun trashed(chatId: String): List<Pair<Message, Long>> {
         emptyOldTrash()
-        return readableDatabase.rawQuery(
+        return rows(
             "SELECT ${messageColumns.split(", ").joinToString { "t.$it" }}, a.at FROM trash t JOIN trash_at a ON a.id = t.id WHERE a.chat_id = ? ORDER BY t.created_at",
             arrayOf(chatId),
-        ).use { c -> buildList { while (c.moveToNext()) add(c.message() to c.getLong(c.columnCount - 1)) } }
+        ) { message() to getLong(columnCount - 1) }
     }
 
     fun trashCount(chatId: String): Int =
