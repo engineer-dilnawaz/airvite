@@ -52,6 +52,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -295,7 +296,7 @@ private fun AlbumTiles(a: Attach.Album, mine: Boolean, name: String, onOpen: () 
         if (onItem != null && a.sending == null && shown[i].picture && !(i == shown.lastIndex && more > 0)) onItem(i) else onOpen()
     }) {
         val counted = i == shown.lastIndex && more > 0
-        AlbumTile(shown[i], Modifier.matchParentSize().then(if (some && shown[i].stopped) Modifier.greyedOut() else Modifier), quiet = a.sending != null, counted = counted)
+        AlbumTile(shown[i], Modifier.matchParentSize().then(if (shown[i].stopped && (some || !mine)) Modifier.stoppedBlur() else Modifier), quiet = a.sending != null, counted = counted)
         if (counted) Box(Modifier.matchParentSize().clip(TileShape).background(Color.Black.copy(alpha = 0.5f)), contentAlignment = Alignment.Center) {
                 Text("+$more", fontSize = 26.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
             }
@@ -602,7 +603,8 @@ private fun FileCard(f: Attach.File, mine: Boolean, ink: Color, name: String, on
     // A photo or video not here yet shows as one, from its sender's small preview; a streamed photo that came
     // without one, from the photo itself while its sender is here.
     val streamedPhoto = f.streamed && !f.video && f.thumb == null && f.stream != null && isPhotoName(f.name)
-    if (f.unshared) return UnsharedCard(f, ink, name)
+    // Stopped by its sender: its picture stays, softly blurred, with nothing to open; a card only when it has none.
+    if (f.unshared) return rememberPreview(f.thumb)?.let { Box(Modifier.stoppedBlur()) { RemoteMedia(f, it, name) {} } } ?: UnsharedCard(f, ink, name)
     // The sharp one made here once it's loaded; the small one until then, so it never shows nothing.
     val sharp = f.preview?.let { rememberThumbnail(it) }
     val preview = sharp ?: if (streamedPhoto) rememberThumbnail(f.stream!!, 720) else rememberPreview(f.thumb)
@@ -1036,7 +1038,7 @@ fun Attach.streamLabel(mine: Boolean): String? = when (this) {
             stream == null -> " · offline"
             else -> ""
         }
-        streamed && !mine -> "Stream" + if (stream == null) " · offline" else ""
+        streamed && !mine -> "Stream" + if (unshared) " · stopped" else if (stream == null) " · offline" else ""
         else -> null
     }
     is Attach.Album -> tiles.count { it.streamed }.takeIf { it > 0 && sending == null }?.let { n ->
@@ -1068,15 +1070,9 @@ fun StreamStrip(label: String, ink: Color, modifier: Modifier = Modifier, action
     }
 
 /**
- * Greyed out, as a stopped stream: its colour drained and dimmed a little, not faded, so the bubble's own colour doesn't
- * show through and tint it. Before Android 12, which can't drain colour here, faded instead.
+ * A stopped stream: softly blurred where it is, so the chat doesn't move and it still reads as what it was. Before
+ * Android 12, which can't blur here, faded instead.
  */
-fun Modifier.greyedOut(): Modifier = graphicsLayer {
-    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) renderEffect = android.graphics.RenderEffect.createColorFilterEffect(
-        android.graphics.ColorMatrixColorFilter(android.graphics.ColorMatrix().apply {
-            setSaturation(0f)
-            postConcat(android.graphics.ColorMatrix().apply { setScale(0.7f, 0.7f, 0.7f, 1f) })
-        }),
-    ).asComposeRenderEffect()
-    else alpha = 0.55f
-}
+fun Modifier.stoppedBlur(): Modifier =
+    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) blur(6.dp, androidx.compose.ui.draw.BlurredEdgeTreatment.Rectangle)
+    else graphicsLayer { alpha = 0.55f }

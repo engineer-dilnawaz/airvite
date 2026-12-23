@@ -95,6 +95,18 @@ class AlbumFoldTest {
         assertEquals(3, (f.attachments["a"] as Attach.Album).tiles.size)
     }
 
+    // Stopped by its sender, an album streamed here stays one album, each tile its picture (blurred when drawn), saying
+    // it's stopped: nothing in the chat moves as it's stopped and shared again.
+    @Test
+    fun photosStreamedTogetherStayOneAlbumWhenStopped() {
+        val stopped = { id: String, at: Long -> streamed(id, at).let { it.copy(attachment = it.attachment!!.copy(stopped = true)) } }
+        val f = folded(listOf(stopped("a", now - 3_000), stopped("b", now - 2_000)))
+        assertEquals(1, f.messages.size)
+        val album = f.attachments["a"] as Attach.Album
+        assertTrue(album.tiles.all { it.thumb != null && it.stopped })
+        assertEquals("Stream · stopped", album.streamLabel(mine = false))
+    }
+
     // A streamed file that's no photo or video keeps its own card, to save from its sender.
     @Test
     fun aStreamedDocumentKeepsItsOwnCard() {

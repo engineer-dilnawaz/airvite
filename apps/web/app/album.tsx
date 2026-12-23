@@ -4,7 +4,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { isAvailable, type Message } from "@landrop/protocol";
 import type { TileKind } from "./albums";
-import { LONG_PRESS_MS, extension } from "./bubble";
+import { LONG_PRESS_MS, STOPPED_BLUR, extension } from "./bubble";
 import { extColour } from "./chat-files";
 import { readFromSender } from "./lounge";
 import { Img, isHeic } from "./heic";
@@ -139,7 +139,9 @@ function Tile({
   const a = tile.message.attachment!;
   // Someone's Lounge photo or video still on their device: read from there, once it comes near the screen.
   const fromSender = readFromSender(tile.message);
-  const showable = isAvailable(a) || tile.local || fromSender;
+  // A stream stopped by its sender: its picture stays in its place, softly blurred, as on the phones.
+  const stoppedStream = !!a.streamed && !!a.stopped;
+  const showable = isAvailable(a) || tile.local || fromSender || stoppedStream;
   const [near, seen] = useSeen(fromSender);
   // Which picture has arrived or failed; a new address (the host's, after your own file's) starts over.
   const [settled, setSettled] = useState<{ src: string; failed: boolean }>();
@@ -162,16 +164,17 @@ function Tile({
     <div ref={near} id={anchor ? `message-${tile.message.id}` : undefined} className={`relative min-h-0 overflow-hidden ${showable ? "bg-field" : "bg-black/20"} ${className}`}>
       {showable ? (
         <button
-          onClick={onOpen}
+          onClick={stoppedStream && !tile.own ? undefined : onOpen}
           aria-label={`Open ${a.name}`}
-          className="relative block h-full w-full cursor-zoom-in"
+          className={`relative block h-full w-full ${stoppedStream && !tile.own ? "cursor-default" : "cursor-zoom-in"} ${stoppedStream ? STOPPED_BLUR : ""}`}
         >
           {/* Its sender's small preview, until the sharp one is read from them, or if it can't be. */}
-          {fromSender && a.thumb && !loaded && (
+          {(fromSender || stoppedStream) && a.thumb && !loaded && (
             // eslint-disable-next-line @next/next/no-img-element -- a data URL that came with the message
             <img src={a.thumb} alt="" draggable={false} className="absolute inset-0 size-full object-cover" />
           )}
-          {!seen ? null : tile.kind === "image" ? (
+          {/* Stopped before it was read here: nothing more can be read, so only its sender's small preview. */}
+          {!seen || (stoppedStream && !tile.own && !loaded && tile.kind === "image") ? null : tile.kind === "image" ? (
             <Img heic={isHeic(a.mimeType, a.name)} src={tile.src} alt="" loading="lazy" draggable={false} onLoad={onLoad} onError={onError} className={fit} />
           ) : (
             <>

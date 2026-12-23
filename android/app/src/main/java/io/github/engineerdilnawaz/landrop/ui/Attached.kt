@@ -21,8 +21,9 @@ fun attachOf(
     val mine = m.senderId == "self"
     // Streamed to this phone: its sender's preview and a card, played or saved from them while they're here.
     if (!mine && a.live) {
-        // Stopped by its sender: a plain card, nothing of it to show or play, until they share it again.
-        if (a.stopped) return Attach.File(a.name, a.size, FileState.Remote, video = a.mimeType.startsWith("video/"), streamed = true, unshared = true)
+        // Stopped by its sender: nothing of it to play or save until they share it again. Its picture stays where it was,
+        // softly blurred, rather than swapped for a card and back each time it's stopped and shared again.
+        if (a.stopped) return Attach.File(a.name, a.size, FileState.Remote, video = a.mimeType.startsWith("video/"), streamed = true, unshared = true, thumb = a.thumb)
         val url = streamAt(m.id)
         return Attach.File(
             a.name, a.size, if (progress != null) FileState.Sending else FileState.Remote, progress ?: 0f, null,
@@ -111,10 +112,10 @@ fun fold(messages: List<Message>, attachOf: (Message) -> Attach?): Folded {
     // A Lounge file not here yet joins only as a photo or video it can still be fetched as (the album offers the
     // download); any other keeps its own card, with its Download, or saying it's gone.
     fun remote(m: Message) = m.attachment!!.holder != null && !m.attachment.ready
-    // A photo or video streamed to this phone joins too, shown from its sender's preview; any other streamed file keeps
-    // its own card, to save from its sender.
+    // A photo or video streamed to this phone joins too, shown from its sender's preview, and stays when its sender
+    // stops it (blurred); any other streamed file keeps its own card, to save from its sender.
     fun albumMedia(m: Message) = m.text == null && m.attachment != null && !m.attachment.removed && !m.attachment.mimeType.startsWith("audio/") &&
-        !(m.attachment.live && m.senderId != "self" && (m.attachment.stopped || !m.attachment.mimeType.let { it.startsWith("image/") || it.startsWith("video/") })) &&
+        !(m.attachment.live && m.senderId != "self" && !m.attachment.mimeType.let { it.startsWith("image/") || it.startsWith("video/") }) &&
         (!remote(m) || (!m.attachment.ended && !m.attachment.stopped && m.attachment.mimeType.let { it.startsWith("image/") || it.startsWith("video/") }))
     fun picture(m: Message) = albumMedia(m) && m.attachment!!.mimeType.let { it.startsWith("image/") || it.startsWith("video/") }
     fun joins(prev: Message, next: Message) = albumMedia(next) && next.replyTo == null && next.senderId == prev.senderId &&

@@ -919,7 +919,7 @@ fun AlbumGrid(
     ) {
         items(shown.size, key = { shown[it].value.key }) { n ->
             val (i, item) = shown[n]
-            AlbumTile(item, picked, Modifier.aspectRatio(1f).then(if (sharing(item) == true) Modifier.greyedOut() else Modifier), onLong = { if (picked == null) picked = setOf(item.key) else toggle(item.key) }) {
+            AlbumTile(item, picked, Modifier.aspectRatio(1f).then(if (sharing(item) == true) Modifier.stoppedBlur() else Modifier), onLong = { if (picked == null) picked = setOf(item.key) else toggle(item.key) }) {
                 if (picked != null) toggle(item.key) else onOpen(i)
             }
         }

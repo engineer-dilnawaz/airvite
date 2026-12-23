@@ -232,7 +232,10 @@ export function Bubble({
   const loungeMedia =
     !own && !!a && message.chatId === GROUP_CHAT_ID && !ended && (a.status === "remote" || a.status === "uploading") && (a.mimeType.startsWith("image/") || a.mimeType.startsWith("video/"));
   const loungeStrip = "Stream" + (a?.status === "uploading" ? "" : a?.wanted ? " · comes when they're back" : a?.away || previewFailed ? " · offline" : "");
-  const preview = a && (isAvailable(a) || uploading || fromSender) && !previewFailed ? previewKind(a) : undefined;
+  // A stream stopped by its sender (you or them): its picture stays where it was, softly blurred, as on the phones,
+  // rather than swapped for something else and back each time it's stopped and shared again.
+  const stoppedStream = !!a?.streamed && !!a.stopped;
+  const preview = a && (isAvailable(a) || uploading || fromSender || stoppedStream) && !previewFailed ? previewKind(a) : undefined;
   const mediaUrl = localPreview ?? previewUrl;
   // A video with its sender's still shows that, shaped by it, as on the phones: the video isn't read until it's played.
   const stillOnly = !!a?.thumb && !localPreview;
@@ -410,25 +413,26 @@ export function Bubble({
         )}
         {album && <AlbumTiles tiles={album.tiles} onOpen={(id) => !gestureConsumedClick.current && album.onOpen(id)} />}
         {a && preview === "image" && (
-          <div ref={near} className="relative">
+          <div ref={near} className={`relative ${stoppedStream ? STOPPED_BLUR : ""}`}>
             <Img
               heic={isHeic(a.mimeType, a.name)}
-              src={seen ? mediaUrl : undefined}
+              // Stopped before it was read here: its sender's small preview, as nothing more can be read.
+              src={seen && !(stoppedStream && !own && !pictureLoaded) ? mediaUrl : undefined}
               alt={a.name}
               loading="lazy"
               draggable={false}
               onError={() => setPreviewFailed(true)}
               onLoad={(e) => setLoaded({ src: mediaUrl, ratio: e.currentTarget.naturalWidth / e.currentTarget.naturalHeight })}
-              onClick={() => !gestureConsumedClick.current && onOpenMedia()}
+              onClick={() => !gestureConsumedClick.current && !(stoppedStream && !own) && onOpenMedia()}
               style={{
                 aspectRatio: pictureShape(4 / 3),
                 // Its sender's small preview behind it until the sharp one is read from them.
-                ...(fromSender && a.thumb && { backgroundImage: `url("${a.thumb}")`, backgroundSize: "cover", backgroundPosition: "center" }),
+                ...((fromSender || stoppedStream) && a.thumb && { backgroundImage: `url("${a.thumb}")`, backgroundSize: "cover", backgroundPosition: "center" }),
               }}
               // As the phones: the bubble's width at its own shape, a tall one cut to 4:5.
               className="block w-[330px] max-w-full cursor-zoom-in rounded-(--media-radius) bg-field object-cover"
             />
-            {!pictureLoaded && !(fromSender && a.thumb) && <PictureLoading />}
+            {!pictureLoaded && !((fromSender || stoppedStream) && a.thumb) && <PictureLoading />}
             {loungeMedia && a.status === "uploading" && <Fetching size={a.size} progress={progress} />}
             {/* GIFs already loop in the bubble; the badge says why it's moving. */}
             {a.mimeType === "image/gif" && <span className={`${BADGE} ${a.status === "live" ? "left-11" : "left-2"} top-2`}>GIF</span>}
@@ -436,9 +440,9 @@ export function Bubble({
         )}
         {a && preview === "video" && (
           // Relative, so a live video's stream button sits over it without nesting inside the play button.
-          <div ref={near} className="relative">
+          <div ref={near} className={`relative ${stoppedStream ? STOPPED_BLUR : ""}`}>
             <button
-              onClick={() => !gestureConsumedClick.current && onOpenMedia()}
+              onClick={() => !gestureConsumedClick.current && !(stoppedStream && !own) && onOpenMedia()}
               aria-label={`Play ${a.name}`}
               style={{ aspectRatio: pictureShape(16 / 10) }}
               className="relative block w-[330px] max-w-full overflow-hidden rounded-(--media-radius) bg-field"
@@ -1062,6 +1066,9 @@ export function DocPage({ name, onOwnBubble = false, className = "h-[50px] w-10"
   );
 }
 
+/** A stopped stream's picture, as on the phones: softly blurred, still in its place, kept inside its corners. */
+export const STOPPED_BLUR = "overflow-hidden rounded-(--media-radius) [&_img]:blur-[6px] [&_video]:blur-[6px]";
+
 /**
  * Under a file streamed between paired devices, as on the phones: where it's read from, and what can be done. Your
  * own: streaming from this laptop (Stop sharing), stopped (Share again), or saved by them. One streamed to you:
@@ -1075,11 +1082,16 @@ function StreamStrip({ messages, own, media, act, allow }: { messages: Message[]
     setBusy(true);
     void act(what).finally(() => setBusy(false));
   };
-  const stopped = files.every((f) => f.stopped);
-  // As the phones word it: yours "Stream", stopped or not, with Stop sharing or Share again; theirs only over a picture,
-  // "Stream", offline while it can't be played from them. One saved here is no longer streamed, so it says nothing.
+  // As the phones word it (streamLabel): "Stream", or how many of an album stream, then stopped, how many stopped, or
+  // offline while none of theirs can be played from them. Theirs only over a picture; one saved here says nothing.
   if (!own && (!media || files.every((f) => f.status === "ready"))) return null;
-  const line = "Stream" + (own ? (stopped ? " · stopped" : "") : files.some((f) => f.stopped || f.status === "offline") ? " · offline" : "");
+  const streamed = files.filter((f) => f.streamed || f.status === "live");
+  const n = streamed.length || files.length;
+  const halted = streamed.filter((f) => f.stopped).length;
+  const stopped = halted === n;
+  const line =
+    (n === files.length ? "Stream" : `${n} of ${files.length} stream`) +
+    (stopped ? " · stopped" : halted > 0 ? ` · ${halted} stopped` : !own && streamed.every((f) => f.status === "offline") ? " · offline" : "");
   const action = own ? (stopped ? (["share", "Share again"] as const) : (["stop", "Stop sharing"] as const)) : undefined;
   return (
     // At the top of its bubble, in the bubble's own ink so it reads on either, as on the phones.
