@@ -3,7 +3,7 @@
 import { EmptyState } from "./empty-state";
 import { JsonViewer, jsonProblem, parseJson } from "./json-viewer";
 import DOMPurify from "dompurify";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type MouseEvent } from "react";
 import { createPortal } from "react-dom";
 import type { HighlightRequest } from "./highlight.worker";
 import { StreamInfo } from "./stream-info";
@@ -78,11 +78,50 @@ function resolvePath(from: string, link: string): string | undefined {
 }
 
 /**
+ * A heading's link name as GitHub makes it, so a README's table of contents finds it: lowercase,
+ * punctuation dropped, spaces as hyphens, and a repeat gets -1, -2. `seen` holds the document's names so far.
+ */
+export function headingSlug(text: string, seen: Map<string, number>): string {
+  const base = text.trim().toLowerCase().replace(/[^\p{L}\p{M}\p{N}\p{Pc} -]/gu, "").replace(/ /g, "-");
+  let slug = base;
+  while (seen.has(slug)) {
+    const n = seen.get(base)! + 1;
+    seen.set(base, n);
+    slug = `${base}-${n}`;
+  }
+  seen.set(slug, 0);
+  return slug;
+}
+
+/** Ids in a formatted Markdown page are prefixed, as GitHub does, so a heading can't clash with the app's own. */
+const NAMED_PREFIX = "user-content-";
+
+/**
+ * Scrolls a formatted Markdown page smoothly to the heading an in-page link ("#setup") names, instead
+ * of changing the page's address. Other links are left to the browser.
+ */
+export function followMarkdownLink(event: MouseEvent<HTMLElement>) {
+  const href = (event.target as Element).closest("a")?.getAttribute("href");
+  if (!href?.startsWith("#")) return;
+  event.preventDefault();
+  let name = href.slice(1);
+  try {
+    name = decodeURIComponent(name);
+  } catch {}
+  const id = name.startsWith(NAMED_PREFIX) ? name : NAMED_PREFIX + name.toLowerCase();
+  const target = event.currentTarget.querySelector(`[id="${CSS.escape(id)}"], [name="${CSS.escape(id)}"]`);
+  target?.scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
+/**
  * Markdown's HTML, made safe: no scripts, frames, forms or event handlers. Pictures from inside the
- * folder show; web links open in a new tab; other links (to files in the folder) are left as text.
+ * folder show; web links open in a new tab; in-page links go to their heading; other links (to files
+ * in the folder) are left as text.
  */
 export function cleanMarkdown(html: string, path: string, fileUrl?: (path: string, preview?: boolean) => string): string {
+  const seen = new Map<string, number>();
   const hook = (node: Element) => {
+    if (/^H[1-6]$/.test(node.tagName)) node.setAttribute("id", NAMED_PREFIX + headingSlug(node.textContent ?? "", seen));
     if (node.tagName === "A") {
       const href = node.getAttribute("href") ?? "";
       if (/^(https?:|mailto:)/i.test(href)) {
@@ -103,7 +142,7 @@ export function cleanMarkdown(html: string, path: string, fileUrl?: (path: strin
   };
   DOMPurify.addHook("afterSanitizeAttributes", hook);
   try {
-    return DOMPurify.sanitize(html, { ADD_ATTR: ["target"], FORBID_TAGS: ["style", "form", "button", "textarea", "select"] });
+    return DOMPurify.sanitize(html, { ADD_ATTR: ["target"], FORBID_TAGS: ["style", "form", "button", "textarea", "select"], SANITIZE_NAMED_PROPS: true });
   } finally {
     DOMPurify.removeHook("afterSanitizeAttributes");
   }
@@ -259,7 +298,7 @@ export function TextViewer({ name, path, title, size, src, download, fileUrl, li
           <EmptyState kind="files" title="This file is empty" />
         ) : formatted && readme !== undefined ? (
           // Cleaned by DOMPurify: see cleanMarkdown.
-          <article className="markdown mx-auto max-w-3xl px-5 py-6 md:px-8" dangerouslySetInnerHTML={{ __html: readme }} />
+          <article onClick={followMarkdownLink} className="markdown mx-auto max-w-3xl px-5 py-6 md:px-8" dangerouslySetInnerHTML={{ __html: readme }} />
         ) : formatted ? (
           <p className="px-6 py-12 text-center text-[14px] text-muted">Formatting “{name}”…</p>
         ) : (

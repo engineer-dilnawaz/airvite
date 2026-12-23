@@ -4,7 +4,7 @@ import { useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import type { HighlightRequest } from "./highlight.worker";
 import type { Snippet } from "./snippets";
-import { cleanMarkdown, useWorkerHtml } from "./text-viewer";
+import { cleanMarkdown, followMarkdownLink, useWorkerHtml } from "./text-viewer";
 import { BackIcon, CopyIcon, TickIcon, copyText, useEscape } from "./ui";
 
 /**
@@ -72,7 +72,7 @@ export function SnippetViewer({ snippet, onClose }: { snippet: Snippet; onClose:
       <div className="min-h-0 flex-1 select-text overflow-auto pb-[env(safe-area-inset-bottom)]">
         {formatted && page !== undefined ? (
           // Cleaned by DOMPurify: see cleanMarkdown.
-          <article className="markdown mx-auto max-w-3xl px-5 py-6 md:px-8" dangerouslySetInnerHTML={{ __html: page }} />
+          <article onClick={followMarkdownLink} className="markdown mx-auto max-w-3xl px-5 py-6 md:px-8" dangerouslySetInnerHTML={{ __html: page }} />
         ) : formatted ? (
           <p className="px-6 py-12 text-center text-[14px] text-muted">Formatting…</p>
         ) : (

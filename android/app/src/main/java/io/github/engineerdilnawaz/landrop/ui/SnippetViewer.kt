@@ -1,6 +1,8 @@
 package io.github.engineerdilnawaz.landrop.ui
 
 import io.github.engineerdilnawaz.landrop.core.copyText
+import android.content.Intent
+import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -33,6 +35,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -41,19 +44,25 @@ import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
+import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -263,8 +272,8 @@ private fun blocks(md: String): List<Block> {
 
 private val inline = Regex("""\*\*(.+?)\*\*|__(.+?)__|`([^`]+)`|\[([^\]]+)]\(([^)\s]+)\)|\*([^*]+)\*|_([^_]+)_""")
 
-/** Bold, italic, inline code and links inside a line of Markdown. */
-private fun inlineText(text: String, link: Color, codeBg: Color): AnnotatedString = buildAnnotatedString {
+/** Bold, italic, inline code and links inside a line of Markdown; a tapped link goes to [onLink]. */
+private fun inlineText(text: String, link: Color, codeBg: Color, onLink: (String) -> Unit): AnnotatedString = buildAnnotatedString {
     var at = 0
     for (m in inline.findAll(text)) {
         append(text.substring(at, m.range.first))
@@ -272,7 +281,9 @@ private fun inlineText(text: String, link: Color, codeBg: Color): AnnotatedStrin
         when {
             g[1].isNotEmpty() || g[2].isNotEmpty() -> withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) { append(g[1].ifEmpty { g[2] }) }
             g[3].isNotEmpty() -> withStyle(SpanStyle(fontFamily = FontFamily.Monospace, background = codeBg, fontSize = 13.5.sp)) { append(" ${g[3]} ") }
-            g[4].isNotEmpty() -> withStyle(SpanStyle(color = link, fontWeight = FontWeight.Medium)) { append(g[4]) }
+            g[4].isNotEmpty() -> withLink(
+                LinkAnnotation.Clickable(g[5], TextLinkStyles(SpanStyle(color = link, fontWeight = FontWeight.Medium, textDecoration = TextDecoration.Underline))) { onLink(g[5]) },
+            ) { append(g[4]) }
             else -> withStyle(SpanStyle(fontStyle = FontStyle.Italic)) { append(g[6].ifEmpty { g[7] }) }
         }
         at = m.range.last + 1
@@ -280,31 +291,69 @@ private fun inlineText(text: String, link: Color, codeBg: Color): AnnotatedStrin
     append(text.substring(at))
 }
 
-/** Markdown as a page: headings, paragraphs, lists, quotes, code blocks and rules. Links show but don't open. */
+/** A line of Markdown's words alone, as a heading's link name is made from them. */
+private fun plainInline(text: String): String = inline.replace(text) { m -> m.groupValues.let { g -> listOf(1, 2, 3, 4, 6, 7).firstNotNullOfOrNull { g[it].ifEmpty { null } } ?: "" } }
+
+/**
+ * A heading's link name as GitHub makes it, so a README's table of contents finds it: lowercase,
+ * punctuation dropped, spaces as hyphens, and a repeat gets -1, -2. [seen] holds the document's names so far.
+ */
+internal fun headingSlug(text: String, seen: MutableMap<String, Int>): String {
+    val base = text.trim().lowercase().replace(Regex("[^\\p{L}\\p{M}\\p{N}\\p{Pc} -]"), "").replace(' ', '-')
+    var slug = base
+    while (slug in seen) {
+        val n = seen.getValue(base) + 1
+        seen[base] = n
+        slug = "$base-$n"
+    }
+    seen[slug] = 0
+    return slug
+}
+
+/**
+ * Markdown as a page: headings, paragraphs, lists, quotes, code blocks and rules. A link to "#a-heading"
+ * scrolls to it; any other opens in the app that handles it, or does nothing if none does.
+ */
 @Composable
 private fun MarkdownView(md: String) {
     val all = remember(md) { blocks(md) }
+    val anchors = remember(all) {
+        val seen = mutableMapOf<String, Int>()
+        buildMap { all.forEachIndexed { i, b -> if (b is Block.Heading) put(headingSlug(plainInline(b.text), seen), i) } }
+    }
+    val list = rememberLazyListState()
+    val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    val onLink: (String) -> Unit = { url ->
+        if (url.startsWith("#")) {
+            val name = Uri.decode(url.drop(1)).lowercase().removePrefix("user-content-")
+            anchors[name]?.let { scope.launch { list.animateScrollToItem(it) } }
+        } else {
+            // A web page opens in the browser; a link to another file in the folder has nowhere to go.
+            try { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) } catch (_: Exception) {}
+        }
+    }
     val link = colors.link
     val codeBg = colors.field
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp)) {
+    LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp)) {
         items(all.size) { i ->
             when (val b = all[i]) {
                 is Block.Heading -> Text(
-                    inlineText(b.text, link, codeBg),
+                    inlineText(b.text, link, codeBg, onLink),
                     Modifier.padding(top = if (i == 0) 0.dp else 18.dp, bottom = 6.dp),
                     fontSize = when (b.level) { 1 -> 26.sp; 2 -> 21.sp; 3 -> 18.sp; else -> 16.sp },
                     lineHeight = when (b.level) { 1 -> 32.sp; 2 -> 27.sp; else -> 24.sp },
                     fontWeight = FontWeight.Bold, color = colors.foreground,
                 )
-                is Block.Para -> Text(inlineText(b.text, link, codeBg), Modifier.padding(vertical = 6.dp), fontSize = 15.sp, lineHeight = 24.sp, color = colors.foreground)
+                is Block.Para -> Text(inlineText(b.text, link, codeBg, onLink), Modifier.padding(vertical = 6.dp), fontSize = 15.sp, lineHeight = 24.sp, color = colors.foreground)
                 is Block.Item -> Row(Modifier.padding(start = (b.depth * 18).dp, top = 3.dp, bottom = 3.dp)) {
                     Text(b.marker, Modifier.widthIn(min = 22.dp), fontSize = 15.sp, lineHeight = 24.sp, color = colors.muted)
-                    Text(inlineText(b.text, link, codeBg), fontSize = 15.sp, lineHeight = 24.sp, color = colors.foreground)
+                    Text(inlineText(b.text, link, codeBg, onLink), fontSize = 15.sp, lineHeight = 24.sp, color = colors.foreground)
                 }
                 is Block.Quote -> Row(Modifier.padding(vertical = 6.dp).height(androidx.compose.foundation.layout.IntrinsicSize.Min)) {
                     Box(Modifier.width(3.dp).fillMaxHeight().clip(Pill).background(colors.muted.copy(alpha = 0.35f)))
                     Spacer(Modifier.width(12.dp))
-                    Text(inlineText(b.text, link, codeBg), fontSize = 15.sp, lineHeight = 24.sp, color = colors.muted, fontStyle = FontStyle.Italic)
+                    Text(inlineText(b.text, link, codeBg, onLink), fontSize = 15.sp, lineHeight = 24.sp, color = colors.muted, fontStyle = FontStyle.Italic)
                 }
                 is Block.Code -> Text(
                     b.lines.joinToString("\n"),
