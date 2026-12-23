@@ -42,7 +42,7 @@ export const RELEASES: { version: string; required?: boolean; features: Feature[
       {
         title: "Stream between laptops and phones",
         on: "laptop",
-        description: "Videos and photos a paired phone streams play on your laptop at once, read from the phone, with Save copy to keep them. Send your own as Copy or Stream: streamed, they stay on this laptop and you can stop sharing them any time. Settings → Chats sets whether files go as a copy or a stream.",
+        description: "Videos and photos a paired phone streams play on your laptop at once, read from the phone, with Save copy to keep them. Send your own as Copy or Stream: streamed, they play on the phone at once, read from where they are on your laptop with nothing copied, and you can stop sharing them any time. Moving or changing the file stops sharing it. Settings → Chats sets whether files go as a copy or a stream.",
         tryIt: "Pick a video in a chat with a paired phone and choose Stream above the message box.",
       },
       {

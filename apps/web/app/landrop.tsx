@@ -1573,13 +1573,15 @@ function LanDropPage() {
         for (const [i, file] of toUpload.entries()) {
           // Over the cap, the file isn't uploaded: it stays on this device and is streamed to whoever opens it.
           const live = streams(file, chatId);
-          // Streamed to a paired phone: kept on this laptop, its sender, and read from here; uploaded here like a copy.
+          // Streamed to a paired phone: kept on this laptop, its sender, and read from here. In the app, from where the
+          // file is on this computer, nothing uploaded; in a browser, which can't say where it is, uploaded here like a copy.
           const keptHere = live && isPairedChat(chatId);
+          const path = keptHere ? window.landrop?.files?.path(file) : undefined;
           const [thumb, shape] = await previews[i];
           const request = {
             chatId,
             replyToId,
-            attachment: { name: file.name, size: file.size, mimeType: file.type || "application/octet-stream", live, ...(thumb && { thumb }), ...shape },
+            attachment: { name: file.name, size: file.size, mimeType: file.type || "application/octet-stream", live, ...(thumb && { thumb }), ...shape, ...(path && { path }) },
           };
           const announcement = api<Message>(routes.messages, "POST", request);
           if (live && !keptHere) liveAnnouncementsRef.current.add(announcement);
@@ -1593,8 +1595,9 @@ function LanDropPage() {
             const url = URL.createObjectURL(file);
             setLocalPreviews((all) => ({ ...all, [message.id]: url }));
           }
-          // A live file needs no word here: its stream icon says so, and explains when pressed.
-          if (!live || keptHere) uploads.push([message.id, file]);
+          // A live file needs no word here: its stream icon says so, and explains when pressed. One read from where it is
+          // here is ready at once: nothing to upload.
+          if (!live || (keptHere && message.attachment?.status !== "ready")) uploads.push([message.id, file]);
         }
       } finally {
         previewQueue.clearQueue();

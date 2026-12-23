@@ -2257,7 +2257,7 @@ export async function buildApp({
       return streamLive(id, start, end);
     }
     if (end < start) return Readable.from([]);
-    const stream = pairedChat?.owns(id) || pairedChat?.ownsTrashed(id) ? pairedChat.openFile(id, { start, end }) : store.openFile(id, { start, end });
+    const stream = pairedChat?.owns(id) || pairedChat?.ownsTrashed(id) ? await pairedChat.openFile(id, { start, end }) : store.openFile(id, { start, end });
     // Being read: the storage limit leaves it be until it's done.
     serving.set(id, (serving.get(id) ?? 0) + 1);
     stream.once("close", () => {

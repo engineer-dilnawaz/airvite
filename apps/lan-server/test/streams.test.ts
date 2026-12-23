@@ -1,8 +1,10 @@
 import { createHash, randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
+import { mkdtemp, rename, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable } from "node:stream";
-import { pairChatId, phoneGroupChatId, routes, type Message } from "@landrop/protocol";
+import { GROUP_CHAT_ID, pairChatId, phoneGroupChatId, routes, type Message } from "@landrop/protocol";
 import { afterEach, describe, expect, it } from "vitest";
 import { fakeDiscovery } from "../src/discovery.js";
 import { openPieces, seal, sharedKey, signedHeaders, STREAM_PIECE } from "../src/pair-crypto.js";
@@ -216,5 +218,71 @@ describe("streaming files between paired devices", () => {
     expect(((await small.json()) as Message).attachment?.streamed).toBeUndefined();
     const big = await me.window.api("POST", routes.messages, { chatId: pairChatId(john.id), attachment: { name: "b.mp4", size: 600 * 1024 * 1024, mimeType: "video/mp4", live: true } });
     expect(big.status).toBe(400);
+  });
+
+  // In the app, a file streamed to a paired device is read from where it is on this computer: nothing is uploaded or
+  // copied first, so the others see it as soon as it's sent, however big it is (issue: "picked Stream but it copied").
+  describe("from where it is on this computer", () => {
+    const fileOnDisk = async (bytes: Buffer) => {
+      const path = join(await mkdtemp(join(tmpdir(), "landrop-picked-")), "trip.mp4");
+      await writeFile(path, bytes);
+      return path;
+    };
+    const streamFrom = async (from: Laptop, to: Laptop, path: string, size: number) => {
+      const res = await from.window.api("POST", routes.messages, {
+        chatId: pairChatId(to.id),
+        attachment: { name: "trip.mp4", size, mimeType: "video/mp4", live: true, path },
+      });
+      expect(res.status).toBe(201);
+      return (await res.json()) as Message;
+    };
+
+    it("is read from there, nothing uploaded, and the other hears of it at once", async () => {
+      const { me, john } = await laptops();
+      const bytes = randomBytes(3 * STREAM_PIECE + 77);
+      const sent = await streamFrom(me, john, await fileOnDisk(bytes), bytes.length);
+      expect(sent.attachment).toMatchObject({ status: "ready", streamed: true });
+      await john.window.waitFor("message:created", (e) => e.message.id === sent.id);
+      expect(await askPieces(john, me, sent.id, 1, 3, bytes.length)).toEqual({ status: 200, bytes: bytes.subarray(STREAM_PIECE) });
+      expect(await read(john, sent.id)).toEqual({ status: 200, bytes });
+      // Its sender's own window plays it from there too; no copy of it is made.
+      expect(await read(me, sent.id)).toEqual({ status: 200, bytes });
+      expect(existsSync(join(me.contacts.filesDir, sent.id))).toBe(false);
+    });
+
+    // Never read as it is now: a file moved or changed since might not be the one sent.
+    it("stops being shared once moved or changed, and is shared again only when back as it was", async () => {
+      const { me, john } = await laptops();
+      const bytes = randomBytes(2 * STREAM_PIECE);
+      const path = await fileOnDisk(bytes);
+      const sent = await streamFrom(me, john, path, bytes.length);
+      await until(() => !!john.contacts.message(sent.id));
+
+      await rename(path, `${path}.moved`);
+      expect((await askPieces(john, me, sent.id, 0, 0, bytes.length)).status).toBe(410);
+      await until(() => !!john.contacts.message(sent.id)?.attachment?.stopped);
+      expect((await me.window.api("POST", routes.streamShare(sent.id), { shared: true })).status).toBe(410);
+
+      await rename(`${path}.moved`, path);
+      expect((await me.window.api("POST", routes.streamShare(sent.id), { shared: true })).status).toBe(204);
+      await until(() => !john.contacts.message(sent.id)?.attachment?.stopped);
+      expect(await read(john, sent.id)).toEqual({ status: 200, bytes });
+
+      // Changed in place, the same size: no longer the file sent.
+      await writeFile(path, randomBytes(bytes.length));
+      expect((await read(john, sent.id)).status).not.toBe(200);
+      await until(() => !!john.contacts.message(sent.id)?.attachment?.stopped);
+    });
+
+    it("is uploaded as before when no such file is there, and the place is never kept outside paired chats", async () => {
+      const { me, john } = await laptops();
+      const bytes = randomBytes(1000);
+      const path = await fileOnDisk(bytes);
+      expect((await streamFrom(me, john, path, bytes.length + 1)).attachment?.status).toBe("uploading");
+      expect((await streamFrom(me, john, "trip.mp4", bytes.length)).attachment?.status).toBe("uploading");
+      const lounge = await me.window.api("POST", routes.messages, { chatId: GROUP_CHAT_ID, attachment: { name: "trip.mp4", size: 1000, mimeType: "video/mp4", path } });
+      expect(lounge.status).toBe(201);
+      expect(JSON.stringify(await lounge.json())).not.toContain(path);
+    });
   });
 });

@@ -109,6 +109,9 @@ function setUpContacts(db: DatabaseSync): void {
   // When the sender said it sent a message, if that was later than it got here: its word that it sent it covers that time.
   const vouchColumns = (db.prepare("PRAGMA table_info(vouches)").all() as { name: string }[]).map((c) => c.name);
   if (!vouchColumns.includes("sent_at")) db.exec("ALTER TABLE vouches ADD COLUMN sent_at INTEGER");
+  // This laptop's own files streamed from where they are on it, as picked, rather than copied in: that place, and when
+  // the file there was last changed, so one changed or moved since stops being shared rather than read as it is now.
+  db.exec("CREATE TABLE IF NOT EXISTS sources (id TEXT PRIMARY KEY, path TEXT NOT NULL, changed_at REAL NOT NULL)");
 }
 
 /**
@@ -351,6 +354,16 @@ export class ContactsStore {
     this.db.prepare("UPDATE messages SET json = ? WHERE id = ? AND id NOT IN (SELECT id FROM deleted)").run(JSON.stringify(message), message.id);
   }
 
+  /** Where one of this laptop's own streamed files is on it, read from there, not from filesDir. */
+  sourceOf(id: string): { path: string; changedAt: number } | undefined {
+    const row = this.db.prepare("SELECT path, changed_at FROM sources WHERE id = ?").get(id) as { path: string; changed_at: number } | undefined;
+    return row && { path: row.path, changedAt: row.changed_at };
+  }
+
+  keepSource(id: string, path: string, changedAt: number): void {
+    this.db.prepare("INSERT OR REPLACE INTO sources (id, path, changed_at) VALUES (?, ?, ?)").run(id, path, changedAt);
+  }
+
   /** Leaves only who sent it and when, so the chat can say it was deleted; the caller removes its file. */
   deleteMessage(id: string): Message | undefined {
     const message = this.message(id);
@@ -360,6 +373,7 @@ export class ContactsStore {
     }
     // Not to be put back from Deleted for me either.
     this.db.prepare("DELETE FROM trash WHERE id = ?").run(id);
+    this.db.prepare("DELETE FROM sources WHERE id = ?").run(id);
     // Remembered, so news of it arriving late, twice, or in a history can't bring it back.
     this.db.prepare("INSERT INTO deleted (id) VALUES (?) ON CONFLICT (id) DO NOTHING").run(id);
     return message;
@@ -405,11 +419,13 @@ export class ContactsStore {
   emptyTrash(before: number): string[] {
     const ids = (this.db.prepare("SELECT id FROM trash WHERE at < ?").all(before) as { id: string }[]).map((r) => r.id);
     this.db.prepare("DELETE FROM trash WHERE at < ?").run(before);
+    for (const id of ids) this.db.prepare("DELETE FROM sources WHERE id = ?").run(id);
     return ids;
   }
 
   /** Deletes this laptop's copy of a chat; the other side keeps theirs. */
   clearChat(chatId: string): void {
+    this.db.prepare("DELETE FROM sources WHERE id IN (SELECT id FROM messages WHERE chat_id = ?)").run(chatId);
     this.db.prepare("DELETE FROM messages WHERE chat_id = ?").run(chatId);
   }
 

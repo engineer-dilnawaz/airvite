@@ -979,9 +979,11 @@ export class ChatStore {
   createAttachment(
     sender: Device,
     chatId: string,
-    { live, folder, thumb, ...file }: Omit<Attachment, "status" | "sha256" | "folder" | "expiresAt"> & {
+    // `path`, where a file is on its sender's computer, is for paired chats only: never kept or shown to anyone here.
+    { live, folder, thumb, path: _path, ...file }: Omit<Attachment, "status" | "sha256" | "folder" | "expiresAt"> & {
       live: boolean;
       folder?: { files: FolderFile[] };
+      path?: string;
     },
     replyToId?: string,
   ): Message {

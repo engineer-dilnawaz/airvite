@@ -113,6 +113,8 @@ declare global {
         check(): Promise<{ latest?: string; offline?: true } | undefined>;
         auto(on?: boolean): Promise<boolean | undefined>;
       };
+      /** Where a file picked in this window is on this computer; empty for one that isn't a file there. */
+      files?: { path(file: File): string };
       app?: {
         info(): Promise<{ version: string; previous?: string; system?: string } | undefined>;
         seen(): Promise<void>;

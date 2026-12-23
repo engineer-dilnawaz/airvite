@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
-import { createReadStream, createWriteStream } from "node:fs";
-import { rename, rm } from "node:fs/promises";
-import { join } from "node:path";
+import { createReadStream, createWriteStream, statSync } from "node:fs";
+import { rename, rm, stat } from "node:fs/promises";
+import { isAbsolute, join } from "node:path";
 import { Readable, Transform, pipeline as linkStreams } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
@@ -168,6 +168,43 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
       throw err instanceof HttpError ? err : new HttpError(400, "Upload interrupted");
     }
     return hash.digest("hex");
+  }
+
+  /**
+   * Where one of this laptop's own files is read: where it is on this computer when it streams from there, else its copy
+   * here. One changed or moved since it was sent is no longer shared, and everyone it went to hears so, rather than it
+   * being read as it is now.
+   */
+  async function readPath(message: Message): Promise<string> {
+    const source = contacts.sourceOf(message.id);
+    if (!source) return filePath(message.id);
+    const now = await stat(source.path).catch(() => undefined);
+    if (now?.isFile() && now.size === message.attachment?.size && now.mtimeMs === source.changedAt) return source.path;
+    if (contacts.message(message.id)) setShared(message, false);
+    throw new HttpError(410, "No longer shared: the file was moved or changed");
+  }
+
+  /** One of this laptop's own streamed files stops being shared, or is shared again: everyone it went to hears so at once. */
+  function setShared(message: Message, shared: boolean): void {
+    const a = message.attachment!;
+    if (!a.stopped === shared) return;
+    const { stopped: _was, ...rest } = a;
+    updated({ ...message, attachment: shared ? rest : { ...rest, stopped: true } });
+    for (const device of hearers(message.chatId)) tell(device.id, { type: shared ? "stream:shared" : "stream:stopped", messageId: message.id });
+  }
+
+  /**
+   * Where a file picked in this computer's own window is on it, to stream from there: only an existing file of the size
+   * the window said, with when it was last changed.
+   */
+  function sourceAt(path: string | undefined, size: number): { path: string; changedAt: number } | undefined {
+    if (!path || !isAbsolute(path)) return undefined;
+    try {
+      const now = statSync(path);
+      return now.isFile() && now.size === size ? { path, changedAt: now.mtimeMs } : undefined;
+    } catch {
+      return undefined;
+    }
   }
 
   /** Fetches a file a paired device sent, keeping it only if it matches the checksum it gave. */
@@ -892,7 +929,7 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
     return reply
       .header("content-type", "application/octet-stream")
       .header("content-length", sealedPiecesSize(a.size, from, to))
-      .send(through(createReadStream(filePath(id), { start: from * STREAM_PIECE, end }), sealPieces(keyFor(device), streamLabel(id), a.size, from, to)));
+      .send(through(createReadStream(await readPath(message), { start: from * STREAM_PIECE, end }), sealPieces(keyFor(device), streamLabel(id), a.size, from, to)));
   });
 
   /** The quote for a message replying to `replyToId`, which must be in the same chat. */
@@ -1059,12 +1096,13 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
     /**
      * A file for a paired chat: uploaded here first, then sent once its checksum matches. `live` (Stream) where
      * everyone in the chat plays streams: it stays here, this laptop being its sender, and the others read it from
-     * here; elsewhere it's copied as usual, if it isn't too big for that.
+     * here; elsewhere it's copied as usual, if it isn't too big for that. Streamed with `path`, where the window's file is
+     * on this computer, it's read from there and nothing is uploaded: the others hear of it at once.
      */
     createAttachment(
       window: { id: string; name: string },
       chatId: string,
-      attachment: { name: string; size: number; mimeType: string; live: boolean; folder?: unknown; thumb?: string; ratio?: number; seconds?: number },
+      attachment: { name: string; size: number; mimeType: string; live: boolean; folder?: unknown; thumb?: string; ratio?: number; seconds?: number; path?: string },
       replyToId?: string,
     ): Message {
       audience(chatId);
@@ -1090,8 +1128,10 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
         },
       };
       contacts.addMessage(message, ctx.networkId);
+      const source = streamed ? sourceAt(attachment.path, attachment.size) : undefined;
+      if (source) contacts.keepSource(message.id, source.path, source.changedAt);
       ctx.tellWindow((w) => ({ type: "message:created", message: shown(message, w.device) }));
-      return shown(message, window);
+      return shown(source ? streamOut(message) : message, window);
     },
 
     /** Send again: this laptop's own file that didn't finish sending waits for its bytes once more. */
@@ -1214,14 +1254,17 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
       const message = contacts.message(id);
       const a = message?.attachment;
       if (!message || message.senderId !== "self" || message.deleted || !a?.streamed || a.status !== "ready") throw new HttpError(404, "Not one of your streamed files");
-      if (!a.stopped === shared) return;
-      const { stopped: _was, ...rest } = a;
-      updated({ ...message, attachment: shared ? rest : { ...rest, stopped: true } });
-      for (const device of hearers(message.chatId)) tell(device.id, { type: shared ? "stream:shared" : "stream:stopped", messageId: id });
+      // Shared again from where it is on this computer: only while it's still there as it was sent.
+      const source = contacts.sourceOf(id);
+      if (shared && source && sourceAt(source.path, a.size)?.changedAt !== source.changedAt) {
+        throw new HttpError(410, "The file was moved or changed since it was sent");
+      }
+      setShared(message, shared);
     },
 
-    openFile(id: string, range: { start: number; end: number }) {
-      return createReadStream(filePath(id), range);
+    async openFile(id: string, range: { start: number; end: number }) {
+      const message = contacts.message(id) ?? contacts.trashedMessage(id);
+      return createReadStream(message ? await readPath(message) : filePath(id), range);
     },
 
     sendText(window: { id: string; name: string }, chatId: string, text: string, replyToId?: string): Message {

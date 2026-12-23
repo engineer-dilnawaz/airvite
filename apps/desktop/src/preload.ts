@@ -1,4 +1,4 @@
-import { contextBridge, ipcRenderer } from "electron";
+import { contextBridge, ipcRenderer, webUtils } from "electron";
 import type { NotifyAbout } from "./notices";
 
 // The only ways LANDrop's own windows reach the app. The main process checks which window is asking.
@@ -20,6 +20,10 @@ contextBridge.exposeInMainWorld("landrop", {
       ipcRenderer.on("update:state", handler);
       return () => void ipcRenderer.removeListener("update:state", handler);
     },
+  },
+  /** Where a file picked in this window is on this computer, so a stream to a paired phone is read from there. */
+  files: {
+    path: (file: File): string => webUtils.getPathForFile(file),
   },
   app: {
     info: (): Promise<{ version: string; previous?: string; system?: string } | undefined> => ipcRenderer.invoke("app:info"),

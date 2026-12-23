@@ -850,6 +850,11 @@ export const CreateMessageRequestSchema = z.union([
         thumb: ThumbSchema.optional(),
         /** What's in a folder, in the order its bytes are sent. */
         folder: z.object({ files: z.array(FolderFileSchema).min(1) }).optional(),
+        /**
+         * Streamed to a paired chat from this computer's own window: where the file is on this computer, so it's read from
+         * there instead of uploaded. Ignored anywhere else, or where no such file is.
+         */
+        path: z.string().min(1).max(4096).optional(),
       })
       .refine((a) => !a.folder || a.folder.files.reduce((sum, f) => sum + f.size, 0) === a.size, "The folder's files don't add up to its size")
       .refine((a) => !a.folder || new Set(a.folder.files.map((f) => f.path)).size === a.folder.files.length, "The folder lists a file twice"),
