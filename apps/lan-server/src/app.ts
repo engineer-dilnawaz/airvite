@@ -3,7 +3,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { hostname, networkInterfaces, platform, type NetworkInterfaceInfo } from "node:os";
 import type { Socket } from "node:net";
-import { PassThrough, Readable, Transform } from "node:stream";
+import { PassThrough, Readable, pipeline } from "node:stream";
 import { createGunzip } from "node:zlib";
 import cors from "@fastify/cors";
 import fastifyStatic from "@fastify/static";
@@ -2189,28 +2189,26 @@ export async function buildApp({
     }
     if (res.status === 404 || res.status === 410) throw new HttpError(410, "No longer shared");
     if (!res.ok || !res.body) throw new HttpError(502, "Its sender couldn't send it");
-    let skip = res.status === 206 ? 0 : start;
-    let left = end - start + 1;
-    const cut = new Transform({
-      transform(chunk: Buffer, _encoding, callback) {
-        if (left <= 0) return callback();
-        const from = Math.min(skip, chunk.length);
-        skip -= from;
-        const piece = chunk.subarray(from, from + left);
-        left -= piece.length;
-        if (piece.length) this.push(piece);
-        // All that was asked for: the rest isn't read from the holder.
-        if (left <= 0) {
-          this.push(null);
-          controller.abort();
-        }
-        callback();
-      },
-    });
     const body = Readable.fromWeb(res.body as import("node:stream/web").ReadableStream);
-    // Cut off mid-way by the holder (not by being done with it): what was sent here ends short.
-    body.on("error", () => left > 0 && cut.destroy());
-    body.pipe(cut);
+    const skipFirst = res.status === 206 ? 0 : start;
+    // The holder's answer cut to what was asked, read only as fast as it's sent on (Readable.from): once all of it is
+    // here, the rest isn't read from the holder; cut off by it mid-way, this fails rather than ending short.
+    const cut = Readable.from(
+      (async function* () {
+        let skip = skipFirst;
+        let left = end - start + 1;
+        for await (const chunk of body as AsyncIterable<Buffer>) {
+          const from = Math.min(skip, chunk.length);
+          skip -= from;
+          const piece = chunk.subarray(from, from + left);
+          left -= piece.length;
+          if (piece.length) yield piece;
+          if (left <= 0) return;
+        }
+        if (left > 0) throw new Error("Its sender stopped sending it");
+      })(),
+      { objectMode: false },
+    );
     if (range) reply.code(206).header("content-range", `bytes ${start}-${end}/${attachment.size}`);
     if (inline) {
       reply
@@ -2402,7 +2400,7 @@ async function gunzipBody(request: FastifyRequest, _reply: FastifyReply, payload
   if (request.headers["content-encoding"] !== "gzip") return payload;
   // The length on the wire is the compressed one; the unpacked body is measured against the limit instead.
   delete request.headers["content-length"];
-  return payload.pipe(createGunzip());
+  return pipeline(payload, createGunzip(), () => {});
 }
 
 /** Parses a single "bytes=" range. Multi-range requests are answered with the whole file. */

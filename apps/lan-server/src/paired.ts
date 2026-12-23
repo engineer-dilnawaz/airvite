@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { createReadStream, createWriteStream } from "node:fs";
 import { rename, rm } from "node:fs/promises";
 import { join } from "node:path";
-import { Readable, Transform } from "node:stream";
+import { Readable, Transform, pipeline as linkStreams } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { DELETE_FOR_EVERYONE_MS, MAX_ATTACHMENT_BYTES, MAX_GROUP_MEMBERS, MAX_GROUP_NAME_LENGTH, MAX_STREAM_BYTES, MAX_THUMB_LENGTH, TRASH_KEEP_MS, type TrashedMessage, isMedia, isPairChat, isPhoneGroupChat, MINE_CHAT_ID, pairChatId, PeerEventSchema, phoneGroupChatId, type SharedClip, routes, SealedPeerEventSchema, WhereAnswerSchema, WhereAskSchema, type Attachment, type ChatRead, type Group, type HistoryMessage, type Message, type MessageInfo, type PeerEvent, type ServerEvent } from "@landrop/protocol";
@@ -25,6 +25,11 @@ const TO_HEADER = "x-landrop-to";
 const RECEIPT_HEADER = "x-landrop-receipt";
 /** A device's own time, when it refused a request as signed too far from it: see toldTime. */
 const TIME_HEADER = "x-landrop-time";
+
+/** A file read through a sealing or opening step, as one stream (stream.pipeline): when either end closes or fails,
+ *  so does the other, and the file is let go. */
+const through = (source: Readable, step: Transform) => linkStreams(source, step, () => {});
+
 const SEND_TIMEOUT_MS = 10_000;
 /** Typing that can't reach the other laptop in this long is dropped: stale news of typing is wrong news. */
 const TYPING_TIMEOUT_MS = 3_000;
@@ -887,7 +892,7 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
     return reply
       .header("content-type", "application/octet-stream")
       .header("content-length", sealedPiecesSize(a.size, from, to))
-      .send(createReadStream(filePath(id), { start: from * STREAM_PIECE, end }).pipe(sealPieces(keyFor(device), streamLabel(id), a.size, from, to)));
+      .send(through(createReadStream(filePath(id), { start: from * STREAM_PIECE, end }), sealPieces(keyFor(device), streamLabel(id), a.size, from, to)));
   });
 
   /** The quote for a message replying to `replyToId`, which must be in the same chat. */
@@ -977,7 +982,7 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
       let at = from * STREAM_PIECE;
       const opened = openPieces(keyFor(device), streamLabel(message.id), a.size, from, to);
       // Cut off by its sender mid-way: what's read here ends short rather than waiting.
-      Readable.fromWeb(res.body as never).on("error", (err) => opened.destroy(err)).pipe(opened);
+      through(Readable.fromWeb(res.body as never), opened);
       try {
         for await (const chunk of opened) {
           const piece = chunk as Buffer;
@@ -1005,7 +1010,7 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
       return reply
         .header("content-type", "application/octet-stream")
         .header("content-length", sealedSize(relayed.size))
-        .send(relayed.open().pipe(sealStream(keyFor(device), fileLabel(request.params.id))));
+        .send(through(relayed.open(), sealStream(keyFor(device), fileLabel(request.params.id))));
     }
     // Any file of the chat between the two of them: its own, or one this laptop gives back with a history. In a group
     // made on phones, only to a device that's in it now.
@@ -1016,7 +1021,7 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
     return reply
       .header("content-type", "application/octet-stream")
       .header("content-length", sealedSize(message.attachment.size))
-      .send(createReadStream(filePath(message.id)).pipe(sealStream(keyFor(device), fileLabel(message.id))));
+      .send(through(createReadStream(filePath(message.id)), sealStream(keyFor(device), fileLabel(message.id))));
   });
 
   // A picture this laptop's user shared through the clipboard, sealed for the paired device asking.
@@ -1031,7 +1036,7 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
     return reply
       .header("content-type", "application/octet-stream")
       .header("content-length", sealedSize(picture.size))
-      .send(createReadStream(picture.path).pipe(sealStream(keyFor(device), clipLabel(request.params.id))));
+      .send(through(createReadStream(picture.path), sealStream(keyFor(device), clipLabel(request.params.id))));
   });
 
   // ---------- From this laptop's window ----------
