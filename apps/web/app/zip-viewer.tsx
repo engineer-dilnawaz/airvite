@@ -125,7 +125,13 @@ export function ZipViewer({ name, title, size, src, download, onClose }: {
     }
   }
 
-  const trail = at === root ? "Zip file" : [name, ...at.slice(root ? root.length + 1 : 0).split("/").slice(0, -1)].join("  ›  ");
+  // Inside a folder: the folders above it, from the zip, each going straight back there.
+  const inside = at === root ? [] : at.slice(root ? root.length + 1 : 0).split("/");
+  const trailBar = useRef<HTMLElement>(null);
+  // A long path shows its end, with the folders above a sideways scroll away.
+  useEffect(() => {
+    if (trailBar.current) trailBar.current.scrollLeft = trailBar.current.scrollWidth;
+  }, [at]);
   const opened = open && leaf(open.entry.path);
   const where = `In ${name}`;
 
@@ -137,7 +143,27 @@ export function ZipViewer({ name, title, size, src, download, onClose }: {
         </button>
         <div className="min-w-0 flex-1 px-1">
           <p className="truncate text-[17px] font-medium">{at === root ? name : leaf(at)}</p>
-          <p className="truncate text-[13px] text-muted">{at === root ? `${title} · ${formatBytes(size)}` : trail}</p>
+          {at === root ? (
+            <p className="truncate text-[13px] text-muted">{`${title} · ${formatBytes(size)}`}</p>
+          ) : (
+            <nav ref={trailBar} aria-label="Folder path" className="flex min-w-0 items-center overflow-x-auto whitespace-nowrap text-[13px] text-muted [scrollbar-width:none]">
+              {[name, ...inside.slice(0, -1)].map((part, i) => (
+                <span key={i} className="flex shrink-0 items-center">
+                  {i > 0 && (
+                    <span aria-hidden className="px-1.5">
+                      ›
+                    </span>
+                  )}
+                  <button
+                    onClick={() => setPath([root, ...inside.slice(0, i)].filter(Boolean).join("/"))}
+                    className="rounded hover:text-foreground hover:underline active:opacity-60"
+                  >
+                    {part}
+                  </button>
+                </span>
+              ))}
+            </nav>
+          )}
         </div>
         {download && (
           <a href={download} download={name} className="flex size-10 shrink-0 items-center justify-center rounded-full hover:bg-hover" aria-label={`Save ${name}`} title="Save">

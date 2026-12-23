@@ -1,7 +1,7 @@
 "use client";
 
 import { EmptyState } from "./empty-state";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { FolderFile, FolderListing, Message } from "@landrop/protocol";
 import { MediaViewer, type MediaItem } from "./media-viewer";
@@ -77,6 +77,11 @@ export function FolderBrowser({
     observer.observe(node);
     return () => observer.disconnect();
   };
+  // A long path shows where you are: its end, with the folders above a sideways scroll away.
+  const pathBar = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (pathBar.current) pathBar.current.scrollLeft = pathBar.current.scrollWidth;
+  }, [dir]);
   const failed = loaded?.dir === dir && loaded.failed;
   const path = dir ? dir.split("/") : [];
   const fileName = (path: string) => path.split("/").pop()!;
@@ -98,12 +103,17 @@ export function FolderBrowser({
         </button>
         <div className="min-w-0 flex-1 px-1">
           <p className="truncate text-[17px] font-medium">{path.at(-1) ?? name}</p>
-          {/* The path so far; each part goes back there. */}
-          <nav aria-label="Folder path" className="flex min-w-0 items-center gap-1 overflow-x-auto text-[13px] text-muted [scrollbar-width:none]">
+          {/* The path so far, on one line that scrolls sideways, kept at its end; each part before this one goes back there. */}
+          <nav ref={pathBar} aria-label="Folder path" className="flex min-w-0 items-center gap-1 overflow-x-auto text-[13px] text-muted [scrollbar-width:none]">
             {[name, ...path].map((part, i) => (
               <span key={i} className="flex shrink-0 items-center gap-1">
                 {i > 0 && <span aria-hidden>›</span>}
-                <button onClick={() => setDir(path.slice(0, i).join("/"))} className="rounded hover:text-foreground hover:underline" disabled={i === path.length}>
+                <button
+                  onClick={() => setDir(path.slice(0, i).join("/"))}
+                  className="rounded enabled:hover:text-foreground enabled:hover:underline enabled:active:opacity-60"
+                  disabled={i === path.length}
+                  aria-current={i === path.length ? "location" : undefined}
+                >
                   {part}
                 </button>
               </span>

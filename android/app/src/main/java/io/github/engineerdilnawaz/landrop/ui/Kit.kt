@@ -24,6 +24,7 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -451,9 +452,12 @@ fun SearchField(value: String, onChange: (String) -> Unit, placeholder: String, 
     }
 }
 
-/** A page header: 64dp, the title and an optional subtitle, actions on the right. */
+/** A page header: 64dp, the title and an optional subtitle (or a [PathTrail] in its place), actions on the right. */
 @Composable
-fun Header(title: String, subtitle: String? = null, back: (() -> Unit)? = null, titleColor: Color = colors.foreground, actions: @Composable RowScope.() -> Unit = {}) {
+fun Header(
+    title: String, subtitle: String? = null, back: (() -> Unit)? = null, titleColor: Color = colors.foreground,
+    trail: (@Composable () -> Unit)? = null, actions: @Composable RowScope.() -> Unit = {},
+) {
     Row(
         Modifier.fillMaxWidth().background(colors.panel).statusBarsPadding().height(64.dp).padding(start = if (back == null) 16.dp else 4.dp, end = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -461,9 +465,26 @@ fun Header(title: String, subtitle: String? = null, back: (() -> Unit)? = null, 
         if (back != null) IconButton(onClick = back) { Icon(Ico.Back, "Back", tint = colors.foreground) }
         Column(Modifier.weight(1f)) {
             Text(title, fontSize = 22.sp, fontWeight = FontWeight.Bold, color = titleColor, maxLines = 1)
-            if (subtitle != null) Text(subtitle, fontSize = 13.sp, color = colors.muted, maxLines = 1)
+            if (trail != null) trail() else if (subtitle != null) Text(subtitle, fontSize = 13.sp, color = colors.muted, maxLines = 1)
         }
         actions()
+    }
+}
+
+/**
+ * The folders above the one open, as a header's subtitle: "Photos.zip  ›  Trip". Each goes straight back there, instead
+ * of Back after Back. A long path stays on one line and scrolls sideways, kept at its end so the nearest folders show.
+ */
+@Composable
+fun PathTrail(parts: List<String>, onPick: (Int) -> Unit) {
+    val scroll = androidx.compose.foundation.rememberScrollState()
+    // Its width is only known once laid out, and changes with the path: follow it to the end each time.
+    LaunchedEffect(parts) { androidx.compose.runtime.snapshotFlow { scroll.maxValue }.collect { scroll.scrollTo(it) } }
+    Row(Modifier.horizontalScroll(scroll), verticalAlignment = Alignment.CenterVertically) {
+        parts.forEachIndexed { i, part ->
+            if (i > 0) Text("  ›  ", fontSize = 13.sp, color = colors.muted, maxLines = 1)
+            Text(part, Modifier.clip(Squircle(4.dp)).clickable { onPick(i) }, fontSize = 13.sp, color = colors.muted, maxLines = 1)
+        }
     }
 }
 

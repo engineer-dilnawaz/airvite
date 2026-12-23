@@ -499,11 +499,15 @@ private fun ZipView(name: String, uri: String, items: List<ZipItem>, onSave: (()
         }
     }
     Column(Modifier.fillMaxSize().background(colors.panel).clickable(enabled = false) {}) {
-        // Inside a folder: where, as a trail from the zip.
+        // Inside a folder: where, as a trail from the zip; each part goes straight back there.
+        val opened = path.removePrefix(root).trim('/').split('/').filter { it.isNotEmpty() }
         Header(
             if (path == root) name else path.substringAfterLast('/'),
-            subtitle = if (path == root) "Zip file" else (listOf(name) + path.removePrefix(root).trim('/').split('/').dropLast(1)).joinToString("  ›  "),
+            subtitle = "Zip file",
             back = up,
+            trail = if (path == root) null else ({
+                PathTrail(listOf(name) + opened.dropLast(1)) { i -> path = (listOf(root).filter { it.isNotEmpty() } + opened.take(i)).joinToString("/") }
+            }),
         ) { SaveButton(onSave) }
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 8.dp)) {
             if (path == root) item(key = "summary") { ZipSummary(files) }

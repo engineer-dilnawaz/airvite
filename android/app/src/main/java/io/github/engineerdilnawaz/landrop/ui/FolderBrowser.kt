@@ -90,6 +90,8 @@ fun FolderBrowser(tree: String, name: String, onDismiss: () -> Unit) {
                 ).joinToString(" · ")
             },
             back = { if (path.size > 1) path = path.dropLast(1) else onDismiss() },
+            // Inside a folder, as in a zip: the folders above it, each going straight back there.
+            trail = if (path.size > 1) ({ PathTrail(path.dropLast(1).map { it.second }) { i -> path = path.take(i + 1) } }) else null,
         )
         if (list != null && list.isEmpty()) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text("Nothing in this folder", fontSize = 15.sp, color = colors.muted) }
