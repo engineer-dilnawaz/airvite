@@ -1691,7 +1691,7 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
         // Deleted while open: the page closes.
         LaunchedEffect(a == null) { if (a == null) album = null }
         AlbumGrid(
-            from, items, files, stoppedFiles, savedFiles,
+            from, m?.createdAt ?: 0L, items, files, stoppedFiles, savedFiles,
             onSaveFiles = { these ->
                 these.count { n ->
                     // One streamed to this phone is saved from its sender, while they share it.

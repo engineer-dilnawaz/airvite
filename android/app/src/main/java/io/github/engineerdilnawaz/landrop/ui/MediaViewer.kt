@@ -853,7 +853,7 @@ private fun SeekBar(value: Float, loaded: Float, modifier: Modifier = Modifier, 
  */
 @Composable
 fun AlbumGrid(
-    from: String, items: List<MediaItem>, files: List<String>,
+    from: String, at: Long, items: List<MediaItem>, files: List<String>,
     /** Its files streamed to you and stopped by their sender: blurred, not opened, not saved, as its photos are. */
     stoppedFiles: Set<String>,
     /** Its files copied here rather than streamed: yours to keep whatever their sender does. */
@@ -887,13 +887,9 @@ fun AlbumGrid(
     }
     val shownFiles = when (show) { "all", "files" -> files; "saved" -> files.filter { it in savedFiles }; else -> emptyList() }
     val shownMedia = shown.map { it.value }
-    val videos = items.count { it.video != null }
-    val photos = items.size - videos
-    val parts = listOfNotNull(
-        photos.takeIf { it > 0 }?.let { if (it == 1) "1 photo" else "${it.grouped()} photos" },
-        videos.takeIf { it > 0 }?.let { if (it == 1) "1 video" else "${it.grouped()} videos" },
-        files.size.takeIf { it > 0 }?.let { if (it == 1) "1 file" else "${it.grouped()} files" },
-    )
+    // As on the laptops: who sent it, and "Today · 6 photos".
+    val kind = when { files.isNotEmpty() -> "items"; items.all { it.video == null } -> "photos"; else -> "photos and videos" }
+    val subtitle = "${dayLabel(at)} · ${(items.size + files.size).grouped()} $kind"
     val p = picked.orEmpty()
     // As the composer's Attached: on the chat's wallpaper, each in your bubble's frame, Download all at the foot.
     WallpaperGrid(
@@ -901,7 +897,7 @@ fun AlbumGrid(
         header = { picking ->
             if (picking) SelectingHeader(p.size, shown.isNotEmpty() && p.size == shown.size, onAll = { picked = if (it) shownMedia.map { m -> m.key }.toSet() else emptySet() }) { picked = null }
             // Select and Download all under ⋮, so the name has the room; the filter floats at the foot.
-            else Header("Album", subtitle = (listOf(from) + parts).joinToString(" · "), back = onDismiss) {
+            else Header(from, subtitle = subtitle, back = onDismiss) {
                 IconButton(onClick = { more = true }) { Icon(Ico.More, "More", tint = colors.foreground) }
             }
         },
