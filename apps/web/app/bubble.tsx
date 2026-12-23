@@ -669,10 +669,12 @@ export function Bubble({
             {!hasViewer && (
               <>
                 {/* Exactly the time's room at the end (and 12 more), so it sits on the last line when that has space and
-                    wraps below it when it doesn't, never over the words. */}
-                <span aria-hidden className="invisible ml-3 inline-flex h-0 overflow-hidden align-bottom">
-                  {meta}
-                </span>
+                    wraps below it when it doesn't, never over the words. Big emoji have theirs below them, as on the phones. */}
+                {!bare && (
+                  <span aria-hidden className="invisible ml-3 inline-flex h-0 overflow-hidden align-bottom">
+                    {meta}
+                  </span>
+                )}
                 <span className={`absolute ${media ? "bottom-0.5 right-2" : "-bottom-0.5 right-0"}`}>{meta}</span>
               </>
             )}
