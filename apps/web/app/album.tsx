@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { isAvailable, type Message } from "@landrop/protocol";
+import { isAvailable, previewKind, type Message } from "@landrop/protocol";
 import type { TileKind } from "./albums";
 import { LONG_PRESS_MS, extension, streamBlur } from "./bubble";
 import { extColour } from "./chat-files";
@@ -334,14 +334,22 @@ export function AlbumView({
   const mixed = tiles.some((t) => !t.message.attachment!.streamed) && tiles.some(streamedStopped);
   // Saved goes back to All once nothing of it is stopped any more.
   const show = picking === "saved" && !mixed ? "all" : picking;
+  // Its songs and recordings: Audio shows them apart from its other files.
+  const audio = (t: AlbumTileData) => t.kind === "file" && previewKind(t.message.attachment!) === "audio";
   const shown = tiles.filter((t) =>
-    show === "photos" ? t.kind === "image" : show === "videos" ? t.kind === "video" : show === "files" ? t.kind === "file" : show === "saved" ? !t.message.attachment!.streamed : true,
+    show === "photos" ? t.kind === "image"
+    : show === "videos" ? t.kind === "video"
+    : show === "audio" ? audio(t)
+    : show === "files" ? t.kind === "file" && !audio(t)
+    : show === "saved" ? !t.message.attachment!.streamed
+    : true,
   );
   const kinds: [AlbumShow, string][] = [
     ["all", "All"],
     ...(tiles.some((t) => t.kind === "image") ? [["photos", "Photos"] as [AlbumShow, string]] : []),
     ...(tiles.some((t) => t.kind === "video") ? [["videos", "Videos"] as [AlbumShow, string]] : []),
-    ...(tiles.some((t) => t.kind === "file") ? [["files", "Files"] as [AlbumShow, string]] : []),
+    ...(tiles.some(audio) ? [["audio", "Audio"] as [AlbumShow, string]] : []),
+    ...(tiles.some((t) => t.kind === "file" && !audio(t)) ? [["files", "Files"] as [AlbumShow, string]] : []),
     ...(mixed ? [["saved", "Saved"] as [AlbumShow, string]] : []),
   ];
   // Someone's Lounge photos still on their device can be downloaded too.
@@ -512,4 +520,4 @@ export function AlbumView({
   );
 }
 
-type AlbumShow = "all" | "photos" | "videos" | "files" | "saved";
+type AlbumShow = "all" | "photos" | "videos" | "audio" | "files" | "saved";

@@ -858,6 +858,8 @@ fun AlbumGrid(
     stoppedFiles: Set<String>,
     /** Its files copied here rather than streamed: yours to keep whatever their sender does. */
     savedFiles: Set<String>,
+    /** Its songs and recordings, which Audio shows apart from its other files. */
+    audioFiles: Set<String>,
     /** Puts these of the album's files (not its photos and videos) in Downloads; how many went. */
     onSaveFiles: suspend (List<String>) -> Int,
     onFile: (String) -> Unit, onOpen: (Int) -> Unit,
@@ -882,10 +884,13 @@ fun AlbumGrid(
     // What the grid shows, each with where it sits in the album, which is what opening one goes by.
     val shown = remember(items, show) {
         items.withIndex().filter { (_, m) ->
-            when (show) { "photos" -> m.video == null; "videos" -> m.video != null; "files" -> false; "saved" -> !m.streamed; else -> true }
+            when (show) { "photos" -> m.video == null; "videos" -> m.video != null; "files", "audio" -> false; "saved" -> !m.streamed; else -> true }
         }
     }
-    val shownFiles = when (show) { "all", "files" -> files; "saved" -> files.filter { it in savedFiles }; else -> emptyList() }
+    val shownFiles = when (show) {
+        "all" -> files; "files" -> files.filter { it !in audioFiles }; "audio" -> files.filter { it in audioFiles }
+        "saved" -> files.filter { it in savedFiles }; else -> emptyList()
+    }
     val shownMedia = shown.map { it.value }
     // As on the laptops: who sent it, and "Today · 6 photos".
     val kind = when { files.isNotEmpty() -> "items"; items.all { it.video == null } -> "photos"; else -> "photos and videos" }
@@ -968,7 +973,8 @@ fun AlbumGrid(
             "all" to "All",
             ("photos" to "Photos").takeIf { items.any { it.video == null } },
             ("videos" to "Videos").takeIf { items.any { it.video != null } },
-            ("files" to "Files").takeIf { files.isNotEmpty() },
+            ("audio" to "Audio").takeIf { audioFiles.isNotEmpty() },
+            ("files" to "Files").takeIf { files.any { it !in audioFiles } },
             ("saved" to "Saved").takeIf { mixed },
         )
         // One under another; picking one shows it and closes.
@@ -977,7 +983,7 @@ fun AlbumGrid(
 }
 
 /** A filter's name, as its row in the Show sheet says it. */
-private fun showLabel(show: String) = when (show) { "photos" -> "Photos"; "videos" -> "Videos"; "files" -> "Files"; "saved" -> "Saved"; else -> "All" }
+private fun showLabel(show: String) = when (show) { "photos" -> "Photos"; "videos" -> "Videos"; "files" -> "Files"; "audio" -> "Audio"; "saved" -> "Saved"; else -> "All" }
 
 private const val STREAM_CACHE_PIECE = 2L * 1024 * 1024
 

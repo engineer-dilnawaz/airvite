@@ -1696,10 +1696,11 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
         val files = remember(a) { a?.tiles?.mapNotNull { it.file }.orEmpty() }
         val stoppedFiles = remember(a) { a?.tiles?.filter { it.stopped }?.mapNotNull { it.file }?.toSet().orEmpty() }
         val savedFiles = remember(a) { a?.tiles?.filter { !it.streamed }?.mapNotNull { it.file }?.toSet().orEmpty() }
+        val audioFiles = remember(a) { files.filter { n -> stored.lastOrNull { it.attachment?.name == n }?.attachment?.mimeType?.startsWith("audio/") == true }.toSet() }
         // Deleted while open: the page closes.
         LaunchedEffect(a == null) { if (a == null) album = null }
         AlbumGrid(
-            from, m?.createdAt ?: 0L, items, files, stoppedFiles, savedFiles,
+            from, m?.createdAt ?: 0L, items, files, stoppedFiles, savedFiles, audioFiles,
             onSaveFiles = { these ->
                 these.count { n ->
                     // One streamed to this phone is saved from its sender, while they share it.
