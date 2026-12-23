@@ -85,8 +85,8 @@ fun FolderBrowser(tree: String, name: String, onDismiss: () -> Unit) {
                 list == null -> "Reading…"
                 list.isEmpty() -> "Empty"
                 else -> listOfNotNull(
-                    folders.takeIf { it > 0 }?.let { if (it == 1) "1 folder" else "$it folders" },
-                    files.takeIf { it > 0 }?.let { if (it == 1) "1 file" else "$it files" },
+                    folders.takeIf { it > 0 }?.let { if (it == 1) "1 folder" else "${it.grouped()} folders" },
+                    files.takeIf { it > 0 }?.let { if (it == 1) "1 file" else "${it.grouped()} files" },
                 ).joinToString(" · ")
             },
             back = { if (path.size > 1) path = path.dropLast(1) else onDismiss() },

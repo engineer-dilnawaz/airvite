@@ -104,7 +104,7 @@ export async function saveTray(chatId: string, picks: KeptPick[]) {
 export function trayLabel(files: File[]): string | undefined {
   const n = files.length;
   if (!n) return undefined;
-  if (files.every((f) => f.type.startsWith("image/"))) return n === 1 ? "Photo" : `${n} photos`;
-  if (files.every((f) => f.type.startsWith("video/"))) return n === 1 ? "Video" : `${n} videos`;
-  return n === 1 ? files[0].name : `${n} items`;
+  if (files.every((f) => f.type.startsWith("image/"))) return n === 1 ? "Photo" : `${n.toLocaleString()} photos`;
+  if (files.every((f) => f.type.startsWith("video/"))) return n === 1 ? "Video" : `${n.toLocaleString()} videos`;
+  return n === 1 ? files[0].name : `${n.toLocaleString()} items`;
 }

@@ -361,7 +361,7 @@ fun App(app: LanDropApp, route: MutableState<String?>, shared: MutableState<Shar
                     go.chat(toChat)
                 }
                 ForwardScreen(
-                    count, chats, last, onDismiss = { shared.value = null }, title = if (count == 1) "Send to" else "Send $count files to",
+                    count, chats, last, onDismiss = { shared.value = null }, title = if (count == 1) "Send to" else "Send ${count.grouped()} files to",
                     groups = groups, onGroup = { shareTo(it.chatId, it.name) }, forwardedTo = order,
                 ) { to -> shareTo(pairChatId(to.id), to.name) }
             }

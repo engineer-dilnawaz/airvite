@@ -85,7 +85,7 @@ fun SettingsScreen(node: Node, go: Go, modifier: Modifier = Modifier) {
                 // The card opens Profile; your code and your devices are one tap away.
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     HeroButton(Ico.Scan, "My code", Modifier.weight(1f)) { go.connect() }
-                    HeroButton(Ico.People, if (paired == 1) "1 paired" else "$paired paired", Modifier.weight(1f)) { go.tab(Tab.Devices) }
+                    HeroButton(Ico.People, if (paired == 1) "1 paired" else "${paired.grouped()} paired", Modifier.weight(1f)) { go.tab(Tab.Devices) }
                 }
             }
 

@@ -492,7 +492,7 @@ class Paired(
             if (streamed) streamOut(message) else copyIn(message)?.also { copied += message.id }
         }
         // Your own chat keeps its copy here: nothing goes anywhere.
-        if (chatId != MINE_CHAT_ID) onTransfer(copied, if (copied.size == 1) "Sending a file" else "Sending ${copied.size} files")
+        if (chatId != MINE_CHAT_ID) onTransfer(copied, if (copied.size == 1) "Sending a file" else "Sending ${"%,d".format(copied.size)} files")
         // The words go once the files have, so the other side hears them in the order they're drawn.
         copies.forEach { it?.join() }
         if (caption.isNotBlank()) sendText(chatId, caption.trim(), at = now + picks.size).join()
@@ -1546,7 +1546,7 @@ class Paired(
         /** The laptops' MAX_RELAYED_GUESTS and MAX_DEVICE_NAME_LENGTH. */
         private const val MAX_RELAYED_GUESTS = 200
         private const val MAX_NAME_LENGTH = 64
-        private fun count(n: Int) = if (n == 1) "1 message" else "$n messages"
+        private fun count(n: Int) = if (n == 1) "1 message" else "${"%,d".format(n)} messages"
         /** The laptops' MAX_FOLDER_UPLOAD_BYTES: the most a file may be. */
         const val MAX_FILE_BYTES = 2L * 1024 * 1024 * 1024
         /** The most a streamed file may be: it's never copied, so far more than MAX_FILE_BYTES. */

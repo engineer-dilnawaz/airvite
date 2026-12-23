@@ -227,7 +227,7 @@ fun MediaViewer(
                     Text(
                         // When it was sent, not its file name (often a number that says nothing); and whether it streams.
                         // One with no time (a photo inside a zip): where it is instead.
-                        (if (items.size > 1) "${pager.currentPage + 1} of ${items.size} · " else "") +
+                        (if (items.size > 1) "${(pager.currentPage + 1).grouped()} of ${items.size.grouped()} · " else "") +
                             (current?.let { c -> if (c.at <= 0) c.name else chatDay(c.at) + ", " + java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT).format(java.util.Date(c.at)) + if (c.uri?.startsWith("http") == true) " · streamed" else if (sharing(c) == true) " · stopped" else "" }.orEmpty()),
                         // Too long to fit: it scrolls, so all of it can be read, as the chat's status does.
                         Modifier.basicMarquee(iterations = Int.MAX_VALUE, initialDelayMillis = 1500, spacing = MarqueeSpacing(32.dp), velocity = 28.dp),
@@ -889,9 +889,9 @@ fun AlbumGrid(
     val videos = items.count { it.video != null }
     val photos = items.size - videos
     val parts = listOfNotNull(
-        photos.takeIf { it > 0 }?.let { if (it == 1) "1 photo" else "$it photos" },
-        videos.takeIf { it > 0 }?.let { if (it == 1) "1 video" else "$it videos" },
-        files.size.takeIf { it > 0 }?.let { if (it == 1) "1 file" else "$it files" },
+        photos.takeIf { it > 0 }?.let { if (it == 1) "1 photo" else "${it.grouped()} photos" },
+        videos.takeIf { it > 0 }?.let { if (it == 1) "1 video" else "${it.grouped()} videos" },
+        files.size.takeIf { it > 0 }?.let { if (it == 1) "1 file" else "${it.grouped()} files" },
     )
     val p = picked.orEmpty()
     // As the composer's Attached: on the chat's wallpaper, each in your bubble's frame, Download all at the foot.
@@ -916,7 +916,7 @@ fun AlbumGrid(
                 val own = shownMedia.filter { it.key in p && sharing(it) != null }
                 val again = own.isNotEmpty() && own.all { sharing(it) == true }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    GridButton(Ico.Save, if (p.isEmpty()) "Save" else "Save ${p.size}", enabled = p.isNotEmpty(), modifier = Modifier.weight(1f)) {
+                    GridButton(Ico.Save, if (p.isEmpty()) "Save" else "Save ${p.size.grouped()}", enabled = p.isNotEmpty(), modifier = Modifier.weight(1f)) {
                         scope.launch { saveMediaToGallery(context, toaster, shownMedia.filter { it.key in p && !it.stopped }); picked = null }
                     }
                     if (own.isNotEmpty()) GridButton(
@@ -931,7 +931,7 @@ fun AlbumGrid(
                     val these = shownFiles.filterNot { it in stoppedFiles }
                     if (these.isNotEmpty()) {
                         val saved = onSaveFiles(these)
-                        toaster.show(if (saved == these.size) "Saved ${if (saved == 1) "1 file" else "$saved files"} to Downloads" else "Couldn't save ${these.size - saved} of ${these.size} files", alert = saved != these.size)
+                        toaster.show(if (saved == these.size) "Saved ${if (saved == 1) "1 file" else "${saved.grouped()} files"} to Downloads" else "Couldn't save ${(these.size - saved).grouped()} of ${these.size.grouped()} files", alert = saved != these.size)
                     }
                 }
             }
@@ -1055,15 +1055,15 @@ internal suspend fun saveMediaToGallery(
     if (here.isEmpty() && files.isEmpty()) { toaster.show("Nothing here to save yet", alert = true); return }
     if (files.isNotEmpty()) {
         val all = here.size + files.size
-        if (all > 3) toaster.show("Saving $all items…")
+        if (all > 3) toaster.show("Saving ${all.grouped()} items…")
         val media = here.count { saveToGallery(context, it.uri!!, it.name, video = it.video != null) }
         val docs = files.count { (uri, name) -> saveToDownloads(context, uri, name) }
         val parts = listOfNotNull(
-            media.takeIf { it > 0 }?.let { "$it to Gallery" },
-            docs.takeIf { it > 0 }?.let { "$it to Downloads" },
+            media.takeIf { it > 0 }?.let { "${it.grouped()} to Gallery" },
+            docs.takeIf { it > 0 }?.let { "${it.grouped()} to Downloads" },
         )
         toaster.show(
-            if (parts.isEmpty()) "Couldn't save them" else "Saved " + parts.joinToString(" and ") + if (media + docs < all) " (${all - media - docs} couldn't be saved)" else "",
+            if (parts.isEmpty()) "Couldn't save them" else "Saved " + parts.joinToString(" and ") + if (media + docs < all) " (${(all - media - docs).grouped()} couldn't be saved)" else "",
             alert = media + docs < all,
         )
         return
@@ -1073,13 +1073,13 @@ internal suspend fun saveMediaToGallery(
         here.all { it.video != null } -> if (here.size == 1) "video" else "videos"
         else -> "items"
     }
-    if (here.size > 3) toaster.show("Saving ${here.size} $kind to Gallery…")
+    if (here.size > 3) toaster.show("Saving ${here.size.grouped()} $kind to Gallery…")
     val saved = here.count { saveToGallery(context, it.uri!!, it.name, video = it.video != null) }
     toaster.show(
         when {
-            saved == here.size -> if (saved == 1) "Saved to Gallery" else "Saved $saved $kind to Gallery"
+            saved == here.size -> if (saved == 1) "Saved to Gallery" else "Saved ${saved.grouped()} $kind to Gallery"
             saved == 0 -> "Couldn't save to Gallery"
-            else -> "Saved $saved of ${here.size} to Gallery"
+            else -> "Saved ${saved.grouped()} of ${here.size.grouped()} to Gallery"
         },
         alert = saved != here.size,
     )

@@ -78,8 +78,8 @@ export function NotificationsPanel({
               Notifications
               {/* How many are new, as a count beside the title like an unread chat's, not a pill that looks tappable. */}
               {unread > 0 && (
-                <span aria-label={`${unread} new`} className="flex h-5 min-w-5 items-center justify-center rounded-lg bg-accent-fill px-1.5 text-[12px] font-semibold tracking-normal tabular-nums text-white">
-                  {unread}
+                <span aria-label={`${unread.toLocaleString()} new`} className="flex h-5 min-w-5 items-center justify-center rounded-lg bg-accent-fill px-1.5 text-[12px] font-semibold tracking-normal tabular-nums text-white">
+                  {unread.toLocaleString()}
                 </span>
               )}
             </h1>

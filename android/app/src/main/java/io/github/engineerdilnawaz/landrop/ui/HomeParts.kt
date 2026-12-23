@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
@@ -91,8 +92,12 @@ fun OnlineAvatar(name: String, seed: String, deviceId: String, online: Boolean, 
         // Green while it's online, orange while connecting, grey when `away` asks for it: a dot says it without words.
         val connecting = !online && deviceId in LocalConnecting.current
         if (online || connecting || away) {
+            // On the face's edge, where a corner of its square meets the circle, however big the face: at a big face the
+            // square's corner is far off the circle. 16 across at a list's size, a little bigger with a big face.
+            val dot = maxOf(16.dp, size * 0.16f)
+            val inset = size / 2 * (1 - 0.7071f) - dot / 2
             Box(
-                Modifier.align(Alignment.BottomEnd).size(16.dp).clip(CircleShape).background(colors.panel).padding(3.dp)
+                Modifier.align(Alignment.BottomEnd).offset(-inset.coerceAtLeast(0.dp), -inset.coerceAtLeast(0.dp)).size(dot).clip(CircleShape).background(colors.panel).padding(3.dp)
                     .clip(CircleShape).background(if (online) colors.online else if (connecting) colors.connecting else colors.muted)
                     .semantics { contentDescription = if (online) "Online" else if (connecting) "Connecting" else "Offline" },
             )
@@ -122,7 +127,7 @@ fun Section(text: String, count: Int? = null, open: Boolean? = null, top: Dp = 1
         if (count != null) {
             Spacer(Modifier.width(8.dp))
             Text(
-                "$count", Modifier.clip(Squircle(6.dp)).background(colors.field).padding(horizontal = 6.dp, vertical = 1.dp),
+                count.grouped(), Modifier.clip(Squircle(6.dp)).background(colors.field).padding(horizontal = 6.dp, vertical = 1.dp),
                 fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = colors.muted,
             )
         }

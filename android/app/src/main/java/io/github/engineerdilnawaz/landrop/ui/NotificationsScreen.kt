@@ -94,7 +94,7 @@ private fun Note.what(): String = when (kind) {
         null -> "Sent your history back"
         0 -> "Sent your history back · nothing missing"
         1 -> "Sent your history back · 1 restored"
-        else -> "Sent your history back · $total restored"
+        else -> "Sent your history back · ${total.grouped()} restored"
     }
     Kind.HistorySent -> "Has your chat history now"
     Kind.ClipCopied -> "Copied what you shared"
@@ -184,8 +184,8 @@ fun NotificationsScreen(node: Node, incoming: List<PairView>, asks: List<Paired.
 
     Column(Modifier.fillMaxSize().background(colors.panel)) {
         val summary = listOfNotNull(
-            requests.size.takeIf { it > 0 }?.let { "$it to answer" },
-            newCount.takeIf { it > 0 }?.let { "$it new" },
+            requests.size.takeIf { it > 0 }?.let { "${it.grouped()} to answer" },
+            newCount.takeIf { it > 0 }?.let { "${it.grouped()} new" },
         ).joinToString(" · ").ifEmpty { null }
         Header("Notifications", summary, back = { go.back() }) {
             if (newCount > 0) TextAction("Mark all read") { node.notes.markRead(rest.map { it.key }) }
@@ -263,7 +263,7 @@ private fun RequestCard(note: Note, modifier: Modifier, onDecline: () -> Unit, o
     val hint = when (val s = note.source) {
         is PairView -> if (s.mode == "type") "You’ll type the code it shows" else "You’ll both check a code matches"
         else -> if (note.kind == Kind.PairRequest) "You’ll both check a code matches"
-        else "${if (note.total == 1) "1 message" else "${note.total ?: 0} messages"}${if ((s as? io.github.engineerdilnawaz.landrop.core.Paired.HistoryAsk)?.wantFiles == true) " · with files" else ""} · only this chat"
+        else "${if (note.total == 1) "1 message" else "${(note.total ?: 0).grouped()} messages"}${if ((s as? io.github.engineerdilnawaz.landrop.core.Paired.HistoryAsk)?.wantFiles == true) " · with files" else ""} · only this chat"
     }
     Column(modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp).clip(Squircle(24.dp)).background(colors.field).padding(16.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {

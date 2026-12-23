@@ -15,7 +15,7 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 /** How long Deleted for me still keeps a message: "21 days left", "1 day left". */
 function daysLeft(deletedAt: number, now: number): string {
   const days = Math.max(1, Math.ceil((deletedAt + TRASH_KEEP_MS - now) / DAY_MS));
-  return days === 1 ? "1 day left" : `${days} days left`;
+  return days === 1 ? "1 day left" : `${days.toLocaleString()} days left`;
 }
 
 /**
@@ -140,7 +140,7 @@ export function TrashView({
             <CloseIcon />
           </button>
           <p className="min-w-0 flex-1 truncate pl-1 text-[17px] font-medium" aria-live="polite">
-            {pickedCount ? `${pickedCount} selected` : "Pick to restore"}
+            {pickedCount ? `${pickedCount.toLocaleString()} selected` : "Pick to restore"}
           </p>
           <button onClick={() => void restore()} disabled={!pickedCount} className={TEXT_BUTTON}>
             Restore
@@ -197,7 +197,7 @@ export function TrashView({
                     selected={all.some((id) => picked.has(id))}
                     onToggle={() => toggle(all)}
                     onHold={() => toggle(all)}
-                    label={`Select ${item.messages.length} photos and videos from ${senderName}`}
+                    label={`Select ${item.messages.length.toLocaleString()} photos and videos from ${senderName}`}
                   >
                     <Bubble
                       message={item.caption ? { ...m, text: item.caption.text, createdAt: item.caption.createdAt } : m}

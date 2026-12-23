@@ -111,7 +111,7 @@ fun TrashScreen(node: Node, chatId: String, go: Go) {
                 } else {
                     IconButton(onClick = { stopPicking() }) { Icon(Ico.Close, "Cancel selection", tint = colors.foreground) }
                     Text(
-                        if (picked.isEmpty()) "Pick to restore" else "${picked.size} selected",
+                        if (picked.isEmpty()) "Pick to restore" else "${picked.size.grouped()} selected",
                         Modifier.weight(1f).padding(start = 8.dp), fontSize = 17.sp, fontWeight = FontWeight.Medium, color = colors.foreground,
                     )
                     // Nothing picked yet: Restore waits, dimmed.
@@ -121,7 +121,7 @@ fun TrashScreen(node: Node, chatId: String, go: Go) {
                         stopPicking()
                         node.scope.launch {
                             ids.forEach(node.store::restore)
-                            toaster.show(if (ids.size == 1) "Message restored" else "${ids.size} messages restored")
+                            toaster.show(if (ids.size == 1) "Message restored" else "${ids.size.grouped()} messages restored")
                         }
                     }
                 }
@@ -210,5 +210,5 @@ fun TrashScreen(node: Node, chatId: String, go: Go) {
 private fun daysLeft(deletedAt: Long?): String? {
     deletedAt ?: return null
     val days = kotlin.math.ceil((deletedAt + io.github.engineerdilnawaz.landrop.core.TRASH_KEEP_MS - System.currentTimeMillis()) / 86_400_000.0).toInt().coerceAtLeast(1)
-    return if (days == 1) "1 day left" else "$days days left"
+    return if (days == 1) "1 day left" else "${days.grouped()} days left"
 }

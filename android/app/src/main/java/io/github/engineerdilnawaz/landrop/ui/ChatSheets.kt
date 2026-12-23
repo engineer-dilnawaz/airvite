@@ -112,7 +112,7 @@ fun SelectionSheet(
     onForward: () -> Unit,
     onCopy: () -> Unit,
     onRemove: () -> Unit,
-) = Sheet(onDismiss, if (count == 1) "1 message" else "$count messages") {
+) = Sheet(onDismiss, if (count == 1) "1 message" else "${count.grouped()} messages") {
     if (count == 1) {
         SheetItem("Info", Ico.Info) { onDismiss(); onInfo() }
         if (canEdit) SheetItem("Edit", Ico.Edit) { onDismiss(); onEdit() }
@@ -340,4 +340,4 @@ fun HistoryAnswer(ask: io.github.engineerdilnawaz.landrop.core.Paired.HistoryAsk
 }
 
 fun historyAskHint(ask: io.github.engineerdilnawaz.landrop.core.Paired.HistoryAsk) =
-    "${if (ask.total == 1) "1 message" else "${ask.total} messages"}${if (ask.wantFiles) " · with files" else ""} · only this chat"
+    "${if (ask.total == 1) "1 message" else "${ask.total.grouped()} messages"}${if (ask.wantFiles) " · with files" else ""} · only this chat"

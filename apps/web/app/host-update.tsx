@@ -369,7 +369,7 @@ export function ReleaseNotes({ releases, current, onClose }: { releases: ReturnT
             What&rsquo;s new
           </h1>
           <p className="text-[13px] text-muted">
-            {current ? `AirVite ${newest}` : `Just updated to ${newest}`} · {features.length === 1 ? "1 new thing" : `${features.length} new things`}
+            {current ? `AirVite ${newest}` : `Just updated to ${newest}`} · {features.length === 1 ? "1 new thing" : `${features.length.toLocaleString()} new things`}
           </p>
         </div>
         <button onClick={onClose} className={ICON_BUTTON} aria-label="Close" title="Close">
@@ -426,7 +426,7 @@ export function ReleaseNotes({ releases, current, onClose }: { releases: ReturnT
       <footer className="flex shrink-0 items-center justify-end gap-2 px-5 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-3 md:px-6">
         {features.length > 1 && (
           <span className={`mr-auto text-[13px] tabular-nums text-muted ${open ? "" : "max-md:hidden"}`}>
-            {picked + 1} of {features.length}
+            {(picked + 1).toLocaleString()} of {features.length.toLocaleString()}
           </span>
         )}
         {!last && (

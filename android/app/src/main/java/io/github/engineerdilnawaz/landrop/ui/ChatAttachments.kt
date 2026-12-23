@@ -143,7 +143,7 @@ fun previewOf(m: Message, a: Attach?): String {
     val what = when (a) {
         is Attach.Photo -> if (a.gif) "GIF" else "Photo"
         is Attach.Video -> "Video (${clock(a.seconds)})"
-        is Attach.Album -> "Album · ${a.tiles.size} items"
+        is Attach.Album -> "Album · ${a.tiles.size.grouped()} items"
         is Attach.Voice -> "Voice message (${clock(a.seconds)})"
         is Attach.Audio -> if (isVoiceName(a.name)) "Voice message" + (a.seconds.takeIf { it > 0 }?.let { " (${clock(it)})" } ?: "") else a.name
         // A photo or video not here (streamed, or a Lounge one) reads as one: its file name is often a long id.
@@ -301,7 +301,7 @@ private fun AlbumTiles(a: Attach.Album, mine: Boolean, name: String, onOpen: () 
         val counted = i == shown.lastIndex && more > 0
         AlbumTile(shown[i], Modifier.matchParentSize().stoppedBlur(shown[i].stopped && (some || !mine)), quiet = a.sending != null, counted = counted)
         if (counted) Box(Modifier.matchParentSize().clip(TileShape).background(Color.Black.copy(alpha = 0.5f)), contentAlignment = Alignment.Center) {
-                Text("+$more", fontSize = 26.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
+                Text("+${more.grouped()}", fontSize = 26.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
             }
     }
     Box(Modifier.fillMaxWidth()) {
@@ -329,7 +329,7 @@ private fun AlbumTiles(a: Attach.Album, mine: Boolean, name: String, onOpen: () 
         ) {
             Icon(Ico.ArrowDown, null, Modifier.size(18.dp), tint = Color.White)
             Spacer(Modifier.width(6.dp))
-            Text("${a.fetch.size} · ${bytes(a.fetchSize)}", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
+            Text("${a.fetch.size.grouped()} · ${bytes(a.fetchSize)}", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
         }
         a.sending?.let { f ->
             Box(Modifier.matchParentSize().clip(TileShape).background(Color.Black.copy(alpha = 0.3f)))
@@ -803,7 +803,7 @@ private fun FolderCard(f: Attach.Folder, ink: Color, onOpen: () -> Unit, onSoon:
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 Text(f.name, fontSize = 14.5.sp, color = ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text("${"%,d".format(f.files)} files · ${bytes(f.size)}", fontSize = 12.5.sp, color = ink.soft)
+                Text("${f.files.grouped()} files · ${bytes(f.size)}", fontSize = 12.5.sp, color = ink.soft)
             }
         }
         // A folder picked on this phone opens in LANDrop's folder view; the samples have nothing behind them.
@@ -1077,7 +1077,7 @@ fun Attach.streamLabel(mine: Boolean): String? = when (this) {
     }
     is Attach.Album -> tiles.count { it.streamed }.takeIf { it > 0 && sending == null }?.let { n ->
         val stopped = tiles.count { it.streamed && it.stopped }
-        (if (n == tiles.size) "Stream" else "$n of ${tiles.size} stream") + when {
+        (if (n == tiles.size) "Stream" else "${n.grouped()} of ${tiles.size.grouped()} stream") + when {
             stopped == n -> " · stopped"
             stopped > 0 -> " · $stopped stopped"
             !mine && tiles.none { it.streamed && it.stream != null } -> " · offline"

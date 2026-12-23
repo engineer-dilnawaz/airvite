@@ -617,7 +617,7 @@ function IssuesList({
   return (
     <Screen
       title="Issues"
-      subtitle={`${shown === 1 ? "1 issue" : `${shown} issues`} from every device using this repo`}
+      subtitle={`${shown === 1 ? "1 issue" : `${shown.toLocaleString()} issues`} from every device using this repo`}
       onBack={onClose}
       action={
         <>
@@ -788,7 +788,7 @@ function Chip({ label, count, on, onClick }: { label: string; count?: number; on
       className={`flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-2xl px-3 text-[13px] font-medium transition-colors ${on ? "bg-foreground text-panel" : "bg-field text-muted hover:bg-hover"}`}
     >
       {label}
-      {count !== undefined && <span className="font-semibold tabular-nums">{count}</span>}
+      {count !== undefined && <span className="font-semibold tabular-nums">{count.toLocaleString()}</span>}
     </button>
   );
 }
@@ -831,7 +831,7 @@ function IssueCard({ issue, own, uploading, onOpen }: { issue: DevIssue; own: bo
           {issue.points.slice(0, 2).map((p, i) => (
             <Bullet key={i} text={p} oneLine />
           ))}
-          {issue.points.length > 2 && <span className="block pl-[17px] pt-0.5 text-[12.5px] text-muted">+{issue.points.length - 2} more</span>}
+          {issue.points.length > 2 && <span className="block pl-[17px] pt-0.5 text-[12.5px] text-muted">+{(issue.points.length - 2).toLocaleString()} more</span>}
         </span>
       )}
       {(issue.shots.length > 0 || issue.video) && (
@@ -839,7 +839,7 @@ function IssueCard({ issue, own, uploading, onOpen }: { issue: DevIssue; own: bo
           {issue.shots.slice(0, 4).map((name) => (
             <Thumb key={name} name={name} className="size-14" />
           ))}
-          {issue.shots.length > 4 && <span className="flex size-14 items-center justify-center rounded-xl bg-field text-[13px] font-semibold text-muted">+{issue.shots.length - 4}</span>}
+          {issue.shots.length > 4 && <span className="flex size-14 items-center justify-center rounded-xl bg-field text-[13px] font-semibold text-muted">+{(issue.shots.length - 4).toLocaleString()}</span>}
           {issue.video && (
             <span className="flex size-14 items-center justify-center rounded-xl bg-field text-muted">
               <VideoIcon size={22} />

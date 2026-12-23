@@ -110,7 +110,7 @@ fun ProfileScreen(node: Node, go: Go) {
                 InfoDivider()
                 InfoRow("Android", Build.VERSION.RELEASE)
                 InfoDivider()
-                InfoRow("Paired with", if (paired == 1) "1 device" else "$paired devices")
+                InfoRow("Paired with", if (paired == 1) "1 device" else "${paired.grouped()} devices")
                 if (address != null) {
                     InfoDivider()
                     Row(
@@ -324,7 +324,7 @@ fun EditProfileScreen(node: Node, go: Go) {
 
             Row(Modifier.fillMaxWidth().padding(end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 GroupLabel("Or pick an animal", Modifier.weight(1f))
-                TextAction("See all ${avatarChoices.size}", Modifier.padding(top = 8.dp)) { browsing = true }
+                TextAction("See all ${avatarChoices.size.grouped()}", Modifier.padding(top = 8.dp)) { browsing = true }
             }
             Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
                 for (id in quick) {

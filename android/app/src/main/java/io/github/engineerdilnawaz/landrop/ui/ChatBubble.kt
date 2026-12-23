@@ -568,7 +568,7 @@ private fun saveLabel(a: Attach, mine: Boolean): String? = when (a) {
     // One streamed or still on its sender has Save on its card: no second one beside it.
     is Attach.File -> if (a.state == FileState.Ready && !a.streamed && !a.held) "Save file" else null
     // What its sender stopped sharing isn't yours to keep: only the rest are saved, and nothing to save, no button.
-    is Attach.Album -> a.tiles.count { mine || !(it.streamed && it.stopped) }.let { n -> if (a.sending != null || n == 0) null else "Save all $n" }
+    is Attach.Album -> a.tiles.count { mine || !(it.streamed && it.stopped) }.let { n -> if (a.sending != null || n == 0) null else "Save all ${n.grouped()}" }
     else -> null
 }
 
@@ -639,7 +639,7 @@ fun DayChip(at: Long, top: Dp = 16.dp) {
 
 /** A pairing, unpairing or history request, said as the laptops say it; [name] is the other device. Null for one this phone doesn't know. */
 private fun eventText(e: io.github.engineerdilnawaz.landrop.core.ChatEvent, name: String): String? {
-    val messages = { n: Int? -> "${n ?: 0} message${if (n == 1) "" else "s"}" }
+    val messages = { n: Int? -> "${(n ?: 0).grouped()} message${if (n == 1) "" else "s"}" }
     return when (e.kind) {
         "paired" -> "Paired with $name"
         "unpaired" -> "Unpaired"
@@ -701,7 +701,7 @@ private fun EventChip(e: io.github.engineerdilnawaz.landrop.core.ChatEvent, text
                 text = buildAnnotatedString {
                     // When stays whole ("Today, 11:05 pm"), never a lone "pm" on a line of its own.
                     append("$text · ${"${chatDay(e.at)}, ${chatTime(e.at)}".replace(' ', '\u00A0')}")
-                    if (more > 0) withStyle(SpanStyle(color = ink, fontWeight = FontWeight.SemiBold)) { append(" · and $more more") }
+                    if (more > 0) withStyle(SpanStyle(color = ink, fontWeight = FontWeight.SemiBold)) { append(" · and ${more.grouped()} more") }
                 },
                 fontSize = 12.sp, lineHeight = 16.sp, color = colors.muted,
             )
@@ -883,7 +883,7 @@ fun DeletedBubble(
             Text(
                 m.attachment?.takeIf { it.evicted }?.let { "Removed to save space" }
                     ?: m.attachment?.takeIf { it.removed }?.let { "${removedWhat(it)} removed from this phone to free up space" }
-                    ?: if (count > 1) (if (mine) "You deleted $count messages" else "$count messages were deleted")
+                    ?: if (count > 1) (if (mine) "You deleted ${count.grouped()} messages" else "${count.grouped()} messages were deleted")
                     else if (mine) "You deleted this message" else "This message was deleted",
                 Modifier.padding(end = room),
                 style = chatText, fontStyle = FontStyle.Italic, color = ink,

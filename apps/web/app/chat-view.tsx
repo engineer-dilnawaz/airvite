@@ -752,7 +752,7 @@ export function ChatView({
         ) : (
           <>
             <span aria-live="polite" className="m3 shrink-0 pl-2.5 text-[13px] tabular-nums text-muted">
-              {matches.length ? `${at + 1} of ${matches.length}` : "No results"}
+              {matches.length ? `${(at + 1).toLocaleString()} of ${matches.length.toLocaleString()}` : "No results"}
             </span>
             <button onClick={() => step(-1)} disabled={at <= 0} className="flex size-12 shrink-0 items-center justify-center rounded-full text-foreground disabled:text-muted/40" aria-label="Older match" title="Older match">
               <span className="rotate-180">
@@ -994,7 +994,7 @@ export function ChatView({
           <span className="pill pointer-events-auto flex items-center bg-[#1f2b33] pl-4 pr-1 text-white dark:bg-[#e6ecef] dark:text-[#1f2b33]">
             <button onClick={nextEdit} className="flex items-center">
               <EditIcon size={16} />
-              <span className="m3 ml-1.5 text-[13px] font-semibold">{unseenEdits.length === 1 ? "1 message edited" : `${unseenEdits.length} messages edited`}</span>
+              <span className="m3 ml-1.5 text-[13px] font-semibold">{unseenEdits.length === 1 ? "1 message edited" : `${unseenEdits.length.toLocaleString()} messages edited`}</span>
             </button>
             <button
               onClick={() => unseenEdits.forEach((m) => m.editedAt && markEditSeen(m.id, m.editedAt))}
@@ -1779,7 +1779,7 @@ const AlbumRow = memo(
         selected={selected}
           onToggle={() => actions.onToggleMany(picks)}
         onHold={() => actions.onLongPressAlbum(picks)}
-        label={`Select ${messages.length} photos and videos from ${senderName}`}
+        label={`Select ${messages.length.toLocaleString()} photos and videos from ${senderName}`}
       >
         <Bubble
           // With a caption, the bubble ends in its words and time, like WhatsApp.
@@ -1843,7 +1843,7 @@ interface PairMark {
 
 /** What a pairing or history request says in the chat; [name] is the other device. */
 function pairEventText(e: PairEvent, name: string): string | undefined {
-  const messages = (n = 0) => `${n} message${n === 1 ? "" : "s"}`;
+  const messages = (n = 0) => `${n.toLocaleString()} message${n === 1 ? "" : "s"}`;
   switch (e.kind) {
     case "paired": return `Paired with ${name}`;
     case "unpaired": return "Unpaired";
@@ -2067,5 +2067,5 @@ function LongPasteSheet({ text, onConfirm, onClose }: { text: string; onConfirm:
 function streamNewsText(messages: readonly Message[]): string {
   const off = messages.filter((m) => m.attachment?.stopped).length;
   const on = messages.length - off;
-  return `${messages.length} media stream ${off && on ? "off/on" : off ? "off" : "on"}`;
+  return `${messages.length.toLocaleString()} media stream ${off && on ? "off/on" : off ? "off" : "on"}`;
 }

@@ -54,7 +54,7 @@ export function SaveSheet({
     const where = onIPhone() ? "Files" : "Downloads";
     if (zip) download(zipUrl(ids, folder), `${folder}.zip`);
     else savable.forEach((m, i) => setTimeout(() => download(downloadUrl(m.id), m.attachment!.name), i * 300));
-    onDone(zip ? `Saving one zip to ${where}` : `Saving ${savable.length} ${savable.length === 1 ? "file" : "files"} to ${where}`);
+    onDone(zip ? `Saving one zip to ${where}` : `Saving ${savable.length.toLocaleString()} ${savable.length === 1 ? "file" : "files"} to ${where}`);
   }
 
   return (

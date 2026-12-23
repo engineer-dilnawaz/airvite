@@ -618,3 +618,6 @@ fun Tabs(items: List<TabItem>, selected: String, modifier: Modifier = Modifier, 
         )
     }
 }
+
+/** A count as every count shows it, with thousands separators: "10,000". */
+internal fun Int.grouped(): String = "%,d".format(this)

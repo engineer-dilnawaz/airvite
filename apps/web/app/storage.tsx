@@ -216,7 +216,7 @@ function HostStorage({ api, scanned, chatTitle, chatAvatar, preview, onOpenClipb
         title="Other Wi-Fi networks' data"
         hint={
           report.otherNetworks.count
-            ? `Chats and files kept for ${report.otherNetworks.count} ${report.otherNetworks.count === 1 ? "network" : "networks"} this computer isn't on now`
+            ? `Chats and files kept for ${report.otherNetworks.count.toLocaleString()} ${report.otherNetworks.count === 1 ? "network" : "networks"} this computer isn't on now`
             : "Only this Wi-Fi's data is kept"
         }
         size={report.otherNetworks.bytes}

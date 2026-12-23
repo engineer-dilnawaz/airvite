@@ -117,7 +117,7 @@ export function repairJson(text: string): { json: Json; fixes: string[] } | unde
     return undefined;
   }
   const fixes: string[] = [];
-  const say = (n: number, one: string, many: string) => n && fixes.push(n === 1 ? one : `${n} ${many}`);
+  const say = (n: number, one: string, many: string) => n && fixes.push(n === 1 ? one : `${n.toLocaleString()} ${many}`);
   say(counts.quotes, "a quote inside a value escaped", "quotes inside values escaped");
   say(counts.singles, "a single-quoted string", "single-quoted strings requoted");
   say(counts.keys, "a key given its quotes", "keys given their quotes");
@@ -223,7 +223,7 @@ function folded(v: Json[] | { [key: string]: Json }): ReactNode {
     <>
       {Array.isArray(v) ? "[" : "{"}
       <span data-pill className="cursor-pointer rounded bg-black/10 px-1 text-muted transition-colors hover:bg-black/20 hover:text-foreground dark:bg-white/10 dark:hover:bg-white/20" title="Expand">
-        … {count} {noun}
+        … {count.toLocaleString()} {noun}
       </span>
       {Array.isArray(v) ? "]" : "}"}
     </>
@@ -656,7 +656,7 @@ export function JsonViewer({ json, broken, onClose }: { json?: Json; broken?: Br
           {search && (
             <>
               <span aria-live="polite" className="truncate px-1 text-[13px] tabular-nums text-muted">
-                {matches.length ? `${Math.min(hit, matches.length - 1) + 1} of ${matches.length}` : "No matches"}
+                {matches.length ? `${(Math.min(hit, matches.length - 1) + 1).toLocaleString()} of ${matches.length.toLocaleString()}` : "No matches"}
               </span>
               {matches.length > 1 && (
                 <>

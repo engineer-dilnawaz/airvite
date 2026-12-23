@@ -240,7 +240,7 @@ export function MediaViewer({
         <div className="min-w-0 flex-1 pl-1">
           <p className="truncate text-[16px]">{current.title}</p>
           {/* Too long to fit: it scrolls, so all of it can be read, as on the phones. */}
-          <Marquee className="text-[13px] text-[#8696a0]">{`${items.length > 1 ? `${index + 1} of ${items.length} · ` : ""}${current.when ?? a.name}`}</Marquee>
+          <Marquee className="text-[13px] text-[#8696a0]">{`${items.length > 1 ? `${(index + 1).toLocaleString()} of ${items.length.toLocaleString()} · ` : ""}${current.when ?? a.name}`}</Marquee>
         </div>
         {current.live && <StreamInfo key={current.id} name={a.name} own={current.live.own} senderName={current.live.senderName} look="header" />}
         {/* Your own streamed one: Stop sharing, or Share again, for just this one. */}
@@ -317,7 +317,7 @@ export function MediaViewer({
             <button
               key={m.id}
               onClick={() => go(i)}
-              aria-label={`${i + 1} of ${items.length}`}
+              aria-label={`${(i + 1).toLocaleString()} of ${items.length.toLocaleString()}`}
               aria-current={i === index}
               className={`relative size-12 shrink-0 overflow-hidden rounded-md transition ${
                 i === index ? "" : "opacity-45 hover:opacity-90"

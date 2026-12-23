@@ -386,8 +386,8 @@ private class JsonTree(val root: Any) {
     val all: List<JsonRow> = rows(emptySet())
     val containers = all.filter { it.kind == JsonRow.OPEN && it.id.isNotEmpty() }.map { it.id }
     val summary: String = when (root) {
-        is JSONObject -> "${root.length()} ${if (root.length() == 1) "key" else "keys"} · %,d lines".format(all.size)
-        is JSONArray -> "${root.length()} ${if (root.length() == 1) "item" else "items"} · %,d lines".format(all.size)
+        is JSONObject -> "${root.length().grouped()} ${if (root.length() == 1) "key" else "keys"} · %,d lines".format(all.size)
+        is JSONArray -> "${root.length().grouped()} ${if (root.length() == 1) "item" else "items"} · %,d lines".format(all.size)
         else -> ""
     }
 
@@ -465,7 +465,7 @@ private fun JsonView(tree: JsonTree) {
                 )
             }
             if (q.isNotEmpty()) {
-                Text(if (matches.isEmpty()) "No matches" else "${current + 1} of ${matches.size}", fontSize = 13.sp, color = colors.muted)
+                Text(if (matches.isEmpty()) "No matches" else "${(current + 1).grouped()} of ${matches.size.grouped()}", fontSize = 13.sp, color = colors.muted)
                 IconButton(onClick = { if (matches.isNotEmpty()) current = (current - 1 + matches.size) % matches.size }, enabled = matches.isNotEmpty()) {
                     Icon(Ico.ArrowUp, "Previous match", Modifier.size(18.dp), tint = colors.muted)
                 }
@@ -513,7 +513,7 @@ private fun JsonView(tree: JsonTree) {
                                     append(if (r.value is JSONArray) "[" else "{")
                                     withStyle(SpanStyle(color = colors.muted, background = colors.field)) {
                                         val noun = if (r.value is JSONArray) (if (r.count == 1) "item" else "items") else (if (r.count == 1) "key" else "keys")
-                                        append(" … ${r.count} $noun ")
+                                        append(" … ${r.count.grouped()} $noun ")
                                     }
                                     append(if (r.value is JSONArray) "]" else "}")
                                 }

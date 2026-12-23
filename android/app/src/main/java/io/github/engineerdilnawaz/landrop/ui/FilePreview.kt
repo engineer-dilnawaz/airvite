@@ -614,7 +614,7 @@ private fun ZipSummary(files: List<ZipItem>) {
             Spacer(Modifier.width(16.dp))
             Column {
                 Text(
-                    (if (files.size == 1) "1 file" else "%,d files".format(files.size)) + if (folders > 0) " · " + (if (folders == 1) "1 folder" else "$folders folders") else "",
+                    (if (files.size == 1) "1 file" else "%,d files".format(files.size)) + if (folders > 0) " · " + (if (folders == 1) "1 folder" else "${folders.grouped()} folders") else "",
                     fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = colors.foreground,
                 )
                 Spacer(Modifier.height(2.dp))
@@ -634,7 +634,7 @@ private fun ZipSummary(files: List<ZipItem>) {
                 ) {
                     Icon(kind.icon, null, Modifier.size(15.dp), tint = colors.muted)
                     Spacer(Modifier.width(6.dp))
-                    Text("$n ${if (n == 1) kind.one else kind.many}", fontSize = 13.sp, fontWeight = FontWeight.Medium, color = colors.foreground)
+                    Text("${n.grouped()} ${if (n == 1) kind.one else kind.many}", fontSize = 13.sp, fontWeight = FontWeight.Medium, color = colors.foreground)
                 }
             }
         }

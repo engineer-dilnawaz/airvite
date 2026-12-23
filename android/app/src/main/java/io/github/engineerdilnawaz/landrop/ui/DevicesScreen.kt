@@ -339,7 +339,7 @@ private fun FoldLabel(text: String, count: Int, open: Boolean, onClick: () -> Un
         Modifier.fillMaxWidth().clickable(onClick = onClick).padding(start = 20.dp, end = 16.dp, top = 18.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text("$text · $count", Modifier.weight(1f), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = colors.muted)
+        Text("$text · ${count.grouped()}", Modifier.weight(1f), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = colors.muted)
         Icon(Ico.ArrowDown, if (open) "Hide" else "Show", Modifier.size(18.dp).rotate(turn), tint = colors.muted)
     }
 }
@@ -347,7 +347,7 @@ private fun FoldLabel(text: String, count: Int, open: Boolean, onClick: () -> Un
 
 @Composable
 private fun GroupLabel(text: String, count: Int) = Text(
-    "$text · $count", Modifier.fillMaxWidth().padding(start = 20.dp, top = 18.dp, bottom = 6.dp),
+    "$text · ${count.grouped()}", Modifier.fillMaxWidth().padding(start = 20.dp, top = 18.dp, bottom = 6.dp),
     fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = colors.muted,
 )
 

@@ -104,10 +104,10 @@ object Drafts {
         tray[chatId]?.takeIf { it.isNotEmpty() }?.let { p ->
             val n = p.size
             when {
-                p.all { it.image } -> if (n == 1) "Photo" else "$n photos"
-                p.all { it.video } -> if (n == 1) "Video" else "$n videos"
+                p.all { it.image } -> if (n == 1) "Photo" else "${n.grouped()} photos"
+                p.all { it.video } -> if (n == 1) "Video" else "${n.grouped()} videos"
                 n == 1 -> p[0].name
-                else -> "$n items"
+                else -> "${n.grouped()} items"
             }
         },
     ).joinToString(" · ").ifEmpty { null }
@@ -120,7 +120,7 @@ object Drafts {
 fun pickedSummary(tray: List<Picked>): String? {
     if (tray.isEmpty()) return null
     val kind = tray.map { if (it.image) "photo" else if (it.video) "video" else "file" }.distinct().singleOrNull() ?: "file"
-    return "${tray.size} $kind${if (tray.size == 1) "" else "s"} picked"
+    return "${tray.size.grouped()} $kind${if (tray.size == 1) "" else "s"} picked"
 }
 
 /** The ways to pick: the gallery, the camera (photo or video), the file manager. */
@@ -206,7 +206,7 @@ fun PickedTray(
     Column(Modifier.fillMaxWidth().then(streaming?.let { Modifier.swipeToChoose(it.second) } ?: Modifier).padding(top = 12.dp, bottom = 2.dp)) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(
-                "${items.size} ${if (items.size == 1) "item" else "items"} · ${bytes(items.sumOf { it.size })}",
+                "${items.size.grouped()} ${if (items.size == 1) "item" else "items"} · ${bytes(items.sumOf { it.size })}",
                 Modifier.weight(1f), fontSize = 13.sp, color = colors.muted,
             )
             if (items.size > 1) Text(
@@ -230,7 +230,7 @@ fun PickedTray(
                 if (shown.size < items.size) Box(Modifier.size(76.dp).pickedFrame(14.dp).clickable(onClickLabel = "View all", onClick = onViewAll)) {
                     PickedFace(items[shown.size], Modifier.matchParentSize())
                     Column(Modifier.matchParentSize().background(Color.Black.copy(alpha = 0.7f)), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text("+${items.size - shown.size}", fontSize = 18.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
+                        Text("+${(items.size - shown.size).grouped()}", fontSize = 18.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
                         Text("View all", fontSize = 11.sp, fontWeight = FontWeight.Medium, color = Color.White.copy(alpha = 0.85f))
                     }
                 }
@@ -466,7 +466,7 @@ fun PickedGrid(
         Modifier.then(if (streaming != null && picked == null && viewing == null) Modifier.swipeToChoose(streaming.second) else Modifier),
         header = { picking ->
             if (picking) SelectingHeader(chosen.size, chosen.size == items.size, onAll = { picked = if (it) items.indices.toSet() else emptySet() }) { picked = null }
-            else Header("Attached", subtitle = "${items.size} ${if (items.size == 1) "item" else "items"} · ${bytes(items.sumOf { it.size })}", back = onDismiss) {
+            else Header("Attached", subtitle = "${items.size.grouped()} ${if (items.size == 1) "item" else "items"} · ${bytes(items.sumOf { it.size })}", back = onDismiss) {
                 Text(
                     "Select", Modifier.clip(Pill).clickable { picked = emptySet() }.padding(horizontal = 12.dp, vertical = 8.dp),
                     fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = colors.foreground,
@@ -475,7 +475,7 @@ fun PickedGrid(
         },
         footer = { picking ->
             if (!picking) GridButton(Ico.Add, "Add more", onClick = onAdd)
-            else GridButton(Ico.Trash, if (chosen.isEmpty()) "Remove" else "Remove ${chosen.size}", danger = true, enabled = chosen.isNotEmpty()) { onRemove(chosen); picked = null }
+            else GridButton(Ico.Trash, if (chosen.isEmpty()) "Remove" else "Remove ${chosen.size.grouped()}", danger = true, enabled = chosen.isNotEmpty()) { onRemove(chosen); picked = null }
         },
     ) {
         // Copy / Stream on the wallpaper, above the items; only the header is white. Dimmed, not gone, while selecting.
@@ -543,7 +543,7 @@ internal fun WallpaperGrid(
 /** The header while picking: how many, Select all (marked while every one is) and Cancel. */
 @Composable
 internal fun SelectingHeader(count: Int, all: Boolean, onAll: (Boolean) -> Unit, onCancel: () -> Unit) =
-    Header(if (count == 0) "Select items" else "$count selected") {
+    Header(if (count == 0) "Select items" else "${count.grouped()} selected") {
         Row(
             Modifier.clip(Pill).clickable { onAll(!all) }.padding(horizontal = 10.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,

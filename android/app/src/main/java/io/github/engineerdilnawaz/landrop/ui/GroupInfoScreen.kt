@@ -98,13 +98,13 @@ fun GroupInfoScreen(node: Node, groupId: String, onFiles: () -> Unit, onOpenChat
                 Spacer(Modifier.height(12.dp))
                 Text(name, fontSize = 22.sp, fontWeight = FontWeight.SemiBold, color = colors.foreground, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 Spacer(Modifier.height(2.dp))
-                Text("Group · ${members.size + 1} devices", fontSize = 14.sp, color = colors.muted)
+                Text("Group · ${(members.size + 1).grouped()} devices", fontSize = 14.sp, color = colors.muted)
             }
             if (member) SheetItem("Rename", Ico.Edit) { renaming = true }
             if (member) SheetItem("Add devices", Ico.Add) { adding = true }
             SheetItem("Media and files", Ico.Gallery, onClick = onFiles)
 
-            GroupLabel("${members.size + 1} MEMBERS", Modifier.padding(top = 16.dp))
+            GroupLabel("${(members.size + 1).grouped()} MEMBERS", Modifier.padding(top = 16.dp))
             MemberRow(selfName, selfId, selfId, "You", onClick = null, selfAvatar = node)
             for (m in members) {
                 val status = when {

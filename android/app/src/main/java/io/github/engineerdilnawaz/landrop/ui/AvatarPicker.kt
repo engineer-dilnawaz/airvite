@@ -104,7 +104,7 @@ fun AvatarBrowser(chosen: String?, onPick: (String) -> Unit, onClose: () -> Unit
             verticalAlignment = Alignment.CenterVertically,
         ) {
             IconButton(onClick = onClose) { Icon(Ico.Back, "Back", tint = colors.foreground) }
-            SearchField(query, { query = it }, "Search ${avatarChoices.size} avatars", Modifier.weight(1f))
+            SearchField(query, { query = it }, "Search ${avatarChoices.size.grouped()} avatars", Modifier.weight(1f))
         }
         Row(
             Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 8.dp),

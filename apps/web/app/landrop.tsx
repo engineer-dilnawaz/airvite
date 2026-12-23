@@ -1172,16 +1172,28 @@ function LanDropPage() {
   }, [state.readAt]);
 
   // Tells the host how far this device has read each chat, for the senders' blue ticks. Only reads
-  // further than the host already knows are sent; the host's chat:read reply updates `reads`.
+  // further than the host already knows are sent; the host's chat:read reply updates `reads`. Reads moments apart go
+  // as one, the furthest: a big pick arriving in an open chat once sent one for every file.
   const reporting = useRef(new Map<string, number>());
+  const readAtNow = useRef(state.readAt);
+  const reportSoon = useRef(new Map<string, ReturnType<typeof setTimeout>>());
   useEffect(() => {
+    readAtNow.current = state.readAt;
     const self = state.self?.id;
     if (!self || !state.token || !state.readAt) return;
     for (const [chatId, upTo] of Object.entries(state.readAt)) {
       if (chatId === "*" || upTo <= (state.reads[chatId]?.[self] ?? 0) || upTo <= (reporting.current.get(chatId) ?? 0)) continue;
-      reporting.current.set(chatId, upTo);
-      // A chat this device has since left or deleted is refused; nothing to report there.
-      api(routes.chatRead(chatId), "POST", { upTo }).catch(() => {});
+      if (reportSoon.current.has(chatId)) continue;
+      reportSoon.current.set(
+        chatId,
+        setTimeout(() => {
+          reportSoon.current.delete(chatId);
+          const furthest = Math.max(upTo, readAtNow.current?.[chatId] ?? 0);
+          reporting.current.set(chatId, furthest);
+          // A chat this device has since left or deleted is refused; nothing to report there.
+          api(routes.chatRead(chatId), "POST", { upTo: furthest }).catch(() => {});
+        }, READ_REPORT_MS),
+      );
     }
   }, [state.readAt, state.reads, state.self, state.token]);
 
@@ -2103,7 +2115,7 @@ function LanDropPage() {
     setSharedIn(undefined);
     rememberForwardedTo(target.id);
     openChat(target.id);
-    setGettingForward(files.length === 1 ? "Getting it ready" : `Getting ${files.length} files ready`);
+    setGettingForward(files.length === 1 ? "Getting it ready" : `Getting ${files.length.toLocaleString()} files ready`);
     const picks: File[] = [];
     for (const f of files) {
       try {
@@ -2117,7 +2129,7 @@ function LanDropPage() {
     }
     setGettingForward(undefined);
     const missed = files.length - picks.length;
-    if (missed) dispatch({ type: "notice", notice: `Couldn't read ${missed === 1 ? "a file" : `${missed} files`}` });
+    if (missed) dispatch({ type: "notice", notice: `Couldn't read ${missed === 1 ? "a file" : `${missed.toLocaleString()} files`}` });
     if (picks.length) await send(picks, { text: "" }, target.id);
   }
   /** Words waiting to be given a Wi-Fi, while this computer is on none: the sheet asking which is open meanwhile. */
@@ -2489,7 +2501,7 @@ function LanDropPage() {
 
   function copyPicked(ms: Message[]) {
     if (ms.length && copyText(wordsOf(ms))) {
-      showCopied(ms.length === 1 ? "Copied" : `Copied ${ms.length} messages`);
+      showCopied(ms.length === 1 ? "Copied" : `Copied ${ms.length.toLocaleString()} messages`);
       ms.forEach(reportCopy);
     }
     setCopying(undefined);
@@ -2529,7 +2541,7 @@ function LanDropPage() {
     // Someone's Lounge files still on their device are fetched here first, as their Download does.
     const fetching = messages.filter(onSenderNow);
     for (const m of fetching) if (!m.attachment!.wanted) wantLounge(m);
-    if (fetching.length) dispatch({ type: "notice", notice: fetching.length === 1 ? `Downloading “${fetching[0]!.attachment!.name}”` : `Downloading ${fetching.length} files` });
+    if (fetching.length) dispatch({ type: "notice", notice: fetching.length === 1 ? `Downloading “${fetching[0]!.attachment!.name}”` : `Downloading ${fetching.length.toLocaleString()} files` });
     const rest = messages.filter((m) => !onSenderNow(m));
     if (!rest.some((m) => m.attachment)) return;
     const saved = saveOneNow(rest, (id) => urls(id).download);
@@ -2582,7 +2594,7 @@ function LanDropPage() {
     // Waiting on a sender: a Lounge file on its sender's device, or one still on its way.
     const fromSenders = files.filter((m) => !isAvailable(m.attachment!) && m.senderId !== selfId);
     const getting =
-      fromSenders.length === 1 ? `Getting it from ${nameOf(fromSenders[0].senderId, fromSenders[0].senderName)} first` : fromSenders.length ? `Getting ${fromSenders.length} files from their senders first` : `Getting ${files.length === 1 ? "it" : `${files.length} files`} ready`;
+      fromSenders.length === 1 ? `Getting it from ${nameOf(fromSenders[0].senderId, fromSenders[0].senderName)} first` : fromSenders.length ? `Getting ${fromSenders.length.toLocaleString()} files from their senders first` : `Getting ${files.length === 1 ? "it" : `${files.length.toLocaleString()} files`} ready`;
     if (files.length) setGettingForward(getting);
     const total = files.reduce((sum, m) => sum + m.attachment!.size, 0);
     let done = 0;
@@ -2598,7 +2610,7 @@ function LanDropPage() {
     setGettingForward(undefined);
     const words = chosen.flatMap((m) => (m.text?.trim() ? [m.text] : [])).join("\n");
     const missed = files.length - picks.length;
-    if (missed) dispatch({ type: "notice", notice: `Couldn't get ${missed === 1 ? "a file" : `${missed} files`} from their sender` });
+    if (missed) dispatch({ type: "notice", notice: `Couldn't get ${missed === 1 ? "a file" : `${missed.toLocaleString()} files`} from their sender` });
     if (!picks.length && !words) return;
     if (picks.length) setTray(target.id, (current) => [...current, ...picks]);
     if (words) setDrafts((d) => ({ ...d, [target.id]: d[target.id]?.trim() ? `${d[target.id]}\n${words}` : words }));
@@ -3174,7 +3186,7 @@ function LanDropPage() {
         {albumMessages.length > 0 && openAlbum && (
           <AlbumView
             title={albumMessages[0]!.senderId === selfId ? "You" : nameOf(albumMessages[0]!.senderId, albumMessages[0]!.senderName)}
-            subtitle={`${formatDay(albumMessages[0]!.createdAt)} · ${albumMessages.length} ${
+            subtitle={`${formatDay(albumMessages[0]!.createdAt)} · ${albumMessages.length.toLocaleString()} ${
               albumMessages.every((m) => tileKind(m) === "image") ? "photos" : albumMessages.some((m) => tileKind(m) === "file") ? "items" : "photos and videos"
             }`}
             tiles={albumMessages.map((m) => ({
@@ -3289,7 +3301,7 @@ function LanDropPage() {
             onRestore={async (ids) => {
               let failed = 0;
               for (const id of ids) await api(routes.messageRestore(id), "POST").catch(() => failed++);
-              dispatch({ type: "notice", notice: failed ? "Couldn't restore some messages" : ids.length === 1 ? "Message restored" : `${ids.length} messages restored`, done: true });
+              dispatch({ type: "notice", notice: failed ? "Couldn't restore some messages" : ids.length === 1 ? "Message restored" : `${ids.length.toLocaleString()} messages restored`, done: true });
             }}
             onClose={() => setShowingTrash(false)}
           />
@@ -3505,8 +3517,8 @@ function LanDropPage() {
         )}
         {copying && (
           // As the phones': a bottom sheet, as a picture's Save or copy is.
-          <BottomSheet label={copying.length === 1 ? "Copy message" : `Copy ${copying.length} messages`} onClose={() => setCopying(undefined)}>
-            <h2 className="px-6 pb-2 text-[17px] font-medium">{copying.length === 1 ? "1 message" : `${copying.length} messages`}</h2>
+          <BottomSheet label={copying.length === 1 ? "Copy message" : `Copy ${copying.length.toLocaleString()} messages`} onClose={() => setCopying(undefined)}>
+            <h2 className="px-6 pb-2 text-[17px] font-medium">{copying.length === 1 ? "1 message" : `${copying.length.toLocaleString()} messages`}</h2>
             <button onClick={() => copyPicked(copying)} className="flex w-full items-center px-6 py-3.5 text-left transition-colors hover:bg-hover">
               <CopyIcon size={22} />
               <span className="m3 ml-4 text-[15px]">Copy text</span>
@@ -3832,6 +3844,8 @@ const uploadQueue = pLimit(3);
 const PREVIEWS_AT_ONCE = 4;
 /** How many of one pick take a small preview along; the rest go without, so a pick of thousands is sent at once. */
 const PREVIEWED_OF_A_PICK = 300;
+/** Reads of one chat this close together are told to the host as one. */
+const READ_REPORT_MS = 400;
 
 /** Request bodies bigger than this are sent gzipped. */
 const GZIP_OVER_BYTES = 1024 * 1024;

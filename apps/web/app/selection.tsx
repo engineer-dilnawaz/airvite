@@ -42,7 +42,7 @@ export function SelectionBar({ count, pin, menu, filters, onCancel }: SelectionA
         <CloseIcon />
       </button>
       <p className="m3 min-w-0 flex-1 truncate pl-2 text-[17px] font-medium" aria-live="polite">
-        {count} selected
+        {count.toLocaleString()} selected
       </p>
       {pin && (
         <button
@@ -113,7 +113,7 @@ export function ForwardSheet({ chats, count, onPick, onClose }: { chats: ChatSum
   const shown = [...chats].sort((a, b) => rank(a) - rank(b) || (b.lastAt ?? 0) - (a.lastAt ?? 0) || a.title.localeCompare(b.title));
   return (
     <Sheet label="Forward to" onClose={onClose}>
-      <h2 className="px-6 pb-2 pt-1 text-[17px] font-medium">{count === 1 ? "Forward to" : `Forward ${count} messages to`}</h2>
+      <h2 className="px-6 pb-2 pt-1 text-[17px] font-medium">{count === 1 ? "Forward to" : `Forward ${count.toLocaleString()} messages to`}</h2>
       {chats.length === 0 && <p className="px-6 py-4 text-[14px] text-muted">There are no other chats yet.</p>}
       {shown.map((chat) => (
         <button key={chat.id} onClick={() => onPick(chat)} className={SHEET_ITEM}>
@@ -171,7 +171,7 @@ export function ConfirmRemoveSheet({
   return (
     <Sheet label="Delete messages" onClose={onClose}>
       <div className="px-6 pb-2 pt-2">
-        <h2 className="text-[17px] font-medium">{count === 1 ? "Delete message?" : `Delete ${count} messages?`}</h2>
+        <h2 className="text-[17px] font-medium">{count === 1 ? "Delete message?" : `Delete ${count.toLocaleString()} messages?`}</h2>
         <p className="mt-1 text-[14px] text-muted">
           {self
             ? "It's gone from this device. This can't be undone."

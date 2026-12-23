@@ -552,7 +552,7 @@ private fun CopiedBy(by: List<Pair<String, Long>>, names: Map<String, String>, o
         }
         Spacer(Modifier.width(6.dp))
         val count = by.map { it.first }.distinct().size
-        Text("Copied by ${if (count == 1) names[faces[0]] ?: "1 device" else "$count devices"}", fontSize = 12.5.sp, color = colors.chipOnInk, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text("Copied by ${if (count == 1) names[faces[0]] ?: "1 device" else "${count.grouped()} devices"}", fontSize = 12.5.sp, color = colors.chipOnInk, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 

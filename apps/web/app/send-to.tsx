@@ -21,7 +21,7 @@ export function SendToScreen({ count, chats, onPick, onClose }: { count: number;
   const shown = chats
     .filter((c) => !q || nameMatches(c.title, q))
     .sort((a, b) => rank(a) - rank(b) || (b.lastAt ?? 0) - (a.lastAt ?? 0) || a.title.toLowerCase().localeCompare(b.title.toLowerCase()));
-  const title = count === 1 ? "Send to" : `Send ${count} files to`;
+  const title = count === 1 ? "Send to" : `Send ${count.toLocaleString()} files to`;
 
   return createPortal(
     <div role="dialog" aria-modal="true" aria-label={title} className="fixed inset-0 z-50 flex flex-col bg-panel pt-[env(safe-area-inset-top)]">

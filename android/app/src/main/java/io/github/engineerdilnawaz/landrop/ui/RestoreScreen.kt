@@ -163,7 +163,7 @@ private fun ColumnScope.Intro(now: Pair<Int, Int>?, saved: Pair<Long, Long>?, pr
                 when {
                     !restoring -> "AirVite found a backup of your chats on this phone."
                     of == 0 -> "Unpacking your chats and pairings…"
-                    else -> "Restoring files: $done of $of"
+                    else -> "Restoring files: ${done.grouped()} of ${of.grouped()}"
                 },
                 fontSize = 15.sp, lineHeight = 22.sp, color = colors.muted, textAlign = TextAlign.Center,
             )

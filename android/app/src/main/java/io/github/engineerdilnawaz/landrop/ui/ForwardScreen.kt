@@ -41,7 +41,7 @@ import io.github.engineerdilnawaz.landrop.core.pairChatId
 @Composable
 fun ForwardScreen(
     count: Int, chats: List<PairedDevice>, last: Map<String, Message>, onDismiss: () -> Unit,
-    title: String = if (count == 1) "Forward to" else "Forward $count messages to",
+    title: String = if (count == 1) "Forward to" else "Forward ${count.grouped()} messages to",
     /** The Wi-Fi Lounge and your groups, to forward to as well; none where they can't take it. */
     groups: List<ForwardGroup> = emptyList(), onGroup: (ForwardGroup) -> Unit = {},
     /** Chat ids forwarded to before, the latest first. */

@@ -338,7 +338,7 @@ internal fun ReleaseNotes.toRelease() = Release(version, features.map { Feature(
 /** A newer build than this one, and the laptop offering it, or GitHub. */
 data class Update(val release: Release, val from: String)
 
-internal fun things(n: Int) = if (n == 1) "1 new thing" else "$n new things"
+internal fun things(n: Int) = if (n == 1) "1 new thing" else "${n.grouped()} new things"
 
 /** Where an update comes from, in a few words. */
 internal fun where(from: String) = if (from == GITHUB) "From GitHub" else "On $from"

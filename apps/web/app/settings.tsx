@@ -796,7 +796,7 @@ function ProfilePage({
             Suggested avatars
           </h3>
           <button onClick={() => setBrowsing(true)} className="rounded-lg px-2 py-1 text-[13px] font-medium text-chip-on-ink transition-colors hover:bg-hover">
-            See all {AVATARS.length}
+            See all {AVATARS.length.toLocaleString()}
           </button>
         </div>
         <div className="mt-3 flex items-center gap-1.5" role="radiogroup" aria-labelledby="avatar-title">
@@ -870,7 +870,7 @@ function AvatarBrowser({ chosen, onPick, onClose }: { chosen?: AvatarId; onPick:
           <input
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder={`Search ${AVATARS.length} avatars`}
+            placeholder={`Search ${AVATARS.length.toLocaleString()} avatars`}
             aria-label="Search avatars"
             // A keyboard popping up would hide the collection on a phone; on a computer, type straight away.
             autoFocus={typeof matchMedia !== "undefined" && matchMedia("(pointer: fine)").matches}
@@ -901,7 +901,7 @@ function AvatarBrowser({ chosen, onPick, onClose }: { chosen?: AvatarId; onPick:
               }`}
             >
               {f.label}
-              <span className="tabular-nums opacity-70">{count}</span>
+              <span className="tabular-nums opacity-70">{count.toLocaleString()}</span>
             </button>
           );
         })}
@@ -1469,7 +1469,7 @@ function AboutPage({ onHostVersion }: { onHostVersion: () => Promise<string | un
         <span className="min-w-0 flex-1">
           <span className="block text-[16px]">What&rsquo;s new in this version</span>
           <span className="block text-[13px] text-muted">
-            {release ? `${release.features.length} ${release.features.length === 1 ? "thing" : "things"} added in ${release.version}` : "No notes for this version"}
+            {release ? `${release.features.length.toLocaleString()} ${release.features.length === 1 ? "thing" : "things"} added in ${release.version}` : "No notes for this version"}
           </span>
         </span>
         <span className="-rotate-90 text-muted">

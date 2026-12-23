@@ -310,7 +310,7 @@ private fun IssuesPanel(screen: String?, onDismiss: () -> Unit) {
     Column(Modifier.fillMaxSize().background(colors.panel)) {
         // How many the list shows now, filters and all.
         val shown = days.sumOf { it.issues.size }
-        Header("Issues", subtitle = "${if (shown == 1) "1 issue" else "$shown issues"} from every device using this repo", back = { close() }) {
+        Header("Issues", subtitle = "${if (shown == 1) "1 issue" else "${shown.grouped()} issues"} from every device using this repo", back = { close() }) {
             Box(Modifier.size(44.dp).clip(CircleShape).clickable { filtering = true }, contentAlignment = Alignment.Center) {
                 Icon(Ico.Filter, "Filters", Modifier.size(22.dp), tint = colors.foreground)
                 // Something other than the usual open issues is showing.
@@ -424,13 +424,13 @@ private fun IssueCard(issue: DevIssue, uploading: Boolean, own: Boolean, modifie
         }
         if (issue.points.isNotEmpty()) Spacer(Modifier.height(8.dp))
         issue.points.take(2).forEach { Bullet(it, maxLines = 1) }
-        if (issue.points.size > 2) Text("+${issue.points.size - 2} more", Modifier.padding(start = 17.dp, top = 2.dp), fontSize = 12.5.sp, color = colors.muted)
+        if (issue.points.size > 2) Text("+${(issue.points.size - 2).grouped()} more", Modifier.padding(start = 17.dp, top = 2.dp), fontSize = 12.5.sp, color = colors.muted)
         if (issue.shots.isNotEmpty() || issue.video != null) {
             Spacer(Modifier.height(10.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 issue.shots.take(4).forEach { Thumb(it, Modifier.size(40.dp, 68.dp)) }
                 if (issue.shots.size > 4) Box(Modifier.size(40.dp, 68.dp).clip(squircle(12.dp)).background(colors.field), contentAlignment = Alignment.Center) {
-                    Text("+${issue.shots.size - 4}", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = colors.muted)
+                    Text("+${(issue.shots.size - 4).grouped()}", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = colors.muted)
                 }
                 if (issue.video != null) VideoTile(Modifier.size(40.dp, 68.dp), small = true)
             }
@@ -470,7 +470,7 @@ private fun CountChip(text: String, count: Int, selected: Boolean, onClick: () -
     ) {
         Text(text, fontSize = 13.sp, fontWeight = FontWeight.Medium, color = ink)
         Spacer(Modifier.width(6.dp))
-        Text("$count", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = ink)
+        Text(count.grouped(), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = ink)
     }
 }
 

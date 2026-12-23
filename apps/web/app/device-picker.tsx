@@ -167,7 +167,7 @@ export function DevicePicker({
                   disabled={merging.length < 2}
                   className="w-full rounded-xl bg-accent-fill py-2.5 text-[14.5px] font-medium text-white transition-transform active:scale-[0.99] disabled:opacity-50"
                 >
-                  {merging.length < 2 ? "Pick at least two" : `Show these ${merging.length} as one device`}
+                  {merging.length < 2 ? "Pick at least two" : `Show these ${merging.length.toLocaleString()} as one device`}
                 </button>
               </div>
             )}
@@ -214,7 +214,7 @@ function SectionTitle({
       {loading ? (
         <span aria-hidden className="shimmer inline-block h-[1.5em] w-[1.6em] rounded-md bg-field" />
       ) : (
-        count !== undefined && <span className="rounded-md bg-field px-1.5 tabular-nums">{count}</span>
+        count !== undefined && <span className="rounded-md bg-field px-1.5 tabular-nums">{count.toLocaleString()}</span>
       )}
     </>
   );

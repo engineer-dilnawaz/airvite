@@ -83,7 +83,7 @@ export function WelcomeStats({ messages, selfId, online, vpn }: { messages: Mess
             {online.length > 0 && <span className="live-ping absolute inset-0 rounded-full bg-accent" />}
             <span className={`relative size-2 rounded-full ${online.length > 0 ? "bg-accent" : "bg-muted"}`} />
           </span>
-          {online.length === 0 ? "No other devices connected" : `${online.length} ${online.length === 1 ? "device" : "devices"} connected now`}
+          {online.length === 0 ? "No other devices connected" : `${online.length.toLocaleString()} ${online.length === 1 ? "device" : "devices"} connected now`}
         </p>
         {people.length > 0 ? (
           <ul className="flex flex-wrap justify-center gap-2">

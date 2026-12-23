@@ -340,8 +340,8 @@ export function Bubble({
                 ? "Removed"
                 : deletedCount > 1
                 ? own
-                  ? `You deleted ${deletedCount} messages`
-                  : `${deletedCount} messages were deleted`
+                  ? `You deleted ${deletedCount.toLocaleString()} messages`
+                  : `${deletedCount.toLocaleString()} messages were deleted`
                 : own
                 ? "You deleted this message"
                 : "This message was deleted"}
@@ -1099,7 +1099,7 @@ function StreamStrip({ messages, own, media, act, allow }: { messages: Message[]
   const halted = streamed.filter((f) => f.stopped).length;
   const stopped = halted === n;
   const line =
-    (n === files.length ? "Stream" : `${n} of ${files.length} stream`) +
+    (n === files.length ? "Stream" : `${n.toLocaleString()} of ${files.length.toLocaleString()} stream`) +
     (stopped ? " · stopped" : halted > 0 ? ` · ${halted} stopped` : !own && streamed.every((f) => f.status === "offline") ? " · offline" : "");
   const action = own ? (stopped ? (["share", "Share again"] as const) : (["stop", "Stop sharing"] as const)) : undefined;
   return (

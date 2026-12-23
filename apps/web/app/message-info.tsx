@@ -95,12 +95,12 @@ export function MessageInfoSheet({
         </div>
         {copied && (
           <span
-            title={`Copied ${copied.count === 1 ? "once" : `${copied.count} times`}, last ${when(copied.last)}`}
+            title={`Copied ${copied.count === 1 ? "once" : `${copied.count.toLocaleString()} times`}, last ${when(copied.last)}`}
             className="flex shrink-0 flex-col items-end gap-0.5"
           >
             <span className="flex items-center gap-1 rounded-full bg-chip-on px-2 py-0.5 text-[12.5px] font-medium tabular-nums text-chip-on-ink">
               <CopyIcon size={13} />
-              {copied.count === 1 ? "Copied" : `Copied ${copied.count}×`}
+              {copied.count === 1 ? "Copied" : `Copied ${copied.count.toLocaleString()}×`}
             </span>
             <span className="text-[11.5px] tabular-nums text-muted">{formatTime(copied.last)}</span>
           </span>
@@ -111,7 +111,7 @@ export function MessageInfoSheet({
 
   const shownWaiting = showAllWaiting ? waiting : waiting.slice(0, WAITING_SHOWN);
   const hidden = waiting.length - shownWaiting.length;
-  const text = album ? `🖼️ Album · ${album.length} items` : (message.text ?? `📄 ${message.attachment?.name ?? "Attachment"}`);
+  const text = album ? `🖼️ Album · ${album.length.toLocaleString()} items` : (message.text ?? `📄 ${message.attachment?.name ?? "Attachment"}`);
   return (
     <Sheet labelledBy="message-info-title" onClose={onClose}>
       <div className="px-6 pb-2 pt-3">
@@ -137,7 +137,7 @@ export function MessageInfoSheet({
           {others.length > 0 && (
             <>
               <h3 className="px-6 pb-1 text-[11px] font-semibold uppercase tracking-wider text-muted">
-                {others.length === 1 ? "Sent to" : `Sent to ${others.length} people`}
+                {others.length === 1 ? "Sent to" : `Sent to ${others.length.toLocaleString()} people`}
               </h3>
               <ul>
                 {read.map((r) => person(r, "read"))}
@@ -149,7 +149,7 @@ export function MessageInfoSheet({
                   onClick={() => setShowAllWaiting((all) => !all)}
                   className="mx-6 rounded-xl px-3 py-2 text-[14px] font-medium text-accent transition-colors hover:bg-hover"
                 >
-                  {showAllWaiting ? "Show fewer" : `Show ${hidden} more not delivered yet`}
+                  {showAllWaiting ? "Show fewer" : `Show ${hidden.toLocaleString()} more not delivered yet`}
                 </button>
               )}
               {mine && info?.copies && (
@@ -288,7 +288,7 @@ function AlbumDetails({ album }: { album: Message[] }) {
     [count("file"), "file"],
   ]
     .filter(([n]) => n)
-    .map(([n, word]) => `${n} ${word}${n === 1 ? "" : "s"}`);
+    .map(([n, word]) => `${n.toLocaleString()} ${word}${n === 1 ? "" : "s"}`);
   const total = album.reduce((sum, m) => sum + m.attachment!.size, 0);
   const streamed = album.filter((m) => m.attachment!.status === "live").length;
   const rows: [string, ReactNode][] = [

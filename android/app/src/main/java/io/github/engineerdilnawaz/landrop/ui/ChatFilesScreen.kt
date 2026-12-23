@@ -69,7 +69,9 @@ fun ChatFilesScreen(node: Node, chatId: String, go: Go) {
     val guestId = remember(chatId) { node.paired.guestIn(chatId) }
     val deviceId = guestId ?: chatId.removePrefix("pair:")
     val device = query(node, null, chatId) { node.store.byId(deviceId) }
-    val stored = query(node, emptyList(), chatId) { node.store.filesAndLinks(chatId) }
+    // Null until read: the lists shimmer meanwhile, never saying "No photos or videos yet" of a chat full of them.
+    val read = query(node, null as List<io.github.engineerdilnawaz.landrop.core.Message>?, chatId) { node.store.filesAndLinks(chatId) }
+    val stored = read.orEmpty()
     val pinnedChats = query(node, emptyList()) { node.store.list("pinned_chats") }
     val heard by node.peers.here.collectAsStateWithLifecycle()
     val offline by node.peers.offline.collectAsStateWithLifecycle()
@@ -168,7 +170,7 @@ fun ChatFilesScreen(node: Node, chatId: String, go: Go) {
                         var full by remember { mutableStateOf(false) }
                         // Not clipped round: the online dot sits on its edge. The Lounge's mark has no picture to open.
                         Box(Modifier.clickable(enabled = !lounge, interactionSource = null, indication = null) { full = true }) {
-                            if (lounge) LoungeMark(112.dp) else if (mine) SelfAvatar(node, 112.dp) else if (inGroup) GroupIconArt(group?.icon, Modifier.size(112.dp)) else OnlineAvatar(name, device?.face ?: deviceId, deviceId, here && !unpaired, 112.dp)
+                            if (lounge) LoungeMark(112.dp) else if (mine) SelfAvatar(node, 112.dp) else if (inGroup) GroupIconArt(group?.icon, Modifier.size(112.dp)) else OnlineAvatar(name, device?.face ?: deviceId, deviceId, here && !unpaired, 112.dp, away = !unpaired)
                         }
                         if (full && !lounge) FullAvatar({ full = false }) { size ->
                             if (mine) SelfAvatar(node, size) else if (inGroup) GroupIconArt(group?.icon, Modifier.size(size)) else Avatar(name, device?.face ?: deviceId, size, deviceId = deviceId)
@@ -193,8 +195,12 @@ fun ChatFilesScreen(node: Node, chatId: String, go: Go) {
                                 }
                             }
                             when {
-                                // Your own chat and a group say what they are; an empty chat has nothing to count.
-                                mine || inGroup || stats == null -> presence()
+                                // Your own chat and a group say what they are.
+                                mine || inGroup -> presence()
+                                // Still counting: the chips' room, so nothing below moves when they come.
+                                counts == null -> Spacer(Modifier.height(30.dp))
+                                // Nothing to count.
+                                stats == null -> presence()
                                 // Here: the dot on the face says so, so the line says what the chat holds.
                                 here && !unpaired -> CountChips(stats)
                                 // Away: what the chat holds, then when they were last here, turned to by itself once and then by swiping.
@@ -217,7 +223,12 @@ fun ChatFilesScreen(node: Node, chatId: String, go: Go) {
                         ) { tab = it.toInt() }
                     }
                 }
-                when (tab) {
+                if (read == null) items(4, key = { "wait$it" }) {
+                    Row(Modifier.padding(horizontal = 12.dp).padding(bottom = 3.dp), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                        repeat(3) { Box(Modifier.weight(1f).aspectRatio(1f).clip(Squircle(14.dp)).background(colors.field)) { PictureLoading() } }
+                    }
+                }
+                else when (tab) {
                     0 -> if (media.isEmpty()) item(key = "none") { Empty(Ico.Gallery, "No photos or videos yet") }
                     else items(mediaRows.size, key = { "m" + mediaRows[it].first().key }) { r ->
                         Row(Modifier.padding(horizontal = 12.dp).padding(bottom = 3.dp), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
@@ -376,7 +387,7 @@ private fun Empty(icon: ImageVector, text: String) {
 
 /** What Hide expired files does, with how many of the Lounge's files it is: as the laptops say it. */
 internal fun expiredHint(expired: Int, hiding: Boolean, device: String): String {
-    val files = if (expired == 1) "1 expired file" else "$expired expired files"
+    val files = if (expired == 1) "1 expired file" else "${expired.grouped()} expired files"
     return when {
         expired == 0 -> "Files no longer shared, and never downloaded here, leave the Lounge on this $device. Everyone else still sees them."
         hiding -> "$files hidden on this $device. Everyone else still sees them."

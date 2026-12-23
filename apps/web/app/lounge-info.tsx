@@ -20,7 +20,7 @@ export function LoungeAbout({ members, counts, onMembers }: { members: number; c
 /** The end of the Wi-Fi Lounge's info: its settings on this device. */
 export function LoungeSettings({ hideEnded, onHideEnded, expired }: { hideEnded: boolean; onHideEnded: (on: boolean) => void; expired: number }) {
   // How many it is, so it's clear what the switch does here; as the phones say it.
-  const files = expired === 1 ? "1 expired file" : `${expired} expired files`;
+  const files = expired === 1 ? "1 expired file" : `${expired.toLocaleString()} expired files`;
   const hint = !expired
     ? "Files no longer shared, and never downloaded here, leave the Lounge on this computer. Everyone else still sees them."
     : hideEnded

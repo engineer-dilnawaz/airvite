@@ -92,7 +92,7 @@ fun NewGroupScreen(
         if (!details) {
             Header(
                 "New group",
-                subtitle = if (picked.isEmpty()) "Pick who's in it. Only they see what's shared." else "${picked.size} of ${devices.size} picked",
+                subtitle = if (picked.isEmpty()) "Pick who's in it. Only they see what's shared." else "${picked.size.grouped()} of ${devices.size.grouped()} picked",
                 back = onDismiss,
             )
 
@@ -154,7 +154,7 @@ fun NewGroupScreen(
                     Column(Modifier.weight(1f)) {
                         SettingsField(name, { name = it.take(MAX_GROUP_NAME) }, fallback)
                         Text(
-                            "You and " + if (chosen.size == 1) chosen[0].name else "${chosen.size} devices",
+                            "You and " + if (chosen.size == 1) chosen[0].name else "${chosen.size.grouped()} devices",
                             Modifier.padding(start = 4.dp, top = 6.dp), fontSize = 13.sp, color = colors.muted, maxLines = 1, overflow = TextOverflow.Ellipsis,
                         )
                     }
@@ -174,7 +174,7 @@ fun NewGroupScreen(
 private fun fallbackGroupName(names: List<String>): String {
     val short = names.map { it.split(' ', '·').first() }
     return when {
-        names.size > 2 -> "${short[0]}, ${short[1]} and ${names.size - 2} more"
+        names.size > 2 -> "${short[0]}, ${short[1]} and ${(names.size - 2).grouped()} more"
         short.isNotEmpty() -> short.joinToString(", ") + " and you"
         else -> "New group"
     }.take(MAX_GROUP_NAME)

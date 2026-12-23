@@ -98,7 +98,7 @@ fun StorageCapQuestion(node: Node) {
             if (removed > 0) toaster.show("Freed ${bytes(removed)}")
         }
     }
-    val older = "${question.files} older ${if (question.files == 1) "one" else "ones"} (${bytes(question.bytes)})"
+    val older = "${question.files.grouped()} older ${if (question.files == 1) "one" else "ones"} (${bytes(question.bytes)})"
     Sheet(
         { node.store.answerCapQuestion() },
         "Your storage limit is ${storageCapLabel(question.cap)}",
@@ -216,7 +216,7 @@ fun StoragePage(node: Node, go: Go) {
         val biggest = u.byChat.maxOfOrNull { it.third } ?: 0L
         u.byChat.forEachIndexed { i, (chatId, files, size) ->
             if (i > 0) InfoDivider()
-            ChatStorageRow(node, chatId, if (files == 1) "1 file" else "$files files", size, if (biggest > 0) size.toFloat() / biggest else 0f, fill) { openChat = chatId }
+            ChatStorageRow(node, chatId, if (files == 1) "1 file" else "${files.grouped()} files", size, if (biggest > 0) size.toFloat() / biggest else 0f, fill) { openChat = chatId }
         }
     }
 
@@ -236,7 +236,7 @@ fun StoragePage(node: Node, go: Go) {
                 // Lowering it removes files now: say how much first.
                 val size = kept.filter { it.id in going }.sumOf { it.size }
                 ask = StorageAsk(
-                    "Remove ${if (going.size == 1) "1 file" else "${going.size} files"} (${bytes(size)}) from this phone?",
+                    "Remove ${if (going.size == 1) "1 file" else "${going.size.grouped()} files"} (${bytes(size)}) from this phone?",
                     "To keep at most ${storageCapLabel(next)}, the oldest photos, videos and zip files others sent you are removed from this phone. Their messages stay and say Removed to save space.",
                     "Remove",
                 ) {
@@ -320,11 +320,11 @@ fun StoragePage(node: Node, go: Go) {
             for ((days, files, size) in u.olderThan) {
                 SheetItem(
                     "Older than $days days", Ico.Trash, danger = files > 0, enabled = files > 0,
-                    hint = if (files == 0) "None that old" else "${if (files == 1) "1 file" else "$files files"} · frees ${bytes(size)}",
+                    hint = if (files == 0) "None that old" else "${if (files == 1) "1 file" else "${files.grouped()} files"} · frees ${bytes(size)}",
                 ) {
                     pickingAge = false
                     ask = StorageAsk(
-                        "Delete ${if (files == 1) "1 file" else "$files files"} (${bytes(size)}) from this phone?",
+                        "Delete ${if (files == 1) "1 file" else "${files.grouped()} files"} (${bytes(size)}) from this phone?",
                         "Every file sent more than $days days ago is removed from this phone. The messages stay and say the file was removed. The laptops in your chats keep their copies.",
                         "Delete",
                     ) { freed(withContext(Dispatchers.IO) { node.store.removeFiles(node.store.storedOlderThan(days)) }) }
@@ -415,7 +415,7 @@ private fun ChatFilesToFree(node: Node, chatId: String, title: String, onBack: (
     if (chosen.isNotEmpty()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 12.dp)) {
             Spacer(Modifier.weight(1f))
-            FilledAction("Delete ${chosen.size} (${bytes(size)})", danger = true) { asking = true }
+            FilledAction("Delete ${chosen.size.grouped()} (${bytes(size)})", danger = true) { asking = true }
         }
     }
     if (asking) {
@@ -442,7 +442,7 @@ private fun describeFiles(files: List<StoredFile>): String {
     val photos = files.count { it.mimeType.startsWith("image/") }
     val videos = files.count { it.mimeType.startsWith("video/") }
     val others = files.size - photos - videos
-    val words = listOf(photos to "photo", videos to "video", others to "file").filter { it.first > 0 }.map { (n, w) -> if (n == 1) "1 $w" else "$n ${w}s" }
+    val words = listOf(photos to "photo", videos to "video", others to "file").filter { it.first > 0 }.map { (n, w) -> if (n == 1) "1 $w" else "${n.grouped()} ${w}s" }
     return if (words.size > 1) words.dropLast(1).joinToString(", ") + " and " + words.last() else words.firstOrNull() ?: "nothing"
 }
 

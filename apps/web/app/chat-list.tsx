@@ -254,7 +254,7 @@ export function ChatList({
                           <PinIcon size={16} />
                         </span>
                       )}
-                      {chat.unread > 0 && <CountBadge count={chat.unread} label={`${chat.unread} unread`} />}
+                      {chat.unread > 0 && <CountBadge count={chat.unread} label={`${chat.unread.toLocaleString()} unread`} />}
                     </span>
                   )}
                 </div>

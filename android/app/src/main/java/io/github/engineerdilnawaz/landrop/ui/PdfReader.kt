@@ -150,7 +150,7 @@ fun PdfReader(
 
     Column(Modifier.fillMaxSize().background(colors.panel).clickable(enabled = false) {}) {
         AnimatedVisibility(chrome, enter = androidx.compose.animation.expandVertically() + fadeIn(), exit = androidx.compose.animation.shrinkVertically() + fadeOut()) {
-            Header(name, subtitle = pdf?.let { if (it.count == 1) "1 page" else "${it.count} pages" } ?: if (file == null) "Opening…" else "Couldn't open it", back = onDismiss) {
+            Header(name, subtitle = pdf?.let { if (it.count == 1) "1 page" else "${it.count.grouped()} pages" } ?: if (file == null) "Opening…" else "Couldn't open it", back = onDismiss) {
                 if (canShare && file != null) IconButton(onClick = { share(file) }) { Icon(Ico.Share, "Share", Modifier.size(22.dp), tint = colors.muted) }
             }
         }
@@ -177,7 +177,7 @@ fun PdfReader(
                 }
             }
             // With the bar up the pill stays, to tap and jump to a page; while reading it shows only as you scroll.
-            if (pdf != null) PagePill(pill || (chrome && pdf.count > 1), "$page / ${pdf.count}", Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 20.dp)) {
+            if (pdf != null) PagePill(pill || (chrome && pdf.count > 1), "${page.grouped()} / ${pdf.count.grouped()}", Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 20.dp)) {
                 if (pdf.count > 1) jumping = true
             }
         }
@@ -195,7 +195,7 @@ private fun JumpSheet(count: Int, current: Int, onDismiss: () -> Unit, onGo: (In
     val to = typed.toIntOrNull()?.takeIf { it in 1..count }
     val focus = remember { androidx.compose.ui.focus.FocusRequester() }
     LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
-    Sheet(onDismiss, "Go to page", "1 to $count · you're on $current") {
+    Sheet(onDismiss, "Go to page", "1 to ${count.grouped()} · you're on ${current.grouped()}") {
         Column(Modifier.padding(horizontal = 24.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             androidx.compose.foundation.text.BasicTextField(
                 typed, { v -> typed = v.filter(Char::isDigit).take(count.toString().length) },

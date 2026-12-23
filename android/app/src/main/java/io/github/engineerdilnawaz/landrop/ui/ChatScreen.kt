@@ -1006,7 +1006,7 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
                     typed, { typed = it; if (it.trim() != search) { search = ""; match = 0 } },
                     searched = search.isNotBlank(),
                     onSearch = { calm(); match = 0; search = typed.trim() },
-                    status = if (search.isBlank()) null else if (matches.isEmpty()) "No results" else "${match + 1} of ${matches.size}",
+                    status = if (search.isBlank()) null else if (matches.isEmpty()) "No results" else "${(match + 1).grouped()} of ${matches.size.grouped()}",
                     canOlder = match < matches.size - 1, canNewer = match > 0,
                     onOlder = { calm(); match++ }, onNewer = { calm(); match-- },
                     onClose = { calm(); searching = false; search = ""; typed = "" },
@@ -1056,7 +1056,7 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
                     add(Notice(
                         key = "history", icon = Ico.History,
                         title = if (waiting) "Asked $name for your history" else "Getting history from $name",
-                        body = if (waiting) "Nothing comes until they allow it" else "${a.got} of ${a.total} messages so far",
+                        body = if (waiting) "Nothing comes until they allow it" else "${a.got.grouped()} of ${a.total.grouped()} messages so far",
                         progress = a.total?.let { t -> if (t == 0) 1f else a.got.toFloat() / t },
                         // Its ✕ stops waiting, like the pinned one's unpins.
                         onClose = { node.paired.stopWaiting(chatId); toaster.show("Stopped waiting for $name") },
@@ -1270,7 +1270,7 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
                 ) {
                     Icon(Ico.Edit, null, Modifier.size(16.dp), tint = on)
                     Spacer(Modifier.width(6.dp))
-                    Text(if (unseenEdits.size == 1) "1 message edited" else "${unseenEdits.size} messages edited", color = on, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    Text(if (unseenEdits.size == 1) "1 message edited" else "${unseenEdits.size.grouped()} messages edited", color = on, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                     // Closing it counts every edit as looked at, so it's back only when something's edited again.
                     IconButton(onClick = { val all = unseenEdits; scope.launch(Dispatchers.IO) { node.store.markEditsSeen(all) } }, Modifier.size(36.dp)) {
                         Icon(Ico.Close, "Dismiss", Modifier.size(16.dp), tint = on)
@@ -1505,12 +1505,12 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
     fun copyWords(chosen: List<Message>) {
         copyText(context, wordsOf(chosen))
         chosen.forEach { node.paired.copied(it) }
-        toaster.show(if (chosen.size == 1) "Copied" else "Copied ${chosen.size} messages")
+        toaster.show(if (chosen.size == 1) "Copied" else "Copied ${chosen.size.grouped()} messages")
         done()
     }
     if (copying) {
         val chosen = messages.filter { it.id in target && !it.text.isNullOrEmpty() }
-        Sheet({ copying = false; swiped = null }, if (chosen.size == 1) "1 message" else "${chosen.size} messages") {
+        Sheet({ copying = false; swiped = null }, if (chosen.size == 1) "1 message" else "${chosen.size.grouped()} messages") {
             SheetItem("Copy text", Ico.Copy) { copying = false; copyWords(chosen) }
             SheetItem("Save as .txt", Ico.Save, hint = "To Downloads, to attach where pasting this much isn't allowed") {
                 copying = false
@@ -1565,7 +1565,7 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
             saveable = toGallery.size + toDownloads.size,
             onSave = { done(); scope.launch { saveMediaToGallery(context, toaster, toGallery, toDownloads) } },
             fetchable = toFetch.size,
-            onFetch = { done(); toFetch.forEach(node.lounge::want); toaster.show(if (toFetch.size == 1) "Downloading" else "Downloading ${toFetch.size} files") },
+            onFetch = { done(); toFetch.forEach(node.lounge::want); toaster.show(if (toFetch.size == 1) "Downloading" else "Downloading ${toFetch.size.grouped()} files") },
             canEdit = chosen.size == 1 && chosen[0].let { it.senderId == "self" && !it.text.isNullOrEmpty() && it.attachment == null && !it.deleted } && !unpaired && !relayed && !leftGroup,
             onEdit = { done(); calm(); replyTo = null; editing = chosen.firstOrNull(); draft = editing?.text.orEmpty() },
             onStopSharing = chosen.singleOrNull()?.takeIf {
@@ -1592,7 +1592,7 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
         done()
         if (chosen.isEmpty()) return notYet()
         val fetching = chosen.filter { it.attachment?.live == true && it.senderId != "self" }
-        if (fetching.isNotEmpty()) toaster.show(if (fetching.size == 1) "Getting it from ${fetching[0].senderName} first" else "Getting ${fetching.size} files from their senders first")
+        if (fetching.isNotEmpty()) toaster.show(if (fetching.size == 1) "Getting it from ${fetching[0].senderName} first" else "Getting ${fetching.size.grouped()} files from their senders first")
         scope.launch {
             fetching.forEach { node.paired.keepStreamed(it.id).join() }
             val picks = chosen.mapNotNull { m ->
@@ -1606,7 +1606,7 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
             }
             val words = chosen.mapNotNull { it.text?.takeIf(String::isNotBlank) }.joinToString("\n")
             val missed = chosen.count { it.attachment != null } - picks.size
-            if (missed > 0) toaster.show("Couldn't get ${if (missed == 1) "a file" else "$missed files"} from their sender", alert = true)
+            if (missed > 0) toaster.show("Couldn't get ${if (missed == 1) "a file" else "${missed.grouped()} files"} from their sender", alert = true)
             if (picks.isEmpty() && words.isEmpty()) return@launch
             forwarding[toChat] = picks to words
             go.chat(toChat)
@@ -1809,7 +1809,7 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
                 chosen.all { it.senderId == "self" && !it.deleted && now - it.createdAt <= DELETE_FOR_EVERYONE_MS }
             val close = { ask = null; done() }
             Sheet(
-                onDismiss = { ask = null }, title = if (target.size == 1) "Delete message?" else "Delete ${target.size} messages?",
+                onDismiss = { ask = null }, title = if (target.size == 1) "Delete message?" else "Delete ${target.size.grouped()} messages?",
                 subtitle = when {
                     mine -> "It's gone from this phone. This can't be undone."
                     forEveryone -> "For everyone, it disappears from every device in this chat, and can't be undone. For you, only from this phone: it waits 30 days under ⋮ → Deleted for me."
@@ -1877,7 +1877,7 @@ private fun PickingBar(count: Int, pinned: Boolean, onCancel: () -> Unit, onPin:
         verticalAlignment = Alignment.CenterVertically,
     ) {
         IconButton(onClick = onCancel) { Icon(Ico.Close, "Cancel selection", tint = colors.foreground) }
-        Text("$count selected", Modifier.weight(1f).padding(start = 8.dp), fontSize = 17.sp, fontWeight = FontWeight.Medium, color = colors.foreground)
+        Text("${count.grouped()} selected", Modifier.weight(1f).padding(start = 8.dp), fontSize = 17.sp, fontWeight = FontWeight.Medium, color = colors.foreground)
         if (onPin != null) IconButton(onClick = onPin) {
             Icon(Ico.Pin, if (pinned) "Unpin" else "Pin", tint = if (pinned) colors.accent else colors.foreground)
         }
@@ -2375,5 +2375,5 @@ private fun PullVoiceHint(stretch: Float, held: Float, modifier: Modifier) {
 fun streamNewsText(news: List<Pair<String, Boolean>>): String {
     val off = news.count { it.second }
     val on = news.size - off
-    return "${news.size} media stream ${if (off > 0 && on > 0) "off/on" else if (off > 0) "off" else "on"}"
+    return "${news.size.grouped()} media stream ${if (off > 0 && on > 0) "off/on" else if (off > 0) "off" else "on"}"
 }

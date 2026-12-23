@@ -148,7 +148,7 @@ fun FeedbackScreen(go: Go) {
                     PickRow("Which part?", part, "Choose one") { pick("part") }
                     if (kind == "problem") {
                         InfoDivider()
-                        PickRow("What happened?", tags.takeIf { it.isNotEmpty() }?.let { if (it.size == 1) it.first() else "${it.size} picked" }, "Pick all that fit") { pick("happened") }
+                        PickRow("What happened?", tags.takeIf { it.isNotEmpty() }?.let { if (it.size == 1) it.first() else "${it.size.grouped()} picked" }, "Pick all that fit") { pick("happened") }
                         InfoDivider()
                         PickRow("How often?", howOften, "Choose one") { pick("often") }
                     }
@@ -244,7 +244,7 @@ fun FeedbackScreen(go: Go) {
             Box(
                 Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 12.dp).height(50.dp).clip(Pill).background(colors.accentFill).clickable { picking = null },
                 contentAlignment = Alignment.Center,
-            ) { Text(if (tags.isEmpty()) "Done" else "Done · ${tags.size}", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Color.White) }
+            ) { Text(if (tags.isEmpty()) "Done" else "Done · ${tags.size.grouped()}", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Color.White) }
         }
     }
 }

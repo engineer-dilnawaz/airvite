@@ -74,9 +74,9 @@ export function AlbumTiles({ tiles: sent, onOpen }: { tiles: AlbumTileData[]; on
             anchor={tile !== sent[0]}
             overlay={
               last && batch ? (
-                <BatchRing fraction={batch.fraction} label={more > 0 ? `+${more}` : `${Math.floor(batch.fraction * 100)}%`} />
+                <BatchRing fraction={batch.fraction} label={more > 0 ? `+${more.toLocaleString()}` : `${Math.floor(batch.fraction * 100)}%`} />
               ) : last && more > 0 ? (
-                <span className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/50 text-[26px] font-semibold text-white">+{more}</span>
+                <span className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/50 text-[26px] font-semibold text-white">+{more.toLocaleString()}</span>
               ) : undefined
             }
           />

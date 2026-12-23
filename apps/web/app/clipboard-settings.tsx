@@ -87,7 +87,7 @@ export function ClipboardSettingsSheet({ history, bridge, onClose }: { history: 
       </Sheet>
     );
 
-  const sharing = [...RULES.filter((r) => rules[r.id]).map((r) => r.label), ...(rules.words.length ? [`${rules.words.length} ${rules.words.length === 1 ? "phrase" : "phrases"}`] : [])];
+  const sharing = [...RULES.filter((r) => rules[r.id]).map((r) => r.label), ...(rules.words.length ? [`${rules.words.length.toLocaleString()} ${rules.words.length === 1 ? "phrase" : "phrases"}`] : [])];
   return (
     <Sheet labelledBy="clipboard-settings-title" onClose={onClose}>
       <div className="flex items-center px-6 pb-1 pt-2">
@@ -175,7 +175,7 @@ export function ClipboardSettingsSheet({ history, bridge, onClose }: { history: 
                       onClick={() => setPage("words")}
                       className="flex h-8 items-center rounded-lg bg-panel px-2.5 text-[13px] font-medium text-chip-on-ink transition-colors hover:bg-[color-mix(in_srgb,var(--chip-on)_55%,var(--panel))]"
                     >
-                      {rules.words.length > WORDS_SHOWN ? `+${rules.words.length - WORDS_SHOWN} more` : "+ Add"}
+                      {rules.words.length > WORDS_SHOWN ? `+${(rules.words.length - WORDS_SHOWN).toLocaleString()} more` : "+ Add"}
                     </button>
                   </li>
                 )

@@ -22,7 +22,7 @@ export function attachmentSummary(files: File[]): string | undefined {
   if (!files.length) return undefined;
   const kinds = new Set(files.map((f) => (f.type.startsWith("image/") ? "photo" : f.type.startsWith("video/") ? "video" : "file")));
   const kind = kinds.size === 1 ? [...kinds][0] : "file";
-  return `${files.length} ${kind}${files.length === 1 ? "" : "s"} picked`;
+  return `${files.length.toLocaleString()} ${kind}${files.length === 1 ? "" : "s"} picked`;
 }
 
 /** The header and chat list line: "typing…" in a private chat, "Sam is typing…" in a group. */
@@ -32,7 +32,7 @@ export function typingLabel(kind: "private" | "group" | "everyone" | "mine", typ
   const [a, b] = typists.map((t) => t.name);
   if (typists.length === 1) return `${a} is typing…`;
   if (typists.length === 2) return `${a} and ${b} are typing…`;
-  return `${typists.length} people are typing…`;
+  return `${typists.length.toLocaleString()} people are typing…`;
 }
 
 /** Sends quietly: a dropped word about typing doesn't hurt. */

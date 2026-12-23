@@ -134,7 +134,7 @@ export function PickedTray({
             <Frame round={14} className="size-full">
               <Face file={files[shown.length]!} />
               <span className="absolute inset-0 flex flex-col items-center justify-center bg-black/70 text-white">
-                <span className="m3 text-[18px] font-semibold">+{files.length - shown.length}</span>
+                <span className="m3 text-[18px] font-semibold">+{(files.length - shown.length).toLocaleString()}</span>
                 <span className="m3 text-[11px] font-medium text-white/85">View all</span>
               </span>
             </Frame>
@@ -346,7 +346,7 @@ function PickedGrid({
       <header key={`head-${selecting}`} className={`${fade} flex h-16 shrink-0 items-center bg-panel pt-[env(safe-area-inset-top)] box-content ${selecting ? "pl-4 pr-2" : "pl-1 pr-2"}`}>
         {selecting ? (
           <>
-            <h2 className="m3 min-w-0 flex-1 truncate text-[22px] font-bold">{chosen.size ? `${chosen.size} selected` : "Select items"}</h2>
+            <h2 className="m3 min-w-0 flex-1 truncate text-[22px] font-bold">{chosen.size ? `${chosen.size.toLocaleString()} selected` : "Select items"}</h2>
             <button
               onClick={() => setPicked(chosen.size === files.length ? new Set() : new Set(files.map((_, i) => i)))}
               className="pill flex items-center px-2.5 py-1.5 transition-colors hover:bg-hover"
@@ -456,7 +456,7 @@ function PickedGrid({
         {selecting ? (
           <GridButton
             icon={<TrashIcon size={20} />}
-            label={chosen.size ? `Remove ${chosen.size}` : "Remove"}
+            label={chosen.size ? `Remove ${chosen.size.toLocaleString()}` : "Remove"}
             danger
             disabled={!chosen.size}
             onClick={() => {

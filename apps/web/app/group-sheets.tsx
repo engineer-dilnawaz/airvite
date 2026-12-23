@@ -81,7 +81,7 @@ export function GroupMembersSheet({
             <p className="mt-0.5 text-[14px] text-muted">
               {mode === "create"
                 ? picked.length
-                  ? `${picked.length} of ${contacts.length} picked`
+                  ? `${picked.length.toLocaleString()} of ${contacts.length.toLocaleString()} picked`
                   : "Pick who's in it. Only they see what's shared."
                 : "They'll see messages from now on, not what was shared before."}
             </p>
@@ -176,7 +176,7 @@ export function GroupMembersSheet({
               </button>
             ) : (
               <button type="button" disabled={picked.length === 0 || busy} onClick={() => void submit()} className={FILLED_BUTTON}>
-                {`Add${picked.length ? ` ${picked.length}` : ""}`}
+                {`Add${picked.length ? ` ${picked.length.toLocaleString()}` : ""}`}
               </button>
             )}
           </div>
@@ -213,7 +213,7 @@ export function GroupMembersSheet({
                 className={FIELD}
               />
               <p className="mt-1.5 truncate px-1 text-[13px] text-muted">
-                You and {pickedContacts.length === 1 ? pickedContacts[0].name : `${pickedContacts.length} devices`}
+                You and {pickedContacts.length === 1 ? pickedContacts[0].name : `${pickedContacts.length.toLocaleString()} devices`}
               </p>
             </div>
           </div>
@@ -381,7 +381,7 @@ export function GroupInfoScreen({
                 {group.name}
               </h2>
             )}
-            <p className="mt-0.5 text-[14px] text-muted">{left ? "You left this group" : `Group · ${count} devices`}</p>
+            <p className="mt-0.5 text-[14px] text-muted">{left ? "You left this group" : `Group · ${count.toLocaleString()} devices`}</p>
           </div>
           {/* One that left can still look, but changes nothing. */}
           {!left && (
@@ -402,7 +402,7 @@ export function GroupInfoScreen({
           </button>
 
           <div className="pt-4">
-            <GroupLabel>{count} members</GroupLabel>
+            <GroupLabel>{count.toLocaleString()} members</GroupLabel>
           </div>
           <ul aria-label="Members">
             {selfId && <MemberRow name={nameOf(selfId)} seed={selfId} status="You" />}

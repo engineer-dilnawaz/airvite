@@ -298,7 +298,7 @@ export function ChatFiles({
 function InfoFace({ chat, size }: { chat: ChatInfoChat; size: "xl" | "header" }) {
   if (size === "header") return <ChatAvatar chat={{ ...chat, offline: false }} size="header" />;
   return (
-    // The dot sits on the square's corner, off the circle, as the phones' OnlineAvatar.
+    // The dot sits on the circle's edge, where the square's corner meets it, as the phones' OnlineAvatar.
     <span className="relative shrink-0">
       {chat.kind === "everyone" ? (
         <span aria-hidden className="flex size-28 items-center justify-center pill bg-chip-on text-chip-on-ink">
@@ -309,9 +309,9 @@ function InfoFace({ chat, size }: { chat: ChatInfoChat; size: "xl" | "header" })
       ) : (
         <Avatar name={chat.title} seed={chat.id} size="xl" />
       )}
-      {chat.kind === "private" && (chat.online || chat.connecting) && (
-        <span aria-label={chat.online ? "online" : "connecting"} className="absolute bottom-0 right-0 flex size-4 items-center justify-center rounded-full bg-panel">
-          <span className={`size-2.5 rounded-full ${chat.online ? "bg-online" : "bg-connecting"}`} />
+      {chat.kind === "private" && (
+        <span aria-label={chat.online ? "online" : chat.connecting ? "connecting" : "offline"} className="absolute bottom-[7.4px] right-[7.4px] flex size-[18px] items-center justify-center rounded-full bg-panel">
+          <span className={`size-3 rounded-full ${chat.online ? "bg-online" : chat.connecting ? "bg-connecting" : "bg-muted"}`} />
         </span>
       )}
     </span>
