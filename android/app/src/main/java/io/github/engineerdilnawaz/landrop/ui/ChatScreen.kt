@@ -72,6 +72,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
@@ -1971,12 +1972,14 @@ private const val TYPING_EVERY_MS = 3_000L
 @Composable
 internal fun TypingBubble(draft: String?, start: androidx.compose.ui.unit.Dp = 50.dp) {
     if (!draft.isNullOrBlank()) {
-        Text(
-            draft,
+        // Two lines at most, the newest: what's being typed now stays in sight, and earlier lines go up out of it.
+        val twoLines = with(androidx.compose.ui.platform.LocalDensity.current) { (chatText.lineHeight * 2).toDp() }
+        Box(
             Modifier.padding(start = start, end = 48.dp, bottom = 6.dp).clip(Squircle(6.dp, 20.dp, 20.dp, 20.dp)).background(colors.bubbleIn)
-                .animateContentSize().padding(horizontal = 12.dp, vertical = 8.dp),
-            style = chatText, color = colors.muted,
-        )
+                .animateContentSize().padding(horizontal = 12.dp, vertical = 8.dp).heightIn(max = twoLines).clipToBounds(),
+        ) {
+            Text(draft, Modifier.wrapContentHeight(Alignment.Bottom, unbounded = true), style = chatText, color = colors.muted)
+        }
         return
     }
     val t = rememberInfiniteTransition(label = "typing")
