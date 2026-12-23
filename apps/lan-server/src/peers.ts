@@ -112,6 +112,8 @@ export interface PeerDirectoryOptions {
 }
 
 /** probeHealth's answer for an AirVite of the other kind: a test build (AirVite Test, the dev app) to a real one, or back. */
+/** How often a device heard from but not yet checked this run is tried again. */
+const RECHECK_MS = 30_000;
 export const OTHER_BUILD = "a test build and a real one don't connect";
 
 /**
@@ -167,6 +169,8 @@ export class PeerDirectory {
   private readonly probe: (url: string, id: string) => Promise<true | string>;
   /** Those that answered as a build of the other kind (test or real): never here, whatever finds them. */
   private readonly otherBuild = new Set<string>();
+  /** Those checked at an address this run (what they can do, as they say now), or when one was last tried. */
+  private readonly checked = new Map<string, number | true>();
 
   constructor(private readonly options: PeerDirectoryOptions) {
     this.graceMs = options.graceMs ?? PEER_GRACE_MS;
@@ -246,6 +250,12 @@ export class PeerDirectory {
     if (url.hostname === address) {
       const peer = this.peers.get(id)!;
       this.set(heard(peer, this.now()));
+      // Heard from, but not checked this run: what it can do (play streams, say) is asked, not taken from before.
+      const tried = this.checked.get(id);
+      if (tried !== true && (tried === undefined || this.now() - tried >= RECHECK_MS)) {
+        this.checked.set(id, this.now());
+        void this.verify(id, best);
+      }
       return;
     }
     url.hostname = address;
@@ -360,7 +370,10 @@ export class PeerDirectory {
     const answer = await this.probe(url, id);
     const peer = this.peers.get(id);
     if (this.closed || !peer) return;
-    if (answer === true) this.set(reached(peer, url, this.now(), this.options.network));
+    if (answer === true) {
+      this.checked.set(id, true);
+      this.set(reached(peer, url, this.now(), this.options.network));
+    }
     else this.failed(id, answer);
   }
 

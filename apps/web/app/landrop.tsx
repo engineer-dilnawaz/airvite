@@ -1420,6 +1420,11 @@ function LanDropPage() {
     const devices = others.map((id) => state.devices[id]).filter((d) => d?.paired && !d.unpaired);
     return devices.length > 0 && devices.every((d) => d!.streams);
   };
+  /** A chat with a phone that has the app, through this laptop: what's sent there is always copied. */
+  const relayed = (chatId: string) => {
+    const members = chatMembers(chatId);
+    return Array.isArray(members) && members.some((id) => state.devices[id]?.relayedBy);
+  };
   /** Too big to upload: it can only stream. */
   const mustStream = (file: File) => file.size > MAX_ATTACHMENT_BYTES;
   /** Whether a file streams from this device rather than being uploaded, when sent to `chatId`. */
@@ -1434,11 +1439,10 @@ function LanDropPage() {
     const show = showSendWay();
     // To phones that play streams: one way for everything picked.
     if (isPairedChat(chatId) && pairedCanStream(chatId)) return (show ? trayWay : undefined) ?? sendStream();
+    // A paired laptop keeps its own copy of every file, as does a phone with the LANDrop app: they're always uploaded, never streamed.
+    if (isPairedChat(chatId) || relayed(chatId)) return false;
     const chosen = show ? streamChoice.get(file) : undefined;
     if (chosen !== undefined) return chosen;
-    // A paired laptop keeps its own copy of every file, as does a phone with the LANDrop app: they're always uploaded, never streamed.
-    const members = chatMembers(chatId);
-    if (isPairedChat(chatId) || (Array.isArray(members) && members.some((id) => state.devices[id]?.relayedBy))) return false;
     // Streamed, every file plays from here: it opens at once and leaves when this device does.
     return sendStream();
   };
@@ -2956,7 +2960,13 @@ function LanDropPage() {
                 removeFile: (index) => setTray(activeChat.id, (current) => current.filter((_, i) => i !== index)),
                 streams: (file) => streams(file, activeChat.id),
                 mustStream,
-                canStream: activeChat.id !== GROUP_CHAT_ID && activeChat.id !== MINE_CHAT_ID && showSendWay(),
+                // As on the phones: offered only where Stream would stream. A paired device that can't play streams,
+                // or a phone through this laptop, always gets a copy, so a Stream picked there would only copy.
+                canStream:
+                  activeChat.id !== GROUP_CHAT_ID &&
+                  activeChat.id !== MINE_CHAT_ID &&
+                  showSendWay() &&
+                  (isPairedChat(activeChat.id) ? pairedCanStream(activeChat.id) : !relayed(activeChat.id)),
                 setStreams: (file, on) => setStreamChoice((all) => new Map(all).set(file, on)),
                 // To phones that play streams: one Copy or Stream for everything picked, starting on Send files as.
                 way:

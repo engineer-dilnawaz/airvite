@@ -134,6 +134,39 @@ describe("the peer directory", () => {
   };
   const STRANGER = "s".repeat(32);
 
+  // What a phone can do (play streams, say) is learnt by checking it. After a restart, one that only writes in, from
+  // where it was reached before, is checked once that run rather than trusted from before, and not on every message.
+  it("checks a device known from before once a run when it writes in, not on every message", async () => {
+    vi.useFakeTimers();
+    const store = await contacts();
+    const john = "j".repeat(32);
+    const before = new PeerDirectory({ contacts: store, network: "home", onChange: () => {}, probe: async () => true });
+    before.sighted(john, HOME, "bonjour", { name: "John", v: PROTOCOL_VERSION });
+    await vi.advanceTimersByTimeAsync(0);
+    before.close();
+    const probes: string[] = [];
+    const directory = new PeerDirectory({
+      contacts: store,
+      network: "home",
+      onChange: () => {},
+      probe: async (url) => {
+        probes.push(url);
+        return true;
+      },
+    });
+    for (let i = 0; i < 3; i++) directory.heardFrom(john, "192.168.1.20");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(probes).toEqual([HOME]);
+    // Later in the run (past the wait for a failed one), writing in asks nothing more: it was checked.
+    await vi.advanceTimersByTimeAsync(60_000);
+    const asked = probes.length;
+    directory.heardFrom(john, "192.168.1.20");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(probes).toHaveLength(asked);
+    expect(directory.here(john)).toBe(true);
+    directory.close();
+  });
+
   // The whole point of the grace period, end to end: a goodbye, then nothing until it has passed; then one check.
   it("checks a peer that went quiet only once the grace period has passed, and keeps its route when it's away", async () => {
     vi.useFakeTimers();
