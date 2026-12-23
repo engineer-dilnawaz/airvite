@@ -1,5 +1,7 @@
 package io.github.engineerdilnawaz.landrop.ui
 
+import androidx.compose.foundation.MarqueeSpacing
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.ui.layout.layout
 import androidx.compose.foundation.layout.plus
 import androidx.compose.foundation.layout.windowInsetsPadding
@@ -227,7 +229,9 @@ fun MediaViewer(
                         // One with no time (a photo inside a zip): where it is instead.
                         (if (items.size > 1) "${pager.currentPage + 1} of ${items.size} · " else "") +
                             (current?.let { c -> if (c.at <= 0) c.name else chatDay(c.at) + ", " + java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT).format(java.util.Date(c.at)) + if (c.uri?.startsWith("http") == true) " · streamed" else if (sharing(c) == true) " · stopped" else "" }.orEmpty()),
-                        fontSize = 13.sp, color = Color.White.copy(alpha = 0.7f), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        // Too long to fit: it scrolls, so all of it can be read, as the chat's status does.
+                        Modifier.basicMarquee(iterations = Int.MAX_VALUE, initialDelayMillis = 1500, spacing = MarqueeSpacing(32.dp), velocity = 28.dp),
+                        fontSize = 13.sp, color = Color.White.copy(alpha = 0.7f), maxLines = 1,
                     )
                 }
                 // Your own streamed one: Stop sharing, or Share again, for just this one.

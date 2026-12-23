@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { VideoPlayer } from "./video-player";
 import { StreamInfo } from "./stream-info";
-import { BackIcon, CloseIcon, CopyIcon, PlayIcon, SaveIcon, TickIcon, TrashIcon, useEscape } from "./ui";
+import { BackIcon, CloseIcon, CopyIcon, Marquee, PlayIcon, SaveIcon, TickIcon, TrashIcon, useEscape } from "./ui";
 import { canCopyPictures, copyPicture } from "./copy-picture";
 import { Img, isHeic } from "./heic";
 
@@ -238,10 +238,8 @@ export function MediaViewer({
         </button>
         <div className="min-w-0 flex-1 pl-1">
           <p className="truncate text-[16px]">{current.title}</p>
-          <p className="truncate text-[13px] text-[#8696a0]">
-            {items.length > 1 && `${index + 1} of ${items.length} · `}
-            {current.when ?? a.name}
-          </p>
+          {/* Too long to fit: it scrolls, so all of it can be read, as on the phones. */}
+          <Marquee className="text-[13px] text-[#8696a0]">{`${items.length > 1 ? `${index + 1} of ${items.length} · ` : ""}${current.when ?? a.name}`}</Marquee>
         </div>
         {current.live && <StreamInfo key={current.id} name={a.name} own={current.live.own} senderName={current.live.senderName} look="header" />}
         {/* Your own streamed one: Stop sharing, or Share again, for just this one. */}
