@@ -1589,6 +1589,11 @@ export const routes = {
   /** POST PeerEvent, signed by a paired device → 204: news from it about the chat with it. */
   peerEvents: `${API_PREFIX}/peer/events`,
   /**
+   * GET, signed: held open by a paired phone while its app runs, a line now and then keeping it alive. When it closes,
+   * the phone is checked at once, so one closed or crashed shows as away in moments, not after a quiet spell.
+   */
+  peerLink: `${API_PREFIX}/peer/link`,
+  /**
    * POST {sealed: WhereAsk}, signed by a paired device → {sealed: WhereAnswer}: where the devices it asks about are
    * reached now, of those both are paired with. Sealed for the two of them, the answer under the request's nonce.
    */

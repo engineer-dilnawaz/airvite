@@ -184,6 +184,38 @@ class Paired(
      * up to IDLE_RETRY_MS, so an idle phone isn't woken every 15 seconds; a device coming back is sent to at once
      * anyway (reachable).
      */
+    /** Paired devices this phone holds a link open to now, and those that don't take one (phones, older laptops). */
+    private val linked = mutableSetOf<String>()
+    private val noLinks = mutableSetOf<String>()
+
+    /**
+     * Holds a request open to a paired device while it's here (Routes.PEER_LINK): when this app ends, closed or crashed,
+     * the connection closes with it and the device checks this phone at once, rather than calling it away only after a
+     * quiet spell. Reopened after a moment if it closes while both are still here.
+     */
+    fun holdLink(id: String) {
+        if (id in noLinks || !linked.add(id)) return
+        scope.launch {
+            try {
+                while (isHere(id)) {
+                    val device = store.byId(id)?.takeIf { !it.unpaired } ?: break
+                    val url = urlOf(id) ?: break
+                    val headers = signed(device, "GET", Routes.PEER_LINK, "")
+                    // Read on its own thread: it blocks for as long as the link is open.
+                    val failed = runCatching {
+                        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                            Net.getStream(url, Routes.PEER_LINK, headers) { it.copyTo(java.io.OutputStream.nullOutputStream()) }
+                        }
+                    }.exceptionOrNull()
+                    if ((failed as? PeerError)?.status == 404) { noLinks += id; break }
+                    kotlinx.coroutines.delay(LINK_AGAIN_MS)
+                }
+            } finally {
+                linked -= id
+            }
+        }
+    }
+
     fun retry() = scope.launch {
         var wait = RETRY_MS
         while (isActive) {
@@ -1537,6 +1569,8 @@ class Paired(
         const val MAX_LIVE_DRAFT = 300
         /** A history goes in parts of at most this many messages and about this many bytes, as on the laptops. */
         private const val HISTORY_BATCH = 200
+        /** A link that closed while both are here is opened again after this long. */
+        private const val LINK_AGAIN_MS = 3_000L
         private const val HISTORY_BATCH_BYTES = 512 * 1024
         private val UUID_PATTERN = Regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
         /** The pick a message from another device says it was sent in; a malformed one is dropped, not the message. */

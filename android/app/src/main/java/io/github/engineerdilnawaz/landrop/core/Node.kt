@@ -301,6 +301,8 @@ class Node(private val context: Context, private val notify: Notifier) {
             // Those known from before are tried where they were, without waiting for anyone to announce them.
             peers.reconnect()
             scope.launch(Dispatchers.IO) { broadcast.start(); askWhoIsHere() }
+            // A link held open to each paired device here, so it hears at once when this app ends (Paired.holdLink).
+            launch { peers.here.collect { here -> for (id in here.keys) if (store.byId(id)?.unpaired == false) paired.holdLink(id) } }
             pairing.watch()
             bluetooth.start()
             paired.retry()

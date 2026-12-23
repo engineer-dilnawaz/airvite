@@ -241,6 +241,17 @@ export class PeerDirectory {
     if (this.peers.has(id)) this.checkAt(id, this.now() + this.graceMs);
   }
 
+  /**
+   * Its held-open link closed: its app ended, or the Wi-Fi between went. Checked now, as if it had been quiet the whole
+   * grace period: away if it doesn't answer, here as before if it does (the link was only replaced or blipped).
+   */
+  async linkLost(id: string): Promise<void> {
+    const peer = this.peers.get(id);
+    if (!peer || peer.state !== "here") return;
+    this.set({ ...peer, lastSeenAt: Math.min(peer.lastSeenAt ?? 0, this.now() - this.graceMs) });
+    await this.check(id);
+  }
+
   /** It sent a request from `address`: it's here, and may be reached there on the port it was last reached at. */
   heardFrom(id: string, address: string): void {
     if (this.otherBuild.has(id)) return;

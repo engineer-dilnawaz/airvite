@@ -41,6 +41,8 @@ const HISTORY_BATCH_BYTES = 512 * 1024;
 /** Each paired device is asked where the others are at most this often; asks in between wait for the next turn. */
 export const WHERE_EVERY_MS = 15_000;
 const WHERE_TIMEOUT_MS = 5_000;
+/** A held-open link gets a line this often, well within the phone's 30-second wait for anything. */
+const LINK_BEAT_MS = 10_000;
 /** How many pieces of a streamed file are asked for at once, as the phones do: 2 MB. */
 const STREAM_BATCH = 32;
 /** How long a streamed file's sender may take to start answering for a run of its pieces. */
@@ -75,6 +77,8 @@ export interface PairedContext {
   onUnreachable(id: string, reason: string): void;
   /** A signed request came from it, from `address`: it's there now, perhaps at a new address. */
   onHeardFrom(id: string, address: string): void;
+  /** Its held-open link (routes.peerLink) closed: check whether it's still here now, not after the quiet spell. */
+  onLinkLost?(id: string): void;
   /** A paired device's pairing ended, from either side: its entry in the window changes. */
   /** [byThem]: the other device unpaired, rather than this laptop's user. */
   onUnpaired(id: string, byThem: boolean): void;
@@ -655,6 +659,24 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
 
   // A paired device asks where some of the devices it can't reach are. Only those both are paired with are answered,
   // so it learns nothing about anyone else, and only where this laptop reaches them now.
+  // A paired phone's link, held open while its app runs: when it closes, the phone is checked at once. Only the latest
+  // of a device's links counts, so one replaced by a new one changes nothing.
+  const links = new Map<string, object>();
+  app.get(routes.peerLink, async (request, reply) => {
+    const device = fromPaired(request, reply);
+    const link = {};
+    links.set(device.id, link);
+    reply.hijack();
+    reply.raw.writeHead(200, { "content-type": "text/plain", "cache-control": "no-store" });
+    const beat = setInterval(() => reply.raw.write("\n"), LINK_BEAT_MS);
+    request.raw.socket.once("close", () => {
+      clearInterval(beat);
+      if (links.get(device.id) !== link) return;
+      links.delete(device.id);
+      ctx.onLinkLost?.(device.id);
+    });
+  });
+
   app.post(routes.peerWhere, async (request, reply) => {
     const device = fromPaired(request, reply);
     let ids: string[];

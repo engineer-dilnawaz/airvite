@@ -30,6 +30,8 @@ object Routes {
     const val PAIR_PASSKEY_REVEAL = "$API/pair/passkey-reveal"
     const val PAIR_CANCEL = "$API/pair/cancel"
     const val PEER_EVENTS = "$API/peer/events"
+    /** Held open to a paired laptop while this app runs: when it closes, the laptop checks this phone at once (routes.peerLink). */
+    const val PEER_LINK = "$API/peer/link"
     const val PEER_AVATAR = "$API/peer/avatar"
     /** Gossip: where the paired devices asked about are reached now. Signed, and sealed both ways. */
     const val PEER_WHERE = "$API/peer/where"

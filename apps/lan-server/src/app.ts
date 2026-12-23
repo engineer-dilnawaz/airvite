@@ -682,6 +682,7 @@ export async function buildApp({
       onHint: (id, url) => void peers?.offered(id, url, "gossip"),
       onReached: (id, url) => peers?.worked(id, url, "remembered"),
       onHeardFrom: (id, address) => peers?.heardFrom(id, address),
+      onLinkLost: (id) => void peers?.linkLost(id),
       onUnreachable: (id, reason) => {
         peers?.failed(id, reason);
         askWhoIsHere();
