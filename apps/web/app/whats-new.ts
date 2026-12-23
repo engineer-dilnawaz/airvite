@@ -51,6 +51,16 @@ export const RELEASES: { version: string; required?: boolean; features: Feature[
         tryIt: "Pick a hundred photos and PDFs together and send them.",
       },
       {
+        title: "Know when streams stop",
+        description: "When someone stops sharing streams or shares them again, an amber pill in the chat says \"3 media stream off\" and takes you to them; outside the chat, one notification says the same.",
+        tryIt: "Stop sharing a streamed photo from the other device, then look at your chat.",
+      },
+      {
+        title: "Files open the way you choose",
+        description: "A file AirVite can't show asks first: open it with another app or save it, instead of downloading by itself. Links in Markdown files work, folder paths jump back in a tap, and Share in the PDF viewer shares the PDF.",
+        tryIt: "Open a zip, go into a folder, then tap a part of the path under its name.",
+      },
+      {
         title: "See what's being picked",
         description: "With Live typing on for both of you, the chat's header says what the other person is about to send, like \"3 photos picked\" or \"20 files picked\", instead of just typing.",
         tryIt: "Turn on Settings → Chats → Live typing on both devices, then pick a few photos in your chat.",
