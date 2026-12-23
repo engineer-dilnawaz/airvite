@@ -1123,7 +1123,7 @@ internal fun AlbumTile(item: MediaItem, picked: Set<String>?, modifier: Modifier
         if (item.video != null) Box(Modifier.align(Alignment.Center).size(40.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.45f)), contentAlignment = Alignment.Center) {
             PlayMark(playing = false, Color.White, 16.dp)
         }
-        if (item.gif) Badge("GIF", Modifier.align(Alignment.TopStart).padding(6.dp))
+        if (item.gif && !item.name.endsWith(".webp", true)) Badge("GIF", Modifier.align(Alignment.TopStart).padding(6.dp))
         // Streamed: kept on its sender's phone, played and opened from there. On solid accent, clear over any picture.
         else if (item.streamed) Box(
             Modifier.align(Alignment.TopStart).padding(6.dp).size(24.dp).clip(CircleShape).background(colors.accentFill),
@@ -1137,7 +1137,7 @@ internal fun AlbumTile(item: MediaItem, picked: Set<String>?, modifier: Modifier
 internal fun mediaOf(messages: List<io.github.engineerdilnawaz.landrop.core.Message>, attachments: Map<String, Attach>): List<MediaItem> = messages.flatMap { m ->
     val from = whoSent(m.senderId, m.senderName)
     when (val a = attachments[m.id]) {
-        is Attach.Photo -> listOf(MediaItem(m.id, a.seed, a.ratio, null, a.gif, from, m.createdAt, mediaName(m.createdAt, 0, if (a.gif) "gif" else "jpg"), a.uri))
+        is Attach.Photo -> listOf(MediaItem(m.id, a.seed, a.ratio, null, a.moves && !a.stopped, from, m.createdAt, mediaName(m.createdAt, 0, if (a.gif) "gif" else if (a.moves) "webp" else "jpg"), a.uri))
         is Attach.Video -> listOf(MediaItem(m.id, a.seed, a.ratio, a.seconds, false, from, m.createdAt, mediaName(m.createdAt, 0, "mp4"), a.uri, size = m.attachment?.size ?: 0))
         is Attach.Album -> albumItems(m, a, from).filterNot { it.stopped }
         // Streamed to this phone, or a Lounge one not here yet: shown from its sender's preview, opened from them
@@ -1145,7 +1145,7 @@ internal fun mediaOf(messages: List<io.github.engineerdilnawaz.landrop.core.Mess
         is Attach.File -> if ((a.streamed || a.held) && (a.thumb != null || a.stream != null) && (a.video || isPhotoName(a.name))) listOf(
             MediaItem(
                 m.id, m.id.hashCode(), m.attachment?.ratio ?: if (a.video) 16f / 10f else 4f / 3f, if (a.video) m.attachment?.seconds ?: 0 else null,
-                a.name.endsWith(".gif", true), from, m.createdAt, a.name, a.stream, a.thumb, sharp = a.preview, size = m.attachment?.size ?: 0,
+                a.name.endsWith(".gif", true) || a.name.endsWith(".webp", true), from, m.createdAt, a.name, a.stream, a.thumb, sharp = a.preview, size = m.attachment?.size ?: 0,
             ),
         ) else emptyList()
         else -> emptyList()

@@ -86,7 +86,9 @@ sealed interface Attach {
     /** `seed` picks the placeholder picture; `ratio` is width over height. */
     /** `streamed`: this phone's own, played from here by the others rather than copied to them. */
     /** `stopped`: your own streamed one you stopped sharing. */
-    data class Photo(val seed: Int, val ratio: Float = 4f / 3f, val gif: Boolean = false, val uri: String? = null, val streamed: Boolean = false, val stopped: Boolean = false) : Attach
+    data class Photo(val seed: Int, val ratio: Float = 4f / 3f, val gif: Boolean = false, val uri: String? = null, val streamed: Boolean = false, val stopped: Boolean = false,
+                     /** A GIF, or a WebP that may be an animated sticker: it plays where it's shown, unless stopped. */
+                     val moves: Boolean = gif) : Attach
     data class Video(val seed: Int, val seconds: Int, val uri: String? = null, val ratio: Float = 16f / 10f, val streamed: Boolean = false, val stopped: Boolean = false) : Attach
     data class Voice(val seconds: Int) : Attach
     /** A song or recording sent as a file: it plays in the chat, with its name. `asset` is a real sound to play (debug samples). */
@@ -196,7 +198,7 @@ fun AttachView(id: String, a: Attach, mine: Boolean, ink: Color, name: String, o
     // `whole`: a tall photo or video at its own shape, not cut to the chat's.
     val tallest = if (whole) 0f else 0.8f
     when (a) {
-        is Attach.Photo -> Picture(a.seed, a.ratio, Modifier.bubbleTap(onClick = onOpen), tallest = tallest, uri = a.uri, gif = a.gif) {
+        is Attach.Photo -> Picture(a.seed, a.ratio, Modifier.bubbleTap(onClick = onOpen), tallest = tallest, uri = a.uri, gif = a.moves && !a.stopped) {
             if (a.gif) Badge("GIF", Modifier.align(Alignment.TopStart).padding(8.dp))
         }
         is Attach.Video -> Picture(a.seed, a.ratio, Modifier.bubbleTap(onClick = onOpen), tallest = tallest, uri = a.uri) {
@@ -926,7 +928,9 @@ internal fun rememberAnimated(uri: String): android.graphics.drawable.AnimatedIm
     return androidx.compose.runtime.produceState<android.graphics.drawable.AnimatedImageDrawable?>(null, uri) {
         value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
             runCatching {
-                val source = android.graphics.ImageDecoder.createSource(context.contentResolver, android.net.Uri.parse(uri))
+                // Streamed from its sender: read whole through this phone's stream proxy, as its still is.
+                val source = if (uri.startsWith("http")) android.graphics.ImageDecoder.createSource(java.nio.ByteBuffer.wrap(openFile(context, uri)!!.use { it.readBytes() }))
+                    else android.graphics.ImageDecoder.createSource(context.contentResolver, android.net.Uri.parse(uri))
                 android.graphics.ImageDecoder.decodeDrawable(source) { d, info, _ ->
                     // Big GIFs are decoded smaller: a bubble never needs more than this.
                     val w = info.size.width; val h = info.size.height

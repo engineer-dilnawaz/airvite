@@ -4,7 +4,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { isAvailable, previewKind, type Message } from "@landrop/protocol";
 import type { TileKind } from "./albums";
-import { LONG_PRESS_MS, extension, streamBlur } from "./bubble";
+import { LONG_PRESS_MS, extension, movingName, streamBlur } from "./bubble";
 import { AlbumAudioTile, NowPlayingStrip } from "./audio-card";
 import { extColour } from "./chat-files";
 import { stopNow, useNowPlaying, useNowPlayingId } from "./voice";
@@ -146,6 +146,8 @@ function Tile({
   const fromSender = readFromSender(tile.message);
   // A stream stopped by its sender: its picture stays in its place, softly blurred, as on the phones.
   const stoppedStream = !!a.streamed && !!a.stopped;
+  // A GIF or sticker stopped by its sender stays still under the blur, its preview, rather than playing on.
+  const frozen = stoppedStream && !tile.own && movingName(a);
   const showable = isAvailable(a) || tile.local || fromSender || stoppedStream;
   const [near, seen] = useSeen(fromSender);
   // Which picture has arrived or failed; a new address (the host's, after your own file's) starts over.
@@ -174,12 +176,12 @@ function Tile({
           className={`relative block h-full w-full ${stoppedStream && !tile.own ? "cursor-default" : "cursor-zoom-in"} ${streamBlur(stoppedStream)}`}
         >
           {/* Its sender's small preview, until the sharp one is read from them, or if it can't be. */}
-          {(fromSender || stoppedStream) && a.thumb && !loaded && (
+          {(fromSender || stoppedStream) && a.thumb && (!loaded || frozen) && (
             // eslint-disable-next-line @next/next/no-img-element -- a data URL that came with the message
             <img src={a.thumb} alt="" draggable={false} className="absolute inset-0 size-full object-cover" />
           )}
           {/* Stopped before it was read here: nothing more can be read, so only its sender's small preview. */}
-          {!seen || (stoppedStream && !tile.own && !loaded && tile.kind === "image") ? null : tile.kind === "image" ? (
+          {!seen || frozen || (stoppedStream && !tile.own && !loaded && tile.kind === "image") ? null : tile.kind === "image" ? (
             <Img heic={isHeic(a.mimeType, a.name)} src={tile.src} alt="" loading="lazy" draggable={false} onLoad={onLoad} onError={onError} className={fit} />
           ) : (
             <>

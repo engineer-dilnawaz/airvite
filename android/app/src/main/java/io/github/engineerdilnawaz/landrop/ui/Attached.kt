@@ -72,7 +72,7 @@ fun attachOf(
     val mime = a.mimeType.lowercase()
     val seed = m.id.hashCode()
     return when {
-        uri != null && state != FileState.Failed && mime.startsWith("image/") -> Attach.Photo(seed, a.ratio ?: (4f / 3f), mime == "image/gif", uri, streamed = a.live && !kept, stopped = (a.live || ownLounge) && a.ended)
+        uri != null && state != FileState.Failed && mime.startsWith("image/") -> Attach.Photo(seed, a.ratio ?: (4f / 3f), mime == "image/gif", uri, streamed = a.live && !kept, stopped = (a.live || ownLounge) && a.ended, moves = mime == "image/gif" || mime == "image/webp")
         uri != null && state != FileState.Failed && mime.startsWith("video/") -> Attach.Video(seed, a.seconds ?: 0, uri, a.ratio ?: (16f / 10f), streamed = a.live && !kept, stopped = (a.live || ownLounge) && a.ended)
         a.ready && mime.startsWith("audio/") -> Attach.Audio(a.name, a.seconds ?: 0, a.size, uri)
         // A photo or video on its way shows its sender's small preview, with a ring, until it's here.

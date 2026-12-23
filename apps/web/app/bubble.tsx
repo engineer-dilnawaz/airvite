@@ -418,8 +418,9 @@ export function Bubble({
           <div ref={near} className={`relative ${streamBlur(stoppedStream)}`}>
             <Img
               heic={isHeic(a.mimeType, a.name)}
-              // Stopped before it was read here: its sender's small preview, as nothing more can be read.
-              src={seen && !(stoppedStream && !own && !pictureLoaded) ? mediaUrl : undefined}
+              // Stopped before it was read here: its sender's small preview, as nothing more can be read. A GIF or sticker
+              // stopped is still too, its preview under the blur, not playing on.
+              src={seen && !(stoppedStream && !own && (!pictureLoaded || movingName(a))) ? mediaUrl : undefined}
               alt={a.name}
               loading="lazy"
               draggable={false}
@@ -1075,6 +1076,9 @@ export function DocPage({ name, onOwnBubble = false, className = "h-[50px] w-10"
  * A stopped stream's picture, as on the phones: softly blurred, still in its place, kept inside its corners; the blur
  * eases in and out as it's stopped and shared again, rather than snapping.
  */
+/** A GIF, or a WebP that may be an animated sticker: one that would play on in its picture. */
+export const movingName = (a: { mimeType: string }) => a.mimeType === "image/gif" || a.mimeType === "image/webp";
+
 export const streamBlur = (stopped: boolean) =>
   `overflow-hidden rounded-(--media-radius) [&_img]:transition-[filter,opacity] [&_video]:transition-[filter,opacity] [&_img]:duration-300 [&_video]:duration-300 motion-reduce:[&_img]:transition-none motion-reduce:[&_video]:transition-none ${stopped ? "[&_img]:blur-[6px] [&_video]:blur-[6px]" : ""}`;
 
