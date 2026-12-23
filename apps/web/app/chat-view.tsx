@@ -1038,13 +1038,19 @@ export function ChatView({
         <div ref={footerRef} className="composer-fade pointer-events-none absolute inset-x-0 bottom-0 z-10 flex flex-col">
           {/* Who's typing: what they're writing as it forms (Live typing), or three dots rising in turn. */}
           {liveDrafts.map((t) =>
-            t.draft ? (
-              // Two lines at most, the newest: what's being typed now stays in sight, and earlier lines go up out of it.
-              <p key={t.id} className="message-in ml-[50px] mr-12 mb-1.5 flex max-h-[calc(2*var(--chat-leading)+1rem)] flex-col justify-end self-start overflow-hidden whitespace-pre-wrap break-words bg-bubble-in px-3 py-2 text-(length:--chat-text) leading-(--chat-leading) tracking-normal text-muted [border-radius:calc(6px*var(--sq))_calc(20px*var(--sq))_calc(20px*var(--sq))_calc(20px*var(--sq))]">
-                <span>
-                  <LetterByLetter text={t.draft} />
-                </span>
-              </p>
+            t.draft || t.attachments ? (
+              <div key={t.id} className="message-in ml-[50px] mr-12 mb-1.5 self-start bg-bubble-in px-3 py-2 [border-radius:calc(6px*var(--sq))_calc(20px*var(--sq))_calc(20px*var(--sq))_calc(20px*var(--sq))]">
+                {t.draft && (
+                  // Two lines at most, the newest: what's being typed now stays in sight, and earlier lines go up out of it.
+                  <p className="flex max-h-[calc(2*var(--chat-leading))] flex-col justify-end overflow-hidden whitespace-pre-wrap break-words text-(length:--chat-text) leading-(--chat-leading) tracking-normal text-muted">
+                    <span>
+                      <LetterByLetter text={t.draft} />
+                    </span>
+                  </p>
+                )}
+                {/* What they've picked to send with it, as the header says it. */}
+                {t.attachments && <p className="text-[13px] font-semibold leading-5 text-accent">{t.attachments}</p>}
+              </div>
             ) : (
               <TypingBubble key={t.id} />
             ),

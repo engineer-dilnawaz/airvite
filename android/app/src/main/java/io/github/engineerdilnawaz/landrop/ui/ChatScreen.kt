@@ -1344,7 +1344,7 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
                     .background(if (colors.dark) Brush.verticalGradient(0f to Color.Transparent, 0.35f to colors.app.copy(alpha = 0.8f), 1f to colors.app.copy(alpha = 0.95f))
                         else Brush.verticalGradient(0f to Color.Transparent, 0.35f to Color.Black.copy(alpha = 0.18f), 1f to Color.Black.copy(alpha = 0.3f))),
             ) {
-                AnimatedVisibility(chatId in typing, enter = fadeIn(), exit = fadeOut()) { TypingBubble(typing[chatId]?.draft) }
+                AnimatedVisibility(chatId in typing, enter = fadeIn(), exit = fadeOut()) { TypingBubble(typing[chatId]?.draft, picked = typing[chatId]?.picked) }
 
                 if (unpaired) UnpairedFooter(name) { go.back(); go.tab(Tab.Devices) }
                 else if (leftGroup) LeftGroupFooter { ask = Ask.DeleteGroup }
@@ -1970,15 +1970,21 @@ private fun SearchBar(
 private const val TYPING_EVERY_MS = 3_000L
 
 @Composable
-internal fun TypingBubble(draft: String?, start: androidx.compose.ui.unit.Dp = 50.dp) {
-    if (!draft.isNullOrBlank()) {
-        // Two lines at most, the newest: what's being typed now stays in sight, and earlier lines go up out of it.
-        val twoLines = with(androidx.compose.ui.platform.LocalDensity.current) { (chatText.lineHeight * 2).toDp() }
-        Box(
+internal fun TypingBubble(draft: String?, start: androidx.compose.ui.unit.Dp = 50.dp, picked: String? = null) {
+    if (!draft.isNullOrBlank() || picked != null) {
+        Column(
             Modifier.padding(start = start, end = 48.dp, bottom = 6.dp).clip(Squircle(6.dp, 20.dp, 20.dp, 20.dp)).background(colors.bubbleIn)
-                .animateContentSize().padding(horizontal = 12.dp, vertical = 8.dp).heightIn(max = twoLines).clipToBounds(),
+                .animateContentSize().padding(horizontal = 12.dp, vertical = 8.dp),
         ) {
-            Text(draft, Modifier.wrapContentHeight(Alignment.Bottom, unbounded = true), style = chatText, color = colors.muted)
+            if (!draft.isNullOrBlank()) {
+                // Two lines at most, the newest: what's being typed now stays in sight, and earlier lines go up out of it.
+                val twoLines = with(androidx.compose.ui.platform.LocalDensity.current) { (chatText.lineHeight * 2).toDp() }
+                Box(Modifier.heightIn(max = twoLines).clipToBounds()) {
+                    Text(draft, Modifier.wrapContentHeight(Alignment.Bottom, unbounded = true), style = chatText, color = colors.muted)
+                }
+            }
+            // What they've picked to send with it, as the header says it.
+            if (picked != null) Text(picked, fontSize = 13.sp, lineHeight = 20.sp, fontWeight = FontWeight.SemiBold, color = colors.accent)
         }
         return
     }
