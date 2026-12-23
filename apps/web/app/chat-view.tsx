@@ -1014,7 +1014,6 @@ export function ChatView({
             t.draft ? (
               <p key={t.id} className="message-in ml-[50px] mr-12 mb-1.5 self-start whitespace-pre-wrap break-words bg-bubble-in px-3 py-2 text-(length:--chat-text) leading-(--chat-leading) tracking-normal text-muted [border-radius:calc(6px*var(--sq))_calc(20px*var(--sq))_calc(20px*var(--sq))_calc(20px*var(--sq))]">
                 <LetterByLetter text={t.draft} />
-                {t.attachments && ` · ${t.attachments}`}
               </p>
             ) : (
               <TypingBubble key={t.id} />

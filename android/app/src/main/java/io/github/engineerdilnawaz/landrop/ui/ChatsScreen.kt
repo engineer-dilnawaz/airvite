@@ -187,11 +187,11 @@ fun ChatsScreen(node: Node, incoming: List<PairView>, go: Go, modifier: Modifier
                 items(incoming, key = { it.requestId }) { IncomingCard(node, it) }
                 if (pinned.isNotEmpty()) item { Section("Pinned", top = 0.dp) }
                 itemsIndexed(pinned, key = { _, it -> "p" + it.chatId }) { i, row ->
-                    ChatListRow(node, row, (row.device != null && heard.containsKey(row.device.id)) || row.guest?.online == true, row.chatId in typing, draftOf(row.chatId), pinned = true, i < pinned.lastIndex, { go.chat(row.chatId) }) { actionsFor = row }
+                    ChatListRow(node, row, (row.device != null && heard.containsKey(row.device.id)) || row.guest?.online == true, typing[row.chatId], draftOf(row.chatId), pinned = true, i < pinned.lastIndex, { go.chat(row.chatId) }) { actionsFor = row }
                 }
                 if (pinned.isNotEmpty() && rest.isNotEmpty()) item { Section("All chats", top = 12.dp) }
                 itemsIndexed(rest, key = { _, it -> it.chatId }) { i, row ->
-                    ChatListRow(node, row, (row.device != null && heard.containsKey(row.device.id)) || row.guest?.online == true, row.chatId in typing, draftOf(row.chatId), pinned = false, i < rest.lastIndex, { go.chat(row.chatId) }) { actionsFor = row }
+                    ChatListRow(node, row, (row.device != null && heard.containsKey(row.device.id)) || row.guest?.online == true, typing[row.chatId], draftOf(row.chatId), pinned = false, i < rest.lastIndex, { go.chat(row.chatId) }) { actionsFor = row }
                 }
                 // Nothing stands in for an empty list: the Lounge is always there, and Devices is a tap away.
                 if (rows != null && shown.isEmpty()) {
@@ -243,7 +243,8 @@ fun ChatsScreen(node: Node, incoming: List<PairView>, go: Go, modifier: Modifier
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun ChatListRow(node: Node, row: ChatRow, here: Boolean, typing: Boolean, draft: String?, pinned: Boolean, divider: Boolean, onClick: () -> Unit, onLongClick: () -> Unit) {
+private fun ChatListRow(node: Node, row: ChatRow, here: Boolean, typist: io.github.engineerdilnawaz.landrop.core.Paired.Typist?, draft: String?, pinned: Boolean, divider: Boolean, onClick: () -> Unit, onLongClick: () -> Unit) {
+    val typing = typist != null
     val haptics = LocalHapticFeedback.current
     // Between rows, a hairline from under the name to the edge, like the clipboard's.
     Column {
@@ -294,7 +295,7 @@ private fun ChatListRow(node: Node, row: ChatRow, here: Boolean, typing: Boolean
                     Text(draft, Modifier.weight(1f), fontSize = 13.5.sp, color = colors.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 } else Text(
                     when {
-                        typing -> "typing…"
+                        typing -> typist?.picked ?: "typing…"
                         row.device?.unpaired == true -> "Unpaired"
                         row.lounge && row.last == null -> "Everyone on this Wi-Fi"
                         row.mine && row.last == null -> "Message yourself"

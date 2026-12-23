@@ -751,7 +751,7 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
           deviceId: device.id,
           typing,
           ...(draft !== undefined && w.liveTyping && { draft }),
-          ...(attachments && { attachments }),
+          ...(attachments && w.liveTyping && { attachments }),
         }));
         break;
       }

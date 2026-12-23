@@ -340,8 +340,8 @@ describe("typing", () => {
     const aEvents = heard(a);
     const cEvents = heard(c);
     const chatId = privateChatId(a.welcome.self.id, b.welcome.self.id);
-    a.socket.send(JSON.stringify({ type: "typing", chatId, typing: true, attachments: "1 photo" }));
-    expect(await b.waitFor("typing")).toMatchObject({ chatId, deviceId: a.welcome.self.id, typing: true, attachments: "1 photo" });
+    a.socket.send(JSON.stringify({ type: "typing", chatId, typing: true }));
+    expect(await b.waitFor("typing")).toMatchObject({ chatId, deviceId: a.welcome.self.id, typing: true });
     await settle(a);
     expect(cEvents.filter((e) => e.type === "typing")).toEqual([]);
     expect(aEvents.filter((e) => e.type === "typing")).toEqual([]);
@@ -352,22 +352,24 @@ describe("typing", () => {
     for (const x of [a, b, c]) x.socket.close();
   });
 
-  it("sends what someone is writing only between two devices that both turned live typing on", async () => {
-    // Privacy, both ways like read receipts: with it off you never share your draft and never see anyone else's.
+  it("sends what someone is writing, and what they picked, only between two devices that both turned live typing on", async () => {
+    // Privacy, both ways like read receipts: with it off you never share your draft or picks and never see anyone else's.
     const writer = await join_("Writer", { ...newIdentity(), liveTyping: true });
     const watching = await join_("Watching", { ...newIdentity(), liveTyping: true });
     const off = await join_("Off");
-    writer.socket.send(JSON.stringify({ type: "typing", chatId: GROUP_CHAT_ID, typing: true, draft: "hello wor" }));
-    expect((await watching.waitFor("typing")).draft).toBe("hello wor");
+    writer.socket.send(JSON.stringify({ type: "typing", chatId: GROUP_CHAT_ID, typing: true, draft: "hello wor", attachments: "3 photos picked" }));
+    expect(await watching.waitFor("typing")).toMatchObject({ draft: "hello wor", attachments: "3 photos picked" });
     const offSaw = await off.waitFor("typing");
     expect(offSaw.typing).toBe(true);
     expect(offSaw.draft).toBeUndefined();
+    expect(offSaw.attachments).toBeUndefined();
 
     // Turning it off stops your draft going out, even to someone who has it on.
     writer.socket.send(JSON.stringify({ type: "liveTyping", on: false }));
-    writer.socket.send(JSON.stringify({ type: "typing", chatId: GROUP_CHAT_ID, typing: true, draft: "secret" }));
+    writer.socket.send(JSON.stringify({ type: "typing", chatId: GROUP_CHAT_ID, typing: true, draft: "secret", attachments: "1 file picked" }));
     const after = await watching.waitFor("typing", (e) => e.draft !== "hello wor");
     expect(after.draft).toBeUndefined();
+    expect(after.attachments).toBeUndefined();
     for (const x of [writer, watching, off]) x.socket.close();
   });
 });

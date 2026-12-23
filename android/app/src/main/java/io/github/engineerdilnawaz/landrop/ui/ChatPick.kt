@@ -113,6 +113,16 @@ object Drafts {
     ).joinToString(" · ").ifEmpty { null }
 }
 
+/**
+ * What's picked to send, as the other side's header says it while you pick (Live typing on both): "1 photo picked",
+ * "3 videos picked", or "20 files picked" when they're of more than one kind. As the laptops say it.
+ */
+fun pickedSummary(tray: List<Picked>): String? {
+    if (tray.isEmpty()) return null
+    val kind = tray.map { if (it.image) "photo" else if (it.video) "video" else "file" }.distinct().singleOrNull() ?: "file"
+    return "${tray.size} $kind${if (tray.size == 1) "" else "s"} picked"
+}
+
 /** The ways to pick: the gallery, the camera (photo or video), the file manager. */
 class Pickers(
     val gallery: () -> Unit,

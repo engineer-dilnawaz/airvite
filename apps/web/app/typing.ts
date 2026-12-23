@@ -14,29 +14,21 @@ export const TYPING_SHOWS_MS = 6000;
 /** "typing…" alone is refreshed this often. A live draft goes on every keystroke, so it appears letter by letter. */
 const TYPING_EVERY_MS = 3000;
 
-/** What's picked to send, in words: "1 photo, 2 videos, 3 PDFs". */
+/**
+ * What's picked to send, as the other side's header says it while you pick (Live typing on both): "1 photo picked",
+ * "3 videos picked", or "20 files picked" when they're of more than one kind. As the phones say it.
+ */
 export function attachmentSummary(files: File[]): string | undefined {
   if (!files.length) return undefined;
-  const counts = new Map<string, number>();
-  for (const f of files) {
-    const kind = f.type.startsWith("image/")
-      ? "photo"
-      : f.type.startsWith("video/")
-        ? "video"
-        : f.type.startsWith("audio/")
-          ? "audio file"
-          : f.type === "application/pdf"
-            ? "PDF"
-            : "file";
-    counts.set(kind, (counts.get(kind) ?? 0) + 1);
-  }
-  return [...counts].map(([kind, n]) => `${n} ${kind}${n === 1 ? "" : "s"}`).join(", ");
+  const kinds = new Set(files.map((f) => (f.type.startsWith("image/") ? "photo" : f.type.startsWith("video/") ? "video" : "file")));
+  const kind = kinds.size === 1 ? [...kinds][0] : "file";
+  return `${files.length} ${kind}${files.length === 1 ? "" : "s"} picked`;
 }
 
 /** The header and chat list line: "typing…" in a private chat, "Sam is typing…" in a group. */
 export function typingLabel(kind: "private" | "group" | "everyone" | "mine", typists: { name: string; attachments?: string }[]): string | undefined {
   if (!typists.length) return undefined;
-  if (kind === "private") return typists[0].attachments && !typists.some((t) => !t.attachments) ? `sending ${typists[0].attachments}…` : "typing…";
+  if (kind === "private") return typists[0].attachments ?? "typing…";
   const [a, b] = typists.map((t) => t.name);
   if (typists.length === 1) return `${a} is typing…`;
   if (typists.length === 2) return `${a} and ${b} are typing…`;
@@ -87,7 +79,7 @@ export function useTypingSender(socketRef: RefObject<WebSocket | null>, chatId: 
     const flush = () => {
       sendOn(socketRef, 
         typing
-          ? { type: "typing", chatId, typing: true, ...(live && { draft: text.slice(-MAX_LIVE_DRAFT) }), ...(attachments && { attachments }) }
+          ? { type: "typing", chatId, typing: true, ...(live && { draft: text.slice(-MAX_LIVE_DRAFT), ...(attachments && { attachments }) }) }
           : { type: "typing", chatId, typing: false },
       );
       last.current = { chatId, at: Date.now(), typing };

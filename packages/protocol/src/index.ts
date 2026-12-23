@@ -1128,7 +1128,7 @@ export const ClientMessageSchema = z.discriminatedUnion("type", [
     chatId: z.string().max(200),
     typing: z.boolean(),
     draft: z.string().max(MAX_LIVE_DRAFT).optional(),
-    /** What's picked to send, like "1 photo, 2 PDFs". */
+    /** What's picked to send, like "3 photos picked": only with live typing on, as the draft. */
     attachments: z.string().max(80).optional(),
   }),
   z.object({ type: z.literal("liveTyping"), on: z.boolean() }),

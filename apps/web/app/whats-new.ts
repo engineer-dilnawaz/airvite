@@ -51,6 +51,11 @@ export const RELEASES: { version: string; required?: boolean; features: Feature[
         tryIt: "Pick a hundred photos and PDFs together and send them.",
       },
       {
+        title: "See what's being picked",
+        description: "With Live typing on for both of you, the chat's header says what the other person is about to send, like \"3 photos picked\" or \"20 files picked\", instead of just typing.",
+        tryIt: "Turn on Settings → Chats → Live typing on both devices, then pick a few photos in your chat.",
+      },
+      {
         title: "Delete for me, and get it back",
         description: "Delete for everyone works on your own messages for 2 days. Delete for me works on any message and keeps it 30 days under the chat's ⋮ → Deleted for me, where you can restore it.",
         tryIt: "Long-press a message, tap Delete, then open ⋮ → Deleted for me.",

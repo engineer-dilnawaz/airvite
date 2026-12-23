@@ -77,9 +77,11 @@ class Paired(
     private fun sealedBody(device: PairedDevice, event: PeerEvent) =
         wire.encodeToString(Sealed(PairCrypto.seal(keyFor(device), wire.encodeToString<PeerEvent>(event).encodeToByteArray(), "landrop-event:${self.id}")))
 
-    /** Someone typing: their live draft if both sides have Live typing on. */
-    /** `who`: in a group, which member is typing. */
-    data class Typist(val draft: String? = null, val who: String? = null)
+    /**
+     * Someone typing: their live draft and what they've picked ("3 photos picked") if both sides have Live typing on.
+     * `who`: in a group, which member is typing.
+     */
+    data class Typist(val draft: String? = null, val who: String? = null, val picked: String? = null)
 
     private val _typing = MutableStateFlow<Map<String, Typist>>(emptyMap())
     /** The paired chats whose other person is typing now, by chat id. */
@@ -266,10 +268,10 @@ class Paired(
     }
 
     /**
-     * Tells the other side this phone is typing (or stopped), with the draft when Live typing is on. It goes at once,
-     * never queued: late news of typing is wrong news.
+     * Tells the other side this phone is typing (or stopped), with the draft and what's picked when Live typing is on.
+     * It goes at once, never queued: late news of typing is wrong news.
      */
-    fun sendTyping(chatId: String, typing: Boolean, draft: String?) = scope.launch {
+    fun sendTyping(chatId: String, typing: Boolean, draft: String?, picked: String?) = scope.launch {
         // A laptop doesn't pass typing on to its guests yet.
         if (chatId == MINE_CHAT_ID || chatMembers(chatId) != null) return@launch
         // In a group, each member this phone reaches hears it at once, side by side; one too old for it just refuses.
@@ -278,7 +280,7 @@ class Paired(
             for (d in audience(chatId)) if (!cantDoGroups(d.id)) launch { postTyping(d, PeerEvent.GroupTyping(chatId, typing)) }
             return@launch
         }
-        postTyping(device(chatId), PeerEvent.Typing(typing, draft?.takeLast(MAX_LIVE_DRAFT)))
+        postTyping(device(chatId), PeerEvent.Typing(typing, draft?.takeLast(MAX_LIVE_DRAFT), picked))
     }
 
     private suspend fun postTyping(device: PairedDevice, event: PeerEvent) {
@@ -1210,7 +1212,7 @@ class Paired(
                 ?.takeIf { it.chatId == chatId && it.senderId == "self" }
                 ?.let { store.addCopy(it.id, device.id, System.currentTimeMillis()) }
             // Their draft shows only if this phone has Live typing on too.
-            is PeerEvent.Typing -> heardTyping(chatId, if (event.typing) Typist(event.draft?.takeIf { store.switch("live_typing", true) }) else null)
+            is PeerEvent.Typing -> heardTyping(chatId, if (!event.typing) null else if (store.switch("live_typing", true)) Typist(event.draft, picked = event.attachments) else Typist())
             is PeerEvent.ClipShare -> Clip(event.clip.id, event.clip.text, event.clip.at, device.id).let { if (store.addClip(it)) onClip(it) }
             is PeerEvent.ClipPicture -> {
                 val c = event.clip

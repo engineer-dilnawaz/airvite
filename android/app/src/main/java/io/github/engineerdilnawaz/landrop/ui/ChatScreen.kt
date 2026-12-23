@@ -367,24 +367,6 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
     fun calm() = focus.clearFocus()
 
     var draft by remember(chatId) { mutableStateOf("") }
-    // Tells the other side while this phone types, with the draft too when Live typing is on. "typing…" alone goes
-    // at most every few seconds; a live draft goes on every change, so it appears letter by letter there.
-    val live = query(node, true) { node.store.switch("live_typing", true) }
-    var told by remember { mutableStateOf<Pair<Long, Boolean>?>(null) }
-    LaunchedEffect(draft, live) {
-        if (many) return@LaunchedEffect
-        val typing = draft.isNotBlank()
-        if (!typing) {
-            if (told?.second == true) { node.paired.sendTyping(chatId, false, null); told = System.currentTimeMillis() to false }
-            return@LaunchedEffect
-        }
-        told?.takeIf { it.second && !live }?.let { delay((it.first + TYPING_EVERY_MS - System.currentTimeMillis()).coerceAtLeast(0)) }
-        node.paired.sendTyping(chatId, true, if (live) draft else null)
-        told = System.currentTimeMillis() to true
-    }
-    // Leaving the chat stops typing there.
-    val stillTyping by rememberUpdatedState(told?.second == true)
-    DisposableEffect(chatId) { onDispose { if (stillTyping && !many) node.paired.sendTyping(chatId, false, null) } }
     var replyTo by remember { mutableStateOf<Message?>(null) }
     /** One of your own texts being changed: its words are in the box, and sending saves them instead. */
     var editing by remember { mutableStateOf<Message?>(null) }
@@ -451,6 +433,26 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
     }
     // Picked to send, shown over the composer until sent or removed.
     var tray by remember(chatId) { mutableStateOf(Drafts.tray[chatId].orEmpty()) }
+    // Tells the other side while this phone types or has files picked, with the draft and what's picked too when Live
+    // typing is on. "typing…" alone goes at most every few seconds; a live draft goes on every change, so it appears
+    // letter by letter there.
+    val live = query(node, true) { node.store.switch("live_typing", true) }
+    var told by remember { mutableStateOf<Pair<Long, Boolean>?>(null) }
+    val pickedWords = pickedSummary(tray)
+    LaunchedEffect(draft, pickedWords, live) {
+        if (many) return@LaunchedEffect
+        val typing = draft.isNotBlank() || pickedWords != null
+        if (!typing) {
+            if (told?.second == true) { node.paired.sendTyping(chatId, false, null, null); told = System.currentTimeMillis() to false }
+            return@LaunchedEffect
+        }
+        told?.takeIf { it.second && !live }?.let { delay((it.first + TYPING_EVERY_MS - System.currentTimeMillis()).coerceAtLeast(0)) }
+        node.paired.sendTyping(chatId, true, if (live) draft else null, if (live) pickedWords else null)
+        told = System.currentTimeMillis() to true
+    }
+    // Leaving the chat stops typing there.
+    val stillTyping by rememberUpdatedState(told?.second == true)
+    DisposableEffect(chatId) { onDispose { if (stillTyping && !many) node.paired.sendTyping(chatId, false, null, null) } }
     // Forwarded here from another chat: its files in the tray and its words in the message box, ready to send.
     LaunchedEffect(chatId) {
         forwarding.remove(chatId)?.let { (picks, words) ->
@@ -977,7 +979,7 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
                         mine -> "Message yourself"
                         inGroup -> typing[chatId]?.who?.let { "$it is typing…" } ?: groupLine
                         relayed -> guest?.let { g -> if (g.online) "online · via ${g.laptop.name}" else "last seen ${lastHere(g.lastSeen)} · via ${g.laptop.name}" } ?: "In a browser"
-                        chatId in typing -> "typing…"
+                        chatId in typing -> typing[chatId]?.picked ?: "typing…"
                         unpaired -> "Unpaired"
                         heard.containsKey(deviceId) -> "online"
                         else -> offlineStatus(offline[deviceId], device?.lastSeen)

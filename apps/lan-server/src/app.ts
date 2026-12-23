@@ -300,8 +300,8 @@ export async function buildApp({
   };
 
   /**
-   * Tells a chat's members on this computer that `from` is typing there, or stopped. A draft reaches only devices
-   * that have live typing on; the caller passes one only when the typist has it on too.
+   * Tells a chat's members on this computer that `from` is typing there, or stopped. A draft, and what's picked, reach
+   * only devices that have live typing on; the caller passes them only when the typist has it on too.
    */
   const deliverTyping = (chatId: string, from: string, typing: boolean, draft: string | undefined, attachments: string | undefined) => {
     const members = store.members(chatId);
@@ -310,7 +310,7 @@ export async function buildApp({
       if (s.background || s.device.id === from || socket.readyState !== socket.OPEN) continue;
       if (members !== "everyone" && !members.includes(s.device.id)) continue;
       const shown = draft !== undefined && s.liveTyping ? draft : undefined;
-      socket.send(JSON.stringify({ type: "typing", chatId, deviceId: from, typing, ...(shown !== undefined ? { draft: shown } : {}), ...(attachments ? { attachments } : {}) } satisfies ServerEvent));
+      socket.send(JSON.stringify({ type: "typing", chatId, deviceId: from, typing, ...(shown !== undefined ? { draft: shown } : {}), ...(attachments && s.liveTyping ? { attachments } : {}) } satisfies ServerEvent));
     }
   };
 
@@ -1303,15 +1303,16 @@ export async function buildApp({
       if (message.type === "typing") {
         if (session.background) return;
         if (isPairedChat(message.chatId)) {
-          if (session.host) pairedChat?.typing(message.chatId, message.typing, session.liveTyping && message.typing ? message.draft : undefined, message.attachments);
+          const live = session.liveTyping && message.typing;
+          if (session.host) pairedChat?.typing(message.chatId, message.typing, live ? message.draft : undefined, live ? message.attachments : undefined);
           return;
         }
         const members = store.members(message.chatId);
         if (!members || (members !== "everyone" && !members.includes(session.device.id))) return;
-        const { chatId, typing, attachments } = message;
-        // Drafts only between two devices that both chose live typing.
-        const draft = session.liveTyping && typing ? message.draft : undefined;
-        deliverTyping(chatId, session.device.id, typing, draft, attachments);
+        const { chatId, typing } = message;
+        // Drafts, and what's picked, only between two devices that both chose live typing.
+        const live = session.liveTyping && typing;
+        deliverTyping(chatId, session.device.id, typing, live ? message.draft : undefined, live ? message.attachments : undefined);
         return;
       }
 
