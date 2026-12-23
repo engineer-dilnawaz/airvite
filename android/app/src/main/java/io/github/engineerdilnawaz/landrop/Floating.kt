@@ -66,6 +66,19 @@ object Floating {
             .any { it.id == ID && it.notification.flags and android.app.Notification.FLAG_BUBBLE != 0 }
     }.getOrDefault(false)
 
+    /**
+     * Whether its notification is posted at all, bubble or not: once dragged to ✕ it stays posted, hidden, and the bubble
+     * isn't put back up until asked for in Settings. Gone only after a restart of the phone, or turning it off.
+     */
+    private fun posted(context: Context): Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && runCatching {
+        context.getSystemService(NotificationManager::class.java).activeNotifications.any { it.id == ID }
+    }.getOrDefault(false)
+
+    /** Opening the app puts the bubble back only where it isn't posted at all (after a restart of the phone), never one dragged away. */
+    fun restore(context: Context) {
+        if (!posted(context)) show(context)
+    }
+
     /** Android's page for LANDrop's bubbles, where they're turned on. */
     fun settings(context: Context) = runCatching {
         context.startActivity(
@@ -138,10 +151,11 @@ object Floating {
     }
 
     /**
-     * Puts the bubble up again with a new face (the app icon's colour changed). Android keeps a bubble's picture while
-     * it's only updated, so it's taken down and put back a moment later.
+     * Puts the bubble up again with a new face (the app icon's colour changed), if it's up: one dragged away stays away.
+     * Android keeps a bubble's picture while it's only updated, so it's taken down and put back a moment later.
      */
     fun refresh(context: Context) {
+        if (!showing(context)) return
         hide(context)
         android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({ show(context.applicationContext) }, 400)
     }
