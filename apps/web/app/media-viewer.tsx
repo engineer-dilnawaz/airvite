@@ -424,7 +424,8 @@ function Slide({
       src={src}
       alt={a.name}
       draggable={false}
-      className={`max-h-full max-w-full object-contain ${zoom.scale > 1 ? "cursor-grab" : "cursor-zoom-in"} ${
+      // A drawing (SVG) has no size of its own worth keeping: it's drawn as large as fits, as the phones show it.
+      className={`${/\.svg$/i.test(a.name) ? "size-full" : "max-h-full max-w-full"} object-contain ${zoom.scale > 1 ? "cursor-grab" : "cursor-zoom-in"} ${
         dragging ? "" : "transition-transform duration-200 ease-out"
       }`}
       style={{ transform: `translate(${zoom.x}px, ${zoom.y}px) scale(${zoom.scale})` }}

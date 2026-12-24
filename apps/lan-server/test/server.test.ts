@@ -1384,12 +1384,18 @@ describe("previews", () => {
     await res.arrayBuffer();
   });
 
-  it("never previews types that can carry code, even if the sender labels them that way", async () => {
+  it("never lets a preview run code, even if the sender labels it that way", async () => {
     const mac = await join_("Mac");
     const page = await sendReady(mac, Buffer.from("<script>alert(1)</script>"), "x.html", "text/html");
-    const svg = await sendReady(mac, Buffer.from("<svg onload='alert(1)'/>"), "x.svg", "image/svg+xml");
     expect((await preview(mac, page.id)).status).toBe(415);
-    expect((await preview(mac, svg.id)).status).toBe(415);
+    // A drawing shows as a picture, which runs nothing; opened on its own in a tab, the sandbox stops its script.
+    const svg = await sendReady(mac, Buffer.from("<svg onload='alert(1)'/>"), "x.svg", "image/svg+xml");
+    const res = await preview(mac, svg.id);
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-security-policy")).toContain("sandbox");
+    expect(res.headers.get("content-security-policy")).toContain("default-src 'none'");
+    expect(res.headers.get("x-content-type-options")).toBe("nosniff");
+    await res.arrayBuffer();
   });
 
   it("streams video in byte ranges so iPhone Safari can play and seek", async () => {

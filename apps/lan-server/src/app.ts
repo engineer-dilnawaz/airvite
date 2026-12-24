@@ -419,6 +419,15 @@ export async function buildApp({
     if (!isAllowedOrigin(request.headers.origin)) throw new HttpError(403, "Origin not allowed");
   });
 
+  // A drawing (SVG) is shown as a picture, which never runs what it carries; opened on its own in a tab it could, so every
+  // one sent from here is sandboxed: no script, nothing fetched, in a place of its own.
+  app.addHook("onSend", async (_request, reply, payload) => {
+    if (String(reply.getHeader("content-type") ?? "").toLowerCase().startsWith("image/svg+xml")) {
+      reply.header("content-security-policy", "default-src 'none'; style-src 'unsafe-inline'; sandbox").header("x-content-type-options", "nosniff");
+    }
+    return payload;
+  });
+
   // An Android phone's browser opening this laptop goes into the AirVite app when it has it.
   app.addHook("onRequest", async (request, reply) => {
     if (request.method !== "GET" || request.url.split("?")[0] !== "/") return;
