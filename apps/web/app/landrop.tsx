@@ -588,6 +588,16 @@ function offlineSubtitle(d: KnownDevice): string {
 /** The id of a sent pick's photo or video shown before the host has it. */
 const HOLDING = "holding:";
 
+/**
+ * The held messages of picks the host doesn't have all of yet. A pick goes over in parts, and gives way to its
+ * messages all at once, when the last part is in, instead of one album shrinking while another grows.
+ */
+function stillHeld<T extends { message: Message; sent?: string }>(holding: T[], onHost: ReadonlySet<string>): T[] {
+  const pickOf = (h: T) => h.message.id.slice(0, h.message.id.lastIndexOf("-"));
+  const waiting = new Set(holding.filter((h) => !h.sent || !onHost.has(h.sent)).map(pickOf));
+  return holding.filter((h) => waiting.has(pickOf(h)));
+}
+
 /** An Android phone's browser gets only the app (see useAndroidGate); everyone else, the page. */
 
 export default function LanDrop() {
@@ -1623,7 +1633,7 @@ function LanDropPage() {
           const shown = toUpload.map((file, i): Message => {
             const id = `${HOLDING}${at0}-${i}`;
             if (/^(image|video)\//.test(file.type)) shownFrom.set(file, URL.createObjectURL(file));
-            return { id, chatId, senderId: selfId ?? "", senderName: state.self?.name ?? "", createdAt: at0 + i, attachment: { name: file.name, size: file.size, mimeType: file.type || "application/octet-stream", status: "uploading" }, ...(albumId && { albumId }) };
+            return { id, chatId, senderId: selfId ?? "", senderName: state.self?.name ?? "", createdAt: at0 + i, attachment: { name: file.name, size: file.size, mimeType: file.type || "application/octet-stream", status: "uploading", ...(streams(file, chatId) && { streamed: true }) }, ...(albumId && { albumId }) };
           });
           const ids = new Set(shown.map((m) => m.id));
           setLocalPreviews((all) => ({ ...all, ...Object.fromEntries(shown.flatMap((m, i) => (shownFrom.has(toUpload[i]!) ? [[m.id, shownFrom.get(toUpload[i]!)!]] : []))) }));
@@ -1975,9 +1985,16 @@ function LanDropPage() {
   // As on the phones, the header says who's typing in a private chat or group, in place of its status; the Lounge's stays.
   if (activeChat && activeChat.kind !== "everyone") activeChat.typingStatus = typingLabel(activeChat.kind, activeTypists);
   const onHost = new Set(holding.length ? state.messages.map((m) => m.id) : []);
-  const held = holding.filter((h) => !h.sent || !onHost.has(h.sent)).map((h) => h.message);
+  const holds = stillHeld(holding, onHost);
+  const held = holds.map((h) => h.message);
+  // Those of a pick still held stay hidden until the whole pick is in, so it never shows as two albums meanwhile; by
+  // its album too, as its messages can come before the reply that says which they are.
+  const hidden = new Set(holds.flatMap((h) => (h.sent ? [h.sent] : [])));
+  const heldAlbums = new Set(holds.flatMap((h) => (h.message.albumId ? [h.message.albumId] : [])));
+  // A pick the host has whole is let go at once: kept, it would come back after the chat is deleted.
+  if (holds.length < holding.length) setHolding(holds);
   const chatMessages = activeChat
-    ? (held.length ? [...state.messages, ...held] : state.messages)
+    ? (held.length ? [...state.messages.filter((m) => !hidden.has(m.id) && !(m.albumId && heldAlbums.has(m.albumId))), ...held] : state.messages)
         .filter((m) => activeChat.chatIds.includes(m.chatId))
         .map((m) => loungeShown(streamShown(m, (id) => !!state.devices[id]?.here), (holder) => state.lounge.some((p) => p.id === holder)))
     : [];

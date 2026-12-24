@@ -75,14 +75,38 @@ async function atFrame<T>(url: string, read: (video: HTMLVideoElement) => T, tim
   try {
     video.src = url;
     await Promise.race([new Promise((resolve, reject) => { video.onloadeddata = resolve; video.onerror = reject; }), late]);
-    video.currentTime = Math.min(0.5, (video.duration || 1) / 2);
-    await Promise.race([new Promise((resolve, reject) => { video.onseeked = resolve; video.onerror = reject; }), late]);
+    const seek = async (at: number) => {
+      video.currentTime = at;
+      await Promise.race([new Promise((resolve, reject) => { video.onseeked = resolve; video.onerror = reject; }), late]);
+    };
+    // Half a second in (the middle of a shorter one), as every device makes a video's still (the phones' Media.kt
+    // still()); a dark one, a fade in from black, gives way to 3 s, then 10 s, in, and the first stays if all are dark.
+    const first = Math.min(0.5, (video.duration || 1) / 2);
+    await seek(first);
+    for (const at of [3, 10]) {
+      if (!dark(video) || !(at < video.duration)) break;
+      await seek(at);
+    }
+    if (video.currentTime !== first && dark(video)) await seek(first);
     return read(video);
   } finally {
     clearTimeout(timer);
     video.removeAttribute("src");
     video.load();
   }
+}
+
+/** Whether a video's frame is all but black, as the phones judge it: its average under 24 of 255. */
+function dark(video: HTMLVideoElement): boolean {
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = 16;
+  const g = canvas.getContext("2d", { willReadFrequently: true });
+  if (!g) return false;
+  g.drawImage(video, 0, 0, 16, 16);
+  const px = g.getImageData(0, 0, 16, 16).data;
+  let sum = 0;
+  for (let i = 0; i < px.length; i += 4) sum += px[i]! + px[i + 1]! + px[i + 2]!;
+  return sum / (16 * 16 * 3) < 24;
 }
 
 /** Stills already made, by the video's address, the most recently shown last; the oldest go past STILLS_KEPT. */

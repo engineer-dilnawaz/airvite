@@ -34,7 +34,7 @@ class LanDropApp : Application(), Notifier, coil3.SingletonImageLoader.Factory {
             add(coil3.network.okhttp.OkHttpNetworkFetcherFactory(callFactory = {
                 okhttp3.OkHttpClient.Builder().connectTimeout(8, java.util.concurrent.TimeUnit.SECONDS).readTimeout(45, java.util.concurrent.TimeUnit.SECONDS).build()
             }))
-            add(coil3.video.VideoFrameDecoder.Factory())
+            add(io.github.engineerdilnawaz.landrop.core.VideoStillDecoder.Factory())
         }
         .diskCache(null)
         .fetcherCoroutineContext(kotlinx.coroutines.Dispatchers.IO.limitedParallelism(3))

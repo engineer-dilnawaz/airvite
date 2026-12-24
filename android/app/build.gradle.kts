@@ -84,10 +84,9 @@ dependencies {
     // A chat's messages read a page at a time as they're scrolled to, kept while its info is open.
     implementation("androidx.paging:paging-runtime:3.5.3")
     implementation("androidx.paging:paging-compose:3.5.3")
-    // Pictures: read, scaled, cached in memory and shared between tiles; GIFs and stickers play; a video's first frame.
+    // Pictures: read, scaled, cached in memory and shared between tiles; GIFs and stickers play.
     implementation("io.coil-kt.coil3:coil-compose:3.7.0")
     implementation("io.coil-kt.coil3:coil-gif:3.7.0")
-    implementation("io.coil-kt.coil3:coil-video:3.7.0")
     implementation("io.coil-kt.coil3:coil-network-okhttp:3.7.0")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.13.0")
     // The small server other LANDrops talk to, and the client this one talks to them with: OkHttp, whose sockets can

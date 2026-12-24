@@ -641,7 +641,7 @@ fun DayChip(at: Long, top: Dp = 16.dp) {
 private fun eventText(e: io.github.engineerdilnawaz.landrop.core.ChatEvent, name: String): String? {
     val messages = { n: Int? -> "${(n ?: 0).grouped()} message${if (n == 1) "" else "s"}" }
     return when (e.kind) {
-        "paired" -> "Paired with $name"
+        "paired" -> "Paired with this device"
         "unpaired" -> "Unpaired"
         "history-asked" -> "You asked $name for your chat history"
         "history-allowed" -> "$name is sending your chat history"
@@ -690,10 +690,9 @@ private fun EventChip(e: io.github.engineerdilnawaz.landrop.core.ChatEvent, text
             Modifier.clip(Pill).background(colors.panel.copy(alpha = 0.85f))
                 .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
                 .padding(horizontal = 12.dp, vertical = 5.dp),
-            // Too long for one line, it wraps beside the icon, which stays by its first line.
-            verticalAlignment = Alignment.Top,
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Icon(icon, null, Modifier.padding(top = 1.5.dp).size(13.dp), tint = colors.muted)
+            Icon(icon, null, Modifier.size(13.dp), tint = colors.muted)
             Spacer(Modifier.width(6.dp))
             val ink = colors.chipOnInk
             Text(
@@ -703,7 +702,7 @@ private fun EventChip(e: io.github.engineerdilnawaz.landrop.core.ChatEvent, text
                     append("$text · ${"${chatDay(e.at)}, ${chatTime(e.at)}".replace(' ', '\u00A0')}")
                     if (more > 0) withStyle(SpanStyle(color = ink, fontWeight = FontWeight.SemiBold)) { append(" · and ${more.grouped()} more") }
                 },
-                fontSize = 12.sp, lineHeight = 16.sp, color = colors.muted,
+                fontSize = 12.sp, lineHeight = 16.sp, color = colors.muted, maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
         }
     }

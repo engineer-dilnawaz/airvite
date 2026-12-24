@@ -121,6 +121,12 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
   const filePath = (id: string) => join(contacts.filesDir, id);
   const now = ctx.now ?? Date.now;
   /**
+   * When a message this laptop writes was sent: never the same moment as the one before, so files picked together keep
+   * the order they were picked in on every device, each of which sorts by it (as the phones do with now + i).
+   */
+  let lastStamp = 0;
+  const stamp = () => (lastStamp = Math.max(now(), lastStamp + 1));
+  /**
    * How far each paired device's clock is from this laptop's, once one has refused a request as signed at the wrong
    * time: requests to it are signed at its time, so a clock set wrong on either side doesn't stop the chat.
    */
@@ -1191,7 +1197,7 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
         chatId,
         senderId: "self",
         senderName: window.name,
-        createdAt: now(),
+        createdAt: stamp(),
         ...quote(chatId, replyToId),
         attachment: {
           name: attachment.name,
@@ -1358,7 +1364,7 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
         chatId,
         senderId: "self",
         senderName: window.name,
-        createdAt: now(),
+        createdAt: stamp(),
         text,
         ...quote(chatId, replyToId),
       };

@@ -5,6 +5,8 @@ import android.graphics.BitmapFactory
 import android.media.ExifInterface
 import android.media.MediaMetadataRetriever
 import android.net.Uri
+import coil3.asImage
+import coil3.size.pxOrElse
 
 /** How a picture or a recording is drawn: its width over height, and how long it plays. */
 data class Measured(val ratio: Float?, val seconds: Int?)
@@ -157,7 +159,9 @@ suspend fun smallPreview(file: java.io.File, mime: String): String? = kotlinx.co
     runCatching {
         listOf(320, 240, 160).firstNotNullOfOrNull { side ->
             val size = android.util.Size(side, side)
-            val bitmap = if (mime.startsWith("video/")) android.media.ThumbnailUtils.createVideoThumbnail(file, size, null)
+            val bitmap = if (mime.startsWith("video/")) android.media.MediaMetadataRetriever().run {
+                try { setDataSource(file.path); still(side, side) ?: error("no frame") } finally { release() }
+            }
             else android.media.ThumbnailUtils.createImageThumbnail(file, size, null)
             try {
                 listOf(75, 60, 45).firstNotNullOfOrNull { quality ->
@@ -177,10 +181,11 @@ suspend fun smallPreview(file: java.io.File, mime: String): String? = kotlinx.co
  */
 suspend fun streamPreview(context: android.content.Context, uri: String, mime: String): String? = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
     val source = android.net.Uri.parse(uri)
-    val bitmap = runCatching { context.contentResolver.loadThumbnail(source, android.util.Size(480, 480), null) }.getOrNull()
+    // A video's still as every device makes it; a photo, Android's own thumbnail when it has one.
+    val bitmap = (if (mime.startsWith("video/")) null else runCatching { context.contentResolver.loadThumbnail(source, android.util.Size(480, 480), null) }.getOrNull())
         ?: runCatching {
             if (mime.startsWith("video/")) android.media.MediaMetadataRetriever().run {
-                try { setDataSource(context, source); getScaledFrameAtTime(0, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC, 480, 480) } finally { release() }
+                try { setDataSource(context, source); still(480, 480) } finally { release() }
             } else android.graphics.ImageDecoder.decodeBitmap(android.graphics.ImageDecoder.createSource(context.contentResolver, source)) { d, info, _ ->
                 val scale = minOf(1f, 480f / maxOf(info.size.width, info.size.height))
                 d.setTargetSize((info.size.width * scale).toInt().coerceAtLeast(1), (info.size.height * scale).toInt().coerceAtLeast(1))
@@ -199,12 +204,8 @@ fun remoteFrame(url: String, mime: String, size: Long, side: Int): android.graph
     if (mime.startsWith("video/")) android.media.MediaMetadataRetriever().run {
         try {
             setDataSource(url, HashMap())
-            // The frame Android picks as representative, as the sender's own preview is; many videos fade in from
-            // black, so a dark one gives way to one further in, and none at all if they're all dark (the sender's
-            // preview stays).
-            listOf(-1L, 3_000_000L, 10_000_000L).firstNotNullOfOrNull { us ->
-                getScaledFrameAtTime(us, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC, side, side * 2)?.let { if (dark(it)) { it.recycle(); null } else it }
-            }
+            // The same moment as the sender's own preview, sharper.
+            still(side, side * 2)
         } finally { release() }
     } else {
         if (size !in 1..MAX_PREVIEWED_PHOTO_BYTES) return null
@@ -220,6 +221,23 @@ fun remoteFrame(url: String, mime: String, size: Long, side: Int): android.graph
 }.getOrNull()
 
 /** Nearly black all over: a fade-in's first frame, no use as a preview. */
+/**
+ * A video's still, made the same way on every device so a video shows the same picture everywhere: half a second in
+ * (the middle of a shorter one), as the laptops' thumb.ts does; a dark one (a fade in from black) gives way to 3 s,
+ * then 10 s, in, and stays if every one is dark.
+ */
+fun android.media.MediaMetadataRetriever.still(width: Int, height: Int): android.graphics.Bitmap? {
+    val ms = extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 1000L
+    var first: android.graphics.Bitmap? = null
+    for (at in listOf(minOf(500L, ms / 2), 3_000L, 10_000L)) {
+        if (first != null && at >= ms) break
+        val frame = getScaledFrameAtTime(at * 1000, android.media.MediaMetadataRetriever.OPTION_CLOSEST, width, height) ?: continue
+        if (!dark(frame)) return frame.also { first?.recycle() }
+        if (first == null) first = frame else frame.recycle()
+    }
+    return first
+}
+
 private fun dark(bitmap: android.graphics.Bitmap): Boolean {
     val small = android.graphics.Bitmap.createScaledBitmap(bitmap, 16, 16, true)
     var sum = 0L
@@ -242,3 +260,25 @@ fun previewOf(bitmap: android.graphics.Bitmap): String? =
             } finally { if (sized !== bitmap) sized.recycle() }
         }
     }.getOrNull()
+
+/** A video's picture for Coil: the same still every device makes (still()), not Coil's own first frame. */
+class VideoStillDecoder(private val source: coil3.decode.ImageSource, private val options: coil3.request.Options) : coil3.decode.Decoder {
+    override suspend fun decode(): coil3.decode.DecodeResult? {
+        val side = maxOf(options.size.width.pxOrElse { 1080 }, options.size.height.pxOrElse { 1080 })
+        val bitmap = android.media.MediaMetadataRetriever().run {
+            try {
+                when (val m = source.metadata) {
+                    is coil3.decode.ContentMetadata -> m.assetFileDescriptor.let { setDataSource(it.fileDescriptor, it.startOffset, it.length) }
+                    else -> setDataSource(source.file().toFile().path)
+                }
+                still(side, side)
+            } finally { release() }
+        } ?: return null
+        return coil3.decode.DecodeResult(bitmap.asImage(), isSampled = true)
+    }
+
+    class Factory : coil3.decode.Decoder.Factory {
+        override fun create(result: coil3.fetch.SourceFetchResult, options: coil3.request.Options, imageLoader: coil3.ImageLoader) =
+            if (result.mimeType?.startsWith("video/") == true) VideoStillDecoder(result.source, options) else null
+    }
+}

@@ -555,6 +555,16 @@ export function ChatView({
 
   // Photos and videos sent together are drawn as one album; regrouped only when the messages change.
   const items = useMemo(() => groupAlbums(messages), [messages]);
+  // An album is keyed by its pick, so the one shown while sending and the one sent are the same row, never drawn
+  // afresh; a pick split in two by a message between keeps its first message's id for the second part.
+  const keys = useMemo(() => {
+    const seen = new Set<string>();
+    return items.map((item) => {
+      if (item.kind === "message") return item.message.id;
+      const pick = item.messages[0]!.albumId;
+      return pick && !seen.has(pick) ? (seen.add(pick), pick) : item.messages[0]!.id;
+    });
+  }, [items]);
   /** Each message's row, counting the card at the top as the first: an album's photos and a caption share theirs. */
   const rowOf = useMemo(() => {
     const rows = new Map<string, number>();
@@ -573,11 +583,7 @@ export function ChatView({
     getScrollElement: () => scrollerRef.current,
     estimateSize: () => 96,
     overscan: 8,
-    getItemKey: (i) => {
-      if (i === 0) return "scope";
-      const item = items[i - 1]!;
-      return item.kind === "message" ? item.message.id : item.messages[0]!.id;
-    },
+    getItemKey: (i) => (i === 0 ? "scope" : keys[i - 1]!),
   });
   // A row above what's on screen coming out taller or shorter than thought moves everything under it. The browser keeps
   // what's on screen in place itself, inside its own layout, where it can; elsewhere the chat is moved back by as much,
@@ -1877,7 +1883,7 @@ interface PairMark {
 function pairEventText(e: PairEvent, name: string): string | undefined {
   const messages = (n = 0) => `${n.toLocaleString()} message${n === 1 ? "" : "s"}`;
   switch (e.kind) {
-    case "paired": return `Paired with ${name}`;
+    case "paired": return "Paired with this device";
     case "unpaired": return "Unpaired";
     case "history-asked": return `You asked ${name} for your chat history`;
     case "history-allowed": return `${name} is sending your chat history`;

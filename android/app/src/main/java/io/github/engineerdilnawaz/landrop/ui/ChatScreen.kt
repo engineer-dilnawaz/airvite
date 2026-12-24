@@ -245,16 +245,26 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
     val pageItems = pager.pages.collectAsLazyPagingItems()
     val snapshot = pageItems.itemSnapshotList
     val loads = pageItems.loadState
-    val inYet = snapshot.isNotEmpty() || (loads.refresh is LoadState.NotLoading && loads.append.endOfPaginationReached)
+    // Once in, it stays in: a reload of an empty chat (its first message coming) never blanks the screen meanwhile.
+    val wasIn = remember(chatId) { booleanArrayOf(false) }
+    if (snapshot.isNotEmpty() || (loads.refresh is LoadState.NotLoading && loads.append.endOfPaginationReached)) wasIn[0] = true
+    val inYet = wasIn[0]
     val page = remember(snapshot, inYet) { if (!inYet) null else snapshot.items.asReversed().flatMap { it.messages } }
     /** The big albums loaded, held only as far as their bubbles draw. */
     val rests = remember(snapshot) { snapshot.items.mapNotNull { b -> b.rest?.let { b.key to it } }.toMap() }
     /** Which loaded bubble each message is in: drawing it tells Paging where you are. */
     val bubbleOf = remember(snapshot) { HashMap<String, Int>().apply { snapshot.items.forEachIndexed { i, b -> b.messages.forEach { put(it.id, i) } } } }
+    // Each change reloads the pages, and while it does neither end is known: what they were stays until it's done, so
+    // the card at the top isn't taken away and put back (moving everything under it) with every file that comes in.
+    val ends = remember(chatId) { booleanArrayOf(false, false) }
+    if (loads.refresh is LoadState.NotLoading) {
+        if (loads.append is LoadState.NotLoading) ends[0] = loads.append.endOfPaginationReached
+        if (loads.prepend is LoadState.NotLoading) ends[1] = loads.prepend.endOfPaginationReached
+    }
     /** Whether there are older messages than the pages hold. */
-    val older = !loads.append.endOfPaginationReached
+    val older = !ends[0]
     /** Whether the newest is loaded: after jumping back to an old message, newer pages load as you scroll down. */
-    val newestLoaded = loads.prepend.endOfPaginationReached
+    val newestLoaded = ends[1]
     // A page that couldn't be read (the database busy a moment) is read again shortly, never left blank.
     val failed = listOf(loads.refresh, loads.append, loads.prepend).any { it is LoadState.Error }
     LaunchedEffect(failed) { if (failed) { kotlinx.coroutines.delay(1000); pageItems.retry() } }
