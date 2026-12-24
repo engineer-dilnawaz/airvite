@@ -896,11 +896,19 @@ export const CreateMessagesRequestSchema = z.object({
   chatId: ChatIdSchema,
   replyToId: ReplyToIdSchema,
   albumId: AlbumIdSchema,
+  /** The whole album's size, over every request of the pick, and where this request's first file goes in it. */
+  albumCount: z.number().int().min(2).max(MAX_ALBUM).optional(),
+  albumFrom: z.number().int().nonnegative().max(MAX_ALBUM).optional(),
   attachments: z.array(NewAttachmentSchema).min(1).max(MAX_PICK),
 });
 export type CreateMessagesRequest = z.input<typeof CreateMessagesRequestSchema>;
 /** POST routes.streamShareMany: stop sharing, or share again, many of your own streamed files at once (an album). */
-export const StreamShareManyRequestSchema = z.object({ ids: z.array(z.string().uuid()).min(1).max(MAX_PICK), shared: z.boolean() });
+export const StreamShareManyRequestSchema = z.object({
+  ids: z.array(z.string().uuid()).min(1).max(MAX_PICK),
+  shared: z.boolean(),
+  /** They're a whole album: the others hear it once, for all of it. */
+  album: z.boolean().optional(),
+});
 
 /** Live drafts are cut to their last this many characters. */
 export const MAX_LIVE_DRAFT = 300;
@@ -1096,11 +1104,12 @@ export const SinglePeerEventSchema = z.union([
    * A file streamed between the two (its "message" had `live`): `kept`, the receiver saved a copy, so it's no longer
    * read from its sender; `stopped`, its sender stopped sharing it, so nothing more can be read of it; `shared`, its
    * sender shares it again. Only ever about a message of the side it's sent to (kept) or of its sender (the others).
-   * Older apps refuse them (400), and never get streams anyway.
+   * Older apps refuse them (400), and never get streams anyway. `album`: every file of its album its sender streamed,
+   * said once, so the others stop or share it whole at once instead of a file at a time.
    */
   z.object({ type: z.literal("stream:kept"), messageId: z.string().uuid() }),
-  z.object({ type: z.literal("stream:stopped"), messageId: z.string().uuid() }),
-  z.object({ type: z.literal("stream:shared"), messageId: z.string().uuid() }),
+  z.object({ type: z.literal("stream:stopped"), messageId: z.string().uuid(), album: z.literal(true).optional() }),
+  z.object({ type: z.literal("stream:shared"), messageId: z.string().uuid(), album: z.literal(true).optional() }),
 ]);
 export type SinglePeerEvent = z.infer<typeof SinglePeerEventSchema>;
 

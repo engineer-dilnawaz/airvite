@@ -294,6 +294,14 @@ export class ContactsStore {
 
   // ---------- Messages ----------
 
+  /** One sender's messages of an album in a chat. */
+  albumMessages(chatId: string, albumId: string, senderId: string): Message[] {
+    const rows = this.db
+      .prepare("SELECT json FROM messages WHERE chat_id = ? AND json_extract(json, '$.albumId') = ? AND json_extract(json, '$.senderId') = ?")
+      .all(chatId, albumId, senderId) as unknown as { json: string }[];
+    return rows.map((r) => JSON.parse(r.json) as Message);
+  }
+
   /** A chat's messages, oldest first; only those that reached this laptop on `network` when given. */
   messages(chatId: string, { network }: { network?: string } = {}): Message[] {
     const rows = (

@@ -1655,7 +1655,7 @@ export async function buildApp({
     const { session, chat } = windowSession(request);
     // All or none: one over the cap would otherwise leave the album half sent.
     if (body.attachments.some((a) => !a.live && a.size > MAX_ATTACHMENT_BYTES)) throw new HttpError(400, "Too big to copy: over 500 MB. Stream it instead");
-    const messages = chat.createAttachments(session.device, body.chatId, body.attachments, body.replyToId, body.albumId);
+    const messages = chat.createAttachments(session.device, body.chatId, body.attachments, body.replyToId, body.albumId, body.albumCount, body.albumFrom);
     return reply.code(201).send({ messages });
   });
 
@@ -2112,9 +2112,11 @@ export async function buildApp({
 
   // An album's streams stopped, or shared again, at once: the others hear it once, not once per file.
   app.post(routes.streamShareMany, async (request, reply) => {
-    const { ids, shared } = parse(StreamShareManyRequestSchema, request.body);
+    const { ids, shared, album } = parse(StreamShareManyRequestSchema, request.body);
     const { chat } = windowSession(request);
-    for (const id of ids) if (pairedChat?.owns(id)) chat.shareStreamed(id, shared);
+    const own = ids.filter((id) => pairedChat?.owns(id));
+    if (album) chat.shareAlbum(own, shared);
+    else for (const id of own) chat.shareStreamed(id, shared);
     return reply.code(204).send();
   });
 

@@ -1751,7 +1751,7 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
                 },
                 onFile = { f -> storedById[f.id]?.let { m -> attachments[m.id]?.let { openAttachment(m, it) } } },
                 onOpen = { openAlbumItem(items, it) },
-                sharing = ownSharing, onSharing = setSharing,
+                sharing = ownSharing, onSharing = setSharing, toCome = (a.count - a.tiles.size).coerceAtLeast(0),
             ) { album = null }
         }
     }

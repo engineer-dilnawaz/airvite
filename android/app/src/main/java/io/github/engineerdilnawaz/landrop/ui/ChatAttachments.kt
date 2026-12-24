@@ -340,8 +340,6 @@ private fun AlbumTiles(a: Attach.Album, mine: Boolean, name: String, onOpen: () 
     val shown = tiles.take(4)
     val more = a.count - shown.size
     val gap = 3.dp
-    // Some of your streamed ones stopped, not all (all of it is greyed as one): each stopped one greyed on its own.
-    val some = a.stoppedStreams > 0 && a.stoppedStreams < a.streams
     @Composable
     // A photo or video opens on its own (pictures come first, so its place here is its place among them); the +more
     // one, a file, or any while it's still going, opens the whole album.
@@ -349,7 +347,8 @@ private fun AlbumTiles(a: Attach.Album, mine: Boolean, name: String, onOpen: () 
         if (onItem != null && a.sending == null && shown[i].picture && !(i == shown.lastIndex && more > 0)) onItem(i) else onOpen()
     }) {
         val counted = i == shown.lastIndex && more > 0
-        AlbumTile(shown[i], Modifier.matchParentSize().stoppedBlur(shown[i].stopped && (some || !mine)), quiet = a.sending != null, counted = counted)
+        // Each stopped one greyed on its own, under the "+N", which stays sharp, as on the laptops.
+        AlbumTile(shown[i], Modifier.matchParentSize().stoppedBlur(shown[i].stopped), quiet = a.sending != null, counted = counted)
         if (counted) Box(Modifier.matchParentSize().clip(TileShape).background(Color.Black.copy(alpha = 0.5f)), contentAlignment = Alignment.Center) {
                 Text("+${more.grouped()}", fontSize = 26.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
             }

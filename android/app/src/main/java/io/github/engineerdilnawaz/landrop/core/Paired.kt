@@ -929,15 +929,27 @@ class Paired(
      */
     fun shareStreaming(ids: List<String>, stop: Boolean) = scope.launch {
         val told = mutableSetOf<String>()
-        store.batch { for (id in ids) shareStreamed(id, stop, told) }
+        // All of one album: said once for all of it, so it changes there at once, not a file at a time.
+        val first = ids.firstOrNull()?.let(store::message)
+        val album = first?.albumId?.takeIf { id ->
+            ids.size > 1 && store.albumMessages(id).count { it.senderId == "self" && it.attachment?.live == true } == ids.size
+        }
+        store.batch {
+            for (id in ids) shareStreamed(id, stop, told, quiet = album != null)
+            if (album != null) for (device in audience(first.chatId)) {
+                store.enqueue(device.id, if (stop) PeerEvent.StreamStopped(first.id, album = true) else PeerEvent.StreamShared(first.id, album = true))
+                told += device.id
+            }
+        }
         for (id in told) launch { flush(id) }
     }
 
     /** [told], when given, collects who's to hear it instead of sending at once: they're sent to after, together. */
-    private fun shareStreamed(messageId: String, stopped: Boolean, told: MutableSet<String>? = null) {
+    private fun shareStreamed(messageId: String, stopped: Boolean, told: MutableSet<String>? = null, quiet: Boolean = false) {
         val m = store.message(messageId)?.takeIf { it.senderId == "self" && !it.deleted } ?: return
         val a = m.attachment?.takeIf { it.live && it.stopped != stopped } ?: return
         store.setAttachment(messageId, a.copy(stopped = stopped))
+        if (quiet) return
         for (device in audience(m.chatId)) {
             val event = if (stopped) PeerEvent.StreamStopped(messageId) else PeerEvent.StreamShared(messageId)
             if (told == null) tell(device.id, event) else { store.enqueue(device.id, event); told += device.id }
@@ -1387,7 +1399,7 @@ class Paired(
                 val at = arrived(m.createdAt)
                 // A streamed file's words are only for older apps, which can't play it.
                 val text = m.text.takeUnless { attachment?.live == true }
-                val message = Message(m.id, chatId, device.id, device.name, at, text, replyTo, delivered = true, attachment = attachment, albumId = albumOf(m.albumId))
+                val message = Message(m.id, chatId, device.id, device.name, at, text, replyTo, delivered = true, attachment = attachment, albumId = albumOf(m.albumId), albumCount = albumCountOf(m))
                 if (store.addMessage(message, m.vouch, m.createdAt.takeIf { it != at })) {
                     heardTyping(chatId, null)
                     onMessage(message, device)
@@ -1441,8 +1453,12 @@ class Paired(
             // Only its own streamed file, in your chat or a group you share.
             is PeerEvent.StreamStopped, is PeerEvent.StreamShared -> {
                 val id = if (event is PeerEvent.StreamStopped) event.messageId else (event as PeerEvent.StreamShared).messageId
-                store.message(id)?.takeIf { (it.chatId == chatId || isGroupId(it.chatId)) && it.senderId == device.id }
-                    ?.let { revoke(it.id, stopped = event is PeerEvent.StreamStopped, from = device) }
+                val whole = (event as? PeerEvent.StreamStopped)?.album ?: (event as? PeerEvent.StreamShared)?.album
+                store.message(id)?.takeIf { (it.chatId == chatId || isGroupId(it.chatId)) && it.senderId == device.id }?.let { m ->
+                    // Said for its whole album: all of it changes at once.
+                    val all = if (whole == true && m.albumId != null) store.albumMessages(m.albumId).filter { it.senderId == device.id && it.chatId == m.chatId } else listOf(m)
+                    store.batch { for (each in all) revoke(each.id, stopped = event is PeerEvent.StreamStopped, from = device) }
+                }
             }
             is PeerEvent.ClipCopied -> {
                 _copies.update { it + (event.id to (it[event.id].orEmpty() + (device.id to event.at))) }
@@ -1533,7 +1549,7 @@ class Paired(
                 if (m.text == null && attachment == null) return
                 val replyTo = m.replyTo?.let { if (it.senderId == self.id) it.copy(senderId = "self") else it }
                 val text = m.text.takeUnless { attachment?.live == true }
-                val message = Message(m.id, group.id, device.id, device.name, arrived(m.createdAt), text, replyTo, delivered = true, attachment = attachment, albumId = albumOf(m.albumId))
+                val message = Message(m.id, group.id, device.id, device.name, arrived(m.createdAt), text, replyTo, delivered = true, attachment = attachment, albumId = albumOf(m.albumId), albumCount = albumCountOf(m))
                 if (store.addMessage(message)) {
                     heardTyping(group.id, null)
                     onGroupMessage(message, group)
@@ -1681,6 +1697,10 @@ class Paired(
         private val UUID_PATTERN = Regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
         /** The pick a message from another device says it was sent in; a malformed one is dropped, not the message. */
         private fun albumOf(id: String?) = id?.takeIf(UUID_PATTERN::matches)
+        /** The laptops' MAX_ALBUM: the most files one album says it holds. */
+        private const val MAX_ALBUM = 100_000
+        /** How many its album holds, as its sender said: dropped when it's out of range, as the laptops do. */
+        private fun albumCountOf(m: PeerMessage) = m.albumCount?.takeIf { albumOf(m.albumId) != null && it in 2..MAX_ALBUM && (m.albumIndex ?: -1) in 0 until it }
         /** A device's id, as a laptop's guests have one. */
         private val DEVICE_ID = Regex("^[0-9a-f]{32}$")
         /** The laptops' MAX_RELAYED_GUESTS and MAX_DEVICE_NAME_LENGTH. */

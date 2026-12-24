@@ -869,6 +869,8 @@ fun AlbumGrid(
     /** Your own streamed one: whether you've stopped sharing it (null for anything else), and to stop or share again. */
     sharing: (MediaItem) -> Boolean? = { null },
     onSharing: (List<MediaItem>, stop: Boolean) -> Unit = { _, _ -> },
+    /** How many of it are still on their way: their places shimmer at its end until each arrives, as on the laptops. */
+    toCome: Int = 0,
     onDismiss: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
@@ -897,7 +899,7 @@ fun AlbumGrid(
     val shownMedia = shown.map { it.value }
     // As on the laptops: who sent it, and "Today · 6 photos".
     val kind = when { files.isNotEmpty() -> "items"; items.all { it.video == null } -> "photos"; else -> "photos and videos" }
-    val subtitle = "${dayLabel(at)} · ${(items.size + files.size).grouped()} $kind"
+    val subtitle = "${dayLabel(at)} · ${(items.size + files.size + toCome).grouped()} $kind"
     val p = picked.orEmpty()
     val playingId = LocalPlayer.current.current
     // As the composer's Attached: on the chat's wallpaper, each in your bubble's frame, Download all at the foot.
@@ -964,6 +966,9 @@ fun AlbumGrid(
             val sound = audioFiles[f.id]
             if (sound != null) AlbumAudioTile(f.name, sound, stopped, picked == null, Modifier.aspectRatio(1f).then(look))
             else FileTypeTile(f.name, Modifier.aspectRatio(1f).then(look))
+        }
+        if (show == "all") items(toCome, key = { "to-come:$it" }) {
+            Box(Modifier.aspectRatio(1f).pickedFrame(16.dp).background(colors.field)) { PictureLoading() }
         }
         if (shown.isEmpty() && shownFiles.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
             Text(

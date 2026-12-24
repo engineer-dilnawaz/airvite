@@ -1608,11 +1608,16 @@ function LanDropPage() {
       const previewQueue = pLimit(PREVIEWS_AT_ONCE);
       // One id for the whole pick, so it shows as one album wherever it's seen, however many requests carry it.
       const albumId = toUpload.length > 1 ? randomUuid() : undefined;
+      // To a paired device, an album goes as the phones send one: photos and videos first, each with its place and the
+      // album's size, and a preview only for its first few, the bubble's covers. The other side draws it whole at once
+      // and asks for any other tile's picture as it's shown.
+      const album = isPairedChat(chatId) && !!albumId;
+      if (album) toUpload.sort((a, b) => Number(!/^(image|video)\//.test(a.type)) - Number(!/^(image|video)\//.test(b.type)));
       const previews = toUpload.map((file, i) => {
         const keptHere = streams(file, chatId) && isPairedChat(chatId);
         // Past the first few hundred, none: making them all held a big pick back for minutes before any of it went.
         // A streamed photo without one is shown from the photo itself on the other side.
-        if (i >= PREVIEWED_OF_A_PICK) return Promise.resolve([undefined, {}] as const);
+        if (i >= (album ? ALBUM_COVERS : PREVIEWED_OF_A_PICK)) return Promise.resolve([undefined, {}] as const);
         return previewQueue(async () => {
           const { thumb, ...shape } = await smallPreview(file);
           // The shape comes from the preview's own decoding; measured apart only when that couldn't.
@@ -1646,7 +1651,7 @@ function LanDropPage() {
           try {
             const attachments = await Promise.all(toUpload.map(attachmentOf));
             for (let at = 0; at < attachments.length; at += MAX_PICK) {
-              const { messages } = await api<{ messages: Message[] }>(routes.messagesMany, "POST", { chatId, replyToId, albumId, attachments: attachments.slice(at, at + MAX_PICK) });
+              const { messages } = await api<{ messages: Message[] }>(routes.messagesMany, "POST", { chatId, replyToId, albumId, ...(albumId && { albumCount: toUpload.length, albumFrom: at }), attachments: attachments.slice(at, at + MAX_PICK) });
               replyToId = undefined;
               const sentAs = new Map(messages.map((m, j) => [shown[at + j]!.id, m.id]));
               setHolding((all) => all.map((h) => (sentAs.has(h.message.id) ? { ...h, sent: sentAs.get(h.message.id) } : h)));
@@ -2588,8 +2593,10 @@ function LanDropPage() {
     const chosen = messages.filter((m) => (mine ? m.senderId === selfId && !!m.attachment?.streamed : m.senderId !== selfId && m.attachment?.status === "live"));
     // An album's stop, or share again, goes as one: the others hear it once, not once per file.
     if (what !== "keep" && chosen.length > 1 && chosen.every((m) => isPairedChat(m.chatId))) {
+      // All of one album: said once for all of it, so it changes there at once, not a file at a time.
+      const album = !!chosen[0]!.albumId && chosen.every((m) => m.albumId === chosen[0]!.albumId) && state.messages.filter((m) => m.albumId === chosen[0]!.albumId && m.senderId === selfId && m.attachment?.streamed).length === chosen.length;
       for (let at = 0; at < chosen.length; at += MAX_PICK) {
-        await api(routes.streamShareMany, "POST", { ids: chosen.slice(at, at + MAX_PICK).map((m) => m.id), shared: what === "share" }).catch((err: Error) =>
+        await api(routes.streamShareMany, "POST", { ids: chosen.slice(at, at + MAX_PICK).map((m) => m.id), shared: what === "share", album }).catch((err: Error) =>
           dispatch({ type: "notice", notice: `Couldn't ${what === "stop" ? "stop sharing" : "share"} them: ${err.message}` }),
         );
       }
@@ -3892,6 +3899,8 @@ const uploadQueue = pLimit(3);
 const PREVIEWS_AT_ONCE = 4;
 /** How many of one pick take a small preview along; the rest go without, so a pick of thousands is sent at once. */
 const PREVIEWED_OF_A_PICK = 300;
+/** An album to a paired device: its bubble's covers, the only ones that take a preview along. */
+const ALBUM_COVERS = 4;
 /** Reads of one chat this close together are told to the host as one. */
 const READ_REPORT_MS = 400;
 

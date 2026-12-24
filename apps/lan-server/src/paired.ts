@@ -216,12 +216,12 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
   }
 
   /** One of this laptop's own streamed files stops being shared, or is shared again: everyone it went to hears so at once. */
-  function setShared(message: Message, shared: boolean): void {
+  function setShared(message: Message, shared: boolean, quiet = false): void {
     const a = message.attachment!;
     if (!a.stopped === shared) return;
     const { stopped: _was, ...rest } = a;
     updated({ ...message, attachment: shared ? rest : { ...rest, stopped: true } });
-    for (const device of hearers(message.chatId)) tell(device.id, { type: shared ? "stream:shared" : "stream:stopped", messageId: message.id });
+    if (!quiet) for (const device of hearers(message.chatId)) tell(device.id, { type: shared ? "stream:shared" : "stream:stopped", messageId: message.id });
   }
 
   /**
@@ -974,7 +974,9 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
           case "stream:shared": {
             const message = contacts.message(event.messageId);
             if (message && (message.chatId === chatId || isPhoneGroupChat(message.chatId)) && message.senderId === device.id) {
-              revoke(message, event.type === "stream:stopped");
+              // Said for its whole album: all of it changes at once.
+              const all = event.album && message.albumId ? contacts.albumMessages(message.chatId, message.albumId, device.id) : [message];
+              for (const m of all) revoke(m, event.type === "stream:stopped");
             }
             break;
           }
@@ -1067,6 +1069,7 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
       },
       ...(wireReply && { replyTo: wireReply }),
       ...(message.albumId && { albumId: message.albumId }),
+      ...(message.albumId && message.albumCount !== undefined && { albumCount: message.albumCount, albumIndex: message.albumIndex }),
       vouch: vouch(ownKey, { id: message.id, createdAt: message.createdAt }),
     });
     for (const device of audience(message.chatId)) tell(device.id, event);
@@ -1216,6 +1219,7 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
       attachment: { name: string; size: number; mimeType: string; live: boolean; folder?: unknown; thumb?: string; ratio?: number; seconds?: number; path?: string },
       replyToId?: string,
       albumId?: string,
+      place?: { albumCount: number; albumIndex: number },
     ): Message {
       audience(chatId);
       if (attachment.folder) throw new HttpError(400, "Paired devices get files themselves: folders can't be sent to them yet");
@@ -1239,7 +1243,7 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
           ...(streamed && attachment.ratio && isMedia(attachment.mimeType) && { ratio: attachment.ratio }),
           ...(streamed && attachment.seconds && attachment.mimeType.startsWith("video/") && { seconds: attachment.seconds }),
         },
-        ...(albumId && { albumId }),
+        ...(albumId && { albumId, ...place }),
       };
       contacts.addMessage(message, ctx.networkId);
       const source = streamed ? sourceAt(attachment.path, attachment.size) : undefined;
@@ -1249,8 +1253,18 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
     },
 
     /** A whole pick, saved as one: all of it is sent, or, if any of it can't be, none, never half an album. */
-    createAttachments(window: { id: string; name: string }, chatId: string, attachments: Parameters<typeof this.createAttachment>[2][], replyToId?: string, albumId?: string): Message[] {
-      return contacts.transaction(() => attachments.map((a, i) => this.createAttachment(window, chatId, a, i === 0 ? replyToId : undefined, albumId)));
+    createAttachments(
+      window: { id: string; name: string },
+      chatId: string,
+      attachments: Parameters<typeof this.createAttachment>[2][],
+      replyToId?: string,
+      albumId?: string,
+      albumCount?: number,
+      albumFrom = 0,
+    ): Message[] {
+      // Each file's place in the whole album, as its sender laid it out: the others draw it whole from its first files.
+      const placeOf = (i: number) => (albumCount !== undefined && albumFrom + i < albumCount ? { albumCount, albumIndex: albumFrom + i } : undefined);
+      return contacts.transaction(() => attachments.map((a, i) => this.createAttachment(window, chatId, a, i === 0 ? replyToId : undefined, albumId, placeOf(i))));
     },
 
     /** Send again: this laptop's own file that didn't finish sending waits for its bytes once more. */
@@ -1290,6 +1304,7 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
         attachment: { name, size, mimeType, sha256, ...(thumb && { thumb }) },
         ...(wireReply && { replyTo: wireReply }),
         ...(ready.albumId && { albumId: ready.albumId }),
+        ...(ready.albumId && ready.albumCount !== undefined && { albumCount: ready.albumCount, albumIndex: ready.albumIndex }),
         vouch: vouch(ownKey, { id, createdAt: ready.createdAt, sha256 }),
       });
       for (const device of audience(ready.chatId)) tell(device.id, event);
@@ -1369,8 +1384,24 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
       if (device && !device.unpaired) tell(device.id, { type: "stream:kept", messageId: id });
     },
 
+    /**
+     * A whole album of this laptop's own streamed files stopped or shared again: the others hear it once, for all of it,
+     * so it changes at once there rather than a file at a time.
+     */
+    shareAlbum(ids: string[], shared: boolean): void {
+      const told = new Map<string, Message>();
+      for (const id of ids) {
+        this.shareStreamed(id, shared, true);
+        const message = contacts.message(id);
+        if (message?.albumId && !told.has(message.chatId)) told.set(message.chatId, message);
+      }
+      for (const message of told.values()) {
+        for (const device of hearers(message.chatId)) tell(device.id, { type: shared ? "stream:shared" : "stream:stopped", messageId: message.id, album: true });
+      }
+    },
+
     /** Stop sharing one of this laptop's own streamed files, or share it again: everyone it was streamed to hears so at once. */
-    shareStreamed(id: string, shared: boolean): void {
+    shareStreamed(id: string, shared: boolean, quiet = false): void {
       const message = contacts.message(id);
       const a = message?.attachment;
       if (!message || message.senderId !== "self" || message.deleted || !a?.streamed || a.status !== "ready") throw new HttpError(404, "Not one of your streamed files");
@@ -1379,7 +1410,7 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
       if (shared && source && sourceAt(source.path, a.size)?.changedAt !== source.changedAt) {
         throw new HttpError(410, "The file was moved or changed since it was sent");
       }
-      setShared(message, shared);
+      setShared(message, shared, quiet);
     },
 
     async openFile(id: string, range: { start: number; end: number }) {

@@ -49,6 +49,8 @@ data class Message(
     val network: String? = null,
     /** Sent in one pick with others: they share this id and show as one album. Older messages have none and are grouped by time. */
     val albumId: String? = null,
+    /** How many its album holds, as its sender said with its first: the album shows whole while the rest arrive. */
+    val albumCount: Int? = null,
 )
 
 /**
@@ -135,7 +137,7 @@ const val THUMB_REF = "thumb:"
  * chats, the outbox of news still to deliver, and what's been read. The phone's own counterpart of a laptop's
  * contacts.db. Every change bumps `changes`, which the screens watch to read again.
  */
-class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 19), PeerStore {
+class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 20), PeerStore {
     /** Where the chats' files are kept, one per message, named by its id: Documents/LANDrop/Files (see [Backup]). */
     val filesDir = Backup.filesDir(context)
     val cacheDir: java.io.File = context.cacheDir
@@ -157,9 +159,11 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 19
     /** Many writes as one (test data): in a single transaction, said changed once, at the end. */
     fun batch(block: () -> Unit) {
         val db = writableDatabase
+        // One inside another is said changed with the outer one, at its end.
+        val was = quiet
         quiet = true
         db.beginTransaction()
-        try { block(); db.setTransactionSuccessful() } finally { db.endTransaction(); quiet = false; changed() }
+        try { block(); db.setTransactionSuccessful() } finally { db.endTransaction(); quiet = was; changed() }
     }
     /** Something read alongside the store changed (the phone's own name): whatever shows it reads again. */
     fun touch() = changed()
@@ -196,6 +200,7 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 19
         addLoungeSigned(db)
         addForgotten(db)
         addAlbumColumn(db, "messages")
+        addAlbumCountColumn(db, "messages")
         addTrash(db)
         addAlbumIndex(db)
     }
@@ -229,7 +234,12 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 19
         // Messages from before have none and are grouped by sender and time, as they were.
         if (oldVersion < 18) for (table in listOf("messages", "trash")) addAlbumColumn(db, table)
         if (oldVersion < 19) addAlbumIndex(db)
+        // Albums from before have none: they're as big as what's here of them, as they were.
+        if (oldVersion < 20) for (table in listOf("messages", "trash")) addAlbumCountColumn(db, table)
     }
+
+    /** How many a message's album holds, as its sender said (Message.albumCount). */
+    private fun addAlbumCountColumn(db: SQLiteDatabase, table: String) = db.execSQL("ALTER TABLE $table ADD COLUMN album_count INTEGER")
 
     /** A big album is read on its own (Store.bubbles, albumMessages), not by scanning every message. */
     private fun addAlbumIndex(db: SQLiteDatabase) = db.execSQL("CREATE INDEX messages_album ON messages (album_id, created_at) WHERE album_id IS NOT NULL")
@@ -541,6 +551,7 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 19
         editedAt = if (isNull(17) || getInt(16) == 1) null else getLong(17),
         network = getString(23),
         albumId = getString(24),
+        albumCount = if (isNull(25)) null else getInt(25),
     )
 
     /**
@@ -555,7 +566,7 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 19
 
     private val messageColumns = "id, chat_id, sender_id, sender_name, created_at, text, reply_to, delivered, " +
         "att_name, att_size, att_mime, att_sha256, att_status, att_source, att_ratio, att_seconds, deleted, edited_at, " +
-        "att_expires_at, lounge_holder, att_wanted, lounge_stopped, att_thumb, lounge_network, album_id"
+        "att_expires_at, lounge_holder, att_wanted, lounge_stopped, att_thumb, lounge_network, album_id, album_count"
 
     /**
      * Many messages, read whole as of one moment. Their previews fill a cursor's window after a few dozen, and the next
@@ -750,6 +761,7 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 19
             put("delivered", if (m.delivered) 1 else 0); put("vouch", vouch); put("vouch_sent_at", vouchSentAt); put("edited_at", m.editedAt)
             if (m.deleted) put("deleted", 1)
             put("album_id", m.albumId)
+            put("album_count", m.albumCount)
             attachment(m.attachment)
             // A Lounge message is tagged with the Wi-Fi it's said or heard on, whichever way it comes in.
             if (m.chatId == LOUNGE_CHAT_ID) put("lounge_network", m.network ?: runCatching { loungeNetwork() }.getOrNull())

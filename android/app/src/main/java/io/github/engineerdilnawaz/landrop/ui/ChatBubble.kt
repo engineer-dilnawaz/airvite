@@ -448,8 +448,9 @@ fun ChatBubble(
                                     action = streamStopped?.let { stopped -> (if (stopped) "Share again" else "Stop sharing") to { onStreamSharing(!stopped) } },
                                 )
                             }
-                            // Stopped: greyed out, so it's plain at a glance it no longer plays for anyone.
-                            Box(Modifier.stoppedBlur(streamStopped == true)) {
+                            // Stopped: greyed out, so it's plain at a glance it no longer plays for anyone. An album's tiles
+                            // are, each, under its "+N", which stays sharp, as on the laptops.
+                            Box(Modifier.stoppedBlur(streamStopped == true && attach !is Attach.Album)) {
                                 AttachView(m.id, attach, mine, ink, m.senderName, onOpen, onSoon, whole = browse, onItem = onOpenItem, onKeep = onKeep)
                                 // A voice message's time shares the row with its length.
                                 if (attach is Attach.Voice && text.isEmpty()) Box(Modifier.align(Alignment.BottomEnd).padding(bottom = 2.dp)) { meta(metaInk) }
