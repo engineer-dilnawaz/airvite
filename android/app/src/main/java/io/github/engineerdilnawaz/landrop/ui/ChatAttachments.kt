@@ -115,7 +115,7 @@ sealed interface Attach {
      */
     data class Album(
         val tiles: List<Tile>, val sending: Float? = null, val fetch: List<String> = emptyList(), val fetchSize: Long = 0,
-        /** How many it holds: more than `tiles` for a big one, read only as far as its bubble draws (see Store.newestPage). */
+        /** How many it holds: more than `tiles` for a big one, read only as far as its bubble draws (see Store.bubbles). */
         val count: Int = tiles.size,
         /** How many are streamed, and how many of those their sender stopped. */
         val streams: Int = tiles.count { it.streamed },

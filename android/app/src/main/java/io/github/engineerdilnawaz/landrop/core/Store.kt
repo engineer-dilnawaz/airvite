@@ -106,16 +106,19 @@ data class Clip(val id: String, val text: String, val at: Long, val deviceId: St
  */
 data class ChatEvent(val kind: String, val at: Long, val count: Int? = null)
 
-/** Albums bigger than this are read on a chat's page only as far as their bubble draws (see Store.newestPage). */
+/** Albums bigger than this are read on a chat's page only as far as their bubble draws (see Store.bubbles). */
 const val WHOLE_ALBUM_MAX = 50
 /** How many of an album's tiles its bubble draws. */
 const val ALBUM_SHOWN = 4
 
+/** Where a bubble sits in its chat: when its last message came, and that message's row, which breaks ties. */
+data class BubbleAt(val at: Long, val row: Long)
+
 /**
- * A chat's newest bubbles (Store.newestPage): `bubbles` of them, the oldest made of `oldestRows` messages; `full` when
- * as many were asked for as came, so there may be older ones.
+ * One bubble of a chat (Store.bubbles): a message, or an album sent with its id, whose messages come together, oldest
+ * first; a big album's only as far as its bubble draws, with `rest` summing up the others.
  */
-class ChatPage(val messages: List<Message>, val rests: Map<String, AlbumRest>, val bubbles: Int, val oldestRows: Int, val full: Boolean)
+class Bubble(val key: String, val at: BubbleAt, val messages: List<Message>, val rest: AlbumRest?)
 
 /**
  * A big album on a chat's page, past the few of its messages the page holds: every message's id (what deleting or
@@ -227,7 +230,7 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 19
         if (oldVersion < 19) addAlbumIndex(db)
     }
 
-    /** A big album is read on its own (Store.newestPage, albumMessages), not by scanning every message. */
+    /** A big album is read on its own (Store.bubbles, albumMessages), not by scanning every message. */
     private fun addAlbumIndex(db: SQLiteDatabase) = db.execSQL("CREATE INDEX messages_album ON messages (album_id, created_at) WHERE album_id IS NOT NULL")
 
     /** The pick a message was sent in (Message.albumId). */
@@ -601,25 +604,42 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 19
         ) { message() }.asReversed()
 
     /**
-     * A chat's newest `bubbles` bubbles, oldest first: an album counts once, and its messages come together where its
-     * last one arrived. An album of more than [WHOLE_ALBUM_MAX] is read only as much as its bubble draws, the rest
-     * summed up in [ChatPage.rests]: one of ten thousand was read whole on every change, and grouped again on every
-     * tick of a transfer. In the Lounge, `network` keeps to those said or heard on one Wi-Fi.
+     * Up to `count` of a chat's bubbles, newest first: the newest, or those older than `olderThan` (at it too, when
+     * `andAt`), or the oldest of those newer than `newerThan`. An album counts once, and its messages come together where
+     * its last one arrived. An album of more than [WHOLE_ALBUM_MAX] is read only as far as its bubble draws, the rest
+     * summed up in [Bubble.rest]: one of ten thousand was read whole on every change, and grouped again on every tick of
+     * a transfer. In the Lounge, `network` keeps to those said or heard on one Wi-Fi.
      */
-    fun newestPage(chatId: String, bubbles: Int, network: String? = null): ChatPage {
+    fun bubbles(
+        chatId: String, count: Int, network: String? = null,
+        olderThan: BubbleAt? = null, andAt: Boolean = false, newerThan: BubbleAt? = null,
+    ): List<Bubble> {
         val db = readableDatabase
         // Every read as of one moment, as rows() does.
         db.beginTransactionNonExclusive()
         try {
             val where = "chat_id = ?" + (if (network != null) " AND lounge_network = ?" else "")
             val args = listOfNotNull(chatId, network)
-            class Key(val key: String, val album: Boolean, val count: Int, val from: Long)
+            class Key(val key: String, val album: Boolean, val count: Int, val from: Long, val at: BubbleAt)
+            // Bound arguments are text, and text is always greater than a number, so these are read back as numbers.
+            val (having, order, edge) = when {
+                olderThan != null -> Triple(
+                    " HAVING MAX(created_at) < CAST(? AS INTEGER) OR (MAX(created_at) = CAST(? AS INTEGER) AND MAX(rowid) ${if (andAt) "<=" else "<"} CAST(? AS INTEGER))", "DESC",
+                    listOf("${olderThan.at}", "${olderThan.at}", "${olderThan.row}"),
+                )
+                newerThan != null -> Triple(
+                    " HAVING MAX(created_at) > CAST(? AS INTEGER) OR (MAX(created_at) = CAST(? AS INTEGER) AND MAX(rowid) > CAST(? AS INTEGER))", "ASC",
+                    listOf("${newerThan.at}", "${newerThan.at}", "${newerThan.row}"),
+                )
+                else -> Triple("", "DESC", emptyList())
+            }
             val keys = db.rawQuery(
-                "SELECT COALESCE(album_id, id), album_id IS NOT NULL, COUNT(*), MIN(created_at) FROM messages WHERE $where " +
-                    "GROUP BY 1 ORDER BY MAX(created_at) DESC, MAX(rowid) DESC LIMIT ?",
-                (args + "$bubbles").toTypedArray(),
-            ).use { c -> buildList { while (c.moveToNext()) add(Key(c.getString(0), c.getInt(1) == 1, c.getInt(2), c.getLong(3))) } }
-            if (keys.isEmpty()) return ChatPage(emptyList(), emptyMap(), 0, 0, false)
+                "SELECT COALESCE(album_id, id), album_id IS NOT NULL, COUNT(*), MIN(created_at), MAX(created_at), MAX(rowid) FROM messages WHERE $where " +
+                    "GROUP BY 1$having ORDER BY MAX(created_at) $order, MAX(rowid) $order LIMIT ?",
+                (args + edge + "$count").toTypedArray(),
+            ).use { c -> buildList { while (c.moveToNext()) add(Key(c.getString(0), c.getInt(1) == 1, c.getInt(2), c.getLong(3), BubbleAt(c.getLong(4), c.getLong(5)))) } }
+                .let { if (newerThan != null) it.asReversed() else it }
+            if (keys.isEmpty()) return emptyList()
             val big = keys.filter { it.album && it.count > WHOLE_ALBUM_MAX }.map { it.key }
             val wanted = keys.mapTo(HashSet()) { it.key }
             val byKey = HashMap<String, List<Message>>()
@@ -652,12 +672,18 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 19
                     rests[album] = AlbumRest(ids, c.getInt(0), c.getInt(1), c.getInt(2) == c.getInt(0), c.getInt(3), c.getInt(4))
                 }
             }
-            val messages = keys.asReversed().flatMap { byKey[it.key].orEmpty() }
-            return ChatPage(messages, rests, keys.size, byKey[keys.last().key].orEmpty().size, keys.size == bubbles)
+            return keys.mapNotNull { k -> byKey[k.key]?.takeIf { it.isNotEmpty() }?.let { Bubble(k.key, k.at, it, rests[k.key]) } }
         } finally {
             db.endTransaction()
         }
     }
+
+    /** Where the bubble holding message `id` sits, to start a chat's pages there. */
+    fun bubbleAt(id: String): BubbleAt? =
+        readableDatabase.rawQuery(
+            "SELECT MAX(created_at), MAX(rowid) FROM messages WHERE COALESCE(album_id, id) = (SELECT COALESCE(album_id, id) FROM messages WHERE id = ?)",
+            arrayOf(id),
+        ).use { c -> if (c.moveToFirst() && !c.isNull(0)) BubbleAt(c.getLong(0), c.getLong(1)) else null }
 
     /** Every message of an album, oldest first: a big one's whole, read when it's opened. */
     fun albumMessages(albumId: String): List<Message> =
@@ -684,11 +710,6 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 19
             arrayOf(chatId, like, "$limit"),
         ).use { c -> buildList { while (c.moveToNext()) add(c.getString(0) to c.getLong(1)) } }
     }
-
-    /** How many of a chat's bubbles are at `at` or newer: the page size that reaches back to a message from then. */
-    fun countSince(chatId: String, at: Long): Int =
-        readableDatabase.rawQuery("SELECT COUNT(DISTINCT COALESCE(album_id, id)) FROM messages WHERE chat_id = ? AND created_at >= ?", arrayOf(chatId, "$at"))
-            .use { if (it.moveToFirst()) it.getInt(0) else 0 }
 
     /** What a chat holds on this phone, for its info: messages, and how many of them are photos, videos and other files. */
     fun counts(chatId: String): ChatCounts =

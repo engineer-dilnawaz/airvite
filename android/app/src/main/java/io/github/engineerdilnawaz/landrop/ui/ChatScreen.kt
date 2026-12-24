@@ -126,6 +126,8 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
+import androidx.paging.LoadState
+import androidx.paging.compose.collectAsLazyPagingItems
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.engineerdilnawaz.landrop.LanDropApp
 import io.github.engineerdilnawaz.landrop.BuildConfig
@@ -166,8 +168,6 @@ private fun sameRun(a: Message, b: Message) =
 
 /** Stands for "not read yet" where null already means "none". */
 
-/** How many messages a chat reads at a time. */
-private const val PAGE = 200
 
 /** Each pairing, unpairing and history request sits just before the first message after it, as on the laptops. */
 private fun lines(newestFirst: List<Message>, allLoaded: Boolean, events: List<io.github.engineerdilnawaz.landrop.core.ChatEvent>): List<Line> = buildList {
@@ -237,17 +237,29 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
     }
     // This phone left: what was said stays to read, and nothing more can be sent.
     val leftGroup = group != null && !group.has(selfId)
-    // A page of the newest messages, growing as you scroll back; null until the first page is read, so the chat
-    // appears already at its newest message instead of scrolling there. A bigger page keeps the one before on screen.
-    var limit by rememberSaveable(chatId) { mutableIntStateOf(PAGE) }
-    var page by remember(chatId) { mutableStateOf<List<Message>?>(null) }
-    /** The big albums on the page, held only as far as their bubbles draw, and how many bubbles the page has. */
-    var rests by remember(chatId) { mutableStateOf<Map<String, io.github.engineerdilnawaz.landrop.core.AlbumRest>>(emptyMap()) }
-    var bubbles by remember(chatId) { mutableIntStateOf(0) }
-    /** Whether there are older messages than the page holds. */
-    var older by remember(chatId) { mutableStateOf(false) }
-    // The Lounge's Hide expired files (its info's setting), read with the page so nothing shows and then goes.
-    var hideExpired by remember(chatId) { mutableStateOf(false) }
+    // The chat's bubbles, a page at a time as they're scrolled to (see ChatPages), kept while its info is open so coming
+    // back shows them at once. Null until the first page is in, so the chat opens already at its newest message.
+    val pager = androidx.lifecycle.viewmodel.compose.viewModel(key = "chat:$chatId") {
+        ChatPages(node.store, chatId) { if (lounge) loungeFilter(node.store.setting("lounge_network"), node.store.loungeNetworks(), node.loungeNetwork()) else null }
+    }
+    val pageItems = pager.pages.collectAsLazyPagingItems()
+    val snapshot = pageItems.itemSnapshotList
+    val loads = pageItems.loadState
+    val inYet = snapshot.isNotEmpty() || (loads.refresh is LoadState.NotLoading && loads.append.endOfPaginationReached)
+    val page = remember(snapshot, inYet) { if (!inYet) null else snapshot.items.asReversed().flatMap { it.messages } }
+    /** The big albums loaded, held only as far as their bubbles draw. */
+    val rests = remember(snapshot) { snapshot.items.mapNotNull { b -> b.rest?.let { b.key to it } }.toMap() }
+    /** Which loaded bubble each message is in: drawing it tells Paging where you are. */
+    val bubbleOf = remember(snapshot) { HashMap<String, Int>().apply { snapshot.items.forEachIndexed { i, b -> b.messages.forEach { put(it.id, i) } } } }
+    /** Whether there are older messages than the pages hold. */
+    val older = !loads.append.endOfPaginationReached
+    /** Whether the newest is loaded: after jumping back to an old message, newer pages load as you scroll down. */
+    val newestLoaded = loads.prepend.endOfPaginationReached
+    // A page that couldn't be read (the database busy a moment) is read again shortly, never left blank.
+    val failed = listOf(loads.refresh, loads.append, loads.prepend).any { it is LoadState.Error }
+    LaunchedEffect(failed) { if (failed) { kotlinx.coroutines.delay(1000); pageItems.retry() } }
+    // The Lounge's Hide expired files (its info's setting).
+    val hideExpired = query(node, false, chatId) { lounge && node.store.switch("lounge_hide_expired", false) }
     val version by node.store.changes.collectAsStateWithLifecycle()
     // The Lounge across Wi-Fis: one chip per Wi-Fi it has messages from (the one this phone is on marked), All first.
     // The pick is remembered; read with the page, so the chat never opens on All and then jumps to the pick.
@@ -284,42 +296,6 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
         node.lounge.say(words, replyToId, network = to)
         toldWaiting(to)
         return true
-    }
-    // Like query(): each read finishes before the next, so a chat never stays blank while files pour in.
-    val lifecycle = LocalLifecycleOwner.current.lifecycle
-    LaunchedEffect(chatId, limit) {
-        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
-            node.store.changes.collect {
-                val read = withContext(Dispatchers.IO) {
-                    val network = if (lounge) loungeFilter(node.store.setting("lounge_network"), node.store.loungeNetworks(), node.loungeNetwork()) else null
-                    hideExpired = lounge && node.store.switch("lounge_hide_expired", false)
-                    // A page never starts inside an album: as files kept coming, its first message, so its key and its
-                    // count, changed each time, and the bubble went and came back. An album sent with its id comes whole
-                    // as one bubble; one from before there were ids is grouped by time, so one more bubble is read to
-                    // see: when it's in the page's first album, the page goes back to where that album starts, reading
-                    // further back only while the album runs past what's read.
-                    var asked = limit + 1
-                    var p = node.store.newestPage(chatId, asked, network)
-                    var got = p.messages
-                    fun joined(i: Int) = fold(listOf(got[i], got[i + 1])) { null }.members[got[i].id]?.contains(got[i + 1].id) == true
-                    // got[start] is the page's first message; what's before it, when there is any, only shows whether there's more.
-                    var start = if (p.full) p.oldestRows else 0
-                    while (start > 0 && joined(start - 1)) {
-                        start--
-                        if (start == 0 && p.full) {
-                            val had = got.size
-                            asked *= 2
-                            p = node.store.newestPage(chatId, asked, network)
-                            got = p.messages
-                            start = got.size - had
-                        }
-                    }
-                    older = start > 0
-                    Triple(got.drop(start), p.rests, p.bubbles - if (start > 0) 1 else 0)
-                }
-                page = read.first; rests = read.second; bubbles = read.third
-            }
-        }
     }
     val stored = remember(page, hideExpired) { page.orEmpty().let { p -> if (hideExpired) p.filterNot(::expiredElsewhere) else p } }
     val allLoaded = page != null && !older
@@ -647,7 +623,7 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
         if (newestId == null) return@LaunchedEffect
         val first = seenNewest == null
         seenNewest = newestId
-        if (!first && (wasAtEnd || messages.last().senderId == "self")) {
+        if (!first && newestLoaded && (wasAtEnd || messages.last().senderId == "self")) {
             // Just opened (the rest of the chat landing a moment late): snap, so it opens at the newest. Later: glide.
             if (System.currentTimeMillis() - opened < 2000) list.scrollToItem(0) else list.animateScrollToItem(0)
         }
@@ -679,11 +655,6 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
     // A note landing below the newest message (a history request answered, say) comes into view if you were at the bottom.
     val bottomKey = rows.firstOrNull()?.key
     LaunchedEffect(bottomKey) { if (rows.firstOrNull() is Line.Event && wasAtEnd) list.animateScrollToItem(0) }
-    // Near the oldest loaded message, the next page is read before you reach it, so scrolling back never hits an end.
-    LaunchedEffect(list, page, ready) {
-        snapshotFlow { list.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0 }
-            .collect { last -> if (ready && !allLoaded && last >= rows.size - PAGE / 4) limit = bubbles + PAGE }
-    }
     // Search reads the whole chat in the database, not just what's loaded.
     val found = query(node, emptyList<Pair<String, Long>>(), chatId, search) {
         if (search.isBlank()) emptyList() else node.store.chatMatches(chatId, search)
@@ -698,9 +669,10 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
         if (i < 0) {
             pendingJump = id
             scope.launch {
-                val need = withContext(Dispatchers.IO) { node.store.message(id)?.let { node.store.countSince(chatId, it.createdAt) } }
-                if (need == null) { pendingJump = null; toaster.show("That message isn't on this phone", alert = true) }
-                else if (need > limit) limit = need + PAGE / 2
+                // Not loaded: the pages start again around it.
+                val at = withContext(Dispatchers.IO) { node.store.bubbleAt(id) }
+                if (at == null) { pendingJump = null; toaster.show("That message isn't on this phone", alert = true) }
+                else pager.startAt(at)
             }
             return
         }
@@ -1001,7 +973,18 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
     }
 
     // Scrolled up from the newest: a button back down, counting what arrived from them since.
-    val atBottom by remember { derivedStateOf { list.firstVisibleItemIndex <= 1 } }
+    val atBottom by remember(newestLoaded) { derivedStateOf { newestLoaded && list.firstVisibleItemIndex <= 1 } }
+    // Back to the newest from pages opened further back: they start again from the newest, then the list goes there.
+    var toNewest by remember { mutableStateOf(false) }
+    LaunchedEffect(newestLoaded, toNewest) { if (newestLoaded && toNewest) { list.scrollToItem(0); toNewest = false } }
+    // Your own sent while you're further back than the pages reach: back to the newest to see it go, as when they do.
+    val lastHere = lastByChat[chatId]
+    var lastHereId by remember(chatId) { mutableStateOf<String?>(null) }
+    LaunchedEffect(lastHere?.id) {
+        val was = lastHereId
+        lastHereId = lastHere?.id
+        if (was != null && lastHere?.senderId == "self" && !newestLoaded) { toNewest = true; pager.startAt(null) }
+    }
     var seenUpTo by remember(chatId) { mutableStateOf(Long.MAX_VALUE) }
     LaunchedEffect(atBottom, newestId) { if (atBottom && newestId != null) seenUpTo = messages.last().createdAt }
     val newBelow = if (atBottom) 0 else messages.count { it.createdAt > seenUpTo && it.senderId != "self" }
@@ -1192,6 +1175,8 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
                 contentPadding = PaddingValues(top = 4.dp, bottom = 8.dp + with(LocalDensity.current) { footer.toDp() }),
             ) {
                 items(rows.size, key = { rows[it].key }, contentType = { rows[it]::class }) { i ->
+                    // Paging reads the next page by what's drawn.
+                    (rows[i] as? Line.Msg)?.let { r -> bubbleOf[r.m.id]?.takeIf { it < pageItems.itemCount }?.let { pageItems[it] } }
                     when (val row = rows[i]) {
                         is Line.Msg -> if (row.m.deleted || row.m.attachment?.removed == true) DeletedBubble(row.m, row.first, folded.members[row.m.id]?.size ?: 1) { ChatFace(row.m, many, name, device?.face ?: deviceId, deviceId, ::openSender) } else ChatBubble(
                             m = row.m,
@@ -1341,7 +1326,8 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
                 ) {
                     ToNewest(newBelow) {
                         calm()
-                        scope.launch {
+                        if (!newestLoaded) { toNewest = true; pager.startAt(null) }
+                        else scope.launch {
                             // From far up, land near the bottom first, then glide the rest.
                             if (list.firstVisibleItemIndex > 30) list.scrollToItem(12)
                             list.animateScrollToItem(0)

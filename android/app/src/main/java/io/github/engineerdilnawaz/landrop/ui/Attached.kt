@@ -109,7 +109,7 @@ private const val CAPTION_GAP_MS = 10_000L
  */
 fun fold(
     messages: List<Message>,
-    /** Big albums the page holds only part of (Store.newestPage), by their albumId. */
+    /** Big albums the page holds only part of (Store.bubbles), by their albumId. */
     rests: Map<String, io.github.engineerdilnawaz.landrop.core.AlbumRest> = emptyMap(),
     /** How far each message is sent or fetched now: a big album's ring counts the ones not on the page too. */
     progressOf: (String) -> Float? = { null },

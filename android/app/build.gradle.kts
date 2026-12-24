@@ -81,6 +81,9 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.11.1")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.11.1")
     implementation("androidx.navigation:navigation-compose:2.10.2")
+    // A chat's messages read a page at a time as they're scrolled to, kept while its info is open.
+    implementation("androidx.paging:paging-runtime:3.5.3")
+    implementation("androidx.paging:paging-compose:3.5.3")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.13.0")
     // The small server other LANDrops talk to, and the client this one talks to them with: OkHttp, whose sockets can
     // be put on the Wi-Fi when the phone's way out is mobile data (see LocalRoute).
