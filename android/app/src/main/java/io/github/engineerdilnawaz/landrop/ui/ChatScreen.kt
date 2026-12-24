@@ -1705,11 +1705,6 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
             ) { info = null }
         }
     }
-    snippet?.let { SnippetViewer(it) { snippet = null } }
-    preview?.let { (n, u, k) ->
-        val save = { scope.launch { if (saveToDownloads(context, u, n)) toaster.show("Saved $n to Downloads") else toaster.show("Couldn't save $n", alert = true) }; Unit }
-        FilePreview(n, u, k, onSave = save.takeIf { !previewingPicked }) { preview = null }
-    }
     // Your own streamed photos and videos, one by one, in the album grid and full screen: stopped or not, and to change it.
     val ownSharing: (MediaItem) -> Boolean? = { item ->
         // From the album itself where the chat's page doesn't hold it: a big one's page holds only its first few.
@@ -1739,6 +1734,11 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
         }
         // Deleted while open: the page closes.
         LaunchedEffect(onPage == null) { if (onPage == null) album = null }
+        // One of its files as its bubble shows it: read from the store where the chat's page doesn't hold it, as a big
+        // album's page holds only its first few.
+        suspend fun fileOf(id: String): Pair<Message, Attach>? =
+            storedById[id]?.let { s -> attachments[s.id]?.let { s to it } }
+                ?: withContext(Dispatchers.IO) { node.store.message(id) }?.let { s -> attachFor(s)?.let { s to it } }
         // Opens once all of it is in, not empty and then filling.
         if (a != null) CompositionLocalProvider(LocalPlayer provides player) {
             AlbumGrid(
@@ -1746,15 +1746,21 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
                 onSaveFiles = { these ->
                     these.count { f ->
                         // One streamed to this phone is saved from its sender, while they share it.
-                        val uri = (attachments[f.id] as? Attach.File)?.let { it.uri ?: it.stream }
+                        val uri = (fileOf(f.id)?.second as? Attach.File)?.let { it.uri ?: it.stream }
                         uri != null && saveToDownloads(context, uri, f.name)
                     }
                 },
-                onFile = { f -> storedById[f.id]?.let { m -> attachments[m.id]?.let { openAttachment(m, it) } } },
+                onFile = { f -> scope.launch { fileOf(f.id)?.let { (s, x) -> openAttachment(s, x) } } },
                 onOpen = { openAlbumItem(items, it) },
                 sharing = ownSharing, onSharing = setSharing, toCome = (a.count - a.tiles.size).coerceAtLeast(0),
             ) { album = null }
         }
+    }
+    // Over the album's page too, where one of its files is opened.
+    snippet?.let { SnippetViewer(it) { snippet = null } }
+    preview?.let { (n, u, k) ->
+        val save = { scope.launch { if (saveToDownloads(context, u, n)) toaster.show("Saved $n to Downloads") else toaster.show("Couldn't save $n", alert = true) }; Unit }
+        FilePreview(n, u, k, onSave = save.takeIf { !previewingPicked }) { preview = null }
     }
     pdf?.let { name ->
         val context = androidx.compose.ui.platform.LocalContext.current
