@@ -2001,7 +2001,9 @@ function LanDropPage() {
   const chatMessages = activeChat
     ? (held.length ? [...state.messages.filter((m) => !hidden.has(m.id) && !(m.albumId && heldAlbums.has(m.albumId))), ...held] : state.messages)
         .filter((m) => activeChat.chatIds.includes(m.chatId))
-        .map((m) => loungeShown(streamShown(m, (id) => !!state.devices[id]?.here), (holder) => state.lounge.some((p) => p.id === holder)))
+        // Offline only once its sender is away: while it's being reached again its files stay as they were, so a dropped beat
+        // never flickers them, as on the phones.
+        .map((m) => loungeShown(streamShown(m, (id) => !!state.devices[id]?.here || state.devices[id]?.state === "reaching"), (holder) => state.lounge.some((p) => p.id === holder)))
     : [];
   // With Hide expired files on, the Lounge leaves out others' files that ended before they were fetched here.
   const shownMessages = hideEnded && activeChat?.id === GROUP_CHAT_ID ? chatMessages.filter((m) => !endedHere(m)) : chatMessages;
