@@ -340,7 +340,7 @@ fun MediaViewer(
                             // Streamed: its sender's preview, kept here, rather than reading it from them.
                             val preview = if (items[i].thumb != null && items[i].uri?.startsWith("http") != false) rememberPreview(items[i].thumb) else null
                             if (preview != null) androidx.compose.foundation.Image(preview, null, Modifier.matchParentSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
-                            else Picture(items[i].seed, 1f, shape = RectangleShape, uri = items[i].uri)
+                            else Picture(items[i].seed, 1f, shape = RectangleShape, uri = items[i].uri, kept = items[i].thumb)
                             if (items[i].video != null) {
                                 Box(Modifier.align(Alignment.Center).size(20.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.45f)), contentAlignment = Alignment.Center) {
                                     Icon(Ico.PlayBold, null, Modifier.size(11.dp), tint = Color.White)
@@ -1118,7 +1118,7 @@ internal fun AlbumTile(item: MediaItem, picked: Set<String>?, modifier: Modifier
         val shown = SlowPictures.shown(item.message)
         if (!shown) Box(Modifier.matchParentSize().background(colors.field)) { PictureLoading() }
         else if (preview != null) androidx.compose.foundation.Image(preview, null, Modifier.matchParentSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
-        else Picture(item.seed, 1f, shape = RectangleShape, tallest = 1f, uri = item.uri)
+        else Picture(item.seed, 1f, shape = RectangleShape, tallest = 1f, uri = item.uri, kept = item.thumb)
         // A GIF or sticker plays over its still once it's read.
         if (shown && item.gif) item.uri?.let { src -> rememberAnimated(src)?.let { Animated(it, Modifier.matchParentSize()) } }
         // A video shows its play mark, not its length.

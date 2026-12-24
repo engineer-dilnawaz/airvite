@@ -49,6 +49,8 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.collectAsState
+import coil3.toBitmap
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -88,7 +90,9 @@ sealed interface Attach {
     /** `stopped`: your own streamed one you stopped sharing. */
     data class Photo(val seed: Int, val ratio: Float = 4f / 3f, val gif: Boolean = false, val uri: String? = null, val streamed: Boolean = false, val stopped: Boolean = false,
                      /** A GIF, or a WebP that may be an animated sticker: it plays where it's shown, unless stopped. */
-                     val moves: Boolean = gif) : Attach
+                     val moves: Boolean = gif,
+                     /** Its small preview kept with the message, shown if its file is gone. */
+                     val thumb: String? = null) : Attach
     data class Video(val seed: Int, val seconds: Int, val uri: String? = null, val ratio: Float = 16f / 10f, val streamed: Boolean = false, val stopped: Boolean = false) : Attach
     data class Voice(val seconds: Int) : Attach
     /** A song or recording sent as a file: it plays in the chat, with its name. `asset` is a real sound to play (debug samples). */
@@ -212,7 +216,7 @@ fun AttachView(id: String, a: Attach, mine: Boolean, ink: Color, name: String, o
     // `whole`: a tall photo or video at its own shape, not cut to the chat's.
     val tallest = if (whole) 0f else 0.8f
     when (a) {
-        is Attach.Photo -> Picture(a.seed, a.ratio, Modifier.bubbleTap(onClick = onOpen), tallest = tallest, uri = a.uri, gif = a.moves && !a.stopped) {
+        is Attach.Photo -> Picture(a.seed, a.ratio, Modifier.bubbleTap(onClick = onOpen), tallest = tallest, uri = a.uri, gif = a.moves && !a.stopped, kept = a.thumb) {
             if (a.gif) Badge("GIF", Modifier.align(Alignment.TopStart).padding(8.dp))
         }
         is Attach.Video -> Picture(a.seed, a.ratio, Modifier.bubbleTap(onClick = onOpen), tallest = tallest, uri = a.uri) {
@@ -238,6 +242,8 @@ internal fun Picture(
     seed: Int, ratio: Float?, modifier: Modifier = Modifier, shape: androidx.compose.ui.graphics.Shape = Squircle(16.dp), tallest: Float = 0.8f,
     uri: String? = null,
     gif: Boolean = false,
+    /** Its small preview kept with the message: shown in its place once its file can't be read, as full screen does. */
+    kept: String? = null,
     overlay: @Composable androidx.compose.foundation.layout.BoxScope.() -> Unit = {},
 ) {
     val (top, bottom) = pictureColours[abs(seed) % pictureColours.size]
@@ -262,10 +268,14 @@ internal fun Picture(
         if (uri != null) {
             // A GIF plays, in a loop, right in the bubble; anything else shows its picture.
             val moving = if (gif) rememberAnimated(uri) else null
-            val still = if (moving == null) rememberThumbnail(uri) else null
+            val still = if (moving == null) rememberStill(uri) else null
             when {
                 moving != null -> Animated(moving, Modifier.fillMaxSize())
-                still != null -> androidx.compose.foundation.Image(still, null, Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+                still?.bitmap != null -> androidx.compose.foundation.Image(still.bitmap, null, Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+                // Its file is gone (deleted, or the app's storage cleared): said, instead of loading for ever.
+                still?.missing == true -> rememberPreview(kept)?.let {
+                    androidx.compose.foundation.Image(it, null, Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+                } ?: PictureMissing()
                 else -> PictureLoading()
             }
         }
@@ -284,6 +294,16 @@ internal fun androidx.compose.foundation.layout.BoxScope.PictureLoading() {
         drawRect(Brush.linearGradient(listOf(Color.Transparent, glow, Color.Transparent), start = Offset(x - size.width / 2, 0f), end = Offset(x + size.width / 2, size.height)))
     }
     Icon(Ico.Gallery, null, Modifier.align(Alignment.Center).size(28.dp), tint = colors.muted.copy(alpha = 0.5f))
+}
+
+/** A picture whose file can't be read any more: its place, still, with the picture icon and a word saying so. */
+@Composable
+internal fun androidx.compose.foundation.layout.BoxScope.PictureMissing() {
+    Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
+        Icon(Ico.Gallery, null, Modifier.size(24.dp), tint = colors.muted)
+        Spacer(Modifier.height(4.dp))
+        Text("Not found", fontSize = 12.sp, color = colors.muted)
+    }
 }
 
 private val pictureColours = listOf(
@@ -396,7 +416,7 @@ private fun AlbumTile(t: Tile, modifier: Modifier, quiet: Boolean = false, count
         if (preview != null && SlowPictures.shown(t.message ?: "${t.seed}")) androidx.compose.foundation.Image(preview, null, Modifier.matchParentSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
         // Its picture still being read from its sender: the light sweeping across its place, as the album's page has.
         else if (t.uri == null && (preview != null || t.stream != null || t.preview != null)) Box(Modifier.matchParentSize().background(colors.field)) { PictureLoading() }
-        else Picture(t.seed, null, Modifier.matchParentSize(), shape = TileShape, uri = t.uri)
+        else Picture(t.seed, null, Modifier.matchParentSize(), shape = TileShape, uri = t.uri, kept = t.thumb)
         // A GIF or sticker plays over its still once it's read, as a lone one does in its bubble.
         if (t.moving != null && !t.stopped) (t.uri ?: t.stream)?.let { src -> rememberAnimated(src)?.let { Animated(it, Modifier.matchParentSize()) } }
         t.seconds?.takeUnless { quiet }?.let {
@@ -937,110 +957,54 @@ fun SnippetView(s: Snippet, ink: Color, onView: () -> Unit) {
     }
 }
 
-/** A picked GIF, decoded off the main thread to play; null while it loads or if it isn't one that moves. */
+/** A GIF or sticker, played by Coil while it's on screen; null while it loads or if it can't be read. */
 @Composable
-internal fun rememberAnimated(uri: String): android.graphics.drawable.AnimatedImageDrawable? {
+internal fun rememberAnimated(uri: String): androidx.compose.ui.graphics.painter.Painter? {
     val context = androidx.compose.ui.platform.LocalContext.current
-    return androidx.compose.runtime.produceState<android.graphics.drawable.AnimatedImageDrawable?>(null, uri) {
-        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-            runCatching {
-                // Streamed from its sender: read whole through this phone's stream proxy, as its still is.
-                val source = if (uri.startsWith("http")) android.graphics.ImageDecoder.createSource(java.nio.ByteBuffer.wrap(openFile(context, uri)!!.use { it.readBytes() }))
-                    else android.graphics.ImageDecoder.createSource(context.contentResolver, android.net.Uri.parse(uri))
-                android.graphics.ImageDecoder.decodeDrawable(source) { d, info, _ ->
-                    // Big GIFs are decoded smaller: a bubble never needs more than this.
-                    val w = info.size.width; val h = info.size.height
-                    if (maxOf(w, h) > 720) { val k = 720f / maxOf(w, h); d.setTargetSize((w * k).toInt(), (h * k).toInt()) }
-                } as? android.graphics.drawable.AnimatedImageDrawable
-            }.getOrNull()
-        }
-    }.value
+    // Big ones are read smaller: a bubble never needs more than this.
+    val request = remember(uri) {
+        coil3.request.ImageRequest.Builder(context).data(uri).size(720).precision(coil3.size.Precision.INEXACT)
+            .decoderFactory(coil3.gif.AnimatedImageDecoder.Factory()).build()
+    }
+    val painter = coil3.compose.rememberAsyncImagePainter(request)
+    val state by painter.state.collectAsState()
+    return painter.takeIf { state is coil3.compose.AsyncImagePainter.State.Success }
 }
 
-/** Draws a moving image, cropped to fill, redrawing on each of its frames while it's on screen. */
+/** Draws a moving image, cropped to fill. */
 @Composable
-internal fun Animated(d: android.graphics.drawable.AnimatedImageDrawable, modifier: Modifier) {
-    var frame by remember { androidx.compose.runtime.mutableIntStateOf(0) }
-    // The drawable only holds its callback weakly, so it's kept here for as long as it's shown.
-    val callback = remember(d) {
-        val main = android.os.Handler(android.os.Looper.getMainLooper())
-        object : android.graphics.drawable.Drawable.Callback {
-            override fun invalidateDrawable(who: android.graphics.drawable.Drawable) { frame++ }
-            override fun scheduleDrawable(who: android.graphics.drawable.Drawable, what: Runnable, `when`: Long) { main.postAtTime(what, `when`) }
-            override fun unscheduleDrawable(who: android.graphics.drawable.Drawable, what: Runnable) { main.removeCallbacks(what) }
-        }
-    }
-    androidx.compose.runtime.DisposableEffect(d) {
-        d.callback = callback
-        d.repeatCount = android.graphics.drawable.AnimatedImageDrawable.REPEAT_INFINITE
-        d.start()
-        onDispose { d.stop(); d.callback = null }
-    }
-    Canvas(modifier) {
-        frame
-        val iw = d.intrinsicWidth.coerceAtLeast(1); val ih = d.intrinsicHeight.coerceAtLeast(1)
-        val k = maxOf(size.width / iw, size.height / ih)
-        d.setBounds(0, 0, iw, ih)
-        drawIntoCanvas { c ->
-            c.nativeCanvas.save()
-            c.nativeCanvas.translate((size.width - iw * k) / 2f, (size.height - ih * k) / 2f)
-            c.nativeCanvas.scale(k, k)
-            d.draw(c.nativeCanvas)
-            c.nativeCanvas.restore()
-        }
-    }
-}
+internal fun Animated(p: androidx.compose.ui.graphics.painter.Painter, modifier: Modifier) =
+    androidx.compose.foundation.Image(p, null, modifier, contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+
+/** A picture as read for the screen: none while it loads; `missing` once it can't be (its file gone, its sender away). */
+internal class Still(val bitmap: ImageBitmap?, val missing: Boolean = false)
 
 /**
- * Pictures already read, while the app is open: a grid opened again, or a bubble scrolled back to, shows them at once
- * instead of loading each again. Bounded to an eighth of what the app may use, least recently seen going first.
+ * A photo or video's picture, read by Coil at a screen-friendly size, never larger than it is. One read already, while
+ * the app is open (a grid opened again, a bubble scrolled back to), shows at once from Coil's memory.
  */
-private val pictures = object : android.util.LruCache<String, androidx.compose.ui.graphics.ImageBitmap>((Runtime.getRuntime().maxMemory() / 8).toInt()) {
-    override fun sizeOf(key: String, value: androidx.compose.ui.graphics.ImageBitmap) = value.width * value.height * 4
-}
-
-/**
- * Pictures read at once. Each holds its whole file and its decoding while it's read: a screen of streamed photos read
- * all together, without their senders' small previews, ran the app out of memory.
- */
-private val decoding = kotlinx.coroutines.sync.Semaphore(3)
-
-/** A picked photo or video's picture, read off the main thread at a screen-friendly size; null while it loads. */
 @Composable
-internal fun rememberThumbnail(uri: String, px: Int = 1080): androidx.compose.ui.graphics.ImageBitmap? {
+internal fun rememberStill(uri: String, px: Int = 1080): Still {
     val context = androidx.compose.ui.platform.LocalContext.current
+    val loader = coil3.SingletonImageLoader.get(context)
     val key = "$px $uri"
-    return androidx.compose.runtime.produceState(pictures.get(key), uri, px) {
+    fun cached() = loader.memoryCache?.get(coil3.memory.MemoryCache.Key(key))?.image?.toBitmap()?.asImageBitmap()
+    return androidx.compose.runtime.produceState(remember(key) { Still(cached()) }, key) {
         // Its own picture, not the one before: the state outlives a change of `uri`.
-        value = pictures.get(key)
-        if (value != null) return@produceState
-        // Waiting its turn; scrolled away meanwhile, it leaves the queue. Read by another tile while it waited: shown from there.
-        value = decoding.withPermit { pictures.get(key) ?: kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-            runCatching {
-                // Streamed from its sender: the picture itself, read through this phone's stream proxy.
-                if (uri.startsWith("http")) android.graphics.ImageDecoder.decodeBitmap(
-                    android.graphics.ImageDecoder.createSource(java.nio.ByteBuffer.wrap(openFile(context, uri)!!.use { it.readBytes() })),
-                ) { d, info, _ ->
-                    val big = maxOf(info.size.width, info.size.height)
-                    if (big > px) { val k = px.toFloat() / big; d.setTargetSize((info.size.width * k).toInt().coerceAtLeast(1), (info.size.height * k).toInt().coerceAtLeast(1)) }
-                }
-                else context.contentResolver.loadThumbnail(android.net.Uri.parse(uri), android.util.Size(px, px), null)
-            }.recoverCatching {
-                // Not every app's files offer a thumbnail (a browser's copied picture doesn't): decode it, smaller.
-                android.graphics.ImageDecoder.decodeBitmap(android.graphics.ImageDecoder.createSource(context.contentResolver, android.net.Uri.parse(uri))) { d, info, _ ->
-                    val big = maxOf(info.size.width, info.size.height)
-                    if (big > px) { val k = px.toFloat() / big; d.setTargetSize((info.size.width * k).toInt().coerceAtLeast(1), (info.size.height * k).toInt().coerceAtLeast(1)) }
-                }
-            }.recoverCatching {
-                // A video with no thumbnail on offer (the camera's, say): its first frame, turned the way it was filmed.
-                android.media.MediaMetadataRetriever().use { r ->
-                    r.setDataSource(context, android.net.Uri.parse(uri))
-                    r.getScaledFrameAtTime(0, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC, px, px)!!
-                }
-            }.getOrNull()?.asImageBitmap()?.also { pictures.put(key, it) }
-        } }
+        value = Still(cached())
+        if (value.bitmap != null) return@produceState
+        // Scrolled away while it waits its turn or reads, it's let go.
+        val request = coil3.request.ImageRequest.Builder(context).data(uri).size(px).precision(coil3.size.Precision.INEXACT).memoryCacheKey(key).build()
+        value = when (val r = loader.execute(request)) {
+            is coil3.request.SuccessResult -> Still(r.image.toBitmap().asImageBitmap())
+            is coil3.request.ErrorResult -> Still(null, missing = true)
+        }
     }.value
 }
+
+/** A photo or video's picture; null while it loads or if it can't be read. */
+@Composable
+internal fun rememberThumbnail(uri: String, px: Int = 1080): ImageBitmap? = rememberStill(uri, px).bitmap
 
 /**
  * The small picture a quote of this shows at its end: a photo's or video's, an album's first; null for anything else.

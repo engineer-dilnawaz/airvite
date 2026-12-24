@@ -18,11 +18,28 @@ import io.github.engineerdilnawaz.landrop.core.PairView
 import io.github.engineerdilnawaz.landrop.core.PairedDevice
 
 /** The process: one Node (this phone as a LANDrop) for the app's screens and its background service alike. */
-class LanDropApp : Application(), Notifier {
+class LanDropApp : Application(), Notifier, coil3.SingletonImageLoader.Factory {
     lateinit var node: Node
         private set
     /** The chat open on screen now, whose messages need no notification. */
     @Volatile var openChat: String? = null
+
+    /**
+     * How pictures are read for the screens. A streamed one comes through this phone's own stream proxy, given up on as
+     * openFile does, and is never kept on disk: it stays its sender's. Three read at once: each holds its whole file
+     * while it's read, and a screen of streamed photos read all together ran the app out of memory.
+     */
+    override fun newImageLoader(context: coil3.PlatformContext) = coil3.ImageLoader.Builder(context)
+        .components {
+            add(coil3.network.okhttp.OkHttpNetworkFetcherFactory(callFactory = {
+                okhttp3.OkHttpClient.Builder().connectTimeout(8, java.util.concurrent.TimeUnit.SECONDS).readTimeout(45, java.util.concurrent.TimeUnit.SECONDS).build()
+            }))
+            add(coil3.video.VideoFrameDecoder.Factory())
+        }
+        .diskCache(null)
+        .fetcherCoroutineContext(kotlinx.coroutines.Dispatchers.IO.limitedParallelism(3))
+        .decoderCoroutineContext(kotlinx.coroutines.Dispatchers.IO.limitedParallelism(3))
+        .build()
 
     override fun onCreate() {
         super.onCreate()
