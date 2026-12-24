@@ -66,7 +66,8 @@ export function AlbumTiles({ tiles: sent, onOpen }: { tiles: AlbumTileData[]; on
         const last = i === shown.length - 1;
         return (
           <Tile
-            key={tile.message.id}
+            // Shown from the file here: by that file, so the tile drawn while the pick was sending stays once it's sent.
+            key={tile.local ? tile.src : tile.message.id}
             tile={tile}
             // Three: the first runs down the left, beside the other two.
             // As on the phones: two side by side at 4:5, three as one down the left beside two, four as a square of
