@@ -60,7 +60,7 @@ export interface WindowSession {
 export interface PairedContext {
   contacts: ContactsStore;
   /** A file's picture at most `px` on its longer side, made by this computer (see AppOptions.thumbnail); none where it can't. */
-  thumbnail?: (id: string, path: string, px: number) => Promise<Buffer | undefined>;
+  thumbnail?: (id: string, path: string, px: number, name: string) => Promise<Buffer | undefined>;
   /** The Wi-Fi this laptop is on, which tags each message as it reaches this laptop's copy. */
   networkId: string;
   /** Sends to each tab of this laptop's own window what `event` makes for it; undefined sends nothing. */
@@ -1021,7 +1021,7 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
     if (message.chatId !== pairChatId(device.id) && !inGroup) throw new HttpError(404, "No such file");
     const size = Number(request.params.size);
     if (!/^\d+$/.test(request.params.size) || size < 32 || size > 1024) throw new HttpError(404, "No thumbnail");
-    const jpeg = ctx.thumbnail && (await ctx.thumbnail(id, await readPath(message), size));
+    const jpeg = ctx.thumbnail && (await ctx.thumbnail(id, await readPath(message), size, a.name));
     if (!jpeg) throw new HttpError(404, "No thumbnail");
     return reply.header("content-type", "text/plain").send(seal(keyFor(device), jpeg, thumbLabel(id)));
   });

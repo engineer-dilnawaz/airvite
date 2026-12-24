@@ -1,9 +1,9 @@
 import { execFile, execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { readdir, rm, stat, writeFile } from "node:fs/promises";
+import { link, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { homedir, networkInterfaces, release, tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, extname, join } from "node:path";
 import { format } from "node:util";
 import { hotspotBridges, joinUrls, vmBridge, type StorageProblem } from "@landrop/lan-server/app";
 import { helperRadio } from "@landrop/lan-server/bluetooth";
@@ -42,19 +42,26 @@ const DATA_DIR = process.env.LANDROP_DATA_DIR ?? join(homedir(), TEST ? ".landro
 /**
  * A file's picture from the computer itself, as Finder and Explorer show it (Quick Look on a Mac, the Windows shell):
  * photos, HEIC, videos, PDFs and drawings alike, fast, without reading the whole file here. A few at a time, so a grid
- * of thousands asks in turn; one it can't make is none, and the grid reads the file instead.
+ * of thousands asks in turn; one it can't make is none, and the grid reads the file instead. Both tell a file's kind by
+ * its extension, which a file kept here under its message's id hasn't got: it's read through a second name with its
+ * own name's extension, beside it (the same file, no copy), gone again once read.
  */
 const thumbnailing = { running: 0, waiting: [] as (() => void)[] };
-async function osThumbnail(path: string, px: number): Promise<Buffer | undefined> {
+async function osThumbnail(path: string, px: number, name: string): Promise<Buffer | undefined> {
   if (process.platform !== "darwin" && process.platform !== "win32") return undefined;
   if (thumbnailing.running >= THUMBNAILS_AT_ONCE) await new Promise<void>((go) => thumbnailing.waiting.push(go));
   thumbnailing.running++;
+  const ext = extname(name).toLowerCase();
+  // Only among the app's own files, never beside yours (a Downloads file streamed from where it is).
+  const named = ext && extname(path).toLowerCase() !== ext && path.startsWith(DATA_DIR) ? join(dirname(path), `.thumb-${randomUUID()}${ext}`) : undefined;
   try {
-    const image = await nativeImage.createThumbnailFromPath(path, { width: px, height: px });
+    if (named) await link(path, named);
+    const image = await nativeImage.createThumbnailFromPath(named ?? path, { width: px, height: px });
     return image.isEmpty() ? undefined : image.toJPEG(82);
   } catch {
     return undefined;
   } finally {
+    if (named) await rm(named, { force: true }).catch(() => {});
     thumbnailing.running--;
     thumbnailing.waiting.shift()?.();
   }

@@ -110,7 +110,7 @@ export interface AppOptions {
    * A photo's, video's or document's picture at most `px` on its longer side, made by the computer itself (Quick Look
    * on a Mac, the Windows shell): the grid draws that instead of reading each whole file. None where there's no maker.
    */
-  thumbnail?: (path: string, px: number) => Promise<Buffer | undefined>;
+  thumbnail?: (path: string, px: number, name: string) => Promise<Buffer | undefined>;
   logger?: boolean;
   heartbeatMs?: number;
   /** Decides whether a remote address is the host machine; tests substitute their own. */
@@ -647,7 +647,7 @@ export async function buildApp({
     paired &&
     registerPaired(app, {
       contacts: paired.contacts,
-      thumbnail: (id, path, px) => cachedThumbnail(id, path, px),
+      thumbnail: (id, path, px, name) => cachedThumbnail(id, path, px, name),
       networkId: networkId ?? "unknown",
       now: clock,
       tellWindow: (make) => {
@@ -2199,7 +2199,7 @@ export async function buildApp({
   /** Thumbnails made here, by message and size, in memory only: gone when the app quits, oldest let go past the cap. */
   const thumbs = new Map<string, Buffer>();
   let thumbBytes = 0;
-  async function cachedThumbnail(id: string, path: string, size: number): Promise<Buffer | undefined> {
+  async function cachedThumbnail(id: string, path: string, size: number, name: string): Promise<Buffer | undefined> {
     const key = `${id} ${size}`;
     const kept = thumbs.get(key);
     if (kept) {
@@ -2208,7 +2208,7 @@ export async function buildApp({
       thumbs.set(key, kept);
       return kept;
     }
-    const jpeg = thumbnail ? await thumbnail(path, size).catch(() => undefined) : undefined;
+    const jpeg = thumbnail ? await thumbnail(path, size, name).catch(() => undefined) : undefined;
     if (!jpeg) return undefined;
     thumbs.set(key, jpeg);
     thumbBytes += jpeg.length;
@@ -2223,7 +2223,7 @@ export async function buildApp({
     const attachment = readableAttachment(request, id);
     if (!thumbnail || !Number.isInteger(size) || size < 32 || size > THUMB_MAX_PX) throw new HttpError(404, "No thumbnail");
     const path = pairedChat?.owns(id) || pairedChat?.ownsTrashed(id) ? await pairedChat.localPath(id) : attachment.status === "ready" ? store.storedPath(id) : undefined;
-    const jpeg = path && (await cachedThumbnail(id, path, size));
+    const jpeg = path && (await cachedThumbnail(id, path, size, attachment.name));
     if (!jpeg) throw new HttpError(404, "No thumbnail");
     return reply
       .header("content-type", "image/jpeg")
