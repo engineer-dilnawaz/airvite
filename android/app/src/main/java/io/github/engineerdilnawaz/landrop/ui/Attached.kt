@@ -107,7 +107,14 @@ private const val CAPTION_GAP_MS = 10_000L
  * as the laptops' groupAlbums does (apps/web/app/albums.ts).
  * Words sent moments after an album become its caption. `messages` is oldest first.
  */
-fun fold(messages: List<Message>, attachOf: (Message) -> Attach?): Folded {
+fun fold(
+    messages: List<Message>,
+    /** Big albums the page holds only part of (Store.newestPage), by their albumId. */
+    rests: Map<String, io.github.engineerdilnawaz.landrop.core.AlbumRest> = emptyMap(),
+    /** How far each message is sent or fetched now: a big album's ring counts the ones not on the page too. */
+    progressOf: (String) -> Float? = { null },
+    attachOf: (Message) -> Attach?,
+): Folded {
     val attachments = HashMap<String, Attach>()
     for (m in messages) attachOf(m)?.let { attachments[m.id] = it }
     // A Lounge file not here yet joins only as a photo or video it can still be fetched as (the album offers the
@@ -134,7 +141,9 @@ fun fold(messages: List<Message>, attachOf: (Message) -> Attach?): Folded {
         // An album deleted for everyone would leave a deleted line per photo: a run of them shows as one.
         if (messages[i].deleted) {
             while (end < messages.size && messages[end].deleted && samePick(messages[end - 1], messages[end])) end++
-            if (end - i > 1) members[messages[i].id] = messages.subList(i, end).map { it.id }
+            val rest = messages[i].albumId?.let(rests::get)
+            if (rest != null) members[messages[i].id] = rest.ids
+            else if (end - i > 1) members[messages[i].id] = messages.subList(i, end).map { it.id }
             shown += messages[end - 1].copy(id = messages[i].id)
             i = end
             continue
@@ -170,14 +179,23 @@ fun fold(messages: List<Message>, attachOf: (Message) -> Attach?): Folded {
             }
         }
         // While any of it is on its way, one ring shows how far the whole album has got.
-        val moving = run.map { (attachments[it.id] as? Attach.File)?.takeIf { f -> f.state == FileState.Sending }?.progress }
-        val sending = if (moving.any { it != null }) run.indices.sumOf { (moving[it] ?: if (run[it].attachment!!.ready) 1f else 0f).toDouble() }.toFloat() / run.size else null
+        val rest = head.albumId?.let(rests::get)
+        val sending = if (rest != null) {
+            // A big one: what's on its way among all of it, the ones here counted whole.
+            var going = 0f; var any = false
+            for (id in rest.ids) progressOf(id)?.let { going += it; any = true }
+            if (any) (rest.ready + going) / rest.count else null
+        } else {
+            val moving = run.map { (attachments[it.id] as? Attach.File)?.takeIf { f -> f.state == FileState.Sending }?.progress }
+            if (moving.any { it != null }) run.indices.sumOf { (moving[it] ?: if (run[it].attachment!!.ready) 1f else 0f).toDouble() }.toFloat() / run.size else null
+        }
         // Still on their sender's device and not asked for yet: what the album's download fetches.
         val fetch = run.filter { remote(it) && (attachments[it.id] as? Attach.File)?.download == true }
-        attachments[head.id] = Attach.Album(tiles, sending, fetch.map { it.id }, fetch.sumOf { it.attachment!!.size })
-        members[head.id] = run.map { it.id } + listOfNotNull(words?.id)
+        attachments[head.id] = if (rest != null) Attach.Album(tiles, sending, fetch.map { it.id }, fetch.sumOf { it.attachment!!.size }, rest.count, rest.streams, rest.stoppedStreams, head.albumId)
+            else Attach.Album(tiles, sending, fetch.map { it.id }, fetch.sumOf { it.attachment!!.size }, albumId = head.albumId)
+        members[head.id] = (rest?.ids ?: run.map { it.id }) + listOfNotNull(words?.id)
         // The album sits where its last part arrived, with the caption's words.
-        shown += head.copy(text = words?.text, createdAt = (words ?: run.last()).createdAt, delivered = run.all { it.delivered })
+        shown += head.copy(text = words?.text, createdAt = (words ?: run.last()).createdAt, delivered = rest?.delivered ?: run.all { it.delivered })
         i = if (words != null) end + 1 else end
     }
     return Folded(shown, attachments, members)

@@ -568,7 +568,7 @@ private fun saveLabel(a: Attach, mine: Boolean): String? = when (a) {
     // One streamed or still on its sender has Save on its card: no second one beside it.
     is Attach.File -> if (a.state == FileState.Ready && !a.streamed && !a.held) "Save file" else null
     // What its sender stopped sharing isn't yours to keep: only the rest are saved, and nothing to save, no button.
-    is Attach.Album -> a.tiles.count { mine || !(it.streamed && it.stopped) }.let { n -> if (a.sending != null || n == 0) null else "Save all ${n.grouped()}" }
+    is Attach.Album -> (if (mine) a.count else a.count - a.stoppedStreams).let { n -> if (a.sending != null || n == 0) null else "Save all ${n.grouped()}" }
     else -> null
 }
 

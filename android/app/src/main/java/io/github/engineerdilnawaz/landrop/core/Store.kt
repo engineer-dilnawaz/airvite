@@ -106,6 +106,24 @@ data class Clip(val id: String, val text: String, val at: Long, val deviceId: St
  */
 data class ChatEvent(val kind: String, val at: Long, val count: Int? = null)
 
+/** Albums bigger than this are read on a chat's page only as far as their bubble draws (see Store.newestPage). */
+const val WHOLE_ALBUM_MAX = 50
+/** How many of an album's tiles its bubble draws. */
+const val ALBUM_SHOWN = 4
+
+/**
+ * A chat's newest bubbles (Store.newestPage): `bubbles` of them, the oldest made of `oldestRows` messages; `full` when
+ * as many were asked for as came, so there may be older ones.
+ */
+class ChatPage(val messages: List<Message>, val rests: Map<String, AlbumRest>, val bubbles: Int, val oldestRows: Int, val full: Boolean)
+
+/**
+ * A big album on a chat's page, past the few of its messages the page holds: every message's id (what deleting or
+ * forwarding it acts on), how many there are, how many are here, whether all were delivered, how many are streamed,
+ * and how many of those were stopped.
+ */
+class AlbumRest(val ids: List<String>, val count: Int, val ready: Int, val delivered: Boolean, val streams: Int, val stoppedStreams: Int)
+
 /** What a chat page gives a preview as, before its message's id: read with Store.thumb when it's drawn. */
 const val THUMB_REF = "thumb:"
 
@@ -114,7 +132,7 @@ const val THUMB_REF = "thumb:"
  * chats, the outbox of news still to deliver, and what's been read. The phone's own counterpart of a laptop's
  * contacts.db. Every change bumps `changes`, which the screens watch to read again.
  */
-class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 18), PeerStore {
+class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 19), PeerStore {
     /** Where the chats' files are kept, one per message, named by its id: Documents/LANDrop/Files (see [Backup]). */
     val filesDir = Backup.filesDir(context)
     val cacheDir: java.io.File = context.cacheDir
@@ -175,6 +193,7 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 18
         addForgotten(db)
         addAlbumColumn(db, "messages")
         addTrash(db)
+        addAlbumIndex(db)
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
@@ -205,7 +224,11 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 18
         if (oldVersion < 17) addTrash(db)
         // Messages from before have none and are grouped by sender and time, as they were.
         if (oldVersion < 18) for (table in listOf("messages", "trash")) addAlbumColumn(db, table)
+        if (oldVersion < 19) addAlbumIndex(db)
     }
+
+    /** A big album is read on its own (Store.newestPage, albumMessages), not by scanning every message. */
+    private fun addAlbumIndex(db: SQLiteDatabase) = db.execSQL("CREATE INDEX messages_album ON messages (album_id, created_at) WHERE album_id IS NOT NULL")
 
     /** The pick a message was sent in (Message.albumId). */
     private fun addAlbumColumn(db: SQLiteDatabase, table: String) = db.execSQL("ALTER TABLE $table ADD COLUMN album_id TEXT")
@@ -577,6 +600,69 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 18
             listOfNotNull(chatId, network, "$limit").toTypedArray(),
         ) { message() }.asReversed()
 
+    /**
+     * A chat's newest `bubbles` bubbles, oldest first: an album counts once, and its messages come together where its
+     * last one arrived. An album of more than [WHOLE_ALBUM_MAX] is read only as much as its bubble draws, the rest
+     * summed up in [ChatPage.rests]: one of ten thousand was read whole on every change, and grouped again on every
+     * tick of a transfer. In the Lounge, `network` keeps to those said or heard on one Wi-Fi.
+     */
+    fun newestPage(chatId: String, bubbles: Int, network: String? = null): ChatPage {
+        val db = readableDatabase
+        // Every read as of one moment, as rows() does.
+        db.beginTransactionNonExclusive()
+        try {
+            val where = "chat_id = ?" + (if (network != null) " AND lounge_network = ?" else "")
+            val args = listOfNotNull(chatId, network)
+            class Key(val key: String, val album: Boolean, val count: Int, val from: Long)
+            val keys = db.rawQuery(
+                "SELECT COALESCE(album_id, id), album_id IS NOT NULL, COUNT(*), MIN(created_at) FROM messages WHERE $where " +
+                    "GROUP BY 1 ORDER BY MAX(created_at) DESC, MAX(rowid) DESC LIMIT ?",
+                (args + "$bubbles").toTypedArray(),
+            ).use { c -> buildList { while (c.moveToNext()) add(Key(c.getString(0), c.getInt(1) == 1, c.getInt(2), c.getLong(3))) } }
+            if (keys.isEmpty()) return ChatPage(emptyList(), emptyMap(), 0, 0, false)
+            val big = keys.filter { it.album && it.count > WHOLE_ALBUM_MAX }.map { it.key }
+            val wanted = keys.mapTo(HashSet()) { it.key }
+            val byKey = HashMap<String, List<Message>>()
+            // Everything else, from the oldest of it on; a big album's messages aren't read here.
+            keys.filter { it.key !in big }.minOfOrNull { it.from }?.let { from ->
+                val skip = if (big.isEmpty()) "" else " AND (album_id IS NULL OR album_id NOT IN (${big.joinToString { "?" }}))"
+                val read = HashMap<String, MutableList<Message>>()
+                db.rawQuery("SELECT $pageColumns FROM messages WHERE $where AND created_at >= ?$skip ORDER BY created_at, rowid", (args + "$from" + big).toTypedArray()).use { c ->
+                    while (c.moveToNext()) c.message().let { m -> (m.albumId ?: m.id).takeIf { it in wanted }?.let { read.getOrPut(it) { mutableListOf() } += m } }
+                }
+                byKey.putAll(read)
+            }
+            val rests = HashMap<String, AlbumRest>()
+            for (album in big) {
+                fun read(order: String, limit: Int) = db.rawQuery("SELECT $pageColumns FROM messages WHERE album_id = ? ORDER BY $order LIMIT $limit", arrayOf(album))
+                    .use { c -> buildList { while (c.moveToNext()) add(c.message()) } }
+                // What its bubble draws: its first photos and videos (files only if it has too few), and its last, for when.
+                val shown = read("(att_mime LIKE 'image/%' OR att_mime LIKE 'video/%') DESC, created_at, rowid", ALBUM_SHOWN) +
+                    read("created_at DESC, rowid DESC", 1)
+                byKey[album] = shown.distinctBy { it.id }.sortedBy { it.createdAt }
+                val streamed = "(att_status = 'live' OR (lounge_holder IS NOT NULL AND att_status != 'ready'))"
+                val ended = "(lounge_stopped = 1 OR (att_expires_at IS NOT NULL AND att_expires_at <= ${System.currentTimeMillis()}))"
+                val ids = db.rawQuery("SELECT id FROM messages WHERE album_id = ? ORDER BY created_at, rowid", arrayOf(album))
+                    .use { c -> buildList { while (c.moveToNext()) add(c.getString(0)) } }
+                db.rawQuery(
+                    "SELECT COUNT(*), SUM(att_status = 'ready'), SUM(delivered), SUM($streamed), SUM($streamed AND $ended) FROM messages WHERE album_id = ?",
+                    arrayOf(album),
+                ).use { c ->
+                    c.moveToFirst()
+                    rests[album] = AlbumRest(ids, c.getInt(0), c.getInt(1), c.getInt(2) == c.getInt(0), c.getInt(3), c.getInt(4))
+                }
+            }
+            val messages = keys.asReversed().flatMap { byKey[it.key].orEmpty() }
+            return ChatPage(messages, rests, keys.size, byKey[keys.last().key].orEmpty().size, keys.size == bubbles)
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+    /** Every message of an album, oldest first: a big one's whole, read when it's opened. */
+    fun albumMessages(albumId: String): List<Message> =
+        rows("SELECT $pageColumns FROM messages WHERE album_id = ? ORDER BY created_at, rowid", arrayOf(albumId)) { message() }
+
     /** The Wi-Fis the Lounge has messages from, most recently used first: one filter chip each. */
     fun loungeNetworks(): List<String> =
         readableDatabase.rawQuery(
@@ -599,9 +685,9 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 18
         ).use { c -> buildList { while (c.moveToNext()) add(c.getString(0) to c.getLong(1)) } }
     }
 
-    /** How many of a chat's messages are at `at` or newer: the page size that reaches back to a message from then. */
+    /** How many of a chat's bubbles are at `at` or newer: the page size that reaches back to a message from then. */
     fun countSince(chatId: String, at: Long): Int =
-        readableDatabase.rawQuery("SELECT COUNT(*) FROM messages WHERE chat_id = ? AND created_at >= ?", arrayOf(chatId, "$at"))
+        readableDatabase.rawQuery("SELECT COUNT(DISTINCT COALESCE(album_id, id)) FROM messages WHERE chat_id = ? AND created_at >= ?", arrayOf(chatId, "$at"))
             .use { if (it.moveToFirst()) it.getInt(0) else 0 }
 
     /** What a chat holds on this phone, for its info: messages, and how many of them are photos, videos and other files. */

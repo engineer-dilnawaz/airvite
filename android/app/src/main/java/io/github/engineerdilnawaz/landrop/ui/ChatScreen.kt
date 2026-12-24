@@ -241,6 +241,9 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
     // appears already at its newest message instead of scrolling there. A bigger page keeps the one before on screen.
     var limit by rememberSaveable(chatId) { mutableIntStateOf(PAGE) }
     var page by remember(chatId) { mutableStateOf<List<Message>?>(null) }
+    /** The big albums on the page, held only as far as their bubbles draw, and how many bubbles the page has. */
+    var rests by remember(chatId) { mutableStateOf<Map<String, io.github.engineerdilnawaz.landrop.core.AlbumRest>>(emptyMap()) }
+    var bubbles by remember(chatId) { mutableIntStateOf(0) }
     /** Whether there are older messages than the page holds. */
     var older by remember(chatId) { mutableStateOf(false) }
     // The Lounge's Hide expired files (its info's setting), read with the page so nothing shows and then goes.
@@ -287,31 +290,34 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
     LaunchedEffect(chatId, limit) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             node.store.changes.collect {
-                page = withContext(Dispatchers.IO) {
+                val read = withContext(Dispatchers.IO) {
                     val network = if (lounge) loungeFilter(node.store.setting("lounge_network"), node.store.loungeNetworks(), node.loungeNetwork()) else null
                     hideExpired = lounge && node.store.switch("lounge_hide_expired", false)
                     // A page never starts inside an album: as files kept coming, its first message, so its key and its
-                    // count, changed each time, and the bubble went and came back. One more is read to see; when it's in
-                    // the page's first album, the page goes back to where that album starts, reading further back only
-                    // while the album runs past what's read. Growing the page and looking again landed inside another
-                    // album each time, and a chat of albums was read whole until the phone ran out of memory.
+                    // count, changed each time, and the bubble went and came back. An album sent with its id comes whole
+                    // as one bubble; one from before there were ids is grouped by time, so one more bubble is read to
+                    // see: when it's in the page's first album, the page goes back to where that album starts, reading
+                    // further back only while the album runs past what's read.
                     var asked = limit + 1
-                    var got = node.store.newestMessages(chatId, asked, network)
+                    var p = node.store.newestPage(chatId, asked, network)
+                    var got = p.messages
                     fun joined(i: Int) = fold(listOf(got[i], got[i + 1])) { null }.members[got[i].id]?.contains(got[i + 1].id) == true
-                    // got[start] is the page's first message; got[start - 1], when there is one, only shows whether there's more.
-                    var start = if (got.size == asked) 1 else 0
+                    // got[start] is the page's first message; what's before it, when there is any, only shows whether there's more.
+                    var start = if (p.full) p.oldestRows else 0
                     while (start > 0 && joined(start - 1)) {
                         start--
-                        if (start == 0 && got.size == asked) {
-                            val read = got.size
+                        if (start == 0 && p.full) {
+                            val had = got.size
                             asked *= 2
-                            got = node.store.newestMessages(chatId, asked, network)
-                            start = got.size - read
+                            p = node.store.newestPage(chatId, asked, network)
+                            got = p.messages
+                            start = got.size - had
                         }
                     }
                     older = start > 0
-                    got.drop(start)
+                    Triple(got.drop(start), p.rests, p.bubbles - if (start > 0) 1 else 0)
                 }
+                page = read.first; rests = read.second; bubbles = read.third
             }
         }
     }
@@ -366,10 +372,18 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
     val present = heard.keys
     // Your own streamed files they saved a copy of: no longer streaming from here.
     val kept = query(node, emptyMap(), chatId) { node.store.kept() }
-    val folded = remember(ready, page, progress, here, holders, present, kept) {
-        if (!ready) Folded.EMPTY else fold(stored) { m ->
-            attachOf(m, node.store::file, progress[m.id], here, holders::get, { id -> if (m.senderId in present) node.streamUrl(id) else null }, kept = m.id in kept, previewAt = node.previews::at)
-        }
+    fun attachFor(m: Message) =
+        attachOf(m, node.store::file, progress[m.id], here, holders::get, { id -> if (m.senderId in present) node.streamUrl(id) else null }, kept = m.id in kept, previewAt = node.previews::at)
+    /** A big album's whole, read when it's opened: the page holds only what its bubble draws. */
+    suspend fun wholeAlbum(a: Attach.Album): Attach.Album {
+        val id = a.albumId?.takeIf { a.partial } ?: return a
+        val all = withContext(Dispatchers.IO) { node.store.albumMessages(id) }
+        return withContext(Dispatchers.Default) {
+            fold(all, progressOf = progress::get, attachOf = ::attachFor).attachments.values.filterIsInstance<Attach.Album>().maxByOrNull { it.count }
+        } ?: a
+    }
+    val folded = remember(ready, page, rests, progress, here, holders, present, kept) {
+        if (!ready) Folded.EMPTY else fold(stored, rests, progress::get, ::attachFor)
     }
     val messages = folded.messages
     // A photo or video not here yet (a Lounge file on its sender's device, or one streamed here) gets a sharp preview,
@@ -668,7 +682,7 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
     // Near the oldest loaded message, the next page is read before you reach it, so scrolling back never hits an end.
     LaunchedEffect(list, page, ready) {
         snapshotFlow { list.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0 }
-            .collect { last -> if (ready && !allLoaded && last >= rows.size - PAGE / 4) limit = page.orEmpty().size + PAGE }
+            .collect { last -> if (ready && !allLoaded && last >= rows.size - PAGE / 4) limit = bubbles + PAGE }
     }
     // Search reads the whole chat in the database, not just what's loaded.
     val found = query(node, emptyList<Pair<String, Long>>(), chatId, search) {
@@ -928,7 +942,7 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
             return
         }
         // An album with Lounge photos still to fetch: the tap fetches them; opened once they're here.
-        if (a is Attach.Album && a.fetch.isNotEmpty()) { a.fetch.forEach(node.lounge::want); return }
+        if (a is Attach.Album && a.fetch.isNotEmpty()) { scope.launch { wholeAlbum(a).fetch.forEach(node.lounge::want) }; return }
         when (a) {
             is Attach.Photo, is Attach.Video -> chatMedia().let { all -> media = all to all.indexOfFirst { it.key == m.id }.coerceAtLeast(0) }
             is Attach.Album -> whoSent(m.senderId, m.senderName).let { from -> album = from to m.id }
@@ -1210,7 +1224,7 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
                             onSnippet = { calm(); snippet = it },
                             onOpen = { calm(); attachments[row.m.id]?.let { a -> openAttachment(row.m, a) } },
                             quote = row.m.replyTo?.let { r -> storedById[r.id]?.let { o -> previewOf(o, attachments[o.id]) to attachments[o.id] } },
-                            onOpenItem = { i -> calm(); (attachments[row.m.id] as? Attach.Album)?.let { a -> openAlbumItem(albumItems(row.m, a, whoSent(row.m.senderId, row.m.senderName)), i) } },
+                            onOpenItem = { i -> calm(); (attachments[row.m.id] as? Attach.Album)?.let { a -> scope.launch { openAlbumItem(albumItems(row.m, wholeAlbum(a), whoSent(row.m.senderId, row.m.senderName)), i) } } },
                             // Your own streamed file, an album opened up: stopped when all of it is; Stop sharing and Share
                             // again right on it.
                             streamStopped = if (row.m.senderId != "self") null else folded.expand(listOf(row.m.id))
@@ -1548,14 +1562,18 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
         val toGallery = mutableListOf<MediaItem>()
         val toDownloads = mutableListOf<Pair<String, String>>()
         // Lounge files still on their sender's device, albums opened up: what Download fetches.
+        // A big album's whole, for what's picked: the page holds only what its bubble draws.
+        val wholes by produceState(emptyMap<String, Attach.Album>(), chosen) {
+            value = chosen.mapNotNull { m -> (attachments[m.id] as? Attach.Album)?.takeIf { it.partial }?.let { m.id to wholeAlbum(it) } }.toMap()
+        }
         val toFetch = chosen.flatMap { m ->
-            when (val a = attachments[m.id]) {
+            when (val a = wholes[m.id] ?: attachments[m.id]) {
                 is Attach.File -> listOfNotNull(m.id.takeIf { a.download })
                 is Attach.Album -> a.fetch
                 else -> emptyList()
             }
         }
-        for (m in chosen) when (val a = attachments[m.id]) {
+        for (m in chosen) when (val a = wholes[m.id] ?: attachments[m.id]) {
             is Attach.Photo -> a.uri?.let { toGallery += MediaItem(m.id, 0, 1f, null, a.gif, "", m.createdAt, m.attachment?.name ?: "Photo.jpg", it) }
             is Attach.Video -> a.uri?.let { toGallery += MediaItem(m.id, 0, 1f, a.seconds, false, "", m.createdAt, m.attachment?.name ?: "Video.mp4", it) }
             is Attach.File -> a.uri?.let { toDownloads += it to a.name }
@@ -1699,7 +1717,11 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
     val setSharing: (List<MediaItem>, Boolean) -> Unit = { items, stop -> setShared(items.map { it.message }, stop) }
     album?.let { (from, id) ->
         val m = storedById[id]
-        val a = attachments[id] as? Attach.Album
+        // A big one's whole is read on opening; until it's in, only what's wholly here shows.
+        val onPage = attachments[id] as? Attach.Album
+        var read by remember(id) { mutableStateOf<Attach.Album?>(null) }
+        LaunchedEffect(onPage) { read = onPage?.let { wholeAlbum(it) } }
+        val a = read ?: onPage?.takeUnless { it.partial }
         val items = remember(m, a) { if (m != null && a != null) albumItems(m, a, from) else emptyList() }
         // Each file by its message: an album can hold several of the same name.
         val files = remember(a) { a?.tiles?.mapNotNull { t -> t.file?.let { name -> t.message?.let { AlbumFile(it, name) } } }.orEmpty() }
@@ -1715,8 +1737,9 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
             }.toMap()
         }
         // Deleted while open: the page closes.
-        LaunchedEffect(a == null) { if (a == null) album = null }
-        CompositionLocalProvider(LocalPlayer provides player) {
+        LaunchedEffect(onPage == null) { if (onPage == null) album = null }
+        // Opens once all of it is in, not empty and then filling.
+        if (a != null) CompositionLocalProvider(LocalPlayer provides player) {
             AlbumGrid(
                 from, m?.createdAt ?: 0L, items, files, stoppedFiles, savedFiles, audioFiles,
                 onSaveFiles = { these ->

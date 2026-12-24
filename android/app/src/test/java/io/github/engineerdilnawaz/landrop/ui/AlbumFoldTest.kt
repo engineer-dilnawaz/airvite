@@ -50,6 +50,24 @@ class AlbumFoldTest {
         assertEquals(2, folded(listOf(picked("a", start, null), picked("b", start + 1, "x"), picked("c", start + 2, "x"))).messages.size)
     }
 
+    // A pick of ten thousand is read only as far as its bubble draws: it still says how many it holds, deleting or
+    // forwarding it still acts on all of it, and its ring counts the ones not read.
+    @Test
+    fun aBigAlbumReadInPartStillStandsForAllOfIt() {
+        fun picked(id: String, at: Long) = lounge(id, at).copy(albumId = "x", delivered = false)
+        val ids = (0 until 10_000).map { "m$it" }
+        val rest = io.github.engineerdilnawaz.landrop.core.AlbumRest(ids, count = 10_000, ready = 5_000, delivered = false, streams = 0, stoppedStreams = 0)
+        val shown = listOf(picked("m0", now - 4_000), picked("m1", now - 3_000), picked("m2", now - 2_000), picked("m9999", now - 1_000))
+        val f = fold(shown, mapOf("x" to rest), progressOf = { if (it == "m7000") 0.5f else null }) { attachOf(it, { java.io.File(it) }, null, here = true) }
+        assertEquals(1, f.messages.size)
+        val album = f.attachments[f.messages.single().id] as Attach.Album
+        assertEquals(10_000, album.count)
+        assertTrue(album.partial)
+        assertEquals(ids, f.expand(listOf(f.messages.single().id)))
+        assertEquals(5_000.5f / 10_000, album.sending!!, 1e-6f)
+        assertEquals("it sits where its last one arrived", now - 1_000, f.messages.single().createdAt)
+    }
+
     private fun words(id: String, at: Long, text: String = "look at this") = Message(id, "group", "panda", "Brave Panda", at, text, null, delivered = true)
 
     // Words sent with a single photo are its caption: one bubble, as on the sender's, not a photo and then a text.

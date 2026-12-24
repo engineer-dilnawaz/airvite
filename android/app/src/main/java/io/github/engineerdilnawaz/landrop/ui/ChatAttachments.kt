@@ -113,7 +113,19 @@ sealed interface Attach {
      * Photos, videos and files sent together, as tiles; `sending` is the whole batch's progress while it goes. `fetch`
      * is the Wi-Fi Lounge ones still on their sender's device, `fetchSize` their bytes: the album offers to download them.
      */
-    data class Album(val tiles: List<Tile>, val sending: Float? = null, val fetch: List<String> = emptyList(), val fetchSize: Long = 0) : Attach
+    data class Album(
+        val tiles: List<Tile>, val sending: Float? = null, val fetch: List<String> = emptyList(), val fetchSize: Long = 0,
+        /** How many it holds: more than `tiles` for a big one, read only as far as its bubble draws (see Store.newestPage). */
+        val count: Int = tiles.size,
+        /** How many are streamed, and how many of those their sender stopped. */
+        val streams: Int = tiles.count { it.streamed },
+        val stoppedStreams: Int = tiles.count { it.streamed && it.stopped },
+        /** Its pick's id, to read the whole of a big one. */
+        val albumId: String? = null,
+    ) : Attach {
+        /** Only what its bubble draws: the rest is read when it's opened. */
+        val partial get() = count > tiles.size
+    }
 }
 
 /** One of an album's tiles: a photo, a video (`seconds` long), or a file's card (`file` is its name). */
@@ -149,7 +161,7 @@ fun previewOf(m: Message, a: Attach?): String {
     val what = when (a) {
         is Attach.Photo -> if (a.gif) "GIF" else "Photo"
         is Attach.Video -> "Video (${clock(a.seconds)})"
-        is Attach.Album -> "Album · ${a.tiles.size.grouped()} items"
+        is Attach.Album -> "Album · ${a.count.grouped()} items"
         is Attach.Voice -> "Voice message (${clock(a.seconds)})"
         is Attach.Audio -> if (isVoiceName(a.name)) "Voice message" + (a.seconds.takeIf { it > 0 }?.let { " (${clock(it)})" } ?: "") else a.name
         // A photo or video not here (streamed, or a Lounge one) reads as one: its file name is often a long id.
@@ -294,10 +306,10 @@ internal fun Badge(text: String, modifier: Modifier) = Text(
 private fun AlbumTiles(a: Attach.Album, mine: Boolean, name: String, onOpen: () -> Unit, onItem: ((Int) -> Unit)? = null) {
     val tiles = a.tiles.sortedBy { !it.picture }
     val shown = tiles.take(4)
-    val more = tiles.size - shown.size
+    val more = a.count - shown.size
     val gap = 3.dp
     // Some of your streamed ones stopped, not all (all of it is greyed as one): each stopped one greyed on its own.
-    val some = a.tiles.filter { it.streamed }.let { s -> s.any { it.stopped } && !s.all { it.stopped } }
+    val some = a.stoppedStreams > 0 && a.stoppedStreams < a.streams
     @Composable
     // A photo or video opens on its own (pictures come first, so its place here is its place among them); the +more
     // one, a file, or any while it's still going, opens the whole album.
@@ -1094,9 +1106,9 @@ fun Attach.streamLabel(mine: Boolean): String? = when (this) {
         streamed && !mine -> "Stream" + if (unshared) " · stopped" else if (stream == null) " · offline" else ""
         else -> null
     }
-    is Attach.Album -> tiles.count { it.streamed }.takeIf { it > 0 && sending == null }?.let { n ->
-        val stopped = tiles.count { it.streamed && it.stopped }
-        (if (n == tiles.size) "Stream" else "${n.grouped()} of ${tiles.size.grouped()} stream") + when {
+    is Attach.Album -> streams.takeIf { it > 0 && sending == null }?.let { n ->
+        val stopped = stoppedStreams
+        (if (n == count) "Stream" else "${n.grouped()} of ${count.grouped()} stream") + when {
             stopped == n -> " · stopped"
             stopped > 0 -> " · $stopped stopped"
             !mine && tiles.none { it.streamed && it.stream != null } -> " · offline"
