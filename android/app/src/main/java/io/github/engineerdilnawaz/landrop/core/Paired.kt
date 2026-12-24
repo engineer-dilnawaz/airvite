@@ -524,9 +524,13 @@ class Paired(
         // The whole pick drawn at once, its album whole the moment Send is tapped: one write and one redraw, not one
         // for every file, which built a big album up slowly.
         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { store.batch { messages.forEach { store.addMessage(it) } } }
+        // Room first for the new ones: past 512 Android drops the oldest kept, which may be one still streamed.
+        letGo()
         val copies = picks.zip(messages).mapIndexed { i, (p, message) ->
             // A picked file's permission ends with the app, so it's kept until the copy is made: a retry after a restart still reads it.
-            runCatching { context.contentResolver.takePersistableUriPermission(android.net.Uri.parse(p.uri), android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+            // One from a picked folder is read through the folder's, kept when it was picked.
+            val uri = android.net.Uri.parse(p.uri)
+            if (!android.provider.DocumentsContract.isTreeUri(uri)) runCatching { context.contentResolver.takePersistableUriPermission(uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) }
             if (message.attachment!!.status == "live") streamOut(message, previewed = i < PREVIEWED_OF_A_PICK) else copyIn(message)?.also { copied += message.id }
         }
         // Your own chat keeps its copy here: nothing goes anywhere.
@@ -720,11 +724,18 @@ class Paired(
         for (chatId in chats) for (m in store.waitingFiles(chatId)) if (m.senderId == "self") copyIn(m)
     }
 
-    /** Gives back the read permission of every picked file that's been copied or deleted (Android keeps only so many). */
+    /**
+     * Gives back the read permission of every picked file, or picked folder, that's no longer copied in or streamed
+     * from (Android keeps only 512). A folder kept to write in (the backup's) isn't a pick, and stays.
+     */
     private fun letGo() {
-        val needed = store.unsentSources()
+        val needed = store.unsentSources().flatMap { source ->
+            val uri = android.net.Uri.parse(source)
+            // A file in a picked folder needs the folder's permission.
+            listOfNotNull(source, if (android.provider.DocumentsContract.isTreeUri(uri)) android.provider.DocumentsContract.buildTreeDocumentUri(uri.authority, android.provider.DocumentsContract.getTreeDocumentId(uri)).toString() else null)
+        }.toSet()
         for (held in context.contentResolver.persistedUriPermissions) {
-            if (held.uri.toString() !in needed) runCatching { context.contentResolver.releasePersistableUriPermission(held.uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+            if (!held.isWritePermission && held.uri.toString() !in needed) runCatching { context.contentResolver.releasePersistableUriPermission(held.uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) }
         }
     }
 

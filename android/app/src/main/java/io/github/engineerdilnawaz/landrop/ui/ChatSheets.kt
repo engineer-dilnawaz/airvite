@@ -144,7 +144,8 @@ fun AttachSheet(
         val options = listOfNotNull(
             AttachChoice("Photos & videos", "From your gallery, at full quality", Ico.Gallery, Color(0xFF007BFC)),
             AttachChoice("Camera", "Take a photo or record a video", Ico.Camera, Color(0xFFFF2E74)),
-            AttachChoice("Files", "Documents, audio, anything; zip a folder to send it", Ico.Document, Color(0xFF7F66FF)),
+            AttachChoice("Files", "Documents, audio, anything", Ico.Document, Color(0xFF7F66FF)),
+            AttachChoice("Folder", "Every file in it, however many", Ico.Folder, Color(0xFF0A9E7B)),
             AttachChoice("Clipboard", "Something you copied, or a clip shared with you", Ico.Clipboard, Color(0xFFD97706)).takeIf { clipboard },
         )
         Column(Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, bottom = 12.dp)) {

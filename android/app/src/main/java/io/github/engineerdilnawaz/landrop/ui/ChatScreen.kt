@@ -1653,6 +1653,7 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
             "Photos & videos" -> pickers.gallery()
             "Camera" -> camera = true
             "Clipboard" -> clipPicking = true
+            "Folder" -> pickers.folder()
             else -> pickers.files()
         }
     }

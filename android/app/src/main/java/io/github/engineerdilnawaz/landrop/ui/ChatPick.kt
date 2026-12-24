@@ -160,6 +160,8 @@ class Pickers(
     val photo: () -> Unit,
     val video: () -> Unit,
     val files: () -> Unit,
+    /** Every file in a folder, read through one permission for all of it. */
+    val folder: () -> Unit,
     /** Something already on this phone (a copied image): described and added like a pick. */
     val adopt: (Uri) -> Unit,
 )
@@ -181,6 +183,16 @@ fun rememberPickers(onPicked: (List<Picked>) -> Unit, onFail: (String) -> Unit):
     // As many as the phone's picker allows (Android's photo picker: usually 100); Files has no limit.
     val gallery = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia()) { describe(it) }
     val files = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { describe(it) }
+    // A folder: kept readable past restarts by one permission for all of it, where Android keeps only 512 picked one by
+    // one, so a big pick streamed from here still plays after the app restarts.
+    val folder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { tree ->
+        if (tree == null) return@rememberLauncherForActivityResult
+        runCatching { context.contentResolver.takePersistableUriPermission(tree, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+        scope.launch {
+            val uris = withContext(Dispatchers.IO) { filesIn(context, tree) }
+            if (uris.isEmpty()) onFail("Nothing to send in that folder") else describe(uris)
+        }
+    }
     // LANDrop's own camera, which saves selfies as they were seen; it gives back the file it took, or nothing.
     val camera = rememberLauncherForActivityResult(CameraActivity.Take()) { uri -> uri?.let { describe(listOf(it)) } }
     // It needs the camera; a video also wants the microphone for its sound, and goes silent without it.
@@ -201,10 +213,30 @@ fun rememberPickers(onPicked: (List<Picked>) -> Unit, onFail: (String) -> Unit):
             photo = { withCamera(video = false) { camera.launch(false) } },
             video = { withCamera(video = true) { camera.launch(true) } },
             files = { files.launch(arrayOf("*/*")) },
+            folder = { folder.launch(null) },
             adopt = { describe(listOf(it), pasted = true) },
         )
     }
 }
+
+/** Every file in a picked folder and the folders inside it, each read through the folder's own permission. */
+private fun filesIn(context: Context, tree: Uri): List<Uri> = buildList {
+    val folders = ArrayDeque(listOf(DocumentsContract.getTreeDocumentId(tree)))
+    while (folders.isNotEmpty()) {
+        val children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, folders.removeFirst())
+        runCatching {
+            context.contentResolver.query(children, arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID, DocumentsContract.Document.COLUMN_MIME_TYPE), null, null, null)?.use { c ->
+                while (c.moveToNext()) {
+                    if (c.getString(1) == DocumentsContract.Document.MIME_TYPE_DIR) folders.add(c.getString(0))
+                    else add(DocumentsContract.buildDocumentUriUsingTree(tree, c.getString(0)))
+                }
+            }
+        }
+    }
+}
+
+/** How many files picked one by one Android keeps readable past a restart, for each app. */
+private const val KEPT_PICKS = 512
 
 /** A file to send; a folder (only zipped ones go) is left out. */
 internal fun describeFile(context: Context, uri: Uri): Picked? = runCatching {
@@ -314,11 +346,14 @@ private fun Modifier.swipeToChoose(choose: (Boolean) -> Unit): Modifier {
 private fun SendWayRow(items: List<Picked>, on: Boolean, choose: (Boolean) -> Unit, ground: Color = if (colors.dark) colors.panel else colors.field) {
     // Everything picked too big to copy: it streams, and Copy can't be chosen.
     val only = items.isNotEmpty() && items.all { it.tooBigToCopy }
+    // Android keeps only 512 files picked one by one readable past a restart; a picked folder keeps all of it.
+    val tooManyLoose = remember(items) { items.count { !DocumentsContract.isTreeUri(Uri.parse(it.uri)) } > KEPT_PICKS }
     Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
         SendWay(on || only, choose, ground, copyOff = only)
         Spacer(Modifier.size(10.dp))
         // One line, the same height either way, so the composer never jumps.
         val note = when {
+            (on || only) && tooManyLoose -> "Over $KEPT_PICKS files: use Folder"
             only -> "Too big to copy"
             on -> "Plays from this phone"
             items.any { it.tooBigToCopy } -> "Over ${bytes(COPY_LIMIT)} streams"
