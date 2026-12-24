@@ -37,7 +37,7 @@ const NETWORK_TABLES = ["messages", "folder_lists", "groups", "group_members", "
 /** Received and sent files, and shared clipboard pictures. Profile photos (avatars) stay. */
 const NETWORK_DIRS = ["files", "clips"];
 /** Paired chats (contacts.db): messages, what was read, copied, trashed and still to send, clips, phones' groups. */
-const CONTACT_TABLES = ["messages", "deleted", "outbox", "reads", "copies", "clips", "pending_clips", "history_log", "trash", "phone_groups"];
+const CONTACT_TABLES = ["messages", "deleted", "outbox", "reads", "copies", "clips", "pending_clips", "history_log", "trash", "phone_groups", "sources"];
 /** Paired chats' files and clipboard pictures. Paired devices' photos (contacts/photos) stay. */
 const CONTACT_DIRS = ["contacts/files", "contacts/clips"];
 

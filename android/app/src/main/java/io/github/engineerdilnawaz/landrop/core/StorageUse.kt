@@ -57,9 +57,16 @@ fun Store.storedOlderThan(days: Int): List<String> {
     return storedFiles().filter { it.createdAt < before }.map { it.messageId }
 }
 
-/** Empties the app's cache: pictures it made smaller and files readied for sharing. Nothing in a chat is lost. */
-suspend fun clearCache(context: Context) = withContext(Dispatchers.IO) {
-    context.cacheDir.listFiles().orEmpty().forEach { it.deleteRecursively() }
+/**
+ * Empties the app's cache: pictures it made smaller, what was read of streamed files, and files readied for sharing.
+ * Nothing in a chat is lost: previews are made again when next shown. The stream cache, open while the app runs, is
+ * emptied through itself, so it doesn't go on counting files that are gone.
+ */
+suspend fun clearCache(context: Context, previews: Previews) = withContext(Dispatchers.IO) {
+    StreamCache.clear()
+    previews.clear()
+    val open = StreamCache.peek() != null
+    context.cacheDir.listFiles().orEmpty().filter { !(open && it.name == "streamed") }.forEach { it.deleteRecursively() }
 }
 
 private fun sizeOf(dir: java.io.File): Long = dir.walkTopDown().filter { it.isFile }.sumOf { it.length() }

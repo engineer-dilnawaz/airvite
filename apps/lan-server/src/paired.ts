@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { createReadStream, createWriteStream, statSync } from "node:fs";
-import { rename, rm, stat } from "node:fs/promises";
+import { readdir, rename, rm, stat } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import { Readable, Transform, pipeline as linkStreams } from "node:stream";
 import { pipeline } from "node:stream/promises";
@@ -124,6 +124,14 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
    * When a message this laptop writes was sent: never the same moment as the one before, so files picked together keep
    * the order they were picked in on every device, each of which sorts by it (as the phones do with now + i).
    */
+  // Files whose message is gone, deleted at start: those of chats deleted before deleting a chat took its files too.
+  // Not if the store closes first (the network changed): those wait for the next start.
+  void readdir(contacts.filesDir)
+    .then(async (names) => {
+      const owners = contacts.fileOwners();
+      for (const name of names) if (!owners.has(name.replace(/\.part$/, ""))) await rm(join(contacts.filesDir, name), { force: true });
+    })
+    .catch(() => {});
   let lastStamp = 0;
   const stamp = () => (lastStamp = Math.max(now(), lastStamp + 1));
   /**
@@ -1473,8 +1481,11 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
       if (isPairChat(chatId)) otherOf(chatId);
       // A group this laptop left, deleted: its messages and files go, and it's off the chat list, as on the phones.
       const left = isPhoneGroupChat(chatId) ? contacts.phoneGroup(chatId.slice("p".length)) : undefined;
+      // Its files go with it, and any half come: nothing of a deleted chat is kept here unseen.
+      for (const m of contacts.messages(chatId)) {
+        if (m.attachment) for (const path of [filePath(m.id), `${filePath(m.id)}.part`]) void rm(path, { force: true });
+      }
       if (left && !left.members.includes(self.id)) {
-        for (const m of contacts.messages(chatId)) if (m.attachment) void rm(filePath(m.id), { force: true });
         contacts.clearChat(chatId);
         contacts.savePhoneGroup({ ...left, deleted: true });
         ctx.tellWindow(() => ({ type: "group:left", groupId: chatId }));

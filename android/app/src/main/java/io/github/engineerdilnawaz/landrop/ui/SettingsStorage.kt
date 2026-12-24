@@ -260,7 +260,7 @@ fun StoragePage(node: Node, go: Go) {
     GroupLabel("Free up space")
     FreeCard(Ico.Refresh, Color(0xFF475569), "Clear cache", "Safe: nothing is lost, pictures just load a little slower once", u.cache, enabled = u.cache > 0) {
         ask = StorageAsk("Clear cache?", "This frees ${bytes(u.cache)}. Nothing is lost: chats and files stay.", "Clear cache") {
-            clearCache(context)
+            clearCache(context, node.previews)
             toaster.show("Freed ${bytes(u.cache)}")
             again()
         }

@@ -13,7 +13,7 @@ import { DATA_GENERATION, clearPastLounges, freshStart } from "../src/reset.js";
 
 /** Tables whose rows are chat content: emptied. Every other table holds settings, identities or pairings: kept. */
 const NETWORK_CONTENT = ["messages", "folder_lists", "groups", "group_members", "chat_reads", "message_copies", "chat_meta", "chat_clears", "shared_clips", "clip_copies", "notifications", "message_hides", "lounge_seen", "lounge_seen_told"];
-const CONTACT_CONTENT = ["messages", "deleted", "outbox", "reads", "copies", "clips", "pending_clips", "history_log", "trash", "phone_groups"];
+const CONTACT_CONTENT = ["messages", "deleted", "outbox", "reads", "copies", "clips", "pending_clips", "history_log", "trash", "phone_groups", "sources"];
 
 const tablesOf = (db: DatabaseSync) => (db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'").all() as { name: string }[]).map((t) => t.name);
 

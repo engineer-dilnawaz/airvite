@@ -428,10 +428,17 @@ export class ContactsStore {
     return ids;
   }
 
-  /** Deletes this laptop's copy of a chat; the other side keeps theirs. */
+  /** Deletes this laptop's copy of a chat; the other side keeps theirs. Its files are the caller's to remove. */
   clearChat(chatId: string): void {
     this.db.prepare("DELETE FROM sources WHERE id IN (SELECT id FROM messages WHERE chat_id = ?)").run(chatId);
+    this.db.prepare("DELETE FROM copies WHERE message_id IN (SELECT id FROM messages WHERE chat_id = ?)").run(chatId);
     this.db.prepare("DELETE FROM messages WHERE chat_id = ?").run(chatId);
+  }
+
+  /** Every message whose file may be kept here: those in a chat, and those deleted for me that can still be put back. */
+  fileOwners(): Set<string> {
+    const rows = this.db.prepare("SELECT id FROM messages UNION SELECT id FROM trash").all() as { id: string }[];
+    return new Set(rows.map((r) => r.id));
   }
 
   /** Reading only moves forward. */

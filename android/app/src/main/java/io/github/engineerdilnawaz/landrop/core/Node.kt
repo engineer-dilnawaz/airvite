@@ -244,6 +244,7 @@ class Node(private val context: Context, private val notify: Notifier) {
         // What survives Clear storage: files from before move to Documents/LANDrop, and the copy there is written on its
         // schedule (BackupWork) or when asked. Once now when there's none yet, as after a restore, which removes the old.
         scope.launch(Dispatchers.IO) { Backup.moveOldFiles(context, store.filesDir) }
+        scope.launch(Dispatchers.IO) { previews.sweep { store.message(it) != null }; StreamCache.dropOld(context) }
         // Not while a restore is still on offer: this fresh start's empty chats would only be a copy of nothing.
         scope.launch(Dispatchers.IO) { if (!Backup.exists() && store.setting("restore_offer") != "pending") Backup.write(context, store) }
         // This phone's own Lounge files are offered once they're copied in.

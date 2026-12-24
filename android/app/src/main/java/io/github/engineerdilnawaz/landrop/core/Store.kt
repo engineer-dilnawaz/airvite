@@ -987,9 +987,12 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 19
     fun loungeForgotten(id: String): Boolean =
         readableDatabase.rawQuery("SELECT 1 FROM lounge_forgotten WHERE id = ?", arrayOf(id)).use { it.moveToFirst() }
 
+    /** A message's file goes, and with it whatever else this phone made or kept of it: no copy is left behind. */
     private fun deleteFile(id: String) {
         file(id).delete()
         java.io.File(filesDir, "$id.part").delete()
+        previewFile(cacheDir, id).delete()
+        StreamCache.forget(id)
     }
 
     /** The files kept on this phone, biggest first: in one chat, or in all of them. */

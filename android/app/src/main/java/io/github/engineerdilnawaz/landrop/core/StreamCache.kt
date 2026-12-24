@@ -20,11 +20,19 @@ object StreamCache {
 
     fun peek() = cache
 
+    /** What a run before this one read, gone at start, not only once a video plays: none of it is kept unseen. */
+    fun dropOld(context: android.content.Context) = synchronized(this) {
+        if (cache == null) java.io.File(context.cacheDir, "streamed").deleteRecursively()
+    }
+
     /**
      * Everything read of one streamed file, gone: its sender stopped sharing it, so what's here of it mustn't keep
      * playing. Off the main thread, as it deletes files.
      */
     fun forget(key: String) { runCatching { cache?.removeResource(key) } }
+
+    /** Everything read of every streamed file, gone, through the cache itself so it knows; for Clear cache. */
+    fun clear() { cache?.let { c -> c.keys.toList().forEach { runCatching { c.removeResource(it) } } } }
 }
 
 private const val STREAM_CACHE_BYTES = 1024L * 1024 * 1024

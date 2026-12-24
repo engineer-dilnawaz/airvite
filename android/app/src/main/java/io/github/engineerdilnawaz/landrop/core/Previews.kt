@@ -11,6 +11,9 @@ import kotlinx.coroutines.launch
  * phone. Kept as a picture file in the app's cache, not in the database: Android may clear it when space runs short,
  * and the bubble then shows the small one until it's made again.
  */
+/** Where a message's sharp preview is kept; it goes with the message (Store's deleteFile). */
+fun previewFile(cacheDir: java.io.File, messageId: String) = java.io.File(cacheDir, "previews/$messageId.jpg")
+
 class Previews(
     private val context: android.content.Context, private val scope: CoroutineScope,
     /** The size picked in Settings → Chats: "small", "medium" or "sharp" (null). */
@@ -23,7 +26,12 @@ class Previews(
     // stream each preview reads through and the messages arriving all waited behind them.
     private val making = Dispatchers.IO.limitedParallelism(PREVIEWS_AT_ONCE)
 
-    private fun file(messageId: String) = java.io.File(context.cacheDir, "previews/$messageId.jpg")
+    private fun file(messageId: String) = previewFile(context.cacheDir, messageId)
+
+    /** Pictures whose message is gone, deleted: those of chats cleared before deleting a message took its picture too. */
+    fun sweep(exists: (String) -> Boolean) {
+        java.io.File(context.cacheDir, "previews").listFiles().orEmpty().forEach { if (!exists(it.name.substringBefore('.'))) it.delete() }
+    }
 
     /** Where this message's sharp preview is, as a uri; null until it's made. */
     fun at(messageId: String): String? = file(messageId).takeIf { it.isFile }?.let { android.net.Uri.fromFile(it).toString() }
