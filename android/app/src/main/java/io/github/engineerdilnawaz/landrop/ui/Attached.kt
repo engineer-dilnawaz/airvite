@@ -175,9 +175,9 @@ fun fold(
                     stream = (kind as? Attach.File)?.stream, small = (kind as? Attach.File)?.small, streamed = m.attachment.live || remote(m), preview = (kind as? Attach.File)?.preview,
                     stopped = (m.attachment.live || (m.senderId == "self" && m.chatId == io.github.engineerdilnawaz.landrop.core.LOUNGE_CHAT_ID)) && m.attachment.ended, message = m.id,
                     moving = when (m.attachment.mimeType) { "image/gif" -> "gif"; "image/webp" -> "webp"; else -> null })
-                // A file streamed to this phone and stopped by its sender, as its photos and videos are.
+                // A streamed file stopped by its sender (you or them), greyed as its photos and videos are.
                 else -> Tile(m.id.hashCode(), file = m.attachment!!.name, streamed = m.attachment.live, message = m.id,
-                    stopped = m.attachment.live && m.attachment.ended && m.senderId != "self")
+                    stopped = m.attachment.live && m.attachment.ended)
             }
         }
         // While any of it is on its way, one ring shows how far the whole album has got.

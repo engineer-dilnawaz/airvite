@@ -1721,24 +1721,27 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
         val items = remember(m, a) { if (m != null && a != null) albumItems(m, a, from) else emptyList() }
         // Each file by its message: an album can hold several of the same name.
         val files = remember(a) { a?.tiles?.mapNotNull { t -> t.file?.let { name -> t.message?.let { AlbumFile(it, name) } } }.orEmpty() }
-        val stoppedFiles = remember(a) { a?.tiles?.filter { it.file != null && it.stopped }?.mapNotNull { it.message }?.toSet().orEmpty() }
+        // Stopped ones are greyed; only someone else's are closed too, as on the laptops: your own still open.
+        val greyedFiles = remember(a) { a?.tiles?.filter { it.file != null && it.stopped }?.mapNotNull { it.message }?.toSet().orEmpty() }
+        val stoppedFiles = if (m?.senderId == "self") emptySet() else greyedFiles
         val savedFiles = remember(a) { a?.tiles?.filter { it.file != null && !it.streamed }?.mapNotNull { it.message }?.toSet().orEmpty() }
-        val audioFiles = remember(a) {
-            files.mapNotNull { f ->
-                storedById[f.id]?.takeIf { it.attachment?.mimeType?.startsWith("audio/") == true }?.let { m ->
-                    // Played from here once copied, else from its sender while they share it.
-                    val sound = when (val x = attachments[m.id]) { is Attach.Audio -> x.asset; is Attach.File -> x.uri ?: x.stream; else -> null }
-                    f.id to AlbumAudio(m.id, sound, m.attachment?.seconds ?: 0)
-                }
-            }.toMap()
-        }
-        // Deleted while open: the page closes.
-        LaunchedEffect(onPage == null) { if (onPage == null) album = null }
         // One of its files as its bubble shows it: read from the store where the chat's page doesn't hold it, as a big
         // album's page holds only its first few.
         suspend fun fileOf(id: String): Pair<Message, Attach>? =
             storedById[id]?.let { s -> attachments[s.id]?.let { s to it } }
                 ?: withContext(Dispatchers.IO) { node.store.message(id) }?.let { s -> attachFor(s)?.let { s to it } }
+        // Its songs and recordings, each playing in its tile: those its name says are sound, read as fileOf does.
+        val audioFiles by produceState(emptyMap<String, AlbumAudio>(), a) {
+            value = files.filter { isSoundName(it.name) }.mapNotNull { f ->
+                fileOf(f.id)?.takeIf { (s, _) -> s.attachment?.mimeType?.startsWith("audio/") == true }?.let { (s, x) ->
+                    // Played from here once copied, else from its sender while they share it.
+                    val sound = when (x) { is Attach.Audio -> x.asset; is Attach.File -> x.uri ?: x.stream; else -> null }
+                    f.id to AlbumAudio(s.id, sound, s.attachment?.seconds ?: 0)
+                }
+            }.toMap()
+        }
+        // Deleted while open: the page closes.
+        LaunchedEffect(onPage == null) { if (onPage == null) album = null }
         // Opens once all of it is in, not empty and then filling.
         if (a != null) CompositionLocalProvider(LocalPlayer provides player) {
             AlbumGrid(
@@ -1752,7 +1755,7 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
                 },
                 onFile = { f -> scope.launch { fileOf(f.id)?.let { (s, x) -> openAttachment(s, x) } } },
                 onOpen = { openAlbumItem(items, it) },
-                sharing = ownSharing, onSharing = setSharing, toCome = (a.count - a.tiles.size).coerceAtLeast(0),
+                sharing = ownSharing, onSharing = setSharing, toCome = (a.count - a.tiles.size).coerceAtLeast(0), greyedFiles = greyedFiles,
             ) { album = null }
         }
     }

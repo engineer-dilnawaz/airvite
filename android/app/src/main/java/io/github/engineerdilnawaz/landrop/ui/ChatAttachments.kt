@@ -346,6 +346,8 @@ private fun AlbumTiles(a: Attach.Album, mine: Boolean, name: String, onOpen: () 
     // A photo or video opens on its own (pictures come first, so its place here is its place among them); the +more
     // one, a file, or any while it's still going, opens the whole album.
     fun Cell(i: Int, modifier: Modifier) = Box(modifier.bubbleTap {
+        // Stopped by its sender: nothing of it opens, the album's page neither, as on the laptops. Your own still does.
+        if (!mine && shown[i].stopped) return@bubbleTap
         if (onItem != null && a.sending == null && shown[i].picture && !(i == shown.lastIndex && more > 0)) onItem(i) else onOpen()
     }) {
         val counted = i == shown.lastIndex && more > 0

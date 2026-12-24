@@ -446,6 +446,9 @@ private enum class ZipKind(val one: String, val many: String) {
     Code("Code", "Code"), Archive("Archive", "Archives"), Other("File", "Other"),
 }
 
+/** Whether a file's name says it's a song or a recording. */
+internal fun isSoundName(name: String) = kindOf(name) == ZipKind.Audio
+
 private fun kindOf(name: String): ZipKind = when (name.substringAfterLast('.', "").lowercase()) {
     "jpg", "jpeg", "png", "gif", "webp", "heic", "bmp" -> ZipKind.Photo
     "mp4", "mov", "mkv", "webm", "avi", "3gp" -> ZipKind.Video

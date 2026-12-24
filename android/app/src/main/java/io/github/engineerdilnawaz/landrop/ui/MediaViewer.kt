@@ -873,6 +873,8 @@ fun AlbumGrid(
     onSharing: (List<MediaItem>, stop: Boolean) -> Unit = { _, _ -> },
     /** How many of it are still on their way: their places shimmer at its end until each arrives, as on the laptops. */
     toCome: Int = 0,
+    /** Its files greyed as stopped: `stoppedFiles`, and your own stopped ones, which still open. */
+    greyedFiles: Set<String> = stoppedFiles,
     onDismiss: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
@@ -964,7 +966,7 @@ fun AlbumGrid(
         items(shownFiles.size, key = { "file:${shownFiles[it].id}" }) { n ->
             val f = shownFiles[n]
             val stopped = f.id in stoppedFiles
-            val look = Modifier.pickedFrame(16.dp).stoppedBlur(stopped).clickable(enabled = !stopped, onClickLabel = "Open ${f.name}") { if (picked == null) onFile(f) }
+            val look = Modifier.pickedFrame(16.dp).stoppedBlur(f.id in greyedFiles).clickable(enabled = !stopped, onClickLabel = "Open ${f.name}") { if (picked == null) onFile(f) }
             val sound = audioFiles[f.id]
             // Streamed ones say so, as its photos and videos do.
             Box {
