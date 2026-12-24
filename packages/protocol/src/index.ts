@@ -987,6 +987,15 @@ export type WhereAsk = z.infer<typeof WhereAskSchema>;
 export const WhereAnswerSchema = z.object({ found: z.array(z.object({ id: z.string().min(1), url: z.string().url() })).max(MAX_WHERE_ASKED) });
 export type WhereAnswer = z.infer<typeof WhereAnswerSchema>;
 
+/** At most this many streamed files are asked about at once (StreamsAsk). */
+export const MAX_STREAMS_ASKED = 100_000;
+/** The files streamed to the asker by the device it asks, still marked live there: their message ids. */
+export const StreamsAskSchema = z.object({ ids: z.array(z.string().uuid()).max(MAX_STREAMS_ASKED) });
+export type StreamsAsk = z.infer<typeof StreamsAskSchema>;
+/** Of those, the ones its sender still shares; any other it stopped, or no longer has. */
+export const StreamsAnswerSchema = z.object({ shared: z.array(z.string().uuid()).max(MAX_STREAMS_ASKED) });
+export type StreamsAnswer = z.infer<typeof StreamsAnswerSchema>;
+
 /** A laptop tells a paired phone about this many of its guests at most, those seen last. */
 export const MAX_RELAYED_GUESTS = 200;
 
@@ -1618,6 +1627,12 @@ export const routes = {
    * reached now, of those both are paired with. Sealed for the two of them, the answer under the request's nonce.
    */
   peerWhere: `${API_PREFIX}/peer/where`,
+  /**
+   * POST {sealed: StreamsAsk}, signed by a paired device → {sealed: StreamsAnswer}: which of the files this LANDrop
+   * streamed to it it still shares. Asked whenever the two find each other again, so a stop or a share again either
+   * missed (one was closed, or reinstalled) is put right. Sealed for the two of them, the answer under the nonce.
+   */
+  peerStreamsState: `${API_PREFIX}/peer/streams-state`,
   /** GET, signed by a paired device → the bytes of a picture this LANDrop shared through the clipboard, sealed. */
   peerClip: (id: string) => `${API_PREFIX}/peer/clips/${id}`,
   /** GET, signed by a paired device (and optionally Range) → the bytes of a file in the chat with it. */

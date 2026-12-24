@@ -240,6 +240,7 @@ class Paired(
     fun reachable(id: String) = scope.launch {
         store.byId(id)?.let(::fetchWaiting)
         flush(id)
+        askStreams(id)
     }
 
     private fun device(chatId: String): PairedDevice =
@@ -1332,6 +1333,56 @@ class Paired(
         return Sealed(PairCrypto.seal(keyFor(device), wire.encodeToString(WhereAnswer(found)).encodeToByteArray(), "landrop-where-answer:$nonce"))
     }
 
+    // ---------- Which streams are still shared, asked on finding each other again, as on the laptops ----------
+
+    /** Which of the files this phone streamed to the device asking it still shares: its own, live, in a chat with them. */
+    fun streamsState(r: SignedRequest): Sealed {
+        val device = fromPaired(r)
+        val ids = try {
+            val sealed = wire.decodeFromString(Sealed.serializer(), r.body).sealed
+            wire.decodeFromString(StreamsAsk.serializer(), PairCrypto.open(keyFor(device), sealed, "landrop-streams:${device.id}").decodeToString()).ids
+        } catch (e: Exception) {
+            throw PeerError(400, "Not sealed for this device")
+        }
+        val shared = ids.take(MAX_STREAMS_ASKED).filter { id ->
+            val m = store.message(id)?.takeIf { it.senderId == "self" && !it.deleted } ?: return@filter false
+            m.attachment?.let { it.live && !it.stopped } == true && runCatching { audience(m.chatId).any { it.id == device.id } }.getOrDefault(false)
+        }
+        // Sealed under this request's nonce, so an old answer can't be passed off as this one.
+        val nonce = r.headers("x-landrop-nonce").orEmpty()
+        return Sealed(PairCrypto.seal(keyFor(device), wire.encodeToString(StreamsAnswer(shared)).encodeToByteArray(), "landrop-streams-answer:$nonce"))
+    }
+
+    private val streamsAskedAt = java.util.concurrent.ConcurrentHashMap<String, Long>()
+
+    /**
+     * Asks paired device `id`, found again, which of the files it streamed here it still shares, and puts right any whose
+     * stop or share again this phone missed (it was closed, or they reinstalled): both sides then say the same.
+     */
+    private suspend fun askStreams(id: String) {
+        val device = store.byId(id)?.takeIf { !it.unpaired } ?: return
+        val url = urlOf(id) ?: return
+        if (System.currentTimeMillis() - (streamsAskedAt[id] ?: 0L) < STREAMS_EVERY_MS) return
+        // On the phone's loop, as reachable runs: the store is read and written there.
+        val ids = store.streamedFrom(id).take(MAX_STREAMS_ASKED)
+        if (ids.isEmpty()) return
+        streamsAskedAt[id] = System.currentTimeMillis()
+        val body = wire.encodeToString(Sealed(PairCrypto.seal(keyFor(device), wire.encodeToString(StreamsAsk(ids)).encodeToByteArray(), "landrop-streams:${self.id}")))
+        val headers = signed(device, "POST", Routes.PEER_STREAMS_STATE, body)
+        try {
+            val (status, text) = Net.postSignedText(url, Routes.PEER_STREAMS_STATE, body, headers, STREAMS_TIMEOUT_MS)
+            // An older LANDrop that can't say answers 404: everything stays as it is.
+            if (status !in 200..299) return
+            val sealed = wire.decodeFromString(Sealed.serializer(), text).sealed
+            val answer = wire.decodeFromString(StreamsAnswer.serializer(), PairCrypto.open(keyFor(device), sealed, "landrop-streams-answer:${headers["x-landrop-nonce"]}").decodeToString())
+            val shared = answer.shared.toHashSet()
+            store.batch { for (mid in ids) if (store.message(mid)?.senderId == id) revoke(mid, stopped = mid !in shared, from = device) }
+        } catch (e: Exception) {
+            streamsAskedAt.remove(id)
+            android.util.Log.d("LANDrop", "couldn't ask which streams are still shared: ${e.message}")
+        }
+    }
+
     private val whereAskedAt = mutableMapOf<String, Long>()
     private val whereWaiting = mutableMapOf<String, Job>()
 
@@ -1681,6 +1732,11 @@ class Paired(
         private const val SEND_TIMEOUT_MS = 10_000L
         /** Each paired device is asked where the others are at most this often, as on the laptops. */
         private const val WHERE_EVERY_MS = 15_000L
+        /** One that keeps coming and going is asked which streams it shares at most this often. */
+        private const val STREAMS_EVERY_MS = 30_000L
+        private const val STREAMS_TIMEOUT_MS = 30_000L
+        /** The laptops' MAX_STREAMS_ASKED. */
+        private const val MAX_STREAMS_ASKED = 100_000
         private const val WHERE_TIMEOUT_MS = 5_000L
         private const val MAX_WHERE_ASKED = 20
         private const val TYPING_TIMEOUT_MS = 3_000L

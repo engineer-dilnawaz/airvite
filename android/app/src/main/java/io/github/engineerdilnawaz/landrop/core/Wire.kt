@@ -35,6 +35,7 @@ object Routes {
     const val PEER_AVATAR = "$API/peer/avatar"
     /** Gossip: where the paired devices asked about are reached now. Signed, and sealed both ways. */
     const val PEER_WHERE = "$API/peer/where"
+    const val PEER_STREAMS_STATE = "$API/peer/streams-state"
     /** The Wi-Fi Lounge between LANDrops: POST hands over messages, GET (?since=) gives the ones kept here. */
     const val LOUNGE = "$API/lounge"
     /** The Lounge as it happens, for a LANDrop this phone can reach but which can't reach back. */
@@ -106,6 +107,9 @@ val wire = Json {
 @Serializable data class WhereAsk(val ids: List<String>)
 @Serializable data class WhereFound(val id: String, val url: String)
 @Serializable data class WhereAnswer(val found: List<WhereFound>)
+/** The files streamed to the asker by the device it asks, still live there, and of those the ones it still shares. */
+@Serializable data class StreamsAsk(val ids: List<String>)
+@Serializable data class StreamsAnswer(val shared: List<String>)
 
 @Serializable data class ReplyTo(val id: String, val senderId: String? = null, val senderName: String, val preview: String)
 @Serializable data class WireAttachment(

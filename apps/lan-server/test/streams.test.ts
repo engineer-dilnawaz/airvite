@@ -133,6 +133,27 @@ describe("streaming files between paired devices", () => {
     expect(await read(john, sent.id)).toEqual({ status: 200, bytes });
   });
 
+  // A stop or a share again can be missed (the receiver was closed, or reinstalled): finding each other again, the
+  // receiver asks which streams are still shared, and both sides say the same once more.
+  it("puts right a stop or a share again the receiver missed, once they find each other again", async () => {
+    const { me, john } = await laptops();
+    const bus = fakeDiscovery.bus();
+    const kept = await stream(me, john, "kept.mp4", randomBytes(100));
+    const ended = await stream(me, john, "ended.mp4", randomBytes(100));
+    await until(() => !!john.contacts.message(kept.id) && !!john.contacts.message(ended.id));
+    // While John is closed: his copy of one says stopped though it's shared, and the other was stopped here unheard.
+    const wrong = john.contacts.message(kept.id)!;
+    john.contacts.updateMessage({ ...wrong, attachment: { ...wrong.attachment!, stopped: true } });
+    const mine = me.contacts.message(ended.id)!;
+    me.contacts.updateMessage({ ...mine, attachment: { ...mine.attachment!, stopped: true } });
+    await john.close();
+    open.splice(open.indexOf(john), 1);
+    const back = await laptop(bus, "John's MacBook", john.dataDir);
+    open.push(back);
+    expect(await probeHealth(me.base, me.id, back.contacts)).toBe(true);
+    await until(() => !back.contacts.message(kept.id)?.attachment?.stopped && !!back.contacts.message(ended.id)?.attachment?.stopped);
+  });
+
   // Stopping an album shares nothing new: the receiver hears it once, not once a photo, and each says when, for its strip.
   it("tells the receiver's laptop once when a batch of streams stops, with how many, and marks each with when", async () => {
     const bus = fakeDiscovery.bus();

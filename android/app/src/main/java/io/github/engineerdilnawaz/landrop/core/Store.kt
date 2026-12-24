@@ -697,6 +697,11 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 20
             arrayOf(id),
         ).use { c -> if (c.moveToFirst() && !c.isNull(0)) BubbleAt(c.getLong(0), c.getLong(1)) else null }
 
+    /** The files a paired device streamed here that still play from it (live, not kept): their ids. */
+    fun streamedFrom(senderId: String): List<String> =
+        readableDatabase.rawQuery("SELECT id FROM messages WHERE sender_id = ? AND att_status = 'live'", arrayOf(senderId))
+            .use { c -> buildList { while (c.moveToNext()) add(c.getString(0)) } }
+
     /** Every message of an album, oldest first: a big one's whole, read when it's opened. */
     fun albumMessages(albumId: String): List<Message> =
         rows("SELECT $pageColumns FROM messages WHERE album_id = ? ORDER BY created_at, rowid", arrayOf(albumId)) { message() }

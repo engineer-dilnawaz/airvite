@@ -294,6 +294,16 @@ export class ContactsStore {
 
   // ---------- Messages ----------
 
+  /** The files a paired device streamed here that still play from it (live, not kept): their ids. */
+  streamedFrom(senderId: string): string[] {
+    const rows = this.db
+      .prepare(
+        "SELECT id FROM messages WHERE json_extract(json, '$.senderId') = ? AND json_extract(json, '$.attachment.streamed') = 1 AND json_extract(json, '$.attachment.status') = 'live'",
+      )
+      .all(senderId) as { id: string }[];
+    return rows.map((r) => r.id);
+  }
+
   /** One sender's messages of an album in a chat. */
   albumMessages(chatId: string, albumId: string, senderId: string): Message[] {
     const rows = this.db

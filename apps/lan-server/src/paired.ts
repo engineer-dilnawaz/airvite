@@ -5,7 +5,7 @@ import { isAbsolute, join } from "node:path";
 import { Readable, Transform, pipeline as linkStreams } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
-import { BATCHED_PEER_EVENTS, DELETE_FOR_EVERYONE_MS, MAX_ATTACHMENT_BYTES, MAX_GROUP_MEMBERS, MAX_GROUP_NAME_LENGTH, MAX_PEER_BATCH, MAX_PEER_BATCH_BYTES, MAX_STREAM_BYTES, MAX_THUMB_LENGTH, TRASH_KEEP_MS, type TrashedMessage, isMedia, isPairChat, isPhoneGroupChat, MINE_CHAT_ID, pairChatId, PeerEventSchema, phoneGroupChatId, SinglePeerEventSchema, type SharedClip, routes, SealedPeerEventSchema, WhereAnswerSchema, WhereAskSchema, type Attachment, type ChatRead, type Group, type HistoryMessage, type Message, type MessageInfo, type PeerEvent, type ServerEvent } from "@landrop/protocol";
+import { BATCHED_PEER_EVENTS, DELETE_FOR_EVERYONE_MS, MAX_ATTACHMENT_BYTES, MAX_GROUP_MEMBERS, MAX_GROUP_NAME_LENGTH, MAX_PEER_BATCH, MAX_PEER_BATCH_BYTES, MAX_STREAMS_ASKED, MAX_STREAM_BYTES, MAX_THUMB_LENGTH, TRASH_KEEP_MS, type TrashedMessage, isMedia, isPairChat, isPhoneGroupChat, MINE_CHAT_ID, pairChatId, PeerEventSchema, phoneGroupChatId, SinglePeerEventSchema, type SharedClip, routes, SealedPeerEventSchema, StreamsAnswerSchema, StreamsAskSchema, WhereAnswerSchema, WhereAskSchema, type Attachment, type ChatRead, type Group, type HistoryMessage, type Message, type MessageInfo, type PeerEvent, type ServerEvent } from "@landrop/protocol";
 import { HttpError } from "./chat.js";
 import type { ContactsStore, PairedDevice } from "./contacts.js";
 import { leaveGroup, mergeGroup, newGroupId, toWire, type PhoneGroup } from "./phone-groups.js";
@@ -41,6 +41,9 @@ const HISTORY_BATCH_BYTES = 512 * 1024;
 /** Each paired device is asked where the others are at most this often; asks in between wait for the next turn. */
 export const WHERE_EVERY_MS = 15_000;
 const WHERE_TIMEOUT_MS = 5_000;
+/** One that keeps coming and going is asked which streams it shares at most this often. */
+const STREAMS_EVERY_MS = 30_000;
+const STREAMS_TIMEOUT_MS = 30_000;
 /** A held-open link gets a line this often, well within the phone's 30-second wait for anything. */
 const LINK_BEAT_MS = 10_000;
 /** How many pieces of a streamed file are asked for at once, as the phones do: 2 MB. */
@@ -714,6 +717,65 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
     return { sealed: seal(keyFor(device), JSON.stringify({ found }), `landrop-where-answer:${nonce}`) };
   });
 
+  // Which of the files this laptop streamed to the device asking it still shares: its own, streamed, in a chat with them.
+  app.post(routes.peerStreamsState, { bodyLimit: PEER_EVENTS_BODY_BYTES }, async (request, reply) => {
+    const device = fromPaired(request, reply);
+    let ids: string[];
+    try {
+      const { sealed } = SealedPeerEventSchema.parse(JSON.parse(request.body as string));
+      ids = StreamsAskSchema.parse(JSON.parse(open(keyFor(device), sealed, `landrop-streams:${device.id}`).toString())).ids;
+    } catch {
+      throw new HttpError(400, "Not sealed for this laptop");
+    }
+    const shared = ids.filter((id) => {
+      const message = contacts.message(id);
+      const a = message?.attachment;
+      if (!message || message.senderId !== "self" || message.deleted || !a?.streamed || a.stopped) return false;
+      return message.chatId === pairChatId(device.id) || !!groupOf(message.chatId)?.members.includes(device.id);
+    });
+    // Sealed under this request's nonce, so an old answer can't be passed off as this one.
+    const nonce = String(request.headers["x-landrop-nonce"]);
+    return { sealed: seal(keyFor(device), JSON.stringify({ shared }), `landrop-streams-answer:${nonce}`) };
+  });
+
+  const streamsAskedAt = new Map<string, number>();
+  /**
+   * Asks paired device `id`, found again, which of the files it streamed here it still shares, and puts right any whose
+   * stop or share again this laptop missed (it was closed, or they reinstalled): both sides then say the same.
+   */
+  function askStreams(id: string): void {
+    const device = contacts.byId(id);
+    const url = ctx.urlOf(id);
+    if (closed || !device || device.unpaired || !url || Date.now() - (streamsAskedAt.get(id) ?? 0) < STREAMS_EVERY_MS) return;
+    const ids = contacts.streamedFrom(id).slice(0, MAX_STREAMS_ASKED);
+    if (!ids.length) return;
+    streamsAskedAt.set(id, Date.now());
+    const body = JSON.stringify({ sealed: seal(keyFor(device), JSON.stringify({ ids }), `landrop-streams:${self.id}`) });
+    const headers = signFor(device, "POST", routes.peerStreamsState, body);
+    void (async () => {
+      try {
+        const res = await fetch(url + routes.peerStreamsState, {
+          method: "POST",
+          headers: { ...headers, "content-type": PEER_CONTENT_TYPE },
+          body,
+          signal: AbortSignal.timeout(STREAMS_TIMEOUT_MS),
+        });
+        // An older LANDrop that can't say answers 404: everything stays as it is.
+        if (!res.ok) return;
+        const { sealed } = SealedPeerEventSchema.parse(await res.json());
+        const answer = StreamsAnswerSchema.parse(JSON.parse(open(keyFor(device), sealed, `landrop-streams-answer:${headers["x-landrop-nonce"]}`).toString()));
+        const shared = new Set(answer.shared);
+        for (const mid of ids) {
+          const message = contacts.message(mid);
+          if (message?.senderId === id) revoke(message, !shared.has(mid));
+        }
+      } catch (err) {
+        streamsAskedAt.delete(id);
+        app.log.debug(err, "couldn't ask a paired device which streams it still shares");
+      }
+    })();
+  }
+
   const whereAskedAt = new Map<string, number>();
   const whereWaiting = new Map<string, NodeJS.Timeout>();
   /** Asks paired device `id`, reached now, where the paired devices this laptop can't reach are. */
@@ -1202,6 +1264,7 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
     /** A paired device was heard on the Wi-Fi, or was just paired: send it what's waiting. */
     reachable(id: string) {
       void flush(id);
+      askStreams(id);
       const device = contacts.byId(id);
       if (device) fetchWaiting(device);
       if (device) fetchPictures(device);

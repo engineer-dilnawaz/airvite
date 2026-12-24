@@ -166,6 +166,12 @@ class PeerServer(
             // Signed for once it's known to come from a paired device, whether it's heard or refused for what it says.
             call.answer<Unit>(null) { paired.receive(request) { receipt -> call.response.headers.append(RECEIPT_HEADER, receipt) } }
         }
+        post(Routes.PEER_STREAMS_STATE) {
+            val body = call.text()
+            val headers = call.request.headers
+            val request = SignedRequest(call.request.httpMethod.value, call.request.path(), body, { headers[it] }, call.address)
+            call.answer(Sealed.serializer()) { paired.streamsState(request) }
+        }
         post(Routes.PEER_WHERE) {
             val body = call.text()
             val headers = call.request.headers
