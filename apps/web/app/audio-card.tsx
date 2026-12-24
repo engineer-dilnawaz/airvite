@@ -88,7 +88,7 @@ export function AudioCard({
   onError: () => void;
 }) {
   const player = useAudio({ id, src, size, onError });
-  const { element, row, playing, time, duration, progress, bars, speed } = player;
+  const { row, playing, time, duration, progress, bars, speed } = player;
   const [full, setFull] = useState(false);
   // Yours: the bubble's ink, its mark in the bubble's colour; theirs: the accent, its mark white.
   const button = own ? "var(--bubble-out-ink)" : "var(--accent-fill)";
@@ -102,7 +102,6 @@ export function AudioCard({
       aria-label={`${name}: open the player`}
       className={`flex w-72 max-w-full cursor-pointer items-center p-2.5 sq-14 md:w-80 ${own ? "bg-black/8" : "bg-field dark:bg-black/8"}`}
     >
-      {element}
       <button
         onClick={(e) => {
           e.stopPropagation();
@@ -142,12 +141,7 @@ export function AudioCard({
 /** An audio file opened from an album's grid: straight to its full-screen player. */
 export function AudioPage({ id, name, src, size, from, when, onClose, onError }: { id: string; name: string; src: string; size: number; from: string; when: string; onClose: () => void; onError: () => void }) {
   const player = useAudio({ id, src, size, onError });
-  return (
-    <>
-      {player.element}
-      <AudioScreen name={name} size={size} from={from} when={when} player={player} onClose={onClose} />
-    </>
-  );
+  return <AudioScreen name={name} size={size} from={from} when={when} player={player} onClose={onClose} />;
 }
 
 /**
@@ -340,9 +334,7 @@ function PlayingAudioTile({ id, name, src, size, current, onOpen, onError }: { i
     player.toggle();
   });
   return (
-    <AudioTileFace name={name} onOpen={onOpen} onPlay={player.toggle} row={player.row} playing={player.playing} bars={current ? player.bars : undefined}>
-      {player.element}
-    </AudioTileFace>
+    <AudioTileFace name={name} onOpen={onOpen} onPlay={player.toggle} row={player.row} playing={player.playing} bars={current ? player.bars : undefined} />
   );
 }
 
@@ -353,7 +345,6 @@ function AudioTileFace({
   row,
   playing = false,
   bars,
-  children,
 }: {
   name: string;
   onOpen?: () => void;
@@ -362,7 +353,6 @@ function AudioTileFace({
   playing?: boolean;
   /** The one playing: its wave sways where its type was. */
   bars?: number[];
-  children?: React.ReactNode;
 }) {
   const ext = /^[a-z0-9]{1,4}$/i.test(extension(name)) ? extension(name).toUpperCase() : "FILE";
   const colour = extColour(ext);
@@ -379,7 +369,6 @@ function AudioTileFace({
       style={{ background: bars ? `linear-gradient(90deg, ${art(name)[0]}, ${art(name)[1]})` : `color-mix(in srgb, ${colour} 16%, transparent)` }}
       className="relative flex size-full cursor-pointer items-center justify-center transition-[background] duration-300"
     >
-      {children}
       <span className="flex size-14 items-center justify-center text-[13px] font-bold text-white sq-16" style={{ background: bars ? "rgb(255 255 255 / 0.18)" : colour }}>
         {bars ? <Wave bars={bars} count={5} progress={1} playing={playing} on="#fff" off="#fff" className="audio-tile-in h-[26px] w-8" /> : ext}
       </span>

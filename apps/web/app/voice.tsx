@@ -10,10 +10,11 @@ export function formatClock(seconds: number): string {
 
 
 /**
- * The chat's one player, as on the phones: starting an audio pauses whichever was playing. What's playing (or paused
- * mid-way) stays "current" until it ends, is stopped from the small player, or its bubble leaves the page.
+ * The chat's one player, as on the phones: one audio element for every bubble, so starting one stops whichever was
+ * playing, and one scrolled out of the drawn messages keeps playing. What's playing (or paused mid-way) stays
+ * "current" until it ends, is stopped from the small player, or the chat is left.
  */
-export type NowPlaying = { id: string; audio: HTMLAudioElement; playing: boolean; progress: number; inView: boolean };
+export type NowPlaying = { id: string; audio: HTMLAudioElement; playing: boolean; time: number; duration?: number; progress: number; inView: boolean; onError?: () => void };
 let now: NowPlaying | undefined;
 const listeners = new Set<() => void>();
 function setNow(next: NowPlaying | undefined) {
@@ -28,13 +29,46 @@ const subscribe = (l: () => void) => {
   return () => void listeners.delete(l);
 };
 export const useNowPlaying = () => useSyncExternalStore(subscribe, () => now, () => undefined);
+/** Where each audio was left, kept while the app is open: played again, it goes on from there. */
+const positions = new Map<string, number>();
 /** Stops the one playing, as the small player's ✕ does: it keeps how far it got. */
 export function stopNow() {
-  now?.audio.pause();
+  if (!now) return;
+  positions.set(now.id, now.audio.currentTime);
+  now.audio.pause();
   setNow(undefined);
 }
 /** Which one is current, changing only when another starts or it ends: not with every tick of its time. */
 export const useNowPlayingId = () => useSyncExternalStore(subscribe, () => now?.id, () => undefined);
+
+let element: HTMLAudioElement | undefined;
+/** The one element, made the first time anything plays, outside any bubble so none takes it with it. */
+function player(): HTMLAudioElement {
+  if (element) return element;
+  const el = new Audio();
+  const length = () => (Number.isFinite(el.duration) ? el.duration : now?.duration);
+  el.addEventListener("timeupdate", () => {
+    if (!now) return;
+    const duration = length();
+    update(now.id, { time: el.currentTime, duration, progress: duration ? Math.min(1, el.currentTime / duration) : 0 });
+  });
+  el.addEventListener("play", () => now && update(now.id, { playing: true }));
+  el.addEventListener("pause", () => now && update(now.id, { playing: false }));
+  el.addEventListener("ended", () => {
+    if (!now) return;
+    positions.delete(now.id);
+    setNow(undefined);
+  });
+  el.addEventListener("error", () => {
+    // Emptied on purpose (another starting) isn't one that failed.
+    if (!now || !el.getAttribute("src")) return;
+    const failed = now.onError;
+    setNow(undefined);
+    failed?.();
+  });
+  element = el;
+  return el;
+}
 
 const BARS = 36;
 /** Bigger audio files aren't fetched a second time just to draw them; they get a stand-in shape. */
@@ -87,78 +121,79 @@ const speeds = new Map<string, number>();
 export const nextSpeed = (speed: number) => (speed === 1 ? 1.5 : speed === 1.5 ? 2 : 1);
 export const speedLabel = (speed: number) => `${speed}x`;
 
+/** Its length from the file's header, read once without playing it, for one whose waveform doesn't give it. */
+function useMetaDuration(src: string, known: boolean) {
+  const [duration, setDuration] = useState<number>();
+  useEffect(() => {
+    if (known) return;
+    const probe = new Audio();
+    probe.preload = "metadata";
+    // Recordings made with MediaRecorder carry no duration in their header: seeking to the end makes the browser work it out.
+    const read = () => {
+      if (Number.isFinite(probe.duration)) return void setDuration(probe.duration);
+      probe.currentTime = Number.MAX_SAFE_INTEGER;
+    };
+    const changed = () => Number.isFinite(probe.duration) && setDuration(probe.duration);
+    probe.addEventListener("loadedmetadata", read, { once: true });
+    probe.addEventListener("durationchange", changed);
+    probe.src = src;
+    return () => {
+      probe.removeEventListener("durationchange", changed);
+      probe.removeAttribute("src");
+      probe.load();
+    };
+  }, [src, known]);
+  return duration;
+}
+
 /**
- * One audio's playback, for the players drawn over it: its element (to render once), whether it plays, where it is,
- * how long it is, its waveform, and play/pause, seeking and the speed. It plays as the chat's one player.
+ * One audio's playback, for the players drawn over it: whether it plays, where it is, how long it is, its waveform,
+ * and play/pause, seeking and the speed. It plays on the chat's one player.
  */
 export function useAudio({ id, src, size, onError }: { id: string; src: string; size: number; onError: () => void }) {
-  const audio = useRef<HTMLAudioElement>(null);
-  const [playing, setPlaying] = useState(false);
-  const [time, setTime] = useState(0);
-  const [metaDuration, setMetaDuration] = useState<number>();
+  const current = useSyncExternalStore(subscribe, () => (now?.id === id ? now : undefined), () => undefined);
   const [speed, setSpeed] = useState(() => speeds.get(id) ?? 1);
+  // Moved while not playing: kept with the others' places, and drawn from here.
+  const [, moved] = useState(0);
   const wave = useWaveform(src, id, size);
-  const duration = wave.duration ?? metaDuration;
-
-  // Recordings made with MediaRecorder carry no duration in their header. If the waveform couldn't be
-  // decoded to give it, seeking to the end makes the browser work it out; playback then starts from 0.
-  const readDuration = (el: HTMLAudioElement) => {
-    el.playbackRate = speed;
-    if (Number.isFinite(el.duration)) return setMetaDuration(el.duration);
-    el.currentTime = Number.MAX_SAFE_INTEGER;
-    el.addEventListener(
-      "durationchange",
-      () => {
-        if (!Number.isFinite(el.duration)) return;
-        setMetaDuration(el.duration);
-        el.currentTime = 0;
-      },
-      { once: true },
-    );
-  };
-
+  const metaDuration = useMetaDuration(src, wave.duration !== undefined);
+  const duration = wave.duration ?? current?.duration ?? metaDuration;
+  const playing = current?.playing ?? false;
+  const time = current ? current.time : (positions.get(id) ?? 0);
   const progress = duration ? Math.min(1, time / duration) : 0;
+  const errored = useRef(onError);
+  useEffect(() => {
+    errored.current = onError;
+  });
+
   const row = useRef<HTMLDivElement>(null);
-  useEffect(() => update(id, { progress }), [id, progress]);
   // Scrolled out of sight while it's the one playing: the small player floats over the messages.
   useEffect(() => {
     const observer = new IntersectionObserver(([entry]) => update(id, { inView: entry.isIntersecting }));
     // Played full screen with no bubble of its own (from an album's grid): always in sight.
-    if (row.current) observer.observe(row.current);
+    const el = row.current;
+    if (el) observer.observe(el);
     return () => {
       observer.disconnect();
-      // Its bubble gone (another chat, deleted): it stops with it.
-      if (now?.id === id) setNow(undefined);
+      // Its bubble no longer drawn: it plays on, from the small player.
+      if (el) update(id, { inView: false });
     };
   }, [id]);
 
-  const element = (
-    <audio
-      ref={audio}
-      src={src}
-      preload="metadata"
-      onLoadedMetadata={(e) => readDuration(e.currentTarget)}
-      onTimeUpdate={(e) => duration && setTime(e.currentTarget.currentTime)}
-      onPlay={(e) => {
-        setPlaying(true);
-        // Another, or the same one played elsewhere (its album tile and full screen): one sound at a time.
-        if (now && now.audio !== e.currentTarget) now.audio.pause();
-        setNow({ id, audio: e.currentTarget, playing: true, progress, inView: now?.id === id ? now.inView : true });
-      }}
-      onPause={() => {
-        setPlaying(false);
-        update(id, { playing: false });
-      }}
-      onEnded={() => {
-        setPlaying(false);
-        setTime(0);
-        if (now?.id === id) setNow(undefined);
-      }}
-      onError={onError}
-    />
-  );
+  const play = () => {
+    const el = player();
+    if (now?.id === id) return void el.play().catch(() => {});
+    // Another, or the same one played elsewhere (its album tile and full screen): one sound at a time.
+    if (now) positions.set(now.id, el.currentTime);
+    el.pause();
+    el.src = src;
+    el.playbackRate = speed;
+    const at = positions.get(id) ?? 0;
+    if (at) el.currentTime = at;
+    setNow({ id, audio: el, playing: true, time: at, duration, progress, inView: true, onError: () => errored.current() });
+    el.play().catch(() => {});
+  };
   return {
-    element,
     row,
     playing,
     time,
@@ -166,18 +201,23 @@ export function useAudio({ id, src, size, onError }: { id: string; src: string; 
     progress,
     bars: wave.bars,
     speed,
-    toggle: () => (playing ? audio.current?.pause() : void audio.current?.play()),
+    toggle: () => (playing ? player().pause() : play()),
     /** To this many seconds in. */
     seek: (t: number) => {
       const at = Math.max(0, Math.min(duration ?? 0, t));
-      setTime(at);
-      if (audio.current) audio.current.currentTime = at;
+      if (now?.id === id) {
+        now.audio.currentTime = at;
+        update(id, { time: at, progress: duration ? at / duration : 0 });
+      } else {
+        positions.set(id, at);
+        moved((n) => n + 1);
+      }
     },
     nextSpeed: () => {
       const next = nextSpeed(speed);
       speeds.set(id, next);
       setSpeed(next);
-      if (audio.current) audio.current.playbackRate = next;
+      if (now?.id === id) now.audio.playbackRate = next;
     },
   };
 }
@@ -196,11 +236,10 @@ export function VoicePlayer({
   own: boolean;
   onError: () => void;
 }) {
-  const { element, row, playing, time, duration, progress, bars, toggle, seek } = useAudio({ id, src, size, onError });
+  const { row, playing, time, duration, progress, bars, toggle, seek } = useAudio({ id, src, size, onError });
   const playhead = Math.floor(progress * BARS);
   return (
     <div ref={row} className="flex w-64 max-w-full items-center gap-3 py-1 md:w-72">
-      {element}
       <button
         onClick={toggle}
         aria-label={playing ? "Pause" : "Play voice message"}
@@ -263,10 +302,7 @@ export function MiniPlayer({ playing: p }: { playing: NowPlaying }) {
         {p.playing ? <PauseIcon size={15} /> : <PlayIcon size={15} />}
       </button>
       <button
-        onClick={() => {
-          p.audio.pause();
-          setNow(undefined);
-        }}
+        onClick={stopNow}
         aria-label="Stop"
         title="Stop"
         className="flex size-9 items-center justify-center rounded-full text-muted"

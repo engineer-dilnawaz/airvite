@@ -5,12 +5,13 @@ import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type React
 import { MAX_ATTACHMENT_BYTES, MAX_TEXT_LENGTH, isAvailable, isPhoneGroupChat, previewKind, type Message, type PairEvent, type SharedClip } from "@landrop/protocol";
 import { Bubble, LONG_PRESS_MS, SearchWords, TIME_GAP_MS } from "./bubble";
 import type { AlbumTileData } from "./album";
-import { groupAlbums, tileKind } from "./albums";
+import { groupAlbums, tileKind, type ChatItem } from "./albums";
+import { useVirtualizer } from "@tanstack/react-virtual";
 import { ChatAvatar, type ChatKind } from "./chat-list";
 import { AttachSheet } from "./attach-sheet";
 import { ClipboardPicker, hasClipboard, type ClipPick } from "./clipboard-picker";
 import { PickedTray } from "./picked-tray";
-import { MiniPlayer, useNowPlaying } from "./voice";
+import { MiniPlayer, stopNow, useNowPlaying } from "./voice";
 import { CopyOfferCard, type CopyOffer } from "./copy-offer";
 import { MentionSuggestions, Mentions, composerMentions, mentionMatches, type MentionsHere } from "./mentions";
 import { mentionTyped, type Mentionable } from "@landrop/protocol/mentions";
@@ -407,20 +408,6 @@ export function ChatView({
   const at = search ? Math.min(search.at, matches.length - 1) : -1;
   const currentMatch = at >= 0 ? matches[at] : undefined;
 
-  // Only the newest messages are drawn, and older ones a page at a time as the user scrolls up: a long chat
-  // full of photos would otherwise keep every one of them in memory. Until older ones are asked for, the
-  // newest page follows new messages, so a chat left open doesn't grow without end.
-  const [paging, setPaging] = useState<{ chatId: string; fromId: string }>();
-  const anchored = paging?.chatId === chat.id ? messages.findIndex((m) => m.id === paging.fromId) : -1;
-  const first = albumStart(messages, anchored >= 0 ? anchored : Math.max(0, messages.length - PAGE));
-  /** Draws messages from `index` on, so older ones can be scrolled to. */
-  const showFrom = (index: number) => {
-    const from = messages[Math.max(0, index)];
-    if (from) setPaging({ chatId: chat.id, fromId: from.id });
-  };
-  const topRef = useRef<HTMLDivElement>(null);
-  /** The message at the top before older ones were added above it, and where it was, to keep it there. */
-  const keepPlace = useRef<{ id: string; top: number }>(undefined);
   /** A message asked for before it was drawn: shown once it is. */
   const pendingJump = useRef<{ id: string; smooth: boolean }>(undefined);
 
@@ -440,6 +427,15 @@ export function ChatView({
   const [bottom, setBottom] = useState({ chatId: chat.id, at: true, seenUpTo: Infinity });
   const atBottom = bottom.chatId !== chat.id || bottom.at;
   const nowPlaying = useNowPlaying();
+  // The one playing stops with the chat it's in, and when its message is deleted.
+  useEffect(() => () => stopNow(), [chat.id]);
+  const playingHere = useRef<string>(undefined);
+  useEffect(() => {
+    const id = nowPlaying?.id;
+    const m = id ? byId.get(id) : undefined;
+    if (m && !m.deleted && !m.removed) playingHere.current = id;
+    else if (id && id === playingHere.current) stopNow();
+  }, [nowPlaying?.id, byId]);
   /** An empty chat you can write in: it offers a wave. */
   const canWave = messages.length === 0 && !(wifi && !wifi.current) && !chat.left && !chat.paired?.unpaired;
   const newBelow = atBottom ? 0 : messages.filter((m) => m.createdAt > bottom.seenUpTo && m.senderId !== selfId).length;
@@ -491,6 +487,9 @@ export function ChatView({
       // The keyboard opening shrinks the list and the browser shifts it while it settles: that isn't the user scrolling up.
       if (scroller.clientHeight !== height) return;
       const at = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 48;
+      // Rows drawn as they come into view are measured, and the chat is kept in place as they are: that isn't the user
+      // scrolling up either. Only their own scrolling leaves the newest.
+      if (!at && atBottomRef.current && Date.now() - dayAt.current.userAt > 1000) return void (scroller.scrollTop = scroller.scrollHeight);
       atBottomRef.current = at;
       const { chatId, newestAt } = latest.current;
       setBottom((b) => (at ? { chatId, at, seenUpTo: newestAt } : b.chatId === chatId && !b.at ? b : { chatId, at, seenUpTo: b.chatId === chatId ? b.seenUpTo : newestAt }));
@@ -529,15 +528,8 @@ export function ChatView({
 
   // Rows only redraw when their own message changes, so their handlers are read at call time, never stale.
   const handlers = useRef<RowActions>(undefined!);
-  const loadOlder = useRef<() => void>(undefined);
   useLayoutEffect(() => {
     handlers.current = { onOpenMedia, onOpenFolder, onOpenFile, onShareAgain, onWant, onRetry, onStream, onCopied, onCopyChoice, onReply, onLongPress, onOpenSender, onToggle: (m) => selection?.onToggle(m), onOpenAlbum, onLongPressAlbum, onToggleMany: (ms) => selection?.onToggleMany(ms), showMessage, quoteOf: quoteLook.current };
-    loadOlder.current = () => {
-      const top = messages[first];
-      const el = top && document.getElementById(`message-${top.id}`);
-      if (el) keepPlace.current = { id: top.id, top: el.getBoundingClientRect().top };
-      showFrom(first - PAGE);
-    };
   });
 
   const [rowActions] = useState<RowActions>(() => ({
@@ -561,8 +553,41 @@ export function ChatView({
     quoteOf: (id) => quoteLook.current(id),
   }));
 
-  // Photos and videos sent together are drawn as one album; regrouped only when the drawn messages change.
-  const items = useMemo(() => groupAlbums(messages.slice(first)), [messages, first]);
+  // Photos and videos sent together are drawn as one album; regrouped only when the messages change.
+  const items = useMemo(() => groupAlbums(messages), [messages]);
+  /** Each message's row, counting the card at the top as the first: an album's photos and a caption share theirs. */
+  const rowOf = useMemo(() => {
+    const rows = new Map<string, number>();
+    items.forEach((item, i) => {
+      const ms = item.kind === "message" ? [item.message] : item.messages;
+      for (const m of item.kind !== "deleted" && item.caption ? [...ms, item.caption] : ms) rows.set(m.id, i + 1);
+    });
+    return rows;
+  }, [items]);
+  // Only the rows on screen and a few either side are drawn, however long the chat: a long chat full of photos would
+  // otherwise keep every one of them in the page. Each is measured as it's drawn.
+  // React Compiler isn't on in this app; were it, it would leave this component as it is rather than memoize it wrongly.
+  // eslint-disable-next-line react-hooks/incompatible-library
+  const list = useVirtualizer({
+    count: items.length + 1,
+    getScrollElement: () => scrollerRef.current,
+    estimateSize: () => 96,
+    overscan: 8,
+    getItemKey: (i) => {
+      if (i === 0) return "scope";
+      const item = items[i - 1]!;
+      return item.kind === "message" ? item.message.id : item.messages[0]!.id;
+    },
+  });
+  // A row above what's on screen coming out taller or shorter than thought moves everything under it. The browser keeps
+  // what's on screen in place itself, inside its own layout, where it can; elsewhere the chat is moved back by as much,
+  // from where it is now (the list's own correction goes from where it last heard it was, losing scrolling since).
+  list.shouldAdjustScrollPositionOnItemSizeChange = (item, delta) => {
+    const scroller = scrollerRef.current;
+    if (scroller && !keepsPlace && item.start < scroller.scrollTop) scroller.scrollTop += delta;
+    return false;
+  };
+  const drawn = list.getVirtualItems();
   // Each pairing and unpairing sits just before the first message after it; any after the last message come at the end.
   const pairMarks = useMemo(() => {
     const events = chat.paired?.events ?? [];
@@ -588,25 +613,6 @@ export function ChatView({
     if (currentMatch) rowActions.showMessage(currentMatch);
   }, [currentMatch, rowActions]);
 
-  // Near the top of what's drawn, the next older page is added above.
-  useEffect(() => {
-    if (first === 0) return;
-    const observer = new IntersectionObserver((entries) => entries[0]?.isIntersecting && loadOlder.current?.(), {
-      root: scrollerRef.current,
-      rootMargin: "800px 0px 0px 0px",
-    });
-    observer.observe(topRef.current!);
-    return () => observer.disconnect();
-  }, [first, chat.id]);
-
-  // What was on screen stays put as older messages appear above it (where the browser doesn't already do this).
-  useLayoutEffect(() => {
-    const kept = keepPlace.current;
-    keepPlace.current = undefined;
-    const el = kept && document.getElementById(`message-${kept.id}`);
-    if (el) scrollerRef.current!.scrollTop += el.getBoundingClientRect().top - kept.top;
-  }, [first]);
-
   // A message asked for before it was drawn is shown once it is.
   useEffect(() => {
     const jump = pendingJump.current;
@@ -616,16 +622,90 @@ export function ChatView({
     }
   });
 
+  /** One row of the chat: an album, a message (with its caption), or a run deleted together. */
+  const rowFor = (item: ChatItem) => {
+            const i = item.index;
+            const prev = messages[i - 1];
+            if (item.kind === "album") {
+              const m = item.messages[0]!;
+              const last = item.messages[item.messages.length - 1]!;
+              const newDay = !prev || new Date(prev.createdAt).toDateString() !== new Date(m.createdAt).toDateString();
+              const own = m.senderId === selfId;
+              const ids = item.messages.map((x) => x.id);
+              // The caption is picked, found and pinned with the album it's drawn in.
+              const all = item.caption ? [...ids, item.caption.id] : ids;
+              return (
+                <AlbumRow
+                  key={m.id}
+                  messages={item.messages}
+                  caption={item.caption}
+                  newDay={newDay}
+                  marks={marksFor(pairMarks.before, all)}
+                  startsRun={newDay || prev.senderId !== m.senderId || m.createdAt - prev.createdAt > TIME_GAP_MS}
+                  recent={i + item.messages.length - (item.caption ? 0 : 1) >= messages.length - 6}
+                  own={own}
+                  groupLike={chat.kind !== "private"}
+                  selecting={!!selection}
+                  // Ticked when any of it is picked, so picking only its photos still shows.
+                  selected={all.some((id) => selection?.ids.has(id))}
+                  nameOf={nameOf}
+                  progress={item.messages.map((x) => progress[x.id])}
+                  pinned={!!pinned && all.includes(pinned.id)}
+                  previewUrls={ids.map((id) => urls(id).preview)}
+                  localPreviews={ids.map((id) => localPreviews[id])}
+                  receipt={own ? receiptOf(last) : undefined}
+                  actions={rowActions}
+                />
+              );
+            }
+            // A run deleted together shows as its last one's deleted line, keyed and placed by its first.
+            const m = item.kind === "deleted" ? item.messages[item.messages.length - 1]! : item.message;
+            const head = item.kind === "deleted" ? item.messages[0]! : m;
+            const caption = item.kind === "message" ? item.caption : undefined;
+            const ids = item.kind === "deleted" ? item.messages.map((x) => x.id) : [m.id];
+            // A photo's caption is picked, found and pinned with the photo it's drawn under.
+            const all = caption ? [m.id, caption.id] : ids;
+            const newDay = !prev || new Date(prev.createdAt).toDateString() !== new Date(head.createdAt).toDateString();
+            const own = m.senderId === selfId;
+            const { download, preview } = urls(m.id);
+            return (
+              <MessageRow
+                key={ids[0]}
+                message={m}
+                caption={caption}
+                deletedCount={ids.length}
+                newDay={newDay}
+                marks={all.length > 1 ? marksFor(pairMarks.before, all) : pairMarks.before.get(m.id)}
+                startsRun={newDay || prev.senderId !== m.senderId || head.createdAt - prev.createdAt > TIME_GAP_MS}
+                recent={i + all.length - 1 >= messages.length - 6}
+                own={own}
+                groupLike={chat.kind !== "private"}
+                selecting={!!selection}
+                selected={all.some((id) => selection?.ids.has(id))}
+                nameOf={nameOf}
+                progress={progress[m.id]}
+                pinned={!!pinned && all.includes(pinned.id)}
+                downloadUrl={download}
+                previewUrl={preview}
+                localPreview={localPreviews[m.id]}
+                receipt={own ? receiptOf(m) : undefined}
+                actions={rowActions}
+              />
+            );
+  };
+
   /** `smooth: false` jumps straight there: a chat still loading its photos would cut a smooth scroll short. */
   function showMessage(id: string, smooth = true) {
     const el = document.getElementById(`message-${id}`);
     if (!el) {
-      // Older than what's drawn: draw from a little before it, then jump straight there (a long smooth
-      // scroll is cut short while the newly drawn messages settle).
-      const index = messages.findIndex((m) => m.id === id);
-      if (index < 0 || index >= first) return false;
+      // Not drawn: its row is scrolled to, then it's jumped straight to once it's drawn (a long smooth scroll is cut
+      // short while the newly drawn messages settle).
+      const row = rowOf.get(id);
+      if (row === undefined) return false;
       pendingJump.current = { id, smooth: false };
-      showFrom(index - 10);
+      // Going to it, not staying at the newest.
+      atBottomRef.current = false;
+      list.scrollToIndex(row, { align: "center" });
       return true;
     }
     // Stay on it: photos loading below mustn't pull the chat back down to the newest message.
@@ -860,8 +940,11 @@ export function ChatView({
         )}
         <main ref={scrollerRef} style={{ paddingBottom: 8 + footerH }} className="flex-1 overflow-y-auto px-2.5 pt-1" aria-live="polite">
           <div ref={contentRef} className="mx-auto flex max-w-4xl flex-col">
-            {first > 0 && <div ref={topRef} aria-hidden className="h-px" />}
-            {first === 0 && (
+            <div aria-hidden style={{ height: drawn[0]?.start ?? 0 }} />
+            {drawn.map((v) => (
+              // Its own box, so a row's margins are measured with it.
+              <div key={v.key} data-index={v.index} ref={list.measureElement} className="flow-root">
+                {v.index === 0 ? (
             // As the phones' scope cards: who can read it, on a squircle card 16 in from the sides, its icon on the
             // accent's soft chip.
             <div className="page-in mx-1.5 mb-3 mt-2 flex flex-col bg-panel/94 p-3.5 sq-22">
@@ -905,77 +988,12 @@ export function ChatView({
                 </button>
               )}
             </div>
-            )}
-            {items.map((item) => {
-              const i = first + item.index;
-              const prev = messages[i - 1];
-              if (item.kind === "album") {
-                const m = item.messages[0]!;
-                const last = item.messages[item.messages.length - 1]!;
-                const newDay = !prev || new Date(prev.createdAt).toDateString() !== new Date(m.createdAt).toDateString();
-                const own = m.senderId === selfId;
-                const ids = item.messages.map((x) => x.id);
-                // The caption is picked, found and pinned with the album it's drawn in.
-                const all = item.caption ? [...ids, item.caption.id] : ids;
-                return (
-                  <AlbumRow
-                    key={m.id}
-                    messages={item.messages}
-                    caption={item.caption}
-                    newDay={newDay}
-                    marks={marksFor(pairMarks.before, all)}
-                    startsRun={newDay || prev.senderId !== m.senderId || m.createdAt - prev.createdAt > TIME_GAP_MS}
-                    recent={i + item.messages.length - (item.caption ? 0 : 1) >= messages.length - 6}
-                    own={own}
-                    groupLike={chat.kind !== "private"}
-                    selecting={!!selection}
-                    // Ticked when any of it is picked, so picking only its photos still shows.
-                    selected={all.some((id) => selection?.ids.has(id))}
-                    nameOf={nameOf}
-                    progress={item.messages.map((x) => progress[x.id])}
-                    pinned={!!pinned && all.includes(pinned.id)}
-                    previewUrls={ids.map((id) => urls(id).preview)}
-                    localPreviews={ids.map((id) => localPreviews[id])}
-                    receipt={own ? receiptOf(last) : undefined}
-                    actions={rowActions}
-                  />
-                );
-              }
-              // A run deleted together shows as its last one's deleted line, keyed and placed by its first.
-              const m = item.kind === "deleted" ? item.messages[item.messages.length - 1]! : item.message;
-              const head = item.kind === "deleted" ? item.messages[0]! : m;
-              const caption = item.kind === "message" ? item.caption : undefined;
-              const ids = item.kind === "deleted" ? item.messages.map((x) => x.id) : [m.id];
-              // A photo's caption is picked, found and pinned with the photo it's drawn under.
-              const all = caption ? [m.id, caption.id] : ids;
-              const newDay = !prev || new Date(prev.createdAt).toDateString() !== new Date(head.createdAt).toDateString();
-              const own = m.senderId === selfId;
-              const { download, preview } = urls(m.id);
-              return (
-                <MessageRow
-                  key={ids[0]}
-                  message={m}
-                  caption={caption}
-                  deletedCount={ids.length}
-                  newDay={newDay}
-                  marks={all.length > 1 ? marksFor(pairMarks.before, all) : pairMarks.before.get(m.id)}
-                  startsRun={newDay || prev.senderId !== m.senderId || head.createdAt - prev.createdAt > TIME_GAP_MS}
-                  recent={i + all.length - 1 >= messages.length - 6}
-                  own={own}
-                  groupLike={chat.kind !== "private"}
-                  selecting={!!selection}
-                  selected={all.some((id) => selection?.ids.has(id))}
-                  nameOf={nameOf}
-                  progress={progress[m.id]}
-                  pinned={!!pinned && all.includes(pinned.id)}
-                  downloadUrl={download}
-                  previewUrl={preview}
-                  localPreview={localPreviews[m.id]}
-                  receipt={own ? receiptOf(m) : undefined}
-                  actions={rowActions}
-                />
-              );
-            })}
+                ) : (
+                  rowFor(items[v.index - 1]!)
+                )}
+              </div>
+            ))}
+            <div aria-hidden style={{ height: list.getTotalSize() - (drawn[drawn.length - 1]?.end ?? 0) }} />
             {pairMarks.after.length > 0 && (
               <div className="mt-4">
                 <PairMarks key={pairMarks.after[pairMarks.after.length - 1]!.key} marks={pairMarks.after} />
@@ -1617,18 +1635,9 @@ function ClosedFooter({
   );
 }
 
-/** How many messages are drawn at first, and how many more each time the user scrolls near the top. */
-const PAGE = 60;
 
-/**
- * Where drawing starts: never inside an album, which would otherwise start one later with every file that came in, its
- * bubble going and coming back and its count changing.
- */
-function albumStart(messages: Message[], index: number) {
-  let at = index;
-  while (at > 0 && groupAlbums(messages.slice(at - 1, at + 1)).length === 1) at--;
-  return at;
-}
+/** Whether this browser keeps what's on screen in place as things above it change size (older Safari doesn't). */
+const keepsPlace = typeof CSS !== "undefined" && CSS.supports("overflow-anchor", "auto");
 
 interface RowActions {
   onOpenMedia: (message: Message) => void;
