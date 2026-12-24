@@ -195,8 +195,8 @@ fun fold(
         val fetch = run.filter { remote(it) && (attachments[it.id] as? Attach.File)?.download == true }
         // As big as its sender said from its first, so its "+" never climbs as the rest arrive.
         val said = run.maxOf { it.albumCount ?: 0 }
-        attachments[head.id] = if (rest != null) Attach.Album(tiles, sending, fetch.map { it.id }, fetch.sumOf { it.attachment!!.size }, maxOf(rest.count, said), rest.streams, rest.stoppedStreams, head.albumId)
-            else Attach.Album(tiles, sending, fetch.map { it.id }, fetch.sumOf { it.attachment!!.size }, maxOf(tiles.size, said), albumId = head.albumId)
+        attachments[head.id] = if (rest != null) Attach.Album(tiles, sending, fetch.map { it.id }, fetch.sumOf { it.attachment!!.size }, maxOf(rest.count, said), rest.streams, rest.stoppedStreams, head.albumId, here = rest.count)
+            else Attach.Album(tiles, sending, fetch.map { it.id }, fetch.sumOf { it.attachment!!.size }, maxOf(tiles.size, said), albumId = head.albumId, here = tiles.size)
         members[head.id] = (rest?.ids ?: run.map { it.id }) + listOfNotNull(words?.id)
         // The album sits where its last part arrived, with the caption's words.
         shown += head.copy(text = words?.text, createdAt = (words ?: run.last()).createdAt, delivered = rest?.delivered ?: run.all { it.delivered })

@@ -128,6 +128,8 @@ sealed interface Attach {
         val stoppedStreams: Int = tiles.count { it.streamed && it.stopped },
         /** Its pick's id, to read the whole of a big one. */
         val albumId: String? = null,
+        /** How many of it are here: fewer than `count` while the rest are still arriving. */
+        val here: Int = count,
     ) : Attach {
         /** Only what its bubble draws: the rest is read when it's opened. */
         val partial get() = count > tiles.size
@@ -1099,7 +1101,8 @@ fun Attach.streamLabel(mine: Boolean): String? = when (this) {
     }
     is Attach.Album -> streams.takeIf { it > 0 && sending == null }?.let { n ->
         val stopped = stoppedStreams
-        (if (n == count) "Stream" else "${n.grouped()} of ${count.grouped()} stream") + when {
+        // Of those here: while the rest arrive it doesn't count up.
+        (if (n == here) "Stream" else "${n.grouped()} of ${here.grouped()} stream") + when {
             stopped == n -> " · stopped"
             stopped > 0 -> " · $stopped stopped"
             !mine && tiles.none { it.streamed && it.stream != null } -> " · offline"
