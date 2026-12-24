@@ -1712,7 +1712,8 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
     }
     // Your own streamed photos and videos, one by one, in the album grid and full screen: stopped or not, and to change it.
     val ownSharing: (MediaItem) -> Boolean? = { item ->
-        ownShared(item.message)?.ended
+        // From the album itself where the chat's page doesn't hold it: a big one's page holds only its first few.
+        ownShared(item.message)?.ended ?: item.ownStopped
     }
     val setSharing: (List<MediaItem>, Boolean) -> Unit = { items, stop -> setShared(items.map { it.message }, stop) }
     album?.let { (from, id) ->

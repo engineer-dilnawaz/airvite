@@ -114,6 +114,8 @@ data class MediaItem(val key: String, val seed: Int, val ratio: Float, val video
      * since they took it back.
      */
     val stopped: Boolean = false,
+    /** Your own streamed one: whether you stopped sharing it (null for anything else), as the album knows it. */
+    val ownStopped: Boolean? = null,
     /** Streamed to this phone: its small picture, made by its sender's computer, for its grid tile. */
     val small: String? = null)
 
@@ -964,8 +966,12 @@ fun AlbumGrid(
             val stopped = f.id in stoppedFiles
             val look = Modifier.pickedFrame(16.dp).stoppedBlur(stopped).clickable(enabled = !stopped, onClickLabel = "Open ${f.name}") { if (picked == null) onFile(f) }
             val sound = audioFiles[f.id]
-            if (sound != null) AlbumAudioTile(f.name, sound, stopped, picked == null, Modifier.aspectRatio(1f).then(look))
-            else FileTypeTile(f.name, Modifier.aspectRatio(1f).then(look))
+            // Streamed ones say so, as its photos and videos do.
+            Box {
+                if (sound != null) AlbumAudioTile(f.name, sound, stopped, picked == null, Modifier.aspectRatio(1f).then(look))
+                else FileTypeTile(f.name, Modifier.aspectRatio(1f).then(look))
+                if (f.id !in savedFiles) StreamBadge(Modifier.align(Alignment.TopStart))
+            }
         }
         if (show == "all") items(toCome, key = { "to-come:$it" }) {
             Box(Modifier.aspectRatio(1f).pickedFrame(16.dp).background(colors.field)) { PictureLoading() }
@@ -1137,13 +1143,17 @@ internal fun AlbumTile(item: MediaItem, picked: Set<String>?, modifier: Modifier
         }
         if (item.gif && !item.name.endsWith(".webp", true)) Badge("GIF", Modifier.align(Alignment.TopStart).padding(6.dp))
         // Streamed: kept on its sender's phone, played and opened from there. On solid accent, clear over any picture.
-        else if (item.streamed) Box(
-            Modifier.align(Alignment.TopStart).padding(6.dp).size(24.dp).clip(CircleShape).background(colors.accentFill),
-            contentAlignment = Alignment.Center,
-        ) { Icon(Ico.Stream, "Streamed", Modifier.size(14.dp), tint = Color.White) }
+        else if (item.streamed) StreamBadge(Modifier.align(Alignment.TopStart))
         if (picked != null) PickMark(on, Modifier.align(Alignment.TopEnd).padding(6.dp))
     }
 }
+
+/** Streamed: kept on its sender's device, played and opened from there. On solid accent, clear over any picture. */
+@Composable
+internal fun StreamBadge(modifier: Modifier) = Box(
+    modifier.padding(6.dp).size(24.dp).clip(CircleShape).background(colors.accentFill),
+    contentAlignment = Alignment.Center,
+) { Icon(Ico.Stream, "Streamed", Modifier.size(14.dp), tint = Color.White) }
 
 /** Every photo and video among these messages, oldest first, so a viewer swipes through them all. */
 internal fun mediaOf(messages: List<io.github.engineerdilnawaz.landrop.core.Message>, attachments: Map<String, Attach>): List<MediaItem> = messages.flatMap { m ->
@@ -1212,7 +1222,8 @@ internal fun albumItems(m: io.github.engineerdilnawaz.landrop.core.Message, a: A
     a.tiles.filter { it.picture }.mapIndexed { i, t ->
         val video = t.seconds != null
         val stopped = t.streamed && t.stopped && m.senderId != "self"
-        MediaItem("${m.id}/$i", t.seed, if (i % 2 == 0) 4f / 3f else 3f / 4f, t.seconds, t.moving != null && !stopped, from, m.createdAt, mediaName(m.createdAt, i, if (video) "mp4" else t.moving ?: "jpg"), t.uri ?: t.stream, t.thumb, t.streamed, t.message ?: m.id, t.preview, stopped = stopped, small = t.small)
+        MediaItem("${m.id}/$i", t.seed, if (i % 2 == 0) 4f / 3f else 3f / 4f, t.seconds, t.moving != null && !stopped, from, m.createdAt, mediaName(m.createdAt, i, if (video) "mp4" else t.moving ?: "jpg"), t.uri ?: t.stream, t.thumb, t.streamed, t.message ?: m.id, t.preview, stopped = stopped, small = t.small,
+            ownStopped = t.stopped.takeIf { t.streamed && m.senderId == "self" })
     }
 
 /** A camera-style file name for a sample photo or video: IMG_20261206_142530.jpg. */

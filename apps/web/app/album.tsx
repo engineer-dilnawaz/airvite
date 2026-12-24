@@ -545,8 +545,8 @@ export function AlbumView({
                   ) : (
                     <Tile tile={tile} className="aspect-square" onOpen={() => onOpenItem(id)} />
                   )}
-                  {/* Streamed: kept on its sender's device, played and opened from there, as on the phones. */}
-                  {tile.kind !== "file" && (tile.message.attachment?.streamed || tile.message.attachment?.status === "live") && tile.message.attachment.mimeType !== "image/gif" && (
+                  {/* Streamed, whatever it is: kept on its sender's device, played and opened from there, as on the phones. */}
+                  {(tile.message.attachment?.streamed || tile.message.attachment?.status === "live") && tile.message.attachment.mimeType !== "image/gif" && (
                     <span aria-label="Streamed" className="pointer-events-none absolute left-1.5 top-1.5 flex size-6 items-center justify-center rounded-full bg-accent-fill text-white">
                       <StreamIcon size={14} />
                     </span>
