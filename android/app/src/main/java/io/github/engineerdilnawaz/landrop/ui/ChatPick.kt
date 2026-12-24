@@ -62,6 +62,7 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import io.github.engineerdilnawaz.landrop.core.Message
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -168,16 +169,25 @@ class Pickers(
 
 /** The system's own pickers, wired to hand back what was chosen, already described. */
 @Composable
-fun rememberPickers(onPicked: (List<Picked>) -> Unit, onFail: (String) -> Unit): Pickers {
+fun rememberPickers(
+    onPicked: (List<Picked>) -> Unit, onFail: (String) -> Unit,
+    /** How many picked files are being read (0: a folder, not yet counted), so the tray shows their places; null once done. */
+    onReading: (Int?) -> Unit = {},
+): Pickers {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    fun describe(uris: List<Uri>, pasted: Boolean = false) {
+    /** Says files are being read, only once it's taking a moment: a photo or two is in the tray before anything shows. */
+    fun readingSoon(count: Int, now: Boolean = false) = scope.launch { if (!now) delay(READING_SHOWN_AFTER_MS); onReading(count) }
+    fun describe(uris: List<Uri>, pasted: Boolean = false, shown: Boolean = false) {
         if (uris.isEmpty()) return
+        val reading = readingSoon(uris.size, now = shown)
         scope.launch {
             val picked = withContext(Dispatchers.IO) { uris.mapNotNull { describeFile(context, it) } }
                 // A paste comes with whatever name the other app gave its copy (often a long number): name it plainly.
                 .map { p -> if (!pasted) p else p.copy(name = (if (p.mime == "image/gif") "Pasted GIF" else "Pasted image") + p.name.substringAfterLast('.', "").let { if (it.isEmpty()) "" else ".$it" }) }
+            reading.cancel()
             if (picked.isEmpty()) onFail("Couldn't read that") else onPicked(picked)
+            onReading(null)
         }
     }
     // As many as the phone's picker allows (Android's photo picker: usually 100); Files has no limit.
@@ -188,9 +198,13 @@ fun rememberPickers(onPicked: (List<Picked>) -> Unit, onFail: (String) -> Unit):
     val folder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { tree ->
         if (tree == null) return@rememberLauncherForActivityResult
         runCatching { context.contentResolver.takePersistableUriPermission(tree, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+        val reading = readingSoon(0)
         scope.launch {
             val uris = withContext(Dispatchers.IO) { filesIn(context, tree) }
-            if (uris.isEmpty()) onFail("Nothing to send in that folder") else describe(uris)
+            // Already showing: it goes on showing, now with how many.
+            val shown = !reading.isActive
+            reading.cancel()
+            if (uris.isEmpty()) { onReading(null); onFail("Nothing to send in that folder") } else describe(uris, shown = shown)
         }
     }
     // LANDrop's own camera, which saves selfies as they were seen; it gives back the file it took, or nothing.
@@ -235,6 +249,9 @@ private fun filesIn(context: Context, tree: Uri): List<Uri> = buildList {
     }
 }
 
+/** How long picked files are read before the tray shows their places. */
+private const val READING_SHOWN_AFTER_MS = 150L
+
 /** How many files picked one by one Android keeps readable past a restart, for each app. */
 private const val KEPT_PICKS = 512
 
@@ -265,11 +282,18 @@ fun PickedTray(
     items: List<Picked>, onRemove: (Int) -> Unit, onClear: () -> Unit, onOpen: (Int) -> Unit, onViewAll: () -> Unit,
     /** Where files can stream: whether these go streamed, and the choice changing it. */
     streaming: Pair<Boolean, (Boolean) -> Unit>? = null,
+    /** Picked files being read (0: a folder not yet counted): with nothing picked yet, their places shimmer. */
+    reading: Int? = null,
 ) {
+    val waiting = items.isEmpty() && reading != null
     Column(Modifier.fillMaxWidth().then(streaming?.let { Modifier.swipeToChoose(it.second) } ?: Modifier).padding(top = 12.dp, bottom = 2.dp)) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(
-                "${items.size.grouped()} ${if (items.size == 1) "item" else "items"} · ${bytes(items.sumOf { it.size })}",
+                when {
+                    !waiting -> "${items.size.grouped()} ${if (items.size == 1) "item" else "items"} · ${bytes(items.sumOf { it.size })}"
+                    reading == 0 -> "Reading the folder…"
+                    else -> "Reading ${reading!!.grouped()} ${if (reading == 1) "item" else "items"}…"
+                },
                 Modifier.weight(1f), fontSize = 13.sp, color = colors.muted,
             )
             if (items.size > 1) Text(
@@ -286,6 +310,10 @@ fun PickedTray(
         // is free to flip Copy / Stream.
         androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
             val fit = ((maxWidth + 8.dp) / 84.dp).toInt().coerceAtLeast(2)
+            // Still being read: their places, each a card's size, the light sweeping across them, until they're here.
+            if (waiting) return@BoxWithConstraints Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                repeat(reading!!.takeIf { it > 0 }?.coerceAtMost(fit) ?: fit) { Box(Modifier.size(76.dp).pickedFrame(14.dp).background(if (colors.dark) colors.panel else colors.field)) { PictureLoading() } }
+            }
             val shown = if (items.size > fit) items.take(fit - 1) else items
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 shown.forEachIndexed { i, p -> PickedCard(p, onOpen = { onOpen(i) }) { onRemove(i) } }

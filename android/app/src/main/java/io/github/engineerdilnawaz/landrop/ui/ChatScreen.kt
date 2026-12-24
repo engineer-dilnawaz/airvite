@@ -496,7 +496,9 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
     var streamChoice by remember(chatId) { mutableStateOf(Drafts.stream[chatId]) }
     val streamTray = streamChoice?.takeIf { showWay } ?: sendWay
     val chooseWay = { on: Boolean -> streamChoice = on }
-    val pickers = rememberPickers(onPicked = { tray = tray + it }, onFail = { toaster.show(it, alert = true) })
+    // Picked files still being read: the tray shows their places meanwhile.
+    var reading by remember { mutableStateOf<Int?>(null) }
+    val pickers = rememberPickers(onPicked = { tray = tray + it }, onFail = { toaster.show(it, alert = true) }, onReading = { reading = it })
     /** Everything picked, full screen, from the tray's View all; it closes once nothing's left. */
     var trayAll by remember(chatId) { mutableStateOf(false) }
     /** The picked item shown full screen from the tray. */
@@ -1398,6 +1400,7 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
                     },
                     draft = draft,
                     picked = tray,
+                    reading = reading,
                     onRemovePicked = { i -> tray = tray.filterIndexed { j, _ -> j != i } },
                     onClearPicked = { tray = emptyList() },
                     // What's picked opens over the chat: the keyboard goes down for it.
@@ -2026,7 +2029,7 @@ private fun Composer(
     voice: VoiceState?,
     voiceDraft: VoiceDraft?,
     onVoiceDraft: (send: Boolean) -> Unit,
-    draft: String, picked: List<Picked>, onRemovePicked: (Int) -> Unit, onClearPicked: () -> Unit, onOpenPicked: (Int) -> Unit, onViewAllPicked: () -> Unit,
+    draft: String, picked: List<Picked>, reading: Int?, onRemovePicked: (Int) -> Unit, onClearPicked: () -> Unit, onOpenPicked: (Int) -> Unit, onViewAllPicked: () -> Unit,
     streaming: Pair<Boolean, (Boolean) -> Unit>? = null,
     paste: String?, onPaste: () -> Unit, onImages: (List<android.net.Uri>) -> Unit, onSkipPaste: () -> Unit, onPasteHeight: (Int) -> Unit, onFocus: (Boolean) -> Unit,
     onDraft: (String) -> Unit, replyTo: Message?, editing: Boolean, replyPreview: String, replyAttach: Attach?, onQuote: () -> Unit, onCancelReply: () -> Unit, onAttach: () -> Unit, focusRequester: FocusRequester, onSend: () -> Unit) {
@@ -2126,7 +2129,7 @@ private fun Composer(
             .animateContentSize(tween(220)),
     ) {
         replyTo?.let { r -> ReplyBar(r, editing, replyPreview, replyAttach, onQuote, onCancelReply) }
-        if (picked.isNotEmpty()) PickedTray(picked, onRemove = onRemovePicked, onClear = onClearPicked, onOpen = onOpenPicked, onViewAll = onViewAllPicked, streaming = streaming)
+        if (picked.isNotEmpty() || reading != null) PickedTray(picked, onRemove = onRemovePicked, onClear = onClearPicked, onOpen = onOpenPicked, onViewAll = onViewAllPicked, streaming = streaming, reading = reading)
         Row(Modifier.fillMaxWidth().padding(6.dp), verticalAlignment = Alignment.Bottom) {
             if (voice != null && (voice.phase != VoicePhase.Idle || voice.binning)) RecordingBar(voice, Modifier.weight(1f))
             else if (voiceDraft != null) { VoiceDraftBar(voiceDraft, onVoiceDraft); return@Row } else {
