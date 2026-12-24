@@ -4,6 +4,8 @@ import io.github.engineerdilnawaz.landrop.crypto.PairCrypto
 import java.util.UUID
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -526,13 +528,16 @@ class Paired(
         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { store.batch { messages.forEach { store.addMessage(it) } } }
         // Room first for the new ones: past 512 Android drops the oldest kept, which may be one still streamed.
         letGo()
-        val copies = picks.zip(messages).mapIndexed { i, (p, message) ->
+        for (p in picks) {
             // A picked file's permission ends with the app, so it's kept until the copy is made: a retry after a restart still reads it.
             // One from a picked folder is read through the folder's, kept when it was picked.
             val uri = android.net.Uri.parse(p.uri)
             if (!android.provider.DocumentsContract.isTreeUri(uri)) runCatching { context.contentResolver.takePersistableUriPermission(uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) }
-            if (message.attachment!!.status == "live") streamOut(message, previewed = i < PREVIEWED_OF_A_PICK) else copyIn(message)?.also { copied += message.id }
         }
+        val places = albumPlaces(messages)
+        val (live, copiedIn) = messages.partition { it.attachment!!.status == "live" }
+        val copies = listOfNotNull(live.takeIf { it.isNotEmpty() }?.let { streamOut(it, places) }) +
+            copiedIn.map { message -> copyIn(message)?.also { copied += message.id } }
         // Your own chat keeps its copy here: nothing goes anywhere.
         if (chatId != MINE_CHAT_ID) onTransfer(copied, if (copied.size == 1) "Sending a file" else "Sending ${"%,d".format(copied.size)} files")
         // The words go once the files have, so the other side hears them in the order they're drawn.
@@ -554,32 +559,58 @@ class Paired(
     }
 
     /**
-     * Tells the others about one of this phone's own files streamed from where it was picked: its name, size and small
-     * preview, nothing copied. Older apps, which can't play a stream, show its words instead. Past the first few hundred
-     * of a pick, no preview, as on the laptops: making them all held a big pick back before any of it went, and the
-     * others show a streamed photo without one from the photo itself.
+     * Where each of a pick's messages shows in its album, as both apps draw it: pictures first, each kind in the order
+     * picked. Empty for a single file.
      */
-    private fun streamOut(message: Message, previewed: Boolean) = scope.launch {
-        val a = message.attachment ?: return@launch
-        val thumb = if (previewed && isMedia(a.mimeType)) streamPreview(context, a.source!!, a.mimeType) else null
-        // Its length and shape, measured here if the pick didn't say: the others have nothing of it to measure.
-        val measured = if (previewed && isMedia(a.mimeType) && (a.ratio == null || (a.mimeType.startsWith("video/") && (a.seconds ?: 0) == 0)))
+    private fun albumPlaces(messages: List<Message>): Map<String, Int> =
+        if (messages.size < 2) emptyMap()
+        else messages.sortedBy { !isMedia(it.attachment!!.mimeType) }.withIndex().associate { (i, m) -> m.id to i }
+
+    /**
+     * Tells the others about this phone's own files streamed from where they were picked: their names, sizes and places
+     * in the album, nothing copied. The album's first four as drawn go first, with their previews, so the others draw the
+     * whole album at once, those four fixed; the rest follow in order, together, their pictures asked for as they're
+     * shown (servedThumb). Older apps, which can't play a stream, show its words instead.
+     */
+    private fun streamOut(messages: List<Message>, places: Map<String, Int>) = scope.launch {
+        val count = places.size.takeIf { it > 1 }
+        val ordered = messages.sortedBy { places[it.id] ?: 0 }
+        val covers = ordered.filter { (places[it.id] ?: 0) < COVERS }.map { m -> async { m.id to described(m.attachment!!) } }.awaitAll().toMap()
+        store.batch {
+            for (message in ordered) {
+                val shown = covers[message.id] ?: message.attachment!!
+                if (message.id in covers) store.setAttachment(message.id, shown)
+                announceStream(message, shown, count, places[message.id])
+            }
+        }
+    }
+
+    /** A streamed photo's or video's preview, and its length and shape measured here if the pick didn't say. */
+    private suspend fun described(a: Attachment): Attachment {
+        if (!isMedia(a.mimeType)) return a
+        val thumb = streamPreview(context, a.source!!, a.mimeType)
+        // The others have nothing of it to measure.
+        val measured = if (a.ratio == null || (a.mimeType.startsWith("video/") && (a.seconds ?: 0) == 0))
             kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { measure(context, android.net.Uri.parse(a.source!!), a.mimeType) } else null
-        val shown = a.copy(thumb = thumb, ratio = a.ratio ?: measured?.ratio, seconds = a.seconds?.takeIf { it > 0 } ?: measured?.seconds ?: a.seconds)
-        store.setAttachment(message.id, shown)
-        val file = WireAttachment(shown.name, shown.size, shown.mimeType, null, thumb, live = true, seconds = shown.seconds, ratio = shown.ratio)
+        return a.copy(thumb = thumb, ratio = a.ratio ?: measured?.ratio, seconds = a.seconds?.takeIf { it > 0 } ?: measured?.seconds ?: a.seconds)
+    }
+
+    /** One streamed file's news, queued for everyone in its chat. */
+    private fun announceStream(message: Message, shown: Attachment, count: Int?, place: Int?) {
+        val file = WireAttachment(shown.name, shown.size, shown.mimeType, null, shown.thumb, live = true, seconds = shown.seconds, ratio = shown.ratio)
         val words = "📎 ${shown.name} · streamed · update AirVite to open"
         val wireReply = message.replyTo?.let { if (it.senderId == "self") it.copy(senderId = self.id) else it }
-        if (isGroupId(message.chatId)) return@launch toMembers(
+        val index = place.takeIf { count != null }
+        if (isGroupId(message.chatId)) return toMembers(
             message.chatId, audience(message.chatId),
-            PeerEvent.GroupMessage(PeerMessage(message.id, message.chatId, message.createdAt, text = words, attachment = file, replyTo = wireReply, albumId = message.albumId)), message.id,
+            PeerEvent.GroupMessage(PeerMessage(message.id, message.chatId, message.createdAt, text = words, attachment = file, replyTo = wireReply, albumId = message.albumId, albumCount = count, albumIndex = index)), message.id,
         )
         for (device in audience(message.chatId)) tell(
             device.id,
             PeerEvent.Message(
                 PeerMessage(
                     id = message.id, chatId = pairChatId(self.id), createdAt = message.createdAt, text = words, attachment = file, replyTo = wireReply,
-                    albumId = message.albumId, vouch = PairCrypto.vouch(self.ownMessageKey, message.id, message.createdAt, null, null),
+                    albumId = message.albumId, albumCount = count, albumIndex = index, vouch = PairCrypto.vouch(self.ownMessageKey, message.id, message.createdAt, null, null),
                 ),
             ),
             message.id,
@@ -1688,8 +1719,8 @@ const val STREAM_BATCH = 32L
 /** Files fetched from paired devices at once. */
 const val FILES_AT_ONCE = 3
 /** A streamed photo bigger than this isn't read whole just to make its preview. */
-/** How many of a streamed pick take a preview along, as on the laptops. */
-const val PREVIEWED_OF_A_PICK = 300
+/** An album's first tiles as drawn in the chat, which go first and take their previews along. */
+const val COVERS = 4
 
 const val MAX_PREVIEWED_PHOTO_BYTES = 40L * 1024 * 1024
 

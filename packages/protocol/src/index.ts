@@ -803,6 +803,12 @@ export interface Message {
   replyTo?: ReplyPreview;
   /** Sent in one pick with others: they share this id and show as one album. Older messages have none and are grouped by time. */
   albumId?: string;
+  /**
+   * From another device: how many its album holds, and this one's place in it as it's drawn (pictures first). The album
+   * draws whole from the first of it to arrive, its first four fixed, while the rest come. Older senders send neither.
+   */
+  albumCount?: number;
+  albumIndex?: number;
   /** Removed for everyone: what it said and carried is gone, and it shows as "This message was deleted". */
   deleted?: true;
   /** Its sender changed what it says, last at this time: it shows "Edited". */
@@ -880,6 +886,8 @@ export const StreamShareRequestSchema = z.object({ shared: z.boolean() });
 
 /** At most this many files are sent, or stopped and shared again, in one request; a bigger pick goes in several. */
 export const MAX_PICK = 1000;
+/** The most files one album says it holds (PeerMessage.albumCount). */
+export const MAX_ALBUM = 100_000;
 /**
  * POST routes.messagesMany: a whole pick to a paired chat, made in one go, so the others hear it as one album at once
  * instead of one file at a time. Each file as CreateMessageRequest's; the answer is their messages, in order.
@@ -936,6 +944,9 @@ const PeerMessageSchema = z.object({
         .optional(),
       /** The pick it was sent in (Message.albumId). Older apps send none; a wrong one is dropped, not refused. */
       albumId: z.string().uuid().optional().catch(undefined),
+      /** Its album's size and its place in it (Message.albumCount, albumIndex). Wrong ones are dropped, not refused. */
+      albumCount: z.number().int().min(2).max(MAX_ALBUM).optional().catch(undefined),
+      albumIndex: z.number().int().nonnegative().max(MAX_ALBUM).optional().catch(undefined),
       /** The sender's word that it sent this, which only it can check: kept, and given back with a history. */
       vouch: z.string().regex(/^[A-Za-z0-9_-]{43}$/).optional(),
     });

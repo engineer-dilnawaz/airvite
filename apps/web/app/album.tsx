@@ -45,6 +45,38 @@ export const picturesFirst = (tiles: AlbumTileData[]) => [...tiles.filter((t) =>
 /** Tiles drawn in the chat: the rest of a big album shows as "+N" on the last. */
 const SHOWN = 4;
 
+/**
+ * An album as its sender laid it out, where it said so (Message.albumCount, albumIndex): every place, those not here yet
+ * empty, so it's drawn whole from the first of it to arrive and nothing moves as the rest come. Otherwise what's here,
+ * pictures first.
+ */
+export function albumSlots(tiles: AlbumTileData[]): (AlbumTileData | undefined)[] {
+  const count = tiles[0]?.message.albumCount;
+  if (!count || !tiles.every((t) => t.message.albumCount === count && t.message.albumIndex !== undefined && t.message.albumIndex < count)) return picturesFirst(tiles);
+  const slots = new Array<AlbumTileData | undefined>(count).fill(undefined);
+  for (const t of tiles) slots[t.message.albumIndex!] = t;
+  return slots;
+}
+
+/** A place in an album whose file hasn't arrived yet: the light sweeping across it, as over a picture on its way. */
+function TileToCome({ className, overlay }: { className: string; overlay?: ReactNode }) {
+  return (
+    <div aria-hidden className={`relative min-h-0 overflow-hidden ${className}`}>
+      <span className="picture-loading absolute inset-0" />
+      {overlay}
+    </div>
+  );
+}
+
+// Every light sweeping across a picture on its way moves as one, wherever and whenever it was drawn: a place whose file
+// arrives, or a row scrolled into view, carries on the sweep rather than starting it over.
+if (typeof document !== "undefined") {
+  document.addEventListener("animationstart", (e) => {
+    if (e.animationName !== "picture-sweep") return;
+    for (const sweep of (e.target as Element).getAnimations({ subtree: true })) if (sweep instanceof CSSAnimation && sweep.animationName === "picture-sweep") sweep.startTime = 0;
+  });
+}
+
 /** Your own items still uploading from this device: how many of how many are sent, and how far the batch has got. */
 export function batchProgress(tiles: AlbumTileData[]): { sent: number; total: number; fraction: number } | undefined {
   // Sent from this device: a photo shown from its file here, or anything with upload progress.
@@ -63,23 +95,26 @@ export function batchProgress(tiles: AlbumTileData[]): { sent: number; total: nu
  */
 /** `onOpen(id, true)`: a photo or video opens full screen, as on the phones; `+N`, a file, or a batch still sending opens the album. */
 export function AlbumTiles({ tiles: sent, onOpen }: { tiles: AlbumTileData[]; onOpen: (id: string, item?: boolean) => void }) {
-  const tiles = picturesFirst(sent);
-  const shown = tiles.slice(0, SHOWN);
-  const more = tiles.length - SHOWN;
+  const slots = albumSlots(sent);
+  const tiles = slots.filter((t): t is AlbumTileData => t !== undefined);
+  const shown = slots.slice(0, SHOWN);
+  const more = slots.length - SHOWN;
   const batch = batchProgress(tiles);
+  // As on the phones: two side by side at 4:5, three as one down the left beside two, four as a square of squares; each
+  // tile its own 14-round squircle, 3 apart.
+  const shape = (i: number) => `overflow-hidden sq-14 ${slots.length === 3 && i === 0 ? "row-span-2 aspect-[1/2]" : slots.length === 2 ? "aspect-[4/5]" : "aspect-square"}`;
+  const plus = <span className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/50 text-[26px] font-semibold text-white">+{more.toLocaleString()}</span>;
   return (
     <div className="relative grid w-[min(330px,70vw)] max-w-full grid-cols-2 gap-[3px]">
       {shown.map((tile, i) => {
         const last = i === shown.length - 1;
+        if (!tile) return <TileToCome key={`to-come-${i}`} className={shape(i)} overlay={last && more > 0 ? plus : undefined} />;
         return (
           <Tile
             // Shown from the file here: by that file, so the tile drawn while the pick was sending stays once it's sent.
             key={tile.local ? tile.src : tile.message.id}
             tile={tile}
-            // Three: the first runs down the left, beside the other two.
-            // As on the phones: two side by side at 4:5, three as one down the left beside two, four as a square of
-            // squares; each tile its own 14-round squircle, 3 apart.
-            className={`overflow-hidden sq-14 ${tiles.length === 3 && i === 0 ? "row-span-2 aspect-[1/2]" : tiles.length === 2 ? "aspect-[4/5]" : "aspect-square"}`}
+            className={shape(i)}
             onOpen={() => onOpen(tile.message.id, !batch && tile.kind !== "file" && !(last && more > 0))}
             // The first one sent is where the bubble itself is.
             anchor={tile !== sent[0]}
@@ -87,14 +122,14 @@ export function AlbumTiles({ tiles: sent, onOpen }: { tiles: AlbumTileData[]; on
               last && batch ? (
                 <BatchRing fraction={batch.fraction} label={more > 0 ? `+${more.toLocaleString()}` : `${Math.floor(batch.fraction * 100)}%`} />
               ) : last && more > 0 ? (
-                <span className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/50 text-[26px] font-semibold text-white">+{more.toLocaleString()}</span>
+                plus
               ) : undefined
             }
           />
         );
       })}
       {/* Those not drawn still have a place to scroll to, for search and quotes. */}
-      {tiles.slice(SHOWN).filter((t) => t !== sent[0]).map((t) => (
+      {slots.slice(SHOWN).filter((t): t is AlbumTileData => t !== undefined && t !== sent[0]).map((t) => (
         <span key={t.message.id} id={`message-${t.message.id}`} aria-hidden className="pointer-events-none absolute bottom-0 right-0 size-px" />
       ))}
     </div>
@@ -377,7 +412,8 @@ export function AlbumView({
   // Someone's Lounge photos still on their device can be downloaded too.
   // As the phones' grid: at least three across, each at least 180 wide, every tile square. So each row's height is known
   // without drawing it, and only the rows on screen are drawn, however many thousands the album has.
-  const ordered = picturesFirst(shown);
+  // All of it laid out as its sender did, those still to come in their places; a filter shows only what's here.
+  const ordered = show === "all" ? albumSlots(shown) : picturesFirst(shown);
   const [width, setWidth] = useState(0);
   useEffect(() => {
     const el = list.current;
@@ -401,7 +437,7 @@ export function AlbumView({
   useEffect(() => grid.measure(), [grid, side]);
   // Opened from a tile in the chat: that tile's row, in the middle, once the grid knows its columns.
   const started = useRef(false);
-  const startAt = ordered.findIndex((t) => t.message.id === startId);
+  const startAt = ordered.findIndex((t) => t?.message.id === startId);
   useEffect(() => {
     if (started.current || !width || startAt < 0) return;
     started.current = true;
@@ -446,7 +482,12 @@ export function AlbumView({
               className="absolute inset-x-0 top-0 grid gap-2"
               style={{ transform: `translateY(${row.start}px)`, gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))` }}
             >
-              {ordered.slice(row.index * cols, (row.index + 1) * cols).map((tile) => {
+              {ordered.slice(row.index * cols, (row.index + 1) * cols).map((tile, j) => {
+              if (!tile) return (
+                <li key={`to-come-${row.index * cols + j}`} className="relative overflow-hidden sq-16">
+                  <TileToCome className="aspect-square" />
+                </li>
+              );
               const id = tile.message.id;
               const on = !!picked?.has(id);
               return (

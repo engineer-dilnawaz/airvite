@@ -635,7 +635,8 @@ function LanDropPage() {
   /** Files being saved: the save popup is open for them. */
   const [saving, setSaving] = useState<Message[]>();
   /** An album open full screen: its items, and the one pressed. */
-  const [openAlbum, setOpenAlbum] = useState<{ ids: string[]; startId: string }>();
+  // `albumId`: its pick, so what arrives of it while it's open joins it.
+  const [openAlbum, setOpenAlbum] = useState<{ ids: string[]; startId: string; albumId?: string }>();
   /** The photo viewer was opened from an album: it moves between that album's items only. */
   const [viewingWithin, setViewingWithin] = useState<string[]>();
   /** Messages picked for copying, saving, forwarding or removing together, in the chat they were picked in. */
@@ -2488,9 +2489,11 @@ function LanDropPage() {
   }
 
   /** The open album's items still in the chat; it closes when they're all removed. */
-  const albumMessages = openAlbum ? chatMessages.filter((m) => openAlbum.ids.includes(m.id)) : [];
+  const albumIds = new Set(openAlbum?.albumId ? [] : openAlbum?.ids);
+  const albumMessages = openAlbum ? chatMessages.filter((m) => (openAlbum.albumId ? m.albumId === openAlbum.albumId : albumIds.has(m.id))) : [];
+  const inAlbum = new Set(albumMessages.map((m) => m.id));
   /** Picking inside the open album: the chat's own selection, kept to the album (it may be empty while picking starts). */
-  const albumPicked = openAlbum && selection && selection.chatId === activeChat?.id ? new Set(selection.ids.filter((id) => openAlbum.ids.includes(id))) : undefined;
+  const albumPicked = openAlbum && selection && selection.chatId === activeChat?.id ? new Set(selection.ids.filter((id) => inAlbum.has(id))) : undefined;
 
   function toggleSelected(m: Message) {
     if (!activeChat) return;
@@ -3126,7 +3129,7 @@ function LanDropPage() {
               onLongPress={(m) => !readOnly(m) && holdMessages([m])}
               onOpenAlbum={(ms, id, item) => {
                 if (ms.some(readOnly)) return;
-                if (!item) return setOpenAlbum({ ids: ms.map((m) => m.id), startId: id });
+                if (!item) return setOpenAlbum({ ids: ms.map((m) => m.id), startId: id, albumId: ms[0]!.albumId });
                 // Swiped through the album's own photos and videos, as on the phones.
                 setViewingWithin(ms.map((m) => m.id));
                 setViewing(id);
@@ -3210,7 +3213,7 @@ function LanDropPage() {
         {albumMessages.length > 0 && openAlbum && (
           <AlbumView
             title={albumMessages[0]!.senderId === selfId ? "You" : nameOf(albumMessages[0]!.senderId, albumMessages[0]!.senderName)}
-            subtitle={`${formatDay(albumMessages[0]!.createdAt)} · ${albumMessages.length.toLocaleString()} ${
+            subtitle={`${formatDay(albumMessages[0]!.createdAt)} · ${Math.max(albumMessages.length, albumMessages[0]!.albumCount ?? 0).toLocaleString()} ${
               albumMessages.every((m) => tileKind(m) === "image") ? "photos" : albumMessages.some((m) => tileKind(m) === "file") ? "items" : "photos and videos"
             }`}
             tiles={albumMessages.map((m) => ({
@@ -3250,7 +3253,7 @@ function LanDropPage() {
               // own bubble; any other file asks first.
               if (previewKind(m.attachment!) === "audio") return setListening(m);
               if (tileKind(m) === "file") return openFile(m);
-              setViewingWithin(openAlbum.ids);
+              setViewingWithin(albumMessages.map((x) => x.id));
               setViewing(id);
             }}
             onSave={saveMessages}

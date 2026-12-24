@@ -134,6 +134,9 @@ val wire = Json {
     val vouch: String? = null,
     /** The pick it was sent in (Message.albumId). Older apps send none. */
     val albumId: String? = null,
+    /** How many its album holds and this one's place in it, pictures first as drawn: the album draws whole at once. */
+    val albumCount: Int? = null,
+    val albumIndex: Int? = null,
 )
 @Serializable data class WireClip(val id: String, val text: String, val at: Long)
 /** A shared clipboard picture's kind ("image/png" or "image/jpeg"), size and checksum: its bytes are fetched apart. */

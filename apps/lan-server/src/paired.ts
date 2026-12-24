@@ -437,6 +437,7 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
       }),
       ...(m.replyTo && { replyTo: { ...m.replyTo, senderId: m.replyTo.senderId === self.id ? "self" : m.replyTo.senderId } }),
       ...(m.albumId && { albumId: m.albumId }),
+      ...(m.albumId && m.albumCount !== undefined && m.albumIndex !== undefined && m.albumIndex < m.albumCount && { albumCount: m.albumCount, albumIndex: m.albumIndex }),
     };
   };
 
