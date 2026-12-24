@@ -70,6 +70,9 @@ import java.io.File
  * Something picked to send, read once when it's picked: its name, size and type, and for pictures their shape, for
  * videos and audio their length.
  */
+/** Picks over this stream where they can, Copy or not: the laptops' MAX_ATTACHMENT_BYTES. */
+const val COPY_LIMIT = 500L * 1024 * 1024
+
 data class Picked(
     val uri: String,
     val name: String,
@@ -78,8 +81,8 @@ data class Picked(
     val ratio: Float = 4f / 3f,
     val seconds: Int = 0,
 ) {
-    /** Too big to copy: it can only stream. */
-    val tooBigToCopy get() = size > io.github.engineerdilnawaz.landrop.core.Paired.MAX_FILE_BYTES
+    /** Too big to copy, where it can stream: it streams, as the laptops do over MAX_ATTACHMENT_BYTES. */
+    val tooBigToCopy get() = size > COPY_LIMIT
 
     val image get() = mime.startsWith("image/")
     val video get() = mime.startsWith("video/")
@@ -309,13 +312,16 @@ private fun Modifier.swipeToChoose(choose: (Boolean) -> Unit): Modifier {
 /** Copy or Stream for everything picked, with one line saying what that means. */
 @Composable
 private fun SendWayRow(items: List<Picked>, on: Boolean, choose: (Boolean) -> Unit, ground: Color = if (colors.dark) colors.panel else colors.field) {
+    // Everything picked too big to copy: it streams, and Copy can't be chosen.
+    val only = items.isNotEmpty() && items.all { it.tooBigToCopy }
     Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-        SendWay(on, choose, ground)
+        SendWay(on || only, choose, ground, copyOff = only)
         Spacer(Modifier.size(10.dp))
         // One line, the same height either way, so the composer never jumps.
         val note = when {
+            only -> "Too big to copy"
             on -> "Plays from this phone"
-            items.any { it.tooBigToCopy } -> "Over ${bytes(io.github.engineerdilnawaz.landrop.core.Paired.MAX_FILE_BYTES)} streams"
+            items.any { it.tooBigToCopy } -> "Over ${bytes(COPY_LIMIT)} streams"
             else -> "Theirs to keep"
         }
         androidx.compose.animation.Crossfade(note, Modifier.weight(1f), animationSpec = tween(220), label = "send way note") { said ->
@@ -326,7 +332,7 @@ private fun SendWayRow(items: List<Picked>, on: Boolean, choose: (Boolean) -> Un
 
 /** Copy or Stream, for everything picked: a small pill whose lit half slides to the way they go. */
 @Composable
-private fun SendWay(stream: Boolean, choose: (Boolean) -> Unit, ground: Color) {
+private fun SendWay(stream: Boolean, choose: (Boolean) -> Unit, ground: Color, copyOff: Boolean = false) {
     val density = androidx.compose.ui.platform.LocalDensity.current
     // Each half's width, measured, so the lit pill can slide under whichever is chosen.
     var widths by remember { mutableStateOf(listOf(0, 0)) }
@@ -345,10 +351,11 @@ private fun SendWay(stream: Boolean, choose: (Boolean) -> Unit, ground: Color) {
             for ((i, way) in listOf(false to ("Copy" to Ico.Upload), true to ("Stream" to Ico.Stream)).withIndex()) {
                 val (isStream, look) = way
                 val on = isStream == stream
-                val ink by androidx.compose.animation.animateColorAsState(if (on) Color.White else colors.muted, label = "send way ink")
+                val off = copyOff && !isStream
+                val ink by androidx.compose.animation.animateColorAsState(if (on) Color.White else if (off) colors.muted.copy(alpha = 0.4f) else colors.muted, label = "send way ink")
                 Row(
                     Modifier.onSizeChanged { size -> if (widths[i] != size.width) widths = widths.toMutableList().also { it[i] = size.width } }
-                        .clip(Pill).clickable(onClickLabel = if (isStream) "Stream from here" else "Send a copy") { choose(isStream) }
+                        .clip(Pill).clickable(enabled = !off, onClickLabel = if (isStream) "Stream from here" else "Send a copy") { choose(isStream) }
                         .padding(horizontal = 12.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {

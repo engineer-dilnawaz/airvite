@@ -27,7 +27,8 @@ function PickedFileViewer({ file, onClose }: { file: File; onClose: () => void }
 }
 
 /** Copy or Stream for everything picked: whether they stream, and the choice changing it. */
-type Way = { stream: boolean; choose: (stream: boolean) => void };
+/** `copyOff`: everything picked is too big to copy, so it streams and Copy can't be chosen. */
+type Way = { stream: boolean; choose: (stream: boolean) => void; copyOff?: boolean };
 
 /** "3 items · 12 MB". */
 const countLine = (files: File[]) => `${files.length} ${files.length === 1 ? "item" : "items"} · ${formatBytes(files.reduce((sum, f) => sum + f.size, 0))}`;
@@ -65,15 +66,25 @@ export function PickedTray({
   const [reading, setReading] = useState<File>();
   const [all, setAll] = useState(false);
   // Elsewhere, as the phones have it: one Copy or Stream for everything picked; what's too big to copy streams anyway.
-  const choice: Way | undefined =
+  const only = files.length > 0 && files.every(mustStream);
+  const picked: Way | undefined =
     way ??
     (canStream
       ? {
-          stream: files.every(mustStream) || files.some((f) => !mustStream(f) && streams(f)),
+          stream: files.some((f) => !mustStream(f) && streams(f)),
           choose: (on) => files.forEach((f) => !mustStream(f) && setStreams(f, on)),
         }
       : undefined);
-  const note = choice && (choice.stream ? "Plays from this laptop" : files.some(mustStream) ? `Over ${formatBytes(MAX_ATTACHMENT_BYTES)} streams` : "Theirs to keep");
+  const choice: Way | undefined = picked && (only ? { stream: true, choose: () => {}, copyOff: true } : picked);
+  const note =
+    choice &&
+    (only
+      ? "Too big to copy"
+      : choice.stream
+        ? "Plays from this laptop"
+        : files.some(mustStream)
+          ? `Over ${formatBytes(MAX_ATTACHMENT_BYTES)} streams`
+          : "Theirs to keep");
   // As many cards as fit across (76 wide, 8 apart), the last one View all when there are more.
   const rowRef = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
@@ -216,7 +227,7 @@ function useSwipeToChoose(choose?: (stream: boolean) => void) {
 function SendWayRow({ way, note, className = "", ground }: { way: Way; note: string; className?: string; ground: string }) {
   return (
     <div className={`flex items-center px-4 ${className}`}>
-      <SendWay stream={way.stream} choose={way.choose} ground={ground} />
+      <SendWay stream={way.stream} choose={way.choose} ground={ground} copyOff={way.copyOff} />
       <span key={note} className="note-in m3 ml-2.5 min-w-0 flex-1 truncate text-[12.5px] text-muted">
         {note}
       </span>
@@ -229,7 +240,7 @@ function SendWayRow({ way, note, className = "", ground }: { way: Way; note: str
  * way is chosen, each half as wide as its own label. Copy sends each one a copy they keep; Stream keeps it on this
  * laptop and they play or save it from here while it's here. A click or the arrow keys switch it.
  */
-function SendWay({ stream, choose, ground }: { stream: boolean; choose: (stream: boolean) => void; ground: string }) {
+function SendWay({ stream, choose, ground, copyOff = false }: { stream: boolean; choose: (stream: boolean) => void; ground: string; copyOff?: boolean }) {
   const copyRef = useRef<HTMLButtonElement>(null);
   const streamRef = useRef<HTMLButtonElement>(null);
   const [widths, setWidths] = useState<[number, number]>([0, 0]);
@@ -269,7 +280,16 @@ function SendWay({ stream, choose, ground }: { stream: boolean; choose: (stream:
           style={{ width: widths[stream ? 1 : 0], translate: `${stream ? widths[0] : 0}px 0`, transition: `translate ${motion}, width ${motion}` }}
         />
       )}
-      <button ref={copyRef} role="radio" aria-checked={!stream} tabIndex={stream ? -1 : 0} title="Each one gets a copy to keep" onClick={() => choose(false)} className={half(!stream)}>
+      <button
+        ref={copyRef}
+        role="radio"
+        aria-checked={!stream}
+        disabled={copyOff}
+        tabIndex={stream ? -1 : 0}
+        title={copyOff ? `Over ${formatBytes(MAX_ATTACHMENT_BYTES)}: too big to copy` : "Each one gets a copy to keep"}
+        onClick={() => choose(false)}
+        className={`${half(!stream)} disabled:text-muted/40 disabled:hover:text-muted/40`}
+      >
         <UploadIcon size={15} />
         <span className="m3 ml-1.5 text-[13px] font-semibold">Copy</span>
       </button>
@@ -378,7 +398,7 @@ function PickedGrid({
         {way && note && (
           // Dimmed, not gone, while selecting.
           <div className="-mx-3 mb-3 transition-opacity duration-180" style={{ opacity: selecting ? 0.35 : 1 }}>
-            <SendWayRow way={{ stream: way.stream, choose: (on) => !selecting && way.choose(on) }} note={note} ground="bg-panel" />
+            <SendWayRow way={{ ...way, choose: (on) => !selecting && way.choose(on) }} note={note} ground="bg-panel" />
           </div>
         )}
         <ul className="grid grid-cols-[repeat(auto-fill,minmax(min(180px,calc((100%_-_16px)/3)),1fr))] gap-2 pb-[76px]">
