@@ -588,6 +588,9 @@ function offlineSubtitle(d: KnownDevice): string {
 /** The id of a sent pick's photo or video shown before the host has it. */
 const HOLDING = "holding:";
 
+/** A grid tile's thumbnail, on its longer side: sharp at the grid's widest tiles on a Retina screen. */
+const GRID_THUMB_PX = 480;
+
 /**
  * The held messages of picks the host doesn't have all of yet. A pick goes over in parts, and gives way to its
  * messages all at once, when the last part is in, instead of one album shrinking while another grows.
@@ -1855,6 +1858,7 @@ function LanDropPage() {
   const urls = (messageId: string) => ({
     download: `${serverBase()}${routes.attachment(messageId)}?token=${state.token}`,
     preview: `${serverBase()}${routes.attachmentPreview(messageId)}?token=${state.token}`,
+    thumb: `${serverBase()}${routes.attachmentPreview(messageId)}?size=${GRID_THUMB_PX}&token=${state.token}`,
   });
   // A file AirVite can show opens in its viewer; any other file asks first, as on the phone, so nothing downloads by itself.
   const openFile = (m: Message) =>
@@ -3215,6 +3219,8 @@ function LanDropPage() {
               kind: tileKind(m)!,
               progress: state.progress[m.id],
               local: !!localPreviews[m.id],
+              // Not while it's still only held here: the host doesn't have it yet.
+              ...(!m.id.startsWith(HOLDING) && { thumb: urls(m.id).thumb }),
               own: m.senderId === selfId,
               senderName: nameOf(m.senderId, m.senderName),
             }))}

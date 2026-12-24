@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+import { useVirtualizer } from "@tanstack/react-virtual";
 import { isAvailable, previewKind, type Message } from "@landrop/protocol";
 import type { TileKind } from "./albums";
 import { LONG_PRESS_MS, extension, movingName, streamBlur } from "./bubble";
@@ -15,6 +16,10 @@ import type { Progress } from "./landrop";
 import { BackIcon, formatBytes, ImageIcon, MenuIcon, PlayIcon, PickMark, SHEET_ITEM, SaveIcon, SelectIcon, Sheet, SlidersIcon, StreamIcon, VideoIcon, useEscape } from "./ui";
 import { VideoStill } from "./video-still";
 
+/** The album grid's gap between tiles, and the narrowest a tile gets before a column goes. */
+const GRID_GAP = 8;
+const GRID_MIN_TILE = 180;
+
 /** One photo, video or file in an album, with what it needs to be drawn. */
 export interface AlbumTileData {
   message: Message;
@@ -25,6 +30,8 @@ export interface AlbumTileData {
   progress?: Progress;
   /** Shown from this device while it uploads. */
   local: boolean;
+  /** Its thumbnail from the host, made by the computer from the file there: a few KB instead of the whole file. */
+  thumb?: string;
   own: boolean;
   senderName: string;
 }
@@ -156,9 +163,16 @@ function Tile({
   const loaded = settled?.src === tile.src && !settled.failed;
   const failed = settled?.src === tile.src && settled.failed;
   const onLoad = () => setSettled({ src: tile.src, failed: false });
+  // The host's thumbnail where it can make one; where it can't, the file itself, as before.
+  const [thumbGone, setThumbGone] = useState(false);
+  const thumb = tile.thumb && !thumbGone ? tile.thumb : undefined;
   const onError = () => setSettled({ src: tile.src, failed: true });
   // Hidden until it has all arrived, then faded in: a half-loaded photo isn't drawn line by line under the shimmer.
   const fit = `size-full object-cover transition-opacity duration-200 motion-reduce:transition-none ${loaded ? "" : "opacity-0"}`;
+  const thumbImg = (
+    // eslint-disable-next-line @next/next/no-img-element -- the host's thumbnail, already small
+    <img src={thumb} alt="" loading="lazy" decoding="async" draggable={false} onLoad={onLoad} onError={() => setThumbGone(true)} className={fit} />
+  );
   if (tile.kind === "file") {
     return (
       <div id={anchor ? `message-${tile.message.id}` : undefined} className={`relative min-h-0 overflow-hidden ${className}`}>
@@ -183,10 +197,10 @@ function Tile({
           )}
           {/* Stopped before it was read here: nothing more can be read, so only its sender's small preview. */}
           {!seen || frozen || (stoppedStream && !tile.own && !loaded && tile.kind === "image") ? null : tile.kind === "image" ? (
-            <Img heic={isHeic(a.mimeType, a.name)} src={tile.src} alt="" loading="lazy" draggable={false} onLoad={onLoad} onError={onError} className={fit} />
+            thumb ? thumbImg : <Img heic={isHeic(a.mimeType, a.name)} src={tile.src} alt="" loading="lazy" draggable={false} onLoad={onLoad} onError={onError} className={fit} />
           ) : (
             <>
-              {a.thumb && !tile.local ? (
+              {thumb ? thumbImg : a.thumb && !tile.local ? (
                 // The still its sender made, as on the phones: the video itself isn't read until it's played.
                 // eslint-disable-next-line @next/next/no-img-element -- a data URL that came with the message
                 <img src={a.thumb} alt="" draggable={false} onLoad={onLoad} onError={onError} className={fit} />
@@ -323,15 +337,12 @@ export function AlbumView({
   onSave: (messages: Message[]) => void;
   onClose: () => void;
 }) {
-  const list = useRef<HTMLUListElement>(null);
+  const list = useRef<HTMLDivElement>(null);
   // A couple of rows down: the way back to the top shows, as the chat's back to the newest.
   const [down, setDown] = useState(false);
   const press = useRef<{ timer: ReturnType<typeof setTimeout>; held: boolean; x: number; y: number }>(undefined);
   // While picking, the action bar's own Escape stops picking first.
   useEscape(onClose);
-  useEffect(() => {
-    list.current?.querySelector(`[data-id="${CSS.escape(startId)}"]`)?.scrollIntoView({ block: "center" });
-  }, [startId]);
 
   // The filter, as the phones' AlbumGrid: only photos, videos or files, or, when some of it was stopped by its sender
   // and some copied here, only what's saved (what Download all still saves). Picking and Download all act on what's shown.
@@ -364,6 +375,38 @@ export function AlbumView({
     ...(mixed ? [["saved", "Saved"] as [AlbumShow, string]] : []),
   ];
   // Someone's Lounge photos still on their device can be downloaded too.
+  // As the phones' grid: at least three across, each at least 180 wide, every tile square. So each row's height is known
+  // without drawing it, and only the rows on screen are drawn, however many thousands the album has.
+  const ordered = picturesFirst(shown);
+  const [width, setWidth] = useState(0);
+  useEffect(() => {
+    const el = list.current;
+    if (!el) return;
+    const sized = new ResizeObserver(([entry]) => setWidth(entry!.contentRect.width));
+    sized.observe(el);
+    return () => sized.disconnect();
+  }, []);
+  const cols = Math.max(3, Math.floor((width + GRID_GAP) / (GRID_MIN_TILE + GRID_GAP)));
+  const side = width > 0 ? (width - GRID_GAP * (cols - 1)) / cols : GRID_MIN_TILE;
+  // React Compiler isn't on in this app; were it, it would leave this component as it is rather than memoize it wrongly.
+  // eslint-disable-next-line react-hooks/incompatible-library
+  const grid = useVirtualizer({
+    count: Math.ceil(ordered.length / cols),
+    getScrollElement: () => list.current,
+    estimateSize: () => side + GRID_GAP,
+    overscan: 4,
+    paddingStart: picked ? 48 : 12,
+  });
+  // A new width changes every row's height.
+  useEffect(() => grid.measure(), [grid, side]);
+  // Opened from a tile in the chat: that tile's row, in the middle, once the grid knows its columns.
+  const started = useRef(false);
+  const startAt = ordered.findIndex((t) => t.message.id === startId);
+  useEffect(() => {
+    if (started.current || !width || startAt < 0) return;
+    started.current = true;
+    grid.scrollToIndex(Math.floor(startAt / cols), { align: "center" });
+  }, [grid, width, startAt, cols]);
   const savable = shown.filter((t) => isAvailable(t.message.attachment!) || readFromSender(t.message));
   const batch = batchProgress(tiles);
 
@@ -391,84 +434,94 @@ export function AlbumView({
           <span className="block h-full bg-accent transition-[width] duration-300" style={{ width: `${batch.fraction * 100}%` }} />
         </div>
       )}
-      <ul
+      <div
         ref={list}
         onScroll={(e) => setDown(e.currentTarget.scrollTop > 240)}
-        className={`wallpaper grid min-h-0 flex-1 auto-rows-min grid-cols-[repeat(auto-fill,minmax(min(180px,calc((100%_-_16px)/3)),1fr))] gap-2 overflow-y-auto px-3 pt-3 ${playingTile && !picked ? "pb-[calc(10.5rem+env(safe-area-inset-bottom))]" : "pb-[calc(5.5rem+env(safe-area-inset-bottom))]"} ${picked ? "!pt-12" : ""}`}
+        className={`wallpaper min-h-0 flex-1 overflow-y-auto px-3 ${playingTile && !picked ? "pb-[calc(10.5rem+env(safe-area-inset-bottom))]" : "pb-[calc(5.5rem+env(safe-area-inset-bottom))]"}`}
       >
-        {picturesFirst(shown).map((tile) => {
-          const id = tile.message.id;
-          const on = !!picked?.has(id);
-          return (
-            <li
-              key={id}
-              data-id={id}
-              // As on the phones: on the chat's wallpaper, each in your bubble's rounded frame.
-              className={`relative select-none overflow-hidden transition-colors sq-16 [-webkit-touch-callout:none] ${on ? "opacity-80" : ""}`}
-              // Press and hold, or right-click: pick this one, like WhatsApp.
-              onPointerDown={(e) => {
-                const p = {
-                  held: false,
-                  x: e.clientX,
-                  y: e.clientY,
-                  timer: setTimeout(() => {
-                    p.held = true;
-                    navigator.vibrate?.(10);
+        <div className="relative" style={{ height: grid.getTotalSize() }}>
+          {grid.getVirtualItems().map((row) => (
+            <ul
+              key={row.key}
+              className="absolute inset-x-0 top-0 grid gap-2"
+              style={{ transform: `translateY(${row.start}px)`, gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))` }}
+            >
+              {ordered.slice(row.index * cols, (row.index + 1) * cols).map((tile) => {
+              const id = tile.message.id;
+              const on = !!picked?.has(id);
+              return (
+                <li
+                  key={id}
+                  data-id={id}
+                  // As on the phones: on the chat's wallpaper, each in your bubble's rounded frame.
+                  className={`relative select-none overflow-hidden transition-colors sq-16 [-webkit-touch-callout:none] ${on ? "opacity-80" : ""}`}
+                  // Press and hold, or right-click: pick this one, like WhatsApp.
+                  onPointerDown={(e) => {
+                    const p = {
+                      held: false,
+                      x: e.clientX,
+                      y: e.clientY,
+                      timer: setTimeout(() => {
+                        p.held = true;
+                        navigator.vibrate?.(10);
+                        if (picked) onToggle(tile.message);
+                        else onPick([id]);
+                      }, LONG_PRESS_MS),
+                    };
+                    press.current = p;
+                  }}
+                  onPointerMove={(e) => {
+                    const p = press.current;
+                    if (p && Math.hypot(e.clientX - p.x, e.clientY - p.y) > 8) clearTimeout(p.timer);
+                  }}
+                  onPointerUp={() => clearTimeout(press.current?.timer)}
+                  onPointerLeave={() => clearTimeout(press.current?.timer)}
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    if (press.current?.held) return;
                     if (picked) onToggle(tile.message);
                     else onPick([id]);
-                  }, LONG_PRESS_MS),
-                };
-                press.current = p;
-              }}
-              onPointerMove={(e) => {
-                const p = press.current;
-                if (p && Math.hypot(e.clientX - p.x, e.clientY - p.y) > 8) clearTimeout(p.timer);
-              }}
-              onPointerUp={() => clearTimeout(press.current?.timer)}
-              onPointerLeave={() => clearTimeout(press.current?.timer)}
-              onContextMenu={(e) => {
-                e.preventDefault();
-                if (press.current?.held) return;
-                if (picked) onToggle(tile.message);
-                else onPick([id]);
-              }}
-              onClickCapture={(e) => {
-                // The end of a long press isn't also a tap.
-                if (press.current?.held) {
-                  e.stopPropagation();
-                  e.preventDefault();
-                  press.current = undefined;
-                  return;
-                }
-                if (picked) {
-                  e.stopPropagation();
-                  e.preventDefault();
-                  onToggle(tile.message);
-                }
-              }}
-            >
-              {audio(tile) ? (
-                <div className="aspect-square">
-                  <AlbumAudioTile id={id} name={tile.message.attachment!.name} src={tile.src} size={tile.message.attachment!.size} current={id === playingId} onOpen={() => onOpenItem(id)} />
-                </div>
-              ) : (
-                <Tile tile={tile} className="aspect-square" onOpen={() => onOpenItem(id)} />
-              )}
-              {/* Streamed: kept on its sender's device, played and opened from there, as on the phones. */}
-              {tile.kind !== "file" && (tile.message.attachment?.streamed || tile.message.attachment?.status === "live") && tile.message.attachment.mimeType !== "image/gif" && (
-                <span aria-label="Streamed" className="pointer-events-none absolute left-1.5 top-1.5 flex size-6 items-center justify-center rounded-full bg-accent-fill text-white">
-                  <StreamIcon size={14} />
-                </span>
-              )}
-              {picked && (
-                <span className="pointer-events-none absolute right-1 top-1">
-                  <PickMark on={on} size={28} off="bg-black/40" />
-                </span>
-              )}
-            </li>
-          );
-        })}
-      </ul>
+                  }}
+                  onClickCapture={(e) => {
+                    // The end of a long press isn't also a tap.
+                    if (press.current?.held) {
+                      e.stopPropagation();
+                      e.preventDefault();
+                      press.current = undefined;
+                      return;
+                    }
+                    if (picked) {
+                      e.stopPropagation();
+                      e.preventDefault();
+                      onToggle(tile.message);
+                    }
+                  }}
+                >
+                  {audio(tile) ? (
+                    <div className="aspect-square">
+                      <AlbumAudioTile id={id} name={tile.message.attachment!.name} src={tile.src} size={tile.message.attachment!.size} current={id === playingId} onOpen={() => onOpenItem(id)} />
+                    </div>
+                  ) : (
+                    <Tile tile={tile} className="aspect-square" onOpen={() => onOpenItem(id)} />
+                  )}
+                  {/* Streamed: kept on its sender's device, played and opened from there, as on the phones. */}
+                  {tile.kind !== "file" && (tile.message.attachment?.streamed || tile.message.attachment?.status === "live") && tile.message.attachment.mimeType !== "image/gif" && (
+                    <span aria-label="Streamed" className="pointer-events-none absolute left-1.5 top-1.5 flex size-6 items-center justify-center rounded-full bg-accent-fill text-white">
+                      <StreamIcon size={14} />
+                    </span>
+                  )}
+                  {picked && (
+                    <span className="pointer-events-none absolute right-1 top-1">
+                      <PickMark on={on} size={28} off="bg-black/40" />
+                    </span>
+                  )}
+                </li>
+              );
+              })}
+            </ul>
+          ))}
+        </div>
+      </div>
       {/* At the foot, floating over the grid: the way back to the top, the song playing, and the filter. */}
       <div className="pointer-events-none absolute inset-x-0 bottom-[max(1.25rem,env(safe-area-inset-bottom))] z-10 flex flex-col items-center px-4">
         <Reveal show={down} kind="pop" className="self-end">

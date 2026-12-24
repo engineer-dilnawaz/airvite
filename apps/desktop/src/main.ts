@@ -38,6 +38,28 @@ const PORT = Number(process.env.LANDROP_PORT ?? (TEST ? DEFAULT_LAN_PORT + 1 : D
 // AirVite Test keeps its own, so a beta never reads or changes AirVite's history.
 // The unpackaged dev app (`npx electron .`) keeps its own too, so trying things never touches the installed app's history.
 const DATA_DIR = process.env.LANDROP_DATA_DIR ?? join(homedir(), TEST ? ".landrop-test" : app.isPackaged ? ".landrop" : ".landrop-dev");
+
+/**
+ * A file's picture from the computer itself, as Finder and Explorer show it (Quick Look on a Mac, the Windows shell):
+ * photos, HEIC, videos, PDFs and drawings alike, fast, without reading the whole file here. A few at a time, so a grid
+ * of thousands asks in turn; one it can't make is none, and the grid reads the file instead.
+ */
+const thumbnailing = { running: 0, waiting: [] as (() => void)[] };
+async function osThumbnail(path: string, px: number): Promise<Buffer | undefined> {
+  if (process.platform !== "darwin" && process.platform !== "win32") return undefined;
+  if (thumbnailing.running >= THUMBNAILS_AT_ONCE) await new Promise<void>((go) => thumbnailing.waiting.push(go));
+  thumbnailing.running++;
+  try {
+    const image = await nativeImage.createThumbnailFromPath(path, { width: px, height: px });
+    return image.isEmpty() ? undefined : image.toJPEG(82);
+  } catch {
+    return undefined;
+  } finally {
+    thumbnailing.running--;
+    thumbnailing.waiting.shift()?.();
+  }
+}
+const THUMBNAILS_AT_ONCE = 8;
 /** AirVite Test and the dev app only ever meet each other on the Wi-Fi, never a real AirVite (see startHost's `test`). */
 const TEST_NETWORK = TEST || !app.isPackaged;
 /** The name in the menu, dialogs and tooltip. */
@@ -317,6 +339,7 @@ async function start() {
     server = await startHost({
       dataDir: DATA_DIR,
       port: PORT,
+      thumbnail: osThumbnail,
       test: TEST_NETWORK,
       broadcast: true,
       ...(existsSync(BLUETOOTH_HELPER) && { bluetooth: (bluetooth = helperRadio(BLUETOOTH_HELPER)) }),

@@ -1404,6 +1404,12 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
       return shown(edited, window);
     },
 
+    /** Where a paired chat's file is on this computer, to make its thumbnail; none when it isn't here (or shared any more). */
+    async localPath(messageId: string): Promise<string | undefined> {
+      const message = contacts.message(messageId) ?? contacts.trashedMessage(messageId);
+      return message ? readPath(message).catch(() => undefined) : undefined;
+    },
+
     /** Whether a message is in a paired chat, so its routes go here. */
     owns(messageId: string): boolean {
       return !!contacts.message(messageId);

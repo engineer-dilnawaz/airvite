@@ -100,8 +100,17 @@ import { appJump, registerInstallers } from "./installers.js";
 import { PEER_CONTENT_TYPE, registerPaired } from "./paired.js";
 import { relayGuests } from "./relay.js";
 
+/** The largest thumbnail asked for, and how much of them is kept in memory. */
+const THUMB_MAX_PX = 1024;
+const THUMB_CACHE_BYTES = 64 * 1024 * 1024;
+
 export interface AppOptions {
   dataDir: string;
+  /**
+   * A photo's, video's or document's picture at most `px` on its longer side, made by the computer itself (Quick Look
+   * on a Mac, the Windows shell): the grid draws that instead of reading each whole file. None where there's no maker.
+   */
+  thumbnail?: (path: string, px: number) => Promise<Buffer | undefined>;
   logger?: boolean;
   heartbeatMs?: number;
   /** Decides whether a remote address is the host machine; tests substitute their own. */
@@ -224,6 +233,7 @@ declare module "fastify" {
 
 export async function buildApp({
   dataDir,
+  thumbnail,
   logger = false,
   heartbeatMs = 15_000,
   isHost = isHostAddress,
@@ -2166,7 +2176,10 @@ export async function buildApp({
     return reply.send(stream);
   });
 
-  app.get<{ Params: MessageParams }>(routes.attachmentPreview(":id"), async (request, reply) => {
+  app.get<{ Params: MessageParams; Querystring: { size?: string } }>(routes.attachmentPreview(":id"), async (request, reply) => {
+    // ?size=N: its thumbnail, made from the file on this computer, or 404 where none can be (the caller then reads the
+    // file itself). A grid of thousands reads a few KB for each tile instead of each whole photo or video.
+    if (request.query.size !== undefined) return sendThumbnail(request, reply, request.params.id, Number(request.query.size));
     // Someone else's Lounge photo or video not fetched here: read from its sender as it's shown, kept nowhere here.
     const remote = store.loungeRemote(request.params.id, authenticate(request, true).device.id);
     if (remote) return readFromHolder(request, reply, request.params.id, remote, true);
@@ -2181,6 +2194,37 @@ export async function buildApp({
       .header("cache-control", attachment.streamed && attachment.status === "live" ? "private, max-age=3600" : cacheFor(request));
     return sendFile(request, reply, request.params.id, attachment);
   });
+
+  /** Thumbnails made here, by message and size, in memory only: gone when the app quits, oldest let go past the cap. */
+  const thumbs = new Map<string, Buffer>();
+  let thumbBytes = 0;
+  const sendThumbnail = async (request: FastifyRequest, reply: FastifyReply, id: string, size: number) => {
+    const attachment = readableAttachment(request, id);
+    if (!thumbnail || !Number.isInteger(size) || size < 32 || size > THUMB_MAX_PX) throw new HttpError(404, "No thumbnail");
+    const key = `${id} ${size}`;
+    let jpeg = thumbs.get(key);
+    if (jpeg) {
+      // Used again: it moves to the newest end.
+      thumbs.delete(key);
+      thumbs.set(key, jpeg);
+    } else {
+      const path = pairedChat?.owns(id) || pairedChat?.ownsTrashed(id) ? await pairedChat.localPath(id) : attachment.status === "ready" ? store.storedPath(id) : undefined;
+      jpeg = path ? await thumbnail(path, size).catch(() => undefined) : undefined;
+      if (!jpeg) throw new HttpError(404, "No thumbnail");
+      thumbs.set(key, jpeg);
+      thumbBytes += jpeg.length;
+      for (const [k, b] of thumbs) {
+        if (thumbBytes <= THUMB_CACHE_BYTES) break;
+        thumbs.delete(k);
+        thumbBytes -= b.length;
+      }
+    }
+    return reply
+      .header("content-type", "image/jpeg")
+      .header("x-content-type-options", "nosniff")
+      .header("cache-control", isHost(request.socket.remoteAddress) ? "no-store" : "private, max-age=3600")
+      .send(jpeg);
+  };
 
   /**
    * Bytes of a Lounge photo or video from the LANDrop holding it, passed straight through, so it shows and plays here

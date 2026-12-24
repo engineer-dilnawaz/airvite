@@ -2040,6 +2040,11 @@ export class ChatStore {
     return join(this.filesDir, id);
   }
 
+  /** Where a stored file is on this computer, to make its thumbnail. */
+  storedPath(id: string): string {
+    return this.filePath(id);
+  }
+
   /**
    * Developer mode's test data (test-data.ts), with this computer's window as the other side of every chat; and out
    * again. Returns how many messages were added.
