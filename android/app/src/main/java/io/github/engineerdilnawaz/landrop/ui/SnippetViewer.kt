@@ -78,8 +78,14 @@ fun SnippetViewer(s: Snippet, onSave: (() -> Unit)? = null, onDismiss: () -> Uni
     var copied by rememberCopied()
     var wrap by remember { mutableStateOf(false) }
     var source by remember { mutableStateOf(false) }
-    val lines = remember(s.code) { s.code.lines() }
-    val json = remember(s.code) { if (s.kind == SnippetKind.Json) parseJson(s.code) else null }
+    // JSON-shaped words that don't parse: a go at fixing them, as the laptops' wand offers, made off the main thread.
+    val repair by androidx.compose.runtime.produceState<Pair<String, List<String>>?>(null, s.code) {
+        value = if (s.kind != SnippetKind.Json && s.language == "json") kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { repairJson(s.code) } else null
+    }
+    var fixed by remember(s.code) { mutableStateOf(false) }
+    val shown = repair?.first?.takeIf { fixed } ?: s.code
+    val lines = remember(shown) { shown.lines() }
+    val json = remember(shown) { if (s.kind == SnippetKind.Json || shown !== s.code) parseJson(shown) else null }
     val tree = remember(json) { json?.let { JsonTree(it) } }
 
     // A plain column over the chat, not a dialog, so the status bar keeps showing above the header.
@@ -98,15 +104,114 @@ fun SnippetViewer(s: Snippet, onSave: (() -> Unit)? = null, onDismiss: () -> Uni
                 }
                 else -> Toggle("Wrap", wrap) { wrap = !wrap }
             }
-            IconButton(onClick = { copyText(context, s.code); copied = true }) { CopyTick(copied, 22.dp, colors.muted) }
+            IconButton(onClick = { copyText(context, shown); copied = true }) { CopyTick(copied, 22.dp, colors.muted) }
             if (onSave != null) HeaderIcon(Ico.Save, "Save to Downloads", onClick = onSave)
         }
-        when {
-            tree != null -> JsonView(tree)
-            s.kind == SnippetKind.Markdown && !source -> MarkdownView(s.code)
-            else -> CodeView(lines, s.language, wrap)
+        // What the fix did, while it's shown: only this copy changes.
+        repair?.takeIf { fixed }?.let { (_, fixes) ->
+            Text(
+                "${fixes.joinToString()} — this copy only; your file is untouched", Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                fontSize = 13.sp, color = colors.muted,
+            )
+        }
+        Box(Modifier.weight(1f)) {
+            when {
+                tree != null -> JsonView(tree)
+                s.kind == SnippetKind.Markdown && !source -> MarkdownView(s.code)
+                else -> CodeView(lines, s.language, wrap)
+            }
+            // The offer to fix it, floating at the foot as on the laptops; pressed again it shows it as it came.
+            if (repair != null) Box(
+                Modifier.align(Alignment.BottomEnd).navigationBarsPadding().padding(16.dp).size(48.dp).clip(androidx.compose.foundation.shape.CircleShape)
+                    .background(if (fixed) colors.field else colors.accentFill).clickable(onClickLabel = if (fixed) "Show it as it came" else "Fix it up") { fixed = !fixed },
+                contentAlignment = Alignment.Center,
+            ) { Icon(Ico.Magic, if (fixed) "Show it as it came" else "Fix it up", Modifier.size(22.dp), tint = if (fixed) colors.muted else Color.White) }
         }
     }
+}
+
+/**
+ * The laptops' repairJson: a go at making broken JSON parse, for the common mechanical faults — a quote left unescaped
+ * inside a value, comments, a comma before a closing brace, single quotes, bare keys, NaN. It never guesses at missing
+ * data: if the result still doesn't parse, nothing is offered. The fixed JSON laid out, and what was done.
+ */
+internal fun repairJson(text: String): Pair<String, List<String>>? {
+    val src = text.trim()
+    val out = StringBuilder(src.length + 64)
+    var quotes = 0; var commas = 0; var comments = 0; var singles = 0; var keys = 0; var words = 0
+    fun nextReal(from: Int): Char? {
+        var k = from
+        while (k < src.length && src[k].isWhitespace()) k++
+        return src.getOrNull(k)
+    }
+    fun wordChar(ch: Char, first: Boolean) = ch in 'A'..'Z' || ch in 'a'..'z' || ch == '_' || ch == '$' || (!first && ch in '0'..'9')
+    var i = 0
+    while (i < src.length) {
+        val c = src[i]
+        // A comment, which JSON has no room for.
+        if (c == '/' && (src.getOrNull(i + 1) == '/' || src.getOrNull(i + 1) == '*')) {
+            val end = if (src[i + 1] == '/') src.indexOf('\n', i) else src.indexOf("*/", i).let { if (it < 0) -1 else it + 2 }
+            i = if (end < 0) src.length else end
+            comments++
+            continue
+        }
+        // A string, in either kind of quote: inside it, a quote that isn't followed by a comma, a colon or a closing
+        // bracket is one the writer meant literally, so it's escaped rather than ending the string.
+        if (c == '"' || c == '\'') {
+            val single = c == '\''
+            if (single) singles++
+            out.append('"')
+            i++
+            while (i < src.length) {
+                val ch = src[i]
+                if (ch == '\\') { out.append(src, i, minOf(i + 2, src.length)); i += 2; continue }
+                // A real newline can't sit inside a JSON string.
+                if (ch == '\n') { out.append("\\n"); i++; continue }
+                if (ch == (if (single) '\'' else '"')) {
+                    if (single || nextReal(i + 1).let { it == null || it in ",:}]" }) break
+                    out.append("\\\""); quotes++; i++; continue
+                }
+                if (ch == '"' && single) { out.append("\\\""); i++; continue }
+                out.append(ch)
+                i++
+            }
+            out.append('"')
+            i++
+            continue
+        }
+        // A comma with nothing after it but a closing brace or bracket.
+        if (c == ',' && nextReal(i + 1).let { it == '}' || it == ']' }) { commas++; i++; continue }
+        // A bare word: a key without quotes, or a value JSON doesn't know.
+        if (wordChar(c, first = true)) {
+            var end = i + 1
+            while (end < src.length && wordChar(src[end], first = false)) end++
+            val word = src.substring(i, end)
+            i = end
+            when {
+                word == "true" || word == "false" || word == "null" -> out.append(word)
+                word == "NaN" || word == "Infinity" || word == "undefined" -> { out.append("null"); words++ }
+                nextReal(i) == ':' -> { out.append('"').append(word).append('"'); keys++ }
+                else -> { out.append('"').append(word).append('"'); words++ }
+            }
+            continue
+        }
+        out.append(c)
+        i++
+    }
+    val fixedText = out.toString()
+    val laid = runCatching {
+        (if (fixedText.startsWith("[")) JSONArray(fixedText).toString(2) else JSONObject(fixedText).toString(2)).replace("\\/", "/")
+    }.getOrNull() ?: return null
+    val fixes = buildList {
+        fun say(n: Int, one: String, many: String) { if (n > 0) add(if (n == 1) one else "${"%,d".format(n)} $many") }
+        say(quotes, "a quote inside a value escaped", "quotes inside values escaped")
+        say(singles, "a single-quoted string", "single-quoted strings requoted")
+        say(keys, "a key given its quotes", "keys given their quotes")
+        say(commas, "a stray comma dropped", "stray commas dropped")
+        say(comments, "a comment dropped", "comments dropped")
+        say(words, "a bare word quoted", "bare words quoted")
+    }
+    return laid to fixes.ifEmpty { listOf("tidied up") }
 }
 
 // ---------- Header pieces ----------

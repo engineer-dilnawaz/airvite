@@ -1775,7 +1775,7 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
             subtitle = when {
                 a.note?.startsWith("waiting") == true -> "It comes to this phone by itself as soon as $from is back."
                 a.stream == null -> "It stays on $from, and opens while they're here. They aren't right now."
-                a.streamed -> "It stays on $from's phone and plays from there while they're here, so it goes when they do. Save a copy to keep it on this phone."
+                a.streamed -> "It stays on $from and plays from there while they're here, so it goes when they do. Save a copy to keep it on this phone."
                 else -> "AirVite can't show this kind of file. Save a copy to open it on this phone."
             },
         ) {
