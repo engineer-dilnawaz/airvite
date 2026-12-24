@@ -524,10 +524,10 @@ class Paired(
         // The whole pick drawn at once, its album whole the moment Send is tapped: one write and one redraw, not one
         // for every file, which built a big album up slowly.
         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { store.batch { messages.forEach { store.addMessage(it) } } }
-        val copies = picks.zip(messages).map { (p, message) ->
+        val copies = picks.zip(messages).mapIndexed { i, (p, message) ->
             // A picked file's permission ends with the app, so it's kept until the copy is made: a retry after a restart still reads it.
             runCatching { context.contentResolver.takePersistableUriPermission(android.net.Uri.parse(p.uri), android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) }
-            if (message.attachment!!.status == "live") streamOut(message) else copyIn(message)?.also { copied += message.id }
+            if (message.attachment!!.status == "live") streamOut(message, previewed = i < PREVIEWED_OF_A_PICK) else copyIn(message)?.also { copied += message.id }
         }
         // Your own chat keeps its copy here: nothing goes anywhere.
         if (chatId != MINE_CHAT_ID) onTransfer(copied, if (copied.size == 1) "Sending a file" else "Sending ${"%,d".format(copied.size)} files")
@@ -551,13 +551,15 @@ class Paired(
 
     /**
      * Tells the others about one of this phone's own files streamed from where it was picked: its name, size and small
-     * preview, nothing copied. Older apps, which can't play a stream, show its words instead.
+     * preview, nothing copied. Older apps, which can't play a stream, show its words instead. Past the first few hundred
+     * of a pick, no preview, as on the laptops: making them all held a big pick back before any of it went, and the
+     * others show a streamed photo without one from the photo itself.
      */
-    private fun streamOut(message: Message) = scope.launch {
+    private fun streamOut(message: Message, previewed: Boolean) = scope.launch {
         val a = message.attachment ?: return@launch
-        val thumb = if (isMedia(a.mimeType)) streamPreview(context, a.source!!, a.mimeType) else null
+        val thumb = if (previewed && isMedia(a.mimeType)) streamPreview(context, a.source!!, a.mimeType) else null
         // Its length and shape, measured here if the pick didn't say: the others have nothing of it to measure.
-        val measured = if (isMedia(a.mimeType) && (a.ratio == null || (a.mimeType.startsWith("video/") && (a.seconds ?: 0) == 0)))
+        val measured = if (previewed && isMedia(a.mimeType) && (a.ratio == null || (a.mimeType.startsWith("video/") && (a.seconds ?: 0) == 0)))
             kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { measure(context, android.net.Uri.parse(a.source!!), a.mimeType) } else null
         val shown = a.copy(thumb = thumb, ratio = a.ratio ?: measured?.ratio, seconds = a.seconds?.takeIf { it > 0 } ?: measured?.seconds ?: a.seconds)
         store.setAttachment(message.id, shown)
@@ -1640,6 +1642,9 @@ const val STREAM_BATCH = 32L
 /** Files fetched from paired devices at once. */
 const val FILES_AT_ONCE = 3
 /** A streamed photo bigger than this isn't read whole just to make its preview. */
+/** How many of a streamed pick take a preview along, as on the laptops. */
+const val PREVIEWED_OF_A_PICK = 300
+
 const val MAX_PREVIEWED_PHOTO_BYTES = 40L * 1024 * 1024
 
 /** What a streamed file's pieces are sealed under: its own, so none can pass for another file's. */
