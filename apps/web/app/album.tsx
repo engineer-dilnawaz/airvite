@@ -202,11 +202,22 @@ function Tile({
   const [thumbGone, setThumbGone] = useState(false);
   const thumb = tile.thumb && !thumbGone ? tile.thumb : undefined;
   const onError = () => setSettled({ src: tile.src, failed: true });
+  // Read from its sender and it failed: most likely they're out of reach for a moment. It's tried again a little later,
+  // and again less often, so it comes back by itself once they're here; "Offline" stays until it does, never a flash.
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    if (!failed || !fromSender) return;
+    const timer = setTimeout(() => {
+      setThumbGone(false);
+      setAttempt((n) => n + 1);
+    }, Math.min(30_000, 3_000 * 2 ** Math.min(attempt, 4)));
+    return () => clearTimeout(timer);
+  }, [failed, fromSender, attempt]);
   // Hidden until it has all arrived, then faded in: a half-loaded photo isn't drawn line by line under the shimmer.
   const fit = `size-full object-cover transition-opacity duration-200 motion-reduce:transition-none ${loaded ? "" : "opacity-0"}`;
   const thumbImg = (
     // eslint-disable-next-line @next/next/no-img-element -- the host's thumbnail, already small
-    <img src={thumb} alt="" loading="lazy" decoding="async" draggable={false} onLoad={onLoad} onError={() => setThumbGone(true)} className={fit} />
+    <img key={attempt} src={thumb} alt="" loading="lazy" decoding="async" draggable={false} onLoad={onLoad} onError={() => setThumbGone(true)} className={fit} />
   );
   if (tile.kind === "file") {
     return (
@@ -232,7 +243,7 @@ function Tile({
           )}
           {/* Stopped before it was read here: nothing more can be read, so only its sender's small preview. */}
           {!seen || frozen || (stoppedStream && !tile.own && !loaded && tile.kind === "image") ? null : tile.kind === "image" ? (
-            thumb ? thumbImg : <Img heic={isHeic(a.mimeType, a.name)} src={tile.src} alt="" loading="lazy" draggable={false} onLoad={onLoad} onError={onError} className={fit} />
+            thumb ? thumbImg : <Img key={attempt} heic={isHeic(a.mimeType, a.name)} src={tile.src} alt="" loading="lazy" draggable={false} onLoad={onLoad} onError={onError} className={fit} />
           ) : (
             <>
               {thumb ? thumbImg : a.thumb && !tile.local ? (

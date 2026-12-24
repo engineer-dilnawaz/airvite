@@ -85,6 +85,13 @@ describe("when a peer is here, reaching or away", () => {
     expect(shown(reaching, 100_000 + REACHING_SHOWN_AFTER_MS)).toBe("reaching");
   });
 
+  // A routine check of a quiet peer that's here, slow because a dead address times out, blinked "connecting…".
+  it("keeps one that was here shown here while it's checked, as the phones do", () => {
+    const checking = trying(john(), PEER_GRACE_MS);
+    expect(checking.state).toBe("reaching");
+    expect(shown(checking, PEER_GRACE_MS + 10 * REACHING_SHOWN_AFTER_MS)).toBe("here");
+  });
+
   it("doesn't start reaching for one heard lately", () => {
     expect(trying(john(), PEER_GRACE_MS - 1).state).toBe("here");
     expect(trying(john(), PEER_GRACE_MS).state).toBe("reaching");

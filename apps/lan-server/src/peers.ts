@@ -90,8 +90,12 @@ export function awayReason(peer: Peer, network: string | undefined, now: number)
   return lastWorked?.network === network ? "quiet" : "elsewhere";
 }
 
-/** What the window is shown: "reaching" only once it has lasted a moment, what it was until then. */
+/**
+ * What the window is shown: "reaching" only once it has lasted a moment, what it was until then. One that was here stays
+ * here while it's checked, as on the phones (shownHere): a routine check never blinks it to "connecting…".
+ */
 export function shown(peer: Peer, now: number): PeerState {
+  if (peer.state === "reaching" && peer.was === "here") return "here";
   return peer.state === "reaching" && now - peer.since < REACHING_SHOWN_AFTER_MS ? (peer.was ?? "away") : peer.state;
 }
 
