@@ -100,7 +100,7 @@ fun ChatFilesScreen(node: Node, chatId: String, go: Go) {
     val attachments = remember(messages, heard) {
         val holders = if (lounge) heard.mapValues { it.value.url } else emptyMap()
         messages.filter { it.attachment?.let { a -> a.ready || a.live || (a.holder != null && isMedia(a.mimeType)) } == true }.mapNotNull { m ->
-            attachOf(m, node.store::file, null, here, holders::get, streamAt = { id -> if (m.senderId in heard) node.streamUrl(id) else null }, previewAt = node.previews::at)?.let { m.id to it }
+            attachOf(m, node.store::file, null, here, holders::get, streamAt = { id -> if (m.senderId in heard) node.streamUrl(id) else null }, previewAt = node.previews::at, smallAt = node::thumbUrl)?.let { m.id to it }
         }.toMap()
     }
     val media = remember(messages, attachments) { mediaOf(messages, attachments) }

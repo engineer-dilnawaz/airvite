@@ -34,6 +34,15 @@ class StreamProxy(private val paired: Paired, private val store: Store) {
     suspend fun start() {
         val s = embeddedServer(CIO, port = 0, host = "127.0.0.1") {
             routing {
+                // A streamed photo's or video's small picture, made by its sender's computer; 404 where it can't be (the
+                // caller reads the file itself then).
+                get("/t/{secret}/{id}/{px}") {
+                    val id = call.parameters["id"].orEmpty()
+                    val px = call.parameters["px"]?.toIntOrNull()
+                    val jpeg = if (call.parameters["secret"] == secret && px != null) withContext(serving) { runCatching { paired.thumbnail(id, px) }.getOrNull() } else null
+                    if (jpeg == null) return@get call.respond(HttpStatusCode.NotFound)
+                    call.respondBytes(jpeg, ContentType.Image.JPEG)
+                }
                 get("/s/{secret}/{id}") {
                     val id = call.parameters["id"].orEmpty()
                     val a = if (call.parameters["secret"] == secret) withContext(Dispatchers.IO) { store.message(id) }?.attachment?.takeIf { it.live } else null
@@ -91,6 +100,9 @@ class StreamProxy(private val paired: Paired, private val store: Store) {
 
     /** Where a player reads a file streamed to this phone; null until started. */
     fun url(messageId: String): String? = port.takeIf { it > 0 }?.let { "http://127.0.0.1:$it/s/$secret/$messageId" }
+
+    /** Where a grid reads a streamed file's small picture, made by its sender's computer; null until started. */
+    fun thumbUrl(messageId: String, px: Int): String? = port.takeIf { it > 0 }?.let { "http://127.0.0.1:$it/t/$secret/$messageId/$px" }
 }
 
 /** Streamed files served to this phone's players and previews at once; the rest wait their turn. */

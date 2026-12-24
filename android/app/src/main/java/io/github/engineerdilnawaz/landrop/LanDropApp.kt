@@ -1,5 +1,6 @@
 package io.github.engineerdilnawaz.landrop
 
+import okio.Path.Companion.toPath
 import android.Manifest
 import android.app.Application
 import android.app.NotificationChannel
@@ -35,9 +36,14 @@ class LanDropApp : Application(), Notifier, coil3.SingletonImageLoader.Factory {
                 okhttp3.OkHttpClient.Builder().connectTimeout(8, java.util.concurrent.TimeUnit.SECONDS).readTimeout(45, java.util.concurrent.TimeUnit.SECONDS).build()
             }))
             add(io.github.engineerdilnawaz.landrop.core.VideoStillDecoder.Factory())
+            // Drawings (SVG) too, as the laptops show them.
+            add(coil3.svg.SvgDecoder.Factory())
         }
-        .diskCache(null)
-        .fetcherCoroutineContext(kotlinx.coroutines.Dispatchers.IO.limitedParallelism(3))
+        // Only the small pictures streamed files' senders make are kept on disk (rememberStill's `keep`), capped, and
+        // gone with their message or Clear cache; nothing else read is kept.
+        .diskCache { coil3.disk.DiskCache.Builder().directory(context.cacheDir.resolve(THUMBS_DIR).absolutePath.toPath()).maxSizeBytes(THUMBS_BYTES).build() }
+        .diskCachePolicy(coil3.request.CachePolicy.DISABLED)
+        .fetcherCoroutineContext(kotlinx.coroutines.Dispatchers.IO.limitedParallelism(6))
         .decoderCoroutineContext(kotlinx.coroutines.Dispatchers.IO.limitedParallelism(3))
         .build()
 
@@ -332,3 +338,7 @@ class LanDropApp : Application(), Notifier, coil3.SingletonImageLoader.Factory {
         const val TRANSFERS = "transfers"
     }
 }
+
+/** Where streamed files' small pictures are kept (Coil's disk cache), and at most how much of them. */
+const val THUMBS_DIR = "thumbs"
+private const val THUMBS_BYTES = 100L * 1024 * 1024

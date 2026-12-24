@@ -16,6 +16,8 @@ fun attachOf(
     kept: Boolean = false,
     /** Where a sharp preview made here of a photo or video not here yet is (see Previews). */
     previewAt: (String) -> String? = { null },
+    /** Where a file streamed to this phone's small picture is read, its sender being here (see StreamProxy). */
+    smallAt: (String) -> String? = { null },
 ): Attach? {
     val a = m.attachment?.takeUnless { it.removed } ?: return null
     val mine = m.senderId == "self"
@@ -29,7 +31,7 @@ fun attachOf(
             a.name, a.size, if (progress != null) FileState.Sending else FileState.Remote, progress ?: 0f, null,
             note = if (progress != null) null else if (url == null) "offline" else m.senderName,
             download = progress == null && url != null, thumb = a.thumb, video = a.mimeType.startsWith("video/"), stream = url, streamed = true,
-            preview = previewAt(m.id),
+            preview = previewAt(m.id), small = url?.let { smallAt(m.id) },
         )
     }
     val uri = when {
@@ -170,7 +172,7 @@ fun fold(
             when {
                 picture(m) -> Tile(m.id.hashCode(), (kind as? Attach.Video)?.seconds ?: if (m.attachment!!.mimeType.startsWith("video/")) m.attachment.seconds ?: 0 else null,
                     uri = (kind as? Attach.Photo)?.uri ?: (kind as? Attach.Video)?.uri, thumb = m.attachment!!.thumb.takeIf { !m.attachment.ready },
-                    stream = (kind as? Attach.File)?.stream, streamed = m.attachment.live || remote(m), preview = (kind as? Attach.File)?.preview,
+                    stream = (kind as? Attach.File)?.stream, small = (kind as? Attach.File)?.small, streamed = m.attachment.live || remote(m), preview = (kind as? Attach.File)?.preview,
                     stopped = (m.attachment.live || (m.senderId == "self" && m.chatId == io.github.engineerdilnawaz.landrop.core.LOUNGE_CHAT_ID)) && m.attachment.ended, message = m.id,
                     moving = when (m.attachment.mimeType) { "image/gif" -> "gif"; "image/webp" -> "webp"; else -> null })
                 // A file streamed to this phone and stopped by its sender, as its photos and videos are.

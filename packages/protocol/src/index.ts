@@ -1608,6 +1608,12 @@ export const routes = {
    * "landrop-stream:<message id>:<number>:<1 if the file's last, else 0>". 410 once its sender stopped sharing it.
    */
   peerStream: (id: string, from: string, to: string) => `${API_PREFIX}/peer/streams/${id}/${from}/${to}`,
+  /**
+   * GET, signed: a streamed photo's, video's or document's picture, at most `size` px on its longer side, made by its
+   * sender's computer, as a JPEG sealed for the paired device asking with the label "landrop-thumb:<message id>". 404
+   * where its sender can't make one (the asker then reads the file itself); 410 once its sender stopped sharing it.
+   */
+  peerThumb: (id: string, size: string) => `${API_PREFIX}/peer/thumbs/${id}/${size}`,
   /** This laptop's own profile photo, for the LANDrops that hear it. */
   peerAvatar: `${API_PREFIX}/peer/avatar`,
   /** GET (this computer's own window only) → PeersReport, for the diagnostics in Settings. */

@@ -49,6 +49,7 @@ const STREAM_BATCH = 32;
 const STREAM_ANSWER_MS = 10_000;
 /** What a streamed file's pieces are sealed under: its own, so none can pass for another file's. */
 const streamLabel = (id: string) => `landrop-stream:${id}`;
+const thumbLabel = (id: string) => `landrop-thumb:${id}`;
 
 /** This laptop's own window, as the chat sees it on this Wi-Fi. */
 export interface WindowSession {
@@ -58,6 +59,8 @@ export interface WindowSession {
 
 export interface PairedContext {
   contacts: ContactsStore;
+  /** A file's picture at most `px` on its longer side, made by this computer (see AppOptions.thumbnail); none where it can't. */
+  thumbnail?: (id: string, path: string, px: number) => Promise<Buffer | undefined>;
   /** The Wi-Fi this laptop is on, which tags each message as it reaches this laptop's copy. */
   networkId: string;
   /** Sends to each tab of this laptop's own window what `event` makes for it; undefined sends nothing. */
@@ -1003,6 +1006,24 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
       .header("content-length", sealedPiecesSize(a.size, from, to))
       // An empty file's one piece has nothing to read.
       .send(through(end < 0 ? Readable.from([]) : createReadStream(await readPath(message), { start: from * STREAM_PIECE, end }), sealPieces(keyFor(device), streamLabel(id), a.size, from, to)));
+  });
+
+  // The picture of one of this laptop's own streamed files, made here and sealed for the paired device asking: a grid of
+  // thousands reads a few KB for each tile instead of each whole file.
+  app.get<{ Params: { id: string; size: string } }>(routes.peerThumb(":id", ":size"), async (request, reply) => {
+    const device = fromPaired(request, reply);
+    const { id } = request.params;
+    const message = contacts.message(id);
+    const a = message?.attachment;
+    if (!message || message.senderId !== "self" || message.deleted || !a?.streamed || a.status !== "ready") throw new HttpError(404, "No such file");
+    if (a.stopped) throw new HttpError(410, "No longer shared");
+    const inGroup = !!groupOf(message.chatId)?.members.includes(device.id);
+    if (message.chatId !== pairChatId(device.id) && !inGroup) throw new HttpError(404, "No such file");
+    const size = Number(request.params.size);
+    if (!/^\d+$/.test(request.params.size) || size < 32 || size > 1024) throw new HttpError(404, "No thumbnail");
+    const jpeg = ctx.thumbnail && (await ctx.thumbnail(id, await readPath(message), size));
+    if (!jpeg) throw new HttpError(404, "No thumbnail");
+    return reply.header("content-type", "text/plain").send(seal(keyFor(device), jpeg, thumbLabel(id)));
   });
 
   /** The quote for a message replying to `replyToId`, which must be in the same chat. */

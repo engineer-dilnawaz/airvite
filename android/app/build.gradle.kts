@@ -88,6 +88,7 @@ dependencies {
     implementation("io.coil-kt.coil3:coil-compose:3.7.0")
     implementation("io.coil-kt.coil3:coil-gif:3.7.0")
     implementation("io.coil-kt.coil3:coil-network-okhttp:3.7.0")
+    implementation("io.coil-kt.coil3:coil-svg:3.7.0")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.13.0")
     // The small server other LANDrops talk to, and the client this one talks to them with: OkHttp, whose sockets can
     // be put on the Wi-Fi when the phone's way out is mobile data (see LocalRoute).

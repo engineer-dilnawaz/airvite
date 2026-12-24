@@ -113,7 +113,9 @@ data class MediaItem(val key: String, val seed: Int, val ratio: Float, val video
      * Streamed to you and stopped by its sender: blurred where it is, as in the chat, and never opened full screen,
      * since they took it back.
      */
-    val stopped: Boolean = false)
+    val stopped: Boolean = false,
+    /** Streamed to this phone: its small picture, made by its sender's computer, for its grid tile. */
+    val small: String? = null)
 
 /** Its picture until it's here: the sharp preview made here once loaded, its sender's small one until then. */
 @Composable
@@ -1114,9 +1116,12 @@ internal fun AlbumTile(item: MediaItem, picked: Set<String>?, modifier: Modifier
     val press by animateFloatAsState(if (on) 0.9f else 1f, spring(0.6f, 500f), label = "pick")
     Box(modifier.graphicsLayer { scaleX = press; scaleY = press }.then(if (framed) Modifier.pickedFrame(16.dp) else Modifier.clip(Squircle(10.dp))).combinedClickable(onLongClick = onLong, onClick = onTap)) {
         // Streamed to this phone: its sender's preview, kept here.
-        val preview = if ((item.thumb != null || item.sharp != null) && item.uri?.startsWith("http") != false) rememberPoster(item) else null
+        // Its small picture from its sender's computer, where there is one: a few KB, kept here so it shows at once next time.
+        val small = item.small?.takeIf { item.sharp == null }
+        val preview = if (small == null && (item.thumb != null || item.sharp != null) && item.uri?.startsWith("http") != false) rememberPoster(item) else null
         val shown = SlowPictures.shown(item.message)
         if (!shown) Box(Modifier.matchParentSize().background(colors.field)) { PictureLoading() }
+        else if (small != null) Picture(item.seed, 1f, shape = RectangleShape, tallest = 1f, uri = small, kept = item.thumb, fallback = item.uri, keep = "thumb:${item.message}")
         else if (preview != null) androidx.compose.foundation.Image(preview, null, Modifier.matchParentSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
         else Picture(item.seed, 1f, shape = RectangleShape, tallest = 1f, uri = item.uri, kept = item.thumb)
         // A GIF or sticker plays over its still once it's read.
@@ -1147,7 +1152,7 @@ internal fun mediaOf(messages: List<io.github.engineerdilnawaz.landrop.core.Mess
         is Attach.File -> if ((a.streamed || a.held) && (a.thumb != null || a.stream != null) && (a.video || isPhotoName(a.name))) listOf(
             MediaItem(
                 m.id, m.id.hashCode(), m.attachment?.ratio ?: if (a.video) 16f / 10f else 4f / 3f, if (a.video) m.attachment?.seconds ?: 0 else null,
-                a.name.endsWith(".gif", true) || a.name.endsWith(".webp", true), from, m.createdAt, a.name, a.stream, a.thumb, sharp = a.preview, size = m.attachment?.size ?: 0,
+                a.name.endsWith(".gif", true) || a.name.endsWith(".webp", true), from, m.createdAt, a.name, a.stream, a.thumb, sharp = a.preview, size = m.attachment?.size ?: 0, small = a.small,
             ),
         ) else emptyList()
         else -> emptyList()
@@ -1202,7 +1207,7 @@ internal fun albumItems(m: io.github.engineerdilnawaz.landrop.core.Message, a: A
     a.tiles.filter { it.picture }.mapIndexed { i, t ->
         val video = t.seconds != null
         val stopped = t.streamed && t.stopped && m.senderId != "self"
-        MediaItem("${m.id}/$i", t.seed, if (i % 2 == 0) 4f / 3f else 3f / 4f, t.seconds, t.moving != null && !stopped, from, m.createdAt, mediaName(m.createdAt, i, if (video) "mp4" else t.moving ?: "jpg"), t.uri ?: t.stream, t.thumb, t.streamed, t.message ?: m.id, t.preview, stopped = stopped)
+        MediaItem("${m.id}/$i", t.seed, if (i % 2 == 0) 4f / 3f else 3f / 4f, t.seconds, t.moving != null && !stopped, from, m.createdAt, mediaName(m.createdAt, i, if (video) "mp4" else t.moving ?: "jpg"), t.uri ?: t.stream, t.thumb, t.streamed, t.message ?: m.id, t.preview, stopped = stopped, small = t.small)
     }
 
 /** A camera-style file name for a sample photo or video: IMG_20261206_142530.jpg. */

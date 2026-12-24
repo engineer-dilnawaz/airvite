@@ -359,7 +359,7 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
     // Your own streamed files they saved a copy of: no longer streaming from here.
     val kept = query(node, emptyMap(), chatId) { node.store.kept() }
     fun attachFor(m: Message) =
-        attachOf(m, node.store::file, progress[m.id], here, holders::get, { id -> if (m.senderId in present) node.streamUrl(id) else null }, kept = m.id in kept, previewAt = node.previews::at)
+        attachOf(m, node.store::file, progress[m.id], here, holders::get, { id -> if (m.senderId in present) node.streamUrl(id) else null }, kept = m.id in kept, previewAt = node.previews::at, smallAt = node::thumbUrl)
     /** A big album's whole, read when it's opened: the page holds only what its bubble draws. */
     suspend fun wholeAlbum(a: Attach.Album): Attach.Album {
         val id = a.albumId?.takeIf { a.partial } ?: return a

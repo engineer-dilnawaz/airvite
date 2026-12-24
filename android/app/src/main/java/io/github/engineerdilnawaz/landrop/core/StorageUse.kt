@@ -65,8 +65,12 @@ fun Store.storedOlderThan(days: Int): List<String> {
 suspend fun clearCache(context: Context, previews: Previews) = withContext(Dispatchers.IO) {
     StreamCache.clear()
     previews.clear()
+    // Streamed files' small pictures, through Coil itself so it knows, and what it holds in memory.
+    val pictures = coil3.SingletonImageLoader.get(context)
+    pictures.diskCache?.clear()
+    pictures.memoryCache?.clear()
     val open = StreamCache.peek() != null
-    context.cacheDir.listFiles().orEmpty().filter { !(open && it.name == "streamed") }.forEach { it.deleteRecursively() }
+    context.cacheDir.listFiles().orEmpty().filter { !(open && it.name == "streamed") && it.name != io.github.engineerdilnawaz.landrop.THUMBS_DIR }.forEach { it.deleteRecursively() }
 }
 
 private fun sizeOf(dir: java.io.File): Long = dir.walkTopDown().filter { it.isFile }.sumOf { it.length() }

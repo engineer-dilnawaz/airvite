@@ -139,6 +139,7 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 19
     /** Where the chats' files are kept, one per message, named by its id: Documents/LANDrop/Files (see [Backup]). */
     val filesDir = Backup.filesDir(context)
     val cacheDir: java.io.File = context.cacheDir
+    private val appContext = context.applicationContext
 
     // Reads don't wait behind writes, nor writes behind reads: files pouring in and the screens showing them go together.
     init { setWriteAheadLoggingEnabled(true) }
@@ -993,6 +994,7 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 19
         java.io.File(filesDir, "$id.part").delete()
         previewFile(cacheDir, id).delete()
         StreamCache.forget(id)
+        runCatching { coil3.SingletonImageLoader.get(appContext).diskCache?.remove("thumb:$id") }
     }
 
     /** The files kept on this phone, biggest first: in one chat, or in all of them. */

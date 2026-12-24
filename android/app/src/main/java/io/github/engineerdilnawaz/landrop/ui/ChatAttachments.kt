@@ -111,7 +111,9 @@ sealed interface Attach {
                     /** A sharp preview made here (see Previews), shown over the small one once it's loaded. */
                     val preview: String? = null,
                     /** Streamed to this phone, and its sender stopped sharing it: nothing of it to show or play. */
-                    val unshared: Boolean = false) : Attach
+                    val unshared: Boolean = false,
+                    /** Streamed to this phone: its small picture, made by its sender's computer, for a grid's tile. */
+                    val small: String? = null) : Attach
     data class Folder(val name: String, val files: Int, val size: Long, val uri: String? = null) : Attach
     /**
      * Photos, videos and files sent together, as tiles; `sending` is the whole batch's progress while it goes. `fetch`
@@ -147,7 +149,9 @@ data class Tile(val seed: Int, val seconds: Int? = null, val file: String? = nul
                 /** The message it came in, for a photo or video. */
                 val message: String? = null,
                 /** "gif" or "webp" (a sticker) for one that moves: it plays full screen. */
-                val moving: String? = null) {
+                val moving: String? = null,
+                /** Streamed to this phone: its small picture, made by its sender's computer, for a grid's tile. */
+                val small: String? = null) {
     val picture get() = file == null
 }
 
@@ -244,6 +248,10 @@ internal fun Picture(
     gif: Boolean = false,
     /** Its small preview kept with the message: shown in its place once its file can't be read, as full screen does. */
     kept: String? = null,
+    /** Read instead when `uri` can't be (a small picture its sender couldn't make). */
+    fallback: String? = null,
+    /** Kept on this phone under this name (see rememberStill), so it shows at once next time. */
+    keep: String? = null,
     overlay: @Composable androidx.compose.foundation.layout.BoxScope.() -> Unit = {},
 ) {
     val (top, bottom) = pictureColours[abs(seed) % pictureColours.size]
@@ -268,7 +276,7 @@ internal fun Picture(
         if (uri != null) {
             // A GIF plays, in a loop, right in the bubble; anything else shows its picture.
             val moving = if (gif) rememberAnimated(uri) else null
-            val still = if (moving == null) rememberStill(uri) else null
+            val still = if (moving == null) rememberStill(uri, keep = keep, fallback = fallback) else null
             when {
                 moving != null -> Animated(moving, Modifier.fillMaxSize())
                 still?.bitmap != null -> androidx.compose.foundation.Image(still.bitmap, null, Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
@@ -276,6 +284,10 @@ internal fun Picture(
                 still?.missing == true -> rememberPreview(kept)?.let {
                     androidx.compose.foundation.Image(it, null, Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
                 } ?: PictureMissing()
+                // Here, but in a form this phone can't draw: its picture icon, never "Not found".
+                still?.unreadable == true -> rememberPreview(kept)?.let {
+                    androidx.compose.foundation.Image(it, null, Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+                } ?: Icon(Ico.Gallery, null, Modifier.align(Alignment.Center).size(24.dp), tint = colors.muted)
                 else -> PictureLoading()
             }
         }
@@ -976,15 +988,24 @@ internal fun rememberAnimated(uri: String): androidx.compose.ui.graphics.painter
 internal fun Animated(p: androidx.compose.ui.graphics.painter.Painter, modifier: Modifier) =
     androidx.compose.foundation.Image(p, null, modifier, contentScale = androidx.compose.ui.layout.ContentScale.Crop)
 
-/** A picture as read for the screen: none while it loads; `missing` once it can't be (its file gone, its sender away). */
-internal class Still(val bitmap: ImageBitmap?, val missing: Boolean = false)
+/**
+ * A picture as read for the screen: none while it loads; `missing` once its file is gone (deleted, or no longer shared);
+ * `unreadable` when it's there but can't be drawn here, or couldn't be read just now.
+ */
+internal class Still(val bitmap: ImageBitmap?, val missing: Boolean = false, val unreadable: Boolean = false)
 
 /**
  * A photo or video's picture, read by Coil at a screen-friendly size, never larger than it is. One read already, while
  * the app is open (a grid opened again, a bubble scrolled back to), shows at once from Coil's memory.
  */
 @Composable
-internal fun rememberStill(uri: String, px: Int = 1080): Still {
+internal fun rememberStill(
+    uri: String, px: Int = 1080,
+    /** Kept on this phone under this name (a streamed file's small picture), not only in memory: shown at once next time. */
+    keep: String? = null,
+    /** Read instead when `uri` can't be. */
+    fallback: String? = null,
+): Still {
     val context = androidx.compose.ui.platform.LocalContext.current
     val loader = coil3.SingletonImageLoader.get(context)
     val key = "$px $uri"
@@ -994,13 +1015,20 @@ internal fun rememberStill(uri: String, px: Int = 1080): Still {
         value = Still(cached())
         if (value.bitmap != null) return@produceState
         // Scrolled away while it waits its turn or reads, it's let go.
-        val request = coil3.request.ImageRequest.Builder(context).data(uri).size(px).precision(coil3.size.Precision.INEXACT).memoryCacheKey(key).build()
-        value = when (val r = loader.execute(request)) {
+        fun request(data: String, kept: String?) = coil3.request.ImageRequest.Builder(context).data(data).size(px).precision(coil3.size.Precision.INEXACT).memoryCacheKey(key)
+            .apply { if (kept != null) diskCacheKey(kept).diskCachePolicy(coil3.request.CachePolicy.ENABLED) }.build()
+        var r = loader.execute(request(uri, keep))
+        if (r is coil3.request.ErrorResult && fallback != null) r = loader.execute(request(fallback, null))
+        value = when (r) {
             is coil3.request.SuccessResult -> Still(r.image.toBitmap().asImageBitmap())
-            is coil3.request.ErrorResult -> Still(null, missing = true)
+            is coil3.request.ErrorResult -> if (gone(r.throwable)) Still(null, missing = true) else Still(null, unreadable = true)
         }
     }.value
 }
+
+/** Whether a picture couldn't be read because its file is gone: not on this phone, or its sender's says so. */
+private fun gone(e: Throwable): Boolean =
+    e is java.io.FileNotFoundException || (e is coil3.network.HttpException && e.response.code in setOf(404, 410))
 
 /** A photo or video's picture; null while it loads or if it can't be read. */
 @Composable

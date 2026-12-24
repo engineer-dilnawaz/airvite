@@ -647,6 +647,7 @@ export async function buildApp({
     paired &&
     registerPaired(app, {
       contacts: paired.contacts,
+      thumbnail: (id, path, px) => cachedThumbnail(id, path, px),
       networkId: networkId ?? "unknown",
       now: clock,
       tellWindow: (make) => {
@@ -2198,27 +2199,32 @@ export async function buildApp({
   /** Thumbnails made here, by message and size, in memory only: gone when the app quits, oldest let go past the cap. */
   const thumbs = new Map<string, Buffer>();
   let thumbBytes = 0;
+  async function cachedThumbnail(id: string, path: string, size: number): Promise<Buffer | undefined> {
+    const key = `${id} ${size}`;
+    const kept = thumbs.get(key);
+    if (kept) {
+      // Used again: it moves to the newest end.
+      thumbs.delete(key);
+      thumbs.set(key, kept);
+      return kept;
+    }
+    const jpeg = thumbnail ? await thumbnail(path, size).catch(() => undefined) : undefined;
+    if (!jpeg) return undefined;
+    thumbs.set(key, jpeg);
+    thumbBytes += jpeg.length;
+    for (const [k, b] of thumbs) {
+      if (thumbBytes <= THUMB_CACHE_BYTES) break;
+      thumbs.delete(k);
+      thumbBytes -= b.length;
+    }
+    return jpeg;
+  }
   const sendThumbnail = async (request: FastifyRequest, reply: FastifyReply, id: string, size: number) => {
     const attachment = readableAttachment(request, id);
     if (!thumbnail || !Number.isInteger(size) || size < 32 || size > THUMB_MAX_PX) throw new HttpError(404, "No thumbnail");
-    const key = `${id} ${size}`;
-    let jpeg = thumbs.get(key);
-    if (jpeg) {
-      // Used again: it moves to the newest end.
-      thumbs.delete(key);
-      thumbs.set(key, jpeg);
-    } else {
-      const path = pairedChat?.owns(id) || pairedChat?.ownsTrashed(id) ? await pairedChat.localPath(id) : attachment.status === "ready" ? store.storedPath(id) : undefined;
-      jpeg = path ? await thumbnail(path, size).catch(() => undefined) : undefined;
-      if (!jpeg) throw new HttpError(404, "No thumbnail");
-      thumbs.set(key, jpeg);
-      thumbBytes += jpeg.length;
-      for (const [k, b] of thumbs) {
-        if (thumbBytes <= THUMB_CACHE_BYTES) break;
-        thumbs.delete(k);
-        thumbBytes -= b.length;
-      }
-    }
+    const path = pairedChat?.owns(id) || pairedChat?.ownsTrashed(id) ? await pairedChat.localPath(id) : attachment.status === "ready" ? store.storedPath(id) : undefined;
+    const jpeg = path && (await cachedThumbnail(id, path, size));
+    if (!jpeg) throw new HttpError(404, "No thumbnail");
     return reply
       .header("content-type", "image/jpeg")
       .header("x-content-type-options", "nosniff")

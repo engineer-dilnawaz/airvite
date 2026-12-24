@@ -280,6 +280,7 @@ class Node(private val context: Context, private val notify: Notifier) {
 
     /** Where a player reads a file streamed to this phone. */
     fun streamUrl(messageId: String): String? = streams.url(messageId)
+    fun thumbUrl(messageId: String): String? = streams.thumbUrl(messageId, GRID_THUMB_PX)
 
     /**
      * Not while the Restore screen waits for its answer: this fresh start would show up on the Wi-Fi as a new phone and
@@ -517,3 +518,6 @@ interface Notifier {
     /** Streams in a chat stopped or shared again by their sender, `title` who: one notice for those not looked at yet. */
     fun streamNews(chatId: String, title: String)
 }
+
+/** A grid tile's picture from its sender's computer, on its longer side: sharp at a third of a phone's width. */
+const val GRID_THUMB_PX = 480

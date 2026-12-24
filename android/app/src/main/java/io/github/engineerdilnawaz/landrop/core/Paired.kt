@@ -815,6 +815,27 @@ class Paired(
     }
 
     /**
+     * A streamed photo's, video's or document's picture, at most `px` on its longer side, made by its sender's computer
+     * and sealed for this phone: a few KB instead of the whole file. Null where its sender can't make one (an older app,
+     * a phone): the file itself is read then. Throws PeerError when its sender isn't here or no longer shares it.
+     */
+    suspend fun thumbnail(messageId: String, px: Int): ByteArray? {
+        val (url, path, headers, key) = kotlinx.coroutines.withContext(loop) {
+            val message = store.message(messageId)
+            message?.attachment?.takeIf { it.live && message.senderId != "self" } ?: throw PeerError(404, "No such file")
+            val device = store.byId(message.senderId)?.takeIf { !it.unpaired } ?: throw PeerError(410, "No longer shared")
+            val url = device.url ?: throw PeerError(503, "Not here")
+            val path = Routes.peerThumb(messageId, "$px")
+            Streaming(url, path, signed(device, "GET", path, ""), keyFor(device), 0)
+        }
+        return try {
+            Net.getStream(url, path, headers) { PairCrypto.open(key, it.readBytes().decodeToString(), thumbLabel(messageId)) }
+        } catch (e: PeerError) {
+            if (e.status == 404) null else throw e
+        }
+    }
+
+    /**
      * Stop sharing one of this phone's own streamed files: it's refused from now on (servedStream), and everyone it was
      * streamed to hears so at once. A copy someone already saved stays theirs.
      */
@@ -1623,3 +1644,4 @@ const val MAX_PREVIEWED_PHOTO_BYTES = 40L * 1024 * 1024
 
 /** What a streamed file's pieces are sealed under: its own, so none can pass for another file's. */
 fun streamLabel(id: String) = "landrop-stream:$id"
+fun thumbLabel(id: String) = "landrop-thumb:$id"

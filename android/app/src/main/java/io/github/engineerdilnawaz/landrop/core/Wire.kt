@@ -44,6 +44,7 @@ object Routes {
     fun peerFile(id: String) = "$API/peer/files/$id"
     /** Pieces [from, to] of a streamed file, sealed for the paired device asking. */
     fun peerStream(id: String, from: String, to: String) = "$API/peer/streams/$id/$from/$to"
+    fun peerThumb(id: String, size: String) = "$API/peer/thumbs/$id/$size"
     /** A picture a paired device shared through the clipboard, sealed for the device asking: the laptops' routes.peerClip. */
     fun peerClip(id: String) = "$API/peer/clips/$id"
     /** A Lounge file's bytes, from the LANDrop holding it, to any that asks while it's offered. Ranges resume. */
