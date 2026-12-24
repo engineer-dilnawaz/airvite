@@ -2200,6 +2200,9 @@ export async function buildApp({
   const thumbs = new Map<string, Buffer>();
   let thumbBytes = 0;
   async function cachedThumbnail(id: string, path: string, size: number, name: string): Promise<Buffer | undefined> {
+    return keptThumbnail(id, size, () => (thumbnail ? thumbnail(path, size, name).catch(() => undefined) : Promise.resolve(undefined)));
+  }
+  async function keptThumbnail(id: string, size: number, make: () => Promise<Buffer | undefined>): Promise<Buffer | undefined> {
     const key = `${id} ${size}`;
     const kept = thumbs.get(key);
     if (kept) {
@@ -2208,7 +2211,7 @@ export async function buildApp({
       thumbs.set(key, kept);
       return kept;
     }
-    const jpeg = thumbnail ? await thumbnail(path, size, name).catch(() => undefined) : undefined;
+    const jpeg = await make();
     if (!jpeg) return undefined;
     thumbs.set(key, jpeg);
     thumbBytes += jpeg.length;
@@ -2221,9 +2224,11 @@ export async function buildApp({
   }
   const sendThumbnail = async (request: FastifyRequest, reply: FastifyReply, id: string, size: number) => {
     const attachment = readableAttachment(request, id);
-    if (!thumbnail || !Number.isInteger(size) || size < 32 || size > THUMB_MAX_PX) throw new HttpError(404, "No thumbnail");
-    const path = pairedChat?.owns(id) || pairedChat?.ownsTrashed(id) ? await pairedChat.localPath(id) : attachment.status === "ready" ? store.storedPath(id) : undefined;
-    const jpeg = path && (await cachedThumbnail(id, path, size, attachment.name));
+    if (!Number.isInteger(size) || size < 32 || size > THUMB_MAX_PX) throw new HttpError(404, "No thumbnail");
+    // Streamed here from a paired device: its sender makes the picture, as it has the file.
+    const fromSender = attachment.streamed && attachment.status === "live" && pairedChat?.owns(id);
+    const path = fromSender ? undefined : pairedChat?.owns(id) || pairedChat?.ownsTrashed(id) ? await pairedChat.localPath(id) : attachment.status === "ready" ? store.storedPath(id) : undefined;
+    const jpeg = fromSender && pairedChat ? await keptThumbnail(id, size, () => pairedChat.senderThumbnail(id, size)) : path ? await cachedThumbnail(id, path, size, attachment.name) : undefined;
     if (!jpeg) throw new HttpError(404, "No thumbnail");
     return reply
       .header("content-type", "image/jpeg")

@@ -180,21 +180,26 @@ suspend fun smallPreview(file: java.io.File, mime: String): String? = kotlinx.co
  * picture or the video's frame decoded here; smaller if that doesn't fit.
  */
 suspend fun streamPreview(context: android.content.Context, uri: String, mime: String): String? = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-    val source = android.net.Uri.parse(uri)
-    // A video's still as every device makes it; a photo, Android's own thumbnail when it has one.
-    val bitmap = (if (mime.startsWith("video/")) null else runCatching { context.contentResolver.loadThumbnail(source, android.util.Size(480, 480), null) }.getOrNull())
+    val bitmap = pickedPicture(context, android.net.Uri.parse(uri), mime, 480) ?: return@withContext null
+    previewOf(bitmap).also { bitmap.recycle() }
+}
+
+/**
+ * A picked photo's or video's picture, `side` pixels on its longer side at most: a video's still as every device makes
+ * it; a photo, Android's own thumbnail when it has one, else the photo decoded at that size. Null when it can't be made.
+ * Call off the main thread.
+ */
+fun pickedPicture(context: android.content.Context, source: android.net.Uri, mime: String, side: Int): android.graphics.Bitmap? =
+    (if (mime.startsWith("video/")) null else runCatching { context.contentResolver.loadThumbnail(source, android.util.Size(side, side), null) }.getOrNull())
         ?: runCatching {
             if (mime.startsWith("video/")) android.media.MediaMetadataRetriever().run {
-                try { setDataSource(context, source); still(480, 480) } finally { release() }
+                try { setDataSource(context, source); still(side, side) } finally { release() }
             } else android.graphics.ImageDecoder.decodeBitmap(android.graphics.ImageDecoder.createSource(context.contentResolver, source)) { d, info, _ ->
-                val scale = minOf(1f, 480f / maxOf(info.size.width, info.size.height))
+                val scale = minOf(1f, side.toFloat() / maxOf(info.size.width, info.size.height))
                 d.setTargetSize((info.size.width * scale).toInt().coerceAtLeast(1), (info.size.height * scale).toInt().coerceAtLeast(1))
                 d.allocator = android.graphics.ImageDecoder.ALLOCATOR_SOFTWARE
             }
         }.getOrNull()
-        ?: return@withContext null
-    previewOf(bitmap).also { bitmap.recycle() }
-}
 
 /**
  * A photo's or video's picture read over HTTP from where it's kept, `side` pixels wide at most (and twice that tall): a

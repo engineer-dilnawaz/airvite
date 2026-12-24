@@ -1431,6 +1431,32 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
       return message ? readPath(message).catch(() => undefined) : undefined;
     },
 
+    /**
+     * The picture of a file streamed to this laptop, at most `px` on its longer side, made by its sender and sealed for
+     * this laptop: a few KB instead of the whole file. None where its sender can't make one (an older app) or isn't here.
+     */
+    async senderThumbnail(messageId: string, px: number): Promise<Buffer | undefined> {
+      const message = contacts.message(messageId);
+      const a = message?.attachment;
+      if (!message || message.senderId === "self" || !a?.streamed || a.status !== "live" || a.stopped) return undefined;
+      const device = contacts.byId(message.senderId);
+      const url = device && !device.unpaired && ctx.isHere(device.id) ? ctx.urlOf(device.id) : undefined;
+      if (!device || !url) return undefined;
+      const path = routes.peerThumb(messageId, String(px));
+      const res = await fetch(url + path, { headers: signFor(device, "GET", path, ""), signal: AbortSignal.timeout(STREAM_ANSWER_MS) }).catch(() => undefined);
+      // Its sender no longer shares it, whether or not their notice came: it's stopped here too.
+      if (res?.status === 410) {
+        const now = contacts.message(messageId);
+        if (now) revoke(now, true);
+      }
+      if (!res?.ok) return undefined;
+      try {
+        return open(keyFor(device), await res.text(), thumbLabel(messageId));
+      } catch {
+        return undefined;
+      }
+    },
+
     /** Whether a message is in a paired chat, so its routes go here. */
     owns(messageId: string): boolean {
       return !!contacts.message(messageId);

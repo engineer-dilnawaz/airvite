@@ -209,6 +209,19 @@ class PeerServer(
                 }
             })
         }
+        // The picture of one of this phone's streamed photos or videos, sealed for the paired device asking.
+        get(Routes.peerThumb("{id}", "{size}")) {
+            val headers = call.request.headers
+            val request = SignedRequest(call.request.httpMethod.value, call.request.path(), "", { headers[it] }, call.address)
+            val sealed = try {
+                val px = call.parameters["size"]?.toIntOrNull() ?: throw PeerError(404, "No thumbnail")
+                val ask = withContext(loop) { paired.askedThumb(request, call.parameters["id"].orEmpty(), px) }
+                paired.sealedThumb(ask)
+            } catch (e: Exception) {
+                return@get call.answer<Unit>(null) { throw e }
+            }
+            call.respondText(sealed, ContentType.Text.Plain)
+        }
         // The bytes of a file of the chat with the paired device asking, sealed for it, once it's all here.
         get(Routes.peerFile("{id}")) {
             val headers = call.request.headers

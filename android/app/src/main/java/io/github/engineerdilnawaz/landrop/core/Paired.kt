@@ -775,6 +775,41 @@ class Paired(
         }
     }
 
+    /** One of this phone's own streamed photos or videos whose picture a paired device asked for, checked: [sealedThumb] makes it. */
+    class ThumbAsk(internal val source: android.net.Uri, internal val mimeType: String, internal val key: ByteArray, internal val id: String, internal val px: Int)
+
+    /** Checks a paired device's ask for the picture of one of this phone's streamed files, as [servedStream] does its pieces. */
+    fun askedThumb(r: SignedRequest, id: String, px: Int): ThumbAsk {
+        val device = fromPaired(r)
+        val message = store.message(id)
+        val a = message?.attachment
+        if (message == null || message.senderId != "self" || a == null || !a.live || a.source == null || message.deleted) throw PeerError(404, "No such file")
+        if (a.stopped) throw PeerError(410, "No longer shared")
+        val member = isGroupId(message.chatId) && store.group(message.chatId)?.has(device.id) == true
+        if (message.chatId != pairChatId(device.id) && !member) throw PeerError(404, "No such file")
+        if (!isMedia(a.mimeType) || px !in 32..1024) throw PeerError(404, "No thumbnail")
+        return ThumbAsk(android.net.Uri.parse(a.source), a.mimeType, keyFor(device), id, px)
+    }
+
+    // A few at a time: a grid of thousands asks for many at once, and each decodes a picture.
+    private val thumbTurns = kotlinx.coroutines.sync.Semaphore(3)
+
+    /**
+     * The picture of one of this phone's streamed files, made from where it was picked as a JPEG, sealed for the device
+     * that asked as the laptops seal theirs: a grid of thousands reads a few KB for each tile instead of each whole file.
+     */
+    suspend fun sealedThumb(ask: ThumbAsk): String = thumbTurns.withPermit {
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            val bitmap = pickedPicture(context, ask.source, ask.mimeType, ask.px)
+                // Not readable where it was picked any more: refused as its pieces are.
+                ?: throw if (runCatching { context.contentResolver.openInputStream(ask.source)?.use { true } }.getOrNull() == true) PeerError(404, "No thumbnail") else PeerError(410, "No longer shared")
+            val jpeg = try {
+                java.io.ByteArrayOutputStream().also { bitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG, 80, it) }.toByteArray()
+            } finally { bitmap.recycle() }
+            PairCrypto.seal(ask.key, jpeg, thumbLabel(ask.id))
+        }
+    }
+
     /** A picked file read from `at` on: straight there where it can be (a file), else past all before it (a pipe). */
     private fun openAt(uri: android.net.Uri, at: Long): java.io.InputStream? {
         runCatching { context.contentResolver.openFileDescriptor(uri, "r") }.getOrNull()?.let { fd ->
@@ -817,9 +852,9 @@ class Paired(
     }
 
     /**
-     * A streamed photo's, video's or document's picture, at most `px` on its longer side, made by its sender's computer
-     * and sealed for this phone: a few KB instead of the whole file. Null where its sender can't make one (an older app,
-     * a phone): the file itself is read then. Throws PeerError when its sender isn't here or no longer shares it.
+     * A streamed photo's, video's or document's picture, at most `px` on its longer side, made by its sender and sealed
+     * for this phone: a few KB instead of the whole file. Null where its sender can't make one (an older app): the file
+     * itself is read then. Throws PeerError when its sender isn't here or no longer shares it.
      */
     suspend fun thumbnail(messageId: String, px: Int): ByteArray? {
         val (url, path, headers, key) = kotlinx.coroutines.withContext(loop) {

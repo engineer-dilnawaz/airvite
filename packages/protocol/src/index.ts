@@ -1610,7 +1610,7 @@ export const routes = {
   peerStream: (id: string, from: string, to: string) => `${API_PREFIX}/peer/streams/${id}/${from}/${to}`,
   /**
    * GET, signed: a streamed photo's, video's or document's picture, at most `size` px on its longer side, made by its
-   * sender's computer, as a JPEG sealed for the paired device asking with the label "landrop-thumb:<message id>". 404
+   * sender (a computer, or a phone for its photos and videos), as a JPEG sealed for the paired device asking with the label "landrop-thumb:<message id>". 404
    * where its sender can't make one (the asker then reads the file itself); 410 once its sender stopped sharing it.
    */
   peerThumb: (id: string, size: string) => `${API_PREFIX}/peer/thumbs/${id}/${size}`,
