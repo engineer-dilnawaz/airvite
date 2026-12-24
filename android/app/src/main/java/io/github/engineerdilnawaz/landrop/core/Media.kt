@@ -279,6 +279,19 @@ class VideoStillDecoder(private val source: coil3.decode.ImageSource, private va
 
     class Factory : coil3.decode.Decoder.Factory {
         override fun create(result: coil3.fetch.SourceFetchResult, options: coil3.request.Options, imageLoader: coil3.ImageLoader) =
-            if (result.mimeType?.startsWith("video/") == true) VideoStillDecoder(result.source, options) else null
+            if (result.mimeType?.startsWith("video/") == true || (result.mimeType == null && looksLikeVideo(result.source))) VideoStillDecoder(result.source, options) else null
+
+        /**
+         * A file with no type to go by (one kept here under its message's id): a video by how it starts, an MP4 or
+         * QuickTime box ("ftyp", but not a HEIC or AVIF photo's, which start the same) or a WebM or Matroska header.
+         */
+        private fun looksLikeVideo(source: coil3.decode.ImageSource): Boolean = runCatching {
+            val head = source.source().peek().readByteArray(12)
+            val box = String(head, 4, 4, Charsets.ISO_8859_1)
+            val brand = String(head, 8, 4, Charsets.ISO_8859_1)
+            (box == "ftyp" && brand !in PHOTO_BRANDS) || (head[0] == 0x1A.toByte() && head[1] == 0x45.toByte() && head[2] == 0xDF.toByte() && head[3] == 0xA3.toByte())
+        }.getOrDefault(false)
+
+        private val PHOTO_BRANDS = setOf("heic", "heix", "hevc", "heim", "heis", "mif1", "msf1", "avif", "avis")
     }
 }
