@@ -233,8 +233,9 @@ export function MediaViewer({
 
   const a = current;
   const { download, save } = current;
+  // Over the full-screen pages it opens from (a chat's info, an album), whichever of them was put on the page last.
   return createPortal(
-    <div ref={root} role="dialog" aria-modal="true" aria-label={a.name} className={`fixed inset-0 z-50 flex flex-col text-[#e9edef] ${fullScreen ? "bg-black" : "bg-[#0b141a]"}`}>
+    <div ref={root} role="dialog" aria-modal="true" aria-label={a.name} className={`fixed inset-0 z-[55] flex flex-col text-[#e9edef] ${fullScreen ? "bg-black" : "bg-[#0b141a]"}`}>
       {/* On top of the viewer's own Escape: in full screen, Escape only leaves full screen. */}
       {fullScreen && <OnEscape run={leaveFullScreen} />}
       <div className={`flex items-center gap-2 px-2 pb-2 pt-[max(0.5rem,env(safe-area-inset-top))] md:px-4 ${fullScreen ? "hidden" : ""}`}>

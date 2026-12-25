@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useVirtualizer } from "@tanstack/react-virtual";
 import { createPortal } from "react-dom";
 import { isAvailable, previewKind, type Message } from "@landrop/protocol";
 import { ChatAvatar } from "./chat-list";
@@ -31,6 +32,70 @@ export function sharedIn(messages: Message[]) {
   const media = shared.filter((m) => isAvailable(m.attachment!) && !m.attachment!.folder && /^(image|video)$/.test(previewKind(m.attachment!) ?? ""));
   const inMedia = new Set(media);
   return { media, files: shared.filter((m) => !inMedia.has(m)) };
+}
+
+/** The media tab's gap between tiles, as the phones' grid. */
+const MEDIA_GAP = 3;
+
+/**
+ * Three squares to a row (four on a wide screen), as the phones'. Every row's height is known without drawing it, so only
+ * the rows on screen are drawn: a chat of tens of thousands put them all on the page, and the pictures near its end
+ * waited seconds behind the rest.
+ */
+function MediaGrid({ items, scroller, tile }: { items: Message[]; scroller: RefObject<HTMLDivElement | null>; tile: (m: Message) => ReactNode }) {
+  const box = useRef<HTMLDivElement>(null);
+  const [width, setWidth] = useState(0);
+  // Where the grid starts in the scrolling page: under the face, the name and the tabs, whose height can change.
+  const [top, setTop] = useState(0);
+  const [wide, setWide] = useState(() => matchMedia("(min-width: 640px)").matches);
+  useEffect(() => {
+    const query = matchMedia("(min-width: 640px)");
+    const change = () => setWide(query.matches);
+    query.addEventListener("change", change);
+    return () => query.removeEventListener("change", change);
+  }, []);
+  // After the page's own ref is set, which a layout effect here would run before.
+  useEffect(() => {
+    const el = box.current;
+    const page = scroller.current;
+    if (!el || !page) return;
+    const sized = new ResizeObserver(() => {
+      setWidth(el.clientWidth);
+      setTop(el.getBoundingClientRect().top - page.getBoundingClientRect().top + page.scrollTop);
+    });
+    sized.observe(el);
+    for (let above = el.parentElement?.previousElementSibling; above; above = above.previousElementSibling) sized.observe(above);
+    return () => sized.disconnect();
+  }, [scroller]);
+  const cols = wide ? 4 : 3;
+  const side = width > 0 ? (width - MEDIA_GAP * (cols - 1)) / cols : 0;
+  // React Compiler isn't on in this app; were it, it would leave this component as it is rather than memoize it wrongly.
+  // eslint-disable-next-line react-hooks/incompatible-library
+  const grid = useVirtualizer({
+    count: Math.ceil(items.length / cols),
+    getScrollElement: () => scroller.current,
+    estimateSize: () => side + MEDIA_GAP,
+    overscan: 4,
+    scrollMargin: top,
+  });
+  // A new width changes every row's height.
+  useEffect(() => grid.measure(), [grid, side]);
+  return (
+    <div className="px-3">
+      <div ref={box} className="relative" style={{ height: grid.getTotalSize() }}>
+        {width > 0 &&
+          grid.getVirtualItems().map((row) => (
+            <ul
+              key={row.key}
+              className="absolute inset-x-0 top-0 grid gap-[3px]"
+              style={{ transform: `translateY(${row.start - top}px)`, gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))` }}
+            >
+              {items.slice(row.index * cols, (row.index + 1) * cols).map(tile)}
+            </ul>
+          ))}
+      </div>
+    </div>
+  );
 }
 
 export const counted = (n: number, one: string) => `${n.toLocaleString()} ${one}${n === 1 ? "" : "s"}`;
@@ -137,6 +202,7 @@ export function ChatFiles({
   const status = chat.subtitle.charAt(0).toUpperCase() + chat.subtitle.slice(1);
   // Who it's with: what the chat holds in place of whether they're here, as the phones; your own chat and a group say what they are.
   const stats = chat.kind === "private" ? chatCounts(messages) : [];
+  const scroller = useRef<HTMLDivElement>(null);
   const presence = (
     <p className={`flex items-center justify-center text-[14px] leading-5 ${here ? "text-chip-on-ink" : "text-muted"}`}>
       {here && <Pulse />}
@@ -160,7 +226,7 @@ export function ChatFiles({
           </div>
           <DropdownMenu label="More" buttonClass="!size-12 !text-foreground" items={menu} />
         </header>
-        <div className="min-h-0 flex-1 overflow-y-auto pb-[env(safe-area-inset-bottom)]" onScroll={(e) => setFolded(e.currentTarget.scrollTop > 160)}>
+        <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto pb-[env(safe-area-inset-bottom)]" onScroll={(e) => setFolded(e.currentTarget.scrollTop > 160)}>
           <div className="flex flex-col items-center px-6 text-center">
             <InfoFace chat={chat} size="xl" />
             <h2 className="mt-4 line-clamp-2 text-[24px] font-bold">{chat.title}</h2>
@@ -192,8 +258,10 @@ export function ChatFiles({
             media.length === 0 ? (
               <Empty icon={<ImageIcon size={26} />} text="No photos or videos yet" />
             ) : (
-              <ul className="grid grid-cols-3 gap-[3px] px-3 sm:grid-cols-4">
-                {media.map((m) => {
+              <MediaGrid
+                items={media}
+                scroller={scroller}
+                tile={(m) => {
                   const { preview } = urls(m.id);
                   const a = m.attachment!;
                   // Stream off: blurred in its place, as in the chat; one sent to you no longer opens.
@@ -203,6 +271,7 @@ export function ChatFiles({
                     <li key={m.id} className="relative aspect-square overflow-hidden bg-field sq-10">
                       <button onClick={theirs ? undefined : () => onOpenMedia(m)} className={`block size-full ${theirs ? "cursor-default" : ""} ${streamBlur(stopped)}`} aria-label={theirs ? `${a.name}, stream off` : `Open ${a.name}`}>
                         {theirs && a.thumb ? (
+                          // eslint-disable-next-line @next/next/no-img-element -- a data URL that came with the message
                           <img src={a.thumb} alt="" draggable={false} className="size-full object-cover" />
                         ) : unreadable.has(m.id) ? (
                           <span className={`flex size-full items-center justify-center text-muted ${stopped ? "blur-[3px]" : ""}`}>{kindOf(m) === "image" ? <ImageIcon size={28} /> : <VideoIcon size={28} />}</span>
@@ -218,8 +287,8 @@ export function ChatFiles({
                             </span>
                           </>
                         )}
-                        {m.attachment!.status === "live" && (
-                          // Streamed: kept where it was picked. On solid accent, clear over any picture.
+                        {(a.streamed || a.status === "live") && a.mimeType !== "image/gif" && (
+                          // Streamed, as the album's tiles say it: kept where it was picked. On solid accent, clear over any picture.
                           <span className="absolute left-1.5 top-1.5 flex size-6 items-center justify-center pill bg-accent-fill text-white" title="Streamed, not uploaded">
                             <StreamIcon size={14} />
                           </span>
@@ -227,8 +296,8 @@ export function ChatFiles({
                       </button>
                     </li>
                   );
-                })}
-              </ul>
+                }}
+              />
             )
           ) : tab === "links" ? (
             links.length === 0 ? (
