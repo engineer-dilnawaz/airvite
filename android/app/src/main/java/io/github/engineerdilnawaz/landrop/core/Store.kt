@@ -594,12 +594,15 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 20
     /**
      * What a chat's info lists: its files, and messages that may hold a link, oldest first, each preview as only where
      * to read it (pageColumns). A chat of tens of thousands, read whole with every preview, ran the phone out of memory.
+     * With `newestMedia`, only that many of the newest photos and videos: a screenful, shown while the rest are read.
      */
-    fun filesAndLinks(chatId: String): List<Message> =
+    fun filesAndLinks(chatId: String, newestMedia: Int? = null): List<Message> =
         rows(
-            "SELECT $pageColumns FROM messages WHERE chat_id = ? AND (att_name IS NOT NULL OR text LIKE '%http%' OR text LIKE '%www.%') ORDER BY created_at, rowid",
+            "SELECT $pageColumns FROM messages WHERE chat_id = ? AND " +
+                (if (newestMedia != null) "(att_mime LIKE 'image/%' OR att_mime LIKE 'video/%')" else "(att_name IS NOT NULL OR text LIKE '%http%' OR text LIKE '%www.%')") +
+                " ORDER BY created_at DESC, rowid DESC" + if (newestMedia != null) " LIMIT $newestMedia" else "",
             arrayOf(chatId),
-        ) { message() }
+        ) { message() }.asReversed()
 
     fun messages(chatId: String): List<Message> =
         rows("SELECT $messageColumns FROM messages WHERE chat_id = ? ORDER BY created_at, rowid", arrayOf(chatId)) { message() }

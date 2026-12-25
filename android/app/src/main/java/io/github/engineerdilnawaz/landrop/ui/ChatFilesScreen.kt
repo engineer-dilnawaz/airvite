@@ -69,9 +69,6 @@ fun ChatFilesScreen(node: Node, chatId: String, go: Go) {
     val guestId = remember(chatId) { node.paired.guestIn(chatId) }
     val deviceId = guestId ?: chatId.removePrefix("pair:")
     val device = query(node, null, chatId) { node.store.byId(deviceId) }
-    // Null until read: the lists shimmer meanwhile, never saying "No photos or videos yet" of a chat full of them.
-    val read = query(node, null as List<io.github.engineerdilnawaz.landrop.core.Message>?, chatId) { node.store.filesAndLinks(chatId) }
-    val stored = read.orEmpty()
     val pinnedChats = query(node, emptyList()) { node.store.list("pinned_chats") }
     val heard by node.peers.here.collectAsStateWithLifecycle()
     val offline by node.peers.offline.collectAsStateWithLifecycle()
@@ -90,25 +87,20 @@ fun ChatFilesScreen(node: Node, chatId: String, go: Go) {
     var person by remember { mutableStateOf<Mentionable?>(null) }
     val selfId = remember { node.store.identity.id }
     val selfName = query(node, "You") { node.store.name() ?: "You" }
+    val here = if (guestId != null) guest?.online == true else heard.containsKey(deviceId)
+    // Null until read: the lists shimmer meanwhile, never saying "No photos or videos yet" of a chat full of them. Read
+    // and sorted into its tabs off the main thread: a chat of tens of thousands froze the phone for seconds, then ran it
+    // out of memory as each change built them all again on it.
+    // The newest screenful first, at once; all of them a moment later, the same rows on top so nothing moves.
+    val whole = query(node, null as Listed?, chatId, heard.keys, here) { listed(node, node.store.filesAndLinks(chatId), lounge, here, heard) }
+    val first = query(node, null as Listed?, chatId, heard.keys, here) { if (whole == null) listed(node, node.store.filesAndLinks(chatId, FIRST_LISTED), lounge, here, heard) else null }
+    val read = whole ?: first
+    val stored = read?.stored.orEmpty()
+    val media = read?.media.orEmpty()
+    val files = read?.files.orEmpty()
+    val links = read?.links.orEmpty()
     val name = if (lounge) LOUNGE_NAME else if (mine) mineName(node) else if (inGroup) group?.name.orEmpty() else if (guestId != null) guest?.name ?: stored.lastOrNull { it.senderId == guestId }?.senderName ?: "Someone" else device?.name.orEmpty()
     val unpaired = device?.unpaired == true
-    val here = if (guestId != null) guest?.online == true else heard.containsKey(deviceId)
-    val messages = stored
-    // Each file as the chat draws it: what's on this phone, and what's streamed (your own from where you picked it,
-    // theirs from them while they're here). In the Lounge, others' photos and videos not fetched yet too, from their
-    // previews and played from whoever shares them, as the chat shows them.
-    val attachments = remember(messages, heard) {
-        val holders = if (lounge) heard.mapValues { it.value.url } else emptyMap()
-        messages.filter { it.attachment?.let { a -> a.ready || a.live || (a.holder != null && isMedia(a.mimeType)) } == true }.mapNotNull { m ->
-            attachOf(m, node.store::file, null, here, holders::get, streamAt = { id -> if (m.senderId in heard) node.streamUrl(id) else null }, previewAt = node.previews::at, smallAt = node::thumbUrl)?.let { m.id to it }
-        }.toMap()
-    }
-    val media = remember(messages, attachments) { mediaOf(messages, attachments) }
-    val inMedia = remember(media) { media.map { it.key }.toSet() }
-    val files = remember(messages, attachments) { messages.mapNotNull { m -> (attachments[m.id] as? Attach.File)?.takeIf { m.id !in inMedia }?.let { m to it } }.asReversed() }
-    val links = remember(messages) {
-        messages.flatMap { m -> urlPattern.findAll(m.text.orEmpty()).map { it.value.let { u -> if (u.startsWith("www.")) "https://$u" else u } to m }.toList() }.asReversed()
-    }
 
     val status = when {
         lounge -> "Everyone on this Wi-Fi"
@@ -130,7 +122,8 @@ fun ChatFilesScreen(node: Node, chatId: String, go: Go) {
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     val context = LocalContext.current
     var tab by rememberSaveable { mutableIntStateOf(0) }
-    var viewing by remember { mutableStateOf<Int?>(null) }
+    // Which one is open, and in which list: one tapped before all were read keeps the screenful it was opened from.
+    var viewing by remember { mutableStateOf<Pair<List<MediaItem>?, Int>?>(null) }
     var pdf by remember { mutableStateOf<Pair<String, String>?>(null) }
     // A file LANDrop can't show, tapped: its name and where it is; it asks before anything is copied.
     var cantShow by remember { mutableStateOf<Pair<String, String>?>(null) }
@@ -139,8 +132,7 @@ fun ChatFilesScreen(node: Node, chatId: String, go: Go) {
     val list = androidx.compose.foundation.lazy.rememberLazyListState()
     // The name moves into the top bar once the big one has scrolled away.
     val folded by animateFloatAsState(if (list.firstVisibleItemIndex > 0 || list.firstVisibleItemScrollOffset > 420) 1f else 0f, label = "title")
-    // Newest first, three to a row of even squares; rows are only made as they scroll into view.
-    val mediaRows = remember(media) { media.asReversed().chunked(3) }
+    val mediaRows = read?.mediaRows.orEmpty()
 
     Box(Modifier.fillMaxSize().background(colors.panel)) {
         Column(Modifier.fillMaxSize()) {
@@ -215,15 +207,16 @@ fun ChatFilesScreen(node: Node, chatId: String, go: Go) {
                     Column(Modifier.fillMaxWidth().background(colors.panel).padding(bottom = 10.dp)) {
                         Tabs(
                             listOf(
-                                TabItem("0", "Media", media.size.takeIf { it > 0 }, Ico.Gallery),
-                                TabItem("1", "Files", files.size.takeIf { it > 0 }, Ico.Document),
-                                TabItem("2", "Links", links.size.takeIf { it > 0 }, Ico.Link),
+                                TabItem("0", "Media", media.size.takeIf { it > 0 && whole != null }, Ico.Gallery),
+                                TabItem("1", "Files", files.size.takeIf { it > 0 && whole != null }, Ico.Document),
+                                TabItem("2", "Links", links.size.takeIf { it > 0 && whole != null }, Ico.Link),
                             ),
                             "$tab", Modifier.padding(horizontal = 8.dp),
                         ) { tab = it.toInt() }
                     }
                 }
-                if (read == null) items(4, key = { "wait$it" }) {
+                // Still reading, or none among the newest of a tab that may yet have some.
+                if (read == null || (whole == null && (if (tab == 0) media else if (tab == 1) files else links).isEmpty())) items(4, key = { "wait$it" }) {
                     Row(Modifier.padding(horizontal = 12.dp).padding(bottom = 3.dp), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
                         repeat(3) { Box(Modifier.weight(1f).aspectRatio(1f).clip(Squircle(14.dp)).background(colors.field)) { PictureLoading() } }
                     }
@@ -235,7 +228,10 @@ fun ChatFilesScreen(node: Node, chatId: String, go: Go) {
                             for (c in 0 until 3) {
                                 val item = mediaRows[r].getOrNull(c)
                                 if (item == null) Spacer(Modifier.weight(1f))
-                                else AlbumTile(item, null, Modifier.weight(1f).aspectRatio(1f), onLong = {}, framed = false) { viewing = media.indexOf(item) }
+                                // Stream off: blurred in its place, as in the chat; one sent to you no longer opens.
+                                else AlbumTile(item, null, Modifier.weight(1f).aspectRatio(1f), onLong = {}, framed = false, stopped = item.stopped || item.ownStopped == true) {
+                                    if (!item.stopped) viewing = (if (whole == null) media else null) to media.indexOf(item)
+                                }
                             }
                         }
                     }
@@ -300,7 +296,7 @@ fun ChatFilesScreen(node: Node, chatId: String, go: Go) {
                 }
             }
         }
-        viewing?.let { MediaViewer(media, it, soon) { viewing = null } }
+        viewing?.let { (list, at) -> MediaViewer(list ?: media, at, soon) { viewing = null } }
         preview?.let { (n, u, k) ->
             FilePreview(n, u, k, onSave = { scope.launch { toaster.show(if (saveToDownloads(context, u, n)) "Saved $n to Downloads" else "Couldn't save $n") } }) { preview = null }
         }
@@ -372,6 +368,39 @@ fun ChatFilesScreen(node: Node, chatId: String, go: Go) {
             node.paired.unpair(deviceId)
         }
     }
+}
+
+/** How many of a chat's newest photos and videos are listed first: more than a screenful. */
+private const val FIRST_LISTED = 60
+
+/** A chat's files and links as its info's tabs list them. */
+private class Listed(
+    val stored: List<io.github.engineerdilnawaz.landrop.core.Message>,
+    val media: List<MediaItem>,
+    /** Newest first, three to a row of even squares; rows are only drawn as they scroll into view. */
+    val mediaRows: List<List<MediaItem>>,
+    val files: List<Pair<io.github.engineerdilnawaz.landrop.core.Message, Attach.File>>,
+    val links: List<Pair<String, io.github.engineerdilnawaz.landrop.core.Message>>,
+)
+
+/**
+ * Each file as the chat draws it: what's on this phone, and what's streamed (your own from where you picked it, theirs
+ * from them while they're here). In the Lounge, others' photos and videos not fetched yet too, from their previews and
+ * played from whoever shares them, as the chat shows them.
+ */
+private fun listed(
+    node: Node, messages: List<io.github.engineerdilnawaz.landrop.core.Message>, lounge: Boolean, here: Boolean,
+    heard: Map<String, io.github.engineerdilnawaz.landrop.core.Seen>,
+): Listed {
+    val holders = if (lounge) heard.mapValues { it.value.url } else emptyMap()
+    val attachments = messages.filter { it.attachment?.let { a -> a.ready || a.live || (a.holder != null && isMedia(a.mimeType)) } == true }.mapNotNull { m ->
+        attachOf(m, node.store::file, null, here, holders::get, streamAt = { id -> if (m.senderId in heard) node.streamUrl(id) else null }, previewAt = node.previews::at, smallAt = node::thumbUrl)?.let { m.id to it }
+    }.toMap()
+    val media = mediaOf(messages, attachments)
+    val inMedia = media.mapTo(HashSet()) { it.key }
+    val files = messages.mapNotNull { m -> (attachments[m.id] as? Attach.File)?.takeIf { m.id !in inMedia }?.let { m to it } }.asReversed()
+    val links = messages.flatMap { m -> urlPattern.findAll(m.text.orEmpty()).map { it.value.let { u -> if (u.startsWith("www.")) "https://$u" else u } to m }.toList() }.asReversed()
+    return Listed(messages, media, media.asReversed().chunked(3), files, links)
 }
 
 @Composable

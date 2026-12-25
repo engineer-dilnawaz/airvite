@@ -10,6 +10,7 @@ import { Divider } from "./settings-kit";
 import { Img, isHeic } from "./heic";
 import { Avatar, BackIcon, ChatsIcon, DropdownMenu, FileIcon, FolderIcon, ImageIcon, LinkIcon, PeopleIcon, PlayIcon, StreamIcon, VideoIcon, formatBytes, formatDay, useEscape } from "./ui";
 import { VideoStill } from "./video-still";
+import { streamBlur } from "./bubble";
 
 type Tab = "media" | "files" | "links";
 
@@ -122,6 +123,9 @@ export function ChatFiles({
   onClose: () => void;
 }) {
   const [tab, setTab] = useState<Tab>("media");
+  // Pictures that couldn't be read (a streamed file moved or deleted where it was picked): their mark, not a broken image.
+  const [unreadable, setUnreadable] = useState<ReadonlySet<string>>(new Set());
+  const cantRead = (id: string) => setUnreadable((was) => (was.has(id) ? was : new Set(was).add(id)));
   // The name moves into the top bar once the big one has scrolled away.
   const [folded, setFolded] = useState(false);
   useEscape(onClose);
@@ -191,14 +195,22 @@ export function ChatFiles({
               <ul className="grid grid-cols-3 gap-[3px] px-3 sm:grid-cols-4">
                 {media.map((m) => {
                   const { preview } = urls(m.id);
+                  const a = m.attachment!;
+                  // Stream off: blurred in its place, as in the chat; one sent to you no longer opens.
+                  const stopped = !!a.streamed && !!a.stopped;
+                  const theirs = stopped && m.senderId !== selfId;
                   return (
                     <li key={m.id} className="relative aspect-square overflow-hidden bg-field sq-10">
-                      <button onClick={() => onOpenMedia(m)} className="block size-full" aria-label={`Open ${m.attachment!.name}`}>
-                        {kindOf(m) === "image" ? (
-                          <Img heic={isHeic(m.attachment!.mimeType, m.attachment!.name)} src={preview} alt="" loading="lazy" draggable={false} className="size-full object-cover" />
+                      <button onClick={theirs ? undefined : () => onOpenMedia(m)} className={`block size-full ${theirs ? "cursor-default" : ""} ${streamBlur(stopped)}`} aria-label={theirs ? `${a.name}, stream off` : `Open ${a.name}`}>
+                        {theirs && a.thumb ? (
+                          <img src={a.thumb} alt="" draggable={false} className="size-full object-cover" />
+                        ) : unreadable.has(m.id) ? (
+                          <span className={`flex size-full items-center justify-center text-muted ${stopped ? "blur-[3px]" : ""}`}>{kindOf(m) === "image" ? <ImageIcon size={28} /> : <VideoIcon size={28} />}</span>
+                        ) : kindOf(m) === "image" ? (
+                          <Img heic={isHeic(m.attachment!.mimeType, m.attachment!.name)} src={preview} alt="" loading="lazy" draggable={false} onError={() => cantRead(m.id)} className="size-full object-cover" />
                         ) : (
                           <>
-                            <VideoStill src={preview} className="pointer-events-none size-full object-cover" />
+                            <VideoStill src={preview} onError={() => cantRead(m.id)} className="pointer-events-none size-full object-cover" />
                             <span className="absolute inset-0 flex items-center justify-center">
                               <span className="flex size-10 items-center justify-center pill bg-black/45 pl-0.5 text-white">
                                 <PlayIcon size={16} />

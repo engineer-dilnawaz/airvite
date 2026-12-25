@@ -958,7 +958,7 @@ fun AlbumGrid(
     ) {
         items(shown.size, key = { shown[it].value.key }) { n ->
             val (i, item) = shown[n]
-            AlbumTile(item, picked, Modifier.aspectRatio(1f).stoppedBlur(sharing(item) == true || item.stopped), onLong = { if (picked == null) picked = setOf(item.key) else toggle(item.key) }) {
+            AlbumTile(item, picked, Modifier.aspectRatio(1f), stopped = sharing(item) == true || item.stopped, onLong = { if (picked == null) picked = setOf(item.key) else toggle(item.key) }) {
                 if (picked != null) toggle(item.key) else if (!item.stopped) onOpen(i)
             }
         }
@@ -1124,7 +1124,9 @@ private fun cachedReach(key: String, size: Long, from: Float): Float = runCatchi
 @Composable
 internal fun AlbumTile(item: MediaItem, picked: Set<String>?, modifier: Modifier, onLong: () -> Unit,
                        /** In your bubble's frame, as the album's grid is; plain rounded where it isn't (chat info). */
-                       framed: Boolean = true, onTap: () -> Unit) {
+                       framed: Boolean = true,
+                       /** Stream off: its picture blurred where it is, its marks left sharp, as on the laptop. */
+                       stopped: Boolean = false, onTap: () -> Unit) {
     val on = picked?.contains(item.key) == true
     val press by animateFloatAsState(if (on) 0.9f else 1f, spring(0.6f, 500f), label = "pick")
     Box(modifier.graphicsLayer { scaleX = press; scaleY = press }.then(if (framed) Modifier.pickedFrame(16.dp) else Modifier.clip(Squircle(10.dp))).combinedClickable(onLongClick = onLong, onClick = onTap)) {
@@ -1133,12 +1135,14 @@ internal fun AlbumTile(item: MediaItem, picked: Set<String>?, modifier: Modifier
         val small = item.small?.takeIf { item.sharp == null }
         val preview = if (small == null && (item.thumb != null || item.sharp != null) && item.uri?.startsWith("http") != false) rememberPoster(item) else null
         val shown = SlowPictures.shown(item.message)
-        if (!shown) Box(Modifier.matchParentSize().background(colors.field)) { PictureLoading() }
-        else if (small != null) Picture(item.seed, 1f, shape = RectangleShape, tallest = 1f, uri = small, kept = item.thumb, fallback = item.uri, keep = "thumb:${item.message}")
-        else if (preview != null) androidx.compose.foundation.Image(preview, null, Modifier.matchParentSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
-        else Picture(item.seed, 1f, shape = RectangleShape, tallest = 1f, uri = item.uri, kept = item.thumb)
-        // A GIF or sticker plays over its still once it's read.
-        if (shown && item.gif) item.uri?.let { src -> rememberAnimated(src)?.let { Animated(it, Modifier.matchParentSize()) } }
+        Box(Modifier.matchParentSize().stoppedBlur(stopped)) {
+            if (!shown) Box(Modifier.matchParentSize().background(colors.field)) { PictureLoading() }
+            else if (small != null) Picture(item.seed, 1f, shape = RectangleShape, tallest = 1f, uri = small, kept = item.thumb, fallback = item.uri, keep = "thumb:${item.message}")
+            else if (preview != null) androidx.compose.foundation.Image(preview, null, Modifier.matchParentSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+            else Picture(item.seed, 1f, shape = RectangleShape, tallest = 1f, uri = item.uri, kept = item.thumb)
+            // A GIF or sticker plays over its still once it's read.
+            if (shown && item.gif) item.uri?.let { src -> rememberAnimated(src)?.let { Animated(it, Modifier.matchParentSize()) } }
+        }
         // A video shows its play mark, not its length.
         if (item.video != null) Box(Modifier.align(Alignment.Center).size(40.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.45f)), contentAlignment = Alignment.Center) {
             PlayMark(playing = false, Color.White, 16.dp)
@@ -1161,15 +1165,15 @@ internal fun StreamBadge(modifier: Modifier) = Box(
 internal fun mediaOf(messages: List<io.github.engineerdilnawaz.landrop.core.Message>, attachments: Map<String, Attach>): List<MediaItem> = messages.flatMap { m ->
     val from = whoSent(m.senderId, m.senderName)
     when (val a = attachments[m.id]) {
-        is Attach.Photo -> listOf(MediaItem(m.id, a.seed, a.ratio, null, a.moves && !a.stopped, from, m.createdAt, mediaName(m.createdAt, 0, if (a.gif) "gif" else if (a.moves) "webp" else "jpg"), a.uri))
-        is Attach.Video -> listOf(MediaItem(m.id, a.seed, a.ratio, a.seconds, false, from, m.createdAt, mediaName(m.createdAt, 0, "mp4"), a.uri, size = m.attachment?.size ?: 0))
+        is Attach.Photo -> listOf(MediaItem(m.id, a.seed, a.ratio, null, a.moves && !a.stopped, from, m.createdAt, mediaName(m.createdAt, 0, if (a.gif) "gif" else if (a.moves) "webp" else "jpg"), a.uri, streamed = a.streamed, ownStopped = a.stopped.takeIf { a.streamed }))
+        is Attach.Video -> listOf(MediaItem(m.id, a.seed, a.ratio, a.seconds, false, from, m.createdAt, mediaName(m.createdAt, 0, "mp4"), a.uri, streamed = a.streamed, size = m.attachment?.size ?: 0, ownStopped = a.stopped.takeIf { a.streamed }))
         is Attach.Album -> albumItems(m, a, from).filterNot { it.stopped }
         // Streamed to this phone, or a Lounge one not here yet: shown from its sender's preview, opened from them
         // while they're here. Stopped by its sender (nothing of it left to show): not among them.
         is Attach.File -> if ((a.streamed || a.held) && (a.thumb != null || a.stream != null) && (a.video || isPhotoName(a.name))) listOf(
             MediaItem(
                 m.id, m.id.hashCode(), m.attachment?.ratio ?: if (a.video) 16f / 10f else 4f / 3f, if (a.video) m.attachment?.seconds ?: 0 else null,
-                a.name.endsWith(".gif", true) || a.name.endsWith(".webp", true), from, m.createdAt, a.name, a.stream, a.thumb, sharp = a.preview, size = m.attachment?.size ?: 0, small = a.small,
+                a.name.endsWith(".gif", true) || a.name.endsWith(".webp", true), from, m.createdAt, a.name, a.stream, a.thumb, streamed = a.streamed, sharp = a.preview, stopped = a.unshared, size = m.attachment?.size ?: 0, small = a.small,
             ),
         ) else emptyList()
         else -> emptyList()
@@ -1230,4 +1234,7 @@ internal fun albumItems(m: io.github.engineerdilnawaz.landrop.core.Message, a: A
 
 /** A camera-style file name for a sample photo or video: IMG_20261206_142530.jpg. */
 private fun mediaName(at: Long, n: Int, ext: String): String =
-    (if (ext == "mp4") "VID_" else "IMG_") + java.text.SimpleDateFormat("yyyyMMdd_HHmmss", java.util.Locale.US).format(java.util.Date(at + n * 1000L)) + ".$ext"
+    (if (ext == "mp4") "VID_" else "IMG_") + mediaStamp.format(java.time.Instant.ofEpochMilli(at + n * 1000L)) + ".$ext"
+
+/** One for every name: making one each was most of the work of listing a chat of tens of thousands. */
+private val mediaStamp = java.time.format.DateTimeFormatter.ofPattern("yyyyMMdd_HHmmss", java.util.Locale.US).withZone(java.time.ZoneId.systemDefault())
