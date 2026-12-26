@@ -156,7 +156,7 @@ class LanDropApp : Application(), Notifier, coil3.SingletonImageLoader.Factory {
                 .setContentText(io.github.engineerdilnawaz.landrop.ui.streamNewsText(news))
                 .setCategory(NotificationCompat.CATEGORY_MESSAGE)
                 .setOnlyAlertOnce(true)
-                .setContentIntent(open("chat/$chatId/${news.first().first}"))
+                .setContentIntent(open("chat/$chatId/${news.first().id}"))
                 .setAutoCancel(true)
                 .build(),
         )

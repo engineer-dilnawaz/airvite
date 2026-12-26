@@ -333,6 +333,14 @@ export class ContactsStore {
     return rows.map((r) => JSON.parse(r.json) as Message);
   }
 
+  /** A chat's newest `limit` messages, oldest first: what a window opens with. */
+  recentMessages(chatId: string, limit: number): Message[] {
+    const rows = this.db
+      .prepare("SELECT json FROM (SELECT json, created_at, rowid AS row FROM messages WHERE chat_id = ? ORDER BY created_at DESC, rowid DESC LIMIT ?) ORDER BY created_at, row")
+      .all(chatId, limit) as unknown as { json: string }[];
+    return rows.map((r) => JSON.parse(r.json) as Message);
+  }
+
   /** A chat's messages with the Wi-Fi each was tagged with here, oldest first. */
   tagged(chatId: string): { message: Message; network: string }[] {
     const rows = this.db.prepare("SELECT json, network FROM messages WHERE chat_id = ? ORDER BY created_at, rowid").all(chatId) as unknown as { json: string; network: string }[];

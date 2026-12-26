@@ -3,8 +3,8 @@ import { useCallback, useState } from "react";
 const KEY = "landrop.seenEdits";
 /** Streams others stopped or shared again that were looked at from the "stream off/on" pill, the same way. */
 export const SEEN_STREAMS_KEY = "landrop.seenStreams";
-/** Enough for any chat's recent edits, and an album of hundreds' streams counted whole; the oldest are let go. */
-const KEEP = 10_000;
+/** Enough for any chat's recent edits, and albums of thousands' streams counted whole; the oldest are let go. */
+const KEEP = 50_000;
 
 /**
  * Others' edits this device was taken to from the "edited" pill, by message, with the edit's time: an edit made
@@ -18,9 +18,12 @@ export function useSeenEdits(key = KEY) {
       return {};
     }
   });
-  const markSeen = useCallback((id: string, editedAt: number) => {
+  /** Many at once, saved once: a whole album's streams don't write the list thousands of times. */
+  const markSeen = useCallback((seenNow: readonly (readonly [id: string, at: number])[]) => {
+    if (!seenNow.length) return;
     setSeen((current) => {
-      const next = Object.fromEntries([...Object.entries(current).filter(([k]) => k !== id), [id, editedAt]].slice(-KEEP));
+      const ids = new Set(seenNow.map(([id]) => id));
+      const next = Object.fromEntries([...Object.entries(current).filter(([k]) => !ids.has(k)), ...seenNow].slice(-KEEP));
       try {
         localStorage.setItem(key, JSON.stringify(next));
       } catch {

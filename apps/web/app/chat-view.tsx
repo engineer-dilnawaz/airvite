@@ -743,7 +743,7 @@ export function ChatView({
   function nextEdit() {
     const m = unseenEdits[0];
     if (!m?.editedAt) return;
-    markEditSeen(m.id, m.editedAt);
+    markEditSeen([[m.id, m.editedAt]]);
     showMessage(m.id);
   }
   // Streams others stopped sharing or shared again, not yet looked at: a pill of its own, the same way, as on the phones.
@@ -752,7 +752,8 @@ export function ChatView({
   function nextStream() {
     const m = unseenStreams[0];
     if (!m?.attachment?.streamChangedAt) return;
-    markStreamSeen(m.id, m.attachment.streamChangedAt);
+    // Its whole bubble is looked at: an album is one.
+    markStreamSeen(unseenStreams.flatMap((each) => ((each.albumId ?? each.id) === (m.albumId ?? m.id) && each.attachment?.streamChangedAt ? [[each.id, each.attachment.streamChangedAt] as const] : [])));
     showMessage(m.id);
   }
 
@@ -1032,7 +1033,7 @@ export function ChatView({
               <span className="m3 ml-1.5 text-[13px] font-semibold">{unseenEdits.length === 1 ? "1 message edited" : `${unseenEdits.length.toLocaleString()} messages edited`}</span>
             </button>
             <button
-              onClick={() => unseenEdits.forEach((m) => m.editedAt && markEditSeen(m.id, m.editedAt))}
+              onClick={() => markEditSeen(unseenEdits.flatMap((m) => (m.editedAt ? [[m.id, m.editedAt] as const] : [])))}
               aria-label="Dismiss"
               title="Dismiss"
               className="flex size-9 items-center justify-center rounded-full"
@@ -1049,7 +1050,7 @@ export function ChatView({
               <span className="m3 ml-1.5 text-[13px] font-semibold">{streamNewsText(unseenStreams)}</span>
             </button>
             <button
-              onClick={() => unseenStreams.forEach((m) => m.attachment?.streamChangedAt && markStreamSeen(m.id, m.attachment.streamChangedAt))}
+              onClick={() => markStreamSeen(unseenStreams.flatMap((m) => (m.attachment?.streamChangedAt ? [[m.id, m.attachment.streamChangedAt] as const] : [])))}
               aria-label="Dismiss"
               title="Dismiss"
               className="flex size-9 items-center justify-center rounded-full"
@@ -2103,8 +2104,10 @@ function LongPasteSheet({ text, onConfirm, onClose }: { text: string; onConfirm:
 }
 
 /** Streams stopped or shared again, as the pill says it: "3 media stream off", "…on", or "off/on" when it's some of each. */
+/** Counted by bubble, as on the phones: an album is one. */
 function streamNewsText(messages: readonly Message[]): string {
-  const off = messages.filter((m) => m.attachment?.stopped).length;
-  const on = messages.length - off;
-  return `${messages.length.toLocaleString()} media stream ${off && on ? "off/on" : off ? "off" : "on"}`;
+  const bubbles = new Map(messages.map((m) => [m.albumId ?? m.id, !!m.attachment?.stopped]));
+  const off = [...bubbles.values()].filter(Boolean).length;
+  const on = bubbles.size - off;
+  return `${bubbles.size.toLocaleString()} media stream ${off && on ? "off/on" : off ? "off" : "on"}`;
 }

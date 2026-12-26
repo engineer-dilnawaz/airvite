@@ -7,7 +7,7 @@ import { isAbsolute, join } from "node:path";
 import { Readable, Transform, pipeline as linkStreams } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
-import { BATCHED_PEER_EVENTS, DELETE_FOR_EVERYONE_MS, MAX_ATTACHMENT_BYTES, MAX_GROUP_MEMBERS, HISTORY_PAGE, HISTORY_PAGE_BYTES, MAX_GROUP_NAME_LENGTH, MAX_HISTORY_HAVE, MAX_PEER_BATCH, MAX_PEER_BATCH_BYTES, MAX_STREAMS_ASKED, MAX_STREAM_BYTES, MAX_THUMB_LENGTH, TRASH_KEEP_MS, type TrashedMessage, isMedia, isPairChat, isPhoneGroupChat, MINE_CHAT_ID, pairChatId, PeerEventSchema, phoneGroupChatId, SinglePeerEventSchema, type SharedClip, routes, SealedPeerEventSchema, StreamsAnswerSchema, StreamsAskSchema, WhereAnswerSchema, WhereAskSchema, type Attachment, type ChatRead, type Group, HistoryPageSchema, type HistoryMessage, type HistoryPage, type Message, type MessageInfo, type PeerEvent, type ServerEvent } from "@landrop/protocol";
+import { BATCHED_PEER_EVENTS, DELETE_FOR_EVERYONE_MS, HISTORY_LIMIT, MAX_ATTACHMENT_BYTES, MAX_GROUP_MEMBERS, HISTORY_PAGE, HISTORY_PAGE_BYTES, MAX_GROUP_NAME_LENGTH, MAX_HISTORY_HAVE, MAX_PEER_BATCH, MAX_PEER_BATCH_BYTES, MAX_STREAMS_ASKED, MAX_STREAM_BYTES, MAX_THUMB_LENGTH, TRASH_KEEP_MS, type TrashedMessage, isMedia, isPairChat, isPhoneGroupChat, MINE_CHAT_ID, pairChatId, PeerEventSchema, phoneGroupChatId, SinglePeerEventSchema, type SharedClip, routes, SealedPeerEventSchema, StreamsAnswerSchema, StreamsAskSchema, WhereAnswerSchema, WhereAskSchema, type Attachment, type ChatRead, type Group, HistoryPageSchema, type HistoryMessage, type HistoryPage, type Message, type MessageInfo, type PeerEvent, type ServerEvent } from "@landrop/protocol";
 import { HttpError } from "./chat.js";
 import type { ContactsStore, PairedDevice } from "./contacts.js";
 import { leaveGroup, mergeGroup, newGroupId, toWire, type PhoneGroup } from "./phone-groups.js";
@@ -1301,10 +1301,12 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
    * A file streamed to this laptop, stopped or shared again by its sender: marked when, for the chat's strip, and told
    * to the host app once for a batch (an album stopped is one notice).
    */
-  function revoke(message: Message, stopped: boolean): void {
+  function revoke(message: Message, stopped: boolean, quiet = false): void {
     const a = message.attachment;
     if (!a?.streamed || a.status !== "live" || !!a.stopped === stopped) return;
     const { stopped: _was, ...rest } = a;
+    // Found out by failing to read it, not told by its sender: no news, as on the phones.
+    if (quiet) return void updated({ ...message, attachment: { ...rest, ...(stopped && { stopped: true as const }) } });
     updated({ ...message, attachment: { ...rest, ...(stopped && { stopped: true as const }), streamChangedAt: now() } });
     const news = streamNews.get(message.chatId) ?? { first: message, off: new Set<string>(), on: new Set<string>() };
     (stopped ? news.on : news.off).delete(message.id);
@@ -1347,7 +1349,7 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
       // Its sender no longer shares it, whether or not their notice came: it's stopped here too.
       if (res.status === 410) {
         const now = contacts.message(message.id);
-        if (now) revoke(now, true);
+        if (now) revoke(now, true, true);
         throw new HttpError(410, "No longer shared");
       }
       if (!res.ok || !res.body) throw new HttpError(502, "Its sender couldn't send it");
@@ -1703,7 +1705,7 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
       // Its sender no longer shares it, whether or not their notice came: it's stopped here too.
       if (res?.status === 410) {
         const now = contacts.message(messageId);
-        if (now) revoke(now, true);
+        if (now) revoke(now, true, true);
       }
       if (!res?.ok) return undefined;
       try {
@@ -1917,11 +1919,11 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
       return clip?.image && { path: contacts.clipPath(id), mimeType: clip.image.mimeType, size: clip.image.size };
     },
 
-    /** This laptop's paired chats as one window tab sees them: every message, whichever Wi-Fi it was sent on. */
+    /** This laptop's paired chats as one window tab opens them: each one's newest messages, whichever Wi-Fi they were sent on. */
     history(window: { id: string; name: string }): Message[] {
       const groups = contacts.phoneGroups().filter((g) => !g.deleted);
       const chats = [...contacts.paired().map((d) => pairChatId(d.id)), ...groups.map((g) => phoneGroupChatId(g.id)), MINE_CHAT_ID];
-      return chats.flatMap((chatId) => contacts.messages(chatId).map((m) => shown(m, window)));
+      return chats.flatMap((chatId) => contacts.recentMessages(chatId, HISTORY_LIMIT).map((m) => shown(m, window)));
     },
 
 

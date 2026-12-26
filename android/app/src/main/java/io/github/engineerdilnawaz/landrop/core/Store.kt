@@ -886,10 +886,13 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 20
      * Others' streams stopped or shared again in a chat, not yet looked at from the "stream off/on" pill, oldest first,
      * with whether each is stopped now.
      */
-    fun unseenStreamNews(chatId: String): List<Pair<String, Boolean>> {
+    /** One stream stopped or shared again, not yet looked at, and the bubble it shows in: its album's, or its own. */
+    data class StreamNews(val id: String, val stopped: Boolean, val bubble: String)
+
+    fun unseenStreamNews(chatId: String): List<StreamNews> {
         val news = streamNews()
         if (news.isEmpty()) return emptyList()
-        return messages(chatId).filter { it.id in news && !it.deleted && it.senderId != "self" }.map { it.id to (it.attachment?.stopped == true) }
+        return messages(chatId).filter { it.id in news && !it.deleted && it.senderId != "self" }.map { StreamNews(it.id, it.attachment?.stopped == true, it.albumId ?: it.id) }
     }
 
     /**

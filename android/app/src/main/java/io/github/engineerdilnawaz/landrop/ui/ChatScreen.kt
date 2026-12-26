@@ -715,12 +715,14 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
         jumpTo(id)
     }
     // Streams they stopped sharing or shared again, not yet looked at: a pill of its own, the same way.
-    val unseenStreams = query(node, emptyList<Pair<String, Boolean>>(), chatId) { node.store.unseenStreamNews(chatId) }
+    val unseenStreams = query(node, emptyList<io.github.engineerdilnawaz.landrop.core.Store.StreamNews>(), chatId) { node.store.unseenStreamNews(chatId) }
     fun nextStream() {
-        val (id, _) = unseenStreams.firstOrNull() ?: return
+        val first = unseenStreams.firstOrNull() ?: return
         calm()
-        scope.launch(Dispatchers.IO) { node.store.markStreamNewsSeen(listOf(id)) }
-        jumpTo(id)
+        // Its whole bubble is looked at: an album is one.
+        val bubble = unseenStreams.filter { it.bubble == first.bubble }.map { it.id }
+        scope.launch(Dispatchers.IO) { node.store.markStreamNewsSeen(bubble) }
+        jumpTo(first.id)
     }
     LaunchedEffect(rows) { pendingJump?.takeIf { id -> rows.any { it.key == id } }?.let(::jumpTo) }
     LaunchedEffect(matches, match) { matches.getOrNull(match)?.let(::jumpTo) }
@@ -1328,7 +1330,7 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
                     Spacer(Modifier.width(6.dp))
                     Text(streamNewsText(unseenStreams), color = on, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                     // Closing it counts them all as looked at, so it's back only when a stream changes again.
-                    IconButton(onClick = { val all = unseenStreams.map { it.first }; scope.launch(Dispatchers.IO) { node.store.markStreamNewsSeen(all) } }, Modifier.size(36.dp)) {
+                    IconButton(onClick = { val all = unseenStreams.map { it.id }; scope.launch(Dispatchers.IO) { node.store.markStreamNewsSeen(all) } }, Modifier.size(36.dp)) {
                         Icon(Ico.Close, "Dismiss", Modifier.size(16.dp), tint = on)
                     }
                 }
@@ -2451,9 +2453,10 @@ private fun PullVoiceHint(stretch: Float, held: Float, modifier: Modifier) {
     }
 }
 
-/** Streams stopped or shared again (id, stopped now), as the pill and its notification say it: "3 media stream off", "…on", or "off/on" for both. */
-fun streamNewsText(news: List<Pair<String, Boolean>>): String {
-    val off = news.count { it.second }
-    val on = news.size - off
-    return "${news.size.grouped()} media stream ${if (off > 0 && on > 0) "off/on" else if (off > 0) "off" else "on"}"
+/** Streams stopped or shared again, as the pill and its notification say it: "3 media stream off", "…on", or "off/on" for both; counted by bubble, an album is one. */
+fun streamNewsText(news: List<io.github.engineerdilnawaz.landrop.core.Store.StreamNews>): String {
+    val bubbles = news.associate { it.bubble to it.stopped }
+    val off = bubbles.values.count { it }
+    val on = bubbles.size - off
+    return "${bubbles.size.grouped()} media stream ${if (off > 0 && on > 0) "off/on" else if (off > 0) "off" else "on"}"
 }
