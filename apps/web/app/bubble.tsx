@@ -237,6 +237,17 @@ export function Bubble({
   // rather than swapped for something else and back each time it's stopped and shared again.
   const stoppedStream = !!a?.streamed && !!a.stopped;
   const preview = a && (isAvailable(a) || uploading || fromSender || stoppedStream) && !previewFailed ? previewKind(a) : undefined;
+  // Read from its sender and it failed: most likely they're out of reach for a moment. It's tried again a little later,
+  // and again less often, so it comes back by itself once they're here, as an album's tiles do.
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    if (!previewFailed || !fromSender || stoppedStream) return;
+    const timer = setTimeout(() => {
+      setPreviewFailed(false);
+      setAttempt((n) => n + 1);
+    }, Math.min(30_000, 3_000 * 2 ** Math.min(attempt, 4)));
+    return () => clearTimeout(timer);
+  }, [previewFailed, fromSender, stoppedStream, attempt]);
   const mediaUrl = localPreview ?? previewUrl;
   // A video with its sender's still shows that, shaped by it, as on the phones: the video isn't read until it's played.
   const stillOnly = !!a?.thumb && !localPreview;

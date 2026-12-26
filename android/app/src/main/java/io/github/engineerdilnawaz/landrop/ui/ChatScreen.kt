@@ -1058,6 +1058,13 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
                 )
             }
 
+            var scanOffered by remember(deviceId) { mutableStateOf(false) }
+            val away = offline[deviceId]
+            val reached = heard.containsKey(deviceId)
+            LaunchedEffect(away, reached) {
+                if (reached) scanOffered = false
+                else if (away?.connecting == false && away.why == io.github.engineerdilnawaz.landrop.core.AwayReason.Elsewhere) scanOffered = true
+            }
             // Under the header, one at a time: who just came into the Lounge, the history on its way, the pinned message.
             val notices = buildList {
                 joining.firstOrNull()?.let { who ->
@@ -1068,8 +1075,9 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
                 }
                 // The last way left, offered only when every other has failed: never reached on this Wi-Fi, and not
                 // being tried now. Scanning its code finds it, and it finds this phone from there.
-                val lost = offline[deviceId]?.let { !it.connecting && it.why == io.github.engineerdilnawaz.landrop.core.AwayReason.Elsewhere } == true
-                if (!many && !relayed && !unpaired && lost) {
+                // Once offered it stays until they're reached: each retry would otherwise fold it away and back, moving the chat.
+                val elsewhere = offline[deviceId]?.why == io.github.engineerdilnawaz.landrop.core.AwayReason.Elsewhere
+                if (!many && !relayed && !unpaired && scanOffered && elsewhere) {
                     add(Notice(key = "scan", icon = Ico.Scan, title = "Is $name on this Wi-Fi?", body = "Scan its code to connect") { calm(); go.connect(scan = true) })
                 }
                 if (theyAsk != null) {
