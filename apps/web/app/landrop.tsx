@@ -433,18 +433,24 @@ function reducer(state: State, action: Action): State {
     case "chat:cleared":
       return { ...state, messages: state.messages.filter((m) => m.chatId !== e.chatId || m.createdAt > e.before) };
     case "messages:created": {
-      // A restored history's part: replaced where known, the rest added, then all put back in time order at once.
+      // A restored history's part: replaced where known, the rest woven in by time in one pass, as both are in time order.
       const at = new Map(state.messages.map((m, i) => [m.id, i]));
-      const messages = [...state.messages];
-      let added = false;
+      const kept = [...state.messages];
+      const fresh: Message[] = [];
       for (const m of e.messages) {
         const i = at.get(m.id);
-        if (i === undefined) {
-          messages.push(m);
-          added = true;
-        } else messages[i] = m;
+        if (i === undefined) fresh.push(m);
+        else kept[i] = m;
       }
-      if (added) messages.sort((a, b) => a.createdAt - b.createdAt);
+      if (!fresh.length) return { ...state, messages: kept };
+      fresh.sort((a, b) => a.createdAt - b.createdAt);
+      const messages: Message[] = [];
+      let i = 0;
+      let j = 0;
+      while (i < kept.length || j < fresh.length) {
+        if (j >= fresh.length || (i < kept.length && kept[i]!.createdAt <= fresh[j]!.createdAt)) messages.push(kept[i++]!);
+        else messages.push(fresh[j++]!);
+      }
       return { ...state, messages };
     }
     case "message:created":

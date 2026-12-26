@@ -604,6 +604,45 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 20
             arrayOf(chatId),
         ) { message() }.asReversed()
 
+    /** Up to `limit` of a chat's messages just after `after` (a created_at and rowid), oldest first, each with its rowid. */
+    fun messagesAfter(chatId: String, after: Pair<Long, Long>?, limit: Int): List<Pair<Message, Long>> =
+        if (after == null) rows("SELECT $messageColumns, rowid FROM messages WHERE chat_id = ? ORDER BY created_at, rowid LIMIT $limit", arrayOf(chatId)) { message() to getLong(columnCount - 1) }
+        else rows(
+            "SELECT $messageColumns, rowid FROM messages WHERE chat_id = ? AND (created_at > ? OR (created_at = ? AND rowid > ?)) ORDER BY created_at, rowid LIMIT $limit",
+            arrayOf(chatId, "${after.first}", "${after.first}", "${after.second}"),
+        ) { message() to getLong(columnCount - 1) }
+
+    /** How many of a chat's messages aren't among [have]: what a history would bring at most, read as ids alone. */
+    fun missingCount(chatId: String, have: Set<String>?): Int =
+        if (have.isNullOrEmpty()) readableDatabase.rawQuery("SELECT COUNT(*) FROM messages WHERE chat_id = ?", arrayOf(chatId)).use { it.moveToFirst(); it.getInt(0) }
+        else readableDatabase.rawQuery("SELECT id FROM messages WHERE chat_id = ?", arrayOf(chatId)).use { c ->
+            var n = 0
+            while (c.moveToNext()) if (c.getString(0) !in have) n++
+            n
+        }
+
+    /** The files kept here in a chat, and their bytes: what a history with its files would carry. */
+    fun keptFilesSize(chatId: String): Pair<Int, Long> =
+        readableDatabase.rawQuery("SELECT COUNT(*), COALESCE(SUM(att_size), 0) FROM messages WHERE chat_id = ? AND att_status = 'ready' AND att_sha256 IS NOT NULL", arrayOf(chatId))
+            .use { it.moveToFirst(); it.getInt(0) to it.getLong(1) }
+
+    /** A history this phone allowed to be read page by page (Paired.HistoryGrant), kept so a restart still finishes it. */
+    fun historyGrant(requestId: String): String? = get("history-grant.$requestId")
+    fun setHistoryGrant(requestId: String, grant: String?) {
+        if (grant == null) writableDatabase.delete("kv", "key = ?", arrayOf("history-grant.$requestId")) else put("history-grant.$requestId", grant)
+    }
+
+    /** Many writes saved as one: all of them, or none. */
+    fun <T> inTransaction(block: () -> T): T {
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            return block().also { db.setTransactionSuccessful() }
+        } finally {
+            db.endTransaction()
+        }
+    }
+
     fun messages(chatId: String): List<Message> =
         rows("SELECT $messageColumns FROM messages WHERE chat_id = ? ORDER BY created_at, rowid", arrayOf(chatId)) { message() }
 
@@ -783,6 +822,14 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 20
     data class Vouch(val vouch: String, val sentAt: Long?)
 
     /** The other side's word that they sent each of their messages in a chat, by message id: given back with a history. */
+    /** The words of some messages' senders that they sent them, by id: a page of a history's worth. */
+    fun vouchesAmong(ids: List<String>): Map<String, Vouch> = buildMap {
+        for (part in ids.chunked(900)) {
+            readableDatabase.rawQuery("SELECT id, vouch, vouch_sent_at FROM messages WHERE vouch IS NOT NULL AND id IN (${part.joinToString(",") { "?" }})", part.toTypedArray())
+                .use { c -> while (c.moveToNext()) put(c.getString(0), Vouch(c.getString(1), if (c.isNull(2)) null else c.getLong(2))) }
+        }
+    }
+
     fun vouches(chatId: String): Map<String, Vouch> =
         readableDatabase.rawQuery("SELECT id, vouch, vouch_sent_at FROM messages WHERE chat_id = ? AND vouch IS NOT NULL", arrayOf(chatId))
             .use { c -> buildMap { while (c.moveToNext()) put(c.getString(0), Vouch(c.getString(1), if (c.isNull(2)) null else c.getLong(2))) } }

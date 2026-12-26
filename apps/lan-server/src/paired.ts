@@ -1,11 +1,13 @@
 import { createHash, randomUUID } from "node:crypto";
 import { createReadStream, createWriteStream, statSync } from "node:fs";
 import { readdir, rename, rm, stat } from "node:fs/promises";
+import { promisify } from "node:util";
+import { gunzip, gzip } from "node:zlib";
 import { isAbsolute, join } from "node:path";
 import { Readable, Transform, pipeline as linkStreams } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
-import { BATCHED_PEER_EVENTS, DELETE_FOR_EVERYONE_MS, MAX_ATTACHMENT_BYTES, MAX_GROUP_MEMBERS, MAX_GROUP_NAME_LENGTH, MAX_HISTORY_HAVE, MAX_PEER_BATCH, MAX_PEER_BATCH_BYTES, MAX_STREAMS_ASKED, MAX_STREAM_BYTES, MAX_THUMB_LENGTH, TRASH_KEEP_MS, type TrashedMessage, isMedia, isPairChat, isPhoneGroupChat, MINE_CHAT_ID, pairChatId, PeerEventSchema, phoneGroupChatId, SinglePeerEventSchema, type SharedClip, routes, SealedPeerEventSchema, StreamsAnswerSchema, StreamsAskSchema, WhereAnswerSchema, WhereAskSchema, type Attachment, type ChatRead, type Group, type HistoryMessage, type Message, type MessageInfo, type PeerEvent, type ServerEvent } from "@landrop/protocol";
+import { BATCHED_PEER_EVENTS, DELETE_FOR_EVERYONE_MS, MAX_ATTACHMENT_BYTES, MAX_GROUP_MEMBERS, HISTORY_PAGE, HISTORY_PAGE_BYTES, MAX_GROUP_NAME_LENGTH, MAX_HISTORY_HAVE, MAX_PEER_BATCH, MAX_PEER_BATCH_BYTES, MAX_STREAMS_ASKED, MAX_STREAM_BYTES, MAX_THUMB_LENGTH, TRASH_KEEP_MS, type TrashedMessage, isMedia, isPairChat, isPhoneGroupChat, MINE_CHAT_ID, pairChatId, PeerEventSchema, phoneGroupChatId, SinglePeerEventSchema, type SharedClip, routes, SealedPeerEventSchema, StreamsAnswerSchema, StreamsAskSchema, WhereAnswerSchema, WhereAskSchema, type Attachment, type ChatRead, type Group, HistoryPageSchema, type HistoryMessage, type HistoryPage, type Message, type MessageInfo, type PeerEvent, type ServerEvent } from "@landrop/protocol";
 import { HttpError } from "./chat.js";
 import type { ContactsStore, PairedDevice } from "./contacts.js";
 import { leaveGroup, mergeGroup, newGroupId, toWire, type PhoneGroup } from "./phone-groups.js";
@@ -37,6 +39,12 @@ const PEER_EVENTS_BODY_BYTES = 2 * MAX_PEER_BATCH_BYTES;
 const TYPING_TIMEOUT_MS = 3_000;
 /** A history goes in parts of at most this many messages and about this many bytes, well under a request's limit. */
 const HISTORY_BATCH = 200;
+/** How long an allowed history stays readable page by page after its last page was read. */
+const HISTORY_GRANT_MS = 60 * 60_000;
+const zip = promisify(gzip);
+const unzip = promisify(gunzip);
+/** How long a page of a history is waited for. */
+const HISTORY_PAGE_MS = 60_000;
 const HISTORY_BATCH_BYTES = 512 * 1024;
 /** Each paired device is asked where the others are at most this often; asks in between wait for the next turn. */
 export const WHERE_EVERY_MS = 15_000;
@@ -573,50 +581,79 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
   // ---------- History ----------
 
   /** Requests for this laptop's copy of a chat, waiting for its user to allow them, by who asked. */
-  const asks = new Map<string, { requestId: string; wantFiles: boolean; have?: ReadonlySet<string> }>();
+  const asks = new Map<string, { requestId: string; wantFiles: boolean; have?: ReadonlySet<string>; pages?: true }>();
+  /** What each allowed history's asker has already, by request, kept apart from the saved grant so it's read once. */
+  const grantHaves = new Map<string, ReadonlySet<string>>();
 
   /** What a history gives: the chat's messages as the other side will store them; files only if asked for. */
-  const givable = (device: PairedDevice, wantFiles: boolean, have?: ReadonlySet<string>): HistoryMessage[] =>
-    contacts.tagged(pairChatId(device.id)).flatMap(({ message: m, network }) => {
-      // Already theirs: not given again.
-      if (have?.has(m.id)) return [];
-      // Streamed from this laptop and still shared: given as the stream it is, read from here as before, nothing copied.
-      const own = m.senderId === "self" ? m.attachment : undefined;
-      const stream = own?.streamed && !own.stopped && !own.folder && own.size <= MAX_STREAM_BYTES ? own : undefined;
-      const file = !stream && wantFiles && m.attachment?.status === "ready" && m.attachment.sha256 ? m.attachment : undefined;
-      if (!m.text && !file && !stream) return [];
-      const theirId = (id: string | undefined) => (id === "self" ? self.id : id);
-      // Their own messages go back with their word that they sent them; it covers a file even when it's left out.
-      const theirVouch = m.senderId === device.id ? contacts.vouchOf(m.id) : undefined;
-      const leftOut = !file && m.attachment?.sha256;
-      return [
-        {
-          id: m.id,
-          senderId: theirId(m.senderId)!,
-          // Their own go back at the time they said, which their word covers, not the time they got here.
-          createdAt: theirVouch?.sentAt ?? m.createdAt,
-          network,
-          ...(theirVouch && { vouch: theirVouch.vouch }),
-          ...(theirVouch && leftOut && { fileSha256: leftOut }),
-          ...(m.text && { text: m.text }),
-          ...(file && { attachment: { name: file.name, size: file.size, mimeType: file.mimeType, sha256: file.sha256, ...(file.thumb && { thumb: file.thumb }) } }),
-          // No small picture: thousands of them made a history slow, and the other side asks for each as it's shown.
-          ...(stream && {
-            attachment: {
-              name: stream.name,
-              size: stream.size,
-              mimeType: stream.mimeType,
-              live: true as const,
-              ...(stream.ratio && { ratio: stream.ratio }),
-              ...(stream.seconds && { seconds: stream.seconds }),
-            },
-          }),
-          ...(m.albumId && m.albumCount !== undefined && m.albumIndex !== undefined && { albumCount: m.albumCount, albumIndex: m.albumIndex }),
-          ...(m.replyTo && { replyTo: { ...m.replyTo, senderId: theirId(m.replyTo.senderId) } }),
-          ...(m.albumId && { albumId: m.albumId }),
+  /** One message of a history as it's given: none if it has nothing to give, or they have it already. */
+  const given = (device: PairedDevice, wantFiles: boolean, m: Message, network: string, have?: ReadonlySet<string>): HistoryMessage | undefined => {
+    // Already theirs: not given again.
+    if (have?.has(m.id)) return undefined;
+    // Streamed from this laptop and still shared: given as the stream it is, read from here as before, nothing copied.
+    const own = m.senderId === "self" ? m.attachment : undefined;
+    const stream = own?.streamed && !own.stopped && !own.folder && own.size <= MAX_STREAM_BYTES ? own : undefined;
+    const file = !stream && wantFiles && m.attachment?.status === "ready" && m.attachment.sha256 ? m.attachment : undefined;
+    if (!m.text && !file && !stream) return undefined;
+    const theirId = (id: string | undefined) => (id === "self" ? self.id : id);
+    // Their own messages go back with their word that they sent them; it covers a file even when it's left out.
+    const theirVouch = m.senderId === device.id ? contacts.vouchOf(m.id) : undefined;
+    const leftOut = !file && m.attachment?.sha256;
+    return {
+      id: m.id,
+      senderId: theirId(m.senderId)!,
+      // Their own go back at the time they said, which their word covers, not the time they got here.
+      createdAt: theirVouch?.sentAt ?? m.createdAt,
+      network,
+      ...(theirVouch && { vouch: theirVouch.vouch }),
+      ...(theirVouch && leftOut && { fileSha256: leftOut }),
+      ...(m.text && { text: m.text }),
+      ...(file && { attachment: { name: file.name, size: file.size, mimeType: file.mimeType, sha256: file.sha256, ...(file.thumb && { thumb: file.thumb }) } }),
+      // No small picture: thousands of them made a history slow, and the other side asks for each as it's shown.
+      ...(stream && {
+        attachment: {
+          name: stream.name,
+          size: stream.size,
+          mimeType: stream.mimeType,
+          live: true as const,
+          ...(stream.ratio && { ratio: stream.ratio }),
+          ...(stream.seconds && { seconds: stream.seconds }),
         },
-      ];
-    });
+      }),
+      ...(m.albumId && m.albumCount !== undefined && m.albumIndex !== undefined && { albumCount: m.albumCount, albumIndex: m.albumIndex }),
+      ...(m.replyTo && { replyTo: { ...m.replyTo, senderId: theirId(m.replyTo.senderId) } }),
+      ...(m.albumId && { albumId: m.albumId }),
+    };
+  };
+  const givable = (device: PairedDevice, wantFiles: boolean, have?: ReadonlySet<string>): HistoryMessage[] =>
+    contacts.tagged(pairChatId(device.id)).flatMap(({ message, network }) => given(device, wantFiles, message, network, have) ?? []);
+
+  /**
+   * A page of an allowed history from `cursor`, read from the database a page at a time so even a chat of a million
+   * never sits whole in memory: up to HISTORY_PAGE messages, and about HISTORY_PAGE_BYTES of them.
+   */
+  const historyPage = (device: PairedDevice, wantFiles: boolean, cursor: string, have?: ReadonlySet<string>): HistoryPage => {
+    const [at, row] = cursor === "start" ? [] : cursor.split(".").map(Number);
+    const rows = contacts.taggedPage(pairChatId(device.id), at === undefined ? undefined : { at, row: row! }, HISTORY_PAGE);
+    const messages: HistoryMessage[] = [];
+    let bytes = 0;
+    let read = 0;
+    // Those they didn't have: what the progress counts, as its total does.
+    let scanned = 0;
+    for (const r of rows) {
+      const m = given(device, wantFiles, r.message, r.network, have);
+      const size = m ? Buffer.byteLength(JSON.stringify(m)) : 0;
+      // Full: this one starts the next page.
+      if (messages.length && bytes + size > HISTORY_PAGE_BYTES) break;
+      read++;
+      if (!have?.has(r.message.id)) scanned++;
+      bytes += size;
+      if (m) messages.push(m);
+    }
+    const last = rows[read - 1];
+    const more = read < rows.length || rows.length === HISTORY_PAGE;
+    return { messages, scanned, ...(more && last && { next: `${last.at}.${last.row}` }) };
+  };
 
   const progress = (device: PairedDevice, got: number, total: number, declined?: true) =>
     ctx.tellWindow(() => ({ type: "history:progress", chatId: pairChatId(device.id), got, total, ...(declined && { declined }) }));
@@ -746,6 +783,34 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
   });
 
   // Which of the files this laptop streamed to the device asking it still shares: its own, streamed, in a chat with them.
+  // A page of a history this laptop allowed, read by the device it was allowed to: gzipped, sealed for the two of them
+  // and for this page alone, so no page can be read by another or passed off as a different one.
+  const end = (requestId: string) => {
+    contacts.setHistoryGrant(requestId, undefined);
+    grantHaves.delete(requestId);
+  };
+  app.get<{ Params: { requestId: string; cursor: string } }>(routes.peerHistoryPage(":requestId", ":cursor"), async (request, reply) => {
+    const device = fromPaired(request, reply);
+    const { requestId, cursor } = request.params;
+    const grant = contacts.historyGrant(requestId);
+    if (!grant || grant.deviceId !== device.id || Date.now() - grant.at > HISTORY_GRANT_MS) {
+      if (grant) end(requestId);
+      throw new HttpError(404, "That history isn't allowed any more");
+    }
+    if (!/^(start|\d+\.\d+)$/.test(cursor)) throw new HttpError(400, "Not a place in the history");
+    let have = grantHaves.get(requestId);
+    if (!have && grant.have) grantHaves.set(requestId, (have = new Set(grant.have)));
+    const page = historyPage(device, grant.wantFiles, cursor, have);
+    if (page.next) contacts.setHistoryGrant(requestId, { ...grant, at: Date.now() });
+    else {
+      end(requestId);
+      contacts.logHistory(requestId, { doneAt: Date.now() });
+      ctx.onHistoryNews("history-sent", device, requestId);
+    }
+    const packed = await zip(JSON.stringify(page));
+    return reply.header("cache-control", "no-store").send({ sealed: seal(keyFor(device), packed, `landrop-history:${requestId}:${cursor}`) });
+  });
+
   app.post(routes.peerStreamsState, { bodyLimit: PEER_EVENTS_BODY_BYTES }, async (request, reply) => {
     const device = fromPaired(request, reply);
     let ids: string[];
@@ -765,6 +830,67 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
     const nonce = String(request.headers["x-landrop-nonce"]);
     return { sealed: seal(keyFor(device), JSON.stringify({ shared }), `landrop-streams-answer:${nonce}`) };
   });
+
+  /** Devices whose allowed history this laptop is reading now. */
+  const pulling = new Set<string>();
+  /**
+   * Reads an allowed history page by page from where it got to, each page saved in one go. Stops when they can't be
+   * reached and goes on when they're back, or after a restart, from the same place: nothing is read twice.
+   */
+  async function pullHistory(device: PairedDevice): Promise<void> {
+    if (pulling.has(device.id)) return;
+    pulling.add(device.id);
+    try {
+      let retimed = false;
+      for (;;) {
+        const asked = contacts.historyAsked(device.id);
+        const url = ctx.urlOf(device.id);
+        if (!asked?.cursor || !url || closed) return;
+        const path = routes.peerHistoryPage(asked.requestId, asked.cursor);
+        const headers = signFor(device, "GET", path, "");
+        const res = await fetch(url + path, { headers, signal: AbortSignal.timeout(HISTORY_PAGE_MS) }).catch(() => undefined);
+        // Its clock is off from this laptop's: told the time it keeps, asked again once.
+        if (res?.status === 401 && !retimed && learnTime(device, res, headers["x-landrop-nonce"]!, Number(headers["x-landrop-at"]))) {
+          retimed = true;
+          continue;
+        }
+        if (!res) return;
+        if (res.status === 404) {
+          // It no longer has this request (it restarted, or it's too old): it ends here, with what came; asking again fills the rest.
+          contacts.setHistoryAsked(device.id, undefined);
+          contacts.logHistory(asked.requestId, { doneAt: Date.now() });
+          ctx.onHistoryNews("history-restored", device, asked.requestId);
+          progress(device, asked.got, asked.got);
+          return;
+        }
+        if (!res.ok) return;
+        let page: HistoryPage;
+        try {
+          const { sealed } = (await res.json()) as { sealed: string };
+          page = HistoryPageSchema.parse(JSON.parse((await unzip(open(keyFor(device), sealed, `landrop-history:${asked.requestId}:${asked.cursor}`))).toString()));
+        } catch {
+          return;
+        }
+        if (contacts.historyAsked(device.id)?.requestId !== asked.requestId) return;
+        const added = contacts.transaction(() => merge(device, page.messages, asked.wantFiles));
+        const log = contacts.historyLog(asked.requestId);
+        const done = !page.next;
+        contacts.logHistory(asked.requestId, {
+          restored: (log?.restored ?? 0) + added.restored,
+          restoredFiles: (log?.restoredFiles ?? 0) + added.restoredFiles,
+          ...(done && { doneAt: Date.now() }),
+        });
+        const got = asked.got + page.scanned;
+        const total = Math.max(asked.total ?? got, got);
+        contacts.setHistoryAsked(device.id, done ? undefined : { ...asked, got, cursor: page.next });
+        if (done) ctx.onHistoryNews("history-restored", device, asked.requestId);
+        progress(device, done ? total : got, total);
+        if (done) return;
+      }
+    } finally {
+      pulling.delete(device.id);
+    }
+  }
 
   const streamsAskedAt = new Map<string, number>();
   /**
@@ -956,12 +1082,15 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
           }
           case "history:request": {
             const have = event.have && new Set(event.have);
-            asks.set(device.id, { requestId: event.requestId, wantFiles: event.wantFiles, ...(have && { have }) });
+            asks.set(device.id, { requestId: event.requestId, wantFiles: event.wantFiles, ...(have && { have }), ...(event.pages && { pages: true as const }) });
             contacts.logHistory(event.requestId, { deviceId: device.id, role: "gave", wantFiles: event.wantFiles, askedAt: Date.now() });
             ctx.onHistoryNews("history-request", device, event.requestId);
-            const messages = givable(device, event.wantFiles, have);
-            const bytes = messages.reduce((sum, m) => sum + (m.attachment?.size ?? 0), 0);
-            ctx.tellWindow(() => ({ type: "history:asked", requestId: event.requestId, deviceId: device.id, total: messages.length, bytes }));
+            // Read page by page, it's counted, not gathered: a chat of a million never sits whole in memory.
+            const chatId = pairChatId(device.id);
+            const messages = event.pages ? undefined : givable(device, event.wantFiles, have);
+            const total = messages?.length ?? contacts.missingCount(chatId, have);
+            const bytes = messages ? messages.reduce((sum, m) => sum + (m.attachment?.size ?? 0), 0) : event.wantFiles ? contacts.storedFiles(chatId).bytes : 0;
+            ctx.tellWindow(() => ({ type: "history:asked", requestId: event.requestId, deviceId: device.id, total, bytes }));
             break;
           }
           case "history:answer": {
@@ -977,8 +1106,9 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
             }
             contacts.logHistory(event.requestId, { answeredAt: now, allowed: true, total: event.total, ...(event.files !== undefined && { files: event.files }), restored: 0, restoredFiles: 0 });
             ctx.onHistoryNews("history-allowed", device, event.requestId);
-            contacts.setHistoryAsked(device.id, { ...asked, total: event.total });
+            contacts.setHistoryAsked(device.id, { ...asked, total: event.total, ...(event.pages && { cursor: "start" }) });
             progress(device, asked.got, event.total);
+            if (event.pages) void pullHistory(device);
             break;
           }
           case "history:batch": {
@@ -1294,6 +1424,8 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
     reachable(id: string) {
       void flush(id);
       askStreams(id);
+      const back = contacts.byId(id);
+      if (back) void pullHistory(back);
       const device = contacts.byId(id);
       if (device) fetchWaiting(device);
       if (device) fetchPictures(device);
@@ -1694,7 +1826,7 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
       contacts.logHistory(requestId, { deviceId: id, role: "asked", wantFiles, askedAt: Date.now() });
       // What this laptop has already, so only the rest comes; past the limit it asks for everything.
       const ids = contacts.messages(pairChatId(id)).map((m) => m.id);
-      tell(id, { type: "history:request", requestId, wantFiles, ...(ids.length <= MAX_HISTORY_HAVE && { have: ids }) });
+      tell(id, { type: "history:request", requestId, wantFiles, pages: true, ...(ids.length <= MAX_HISTORY_HAVE && { have: ids }) });
     },
 
     /** This laptop's user allowed or declined a paired device's request; allowed, the chat goes in parts, oldest first. */
@@ -1706,6 +1838,16 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
       if (!allowed || device.unpaired) {
         contacts.logHistory(requestId, { answeredAt: Date.now(), allowed: false });
         return tell(id, { type: "history:answer", requestId, allowed: false });
+      }
+      // Read by them page by page, from the database a page at a time.
+      if (ask.pages) {
+        const total = contacts.missingCount(pairChatId(id), ask.have);
+        const { files, bytes } = ask.wantFiles && total ? contacts.storedFiles(pairChatId(id)) : { files: 0, bytes: 0 };
+        // Nothing they're missing: done here, with nothing kept for pages they won't ask for.
+        if (total) contacts.setHistoryGrant(requestId, { deviceId: id, wantFiles: ask.wantFiles, ...(ask.have && { have: [...ask.have] }), at: Date.now() });
+        if (total && ask.have) grantHaves.set(requestId, ask.have);
+        contacts.logHistory(requestId, { answeredAt: Date.now(), allowed: true, total, files, ...(!total && { doneAt: Date.now() }) });
+        return tell(id, { type: "history:answer", requestId, allowed: true, total, bytes, files, pages: true });
       }
       const messages = givable(device, ask.wantFiles, ask.have);
       const bytes = messages.reduce((sum, m) => sum + (m.attachment?.size ?? 0), 0);

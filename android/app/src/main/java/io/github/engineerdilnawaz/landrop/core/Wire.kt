@@ -22,6 +22,8 @@ const val OUTDATED = "That device needs the latest AirVite. Update it there, the
 
 object Routes {
     const val HEALTH = "$API/health"
+    /** A page of an allowed history request, from `cursor` ("start" for the first, then each page's `next`). */
+    fun peerHistoryPage(requestId: String, cursor: String) = "$API/peer/history/$requestId/$cursor"
     const val PAIR_INCOMING = "$API/pair/incoming"
     const val PAIR_COMMIT = "$API/pair/commit"
     const val PAIR_REVEAL = "$API/pair/reveal"
@@ -103,6 +105,8 @@ val wire = Json {
 )
 @Serializable data class ErrorBody(val message: String)
 @Serializable data class Sealed(val sealed: String)
+/** One page of an allowed history, oldest first: `next` to ask for the page after it, none on the last; `scanned`, how many of the giver's messages it went through that the asker didn't have. */
+@Serializable data class HistoryPage(val messages: List<HistoryMessage>, val next: String? = null, val scanned: Int)
 /** Gossip: the paired devices the asker can't reach, and those of them the answering device reaches now. */
 @Serializable data class WhereAsk(val ids: List<String>)
 @Serializable data class WhereFound(val id: String, val url: String)
@@ -223,9 +227,12 @@ const val MAX_CLIP_PICTURE_BYTES = 10L * 1024 * 1024
     @Serializable @SerialName("clip:copied") data class ClipCopied(val id: String, val at: Long) : PeerEvent
     @Serializable @SerialName("unpair") data object Unpair : PeerEvent
     /** `have`: the messages the asker has already, so only the rest is given. Older apps send none and get everything. */
-    @Serializable @SerialName("history:request") data class HistoryRequest(val requestId: String, val wantFiles: Boolean, val have: List<String>? = null) : PeerEvent
+    /** `pages`: the asker reads an allowed history page by page (Routes.peerHistoryPage); older apps say nothing and get batches. */
+    @Serializable @SerialName("history:request") data class HistoryRequest(val requestId: String, val wantFiles: Boolean, val have: List<String>? = null, val pages: Boolean? = null) : PeerEvent
     @Serializable @SerialName("history:answer") data class HistoryAnswer(
         val requestId: String, val allowed: Boolean, val total: Int? = null, val bytes: Long? = null, val files: Int? = null,
+        /** Allowed, to be read page by page rather than sent in batches. */
+        val pages: Boolean? = null,
     ) : PeerEvent
     @Serializable @SerialName("history:batch") data class HistoryBatch(val requestId: String, val messages: List<HistoryMessage>, val done: Boolean) : PeerEvent
     /** A paired laptop's guests, whenever they change and each time it reaches this phone. */

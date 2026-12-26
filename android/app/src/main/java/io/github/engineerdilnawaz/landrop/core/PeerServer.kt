@@ -172,6 +172,14 @@ class PeerServer(
             val request = SignedRequest(call.request.httpMethod.value, call.request.path(), body, { headers[it] }, call.address)
             call.answer(Sealed.serializer()) { paired.streamsState(request) }
         }
+        // A page of a history this phone allowed, for the device it was allowed to.
+        get(Routes.peerHistoryPage("{requestId}", "{cursor}")) {
+            val headers = call.request.headers
+            val request = SignedRequest(call.request.httpMethod.value, call.request.path(), "", { headers[it] }, call.address)
+            val requestId = call.parameters["requestId"].orEmpty()
+            val cursor = call.parameters["cursor"].orEmpty()
+            call.answer(Sealed.serializer()) { withContext(Dispatchers.IO) { paired.historyPage(request, requestId, cursor) } }
+        }
         post(Routes.PEER_WHERE) {
             val body = call.text()
             val headers = call.request.headers

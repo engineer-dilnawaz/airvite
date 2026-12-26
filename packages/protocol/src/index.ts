@@ -62,6 +62,9 @@ export const MAX_DEVICE_NAME_LENGTH = 64;
 export const HISTORY_LIMIT = 500;
 /** How many messages a history request can say it has (about 5.6 MB of ids); a chat with more asks for everything. */
 export const MAX_HISTORY_HAVE = 150_000;
+/** At most this many messages, and about HISTORY_PAGE_BYTES of them, in a page of a history. */
+export const HISTORY_PAGE = 10_000;
+export const HISTORY_PAGE_BYTES = 4 * 1024 * 1024;
 
 // ---------- Devices ----------
 
@@ -992,6 +995,17 @@ export type WhereAnswer = z.infer<typeof WhereAnswerSchema>;
 /** At most this many streamed files are asked about at once (StreamsAsk). */
 export const MAX_STREAMS_ASKED = 100_000;
 /** The files streamed to the asker by the device it asks, still marked live there: their message ids. */
+/**
+ * One page of an allowed history, oldest first, as routes.peerHistoryPage gives it (gzipped JSON, sealed for the pair):
+ * `next` to ask for the page after it, none on the last; `scanned`, how many of the giver's messages it went through.
+ */
+export const HistoryPageSchema = z.object({
+  messages: z.array(HistoryMessageSchema).max(HISTORY_PAGE),
+  next: z.string().regex(/^\d+\.\d+$/).optional(),
+  scanned: z.number().int().nonnegative(),
+});
+export type HistoryPage = z.infer<typeof HistoryPageSchema>;
+
 export const StreamsAskSchema = z.object({ ids: z.array(z.string().uuid()).max(MAX_STREAMS_ASKED) });
 export type StreamsAsk = z.infer<typeof StreamsAskSchema>;
 /** Of those, the ones its sender still shares; any other it stopped, or no longer has. */
@@ -1076,6 +1090,8 @@ export const SinglePeerEventSchema = z.union([
     wantFiles: z.boolean(),
     /** The messages the asker has already: only the rest is given. Older apps send none, and are given everything. */
     have: z.array(z.string().uuid()).max(MAX_HISTORY_HAVE).optional().catch(undefined),
+    /** The asker reads an allowed history page by page (routes.peerHistoryPage). Older apps say nothing and get batches. */
+    pages: z.literal(true).optional().catch(undefined),
   }),
   /** The answer to a history request, with how much is coming. */
   z.object({
@@ -1086,6 +1102,8 @@ export const SinglePeerEventSchema = z.union([
     bytes: z.number().int().nonnegative().optional(),
     /** How many of the messages carry a file. */
     files: z.number().int().nonnegative().optional(),
+    /** Allowed, to be read page by page (routes.peerHistoryPage) rather than sent in batches. */
+    pages: z.literal(true).optional().catch(undefined),
   }),
   /** Part of an allowed history, oldest first; `done` on the last. */
   z.object({ type: z.literal("history:batch"), requestId: z.string().uuid(), messages: z.array(HistoryMessageSchema).max(200), done: z.boolean() }),
@@ -1643,6 +1661,8 @@ export const routes = {
    * missed (one was closed, or reinstalled) is put right. Sealed for the two of them, the answer under the nonce.
    */
   peerStreamsState: `${API_PREFIX}/peer/streams-state`,
+  /** A page of an allowed history request, from `cursor` ("start" for the first, then each page's `next`). */
+  peerHistoryPage: (requestId: string, cursor: string) => `${API_PREFIX}/peer/history/${requestId}/${cursor}`,
   /** GET, signed by a paired device → the bytes of a picture this LANDrop shared through the clipboard, sealed. */
   peerClip: (id: string) => `${API_PREFIX}/peer/clips/${id}`,
   /** GET, signed by a paired device (and optionally Range) → the bytes of a file in the chat with it. */

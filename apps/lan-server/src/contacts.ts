@@ -30,11 +30,21 @@ export interface PairedDevice {
 }
 
 /** A history request this laptop made: how much has come of how much. */
+/** Who may read an allowed history page by page, what they have already, and when they last read a page. */
+export interface HistoryGrant {
+  deviceId: string;
+  wantFiles: boolean;
+  have?: string[];
+  at: number;
+}
+
 export interface HistoryAsked {
   requestId: string;
   wantFiles: boolean;
   got: number;
   total?: number;
+  /** Read page by page: where the next page starts ("start" before the first). */
+  cursor?: string;
 }
 
 /** Waits in order until the paired device has heard it. */
@@ -56,6 +66,7 @@ function setUpContacts(db: DatabaseSync): void {
       id TEXT PRIMARY KEY, chat_id TEXT NOT NULL, network TEXT NOT NULL, created_at INTEGER NOT NULL, json TEXT NOT NULL
     );
     CREATE INDEX IF NOT EXISTS messages_by_chat ON messages (chat_id, network, created_at);
+    CREATE INDEX IF NOT EXISTS messages_by_chat_time ON messages (chat_id, created_at);
     CREATE TABLE IF NOT EXISTS deleted (id TEXT PRIMARY KEY);
     CREATE TABLE IF NOT EXISTS pair_events (device_id TEXT NOT NULL, kind TEXT NOT NULL, at INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS vouches (id TEXT PRIMARY KEY, vouch TEXT NOT NULL);
@@ -326,6 +337,50 @@ export class ContactsStore {
   tagged(chatId: string): { message: Message; network: string }[] {
     const rows = this.db.prepare("SELECT json, network FROM messages WHERE chat_id = ? ORDER BY created_at, rowid").all(chatId) as unknown as { json: string; network: string }[];
     return rows.map((r) => ({ message: JSON.parse(r.json) as Message, network: r.network }));
+  }
+
+  /** Up to `limit` of a chat's messages just after `after` (a created_at and rowid), oldest first, each with its place. */
+  taggedPage(chatId: string, after: { at: number; row: number } | undefined, limit: number): { message: Message; network: string; at: number; row: number }[] {
+    const rows = (
+      after
+        ? this.db
+            .prepare("SELECT rowid AS row, created_at AS at, json, network FROM messages WHERE chat_id = ? AND (created_at > ? OR (created_at = ? AND rowid > ?)) ORDER BY created_at, rowid LIMIT ?")
+            .all(chatId, after.at, after.at, after.row, limit)
+        : this.db.prepare("SELECT rowid AS row, created_at AS at, json, network FROM messages WHERE chat_id = ? ORDER BY created_at, rowid LIMIT ?").all(chatId, limit)
+    ) as unknown as { row: number; at: number; json: string; network: string }[];
+    return rows.map((r) => ({ message: JSON.parse(r.json) as Message, network: r.network, at: r.at, row: r.row }));
+  }
+
+  /** The files kept here in a chat, and their bytes: what a history with its files would carry. */
+  storedFiles(chatId: string): { files: number; bytes: number } {
+    return this.db
+      .prepare("SELECT COUNT(*) AS files, COALESCE(SUM(json_extract(json, '$.attachment.size')), 0) AS bytes FROM messages WHERE chat_id = ? AND json_extract(json, '$.attachment.status') = 'ready' AND json_extract(json, '$.attachment.sha256') IS NOT NULL")
+      .get(chatId) as { files: number; bytes: number };
+  }
+
+  /** A history this laptop allowed to be read page by page, kept so a restart on either side still finishes it. */
+  historyGrant(requestId: string): HistoryGrant | undefined {
+    const row = this.db.prepare("SELECT value FROM settings WHERE key = ?").get(`history-grant:${requestId}`) as { value: string } | undefined;
+    return row && (JSON.parse(row.value) as HistoryGrant);
+  }
+
+  setHistoryGrant(requestId: string, grant: HistoryGrant | undefined): void {
+    if (!grant) this.db.prepare("DELETE FROM settings WHERE key = ?").run(`history-grant:${requestId}`);
+    else this.db.prepare("INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value").run(`history-grant:${requestId}`, JSON.stringify(grant));
+  }
+
+  /** How many of a chat's messages aren't among `have`: what a history would bring at most, read as ids alone. */
+  missingCount(chatId: string, have?: ReadonlySet<string>): number {
+    if (!have?.size) return (this.db.prepare("SELECT COUNT(*) AS n FROM messages WHERE chat_id = ?").get(chatId) as { n: number }).n;
+    // Ten thousand ids at a time, in the order of the chat's index, so a chat of a million never sits whole in memory.
+    const next = this.db.prepare("SELECT id, created_at AS at, rowid AS row FROM messages WHERE chat_id = ? AND (created_at > ? OR (created_at = ? AND rowid > ?)) ORDER BY created_at, rowid LIMIT 10000");
+    let n = 0;
+    for (let after = { at: -Infinity, row: 0 }; ; ) {
+      const rows = next.all(chatId, after.at, after.at, after.row) as unknown as { id: string; at: number; row: number }[];
+      for (const r of rows) if (!have.has(r.id)) n++;
+      if (rows.length < 10000) return n;
+      after = rows[rows.length - 1];
+    }
   }
 
   message(id: string): Message | undefined {

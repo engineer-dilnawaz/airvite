@@ -1,5 +1,5 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { DEFAULT_STORAGE_CAP_BYTES, PROTOCOL_VERSION, pairChatId, routes, type HistoryLog, type Message, type MessageInfo, type PeersReport, type ServerEvent } from "@landrop/protocol";
+import { DEFAULT_STORAGE_CAP_BYTES, HISTORY_PAGE, PROTOCOL_VERSION, pairChatId, routes, type HistoryLog, type Message, type MessageInfo, type PeersReport, type ServerEvent } from "@landrop/protocol";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { mkdtemp } from "node:fs/promises";
 import { createServer } from "node:net";
@@ -685,6 +685,24 @@ describe("talking to a paired laptop", () => {
       expect(await download(me, file.id)).toEqual({ status: 200, bytes: Buffer.from("the photo bytes") });
     });
 
+    // A big chat comes back page by page, read from the giver's database a page at a time, never whole in memory, and
+    // every message lands in its place.
+    it("gives back a chat bigger than a page, all of it, in order", async () => {
+      const { me, john } = await laptops();
+      const chat = pairChatId(me.id);
+      const start = Date.now() - 20_000_000;
+      const n = HISTORY_PAGE + 2_000;
+      john.contacts.transaction(() => {
+        for (let i = 0; i < n; i++) {
+          john.contacts.addMessage({ id: randomUUID(), chatId: chat, senderId: "self", senderName: "", createdAt: start + i * 1000, text: `number ${i}` }, "net");
+        }
+      });
+      const asked = await ask(me, john);
+      expect(asked.total).toBe(n);
+      await me.window.waitFor("history:progress", (e) => e.chatId === pairChatId(john.id) && e.got === n && e.total === n, 30_000);
+      expect(me.contacts.messages(pairChatId(john.id)).map((m) => m.text)).toEqual(Array.from({ length: n }, (_, i) => `number ${i}`));
+    }, 60_000);
+
     // A history fills the gaps: what the asker still has isn't sent again, so a big chat missing a little comes back fast.
     it("gives only what the asker is missing, in its place in time", async () => {
       const { me, john } = await laptops();
@@ -698,6 +716,23 @@ describe("talking to a paired laptop", () => {
       expect(asked).toMatchObject({ total: 2 });
       await me.window.waitFor("history:progress", (e) => e.chatId === pairChatId(john.id) && e.got === 2 && e.total === 2);
       expect(story(me, john)).toEqual(story(john, me));
+    });
+
+    // Holding more than they do (messages they've since lost) mustn't hide what you're missing: what's counted is
+    // what they have that you don't, not how many each of you has.
+    it("gives what the asker is missing even when the asker holds more than the giver", async () => {
+      const { me, john } = await laptops();
+      await say(john, me, "theirs");
+      await until(() => story(me, john).length === 1);
+      expect((await me.window.api("DELETE", routes.chat(pairChatId(john.id)))).status).toBe(204);
+      const chat = pairChatId(john.id);
+      me.contacts.transaction(() => {
+        for (let i = 0; i < 5; i++) me.contacts.addMessage({ id: randomUUID(), chatId: chat, senderId: "self", senderName: "", createdAt: Date.now() - 1000 + i, text: `only mine ${i}` }, "net");
+      });
+      const asked = await ask(me, john);
+      expect(asked).toMatchObject({ total: 1 });
+      await me.window.waitFor("history:progress", (e) => e.chatId === chat && e.got === 1 && e.total === 1);
+      expect(me.contacts.messages(chat).map((m) => m.text)).toContain("theirs");
     });
 
     // Each request is kept as a record on both laptops, with an alert at every step, so either person can see later
