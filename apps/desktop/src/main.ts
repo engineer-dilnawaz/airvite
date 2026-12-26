@@ -272,10 +272,16 @@ for (const signal of ["SIGTERM", "SIGINT", "SIGHUP"] as const) {
 /** A process that stopped because LANDrop or the system was closing it: SIGTERM can reach the helpers before the app hears it. */
 const closedNormally = (details: { reason: string; exitCode: number }) =>
   details.reason === "clean-exit" || quitting || (details.reason === "killed" && details.exitCode === 15);
-app.on("render-process-gone", (_event, _contents, details) => {
+/** When each window's page was last brought back, so one that stops again at once isn't reloaded forever. */
+const reloadedAt = new WeakMap<Electron.WebContents, number>();
+app.on("render-process-gone", (_event, contents, details) => {
   if (closedNormally(details)) return;
   dev?.failed("Window stopped", new Error(`A window's page stopped: ${details.reason} (exit code ${details.exitCode})`));
   void reportCrash("renderer", new Error(`A window's page stopped: ${details.reason} (exit code ${details.exitCode})`), details.reason);
+  // Brought back rather than left blank; once a minute at most.
+  if (contents.isDestroyed() || Date.now() - (reloadedAt.get(contents) ?? 0) < 60_000) return;
+  reloadedAt.set(contents, Date.now());
+  contents.reload();
 });
 app.on("child-process-gone", (_event, details) => {
   if (closedNormally(details)) return;
