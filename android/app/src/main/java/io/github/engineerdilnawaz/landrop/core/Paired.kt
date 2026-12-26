@@ -1171,7 +1171,9 @@ class Paired(
         val requestId = UUID.randomUUID().toString()
         setAsked(device.id, Asked(requestId, wantFiles = wantFiles))
         history(requestId, NoteKind.HistoryAsked, device.id, device.name)
-        tell(device.id, PeerEvent.HistoryRequest(requestId, wantFiles = wantFiles))
+        // What this phone has already, so only the rest comes; past the limit it asks for everything.
+        val have = store.messages(chatId).map { it.id }.takeIf { it.size <= MAX_HISTORY_HAVE }
+        tell(device.id, PeerEvent.HistoryRequest(requestId, wantFiles = wantFiles, have = have))
     }
 
     /** Stops waiting for a history this phone asked for; anything that still comes for that request is ignored. */
@@ -1185,24 +1187,38 @@ class Paired(
 
     /** What a history gives: the chat's text messages as the other side will store them. */
     /** What a history gives: the chat's messages as the other side will store them; ready files only if they were asked for. */
-    private fun givable(device: PairedDevice, wantFiles: Boolean): List<HistoryMessage> {
+    /** What each request's asker has already, by request. */
+    private val haves = java.util.concurrent.ConcurrentHashMap<String, Set<String>>()
+
+    private fun givable(device: PairedDevice, wantFiles: Boolean, have: Set<String>? = null): List<HistoryMessage> {
         val chatId = pairChatId(device.id)
         val vouches = store.vouches(chatId)
         val theirId = { id: String? -> if (id == "self") self.id else id }
+        // Each streamed album's next place, counted in its order here.
+        val places = HashMap<String, Int>()
         return store.messages(chatId).mapNotNull { m ->
+            // Already theirs: not given again.
+            if (have?.contains(m.id) == true) return@mapNotNull null
             val text = m.text?.takeIf { it.isNotEmpty() && it.length <= MAX_TEXT_LENGTH }
-            val file = m.attachment?.takeIf { wantFiles && it.ready && it.sha256 != null }
-            if (text == null && file == null) return@mapNotNull null
+            // Streamed from this phone and still shared: given as the stream it is, read from here as before, nothing copied.
+            val stream = m.attachment?.takeIf { m.senderId == "self" && !m.deleted && it.live && !it.stopped }
+            val file = m.attachment?.takeIf { stream == null && wantFiles && it.ready && it.sha256 != null }
+            if (text == null && file == null && stream == null) return@mapNotNull null
+            val album = m.albumId?.takeIf { stream != null && m.albumCount != null }
             // Their own messages go back with their word that they sent them; it covers a file even when it's left out.
             val theirVouch = if (m.senderId == device.id) vouches[m.id] else null
             HistoryMessage(
                 // Their own go back at the time they said, which their word covers, not the time they got here.
                 id = m.id, senderId = theirId(m.senderId)!!, createdAt = theirVouch?.sentAt ?: m.createdAt, text = text,
-                attachment = file?.let { WireAttachment(it.name, it.size, it.mimeType, it.sha256, it.thumb) },
+                attachment = file?.let { WireAttachment(it.name, it.size, it.mimeType, it.sha256, it.thumb) }
+                    // No small picture: thousands of them made a history slow, and the other side asks for each as it's shown.
+                    ?: stream?.let { WireAttachment(it.name, it.size, it.mimeType, null, null, live = true, seconds = it.seconds, ratio = it.ratio) },
                 replyTo = m.replyTo?.let { it.copy(senderId = theirId(it.senderId)) },
                 vouch = theirVouch?.vouch,
                 fileSha256 = m.attachment?.sha256.takeIf { file == null && theirVouch != null },
                 albumId = m.albumId,
+                albumCount = album?.let { m.albumCount },
+                albumIndex = album?.let { places.merge(it, 1, Int::plus)!! - 1 },
             )
         }
     }
@@ -1214,7 +1230,7 @@ class Paired(
         history(requestId, if (allowed) NoteKind.HistorySent else NoteKind.HistoryRefused, deviceId, ask.name, ask.total)
         val device = store.byId(deviceId)?.takeIf { !it.unpaired } ?: return@launch
         if (!allowed) return@launch tell(device.id, PeerEvent.HistoryAnswer(requestId, allowed = false))
-        val messages = givable(device, ask.wantFiles)
+        val messages = givable(device, ask.wantFiles, haves.remove(requestId))
         val files = messages.mapNotNull { it.attachment }
         tell(device.id, PeerEvent.HistoryAnswer(requestId, allowed = true, total = messages.size, bytes = files.sumOf { it.size }, files = files.size))
         // Each part waits in the outbox, so a restart on either side carries on where it stopped. Measured in bytes,
@@ -1249,15 +1265,18 @@ class Paired(
             // Only the two of them talk in this chat.
             if (senderId != "self" && senderId != device.id) continue
             val text = m.text?.takeIf { it.isNotEmpty() && it.length <= MAX_TEXT_LENGTH }
-            // A file only when files were asked for; it's fetched next and kept if its checksum matches.
-            val attachment = if (wantFiles) incoming(m.attachment) else null
+            // Streamed by the one giving it: read from them again, as when it first came. Only theirs: none can stream for another.
+            val stream = if (senderId == device.id && m.attachment?.live == true) incoming(m.attachment, streams = true) else null
+            // Otherwise a file only when files were asked for; it's fetched next and kept if its checksum matches.
+            val attachment = stream ?: if (wantFiles) incoming(m.attachment) else null
             if (text == null && attachment == null) continue
             if (!UUID_PATTERN.matches(m.id) || m.createdAt < 0) continue
             // Given back as this phone's own: only if this phone's word that it sent it checks.
             if (senderId == "self" && m.vouch != PairCrypto.vouch(self.ownMessageKey, m.id, m.createdAt, text, m.attachment?.sha256 ?: m.fileSha256)) continue
             val replyTo = m.replyTo?.let { it.copy(senderId = ours(it.senderId)) }
             val at = if (senderId == "self") m.createdAt else arrived(m.createdAt)
-            val message = Message(m.id, chatId, senderId, if (senderId == "self") selfName() else device.name, at, text, replyTo, delivered = true, attachment = attachment, albumId = albumOf(m.albumId))
+            val albumCount = m.albumCount?.takeIf { stream != null && albumOf(m.albumId) != null && it in 2..MAX_ALBUM && (m.albumIndex ?: -1) in 0 until it }
+            val message = Message(m.id, chatId, senderId, if (senderId == "self") selfName() else device.name, at, text, replyTo, delivered = true, attachment = attachment, albumId = albumOf(m.albumId), albumCount = albumCount)
             if (store.addMessage(message, m.vouch.takeIf { senderId != "self" }, m.createdAt.takeIf { it != at })) {
                 restored++
                 fetchFile(device, message)
@@ -1526,7 +1545,9 @@ class Paired(
             }
             // Nothing is sent until this phone's person allows it, from Notifications.
             is PeerEvent.HistoryRequest -> {
-                val total = givable(device, event.wantFiles).size
+                // Kept only while the app runs: after a restart the answer gives everything, which is slower but whole.
+                event.have?.takeIf { it.size <= MAX_HISTORY_HAVE }?.let { haves[event.requestId] = it.toHashSet() }
+                val total = givable(device, event.wantFiles, haves[event.requestId]).size
                 keepAsks(_asks.value + (device.id to HistoryAsk(event.requestId, device.id, device.name, total, System.currentTimeMillis(), event.wantFiles)))
                 history(event.requestId, NoteKind.HistoryRequest, device.id, device.name, total)
                 onHistoryAsk(device)
@@ -1747,6 +1768,8 @@ class Paired(
         const val MAX_LIVE_DRAFT = 300
         /** A history goes in parts of at most this many messages and about this many bytes, as on the laptops. */
         private const val HISTORY_BATCH = 200
+        /** The laptops' MAX_HISTORY_HAVE: how many messages a history request can say it has. */
+        private const val MAX_HISTORY_HAVE = 150_000
         /** A link that closed while both are here is opened again after this long. */
         private const val LINK_AGAIN_MS = 3_000L
         private const val HISTORY_BATCH_BYTES = 512 * 1024

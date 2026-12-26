@@ -361,7 +361,8 @@ function reducer(state: State, action: Action): State {
         online: e.online,
         lounge: e.lounge ?? [],
         devices: withPresence(Object.fromEntries(e.directory.map((d) => [d.id, d])), [], e.online),
-        messages: e.messages,
+        // By time, as each chat's stored copy is: a new one then finds its place in its chat (upsert).
+        messages: [...e.messages].sort((a, b) => a.createdAt - b.createdAt),
         groups: Object.fromEntries(e.groups.map((g) => [g.id, g])),
         reads: e.reads.reduce<Reads>((all, r) => ({ ...all, [r.chatId]: { ...all[r.chatId], [r.deviceId]: r.upTo } }), {}),
         meta: Object.fromEntries(e.chatMeta.map((m) => [m.chatId, m])),
@@ -431,6 +432,21 @@ function reducer(state: State, action: Action): State {
     }
     case "chat:cleared":
       return { ...state, messages: state.messages.filter((m) => m.chatId !== e.chatId || m.createdAt > e.before) };
+    case "messages:created": {
+      // A restored history's part: replaced where known, the rest added, then all put back in time order at once.
+      const at = new Map(state.messages.map((m, i) => [m.id, i]));
+      const messages = [...state.messages];
+      let added = false;
+      for (const m of e.messages) {
+        const i = at.get(m.id);
+        if (i === undefined) {
+          messages.push(m);
+          added = true;
+        } else messages[i] = m;
+      }
+      if (added) messages.sort((a, b) => a.createdAt - b.createdAt);
+      return { ...state, messages };
+    }
     case "message:created":
       // Sending is the end of typing it.
       return { ...state, messages: upsert(state.messages, e.message), typing: withTypist(state.typing, e.message.chatId, e.message.senderId, undefined) };

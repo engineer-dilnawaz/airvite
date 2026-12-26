@@ -192,6 +192,9 @@ const val MAX_CLIP_PICTURE_BYTES = 10L * 1024 * 1024
     /** The checksum of a file left out because only messages were asked for: part of what the vouch covers. */
     val fileSha256: String? = null,
     val albumId: String? = null,
+    /** A streamed album's size and this one's place in it, as PeerMessage's: it draws whole at once. */
+    val albumCount: Int? = null,
+    val albumIndex: Int? = null,
 )
 
 @Serializable sealed interface PeerEvent {
@@ -219,7 +222,8 @@ const val MAX_CLIP_PICTURE_BYTES = 10L * 1024 * 1024
     @Serializable @SerialName("clip:unshare") data class ClipUnshare(val id: String) : PeerEvent
     @Serializable @SerialName("clip:copied") data class ClipCopied(val id: String, val at: Long) : PeerEvent
     @Serializable @SerialName("unpair") data object Unpair : PeerEvent
-    @Serializable @SerialName("history:request") data class HistoryRequest(val requestId: String, val wantFiles: Boolean) : PeerEvent
+    /** `have`: the messages the asker has already, so only the rest is given. Older apps send none and get everything. */
+    @Serializable @SerialName("history:request") data class HistoryRequest(val requestId: String, val wantFiles: Boolean, val have: List<String>? = null) : PeerEvent
     @Serializable @SerialName("history:answer") data class HistoryAnswer(
         val requestId: String, val allowed: Boolean, val total: Int? = null, val bytes: Long? = null, val files: Int? = null,
     ) : PeerEvent

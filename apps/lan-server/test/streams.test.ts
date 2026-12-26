@@ -69,6 +69,28 @@ const askPieces = async (as: Laptop, from: Laptop, id: string, first: number, la
 
 describe("streaming files between paired devices", () => {
   // Phones offer Copy or Stream for a laptop only once it says it plays streams; an older one says nothing.
+  // A chat cleared on one side, or lost, gets its streams back with its history: they're read from their sender as before,
+  // nothing copied, so a history that held mostly streams no longer comes back nearly empty.
+  it("gives back a chat's streams with its history, read from their sender again, but not those it stopped", async () => {
+    const { me, john } = await laptops();
+    const bytes = randomBytes(STREAM_PIECE + 10);
+    const kept = await stream(john, me, "clip.mp4", bytes);
+    const ended = await stream(john, me, "old.mp4", randomBytes(100));
+    expect((await john.window.api("POST", routes.streamShare(ended.id), { shared: false })).status).toBe(204);
+    await until(() => !!me.contacts.message(kept.id) && !!me.contacts.message(ended.id)?.attachment?.stopped);
+    expect((await me.window.api("DELETE", routes.chat(pairChatId(john.id)))).status).toBe(204);
+    expect(me.contacts.message(kept.id)).toBeUndefined();
+
+    expect((await me.window.api("POST", routes.historyAsk(john.id), { wantFiles: false })).status).toBe(204);
+    const asked = await john.window.waitFor("history:asked", (e) => e.deviceId === me.id);
+    expect((await john.window.api("POST", routes.historyAnswer(me.id), { requestId: asked.requestId, allowed: true })).status).toBe(204);
+    await until(() => !!me.contacts.message(kept.id));
+
+    expect(me.contacts.message(kept.id)?.attachment).toMatchObject({ name: "clip.mp4", size: bytes.length, status: "live", streamed: true });
+    expect(me.contacts.message(ended.id)).toBeUndefined();
+    expect(await read(me, kept.id)).toEqual({ status: 200, bytes });
+  });
+
   it("says on its health that it plays streams", async () => {
     const { me } = await laptops();
     expect(await (await fetch(me.base + routes.health)).json()).toMatchObject({ streams: true, groups: true });

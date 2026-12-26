@@ -685,6 +685,21 @@ describe("talking to a paired laptop", () => {
       expect(await download(me, file.id)).toEqual({ status: 200, bytes: Buffer.from("the photo bytes") });
     });
 
+    // A history fills the gaps: what the asker still has isn't sent again, so a big chat missing a little comes back fast.
+    it("gives only what the asker is missing, in its place in time", async () => {
+      const { me, john } = await laptops();
+      await say(me, john, "one");
+      await say(john, me, "two");
+      await until(() => story(me, john).length === 2 && story(john, me).length === 2);
+      expect((await me.window.api("DELETE", routes.chat(pairChatId(john.id)))).status).toBe(204);
+      await say(john, me, "three");
+      await until(() => story(me, john).length === 1);
+      const asked = await ask(me, john);
+      expect(asked).toMatchObject({ total: 2 });
+      await me.window.waitFor("history:progress", (e) => e.chatId === pairChatId(john.id) && e.got === 2 && e.total === 2);
+      expect(story(me, john)).toEqual(story(john, me));
+    });
+
     // Each request is kept as a record on both laptops, with an alert at every step, so either person can see later
     // who asked when, when it was allowed, and what came back.
     it("keeps the story of a request on both laptops, with an alert at each step", async () => {
@@ -733,11 +748,12 @@ describe("talking to a paired laptop", () => {
       const { me, john } = await laptops();
       await say(me, john, "only once");
       await until(() => texts(john, me).length === 1);
+      // It has it already, so nothing is sent at all, either time.
       await ask(me, john);
-      await me.window.waitFor("history:progress", (e) => e.total === 1);
+      await me.window.waitFor("history:progress", (e) => e.total === 0);
       me.window.events.length = 0;
       await ask(me, john);
-      await me.window.waitFor("history:progress", (e) => e.total === 1);
+      await me.window.waitFor("history:progress", (e) => e.total === 0);
       expect(texts(me, john)).toEqual(["only once"]);
     });
 

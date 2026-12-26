@@ -5,7 +5,7 @@ import { isAbsolute, join } from "node:path";
 import { Readable, Transform, pipeline as linkStreams } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
-import { BATCHED_PEER_EVENTS, DELETE_FOR_EVERYONE_MS, MAX_ATTACHMENT_BYTES, MAX_GROUP_MEMBERS, MAX_GROUP_NAME_LENGTH, MAX_PEER_BATCH, MAX_PEER_BATCH_BYTES, MAX_STREAMS_ASKED, MAX_STREAM_BYTES, MAX_THUMB_LENGTH, TRASH_KEEP_MS, type TrashedMessage, isMedia, isPairChat, isPhoneGroupChat, MINE_CHAT_ID, pairChatId, PeerEventSchema, phoneGroupChatId, SinglePeerEventSchema, type SharedClip, routes, SealedPeerEventSchema, StreamsAnswerSchema, StreamsAskSchema, WhereAnswerSchema, WhereAskSchema, type Attachment, type ChatRead, type Group, type HistoryMessage, type Message, type MessageInfo, type PeerEvent, type ServerEvent } from "@landrop/protocol";
+import { BATCHED_PEER_EVENTS, DELETE_FOR_EVERYONE_MS, MAX_ATTACHMENT_BYTES, MAX_GROUP_MEMBERS, MAX_GROUP_NAME_LENGTH, MAX_HISTORY_HAVE, MAX_PEER_BATCH, MAX_PEER_BATCH_BYTES, MAX_STREAMS_ASKED, MAX_STREAM_BYTES, MAX_THUMB_LENGTH, TRASH_KEEP_MS, type TrashedMessage, isMedia, isPairChat, isPhoneGroupChat, MINE_CHAT_ID, pairChatId, PeerEventSchema, phoneGroupChatId, SinglePeerEventSchema, type SharedClip, routes, SealedPeerEventSchema, StreamsAnswerSchema, StreamsAskSchema, WhereAnswerSchema, WhereAskSchema, type Attachment, type ChatRead, type Group, type HistoryMessage, type Message, type MessageInfo, type PeerEvent, type ServerEvent } from "@landrop/protocol";
 import { HttpError } from "./chat.js";
 import type { ContactsStore, PairedDevice } from "./contacts.js";
 import { leaveGroup, mergeGroup, newGroupId, toWire, type PhoneGroup } from "./phone-groups.js";
@@ -403,11 +403,26 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
       ...(!g.members.includes(self.id) && { left: true }),
     };
   };
+  /** A file a paired device streams, as kept here: it stays with its sender and is read from there whenever it's opened. */
+  const streamedHere = (a: NonNullable<HistoryMessage["attachment"]>): Attachment | undefined =>
+    a.live && !a.folder && a.size <= MAX_STREAM_BYTES
+      ? {
+          name: a.name,
+          size: a.size,
+          mimeType: a.mimeType,
+          status: "live" as const,
+          streamed: true as const,
+          ...(a.thumb && isMedia(a.mimeType) && { thumb: a.thumb }),
+          ...(a.ratio && isMedia(a.mimeType) && { ratio: a.ratio }),
+          ...(a.seconds && a.mimeType.startsWith("video/") && { seconds: a.seconds }),
+        }
+      : undefined;
+
   /** A message from a paired device as kept here, in chat `chatId`. */
   const received = (device: PairedDevice, m: Extract<PeerEvent, { type: "message" }>["message"], chatId: string): Message => {
     const a = m.attachment;
-    // Streamed: it stays with its sender and is read from there whenever it's opened. Its words are only for older apps.
-    const streamed = a?.live && !a.folder && a.size <= MAX_STREAM_BYTES ? a : undefined;
+    // Streamed: its words are only for older apps.
+    const streamed = a && streamedHere(a);
     return {
       id: m.id,
       chatId,
@@ -426,18 +441,7 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
           ...(a.thumb && a.thumb.length <= MAX_THUMB_LENGTH && isMedia(a.mimeType) && { thumb: a.thumb }),
         },
       }),
-      ...(streamed && {
-        attachment: {
-          name: streamed.name,
-          size: streamed.size,
-          mimeType: streamed.mimeType,
-          status: "live" as const,
-          streamed: true as const,
-          ...(streamed.thumb && isMedia(streamed.mimeType) && { thumb: streamed.thumb }),
-          ...(streamed.ratio && isMedia(streamed.mimeType) && { ratio: streamed.ratio }),
-          ...(streamed.seconds && streamed.mimeType.startsWith("video/") && { seconds: streamed.seconds }),
-        },
-      }),
+      ...(streamed && { attachment: streamed }),
       ...(m.replyTo && { replyTo: { ...m.replyTo, senderId: m.replyTo.senderId === self.id ? "self" : m.replyTo.senderId } }),
       ...(m.albumId && { albumId: m.albumId }),
       ...(m.albumId && m.albumCount !== undefined && m.albumIndex !== undefined && m.albumIndex < m.albumCount && { albumCount: m.albumCount, albumIndex: m.albumIndex }),
@@ -569,13 +573,18 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
   // ---------- History ----------
 
   /** Requests for this laptop's copy of a chat, waiting for its user to allow them, by who asked. */
-  const asks = new Map<string, { requestId: string; wantFiles: boolean }>();
+  const asks = new Map<string, { requestId: string; wantFiles: boolean; have?: ReadonlySet<string> }>();
 
   /** What a history gives: the chat's messages as the other side will store them; files only if asked for. */
-  const givable = (device: PairedDevice, wantFiles: boolean): HistoryMessage[] =>
+  const givable = (device: PairedDevice, wantFiles: boolean, have?: ReadonlySet<string>): HistoryMessage[] =>
     contacts.tagged(pairChatId(device.id)).flatMap(({ message: m, network }) => {
-      const file = wantFiles && m.attachment?.status === "ready" && m.attachment.sha256 ? m.attachment : undefined;
-      if (!m.text && !file) return [];
+      // Already theirs: not given again.
+      if (have?.has(m.id)) return [];
+      // Streamed from this laptop and still shared: given as the stream it is, read from here as before, nothing copied.
+      const own = m.senderId === "self" ? m.attachment : undefined;
+      const stream = own?.streamed && !own.stopped && !own.folder && own.size <= MAX_STREAM_BYTES ? own : undefined;
+      const file = !stream && wantFiles && m.attachment?.status === "ready" && m.attachment.sha256 ? m.attachment : undefined;
+      if (!m.text && !file && !stream) return [];
       const theirId = (id: string | undefined) => (id === "self" ? self.id : id);
       // Their own messages go back with their word that they sent them; it covers a file even when it's left out.
       const theirVouch = m.senderId === device.id ? contacts.vouchOf(m.id) : undefined;
@@ -591,6 +600,18 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
           ...(theirVouch && leftOut && { fileSha256: leftOut }),
           ...(m.text && { text: m.text }),
           ...(file && { attachment: { name: file.name, size: file.size, mimeType: file.mimeType, sha256: file.sha256, ...(file.thumb && { thumb: file.thumb }) } }),
+          // No small picture: thousands of them made a history slow, and the other side asks for each as it's shown.
+          ...(stream && {
+            attachment: {
+              name: stream.name,
+              size: stream.size,
+              mimeType: stream.mimeType,
+              live: true as const,
+              ...(stream.ratio && { ratio: stream.ratio }),
+              ...(stream.seconds && { seconds: stream.seconds }),
+            },
+          }),
+          ...(m.albumId && m.albumCount !== undefined && m.albumIndex !== undefined && { albumCount: m.albumCount, albumIndex: m.albumIndex }),
           ...(m.replyTo && { replyTo: { ...m.replyTo, senderId: theirId(m.replyTo.senderId) } }),
           ...(m.albumId && { albumId: m.albumId }),
         },
@@ -605,6 +626,7 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
     const chatId = pairChatId(device.id);
     let restored = 0;
     let restoredFiles = 0;
+    const added: Message[] = [];
     const ours = (id: string | undefined) => (id === self.id ? "self" : id);
     for (const m of messages) {
       const senderId = ours(m.senderId);
@@ -613,6 +635,8 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
       // Given back as this laptop's own: only if this laptop's word that it sent it checks.
       const sha256 = m.attachment?.sha256 ?? m.fileSha256;
       if (senderId === "self" && m.vouch !== vouch(ownKey, { id: m.id, createdAt: m.createdAt, text: m.text, sha256 })) continue;
+      // Streamed by the one giving it: read from them again, as when it first came. Only theirs: none can stream for another.
+      const stream = senderId === device.id && m.attachment ? streamedHere(m.attachment) : undefined;
       const message: Message = {
         id: m.id,
         chatId,
@@ -631,18 +655,22 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
         ...(m.attachment.thumb && isMedia(m.attachment.mimeType) && { thumb: m.attachment.thumb }),
       },
           }),
+        ...(stream && { attachment: stream }),
         ...(m.replyTo && { replyTo: { ...m.replyTo, senderId: ours(m.replyTo.senderId) } }),
         ...(m.albumId && { albumId: m.albumId }),
+        ...(stream && m.albumId && m.albumCount !== undefined && m.albumIndex !== undefined && m.albumIndex < m.albumCount && { albumCount: m.albumCount, albumIndex: m.albumIndex }),
       };
       if (!message.text && !message.attachment) continue;
       if (senderId !== "self" && m.vouch) contacts.keepVouch(m.id, m.vouch, moved(m.createdAt, message));
       if (contacts.addMessage(message, m.network ?? ctx.networkId)) {
         restored++;
         if (message.attachment) restoredFiles++;
-        ctx.tellWindow((w) => ({ type: "message:created", message: shown(message, w.device) }));
+        added.push(message);
         void fetchFile(device, message);
       }
     }
+    // The part shown at once, not a window update for each of thousands.
+    if (added.length) ctx.tellWindow((w) => ({ type: "messages:created", messages: added.map((m) => shown(m, w.device)) }));
     return { restored, restoredFiles };
   };
   const filesIn = (messages: HistoryMessage[]) => messages.filter((m) => m.attachment).length;
@@ -927,10 +955,11 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
             break;
           }
           case "history:request": {
-            asks.set(device.id, { requestId: event.requestId, wantFiles: event.wantFiles });
+            const have = event.have && new Set(event.have);
+            asks.set(device.id, { requestId: event.requestId, wantFiles: event.wantFiles, ...(have && { have }) });
             contacts.logHistory(event.requestId, { deviceId: device.id, role: "gave", wantFiles: event.wantFiles, askedAt: Date.now() });
             ctx.onHistoryNews("history-request", device, event.requestId);
-            const messages = givable(device, event.wantFiles);
+            const messages = givable(device, event.wantFiles, have);
             const bytes = messages.reduce((sum, m) => sum + (m.attachment?.size ?? 0), 0);
             ctx.tellWindow(() => ({ type: "history:asked", requestId: event.requestId, deviceId: device.id, total: messages.length, bytes }));
             break;
@@ -1663,7 +1692,9 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
       const requestId = randomUUID();
       contacts.setHistoryAsked(id, { requestId, wantFiles, got: 0 });
       contacts.logHistory(requestId, { deviceId: id, role: "asked", wantFiles, askedAt: Date.now() });
-      tell(id, { type: "history:request", requestId, wantFiles });
+      // What this laptop has already, so only the rest comes; past the limit it asks for everything.
+      const ids = contacts.messages(pairChatId(id)).map((m) => m.id);
+      tell(id, { type: "history:request", requestId, wantFiles, ...(ids.length <= MAX_HISTORY_HAVE && { have: ids }) });
     },
 
     /** This laptop's user allowed or declined a paired device's request; allowed, the chat goes in parts, oldest first. */
@@ -1676,7 +1707,7 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
         contacts.logHistory(requestId, { answeredAt: Date.now(), allowed: false });
         return tell(id, { type: "history:answer", requestId, allowed: false });
       }
-      const messages = givable(device, ask.wantFiles);
+      const messages = givable(device, ask.wantFiles, ask.have);
       const bytes = messages.reduce((sum, m) => sum + (m.attachment?.size ?? 0), 0);
       const files = filesIn(messages);
       contacts.logHistory(requestId, { answeredAt: Date.now(), allowed: true, total: messages.length, files, ...(!messages.length && { doneAt: Date.now() }) });

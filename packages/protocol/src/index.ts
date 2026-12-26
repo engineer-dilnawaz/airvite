@@ -60,6 +60,8 @@ export const MAX_FILE_NAME_LENGTH = 255;
 export const MAX_DEVICE_NAME_LENGTH = 64;
 /** How many recent messages per chat a device receives when it joins. */
 export const HISTORY_LIMIT = 500;
+/** How many messages a history request can say it has (about 5.6 MB of ids); a chat with more asks for everything. */
+export const MAX_HISTORY_HAVE = 150_000;
 
 // ---------- Devices ----------
 
@@ -1068,7 +1070,13 @@ export const SinglePeerEventSchema = z.union([
   /** Its user changed what one of their messages says, with their word that the new words are theirs. */
   z.object({ type: z.literal("edit"), messageId: z.string().uuid(), text: z.string().min(1).max(MAX_TEXT_LENGTH), vouch: z.string().max(200) }),
   /** Its user asks for this side's copy of the chat. Nothing is sent until this computer's user allows it. */
-  z.object({ type: z.literal("history:request"), requestId: z.string().uuid(), wantFiles: z.boolean() }),
+  z.object({
+    type: z.literal("history:request"),
+    requestId: z.string().uuid(),
+    wantFiles: z.boolean(),
+    /** The messages the asker has already: only the rest is given. Older apps send none, and are given everything. */
+    have: z.array(z.string().uuid()).max(MAX_HISTORY_HAVE).optional().catch(undefined),
+  }),
   /** The answer to a history request, with how much is coming. */
   z.object({
     type: z.literal("history:answer"),
@@ -1492,6 +1500,8 @@ export type ServerEvent =
   /** To every tab of the device that deleted the chat: drop its messages up to `before`. */
   | { type: "chat:cleared"; chatId: string; before: number }
   | { type: "message:created"; message: Message }
+  /** Many at once, each where its time puts it: a restored history's part. */
+  | { type: "messages:created"; messages: Message[] }
   | { type: "message:updated"; message: Message }
   /** To a chat's members: several of its messages changed at once (files the host removed to free up space). */
   | { type: "messages:updated"; chatId: string; messages: Message[] }
