@@ -1186,8 +1186,12 @@ export async function buildApp({
     let restoring = false;
     let alive = true;
     socket.on("pong", () => (alive = true));
+    // A big message still going out on a slow link (a long history) holds its pong back: alive while it keeps moving.
+    let unsent = 0;
     const heartbeat = setInterval(() => {
-      if (!alive) return socket.terminate();
+      const moving = socket.bufferedAmount > 0 && socket.bufferedAmount < (unsent || Infinity);
+      unsent = socket.bufferedAmount;
+      if (!alive && !moving) return socket.terminate();
       alive = false;
       socket.ping();
     }, heartbeatMs);

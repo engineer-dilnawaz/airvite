@@ -36,8 +36,8 @@ class LanDropApp : Application(), Notifier, coil3.SingletonImageLoader.Factory {
                 okhttp3.OkHttpClient.Builder().connectTimeout(8, java.util.concurrent.TimeUnit.SECONDS).readTimeout(45, java.util.concurrent.TimeUnit.SECONDS).build()
             }))
             add(io.github.engineerdilnawaz.landrop.core.VideoStillDecoder.Factory())
-            // Drawings (SVG) too, as the laptops show them.
-            add(coil3.svg.SvgDecoder.Factory())
+            // Drawings (SVG) too, on a backing that shows them, as the laptops do.
+            add(io.github.engineerdilnawaz.landrop.core.BackedSvgDecoder.Factory())
         }
         // Only the small pictures streamed files' senders make are kept on disk (rememberStill's `keep`), capped, and
         // gone with their message or Clear cache; nothing else read is kept.

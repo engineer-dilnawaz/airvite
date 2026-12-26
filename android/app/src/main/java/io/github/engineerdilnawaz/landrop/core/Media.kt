@@ -300,3 +300,39 @@ class VideoStillDecoder(private val source: coil3.decode.ImageSource, private va
         private val PHOTO_BRANDS = setOf("heic", "heix", "hevc", "heim", "heis", "mif1", "msf1", "avif", "avis")
     }
 }
+
+/**
+ * A drawing (SVG) on a backing, as the laptops' tiles show it: white, or black for a light drawing white would hide.
+ * Only how it's shown here; the file is never changed.
+ */
+class BackedSvgDecoder(private val drawing: coil3.decode.Decoder) : coil3.decode.Decoder {
+    override suspend fun decode(): coil3.decode.DecodeResult? {
+        val result = drawing.decode() ?: return null
+        val art = (result.image as? coil3.BitmapImage)?.bitmap ?: return result
+        val readable = if (art.config == android.graphics.Bitmap.Config.HARDWARE) art.copy(android.graphics.Bitmap.Config.ARGB_8888, false) else art
+        val backed = android.graphics.Bitmap.createBitmap(readable.width, readable.height, android.graphics.Bitmap.Config.ARGB_8888)
+        android.graphics.Canvas(backed).apply {
+            drawColor(if (isLight(readable)) android.graphics.Color.BLACK else android.graphics.Color.WHITE)
+            drawBitmap(readable, 0f, 0f, null)
+        }
+        return coil3.decode.DecodeResult(backed.asImage(), result.isSampled)
+    }
+
+    /** Whether what's drawn is mostly light, from a grid of points across it; a blank one isn't. */
+    private fun isLight(art: android.graphics.Bitmap): Boolean {
+        var drawn = 0
+        var light = 0.0
+        for (y in 0 until 32) for (x in 0 until 32) {
+            val c = art.getPixel(x * art.width / 32, y * art.height / 32)
+            if (android.graphics.Color.alpha(c) < 128) continue
+            drawn++
+            light += (0.2126 * android.graphics.Color.red(c) + 0.7152 * android.graphics.Color.green(c) + 0.0722 * android.graphics.Color.blue(c)) / 255
+        }
+        return drawn > 0 && light / drawn > 0.7
+    }
+
+    class Factory(private val svg: coil3.svg.SvgDecoder.Factory = coil3.svg.SvgDecoder.Factory()) : coil3.decode.Decoder.Factory {
+        override fun create(result: coil3.fetch.SourceFetchResult, options: coil3.request.Options, imageLoader: coil3.ImageLoader) =
+            svg.create(result, options, imageLoader)?.let(::BackedSvgDecoder)
+    }
+}

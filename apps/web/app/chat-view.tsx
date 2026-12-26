@@ -1579,11 +1579,12 @@ function SayHi({ chat, onWave, className = "" }: { chat: OpenChat; onWave: () =>
 }
 
 /** Back to the newest message, as on the phones: a round button, with how many came from them while you were up; or, up, back to the top. */
-export function ToNewest({ count, up, onClick }: { count: number; up?: boolean; onClick: () => void }) {
+/** `solid`: on the accent, for a list of rows the panel-coloured one would disappear into. */
+export function ToNewest({ count, up, solid, onClick }: { count: number; up?: boolean; solid?: boolean; onClick: () => void }) {
   const label = up ? "Back to the top" : "Newest messages";
   return (
     <span className="pointer-events-auto relative block">
-      <button onClick={onClick} aria-label={label} title={label} className="mr-0.5 mt-1.5 flex size-[42px] items-center justify-center rounded-full bg-panel text-foreground">
+      <button onClick={onClick} aria-label={label} title={label} className={`mr-0.5 mt-1.5 flex size-[42px] items-center justify-center rounded-full ${solid ? "bg-accent-fill text-white" : "bg-panel text-foreground"}`}>
         <span className={up ? "rotate-180" : undefined}>
           <ChevronIcon size={20} />
         </span>

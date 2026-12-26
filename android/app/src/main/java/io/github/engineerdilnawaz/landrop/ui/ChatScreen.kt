@@ -2261,13 +2261,14 @@ internal fun lastHere(at: Long): String {
 
 /** Back to the newest message, with how many came from them while you were scrolled up; or, up, back to the top. */
 @Composable
-internal fun ToNewest(count: Int, up: Boolean = false, onClick: () -> Unit) {
+/** `solid`: on the accent, for a list of rows the panel-coloured one would disappear into. */
+internal fun ToNewest(count: Int, up: Boolean = false, solid: Boolean = false, onClick: () -> Unit) {
     Box {
         Box(
-            Modifier.padding(top = 6.dp, end = 2.dp).size(42.dp).clip(CircleShape).background(colors.panel)
+            Modifier.padding(top = 6.dp, end = 2.dp).size(42.dp).clip(CircleShape).background(if (solid) colors.accentFill else colors.panel)
                 .clickable(interactionSource = null, indication = null, onClick = onClick),
             contentAlignment = Alignment.Center,
-        ) { Icon(if (up) Ico.ArrowUp else Ico.ArrowDown, if (up) "Back to the top" else "Newest messages", Modifier.size(20.dp), tint = colors.foreground) }
+        ) { Icon(if (up) Ico.ArrowUp else Ico.ArrowDown, if (up) "Back to the top" else "Newest messages", Modifier.size(20.dp), tint = if (solid) Color.White else colors.foreground) }
         if (count > 0) Box(Modifier.align(Alignment.TopEnd)) { CountBadge(count) }
     }
 }

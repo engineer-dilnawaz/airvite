@@ -2,6 +2,7 @@ package io.github.engineerdilnawaz.landrop.ui
 
 import io.github.engineerdilnawaz.landrop.core.copyText
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -130,6 +131,8 @@ fun ChatFilesScreen(node: Node, chatId: String, go: Go) {
     var ask by remember { mutableStateOf<String?>(null) }
     val soon = { what: String -> toaster.show("$what is coming soon") }
     val list = androidx.compose.foundation.lazy.rememberLazyListState()
+    // Another tab opens at its own start, the header and tabs (item 1) left where they are.
+    LaunchedEffect(tab) { if (list.firstVisibleItemIndex > 1) list.scrollToItem(1) }
     // The name moves into the top bar once the big one has scrolled away.
     val folded by animateFloatAsState(if (list.firstVisibleItemIndex > 0 || list.firstVisibleItemScrollOffset > 420) 1f else 0f, label = "title")
     val mediaRows = read?.mediaRows.orEmpty()
@@ -293,6 +296,21 @@ fun ChatFilesScreen(node: Node, chatId: String, go: Go) {
                         }
                     }
                     Spacer(Modifier.navigationBarsPadding().height(32.dp))
+                }
+            }
+        }
+        // Far down a tab: the way back to the top, as in an album.
+        val down by remember { androidx.compose.runtime.derivedStateOf { list.firstVisibleItemIndex >= 6 } }
+        androidx.compose.animation.AnimatedVisibility(
+            down, Modifier.align(Alignment.BottomEnd).navigationBarsPadding().padding(end = 12.dp, bottom = 16.dp),
+            enter = androidx.compose.animation.fadeIn(tween(200)) + androidx.compose.animation.scaleIn(tween(200), initialScale = 0.8f),
+            exit = androidx.compose.animation.fadeOut(tween(160)) + androidx.compose.animation.scaleOut(tween(160), targetScale = 0.8f),
+        ) {
+            ToNewest(0, up = true, solid = true) {
+                scope.launch {
+                    // From far down, land near the top first, then glide the rest.
+                    if (list.firstVisibleItemIndex > 60) list.scrollToItem(30)
+                    list.animateScrollToItem(0)
                 }
             }
         }

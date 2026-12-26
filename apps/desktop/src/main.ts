@@ -1,7 +1,7 @@
 import { execFile, execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { link, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { link, open, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { homedir, networkInterfaces, release, tmpdir } from "node:os";
 import { dirname, extname, join } from "node:path";
 import { format } from "node:util";
@@ -55,6 +55,17 @@ async function osThumbnail(path: string, px: number, name: string): Promise<Buff
   // Only among the app's own files, never beside yours (a Downloads file streamed from where it is).
   const named = ext && extname(path).toLowerCase() !== ext && path.startsWith(DATA_DIR) ? join(dirname(path), `.thumb-${randomUUID()}${ext}`) : undefined;
   try {
+    // A photo whose name says another kind (a JPEG called .png): Quick Look goes by the name and gives the kind's icon,
+    // so it's read as what it is instead.
+    const said = PICTURE_KIND[ext];
+    const actually = said && (await pictureKind(path));
+    if (actually && actually !== said) {
+      const image = nativeImage.createFromPath(path);
+      if (image.isEmpty()) return undefined;
+      const { width, height } = image.getSize();
+      const scale = Math.min(1, px / Math.max(width, height));
+      return image.resize({ width: Math.round(width * scale), height: Math.round(height * scale), quality: "good" }).toJPEG(82);
+    }
     if (named) await link(path, named);
     const image = await nativeImage.createThumbnailFromPath(named ?? path, { width: px, height: px });
     return image.isEmpty() ? undefined : image.toJPEG(82);
@@ -67,6 +78,23 @@ async function osThumbnail(path: string, px: number, name: string): Promise<Buff
   }
 }
 const THUMBNAILS_AT_ONCE = 8;
+/** The kind of photo each name says. */
+const PICTURE_KIND: Record<string, string | undefined> = { ".jpg": "jpeg", ".jpeg": "jpeg", ".png": "png", ".gif": "gif", ".webp": "webp" };
+/** What kind of photo a file really is, by its first bytes; none if it isn't one of these. */
+async function pictureKind(path: string): Promise<string | undefined> {
+  const file = await open(path, "r");
+  try {
+    const { buffer, bytesRead } = await file.read(Buffer.alloc(12), 0, 12, 0);
+    const head = buffer.subarray(0, bytesRead);
+    if (head[0] === 0xff && head[1] === 0xd8 && head[2] === 0xff) return "jpeg";
+    if (head.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) return "png";
+    if (head.subarray(0, 4).toString("latin1") === "GIF8") return "gif";
+    if (head.subarray(0, 4).toString("latin1") === "RIFF" && head.subarray(8, 12).toString("latin1") === "WEBP") return "webp";
+    return undefined;
+  } finally {
+    await file.close();
+  }
+}
 /** AirVite Test and the dev app only ever meet each other on the Wi-Fi, never a real AirVite (see startHost's `test`). */
 const TEST_NETWORK = TEST || !app.isPackaged;
 /** The name in the menu, dialogs and tooltip. */

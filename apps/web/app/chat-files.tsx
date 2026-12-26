@@ -5,7 +5,7 @@ import { useVirtualizer } from "@tanstack/react-virtual";
 import { createPortal } from "react-dom";
 import { isAvailable, previewKind, type Message } from "@landrop/protocol";
 import { ChatAvatar } from "./chat-list";
-import type { OpenChat } from "./chat-view";
+import { Reveal, ToNewest, type OpenChat } from "./chat-view";
 import { GroupIconArt } from "./group-icons";
 import { Divider } from "./settings-kit";
 import { Img, isHeic } from "./heic";
@@ -179,7 +179,7 @@ export function ChatFiles({
   messages: Message[];
   selfId?: string;
   nameOf: (id: string | undefined, fallback: string) => string;
-  urls: (messageId: string) => { download: string; preview: string };
+  urls: (messageId: string) => { download: string; preview: string; thumb: string };
   onOpenMedia: (message: Message) => void;
   onOpenFile: (message: Message) => void;
   onOpenFolder: (message: Message) => void;
@@ -188,9 +188,31 @@ export function ChatFiles({
   onClose: () => void;
 }) {
   const [tab, setTab] = useState<Tab>("media");
+  const [down, setDown] = useState(false);
+  // Where the tabs sit before they stick: another tab opens at its own start, the header and tabs left where they are.
+  const tabsAt = useRef<HTMLDivElement>(null);
+  const openTab = (next: Tab) => {
+    const list = scroller.current;
+    const at = tabsAt.current;
+    if (list && at) {
+      const start = at.getBoundingClientRect().bottom - list.getBoundingClientRect().top + list.scrollTop;
+      if (list.scrollTop > start) list.scrollTop = start;
+    }
+    setTab(next);
+  };
+  const toTop = () => {
+    const list = scroller.current;
+    if (!list) return;
+    // From far down, land near the top first, then glide the rest.
+    if (list.scrollTop > 4000) list.scrollTop = 2000;
+    list.scrollTo({ top: 0, behavior: "smooth" });
+  };
   // Pictures that couldn't be read (a streamed file moved or deleted where it was picked): their mark, not a broken image.
   const [unreadable, setUnreadable] = useState<ReadonlySet<string>>(new Set());
   const cantRead = (id: string) => setUnreadable((was) => (was.has(id) ? was : new Set(was).add(id)));
+  // Tiles whose small picture the host couldn't make: those show the file itself instead, as the album does.
+  const [thumbless, setThumbless] = useState<ReadonlySet<string>>(new Set());
+  const noThumb = (id: string) => setThumbless((was) => (was.has(id) ? was : new Set(was).add(id)));
   // The name moves into the top bar once the big one has scrolled away.
   const [folded, setFolded] = useState(false);
   useEscape(onClose);
@@ -212,7 +234,7 @@ export function ChatFiles({
 
   return createPortal(
     <div role="dialog" aria-modal="true" aria-label={`${chat.title}: info`} className="fixed inset-0 z-50 flex flex-col bg-panel text-foreground">
-      <div className="mx-auto flex min-h-0 w-full max-w-3xl flex-1 flex-col">
+      <div className="relative mx-auto flex min-h-0 w-full max-w-3xl flex-1 flex-col">
         <header className="flex h-16 shrink-0 items-center px-1 pt-[env(safe-area-inset-top)] box-content md:box-border md:pt-0">
           <button onClick={onClose} aria-label="Back to the chat" title="Back" className="flex size-12 shrink-0 items-center justify-center rounded-full text-foreground">
             <BackIcon />
@@ -226,7 +248,10 @@ export function ChatFiles({
           </div>
           <DropdownMenu label="More" buttonClass="!size-12 !text-foreground" items={menu} />
         </header>
-        <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto pb-[env(safe-area-inset-bottom)]" onScroll={(e) => setFolded(e.currentTarget.scrollTop > 160)}>
+        <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto pb-[env(safe-area-inset-bottom)]" onScroll={(e) => {
+            setFolded(e.currentTarget.scrollTop > 160);
+            setDown(e.currentTarget.scrollTop > 1200);
+          }}>
           <div className="flex flex-col items-center px-6 text-center">
             <InfoFace chat={chat} size="xl" />
             <h2 className="mt-4 line-clamp-2 text-[24px] font-bold">{chat.title}</h2>
@@ -243,7 +268,8 @@ export function ChatFiles({
             </div>
           </div>
           {/* What's been sent: the tabs stay at the top as it all scrolls. */}
-          <div className="sticky top-0 z-10 mt-5 bg-panel px-2 pb-2.5">
+          <div ref={tabsAt} className="h-5" />
+          <div className="sticky top-0 z-10 bg-panel px-2 pb-2.5">
             <Tabs
               items={[
                 ["media", "Media", media.length, <ImageIcon key="i" size={20} />],
@@ -251,7 +277,7 @@ export function ChatFiles({
                 ["links", "Links", links.length, <LinkIcon key="i" size={20} />],
               ]}
               selected={tab}
-              onSelect={setTab}
+              onSelect={openTab}
             />
           </div>
           {tab === "media" ? (
@@ -262,7 +288,7 @@ export function ChatFiles({
                 items={media}
                 scroller={scroller}
                 tile={(m) => {
-                  const { preview } = urls(m.id);
+                  const { preview, thumb } = urls(m.id);
                   const a = m.attachment!;
                   // Stream off: blurred in its place, as in the chat; one sent to you no longer opens.
                   const stopped = !!a.streamed && !!a.stopped;
@@ -275,6 +301,18 @@ export function ChatFiles({
                           <img src={a.thumb} alt="" draggable={false} className="size-full object-cover" />
                         ) : unreadable.has(m.id) ? (
                           <span className={`flex size-full items-center justify-center text-muted ${stopped ? "blur-[3px]" : ""}`}>{kindOf(m) === "image" ? <ImageIcon size={28} /> : <VideoIcon size={28} />}</span>
+                        ) : !thumbless.has(m.id) ? (
+                          <>
+                            {/* eslint-disable-next-line @next/next/no-img-element -- the host's thumbnail, already small */}
+                            <img src={thumb} alt="" loading="lazy" decoding="async" draggable={false} onError={() => noThumb(m.id)} className="size-full object-cover" />
+                            {kindOf(m) === "video" && (
+                              <span className="absolute inset-0 flex items-center justify-center">
+                                <span className="flex size-10 items-center justify-center pill bg-black/45 pl-0.5 text-white">
+                                  <PlayIcon size={16} />
+                                </span>
+                              </span>
+                            )}
+                          </>
                         ) : kindOf(m) === "image" ? (
                           <Img heic={isHeic(m.attachment!.mimeType, m.attachment!.name)} src={preview} alt="" loading="lazy" draggable={false} onError={() => cantRead(m.id)} className="size-full object-cover" />
                         ) : (
@@ -368,6 +406,17 @@ export function ChatFiles({
           )}
           {end}
           <div className="h-8" />
+        </div>
+        {/* Far down a tab: the way back to the top, as in an album. */}
+        <div className="pointer-events-none absolute bottom-[max(1.25rem,env(safe-area-inset-bottom))] right-4 z-10">
+          <Reveal show={down} kind="pop">
+            <ToNewest
+              count={0}
+              up
+              solid
+              onClick={toTop}
+            />
+          </Reveal>
         </div>
       </div>
     </div>,
