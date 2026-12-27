@@ -3,6 +3,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import {
   STORAGE_CAP_CHOICES,
+  THUMB_CACHE_BYTES,
   previewKind,
   routes,
   storageCapLabel,
@@ -16,6 +17,7 @@ import {
 import { TOAST_AFTER_RELOAD_KEY, clearBrowserContent } from "./fresh-start";
 import { CARD, ChoiceRow, Divider, GroupLabel, TRACK, TileIcon } from "./settings-kit";
 import { BackIcon, ChatsIcon, ChevronIcon, ClipboardIcon, FILLED_BUTTON, FileIcon, ICON_BUTTON, ImageIcon, PlayIcon, RestartIcon, SHEET_ITEM, Sheet, Spinner, StorageIcon, TEXT_BUTTON, TickIcon, TrashIcon, UserIcon, WifiIcon, formatBytes, formatDay } from "./ui";
+import { ZipIcon } from "./bubble";
 import { extColour } from "./chat-files";
 import { Img, isHeic } from "./heic";
 import { VideoStill } from "./video-still";
@@ -174,6 +176,7 @@ function HostStorage({ api, scanned, chatTitle, chatAvatar, preview, onOpenClipb
       </div>
 
       {report.kept && <KeepAtMost kept={report.kept} api={api} onAsk={setAsk} onChanged={measure} onNotice={onNotice} />}
+      {report.thumbs && <Thumbnails thumbs={report.thumbs} api={api} onChanged={measure} onNotice={onNotice} />}
 
       <GroupLabel>Free up space</GroupLabel>
       {bridge && local && (
@@ -384,6 +387,53 @@ function KeepAtMost({
   );
 }
 
+/** Kept or made each time, the choice chat info asks once (ThumbsAskSheet), with what's kept now. */
+function Thumbnails({ thumbs, api, onChanged, onNotice }: { thumbs: NonNullable<StorageReport["thumbs"]>; api: Api; onChanged: () => void; onNotice: (text: string) => void }) {
+  return (
+    <div className={`${CARD} mt-3`}>
+      <ChoiceRow
+        icon={<ImageIcon size={20} />}
+        tint="#7c3aed"
+        title="Thumbnails"
+        hint={thumbs.cache === "fresh" ? "Made from each file every time" : `${formatBytes(thumbs.bytes)} kept, up to ${formatBytes(THUMB_CACHE_BYTES)}`}
+        choices={[
+          ["keep", `Keep up to ${formatBytes(THUMB_CACHE_BYTES)}`],
+          ["fresh", "Make each time"],
+        ]}
+        value={thumbs.cache ?? "keep"}
+        onChange={(cache) => void api<PairedSettings>(routes.pairedSettings, "PUT", { thumbCache: cache }).then(onChanged, (err: Error) => onNotice(err.message))}
+      />
+    </div>
+  );
+}
+
+/**
+ * Asked the first time a chat's info opens on this computer: thumbnails kept, so photo grids show at once from then on,
+ * or made from each file every time, which keeps nothing but is slower the first time each is seen. Either can be
+ * changed in Settings → Storage. Closed without a choice, it asks again next time.
+ */
+export function ThumbsAskSheet({ onChoose, onClose }: { onChoose: (cache: "keep" | "fresh") => void; onClose: () => void }) {
+  return (
+    <Sheet label="Thumbnails" onClose={onClose}>
+      <div className="px-6 pb-2 pt-2">
+        <h2 className="text-[17px] font-medium">Keep thumbnails on this computer?</h2>
+        <p className="mt-1 text-[14px] text-muted">
+          Kept, photo and video grids show at once every time, using up to {formatBytes(THUMB_CACHE_BYTES)}; the ones you haven&apos;t looked at for longest
+          make room. Made each time, nothing is kept, and each one takes a moment the first time you see it. You can change this in Settings → Storage.
+        </p>
+      </div>
+      <div className="flex flex-wrap justify-end gap-2 px-4 pt-2">
+        <button onClick={() => onChoose("fresh")} className={TEXT_BUTTON}>
+          Make each time
+        </button>
+        <button onClick={() => onChoose("keep")} className={FILLED_BUTTON} autoFocus>
+          Keep up to {formatBytes(THUMB_CACHE_BYTES)}
+        </button>
+      </div>
+    </Sheet>
+  );
+}
+
 /**
  * Asked once, while no storage limit has been chosen and staying within the default would remove some files: nothing
  * is removed until a choice is made. Keeping the limit removes them at once; Decide later asks again another time.
@@ -514,9 +564,13 @@ function ChatFiles({
                 return (
                   <li key={f.messageId}>
                     <label className="flex cursor-pointer items-center gap-3 px-5 py-2 hover:bg-hover">
-                      <span className="flex size-10 shrink-0 items-center justify-center text-[10px] font-bold text-white sq-10" style={{ background: extColour(ext) }}>
-                        {ext}
-                      </span>
+                      {ext === "ZIP" ? (
+                        <ZipIcon className="size-10" />
+                      ) : (
+                        <span className="flex size-10 shrink-0 items-center justify-center text-[10px] font-bold text-white sq-10" style={{ background: extColour(ext) }}>
+                          {ext}
+                        </span>
+                      )}
                       <span className="min-w-0 flex-1">
                         <span className="block truncate text-[15px]">{f.name}</span>
                         <span className="block text-[13px] text-muted">

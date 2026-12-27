@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import type { Message } from "@landrop/protocol";
-import { Avatar, formatBytes } from "./ui";
+import { Avatar } from "./ui";
 
 export interface OnlinePerson {
   /** The private chat id: the same seed the chat list's avatar uses. */
@@ -48,36 +47,13 @@ function useLeaving(people: OnlinePerson[]) {
   return list;
 }
 
-function Stat({ label, value, format, delay }: { label: string; value: number; format?: (n: number) => string; delay: number }) {
-  const shown = useCountUp(value);
-  return (
-    <div className="page-in flex flex-col items-center gap-1 rounded-xl bg-panel px-3 py-4" style={{ animationDelay: `${delay}ms` }}>
-      {/* Keyed by the value so each change replays the small bump. */}
-      <span key={value} className="stat-bump text-[24px] font-semibold tabular-nums tracking-tight">
-        {format ? format(Math.round(shown)) : Math.round(shown).toLocaleString()}
-      </span>
-      <span className="text-[12px] text-muted">{label}</span>
-    </div>
-  );
-}
-
-/** The welcome pane's live numbers: what this device has sent, and who is connected right now. */
-export function WelcomeStats({ messages, selfId, online, vpn }: { messages: Message[]; selfId?: string; online: OnlinePerson[]; vpn?: boolean }) {
-  const mine = selfId ? messages.filter((m) => m.senderId === selfId) : [];
-  const sent = mine.filter((m) => m.text && !m.attachment).length;
-  const files = mine.filter((m) => m.attachment);
-  const bytes = files.reduce((sum, m) => sum + (m.attachment?.size ?? 0), 0);
+/** The welcome pane's live line: who is connected right now. */
+export function WelcomeStats({ online, vpn }: { online: OnlinePerson[]; vpn?: boolean }) {
   const people = useLeaving(online);
 
   return (
     <div className="mt-4 flex w-full max-w-md flex-col gap-6">
-      <div className="grid grid-cols-3 gap-2">
-        <Stat label="Messages sent" value={sent} delay={0} />
-        <Stat label="Files shared" value={files.length} delay={60} />
-        <Stat label="Data sent" value={bytes} format={formatBytes} delay={120} />
-      </div>
-
-      <div className="page-in flex flex-col gap-3" style={{ animationDelay: "180ms" }}>
+      <div className="page-in flex flex-col gap-3">
         <p className="flex items-center justify-center gap-2 text-[13px] text-muted">
           <span className="relative flex size-2">
             {online.length > 0 && <span className="live-ping absolute inset-0 rounded-full bg-accent" />}

@@ -3,7 +3,8 @@ import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
+import type { DatabaseSync } from "node:sqlite";
+import { openDatabase } from "../src/chat-counts.js";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import WebSocket from "ws";
 import {
@@ -113,7 +114,7 @@ const remove = async (host: Client, body: unknown) => {
 
 /** Makes a message look as if it was sent `days` ago, as only time could. */
 function age(messageId: string, days: number) {
-  const db = new DatabaseSync(join(dataDir, "landrop.db"));
+  const db = openDatabase(join(dataDir, "landrop.db"));
   db.prepare("UPDATE messages SET created_at = ? WHERE id = ?").run(Date.now() - days * 86_400_000, messageId);
   db.close();
 }
@@ -254,7 +255,7 @@ describe("removing a great many files", () => {
     const host = await join_("Mac", true);
     const phone = await join_("iPhone");
     const old = Date.now() - 200 * 86_400_000;
-    const db = new DatabaseSync(join(dataDir, "landrop.db"));
+    const db = openDatabase(join(dataDir, "landrop.db"));
     const insert = db.prepare(
       `INSERT INTO messages (id, chat_id, sender_id, sender_name, created_at, att_name, att_size, att_mime, att_status)
        VALUES (?, 'group', ?, 'iPhone', ?, ?, 10, 'image/jpeg', 'ready')`,

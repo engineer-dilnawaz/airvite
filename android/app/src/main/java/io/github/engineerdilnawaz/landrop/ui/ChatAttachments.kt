@@ -452,11 +452,8 @@ private fun AlbumTile(t: Tile, modifier: Modifier, quiet: Boolean = false, count
  */
 @Composable
 fun SendingRing(fraction: Float, modifier: Modifier = Modifier, size: androidx.compose.ui.unit.Dp = 52.dp, wash: Boolean = true) {
+    // It moves only as bytes do: a file waiting its turn shows the still ring, as the laptops' does.
     val f by androidx.compose.animation.core.animateFloatAsState(fraction.coerceIn(0f, 1f), tween(450), label = "sending")
-    // Before any bytes go, a short arc turns, so it reads as waiting rather than stuck at nought.
-    val spin by androidx.compose.animation.core.rememberInfiniteTransition(label = "spin").animateFloat(
-        0f, 360f, androidx.compose.animation.core.infiniteRepeatable(tween(1100, easing = androidx.compose.animation.core.LinearEasing)), label = "spin",
-    )
     Box(
         modifier.size(size).clip(CircleShape).then(if (wash) Modifier.background(Color.Black.copy(alpha = 0.45f)) else Modifier),
         contentAlignment = Alignment.Center,
@@ -464,8 +461,7 @@ fun SendingRing(fraction: Float, modifier: Modifier = Modifier, size: androidx.c
         Canvas(Modifier.size(size - 10.dp)) {
             val stroke = androidx.compose.ui.graphics.drawscope.Stroke(2.5.dp.toPx(), cap = androidx.compose.ui.graphics.StrokeCap.Round)
             drawArc(Color.White.copy(alpha = 0.22f), 0f, 360f, false, style = stroke)
-            if (f <= 0f) drawArc(Color.White, spin - 90f, 70f, false, style = stroke)
-            else drawArc(Color.White, -90f, 360f * f, false, style = stroke)
+            if (f > 0f) drawArc(Color.White, -90f, 360f * f, false, style = stroke)
         }
         Icon(Ico.Close, "Cancel", Modifier.size(size * 0.34f), tint = Color.White)
     }

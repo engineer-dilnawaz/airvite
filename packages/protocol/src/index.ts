@@ -60,6 +60,15 @@ export const MAX_FILE_NAME_LENGTH = 255;
 export const MAX_DEVICE_NAME_LENGTH = 64;
 /** How many recent messages per chat a device receives when it joins. */
 export const HISTORY_LIMIT = 500;
+/**
+ * A chat read a page at a time, as the Android app reads it (ChatPages.kt): its newest CHAT_FIRST when it's opened
+ * (and on joining), CHAT_PAGE more each time the view nears an end, at most CHAT_HELD kept at once.
+ */
+export const CHAT_FIRST = 150;
+export const CHAT_PAGE = 50;
+export const CHAT_HELD = 300;
+/** Unread counts stop at this ("999+"): counting never reads more of a chat than that. */
+export const MAX_UNREAD_COUNTED = 1000;
 /** How many messages a history request can say it has (about 5.6 MB of ids); a chat with more asks for everything. */
 export const MAX_HISTORY_HAVE = 150_000;
 /** At most this many messages, and about HISTORY_PAGE_BYTES of them, in a page of a history. */
@@ -202,6 +211,11 @@ export interface KnownDevice extends Device {
    * reading it on the way, so it isn't end-to-end encrypted. Its value is this computer's name.
    */
   relayedBy?: string;
+  /**
+   * A paired device this computer asked for its copy of the chat: how much has come, and no total while it's still
+   * waiting for an answer. This computer's own window only.
+   */
+  historyAsked?: { got: number; total?: number };
 }
 
 /**
@@ -511,7 +525,14 @@ export const PairedSettingsSchema = z.object({
   loungeClean: z.union([z.literal(0), z.literal(1), z.literal(7), z.literal(30)]),
   /** Settings → Storage → Keep at most: one of STORAGE_CAP_CHOICES, in bytes; 0 is no limit. Unset means the default. */
   storageCap: z.union([z.literal(STORAGE_CAP_CHOICES[0]), z.literal(STORAGE_CAP_CHOICES[1]), z.literal(STORAGE_CAP_CHOICES[2]), z.literal(STORAGE_CAP_CHOICES[3])]).optional(),
+  /**
+   * Settings → Storage → Thumbnails: "keep" them on this computer (at most THUMB_CACHE_BYTES, the least recently seen
+   * let go first), or "fresh", made from each file every time it's shown. Unset until chosen: a chat's info asks once.
+   */
+  thumbCache: z.enum(["keep", "fresh"]).optional(),
 });
+/** At most this much of thumbnails is kept on the host (Settings → Storage → Thumbnails). */
+export const THUMB_CACHE_BYTES = 250 * 1024 * 1024;
 export type PairedSettings = z.infer<typeof PairedSettingsSchema>;
 export const HistoryAskRequestSchema = z.object({ wantFiles: z.boolean() });
 export const HistoryAnswerRequestSchema = z.object({ requestId: z.string().uuid(), allowed: z.boolean() });
@@ -698,6 +719,74 @@ export interface ChatRead {
 export const MarkReadRequestSchema = z.object({ upTo: z.number().int().nonnegative() });
 export type MarkReadRequest = z.input<typeof MarkReadRequestSchema>;
 
+/**
+ * A page of one chat, oldest first: the messages just before `before`, just after `after`, or around `around` (that
+ * message in the middle), each a message id; with none, its newest. `older`/`newer`: whether there's more that way.
+ */
+export interface ChatPage {
+  messages: Message[];
+  older: boolean;
+  newer: boolean;
+}
+export const ChatPageQuerySchema = z.object({
+  before: z.string().min(1).max(200).optional(),
+  after: z.string().min(1).max(200).optional(),
+  around: z.string().min(1).max(200).optional(),
+  /** Only this album's messages, oldest first (after `after`): a big album read whole on its own when it's opened. */
+  album: z.string().uuid().optional(),
+  limit: z.coerce.number().int().min(1).max(CHAT_HELD).default(CHAT_PAGE),
+});
+export type ChatPageQuery = z.input<typeof ChatPageQuerySchema>;
+
+/**
+ * How many messages from others are unread in each of this device's chats, counted up to MAX_UNREAD_COUNTED. `reads`
+ * is how far this device has read each chat, `fallback` for those it hasn't (none: not unread at all).
+ */
+export const ChatUnreadRequestSchema = z.object({
+  reads: z.record(z.string().max(200), z.number().nonnegative()),
+  fallback: z.number().nonnegative().optional(),
+});
+export type ChatUnreadRequest = z.input<typeof ChatUnreadRequestSchema>;
+export interface ChatUnread {
+  unread: Record<string, number>;
+}
+
+/** What a chat holds, as its info shows it: messages (deleted ones left out), photos, videos, other files and links. */
+export interface ChatCounts {
+  messages: number;
+  photos: number;
+  videos: number;
+  files: number;
+  links: number;
+}
+
+/** A chat info's lists, as the phones': Media (photos and videos), Files (every other file) and Links. */
+export const SHARED_TABS = ["media", "files", "links"] as const;
+export type SharedTab = (typeof SHARED_TABS)[number];
+/** How many of a chat info's list come at a time, as the Android app's first screenful. */
+export const SHARED_PAGE = 60;
+
+/**
+ * A page of a chat info's list, newest first: those just before `before` (a message id), or its newest. Its counts come
+ * kept by the host, never counted when asked, so the info opens as quickly for 2 million messages as for 2.
+ */
+export interface SharedPage {
+  counts: ChatCounts;
+  messages: Message[];
+  older: boolean;
+}
+export const SharedQuerySchema = z.object({
+  tab: z.enum(SHARED_TABS).default("media"),
+  before: z.string().min(1).max(200).optional(),
+  limit: z.coerce.number().int().min(1).max(CHAT_HELD).default(SHARED_PAGE),
+});
+export type SharedQuery = z.input<typeof SharedQuerySchema>;
+
+/** A link in a message, as the Android app finds them: http(s) or a bare "www.", without trailing punctuation. */
+export const LINK_PATTERN = /(https?:\/\/|www\.)[^\s<>"]+[^\s<>".,;:!?)\]]/g;
+/** How many links a message's words hold (see LINK_PATTERN): what the host keeps for a chat's Links. */
+export const linkCount = (text: string | null | undefined) => (text ? (text.match(LINK_PATTERN)?.length ?? 0) : 0);
+
 /** Who has read one message, and when they first did. */
 export interface MessageInfo {
   /** `at` is left out where only that it was read is known (a paired device says how far, not when). */
@@ -872,6 +961,10 @@ const NewAttachmentSchema = z
   .refine((a) => !a.folder || a.folder.files.reduce((sum, f) => sum + f.size, 0) === a.size, "The folder's files don't add up to its size")
   .refine((a) => !a.folder || new Set(a.folder.files.map((f) => f.path)).size === a.folder.files.length, "The folder lists a file twice");
 
+/** At most this many files are sent, or stopped and shared again, in one request; a bigger pick goes in several. */
+export const MAX_PICK = 1000;
+/** The most files one album says it holds (PeerMessage.albumCount). */
+export const MAX_ALBUM = 100_000;
 export const CreateMessageRequestSchema = z.union([
   z.object({ chatId: ChatIdSchema, text: z.string().trim().min(1).max(MAX_TEXT_LENGTH), replyToId: ReplyToIdSchema }),
   z.object({
@@ -879,6 +972,9 @@ export const CreateMessageRequestSchema = z.union([
     replyToId: ReplyToIdSchema,
     attachment: NewAttachmentSchema,
     albumId: AlbumIdSchema,
+    /** Its album's size and its place in it, sent one file at a time (Message.albumCount, albumIndex): the album draws whole at once. */
+    albumCount: z.number().int().min(2).max(MAX_ALBUM).optional(),
+    albumIndex: z.number().int().nonnegative().max(MAX_ALBUM).optional(),
   }),
 ]).refine(
   // Past the cap only live, except a file (not a folder) in the Wi-Fi Lounge: there it stays on the sender's own LANDrop until someone
@@ -889,10 +985,6 @@ export const CreateMessageRequestSchema = z.union([
 export type CreateMessageRequest = z.input<typeof CreateMessageRequestSchema>;
 export const StreamShareRequestSchema = z.object({ shared: z.boolean() });
 
-/** At most this many files are sent, or stopped and shared again, in one request; a bigger pick goes in several. */
-export const MAX_PICK = 1000;
-/** The most files one album says it holds (PeerMessage.albumCount). */
-export const MAX_ALBUM = 100_000;
 /**
  * POST routes.messagesMany: a whole pick to a paired chat, made in one go, so the others hear it as one album at once
  * instead of one file at a time. Each file as CreateMessageRequest's; the answer is their messages, in order.
@@ -1183,10 +1275,24 @@ export const SubmitChecksumRequestSchema = z.object({
  * Only formats a browser displays or plays without running code are previewed; everything else stays a download. A
  * drawing (SVG) can carry scripts, but shown as a picture it runs none, and the server sandboxes every one it sends.
  */
-const PREVIEWABLE_IMAGES = new Set(["image/jpeg", "image/png", "image/gif", "image/webp", "image/avif", "image/heic", "image/heif", "image/svg+xml"]);
-const PREVIEWABLE_VIDEOS = new Set(["video/mp4", "video/quicktime", "video/webm"]);
+export const PREVIEWABLE_IMAGES: ReadonlySet<string> = new Set(["image/jpeg", "image/png", "image/gif", "image/webp", "image/avif", "image/heic", "image/heif", "image/svg+xml"]);
+export const PREVIEWABLE_VIDEOS: ReadonlySet<string> = new Set(["video/mp4", "video/quicktime", "video/webm"]);
 /** Voice messages and audio files play in the chat. Browsers record voice as WebM (Chrome, Firefox) or MP4 (Safari). */
 const PLAYABLE_AUDIO = new Set(["audio/webm", "audio/mp4", "audio/x-m4a", "audio/mpeg", "audio/ogg", "audio/wav", "audio/aac"]);
+/** A grid tile's thumbnail, on its longer side: sharp at the grid's widest tiles on a Retina screen. The host makes it ahead and keeps it for every photo and video. */
+export const GRID_THUMB_PX = 480;
+/** The sizes of a photo's thumbnail in its chat bubble, on its longer side: few, so each photo has few kept. */
+export const BUBBLE_THUMB_STEPS = [720, 1080, 1440];
+/**
+ * A photo's thumbnail size in its chat bubble: wide enough to fill the bubble (330 points, 660 pixels on a Retina screen)
+ * however tall the photo is (`ratio`, width over height), so it's as sharp as the whole file would be. Of a photo whose
+ * shape wasn't sent, the middle size: sharp for an upright phone photo (3:4) and anything wider.
+ */
+export function bubbleThumbPx(ratio?: number): number {
+  if (!ratio) return BUBBLE_THUMB_STEPS[1]!;
+  const longer = ratio < 1 ? 660 / ratio : 660;
+  return BUBBLE_THUMB_STEPS.find((px) => px >= longer) ?? BUBBLE_THUMB_STEPS.at(-1)!;
+}
 /** Larger photos stay downloads so a phone isn't asked to decode a huge image inline. */
 export const MAX_IMAGE_PREVIEW_BYTES = 30 * 1024 * 1024;
 
@@ -1399,6 +1505,8 @@ export interface StorageReport {
    * (0 for none), and for each choice what setting it would remove now. Unset from an older host.
    */
   kept?: { files: number; bytes: number; cap: StorageCap; removes: { cap: StorageCap; files: number; bytes: number }[] };
+  /** Thumbnails kept on this computer (see PairedSettings.thumbCache): the choice, and their bytes. Unset from an older host. */
+  thumbs?: { cache: "keep" | "fresh" | undefined; bytes: number };
 }
 
 export const STORAGE_AGES = [30, 90, 180] as const;
@@ -1547,7 +1655,7 @@ export type ServerEvent =
   /** To this computer's own window: a paired device asks for its copy of the chat. */
   | { type: "history:asked"; requestId: string; deviceId: string; total: number; bytes: number }
   /** To this computer's own window: how a history restore is going, or its answer. */
-  | { type: "history:progress"; chatId: string; got: number; total: number; declined?: true }
+  | { type: "history:progress"; chatId: string; got: number; total: number; declined?: true; stopped?: true }
   | { type: "error"; message: string };
 
 // ---------- HTTP routes ----------
@@ -1641,6 +1749,8 @@ export const routes = {
   historyAsk: (id: string) => `${API_PREFIX}/paired/${id}/history/ask`,
   /** POST HistoryAnswerRequest (this computer's window only) → 204: allow or decline that device's request. */
   historyAnswer: (id: string) => `${API_PREFIX}/paired/${id}/history/answer`,
+  /** POST (this computer's window only) → 204: stop waiting for the history asked of that device. */
+  historyStop: (id: string) => `${API_PREFIX}/paired/${id}/history/stop`,
   /** The record of one history request, on this laptop: who asked when, the answer, and what came back. */
   historyLog: (requestId: string) => `${API_PREFIX}/paired/history-log/${requestId}`,
   /** POST PeerEvent, signed by a paired device → 204: news from it about the chat with it. */
@@ -1711,6 +1821,12 @@ export const routes = {
   chat: (id: string) => `${API_PREFIX}/chats/${id}`,
   /** POST MarkReadRequest: this device has read the chat up to then. */
   chatRead: (id: string) => `${API_PREFIX}/chats/${id}/read`,
+  /** GET ?before|after|around=<message id>&limit= → ChatPage: a page of the chat, as it's scrolled; with &album=, of that album only. */
+  chatPage: (id: string) => `${API_PREFIX}/chats/${id}/page`,
+  /** POST ChatUnreadRequest → ChatUnread: each chat's unread count, whatever its length. */
+  chatUnread: `${API_PREFIX}/chats/unread`,
+  /** GET (SharedQuery) → SharedPage: a page of the chat info's Media, Files or Links, with what the chat holds. */
+  chatShared: (id: string) => `${API_PREFIX}/chats/${id}/shared`,
   /**
    * POST a PNG or JPEG (at most MAX_CLIP_PICTURE_BYTES) → SharedClip: shares a copied picture with every device, as
    * clip:share does text. 413 when it's too big; the same picture shared again by the same device answers 409.

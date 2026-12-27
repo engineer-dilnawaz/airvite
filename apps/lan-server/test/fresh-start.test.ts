@@ -2,7 +2,8 @@ import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
+import type { DatabaseSync } from "node:sqlite";
+import { openDatabase } from "../src/chat-counts.js";
 import { describe, expect, it } from "vitest";
 import { ChatStore } from "../src/chat.js";
 import { ContactsStore } from "../src/contacts.js";
@@ -12,14 +13,14 @@ import { DATA_GENERATION, clearPastLounges, freshStart } from "../src/reset.js";
 // person's settings, name, photo and paired devices stay, so they don't have to set up or pair again.
 
 /** Tables whose rows are chat content: emptied. Every other table holds settings, identities or pairings: kept. */
-const NETWORK_CONTENT = ["messages", "folder_lists", "groups", "group_members", "chat_reads", "message_copies", "chat_meta", "chat_clears", "shared_clips", "clip_copies", "notifications", "message_hides", "lounge_seen", "lounge_seen_told"];
+const NETWORK_CONTENT = ["messages", "folder_lists", "groups", "group_members", "chat_reads", "chat_read_furthest", "message_copies", "chat_meta", "chat_clears", "shared_clips", "clip_copies", "notifications", "message_hides", "lounge_seen", "lounge_seen_told"];
 const CONTACT_CONTENT = ["messages", "deleted", "outbox", "reads", "copies", "clips", "pending_clips", "history_log", "trash", "phone_groups", "sources"];
 
 const tablesOf = (db: DatabaseSync) => (db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'").all() as { name: string }[]).map((t) => t.name);
 
 /** One row in every table of a real database, filled from its own columns. */
 function fillEveryTable(file: string) {
-  const db = new DatabaseSync(file);
+  const db = openDatabase(file);
   // Triggers would empty some tables as soon as their message goes; this checks each table on its own.
   for (const { name } of db.prepare("SELECT name FROM sqlite_master WHERE type = 'trigger'").all() as { name: string }[]) db.exec(`DROP TRIGGER ${name}`);
   for (const table of tablesOf(db)) {
@@ -30,7 +31,7 @@ function fillEveryTable(file: string) {
 }
 
 const counts = (file: string) => {
-  const db = new DatabaseSync(file);
+  const db = openDatabase(file);
   const result = Object.fromEntries(tablesOf(db).map((t) => [t, (db.prepare(`SELECT COUNT(*) AS n FROM ${t}`).get() as { n: number }).n]));
   db.close();
   return result;
@@ -128,7 +129,7 @@ describe("clearing all content while running", () => {
     await writeFile(join(dir, "data-generation"), String(DATA_GENERATION));
     // The running app reads JSON columns: "x" stands in for content everywhere else, but here it must parse.
     for (const file of [join(network, "landrop.db"), join(dir, "contacts.db")]) {
-      const db = new DatabaseSync(file);
+      const db = openDatabase(file);
       for (const table of tablesOf(db))
         if ((db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[]).some((c) => c.name === "json")) db.exec(`UPDATE ${table} SET json = '{}'`);
       db.close();
@@ -172,21 +173,21 @@ describe("clearing all content while running", () => {
 describe("clearing the Wi-Fi Lounge on other Wi-Fis", () => {
   it("deletes their Lounge messages and files, and keeps their other chats", async () => {
     const { dir, network } = await install();
-    const db = new DatabaseSync(join(network, "landrop.db"));
+    const db = openDatabase(join(network, "landrop.db"));
     db.prepare("UPDATE messages SET id = 'lounge1', chat_id = 'group'").run();
     db.exec("CREATE TEMP TABLE other AS SELECT * FROM messages; UPDATE other SET id = 'chat1', chat_id = 'dm:a'; INSERT INTO messages SELECT * FROM other;");
     db.close();
     await writeFile(join(network, "files", "lounge1"), "x");
     await writeFile(join(network, "files", "chat1"), "x");
     await clearPastLounges(dir, "elsewhere");
-    const left = new DatabaseSync(join(network, "landrop.db"));
+    const left = openDatabase(join(network, "landrop.db"));
     expect((left.prepare("SELECT id FROM messages").all() as { id: string }[]).map((r) => r.id)).toEqual(["chat1"]);
     left.close();
     expect(existsSync(join(network, "files", "lounge1"))).toBe(false);
     expect(existsSync(join(network, "files", "chat1"))).toBe(true);
     // The Wi-Fi it's on now is left to its open history.
     const { dir: dir2, network: here } = await install();
-    const db2 = new DatabaseSync(join(here, "landrop.db"));
+    const db2 = openDatabase(join(here, "landrop.db"));
     db2.prepare("UPDATE messages SET chat_id = 'group'").run();
     db2.close();
     await clearPastLounges(dir2, "home");

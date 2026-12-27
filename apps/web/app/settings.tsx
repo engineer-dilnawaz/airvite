@@ -23,6 +23,7 @@ import { createPortal } from "react-dom";
 import { AVATARS, AVATAR_KINDS, AvatarArt, avatarPicture, defaultAvatar, findAvatars, suggestedAvatars, type AvatarId, type AvatarKind } from "./avatars";
 import { guessDeviceName, suggestNames } from "./device-name";
 import { Avatar, BackIcon, BellIcon, CameraIcon, ChatsIcon, ChevronIcon, CloseIcon, DoubleTickIcon, FILLED_BUTTON, formatBytes, ICON_BUTTON, ImageIcon, InfoIcon, InstallIcon, Logo, NewChatIcon, PeopleIcon, RestartIcon, SearchIcon, StorageIcon, Sheet, Spinner, StreamIcon, EditIcon, SunIcon, TEXT_BUTTON, TickIcon, Toast, UserIcon, useEscape, WifiIcon, type ToastNotice } from "./ui";
+import { setPerfMonitor, usePerfMonitor } from "./perf-monitor";
 import { CARD, CardSwitchRow, ChoiceRow, Divider, GroupLabel, SwitchCard } from "./settings-kit";
 import { ReleaseNotes, type NotifyAbout, type UpdateState } from "./host-update";
 import { releaseFor } from "./whats-new";
@@ -1547,6 +1548,7 @@ function DevModeSetting() {
   const [on, setOn] = useState<boolean>();
   const [busy, setBusy] = useState(false);
   const [toast, setToast] = useState<ToastNotice>();
+  const monitor = usePerfMonitor();
   if (!dev || !state) return null;
   const testData = (fill: boolean) => {
     if (!dev.testData) return;
@@ -1577,6 +1579,9 @@ function DevModeSetting() {
             .then(() => setOn(undefined));
         }}
       />
+      {/* Its own switch, as on Android: the monitor without the issue button over every screen. */}
+      <h3 className="mb-2 mt-7 text-[13px] font-semibold uppercase tracking-wide text-muted">Performance</h3>
+      <SwitchRow label="Performance monitor" hint="Frames, input, long tasks and memory in a floating card" checked={monitor} onChange={setPerfMonitor} />
       {/* Development builds only, as the Android app's debug builds: a full history to try the app with, and out again. */}
       {state.on && state.testData && dev.testData && (
         <>

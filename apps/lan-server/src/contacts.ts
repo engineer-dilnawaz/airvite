@@ -1,7 +1,10 @@
 import { copyFile, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
-import { DEFAULT_STORAGE_CAP_BYTES, MAX_SHARED_CLIPS, STORAGE_CAP_CHOICES, countsTowardStorageCap, type StorageCap, type ChatRead, type HistoryLog, type Message, type PairEvent, type PairedSettings, type PeerEvent, type PeerRoute, type PeerRouteSource, type SharedClip } from "@landrop/protocol";
+import { DEFAULT_STORAGE_CAP_BYTES, MAX_SHARED_CLIPS, STORAGE_CAP_CHOICES, type StorageCap, type ChatRead, type HistoryLog, type Message, type PairEvent, type PairedSettings, type PeerEvent, type PeerRoute, type PeerRouteSource, type SharedClip, type SharedPage, type SharedTab } from "@landrop/protocol";
+import { chatCounts, keepChatCounts, kinds, type MessageColumns } from "./chat-counts.js";
+import { capSizes, capTypeSql, cappedOldest, keepCapSizes, type CapColumns } from "./cap-sizes.js";
+import { keepThumb, keepThumbs, keptThumb, thumbBytes, trimThumbs } from "./thumbs.js";
 import { CLIP_COLUMNS, StoreDatabase, toClip, type ClipRow, type StorageProblem } from "./chat.js";
 import { exportPrivateKey, importIdentity, newIdentity, type Identity } from "./pair-crypto.js";
 import type { PhoneGroup } from "./phone-groups.js";
@@ -123,7 +126,40 @@ function setUpContacts(db: DatabaseSync): void {
   // This laptop's own files streamed from where they are on it, as picked, rather than copied in: that place, and when
   // the file there was last changed, so one changed or moved since stops being shared rather than read as it is now.
   db.exec("CREATE TABLE IF NOT EXISTS sources (id TEXT PRIMARY KEY, path TEXT NOT NULL, changed_at REAL NOT NULL)");
+  // A chat info's Links are read through this, never the whole chat (its Media and Files: keepChatCounts).
+  db.exec("CREATE INDEX IF NOT EXISTS messages_links ON messages (chat_id, created_at) WHERE json LIKE '%http%' OR json LIKE '%www.%'");
+  // A big album opened is read on its own through this (page with `album`), never by walking its chat. Only valid JSON
+  // is read for it, so a damaged row can never stop a write.
+  db.exec(`CREATE INDEX IF NOT EXISTS messages_album ON messages (${ALBUM_OF}, created_at) WHERE ${ALBUM_OF} IS NOT NULL`);
+  keepChatCounts(db, PAIRED_COLUMNS, { perDevice: false });
+  keepThumbs(db, { gone: `${field("new.", "deleted")} IS 1 OR ${field("new.", "attachment.status")} IS NULL OR ${field("new.", "attachment.status")} = 'failed'`, watched: "json" });
+  keepCapSizes(db, PAIRED_CAP);
 }
+
+/** A paired message's field, from its JSON; nothing from one that isn't JSON, rather than every write failing. */
+const field = (r: string, path: string) => `json_extract(CASE WHEN json_valid(${r}json) THEN ${r}json END, '$.${path}')`;
+/** A message's album, as its index (messages_album) and the album's reads say it: the same words, so one is found by the other. */
+const ALBUM_OF = field("", "albumId");
+/** How a paired chat keeps a message (as its JSON), for its kept counts (chat-counts.ts). */
+const PAIRED_COLUMNS: MessageColumns = {
+  deleted: (r) => `${field(r, "deleted")} IS 1`,
+  status: (r) => field(r, "attachment.status"),
+  mime: (r) => field(r, "attachment.mimeType"),
+  size: (r) => field(r, "attachment.size"),
+  folder: (r) => `${field(r, "attachment.folder")} IS NOT NULL`,
+  text: (r) => field(r, "text"),
+  watched: "chat_id, created_at, json",
+};
+const PAIRED_KINDS = kinds(PAIRED_COLUMNS);
+/** What counts toward the storage limit in paired chats (capFiles): files stored here that the other device sent. */
+const PAIRED_CAP: CapColumns = {
+  counted: (r) =>
+    `${field(r, "attachment.status")} = 'ready' AND ${field(r, "senderId")} != 'self' AND ${capTypeSql(field(r, "attachment.mimeType"), field(r, "attachment.name"))}`,
+  notOwn: () => "1",
+  size: (r) => field(r, "attachment.size"),
+  receivedAt: (r) => `${r}created_at`,
+  watched: "chat_id, created_at, json",
+};
 
 /**
  * The people this laptop paired with and everything said with them, kept apart from each Wi-Fi's history so it
@@ -339,6 +375,95 @@ export class ContactsStore {
       .prepare("SELECT json FROM (SELECT json, created_at, rowid AS row FROM messages WHERE chat_id = ? ORDER BY created_at DESC, rowid DESC LIMIT ?) ORDER BY created_at, row")
       .all(chatId, limit) as unknown as { json: string }[];
     return rows.map((r) => JSON.parse(r.json) as Message);
+  }
+
+  /**
+   * A page of a chat, oldest first: `limit` just before or after a message, around one, or the newest; read by the
+   * chat's index from that place, whatever its length. Undefined when the message isn't in the chat.
+   */
+  page(chatId: string, at: { before?: string; after?: string; around?: string; album?: string }, limit: number): { messages: Message[]; older: boolean; newer: boolean } | undefined {
+    const anchorId = at.before ?? at.after ?? at.around;
+    const anchor = anchorId === undefined ? undefined : (this.db.prepare("SELECT created_at AS at, rowid AS row FROM messages WHERE id = ? AND chat_id = ?").get(anchorId, chatId) as { at: number; row: number } | undefined);
+    if (anchorId !== undefined && !anchor) return undefined;
+    type Row = { json: string };
+    const older = (n: number, from?: { at: number; row: number }) => {
+      const rows = (
+        from
+          ? this.db
+              .prepare("SELECT json FROM messages WHERE chat_id = ? AND (created_at, rowid) < (?, ?) ORDER BY created_at DESC, rowid DESC LIMIT ?")
+              .all(chatId, from.at, from.row, n + 1)
+          : this.db.prepare("SELECT json FROM messages WHERE chat_id = ? ORDER BY created_at DESC, rowid DESC LIMIT ?").all(chatId, n + 1)
+      ) as unknown as Row[];
+      return { rows: rows.slice(0, n).reverse(), more: rows.length > n };
+    };
+    const newer = (n: number, from: { at: number; row: number }) => {
+      const rows = this.db
+        // As one row value, which SQLite seeks to in the chat's index (an OR of the two it can't): the same at any depth.
+        .prepare("SELECT json FROM messages WHERE chat_id = ? AND (created_at, rowid) > (?, ?) ORDER BY created_at, rowid LIMIT ?")
+        .all(chatId, from.at, from.row, n + 1) as unknown as Row[];
+      return { rows: rows.slice(0, n), more: rows.length > n };
+    };
+    const read = (rows: Row[]) => rows.map((r) => JSON.parse(r.json) as Message);
+    if (at.album !== undefined) {
+      // One album, oldest first, a page at a time after `after`: read through its own index, however long the chat.
+      const from = anchor ?? { at: -Infinity, row: 0 };
+      const rows = this.db
+        .prepare(
+          `SELECT json FROM messages INDEXED BY messages_album WHERE ${ALBUM_OF} = ? AND chat_id = ? AND (created_at, rowid) > (?, ?) ORDER BY created_at, rowid LIMIT ?`,
+        )
+        .all(at.album, chatId, from.at, from.row, limit + 1) as unknown as Row[];
+      return { messages: read(rows.slice(0, limit)), older: false, newer: rows.length > limit };
+    }
+    if (at.after !== undefined) {
+      const got = newer(limit, anchor!);
+      return { messages: read(got.rows), older: true, newer: got.more };
+    }
+    if (at.around !== undefined) {
+      const before = older(Math.floor(limit / 2), anchor);
+      const self = this.db.prepare("SELECT json FROM messages WHERE rowid = ?").all(anchor!.row) as unknown as Row[];
+      const after = newer(Math.max(0, limit - before.rows.length - 1), anchor!);
+      return { messages: read([...before.rows, ...self, ...after.rows]), older: before.more, newer: after.more };
+    }
+    const got = older(limit, anchor);
+    return { messages: read(got.rows), older: got.more, newer: at.before !== undefined };
+  }
+
+  /** A page of a chat info's Media, Files or Links, newest first, with its kept counts (see ChatStore.shared). Undefined: `before` isn't in it. */
+  shared(chatId: string, { tab, before, limit }: { tab: SharedTab; before?: string; limit: number }): SharedPage | undefined {
+    const from = before === undefined ? undefined : (this.db.prepare("SELECT created_at AS at, rowid AS row FROM messages WHERE id = ? AND chat_id = ?").get(before, chatId) as { at: number; row: number } | undefined);
+    if (before !== undefined && !from) return undefined;
+    const [index, kind] =
+      tab === "media" ? ["messages_media", PAIRED_KINDS.media] : tab === "files" ? ["messages_other", PAIRED_KINDS.file] : ["messages_links", `(json LIKE '%http%' OR json LIKE '%www.%') AND ${PAIRED_KINDS.links} > 0`];
+    const rows = this.db
+      .prepare(`SELECT json FROM messages INDEXED BY ${index} WHERE chat_id = ? AND ${kind} ${from ? "AND (created_at, rowid) < (?, ?)" : ""} ORDER BY created_at DESC, rowid DESC LIMIT ?`)
+      .all(chatId, ...(from ? [from.at, from.row] : []), limit + 1) as unknown as { json: string }[];
+    return { counts: chatCounts(this.db, chatId), messages: rows.slice(0, limit).map((r) => JSON.parse(r.json) as Message), older: rows.length > limit };
+  }
+
+  /** A thumbnail made before for this message's file, at `px` (thumbs.ts). */
+  thumbnail(id: string, px: number): Buffer | undefined {
+    return keptThumb(this.db, id, px);
+  }
+
+  keepThumbnail(id: string, px: number, jpeg: Buffer): void {
+    keepThumb(this.db, id, px, jpeg);
+  }
+
+  /** The bytes of thumbnails kept, and keeping at most `bytes` of them (thumbs.ts). */
+  thumbnailBytes(): number {
+    return thumbBytes(this.db);
+  }
+
+  trimThumbnails(bytes: number): void {
+    trimThumbs(this.db, bytes);
+  }
+
+  /** How many messages from others came in a chat after `after`, counted only up to `most`. */
+  unreadCount(chatId: string, after: number, most: number): number {
+    const { n } = this.db
+      .prepare("SELECT COUNT(*) AS n FROM (SELECT 1 FROM messages WHERE chat_id = ? AND created_at > ? AND json_extract(json, '$.senderId') <> 'self' LIMIT ?)")
+      .get(chatId, after, most) as { n: number };
+    return n;
   }
 
   /** A chat's messages with the Wi-Fi each was tagged with here, oldest first. */
@@ -717,19 +842,33 @@ export class ContactsStore {
 
   /**
    * Paired chats' stored files that count toward the storage limit: photos, videos and zips the other device sent.
-   * This laptop's own (sent as "self", or given back with a history) don't count. Oldest first, by when they reached here.
+   * This laptop's own (sent as "self", or given back with a history) don't count. How many, and their bytes.
    */
-  capFiles(): { id: string; chatId: string; size: number; receivedAt: number }[] {
-    const rows = this.db
-      .prepare(
-        `SELECT id, chat_id AS chatId, created_at AS receivedAt, json FROM messages
-         WHERE json_extract(json, '$.attachment.status') = 'ready' AND json_extract(json, '$.senderId') != 'self' ORDER BY created_at, rowid`,
-      )
-      .all() as { id: string; chatId: string; receivedAt: number; json: string }[];
-    return rows.flatMap((r) => {
-      const a = (JSON.parse(r.json) as Message).attachment;
-      return a && countsTowardStorageCap(a) ? [{ id: r.id, chatId: r.chatId, size: a.size, receivedAt: r.receivedAt }] : [];
-    });
+  capTotal(): { files: number; bytes: number } {
+    return capSizes(this.db).reduce((t, c) => ({ files: t.files + c.files, bytes: t.bytes + c.bytes }), { files: 0, bytes: 0 });
+  }
+
+  /** Those files oldest first, read a few at a time as they're asked for. */
+  *capOldest(): Generator<{ id: string; chatId: string; size: number; receivedAt: number }> {
+    for (const { id, chatId, size, receivedAt } of cappedOldest(this.db, PAIRED_CAP)) yield { id, chatId, size, receivedAt };
+  }
+
+  /** One of those files, if `id` is one. */
+  capFile(id: string): { id: string; chatId: string; size: number; receivedAt: number } | undefined {
+    return this.db
+      .prepare(`SELECT id, chat_id AS chatId, ${PAIRED_CAP.size("")} AS size, ${PAIRED_CAP.receivedAt("")} AS receivedAt FROM messages WHERE id = ? AND ${PAIRED_CAP.counted("")}`)
+      .get(id) as { id: string; chatId: string; size: number; receivedAt: number } | undefined;
+  }
+
+
+  /** Settings → Storage → Thumbnails: kept (within THUMB_CACHE_BYTES) or made each time; unset until asked. */
+  thumbCache(): PairedSettings["thumbCache"] {
+    const row = this.db.prepare("SELECT value FROM settings WHERE key = 'thumbCache'").get() as { value: string } | undefined;
+    return row?.value === "keep" || row?.value === "fresh" ? row.value : undefined;
+  }
+
+  setThumbCache(value: NonNullable<PairedSettings["thumbCache"]>): void {
+    this.db.prepare("INSERT INTO settings (key, value) VALUES ('thumbCache', ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value").run(value);
   }
 
   pairMode(): PairedSettings["pairMode"] {

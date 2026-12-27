@@ -249,6 +249,8 @@ class Node(private val context: Context, private val notify: Notifier, val store
         scope.launch(Dispatchers.IO) { previews.sweep { store.message(it) != null }; StreamCache.dropOld(context) }
         // Messages from before search had its index: indexed in the background; search reads them all until it's done.
         scope.launch(Dispatchers.IO) { runCatching { store.buildSearchIndex() }.onFailure { android.util.Log.w("Node", "search index", it) } }
+        // Chats' info counts and tabs from before they were kept: built in the background; info counts until it's done.
+        scope.launch(Dispatchers.IO) { runCatching { store.buildKeptCounts() }.onFailure { android.util.Log.w("Node", "kept counts", it) } }
         // Not while a restore is still on offer: this fresh start's empty chats would only be a copy of nothing.
         scope.launch(Dispatchers.IO) { if (!Backup.exists() && store.setting("restore_offer") != "pending") Backup.write(context, store) }
         // This phone's own Lounge files are offered once they're copied in.

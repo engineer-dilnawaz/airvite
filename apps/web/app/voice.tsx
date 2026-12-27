@@ -5,6 +5,8 @@ import { CloseIcon, PauseIcon, PlayIcon } from "./ui";
 
 export function formatClock(seconds: number): string {
   const s = Math.max(0, Math.floor(seconds));
+  // From an hour, with hours (1:52:35), as the phones show it.
+  if (s >= 3600) return `${Math.floor(s / 3600)}:${String(Math.floor(s / 60) % 60).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 }
 
@@ -38,6 +40,8 @@ export function stopNow() {
   now.audio.pause();
   setNow(undefined);
 }
+/** Which one plays now, read when it's needed rather than followed. */
+export const nowPlayingId = () => now?.id;
 /** Which one is current, changing only when another starts or it ends: not with every tick of its time. */
 export const useNowPlayingId = () => useSyncExternalStore(subscribe, () => now?.id, () => undefined);
 

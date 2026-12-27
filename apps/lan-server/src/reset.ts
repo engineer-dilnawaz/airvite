@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
 import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
+import { openDatabase } from "./chat-counts.js";
 
 /** Bumped when LANDrop's data can't be carried over: the next start clears everything once. */
 const DATA_VERSION = "2";
@@ -33,7 +33,7 @@ export const DATA_GENERATION = 1;
 const GENERATION_MARKER = "data-generation";
 
 /** Each network's history (networks/<id>/landrop.db): its chats, messages, the Wi-Fi Lounge, shared clips, notifications. */
-const NETWORK_TABLES = ["messages", "folder_lists", "groups", "group_members", "chat_reads", "message_copies", "chat_meta", "chat_clears", "shared_clips", "clip_copies", "notifications", "message_hides", "lounge_seen", "lounge_seen_told"];
+const NETWORK_TABLES = ["messages", "folder_lists", "groups", "group_members", "chat_reads", "chat_read_furthest", "message_copies", "chat_meta", "chat_clears", "shared_clips", "clip_copies", "notifications", "message_hides", "lounge_seen", "lounge_seen_told"];
 /** Received and sent files, and shared clipboard pictures. Profile photos (avatars) stay. */
 const NETWORK_DIRS = ["files", "clips"];
 /** Paired chats (contacts.db): messages, what was read, copied, trashed and still to send, clips, phones' groups. */
@@ -49,7 +49,7 @@ const CONTACT_DIRS = ["contacts/files", "contacts/clips"];
 async function emptyTables(file: string, tables: string[], keepIfUnreadable = false): Promise<void> {
   if (!existsSync(file)) return;
   try {
-    const db = new DatabaseSync(file);
+    const db = openDatabase(file);
     try {
       const have = new Set((db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as { name: string }[]).map((t) => t.name));
       db.exec("BEGIN");
@@ -110,7 +110,7 @@ export async function clearPastLounges(dataDir: string, currentId: string): Prom
     if (!existsSync(file)) continue;
     let ids: string[] = [];
     try {
-      const db = new DatabaseSync(file);
+      const db = openDatabase(file);
       try {
         const have = new Set((db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as { name: string }[]).map((t) => t.name));
         if (!have.has("messages")) continue;

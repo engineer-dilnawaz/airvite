@@ -1,12 +1,12 @@
 "use client";
 
 import { AvatarArt, defaultAvatar } from "./avatars";
-import { Add, ArrowDown2, Edit2, User, ArrowLeft, Back, Camera, ClipboardText, Clock, Copy, Danger, Devices, DocumentDownload, Driver, Element3, DocumentText, EmojiHappy, Export, Eye, Folder2, Forward, Gallery, Import, InfoCircle, Link1, Link2, Refresh2, Lock1, Microphone2, Music, MagicStar, Maximize4, MessageAdd1, Backward10Seconds, Forward10Seconds, VolumeHigh, VolumeSlash, Messages1, Mobile, Monitor, More, Notification, Pause, People, Play, Refresh, RowVertical, Scan, SearchNormal1, Send2, Setting2, Setting4, Sun1, TickSquare, Trash, Video, Wifi } from "iconsax-react";
+import { Add, ArrowDown2, ArrowRight2, ArrowSwapVertical, Edit2, User, ArrowLeft, Back, Camera, ClipboardText, Clock, Copy, Danger, Devices, DocumentDownload, Driver, Element3, DocumentText, EmojiHappy, Export, Eye, Folder2, Forward, Gallery, Import, InfoCircle, Link1, Link2, Refresh2, Lock1, Microphone2, Music, MagicStar, Maximize4, MessageAdd1, Backward10Seconds, Forward10Seconds, VolumeHigh, VolumeSlash, Messages1, Mobile, Monitor, More, Notification, Pause, People, Play, Refresh, RowVertical, Scan, SearchNormal1, Send2, Setting2, Setting4, Sun1, TickSquare, Trash, Video, Wifi } from "iconsax-react";
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { MAX_DEVICE_NAME_LENGTH } from "@landrop/protocol";
 import { findMentions } from "@landrop/protocol/mentions";
-import type { Progress } from "./landrop";
+import type { Progress } from "./progress";
 import type { MentionsHere } from "./mentions";
 
 /** Open dialogs, oldest first: Escape closes only the newest, the one on top. */
@@ -353,6 +353,8 @@ export const LinkOffIcon = icon(Link2, 16);
 /** History asked for or on its way. */
 export const HistoryIcon = icon(Refresh2, 20);
 export const MusicIcon = icon(Music, 24);
+export const SortIcon = icon(ArrowSwapVertical, 20);
+export const ArrowRightIcon = icon(ArrowRight2, 18);
 export const MicIcon = icon(Microphone2, 24);
 export const InfoIcon = icon(InfoCircle, 20);
 export const LinkIcon = icon(Link1, 20);
@@ -953,8 +955,9 @@ export function Toast({ notice, onGone }: { notice?: ToastNotice; onGone?: () =>
 }
 
 /**
- * One line that, too long to fit, scrolls by slowly round and round instead of being cut short, as the phones'
- * basicMarquee: after 1.5 s, at 28 a second, with 32 between the end and the start again, resting 1.2 s each time round.
+ * One line that, too long to fit, scrolls by slowly instead of being cut short, as the phones' ticker: after 1.5 s, at
+ * 28 a second, with 32 between the end and the start again, resting 1.2 s each time round; three times, as the phones,
+ * then it rests at its start, so the window isn't kept drawing while nothing happens. New words scroll by afresh.
  */
 export function Marquee({ className, children }: { className: string; children: string }) {
   const box = useRef<HTMLSpanElement>(null);
@@ -975,7 +978,7 @@ export function Marquee({ className, children }: { className: string; children: 
     const total = rest + (distance / 28) * 1000;
     const run = line.current!.parentElement!.animate(
       [{ transform: "translateX(0)" }, { transform: "translateX(0)", offset: rest / total }, { transform: `translateX(-${distance}px)` }],
-      { duration: total, delay: 1500 - rest, iterations: Infinity, easing: "linear" },
+      { duration: total, delay: 1500 - rest, iterations: 3, easing: "linear" },
     );
     return () => run.cancel();
   }, [over, children]);

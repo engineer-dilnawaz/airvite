@@ -2,11 +2,14 @@ import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypt
 import { createReadStream, createWriteStream, existsSync, mkdirSync } from "node:fs";
 import { copyFile, mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { DatabaseSync, type SQLInputValue } from "node:sqlite";
+import type { DatabaseSync, SQLInputValue, StatementSync } from "node:sqlite";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { loungeSigner, signLounge, type Identity } from "./pair-crypto.js";
 import { fillTestData, isTestMessage, removeTestData } from "./test-data.js";
+import { chatCounts, keepChatCounts, kinds, openDatabase, type MessageColumns } from "./chat-counts.js";
+import { capSizes, capTypeSql, cappedOldest, keepCapSizes, type CapColumns } from "./cap-sizes.js";
+import { keepThumb, keepThumbs, keptThumb, thumbBytes, trimThumbs } from "./thumbs.js";
 import {
   MINE_CHAT_ID,
   GROUP_CHAT_ID,
@@ -23,7 +26,6 @@ import {
   MAX_NOTIFICATIONS,
   MAX_SHARED_CLIPS,
   MAX_CLIP_PICTURE_BYTES,
-  countsTowardStorageCap,
   chatMembers,
   isAvailable,
   isGroupId,
@@ -40,6 +42,10 @@ import {
   type KnownDevice,
   type LoungeMessage,
   type LoungeSeen,
+  type ChatPage,
+  type SharedPage,
+  type SharedTab,
+  MAX_UNREAD_COUNTED,
   type Message,
   type MessageInfo,
   type SharedClip,
@@ -58,6 +64,12 @@ function setUpSchema(db: DatabaseSync): void {
     if (!existing.has(column.split(" ")[0])) db.exec(`ALTER TABLE messages ADD COLUMN ${column}`);
   }
   db.exec("CREATE INDEX IF NOT EXISTS messages_chat ON messages (chat_id, created_at)");
+  // Files cut off or shared live, set right at each start, are found among the messages with a file, not all of them.
+  db.exec("CREATE INDEX IF NOT EXISTS messages_files_by_status ON messages (att_status) WHERE att_status IS NOT NULL");
+  // A chat info's Links are read through this, never the whole chat (its Media and Files: keepChatCounts).
+  db.exec("CREATE INDEX IF NOT EXISTS messages_links ON messages (chat_id, created_at) WHERE text LIKE '%http%' OR text LIKE '%www.%'");
+  // A big album opened is read on its own through this (page with `album`), never by walking its chat.
+  db.exec("CREATE INDEX IF NOT EXISTS messages_album ON messages (album_id, created_at) WHERE album_id IS NOT NULL");
   // Lounge files used to end, a day after sent unless their sender picked otherwise; now they're shared until stopped.
   // Once, those shared before keep the end they had, so a file someone shared for a day isn't offered again.
   if ((db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version < 1) {
@@ -109,7 +121,38 @@ function setUpSchema(db: DatabaseSync): void {
     DELETE FROM lounge_seen WHERE message_id = old.id;
     DELETE FROM lounge_seen_told WHERE message_id = old.id;
   END`);
+  keepChatCounts(db, HOST_COLUMNS, { perDevice: true });
+  // Removed for everyone, its file removed to free space, or never arrived: its thumbnails go with it.
+  keepThumbs(db, { gone: "new.deleted IS 1 OR new.att_status IS NULL OR new.att_status = 'failed'", watched: "deleted, att_status" });
+  keepCapSizes(db, HOST_CAP);
+  // How far each device has read each chat, kept as reads come: a join reads a row per chat and member, never every read
+  // there ever was (chat_reads keeps those, for message info). Filled once from them when first made.
+  const furthestNew = !db.prepare("SELECT 1 FROM sqlite_master WHERE name = 'chat_read_furthest'").get();
+  db.exec(`CREATE TABLE IF NOT EXISTS chat_read_furthest (chat_id TEXT NOT NULL, device_id TEXT NOT NULL, up_to INTEGER NOT NULL,
+      PRIMARY KEY (chat_id, device_id)) WITHOUT ROWID;
+    CREATE TRIGGER IF NOT EXISTS chat_read_furthest_added AFTER INSERT ON chat_reads BEGIN
+      INSERT INTO chat_read_furthest (chat_id, device_id, up_to) VALUES (new.chat_id, new.device_id, new.up_to)
+        ON CONFLICT (chat_id, device_id) DO UPDATE SET up_to = MAX(up_to, excluded.up_to);
+    END;
+    CREATE TRIGGER IF NOT EXISTS chat_read_furthest_removed AFTER DELETE ON chat_reads BEGIN
+      DELETE FROM chat_read_furthest WHERE chat_id = old.chat_id AND device_id = old.device_id;
+      INSERT INTO chat_read_furthest (chat_id, device_id, up_to)
+        SELECT chat_id, device_id, MAX(up_to) FROM chat_reads WHERE chat_id = old.chat_id AND device_id = old.device_id GROUP BY chat_id, device_id;
+    END;`);
+  if (furthestNew) db.exec("INSERT INTO chat_read_furthest SELECT chat_id, device_id, MAX(up_to) FROM chat_reads GROUP BY chat_id, device_id");
 }
+
+/** How the host's history keeps a message, for its kept counts (chat-counts.ts). */
+const HOST_COLUMNS: MessageColumns = {
+  deleted: (r) => `${r}deleted IS 1`,
+  status: (r) => `${r}att_status`,
+  mime: (r) => `${r}att_mime`,
+  size: (r) => `${r}att_size`,
+  folder: (r) => `${r}att_folder_files IS NOT NULL`,
+  text: (r) => `${r}text`,
+  watched: "chat_id, created_at, deleted, text, att_mime, att_size, att_status, att_folder_files",
+};
+const HOST_KINDS = kinds(HOST_COLUMNS);
 
 /** What went wrong with the database file, if it's something outside LANDrop that it can recover from. */
 function storageFailure(err: unknown): "full" | "unreachable" | undefined {
@@ -132,6 +175,8 @@ const describe = (err: unknown) => (err instanceof Error ? `${err.message} (${(e
 
 const DISK_FULL = "This computer's disk is full. Free up some space, then try again.";
 
+const MAX_COMPILED = 200;
+
 /**
  * The history database, kept usable when something outside LANDrop gets in its way: its folder deleted or
  * moved, access refused for a moment (as after waking from sleep), or the disk filling up. A failed call
@@ -140,6 +185,11 @@ const DISK_FULL = "This computer's disk is full. Free up some space, then try ag
  */
 export class StoreDatabase {
   private db: DatabaseSync;
+  /**
+   * Statements already compiled, by their SQL, most recently used last: compiling one each call cost more than running
+   * it, most of all a write to messages, which compiles its kept counts' triggers with it (chat-counts.ts).
+   */
+  private compiled = new Map<string, StatementSync>();
 
   constructor(
     private readonly dataDir: string,
@@ -155,11 +205,15 @@ export class StoreDatabase {
   }
 
   private connect(): DatabaseSync {
+    this.compiled = new Map();
     for (const dir of this.kind.dirs) mkdirSync(join(this.dataDir, dir), { recursive: true });
-    const db = new DatabaseSync(join(this.dataDir, this.kind.file));
+    const db = openDatabase(join(this.dataDir, this.kind.file));
     try {
       // Another program reading the file for a moment (a backup, a database viewer) is waited out, not an error.
       db.exec("PRAGMA busy_timeout = 2000");
+      // Each write in a transaction that runs triggers (the kept counts) keeps a note to undo just it: in memory, not a
+      // temporary file made and written for every message.
+      db.exec("PRAGMA temp_store = MEMORY");
       this.kind.schema(db);
     } catch (err) {
       db.close();
@@ -201,11 +255,23 @@ export class StoreDatabase {
     throw new HttpError(status, message);
   }
 
+  /** `sql` compiled once for this connection; only the last MAX_COMPILED kept, as some SQL is made per call. */
+  private compile(db: DatabaseSync, sql: string): StatementSync {
+    let statement = this.compiled.get(sql);
+    if (statement) this.compiled.delete(sql);
+    else {
+      statement = db.prepare(sql);
+      if (this.compiled.size >= MAX_COMPILED) this.compiled.delete(this.compiled.keys().next().value!);
+    }
+    this.compiled.set(sql, statement);
+    return statement;
+  }
+
   prepare(sql: string) {
     return {
-      run: (...params: SQLInputValue[]) => this.attempt((db) => db.prepare(sql).run(...params)),
-      get: (...params: SQLInputValue[]) => this.attempt((db) => db.prepare(sql).get(...params)),
-      all: (...params: SQLInputValue[]) => this.attempt((db) => db.prepare(sql).all(...params)),
+      run: (...params: SQLInputValue[]) => this.attempt((db) => this.compile(db, sql).run(...params)),
+      get: (...params: SQLInputValue[]) => this.attempt((db) => this.compile(db, sql).get(...params)),
+      all: (...params: SQLInputValue[]) => this.attempt((db) => this.compile(db, sql).all(...params)),
     };
   }
 
@@ -271,6 +337,7 @@ interface MessageRow {
   lounge_holder: string | null;
   lounge_sha256: string | null;
   att_thumb: string | null;
+  att_ratio: number | null;
   att_wanted: number | null;
   lounge_stopped: number | null;
   lounge_signer: string | null;
@@ -279,6 +346,8 @@ interface MessageRow {
   att_evicted: number | null;
   lounge_waiting: number | null;
   album_id: string | null;
+  album_count: number | null;
+  album_index: number | null;
 }
 
 interface Upload {
@@ -391,6 +460,8 @@ const ADDED_COLUMNS = [
   "lounge_holder TEXT",
   "lounge_sha256 TEXT",
   "att_thumb TEXT",
+  // A photo's or video's shape (width over height), as its sender measured it: its bubble asks for a thumbnail that fits.
+  "att_ratio REAL",
   "att_wanted INTEGER",
   "lounge_stopped INTEGER",
   // A Lounge message heard from another LANDrop, signed: who signed it (only they may change or delete it), and the
@@ -407,6 +478,9 @@ const ADDED_COLUMNS = [
   "lounge_waiting INTEGER",
   // The pick it was sent in (Message.albumId).
   "album_id TEXT",
+  // Its album's size and its place in it, as its sender said (Message.albumCount, albumIndex).
+  "album_count INTEGER",
+  "album_index INTEGER",
 ];
 
 /** The kinds of device counted in the anonymous usage totals. */
@@ -431,6 +505,22 @@ export const IDLE_DEVICE_MS = 7 * 24 * 60 * 60 * 1000;
 export const machineId = (key: string) => createHash("sha256").update(key).digest("hex").slice(0, 16);
 /** The machine every window on this computer is recorded on. */
 const HOST_MACHINE = machineId("host");
+
+/**
+ * What counts toward the storage limit in the host's history (capFiles): files stored here, not sent by this
+ * computer's own windows. A device becoming one of them, or no longer, counts everything again.
+ */
+const HOST_CAP: CapColumns = {
+  counted: (r) => `${r}att_status = 'ready' AND ${r}deleted IS NULL AND ${capTypeSql(`${r}att_mime`, `${r}att_name`)}`,
+  notOwn: (r) => `NOT EXISTS (SELECT 1 FROM devices WHERE id = ${r}sender_id AND machine = '${HOST_MACHINE}')`,
+  size: (r) => `${r}att_size`,
+  receivedAt: (r) => `COALESCE(${r}att_stored_at, ${r}created_at)`,
+  watched: "chat_id, sender_id, deleted, att_status, att_size, att_mime, att_name, att_stored_at",
+  recountOn: [
+    `AFTER UPDATE OF machine ON devices WHEN old.machine IS NOT new.machine AND '${HOST_MACHINE}' IN (old.machine, new.machine)`,
+    `AFTER DELETE ON devices WHEN old.machine = '${HOST_MACHINE}'`,
+  ],
+};
 
 /**
  * Chat history and attachments for the group and private chats, persisted on the host.
@@ -476,15 +566,19 @@ export class ChatStore {
    * back simply joins again.
    */
   async pruneIdleDevices(): Promise<number> {
-    const idle = this.db
-      .prepare(
-        `SELECT id FROM devices
-         WHERE last_seen < ?
-           AND NOT EXISTS (SELECT 1 FROM messages WHERE chat_id LIKE 'dm:%' AND chat_id LIKE '%' || devices.id || '%')
-           AND NOT EXISTS (SELECT 1 FROM group_members WHERE device_id = devices.id)
-           AND NOT EXISTS (SELECT 1 FROM groups WHERE created_by = devices.id)`,
-      )
-      .all(Date.now() - IDLE_DEVICE_MS) as { id: string }[];
+    // Those with a private chat stay: found from the list of chats, not by reading every message for each device (9 s
+    // at each start with 2 million messages).
+    const privateChats = this.chats().filter((chatId) => chatId.startsWith("dm:"));
+    const idle = (
+      this.db
+        .prepare(
+          `SELECT id FROM devices
+           WHERE last_seen < ?
+             AND NOT EXISTS (SELECT 1 FROM group_members WHERE device_id = devices.id)
+             AND NOT EXISTS (SELECT 1 FROM groups WHERE created_by = devices.id)`,
+        )
+        .all(Date.now() - IDLE_DEVICE_MS) as { id: string }[]
+    ).filter(({ id }) => !privateChats.some((chatId) => chatId.includes(id)));
     for (const { id } of idle) {
       this.db.prepare("DELETE FROM devices WHERE id = ?").run(id);
       this.db.prepare("DELETE FROM chat_reads WHERE device_id = ?").run(id);
@@ -858,18 +952,157 @@ export class ChatStore {
 
   /** The most recent messages of every chat this device is in, up to `limit` per chat, oldest first. */
   history(deviceId: string, limit: number): Message[] {
+    return this.chatsOf(deviceId).flatMap((chatId) => this.page(deviceId, chatId, {}, limit).messages);
+  }
+
+  /** Every chat with messages this device can see (see chats). */
+  private chatsOf(deviceId: string): string[] {
+    return this.chats().filter((chatId) => this.canSee(chatId, deviceId));
+  }
+
+  /**
+   * Every chat with messages. Steps through the chats' index one chat at a time, so it costs one look-up per chat
+   * however long each one is.
+   */
+  private chats(): string[] {
     const rows = this.db
       .prepare(
-        `SELECT * FROM (
-           SELECT *, rowid AS seq, ROW_NUMBER() OVER (PARTITION BY chat_id ORDER BY created_at DESC, rowid DESC) AS rank
-           FROM messages m WHERE (chat_id = 'group' OR chat_id LIKE ?
-             OR chat_id IN (SELECT group_id FROM group_members WHERE device_id = ?))
-             AND created_at > COALESCE((SELECT cleared_at FROM chat_clears c WHERE c.device_id = ? AND c.chat_id = m.chat_id), -1)
-             AND id NOT IN (SELECT message_id FROM message_hides WHERE device_id = ?)
-         ) WHERE rank <= ? ORDER BY created_at, seq`,
+        `WITH RECURSIVE c(id) AS (
+           SELECT MIN(chat_id) FROM messages
+           UNION ALL SELECT (SELECT MIN(chat_id) FROM messages WHERE chat_id > c.id) FROM c WHERE c.id IS NOT NULL
+         ) SELECT id FROM c WHERE id IS NOT NULL`,
       )
-      .all(`%${deviceId}%`, deviceId, deviceId, deviceId, limit) as unknown as MessageRow[];
-    return rows.map(toMessage).filter((m) => this.canSee(m.chatId, deviceId));
+      .all() as { id: string }[];
+    return rows.map((r) => r.id);
+  }
+
+  /**
+   * A page of one chat as this device sees it (cleared and hidden ones left out), oldest first: `limit` just before or
+   * after a message, around one, or the newest. Read by the chat's index from that place, whatever its length.
+   */
+  page(deviceId: string, chatId: string, at: { before?: string; after?: string; around?: string; album?: string }, limit: number): ChatPage {
+    if (!this.canSee(chatId, deviceId)) throw new HttpError(404, "Chat not found");
+    const cleared = (this.db.prepare("SELECT cleared_at FROM chat_clears WHERE device_id = ? AND chat_id = ?").get(deviceId, chatId) as { cleared_at: number } | undefined)?.cleared_at ?? -1;
+    const anchorId = at.before ?? at.after ?? at.around;
+    const anchor = anchorId === undefined ? undefined : (this.db.prepare("SELECT created_at AS at, rowid AS row FROM messages WHERE id = ? AND chat_id = ?").get(anchorId, chatId) as { at: number; row: number } | undefined);
+    if (anchorId !== undefined && !anchor) throw new HttpError(404, "That message isn't in this chat");
+    // Each page starts where it is in the chat's index, whatever its depth: the place as one row value, which SQLite seeks
+    // to (an OR of the two can't be), and reading newer, the cleared-up-to bound kept off the index (+), so SQLite
+    // doesn't start from there and walk forward to the place instead.
+    const hidden = "NOT EXISTS (SELECT 1 FROM message_hides h WHERE h.device_id = ? AND h.message_id = m.id)";
+    const seen = `chat_id = ? AND created_at > ? AND ${hidden}`;
+    const seenAfter = `chat_id = ? AND +created_at > ? AND ${hidden}`;
+    const older = (n: number, from?: { at: number; row: number }) => {
+      const rows = (
+        from
+          ? this.db
+              .prepare(`SELECT *, rowid AS seq FROM messages m WHERE ${seen} AND (created_at, rowid) < (?, ?) ORDER BY created_at DESC, rowid DESC LIMIT ?`)
+              .all(chatId, cleared, deviceId, from.at, from.row, n + 1)
+          : this.db.prepare(`SELECT *, rowid AS seq FROM messages m WHERE ${seen} ORDER BY created_at DESC, rowid DESC LIMIT ?`).all(chatId, cleared, deviceId, n + 1)
+      ) as unknown as MessageRow[];
+      return { rows: rows.slice(0, n).reverse(), more: rows.length > n };
+    };
+    const newer = (n: number, from: { at: number; row: number }) => {
+      const rows = this.db
+        .prepare(`SELECT *, rowid AS seq FROM messages m WHERE ${seenAfter} AND (created_at, rowid) > (?, ?) ORDER BY created_at, rowid LIMIT ?`)
+        .all(chatId, cleared, deviceId, from.at, from.row, n + 1) as unknown as MessageRow[];
+      return { rows: rows.slice(0, n), more: rows.length > n };
+    };
+    if (at.album !== undefined) {
+      // One album, oldest first, a page at a time after `after`: read through its own index, however long the chat.
+      const from = anchor ?? { at: -Infinity, row: 0 };
+      const rows = this.db
+        .prepare(`SELECT *, rowid AS seq FROM messages m INDEXED BY messages_album WHERE album_id = ? AND ${seenAfter} AND (created_at, rowid) > (?, ?) ORDER BY created_at, rowid LIMIT ?`)
+        .all(at.album, chatId, cleared, deviceId, from.at, from.row, limit + 1) as unknown as MessageRow[];
+      return { messages: rows.slice(0, limit).map(toMessage), older: false, newer: rows.length > limit };
+    }
+    if (at.after !== undefined) {
+      const got = newer(limit, anchor!);
+      return { messages: got.rows.map(toMessage), older: true, newer: got.more };
+    }
+    if (at.around !== undefined) {
+      const before = older(Math.floor(limit / 2), anchor);
+      const self = this.db.prepare(`SELECT *, rowid AS seq FROM messages m WHERE ${seen} AND rowid = ?`).all(chatId, cleared, deviceId, anchor!.row) as unknown as MessageRow[];
+      const after = newer(Math.max(0, limit - before.rows.length - 1), anchor!);
+      return { messages: [...before.rows, ...self, ...after.rows].map(toMessage), older: before.more, newer: after.more };
+    }
+    const got = older(limit, anchor);
+    return { messages: got.rows.map(toMessage), older: got.more, newer: at.before !== undefined };
+  }
+
+  /**
+   * A page of a chat info's Media, Files or Links as this device sees it, newest first, with what the chat holds: each
+   * list read through its own index from where the last page stopped, the counts kept (chat-counts.ts), so the same
+   * quick at any length.
+   */
+  shared(deviceId: string, chatId: string, { tab, before, limit }: { tab: SharedTab; before?: string; limit: number }): SharedPage {
+    if (!this.canSee(chatId, deviceId)) throw new HttpError(404, "Chat not found");
+    const cleared = (this.db.prepare("SELECT cleared_at FROM chat_clears WHERE device_id = ? AND chat_id = ?").get(deviceId, chatId) as { cleared_at: number } | undefined)?.cleared_at ?? -1;
+    const from = before === undefined ? undefined : (this.db.prepare("SELECT created_at AS at, rowid AS row FROM messages WHERE id = ? AND chat_id = ?").get(before, chatId) as { at: number; row: number } | undefined);
+    if (before !== undefined && !from) throw new HttpError(404, "That message isn't in this chat");
+    const [index, kind] =
+      tab === "media" ? ["messages_media", HOST_KINDS.media] : tab === "files" ? ["messages_other", HOST_KINDS.file] : ["messages_links", `(text LIKE '%http%' OR text LIKE '%www.%') AND ${HOST_KINDS.links} > 0`];
+    const rows = this.db
+      .prepare(
+        `SELECT *, rowid AS seq FROM messages m INDEXED BY ${index} WHERE chat_id = ? AND ${kind} AND created_at > ?
+           AND NOT EXISTS (SELECT 1 FROM message_hides h WHERE h.device_id = ? AND h.message_id = m.id)
+           ${from ? "AND (created_at, rowid) < (?, ?)" : ""} ORDER BY created_at DESC, rowid DESC LIMIT ?`,
+      )
+      .all(chatId, cleared, deviceId, ...(from ? [from.at, from.row] : []), limit + 1) as unknown as MessageRow[];
+    return { counts: chatCounts(this.db, chatId, deviceId), messages: rows.slice(0, limit).map(toMessage), older: rows.length > limit };
+  }
+
+  /** A thumbnail made before for this message's file, at `px` (thumbs.ts). */
+  thumbnail(id: string, px: number): Buffer | undefined {
+    return keptThumb(this.db, id, px);
+  }
+
+  keepThumbnail(id: string, px: number, jpeg: Buffer): void {
+    keepThumb(this.db, id, px, jpeg);
+  }
+
+  /** The bytes of thumbnails kept, and keeping at most `bytes` of them (thumbs.ts). */
+  thumbnailBytes(): number {
+    return thumbBytes(this.db);
+  }
+
+  trimThumbnails(bytes: number): void {
+    trimThumbs(this.db, bytes);
+  }
+
+  /**
+   * Up to `limit` photos and videos kept here with no thumbnail at `px` yet, in the order of the media index from
+   * `after` (where the last call stopped): what's made in the background, a few at a time, never all read at once.
+   */
+  withoutThumbnails(px: number, after: { chat: string; at: number; row: number } | undefined, limit: number): { id: string; chat: string; at: number; row: number }[] {
+    return this.db
+      .prepare(
+        `SELECT id, chat_id AS chat, created_at AS at, rowid AS row FROM messages m INDEXED BY messages_media
+         WHERE ${HOST_KINDS.media} AND att_status = 'ready' ${after ? "AND (chat_id, created_at, rowid) > (?, ?, ?)" : ""}
+           AND NOT EXISTS (SELECT 1 FROM thumbs t WHERE t.id = m.id AND t.px = ?)
+         ORDER BY chat_id, created_at, rowid LIMIT ?`,
+      )
+      .all(...(after ? [after.chat, after.at, after.row] : []), px, limit) as { id: string; chat: string; at: number; row: number }[];
+  }
+
+  /**
+   * How many messages from others came in each of this device's chats after it read them, each counted only up to
+   * MAX_UNREAD_COUNTED. A chat missing from `reads` counts from `fallback`; with neither, it has none unread.
+   */
+  unread(deviceId: string, reads: Record<string, number>, fallback: number | undefined): Record<string, number> {
+    const count = this.db.prepare(
+      `SELECT COUNT(*) AS n FROM (SELECT 1 FROM messages m WHERE chat_id = ? AND created_at > ? AND sender_id <> ?
+         AND created_at > COALESCE((SELECT cleared_at FROM chat_clears c WHERE c.device_id = ? AND c.chat_id = m.chat_id), -1)
+         AND NOT EXISTS (SELECT 1 FROM message_hides h WHERE h.device_id = ? AND h.message_id = m.id) LIMIT ?)`,
+    );
+    const unread: Record<string, number> = {};
+    for (const chatId of this.chatsOf(deviceId)) {
+      const read = reads[chatId] ?? fallback;
+      if (read === undefined) continue;
+      const { n } = count.get(chatId, read, deviceId, deviceId, deviceId, MAX_UNREAD_COUNTED) as { n: number };
+      if (n) unread[chatId] = n;
+    }
+    return unread;
   }
 
   /**
@@ -908,7 +1141,7 @@ export class ChatStore {
   /** How far each member has read each chat this device is in. */
   readsFor(deviceId: string): ChatRead[] {
     const rows = this.db
-      .prepare("SELECT chat_id AS chatId, device_id AS deviceId, MAX(up_to) AS upTo FROM chat_reads GROUP BY chat_id, device_id")
+      .prepare("SELECT chat_id AS chatId, device_id AS deviceId, up_to AS upTo FROM chat_read_furthest")
       .all() as unknown as ChatRead[];
     return rows.filter((r) => this.canSee(r.chatId, deviceId));
   }
@@ -1003,13 +1236,14 @@ export class ChatStore {
     sender: Device,
     chatId: string,
     // `path`, where a file is on its sender's computer, is for paired chats only: never kept or shown to anyone here.
-    { live, folder, thumb, path: _path, ...file }: Omit<Attachment, "status" | "sha256" | "folder" | "expiresAt"> & {
+    { live, folder, thumb, ratio, path: _path, ...file }: Omit<Attachment, "status" | "sha256" | "folder" | "expiresAt"> & {
       live: boolean;
       folder?: { files: FolderFile[] };
       path?: string;
     },
     replyToId?: string,
     albumId?: string,
+    place?: { albumCount?: number; albumIndex?: number },
   ): Message {
     this.assertCanPost(chatId, sender.id);
     const message: Message = {
@@ -1027,9 +1261,10 @@ export class ChatStore {
             folder: { files: folder.files.length },
             status: live ? "live" : "uploading",
           }
-        : { ...file, status: live ? "live" : "uploading", ...(thumb && isMedia(file.mimeType) && { thumb }) },
+        : { ...file, status: live ? "live" : "uploading", ...(thumb && isMedia(file.mimeType) && { thumb }), ...(ratio && isMedia(file.mimeType) && { ratio }) },
       ...this.replyTo(replyToId, chatId),
       ...(albumId && { albumId }),
+      ...(albumId && place?.albumCount !== undefined && place.albumIndex !== undefined && place.albumIndex < place.albumCount && { albumCount: place.albumCount, albumIndex: place.albumIndex }),
     };
     this.insert(message);
     if (folder) this.db.prepare("INSERT INTO folder_lists (message_id, files) VALUES (?, ?)").run(message.id, JSON.stringify(folder.files));
@@ -1669,10 +1904,9 @@ export class ChatStore {
     return rows.filter((r) => this.canSee(r.chatId, deviceId)).map(({ id, size }) => ({ id, size }));
   }
 
-  /** The type of every file kept here, by message id, so measuring the files folder can say which are photos and videos. */
-  storedTypes(): Map<string, string> {
-    const rows = this.db.prepare("SELECT id, att_mime AS mime FROM messages WHERE att_mime IS NOT NULL").all() as { id: string; mime: string }[];
-    return new Map(rows.map((r) => [r.id, r.mime]));
+  /** The type of a file kept here, by its message id, so measuring the files folder can say which are photos and videos. */
+  storedType(id: string): string | undefined {
+    return (this.db.prepare("SELECT att_mime AS mime FROM messages WHERE id = ?").get(id) as { mime: string | null } | undefined)?.mime ?? undefined;
   }
 
   /**
@@ -1696,20 +1930,48 @@ export class ChatStore {
    * The stored photos, videos and zips counting toward the storage limit (countsTowardStorageCap): only those someone
    * else sent, in chats `viewer` (this computer's own window) is in, so the host's copy is a download from others.
    * Files `own` devices (this computer's windows) sent aren't counted, nor chats between guests that the host only
-   * carries: those aren't its user's downloads. Oldest stored first.
+   * carries: those aren't its user's downloads. How many, and their bytes.
    */
-  capFiles(viewer: string | undefined, own: Set<string>): { id: string; chatId: string; size: number; receivedAt: number }[] {
-    const rows = this.db
-      .prepare(
-        `SELECT id, chat_id AS chatId, sender_id AS senderId, att_size AS size, att_mime AS mimeType, att_name AS name,
-           COALESCE(att_stored_at, created_at) AS receivedAt
-         FROM messages WHERE att_status = 'ready' AND deleted IS NULL ORDER BY receivedAt, rowid`,
-      )
-      .all() as { id: string; chatId: string; senderId: string; size: number; mimeType: string; name: string; receivedAt: number }[];
-    return rows
-      .filter((r) => !own.has(r.senderId) && countsTowardStorageCap(r) && (viewer ? this.canSee(r.chatId, viewer) : this.members(r.chatId) === "everyone"))
-      .map(({ id, chatId, size, receivedAt }) => ({ id, chatId, size, receivedAt }));
+  capTotal(viewer: string | undefined): { files: number; bytes: number } {
+    const sees = this.capSees(viewer);
+    let files = 0;
+    let bytes = 0;
+    // The kept totals of each chat (keepCapSizes): a few rows however many files are kept.
+    for (const c of capSizes(this.db)) {
+      if (!sees(c.chatId)) continue;
+      files += c.files;
+      bytes += c.bytes;
+    }
+    return { files, bytes };
   }
+
+  /** Those files oldest first, read a few at a time as they're asked for. */
+  *capOldest(viewer: string | undefined, own: Set<string>): Generator<{ id: string; chatId: string; size: number; receivedAt: number }> {
+    const sees = this.capSees(viewer);
+    for (const { id, chatId, size, receivedAt, senderId } of cappedOldest(this.db, HOST_CAP, "sender_id AS senderId")) {
+      if (!own.has(senderId as string) && sees(chatId)) yield { id, chatId, size, receivedAt };
+    }
+  }
+
+  /** One of those files, if `id` is one. */
+  capFile(id: string, viewer: string | undefined, own: Set<string>): { id: string; chatId: string; size: number; receivedAt: number } | undefined {
+    const row = this.db
+      .prepare(`SELECT id, chat_id AS chatId, sender_id AS senderId, ${HOST_CAP.size("")} AS size, ${HOST_CAP.receivedAt("")} AS receivedAt FROM messages WHERE id = ? AND ${HOST_CAP.counted("")}`)
+      .get(id) as { id: string; chatId: string; senderId: string; size: number; receivedAt: number } | undefined;
+    if (!row || own.has(row.senderId) || !this.capSees(viewer)(row.chatId)) return undefined;
+    return { id: row.id, chatId: row.chatId, size: row.size, receivedAt: row.receivedAt };
+  }
+
+  /** Whether a chat's files count for `viewer`: one it's in, or with none, the Lounge alone. Each chat asked once. */
+  private capSees(viewer: string | undefined): (chatId: string) => boolean {
+    const seen = new Map<string, boolean>();
+    return (chatId) => {
+      let sees = seen.get(chatId);
+      if (sees === undefined) seen.set(chatId, (sees = viewer ? this.canSee(chatId, viewer) : this.members(chatId) === "everyone"));
+      return sees;
+    };
+  }
+
 
   /** Every chat's pinned message: its file is never removed to stay within the storage limit. */
   pinnedIds(): Set<string> {
@@ -2001,8 +2263,8 @@ export class ChatStore {
     this.db
       .prepare(
         `INSERT INTO messages (id, chat_id, sender_id, sender_name, created_at, text, att_name, att_size, att_mime, att_status,
-                               att_folder_files, att_thumb, reply_to_id, reply_sender_id, reply_sender_name, reply_preview, album_id)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                               att_folder_files, att_thumb, att_ratio, reply_to_id, reply_sender_id, reply_sender_name, reply_preview, album_id, album_count, album_index)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         m.id,
@@ -2017,11 +2279,14 @@ export class ChatStore {
         m.attachment?.status ?? null,
         m.attachment?.folder?.files ?? null,
         m.attachment?.thumb ?? null,
+        m.attachment?.ratio ?? null,
         m.replyTo?.id ?? null,
         m.replyTo?.senderId ?? null,
         m.replyTo?.senderName ?? null,
         m.replyTo?.preview ?? null,
         m.albumId ?? null,
+        m.albumCount ?? null,
+        m.albumIndex ?? null,
       );
   }
 
@@ -2066,7 +2331,7 @@ const PAST_LOUNGE_LIMIT = 1000;
 const MESSAGE_COLUMNS: (keyof MessageRow)[] = [
   "text", "att_name", "att_size", "att_mime", "att_status", "att_sha256", "att_folder_files", "reply_to_id", "reply_sender_id",
   "reply_sender_name", "reply_preview", "deleted", "removed_by", "edited_at", "att_expires_at", "lounge_holder", "lounge_sha256",
-  "att_thumb", "att_wanted", "lounge_stopped", "lounge_waiting",
+  "att_thumb", "att_ratio", "att_wanted", "lounge_stopped", "lounge_waiting", "album_id", "album_count", "album_index",
 ];
 
 /**
@@ -2081,7 +2346,7 @@ const MESSAGE_COLUMNS: (keyof MessageRow)[] = [
  */
 export function sayInPastLounge(dbFile: string, from: Device, text: string, replyToId?: string): Message {
   if (!existsSync(dbFile)) throw new HttpError(404, "No Lounge kept for that Wi-Fi");
-  const db = new DatabaseSync(dbFile);
+  const db = openDatabase(dbFile);
   try {
     // A history not opened since an older AirVite gets the columns it's missing, as opening it would.
     setUpSchema(db);
@@ -2117,7 +2382,7 @@ export function readPastLounge(dbFile: string): { messages: Message[]; mine: str
   if (!existsSync(dbFile)) return undefined;
   let db: DatabaseSync | undefined;
   try {
-    db = new DatabaseSync(dbFile, { readOnly: true });
+    db = openDatabase(dbFile, { readOnly: true });
     // An older history may not know which windows were this computer's, or what they deleted: then nothing is left out.
     let mine: string[] = [];
     try {
@@ -2183,6 +2448,7 @@ function toMessage(row: MessageRow): Message {
         ...(row.att_wanted && { wanted: true as const }),
         ...(row.lounge_stopped && { stopped: true as const }),
         ...(row.att_thumb !== null && { thumb: row.att_thumb }),
+        ...(row.att_ratio !== null && { ratio: row.att_ratio }),
         ...(row.att_evicted && { evicted: true as const }),
         ...(row.lounge_holder !== null && { holder: row.lounge_holder }),
       },
@@ -2196,6 +2462,7 @@ function toMessage(row: MessageRow): Message {
       },
     }),
     ...(row.album_id !== null && { albumId: row.album_id }),
+    ...(row.album_id !== null && row.album_count !== null && row.album_index !== null && { albumCount: row.album_count, albumIndex: row.album_index }),
     ...(row.deleted && { deleted: true as const }),
     ...(row.edited_at !== null && !row.deleted && { editedAt: row.edited_at }),
     ...(row.lounge_waiting && { waiting: true as const }),

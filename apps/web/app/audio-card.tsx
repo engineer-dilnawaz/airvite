@@ -6,6 +6,7 @@ import { Ahead10Icon, BackIcon, Back10Icon, CloseIcon, PauseIcon, PlayIcon, form
 import { formatClock, speedLabel, useAudio } from "./voice";
 import { extension } from "./bubble";
 import { extColour } from "./chat-files";
+import { fastOutSlowIn } from "./chat-view";
 
 /** A voice message, as the phones tell one from an audio file: recorded in AirVite, or an iPhone's voice memo. */
 export const isVoiceName = (name: string) => name.startsWith("Voice message") || /^Voice \d{4}-\d{2}-\d{2} at \d{2}\.\d{2}\.\d{2}\.m4a$/.test(name);
@@ -246,7 +247,8 @@ function AudioScreen({ name, size, from, when, player, onClose }: { name: string
 
 /**
  * Soft blots of the cover's two colours drifting on their own paths and swelling a little, fading into the page at
- * the bottom. Playing, they drift faster and glow brighter; paused, they all but rest.
+ * the bottom. Playing, they drift and glow brighter; paused, they drift on at a fifth of the speed, dimmer, as on the
+ * phones, each change eased over 900 ms.
  */
 function Aura({ top, bottom, playing }: { top: string; bottom: string; playing: boolean }) {
   const box = useRef<HTMLDivElement>(null);
@@ -259,15 +261,21 @@ function Aura({ top, bottom, playing }: { top: string; bottom: string; playing: 
     let t = 0;
     let speed = live.current ? 1 : 0.2;
     let glow = live.current ? 1 : 0.65;
+    // Each change eased from where it was, as the phones' tween(900).
+    let aim = live.current;
+    let from = { speed, glow, at: performance.now() };
     let last = performance.now();
     let frame = 0;
     const draw = (nowAt: number) => {
       const dt = (nowAt - last) / 1000;
       last = nowAt;
-      // Eased toward playing's or paused's over about a second, as the phones' 900 ms.
-      const ease = Math.min(1, dt / 0.3);
-      speed += ((live.current ? 1 : 0.2) - speed) * ease;
-      glow += ((live.current ? 1 : 0.65) - glow) * ease;
+      if (live.current !== aim) {
+        aim = live.current;
+        from = { speed, glow, at: nowAt };
+      }
+      const k = fastOutSlowIn(Math.min(1, (nowAt - from.at) / 900));
+      speed = from.speed + ((aim ? 1 : 0.2) - from.speed) * k;
+      glow = from.glow + ((aim ? 1 : 0.65) - from.glow) * k;
       t += dt * speed;
       const el = box.current;
       if (el) {

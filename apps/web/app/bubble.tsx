@@ -2,7 +2,7 @@
 
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { GROUP_CHAT_ID, isAvailable, previewKind, type Attachment, type Message } from "@landrop/protocol";
-import type { Progress } from "./landrop";
+import type { Progress } from "./progress";
 // Live files used to twinkle; kept for a special case later.
 // import { SparkleField } from "./sparkle-field";
 import type { Receipt } from "./receipts";
@@ -109,6 +109,7 @@ export function Bubble({
   progress,
   downloadUrl,
   previewUrl,
+  thumbUrl,
   localPreview,
   onReply,
   onLongPress,
@@ -142,6 +143,8 @@ export function Bubble({
   progress?: Progress;
   downloadUrl: string;
   previewUrl: string;
+  /** A photo's small picture from the host, shown instead of its whole file. */
+  thumbUrl?: string;
   /** Your own photo or video, from this device: shown while it uploads, instead of a file card. */
   localPreview?: string;
   onOpenMedia: () => void;
@@ -248,7 +251,13 @@ export function Bubble({
     }, Math.min(30_000, 3_000 * 2 ** Math.min(attempt, 4)));
     return () => clearTimeout(timer);
   }, [previewFailed, fromSender, stoppedStream, attempt]);
-  const mediaUrl = localPreview ?? previewUrl;
+  // A photo shows the host's small picture of it, a few dozen KB rather than the whole file; a GIF or sticker plays, so
+  // it's read whole, and where the host can't make one, the file is, as before.
+  const [thumbGone, setThumbGone] = useState(false);
+  const small = !localPreview && !thumbGone && !!thumbUrl && !!a && previewKind(a) === "image" && !movingName(a) ? thumbUrl : undefined;
+  const mediaUrl = localPreview ?? small ?? previewUrl;
+  // A video's still, likewise: nothing of the video is read until it's played.
+  const videoStill = !localPreview && !thumbGone && !!thumbUrl && !!a && previewKind(a) === "video" ? thumbUrl : undefined;
   // A video with its sender's still shows that, shaped by it, as on the phones: the video isn't read until it's played.
   const stillOnly = !!a?.thumb && !localPreview;
   // A photo's or video's own shape once it has loaded (when the message didn't say), and its sender's preview's.
@@ -428,14 +437,14 @@ export function Bubble({
         {a && preview === "image" && (
           <div ref={near} className={`relative ${streamBlur(stoppedStream)}`}>
             <Img
-              heic={isHeic(a.mimeType, a.name)}
+              heic={!small && isHeic(a.mimeType, a.name)}
               // Stopped before it was read here: its sender's small preview, as nothing more can be read. A GIF or sticker
               // stopped is still too, its preview under the blur, not playing on.
               src={seen && !(stoppedStream && !own && (!pictureLoaded || movingName(a))) ? mediaUrl : undefined}
               alt={a.name}
               loading="lazy"
               draggable={false}
-              onError={() => setPreviewFailed(true)}
+              onError={() => (small ? setThumbGone(true) : setPreviewFailed(true))}
               onLoad={(e) => setLoaded({ src: mediaUrl, ratio: e.currentTarget.naturalWidth / e.currentTarget.naturalHeight })}
               onClick={() => !gestureConsumedClick.current && !(stoppedStream && !own) && onOpenMedia()}
               style={{
@@ -462,7 +471,18 @@ export function Bubble({
               className="relative block w-[330px] max-w-full overflow-hidden rounded-(--media-radius) bg-field"
             >
               {/* A still frame; it plays full screen. "#t=0.1" makes iOS Safari show that frame instead of a blank box. */}
-              {stillOnly ? (
+              {videoStill ? (
+                // eslint-disable-next-line @next/next/no-img-element -- the host's thumbnail, already small
+                <img
+                  src={videoStill}
+                  alt=""
+                  loading="lazy"
+                  draggable={false}
+                  onError={() => setThumbGone(true)}
+                  onLoad={(e) => setLoaded({ src: mediaUrl, ratio: e.currentTarget.naturalWidth / e.currentTarget.naturalHeight })}
+                  className="pointer-events-none block size-full object-cover"
+                />
+              ) : stillOnly ? (
                 // eslint-disable-next-line @next/next/no-img-element -- a data URL that came with the message
                 <img
                   src={a.thumb}
@@ -1067,9 +1087,22 @@ export function typeColour(ext: string): [page: string, ink: string] {
   return ["#64748b", "#fff"];
 }
 
-/** A file's type as a page, as on the Android app: its colour, a folded corner, and its extension along the foot. */
+/** A zip, wherever one shows: a folder zipped shut, the drawing the phones use too (zip_folder.xml). */
+export function ZipIcon({ className }: { className: string }) {
+  // eslint-disable-next-line @next/next/no-img-element -- AirVite's own drawing, served with the app
+  return <img src="/zip-folder.svg" alt="" draggable={false} className={`${className} shrink-0`} />;
+}
+
+/** A file's type as a page, as on the Android app: its colour, a folded corner, and its extension along the foot; a zip, its folder. */
 export function DocPage({ name, onOwnBubble = false, className = "h-[50px] w-10" }: { name: string; onOwnBubble?: boolean; className?: string }) {
   const ext = extension(name).toUpperCase().slice(0, 4);
+  if (ext === "ZIP") {
+    return (
+      <span className={`${className} flex shrink-0 items-center justify-center`} aria-hidden>
+        <ZipIcon className="aspect-square w-full" />
+      </span>
+    );
+  }
   // On your own solid bubble a type colour can match it and vanish, so the page goes white there, as on the phones.
   const [page, ink] = onOwnBubble ? ["#fff", "var(--bubble-out)"] : typeColour(ext);
   return (

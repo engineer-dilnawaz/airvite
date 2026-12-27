@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type RefObject } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type RefObject } from "react";
 import { MAX_LIVE_DRAFT, type ClientMessage } from "@landrop/protocol";
 import { LIVE_TYPING_EVENT, liveTyping } from "./settings";
 
@@ -33,6 +33,89 @@ export function typingLabel(kind: "private" | "group" | "everyone" | "mine", typ
   if (typists.length === 1) return `${a} is typing…`;
   if (typists.length === 2) return `${a} and ${b} are typing…`;
   return `${typists.length.toLocaleString()} people are typing…`;
+}
+
+/**
+ * Who's typing where, as last heard: chat id → device id → what they've shared of it. Kept outside React so each
+ * letter of someone's live draft redraws only the draft shown in their chat. Someone starting or stopping, or their
+ * picked files changing, is told to `useTyping` too, which the chat list and the header read.
+ */
+let typing: Record<string, Record<string, Typist>> = {};
+const lettered = new Set<() => void>();
+const told = new Set<() => void>();
+let expiry: ReturnType<typeof setTimeout> | undefined;
+
+function changed(loud: boolean) {
+  for (const l of lettered) l();
+  if (loud) for (const l of told) l();
+}
+
+/** Drops those not heard from in time, then waits for the next to go. */
+function expire() {
+  clearTimeout(expiry);
+  expiry = undefined;
+  const now = Date.now();
+  let next = Infinity;
+  let gone = false;
+  for (const [chatId, chat] of Object.entries(typing)) {
+    for (const [deviceId, t] of Object.entries(chat)) {
+      if (t.until > now) next = Math.min(next, t.until);
+      else {
+        typing = withTypist(typing, chatId, deviceId, undefined);
+        gone = true;
+      }
+    }
+  }
+  if (gone) changed(true);
+  if (next < Infinity) expiry = setTimeout(expire, next - now);
+}
+
+/** `typing` with one typist set, or removed when undefined. */
+function withTypist(all: typeof typing, chatId: string, deviceId: string, typist: Typist | undefined): typeof typing {
+  const chat = { ...all[chatId] };
+  if (typist) chat[deviceId] = typist;
+  else delete chat[deviceId];
+  const next = { ...all, [chatId]: chat };
+  if (!Object.keys(chat).length) delete next[chatId];
+  return next;
+}
+
+export const typingStore = {
+  /** What a device shared of its typing in a chat; undefined when it stopped (or sent it). */
+  set(chatId: string, deviceId: string, typist: Typist | undefined) {
+    const was = typing[chatId]?.[deviceId];
+    if (!was && !typist) return;
+    typing = withTypist(typing, chatId, deviceId, typist);
+    // Only more letters of the same draft is quiet: the list and the header read the same either way.
+    changed(!was || !typist || !!was.draft !== !!typist.draft || was.attachments !== typist.attachments);
+    if (typist && expiry === undefined) expiry = setTimeout(expire, typist.until - Date.now());
+  },
+  /** Nobody: the connection went, or came back with nobody typing yet. */
+  clear() {
+    if (!Object.keys(typing).length) return;
+    typing = {};
+    changed(true);
+  },
+};
+
+const onLettered = (l: () => void) => (lettered.add(l), () => void lettered.delete(l));
+const onTold = (l: () => void) => (told.add(l), () => void told.delete(l));
+const EMPTY: typeof typing = {};
+/** Everyone typing in every chat, redrawn when someone starts or stops, not for each letter. */
+export const useTyping = () => useSyncExternalStore(onTold, () => typing, () => EMPTY);
+
+const NOBODY: [string, Typist][] = [];
+/** Those typing in these chats with what they've typed so far, redrawn letter by letter. Undefined chats: nobody. */
+export function useTypistsIn(chatIds: string[] | undefined): [string, Typist][] {
+  const key = chatIds?.join(" ") ?? "";
+  const last = useRef(NOBODY);
+  const read = useCallback(() => {
+    const next = key ? key.split(" ").flatMap((c) => Object.entries(typing[c] ?? {})) : NOBODY;
+    const was = last.current;
+    if (next.length === was.length && next.every(([id, t], i) => id === was[i]![0] && t === was[i]![1])) return was;
+    return (last.current = next);
+  }, [key]);
+  return useSyncExternalStore(onLettered, read, () => NOBODY);
 }
 
 /** Sends quietly: a dropped word about typing doesn't hurt. */

@@ -100,6 +100,7 @@ interface StorageOptions {
   hostDeviceIds: Set<string>;
   /** Keep at most: what counts toward the storage limit now, and what each choice would remove. */
   kept?: () => StorageReport["kept"];
+  thumbs?: () => StorageReport["thumbs"];
 }
 
 /**
@@ -108,7 +109,7 @@ interface StorageOptions {
  */
 export function registerStorage(
   app: FastifyInstance,
-  { store, dataDir, networkId, hostSession, sendToDevice, broadcast, notifyDevice, hostDeviceIds, kept }: StorageOptions,
+  { store, dataDir, networkId, hostSession, sendToDevice, broadcast, notifyDevice, hostDeviceIds, kept, thumbs }: StorageOptions,
 ) {
   /** One measurement at a time; asking again while it runs waits for the same one, and hears how it's going too. */
   let measuring: Promise<Omit<StorageReport, "byChat" | "olderThan">> | undefined;
@@ -126,13 +127,13 @@ export function registerStorage(
       lastSent = now;
       tellWaiting(before + files);
     };
-    const types = store.storedTypes();
     let photosVideos = 0;
     let documents = 0;
     const files = await walk(
       join(dataDir, "files"),
       (id, size) => {
-        if (isPhotoOrVideo(types.get(id) ?? "")) photosVideos += size;
+        // Each file looked up by its name, its message's id: only the files kept are read, not every message.
+        if (isPhotoOrVideo(store.storedType(id) ?? "")) photosVideos += size;
         else documents += size;
       },
       progress,
@@ -173,7 +174,8 @@ export function registerStorage(
       };
     });
     const keptNow = kept?.();
-    return { ...measured, byChat, olderThan, ...(keptNow && { kept: keptNow }) };
+    const thumbsNow = thumbs?.();
+    return { ...measured, byChat, olderThan, ...(keptNow && { kept: keptNow }), ...(thumbsNow && { thumbs: thumbsNow }) };
   });
 
   app.get<{ Params: { chatId: string } }>(routes.storageChat(":chatId"), async (request): Promise<{ files: StorageFile[] }> => {

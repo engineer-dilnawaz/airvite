@@ -18,7 +18,11 @@ import {
   CreateGroupRequestSchema,
   CreateMessageRequestSchema,
   ForwardMessageRequestSchema,
-  HISTORY_LIMIT,
+  CHAT_FIRST,
+  ChatPageQuerySchema,
+  SharedQuerySchema,
+  type ChatUnread,
+  ChatUnreadRequestSchema,
   MAX_AVATAR_BYTES,
   MAX_CLIP_PICTURE_BYTES,
   MAX_FOLDER_LIST_BYTES,
@@ -53,6 +57,8 @@ import {
   UpdateGroupRequestSchema,
   MAX_ZIP_ITEMS,
   previewKind,
+  GRID_THUMB_PX,
+  THUMB_CACHE_BYTES,
   privateChatId,
   pairChatId,
   isPairedChat,
@@ -95,14 +101,14 @@ import { computerName } from "./computer-name.js";
 import { registerPairing } from "./pairing.js";
 import { bluetoothFinder, type Radio } from "./bluetooth.js";
 import { registerStorage } from "./storage.js";
-import { planEviction, type CountedFile } from "./storage-cap.js";
+import { oldestToRemove, type CountedFile } from "./storage-cap.js";
 import { appJump, registerInstallers } from "./installers.js";
 import { PEER_CONTENT_TYPE, registerPaired } from "./paired.js";
 import { relayGuests } from "./relay.js";
 
-/** The largest thumbnail asked for, and how much of them is kept in memory. */
-const THUMB_MAX_PX = 1024;
-const THUMB_CACHE_BYTES = 64 * 1024 * 1024;
+/** The largest thumbnail asked for (a tall photo in its bubble, BUBBLE_THUMB_STEPS), and how much of them is kept in memory. */
+const THUMB_MAX_PX = 1440;
+const THUMB_MEMORY_BYTES = 64 * 1024 * 1024;
 
 export interface AppOptions {
   dataDir: string;
@@ -520,6 +526,7 @@ export async function buildApp({
     // A paired phone's browser that joined here before the app was installed is the same phone: found at an address
     // the app was reached at today, and seen there within the week.
     const now = Date.now();
+    const asked = paired!.contacts.historyAsked(d.id);
     const browsers =
       d.kind === "phone" && peer
         ? store.phoneBrowsersAt(
@@ -545,6 +552,7 @@ export async function buildApp({
       ...(browsers?.length && { browsers }),
       ...(avatarAt && { avatarAt }),
       ...(face && { face }),
+      ...(asked && { historyAsked: { got: asked.got, ...(asked.total !== undefined && { total: asked.total }) } }),
     };
   };
   /** A paired phone as this computer's guests list it: one they chat with through this computer, never a paired chat of theirs. */
@@ -731,7 +739,10 @@ export async function buildApp({
         return clip && picture && (hostDeviceIds.has(clip.deviceId) || store.hostDevice() === clip.deviceId) ? picture : undefined;
       },
       mayKeep: (attachment) => mayKeep(attachment),
-      onFileStored: (id) => void keepWithinCap(id),
+      onFileStored: (id) => {
+        void keepWithinCap(id);
+        makeAhead(id);
+      },
     });
   if (paired && pairedChat) {
     relay = relayGuests({
@@ -751,7 +762,10 @@ export async function buildApp({
     });
     store.relayable = relay.relayable;
   }
-  store.onFileStored = (id) => void keepWithinCap(id);
+  store.onFileStored = (id) => {
+    void keepWithinCap(id);
+    makeAhead(id);
+  };
 
   // ---------- Storage limit (Settings → Storage → Keep at most) ----------
 
@@ -765,20 +779,42 @@ export async function buildApp({
   /** Stored files being read out right now (downloads, previews, zips): never removed mid-way. */
   const serving = new Map<string, number>();
   /**
-   * The files that count toward the limit, oldest first: photos, videos and zips this computer received from others.
+   * How many files count toward the limit, and their bytes, as both histories keep them: photos, videos and zips this computer received from others.
    * In its own LANDrop's chats, that's what anyone but its own windows sent into a chat its window is in (a private chat
    * with it, a group it's in, the Lounge, Lounge files fetched from other LANDrops); chats between guests that it only
    * carries aren't its user's downloads. In paired chats, what the other device sent. A pinned one, or one being read
    * now, is never removed.
    */
-  function counted(): (CountedFile & { paired: boolean })[] {
-    const pinned = store.pinnedIds();
-    const files = [
-      ...store.capFiles(store.hostDevice(), store.hostDevices()).map((f) => ({ ...f, paired: false })),
-      ...(paired?.contacts.capFiles() ?? []).map((f) => ({ ...f, paired: true })),
-    ];
-    return files.map((f) => ({ ...f, protected: pinned.has(f.id) || serving.has(f.id) })).sort((a, b) => a.receivedAt - b.receivedAt);
+  function countedTotal(): { files: number; bytes: number } {
+    const here = store.capTotal(store.hostDevice());
+    const pairedHere = paired?.contacts.capTotal() ?? { files: 0, bytes: 0 };
+    return { files: here.files + pairedHere.files, bytes: here.bytes + pairedHere.bytes };
   }
+  /** Those files oldest first, both histories', read a few at a time as making room asks: `kept` is protected too. */
+  function* countedOldest(kept?: string): Generator<CountedFile & { paired: boolean }> {
+    const pinned = store.pinnedIds();
+    const mark = <T extends CountedFile>(f: T, onPaired: boolean) => ({ ...f, paired: onPaired, protected: pinned.has(f.id) || serving.has(f.id) || f.id === kept });
+    const here = store.capOldest(store.hostDevice(), store.hostDevices());
+    const there = paired?.contacts.capOldest() ?? [][Symbol.iterator]();
+    let a = here.next();
+    let b = there.next();
+    // The two merged by when they were stored, this Wi-Fi's first when the same.
+    while (!a.done || !b.done) {
+      if (!a.done && (b.done || a.value.receivedAt <= b.value.receivedAt)) {
+        yield mark(a.value, false);
+        a = here.next();
+      } else if (!b.done) {
+        yield mark(b.value, true);
+        b = there.next();
+      }
+    }
+  }
+  /** The file just kept, if it counts toward the limit. */
+  const countedFile = (id: string) => {
+    const here = store.capFile(id, store.hostDevice(), store.hostDevices());
+    const there = here ? undefined : paired?.contacts.capFile(id);
+    return here ? { ...here, paired: false } : there && { ...there, paired: true };
+  };
   /** False for a counted file bigger than the whole limit: it isn't fetched, and this computer's window hears why. */
   function mayKeep(file: { name: string; mimeType: string; size: number }): boolean {
     const cap = storageCap();
@@ -811,32 +847,28 @@ export async function buildApp({
       .then(async () => {
         const cap = storageCap();
         if (!cap) return;
-        const files = counted();
-        const fresh = stored ? files.find((f) => f.id === stored) : undefined;
+        const fresh = stored ? countedFile(stored) : undefined;
         // Not counted (this computer's own, or not a photo, video or zip): it needs no room.
         if (stored && !fresh) return;
+        // The kept total: within the limit, nothing more is read.
+        const total = countedTotal().bytes;
         if (!capChosen()) {
           // Keeps everything and asks once what to do, when staying within the default would remove some.
-          const plan = planEviction(files.map((f) => (f.id === stored ? { ...f, protected: true } : f)), 0, cap);
-          const ids = new Set("remove" in plan ? plan.remove : []);
-          if (!ids.size || Date.now() - askedAt < ASK_AGAIN_MS) return;
-          const bytes = files.filter((f) => ids.has(f.id)).reduce((n, f) => n + f.size, 0);
-          if (tellWindow({ type: "storage:ask", files: ids.size, bytes, cap })) askedAt = Date.now();
+          if (Date.now() - askedAt < ASK_AGAIN_MS) return;
+          const plan = oldestToRemove(countedOldest(stored), total, cap);
+          if (!plan.length) return;
+          const bytes = plan.reduce((n, f) => n + f.size, 0);
+          if (tellWindow({ type: "storage:ask", files: plan.length, bytes, cap })) askedAt = Date.now();
           return;
         }
-        const onPaired = new Set(files.filter((f) => f.paired).map((f) => f.id));
         if (fresh && fresh.size > cap) {
           const message = fresh.paired ? paired?.contacts.message(fresh.id) : store.get(fresh.id);
-          await evict([fresh.id], onPaired);
+          await evict([fresh.id], new Set(fresh.paired ? [fresh.id] : []));
           if (message?.attachment) tellWindow({ type: "storage:refused", name: message.attachment.name, cap });
           return;
         }
-        const plan = planEviction(
-          files.map((f) => (f.id === stored ? { ...f, protected: true } : f)),
-          0,
-          cap,
-        );
-        if ("remove" in plan && plan.remove.length) await evict(plan.remove, onPaired);
+        const plan = oldestToRemove(countedOldest(stored), total, cap);
+        if (plan.length) await evict(plan.map((f) => f.id), new Set(plan.filter((f) => f.paired).map((f) => f.id)));
       })
       .catch((err) => app.log.warn(err, "couldn't keep files within the storage limit"));
     return capping;
@@ -845,13 +877,17 @@ export async function buildApp({
   const keptReport = (): StorageReport["kept"] => {
     // Without paired settings there's nowhere to keep a limit, so none is offered.
     if (!paired) return undefined;
-    const files = counted();
+    const total = countedTotal();
+    // Read once, for the smallest limit: what a bigger one removes is the start of that, the oldest first.
+    const smallest = Math.min(...STORAGE_CAP_CHOICES.filter((cap) => cap > 0));
+    const most = oldestToRemove(countedOldest(), total.bytes, smallest);
     const removes = STORAGE_CAP_CHOICES.map((cap) => {
-      const plan = planEviction(files, 0, cap);
-      const ids = new Set("remove" in plan ? plan.remove : []);
-      return { cap, files: ids.size, bytes: files.filter((f) => ids.has(f.id)).reduce((n, f) => n + f.size, 0) };
+      let files = 0;
+      let bytes = 0;
+      while (cap > 0 && files < most.length && total.bytes - bytes > cap) bytes += most[files++]!.size;
+      return { cap, files, bytes };
     });
-    return { files: files.length, bytes: files.reduce((n, f) => n + f.size, 0), cap: paired.contacts.storageCap(), removes };
+    return { files: total.files, bytes: total.bytes, cap: paired.contacts.storageCap(), removes };
   };
 
   app.post<{ Params: { id: string } }>(routes.unpair(":id"), async (request, reply) => {
@@ -864,6 +900,12 @@ export async function buildApp({
   app.post<{ Params: { id: string } }>(routes.historyAsk(":id"), async (request, reply) => {
     const { chat } = windowSession(request);
     chat.askHistory(request.params.id, parse(HistoryAskRequestSchema, request.body).wantFiles);
+    tellPaired(request.params.id);
+    return reply.code(204).send();
+  });
+  app.post<{ Params: { id: string } }>(routes.historyStop(":id"), async (request, reply) => {
+    const { chat } = windowSession(request);
+    chat.stopHistory(request.params.id);
     tellPaired(request.params.id);
     return reply.code(204).send();
   });
@@ -894,6 +936,7 @@ export async function buildApp({
     };
   });
   const pairedSettings = () => ({
+    thumbCache: paired!.contacts.thumbCache(),
     pairMode: paired!.contacts.pairMode(),
     loungeClean: paired!.contacts.loungeClean(),
     storageCap: paired!.contacts.storageCap(),
@@ -921,7 +964,13 @@ export async function buildApp({
   app.put(routes.pairedSettings, async (request) => {
     windowSession(request);
     // pairedHistory from an older window is ignored: paired chats always show every message.
-    const { pairMode, loungeClean, storageCap } = parse(PairedSettingsSchema.partial(), request.body);
+    const { pairMode, loungeClean, storageCap, thumbCache } = parse(PairedSettingsSchema.partial(), request.body);
+    if (thumbCache) {
+      paired!.contacts.setThumbCache(thumbCache);
+      // Made each time from now: those kept go at once. Kept: made ahead from now.
+      if (thumbCache === "fresh") for (const s of thumbStores()) s.trimThumbnails(0);
+      else makeAhead();
+    }
     if (pairMode) paired!.contacts.setPairMode(pairMode);
     if (loungeClean !== undefined) {
       paired!.contacts.setLoungeClean(loungeClean);
@@ -1268,7 +1317,7 @@ export async function buildApp({
             // The background connection only needs names, for its notifications: no history.
             messages: session.background
               ? []
-              : [...store.history(session.device.id, HISTORY_LIMIT), ...(session.host && pairedChat ? pairedChat.history(session.device) : [])],
+              : [...store.history(session.device.id, CHAT_FIRST), ...(session.host && pairedChat ? pairedChat.history(session.device) : [])],
             groups: [...store.groupsOf(session.device.id), ...(session.host && pairedChat ? pairedChat.groups(session.device) : [])],
             reads: [...store.readsFor(session.device.id), ...(session.host && pairedChat ? pairedChat.reads(session.device) : [])],
             chatMeta: store.metaFor(session.device.id),
@@ -1641,7 +1690,7 @@ export async function buildApp({
     const message =
       "text" in body
         ? store.createText(device, body.chatId, body.text, body.replyToId, away)
-        : store.createAttachment(device, body.chatId, body.attachment, body.replyToId, body.albumId);
+        : store.createAttachment(device, body.chatId, body.attachment, body.replyToId, body.albumId, body);
     // A folder's sender also serves it while it uploads, so it can be opened straight away.
     if (message.attachment?.status === "live" || message.attachment?.folder) live.own(message.id, tab);
     // Indexed now, while its list is in hand, so the first person to open it doesn't wait.
@@ -1770,6 +1819,40 @@ export async function buildApp({
     // In the Lounge, the other LANDrops whose messages it now read hear who saw them.
     if (read && read.chatId === GROUP_CHAT_ID) seenByDevice(device, read.upTo);
     return reply.code(204).send();
+  });
+
+  // A page of a chat as it's scrolled, read by its index from there: the same cost at any length.
+  app.get<{ Params: MessageParams }>(routes.chatPage(":id"), async (request) => {
+    const { limit, ...at } = parse(ChatPageQuerySchema, request.query);
+    if (isPairedChat(request.params.id)) {
+      const { session, chat } = windowSession(request);
+      return chat.page(session.device, request.params.id, at, limit);
+    }
+    const { device } = authenticate(request);
+    return store.page(device.id, request.params.id, at, limit);
+  });
+
+  // A page of a chat info's Media, Files or Links, with what the whole chat holds, kept by the database.
+  app.get<{ Params: MessageParams }>(routes.chatShared(":id"), async (request) => {
+    const query = parse(SharedQuerySchema, request.query);
+    if (isPairedChat(request.params.id)) {
+      const { session, chat } = windowSession(request);
+      return chat.shared(session.device, request.params.id, query);
+    }
+    const { device } = authenticate(request);
+    return store.shared(device.id, request.params.id, query);
+  });
+
+  // Each chat's unread count from how far this page has read it, counted here rather than from what it has loaded.
+  app.post(routes.chatUnread, async (request): Promise<ChatUnread> => {
+    const { reads, fallback } = parse(ChatUnreadRequestSchema, request.body);
+    const session = authenticate(request);
+    return {
+      unread: {
+        ...store.unread(session.device.id, reads, fallback),
+        ...(session.host && pairedChat ? pairedChat.unread(reads, fallback) : {}),
+      },
+    };
   });
 
   app.get<{ Params: MessageParams }>(routes.messageInfo(":id"), async (request) => {
@@ -1949,6 +2032,7 @@ export async function buildApp({
     notifyDevice,
     hostDeviceIds,
     kept: keptReport,
+    thumbs: () => (paired ? { cache: paired.contacts.thumbCache(), bytes: store.thumbnailBytes() + paired.contacts.thumbnailBytes() } : undefined),
   });
 
   // ---------- Moving a device to another address of this LANDrop ----------
@@ -2211,9 +2295,18 @@ export async function buildApp({
     return sendFile(request, reply, request.params.id, attachment);
   });
 
-  /** Thumbnails made here, by message and size, in memory only: gone when the app quits, oldest let go past the cap. */
+  /**
+   * Thumbnails, each made once: kept with the history (thumbs.ts) so they outlive a restart, and the most used in memory
+   * as well, oldest let go past the cap. A grid's tile is then a quick read, not Quick Look making it again.
+   */
   const thumbs = new Map<string, Buffer>();
   let thumbBytes = 0;
+  // Asked again while it's being made (a grid and the background at once): the same making is waited for.
+  const making = new Map<string, Promise<Buffer | undefined>>();
+  const thumbStore = (id: string) => (pairedChat?.owns(id) ? pairedChat : store);
+  const thumbStores = () => (pairedChat ? [store, pairedChat] : [store]);
+  /** Kept unless chosen to be made each time; until asked, those seen are kept but none made ahead. */
+  const thumbCache = () => paired?.contacts.thumbCache();
   async function cachedThumbnail(id: string, path: string, size: number, name: string): Promise<Buffer | undefined> {
     return keptThumbnail(id, size, () => (thumbnail ? thumbnail(path, size, name).catch(() => undefined) : Promise.resolve(undefined)));
   }
@@ -2226,31 +2319,101 @@ export async function buildApp({
       thumbs.set(key, kept);
       return kept;
     }
-    const jpeg = await make();
+    let jpeg: Buffer | undefined;
+    const keep = thumbCache() !== "fresh";
+    try {
+      if (keep) jpeg = thumbStore(id).thumbnail(id, size);
+    } catch {
+      // The history can't be read just now: made again instead.
+    }
+    if (!jpeg) {
+      let made = making.get(key);
+      if (!made) {
+        made = make().then((made) => {
+          try {
+            // Chosen again meanwhile: made each time from now, so not kept.
+            if (made && thumbCache() !== "fresh") {
+              // Within THUMB_CACHE_BYTES across this Wi-Fi's history and the paired chats: the least recently seen go.
+              const into = thumbStore(id);
+              into.keepThumbnail(id, size, made);
+              into.trimThumbnails(THUMB_CACHE_BYTES - thumbStores().reduce((n, s) => n + (s === into ? 0 : s.thumbnailBytes()), 0));
+            }
+          } catch {
+            // Not kept this time; made again next time.
+          }
+          return made;
+        });
+        making.set(key, made);
+        void made.finally(() => making.delete(key));
+      }
+      jpeg = await made;
+    }
     if (!jpeg) return undefined;
     thumbs.set(key, jpeg);
     thumbBytes += jpeg.length;
     for (const [k, b] of thumbs) {
-      if (thumbBytes <= THUMB_CACHE_BYTES) break;
+      if (thumbBytes <= THUMB_MEMORY_BYTES) break;
       thumbs.delete(k);
       thumbBytes -= b.length;
     }
     return jpeg;
   }
+  /** A message's thumbnail: made by its sender (streamed here from a paired device, which has the file), or from its file here. */
+  async function thumbnailOf(id: string, attachment: Attachment, size: number): Promise<Buffer | undefined> {
+    if (attachment.streamed && attachment.status === "live" && pairedChat?.owns(id)) return keptThumbnail(id, size, () => pairedChat.senderThumbnail(id, size));
+    const path = pairedChat?.owns(id) || pairedChat?.ownsTrashed(id) ? await pairedChat.localPath(id) : attachment.status === "ready" ? store.storedPath(id) : undefined;
+    return path ? cachedThumbnail(id, path, size, attachment.name) : undefined;
+  }
   const sendThumbnail = async (request: FastifyRequest, reply: FastifyReply, id: string, size: number) => {
     const attachment = readableAttachment(request, id);
     if (!Number.isInteger(size) || size < 32 || size > THUMB_MAX_PX) throw new HttpError(404, "No thumbnail");
-    // Streamed here from a paired device: its sender makes the picture, as it has the file.
-    const fromSender = attachment.streamed && attachment.status === "live" && pairedChat?.owns(id);
-    const path = fromSender ? undefined : pairedChat?.owns(id) || pairedChat?.ownsTrashed(id) ? await pairedChat.localPath(id) : attachment.status === "ready" ? store.storedPath(id) : undefined;
-    const jpeg = fromSender && pairedChat ? await keptThumbnail(id, size, () => pairedChat.senderThumbnail(id, size)) : path ? await cachedThumbnail(id, path, size, attachment.name) : undefined;
+    const jpeg = await thumbnailOf(id, attachment, size);
     if (!jpeg) throw new HttpError(404, "No thumbnail");
     return reply
       .header("content-type", "image/jpeg")
       .header("x-content-type-options", "nosniff")
-      .header("cache-control", isHost(request.socket.remoteAddress) ? "no-store" : "private, max-age=3600")
+      // A message's thumbnail never changes: another device keeps it rather than asking again across the Wi-Fi.
+      .header("cache-control", isHost(request.socket.remoteAddress) ? "no-store" : "private, max-age=31536000, immutable")
       .send(jpeg);
   };
+
+  /**
+   * Grid thumbnails made ahead, one at a time beside whatever a screen asks for, so a grid finds them ready: each photo
+   * and video as it's stored, and once, a few at a time, those kept from before.
+   */
+  const ahead: string[] = [];
+  let aheadRunning = false;
+  let backlog: { chat: string; at: number; row: number } | undefined | "done";
+  function makeAhead(id?: string): void {
+    if (!thumbnail || thumbCache() !== "keep") return;
+    if (id) ahead.push(id);
+    if (!aheadRunning) void runAhead();
+  }
+  async function runAhead(): Promise<void> {
+    aheadRunning = true;
+    try {
+      // Until it's chosen to make them each time instead.
+      while (thumbCache() === "keep") {
+        if (!ahead.length && backlog !== "done") {
+          const next = store.withoutThumbnails(GRID_THUMB_PX, backlog, 20);
+          ahead.push(...next.map((n) => n.id));
+          backlog = next.at(-1) ?? "done";
+        }
+        const id = ahead.shift();
+        if (!id) return;
+        try {
+          const attachment = pairedChat?.owns(id) ? pairedChat.availableAttachment(id) : store.get(id)?.attachment;
+          const kind = attachment && previewKind(attachment);
+          if (attachment && (kind === "image" || kind === "video")) await thumbnailOf(id, attachment, GRID_THUMB_PX);
+        } catch {
+          // Gone or unreadable meanwhile: nothing to make.
+        }
+      }
+    } finally {
+      aheadRunning = false;
+    }
+  }
+  makeAhead();
 
   /**
    * Bytes of a Lounge photo or video from the LANDrop holding it, passed straight through, so it shows and plays here

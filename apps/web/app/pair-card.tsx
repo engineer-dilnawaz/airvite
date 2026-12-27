@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { fillCode, triesLeftText } from "./pair-code";
 import { Digits, type Pairing } from "./pair-sheet";
-import { FILLED_BUTTON, formatBytes, Sheet, Spinner, TEXT_BUTTON } from "./ui";
+import { FILLED_BUTTON, Sheet, Spinner, TEXT_BUTTON } from "./ui";
 
 /**
  * Another laptop asks to pair, as a popup: Allow or Decline, then the digits to compare or the code to type. Later (or
@@ -189,41 +189,3 @@ function CodeCells({ id, code, onChange }: { id: string; code: string; onChange:
   );
 }
 
-/**
- * A paired device asks for this laptop's copy of the chat: a banner floating under that chat's header, as the Android
- * app shows it. Nothing is sent until Allow.
- */
-export function HistoryBanner({
-  name,
-  total,
-  bytes,
-  onAnswer,
-}: {
-  name: string;
-  total: number;
-  bytes: number;
-  onAnswer: (allowed: boolean) => void;
-}) {
-  return (
-    <section
-      aria-label={`${name} asks for your chat history`}
-      className="page-in absolute inset-x-3 top-2 z-20 mx-auto flex max-w-xl flex-wrap items-center gap-x-3 gap-y-1.5 rounded-2xl bg-panel/95 py-2.5 pl-4 pr-2 backdrop-blur"
-    >
-      <div className="min-w-0 flex-1 basis-56">
-        <p className="text-[14px] font-medium leading-5">{name} asks for your chat history</p>
-        <p className="text-[12.5px] leading-[18px] text-muted">
-          {total.toLocaleString()} {total === 1 ? "message" : "messages"}
-          {bytes > 0 && `, ${formatBytes(bytes)} of files`}. Only this one chat is sent.
-        </p>
-      </div>
-      <div className="ml-auto flex shrink-0 gap-1">
-        <button type="button" onClick={() => onAnswer(false)} className={TEXT_BUTTON}>
-          Decline
-        </button>
-        <button type="button" onClick={() => onAnswer(true)} className={FILLED_BUTTON}>
-          Allow
-        </button>
-      </div>
-    </section>
-  );
-}

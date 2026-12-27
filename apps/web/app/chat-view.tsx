@@ -2,8 +2,8 @@
 
 import { parseJson } from "./json-viewer";
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { MAX_ATTACHMENT_BYTES, MAX_TEXT_LENGTH, isAvailable, isPhoneGroupChat, previewKind, type Message, type PairEvent, type SharedClip } from "@landrop/protocol";
-import { Bubble, LONG_PRESS_MS, SearchWords, TIME_GAP_MS } from "./bubble";
+import { MAX_ATTACHMENT_BYTES, bubbleThumbPx, MAX_TEXT_LENGTH, isAvailable, isPhoneGroupChat, previewKind, type Message, type PairEvent, type SharedClip } from "@landrop/protocol";
+import { Bubble, LONG_PRESS_MS, SearchWords, TIME_GAP_MS, movingName } from "./bubble";
 import type { AlbumTileData } from "./album";
 import { groupAlbums, tileKind, type ChatItem } from "./albums";
 import { useVirtualizer } from "@tanstack/react-virtual";
@@ -17,7 +17,7 @@ import { MentionSuggestions, Mentions, composerMentions, mentionMatches, type Me
 import { mentionTyped, type Mentionable } from "@landrop/protocol/mentions";
 import type { Receipt } from "./receipts";
 import { SelectionBar, type SelectionActions } from "./selection";
-import type { Progress } from "./landrop";
+import { useProgress, useProgressOf } from "./progress";
 import {
   Avatar,
   Marquee,
@@ -42,6 +42,9 @@ import {
   FolderIcon,
   PinIcon,
   PlayIcon,
+  QrIcon,
+  SHEET_ITEM,
+  TickIcon,
   PlusIcon,
   SearchIcon,
   TEXT_BUTTON,
@@ -60,8 +63,10 @@ import {
   WifiIcon,
 } from "./ui";
 import { SEEN_STREAMS_KEY, useSeenEdits } from "./seen-edits";
-import { HistoryBanner } from "./pair-card";
+import { Appear, Foldable, Stack } from "./fold";
 import { VideoStill } from "./video-still";
+import { useDraft } from "./drafts";
+import { useTypistsIn } from "./typing";
 
 /**
  * Browsers name every pasted screenshot or copied image "image.png"; give each a distinct,
@@ -139,8 +144,10 @@ export interface OpenChat {
 export interface PairedChat {
   /** Either side unpaired: the history stays readable, nothing can be sent. */
   unpaired: boolean;
-  /** A history coming back from the other laptop: how much has come. */
-  restoring?: { got: number; total: number };
+  /** A history asked of the other device: how much has come; no total while it's still waiting for an answer. */
+  restoring?: { got: number; total?: number };
+  /** Stops waiting for that history, as the phones' ✕ does: what came stays. */
+  onStopHistory: () => void;
   /**
    * The last way left, offered only when every other has failed: a paired phone never reached on this Wi-Fi scans
    * this computer's code, and both find each other from there.
@@ -161,11 +168,10 @@ export interface PairedChat {
 
 export function ChatView({
   chat,
-  liveDrafts = [],
+  typingIn,
   messages,
   selfId,
   nameOf,
-  progress,
   urls,
   composer,
   onBack,
@@ -200,18 +206,18 @@ export function ChatView({
   joined,
   mentions,
   wifi,
+  pages,
   clipboard,
 }: {
   chat: OpenChat;
   /** Others' live drafts (with Live typing on) and what they've picked to send, as they change. */
-  liveDrafts?: { id: string; name: string; draft?: string; attachments?: string }[];
+  /** The chats whose typists' live drafts show at the bottom; none for a past Wi-Fi's Lounge. */
+  typingIn?: string[];
   messages: Message[];
   selfId?: string;
   nameOf: (id: string | undefined, fallback: string) => string;
-  progress: Record<string, Progress>;
-  urls: (messageId: string) => { download: string; preview: string };
+  urls: (messageId: string) => { download: string; preview: string; thumb: string; sized: (px: number) => string };
   composer: {
-    text: string;
     files: File[];
     replyTo?: Message;
     /** One of your own messages whose words are in the box, to be changed rather than sent anew. */
@@ -299,6 +305,11 @@ export function ChatView({
    */
   /** `all`: every Wi-Fi's Lounge shown together, this one's among them. */
   wifi?: { name: string; current: boolean; all?: boolean; loading?: boolean; onOpen: () => void };
+  /**
+   * The chat read a page at a time (chat-pages.ts): `older`, there's more above what's here; `newer`, what's here stops
+   * short of the newest. Each `on…` reads the next page that way; onAround reads around a message not loaded.
+   */
+  pages?: { older: boolean; newer: boolean; onOlder: () => void; onNewer: () => void; onAround: (id: string) => Promise<boolean>; onNewest: () => void };
   /** The clips shared on this Wi-Fi and where a shared picture is fetched from, for the + sheet's Clipboard picker. */
   clipboard?: { clips: SharedClip[]; pictureUrl: (id: string) => string };
   /** Set while messages are picked: which are, and what can be done with them. */
@@ -315,7 +326,12 @@ export function ChatView({
   const contentRef = useRef<HTMLDivElement>(null);
   /** Whether the view stays at the newest message as the chat grows: until the user scrolls up. */
   const atBottomRef = useRef(true);
-  const { text, files, replyTo, editing } = composer;
+  const { files, replyTo, editing } = composer;
+  // Read here, letter by letter, so a live draft redraws this chat alone and never the whole app.
+  const liveDrafts = useTypistsIn(typingIn)
+    .filter(([id, t]) => id !== selfId && (t.draft || t.attachments))
+    .map(([id, t]) => ({ id, name: nameOf(id, "Someone"), ...t }));
+  const text = useDraft(chat.id);
   const fieldRef = useRef<HTMLTextAreaElement>(null);
   const touch = () => matchMedia("(pointer: coarse)").matches;
   /** Where the cursor is in the message box, for the "@" being typed before it. */
@@ -410,6 +426,8 @@ export function ChatView({
 
   /** A message asked for before it was drawn: shown once it is. */
   const pendingJump = useRef<{ id: string; smooth: boolean }>(undefined);
+  /** A message asked for that wasn't loaded: gone to once its page is. */
+  const pendingPage = useRef<string>(undefined);
 
   /** Searches for what's typed, starting on the newest match as WhatsApp does; older ones are up. */
   const runSearch = () => {
@@ -457,8 +475,15 @@ export function ChatView({
   }, [chat.id]);
   // A new message at the bottom, as on the phones: followed if you're already there or sent it; else the way down counts it.
   const newest = messages[messages.length - 1];
+  // Only one that came after it: a page read or let go at either end changes the last loaded without anything new.
+  const followed = useRef<{ chatId: string; at: number }>({ chatId: "", at: 0 });
+  const newerRef = useRef(false);
+  newerRef.current = !!pages?.newer;
   useLayoutEffect(() => {
-    if (!newest || !(atBottomRef.current || newest.senderId === selfId)) return;
+    const was = followed.current;
+    const later = !!newest && (was.chatId !== chat.id || newest.createdAt > was.at);
+    if (newest && (later || was.chatId !== chat.id)) followed.current = { chatId: chat.id, at: newest.createdAt };
+    if (!newest || !later || pages?.newer || !(atBottomRef.current || newest.senderId === selfId)) return;
     atBottomRef.current = true;
     const scroller = scrollerRef.current!;
     if (Date.now() - openedAt.current < 2000) scroller.scrollTop = scroller.scrollHeight;
@@ -471,6 +496,11 @@ export function ChatView({
   }, [footerH]);
   /** Back to the newest: from far up it lands near the bottom first, then glides the rest. */
   function toNewest() {
+    // Scrolled so far back that the newest were let go: they're read again, and the chat follows them down.
+    if (pages?.newer) {
+      atBottomRef.current = true;
+      return pages.onNewest();
+    }
     const scroller = scrollerRef.current!;
     const far = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight > scroller.clientHeight * 6;
     if (far) scroller.scrollTop = scroller.scrollHeight - scroller.clientHeight * 3;
@@ -490,7 +520,8 @@ export function ChatView({
       // Rows drawn as they come into view are measured, and the chat is kept in place as they are: that isn't the user
       // scrolling up either. Only their own scrolling leaves the newest.
       if (!at && atBottomRef.current && Date.now() - dayAt.current.userAt > 1000) return void (scroller.scrollTop = scroller.scrollHeight);
-      atBottomRef.current = at;
+      // The end of what's loaded isn't the newest while newer pages are still to read.
+      atBottomRef.current = at && !newerRef.current;
       const { chatId, newestAt } = latest.current;
       setBottom((b) => (at ? { chatId, at, seenUpTo: newestAt } : b.chatId === chatId && !b.at ? b : { chatId, at, seenUpTo: b.chatId === chatId ? b.seenUpTo : newestAt }));
       // The topmost message's day, read once a frame; not for the jump to the newest as a chat opens.
@@ -594,6 +625,25 @@ export function ChatView({
     return false;
   };
   const drawn = list.getVirtualItems();
+  // A page read above moves every row down by its height, and the rows on screen are drawn afresh at their new places,
+  // so the browser can't keep your place itself: the message at the top stays exactly where it was on screen.
+  const topRow = useRef<{ key: string | number | bigint; start: number; offset: number }>(undefined);
+  useLayoutEffect(() => {
+    const was = topRow.current;
+    const scroller = scrollerRef.current;
+    if (!was || !scroller) return;
+    const index = list.measurementsCache.findIndex((m) => m.key === was.key);
+    const now = list.measurementsCache[index];
+    // Only when it moved: a new message below, or the chat following it down, leaves it where it is.
+    if (now && Math.abs(now.start - was.start) > 1) scroller.scrollTop = now.start - was.offset;
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- only when the rows change
+  }, [keys]);
+  useLayoutEffect(() => {
+    const scroller = scrollerRef.current;
+    if (!scroller) return;
+    const top = drawn.find((v) => v.index > 0 && v.end > scroller.scrollTop);
+    topRow.current = top && { key: top.key, start: top.start, offset: top.start - scroller.scrollTop };
+  });
   // Each pairing and unpairing sits just before the first message after it; any after the last message come at the end.
   const pairMarks = useMemo(() => {
     const events = chat.paired?.events ?? [];
@@ -618,6 +668,32 @@ export function ChatView({
   useEffect(() => {
     if (currentMatch) rowActions.showMessage(currentMatch);
   }, [currentMatch, rowActions]);
+
+  // A message whose page was being read is gone to once it's here.
+  useEffect(() => {
+    const id = pendingPage.current;
+    if (id && rowOf.has(id)) {
+      pendingPage.current = undefined;
+      showMessage(id, false);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- only when its page comes
+  }, [rowOf]);
+
+  // Near either end of what's loaded, the next page is read, as the Android app's pager reads PAGE ahead. Only once
+  // you've scrolled: the chat opening at its newest draws its top for a moment, which isn't asking for more.
+  const firstDrawn = drawn[0]?.index ?? 0;
+  const lastDrawn = drawn[drawn.length - 1]?.index ?? 0;
+  useEffect(() => {
+    const scroller = scrollerRef.current;
+    if (!pages || !scroller || dayAt.current.userAt < openedAt.current) return;
+    // Where the chat is now, after a page just read above has kept your place, not where it was drawn from.
+    const rows = list.measurementsCache;
+    const top = rows[Math.min(PAGE_AHEAD_ROWS, rows.length - 1)];
+    const bottom = rows[Math.max(0, rows.length - 1 - PAGE_AHEAD_ROWS)];
+    if (pages.older && top && scroller.scrollTop < top.end) pages.onOlder();
+    if (pages.newer && bottom && scroller.scrollTop + scroller.clientHeight > bottom.start) pages.onNewer();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- as the drawn rows move
+  }, [firstDrawn, lastDrawn, pages?.older, pages?.newer, items.length]);
 
   // A message asked for before it was drawn is shown once it is.
   useEffect(() => {
@@ -655,9 +731,9 @@ export function ChatView({
                   // Ticked when any of it is picked, so picking only its photos still shows.
                   selected={all.some((id) => selection?.ids.has(id))}
                   nameOf={nameOf}
-                  progress={item.messages.map((x) => progress[x.id])}
                   pinned={!!pinned && all.includes(pinned.id)}
                   previewUrls={ids.map((id) => urls(id).preview)}
+                  thumbUrls={ids.map((id) => urls(id).thumb)}
                   localPreviews={ids.map((id) => localPreviews[id])}
                   receipt={own ? receiptOf(last) : undefined}
                   actions={rowActions}
@@ -673,7 +749,7 @@ export function ChatView({
             const all = caption ? [m.id, caption.id] : ids;
             const newDay = !prev || new Date(prev.createdAt).toDateString() !== new Date(head.createdAt).toDateString();
             const own = m.senderId === selfId;
-            const { download, preview } = urls(m.id);
+            const { download, preview, sized } = urls(m.id);
             return (
               <MessageRow
                 key={ids[0]}
@@ -689,10 +765,10 @@ export function ChatView({
                 selecting={!!selection}
                 selected={all.some((id) => selection?.ids.has(id))}
                 nameOf={nameOf}
-                progress={progress[m.id]}
                 pinned={!!pinned && all.includes(pinned.id)}
                 downloadUrl={download}
                 previewUrl={preview}
+                thumbUrl={sized(bubbleThumbPx(m.attachment?.ratio))}
                 localPreview={localPreviews[m.id]}
                 receipt={own ? receiptOf(m) : undefined}
                 actions={rowActions}
@@ -707,7 +783,15 @@ export function ChatView({
       // Not drawn: its row is scrolled to, then it's jumped straight to once it's drawn (a long smooth scroll is cut
       // short while the newly drawn messages settle).
       const row = rowOf.get(id);
-      if (row === undefined) return false;
+      if (row === undefined) {
+        if (!pages || (!pages.older && !pages.newer)) return false;
+        // Not loaded: its page is read, with it in the middle, and it's gone to then.
+        pendingPage.current = id;
+        void pages.onAround(id).then((found) => {
+          if (!found && pendingPage.current === id) pendingPage.current = undefined;
+        });
+        return true;
+      }
       pendingJump.current = { id, smooth: false };
       // Going to it, not staying at the newest.
       atBottomRef.current = false;
@@ -757,6 +841,48 @@ export function ChatView({
     showMessage(m.id);
   }
 
+  // On the message box, newest first, as the phones' SendOffer stacks them: what was just copied, then the notes; a
+  // note's tap goes to the next one, its ✕ counts them all looked at.
+  const offer = composer.offer && !composer.offer.dismissed ? composer.offer : undefined;
+  const stacked = (offer ? 1 : 0) + (unseenEdits.length ? 1 : 0) + (unseenStreams.length ? 1 : 0) > 1;
+  const offerCards = [
+    ...(offer ? [{ key: `capture:${offer.at}`, at: offer.at, node: <CopyOfferCard offer={offer} stacked={stacked} /> }] : []),
+    ...(unseenEdits.length
+      ? [
+          {
+            key: "edits",
+            at: Math.max(...unseenEdits.map((m) => m.editedAt ?? 0)),
+            node: (
+              <StackNoteCard
+                stacked={stacked}
+                icon={<EditIcon size={20} />}
+                title={unseenEdits.length === 1 ? "1 message edited" : `${unseenEdits.length.toLocaleString()} messages edited`}
+                onOpen={nextEdit}
+                onClose={() => markEditSeen(unseenEdits.flatMap((m) => (m.editedAt ? [[m.id, m.editedAt] as const] : [])))}
+              />
+            ),
+          },
+        ]
+      : []),
+    ...(unseenStreams.length
+      ? [
+          {
+            key: "streams",
+            at: 0,
+            node: (
+              <StackNoteCard
+                stacked={stacked}
+                icon={<StreamIcon size={20} />}
+                title={streamNewsText(unseenStreams)}
+                onOpen={nextStream}
+                onClose={() => markStreamSeen(unseenStreams.flatMap((m) => (m.attachment?.streamChangedAt ? [[m.id, m.attachment.streamChangedAt] as const] : [])))}
+              />
+            ),
+          },
+        ]
+      : []),
+  ].sort((a, b) => b.at - a.at);
+
   // A notification or link pointing at a message: shown once it has arrived (the chat may still be loading).
   useEffect(() => {
     if (focusId && showMessage(focusId, false)) onFocused();
@@ -764,6 +890,8 @@ export function ChatView({
 
   /** Words pasted that are too long to be a message, waiting on the answer to whether they go as a file. */
   const [longPaste, setLongPaste] = useState<string>();
+  /** Their ask for this chat's history, opened from its notice to allow or decline. */
+  const [answering, setAnswering] = useState(false);
 
   /** Pasting an image or file anywhere in the chat attaches it, like dropping it. */
   function attachPasted(e: React.ClipboardEvent) {
@@ -804,7 +932,6 @@ export function ChatView({
           count={selection.ids.size}
           pin={selection.pin}
           menu={selection.menu}
-          filters={selection.filters}
           onCancel={selection.onCancel}
         />
       ) : search ? (
@@ -911,9 +1038,48 @@ export function ChatView({
       </header>
       )}
 
-      {wifi && !selection && (
+      {/* Under the header, one notice at a time, as the phones' ChatBanners: who joined, its code to show, history asked
+          for or on its way, the pinned message; in the Lounge the Wi-Fi it shows, folding with them as one block. */}
+      <NoticeBanner
+        notices={
+          selection
+            ? []
+            : [
+                ...(joined ? [{ key: `joined:${joined.id}`, icon: <PeopleIcon size={17} />, title: chat.title, body: `${joined.name} joined`, label: `${joined.name} joined: their profile`, onAction: joined.onOpen }] : []),
+                ...(chat.paired?.onShowCode
+                  ? [{ key: "scan", icon: <QrIcon size={17} />, title: `Is ${chat.title} on this Wi-Fi?`, body: "Scan this computer’s code with it", label: "Show this computer’s code", onAction: chat.paired.onShowCode }]
+                  : []),
+                ...(chat.paired?.historyAsk
+                  ? [{ key: "asks", icon: <HistoryIcon size={17} />, title: `${chat.title} asks for your history`, body: "Tap to allow or decline", label: "Allow or decline", urgent: true, onAction: () => setAnswering(true) }]
+                  : []),
+                ...(chat.paired?.restoring
+                  ? [
+                      {
+                        key: "history",
+                        icon: <HistoryIcon size={17} />,
+                        ...((r) =>
+                          r.total === undefined
+                            ? { title: `Asked ${chat.title} for your history`, body: "Nothing comes until they allow it", label: `Asked ${chat.title} for your history` }
+                            : {
+                                title: `Getting history from ${chat.title}`,
+                                body: `${r.got.toLocaleString()} of ${r.total.toLocaleString()} messages so far`,
+                                label: "Getting history",
+                                progress: r.total ? r.got / r.total : 1,
+                              })(chat.paired.restoring),
+                        onAction: () => undefined,
+                        // Its ✕ stops waiting, as the pinned one's unpins.
+                        onClose: chat.paired.onStopHistory,
+                        closeLabel: "Stop waiting",
+                      },
+                    ]
+                  : []),
+                ...(pinned ? [{ key: "pin", icon: <PinIcon size={17} />, title: `Pinned · ${pinned.sender}`, body: pinned.preview, label: "Go to the pinned message", onAction: () => showMessage(pinned.id), onClose: pinned.onUnpin, closeLabel: "Unpin message" }] : []),
+              ]
+        }
+        below={
+          wifi && !selection ? (
         // As the phones': one pill under the header saying whose messages show; the Wi-Fis to pick from are in a sheet.
-        <div className="z-10 flex shrink-0 bg-panel px-4 pb-2 pt-0.5">
+        <div className="flex bg-panel px-4 pb-2 pt-0.5">
           <button
             onClick={wifi.onOpen}
             aria-label={`Messages from ${wifi.name}${wifi.current && !wifi.all ? ", this Wi-Fi" : ""}. Show another Wi-Fi’s`}
@@ -931,27 +1097,24 @@ export function ChatView({
             </span>
           </button>
         </div>
-      )}
-
-      {pinned && !selection && (
-        <Notice icon={<PinIcon size={17} />} title={`Pinned · ${pinned.sender}`} body={pinned.preview} label="Go to the pinned message" onAction={() => showMessage(pinned.id)} onClose={pinned.onUnpin} closeLabel="Unpin message" />
-      )}
-
-      {joined && !selection && (
-        <Notice key={joined.id} icon={<PeopleIcon size={17} />} title={chat.title} body={`${joined.name} joined`} label={`${joined.name} joined: their profile`} onAction={joined.onOpen} />
+          ) : undefined
+        }
+      />
+      {answering && chat.paired?.historyAsk && (
+        <HistoryAnswer name={chat.title} total={chat.paired.historyAsk.total} bytes={chat.paired.historyAsk.bytes} onAnswer={chat.paired.historyAsk.onAnswer} onClose={() => setAnswering(false)} />
       )}
 
       <div className="wallpaper flex min-h-0 flex-1 flex-col">
-        {chat.paired?.historyAsk && !selection && (
-          <HistoryBanner name={chat.title} total={chat.paired.historyAsk.total} bytes={chat.paired.historyAsk.bytes} onAnswer={chat.paired.historyAsk.onAnswer} />
-        )}
         <main ref={scrollerRef} style={{ paddingBottom: 8 + footerH }} className="flex-1 overflow-y-auto px-2.5 pt-1" aria-live="polite">
           <div ref={contentRef} className="mx-auto flex max-w-4xl flex-col">
             <div aria-hidden style={{ height: drawn[0]?.start ?? 0 }} />
             {drawn.map((v) => (
               // Its own box, so a row's margins are measured with it.
               <div key={v.key} data-index={v.index} ref={list.measureElement} className="flow-root">
-                {v.index === 0 ? (
+                {v.index === 0 && pages?.older ? (
+                  // Earlier messages still to read above: the card comes with the chat's very first.
+                  <div className="h-2" />
+                ) : v.index === 0 ? (
             // As the phones' scope cards: who can read it, on a squircle card 16 in from the sides, its icon on the
             // accent's soft chip.
             <div className="page-in mx-1.5 mb-3 mt-2 flex flex-col bg-panel/94 p-3.5 sq-22">
@@ -1024,41 +1187,6 @@ export function ChatView({
         >
           {floating.at !== undefined && <DayChip at={floating.at} top={8} />}
         </div>
-        {/* Bottom centre, over the messages, until every edit here has been looked at: never your bubbles' colour, so it
-            stands out over them (deep slate in light, soft light in dark), with ✕ to count them all as looked at. */}
-        <Reveal show={unseenEdits.length > 0 && !selection} kind="pop" from={0.9} className="pointer-events-none absolute inset-x-0 z-20 flex justify-center" style={{ bottom: 12 + footerH }}>
-          <span className="pill pointer-events-auto flex items-center bg-[#1f2b33] pl-4 pr-1 text-white dark:bg-[#e6ecef] dark:text-[#1f2b33]">
-            <button onClick={nextEdit} className="flex items-center">
-              <EditIcon size={16} />
-              <span className="m3 ml-1.5 text-[13px] font-semibold">{unseenEdits.length === 1 ? "1 message edited" : `${unseenEdits.length.toLocaleString()} messages edited`}</span>
-            </button>
-            <button
-              onClick={() => markEditSeen(unseenEdits.flatMap((m) => (m.editedAt ? [[m.id, m.editedAt] as const] : [])))}
-              aria-label="Dismiss"
-              title="Dismiss"
-              className="flex size-9 items-center justify-center rounded-full"
-            >
-              <CloseIcon size={16} />
-            </button>
-          </span>
-        </Reveal>
-        {/* Over the edited pill when both show: amber, so it's told apart from it and from your bubbles at a glance. */}
-        <Reveal show={unseenStreams.length > 0 && !selection} kind="pop" from={0.9} className="pointer-events-none absolute inset-x-0 z-20 flex justify-center" style={{ bottom: 12 + footerH + (unseenEdits.length > 0 && !selection ? 46 : 0) }}>
-          <span className="pill pointer-events-auto flex items-center bg-[#f5b83d] pl-4 pr-1 text-[#1f2b33]">
-            <button onClick={nextStream} className="flex items-center">
-              <StreamIcon size={16} />
-              <span className="m3 ml-1.5 text-[13px] font-semibold">{streamNewsText(unseenStreams)}</span>
-            </button>
-            <button
-              onClick={() => markStreamSeen(unseenStreams.flatMap((m) => (m.attachment?.streamChangedAt ? [[m.id, m.attachment.streamChangedAt] as const] : [])))}
-              aria-label="Dismiss"
-              title="Dismiss"
-              className="flex size-9 items-center justify-center rounded-full"
-            >
-              <CloseIcon size={16} />
-            </button>
-          </span>
-        </Reveal>
         {/* Bottom right, over the messages, as on the phones: the playing audio once it's out of sight, then the way back
             to the newest, with how many came from them since. They sit just over the message box, under the paste pill. */}
         <div className="pointer-events-none absolute right-3 z-20 flex flex-col items-end" style={{ bottom: 4 + Math.max(0, footerH - pasteH) }}>
@@ -1092,22 +1220,6 @@ export function ChatView({
             ),
           )}
           {chat.typing && !liveDrafts.length && <TypingBubble />}
-          {(chat.paired?.restoring || chat.paired?.onShowCode) && (
-            <p role="status" className="pointer-events-auto mx-3 mb-1 flex flex-wrap items-center justify-center gap-x-2 self-center bg-panel px-4 py-2 text-center text-[13px] text-muted sq-14 dark:bg-field">
-              {chat.paired.restoring ? (
-                <>
-                  <Spinner size={12} /> Getting history… {chat.paired.restoring.got.toLocaleString()} of {chat.paired.restoring.total.toLocaleString()}
-                </>
-              ) : (
-                <>
-                  Is {chat.title} on this Wi-Fi? Scan this computer’s code with it.
-                  <button onClick={chat.paired.onShowCode} className="font-semibold text-foreground underline underline-offset-2">
-                    Show code
-                  </button>
-                </>
-              )}
-            </p>
-          )}
           {wifi && !wifi.current ? (
             <ClosedFooter title="Only to read">
               {wifi.loading && <Spinner size={12} />} These messages are from {wifi.name}. You’re not on that Wi-Fi, so you can only read them.
@@ -1123,14 +1235,6 @@ export function ChatView({
             </ClosedFooter>
           ) : (
             <>
-              {/* Not typing in the box: what was just copied, to send as it is. Not while editing or picking. */}
-              <Reveal show={!!composer.offer && !composer.offer.dismissed && !focused && !files.length && !editing} kind="expand" className="pointer-events-auto">
-                {composer.offer && (
-                  <div className="px-3 pt-1">
-                    <CopyOfferCard offer={composer.offer} />
-                  </div>
-                )}
-              </Reveal>
               {/* Typing in the box: a small pill to paste it in instead, dragged down to leave it be. Out of the way while
                   the @ list is up, which floats where it was. */}
               <Reveal show={!!composer.offer && !composer.offer.dismissed && focused && !mentionChoices.length} kind="expand" onHeight={setPasteH}>
@@ -1140,10 +1244,21 @@ export function ChatView({
               <div className="relative h-0">
                 <MentionSuggestions matches={mentionChoices} onPick={pickMention} />
               </div>
-              <div className="pointer-events-auto px-3 pt-1 pb-[max(12px,env(safe-area-inset-bottom))]">
+              <div className="pointer-events-auto relative px-3 pt-1 pb-[max(12px,env(safe-area-inset-bottom))]">
+                {/* Not typing in the box, as the phones' SendOffer: what was just copied, stacked with the notes (messages
+                    edited, streams stopped), newest first, sitting on the box as one with it. Not while editing or picking. */}
+                <Appear show={offerCards.length > 0 && !focused && !files.length && !editing} className="pointer-events-none absolute inset-0">
+                  {offerCards.length > 0 && (
+                    <Foldable edge="bottom" show="Show offer" foldKey={offerCards[0]!.key} attention={offerCards.some((c) => !c.key.startsWith("capture"))}>
+                      <div className="pb-1 pt-2">
+                        <Stack height={52} track="many" cards={offerCards} />
+                      </div>
+                    </Foldable>
+                  )}
+                </Appear>
                 {/* One card holds it all, as on the phones: what you're replying to, what you picked, then +, the words and
                     send. The whole of it grows and shrinks smoothly as they come and go. */}
-                <SmoothHeight className="bg-panel sq-28 dark:bg-field">
+                <SmoothHeight className="relative z-[1] bg-panel sq-28 dark:bg-field">
                   {editing && <ReplyCard key={editing.id} reply={editing} title="Editing message" own editing cancelLabel="Cancel edit" thumbnail={quoteThumb(editing)} onTap={() => showMessage(editing.id)} onCancel={composer.cancelEdit} />}
                   {replyTo && !editing && (
                     <ReplyCard
@@ -1231,27 +1346,106 @@ export function ChatView({
 /** How a quote in a bubble shows what it quotes. */
 type QuotedLook = { icon?: ReactNode; thumb?: ReactNode; self: boolean };
 
+/** Something a chat wants you to see under its header, as the phones' Notice: `urgent` has to be answered, so while folded
+ * its dome keeps stirring until it's opened. */
+type NoticeItem = { key: string; icon: ReactNode; title: string; body: string; label: string; progress?: number; urgent?: boolean; onClose?: () => void; closeLabel?: string; onAction: () => void };
+
 /**
- * A notice under the header, as the phones' NoticeBanner: 60 tall on the panel, a slim accent mark down its left, its
- * icon on the accent's soft chip, a small accent title over one line of what it's about, and ✕ when it can go.
+ * The bar under a chat's header, as the phones' NoticeBanner: one notice at a time, scrolled up or down for the next, a
+ * slim track at the left showing which of how many. It folds away to a dome under the header (a chat opens with only
+ * the dome) and folds itself after 10 s; something new stirs the dome rather than bringing it out. `below` (the Lounge's
+ * Wi-Fi pill) folds with the notices as one block.
  */
-function Notice({ icon, title, body, label, onAction, onClose, closeLabel = "Dismiss" }: { icon: ReactNode; title: string; body: string; label: string; onAction: () => void; onClose?: () => void; closeLabel?: string }) {
+function NoticeBanner({ notices, below }: { notices: NoticeItem[]; below?: ReactNode }) {
+  // Counts the times something new came: only that stirs it, not one going away.
+  const keys = notices.map((n) => n.key).concat(below ? ["below"] : []);
+  const [seen, setSeen] = useState({ keys: new Set<string>(), arrivals: 0 });
+  if (keys.some((k) => !seen.keys.has(k))) setSeen({ keys: new Set(keys), arrivals: seen.arrivals + 1 });
+  else if (keys.length !== seen.keys.size) setSeen({ keys: new Set(keys), arrivals: seen.arrivals });
   return (
-    <div className="page-in z-10 flex h-[60px] shrink-0 items-center bg-panel">
-      <span aria-hidden className="pill ml-3 h-10 w-[3px] shrink-0 bg-accent-fill" />
-      <button onClick={onAction} aria-label={label} className={`flex h-full min-w-0 flex-1 items-center pl-2.5 text-left ${onClose ? "" : "pr-4"}`}>
-        <span className="flex size-[34px] shrink-0 items-center justify-center rounded-full bg-chip-on text-chip-on-ink">{icon}</span>
+    <Appear show={keys.length > 0} className="relative z-10 shrink-0">
+      <Foldable edge="top" show="Show notice" foldKey={seen.arrivals} attention={notices.some((n) => n.urgent)}>
+        {(notices.length > 0 || !below) && (
+          <div className="bg-panel">
+            <Stack height={60} track="always" cards={notices.map((n) => ({ key: n.key, node: <NoticeLine notice={n} /> }))} />
+          </div>
+        )}
+        {below}
+      </Foldable>
+    </Appear>
+  );
+}
+
+/** One notice: its icon on the accent's soft chip, a small title over one line of what it's about, ✕ when it can go. */
+function NoticeLine({ notice: n }: { notice: NoticeItem }) {
+  return (
+    <div className="relative flex h-full items-center">
+      <button onClick={n.onAction} aria-label={n.label} className={`flex h-full min-w-0 flex-1 items-center pl-2.5 text-left ${n.onClose ? "" : "pr-4"}`}>
+        <span className="flex size-[34px] shrink-0 items-center justify-center rounded-full bg-chip-on text-chip-on-ink">{n.icon}</span>
         <span className="m3 ml-3 min-w-0 flex-1">
-          <span className="block truncate text-[12px] font-medium text-chip-on-ink">{title}</span>
-          <span className="block truncate text-[14px] text-foreground">{body}</span>
+          <span className="block truncate text-[12px] font-medium text-chip-on-ink">{n.title}</span>
+          <span className="block truncate text-[14px] text-foreground">{n.body}</span>
         </span>
       </button>
-      {onClose && (
-        <button onClick={onClose} aria-label={closeLabel} title={closeLabel} className="mr-1 flex size-12 shrink-0 items-center justify-center rounded-full text-muted">
+      {n.onClose && (
+        <button onClick={n.onClose} aria-label={n.closeLabel ?? "Dismiss"} title={n.closeLabel ?? "Dismiss"} className="mr-1 flex size-12 shrink-0 items-center justify-center rounded-full text-muted">
           <CloseIcon />
         </button>
       )}
+      {n.progress !== undefined && (
+        <span aria-hidden className="absolute bottom-0 left-0 h-0.5 bg-accent-fill transition-[width] duration-[178ms] ease-(--spring-1-1500)" style={{ width: `${Math.min(1, Math.max(0, n.progress)) * 100}%` }} />
+      )}
     </div>
+  );
+}
+
+/** A note stacked with what was copied on the message box, as the phones' StackNote: a tap goes to it, ✕ lets it go. */
+function StackNoteCard({ stacked, icon, title, onOpen, onClose }: { stacked: boolean; icon: ReactNode; title: string; onOpen: () => void; onClose: () => void }) {
+  return (
+    <div className={`flex h-full select-none items-center ${stacked ? "pl-3" : "pl-2"}`}>
+      <button onClick={onOpen} aria-label={`${title}: go to it`} className="flex min-w-0 flex-1 items-center text-left sq-14 transition-colors hover:bg-hover">
+        <span aria-hidden className="flex size-11 shrink-0 items-center justify-center bg-bar text-chip-on-ink sq-12">
+          {icon}
+        </span>
+        <span className="m3 ml-3 min-w-0 flex-1">
+          <span className="block truncate text-[14px] font-semibold text-foreground">{title}</span>
+          <span className="block truncate text-[12px] text-muted">Tap to go to it</span>
+        </span>
+      </button>
+      <button onClick={onClose} aria-label="Dismiss" title="Dismiss" className="flex size-10 shrink-0 items-center justify-center rounded-full text-muted transition-colors hover:bg-hover">
+        <CloseIcon size={18} />
+      </button>
+    </div>
+  );
+}
+
+/** A paired device asks for this chat's history, opened from its notice: allow or decline, as the phones' HistoryAnswer. */
+function HistoryAnswer({ name, total, bytes, onAnswer, onClose }: { name: string; total: number; bytes: number; onAnswer: (allowed: boolean) => void; onClose: () => void }) {
+  const answer = (allowed: boolean) => {
+    onClose();
+    onAnswer(allowed);
+  };
+  return (
+    <Sheet label={`${name} asks for your history`} onClose={onClose}>
+      <h2 className="pl-6 pr-3 pt-2 text-[20px] font-medium">{name} asks for your history</h2>
+      <p className="px-6 pt-1.5 text-[14px] text-muted">
+        {total === 1 ? "1 message" : `${total.toLocaleString()} messages`}
+        {bytes > 0 && " · with files"} · only this chat
+      </p>
+      <div className="h-2" />
+      <button onClick={() => answer(true)} className={SHEET_ITEM}>
+        <span className="flex size-6 shrink-0 items-center justify-center text-muted">
+          <TickIcon />
+        </span>
+        Allow
+      </button>
+      <button onClick={() => answer(false)} className={`${SHEET_ITEM} text-danger`}>
+        <span className="flex size-6 shrink-0 items-center justify-center">
+          <CloseIcon />
+        </span>
+        Decline
+      </button>
+    </Sheet>
   );
 }
 
@@ -1383,7 +1577,7 @@ function glide(scroller: HTMLElement, to: number, done: () => void) {
 }
 
 /** cubic-bezier(0.4, 0, 0.2, 1) at time t: solves for the curve's x by Newton's method, then reads its y. */
-function fastOutSlowIn(t: number) {
+export function fastOutSlowIn(t: number) {
   const bez = (a: number, b: number, u: number) => 3 * a * u * (1 - u) ** 2 + 3 * b * u * u * (1 - u) + u ** 3;
   let u = t;
   for (let i = 0; i < 8; i++) {
@@ -1646,6 +1840,8 @@ function ClosedFooter({
 
 /** Whether this browser keeps what's on screen in place as things above it change size (older Safari doesn't). */
 const keepsPlace = typeof CSS !== "undefined" && CSS.supports("overflow-anchor", "auto");
+/** How many rows from either end of what's loaded the next page is read: Android's PAGE of 50 messages ahead, about half that in rows of albums and runs. */
+const PAGE_AHEAD_ROWS = 25;
 
 interface RowActions {
   onOpenMedia: (message: Message) => void;
@@ -1686,10 +1882,10 @@ const MessageRow = memo(function MessageRow({
   selecting,
   selected,
   nameOf,
-  progress,
   pinned,
   downloadUrl,
   previewUrl,
+  thumbUrl,
   localPreview,
   receipt,
   actions,
@@ -1698,15 +1894,16 @@ const MessageRow = memo(function MessageRow({
   message: Message;
   /** Text sent with this photo or video, drawn under it. */
   caption?: Message;
-  progress?: Progress;
   pinned: boolean;
   downloadUrl: string;
   previewUrl: string;
+  thumbUrl?: string;
   localPreview?: string;
   receipt?: Receipt;
   /** A run deleted for everyone together, drawn as this one line. */
   deletedCount?: number;
 }) {
+  const progress = useProgress(m.id);
   return (
     <RowShell
       at={m.createdAt}
@@ -1733,6 +1930,7 @@ const MessageRow = memo(function MessageRow({
         pinned={pinned}
         downloadUrl={downloadUrl}
         previewUrl={previewUrl}
+        thumbUrl={thumbUrl}
         localPreview={localPreview}
         onOpenMedia={() => actions.onOpenMedia(m)}
         onOpenFolder={() => actions.onOpenFolder(m)}
@@ -1777,9 +1975,9 @@ const AlbumRow = memo(
     selecting,
     selected,
     nameOf,
-    progress,
     pinned,
     previewUrls,
+    thumbUrls,
     localPreviews,
     receipt,
     actions,
@@ -1787,19 +1985,22 @@ const AlbumRow = memo(
     messages: Message[];
     /** Text sent with the album, drawn under its tiles. */
     caption?: Message;
-    progress: (Progress | undefined)[];
     pinned: boolean;
     previewUrls: string[];
+    thumbUrls: string[];
     localPreviews: (string | undefined)[];
     receipt?: Receipt;
   }) {
     const m = messages[0]!;
+    const progress = useProgressOf(messages.map((x) => x.id));
     const senderName = nameOf(m.senderId, m.senderName);
     const picks = caption ? [...messages, caption] : messages;
     const tiles = messages.map(
       (x, i): AlbumTileData => ({
         message: x,
         src: localPreviews[i] ?? previewUrls[i]!,
+        // The host's small picture, as the album's own grid shows: not while it's only here, nor of a GIF, which plays.
+        ...(!localPreviews[i] && !movingName(x.attachment!) && { thumb: thumbUrls[i] }),
         kind: tileKind(x)!,
         progress: progress[i],
         local: !!localPreviews[i],

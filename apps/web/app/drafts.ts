@@ -3,6 +3,8 @@
  * the chat and when AirVite closes. The words live in localStorage; the files in IndexedDB, as far as they fit.
  */
 
+import { useSyncExternalStore } from "react";
+
 const TEXT_KEY = "landrop.drafts";
 const DB_NAME = "landrop.drafts";
 const TRAYS = "trays";
@@ -36,6 +38,55 @@ export function saveTextDrafts(drafts: Record<string, string>, except?: string) 
     // Storage unavailable or full: the drafts stay while the window is open.
   }
 }
+
+/**
+ * The words of every chat's draft, kept outside React so typing redraws only the message box: a key press is a quiet
+ * change, which only `useDraft` hears. Any other change (sent, cleared, words added from elsewhere) is told to
+ * `useDrafts` too, which the rest of the app reads, e.g. for the chat list. Saved a moment after each change.
+ */
+let drafts: Record<string, string> | undefined;
+const typed = new Set<() => void>();
+const told = new Set<() => void>();
+let saveTimer: ReturnType<typeof setTimeout> | undefined;
+/** The chat whose message is being edited: its words aren't a draft, so they aren't saved. */
+let editingChat: string | undefined;
+
+const current = () => (drafts ??= typeof window === "undefined" ? {} : loadTextDrafts());
+const save = () => {
+  clearTimeout(saveTimer);
+  saveTimer = undefined;
+  saveTextDrafts(current(), editingChat);
+};
+
+export const draftStore = {
+  all: current,
+  /** One chat's words; `quiet` while typing in it, so only its message box redraws. */
+  set(chatId: string, text: string, quiet = false) {
+    draftStore.update((d) => ({ ...d, [chatId]: text }), quiet);
+  },
+  update(change: (d: Record<string, string>) => Record<string, string>, quiet = false) {
+    drafts = change(current());
+    for (const l of typed) l();
+    if (!quiet) for (const l of told) l();
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(save, 400);
+  },
+  /** A message being edited in `chatId`, or none: kept drafts are written again either way. */
+  editing(chatId: string | undefined) {
+    editingChat = chatId;
+    save();
+  },
+};
+
+if (typeof window !== "undefined") window.addEventListener("pagehide", () => saveTimer !== undefined && save());
+
+const NO_DRAFTS: Record<string, string> = {};
+const onTyped = (l: () => void) => (typed.add(l), () => void typed.delete(l));
+const onTold = (l: () => void) => (told.add(l), () => void told.delete(l));
+/** One chat's draft, as it's typed. */
+export const useDraft = (chatId: string) => useSyncExternalStore(onTyped, () => current()[chatId] ?? "", () => "");
+/** Every chat's drafts, redrawn for changes other than typing. */
+export const useDrafts = () => useSyncExternalStore(onTold, current, () => NO_DRAFTS);
 
 function openDb(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {

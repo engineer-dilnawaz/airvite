@@ -27,6 +27,8 @@ export interface MediaItem {
   name: string;
   kind: "image" | "video";
   src: string;
+  /** Its thumbnail from the host, for the strip: a few KB, and a video's without reading the video. */
+  thumb?: string;
   /** Where Save gets the original; none for a file not sent yet. */
   download?: string;
   /** Saved some other way than from `download`: someone's Lounge file, fetched to this computer first. */
@@ -312,10 +314,11 @@ export function MediaViewer({
         )}
       </div>
 
-      {items.length > 1 && !fullScreen && (
+      {/* Hidden rather than taken away in full screen, as on the phones: it comes back where it was, not at the start. */}
+      {items.length > 1 && (
         <div
           ref={strip}
-          className="flex gap-1.5 overflow-x-auto px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] [scrollbar-width:none] md:justify-center"
+          className={`flex gap-1.5 overflow-x-auto px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] [scrollbar-width:none] md:justify-center ${fullScreen ? "hidden" : ""}`}
           aria-label="All photos and videos"
         >
           {items.map((m, i) => (
@@ -330,7 +333,7 @@ export function MediaViewer({
             >
               {m.kind === "video" ? (
                 <>
-                  <VideoStill src={m.src} className="size-full object-cover" />
+                  <StripPicture item={m} />
                   <span className="absolute inset-0 flex items-center justify-center text-white">
                     <span className="flex rounded-full bg-black/45 p-1">
                       <PlayIcon size={12} />
@@ -338,7 +341,7 @@ export function MediaViewer({
                   </span>
                 </>
               ) : (
-                <Img heic={isHeic(undefined, m.name)} src={m.src} alt="" loading="lazy" draggable={false} className="size-full object-cover" />
+                <StripPicture item={m} />
               )}
             </button>
           ))}
@@ -348,6 +351,15 @@ export function MediaViewer({
     </div>,
     document.body,
   );
+}
+
+/** A strip tile's picture: the host's thumbnail, loaded as it scrolls into view; where there's none, as before. */
+function StripPicture({ item }: { item: MediaItem }) {
+  const [thumbGone, setThumbGone] = useState(false);
+  // eslint-disable-next-line @next/next/no-img-element -- the host's thumbnail, already small
+  if (item.thumb && !thumbGone) return <img src={item.thumb} alt="" loading="lazy" decoding="async" draggable={false} onError={() => setThumbGone(true)} className="size-full object-cover" />;
+  if (item.kind === "video") return <VideoStill src={item.src} className="size-full object-cover" />;
+  return <Img heic={isHeic(undefined, item.name)} src={item.src} alt="" loading="lazy" draggable={false} className="size-full object-cover" />;
 }
 
 /** Runs `run` on Escape while it's shown, before anything shown earlier. */

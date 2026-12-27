@@ -1,9 +1,9 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import type { CopiedHistory } from "./host-update";
 import { MediaViewer } from "./media-viewer";
-import { ClipboardIcon, CloseIcon, ImageIcon, Marquee } from "./ui";
+import { ClipboardIcon, FILLED_BUTTON, FullScreenIcon, ImageIcon, Sheet, TEXT_BUTTON } from "./ui";
 
 /** Something copied this long ago or more is no longer "just copied", as on the phones. */
 const FRESH_MS = 3 * 60_000;
@@ -138,88 +138,74 @@ export function ago(at: number) {
 }
 
 /**
- * Above the message box while it isn't being typed in, as on the phones: what was just copied, with Send and ✕. A
- * squircle card on the composer's colour: a 44 tile with its kind (a picture shows itself, clicked to see it full
- * screen), what it is and how long ago, what it says on one line that scrolls by when it's long, Send and ✕. Dragged
- * down, it follows the pointer, and let go far enough it slides out and goes, as ✕ does.
+ * What was just copied, as a card in the stack over the message box (the phones' SendOffer): a 44 tile with its kind (a
+ * picture shows itself), what it is and how long ago, and its first line cut with "…"; tapped, it goes into the message
+ * (words into the box, a picture into what's picked). The ↗ reads all of it, or sees the picture full screen. It isn't
+ * put aside: the stack folds away instead. `stacked`: with others, beside the Track.
  */
-export function CopyOfferCard({ offer }: { offer: CopyOffer }) {
+export function CopyOfferCard({ offer, stacked = false }: { offer: CopyOffer; stacked?: boolean }) {
   const url = useOfferPicture(offer.picture, offer.at);
   const [viewing, setViewing] = useState(false);
-  const [drag, setDrag] = useState(0);
-  const [held, setHeld] = useState(false);
-  const [gone, setGone] = useState(false);
-  const from = useRef<{ y: number; at: number }>(undefined);
-  const [height, setHeight] = useState(60);
-  // Brought back by Show copied: in place again.
-  const dismissed = !!offer.dismissed;
-  const [wasDismissed, setWasDismissed] = useState(dismissed);
-  if (wasDismissed !== dismissed) {
-    setWasDismissed(dismissed);
-    if (!dismissed) {
-      setDrag(0);
-      setGone(false);
-    }
-  }
-  const words = offer.kind === "text" ? offer.text.replace(/\s+/g, " ").trim().slice(0, 300) : "";
+  const [reading, setReading] = useState(false);
+  // Its first line with anything on it, as the phones show it.
+  const words = offer.kind === "text" ? (offer.text.split("\n").find((line) => line.trim())?.trim().slice(0, 200) ?? "") : "";
   const when = ago(offer.at);
-  const letGo = (velocity: number) => {
-    from.current = undefined;
-    setHeld(false);
-    if (drag > 32 || velocity > 1.2) {
-      setDrag(height);
-      setGone(true);
-      // Slid the rest of the way out first, then put aside (which closes the room it took).
-      setTimeout(offer.dismiss, 140);
-    } else setDrag(0);
-  };
   return (
-    <div
-      onPointerDown={(e) => {
-        // Buttons and the picture keep their clicks; the rest of the card drags.
-        // (The full view is in a portal: its events pass through here too, and are its own.)
-        if (e.button !== 0 || !e.currentTarget.contains(e.target as Node) || (e.target as HTMLElement).closest("button")) return;
-        e.currentTarget.setPointerCapture(e.pointerId);
-        from.current = { y: e.clientY, at: e.timeStamp };
-        setHeight(e.currentTarget.offsetHeight || 60);
-        setHeld(true);
-      }}
-      onPointerMove={(e) => from.current && setDrag(Math.max(0, e.clientY - from.current.y))}
-      onPointerUp={(e) => from.current && letGo(drag / Math.max(1, e.timeStamp - from.current.at))}
-      onPointerCancel={() => {
-        from.current = undefined;
-        setHeld(false);
-        setDrag(0);
-      }}
-      style={{
-        transform: `translateY(${drag}px)`,
-        opacity: 1 - Math.min(1, drag / height),
-        transition: held ? "none" : gone ? "transform 140ms linear, opacity 140ms linear" : "transform 178ms var(--spring-1-1500), opacity 178ms var(--spring-1-1500)",
-      }}
-      className="flex touch-none select-none items-center bg-panel p-2 sq-22 dark:bg-field"
-    >
-      {url ? (
-        <button onClick={() => setViewing(true)} aria-label="View the picture" title="View the picture" className="size-11 shrink-0 overflow-hidden bg-bar sq-12">
-          {/* eslint-disable-next-line @next/next/no-img-element -- read from this computer */}
-          <img src={url} alt="" draggable={false} className="size-full object-cover" />
-        </button>
-      ) : (
-        <span aria-hidden className="flex size-11 shrink-0 items-center justify-center bg-bar text-chip-on-ink sq-12">
-          {offer.kind === "text" ? <ClipboardIcon size={20} /> : <ImageIcon size={20} />}
+    <div className={`flex h-full select-none items-center pr-2 ${stacked ? "pl-3" : "pl-2"}`}>
+      {/* The tile and its words are one: tapped, it goes into the message. */}
+      <button
+        onClick={offer.paste}
+        aria-label={offer.kind === "text" ? "Paste into the message" : "Add to the message"}
+        className="flex min-w-0 flex-1 items-center text-left sq-14 transition-colors hover:bg-hover"
+      >
+        {url ? (
+          <span className="size-11 shrink-0 overflow-hidden bg-bar sq-12">
+            {/* eslint-disable-next-line @next/next/no-img-element -- read from this computer */}
+            <img src={url} alt="" draggable={false} className="size-full object-cover" />
+          </span>
+        ) : (
+          <span aria-hidden className="flex size-11 shrink-0 items-center justify-center bg-bar text-chip-on-ink sq-12">
+            {offer.kind === "text" ? <ClipboardIcon size={20} /> : <ImageIcon size={20} />}
+          </span>
+        )}
+        <span className="m3 ml-3 min-w-0 flex-1">
+          <span className="block truncate text-[14px] font-semibold text-foreground">
+            {offer.kind === "text" ? "Text you copied" : "Image you copied"} · {when === "Just now" ? "just now" : when}
+          </span>
+          {words && <span className="block truncate text-[12px] text-muted">{words}</span>}
         </span>
+      </button>
+      {(words || url) && (
+        <button
+          onClick={() => (url ? setViewing(true) : setReading(true))}
+          aria-label={url ? "View the picture" : "Read all of it"}
+          title={url ? "View the picture" : "Read all of it"}
+          className="flex size-10 shrink-0 items-center justify-center rounded-full text-muted transition-colors hover:bg-hover"
+        >
+          <FullScreenIcon size={20} />
+        </button>
       )}
-      <div className="m3 ml-3 min-w-0 flex-1">
-        <p className="truncate text-[14px] font-semibold text-foreground">
-          {offer.kind === "text" ? "Text you copied" : "Image you copied"} · {when === "Just now" ? "just now" : when}
-        </p>
-        {words && <Marquee className="text-[12px] text-muted">{words}</Marquee>}
-      </div>
-      <button onClick={offer.send} className="m3 pill shrink-0 bg-accent-fill px-4 py-2 text-[14px] font-semibold text-white transition-[filter] hover:brightness-95">
-        Send
-      </button>
-      <button onClick={offer.dismiss} aria-label="Not now" title="Not now" className="flex size-9 shrink-0 items-center justify-center rounded-full text-muted transition-colors hover:bg-hover">
-        <CloseIcon size={18} />
-      </button>
+      {reading && offer.kind === "text" && (
+        <Sheet label="Text you copied" onClose={() => setReading(false)}>
+          <h2 className="px-6 pt-2 text-[17px] font-medium">Text you copied</h2>
+          <p className="px-6 text-[13px] text-muted">{offer.text.length.toLocaleString()} characters</p>
+          <p className="max-h-[420px] select-text overflow-auto whitespace-pre-wrap break-words px-6 py-2 text-[16px] leading-6 text-foreground">{offer.text}</p>
+          <div className="flex justify-end gap-2 px-6 py-3">
+            <button onClick={() => setReading(false)} className={TEXT_BUTTON}>
+              Close
+            </button>
+            <button
+              onClick={() => {
+                setReading(false);
+                offer.paste();
+              }}
+              className={`${FILLED_BUTTON} sq-12`}
+            >
+              Paste into message
+            </button>
+          </div>
+        </Sheet>
+      )}
       {viewing && url && (
         <MediaViewer
           items={[{ id: "copied", name: "Copied image", kind: "image", src: url, title: "You", when: when }]}

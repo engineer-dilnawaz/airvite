@@ -19,13 +19,22 @@ export type Eviction = { remove: string[] } | { tooBig: true };
 export function planEviction(files: readonly CountedFile[], incoming: number, cap: number): Eviction {
   if (cap <= 0) return { remove: [] };
   if (incoming > cap) return { tooBig: true };
-  let total = files.reduce((n, f) => n + f.size, 0) + incoming;
-  const remove: string[] = [];
-  const oldestFirst = files.filter((f) => !f.protected).sort((a, b) => a.receivedAt - b.receivedAt);
-  for (const f of oldestFirst) {
-    if (total <= cap) break;
-    remove.push(f.id);
+  const total = files.reduce((n, f) => n + f.size, 0) + incoming;
+  return { remove: oldestToRemove([...files].sort((a, b) => a.receivedAt - b.receivedAt), total, cap).map((f) => f.id) };
+}
+
+/**
+ * The files of `oldest` (oldest first) to remove so `total` bytes come within `cap`: the oldest unprotected, as few as
+ * it takes. Read only as far as that, so a store can hand them over a few at a time; none at all when within it.
+ */
+export function oldestToRemove<T extends CountedFile>(oldest: Iterable<T>, total: number, cap: number): T[] {
+  const remove: T[] = [];
+  if (total <= cap) return remove;
+  for (const f of oldest) {
+    if (f.protected) continue;
+    remove.push(f);
     total -= f.size;
+    if (total <= cap) break;
   }
-  return { remove };
+  return remove;
 }

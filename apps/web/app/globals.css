@@ -654,6 +654,10 @@ body {
   --spring-07-380: linear(0, 0.0695, 0.2265, 0.4128, 0.592, 0.7445, 0.8626, 0.9465, 1.0004, 1.0307, 1.0438, 1.0457, 1.0409, 1.033, 1.0244, 1.0165, 1.0099, 1.005, 1.0016, 0.9995, 0.9983, 0.9979, 0.9979, 0.9982, 1);
   --spring-07-380-ms: 506ms;
   --ease-compose: cubic-bezier(0.4, 0, 0.2, 1);
+  /* 0.5 / StiffnessLow: a fold's dome forming. "-capped" never passes 1, for what mustn't overshoot (its width, its fade). */
+  --spring-05-200: linear(0, 0.0503, 0.175, 0.3376, 0.5182, 0.6891, 0.8433, 0.9684, 1.0593, 1.1206, 1.1528, 1.1623, 1.1543, 1.1341, 1.1072, 1.0785, 1.0501, 1.0256, 1.0053, 0.9905, 0.9805, 0.9752, 0.9736, 0.975, 0.9782, 0.9826, 0.9872, 0.9918, 0.9959, 0.9991, 1.0016, 1.0032, 1.004, 1.0043, 1.0041, 1.0035, 1.0028, 1.0021, 1.0013, 1.0007, 1);
+  --spring-05-200-capped: linear(0, 0.0503, 0.175, 0.3376, 0.5182, 0.6891, 0.8433, 0.9684, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0.9905, 0.9805, 0.9752, 0.9736, 0.975, 0.9782, 0.9826, 0.9872, 0.9918, 0.9959, 0.9991, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1);
+  --spring-05-200-ms: 931ms;
   /* spring() with no arguments: no bounce, StiffnessMedium (the paste pill settling back). */
   --spring-1-1500: linear(0, 0.1139, 0.3197, 0.5151, 0.6697, 0.7819, 0.8592, 0.9106, 0.9439, 0.9652, 0.9786, 0.987, 1);
   /* The + menu's icon circles: their colour at 12% (18% in dark). */
@@ -1345,4 +1349,35 @@ body {
   .picture-loading::before {
     animation: none;
   }
+}
+
+/*
+ * A Foldable (fold.tsx): how far it's folded, 0 out to 1 away. Registered so it can itself be eased: the bar, its height
+ * and the dome's arrow all follow it as it's drawn, with nothing run per frame.
+ */
+@property --fold-away {
+  syntax: "<number>";
+  inherits: true;
+  initial-value: 1;
+}
+.fold {
+  transition: --fold-away var(--spring-08-400-ms) var(--spring-08-400);
+}
+/* The dome forming, as a drop: it swells out of its edge a touch long, then settles round, fading in as it widens. */
+@keyframes dome-drop-y {
+  from {
+    scale: 1 0;
+  }
+}
+@keyframes dome-drop-x {
+  from {
+    scale: 0.6 1;
+    opacity: 0;
+  }
+}
+.dome-drop {
+  animation: dome-drop-y var(--spring-05-200-ms) var(--spring-05-200) both;
+}
+.dome-drop > * {
+  animation: dome-drop-x var(--spring-05-200-ms) var(--spring-05-200-capped) both;
 }

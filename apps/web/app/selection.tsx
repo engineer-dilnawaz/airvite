@@ -1,7 +1,7 @@
 "use client";
 
 import { ChatAvatar, type ChatSummary } from "./chat-list";
-import { CloseIcon, DropdownMenu, ICON_BUTTON, PinIcon, SHEET_ITEM, Sheet, TEXT_BUTTON, FILLED_BUTTON, useEscape } from "./ui";
+import { CloseIcon, DropdownMenu, ICON_BUTTON, PinIcon, RoundPickMark, SHEET_ITEM, Sheet, TEXT_BUTTON, FILLED_BUTTON, useEscape } from "./ui";
 
 /** What can be done with the picked messages: everything under ⋮, with Pin beside it, like WhatsApp. */
 export interface SelectionActions {
@@ -9,16 +9,6 @@ export interface SelectionActions {
   pin?: { pinned: boolean; onToggle: () => void };
   /** Every action, in the order the ⋮ sheet lists them. */
   menu: MenuItem[];
-  /** Quick picks under the bar: everything, or every photo, video or file. */
-  filters?: FilterChip[];
-}
-
-export interface FilterChip {
-  label: string;
-  count: number;
-  /** On: what's picked is this kind (with any other kinds that are on), or everything for All. */
-  active: boolean;
-  onPick: () => void;
 }
 
 export interface MenuItem {
@@ -31,7 +21,8 @@ export interface MenuItem {
 }
 
 /** Replaces the header while messages are picked: how many, Pin, Info and Forward, and ⋮ for everything else. */
-export function SelectionBar({ count, pin, menu, filters, onCancel }: SelectionActions & { count: number; onCancel: () => void }) {
+/** `selectAll`: picking in an album's grid, as the phones' SelectingHeader: everything shown, or (all picked) none. */
+export function SelectionBar({ count, pin, menu, selectAll, onCancel }: SelectionActions & { count: number; selectAll?: { all: boolean; onAll: (all: boolean) => void }; onCancel: () => void }) {
   useEscape(onCancel);
   const inBar = menu.filter((item) => item.inBar && item.icon);
   const rest = menu.filter((item) => !inBar.includes(item));
@@ -42,8 +33,19 @@ export function SelectionBar({ count, pin, menu, filters, onCancel }: SelectionA
         <CloseIcon />
       </button>
       <p className="m3 min-w-0 flex-1 truncate pl-2 text-[17px] font-medium" aria-live="polite">
-        {count.toLocaleString()} selected
+        {/* Nothing picked yet in an album's grid, as the phones say it there; a chat's bar always counts. */}
+        {selectAll && count === 0 ? "Select items" : `${count.toLocaleString()} selected`}
       </p>
+      {selectAll && (
+        <button
+          onClick={() => selectAll.onAll(!selectAll.all)}
+          aria-pressed={selectAll.all}
+          className="flex shrink-0 items-center gap-2 pill px-2.5 py-1.5 text-[14px] font-semibold text-foreground transition-colors hover:bg-hover"
+        >
+          <RoundPickMark on={selectAll.all} />
+          Select all
+        </button>
+      )}
       {pin && (
         <button
           onClick={pin.onToggle}
@@ -61,24 +63,6 @@ export function SelectionBar({ count, pin, menu, filters, onCancel }: SelectionA
         </button>
       ))}
       {rest.length > 0 && <DropdownMenu label="More actions" buttonClass="!size-12 !text-foreground" items={rest} />}
-      {filters && filters.length > 0 && (
-        // Floats over the messages under the bar, so starting to pick doesn't move them.
-        <div role="toolbar" aria-label="Pick by kind" className="absolute inset-x-0 top-full flex gap-2 overflow-x-auto px-3 py-2 [scrollbar-width:none]">
-          {filters.map((f) => (
-            <button
-              key={f.label}
-              onClick={f.onPick}
-              aria-pressed={f.active}
-              className={`flex h-8 shrink-0 items-center gap-1.5 rounded-full px-3 text-[13px] font-medium transition-colors ${
-                f.active ? "bg-accent-fill text-white" : "bg-panel text-foreground hover:bg-hover"
-              }`}
-            >
-              {f.label}
-              <span className={f.active ? "" : "text-muted"}>{f.count.toLocaleString()}</span>
-            </button>
-          ))}
-        </div>
-      )}
     </header>
   );
 }

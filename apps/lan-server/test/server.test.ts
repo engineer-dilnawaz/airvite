@@ -31,7 +31,8 @@ import {
   type Feedback,
   type ServerEvent,
 } from "@landrop/protocol";
-import { DatabaseSync } from "node:sqlite";
+import type { DatabaseSync } from "node:sqlite";
+import { openDatabase } from "../src/chat-counts.js";
 import { ChatStore, platformOf } from "../src/chat.js";
 import { buildApp, contentDisposition, hotspotBridges, orderJoinAddresses, parseRange, vmBridge } from "../src/app.js";
 import { startHost } from "../src/host.js";
@@ -501,7 +502,7 @@ describe("group chat", () => {
     await app.close();
     // As an older LANDrop left it: no end stored, and the database from before the change.
     const sentAt = Date.now() - 2 * 86_400_000;
-    const db = new DatabaseSync(join(dataDir, "landrop.db"));
+    const db = openDatabase(join(dataDir, "landrop.db"));
     db.prepare("UPDATE messages SET created_at = ?, att_expires_at = NULL WHERE id = ?").run(sentAt, id);
     db.exec("PRAGMA user_version = 0");
     db.close();
@@ -1645,7 +1646,7 @@ describe("one phone, several browsers, no hardware address", () => {
     const oldMachine = await machineOf(old, oldId);
     old.socket.close();
     await new Promise((r) => setTimeout(r, 100));
-    const db = new DatabaseSync(join(dataDir, "landrop.db"));
+    const db = openDatabase(join(dataDir, "landrop.db"));
     db.prepare("UPDATE devices SET last_seen = ? WHERE id = ?").run(Date.now() - 2 * 24 * 60 * 60 * 1000, oldId);
     db.close();
     const fresh = await join_("New iPhone", newIdentity(), undefined, IPHONE_CHROME);
@@ -2434,7 +2435,7 @@ describe("idle devices", () => {
       for (const [name, id] of Object.entries(ids)) first.authenticateDevice(id, "secret", name);
       first.close();
 
-      const db = new DatabaseSync(join(dir, "landrop.db"));
+      const db = openDatabase(join(dir, "landrop.db"));
       const old = Date.now() - WEEK - 60_000;
       for (const id of [ids.idle, ids.talker, ids.listener]) db.prepare("UPDATE devices SET last_seen = ? WHERE id = ?").run(old, id);
       const message = db.prepare("INSERT INTO messages (id, sender_id, sender_name, created_at, text, chat_id) VALUES (?, ?, ?, ?, 'hi', ?)");

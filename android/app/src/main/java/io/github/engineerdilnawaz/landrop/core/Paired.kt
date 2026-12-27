@@ -539,7 +539,7 @@ class Paired(
         val places = albumPlaces(messages)
         val (live, copiedIn) = messages.partition { it.attachment!!.status == "live" }
         val copies = listOfNotNull(live.takeIf { it.isNotEmpty() }?.let { streamOut(it, places) }) +
-            copiedIn.map { message -> copyIn(message)?.also { copied += message.id } }
+            copiedIn.map { message -> copyIn(message, places.size.takeIf { it > 1 }, places[message.id])?.also { copied += message.id } }
         // Your own chat keeps its copy here: nothing goes anywhere.
         if (chatId != MINE_CHAT_ID) onTransfer(copied, if (copied.size == 1) "Sending a file" else "Sending ${"%,d".format(copied.size)} files")
         // The words go once the files have, so the other side hears them in the order they're drawn.
@@ -624,13 +624,18 @@ class Paired(
         val message = store.message(messageId)?.takeIf { it.senderId == "self" && it.attachment?.status == "failed" } ?: return@launch
         val retried = message.copy(attachment = message.attachment!!.copy(status = "uploading"))
         store.setAttachment(messageId, retried.attachment!!)
-        copyIn(retried)?.join()
+        val places = placesOf(message.albumId)
+        copyIn(retried, places.size.takeIf { it > 1 }, places[messageId])?.join()
     }
+
+    /** Its album's places as first sent, for one of this phone's own files sent again: the others still draw it whole at once. */
+    private fun placesOf(albumId: String?): Map<String, Int> = albumId?.let { albumPlaces(store.albumMessages(it)) }.orEmpty()
 
     private val copying = mutableSetOf<String>()
 
     /** Copies this phone's own file in, checksumming it on the way, then tells the other device about it. */
-    private fun copyIn(message: Message): Job? {
+    /** `count`, `place`: its album's size and its place in it, told with it so the others draw the album whole at once. */
+    private fun copyIn(message: Message, count: Int? = null, place: Int? = null): Job? {
         val a = message.attachment ?: return null
         if (!copying.add(message.id)) return null
         return scope.launch(kotlinx.coroutines.Dispatchers.IO) {
@@ -677,7 +682,7 @@ class Paired(
                 val wireReply = message.replyTo?.let { if (it.senderId == "self") it.copy(senderId = self.id) else it }
                 if (isGroupId(message.chatId)) return@withContext toMembers(
                     message.chatId, audience(message.chatId),
-                    PeerEvent.GroupMessage(PeerMessage(message.id, message.chatId, message.createdAt, attachment = file, replyTo = wireReply, albumId = message.albumId)), message.id,
+                    PeerEvent.GroupMessage(PeerMessage(message.id, message.chatId, message.createdAt, attachment = file, replyTo = wireReply, albumId = message.albumId, albumCount = count, albumIndex = place.takeIf { count != null })), message.id,
                 )
                 for (device in audience(message.chatId)) tell(
                     device.id,
@@ -686,7 +691,7 @@ class Paired(
                     else PeerEvent.Message(
                         PeerMessage(
                             id = message.id, chatId = pairChatId(self.id), createdAt = message.createdAt, attachment = file, replyTo = wireReply,
-                            albumId = message.albumId, vouch = PairCrypto.vouch(self.ownMessageKey, message.id, message.createdAt, null, sha256),
+                            albumId = message.albumId, albumCount = count, albumIndex = place.takeIf { count != null }, vouch = PairCrypto.vouch(self.ownMessageKey, message.id, message.createdAt, null, sha256),
                         ),
                     ),
                     message.id,
@@ -754,7 +759,12 @@ class Paired(
     fun resumeFiles() = scope.launch {
         letGo()
         val chats = store.paired().map { pairChatId(it.id) } + MINE_CHAT_ID + LOUNGE_CHAT_ID + store.relayChats() + store.groups().map { it.id }
-        for (chatId in chats) for (m in store.waitingFiles(chatId)) if (m.senderId == "self") copyIn(m)
+        // Each album's places read once, however many of its files were cut short.
+        val places = HashMap<String, Map<String, Int>>()
+        for (chatId in chats) for (m in store.waitingFiles(chatId)) if (m.senderId == "self") {
+            val album = m.albumId?.let { places.getOrPut(it) { placesOf(it) } }.orEmpty()
+            copyIn(m, album.size.takeIf { it > 1 }, album[m.id])
+        }
     }
 
     /**

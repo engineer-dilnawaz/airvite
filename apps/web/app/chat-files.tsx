@@ -3,7 +3,8 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { createPortal } from "react-dom";
-import { isAvailable, previewKind, type Message } from "@landrop/protocol";
+import { LINK_PATTERN, previewKind, type ChatCounts, type Message, type SharedTab } from "@landrop/protocol";
+import type { Shared } from "./shared-pages";
 import { ChatAvatar } from "./chat-list";
 import { Reveal, ToNewest, type OpenChat } from "./chat-view";
 import { GroupIconArt } from "./group-icons";
@@ -11,28 +12,23 @@ import { Divider } from "./settings-kit";
 import { Img, isHeic } from "./heic";
 import { Avatar, BackIcon, ChatsIcon, DropdownMenu, FileIcon, FolderIcon, ImageIcon, LinkIcon, PeopleIcon, PlayIcon, StreamIcon, VideoIcon, formatBytes, formatDay, useEscape } from "./ui";
 import { VideoStill } from "./video-still";
-import { streamBlur } from "./bubble";
+import { ZipIcon, streamBlur } from "./bubble";
 
-type Tab = "media" | "files" | "links";
 
-/** A link in a message, as the Android app finds them: http(s) or a bare "www.", without trailing punctuation. */
-const LINK = /(https?:\/\/|www\.)[^\s<>"]+[^\s<>".,;:!?)\]]/g;
-
-/** Every link sent in a chat, newest first, each with the message it came in; "www." ones get https in front. */
-export function linksIn(messages: Message[]) {
-  return messages
-    .flatMap((m) => [...(m.text ?? "").matchAll(LINK)].map(([u]) => ({ url: u.startsWith("www.") ? `https://${u}` : u, message: m })))
-    .reverse();
+/** The links in messages, in their order, each with the message it came in; "www." ones get https in front. */
+function linksIn(messages: Message[]) {
+  return messages.flatMap((m) => [...(m.text ?? "").matchAll(LINK_PATTERN)].map(([u]) => ({ url: u.startsWith("www.") ? `https://${u}` : u, message: m })));
 }
 
-/** What a chat's Media and files lists, newest first: its photos and videos, and every other file. */
-export function sharedIn(messages: Message[]) {
-  // Streamed files whose sender went offline are listed too, so you can see what was shared and find it.
-  const shared = messages.filter((m) => m.attachment && (isAvailable(m.attachment) || m.attachment.status === "offline")).reverse();
-  const media = shared.filter((m) => isAvailable(m.attachment!) && !m.attachment!.folder && /^(image|video)$/.test(previewKind(m.attachment!) ?? ""));
-  const inMedia = new Set(media);
-  return { media, files: shared.filter((m) => !inMedia.has(m)) };
-}
+/** How far ahead of the screen a chat info's list is read: a page is ~2,500 px of grid, so a fling rarely meets its end. */
+const READ_AHEAD_SCREENS = 3;
+
+/**
+ * Scrolled faster than this (px a millisecond, ~120 tiles a second, ~3 MB/s of thumbnails) is a fling, faster than
+ * Wi-Fi brings their pictures; slower, each tile reads its own. A fling is over once calm this long.
+ */
+const FLING_PX_PER_MS = 20;
+const FLING_CALM_MS = 80;
 
 /** The media tab's gap between tiles, as the phones' grid. */
 const MEDIA_GAP = 3;
@@ -42,8 +38,31 @@ const MEDIA_GAP = 3;
  * the rows on screen are drawn: a chat of tens of thousands put them all on the page, and the pictures near its end
  * waited seconds behind the rest.
  */
-function MediaGrid({ items, scroller, tile }: { items: Message[]; scroller: RefObject<HTMLDivElement | null>; tile: (m: Message) => ReactNode }) {
+function MediaGrid({ items, scroller, local, tile }: { items: Message[]; scroller: RefObject<HTMLDivElement | null>; local: boolean; tile: (m: Message, flinging: boolean) => ReactNode }) {
   const box = useRef<HTMLDivElement>(null);
+  // Flung on another device: the tiles it passes read nothing across the Wi-Fi, as they're gone before their picture
+  // could show (one fling through thousands read 94 MB). The moment it slows, those on screen read theirs. On the
+  // computer that has them each is a quick read, so every tile shows its picture even mid-fling.
+  const [flinging, setFlinging] = useState(false);
+  useEffect(() => {
+    const page = scroller.current;
+    if (!page || local) return;
+    let last = { top: page.scrollTop, at: performance.now() };
+    let calm: ReturnType<typeof setTimeout> | undefined;
+    const scrolled = () => {
+      const now = { top: page.scrollTop, at: performance.now() };
+      const fast = Math.abs(now.top - last.top) / Math.max(1, now.at - last.at) > FLING_PX_PER_MS;
+      last = now;
+      clearTimeout(calm);
+      if (fast) setFlinging(true);
+      calm = setTimeout(() => setFlinging(false), FLING_CALM_MS);
+    };
+    page.addEventListener("scroll", scrolled, { passive: true });
+    return () => {
+      page.removeEventListener("scroll", scrolled);
+      clearTimeout(calm);
+    };
+  }, [scroller, local]);
   const [width, setWidth] = useState(0);
   // Where the grid starts in the scrolling page: under the face, the name and the tabs, whose height can change.
   const [top, setTop] = useState(0);
@@ -90,7 +109,7 @@ function MediaGrid({ items, scroller, tile }: { items: Message[]; scroller: RefO
               className="absolute inset-x-0 top-0 grid gap-[3px]"
               style={{ transform: `translateY(${row.start - top}px)`, gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))` }}
             >
-              {items.slice(row.index * cols, (row.index + 1) * cols).map(tile)}
+              {items.slice(row.index * cols, (row.index + 1) * cols).map((m) => tile(m, flinging))}
             </ul>
           ))}
       </div>
@@ -102,15 +121,14 @@ export const counted = (n: number, one: string) => `${n.toLocaleString()} ${one}
 
 export type CountPart = { n: number; one: "message" | "photo" | "video" | "file" };
 
-/** What this device has of a chat: its messages, photos, videos and files, zero parts left out. */
-export function chatCounts(messages: Message[]): CountPart[] {
-  const { media, files } = sharedIn(messages);
-  const videos = media.filter((m) => previewKind(m.attachment!) === "video").length;
+/** What a chat holds, as the host keeps it: its messages, photos, videos and files, zero parts left out. */
+export function chatCounts(counts: ChatCounts | undefined): CountPart[] {
+  if (!counts) return [];
   const parts: CountPart[] = [
-    { n: messages.filter((m) => !m.deleted).length, one: "message" },
-    { n: media.length - videos, one: "photo" },
-    { n: videos, one: "video" },
-    { n: files.length, one: "file" },
+    { n: counts.messages, one: "message" },
+    { n: counts.photos, one: "photo" },
+    { n: counts.videos, one: "video" },
+    { n: counts.files, one: "file" },
   ];
   return parts.filter((p) => p.n);
 }
@@ -159,7 +177,8 @@ export function ChatFiles({
   about,
   end,
   menu,
-  messages,
+  shared,
+  local,
   selfId,
   nameOf,
   urls,
@@ -176,7 +195,10 @@ export function ChatFiles({
   end?: ReactNode;
   /** The ⋮ menu's items. */
   menu: { label: string; onSelect: () => void; danger?: boolean }[];
-  messages: Message[];
+  /** Its lists and counts, read from the host a page at a time (shared-pages.ts); undefined until the first arrives. */
+  shared: Shared | undefined;
+  /** Shown on the computer that has the files (its own window), where each picture is a quick read. */
+  local: boolean;
   selfId?: string;
   nameOf: (id: string | undefined, fallback: string) => string;
   urls: (messageId: string) => { download: string; preview: string; thumb: string };
@@ -187,11 +209,12 @@ export function ChatFiles({
   onShowMessage: (message: Message) => void;
   onClose: () => void;
 }) {
-  const [tab, setTab] = useState<Tab>("media");
+  const [tab, setTab] = useState<SharedTab>("media");
+  const scroller = useRef<HTMLDivElement>(null);
   const [down, setDown] = useState(false);
   // Where the tabs sit before they stick: another tab opens at its own start, the header and tabs left where they are.
   const tabsAt = useRef<HTMLDivElement>(null);
-  const openTab = (next: Tab) => {
+  const openTab = (next: SharedTab) => {
     const list = scroller.current;
     const at = tabsAt.current;
     if (list && at) {
@@ -209,6 +232,8 @@ export function ChatFiles({
   };
   // Pictures that couldn't be read (a streamed file moved or deleted where it was picked): their mark, not a broken image.
   const [unreadable, setUnreadable] = useState<ReadonlySet<string>>(new Set());
+  const [shown, setShown] = useState<ReadonlySet<string>>(new Set());
+  const didShow = (id: string) => setShown((was) => (was.has(id) ? was : new Set(was).add(id)));
   const cantRead = (id: string) => setUnreadable((was) => (was.has(id) ? was : new Set(was).add(id)));
   // Tiles whose small picture the host couldn't make: those show the file itself instead, as the album does.
   const [thumbless, setThumbless] = useState<ReadonlySet<string>>(new Set());
@@ -217,14 +242,24 @@ export function ChatFiles({
   const [folded, setFolded] = useState(false);
   useEscape(onClose);
   const kindOf = (m: Message) => previewKind(m.attachment!);
-  const { media, files } = sharedIn(messages);
-  const links = linksIn(messages);
+  const media = shared?.tabs.media ?? [];
+  const files = shared?.tabs.files ?? [];
+  const links = linksIn(shared?.tabs.links ?? []);
+  // Each tab's first page read when it's first shown; the next as its end comes near (the marker after the lists).
+  useEffect(() => shared?.more(tab), [shared?.tabs[tab] === undefined, tab]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Within a few screens of the end of what's read: the next page, checked as it's scrolled and as each page comes,
+  // so a fling that reaches the end while one is being read carries on the moment it's in.
+  const readOn = () => {
+    const page = scroller.current;
+    if (page && shared?.older(tab) && page.scrollHeight - page.scrollTop - page.clientHeight < page.clientHeight * READ_AHEAD_SCREENS) shared.more(tab);
+  };
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- as each page comes in
+  useEffect(readOn, [shared?.tabs[tab]?.length, tab]);
   const sender = (m: Message) => (m.senderId === selfId ? "You" : nameOf(m.senderId, m.senderName));
   const here = chat.kind === "private" && chat.online;
   const status = chat.subtitle.charAt(0).toUpperCase() + chat.subtitle.slice(1);
   // Who it's with: what the chat holds in place of whether they're here, as the phones; your own chat and a group say what they are.
-  const stats = chat.kind === "private" ? chatCounts(messages) : [];
-  const scroller = useRef<HTMLDivElement>(null);
+  const stats = chat.kind === "private" ? chatCounts(shared?.counts) : [];
   const presence = (
     <p className={`flex items-center justify-center text-[14px] leading-5 ${here ? "text-chip-on-ink" : "text-muted"}`}>
       {here && <Pulse />}
@@ -249,6 +284,7 @@ export function ChatFiles({
           <DropdownMenu label="More" buttonClass="!size-12 !text-foreground" items={menu} />
         </header>
         <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto pb-[env(safe-area-inset-bottom)]" onScroll={(e) => {
+            readOn();
             setFolded(e.currentTarget.scrollTop > 160);
             setDown(e.currentTarget.scrollTop > 1200);
           }}>
@@ -272,9 +308,9 @@ export function ChatFiles({
           <div className="sticky top-0 z-10 bg-panel px-2 pb-2.5">
             <Tabs
               items={[
-                ["media", "Media", media.length, <ImageIcon key="i" size={20} />],
-                ["files", "Files", files.length, <FileIcon key="i" size={20} />],
-                ["links", "Links", links.length, <LinkIcon key="i" size={20} />],
+                ["media", "Media", shared ? shared.counts.photos + shared.counts.videos : 0, <ImageIcon key="i" size={20} />],
+                ["files", "Files", shared?.counts.files ?? 0, <FileIcon key="i" size={20} />],
+                ["links", "Links", shared?.counts.links ?? 0, <LinkIcon key="i" size={20} />],
               ]}
               selected={tab}
               onSelect={openTab}
@@ -287,8 +323,11 @@ export function ChatFiles({
               <MediaGrid
                 items={media}
                 scroller={scroller}
-                tile={(m) => {
+                local={local}
+                tile={(m, flinging) => {
                   const { preview, thumb } = urls(m.id);
+                  // Mid-fling, only a picture already shown shows (the browser has it); the rest wait for it to slow.
+                  const waits = flinging && !shown.has(m.id);
                   const a = m.attachment!;
                   // Stream off: blurred in its place, as in the chat; one sent to you no longer opens.
                   const stopped = !!a.streamed && !!a.stopped;
@@ -299,12 +338,12 @@ export function ChatFiles({
                         {theirs && a.thumb ? (
                           // eslint-disable-next-line @next/next/no-img-element -- a data URL that came with the message
                           <img src={a.thumb} alt="" draggable={false} className="size-full object-cover" />
-                        ) : unreadable.has(m.id) ? (
+                        ) : waits ? null : unreadable.has(m.id) ? (
                           <span className={`flex size-full items-center justify-center text-muted ${stopped ? "blur-[3px]" : ""}`}>{kindOf(m) === "image" ? <ImageIcon size={28} /> : <VideoIcon size={28} />}</span>
                         ) : !thumbless.has(m.id) ? (
                           <>
                             {/* eslint-disable-next-line @next/next/no-img-element -- the host's thumbnail, already small */}
-                            <img src={thumb} alt="" loading="lazy" decoding="async" draggable={false} onError={() => noThumb(m.id)} className="size-full object-cover" />
+                            <img src={thumb} alt="" loading="lazy" decoding="async" draggable={false} onLoad={() => didShow(m.id)} onError={() => noThumb(m.id)} className="size-full object-cover" />
                             {kindOf(m) === "video" && (
                               <span className="absolute inset-0 flex items-center justify-center">
                                 <span className="flex size-10 items-center justify-center pill bg-black/45 pl-0.5 text-white">
@@ -374,9 +413,13 @@ export function ChatFiles({
                 const opens = offline ? () => onShowMessage(m) : a.folder ? () => onOpenFolder(m) : () => onOpenFile(m);
                 const row = (
                   <>
-                    <span className="flex size-11 shrink-0 items-center justify-center text-[11px] font-bold text-white sq-12" style={{ background: a.folder ? "#ffbc38" : extColour(ext) }}>
-                      {a.folder ? <FolderIcon size={24} /> : ext || "FILE"}
-                    </span>
+                    {ext === "ZIP" ? (
+                      <ZipIcon className="size-11" />
+                    ) : (
+                      <span className="flex size-11 shrink-0 items-center justify-center text-[11px] font-bold text-white sq-12" style={{ background: a.folder ? "#ffbc38" : extColour(ext) }}>
+                        {a.folder ? <FolderIcon size={24} /> : ext || "FILE"}
+                      </span>
+                    )}
                     <span className="ml-3 min-w-0 flex-1">
                       <span className="block truncate text-[15px]">{name}</span>
                       <span className="block truncate text-[12.5px] text-muted">

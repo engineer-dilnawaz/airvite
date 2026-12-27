@@ -1,18 +1,18 @@
 "use client";
 
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { isAvailable, previewKind, type Message } from "@landrop/protocol";
 import type { TileKind } from "./albums";
-import { LONG_PRESS_MS, extension, movingName, streamBlur } from "./bubble";
+import { LONG_PRESS_MS, ZipIcon, extension, movingName, streamBlur } from "./bubble";
 import { AlbumAudioTile, NowPlayingStrip } from "./audio-card";
 import { extColour } from "./chat-files";
 import { stopNow, useNowPlaying, useNowPlayingId } from "./voice";
 import { Reveal, ToNewest } from "./chat-view";
 import { readFromSender } from "./lounge";
 import { Img, isHeic } from "./heic";
-import type { Progress } from "./landrop";
+import { useProgressOf, type Progress } from "./progress";
 import { BackIcon, formatBytes, ImageIcon, MenuIcon, PlayIcon, PickMark, SHEET_ITEM, SaveIcon, SelectIcon, Sheet, SlidersIcon, StreamIcon, VideoIcon, useEscape } from "./ui";
 import { VideoStill } from "./video-still";
 
@@ -341,10 +341,14 @@ function FileTile({ tile, onOpen, counted }: { tile: AlbumTileData; onOpen?: () 
       style={{ background: `color-mix(in srgb, ${colour} 16%, transparent)` }}
       className={`flex h-full w-full items-center justify-center ${onOpen ? "cursor-pointer" : ""}`}
     >
-      <span className="flex size-14 items-center justify-center text-[13px] font-bold text-white sq-16" style={{ background: colour }}>
-        {/* Under "+N" the count says it instead. */}
-        {!counted && ext}
-      </span>
+      {ext === "ZIP" ? (
+        <ZipIcon className="size-14" />
+      ) : (
+        <span className="flex size-14 items-center justify-center text-[13px] font-bold text-white sq-16" style={{ background: colour }}>
+          {/* Under "+N" the count says it instead. */}
+          {!counted && ext}
+        </span>
+      )}
     </Body>
   );
 }
@@ -357,7 +361,7 @@ function FileTile({ tile, onOpen, counted }: { tile: AlbumTileData; onOpen?: () 
 export function AlbumView({
   title,
   subtitle,
-  tiles,
+  tiles: given,
   startId,
   picked,
   bar,
@@ -374,8 +378,8 @@ export function AlbumView({
   startId: string;
   /** Picked items, while picking. */
   picked?: ReadonlySet<string>;
-  /** The action bar shown instead of the header while picking. */
-  bar?: ReactNode;
+  /** The action bar shown instead of the header while picking, with its Select all for what's shown. */
+  bar?: (selectAll: { all: boolean; onAll: (all: boolean) => void }) => ReactNode;
   /** Starts picking, with these. */
   onPick: (ids: string[]) => void;
   onToggle: (message: Message) => void;
@@ -383,6 +387,9 @@ export function AlbumView({
   onSave: (messages: Message[]) => void;
   onClose: () => void;
 }) {
+  // Each tile's progress as it ticks, read here rather than passed in, so a tick doesn't redraw the whole app.
+  const progress = useProgressOf(given.map((t) => t.message.id));
+  const tiles = useMemo(() => given.map((t, i) => (progress[i] ? { ...t, progress: progress[i] } : t)), [given, progress]);
   const list = useRef<HTMLDivElement>(null);
   // A couple of rows down: the way back to the top shows, as the chat's back to the newest.
   const [down, setDown] = useState(false);
@@ -460,7 +467,8 @@ export function AlbumView({
   return createPortal(
     <div role="dialog" aria-modal="true" aria-label={`Album: ${title}`} className="album-in fixed inset-0 z-50 flex flex-col bg-panel text-foreground">
       {picked && bar ? (
-        bar
+        // Everything shown picked (as the phones count it), Select all picks none again.
+        bar({ all: shown.length > 0 && picked.size === shown.length, onAll: (all) => onPick(all ? shown.map((t) => t.message.id) : []) })
       ) : (
         <header className="flex items-center gap-1 bg-bar px-2 pb-2 pt-[max(0.5rem,env(safe-area-inset-top))] md:px-6 md:pb-3 md:pt-3">
           <button onClick={onClose} className="flex size-10 shrink-0 items-center justify-center rounded-full hover:bg-hover" aria-label="Back to the chat" title="Back">

@@ -6,7 +6,7 @@ import { AttachSheet } from "./attach-sheet";
 import { FileViewer, canOpenFile } from "./file-viewer";
 import { MediaViewer, type MediaItem } from "./media-viewer";
 import { MAX_ATTACHMENT_BYTES } from "@landrop/protocol";
-import { DocPage, extension, typeColour } from "./bubble";
+import { DocPage, ZipIcon, extension, typeColour } from "./bubble";
 import { Img, isHeic } from "./heic";
 import { BackIcon, CloseIcon, RoundPickMark, PlayIcon, PlusIcon, SoundIcon, StreamIcon, TrashIcon, UploadIcon, formatBytes } from "./ui";
 import { VideoStill } from "./video-still";
@@ -541,9 +541,13 @@ function Face({ file }: { file: File }) {
   const [page, ink] = typeColour(ext);
   return (
     <span className="absolute inset-0 flex items-center justify-center bg-field dark:bg-panel">
-      <span className="flex size-10 items-center justify-center text-[10px] font-bold sq-11" style={{ background: page, color: ink }}>
-        {file.type.startsWith("audio/") ? <SoundIcon size={20} /> : ext}
-      </span>
+      {ext === "ZIP" && !file.type.startsWith("audio/") ? (
+        <ZipIcon className="size-10" />
+      ) : (
+        <span className="flex size-10 items-center justify-center text-[10px] font-bold sq-11" style={{ background: page, color: ink }}>
+          {file.type.startsWith("audio/") ? <SoundIcon size={20} /> : ext}
+        </span>
+      )}
     </span>
   );
 }

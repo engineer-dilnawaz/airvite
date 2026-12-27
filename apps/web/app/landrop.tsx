@@ -2,7 +2,7 @@
 
 import { createSHA256 } from "hash-wasm";
 import pLimit from "p-limit";
-import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState, type RefObject } from "react";
 import {
   DEFAULT_LAN_PORT,
   GROUP_CHAT_ID,
@@ -34,6 +34,13 @@ import {
   type FolderListing,
   type Device,
   type ChatMeta,
+  type ChatPage,
+  type SharedPage,
+  type ChatUnread,
+  CHAT_FIRST,
+  CHAT_HELD,
+  GRID_THUMB_PX,
+  CHAT_PAGE,
   type Group,
   type HistoryLog,
   type KnownDevice,
@@ -49,6 +56,7 @@ import {
   type BluetoothState,
   type WifiNetwork,
 } from "@landrop/protocol";
+import { inWindow, pagesOf, plusOne, trimmed, withPage, type Pages } from "./chat-pages";
 import { ChatAvatar, ChatList, type ChatKind, type ChatSummary } from "./chat-list";
 import { AndroidAppOnly, useAndroidGate, useInstallApp } from "./install-app";
 import { parseJson } from "./json-viewer";
@@ -72,6 +80,7 @@ import { SaveSheet, onIPhone, saveOneNow } from "./save-sheet";
 import { useCopyOffer } from "./copy-offer";
 import { CantShowSheet, FileViewer, canOpenFile } from "./file-viewer";
 import { ChatFiles, chatCounts } from "./chat-files";
+import { useShared } from "./shared-pages";
 import { TrashView } from "./trash-view";
 import { MessageInfoSheet } from "./message-info";
 import { receiptOf, recipientsOf, type ReceiptContext, type Reads } from "./receipts";
@@ -80,20 +89,21 @@ import { ClipboardPanel, useAutoShare } from "./clipboard";
 import { NotificationsPanel } from "./notifications";
 import { UpdateBar, WhatsNew } from "./host-update";
 import { DevBubble } from "./dev-mode";
+import { setProgress } from "./progress";
+import { notePage, PerfMonitor, perfNotes } from "./perf-monitor";
 import { DEFAULT_LOUNGE_NAME, JOINED_AGAIN_AFTER_MS, endedHere, hidesEndedFiles, keepLoungeSeen, loungeShown, onSenderNow, readFromSender, readLoungeSeen, setHidesEndedFiles, streamShown } from "./lounge";
 import { LoungeAbout, LoungeMembersSheet, LoungeSettings } from "./lounge-info";
 import { WifiSendSheet, WifiSheet, wifiLabel } from "./wifi-sheet";
 import { MAX_PINNED_CHATS, pinChat, unpinChat, usePins } from "./pins";
-import { StorageAskSheet } from "./storage";
-import { loadTextDrafts, loadTrays, saveTextDrafts, saveTray, trayLabel, type KeptPick } from "./drafts";
+import { StorageAskSheet, ThumbsAskSheet } from "./storage";
+import { draftStore, loadTrays, saveTray, useDraft, useDrafts, trayLabel, type KeptPick } from "./drafts";
 import { SendToScreen } from "./send-to";
-import { ConfirmRemoveSheet, ConfirmUnshareSheet, ForwardSheet, SelectionBar, rememberForwardedTo, type FilterChip, type SelectionActions } from "./selection";
-import { activeFilters, pickWith, selectFilters } from "./select-filters";
+import { ConfirmRemoveSheet, ConfirmUnshareSheet, ForwardSheet, SelectionBar, rememberForwardedTo, type SelectionActions } from "./selection";
 import { groupAlbums, tileKind } from "./albums";
 import { AudioPage } from "./audio-card";
 import { removedText } from "./bubble";
 import { Settings, SettingsDetail, liveTyping, sendStream, showSendWay, type SettingsPage } from "./settings";
-import { TYPING_SHOWS_MS, typingLabel, useTypingSender, type Typist } from "./typing";
+import { TYPING_SHOWS_MS, typingLabel, typingStore, useTyping, useTypingSender } from "./typing";
 import { Sidebar } from "./sidebar";
 import { ConnectionBar, NetPill, VpnBar } from "./connection-bar";
 import { WelcomeStats } from "./welcome-stats";
@@ -174,11 +184,6 @@ const FORWARD_WAIT_MS = 15_000;
 /** A chat with nothing picked: the same empty list every time, so nothing redraws for it. */
 const NO_FILES: File[] = [];
 
-export interface Progress {
-  bytesReceived: number;
-  bytesPerSecond: number;
-}
-
 interface State {
   connection: "connecting" | "online" | "offline";
   self?: Device;
@@ -200,9 +205,14 @@ interface State {
   /** Every known device by id with its current name, so renames apply to earlier messages too. */
   devices: Record<string, KnownDevice>;
   messages: Message[];
+  /** How much of each chat is loaded: whether there's more before it, and whether it stops short of its newest. */
+  pages: Pages;
+  /** The newest message of a chat whose newest end isn't loaded (scrolled far back): for the chat list. */
+  latest: Record<string, Message>;
+  /** Unread messages in each chat as the host counted them, then kept up as they come; none until it answers. */
+  unread?: Record<string, number>;
   /** The groups this device is in, by id. */
   groups: Record<string, Group>;
-  progress: Record<string, Progress>;
   /** Newest message time read in each chat on this device ("*" covers chats never opened). Server clock. */
   readAt?: Record<string, number>;
   /** How far every member has read each chat, from the host: drives the ticks on your messages. */
@@ -215,8 +225,6 @@ interface State {
   qrScans: number;
   /** Clipboard entries shared with every device, newest first. */
   clips: SharedClip[];
-  /** Who is typing where: chat id → device id → what they've shared of it. */
-  typing: Record<string, Record<string, Typist>>;
   /** This device's Notifications tab, newest first. */
   notifications: AppNotification[];
   /** Pairings in progress on this laptop, by request id: ones it asked for, and ones asked of it. */
@@ -226,7 +234,7 @@ interface State {
   /** Paired laptops asking for this laptop's copy of the chat, waiting for Allow or Decline. */
   historyAsks: { requestId: string; deviceId: string; total: number; bytes: number }[];
   /** Histories coming back from paired laptops, by chat. */
-  restoring: Record<string, { got: number; total: number }>;
+  restoring: Record<string, { got: number; total?: number }>;
   notice?: string;
   /** The message a notice is about, which its Show button opens. */
   noticeAt?: { chatId: string; messageId: string };
@@ -242,13 +250,16 @@ type Action =
   | { type: "storageAsked" }
   | { type: "loadRead"; stored: Record<string, number> | null }
   | { type: "read"; chatId: string }
-  /** Drops typists not heard from in a while. */
-  | { type: "typingExpired"; now: number }
+  /** A page of a chat read from the host (see chat-pages.ts). */
+  | { type: "page"; chatId: string; page: ChatPage; how: "older" | "newer" | "replace" }
+  /** A chat left: back to its newest page. */
+  | { type: "trim"; chatId: string }
+  | { type: "unread"; unread: Record<string, number> }
   /** This window answered part of a pairing; undefined drops it (cancelled here). */
   | { type: "pairing"; requestId: string; patch?: Partial<Pairing> }
   | { type: "historyAnswered"; requestId: string };
 
-const initialState: State = { connection: "connecting", isHost: false, vpn: false, online: [], lounge: [], devices: {}, messages: [], groups: {}, progress: {}, reads: {}, copied: {}, meta: {}, qrScans: 0, clips: [], typing: {}, notifications: [], pairings: {}, historyAsks: [], restoring: {} };
+const initialState: State = { connection: "connecting", isHost: false, vpn: false, online: [], lounge: [], devices: {}, messages: [], pages: {}, latest: {}, groups: {}, reads: {}, copied: {}, meta: {}, qrScans: 0, clips: [], notifications: [], pairings: {}, historyAsks: [], restoring: {} };
 
 function upsert(messages: Message[], message: Message): Message[] {
   const index = messages.findIndex((m) => m.id === message.id);
@@ -298,30 +309,13 @@ function contactChats(devices: Record<string, KnownDevice>, selfId: string, chat
     .map((d) => privateChatId(selfId, d.id));
 }
 
-/** `typing` with one typist set, or removed when undefined. */
-function withTypist(typing: State["typing"], chatId: string, deviceId: string, typist: Typist | undefined): State["typing"] {
-  const chat = { ...typing[chatId] };
-  if (typist) chat[deviceId] = typist;
-  else delete chat[deviceId];
-  const next = { ...typing, [chatId]: chat };
-  if (!Object.keys(chat).length) delete next[chatId];
-  return next;
-}
-
 /** Those the Lounge finds until this long after the page first connects were already there when it opened. */
 const LOUNGE_SETTLES_MS = 10_000;
 /** How long "… joined" shows under the Lounge's header. */
 const JOINED_SHOWS_MS = 4_000;
 
 function reducer(state: State, action: Action): State {
-  if (action.type === "disconnected") return { ...state, connection: "offline", online: [], lounge: [], token: undefined, typing: {} };
-  if (action.type === "typingExpired") {
-    let typing = state.typing;
-    for (const [chatId, chat] of Object.entries(state.typing)) {
-      for (const [deviceId, t] of Object.entries(chat)) if (t.until <= action.now) typing = withTypist(typing, chatId, deviceId, undefined);
-    }
-    return typing === state.typing ? state : { ...state, typing };
-  }
+  if (action.type === "disconnected") return { ...state, connection: "offline", online: [], lounge: [], token: undefined };
   if (action.type === "storageAsked") return { ...state, storageAsk: undefined };
   if (action.type === "notice") return { ...state, notice: action.notice, noticeAt: undefined, noticeDone: action.done };
   if (action.type === "pairing") {
@@ -333,15 +327,35 @@ function reducer(state: State, action: Action): State {
   if (action.type === "loadRead") {
     if (state.readAt) return state;
     // A device's first visit: everything already in the history counts as read.
-    const newest = Math.max(0, ...state.messages.map((m) => m.createdAt));
+    let newest = 0;
+    for (const m of state.messages) newest = Math.max(newest, m.createdAt);
     return { ...state, readAt: action.stored ?? { "*": newest } };
   }
   if (action.type === "read") {
     const ids = state.self ? contactChats(state.devices, state.self.id, action.chatId) : [action.chatId];
-    const newest = Math.max(0, ...state.messages.filter((m) => ids.includes(m.chatId)).map((m) => m.createdAt));
+    // The messages are in time order: the chat's newest is the last of them in it, usually the one that just came.
+    let newest = 0;
+    for (let i = state.messages.length - 1; i >= 0; i--) {
+      if (ids.includes(state.messages[i]!.chatId)) {
+        newest = state.messages[i]!.createdAt;
+        break;
+      }
+    }
+    for (const id of ids) newest = Math.max(newest, state.latest[id]?.createdAt ?? 0);
     if (!state.readAt || ids.every((id) => newest <= (state.readAt?.[id] ?? 0))) return state;
-    return { ...state, readAt: { ...state.readAt, ...Object.fromEntries(ids.map((id) => [id, newest])) } };
+    const unread = state.unread && { ...state.unread };
+    for (const id of ids) if (unread) delete unread[id];
+    return { ...state, unread, readAt: { ...state.readAt, ...Object.fromEntries(ids.map((id) => [id, newest])) } };
   }
+  if (action.type === "page") {
+    const { messages, pages } = withPage(state.messages, state.pages, action.chatId, action.page, action.how);
+    if (pages[action.chatId]!.newer || !state.latest[action.chatId]) return { ...state, messages, pages };
+    const latest = { ...state.latest };
+    delete latest[action.chatId];
+    return { ...state, messages, pages, latest };
+  }
+  if (action.type === "trim") return { ...state, ...trimmed(state.messages, state.pages, action.chatId) };
+  if (action.type === "unread") return { ...state, unread: action.unread };
   const e = action.event;
   switch (e.type) {
     // Handled on the connection: the page connects again as the restored device.
@@ -363,20 +377,21 @@ function reducer(state: State, action: Action): State {
         devices: withPresence(Object.fromEntries(e.directory.map((d) => [d.id, d])), [], e.online),
         // By time, as each chat's stored copy is: a new one then finds its place in its chat (upsert).
         messages: [...e.messages].sort((a, b) => a.createdAt - b.createdAt),
+        pages: pagesOf(e.messages),
+        latest: {},
+        // Asked of the host again, for this connection.
+        unread: undefined,
         groups: Object.fromEntries(e.groups.map((g) => [g.id, g])),
         reads: e.reads.reduce<Reads>((all, r) => ({ ...all, [r.chatId]: { ...all[r.chatId], [r.deviceId]: r.upTo } }), {}),
         meta: Object.fromEntries(e.chatMeta.map((m) => [m.chatId, m])),
         // A host from before scans were counted sends none.
         qrScans: e.qrScans ?? 0,
         clips: e.clips ?? [],
-        typing: {},
         notifications: e.notifications ?? [],
       };
+    // Kept outside this state (typing.ts), so each letter of a live draft redraws only that draft.
     case "typing":
-      return {
-        ...state,
-        typing: withTypist(state.typing, e.chatId, e.deviceId, e.typing ? { draft: e.draft, attachments: e.attachments, until: Date.now() + TYPING_SHOWS_MS } : undefined),
-      };
+      return state;
     case "notification:created":
       return { ...state, notifications: [e.notification, ...state.notifications.filter((n) => n.id !== e.notification.id)].slice(0, MAX_NOTIFICATIONS) };
     case "notifications:read":
@@ -439,7 +454,10 @@ function reducer(state: State, action: Action): State {
       const fresh: Message[] = [];
       for (const m of e.messages) {
         const i = at.get(m.id);
-        if (i === undefined) fresh.push(m);
+        // Those before what's loaded of the chat come with its pages.
+        if (i === undefined) {
+          if (inWindow(state.messages, state.pages, m)) fresh.push(m);
+        }
         else kept[i] = m;
       }
       if (!fresh.length) return { ...state, messages: kept };
@@ -453,11 +471,22 @@ function reducer(state: State, action: Action): State {
       }
       return { ...state, messages };
     }
-    case "message:created":
-      // Sending is the end of typing it.
-      return { ...state, messages: upsert(state.messages, e.message), typing: withTypist(state.typing, e.message.chatId, e.message.senderId, undefined) };
+    case "message:created": {
+      const m = e.message;
+      const known = state.messages.some((x) => x.id === m.id);
+      const read = state.readAt?.[m.chatId] ?? state.readAt?.["*"] ?? Infinity;
+      const unread = state.unread && !known && m.senderId !== state.self?.id && m.createdAt > read ? { ...state.unread, [m.chatId]: plusOne(state.unread[m.chatId]) } : state.unread;
+      // Scrolled far back in it: the chat list shows it, the chat reads it when scrolled down to it.
+      if (!known && !inWindow(state.messages, state.pages, m)) {
+        const was = state.latest[m.chatId];
+        return { ...state, unread, latest: was && was.createdAt > m.createdAt ? state.latest : { ...state.latest, [m.chatId]: m } };
+      }
+      return { ...state, messages: upsert(state.messages, m), unread };
+    }
     case "message:updated": {
-      const messages = upsert(state.messages, e.message);
+      const known = state.messages.some((m) => m.id === e.message.id);
+      // One not loaded stays with its page, which reads it as it is now.
+      const messages = known || inWindow(state.messages, state.pages, e.message) ? upsert(state.messages, e.message) : state.messages;
       const was = state.messages.find((m) => m.id === e.message.id)?.attachment?.status;
       const a = e.message.attachment;
       const sender = state.devices[e.message.senderId]?.name ?? e.message.senderName;
@@ -479,17 +508,15 @@ function reducer(state: State, action: Action): State {
     }
     // Deleted for this device only: it simply leaves this chat.
     case "message:restored":
-      return { ...state, messages: upsert(state.messages, e.message) };
+      return inWindow(state.messages, state.pages, e.message) || state.messages.some((m) => m.id === e.message.id) ? { ...state, messages: upsert(state.messages, e.message) } : state;
     case "message:hidden":
       return { ...state, messages: state.messages.filter((m) => m.id !== e.messageId) };
     case "message:deleted": {
-      const progress = { ...state.progress };
-      delete progress[e.messageId];
       // It stays where it was, emptied, as the server keeps it: "This message was deleted".
       const messages = state.messages.map((m): Message =>
         m.id === e.messageId ? { id: m.id, chatId: m.chatId, senderId: m.senderId, senderName: m.senderName, createdAt: m.createdAt, deleted: true } : m,
       );
-      return { ...state, messages, progress };
+      return { ...state, messages };
     }
     case "stream:request":
       return state;
@@ -534,13 +561,22 @@ function reducer(state: State, action: Action): State {
     case "history:progress": {
       const restoring = { ...state.restoring };
       delete restoring[e.chatId];
-      const name = state.devices[e.chatId.slice("pair:".length)]?.name ?? "The other laptop";
-      if (e.declined) return { ...state, restoring, notice: `${name} declined to send your history`, noticeAt: undefined, noticeDone: false };
-      if (e.got >= e.total) return { ...state, restoring, notice: e.total ? "History restored" : `${name} has no history to send`, noticeAt: undefined, noticeDone: true };
+      const id = e.chatId.slice("pair:".length);
+      const name = state.devices[id]?.name ?? "The other laptop";
+      // Ended: its device no longer says it's asked, so the notice goes with it.
+      const ended = (rest: Partial<State>) => {
+        const device = state.devices[id];
+        const { historyAsked: _, ...settled } = device ?? ({} as KnownDevice);
+        return { ...state, restoring, ...(device?.historyAsked && { devices: { ...state.devices, [id]: settled as KnownDevice } }), ...rest };
+      };
+      if (e.stopped) return ended({});
+      if (e.declined) return ended({ notice: `${name} declined to send your history`, noticeAt: undefined, noticeDone: false });
+      if (e.got >= e.total) return ended({ notice: e.total ? "History restored" : `${name} has no history to send`, noticeAt: undefined, noticeDone: true });
       return { ...state, restoring: { ...restoring, [e.chatId]: { got: e.got, total: e.total } } };
     }
+    // Kept outside this state (progress.ts), so a tick redraws only its bubble.
     case "attachment:progress":
-      return { ...state, progress: { ...state.progress, [e.messageId]: e } };
+      return state;
     case "error":
       return { ...state, notice: e.message, noticeAt: undefined };
   }
@@ -610,9 +646,6 @@ function offlineSubtitle(d: KnownDevice): string {
 /** The id of a sent pick's photo or video shown before the host has it. */
 const HOLDING = "holding:";
 
-/** A grid tile's thumbnail, on its longer side: sharp at the grid's widest tiles on a Retina screen. */
-const GRID_THUMB_PX = 480;
-
 /**
  * The held messages of picks the host doesn't have all of yet. A pick goes over in parts, and gives way to its
  * messages all at once, when the last part is in, instead of one album shrinking while another grows.
@@ -637,7 +670,10 @@ function LanDropPage() {
   const [state, dispatch] = useReducer(reducer, initialState);
   const [chatId, setChatId] = useState<string>();
   /** Unsent text per chat, like WhatsApp drafts; kept across restarts. */
-  const [drafts, setDrafts] = useState<Record<string, string>>(loadTextDrafts);
+  const drafts = useDrafts();
+  /** Who's typing where; each letter of a live draft doesn't redraw this, only the draft in its chat. */
+  const typing = useTyping();
+  const setDrafts = draftStore.update;
   /** Picked files per chat, not sent yet: each chat keeps its own, across restarts as far as they fit. */
   const [trays, setTrays] = useState<Record<string, File[]>>({});
   /** Changes one chat's picked files. */
@@ -1001,6 +1037,7 @@ function LanDropPage() {
         upload.xhr?.abort();
       }
       dispatch({ type: "disconnected" });
+      typingStore.clear();
       // Closing a dead connection can take long to finish; nothing waits for it.
       socket.onclose = null;
       socket.close();
@@ -1109,6 +1146,17 @@ function LanDropPage() {
           return void serveLiveRange(event, liveFilesRef.current, liveAnnouncementsRef.current, tokenRef.current);
         }
         if (event.type === "message:deleted") liveFilesRef.current.delete(event.messageId);
+        // A file's progress goes to its bubble alone, and is let go once the file is no longer on its way.
+        if (event.type === "attachment:progress") return setProgress(event.messageId, event);
+        // Who's typing goes to its own store too; sending is the end of typing it.
+        if (event.type === "typing") {
+          return typingStore.set(event.chatId, event.deviceId, event.typing ? { draft: event.draft, attachments: event.attachments, until: Date.now() + TYPING_SHOWS_MS } : undefined);
+        }
+        if (event.type === "message:created") typingStore.set(event.message.chatId, event.message.senderId, undefined);
+        if (event.type === "session:welcome") typingStore.clear();
+        if (event.type === "message:deleted") setProgress(event.messageId, undefined);
+        if (event.type === "message:updated" && event.message.attachment?.status !== "uploading") setProgress(event.message.id, undefined);
+        if (event.type === "messages:updated") for (const m of event.messages) if (m.attachment?.status !== "uploading") setProgress(m.id, undefined);
         // The message being replied to was deleted (for you, or by everyone): there's nothing left to quote.
         if (event.type === "message:deleted" || event.type === "message:hidden") setReplyTo((r) => (r?.id === event.messageId ? undefined : r));
         dispatch({ type: "event", event, using: event.type === "message:updated" && usedRef.current.has(event.message.id) });
@@ -1214,6 +1262,20 @@ function LanDropPage() {
   // further than the host already knows are sent; the host's chat:read reply updates `reads`. Reads moments apart go
   // as one, the furthest: a big pick arriving in an open chat once sent one for every file.
   const reporting = useRef(new Map<string, number>());
+  // Each chat's unread count, asked of the host once a connection has its history and this page knows what it read:
+  // the host counts the whole chat, where this page only has its newest messages.
+  const askingUnread = useRef(false);
+  const unreadMissing = state.unread === undefined;
+  useEffect(() => {
+    if (!state.token || !state.readAt || !unreadMissing || askingUnread.current) return;
+    askingUnread.current = true;
+    const { "*": fallback, ...reads } = state.readAt;
+    api<ChatUnread>(routes.chatUnread, "POST", { reads, fallback })
+      .then((r) => dispatch({ type: "unread", unread: r.unread }))
+      .catch(() => {})
+      .finally(() => (askingUnread.current = false));
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once per connection
+  }, [state.token, !!state.readAt, unreadMissing]);
   const readAtNow = useRef(state.readAt);
   const reportSoon = useRef(new Map<string, ReturnType<typeof setTimeout>>());
   useEffect(() => {
@@ -1349,13 +1411,6 @@ function LanDropPage() {
     }).catch(() => {});
   }, [panel, newAlerts, newestAlert, state.token]);
 
-  useTypingSender(socketRef, chatId, chatId ? (drafts[chatId] ?? "") : "", (chatId && trays[chatId]) || NO_FILES);
-  const typingSoon = Object.keys(state.typing).length > 0;
-  useEffect(() => {
-    if (!typingSoon) return;
-    const timer = setInterval(() => dispatch({ type: "typingExpired", now: Date.now() }), 1000);
-    return () => clearInterval(timer);
-  }, [typingSoon]);
 
   function sendMessage(message: ClientMessage) {
     const socket = socketRef.current;
@@ -1414,15 +1469,7 @@ function LanDropPage() {
 
   // Drafts outlast closing AirVite: the words a moment after typing stops (and as the page goes), never the words of a
   // message being edited; the picked files and their Copy or Stream as they change, once the kept ones are back.
-  useEffect(() => {
-    const keep = () => saveTextDrafts(drafts, editing?.chatId);
-    const timer = setTimeout(keep, 400);
-    window.addEventListener("pagehide", keep);
-    return () => {
-      clearTimeout(timer);
-      window.removeEventListener("pagehide", keep);
-    };
-  }, [drafts, editing]);
+  useEffect(() => draftStore.editing(editing?.chatId), [editing?.chatId]);
   /** What's kept of each chat's picked files, as last written; undefined until they're read back. */
   const keptTrays = useRef<Record<string, KeptPick[]>>(undefined);
   useEffect(() => {
@@ -1531,7 +1578,7 @@ function LanDropPage() {
     if (state.connection !== "online") {
       return dispatch({ type: "notice", notice: "Not connected to the AirVite host yet. Reconnecting…" });
     }
-    let body = (only ? only.text : (drafts[chatId] ?? "")).trim();
+    let body = (only ? only.text : (draftStore.all()[chatId] ?? "")).trim();
     if (!only && editing?.chatId === chatId) {
       const was = editing;
       if (!body) return;
@@ -1634,7 +1681,8 @@ function LanDropPage() {
       // album's size, and a preview only for its first few, the bubble's covers. The other side draws it whole at once
       // and asks for any other tile's picture as it's shown.
       const album = isPairedChat(chatId) && !!albumId;
-      if (album) toUpload.sort((a, b) => Number(!/^(image|video)\//.test(a.type)) - Number(!/^(image|video)\//.test(b.type)));
+      // Every album in that order, so each file's place (albumIndex) is where it's drawn wherever it's seen.
+      if (albumId) toUpload.sort((a, b) => Number(!/^(image|video)\//.test(a.type)) - Number(!/^(image|video)\//.test(b.type)));
       const previews = toUpload.map((file, i) => {
         const keptHere = streams(file, chatId) && isPairedChat(chatId);
         // Past the first few hundred, none: making them all held a big pick back for minutes before any of it went.
@@ -1642,8 +1690,9 @@ function LanDropPage() {
         if (i >= (album ? ALBUM_COVERS : PREVIEWED_OF_A_PICK)) return Promise.resolve([undefined, {}] as const);
         return previewQueue(async () => {
           const { thumb, ...shape } = await smallPreview(file);
-          // The shape comes from the preview's own decoding; measured apart only when that couldn't.
-          return [thumb, !keptHere ? {} : shape.ratio ? shape : await mediaShape(file)] as const;
+          // The shape comes from the preview's own decoding, so every photo's bubble asks for a thumbnail that fits it;
+          // measured apart only when that couldn't and it's streamed from here.
+          return [thumb, shape.ratio || !keptHere ? shape : await mediaShape(file)] as const;
         });
       });
       // Over the cap, a file isn't uploaded: it stays on this device and is streamed to whoever opens it. Streamed to a
@@ -1656,20 +1705,27 @@ function LanDropPage() {
         const [thumb, shape] = await previews[i]!;
         return { name: file.name, size: file.size, mimeType: file.type || "application/octet-stream", live, ...(thumb && { thumb }), ...shape, ...(path && { path }) };
       };
-      try {
-        if (isPairedChat(chatId)) {
-          // A paired chat takes the whole pick at once, once every preview is ready: the others see one whole album
-          // arrive, not one file at a time. Here it shows straight away, from the files.
-          const at0 = Date.now();
-          const shown = toUpload.map((file, i): Message => {
+      // Shown here straight away, from the files, the whole pick at once: an album is drawn whole the moment Send is
+      // pressed, its "+N" never climbing as its files are announced. A paired chat holds every pick so; elsewhere, an album.
+      const holdIt = isPairedChat(chatId) || !!albumId;
+      const at0 = Date.now();
+      const shown = !holdIt
+        ? []
+        : toUpload.map((file, i): Message => {
             const id = `${HOLDING}${at0}-${i}`;
             if (/^(image|video)\//.test(file.type)) shownFrom.set(file, URL.createObjectURL(file));
             return { id, chatId, senderId: selfId ?? "", senderName: state.self?.name ?? "", createdAt: at0 + i, attachment: { name: file.name, size: file.size, mimeType: file.type || "application/octet-stream", status: "uploading", ...(streams(file, chatId) && { streamed: true }) }, ...(albumId && { albumId }) };
           });
-          const ids = new Set(shown.map((m) => m.id));
-          setLocalPreviews((all) => ({ ...all, ...Object.fromEntries(shown.flatMap((m, i) => (shownFrom.has(toUpload[i]!) ? [[m.id, shownFrom.get(toUpload[i]!)!]] : []))) }));
-          // Those held before whose messages have come are let go.
-          setHolding((all) => [...all.filter((h) => !h.sent || !onHost.has(h.sent)), ...shown.map((message) => ({ message }))]);
+      const ids = new Set(shown.map((m) => m.id));
+      if (holdIt) {
+        setLocalPreviews((all) => ({ ...all, ...Object.fromEntries(shown.flatMap((m, i) => (shownFrom.has(toUpload[i]!) ? [[m.id, shownFrom.get(toUpload[i]!)!]] : []))) }));
+        // Those held before whose messages have come are let go.
+        setHolding((all) => [...all.filter((h) => !h.sent || !onHost.has(h.sent)), ...shown.map((message) => ({ message }))]);
+      }
+      try {
+        if (isPairedChat(chatId)) {
+          // A paired chat takes the whole pick at once, once every preview is ready: the others see one whole album
+          // arrive, not one file at a time.
           try {
             const attachments = await Promise.all(toUpload.map(attachmentOf));
             for (let at = 0; at < attachments.length; at += MAX_PICK) {
@@ -1689,15 +1745,23 @@ function LanDropPage() {
           }
           return;
         }
-        for (const [i, file] of toUpload.entries()) {
-          const attachment = await attachmentOf(file, i);
-          const { live } = attachment;
-          const announcement = api<Message>(routes.messages, "POST", { chatId, replyToId, attachment, albumId });
-          if (live) liveAnnouncementsRef.current.add(announcement);
-          const message = await announcement.finally(() => liveAnnouncementsRef.current.delete(announcement));
-          announced++;
-          replyToId = undefined;
-          sent(message, file, live, false);
+        try {
+          for (const [i, file] of toUpload.entries()) {
+            const attachment = await attachmentOf(file, i);
+            const { live } = attachment;
+            // Each with the album's size and its place, so others' and this one's own album draw whole from its first file.
+            const announcement = api<Message>(routes.messages, "POST", { chatId, replyToId, attachment, albumId, ...(albumId && { albumCount: toUpload.length, albumIndex: i }) });
+            if (live) liveAnnouncementsRef.current.add(announcement);
+            const message = await announcement.finally(() => liveAnnouncementsRef.current.delete(announcement));
+            announced++;
+            replyToId = undefined;
+            if (holdIt) setHolding((all) => all.map((h) => (h.message.id === shown[i]!.id ? { ...h, sent: message.id } : h)));
+            sent(message, file, live, false);
+          }
+        } catch (err) {
+          // Not sent: what was shown of it goes, and its files go back to the tray.
+          setHolding((all) => all.filter((h) => !ids.has(h.message.id) || h.sent));
+          throw err;
         }
       } finally {
         previewQueue.clearQueue();
@@ -1887,6 +1951,8 @@ function LanDropPage() {
     download: `${serverBase()}${routes.attachment(messageId)}?token=${state.token}`,
     preview: `${serverBase()}${routes.attachmentPreview(messageId)}?token=${state.token}`,
     thumb: `${serverBase()}${routes.attachmentPreview(messageId)}?size=${GRID_THUMB_PX}&token=${state.token}`,
+    /** Its thumbnail at another size (a photo's in its bubble). */
+    sized: (px: number) => `${serverBase()}${routes.attachmentPreview(messageId)}?size=${px}&token=${state.token}`,
   });
   // A file AirVite can show opens in its viewer; any other file asks first, as on the phone, so nothing downloads by itself.
   const openFile = (m: Message) =>
@@ -1923,7 +1989,7 @@ function LanDropPage() {
   /** Who's typing in these chats (one person's several browsers count once), with names. */
   const typistsIn = (chatIds: string[]) =>
     chatIds.flatMap((c) =>
-      Object.entries(state.typing[c] ?? {})
+      Object.entries(typing[c] ?? {})
         .filter(([id]) => id !== selfId)
         .map(([id, t]) => ({ id, name: nameOf(id, "Someone"), ...t })),
     );
@@ -1959,7 +2025,9 @@ function LanDropPage() {
         subtitle: device.unpaired ? "Unpaired" : device.here ? "online" : offlineSubtitle(device),
         paired: {
           unpaired: !!device.unpaired,
-          restoring: state.restoring[chatId],
+          // As it goes (history:progress), else as the host last listed it: asked, and still waiting for an answer.
+          restoring: state.restoring[chatId] ?? device.historyAsked,
+          onStopHistory: () => void stopHistory(device),
           events: device.pairEvents ?? NO_PAIR_EVENTS,
           here: !!device.here,
           onUnpair: () => setUnpairing(device),
@@ -2025,15 +2093,99 @@ function LanDropPage() {
   const heldAlbums = new Set(holds.flatMap((h) => (h.message.albumId ? [h.message.albumId] : [])));
   // A pick the host has whole is let go at once: kept, it would come back after the chat is deleted.
   if (holds.length < holding.length) setHolding(holds);
+  // Offline only once its sender is away: while it's being reached again its files stay as they were, so a dropped beat
+  // never flickers them, as on the phones.
+  const shownNow = (m: Message) =>
+    loungeShown(streamShown(m, (id) => !!state.devices[id]?.here || state.devices[id]?.state === "reaching"), (holder) => state.lounge.some((p) => p.id === holder));
   const chatMessages = activeChat
     ? (held.length ? [...state.messages.filter((m) => !hidden.has(m.id) && !(m.albumId && heldAlbums.has(m.albumId))), ...held] : state.messages)
         .filter((m) => activeChat.chatIds.includes(m.chatId))
-        // Offline only once its sender is away: while it's being reached again its files stay as they were, so a dropped beat
-        // never flickers them, as on the phones.
-        .map((m) => loungeShown(streamShown(m, (id) => !!state.devices[id]?.here || state.devices[id]?.state === "reaching"), (holder) => state.lounge.some((p) => p.id === holder)))
+        .map(shownNow)
     : [];
   // With Hide expired files on, the Lounge leaves out others' files that ended before they were fetched here.
   const shownMessages = hideEnded && activeChat?.id === GROUP_CHAT_ID ? chatMessages.filter((m) => !endedHere(m)) : chatMessages;
+  // For the performance monitor, which reads it once a second.
+  useEffect(() => {
+    perfNotes.rows = activeChat ? shownMessages.length : undefined;
+  });
+
+  // ---------- Pages of the open chat ----------
+
+  // Read from the host as it's scrolled, as the Android app reads its chats (chat-pages.ts): one read at a time per
+  // chat and way, whatever the scrolling asks.
+  const paging = useRef(new Set<string>());
+  function readPage(chatId: string, how: "older" | "newer" | "replace", at: { before?: string; after?: string; around?: string }, limit = CHAT_PAGE): Promise<boolean> {
+    const key = `${chatId} ${how}`;
+    if (paging.current.has(key)) return Promise.resolve(false);
+    paging.current.add(key);
+    const query = new URLSearchParams({ ...(at as Record<string, string>), limit: String(limit) });
+    const asked = performance.now();
+    return api<ChatPage>(`${routes.chatPage(chatId)}?${query}`, "GET")
+      .then((page) => (notePage(performance.now() - asked), dispatch({ type: "page", chatId, page, how }), true))
+      .catch(() => false)
+      .finally(() => paging.current.delete(key));
+  }
+  const pagesRef = useRef(state.pages);
+  pagesRef.current = state.pages;
+  const openIds = activeChat?.chatIds;
+  const chatPages = {
+    older: !!openIds?.some((id) => state.pages[id]?.older),
+    newer: !!openIds?.some((id) => state.pages[id]?.newer),
+    onOlder: () => {
+      for (const id of openIds ?? []) {
+        const first = state.pages[id]?.older && state.messages.find((m) => m.chatId === id);
+        if (first) void readPage(id, "older", { before: first.id });
+      }
+    },
+    onNewer: () => {
+      for (const id of openIds ?? []) {
+        const last = state.pages[id]?.newer && state.messages.findLast((m) => m.chatId === id);
+        if (last) void readPage(id, "newer", { after: last.id });
+      }
+    },
+    /** A message not loaded (a reply's original, a search result): its chat read around it, it in the middle. */
+    onAround: async (messageId: string) => {
+      for (const id of openIds ?? []) if (await readPage(id, "replace", { around: messageId }, CHAT_FIRST)) return true;
+      return false;
+    },
+    /** Back to the newest, when scrolled so far back that it was let go. */
+    onNewest: () => {
+      for (const id of openIds ?? []) if (state.pages[id]?.newer) void readPage(id, "replace", {}, CHAT_FIRST);
+    },
+  };
+  // A chat left goes back to its newest page, so what was scrolled through isn't kept: read again when it's opened.
+  const openKey = openIds?.join(" ");
+  useEffect(() => {
+    if (!openKey) return;
+    return () => {
+      for (const id of openKey.split(" ")) {
+        if (pagesRef.current[id]?.newer) void readPage(id, "replace", {}, CHAT_FIRST);
+        else dispatch({ type: "trim", chatId: id });
+      }
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- only when another chat opens
+  }, [openKey]);
+  // ---------- A chat's info ----------
+
+  // Its lists and counts come from the whole chat on the host, a page at a time, the counts kept there; what's loaded
+  // shows as it is now, and what's said while it's open joins it.
+  const infoIds = (showingFiles || showingLoungeInfo) && openIds ? openIds : undefined;
+  const shared = useShared(infoIds, chatMessages, (chatId, tab, before, limit) =>
+    api<SharedPage>(`${routes.chatShared(chatId)}?${new URLSearchParams({ tab, ...(before && { before }), ...(limit && { limit: String(limit) }) })}`, "GET"),
+  );
+  // A photo or video opened from the info: the viewer goes through the info's, which may be far back from what's loaded.
+  const [viewingFrom, setViewingFrom] = useState<Message[]>();
+  const openInfoMedia = (m: Message) => {
+    setViewingFrom(shared?.tabs.media && [...shared.tabs.media].reverse());
+    setViewing(m.id);
+  };
+
+  // Your own message sent while far back in the chat: back to the newest, where it is.
+  const sentFarBack = openIds?.find((id) => state.latest[id]?.senderId === selfId);
+  useEffect(() => {
+    if (sentFarBack) void readPage(sentFarBack, "replace", {}, CHAT_FIRST);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- only when one is sent
+  }, [sentFarBack && state.latest[sentFarBack]?.id]);
 
   // ---------- Who's in the Wi-Fi Lounge ----------
 
@@ -2289,13 +2441,21 @@ function LanDropPage() {
 
   // ---------- Chat list ----------
 
-  const lastByChat = new Map<string, Message>();
-  const unreadByChat = new Map<string, number>();
-  for (const m of state.messages) {
-    lastByChat.set(m.chatId, m);
-    const read = state.readAt?.[m.chatId] ?? state.readAt?.["*"] ?? Infinity;
-    if (m.senderId !== selfId && m.createdAt > read) unreadByChat.set(m.chatId, (unreadByChat.get(m.chatId) ?? 0) + 1);
-  }
+  // Each chat's last message and unread count, worked out once per change of the messages, not on every redraw. Unread
+  // is the host's count (it sees the whole chat, not only what's loaded) once it has answered.
+  const { lastByChat, unreadByChat } = useMemo(() => {
+    const lastByChat = new Map<string, Message>();
+    const unreadByChat = new Map<string, number>();
+    for (const m of state.messages) {
+      lastByChat.set(m.chatId, m);
+      if (state.unread) continue;
+      const read = state.readAt?.[m.chatId] ?? state.readAt?.["*"] ?? Infinity;
+      if (m.senderId !== selfId && m.createdAt > read) unreadByChat.set(m.chatId, (unreadByChat.get(m.chatId) ?? 0) + 1);
+    }
+    for (const [chatId, m] of Object.entries(state.latest)) lastByChat.set(chatId, m);
+    for (const [chatId, n] of Object.entries(state.unread ?? {})) unreadByChat.set(chatId, n);
+    return { lastByChat, unreadByChat };
+  }, [state.messages, state.latest, state.unread, state.readAt, selfId]);
   const summarize = (id: string, title: string, kind: ChatKind, online: boolean, chatIds = [id]): ChatSummary => {
     const last = chatIds
       .map((c) => lastByChat.get(c))
@@ -2361,7 +2521,8 @@ function LanDropPage() {
    * Paired devices go in groups of paired devices only (this computer's own window has them), browsers in hosted ones.
    */
   const pairedGroup = !!openGroup && isPhoneGroupChat(openGroup.id);
-  const groupContacts: Contact[] = [
+  // Built only while their sheet or panel shows: names sorted and "last seen" said for every device cost milliseconds.
+  const groupContacts: Contact[] = !groupPicker ? [] : [
     ...(groupPicker === "add" && pairedGroup ? [] : people)
       // A phone with the app, paired here, is listed as the app, not again as the browser it first joined with.
       .filter((p) => !p.deviceIds.every((id) => pairedDevices.some((d) => !d.unpaired && d.browsers?.includes(id))))
@@ -2373,7 +2534,7 @@ function LanDropPage() {
   ].sort((a, b) => Number(b.online) - Number(a.online) || a.name.localeCompare(b.name));
   // A phone that has the app, paired here, is listed once, as the app: not again as the browser it first joined with.
   const appBrowsers = new Set(pairedDevices.flatMap((d) => (d.unpaired ? [] : (d.browsers ?? []))));
-  const pickableDevices: PickableDevice[] = people
+  const pickableDevices: PickableDevice[] = panel !== "devices" ? [] : people
     .filter((p) => !p.deviceIds.every((id) => appBrowsers.has(id)))
     .map((p) => ({ chatId: p.id, name: p.name, online: p.online, status: (p.online ? "online" : formatLastSeen(p.lastSeen)) + (p.relayedBy ? ` · ${APP_MARK}` : ""), deviceIds: p.deviceIds }))
     .sort((a, b) => a.name.localeCompare(b.name));
@@ -2500,26 +2661,40 @@ function LanDropPage() {
       ...(picked.length > 0 ? [{ label: "Delete", icon: <TrashIcon />, danger: true, onSelect: () => setConfirmingRemove(true) }] : []),
     ],
   };
-  /**
-   * Chips that pick every message of a kind among `ms`: kinds combine, and with none on, All picks everything.
-   * One is always on while picking.
-   */
-  function filterChips(ms: Message[], chosen: Set<string>): FilterChip[] {
-    const chatId = activeChat?.id;
-    if (!chatId) return [];
-    const filters = selectFilters(ms);
-    const on = activeFilters(filters, chosen);
-    return filters.map((f) => ({
-      label: f.label,
-      count: f.ids.length,
-      active: on.has(f.key),
-      onPick: () => setSelection({ chatId, ids: pickWith(filters, chosen, f.key) }),
-    }));
-  }
-
   /** The open album's items still in the chat; it closes when they're all removed. */
   const albumIds = new Set(openAlbum?.albumId ? [] : openAlbum?.ids);
-  const albumMessages = openAlbum ? chatMessages.filter((m) => (openAlbum.albumId ? m.albumId === openAlbum.albumId : albumIds.has(m.id))) : [];
+  const loadedAlbum = openAlbum ? chatMessages.filter((m) => (openAlbum.albumId ? m.albumId === openAlbum.albumId : albumIds.has(m.id))) : [];
+  // Bigger than what the chat has loaded (its sender said how big, or, from an older one, the chat has more pages): read
+  // whole on its own, as the phones read a big album by its id, a page at a time; what's loaded here stays the newest word.
+  const albumChat = openAlbum?.albumId ? loadedAlbum[0]?.chatId : undefined;
+  const albumSize = loadedAlbum.reduce((n, m) => Math.max(n, m.albumCount ?? 0), 0);
+  const albumPartial = !!albumChat && (albumSize ? loadedAlbum.length < albumSize : !!(state.pages[albumChat]?.older || state.pages[albumChat]?.newer));
+  const [wholeAlbum, setWholeAlbum] = useState<{ albumId: string; messages: Message[] }>();
+  const wholeOf = albumPartial ? openAlbum?.albumId : undefined;
+  useEffect(() => {
+    if (!wholeOf || !albumChat) return;
+    let gone = false;
+    void (async () => {
+      const read: Message[] = [];
+      for (let after: string | undefined; !gone; ) {
+        const query = new URLSearchParams({ album: wholeOf, limit: String(CHAT_HELD), ...(after && { after }) });
+        const page = await api<ChatPage>(`${routes.chatPage(albumChat)}?${query}`, "GET").catch(() => undefined);
+        if (!page || gone) return;
+        read.push(...page.messages);
+        setWholeAlbum({ albumId: wholeOf, messages: [...read] });
+        if (!page.newer || !page.messages.length) return;
+        after = page.messages.at(-1)!.id;
+      }
+    })();
+    return () => {
+      gone = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- read once each time a partial album opens
+  }, [wholeOf, albumChat]);
+  const albumRead = wholeAlbum && wholeAlbum.albumId === openAlbum?.albumId ? wholeAlbum.messages : undefined;
+  const albumMessages = albumRead?.length
+    ? ((local) => [...albumRead.filter((m) => !local.has(m.id)).map(shownNow), ...loadedAlbum].sort((a, b) => a.createdAt - b.createdAt))(new Set(loadedAlbum.map((m) => m.id)))
+    : loadedAlbum;
   const inAlbum = new Set(albumMessages.map((m) => m.id));
   /** Picking inside the open album: the chat's own selection, kept to the album (it may be empty while picking starts). */
   const albumPicked = openAlbum && selection && selection.chatId === activeChat?.id ? new Set(selection.ids.filter((id) => inAlbum.has(id))) : undefined;
@@ -2841,6 +3016,14 @@ function LanDropPage() {
       dispatch({ type: "notice", notice: (err as Error).message });
     }
   }
+  async function stopHistory(device: KnownDevice) {
+    try {
+      await api(routes.historyStop(device.id), "POST");
+      dispatch({ type: "notice", notice: `Stopped waiting for ${device.name}`, done: true });
+    } catch (err) {
+      dispatch({ type: "notice", notice: (err as Error).message });
+    }
+  }
   async function answerHistory(ask: { requestId: string; deviceId: string }, allowed: boolean) {
     dispatch({ type: "historyAnswered", requestId: ask.requestId });
     try {
@@ -2851,10 +3034,14 @@ function LanDropPage() {
   }
   /** The host's own settings (how Pair confirms, Lounge auto-clean, storage limit), read when Settings opens on this laptop's own window. */
   const [pairedSettings, setPairedSettings] = useState<PairedSettings>();
+  // Also when a chat's info first opens: it asks once whether to keep thumbnails (ThumbsAskSheet); closed without a
+  // choice, not again until AirVite opens next.
+  const infoOpen = !!infoIds;
+  const [thumbsAskLater, setThumbsAskLater] = useState(false);
   useEffect(() => {
-    if (panel !== "settings" || !state.isHost || !state.token) return;
+    if ((panel !== "settings" && !infoOpen) || !state.isHost || !state.token) return;
     api<PairedSettings>(routes.pairedSettings, "GET").then(setPairedSettings, () => {});
-  }, [panel, state.isHost, state.token]);
+  }, [panel, infoOpen, state.isHost, state.token]);
   async function changePairedSettings(change: Partial<PairedSettings>) {
     try {
       setPairedSettings(await api<PairedSettings>(routes.pairedSettings, "PUT", change));
@@ -2874,6 +3061,8 @@ function LanDropPage() {
       >
         <UpdateBar />
         <DevBubble />
+        <PerfMonitor />
+        <TypingSender socketRef={socketRef} chatId={chatId} files={(chatId && trays[chatId]) || NO_FILES} />
         <ConnectionBar connection={state.connection} onRetry={() => reconnectRef.current()} />
         <NetPill />
         <VpnBar on={state.vpn && !vpnSeen} onDismiss={() => setVpnSeen(true)} />
@@ -3074,7 +3263,7 @@ function LanDropPage() {
           ) : activeChat ? (
             <ChatView
               chat={shownWifi ? { ...activeChat, typing: undefined, typingStatus: undefined } : activeChat}
-              liveDrafts={shownWifi ? [] : activeTypists.filter((t) => t.draft || t.attachments)}
+              typingIn={shownWifi ? undefined : activeChat.chatIds}
               messages={shownWifi ? (shownWifi.messages ?? []) : shownAll?.messages ? withElsewhere(shownMessages, shownAll.messages) : shownMessages}
               wifi={
                 // With one Wi-Fi, All and it are the same, so there's nothing to pick, as on the phones.
@@ -3089,12 +3278,11 @@ function LanDropPage() {
                   : undefined
               }
               selfId={selfId}
+              pages={shownWifi || shownAll ? undefined : chatPages}
               nameOf={nameOf}
               clipboard={{ clips: state.clips, pictureUrl: (id) => `${serverBase()}${routes.clipPicture(id)}?token=${state.token}` }}
-              progress={state.progress}
               urls={urls}
               composer={{
-                text: drafts[activeChat.id] ?? "",
                 files: trays[activeChat.id] ?? NO_FILES,
                 replyTo,
                 editing: editing?.chatId === activeChat.id ? editing : undefined,
@@ -3102,7 +3290,7 @@ function LanDropPage() {
                   setEditing(undefined);
                   setDrafts((d) => ({ ...d, [activeChat.id]: "" }));
                 },
-                setText: (text) => setDrafts((d) => ({ ...d, [activeChat.id]: text })),
+                setText: (text) => draftStore.set(activeChat.id, text, true),
                 removeFile: (index) => setTray(activeChat.id, (current) => current.filter((_, i) => i !== index)),
                 streams: (file) => streams(file, activeChat.id),
                 mustStream,
@@ -3190,8 +3378,8 @@ function LanDropPage() {
               selection={
                 picked.length && !openAlbum && !shownWifi
                   ? {
+                      // No kind chips while picking in a chat, as on the phones.
                       ...pickedActions,
-                      filters: filterChips(chatMessages, new Set(picked.map((m) => m.id))),
                       ids: new Set(picked.map((m) => m.id)),
                       onToggle: (m: Message) => !readOnly(m) && toggleSelected(m),
                       onToggleMany: (ms: Message[]) => toggleManySelected(ms.filter((m) => !readOnly(m))),
@@ -3211,8 +3399,6 @@ function LanDropPage() {
                 Send and receive messages and files of any size with every device on this Wi-Fi. Pick a chat to start.
               </p>
               <WelcomeStats
-                messages={state.messages}
-                selfId={selfId}
                 online={people.filter((p) => p.online).map((p) => ({ id: p.id, name: p.name }))}
                 vpn={state.vpn}
               />
@@ -3251,7 +3437,6 @@ function LanDropPage() {
               message: m,
               src: localPreviews[m.id] ?? urls(m.id).preview,
               kind: tileKind(m)!,
-              progress: state.progress[m.id],
               local: !!localPreviews[m.id],
               // Not while it's still only held here: the host doesn't have it yet.
               ...(!m.id.startsWith(HOLDING) && { thumb: urls(m.id).thumb }),
@@ -3260,15 +3445,8 @@ function LanDropPage() {
             }))}
             startId={openAlbum.startId}
             picked={albumPicked}
-            bar={
-              albumPicked && (
-                <SelectionBar
-                  {...pickedActions}
-                  count={albumPicked.size}
-                  filters={filterChips(albumMessages, albumPicked)}
-                  onCancel={() => setSelection(undefined)}
-                />
-              )
+            bar={(selectAll) =>
+              albumPicked && <SelectionBar {...pickedActions} count={albumPicked.size} selectAll={selectAll} onCancel={() => setSelection(undefined)} />
             }
             onPick={(ids) => activeChat && setSelection({ chatId: activeChat.id, ids })}
             onToggle={(m) =>
@@ -3324,19 +3502,19 @@ function LanDropPage() {
         )}
         {viewing && (
           <MediaViewer
-            items={(viewingWithin ? chatMessages.filter((m) => viewingWithin.includes(m.id)) : chatMessages).flatMap((m): MediaItem[] => {
+            items={(viewingFrom ?? (viewingWithin ? chatMessages.filter((m) => viewingWithin.includes(m.id)) : chatMessages)).flatMap((m): MediaItem[] => {
               // Your own photo or video opens from this device while it uploads.
               const local = localPreviews[m.id];
               // Someone's Lounge photo or video still on their device: shown and played from there, saved by fetching it here.
               const fromSender = readFromSender(m);
               const kind = m.attachment && (isAvailable(m.attachment) || local || fromSender) ? previewKind(m.attachment) : undefined;
               if (kind !== "image" && kind !== "video") return [];
-              const { preview, download } = local ? { preview: local, download: local } : urls(m.id);
+              const { preview, download, thumb } = local ? { preview: local, download: local, thumb: undefined } : urls(m.id);
               const sender = m.senderId === selfId ? "You" : nameOf(m.senderId, m.senderName);
               const live = m.attachment!.status === "live" ? { own: m.senderId === selfId, senderName: nameOf(m.senderId, m.senderName) } : undefined;
               const save = fromSender && !m.attachment!.wanted ? () => saveMessages([m]) : undefined;
               const stopped = m.senderId === selfId && m.attachment!.streamed ? !!m.attachment!.stopped : undefined;
-              return [{ id: m.id, name: m.attachment!.name, kind, src: preview, download: fromSender ? undefined : download, save, title: sender, when: `${formatDay(m.createdAt)}, ${formatTime(m.createdAt)}${live ? " · streamed" : stopped ? " · stopped" : ""}`, size: m.attachment!.size, live, stopped }];
+              return [{ id: m.id, name: m.attachment!.name, kind, src: preview, ...(thumb && !m.id.startsWith(HOLDING) && { thumb }), download: fromSender ? undefined : download, save, title: sender, when: `${formatDay(m.createdAt)}, ${formatTime(m.createdAt)}${live ? " · streamed" : stopped ? " · stopped" : ""}`, size: m.attachment!.size, live, stopped }];
             })}
             startId={viewing}
             onCopied={(id) => reportCopy(chatMessages.find((m) => m.id === id))}
@@ -3346,6 +3524,7 @@ function LanDropPage() {
             }}
             onClose={() => {
               setViewing(undefined);
+              setViewingFrom(undefined);
               setViewingWithin(undefined);
             }}
           />
@@ -3355,11 +3534,12 @@ function LanDropPage() {
           <ChatFiles
             chat={activeChat}
             menu={infoMenu(activeChat)}
-            messages={chatMessages}
+            shared={shared}
+            local={state.isHost}
             selfId={selfId}
             nameOf={nameOf}
             urls={urls}
-            onOpenMedia={(m) => setViewing(m.id)}
+            onOpenMedia={openInfoMedia}
             onOpenFile={openFile}
             onOpenFolder={(m) => setOpenFolder(m.id)}
             onShowMessage={(m) => openChat(m.chatId, m.id)}
@@ -3387,7 +3567,7 @@ function LanDropPage() {
           <ChatFiles
             chat={activeChat}
             menu={infoMenu(activeChat)}
-            about={<LoungeAbout members={loungeMembers.length + 1} counts={chatCounts(chatMessages)} onMembers={() => setShowingLoungeMembers(true)} />}
+            about={<LoungeAbout members={loungeMembers.length + 1} counts={chatCounts(shared?.counts)} onMembers={() => setShowingLoungeMembers(true)} />}
             end={
               <LoungeSettings
                 hideEnded={hideEnded}
@@ -3398,11 +3578,12 @@ function LanDropPage() {
                 }}
               />
             }
-            messages={chatMessages}
+            shared={shared}
+            local={state.isHost}
             selfId={selfId}
             nameOf={nameOf}
             urls={urls}
-            onOpenMedia={(m) => setViewing(m.id)}
+            onOpenMedia={openInfoMedia}
             onOpenFile={openFile}
             onOpenFolder={(m) => setOpenFolder(m.id)}
             onShowMessage={(m) => openChat(m.chatId, m.id)}
@@ -3638,7 +3819,7 @@ function LanDropPage() {
             onClose={() => setChoosingWifi(false)}
             onPick={(wifi) => {
               setChoosingWifi(false);
-              const text = (drafts[GROUP_CHAT_ID] ?? "").trim();
+              const text = (draftStore.all()[GROUP_CHAT_ID] ?? "").trim();
               if (!text) return;
               sayInWifi(wifi, text.slice(0, MAX_TEXT_LENGTH), replyTo?.id)
                 .then(() => {
@@ -3737,6 +3918,9 @@ function LanDropPage() {
         )}
         {sharedIn && (
           <SendToScreen count={sharedIn.length} chats={chats.filter((c) => c.kind !== "mine")} onPick={(chat) => void sendSharedIn(chat)} onClose={() => setSharedIn(undefined)} />
+        )}
+        {infoIds && state.isHost && pairedSettings && !pairedSettings.thumbCache && !thumbsAskLater && (
+          <ThumbsAskSheet onChoose={(thumbCache) => void changePairedSettings({ thumbCache })} onClose={() => setThumbsAskLater(true)} />
         )}
         {state.storageAsk && (
           <StorageAskSheet
@@ -3946,4 +4130,10 @@ function safeMessage(body: string): string | undefined {
   } catch {
     return undefined;
   }
+}
+
+/** Tells the chat's other members this device is typing, from the draft as it's typed: alone, so typing redraws only it. */
+function TypingSender({ socketRef, chatId, files }: { socketRef: RefObject<WebSocket | null>; chatId: string | undefined; files: File[] }) {
+  useTypingSender(socketRef, chatId, useDraft(chatId ?? ""), files);
+  return null;
 }

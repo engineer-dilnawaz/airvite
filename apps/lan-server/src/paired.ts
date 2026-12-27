@@ -7,7 +7,7 @@ import { isAbsolute, join } from "node:path";
 import { Readable, Transform, pipeline as linkStreams } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
-import { BATCHED_PEER_EVENTS, DELETE_FOR_EVERYONE_MS, HISTORY_LIMIT, MAX_ATTACHMENT_BYTES, MAX_GROUP_MEMBERS, HISTORY_PAGE, HISTORY_PAGE_BYTES, MAX_GROUP_NAME_LENGTH, MAX_HISTORY_HAVE, MAX_PEER_BATCH, MAX_PEER_BATCH_BYTES, MAX_STREAMS_ASKED, MAX_STREAM_BYTES, MAX_THUMB_LENGTH, TRASH_KEEP_MS, type TrashedMessage, isMedia, isPairChat, isPhoneGroupChat, MINE_CHAT_ID, pairChatId, PeerEventSchema, phoneGroupChatId, SinglePeerEventSchema, type SharedClip, routes, SealedPeerEventSchema, StreamsAnswerSchema, StreamsAskSchema, WhereAnswerSchema, WhereAskSchema, type Attachment, type ChatRead, type Group, HistoryPageSchema, type HistoryMessage, type HistoryPage, type Message, type MessageInfo, type PeerEvent, type ServerEvent } from "@landrop/protocol";
+import { BATCHED_PEER_EVENTS, CHAT_FIRST, type ChatPage, type SharedPage, type SharedTab, DELETE_FOR_EVERYONE_MS, MAX_UNREAD_COUNTED, MAX_ATTACHMENT_BYTES, MAX_GROUP_MEMBERS, HISTORY_PAGE, HISTORY_PAGE_BYTES, MAX_GROUP_NAME_LENGTH, MAX_HISTORY_HAVE, MAX_PEER_BATCH, MAX_PEER_BATCH_BYTES, MAX_STREAMS_ASKED, MAX_STREAM_BYTES, MAX_THUMB_LENGTH, TRASH_KEEP_MS, type TrashedMessage, isMedia, isPairChat, isPhoneGroupChat, MINE_CHAT_ID, pairChatId, PeerEventSchema, phoneGroupChatId, SinglePeerEventSchema, type SharedClip, routes, SealedPeerEventSchema, StreamsAnswerSchema, StreamsAskSchema, WhereAnswerSchema, WhereAskSchema, type Attachment, type ChatRead, type Group, HistoryPageSchema, type HistoryMessage, type HistoryPage, type Message, type MessageInfo, type PeerEvent, type ServerEvent } from "@landrop/protocol";
 import { HttpError } from "./chat.js";
 import type { ContactsStore, PairedDevice } from "./contacts.js";
 import { leaveGroup, mergeGroup, newGroupId, toWire, type PhoneGroup } from "./phone-groups.js";
@@ -457,6 +457,12 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
   };
 
   /** A stored message as one window tab sees it: "self" is that window's device. */
+  /** This laptop's paired chats: each paired device's, each phone group it's still in, and the chat with itself. */
+  const pairedChats = () => [
+    ...contacts.paired().map((d) => pairChatId(d.id)),
+    ...contacts.phoneGroups().flatMap((g) => (g.deleted ? [] : [phoneGroupChatId(g.id)])),
+    MINE_CHAT_ID,
+  ];
   const shown = (m: Message, window: { id: string; name: string } | undefined): Message => {
     if (!window) return m;
     const mine = (id: string | undefined) => (id === "self" ? window.id : id);
@@ -1537,6 +1543,12 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
       return shown(ready, window);
     },
 
+    /** A paired chat's thumbnails, kept with its messages (thumbs.ts). */
+    thumbnail: (messageId: string, px: number) => contacts.thumbnail(messageId, px),
+    keepThumbnail: (messageId: string, px: number, jpeg: Buffer) => contacts.keepThumbnail(messageId, px, jpeg),
+    thumbnailBytes: () => contacts.thumbnailBytes(),
+    trimThumbnails: (bytes: number) => contacts.trimThumbnails(bytes),
+
     /** Whether a message is in a paired chat's Deleted for me, where its file can still be looked at. */
     ownsTrashed(messageId: string): boolean {
       return !!contacts.trashedMessage(messageId);
@@ -1818,6 +1830,15 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
       if (device) typingTo(device, { type: "typing", typing, ...(draft !== undefined && { draft }), ...(attachments && { attachments }) });
     },
 
+    /** This laptop's user stops waiting for the history it asked of a paired device, as the phones' ✕ does: what came stays. */
+    stopHistory(id: string) {
+      const device = contacts.byId(id);
+      if (!device) throw new HttpError(404, "Not a paired device");
+      if (!contacts.historyAsked(id)) return;
+      contacts.setHistoryAsked(id, undefined);
+      ctx.tellWindow(() => ({ type: "history:progress", chatId: pairChatId(id), got: 0, total: 0, stopped: true }));
+    },
+
     /** This laptop's user asks a paired device for its copy of the chat; one request at a time. */
     askHistory(id: string, wantFiles: boolean) {
       const device = contacts.byId(id);
@@ -1921,11 +1942,37 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
 
     /** This laptop's paired chats as one window tab opens them: each one's newest messages, whichever Wi-Fi they were sent on. */
     history(window: { id: string; name: string }): Message[] {
-      const groups = contacts.phoneGroups().filter((g) => !g.deleted);
-      const chats = [...contacts.paired().map((d) => pairChatId(d.id)), ...groups.map((g) => phoneGroupChatId(g.id)), MINE_CHAT_ID];
-      return chats.flatMap((chatId) => contacts.recentMessages(chatId, HISTORY_LIMIT).map((m) => shown(m, window)));
+      return pairedChats().flatMap((chatId) => contacts.page(chatId, {}, CHAT_FIRST)!.messages.map((m) => shown(m, window)));
     },
 
+
+    /** A page of one paired chat as a window tab sees it (see ChatStore.page). */
+    page(window: { id: string; name: string }, chatId: string, at: { before?: string; after?: string; around?: string; album?: string }, limit: number): ChatPage {
+      if (!pairedChats().includes(chatId)) throw new HttpError(404, "Chat not found");
+      const got = contacts.page(chatId, at, limit);
+      if (!got) throw new HttpError(404, "That message isn't in this chat");
+      return { ...got, messages: got.messages.map((m) => shown(m, window)) };
+    },
+
+    /** A paired chat's info as a window tab sees it (see ChatStore.shared). */
+    shared(window: { id: string; name: string }, chatId: string, query: { tab: SharedTab; before?: string; limit: number }): SharedPage {
+      if (!pairedChats().includes(chatId)) throw new HttpError(404, "Chat not found");
+      const got = contacts.shared(chatId, query);
+      if (!got) throw new HttpError(404, "That message isn't in this chat");
+      return { ...got, messages: got.messages.map((m) => shown(m, window)) };
+    },
+
+    /** Each paired chat's unread count for a window tab (see ChatStore.unread). */
+    unread(reads: Record<string, number>, fallback: number | undefined): Record<string, number> {
+      const unread: Record<string, number> = {};
+      for (const chatId of pairedChats()) {
+        const read = reads[chatId] ?? fallback;
+        if (read === undefined) continue;
+        const n = contacts.unreadCount(chatId, read, MAX_UNREAD_COUNTED);
+        if (n) unread[chatId] = n;
+      }
+      return unread;
+    },
 
     /** The groups made on phones that this laptop is in, as one window tab sees them. */
     groups(window: { id: string; name: string }): Group[] {

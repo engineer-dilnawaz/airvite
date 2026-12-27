@@ -186,7 +186,8 @@ fun fold(
             for (id in rest.ids) progressOf(id)?.let { going += it; any = true }
             if (any) (rest.ready + going) / rest.count else null
         } else {
-            val moving = run.map { (attachments[it.id] as? Attach.File)?.takeIf { f -> f.state == FileState.Sending }?.progress }
+            // Only bytes actually moving, as a streamed album's: a copied file waiting its turn doesn't turn the ring.
+            val moving = run.map { progressOf(it.id) }
             if (moving.any { it != null }) run.indices.sumOf { (moving[it] ?: if (run[it].attachment!!.ready) 1f else 0f).toDouble() }.toFloat() / run.size else null
         }
         // Still on their sender's device and not asked for yet: what the album's download fetches.

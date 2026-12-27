@@ -1,5 +1,6 @@
 "use client";
 
+import { ZipIcon } from "./bubble";
 import { EmptyState } from "./empty-state";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -159,16 +160,20 @@ export function FolderBrowser({
               const text = !kind && isTextName(name);
               const row = (
                 <>
-                  <span className="flex size-11 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-field text-[10px] font-bold uppercase text-muted">
-                    {kind === "image" ? (
-                      // eslint-disable-next-line @next/next/no-img-element -- served by the LAN host
-                      <img src={fileUrl(f.path, true)} alt="" loading="lazy" className="size-full object-cover" />
-                    ) : kind === "video" ? (
-                      <VideoStill src={fileUrl(f.path, true)} className="size-full object-cover" />
-                    ) : (
-                      extension(name).slice(0, 4) || "file"
-                    )}
-                  </span>
+                  {!kind && extension(name) === "zip" ? (
+                    <ZipIcon className="size-11" />
+                  ) : (
+                    <span className="flex size-11 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-field text-[10px] font-bold uppercase text-muted">
+                      {kind === "image" ? (
+                        // eslint-disable-next-line @next/next/no-img-element -- served by the LAN host
+                        <img src={fileUrl(f.path, true)} alt="" loading="lazy" className="size-full object-cover" />
+                      ) : kind === "video" ? (
+                        <VideoStill src={fileUrl(f.path, true)} className="size-full object-cover" />
+                      ) : (
+                        extension(name).slice(0, 4) || "file"
+                      )}
+                    </span>
+                  )}
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-[16px]">{name}</span>
                     <span className="block text-[13px] text-muted">{formatBytes(f.size)}</span>

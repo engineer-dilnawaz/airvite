@@ -65,7 +65,13 @@ data class Message(
  * "evicted" the same, done to stay under Settings → Storage → Keep at most.
  */
 /** A chat's messages, and how many are photos, videos and other files. */
-data class ChatCounts(val messages: Int, val photos: Int, val videos: Int, val files: Int)
+data class ChatCounts(val messages: Int, val photos: Int, val videos: Int, val files: Int, val links: Int = 0)
+
+/** A chat info's tabs, each read a page at a time (Store.infoPage). */
+enum class InfoTab { Media, Files, Links }
+
+/** How many links a message's words hold, as its info's Links tab lists them. */
+internal fun linkCount(text: String?): Int = if (text == null) 0 else io.github.engineerdilnawaz.landrop.ui.urlPattern.findAll(text).count()
 
 data class Attachment(
     val name: String,
@@ -116,6 +122,8 @@ data class ChatEvent(val kind: String, val at: Long, val count: Int? = null)
 const val SEARCH_CAP = 1000
 /** How many messages from before search had its index are indexed in one go: a few milliseconds a slice. */
 private const val SEARCH_INDEX_SLICE = 5000L
+/** How many rows of messages from before kept counts are looked at for links in one short transaction (buildKeptCounts). */
+private const val KEPT_COUNTS_SLICE = 20000L
 /** Scripts written without spaces between words: the index can't tell their words apart. */
 private val UNSPACED = setOf(Character.UnicodeScript.HAN, Character.UnicodeScript.HIRAGANA, Character.UnicodeScript.KATAKANA, Character.UnicodeScript.HANGUL, Character.UnicodeScript.THAI)
 private val WORD = Regex("[\\p{L}\\p{N}]+")
@@ -169,7 +177,7 @@ private const val KV_SMALL = 1024
  * chats, the outbox of news still to deliver, and what's been read. The phone's own counterpart of a laptop's
  * contacts.db. Every change bumps `changes`, which the screens watch to read again.
  */
-class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 23), PeerStore {
+class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 24), PeerStore {
     /** Where the chats' files are kept, one per message, named by its id: Documents/LANDrop/Files (see [Backup]). */
     val filesDir = Backup.filesDir(context)
     val cacheDir: java.io.File = context.cacheDir
@@ -265,6 +273,7 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 23
         addEditedIndex(db)
         addLookupIndexes(db)
         addSearchIndex(db)
+        addKeptCounts(db)
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
@@ -302,6 +311,65 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 23
         if (oldVersion < 22) addLookupIndexes(db)
         // The messages from before are indexed in the background (buildSearchIndex); search reads them all until then.
         if (oldVersion < 23) addSearchIndex(db)
+        // Every chat counted once, its links too, then kept by the database as messages come, change and go.
+        if (oldVersion < 24) addKeptCounts(db)
+    }
+
+    /**
+     * Which tab of its chat's info a message is in, as SQL on row `r` (new, old, or none): 1 a photo and 2 a video
+     * (Media), 3 another file (Files), 0 none, by what's stored, as listed() sorts them. The same words make the
+     * indexes the tabs are read through and the kept counts, so the tabs, their counts and the chips always agree.
+     * What it can't know from the row: whether a streamed file's sender is here now, and whether a Lounge file has
+     * passed its end; those count as they were sent.
+     */
+    private fun kindOf(r: String = ""): String {
+        val c = if (r.isEmpty()) "" else "$r."
+        val media = "(lower(${c}att_mime) LIKE 'image/%' OR lower(${c}att_mime) LIKE 'video/%')"
+        val picture = "CASE WHEN lower(${c}att_mime) LIKE 'video/%' THEN 2 ELSE 1 END"
+        val theirs = "${c}sender_id != 'self'"
+        return "(CASE WHEN ${c}deleted != 0 OR ${c}att_name IS NULL OR ${c}att_status IS NULL OR ${c}att_status = 'removed' OR ${c}att_status = 'evicted' THEN 0 " +
+            "WHEN NOT (${c}att_status = 'ready' OR ${c}att_status = 'live' OR (${c}lounge_holder IS NOT NULL AND $media)) THEN 0 " +
+            // Streamed to this phone: a photo or video while it can be shown, its preview kept or its sender sharing it.
+            "WHEN $theirs AND ${c}att_status = 'live' THEN (CASE WHEN $media AND (${c}att_thumb IS NOT NULL OR ${c}lounge_stopped IS NOT 1) THEN $picture ELSE 3 END) " +
+            // A Lounge file not here yet: a photo or video until its sender stops sharing it.
+            "WHEN $theirs AND ${c}lounge_holder IS NOT NULL AND ${c}att_status != 'ready' THEN (CASE WHEN $media AND ${c}lounge_stopped IS NOT 1 THEN $picture ELSE 3 END) " +
+            "WHEN $media THEN $picture ELSE 3 END)"
+    }
+    private val mediaWhere by lazy { "${kindOf()} BETWEEN 1 AND 2" }
+    private val filesWhere by lazy { "${kindOf()} = 3" }
+    private val linksWhere = "link_count > 0 AND deleted = 0"
+
+    /**
+     * Each chat's counts (ChatCounts), kept by the database as its messages come, change and go, so its info reads one
+     * row however long the chat: counting them each time it opened grew with it. Links are counted as messages are
+     * written (link_count), the database having no way to look for them itself. Only the table and its triggers are
+     * made here, at once: what's there from before is filled in, indexed and counted in the background
+     * (buildKeptCounts), a slice at a time, as search's index is; reading the whole history here froze the phone's first
+     * start for seconds. Done again whole when a restored backup comes back an older version.
+     */
+    private fun addKeptCounts(db: SQLiteDatabase) {
+        for (table in listOf("messages", "trash")) {
+            val has = db.rawQuery("PRAGMA table_info($table)", null).use { c -> buildSet { while (c.moveToNext()) add(c.getString(1)) } }
+            if ("link_count" !in has) db.execSQL("ALTER TABLE $table ADD COLUMN link_count INTEGER")
+        }
+        for (t in listOf("chat_counts_added", "chat_counts_removed", "chat_counts_changed")) db.execSQL("DROP TRIGGER IF EXISTS $t")
+        for (i in listOf("messages_media", "messages_other", "messages_links")) db.execSQL("DROP INDEX IF EXISTS $i")
+        db.execSQL("DROP TABLE IF EXISTS chat_counts")
+        db.execSQL("CREATE TABLE chat_counts (chat_id TEXT PRIMARY KEY, messages INTEGER NOT NULL DEFAULT 0, photos INTEGER NOT NULL DEFAULT 0, videos INTEGER NOT NULL DEFAULT 0, files INTEGER NOT NULL DEFAULT 0, links INTEGER NOT NULL DEFAULT 0)")
+        // One message's part, added (+) or taken away (-). Android 10's SQLite has no UPDATE … FROM nor upsert.
+        fun apply(r: String, sign: Char) = "UPDATE chat_counts SET messages = messages $sign ($r.deleted = 0), " +
+            "photos = photos $sign (${kindOf(r)} = 1), videos = videos $sign (${kindOf(r)} = 2), files = files $sign (${kindOf(r)} = 3), " +
+            "links = links $sign (CASE WHEN $r.deleted = 0 THEN COALESCE($r.link_count, 0) ELSE 0 END) WHERE chat_id = $r.chat_id;"
+        val watched = "chat_id, deleted, att_name, att_status, att_mime, att_thumb, lounge_holder, lounge_stopped, sender_id, link_count"
+        db.execSQL("CREATE TRIGGER chat_counts_added AFTER INSERT ON messages BEGIN INSERT OR IGNORE INTO chat_counts (chat_id) VALUES (new.chat_id); ${apply("new", '+')} END")
+        db.execSQL("CREATE TRIGGER chat_counts_removed AFTER DELETE ON messages BEGIN ${apply("old", '-')} END")
+        db.execSQL("CREATE TRIGGER chat_counts_changed AFTER UPDATE OF $watched ON messages BEGIN ${apply("old", '-')} INSERT OR IGNORE INTO chat_counts (chat_id) VALUES (new.chat_id); ${apply("new", '+')} END")
+        // What's left to build: links in rows up to `top` (messages) and `trash_top`, filled up to `upto` / `trash_upto`;
+        // then the tabs' indexes (step 1); then each chat counted afresh, in order, after `chat` (step 2). Gone once built.
+        db.execSQL("DROP TABLE IF EXISTS kept_counts_build")
+        db.execSQL("CREATE TABLE kept_counts_build (step INTEGER NOT NULL, top INTEGER NOT NULL, upto INTEGER NOT NULL, trash_top INTEGER NOT NULL, trash_upto INTEGER NOT NULL, chat TEXT)")
+        db.execSQL("INSERT INTO kept_counts_build SELECT 0, (SELECT COALESCE(MAX(rowid), 0) FROM messages), 0, (SELECT COALESCE(MAX(rowid), 0) FROM trash), 0, NULL")
+        keptCountsBuilt = false
     }
 
     /**
@@ -727,17 +795,34 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 23
     }
 
     /**
-     * What a chat's info lists: its files, and messages that may hold a link, oldest first, each preview as only where
-     * to read it (pageColumns). A chat of tens of thousands, read whole with every preview, ran the phone out of memory.
-     * With `newestMedia`, only that many of the newest photos and videos: a screenful, shown while the rest are read.
+     * The newest `limit` of a chat's messages in one tab of its info, newest first, each preview as only where to read
+     * it (pageColumns): read through that tab's own index, so a screenful costs the same in a chat of any length, and
+     * more are read only as the list is scrolled to them.
      */
-    fun filesAndLinks(chatId: String, newestMedia: Int? = null): List<Message> =
-        rows(
-            "SELECT $pageColumns FROM messages WHERE chat_id = ? AND " +
-                (if (newestMedia != null) "(att_mime LIKE 'image/%' OR att_mime LIKE 'video/%')" else "(att_name IS NOT NULL OR text LIKE '%http%' OR text LIKE '%www.%')") +
-                " ORDER BY created_at DESC, rowid DESC" + if (newestMedia != null) " LIMIT $newestMedia" else "",
-            arrayOf(chatId),
-        ) { message() }.asReversed()
+    fun infoPage(chatId: String, tab: InfoTab, limit: Int): List<Message> {
+        val (index, where) = when (tab) {
+            InfoTab.Media -> "messages_media" to mediaWhere
+            InfoTab.Files -> "messages_other" to filesWhere
+            InfoTab.Links -> "messages_links" to linksWhere
+        }
+        // Until its index is built (buildKeptCounts): along the chat's own index, as before, rather than not at all.
+        val by = if (keptCountsReady()) "INDEXED BY $index" else "INDEXED BY messages_chat"
+        return rows("SELECT $pageColumns FROM messages $by WHERE chat_id = ? AND $where ORDER BY created_at DESC, rowid DESC LIMIT $limit", arrayOf(chatId)) { message() }
+    }
+
+    /** The Lounge's files no longer offered by the LANDrops holding them and never fetched here (expiredElsewhere). */
+    fun loungeExpired(chatId: String): Int =
+        readableDatabase.rawQuery(
+            "SELECT COUNT(*) FROM messages WHERE chat_id = ? AND lounge_holder IS NOT NULL AND att_name IS NOT NULL AND att_status != 'ready' " +
+                "AND (lounge_stopped = 1 OR (att_expires_at IS NOT NULL AND att_expires_at <= ?))",
+            arrayOf(chatId, "${System.currentTimeMillis()}"),
+        ).use { if (it.moveToFirst()) it.getInt(0) else 0 }
+
+    /** The name a sender last went by in a chat: for someone in a browser, who has no device of their own here. */
+    fun lastNameOf(chatId: String, senderId: String): String? =
+        readableDatabase.rawQuery(
+            "SELECT sender_name FROM messages WHERE chat_id = ? AND sender_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 1", arrayOf(chatId, senderId),
+        ).use { if (it.moveToFirst()) it.getString(0) else null }
 
     /** Up to `limit` of a chat's messages just after `after` (a created_at and rowid), oldest first, each with its rowid. */
     fun messagesAfter(chatId: String, after: Pair<Long, Long>?, limit: Int): List<Pair<Message, Long>> =
@@ -988,6 +1073,84 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 23
         }
     }
 
+    /** Whether every chat's kept counts and the info tabs' indexes are built (addKeptCounts); until then info counts. */
+    @Volatile private var keptCountsBuilt: Boolean? = null
+    private fun keptCountsReady(): Boolean =
+        keptCountsBuilt ?: readableDatabase.rawQuery("SELECT 1 FROM sqlite_master WHERE name = 'kept_counts_build'", null).use { !it.moveToFirst() }.also { keptCountsBuilt = it }
+
+    /**
+     * Builds what addKeptCounts left: each step in short transactions, so a write never waits long for it, picking up
+     * where it stopped after a restart. Links are all filled before any chat is counted, so no count misses them.
+     */
+    fun buildKeptCounts() {
+        val db = writableDatabase
+        while (!keptCountsReady()) {
+            db.beginTransactionNonExclusive()
+            try {
+                val at = db.rawQuery("SELECT step, top, upto, trash_top, trash_upto, chat FROM kept_counts_build", null).use {
+                    if (!it.moveToFirst()) null else BuildAt(it.getInt(0), it.getLong(1), it.getLong(2), it.getLong(3), it.getLong(4), it.getString(5))
+                }
+                val (step, top, upto, trashTop, trashUpto, chat) = at ?: BuildAt(3, 0, 0, 0, 0, null)
+                when {
+                    at == null -> keptCountsBuilt = true
+                    step == 0 && upto < top -> db.execSQL("UPDATE kept_counts_build SET upto = ?", arrayOf(fillLinks(db, "messages", upto, minOf(top, upto + KEPT_COUNTS_SLICE))))
+                    step == 0 && trashUpto < trashTop -> db.execSQL("UPDATE kept_counts_build SET trash_upto = ?", arrayOf(fillLinks(db, "trash", trashUpto, minOf(trashTop, trashUpto + KEPT_COUNTS_SLICE))))
+                    step == 0 -> {
+                        // Each index in its own step: reads go on meanwhile (write-ahead log); only writes wait for it.
+                        db.execSQL("CREATE INDEX IF NOT EXISTS messages_media ON messages (chat_id, created_at) WHERE $mediaWhere")
+                        db.execSQL("UPDATE kept_counts_build SET step = 1")
+                    }
+                    step == 1 -> {
+                        db.execSQL("CREATE INDEX IF NOT EXISTS messages_other ON messages (chat_id, created_at) WHERE $filesWhere")
+                        db.execSQL("CREATE INDEX IF NOT EXISTS messages_links ON messages (chat_id, created_at) WHERE $linksWhere")
+                        db.execSQL("UPDATE kept_counts_build SET step = 2")
+                    }
+                    step == 2 -> {
+                        // The next chat by its index, counted afresh: exact, as no write comes between in this transaction.
+                        val next = db.rawQuery(
+                            if (chat == null) "SELECT MIN(chat_id) FROM messages" else "SELECT MIN(chat_id) FROM messages WHERE chat_id > ?",
+                            if (chat == null) null else arrayOf(chat),
+                        ).use { if (it.moveToFirst()) it.getString(0) else null }
+                        if (next == null) {
+                            db.execSQL("DROP TABLE kept_counts_build")
+                            keptCountsBuilt = true
+                        } else {
+                            val k = kindOf()
+                            db.execSQL("DELETE FROM chat_counts WHERE chat_id = ?", arrayOf(next))
+                            db.execSQL(
+                                "INSERT INTO chat_counts (chat_id, messages, photos, videos, files, links) SELECT ?, " +
+                                    "COALESCE(SUM(deleted = 0), 0), COALESCE(SUM($k = 1), 0), COALESCE(SUM($k = 2), 0), COALESCE(SUM($k = 3), 0), " +
+                                    "COALESCE(SUM(CASE WHEN deleted = 0 THEN COALESCE(link_count, 0) ELSE 0 END), 0) FROM messages WHERE chat_id = ?",
+                                arrayOf(next, next),
+                            )
+                            db.execSQL("UPDATE kept_counts_build SET chat = ?", arrayOf(next))
+                        }
+                    }
+                }
+                db.setTransactionSuccessful()
+            } finally { db.endTransaction() }
+        }
+        // Chats' info shown while it was building reads its counts now.
+        changed()
+    }
+
+    private data class BuildAt(val step: Int, val top: Long, val upto: Long, val trashTop: Long, val trashUpto: Long, val chat: String?)
+
+    /** Links counted in `table`'s rows after `from` up to `to` that may hold one; returns `to`. */
+    private fun fillLinks(db: SQLiteDatabase, table: String, from: Long, to: Long): Long {
+        db.compileStatement("UPDATE $table SET link_count = ? WHERE rowid = ?").use { set ->
+            db.rawQuery("SELECT rowid, text FROM $table WHERE rowid > ? AND rowid <= ? AND (text LIKE '%http%' OR text LIKE '%www.%')", arrayOf("$from", "$to")).use { c ->
+                while (c.moveToNext()) {
+                    val n = linkCount(c.getString(1))
+                    if (n > 0) set.bindLong(1, n.toLong()) else set.bindNull(1)
+                    set.bindLong(2, c.getLong(0))
+                    set.executeUpdateDelete()
+                }
+            }
+        }
+        return to
+    }
+
     /**
      * Whether `q` is looked up by its words: each 3 letters or more, in a script whose words are spaced. A shorter one,
      * or Chinese, Japanese, Korean or Thai, is found inside words by reading the chat's messages, as before the index.
@@ -1046,16 +1209,12 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 23
         }
     }
 
-    /** What a chat holds on this phone, for its info: messages, and how many of them are photos, videos and other files. */
-    fun counts(chatId: String): ChatCounts =
-        readableDatabase.rawQuery(
-            "SELECT COUNT(*), " +
-                "SUM(att_name IS NOT NULL AND COALESCE(att_status, '') NOT IN ('removed', 'evicted') AND att_mime LIKE 'image/%'), " +
-                "SUM(att_name IS NOT NULL AND COALESCE(att_status, '') NOT IN ('removed', 'evicted') AND att_mime LIKE 'video/%'), " +
-                "SUM(att_name IS NOT NULL AND COALESCE(att_status, '') NOT IN ('removed', 'evicted') AND COALESCE(att_mime, '') NOT LIKE 'image/%' AND COALESCE(att_mime, '') NOT LIKE 'video/%') " +
-                "FROM messages WHERE chat_id = ? AND deleted = 0",
-            arrayOf(chatId),
-        ).use { if (it.moveToFirst()) ChatCounts(it.getInt(0), it.getInt(1), it.getInt(2), it.getInt(3)) else ChatCounts(0, 0, 0, 0) }
+    /** What a chat holds on this phone, for its info: messages, photos, videos, other files and links, kept (addKeptCounts). */
+    /** Null while they're still being built from what was there before (buildKeptCounts). */
+    fun counts(chatId: String): ChatCounts? =
+        if (!keptCountsReady()) null
+        else readableDatabase.rawQuery("SELECT messages, photos, videos, files, links FROM chat_counts WHERE chat_id = ?", arrayOf(chatId))
+            .use { if (it.moveToFirst()) ChatCounts(it.getInt(0), it.getInt(1), it.getInt(2), it.getInt(3), it.getInt(4)) else ChatCounts(0, 0, 0, 0) }
 
     fun message(id: String): Message? =
         readableDatabase.rawQuery("SELECT $messageColumns FROM messages WHERE id = ?", arrayOf(id)).use { if (it.moveToFirst()) it.message() else null }
@@ -1094,6 +1253,7 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 23
         val values = ContentValues().apply {
             put("id", m.id); put("chat_id", m.chatId); put("sender_id", m.senderId); put("sender_name", m.senderName)
             put("created_at", m.createdAt); put("text", m.text); put("reply_to", m.replyTo?.let { wire.encodeToString(it) })
+            put("link_count", linkCount(m.text).takeIf { it > 0 })
             put("delivered", if (m.delivered) 1 else 0); put("vouch", vouch); put("vouch_sent_at", vouchSentAt); put("edited_at", m.editedAt)
             if (m.deleted) put("deleted", 1)
             put("album_id", m.albumId)
@@ -1148,7 +1308,7 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 23
      * device. Never brings back a deleted one.
      */
     fun editMessage(id: String, text: String, at: Long, vouch: String? = null) {
-        val values = ContentValues().apply { put("text", text); put("edited_at", at); if (vouch != null) put("vouch", vouch) }
+        val values = ContentValues().apply { put("text", text); put("link_count", linkCount(text).takeIf { it > 0 }); put("edited_at", at); if (vouch != null) put("vouch", vouch) }
         if (writableDatabase.update("messages", values, "id = ? AND deleted = 0 AND text IS NOT NULL", arrayOf(id)) > 0) changed(chatOf(id))
     }
 
@@ -1219,7 +1379,7 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 23
     /** Leaves only who sent it and when, so the chat can say it was deleted; its file goes. `at`: when, in the Lounge. */
     fun deleteMessage(id: String, at: Long? = null) {
         val emptied = ContentValues().apply {
-            putNull("text"); putNull("reply_to"); putNull("vouch"); attachment(null); put("deleted", 1)
+            putNull("text"); putNull("link_count"); putNull("reply_to"); putNull("vouch"); attachment(null); put("deleted", 1)
             if (at != null) put("edited_at", at)
         }
         writableDatabase.update("messages", emptied, "id = ?", arrayOf(id))

@@ -28,7 +28,8 @@ export function VideoPlayer({ src, name, about, fullScreen, onFullScreen, playPa
 }) {
   const video = useRef<HTMLVideoElement>(null);
   const [playing, setPlaying] = useState(false);
-  const [waiting, setWaiting] = useState(true);
+  // Only once it's actually waiting for more, as on the phones: a video that starts at once never flashes a spinner.
+  const [waiting, setWaiting] = useState(false);
   const [failed, setFailed] = useState(false);
   const [time, setTime] = useState(0);
   const [length, setLength] = useState(0);
