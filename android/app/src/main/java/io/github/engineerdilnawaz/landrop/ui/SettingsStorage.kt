@@ -401,7 +401,8 @@ private fun ChatFilesToFree(node: Node, chatId: String, title: String, onBack: (
             Modifier.fillMaxWidth().clickable { toggle(f.messageId) }.padding(horizontal = 20.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Box(Modifier.size(40.dp).clip(Squircle(10.dp)).background(extColour(ext)), contentAlignment = Alignment.Center) {
+            if (ext == "ZIP") ZipIcon(40.dp)
+            else Box(Modifier.size(40.dp).clip(Squircle(10.dp)).background(extColour(ext)), contentAlignment = Alignment.Center) {
                 Text(ext, fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color.White)
             }
             Spacer(Modifier.width(12.dp))

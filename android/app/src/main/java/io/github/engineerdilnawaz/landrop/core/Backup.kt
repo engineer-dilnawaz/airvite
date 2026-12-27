@@ -145,15 +145,17 @@ object Backup {
         val backup = top.filter { !it.dir && it.name.startsWith("LANDrop backup") && it.name.endsWith(".ldb") }.maxByOrNull { it.modified }
             ?: return "There's no AirVite backup in that folder. Pick Documents/LANDrop."
         backup.open().use { unpack(context, it, context.getDatabasePath(PENDING), recovery) }
-        val files = top.firstOrNull { it.dir && it.name == "Files" }?.children().orEmpty().filter { it.name != ".nomedia" && !it.name.endsWith(".restoring") }
+        val files = top.firstOrNull { it.dir && it.name == "Files" }?.children().orEmpty().flatMap { if (it.dir) it.children() else listOf(it) }
+            .filter { it.name != ".nomedia" && !it.name.endsWith(".restoring") }
         val to = filesDir(context)
         files.forEachIndexed { i, f ->
             progress(i, files.size)
             // Copied in under a new name, the old one removed, then renamed: never two full copies for long.
-            val part = File(to, "${f.name}.restoring")
+            val dest = chatFile(to, f.name).also { it.parentFile?.mkdirs() }
+            val part = File(dest.parentFile, "${f.name}.restoring")
             f.open().use { input -> part.outputStream().use { input.copyTo(it) } }
             f.delete()
-            part.renameTo(File(to, f.name))
+            part.renameTo(dest)
         }
         // All of them go, the one just read too: it's no longer the app's own and couldn't be replaced, and what was in it
         // is unpacked here now, so the next backup (from the restored chats) takes its place.
@@ -233,6 +235,16 @@ object Backup {
     fun swapInRestored(context: Context) {
         val pending = context.getDatabasePath(PENDING).takeIf { it.exists() } ?: return
         val db = context.getDatabasePath(DB)
+        // A copy's rows may be numbered afresh (VACUUM INTO), and search's index points at them by number: it's made
+        // again from the restored messages (Store.addSearchIndex) instead of trusted.
+        runCatching {
+            android.database.sqlite.SQLiteDatabase.openDatabase(pending.path, null, android.database.sqlite.SQLiteDatabase.OPEN_READWRITE).use {
+                for (t in listOf("messages_fts_ai", "messages_fts_bu", "messages_fts_au", "messages_fts_bd")) it.execSQL("DROP TRIGGER IF EXISTS $t")
+                it.execSQL("DROP TABLE IF EXISTS messages_fts")
+                it.execSQL("DROP TABLE IF EXISTS search_index")
+                if (it.version > 22) it.version = 22
+            }
+        }.onFailure { Log.w(TAG, "couldn't reset search in the restored chats", it) }
         listOf("", "-wal", "-shm", "-journal").forEach { File(db.path + it).delete() }
         if (!pending.renameTo(db)) Log.w(TAG, "couldn't swap in the restored chats")
     }
@@ -322,18 +334,30 @@ object Backup {
         return written
     }
 
-    /** Chat files still in the app's own folder (from before) move to Documents/LANDrop/Files, a few at a time. */
-    fun moveOldFiles(context: Context, to: File) {
+    /**
+     * Chat files still in the app's own folder (from before) move to Documents/LANDrop/Files, a few at a time; ones
+     * kept straight in Files (from before its folders) each go into theirs, a rename on the same disk. True once none
+     * is left anywhere but its folder.
+     */
+    fun moveOldFiles(context: Context, to: File): Boolean {
         val old = File(context.filesDir, "chat-files")
-        if (!available || old == to) return
-        old.listFiles()?.forEach { f ->
+        if (available && old != to) {
+            old.listFiles()?.forEach { f ->
+                runCatching {
+                    val dest = chatFile(to, f.name).also { it.parentFile?.mkdirs() }
+                    if (!dest.exists()) f.copyTo(dest)
+                    f.delete()
+                }.onFailure { Log.w(TAG, "couldn't move ${f.name}", it) }
+            }
+            old.delete()
+        }
+        to.listFiles { f -> f.isFile && f.name != ".nomedia" }?.forEach { f ->
             runCatching {
-                val dest = File(to, f.name)
-                if (!dest.exists()) f.copyTo(dest)
-                f.delete()
+                val dest = chatFile(to, f.name).also { it.parentFile?.mkdirs() }
+                if (!dest.exists() && !f.renameTo(dest)) Log.w(TAG, "couldn't move ${f.name} into its folder")
             }.onFailure { Log.w(TAG, "couldn't move ${f.name}", it) }
         }
-        old.delete()
+        return !old.exists() && to.listFiles { f -> f.isFile && f.name != ".nomedia" }.isNullOrEmpty()
     }
 
     /** The built-in key: stops casual reading only, as said above. */

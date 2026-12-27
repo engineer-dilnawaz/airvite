@@ -634,7 +634,7 @@ class Paired(
         val a = message.attachment ?: return null
         if (!copying.add(message.id)) return null
         return scope.launch(kotlinx.coroutines.Dispatchers.IO) {
-            val part = java.io.File(store.filesDir, "${message.id}.part")
+            val part = store.partFile(message.id)
             val result = runCatching {
                 val digest = java.security.MessageDigest.getInstance("SHA-256")
                 var size = 0L
@@ -710,7 +710,7 @@ class Paired(
         val path = Routes.peerFile(message.id)
         val key = keyFor(device)
         scope.launch(kotlinx.coroutines.Dispatchers.IO) {
-            val part = java.io.File(store.filesDir, "${message.id}.part")
+            val part = store.partFile(message.id)
             val sha256 = fetchSlots.withPermit { runCatching {
                 // Signed once its turn comes, so the time it carries is still now.
                 val headers = kotlinx.coroutines.withContext(loop) { signed(device, "GET", path, "") }
@@ -987,7 +987,7 @@ class Paired(
         val a = store.message(messageId)?.attachment?.takeIf { it.live } ?: return@launch
         if (!keeping.add(messageId)) return@launch
         onTransfer(listOf(messageId), "Saving a copy")
-        val part = java.io.File(store.filesDir, "$messageId.part")
+        val part = store.partFile(messageId)
         // null: cut short, and what came stays for the next try; false: not the file it said, so none of it stays.
         val kept = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
             runCatching {
@@ -1174,7 +1174,7 @@ class Paired(
         setAsked(device.id, Asked(requestId, wantFiles = wantFiles))
         history(requestId, NoteKind.HistoryAsked, device.id, device.name)
         // What this phone has already, so only the rest comes; past the limit it asks for everything.
-        val have = store.messages(chatId).map { it.id }.takeIf { it.size <= MAX_HISTORY_HAVE }
+        val have = store.messageIds(chatId, MAX_HISTORY_HAVE + 1).takeIf { it.size <= MAX_HISTORY_HAVE }
         tell(device.id, PeerEvent.HistoryRequest(requestId, wantFiles = wantFiles, have = have, pages = true))
     }
 

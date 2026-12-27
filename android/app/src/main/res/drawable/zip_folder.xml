@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A zip: a folder with papers inside and a zip across its front. Drawn as apps/web/public/zip-folder.svg is. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="512dp" android:height="512dp"
+    android:viewportWidth="512" android:viewportHeight="512">
+    <path android:pathData="M24 48h128c14 0 27 5 38 14l42 33c9 7 20 11 31 11h179c22 0 40 18 40 40v270H0V72c0-13 11-24 24-24z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:type="linear" android:startX="0" android:startY="48" android:endX="482" android:endY="440"
+                android:startColor="#FFF7B500" android:endColor="#FFFFA000" />
+        </aapt:attr>
+    </path>
+    <path android:fillColor="#FFFFD58A" android:pathData="M86 133h330a14 14 0 0 1 14 14v92a14 14 0 0 1 -14 14H86a14 14 0 0 1 -14 -14v-92a14 14 0 0 1 14 -14z" />
+    <path android:fillColor="#FFFFF4DC" android:pathData="M66 153h330a14 14 0 0 1 14 14v82a14 14 0 0 1 -14 14H66a14 14 0 0 1 -14 -14v-82a14 14 0 0 1 14 -14z" />
+    <path android:pathData="M24 184h434c13 0 24 11 24 24v232c0 13 -11 24 -24 24H24c-13 0 -24 -11 -24 -24V208c0 -13 11 -24 24 -24z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:type="linear" android:startX="0" android:startY="184" android:endX="482" android:endY="464"
+                android:startColor="#FFFFE39A" android:endColor="#FFFFC529" />
+        </aapt:attr>
+    </path>
+    <path android:fillColor="#FFFF9F1C" android:pathData="M0 327h384v29H0z" />
+    <path android:fillColor="#FFFFB347" android:pathData="M0 313h20v28H0zM40 313h20v28H40zM80 313h20v28H80zM120 313h20v28h-20zM160 313h20v28h-20zM200 313h20v28h-20zM240 313h20v28h-20zM280 313h20v28h-20zM320 313h20v28h-20zM360 313h20v28h-20z" />
+    <path android:fillColor="#FFF57C00" android:pathData="M20 342h20v28H20zM60 342h20v28H60zM100 342h20v28h-20zM140 342h20v28h-20zM180 342h20v28h-20zM220 342h20v28h-20zM260 342h20v28h-20zM300 342h20v28h-20zM340 342h20v28h-20z" />
+    <path android:pathData="M380 326l40 -20h74c10 0 18 8 18 18v42c0 10 -8 18 -18 18h-74l-40 -20z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:type="linear" android:startX="380" android:startY="304" android:endX="512" android:endY="384"
+                android:startColor="#FFFF9A1F" android:endColor="#FFEF6C00" />
+        </aapt:attr>
+    </path>
+    <path android:fillColor="#FFFFE39A" android:pathData="M476 321h4a14 14 0 0 1 14 14v16a14 14 0 0 1 -14 14h-4a14 14 0 0 1 -14 -14v-16a14 14 0 0 1 14 -14z" />
+</vector>

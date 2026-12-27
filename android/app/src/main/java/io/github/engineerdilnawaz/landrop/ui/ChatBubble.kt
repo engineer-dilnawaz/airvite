@@ -75,7 +75,6 @@ import io.github.engineerdilnawaz.landrop.core.Message
 import java.text.BreakIterator
 import java.text.DateFormat
 import java.text.SimpleDateFormat
-import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 import kotlin.math.abs
@@ -106,10 +105,10 @@ fun nameColour(id: String): Color {
 /** "You" for this phone's own, else the sender's name. */
 fun whoSent(senderId: String?, name: String) = if (senderId == "self") "You" else name
 
+/** Whether two times fall on the same day here. By day number, not two Calendars: it's asked for every row drawn. */
 fun chatSameDay(a: Long, b: Long): Boolean {
-    val x = Calendar.getInstance().apply { timeInMillis = a }
-    val y = Calendar.getInstance().apply { timeInMillis = b }
-    return x.get(Calendar.YEAR) == y.get(Calendar.YEAR) && x.get(Calendar.DAY_OF_YEAR) == y.get(Calendar.DAY_OF_YEAR)
+    val zone = java.util.TimeZone.getDefault()
+    return Math.floorDiv(a + zone.getOffset(a), 86_400_000L) == Math.floorDiv(b + zone.getOffset(b), 86_400_000L)
 }
 
 /** Today, Yesterday, a weekday within the week, else "5 Dec 2026". */
@@ -134,10 +133,13 @@ fun bubbleTime(m: Message): String = if (m.editedAt != null) "Edited ${chatTime(
 
 fun chatInfoTime(at: Long): String = "${chatDay(at)}, ${DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(at))}"
 
-/** How many emoji a message is, when it's nothing but emoji (up to 3); 0 otherwise. */
+private fun isEmoji(cp: Int) = Character.getType(cp) == Character.OTHER_SYMBOL.toInt() || cp in 0x1F000..0x1FAFF || cp in 0x2600..0x27BF
+
+/** How many emoji a message is, when it's nothing but emoji (up to 3); 0 otherwise. Text that doesn't start with one
+ * is told at once, without splitting it into characters. */
 private fun emojiOnly(text: String): Int {
     val t = text.trim()
-    if (t.isEmpty() || t.length > 40) return 0
+    if (t.isEmpty() || t.length > 40 || !isEmoji(t.codePointAt(0))) return 0
     val it = BreakIterator.getCharacterInstance().apply { setText(t) }
     var count = 0
     var start = it.first()
@@ -145,9 +147,7 @@ private fun emojiOnly(text: String): Int {
     while (end != BreakIterator.DONE) {
         val g = t.substring(start, end)
         if (g.isNotBlank()) {
-            val cp = g.codePointAt(0)
-            val emoji = Character.getType(cp) == Character.OTHER_SYMBOL.toInt() || cp in 0x1F000..0x1FAFF || cp in 0x2600..0x27BF
-            if (!emoji) return 0
+            if (!isEmoji(g.codePointAt(0))) return 0
             count++
         }
         start = end
@@ -316,7 +316,7 @@ fun ChatBubble(
     // Didn't go: a text that couldn't be sent, or a file that stopped part way.
     val failed = mine && (failed || (attach as? Attach.File)?.state == FileState.Failed)
     val snippet = remember(text, attach) { if (attach == null) snippetOf(text) else null }
-    val emoji = if (attach != null || snippet != null) 0 else emojiOnly(text)
+    val emoji = remember(text, attach, snippet) { if (attach != null || snippet != null) 0 else emojiOnly(text) }
     // Your own solid bubble keeps its time full white: anything fainter drops under 4.5:1. Emoji alone sit on the wall, bubble-less.
     val metaInk = when { emoji > 0 -> colors.foreground.copy(alpha = 0.6f); mine -> ink; else -> ink.copy(alpha = 0.6f) }
     var expanded by rememberSaveable(m.id) { mutableStateOf(false) }
@@ -324,13 +324,12 @@ fun ChatBubble(
     LaunchedEffect(highlighted) {
         if (highlighted) { flash.snapTo(1f); flash.animateTo(0f, tween(1400)) }
     }
-    // New messages rise in; ones already there when the chat opened just show.
-    val shown = remember { MutableTransitionState(!animate).apply { targetState = true } }
 
     // Taps inside it (a photo, a file, play) still let a hold pick the message, and a tap pick it while picking.
     val hold = BubbleHold(picking, onPick) { haptics.performHapticFeedback(HapticFeedbackType.LongPress); onPick() }
     androidx.compose.runtime.CompositionLocalProvider(LocalBubbleHold provides hold) {
-    AnimatedVisibility(shown, enter = fadeIn(tween(280)) + slideInVertically(tween(280)) { it / 3 } + expandVertically(tween(280))) {
+    // Ones already there when the chat opened skip the animation's machinery: about a third of what a row cost to compose.
+    val body = @Composable {
         Row(
             Modifier.fillMaxWidth()
                 // The gap before a new run stays outside the highlight, so a picked row is lit evenly above and below.
@@ -506,6 +505,8 @@ fun ChatBubble(
             }
         }
     }
+    // New messages rise in; ones already there when the chat opened just show.
+    if (animate) AnimatedVisibility(remember { MutableTransitionState(false).apply { targetState = true } }, enter = fadeIn(tween(280)) + slideInVertically(tween(280)) { it / 3 } + expandVertically(tween(280))) { body() } else body()
     }
 }
 

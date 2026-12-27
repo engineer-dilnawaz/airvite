@@ -38,6 +38,9 @@ class LanDropApp : Application(), Notifier, coil3.SingletonImageLoader.Factory {
             add(io.github.engineerdilnawaz.landrop.core.VideoStillDecoder.Factory())
             // Drawings (SVG) too, on a backing that shows them, as the laptops do.
             add(io.github.engineerdilnawaz.landrop.core.BackedSvgDecoder.Factory())
+            // Photos, drawings and videos inside a zip, read from it and kept in memory like any other picture.
+            add(io.github.engineerdilnawaz.landrop.ui.ZipEntryFetcher.Factory())
+            add(io.github.engineerdilnawaz.landrop.ui.ZipEntryFetcher.Keyer())
         }
         // Only the small pictures streamed files' senders make are kept on disk (rememberStill's `keep`), capped, and
         // gone with their message or Clear cache; nothing else read is kept.
@@ -49,6 +52,12 @@ class LanDropApp : Application(), Notifier, coil3.SingletonImageLoader.Factory {
 
     override fun onCreate() {
         super.onCreate()
+        // Debug builds name every disk or network touch on the main thread, and anything left unclosed, in the log
+        // (tag StrictMode); never a crash.
+        if (BuildConfig.DEBUG) {
+            android.os.StrictMode.setThreadPolicy(android.os.StrictMode.ThreadPolicy.Builder().detectDiskReads().detectDiskWrites().detectNetwork().penaltyLog().build())
+            android.os.StrictMode.setVmPolicy(android.os.StrictMode.VmPolicy.Builder().detectLeakedClosableObjects().detectLeakedSqlLiteObjects().penaltyLog().build())
+        }
         val manager = getSystemService(NotificationManager::class.java)
         manager.createNotificationChannel(NotificationChannel(ON, "AirVite is on", NotificationManager.IMPORTANCE_MIN).apply { setShowBadge(false) })
         manager.createNotificationChannel(NotificationChannel(MESSAGES, "Messages", NotificationManager.IMPORTANCE_HIGH))
@@ -62,12 +71,15 @@ class LanDropApp : Application(), Notifier, coil3.SingletonImageLoader.Factory {
         forgetWebApp(manager)
         // Chats restored from Documents/LANDrop wait to be swapped in here, before the database opens.
         io.github.engineerdilnawaz.landrop.core.Backup.swapInRestored(this)
+        // The chats' one store, opened once: the wipe checks it and the Node keeps it.
+        val store = io.github.engineerdilnawaz.landrop.core.Store(this)
         // AirVite's go-live: what was kept before is deleted once, settings and paired devices kept, before the chats open.
-        io.github.engineerdilnawaz.landrop.core.Wipe.runOnce(this)
+        io.github.engineerdilnawaz.landrop.core.Wipe.runOnce(this, store)
         io.github.engineerdilnawaz.landrop.core.LocalRoute.start(this)
-        node = Node(this, this)
+        node = Node(this, this, store)
         io.github.engineerdilnawaz.landrop.core.DevLog.name = { node.store.name() }
         if (node.store.switch("dev_mode", false)) io.github.engineerdilnawaz.landrop.core.DevLog.start(this)
+        io.github.engineerdilnawaz.landrop.core.DevMetrics.show(node.store.switch("perf_monitor", false))
         io.github.engineerdilnawaz.landrop.core.UpdateCheck.schedule(this)
         io.github.engineerdilnawaz.landrop.core.BackupWork.let { it.schedule(this, it.every(node.store)) }
     }

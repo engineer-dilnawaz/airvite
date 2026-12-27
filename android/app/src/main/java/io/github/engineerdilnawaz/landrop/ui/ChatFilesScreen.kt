@@ -254,7 +254,8 @@ fun ChatFilesScreen(node: Node, chatId: String, go: Go) {
                             }.padding(horizontal = 16.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Box(Modifier.size(44.dp).clip(Squircle(12.dp)).background(extColour(ext)), contentAlignment = Alignment.Center) {
+                            if (ext == "ZIP") ZipIcon(44.dp)
+                            else Box(Modifier.size(44.dp).clip(Squircle(12.dp)).background(extColour(ext)), contentAlignment = Alignment.Center) {
                                 Text(ext.ifEmpty { "FILE" }, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color.White)
                             }
                             Spacer(Modifier.width(12.dp))

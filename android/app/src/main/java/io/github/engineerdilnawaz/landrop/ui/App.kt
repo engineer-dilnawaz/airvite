@@ -369,6 +369,7 @@ fun App(app: LanDropApp, route: MutableState<String?>, shared: MutableState<Shar
             RestoreOffer(node)
             StorageCapQuestion(node)
             UpdatePrompt(node, updateAsked)
+            DevMonitor()
             DevBubble()
             ToastHost(toaster, Modifier.align(Alignment.BottomCenter))
         }

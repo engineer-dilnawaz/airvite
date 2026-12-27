@@ -94,8 +94,6 @@ class Folded(
 ) {
     /** The messages `ids` stand for, albums opened up. */
     fun expand(ids: Collection<String>): List<String> = ids.flatMap { members[it] ?: listOf(it) }
-
-    companion object { val EMPTY = Folded(emptyList(), emptyMap(), emptyMap()) }
 }
 
 /** Photos, videos and files sent within this long of the previous one join its album, as on the laptops. */

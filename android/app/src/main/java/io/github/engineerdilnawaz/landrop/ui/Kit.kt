@@ -467,7 +467,7 @@ fun Header(
         if (back != null) IconButton(onClick = back) { Icon(Ico.Back, "Back", tint = colors.foreground) }
         Column(Modifier.weight(1f)) {
             Text(title, fontSize = 22.sp, fontWeight = FontWeight.Bold, color = titleColor, maxLines = 1)
-            if (trail != null) trail() else if (subtitle != null) Text(subtitle, Modifier.basicMarquee(iterations = Int.MAX_VALUE, initialDelayMillis = 1500, spacing = MarqueeSpacing(32.dp), velocity = 28.dp), fontSize = 13.sp, color = colors.muted, maxLines = 1)
+            if (trail != null) trail() else if (subtitle != null) Text(subtitle, Modifier.ticker(subtitle), fontSize = 13.sp, color = colors.muted, maxLines = 1)
         }
         actions()
     }
@@ -554,6 +554,18 @@ fun IconTile(icon: ImageVector, background: Color = colors.field, tint: Color = 
 /** One tab: what it's called and, optionally, how many things are in it. */
 class TabItem(val id: String, val label: String, val count: Int? = null, val icon: androidx.compose.ui.graphics.vector.ImageVector? = null)
 
+/**
+ * Text too long to fit scrolls by slowly three times, or for half a minute when it's so long that three would take
+ * longer, then rests at its start: moving for ever would keep the screen drawing while nothing happens. [text] is
+ * what it shows; new words scroll by afresh.
+ */
+@Composable
+fun Modifier.ticker(text: String): Modifier {
+    var moving by remember(text) { mutableStateOf(true) }
+    LaunchedEffect(text) { delay(30_000); moving = false }
+    return if (moving) basicMarquee(iterations = 3, initialDelayMillis = 1500, spacing = MarqueeSpacing(32.dp), velocity = 28.dp) else this
+}
+
 /** Swiping across what a set of tabs shows moves to the tab beside it, as on the laptop's trackpad. */
 fun Modifier.swipeTabs(ids: List<String>, selected: String, onSelect: (String) -> Unit): Modifier = pointerInput(ids, selected) {
     var moved = 0f
@@ -621,3 +633,18 @@ fun Tabs(items: List<TabItem>, selected: String, modifier: Modifier = Modifier, 
 
 /** A count as every count shows it, with thousands separators: "10,000". */
 internal fun Int.grouped(): String = "%,d".format(this)
+
+/** A count read at a glance, where there's room for only a few characters: 950, 1.2k, 10k, 1.5M, 12M, 2.1B. */
+internal fun Long.compact(): String {
+    fun inUnits(unit: Long, suffix: String): String {
+        val tenths = this * 10 / unit
+        return if (tenths < 100 && tenths % 10 != 0L) "${tenths / 10}.${tenths % 10}$suffix" else "${this / unit}$suffix"
+    }
+    return when {
+        this < 1_000 -> "$this"
+        this < 1_000_000 -> inUnits(1_000, "k")
+        this < 1_000_000_000 -> inUnits(1_000_000, "M")
+        else -> inUnits(1_000_000_000, "B")
+    }
+}
+internal fun Int.compact(): String = toLong().compact()

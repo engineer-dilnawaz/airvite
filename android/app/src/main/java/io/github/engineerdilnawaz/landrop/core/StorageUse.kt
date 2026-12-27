@@ -32,7 +32,7 @@ suspend fun measureStorage(context: Context, store: Store): StorageUse = withCon
     val types = files.associate { it.messageId to it.mimeType }
     var photosVideos = 0L
     var documents = 0L
-    store.filesDir.listFiles().orEmpty().forEach { f ->
+    store.filesDir.walkTopDown().filter { it.isFile }.forEach { f ->
         val mime = types[f.name].orEmpty()
         if (mime.startsWith("image/") || mime.startsWith("video/")) photosVideos += f.length() else documents += f.length()
     }

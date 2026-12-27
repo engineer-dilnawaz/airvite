@@ -6,8 +6,12 @@ import android.database.Cursor
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import io.github.engineerdilnawaz.landrop.crypto.PairCrypto
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.update
 import kotlinx.serialization.encodeToString
 
 /** A device this phone is paired with. */
@@ -108,6 +112,22 @@ data class Clip(val id: String, val text: String, val at: Long, val deviceId: St
  */
 data class ChatEvent(val kind: String, val at: Long, val count: Int? = null)
 
+/** Search in a chat counts its matches up to this; past it, "999+", and each step reads on to the next instead. */
+const val SEARCH_CAP = 1000
+/** How many messages from before search had its index are indexed in one go: a few milliseconds a slice. */
+private const val SEARCH_INDEX_SLICE = 5000L
+/** Scripts written without spaces between words: the index can't tell their words apart. */
+private val UNSPACED = setOf(Character.UnicodeScript.HAN, Character.UnicodeScript.HIRAGANA, Character.UnicodeScript.KATAKANA, Character.UnicodeScript.HANGUL, Character.UnicodeScript.THAI)
+private val WORD = Regex("[\\p{L}\\p{N}]+")
+private val MARKS = Regex("\\p{Mn}+")
+
+/** `text`'s words as the search index takes them: letters and digits, any case, accents dropped. */
+internal fun searchWords(text: String): List<String> =
+    WORD.findAll(MARKS.replace(java.text.Normalizer.normalize(text.lowercase(java.util.Locale.ROOT), java.text.Normalizer.Form.NFD), "")).map { it.value }.toList()
+
+/** `q` anywhere in a message's words, for LIKE (any case). */
+private fun likeOf(q: String) = "%" + q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+
 /** Albums bigger than this are read on a chat's page only as far as their bubble draws (see Store.bubbles). */
 const val WHOLE_ALBUM_MAX = 50
 /** How many of an album's tiles its bubble draws. */
@@ -132,12 +152,24 @@ class AlbumRest(val ids: List<String>, val count: Int, val ready: Int, val deliv
 /** What a chat page gives a preview as, before its message's id: read with Store.thumb when it's drawn. */
 const val THUMB_REF = "thumb:"
 
+/** Said as the chat that changed when it could be any of them (Store.chatChanges). */
+private const val ALL_CHATS = "*"
+/**
+ * Where a chat file (or one coming in, "<id>.part") is kept in `dir`: in a folder named by the first two characters
+ * of its name. In one folder for all of them, each new file took longer to add as it filled (Android's shared
+ * storage: ~4 ms a photo at first, ~55 ms at 32,000), so no folder holds more than a share of them.
+ */
+fun chatFile(dir: java.io.File, name: String) = java.io.File(java.io.File(dir, name.take(2).lowercase()), name)
+
+/** A kv value up to this long is kept in memory; a longer one (the Copied list) is read when asked for. */
+private const val KV_SMALL = 1024
+
 /**
  * Everything this phone keeps, in one SQLite database: its identity, its name and settings, paired devices and their
  * chats, the outbox of news still to deliver, and what's been read. The phone's own counterpart of a laptop's
  * contacts.db. Every change bumps `changes`, which the screens watch to read again.
  */
-class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 20), PeerStore {
+class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 23), PeerStore {
     /** Where the chats' files are kept, one per message, named by its id: Documents/LANDrop/Files (see [Backup]). */
     val filesDir = Backup.filesDir(context)
     val cacheDir: java.io.File = context.cacheDir
@@ -147,23 +179,50 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 20
     init { setWriteAheadLoggingEnabled(true) }
     private val oldFiles = java.io.File(context.filesDir, "chat-files")
     /** A message's file, found where it was kept before while those are still moving over. */
-    fun file(messageId: String) = java.io.File(filesDir, messageId).let { now ->
-        if (now.exists() || oldFiles == filesDir) now else java.io.File(oldFiles, messageId).takeIf { it.exists() } ?: now
+    fun file(messageId: String): java.io.File = chatFile(filesDir, messageId).let { now ->
+        if (filesSettled || now.exists()) return now
+        // From before the folders, or from the app's own folder: until they're moved over (Backup.moveOldFiles).
+        listOf(java.io.File(filesDir, messageId), java.io.File(oldFiles, messageId)).firstOrNull { it.exists() } ?: now
     }
+    /**
+     * Set once every file from before is in its folder: from then a file's place is known without asking the disk,
+     * which costs ~0.1 ms a time on shared storage (300 ms to open an album of 3,000).
+     */
+    @Volatile var filesSettled = false
+    /** A message's file while it's coming in, beside where it'll be kept. */
+    fun partFile(messageId: String): java.io.File = chatFile(filesDir, "$messageId.part").also { it.parentFile?.mkdirs() }
 
     private val _changes = MutableStateFlow(0L)
     val changes: StateFlow<Long> = _changes
-    private fun changed() { if (!quiet) _changes.value++ }
+    private val chatCounts = MutableStateFlow<Map<String, Long>>(emptyMap())
+
+    /** Something stored changed; with `chats`, those chats' messages too ([ALL_CHATS]: any chat's). */
+    private fun changed(vararg chats: String?) {
+        if (quiet) return
+        _changes.value++
+        val changedChats = chats.filterNotNull()
+        if (changedChats.isNotEmpty()) chatCounts.update { counts -> counts + changedChats.associateWith { (counts[it] ?: 0) + 1 } }
+    }
+
+    /**
+     * Counts each change to a chat's messages (and to every chat's at once): an open chat reads its pages again on this
+     * alone, as reading them on every write anywhere read a chat of a million again with each file coming into another.
+     */
+    fun chatChanges(chatId: String): Flow<Long> = chatCounts.map { (it[chatId] ?: 0) + (it[ALL_CHATS] ?: 0) }.distinctUntilChanged()
+
+    /** The chat a message is in, to say which chat changed; null when it isn't here. */
+    private fun chatOf(id: String): String? =
+        readableDatabase.rawQuery("SELECT chat_id FROM messages WHERE id = ?", arrayOf(id)).use { if (it.moveToFirst()) it.getString(0) else null }
     @Volatile private var quiet = false
 
-    /** Many writes as one (test data): in a single transaction, said changed once, at the end. */
+    /** Many writes as one (test data): in a single transaction, said changed once, at the end, for every chat. */
     fun batch(block: () -> Unit) {
         val db = writableDatabase
         // One inside another is said changed with the outer one, at its end.
         val was = quiet
         quiet = true
         db.beginTransaction()
-        try { block(); db.setTransactionSuccessful() } finally { db.endTransaction(); quiet = was; changed() }
+        try { block(); db.setTransactionSuccessful() } finally { db.endTransaction(); quiet = was; changed(ALL_CHATS) }
     }
     /** Something read alongside the store changed (the phone's own name): whatever shows it reads again. */
     fun touch() = changed()
@@ -203,6 +262,9 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 20
         addAlbumCountColumn(db, "messages")
         addTrash(db)
         addAlbumIndex(db)
+        addEditedIndex(db)
+        addLookupIndexes(db)
+        addSearchIndex(db)
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
@@ -236,6 +298,28 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 20
         if (oldVersion < 19) addAlbumIndex(db)
         // Albums from before have none: they're as big as what's here of them, as they were.
         if (oldVersion < 20) for (table in listOf("messages", "trash")) addAlbumCountColumn(db, table)
+        if (oldVersion < 21) addEditedIndex(db)
+        if (oldVersion < 22) addLookupIndexes(db)
+        // The messages from before are indexed in the background (buildSearchIndex); search reads them all until then.
+        if (oldVersion < 23) addSearchIndex(db)
+    }
+
+    /**
+     * Search in a chat by word (searchCount, searchStep): an index of every message's words, kept by the database itself
+     * as messages come, change and go, so a search looks its words up instead of reading every message. The messages
+     * there before it are indexed in the background, a slice at a time (buildSearchIndex): `top` is the newest of them,
+     * `upto` how far it's got. Only messages already indexed, or newer than those, are kept in step meanwhile.
+     */
+    private fun addSearchIndex(db: SQLiteDatabase) {
+        // External content: the index points at messages.text by rowid and holds no copy of it. No ranking table (matchinfo=fts3).
+        db.execSQL("CREATE VIRTUAL TABLE messages_fts USING fts4(text, content=\"messages\", tokenize=unicode61, matchinfo=fts3)")
+        db.execSQL("CREATE TABLE search_index (top INTEGER NOT NULL, upto INTEGER NOT NULL)")
+        db.execSQL("INSERT INTO search_index (top, upto) SELECT COALESCE(MAX(rowid), 0), 0 FROM messages")
+        fun kept(row: String) = "($row.rowid > (SELECT top FROM search_index) OR $row.rowid <= (SELECT upto FROM search_index)) AND $row.text IS NOT NULL"
+        db.execSQL("CREATE TRIGGER messages_fts_ai AFTER INSERT ON messages WHEN ${kept("new")} BEGIN INSERT INTO messages_fts (docid, text) VALUES (new.rowid, new.text); END")
+        db.execSQL("CREATE TRIGGER messages_fts_bu BEFORE UPDATE OF text ON messages WHEN ${kept("old")} BEGIN DELETE FROM messages_fts WHERE docid = old.rowid; END")
+        db.execSQL("CREATE TRIGGER messages_fts_au AFTER UPDATE OF text ON messages WHEN ${kept("new")} BEGIN INSERT INTO messages_fts (docid, text) VALUES (new.rowid, new.text); END")
+        db.execSQL("CREATE TRIGGER messages_fts_bd BEFORE DELETE ON messages WHEN ${kept("old")} BEGIN DELETE FROM messages_fts WHERE docid = old.rowid; END")
     }
 
     /** How many a message's album holds, as its sender said (Message.albumCount). */
@@ -243,6 +327,29 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 20
 
     /** A big album is read on its own (Store.bubbles, albumMessages), not by scanning every message. */
     private fun addAlbumIndex(db: SQLiteDatabase) = db.execSQL("CREATE INDEX messages_album ON messages (album_id, created_at) WHERE album_id IS NOT NULL")
+
+    /** A chat's edited messages, in order (unseenEdits), read among the edits alone: scanning the whole chat took 387 ms at two million. */
+    private fun addEditedIndex(db: SQLiteDatabase) = db.execSQL("CREATE INDEX IF NOT EXISTS messages_edited ON messages (chat_id, created_at) WHERE edited_at IS NOT NULL")
+
+    /**
+     * What's looked up on opening a chat, on each change and in the background, each read among the few it's about:
+     * walking whole chats for them held page reads up for a quarter of a second at two million messages. The queries
+     * name their index (INDEXED BY) where another would also do: without statistics SQLite once picked the wrong one.
+     */
+    private fun addLookupIndexes(db: SQLiteDatabase) {
+        // Files still to come (waitingFiles), streamed here (streamedFrom), and this phone's own not yet sent (unsentSources).
+        db.execSQL("CREATE INDEX IF NOT EXISTS messages_uploading ON messages (chat_id, created_at) WHERE att_status = 'uploading'")
+        db.execSQL("CREATE INDEX IF NOT EXISTS messages_live ON messages (sender_id) WHERE att_status = 'live'")
+        db.execSQL("CREATE INDEX IF NOT EXISTS messages_unsent ON messages (sender_id) WHERE att_status IN ('uploading', 'failed', 'live')")
+        // Files kept here, biggest first (storedFiles, keptFromOthers on each file that comes).
+        db.execSQL("CREATE INDEX IF NOT EXISTS messages_ready ON messages (att_size) WHERE att_status = 'ready'")
+        // Others' messages: unread counts and how far a chat is read, past any number of this phone's own.
+        db.execSQL("CREATE INDEX IF NOT EXISTS messages_theirs ON messages (chat_id, created_at) WHERE sender_id != 'self'")
+        db.execSQL("CREATE INDEX IF NOT EXISTS messages_vouch_sent ON messages (chat_id, created_at) WHERE vouch_sent_at IS NOT NULL")
+        // The Lounge: who signed (loungeSelfSigned), and its Wi-Fis and a page of one (loungeNetworks, bubbles).
+        db.execSQL("CREATE INDEX IF NOT EXISTS messages_signer ON messages (lounge_signer, sender_id) WHERE lounge_signer IS NOT NULL")
+        db.execSQL("CREATE INDEX IF NOT EXISTS messages_lounge ON messages (chat_id, lounge_network, created_at) WHERE lounge_network IS NOT NULL")
+    }
 
     /** The pick a message was sent in (Message.albumId). */
     private fun addAlbumColumn(db: SQLiteDatabase, table: String) = db.execSQL("ALTER TABLE $table ADD COLUMN album_id TEXT")
@@ -348,12 +455,40 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 20
 
     // ---------- Identity and settings ----------
 
-    private fun get(key: String): String? =
-        readableDatabase.rawQuery("SELECT value FROM kv WHERE key = ?", arrayOf(key)).use { if (it.moveToFirst()) it.getString(0) else null }
+    // Settings, names and marks are asked for all the time, from the screen too: the small ones are read in one go the
+    // first time any is asked for and answered from memory after, so a screen never waits on the database for one. A big
+    // value (the Copied list) is only noted as there and read when asked. Every write goes through put/drop, so memory
+    // and the table never differ; a write straight to the table (Wipe) calls forgetKv().
+    private val kvLock = Any()
+    private var kvSmall: HashMap<String, String>? = null
+    private val kvBig = HashSet<String>()
 
+    private fun kv(): HashMap<String, String> = kvSmall ?: HashMap<String, String>().also { small ->
+        kvBig.clear()
+        readableDatabase.rawQuery("SELECT key, CASE WHEN length(value) <= $KV_SMALL THEN value END FROM kv", null).use { c ->
+            while (c.moveToNext()) if (c.isNull(1)) kvBig += c.getString(0) else small[c.getString(0)] = c.getString(1)
+        }
+        kvSmall = small
+    }
+
+    private fun get(key: String): String? {
+        val big = synchronized(kvLock) { kv()[key]?.let { return it }; key in kvBig }
+        return if (big) readableDatabase.rawQuery("SELECT value FROM kv WHERE key = ?", arrayOf(key)).use { if (it.moveToFirst()) it.getString(0) else null } else null
+    }
+
+    // Written first, then remembered, and never holding the lock while writing: a long write elsewhere (a history
+    // coming in) may hold the database, and a screen asking for a setting must not wait behind it.
     private fun put(key: String, value: String) {
         writableDatabase.insertWithOnConflict("kv", null, ContentValues().apply { put("key", key); put("value", value) }, SQLiteDatabase.CONFLICT_REPLACE)
+        synchronized(kvLock) { kvSmall?.let { small -> if (value.length <= KV_SMALL) { small[key] = value; kvBig -= key } else { small -= key; kvBig += key } } }
     }
+
+    private fun drop(key: String) = writableDatabase.delete("kv", "key = ?", arrayOf(key)).also {
+        synchronized(kvLock) { kvSmall?.remove(key); kvBig -= key }
+    }
+
+    /** After the kv table was written to directly: read afresh next time. */
+    fun forgetKv() = synchronized(kvLock) { kvSmall = null }
 
     /** This phone's long-term identity, made on first start. It never leaves the phone except its public half. */
     val identity: PairCrypto.Identity by lazy {
@@ -369,7 +504,7 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 20
     /** A setting from the Settings tab: theme, accent, wallpaper and the like. */
     fun setting(key: String): String? = get("setting.$key")
     fun setSetting(key: String, value: String) = put("setting.$key", value).also { changed() }
-    fun clearSetting(key: String) = writableDatabase.delete("kv", "key = ?", arrayOf("setting.$key")).also { changed() }
+    fun clearSetting(key: String) = drop("setting.$key").also { changed() }
     /** An on/off setting ("on" or "off"), or `default` if it was never set. */
     fun switch(key: String, default: Boolean): Boolean = setting(key)?.let { it == "on" } ?: default
 
@@ -629,7 +764,7 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 20
     /** A history this phone allowed to be read page by page (Paired.HistoryGrant), kept so a restart still finishes it. */
     fun historyGrant(requestId: String): String? = get("history-grant.$requestId")
     fun setHistoryGrant(requestId: String, grant: String?) {
-        if (grant == null) writableDatabase.delete("kv", "key = ?", arrayOf("history-grant.$requestId")) else put("history-grant.$requestId", grant)
+        if (grant == null) drop("history-grant.$requestId") else put("history-grant.$requestId", grant)
     }
 
     /** Many writes saved as one: all of them, or none. */
@@ -646,16 +781,17 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 20
     fun messages(chatId: String): List<Message> =
         rows("SELECT $messageColumns FROM messages WHERE chat_id = ? ORDER BY created_at, rowid", arrayOf(chatId)) { message() }
 
-    /**
-     * The newest `limit` messages of a chat, oldest first: a chat opens on a page of these, not on all of them. In the
-     * Lounge, `network` keeps to those said or heard on one Wi-Fi.
-     */
-    fun newestMessages(chatId: String, limit: Int, network: String? = null): List<Message> =
-        rows(
-            "SELECT $pageColumns FROM messages WHERE chat_id = ?" + (if (network != null) " AND lounge_network = ?" else "") +
-                " ORDER BY created_at DESC, rowid DESC LIMIT ?",
-            listOfNotNull(chatId, network, "$limit").toTypedArray(),
-        ) { message() }.asReversed()
+    /** Only a chat's messages that match `where` (SQL on the messages table, with `args`), oldest first: never the whole chat to sift. */
+    fun messagesWhere(chatId: String, where: String, vararg args: String): List<Message> =
+        rows("SELECT $messageColumns FROM messages WHERE chat_id = ? AND ($where) ORDER BY created_at, rowid", arrayOf(chatId, *args)) { message() }
+
+    /** Up to `limit` of a chat's message ids. */
+    fun messageIds(chatId: String, limit: Int): List<String> =
+        rows("SELECT id FROM messages WHERE chat_id = ? LIMIT $limit", arrayOf(chatId)) { getString(0) }
+
+    /** Whether `senderId` has said anything in the chat. */
+    fun hasMessageFrom(chatId: String, senderId: String): Boolean =
+        readableDatabase.rawQuery("SELECT 1 FROM messages WHERE chat_id = ? AND sender_id = ? LIMIT 1", arrayOf(chatId, senderId)).use { it.moveToFirst() }
 
     /**
      * Up to `count` of a chat's bubbles, newest first: the newest, or those older than `olderThan` (at it too, when
@@ -674,38 +810,14 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 20
         try {
             val where = "chat_id = ?" + (if (network != null) " AND lounge_network = ?" else "")
             val args = listOfNotNull(chatId, network)
-            class Key(val key: String, val album: Boolean, val count: Int, val from: Long, val at: BubbleAt)
-            // Bound arguments are text, and text is always greater than a number, so these are read back as numbers.
-            val (having, order, edge) = when {
-                olderThan != null -> Triple(
-                    " HAVING MAX(created_at) < CAST(? AS INTEGER) OR (MAX(created_at) = CAST(? AS INTEGER) AND MAX(rowid) ${if (andAt) "<=" else "<"} CAST(? AS INTEGER))", "DESC",
-                    listOf("${olderThan.at}", "${olderThan.at}", "${olderThan.row}"),
-                )
-                newerThan != null -> Triple(
-                    " HAVING MAX(created_at) > CAST(? AS INTEGER) OR (MAX(created_at) = CAST(? AS INTEGER) AND MAX(rowid) > CAST(? AS INTEGER))", "ASC",
-                    listOf("${newerThan.at}", "${newerThan.at}", "${newerThan.row}"),
-                )
-                else -> Triple("", "DESC", emptyList())
-            }
-            val keys = db.rawQuery(
-                "SELECT COALESCE(album_id, id), album_id IS NOT NULL, COUNT(*), MIN(created_at), MAX(created_at), MAX(rowid) FROM messages WHERE $where " +
-                    "GROUP BY 1$having ORDER BY MAX(created_at) $order, MAX(rowid) $order LIMIT ?",
-                (args + edge + "$count").toTypedArray(),
-            ).use { c -> buildList { while (c.moveToNext()) add(Key(c.getString(0), c.getInt(1) == 1, c.getInt(2), c.getLong(3), BubbleAt(c.getLong(4), c.getLong(5)))) } }
-                .let { if (newerThan != null) it.asReversed() else it }
+            val keys = pageKeys(db, where, args, count, olderThan, andAt, newerThan)
             if (keys.isEmpty()) return emptyList()
-            val big = keys.filter { it.album && it.count > WHOLE_ALBUM_MAX }.map { it.key }
-            val wanted = keys.mapTo(HashSet()) { it.key }
+            val big = keys.filter { it.albumSize > WHOLE_ALBUM_MAX }.map { it.key }
             val byKey = HashMap<String, List<Message>>()
-            // Everything else, from the oldest of it on; a big album's messages aren't read here.
-            keys.filter { it.key !in big }.minOfOrNull { it.from }?.let { from ->
-                val skip = if (big.isEmpty()) "" else " AND (album_id IS NULL OR album_id NOT IN (${big.joinToString { "?" }}))"
-                val read = HashMap<String, MutableList<Message>>()
-                db.rawQuery("SELECT $pageColumns FROM messages WHERE $where AND created_at >= ?$skip ORDER BY created_at, rowid", (args + "$from" + big).toTypedArray()).use { c ->
-                    while (c.moveToNext()) c.message().let { m -> (m.albumId ?: m.id).takeIf { it in wanted }?.let { read.getOrPut(it) { mutableListOf() } += m } }
-                }
-                byKey.putAll(read)
-            }
+            for (k in keys) k.single?.let { byKey[k.key] = listOf(it) }
+            // The other albums whole; a big album's messages aren't read here.
+            val small = keys.filter { it.single == null && it.key !in big }.map { it.key }
+            byKey.putAll(albumsOfPage(db, where, args, small).groupBy { it.albumId ?: it.id })
             val rests = HashMap<String, AlbumRest>()
             for (album in big) {
                 fun read(order: String, limit: Int) = db.rawQuery("SELECT $pageColumns FROM messages WHERE album_id = ? ORDER BY $order LIMIT $limit", arrayOf(album))
@@ -732,12 +844,99 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 20
         }
     }
 
-    /** Where the bubble holding message `id` sits, to start a chat's pages there. */
-    fun bubbleAt(id: String): BubbleAt? =
-        readableDatabase.rawQuery(
-            "SELECT MAX(created_at), MAX(rowid) FROM messages WHERE COALESCE(album_id, id) = (SELECT COALESCE(album_id, id) FROM messages WHERE id = ?)",
-            arrayOf(id),
-        ).use { c -> if (c.moveToFirst() && !c.isNull(0)) BubbleAt(c.getLong(0), c.getLong(1)) else null }
+    /** A bubble on a page: its key (its album's id, or its message's), where it sits, and its message or its album's size. */
+    private class PageKey(val key: String, val at: BubbleAt, val single: Message?, val albumSize: Int)
+
+    /**
+     * Which bubbles [bubbles] gives, newest first. The chat's index is walked from the edge a page's worth at a time and
+     * stops once nothing further on could be among them, so a page costs the same in a chat of any size: grouping the
+     * whole chat for each page took over a second at a million messages. Each step has a LIMIT, as a cursor counts every
+     * row it could give before it gives the first. An album counts once, where its last message is (as it's drawn), so
+     * it's never cut in two or shown on two pages.
+     */
+    private fun pageKeys(
+        db: SQLiteDatabase, where: String, args: List<String>, count: Int,
+        olderThan: BubbleAt?, andAt: Boolean, newerThan: BubbleAt?,
+    ): List<PageKey> {
+        val edge = olderThan ?: newerThan
+        val newer = newerThan != null
+        val byPlace = compareBy<BubbleAt>({ it.at }, { it.row })
+        fun inPage(at: BubbleAt) = edge == null || byPlace.compare(at, edge).let { if (newer) it > 0 else if (andAt) it <= 0 else it < 0 }
+        fun beyond(time: Long, last: Long) = if (newer) time > last else time < last
+        // Walked away from the edge, so the best are those nearest it: the oldest of the newer, the newest of the older.
+        val best = java.util.TreeSet<PageKey>(compareBy(if (newer) byPlace else byPlace.reversed()) { it.at })
+        val seen = HashSet<String>()
+        // From the edge's whole time on: an album whose last message shares it with the edge's own is met too.
+        var at = edge?.at
+        var row: Long? = null
+        walk@ while (true) {
+            // A page and one more, so where it ends is seen in the same read.
+            val step = walkStep(db, where, args, newer, at, row, count + 1)
+            val albums = albumEnds(db, where, args, step.mapNotNullTo(HashSet()) { it.first.albumId }.filterNot(seen::contains))
+            for ((m, rowid) in step) {
+                // Full, and every bubble met from here on sits beyond the page's last: an album sits at its last message,
+                // which the walk meets before the rest of it. One met at the same time can still come before it.
+                if (best.size == count && beyond(m.createdAt, best.last().at.at)) break@walk
+                val key = m.albumId ?: m.id
+                if (!seen.add(key)) continue
+                val bubble = if (m.albumId != null) albums.getValue(key) else PageKey(key, BubbleAt(m.createdAt, rowid), m, 0)
+                if (!inPage(bubble.at)) continue
+                best += bubble
+                if (best.size > count) best.pollLast()
+            }
+            if (step.size <= count) break
+            step.last().let { (m, rowid) -> at = m.createdAt; row = rowid }
+        }
+        return best.toList().let { if (newer) it.asReversed() else it }
+    }
+
+    /**
+     * Up to `limit` of the chat's messages (as `where` has it), each with its row, one step along its index toward newer
+     * or older: from the newest when `at` is null, else from time `at`, all of it, or only past row `row` at it.
+     */
+    private fun walkStep(db: SQLiteDatabase, where: String, args: List<String>, newer: Boolean, at: Long?, row: Long?, limit: Int): List<Pair<Message, Long>> {
+        val (past, order) = if (newer) ">" to "ASC" else "<" to "DESC"
+        // Bound arguments are text, and text is always greater than a number, so these are read back as numbers.
+        val (from, edge) = when {
+            at == null -> "" to emptyList()
+            row == null -> " AND created_at $past= CAST(? AS INTEGER)" to listOf(at)
+            else -> " AND created_at $past= CAST(? AS INTEGER) AND (created_at $past CAST(? AS INTEGER) OR rowid $past CAST(? AS INTEGER))" to listOf(at, at, row)
+        }
+        return db.rawQuery(
+            "SELECT $pageColumns, rowid FROM messages WHERE $where$from ORDER BY created_at $order, rowid $order LIMIT $limit",
+            (args + edge.map { "$it" }).toTypedArray(),
+        ).use { c -> buildList { while (c.moveToNext()) add(c.message() to c.getLong(c.columnCount - 1)) } }
+    }
+
+    /** These albums as bubbles, by id: how many of their messages the chat has (as `where` has it), and where each sits. */
+    private fun albumEnds(db: SQLiteDatabase, where: String, args: List<String>, albums: List<String>): Map<String, PageKey> = buildMap {
+        for (part in albums.chunked(900)) db.rawQuery(
+            "SELECT album_id, COUNT(*), MAX(created_at), MAX(rowid) FROM messages INDEXED BY messages_album " +
+                "WHERE album_id IN (${part.joinToString(",") { "?" }}) AND $where GROUP BY album_id",
+            (part + args).toTypedArray(),
+        ).use { c -> while (c.moveToNext()) put(c.getString(0), PageKey(c.getString(0), BubbleAt(c.getLong(2), c.getLong(3)), null, c.getInt(1))) }
+    }
+
+    /** These albums' messages in the chat (as `where` has it), oldest first: read by the albums' own index. */
+    private fun albumsOfPage(db: SQLiteDatabase, where: String, args: List<String>, albums: List<String>): List<Message> =
+        albums.chunked(900).flatMap { part ->
+            db.rawQuery(
+                "SELECT $pageColumns FROM messages INDEXED BY messages_album " +
+                    "WHERE album_id IN (${part.joinToString(",") { "?" }}) AND $where ORDER BY created_at, rowid",
+                (part + args).toTypedArray(),
+            ).use { c -> buildList { while (c.moveToNext()) add(c.message()) } }
+        }
+
+    /** Where the bubble holding message `id` sits, to start a chat's pages there: its own place, or its album's. */
+    fun bubbleAt(id: String): BubbleAt? {
+        val db = readableDatabase
+        val (album, own) = db.rawQuery("SELECT album_id, created_at, rowid FROM messages WHERE id = ?", arrayOf(id))
+            .use { c -> if (c.moveToFirst()) c.getString(0) to BubbleAt(c.getLong(1), c.getLong(2)) else null } ?: return null
+        if (album == null) return own
+        // By the albums' index: matching on COALESCE(album_id, id) read every message.
+        return db.rawQuery("SELECT MAX(created_at), MAX(rowid) FROM messages WHERE album_id = ?", arrayOf(album))
+            .use { c -> if (c.moveToFirst() && !c.isNull(0)) BubbleAt(c.getLong(0), c.getLong(1)) else null }
+    }
 
     /** The files a paired device streamed here that still play from it (live, not kept): their ids. */
     fun streamedFrom(senderId: String): List<String> =
@@ -745,13 +944,18 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 20
             .use { c -> buildList { while (c.moveToNext()) add(c.getString(0)) } }
 
     /** Every message of an album, oldest first: a big one's whole, read when it's opened. */
-    fun albumMessages(albumId: String): List<Message> =
-        rows("SELECT $pageColumns FROM messages WHERE album_id = ? ORDER BY created_at, rowid", arrayOf(albumId)) { message() }
+    fun albumMessages(albumId: String, from: Int = 0, limit: Int = -1): List<Message> =
+        rows("SELECT $pageColumns FROM messages WHERE album_id = ? ORDER BY created_at, rowid LIMIT $limit OFFSET $from", arrayOf(albumId)) { message() }
 
-    /** The Wi-Fis the Lounge has messages from, most recently used first: one filter chip each. */
+    /**
+     * The Wi-Fis the Lounge has messages from, most recently used first: one filter chip each. Found by stepping from one
+     * Wi-Fi to the next in the Lounge's index, so it costs as many looks as Wi-Fis, not one per message.
+     */
     fun loungeNetworks(): List<String> =
         readableDatabase.rawQuery(
-            "SELECT lounge_network FROM messages WHERE chat_id = ? AND lounge_network IS NOT NULL GROUP BY lounge_network ORDER BY MAX(created_at) DESC",
+            "WITH RECURSIVE n(net) AS (SELECT MIN(lounge_network) FROM messages WHERE chat_id = ?1 AND lounge_network IS NOT NULL UNION ALL " +
+                "SELECT (SELECT MIN(lounge_network) FROM messages WHERE chat_id = ?1 AND lounge_network > n.net) FROM n WHERE n.net IS NOT NULL) " +
+                "SELECT net FROM n WHERE net IS NOT NULL ORDER BY (SELECT MAX(created_at) FROM messages WHERE chat_id = ?1 AND lounge_network = n.net) DESC",
             arrayOf(LOUNGE_CHAT_ID),
         ).use { c -> buildList { while (c.moveToNext()) add(c.getString(0)) } }
 
@@ -761,13 +965,85 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 20
         if (networkName(network) != name) put("network_name.$network", name).also { changed() }
     }
 
-    /** Ids and times of a chat's messages whose words contain `q` (any case), newest first, for search in a chat. */
-    fun chatMatches(chatId: String, q: String, limit: Int = 500): List<Pair<String, Long>> {
-        val like = "%" + q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+    /** A message found by search in a chat, and where it sits, to step on from. */
+    class SearchHit(val id: String, val at: Long, val row: Long)
+
+    /** Whether the messages from before search had its index are all in it. */
+    @Volatile private var searchIndexed = false
+
+    /** Indexes the messages from before search had its index, a slice at a time, so a write never waits long for it. */
+    fun buildSearchIndex() {
+        val db = writableDatabase
+        while (!searchIndexed) {
+            db.beginTransactionNonExclusive()
+            try {
+                val (top, upto) = db.rawQuery("SELECT top, upto FROM search_index", null).use { it.moveToFirst(); it.getLong(0) to it.getLong(1) }
+                if (upto < top) {
+                    val to = minOf(top, upto + SEARCH_INDEX_SLICE)
+                    db.execSQL("INSERT INTO messages_fts (docid, text) SELECT rowid, text FROM messages WHERE rowid > ? AND rowid <= ? AND text IS NOT NULL", arrayOf(upto, to))
+                    db.execSQL("UPDATE search_index SET upto = ?", arrayOf(to))
+                } else searchIndexed = true
+                db.setTransactionSuccessful()
+            } finally { db.endTransaction() }
+        }
+    }
+
+    /**
+     * Whether `q` is looked up by its words: each 3 letters or more, in a script whose words are spaced. A shorter one,
+     * or Chinese, Japanese, Korean or Thai, is found inside words by reading the chat's messages, as before the index.
+     */
+    private fun byWord(q: String): Boolean {
+        val words = searchWords(q)
+        return searchIndexed && words.isNotEmpty() && words.all { it.length >= 3 } && q.none { c -> Character.UnicodeScript.of(c.code) in UNSPACED }
+    }
+
+    /** The index's words for `q`, each matched as a word's start: "9941" finds "994120". */
+    private fun matchOf(q: String) = searchWords(q).joinToString(" ") { "$it*" }
+
+    /** Each of `q`'s words starts a word of `text`, as the index matches them (any case, any accent). */
+    private fun wordsIn(text: String, q: List<String>): Boolean {
+        val words = searchWords(text)
+        return q.all { w -> words.any { it.startsWith(w) } }
+    }
+
+    /** How many of a chat's messages match `q`, counted up to SEARCH_CAP (shown as "999+" past it). */
+    fun searchCount(chatId: String, q: String): Int =
+        if (byWord(q)) readableDatabase.rawQuery(
+            "SELECT COUNT(*) FROM (SELECT 1 FROM messages_fts CROSS JOIN messages m ON m.rowid = messages_fts.docid " +
+                "WHERE messages_fts MATCH ? AND m.chat_id = ? LIMIT $SEARCH_CAP)",
+            arrayOf(matchOf(q), chatId),
+        ).use { it.moveToFirst(); it.getInt(0) }
+        else readableDatabase.rawQuery(
+            "SELECT COUNT(*) FROM (SELECT 1 FROM messages INDEXED BY messages_chat WHERE chat_id = ? AND text LIKE ? ESCAPE '\\' LIMIT $SEARCH_CAP)",
+            arrayOf(chatId, likeOf(q)),
+        ).use { it.moveToFirst(); it.getInt(0) }
+
+    /**
+     * The next match of `q` in a chat older (or newer) than `from`, or the newest when `from` is null. Few matches are
+     * looked up in the index; many (`dense`, SEARCH_CAP or more) are found reading the chat's messages from `from` on,
+     * where one comes every few, as the index would gather them all to order them.
+     */
+    fun searchStep(chatId: String, q: String, from: SearchHit?, older: Boolean, dense: Boolean): SearchHit? {
+        val (cmp, order) = if (older) "<" to "DESC" else ">" to "ASC"
+        val past = if (from == null) "" else " AND (m.created_at $cmp ? OR (m.created_at = ? AND m.rowid $cmp ?))"
+        val at = if (from == null) emptyList() else listOf("${from.at}", "${from.at}", "${from.row}")
+        val byWord = byWord(q)
+        if (byWord && !dense) return readableDatabase.rawQuery(
+            "SELECT m.id, m.created_at, m.rowid FROM messages_fts CROSS JOIN messages m ON m.rowid = messages_fts.docid " +
+                "WHERE messages_fts MATCH ? AND m.chat_id = ?$past ORDER BY m.created_at $order, m.rowid $order LIMIT 1",
+            (listOf(matchOf(q), chatId) + at).toTypedArray(),
+        ).use { if (it.moveToFirst()) SearchHit(it.getString(0), it.getLong(1), it.getLong(2)) else null }
+        // Read in order from `from`: by its words' longest, then checked word by word as the index would match them.
+        val words = searchWords(q)
+        val like = if (byWord) likeOf(words.maxBy { it.length }) else likeOf(q)
         return readableDatabase.rawQuery(
-            "SELECT id, created_at FROM messages WHERE chat_id = ? AND text LIKE ? ESCAPE '\\' ORDER BY created_at DESC, rowid DESC LIMIT ?",
-            arrayOf(chatId, like, "$limit"),
-        ).use { c -> buildList { while (c.moveToNext()) add(c.getString(0) to c.getLong(1)) } }
+            "SELECT m.id, m.created_at, m.rowid, m.text FROM messages m INDEXED BY messages_chat " +
+                "WHERE m.chat_id = ?$past AND m.text LIKE ? ESCAPE '\\' ORDER BY m.created_at $order, m.rowid $order",
+            (listOf(chatId) + at + like).toTypedArray(),
+        ).use { c ->
+            while (c.moveToNext()) if (!byWord || wordsIn(c.getString(3), words)) return SearchHit(c.getString(0), c.getLong(1), c.getLong(2))
+            null
+        }
     }
 
     /** What a chat holds on this phone, for its info: messages, and how many of them are photos, videos and other files. */
@@ -784,11 +1060,24 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 20
     fun message(id: String): Message? =
         readableDatabase.rawQuery("SELECT $messageColumns FROM messages WHERE id = ?", arrayOf(id)).use { if (it.moveToFirst()) it.message() else null }
 
+    /** These messages, those still here, by id: what a page's replies quote. */
+    fun messagesById(ids: Collection<String>): List<Message> = ids.distinct().chunked(500).flatMap { part ->
+        readableDatabase.rawQuery("SELECT $messageColumns FROM messages WHERE id IN (${part.joinToString(",") { "?" }})", part.toTypedArray())
+            .use { c -> buildList { while (c.moveToNext()) add(c.message()) } }
+    }
+
+    /**
+     * Every chat with messages, as a table `c` for a query to follow: found by stepping along the chats' index from one
+     * to the next, as many looks as chats. Listing them by reading every message's chat grew with the history.
+     */
+    private val everyChat = "WITH RECURSIVE c(chat_id) AS (SELECT MIN(chat_id) FROM messages UNION ALL " +
+        "SELECT (SELECT MIN(chat_id) FROM messages WHERE chat_id > c.chat_id) FROM c WHERE c.chat_id IS NOT NULL) "
+
     /** The last message of each chat, for the chat list. */
     fun lastMessages(): Map<String, Message> =
         rows(
             // One look per chat in its index, not one per message.
-            "SELECT $messageColumns FROM messages WHERE rowid IN (SELECT (SELECT rowid FROM messages WHERE chat_id = c.chat_id ORDER BY created_at DESC, rowid DESC LIMIT 1) FROM (SELECT DISTINCT chat_id FROM messages) c)",
+            "${everyChat}SELECT $messageColumns FROM messages WHERE rowid IN (SELECT (SELECT rowid FROM messages WHERE chat_id = c.chat_id ORDER BY created_at DESC, rowid DESC LIMIT 1) FROM c WHERE c.chat_id IS NOT NULL)",
             null,
         ) { message() }.associateBy { it.chatId }
 
@@ -814,7 +1103,7 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 20
             if (m.chatId == LOUNGE_CHAT_ID) put("lounge_network", m.network ?: runCatching { loungeNetwork() }.getOrNull())
         }
         val added = writableDatabase.insertWithOnConflict("messages", null, values, SQLiteDatabase.CONFLICT_IGNORE) != -1L
-        if (added) changed()
+        if (added) changed(m.chatId)
         return added
     }
 
@@ -837,17 +1126,17 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 20
     /** A message's file changed: its bytes arrived, it failed, or it's being tried again. */
     fun setAttachment(id: String, a: Attachment) {
         // A file that finishes after its message was deleted can't bring it back.
-        if (writableDatabase.update("messages", ContentValues().apply { attachment(a) }, "id = ? AND deleted = 0", arrayOf(id)) > 0) changed()
+        if (writableDatabase.update("messages", ContentValues().apply { attachment(a) }, "id = ? AND deleted = 0", arrayOf(id)) > 0) changed(chatOf(id))
     }
 
     /** The chats with paired laptops' guests that have anything in them (`dm:` chats, which the laptops pass on). */
     fun relayChats(): List<String> =
-        readableDatabase.rawQuery("SELECT DISTINCT chat_id FROM messages WHERE chat_id LIKE 'dm:%'", null)
+        readableDatabase.rawQuery("${everyChat}SELECT chat_id FROM c WHERE chat_id LIKE 'dm:%'", null)
             .use { c -> buildList { while (c.moveToNext()) add(c.getString(0)) } }
 
     /** Files of a paired device that haven't arrived yet, and this phone's own still being copied in. */
     fun waitingFiles(chatId: String): List<Message> =
-        rows("SELECT $messageColumns FROM messages WHERE chat_id = ? AND att_status = 'uploading' ORDER BY created_at", arrayOf(chatId)) { message() }
+        rows("SELECT $messageColumns FROM messages INDEXED BY messages_uploading WHERE chat_id = ? AND att_status = 'uploading' ORDER BY created_at", arrayOf(chatId)) { message() }
 
     /** Where this phone's own unsent files are read from, so their permission is kept until they're copied. */
     fun unsentSources(): Set<String> =
@@ -860,14 +1149,14 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 20
      */
     fun editMessage(id: String, text: String, at: Long, vouch: String? = null) {
         val values = ContentValues().apply { put("text", text); put("edited_at", at); if (vouch != null) put("vouch", vouch) }
-        if (writableDatabase.update("messages", values, "id = ? AND deleted = 0 AND text IS NOT NULL", arrayOf(id)) > 0) changed()
+        if (writableDatabase.update("messages", values, "id = ? AND deleted = 0 AND text IS NOT NULL", arrayOf(id)) > 0) changed(chatOf(id))
     }
 
     /** Others' edits in a chat not yet looked at from the "edited" pill, oldest first, with each edit's time. */
     fun unseenEdits(chatId: String): List<Pair<String, Long>> {
         val seen = seenEdits()
         return readableDatabase.rawQuery(
-            "SELECT id, edited_at FROM messages WHERE chat_id = ? AND edited_at IS NOT NULL AND deleted = 0 AND sender_id != 'self' ORDER BY created_at, rowid",
+            "SELECT id, edited_at FROM messages INDEXED BY messages_edited WHERE chat_id = ? AND edited_at IS NOT NULL AND deleted = 0 AND sender_id != 'self' ORDER BY created_at, rowid",
             arrayOf(chatId),
         ).use { c -> buildList { while (c.moveToNext()) if (seen[c.getString(0)] != c.getLong(1)) add(c.getString(0) to c.getLong(1)) } }
     }
@@ -892,7 +1181,18 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 20
     fun unseenStreamNews(chatId: String): List<StreamNews> {
         val news = streamNews()
         if (news.isEmpty()) return emptyList()
-        return messages(chatId).filter { it.id in news && !it.deleted && it.senderId != "self" }.map { StreamNews(it.id, it.attachment?.stopped == true, it.albumId ?: it.id) }
+        // Only the messages the news is about, looked up by id, in the chat's order: reading the whole chat for them grew
+        // with it. The chat is checked here: asked for in SQL, it walked the chat's index instead.
+        class Found(val news: StreamNews, val at: Long, val row: Long)
+        return news.keys.chunked(900).flatMap { part ->
+            readableDatabase.rawQuery(
+                "SELECT id, att_name IS NOT NULL AND lounge_stopped = 1, COALESCE(album_id, id), created_at, rowid, chat_id FROM messages " +
+                    "WHERE id IN (${part.joinToString(",") { "?" }}) AND deleted = 0 AND sender_id != 'self'",
+                part.toTypedArray(),
+            ).use { c ->
+                buildList { while (c.moveToNext()) if (c.getString(5) == chatId) add(Found(StreamNews(c.getString(0), c.getInt(1) == 1, c.getString(2)), c.getLong(3), c.getLong(4))) }
+            }
+        }.sortedWith(compareBy({ it.at }, { it.row })).map { it.news }
     }
 
     /**
@@ -924,14 +1224,15 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 20
         }
         writableDatabase.update("messages", emptied, "id = ?", arrayOf(id))
         deleteFile(id)
-        changed()
+        changed(chatOf(id))
     }
 
     /** Removes a message from this phone alone, with its file: the Wi-Fi Lounge, where deleting is for the one deleting. */
     fun forgetMessage(id: String) {
+        val chat = chatOf(id)
         writableDatabase.delete("messages", "id = ?", arrayOf(id))
         deleteFile(id)
-        changed()
+        changed(chat)
     }
 
     // ---------- Signed in the Lounge ----------
@@ -969,7 +1270,7 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 20
 
     /** Where the bin keeps files, beside the chats' own so moving one there is instant. */
     private val trashDir = java.io.File(filesDir.parentFile ?: filesDir, ".trash")
-    fun trashFile(id: String) = java.io.File(trashDir, id)
+    fun trashFile(id: String) = chatFile(trashDir, id)
 
     /** Columns both tables have: the bin was made from messages as it was then. */
     private fun trashColumns(db: SQLiteDatabase): String {
@@ -985,7 +1286,7 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 20
         db.execSQL("INSERT INTO trash ($columns) SELECT $columns FROM messages WHERE id = ?", arrayOf(id))
         db.execSQL("INSERT OR REPLACE INTO trash_at (id, chat_id, at) SELECT id, chat_id, ? FROM messages WHERE id = ?", arrayOf<Any>(System.currentTimeMillis(), id))
         val kept = file(id)
-        if (kept.exists()) { trashDir.mkdirs(); kept.renameTo(trashFile(id)) }
+        if (kept.exists()) kept.renameTo(trashFile(id).also { it.parentFile?.mkdirs() })
         emptyOldTrash()
     }
 
@@ -1013,8 +1314,8 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 20
             for (table in listOf("trash", "trash_at", "forgotten", "lounge_forgotten")) db.delete(table, "id = ?", arrayOf(id))
             db.setTransactionSuccessful()
         } finally { db.endTransaction() }
-        trashFile(id).takeIf { it.exists() }?.renameTo(file(id))
-        changed()
+        trashFile(id).takeIf { it.exists() }?.renameTo(file(id).also { it.parentFile?.mkdirs() })
+        changed(chatOf(id))
     }
 
     /** What's been in the bin longer than TRASH_KEEP_MS goes for good, file and all. */
@@ -1051,7 +1352,7 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 20
         } finally { db.endTransaction() }
         for ((id) in live) deleteFile(id)
         for (id in binned) trashFile(id).delete()
-        changed()
+        changed(LOUNGE_CHAT_ID)
         return live.map { it.first }
     }
 
@@ -1061,7 +1362,7 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 20
     /** A message's file goes, and with it whatever else this phone made or kept of it: no copy is left behind. */
     private fun deleteFile(id: String) {
         file(id).delete()
-        java.io.File(filesDir, "$id.part").delete()
+        partFile(id).delete()
         previewFile(cacheDir, id).delete()
         StreamCache.forget(id)
         runCatching { coil3.SingletonImageLoader.get(appContext).diskCache?.remove("thumb:$id") }
@@ -1081,14 +1382,16 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 20
      */
     fun removeFiles(ids: Collection<String>): Long {
         var freed = 0L
+        val chats = HashSet<String>()
         for (id in ids) {
-            val size = readableDatabase.rawQuery("SELECT att_size FROM messages WHERE id = ? AND att_status = 'ready'", arrayOf(id))
-                .use { if (it.moveToFirst()) it.getLong(0) else null } ?: continue
+            val (size, chat) = readableDatabase.rawQuery("SELECT att_size, chat_id FROM messages WHERE id = ? AND att_status = 'ready'", arrayOf(id))
+                .use { if (it.moveToFirst()) it.getLong(0) to it.getString(1) else null } ?: continue
             writableDatabase.update("messages", ContentValues().apply { put("att_status", "removed") }, "id = ?", arrayOf(id))
             deleteFile(id)
             freed += size
+            chats += chat
         }
-        if (freed > 0 || ids.isNotEmpty()) changed()
+        if (freed > 0 || ids.isNotEmpty()) changed(*chats.toTypedArray())
         return freed
     }
 
@@ -1187,7 +1490,7 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 20
             .use { c -> buildList { while (c.moveToNext()) add(c.getString(0)) } }
         writableDatabase.delete("messages", "chat_id = ?", arrayOf(chatId))
         ids.forEach(::deleteFile)
-        changed()
+        changed(chatId)
     }
 
     /** A setting holding a list, such as pinned chats or pinned messages. */
@@ -1226,10 +1529,11 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 20
 
     /** Of these, the others' Lounge messages this phone hasn't yet said it saw. */
     fun seenUntold(ids: Collection<String>): List<String> = ids.chunked(500).flatMap { part ->
+        // By id, the chat checked here: asked for the chat in SQL, it walked the Lounge's index instead of looking each up.
         readableDatabase.rawQuery(
-            "SELECT id FROM messages WHERE id IN (${part.joinToString(",") { "?" }}) AND chat_id = ? AND sender_id != 'self' AND deleted = 0 AND lounge_seen_told IS NULL",
-            (part + LOUNGE_CHAT_ID).toTypedArray(),
-        ).use { c -> buildList { while (c.moveToNext()) add(c.getString(0)) } }
+            "SELECT id, chat_id FROM messages WHERE id IN (${part.joinToString(",") { "?" }}) AND sender_id != 'self' AND deleted = 0 AND lounge_seen_told IS NULL",
+            part.toTypedArray(),
+        ).use { c -> buildList { while (c.moveToNext()) if (c.getString(1) == LOUNGE_CHAT_ID) add(c.getString(0)) } }
     }
 
     /** This phone said it saw these: never again. Nothing on screen depends on it, so nothing reads again. */
@@ -1275,22 +1579,29 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 20
      * counts at the time they sent it, so they see it read.
      */
     fun readUpToTheirs(chatId: String, upTo: Long): Long =
-        readableDatabase.rawQuery("SELECT MAX(vouch_sent_at) FROM messages WHERE chat_id = ? AND created_at <= ?", arrayOf(chatId, upTo.toString()))
+        // Among the few kept with a sent time of their own (MAX leaves out the rest anyway), by their index.
+        readableDatabase.rawQuery("SELECT MAX(vouch_sent_at) FROM messages INDEXED BY messages_vouch_sent WHERE chat_id = ? AND created_at <= ? AND vouch_sent_at IS NOT NULL", arrayOf(chatId, upTo.toString()))
             .use { if (it.moveToFirst() && !it.isNull(0)) maxOf(upTo, it.getLong(0)) else upTo }
 
     /** When the newest message from someone else in a chat was sent, or null when there's none: how far opening it reads. */
     fun newestFromOthers(chatId: String): Long? =
-        readableDatabase.rawQuery("SELECT MAX(created_at) FROM messages WHERE chat_id = ? AND sender_id != 'self'", arrayOf(chatId))
+        readableDatabase.rawQuery("SELECT MAX(created_at) FROM messages INDEXED BY messages_theirs WHERE chat_id = ? AND sender_id != 'self'", arrayOf(chatId))
             .use { if (it.moveToFirst() && !it.isNull(0)) it.getLong(0) else null }
 
     fun readUpTo(chatId: String, deviceId: String): Long =
         readableDatabase.rawQuery("SELECT up_to FROM reads WHERE chat_id = ? AND device_id = ?", arrayOf(chatId, deviceId)).use { if (it.moveToFirst()) it.getLong(0) else 0L }
 
     /** Messages from the other device newer than what this phone read. */
-    fun unread(chatId: String): Int =
+    fun unread(chatId: String): Int = fromOthersAfter(chatId, readUpTo(chatId, "self"))
+
+    /**
+     * How many of a chat's messages from others came after `at`, by the chat's index, counting no further than 100: a
+     * count shows as 99+ beyond that (CountBadge), so a chat of millions unread costs no more than one of a hundred.
+     */
+    fun fromOthersAfter(chatId: String, at: Long): Int =
         readableDatabase.rawQuery(
-            "SELECT count(*) FROM messages WHERE chat_id = ? AND sender_id != 'self' AND created_at > ?",
-            arrayOf(chatId, readUpTo(chatId, "self").toString()),
+            "SELECT COUNT(*) FROM (SELECT 1 FROM messages INDEXED BY messages_theirs WHERE chat_id = ? AND sender_id != 'self' AND created_at > ? LIMIT 100)",
+            arrayOf(chatId, at.toString()),
         ).use { it.moveToFirst(); it.getInt(0) }
 
     // ---------- Outbox ----------
@@ -1327,14 +1638,14 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 20
             readableDatabase.rawQuery("SELECT 1 FROM outbox WHERE message_id = ? LIMIT 1", arrayOf(item.messageId)).use { it.moveToFirst() }
         if (item.messageId != null && !stillGoing && heard) {
             writableDatabase.update("messages", ContentValues().apply { put("delivered", 1) }, "id = ?", arrayOf(item.messageId))
-            changed()
+            changed(chatOf(item.messageId))
         }
     }
 
     /** One of this phone's own Lounge messages that waited for its Wi-Fi went: it shows as sent. */
     fun markDelivered(id: String) {
         writableDatabase.update("messages", ContentValues().apply { put("delivered", 1) }, "id = ?", arrayOf(id))
-        changed()
+        changed(chatOf(id))
     }
 
     fun withNews(): List<String> =

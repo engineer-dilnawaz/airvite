@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <!-- A zip: a folder with papers inside and a zip across its front. Android draws the same (res/drawable/zip_folder.xml). -->
+  <defs>
+    <linearGradient id="back" x1="0" y1="48" x2="482" y2="440" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#F7B500"/><stop offset="1" stop-color="#FFA000"/>
+    </linearGradient>
+    <linearGradient id="front" x1="0" y1="184" x2="482" y2="464" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FFE39A"/><stop offset="1" stop-color="#FFC529"/>
+    </linearGradient>
+    <linearGradient id="pull" x1="380" y1="304" x2="512" y2="384" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FF9A1F"/><stop offset="1" stop-color="#EF6C00"/>
+    </linearGradient>
+  </defs>
+  <path d="M24 48h128c14 0 27 5 38 14l42 33c9 7 20 11 31 11h179c22 0 40 18 40 40v270H0V72c0-13 11-24 24-24z" fill="url(#back)"/>
+  <rect x="72" y="133" width="358" height="120" rx="14" fill="#FFD58A"/>
+  <rect x="52" y="153" width="358" height="110" rx="14" fill="#FFF4DC"/>
+  <path d="M24 184h434c13 0 24 11 24 24v232c0 13-11 24-24 24H24c-13 0-24-11-24-24V208c0-13 11-24 24-24z" fill="url(#front)"/>
+  <rect x="0" y="327" width="384" height="29" fill="#FF9F1C"/>
+  <path fill="#FFB347" d="M0 313h20v28H0zM40 313h20v28H40zM80 313h20v28H80zM120 313h20v28h-20zM160 313h20v28h-20zM200 313h20v28h-20zM240 313h20v28h-20zM280 313h20v28h-20zM320 313h20v28h-20zM360 313h20v28h-20z"/>
+  <path fill="#F57C00" d="M20 342h20v28H20zM60 342h20v28H60zM100 342h20v28h-20zM140 342h20v28h-20zM180 342h20v28h-20zM220 342h20v28h-20zM260 342h20v28h-20zM300 342h20v28h-20zM340 342h20v28h-20z"/>
+  <path d="M380 326l40-20h74c10 0 18 8 18 18v42c0 10-8 18-18 18h-74l-40-20z" fill="url(#pull)"/>
+  <rect x="462" y="321" width="32" height="44" rx="14" fill="#FFE39A"/>
+</svg>

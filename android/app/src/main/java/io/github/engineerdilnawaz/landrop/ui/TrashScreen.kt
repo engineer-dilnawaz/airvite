@@ -67,8 +67,7 @@ fun TrashScreen(node: Node, chatId: String, go: Go) {
     fun stopPicking() { picking = false; picked = emptySet() }
     androidx.activity.compose.BackHandler(picking) { stopPicking() }
     val context = androidx.compose.ui.platform.LocalContext.current
-    val player = remember { Player(context.applicationContext) }
-    androidx.compose.runtime.DisposableEffect(player) { onDispose { player.stop() } }
+    val player = rememberPlayer()
     var media by remember { mutableStateOf<Pair<List<MediaItem>, Int>?>(null) }
     var audio by remember { mutableStateOf<Pair<io.github.engineerdilnawaz.landrop.core.Message, Attach.Audio>?>(null) }
     var preview by remember { mutableStateOf<Triple<String, String, Preview>?>(null) }

@@ -47,23 +47,22 @@ object Wipe {
     }
 
     /**
-     * At start, before the Node opens the chats: the rows go at once (quick) with the marker in the same transaction;
-     * the files they pointed at go on a background thread, so the screen never waits. Until that finishes, the wipe's
-     * time is kept (FILES_BEFORE) and it carries on at the next start. A failure is written down and the app carries on.
+     * At start, on the store the Node will use, before the Node reads the chats: the rows go at once (quick) with the
+     * marker in the same transaction; the files they pointed at go on a background thread, so the screen never waits.
+     * Until that finishes, the wipe's time is kept (FILES_BEFORE) and it carries on at the next start. A failure is
+     * written down and the app carries on.
      */
-    fun runOnce(context: Context) {
+    fun runOnce(context: Context, store: Store) {
         try {
-            val before = Store(context).use { store ->
-                if (due(store.setting(MARKER))) {
-                    Log.i(TAG, "wiping data from before generation $DATA_GENERATION")
-                    wipeRows(store)
-                }
-                store.setting(FILES_BEFORE)?.toLongOrNull()
-            } ?: return
+            if (due(store.setting(MARKER))) {
+                Log.i(TAG, "wiping data from before generation $DATA_GENERATION")
+                wipeRows(store)
+            }
+            val before = store.setting(FILES_BEFORE)?.toLongOrNull() ?: return
             val app = context.applicationContext
             kotlin.concurrent.thread(isDaemon = true, name = "airvite-wipe") {
                 try {
-                    Store(app).use { store -> wipeFiles(app, store, before) }
+                    wipeFiles(app, store, before)
                 } catch (e: Exception) {
                     Log.w(TAG, "the wipe's files weren't all deleted; carrying on next start", e)
                 }
@@ -100,6 +99,7 @@ object Wipe {
             db.setTransactionSuccessful()
         } finally {
             db.endTransaction()
+            store.forgetKv()
         }
         runCatching { BackupLock.forget() }.onFailure { Log.w(TAG, "couldn't drop the backup lock's key", it) }
         return at

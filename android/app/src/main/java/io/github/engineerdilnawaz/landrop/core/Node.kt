@@ -9,8 +9,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -18,12 +21,11 @@ import kotlinx.coroutines.withContext
  * This phone as a LANDrop: its store, its server, Bonjour, pairing and paired chats, wired together and started once
  * per process. The phone's counterpart of a laptop's startHost.
  */
-class Node(private val context: Context, private val notify: Notifier) {
+class Node(private val context: Context, private val notify: Notifier, val store: Store) {
     @OptIn(ExperimentalCoroutinesApi::class)
     val loop = Dispatchers.IO.limitedParallelism(1)
     // Rule one: the app never crashes. Background work that fails is written down and the rest carries on.
     val scope = CoroutineScope(SupervisorJob() + loop + Survive)
-    val store = Store(context)
     val discovery = Discovery(context)
     /** Every other LANDrop by who it is, and whether it's here: what every screen reads, never Bonjour directly. */
     val peers: PeerDirectory = PeerDirectory(store, scope, network = ::network, onHealth = { id, health -> paired.heardHealth(id, health) })
@@ -78,7 +80,7 @@ class Node(private val context: Context, private val notify: Notifier) {
     /** On a VPN, devices stop finding each other: the app says so, wherever you are in it. */
     val vpn = VpnWatch(context)
     /** Wi-Fi, mobile data or nothing, for the banner at the top of the app. */
-    val net = NetWatch(context, scope)
+    val net = NetWatch(context, scope, ::network)
     private val _port = MutableStateFlow(0)
     val port: StateFlow<Int> = _port
 
@@ -235,7 +237,7 @@ class Node(private val context: Context, private val notify: Notifier) {
             StreamCache.forget(messageId)
             previews.forget(messageId)
             // A copy being saved of it, part-way: it won't be shared again to finish.
-            java.io.File(store.filesDir, "$messageId.part").delete()
+            store.partFile(messageId).delete()
         }
     }
 
@@ -243,8 +245,10 @@ class Node(private val context: Context, private val notify: Notifier) {
         store.loungeNetwork = ::loungeNetwork
         // What survives Clear storage: files from before move to Documents/LANDrop, and the copy there is written on its
         // schedule (BackupWork) or when asked. Once now when there's none yet, as after a restore, which removes the old.
-        scope.launch(Dispatchers.IO) { Backup.moveOldFiles(context, store.filesDir) }
+        scope.launch(Dispatchers.IO) { store.filesSettled = Backup.moveOldFiles(context, store.filesDir) }
         scope.launch(Dispatchers.IO) { previews.sweep { store.message(it) != null }; StreamCache.dropOld(context) }
+        // Messages from before search had its index: indexed in the background; search reads them all until it's done.
+        scope.launch(Dispatchers.IO) { runCatching { store.buildSearchIndex() }.onFailure { android.util.Log.w("Node", "search index", it) } }
         // Not while a restore is still on offer: this fresh start's empty chats would only be a copy of nothing.
         scope.launch(Dispatchers.IO) { if (!Backup.exists() && store.setting("restore_offer") != "pending") Backup.write(context, store) }
         // This phone's own Lounge files are offered once they're copied in.
@@ -460,10 +464,33 @@ class Node(private val context: Context, private val notify: Notifier) {
      */
     fun loungeNetwork(): String? = runCatching {
         // On mobile data the carrier's router isn't a Wi-Fi: no Lounge network here, rather than one named after it.
-        if (net.state.value != io.github.engineerdilnawaz.landrop.core.NetWatch.Net.Local) return@runCatching null
+        val router = net.wifi.value ?: return@runCatching null
         if (net.onHotspot()) return@runCatching LOUNGE_HOTSPOT
-        network().takeIf { it != "unknown" }?.also { id -> net.wifiName()?.let { store.setNetworkName(id, it) } }
+        router.takeIf { it != "unknown" }?.also { id -> net.wifiName()?.let { store.setNetworkName(id, it) } }
     }.getOrNull()
+
+    /** The Wi-Fis the Lounge has messages from (most recently used first), the one this phone is on, and the one it shows (null: All). */
+    data class LoungeWifi(val networks: List<String>, val here: String?, val shown: String?)
+
+    /** Counts the Lounge's Wi-Fi picks, so [loungeWifi] is read again for each. */
+    private val loungePicks = MutableStateFlow(0)
+
+    /**
+     * The Lounge's Wi-Fis and the one it shows, read in one place and again only when what it's read from changes: the
+     * Wi-Fi this phone settles on, the Lounge's messages, or a pick. Null until first read.
+     */
+    val loungeWifi: StateFlow<LoungeWifi?> =
+        combine(net.wifi, store.chatChanges(LOUNGE_CHAT_ID), loungePicks) { _, _, _ ->
+            val networks = store.loungeNetworks()
+            val here = loungeNetwork()
+            LoungeWifi(networks, here, loungeFilter(store.setting("lounge_network"), networks, here))
+        }.flowOn(Dispatchers.IO).stateIn(scope, SharingStarted.Eagerly, null)
+
+    /** Shows the Lounge's messages from one Wi-Fi, or from all ([LOUNGE_ALL_NETWORKS]); kept for next time. */
+    fun pickLoungeNetwork(value: String) {
+        store.setSetting("lounge_network", value)
+        loungePicks.value++
+    }
 
     /**
      * Which Wi-Fi this is, to rank each device's addresses by where they were found: its router's address and the

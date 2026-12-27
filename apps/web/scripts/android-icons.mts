@@ -60,6 +60,7 @@ const ICONS: Record<string, string> = {
   settings: "Setting2",
   share: "Export",
   sliders: "Setting4",
+  sort: "ArrowSwapVertical",
   storage: "Driver",
   sun: "Sun1",
   tick_square: "TickSquare",

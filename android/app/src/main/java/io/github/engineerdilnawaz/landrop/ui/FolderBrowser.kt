@@ -105,7 +105,8 @@ fun FolderBrowser(tree: String, name: String, onDismiss: () -> Unit) {
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     val ext = e.name.substringAfterLast('.', "").uppercase().take(4).ifEmpty { "FILE" }
-                    Box(
+                    if (!e.folder && ext == "ZIP") ZipIcon(44.dp)
+                    else Box(
                         Modifier.size(44.dp).clip(Squircle(12.dp)).background(if (e.folder) Color(0xFFF59E0B) else extColour(ext)),
                         contentAlignment = Alignment.Center,
                     ) {

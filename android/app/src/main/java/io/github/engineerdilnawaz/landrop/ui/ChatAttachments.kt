@@ -1,7 +1,6 @@
 package io.github.engineerdilnawaz.landrop.ui
 
-import androidx.compose.foundation.MarqueeSpacing
-import androidx.compose.foundation.basicMarquee
+import coil3.request.allowHardware
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.asComposeRenderEffect
 
@@ -222,10 +221,10 @@ fun AttachView(id: String, a: Attach, mine: Boolean, ink: Color, name: String, o
     // `whole`: a tall photo or video at its own shape, not cut to the chat's.
     val tallest = if (whole) 0f else 0.8f
     when (a) {
-        is Attach.Photo -> Picture(a.seed, a.ratio, Modifier.bubbleTap(onClick = onOpen), tallest = tallest, uri = a.uri, gif = a.moves && !a.stopped, kept = a.thumb) {
+        is Attach.Photo -> Picture(a.seed, a.ratio, Modifier.bubbleTap(onClick = onOpen), tallest = tallest, uri = a.uri, gif = a.moves && !a.stopped, kept = a.thumb, owner = id) {
             if (a.gif) Badge("GIF", Modifier.align(Alignment.TopStart).padding(8.dp))
         }
-        is Attach.Video -> Picture(a.seed, a.ratio, Modifier.bubbleTap(onClick = onOpen), tallest = tallest, uri = a.uri) {
+        is Attach.Video -> Picture(a.seed, a.ratio, Modifier.bubbleTap(onClick = onOpen), tallest = tallest, uri = a.uri, owner = id) {
             Box(Modifier.align(Alignment.Center).size(54.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.45f)), contentAlignment = Alignment.Center) {
                 PlayMark(playing = false, Color.White, 22.dp)
             }
@@ -254,6 +253,10 @@ internal fun Picture(
     fallback: String? = null,
     /** Kept on this phone under this name (see rememberStill), so it shows at once next time. */
     keep: String? = null,
+    /** How wide it's read: a grid's tile needs far fewer pixels than a bubble as wide as the screen. */
+    px: Int = 1080,
+    /** Whose picture it is (see rememberStill). */
+    owner: Any? = null,
     overlay: @Composable androidx.compose.foundation.layout.BoxScope.() -> Unit = {},
 ) {
     val (top, bottom) = pictureColours[abs(seed) % pictureColours.size]
@@ -278,7 +281,7 @@ internal fun Picture(
         if (uri != null) {
             // A GIF plays, in a loop, right in the bubble; anything else shows its picture.
             val moving = if (gif) rememberAnimated(uri) else null
-            val still = if (moving == null) rememberStill(uri, keep = keep, fallback = fallback) else null
+            val still = if (moving == null) rememberStill(uri, px, keep = keep, fallback = fallback, owner = owner) else null
             when {
                 moving != null -> Animated(moving, Modifier.fillMaxSize())
                 still?.bitmap != null -> androidx.compose.foundation.Image(still.bitmap, null, Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
@@ -403,6 +406,7 @@ private val TileShape = Squircle(14.dp)
 internal fun FileTypeTile(name: String, modifier: Modifier, counted: Boolean = false) {
     val ext = fileExt(name)
     Box(modifier.background(extColour(ext).copy(alpha = 0.16f)), contentAlignment = Alignment.Center) {
+        if (ext == "ZIP") return@Box ZipIcon(56.dp)
         Box(Modifier.size(56.dp).clip(Squircle(16.dp)).background(extColour(ext)), contentAlignment = Alignment.Center) {
             // Under "+N" the count says it instead.
             if (!counted) Text(ext, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color.White)
@@ -431,7 +435,7 @@ private fun AlbumTile(t: Tile, modifier: Modifier, quiet: Boolean = false, count
         if (preview != null && SlowPictures.shown(t.message ?: "${t.seed}")) androidx.compose.foundation.Image(preview, null, Modifier.matchParentSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
         // Its picture still being read from its sender: the light sweeping across its place, as the album's page has.
         else if (t.uri == null && (preview != null || t.stream != null || t.preview != null)) Box(Modifier.matchParentSize().background(colors.field)) { PictureLoading() }
-        else Picture(t.seed, null, Modifier.matchParentSize(), shape = TileShape, uri = t.uri, kept = t.thumb)
+        else Picture(t.seed, null, Modifier.matchParentSize(), shape = TileShape, uri = t.uri, kept = t.thumb, owner = t.message)
         // A GIF or sticker plays over its still once it's read, as a lone one does in its bubble.
         if (t.moving != null && !t.stopped) (t.uri ?: t.stream)?.let { src -> rememberAnimated(src)?.let { Animated(it, Modifier.matchParentSize()) } }
         t.seconds?.takeUnless { quiet }?.let {
@@ -670,6 +674,16 @@ class Player(private val context: android.content.Context? = null) {
 
 val LocalPlayer = staticCompositionLocalOf { Player() }
 
+/** One screen's player: it plays while the screen shows (one at a time), and stops and lets go of its sound when it closes. */
+@Composable
+fun rememberPlayer(key: Any? = null): Player {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val player = androidx.compose.runtime.remember(key) { Player(context.applicationContext) }
+    androidx.compose.runtime.LaunchedEffect(player, player.current, player.playing) { player.run() }
+    androidx.compose.runtime.DisposableEffect(player) { onDispose { player.stop(); player.release() } }
+    return player
+}
+
 /** Play, or pause while it plays. */
 @Composable
 internal fun PlayMark(playing: Boolean, tint: Color, size: Dp) {
@@ -771,9 +785,15 @@ private fun FileAction(icon: androidx.compose.ui.graphics.vector.ImageVector, la
     }
 }
 
-/** A file's type as a page: its colour, a folded corner, and its extension along the foot. */
+/** A zip, wherever one shows: a folder zipped shut (res/drawable/zip_folder.xml), as the laptops show it. */
+@Composable
+internal fun ZipIcon(size: androidx.compose.ui.unit.Dp, modifier: Modifier = Modifier) =
+    androidx.compose.foundation.Image(androidx.compose.ui.res.painterResource(io.github.engineerdilnawaz.landrop.R.drawable.zip_folder), "Zip", modifier.size(size))
+
+/** A file's type as a page: its colour, a folded corner, and its extension along the foot; a zip, its folder. */
 @Composable
 internal fun DocPage(colour: Color, label: Color, ext: String, width: androidx.compose.ui.unit.Dp = 40.dp) {
+    if (ext == "ZIP") return Box(Modifier.size(width = width, height = width * 1.25f), contentAlignment = Alignment.Center) { ZipIcon(width) }
     Box(Modifier.size(width = width, height = width * 1.25f)) {
         androidx.compose.foundation.Canvas(Modifier.matchParentSize()) {
             val fold = size.width * 0.34f
@@ -902,7 +922,9 @@ fun bytes(n: Long): String = when {
     else -> "$n B"
 }
 
-internal fun clock(seconds: Int) = "%d:%02d".format(seconds / 60, seconds % 60)
+/** A length or a place in it: 4:05, and from an hour 1:52:35. */
+internal fun clock(seconds: Int) =
+    if (seconds >= 3600) "%d:%02d:%02d".format(seconds / 3600, seconds / 60 % 60, seconds % 60) else "%d:%02d".format(seconds / 60, seconds % 60)
 
 /** Code, a curl command, Markdown or JSON in a message, as the laptop spots them. */
 /** What a snippet is: it decides how the viewer shows it. */
@@ -925,6 +947,8 @@ fun snippetOf(text: String): Snippet? {
     }
     if (t.startsWith("curl ", ignoreCase = true)) return Snippet(SnippetKind.Curl, "cURL", "cURL command", t, "bash")
     jsonSnippet(t)?.let { return it }
+    // Markdown takes two lines or more: one line is told at once, without the patterns (every row drawn asks).
+    if ('\n' !in t) return null
     val lines = t.lines()
     val signs = markdownSigns.count { it.containsMatchIn(t) }
     if (lines.size >= 2 && (signs >= 2 || (signs >= 1 && lines.size >= 3 && Regex("(?m)^#{1,6}\\s+\\S").containsMatchIn(t)))) {
@@ -1008,25 +1032,52 @@ internal fun rememberStill(
     keep: String? = null,
     /** Read instead when `uri` can't be. */
     fallback: String? = null,
+    /** Whose picture it is (a message): a new `uri` for the same one keeps its picture up until the new one reads. */
+    owner: Any? = null,
 ): Still {
     val context = androidx.compose.ui.platform.LocalContext.current
     val loader = coil3.SingletonImageLoader.get(context)
     val key = "$px $uri"
-    fun cached() = loader.memoryCache?.get(coil3.memory.MemoryCache.Key(key))?.image?.toBitmap()?.asImageBitmap()
-    return androidx.compose.runtime.produceState(remember(key) { Still(cached()) }, key) {
-        // Its own picture, not the one before: the state outlives a change of `uri`.
-        value = Still(cached())
-        if (value.bitmap != null) return@produceState
+    fun at(px: Int) = loader.memoryCache?.get(coil3.memory.MemoryCache.Key("$px $uri"))?.image?.toBitmap()?.asImageBitmap()
+    fun cached() = at(px)
+    // Read at another size already (the composer's tile, a bubble, a grid): shown until this one reads, not a loading icon.
+    fun other() = STILL_SIZES.firstNotNullOfOrNull { s -> if (s != px) at(s) else null }
+    val was = remember { object { var owner: Any? = null } }
+    return androidx.compose.runtime.produceState(remember(key) { Still(cached() ?: other()) }, key) {
+        // Its own picture, not the one before: the state outlives a change of `uri`. Unless it's the same one's at a new
+        // address (your own photo or video once its copy is saved here): that stays, so no loading icon flashes between.
+        val same = owner != null && was.owner == owner
+        was.owner = owner
+        val here = cached()
+        value = Still(here ?: value.bitmap.takeIf { same } ?: other())
+        if (here != null) return@produceState
         // Scrolled away while it waits its turn or reads, it's let go.
-        fun request(data: String, kept: String?) = coil3.request.ImageRequest.Builder(context).data(data).size(px).precision(coil3.size.Precision.INEXACT).memoryCacheKey(key)
-            .apply { if (kept != null) diskCacheKey(kept).diskCachePolicy(coil3.request.CachePolicy.ENABLED) }.build()
-        var r = loader.execute(request(uri, keep))
-        if (r is coil3.request.ErrorResult && fallback != null) r = loader.execute(request(fallback, null))
+        var r = loader.execute(stillRequest(context, uri, px, key, keep))
+        if (r is coil3.request.ErrorResult && fallback != null) r = loader.execute(stillRequest(context, fallback, px, key, null))
         value = when (r) {
             is coil3.request.SuccessResult -> Still(r.image.toBitmap().asImageBitmap())
             is coil3.request.ErrorResult -> if (gone(r.throwable)) Still(null, missing = true) else Still(null, unreadable = true)
         }
     }.value
+}
+
+/** The sizes pictures are read at: one already read stands in while another size of it reads. */
+private val STILL_SIZES = listOf(1080, 720, 512, io.github.engineerdilnawaz.landrop.core.GRID_THUMB_PX, 160)
+
+private fun stillRequest(context: android.content.Context, data: String, px: Int, key: String, kept: String?) =
+    coil3.request.ImageRequest.Builder(context).data(data).size(px).precision(coil3.size.Precision.INEXACT).memoryCacheKey(key)
+        .apply { if (kept != null) diskCacheKey(kept).diskCachePolicy(coil3.request.CachePolicy.ENABLED) }.build()
+
+/**
+ * Reads a picture into memory before it's drawn, under the key [rememberStill] looks for first: a grid's rows about to
+ * scroll in show their pictures on their first frame instead of loading in front of you.
+ */
+internal fun prefetchStill(context: android.content.Context, uri: String, px: Int) {
+    val loader = coil3.SingletonImageLoader.get(context)
+    val key = "$px $uri"
+    if (loader.memoryCache?.get(coil3.memory.MemoryCache.Key(key)) == null) loader.enqueue(
+        stillRequest(context, uri, px, key, null).newBuilder().allowHardware(false).build(),
+    )
 }
 
 /** Whether a picture couldn't be read because its file is gone: not on this phone, or its sender's says so. */
@@ -1121,7 +1172,7 @@ fun StreamStrip(label: String, ink: Color, modifier: Modifier = Modifier, action
         Icon(Ico.Stream, null, Modifier.size(16.dp), tint = ink)
         Spacer(Modifier.width(6.dp))
         // Too long to fit beside its button: it scrolls, so all of it can be read, as the chat's status does.
-        Text(label, Modifier.weight(1f).basicMarquee(iterations = Int.MAX_VALUE, initialDelayMillis = 1500, spacing = MarqueeSpacing(32.dp), velocity = 28.dp), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = ink, maxLines = 1)
+        Text(label, Modifier.weight(1f).ticker(label), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = ink, maxLines = 1)
         if (action != null) {
             Spacer(Modifier.width(8.dp))
             Text(

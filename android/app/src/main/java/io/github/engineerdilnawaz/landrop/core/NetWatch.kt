@@ -21,15 +21,18 @@ import java.net.NetworkInterface
  * Whether this phone is on a local network LANDrop can work over, for the banner at the top of the app: a Wi-Fi, a
  * wired one, or a hotspot this phone is giving out itself (which Android doesn't count as being on Wi-Fi). A change
  * of network or a drop shows as Switching for a moment, since Wi-Fi often hands over to another, before saying where
- * it settled.
+ * it settled. `router` says which local network it is (Node's: its router's address and size).
  */
-class NetWatch(private val context: Context, private val scope: CoroutineScope) {
+class NetWatch(private val context: Context, private val scope: CoroutineScope, private val router: () -> String) {
     enum class Net { Local, Switching, Data, None }
 
     private val manager = context.getSystemService(ConnectivityManager::class.java)
     private var last = read()
     private val _state = MutableStateFlow(last.first)
     val state: StateFlow<Net> = _state
+    private val _wifi = MutableStateFlow(if (last.first == Net.Local) router() else null)
+    /** Which local network this phone settled on ([router]); null off one or while switching. Changes with the router, not only with [state]. */
+    val wifi: StateFlow<String?> = _wifi
     private var settling: Job? = null
 
     private val callback = object : ConnectivityManager.NetworkCallback() {
@@ -57,23 +60,29 @@ class NetWatch(private val context: Context, private val scope: CoroutineScope) 
             when {
                 // Off the local network, or onto another one: a moment to settle before saying where it ended up.
                 was.first == Net.Local && (now.first != Net.Local || now.second != was.second) -> {
-                    _state.value = Net.Switching
+                    settle(Net.Switching)
                     settling?.cancel()
                     settling = scope.launch {
                         delay(SETTLE_MS)
                         last = read()
-                        _state.value = last.first
+                        settle(last.first)
                     }
                 }
                 // While settling, only a local network ends it early; the rest waits for the timer.
                 _state.value == Net.Switching && now.first != Net.Local -> Unit
                 else -> {
                     settling?.cancel()
-                    _state.value = now.first
+                    settle(now.first)
                 }
             }
             DevLog.note("network ${_state.value} ${now.second.orEmpty()} · ${interfaces()}")
         }
+    }
+
+    /** Says where it is now: the kind of network, and which one ([wifi]) when it's a local one. */
+    private fun settle(net: Net) {
+        _state.value = net
+        _wifi.value = if (net == Net.Local) router() else null
     }
 
     /** This phone is giving out a hotspot, not on someone's Wi-Fi. */

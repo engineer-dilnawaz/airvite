@@ -1,10 +1,16 @@
 package io.github.engineerdilnawaz.landrop.ui
 
 import android.content.Context
+import coil3.asImage
+import coil3.size.pxOrElse
+import io.github.engineerdilnawaz.landrop.core.still
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import android.net.Uri
 import androidx.compose.ui.graphics.asImageBitmap
 import io.github.engineerdilnawaz.landrop.core.Paired
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.shape.CircleShape
+import kotlinx.coroutines.sync.withLock
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -79,9 +85,17 @@ fun openFile(context: Context, uri: String): InputStream? =
         inputStream
     } else context.contentResolver.openInputStream(Uri.parse(uri))
 
-/** A copy in the cache, for readers that need a real file (PDF, ZIP). */
+/**
+ * Where readers that need a real file (PDF, ZIP) read one from: itself when it's on this phone already, so a big one
+ * isn't copied whole before it opens; else its copy in the cache (cacheCopy).
+ */
+fun openedAt(context: Context, uri: String, name: String): File =
+    uri.takeIf { it.startsWith("file:") }?.let { Uri.parse(it).path }?.let(::File)?.takeIf { it.isFile }
+        ?: File(context.cacheDir, "open-${uri.hashCode()}-$name")
+
+/** The file to read, copied into the cache first only when it isn't on this phone (see openedAt). */
 suspend fun cacheCopy(context: Context, uri: String, name: String): File = withContext(Dispatchers.IO) {
-    File(context.cacheDir, "open-${uri.hashCode()}-$name").also { f ->
+    openedAt(context, uri, name).also { f ->
         if (f.exists()) return@also
         // Written aside and moved in whole, so one cut short (its sender left, the app closed) isn't kept as the file.
         val part = File(f.path + ".part")
@@ -374,6 +388,7 @@ private fun parseTable(text: String, sep: Char): Table {
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun TableView(name: String, t: Table, onSave: (() -> Unit)?, onDismiss: () -> Unit) {
+    BackHandler(onBack = onDismiss)
     val columns = maxOf(t.head.size, t.rows.maxOfOrNull { it.size } ?: 0)
     // Each column as wide as its longest cell (in the first rows), within limits; the row number leads.
     val natural = remember(t) {
@@ -446,12 +461,17 @@ private enum class ZipKind(val one: String, val many: String) {
     Code("Code", "Code"), Archive("Archive", "Archives"), Other("File", "Other"),
 }
 
+/** How a zip's files are ordered: by name, kind or size, each either way (named as the Sort sheet says it). */
+private enum class ZipSort(val label: String, val up: String, val down: String) {
+    Name("Name", "A to Z", "Z to A"), Kind("Kind", "Photos first", "Other first"), Size("Size", "Smallest first", "Largest first"),
+}
+
 /** Whether a file's name says it's a song or a recording. */
 internal fun isSoundName(name: String) = kindOf(name) == ZipKind.Audio
 
 private fun kindOf(name: String): ZipKind = when (name.substringAfterLast('.', "").lowercase()) {
-    "jpg", "jpeg", "png", "gif", "webp", "heic", "bmp" -> ZipKind.Photo
-    "mp4", "mov", "mkv", "webm", "avi", "3gp" -> ZipKind.Video
+    "jpg", "jpeg", "png", "gif", "webp", "heic", "bmp", "avif", "svg" -> ZipKind.Photo
+    "mp4", "mov", "mkv", "webm", "avi", "3gp", "m4v" -> ZipKind.Video
     "mp3", "m4a", "aac", "wav", "flac", "ogg", "opus" -> ZipKind.Audio
     "pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "csv", "tsv", "txt", "md", "rtf", "pages", "numbers", "key" -> ZipKind.Document
     "zip", "rar", "7z", "tar", "gz" -> ZipKind.Archive
@@ -472,12 +492,13 @@ private fun opensInZip(name: String) = kindOf(name).let { it == ZipKind.Photo ||
  * and of what kinds); then its folders, then its files, pictures shown as themselves. A folder opens in place (back
  * comes out of it); a picture, PDF, text, code or table inside opens here, without unpacking the rest.
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ZipView(name: String, uri: String, items: List<ZipItem>, onSave: (() -> Unit)?, onDismiss: () -> Unit) {
     val context = LocalContext.current
     val toaster = LocalToaster.current
     val scope = androidx.compose.runtime.rememberCoroutineScope()
-    val zipFile = remember(uri, name) { File(context.cacheDir, "open-${uri.hashCode()}-$name") }
+    val zipFile = remember(uri, name) { openedAt(context, uri, name) }
     val junk = { p: String -> p.startsWith("__MACOSX") || p.endsWith(".DS_Store") }
     // A zip that's one folder (most are) opens straight into it.
     val root = remember(items) {
@@ -490,27 +511,39 @@ private fun ZipView(name: String, uri: String, items: List<ZipItem>, onSave: (()
     var pdf by remember { mutableStateOf<Pair<String, File>?>(null) }
     var picture by remember { mutableStateOf<MediaItem?>(null) }
     var sound by remember { mutableStateOf<Pair<io.github.engineerdilnawaz.landrop.core.Message, Attach.Audio>?>(null) }
+    // Its songs play here, wherever it was opened from; closing it stops them.
+    val player = rememberPlayer()
     /** A file inside AirVite can't show, tapped: it asks what to do with it. */
     var asking by remember { mutableStateOf<ZipItem?>(null) }
-    // Back climbs out of folders, and closes the zip from where it opened.
-    val up = { if (path.length > root.length) path = path.substringBeforeLast('/', "") else onDismiss() }
+    // A kind's chip tapped: every file of that kind in the whole zip, folders aside.
+    var only by remember { mutableStateOf<ZipKind?>(null) }
+    var sortBy by remember { mutableStateOf(ZipSort.Name) }
+    var descending by remember { mutableStateOf(false) }
+    var sorting by remember { mutableStateOf(false) }
+    // Back leaves a kind first, then climbs out of folders, and closes the zip from where it opened.
+    val up = { if (only != null) only = null else if (path.length > root.length) path = path.substringBeforeLast('/', "") else onDismiss() }
     BackHandler(onBack = up)
     val files = remember(items) { items.filter { !it.folder && !junk(it.path) } }
     // Zips often list only files; their folders come from the paths.
-    val here = remember(items, path) {
+    val here = remember(items, path, only, sortBy, descending) {
+        val leaf = { e: ZipItem -> e.path.substringAfterLast('/').lowercase() }
+        val order = when (sortBy) {
+            ZipSort.Name -> compareBy(leaf)
+            ZipSort.Kind -> compareBy<ZipItem>({ kindOf(leaf(it)).ordinal }, leaf)
+            ZipSort.Size -> compareBy<ZipItem>({ it.size }, leaf)
+        }.let { if (descending) it.reversed() else it }
+        only?.let { kind -> return@remember files.filter { kindOf(leaf(it)) == kind }.sortedWith(order) }
         val prefix = if (path.isEmpty()) "" else "$path/"
         val inside = items.filter { it.path.startsWith(prefix) && it.path != path && !junk(it.path) }
         val folders = inside.map { it.path.removePrefix(prefix) }.filter { '/' in it }.map { it.substringBefore('/') }.toSet() +
             inside.filter { it.folder && '/' !in it.path.removePrefix(prefix) }.map { it.path.removePrefix(prefix) }
         val shown = inside.filter { !it.folder && '/' !in it.path.removePrefix(prefix) }
-        folders.sorted().map { ZipItem(prefix + it, true, 0, 0) } + shown.sortedBy { it.path.lowercase() }
+        // Folders first, by name (Z to A too when names are), then its files in the order picked.
+        folders.sortedBy { it.lowercase() }.let { if (descending && sortBy == ZipSort.Name) it.reversed() else it }.map { ZipItem(prefix + it, true, 0, 0) } +
+            shown.sortedWith(order)
     }
     /** One file inside, unpacked into the cache to open. */
-    suspend fun unpack(e: ZipItem): File = withContext(Dispatchers.IO) {
-        File(context.cacheDir, "zip-${uri.hashCode()}-" + e.path.replace('/', '_')).also { out ->
-            if (out.length() != e.size) ZipFile(zipFile).use { z -> z.getInputStream(z.getEntry(e.path)).use { i -> out.outputStream().use { i.copyTo(it) } } }
-        }
-    }
+    suspend fun unpack(e: ZipItem): File = unpackZipEntry(context, zipFile, e.path, e.size)
     fun openEntry(e: ZipItem) {
         val short = e.path.substringAfterLast('/')
         scope.launch {
@@ -546,8 +579,20 @@ private fun ZipView(name: String, uri: String, items: List<ZipItem>, onSave: (()
                 PathTrail(listOf(name) + opened.dropLast(1)) { i -> path = (listOf(root).filter { it.isNotEmpty() } + opened.take(i)).joinToString("/") }
             }),
         ) { SaveButton(onSave) }
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 8.dp)) {
-            if (path == root) item(key = "summary") { ZipSummary(files) }
+        val list = androidx.compose.foundation.lazy.rememberLazyListState()
+        // Another kind or order picked while scrolled down: its first is right under the chips, not somewhere above.
+        androidx.compose.runtime.LaunchedEffect(only, sortBy, descending) {
+            // At the top, the chips' row (after the summary); in a folder, its first row.
+            val first = if (path == root) 1 else 0
+            if (list.firstVisibleItemIndex > first) list.scrollToItem(first)
+        }
+        Box(Modifier.fillMaxSize()) {
+        LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(bottom = 88.dp)) {
+            if (path == root) {
+                item(key = "summary") { ZipSummary(files) }
+                // Its kinds stay under the top bar as it all scrolls, as a chat's Media and Files tabs do.
+                stickyHeader(key = "kinds") { ZipKinds(files, only) { only = if (only == it) null else it } }
+            }
             if (here.isEmpty()) item { Box(Modifier.fillMaxWidth().padding(top = 80.dp), contentAlignment = Alignment.Center) { Text("Nothing in here", fontSize = 15.sp, color = colors.muted) } }
             items(here, key = { it.path }) { e ->
                 val short = e.path.substringAfterLast('/')
@@ -568,7 +613,7 @@ private fun ZipView(name: String, uri: String, items: List<ZipItem>, onSave: (()
                             e.folder -> Box(Modifier.size(46.dp).clip(Squircle(13.dp)).background(Color(0xFFF59E0B).copy(alpha = 0.16f)), contentAlignment = Alignment.Center) {
                                 Icon(Ico.Folder, null, Modifier.size(24.dp), tint = Color(0xFFB45309))
                             }
-                            kindOf(short) == ZipKind.Photo -> ZipThumb(zipFile, e)
+                            kindOf(short) == ZipKind.Photo || kindOf(short) == ZipKind.Video -> ZipThumb(zipFile, e, video = kindOf(short) == ZipKind.Video)
                             else -> short.substringAfterLast('.', "").uppercase().take(4).ifEmpty { "FILE" }.let { ext -> DocPage(extColour(ext), Color.White, ext, 38.dp) }
                         }
                     }
@@ -576,7 +621,10 @@ private fun ZipView(name: String, uri: String, items: List<ZipItem>, onSave: (()
                     Column(Modifier.weight(1f)) {
                         Text(short, fontSize = 15.sp, fontWeight = FontWeight.Medium, color = colors.foreground, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(
-                            if (e.folder) (if (count == 1) "1 file" else "%,d files".format(count)) else "${kindOf(short).one} · ${bytes(e.size.coerceAtLeast(0))}",
+                            if (e.folder) (if (count == 1) "1 file" else "%,d files".format(count))
+                            // One kind from all over the zip: which folder each is in.
+                            else "${kindOf(short).one} · ${bytes(e.size.coerceAtLeast(0))}" + (e.path.substringBeforeLast('/', "").removePrefix(root).trim('/').takeIf { only != null && it.isNotEmpty() }?.let { " · $it" } ?: ""),
+                            maxLines = 1, overflow = TextOverflow.Ellipsis,
                             fontSize = 12.5.sp, color = colors.muted,
                         )
                     }
@@ -588,12 +636,29 @@ private fun ZipView(name: String, uri: String, items: List<ZipItem>, onSave: (()
             }
             item { Spacer(Modifier.navigationBarsPadding()) }
         }
+        // The order, floating at the foot as an album's filter does: what it's sorted by named once it isn't by name.
+        Row(
+            Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 16.dp).clip(Pill).background(colors.accentFill)
+                .clickable { sorting = true }.padding(horizontal = 22.dp, vertical = 13.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(Ico.Sort, null, Modifier.size(20.dp), tint = Color.White)
+            Spacer(Modifier.size(8.dp))
+            Text(if (sortBy == ZipSort.Name && !descending) "Sort" else "Sort · ${sortBy.label}", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
+        }
+        }
+    }
+    if (sorting) Sheet({ sorting = false }, "Sort by") {
+        for (s in ZipSort.entries) RadioRow(s.label, null, sortBy == s) { sortBy = s; sorting = false }
+        Text("Order", Modifier.padding(start = 20.dp, top = 12.dp, bottom = 4.dp), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = colors.muted)
+        RadioRow(sortBy.up, null, !descending) { descending = false; sorting = false }
+        RadioRow(sortBy.down, null, descending) { descending = true; sorting = false }
     }
     open?.let { SnippetViewer(it) { open = null } }
     table?.let { (n, t) -> TableView(n, t, null) { table = null } }
     pdf?.let { (n, f) -> PdfReader(n, f, canShare = false) { pdf = null } }
     picture?.let { MediaViewer(listOf(it), 0, canSave = false, canCopy = false) { picture = null } }
-    sound?.let { (m, a) -> AudioScreen(m, a) { sound = null } }
+    sound?.let { (m, a) -> androidx.compose.runtime.CompositionLocalProvider(LocalPlayer provides player) { AudioScreen(m, a) { player.stop(); sound = null } } }
     asking?.let { e ->
         val short = e.path.substringAfterLast('/')
         // Only that one file comes out of the zip, and only once an action is picked.
@@ -606,11 +671,10 @@ private fun ZipView(name: String, uri: String, items: List<ZipItem>, onSave: (()
     }
 }
 
-/** A zip's contents at a glance: how many files and folders, how big unpacked, and how many of each kind. */
+/** A zip's contents at a glance: how many files and folders, and how big unpacked and zipped (its kinds are ZipKinds). */
 @Composable
 private fun ZipSummary(files: List<ZipItem>) {
     val folders = files.flatMap { f -> f.path.split('/').dropLast(1).runningReduce { a, b -> "$a/$b" } }.toSet().size
-    val kinds = files.groupingBy { kindOf(it.path.substringAfterLast('/')) }.eachCount().entries.sortedBy { it.key.ordinal }
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp).clip(Squircle(20.dp)).background(colors.field).padding(vertical = 16.dp)) {
         Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
             DocPage(extColour("ZIP"), Color.White, "ZIP", 46.dp)
@@ -627,42 +691,111 @@ private fun ZipSummary(files: List<ZipItem>) {
                 )
             }
         }
-        if (kinds.isNotEmpty()) {
-            Spacer(Modifier.height(14.dp))
-            // Scrolled, the chips run to the card's edges; at rest they line up with what's above.
-            Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp), horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)) {
-                for ((kind, n) in kinds) Row(
-                    Modifier.clip(Pill).background(colors.panel).padding(horizontal = 12.dp, vertical = 7.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(kind.icon, null, Modifier.size(15.dp), tint = colors.muted)
-                    Spacer(Modifier.width(6.dp))
-                    Text("${n.grouped()} ${if (n == 1) kind.one else kind.many}", fontSize = 13.sp, fontWeight = FontWeight.Medium, color = colors.foreground)
-                }
+    }
+}
+
+/** How many of each kind a zip holds, a chip each; a tap shows only that kind, from all over the zip, and again everything. */
+@Composable
+private fun ZipKinds(files: List<ZipItem>, only: ZipKind?, onKind: (ZipKind) -> Unit) {
+    val kinds = remember(files) { files.groupingBy { kindOf(it.path.substringAfterLast('/')) }.eachCount().entries.sortedBy { it.key.ordinal } }
+    if (kinds.isEmpty()) return
+    // Scrolled, the chips run to the screen's edges; at rest they line up with the card above.
+    Row(
+        Modifier.fillMaxWidth().background(colors.panel).horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
+        horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp),
+    ) {
+        for ((kind, n) in kinds) {
+            // The one on, wholly in sight: a chip half off the edge, tapped, comes all the way in.
+            val bring = remember { androidx.compose.foundation.relocation.BringIntoViewRequester() }
+            androidx.compose.runtime.LaunchedEffect(only == kind) { if (only == kind) bring.bringIntoView() }
+            Row(
+                Modifier.bringIntoViewRequester(bring).clip(Pill).background(if (only == kind) colors.accentFill else colors.field).clickable { onKind(kind) }.padding(horizontal = 12.dp, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(kind.icon, null, Modifier.size(15.dp), tint = if (only == kind) Color.White else colors.muted)
+                Spacer(Modifier.width(6.dp))
+                Text("${n.grouped()} ${if (n == 1) kind.one else kind.many}", fontSize = 13.sp, fontWeight = FontWeight.Medium, color = if (only == kind) Color.White else colors.foreground)
             }
         }
     }
 }
 
-/** A picture inside a zip, drawn small from the zip itself, read off the main thread. */
+/**
+ * A photo, drawing or video in a zip, small: drawn by the app's image loader from the zip itself (ZipEntryFetcher), so
+ * each is made once and shown at once again however its list is filtered, sorted or left and come back to.
+ */
 @Composable
-private fun ZipThumb(zip: File, e: ZipItem) {
-    val thumb by produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, zip, e.path) {
-        value = withContext(Dispatchers.IO) {
-            runCatching {
-                ZipFile(zip).use { z ->
-                    val bytes = z.getInputStream(z.getEntry(e.path)).use { it.readBytes() }
-                    val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                    android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-                    var sample = 1
-                    while (bounds.outWidth / (sample * 2) >= 128 && bounds.outHeight / (sample * 2) >= 128) sample *= 2
-                    android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size, android.graphics.BitmapFactory.Options().apply { inSampleSize = sample })?.asImageBitmap()
-                }
-            }.getOrNull()
+private fun ZipThumb(zip: File, e: ZipItem, video: Boolean) {
+    val context = LocalContext.current
+    val request = remember(zip, e.path) { coil3.request.ImageRequest.Builder(context).data(ZipEntryRef(zip, e.path, e.size)).size(160)
+        // As near that size as it comes (a video's frame keeps its shape): kept and used again, not made again.
+        .precision(coil3.size.Precision.INEXACT).build() }
+    var drawn by remember(zip, e.path) { mutableStateOf(false) }
+    Box(Modifier.size(46.dp).clip(Squircle(13.dp)).background(colors.field), contentAlignment = Alignment.Center) {
+        if (!drawn) Icon(if (video) Ico.Video else Ico.Gallery, null, Modifier.size(20.dp), tint = colors.muted)
+        coil3.compose.AsyncImage(
+            request, null, Modifier.matchParentSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+            onSuccess = { drawn = true },
+        )
+        if (video && drawn) Box(Modifier.size(22.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.45f)), contentAlignment = Alignment.Center) {
+            PlayMark(false, Color.White, 9.dp)
         }
     }
-    Box(Modifier.size(46.dp).clip(Squircle(13.dp)).background(colors.field), contentAlignment = Alignment.Center) {
-        thumb?.let { androidx.compose.foundation.Image(it, null, Modifier.matchParentSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop) }
-            ?: Icon(Ico.Gallery, null, Modifier.size(20.dp), tint = colors.muted)
+}
+
+/** One file in a zip, as the image loader asks for it: its zip, where in it, and how big (so a changed one is read again). */
+data class ZipEntryRef(val zip: File, val path: String, val size: Long)
+
+/**
+ * One file inside a zip, unpacked into the cache to open (or for a video's frame): once, and kept for next time. Written
+ * aside and moved in whole, so a thumbnail and an open at once never leave half a file.
+ */
+suspend fun unpackZipEntry(context: Context, zip: File, path: String, size: Long): File = withContext(Dispatchers.IO) {
+    File(context.cacheDir, "zip-${zip.path.hashCode()}-" + path.replace('/', '_')).also { out ->
+        if (out.length() == size) return@also
+        val part = File.createTempFile("zip-", ".part", context.cacheDir)
+        try {
+            ZipFile(zip).use { z -> z.getInputStream(z.getEntry(path)).use { i -> part.outputStream().use { i.copyTo(it) } } }
+            if (!part.renameTo(out)) throw java.io.IOException("Couldn't keep it")
+        } finally { part.delete() }
     }
+}
+
+/**
+ * The image loader's way into a zip (registered in LanDropApp): a photo or drawing read from it as it is; a video's
+ * frame taken from a copy unpacked aside and deleted at once (one at a time: a fast scroll doesn't unpack a dozen at
+ * once), so only its small picture is kept, in memory.
+ */
+class ZipEntryFetcher(private val e: ZipEntryRef, private val options: coil3.request.Options) : coil3.fetch.Fetcher {
+    override suspend fun fetch(): coil3.fetch.FetchResult {
+        val ext = e.path.substringAfterLast('.', "").lowercase()
+        val mime = android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext) ?: if (ext == "svg") "image/svg+xml" else null
+        if (mime?.startsWith("video/") == true) {
+            val side = maxOf(options.size.width.pxOrElse { 160 }, options.size.height.pxOrElse { 160 })
+            val frame = frames.withLock {
+                withContext(Dispatchers.IO) {
+                    val copy = File.createTempFile("zip-frame-", ".tmp", options.context.cacheDir)
+                    try {
+                        ZipFile(e.zip).use { z -> z.getInputStream(z.getEntry(e.path)).use { i -> copy.outputStream().use { i.copyTo(it) } } }
+                        android.media.MediaMetadataRetriever().run { try { setDataSource(copy.path); still(side, side) } finally { release() } }
+                    } finally { copy.delete() }
+                }
+            } ?: error("No frame")
+            // Not "sampled": nothing sharper is ever made here, so the loader keeps using this one rather than asking again.
+            return coil3.fetch.ImageFetchResult(frame.asImage(), isSampled = false, dataSource = coil3.decode.DataSource.DISK)
+        }
+        val bytes = withContext(Dispatchers.IO) { ZipFile(e.zip).use { z -> z.getInputStream(z.getEntry(e.path)).use { it.readBytes() } } }
+        return coil3.fetch.SourceFetchResult(coil3.decode.ImageSource(okio.Buffer().write(bytes), okio.FileSystem.SYSTEM), mime, coil3.decode.DataSource.DISK)
+    }
+
+    class Factory : coil3.fetch.Fetcher.Factory<ZipEntryRef> {
+        override fun create(data: ZipEntryRef, options: coil3.request.Options, imageLoader: coil3.ImageLoader) = ZipEntryFetcher(data, options)
+    }
+
+    /** Kept in memory by zip, place and size. */
+    class Keyer : coil3.key.Keyer<ZipEntryRef> {
+        override fun key(data: ZipEntryRef, options: coil3.request.Options) = "zip:${data.zip.path}:${data.path}:${data.size}"
+    }
+
+    private companion object { val frames = kotlinx.coroutines.sync.Mutex() }
 }

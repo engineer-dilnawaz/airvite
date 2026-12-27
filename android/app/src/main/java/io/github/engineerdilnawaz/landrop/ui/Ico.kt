@@ -63,6 +63,7 @@ object Ico {
     val Settings: ImageVector @Composable get() = ImageVector.vectorResource(R.drawable.sax_settings)
     val Share: ImageVector @Composable get() = ImageVector.vectorResource(R.drawable.sax_share)
     val Sliders: ImageVector @Composable get() = ImageVector.vectorResource(R.drawable.sax_sliders)
+    val Sort: ImageVector @Composable get() = ImageVector.vectorResource(R.drawable.sax_sort)
     val Sun: ImageVector @Composable get() = ImageVector.vectorResource(R.drawable.sax_sun)
     val TickSquare: ImageVector @Composable get() = ImageVector.vectorResource(R.drawable.sax_tick_square)
     val Tick: ImageVector @Composable get() = ImageVector.vectorResource(R.drawable.sax_tick)

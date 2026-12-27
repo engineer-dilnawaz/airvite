@@ -226,7 +226,7 @@ class Lounge(
      */
     private fun sendWaiting() = scope.launch(kotlinx.coroutines.Dispatchers.IO) {
         val here = store.loungeNetwork() ?: return@launch
-        for (m in store.messages(LOUNGE_CHAT_ID).filter { it.senderId == "self" && !it.delivered && it.network == here }) {
+        for (m in store.messagesWhere(LOUNGE_CHAT_ID, "sender_id = 'self' AND delivered = 0 AND lounge_network = ?", here)) {
             // Deleted before it went: nobody ever had it, so there's nothing to tell.
             if (!m.deleted) card(m)?.let(::hand)
             store.markDelivered(m.id)
@@ -347,9 +347,9 @@ class Lounge(
     fun kept(since: Long, files: Boolean): LoungeMessages {
         val from = maxOf(since, System.currentTimeMillis() - CATCH_UP_MS)
         val here = store.loungeNetwork()
-        val messages = store.messages(LOUNGE_CHAT_ID)
-            // Deleted ones too, as signed deletions (card), so a LANDrop that was away hears of them.
-            .filter { it.createdAt > from && it.network == here }
+        // Deleted ones too, as signed deletions (card), so a LANDrop that was away hears of them.
+        val messages = (if (here == null) store.messagesWhere(LOUNGE_CHAT_ID, "created_at > ? AND lounge_network IS NULL", from.toString())
+            else store.messagesWhere(LOUNGE_CHAT_ID, "created_at > ? AND lounge_network = ?", from.toString(), here))
             .mapNotNull(::card)
             .filter { files || it.file == null }
             .takeLast(BATCH)
@@ -433,7 +433,7 @@ class Lounge(
             pulls.remove(m.id)?.cancel()
             moved(m.id, null)
             store.setAttachment(m.id, a.copy(status = "failed", stopped = true, wanted = false))
-            java.io.File(store.filesDir, "${m.id}.part").delete()
+            store.partFile(m.id).delete()
             onRevoked(m.id)
             return true
         }
@@ -476,7 +476,7 @@ class Lounge(
             val a = m.attachment?.takeIf { it.status == "remote" && it.wanted && !it.stopped } ?: return@launch
             // Bigger than Keep at most on its own: not fetched, and the person is told why.
             if (!store.allowedBySize(m)) return@launch
-            val part = java.io.File(store.filesDir, "$id.part")
+            val part = store.partFile(id)
             var start = if (part.length() in 1..a.size) part.length() else 0L
             moved(id, if (a.size > 0) start.toFloat() / a.size else 0f)
             val outcome = runCatching {
@@ -523,7 +523,7 @@ class Lounge(
 
     /** A LANDrop heard: the files someone here asked for that it holds come now. */
     private fun pullWaiting(holder: String, url: String) {
-        for (m in store.messages(LOUNGE_CHAT_ID)) {
+        for (m in store.messagesWhere(LOUNGE_CHAT_ID, "lounge_holder = ? AND att_status = 'remote' AND att_wanted = 1", holder)) {
             val a = m.attachment ?: continue
             if (a.holder == holder && a.status == "remote" && a.wanted && !a.ended) pull(m.id, url)
         }
@@ -543,7 +543,7 @@ class Lounge(
 
     /** Auto-clean: the Lounge's messages, and their files, from before `before` go from this phone. */
     fun clean(before: Long) = scope.launch {
-        for (m in store.messages(LOUNGE_CHAT_ID)) if (m.createdAt < before) { pulls.remove(m.id)?.cancel(); store.forgetMessage(m.id) }
+        for (m in store.messagesWhere(LOUNGE_CHAT_ID, "created_at < ?", before.toString())) { pulls.remove(m.id)?.cancel(); store.forgetMessage(m.id) }
     }
 
     /** Settings → Storage → Clear Wi-Fi Lounge now: stops every fetch, then this phone's copy goes (see Store.clearLounge). */

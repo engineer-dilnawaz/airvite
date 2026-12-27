@@ -110,6 +110,18 @@ export const RELEASES: { version: string; required?: boolean; features: Feature[
         tryIt: "Send a song or a recording to a chat and press play.",
       },
       {
+        title: "Look inside a zip",
+        on: "android",
+        description: "Tap a zip to see what's in it without unpacking: photos and videos show their pictures, chips filter by kind and stay on top as you scroll, and Sort orders by name, kind or size. Every zip shows as a zipped folder.",
+        tryIt: "Send a zip to Message yourself and tap it.",
+      },
+      {
+        title: "Big albums and long videos, at once",
+        on: "android",
+        description: "An album of thousands of photos opens in a moment, videos start sooner and use less memory, and a video an hour or longer shows its length as 1:52:35.",
+        tryIt: "Open a big album, or a long video, in a chat.",
+      },
+      {
         title: "Small things",
         on: "laptop",
         description: "In the laptop app, text or a picture you just copied is offered above the message box to send in one click. The chat list, Settings → Notifications and Storage look as on the phone; copying a message's text offers Copy or Save as .txt. Chat info has a Links tab; Devices has a search; typing wifi finds the Lounge; files look like pages in their type's colour; zips open inside AirVite; a photo or video full screen says who sent it and when, and a video's Details show its size and length.",

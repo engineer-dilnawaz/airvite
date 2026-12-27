@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Debug builds only: lets a script send many texts from this phone (DumpReceiver). Never in a release. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <receiver android:name=".DumpReceiver" android:exported="true" />
+    </application>
+</manifest>

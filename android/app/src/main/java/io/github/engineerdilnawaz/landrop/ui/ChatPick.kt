@@ -450,7 +450,8 @@ private fun PickedFace(p: Picked, modifier: Modifier) {
             }
             else -> {
                 val ext = p.name.substringAfterLast('.', "").uppercase().take(4).ifEmpty { "FILE" }
-                Box(Modifier.align(Alignment.Center).size(40.dp).clip(Squircle(11.dp)).background(extColour(ext)), contentAlignment = Alignment.Center) {
+                if (ext == "ZIP" && !p.audio) ZipIcon(40.dp, Modifier.align(Alignment.Center))
+                else Box(Modifier.align(Alignment.Center).size(40.dp).clip(Squircle(11.dp)).background(extColour(ext)), contentAlignment = Alignment.Center) {
                     if (p.audio) Icon(Ico.Sound, null, Modifier.size(20.dp), tint = Color.White)
                     else Text(ext, fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color.White)
                 }
@@ -617,6 +618,8 @@ internal fun WallpaperGrid(
     selecting: Boolean, modifier: Modifier = Modifier,
     /** A round button back to the top, once scrolled a couple of rows down, as the chat's back to the newest. */
     toTop: Boolean = false,
+    /** Readies the item at this place before it scrolls in: called for the next few rows the way it's going. */
+    ahead: ((index: Int) -> Unit)? = null,
     header: @Composable (selecting: Boolean) -> Unit,
     footer: @Composable (selecting: Boolean) -> Unit,
     grid: androidx.compose.foundation.lazy.grid.LazyGridScope.() -> Unit,
@@ -630,6 +633,20 @@ internal fun WallpaperGrid(
         // Selecting swaps the header and the button under a quick fade; nothing else moves.
         val fade = androidx.compose.animation.fadeIn(tween(180)) togetherWith androidx.compose.animation.fadeOut(tween(140))
         val state = androidx.compose.foundation.lazy.grid.rememberLazyGridState()
+        // A few rows ahead the way it's scrolling, read as it moves: by the time a row comes in, its pictures are ready.
+        // Each place is asked for once per pass, never again on every frame of a fling.
+        if (ahead != null) androidx.compose.runtime.LaunchedEffect(state) {
+            var before = -1
+            var asked = IntRange.EMPTY
+            androidx.compose.runtime.snapshotFlow { state.layoutInfo.visibleItemsInfo.let { (it.firstOrNull()?.index ?: 0) to (it.lastOrNull()?.index ?: -1) } }
+                .collect { (first, last) ->
+                    val down = first >= before
+                    before = first
+                    val want = if (down) last + 1..last + GRID_AHEAD else (first - GRID_AHEAD).coerceAtLeast(0)..first - 1
+                    for (i in want) if (i !in asked) ahead(i)
+                    asked = want
+                }
+        }
         LazyVerticalGrid(
             GridCells.Fixed(3), Modifier.fillMaxSize(), state,
             contentPadding = with(density) { PaddingValues(start = 12.dp, end = 12.dp, top = top.toDp() + 12.dp, bottom = bottom.toDp() + 12.dp) },
@@ -660,6 +677,9 @@ internal fun WallpaperGrid(
         }
     }
 }
+
+/** How many places a grid readies ahead of where it's scrolling: four rows of three. */
+private const val GRID_AHEAD = 12
 
 /** The header while picking: how many, Select all (marked while every one is) and Cancel. */
 @Composable

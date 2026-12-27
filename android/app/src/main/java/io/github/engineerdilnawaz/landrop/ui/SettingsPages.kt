@@ -214,6 +214,15 @@ private fun DeveloperPage(node: Node) {
             "Turning this off deletes what's on this phone; what's in GitHub stays.",
         Modifier.padding(horizontal = 24.dp, vertical = 10.dp), fontSize = 13.sp, lineHeight = 19.sp, color = colors.muted,
     )
+    // Its own switch: the monitor without the issue button over every screen.
+    val monitor by io.github.engineerdilnawaz.landrop.core.DevMetrics.shown.collectAsStateWithLifecycle()
+    GroupLabel("Performance")
+    Card {
+        SwitchRow("Performance monitor", "FPS, frame time, memory and CPU in a floating card", monitor) { want ->
+            io.github.engineerdilnawaz.landrop.core.DevMetrics.show(want)
+            node.save { setSwitch("perf_monitor", want) }
+        }
+    }
     // Debug builds only: a full history to try the app with, and a way to take it out again.
     if (io.github.engineerdilnawaz.landrop.BuildConfig.DEBUG) {
         val toaster = LocalToaster.current

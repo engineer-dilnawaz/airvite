@@ -7,27 +7,23 @@ import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.animate
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.MarqueeSpacing
-import androidx.compose.foundation.basicMarquee
-import androidx.compose.foundation.gestures.Orientation
-import androidx.compose.foundation.gestures.draggable
-import androidx.compose.foundation.gestures.rememberDraggableState
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.pager.VerticalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -38,26 +34,27 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.foundation.gestures.AnchoredDraggableState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.IntOffset
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.graphics.graphicsLayer
+import kotlinx.coroutines.launch
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.unit.sp
-import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -101,13 +98,19 @@ object Screenshots {
 class Copied(val kind: String, val at: Long, val text: String? = null, val picture: java.io.File? = null)
 
 /**
- * What was just captured in another app, offered above the message box to send in a tap: a screenshot taken in the
- * last few minutes, or something copied, whichever is newer. ✕ puts it aside. Watches for new screenshots while the chat
- * is open. A copy is only named here, not read, so Android shows no "pasted" notice until it's sent. Swiped down, it
- * goes as ✕ does. A picture's tile shows it, and a tap on it opens it full screen.
+ * What was just captured in another app, offered above the message box: a screenshot taken in the last few minutes,
+ * or something copied, whichever is newer. A tap puts it in the message, words in the box and a picture with what's
+ * picked; the arrow opens it whole, words in a sheet and a picture full screen. Swiped down, it folds away to a small
+ * chevron over the message box, and comes back out with a tap on it; the next thing captured stirs it. Watches for
+ * new screenshots while the chat is open. Words show only when the Copied history noted them, and go into the message
+ * from there, so the clipboard isn't read and Android shows no "pasted" notice; words it didn't note aren't offered.
  */
+/** A note stacked with the offer over the message box: messages edited, streams stopped or shared again. A tap goes to
+ * the next one; ✕ counts them all looked at. The newest of the stack is on top. */
+class StackNote(val key: String, val at: Long, val icon: androidx.compose.ui.graphics.vector.ImageVector, val title: String, val onOpen: () -> Unit, val onClose: () -> Unit)
+
 @Composable
-fun SendOffer(copied: Copied?, onSendShot: (Uri) -> Unit, onSendCopy: () -> Unit, onSkipCopy: () -> Unit, onView: (MediaItem) -> Unit) {
+fun SendOffer(copied: Copied?, notes: List<StackNote>, onPasteShot: (Uri) -> Unit, onPasteCopy: (words: String?) -> Unit, onView: (MediaItem) -> Unit) {
     val context = LocalContext.current
     var changed by remember { mutableIntStateOf(0) }
     var shot by remember { mutableStateOf<Screenshots.Shot?>(null) }
@@ -121,79 +124,107 @@ fun SendOffer(copied: Copied?, onSendShot: (Uri) -> Unit, onSendCopy: () -> Unit
     androidx.lifecycle.compose.LifecycleResumeEffect(Unit) { changed++; onPauseOrDispose {} }
     LaunchedEffect(changed) { shot = withContext(Dispatchers.IO) { Screenshots.latest(context) } }
     val s = shot?.takeIf { System.currentTimeMillis() - it.at < Screenshots.FRESH_MS && it.uri.toString() !in Screenshots.handled }
-    val copy = copied?.takeIf { s == null || it.at > s.at }
+    val copy = copied?.takeIf { (s == null || it.at > s.at) && (it.kind != "text" || !it.text.isNullOrBlank()) }
     val showing = copy?.let { it.kind to it.at } ?: s?.let { "shot" to it.at }
-    AnimatedVisibility(showing != null, enter = fadeIn(tween(160)) + expandVertically(tween(200)), exit = fadeOut(tween(120)) + shrinkVertically(tween(160))) {
+    AnimatedVisibility(showing != null || notes.isNotEmpty(), enter = fadeIn(tween(160)) + expandVertically(tween(200)), exit = fadeOut(tween(120)) + shrinkVertically(tween(160))) {
         // Kept while it closes, so it doesn't empty first.
         var last by remember { mutableStateOf(showing) }
         if (showing != null) last = showing
-        val (kind, at) = last ?: return@AnimatedVisibility
+        var lastNotes by remember { mutableStateOf(notes) }
+        if (notes.isNotEmpty() || showing != null) lastNotes = notes
+        val (kind, at) = last ?: ("" to 0L)
+        val captured = showing != null || (notes.isEmpty() && last != null)
         // What it is, kept while it closes too.
         var lastCopy by remember { mutableStateOf(copy) }
         if (copy != null) lastCopy = copy
         val copiedFile = lastCopy?.picture.takeIf { kind != "shot" }
         val pictureUri = if (kind == "shot") s?.uri?.toString() else copiedFile?.let { Uri.fromFile(it).toString() }
         val picture = pictureUri?.let { rememberThumbnail(it, 240) }
-        val words = lastCopy?.text.takeIf { kind == "text" }?.replace(Regex("\\s+"), " ")?.trim()?.take(300)?.takeIf { it.isNotEmpty() }
-        fun send() { if (copy != null) onSendCopy() else if (s != null) { Screenshots.handled += s.uri.toString(); changed++; onSendShot(s.uri) } }
-        fun skip() { if (copy != null) onSkipCopy() else if (s != null) { Screenshots.handled += s.uri.toString(); changed++ } }
-        // Swiped down: it follows the finger, and let go far enough (or flung) it slides the rest of the way out and goes.
-        // The finger's offset, set as it moves (not queued, so a slow drag's last moves can't land after the finger
-        // lifts and stop the slide out halfway).
-        var drag by remember { mutableFloatStateOf(0f) }
-        var height by remember { mutableIntStateOf(0) }
-        val away = with(LocalDensity.current) { 32.dp.toPx() }
-        Row(
-            Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 4.dp)
-                .onSizeChanged { height = it.height }
-                .offset { IntOffset(0, drag.roundToInt()) }
-                .graphicsLayer { alpha = 1f - (drag / height.coerceAtLeast(1)).coerceIn(0f, 1f) }
-                .draggable(
-                    rememberDraggableState { drag = (drag + it).coerceAtLeast(0f) },
-                    Orientation.Vertical,
-                    onDragStopped = { velocity ->
-                        val going = drag > away || velocity > 1200f
-                        // Put aside even if the slide is cut short: it never stays stuck halfway.
-                        try {
-                            animate(drag, if (going) height.toFloat() else 0f, animationSpec = if (going) tween(140) else spring()) { v, _ -> drag = v }
-                        } finally {
-                            if (going) skip()
-                        }
-                    },
-                )
-                .clip(Squircle(22.dp)).background(if (colors.dark) colors.field else colors.panel).padding(8.dp),
+        val words = lastCopy?.text.takeIf { kind == "text" }?.takeIf { it.isNotBlank() }
+        // Its first line, enough for a sentence; the rest is in the sheet.
+        val firstLine = words?.lineSequence()?.firstOrNull { it.isNotBlank() }?.trim()?.take(200)
+        var reading by remember { mutableStateOf(false) }
+        fun paste() { if (copy != null) onPasteCopy(words) else if (s != null) { Screenshots.handled += s.uri.toString(); changed++; onPasteShot(s.uri) } }
+        // The stack, newest first: what was captured, then the notes. Swiped up or down, one at a time, as the notices
+        // under the header; swiped down past the newest, it folds.
+        val keys = (listOfNotNull(if (captured) "capture:$at" to at else null) + lastNotes.map { it.key to it.at }).sortedByDescending { it.second }.map { it.first }
+        val newest = keys.firstOrNull()
+        val pager = rememberPagerState { keys.size }
+        LaunchedEffect(newest) { pager.animateScrollToPage(0) }
+        // Folded until it's opened: a chat opens with only the dome showing.
+        val fold = rememberFoldState(Fold.Away)
+        fun view() {
+            if (words != null) reading = true
+            else if (picture != null && pictureUri != null) {
+                val name = if (kind == "shot") "Screenshot" else if (kind == "gif") "Copied GIF" else "Copied image"
+                onView(MediaItem("copied:$pictureUri", pictureUri.hashCode(), picture.width.toFloat() / picture.height.coerceAtLeast(1), null, kind == "gif", "You", at, name, pictureUri))
+            }
+        }
+        // Sits right on the message box, its width, as one with it; its shape is drawn by the fold, which shrinks it to a
+        // tab on the box. Folded, nothing of it keeps room.
+        // Something newer on top comes out to be seen.
+        // Edits and streams stopped have to be seen: folded, the dome keeps stirring for them until it's opened.
+        Foldable(FoldEdge.Bottom, "Show offer", key = newest, attention = notes.isNotEmpty(), state = fold) {
+        Row(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 4.dp).height(52.dp), verticalAlignment = Alignment.CenterVertically) {
+        // Which card of how many, as the notices under the header show it.
+        if (keys.size > 1) Track(keys.size, pager.currentPage + pager.currentPageOffsetFraction)
+        VerticalPager(pager, Modifier.weight(1f).fillMaxHeight(), key = { keys[it] }) { i ->
+        val top = keys[i]
+        val note = lastNotes.firstOrNull { it.key == top }
+        if (note != null) Row(
+            Modifier.fillMaxSize().padding(start = if (keys.size > 1) 12.dp else 8.dp, end = 0.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Box(
-                Modifier.size(44.dp).clip(Squircle(12.dp)).background(colors.bar)
-                    .then(if (picture != null && pictureUri != null) Modifier.clickable(onClickLabel = "View the picture") {
-                        val name = if (kind == "shot") "Screenshot" else if (kind == "gif") "Copied GIF" else "Copied image"
-                        onView(MediaItem("copied:$pictureUri", pictureUri.hashCode(), picture.width.toFloat() / picture.height.coerceAtLeast(1), null, kind == "gif", "You", at, name, pictureUri))
-                    } else Modifier),
-                contentAlignment = Alignment.Center,
+            Row(Modifier.weight(1f).clip(Squircle(14.dp)).clickable(onClickLabel = "Go to it") { note.onOpen() }, verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(44.dp).clip(Squircle(12.dp)).background(colors.bar), contentAlignment = Alignment.Center) {
+                    Icon(note.icon, null, Modifier.size(20.dp), tint = colors.chipOnInk)
+                }
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(note.title, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = colors.foreground, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text("Tap to go to it", fontSize = 12.sp, color = colors.muted, maxLines = 1)
+                }
+            }
+            Box(Modifier.size(40.dp).clip(CircleShape).clickable { note.onClose() }, contentAlignment = Alignment.Center) {
+                Icon(Ico.Close, "Dismiss", Modifier.size(18.dp), tint = colors.muted)
+            }
+        } else if (captured) Row(
+            Modifier.fillMaxSize().padding(start = if (keys.size > 1) 12.dp else 8.dp, end = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Row(
+                Modifier.weight(1f).clip(Squircle(14.dp)).clickable(onClickLabel = if (words != null) "Paste into the message" else "Add to the message") { paste() },
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                if (picture != null) Image(picture, null, Modifier.size(44.dp), contentScale = ContentScale.Crop)
-                else if (kind != "shot") Icon(if (kind == "text") Ico.Clipboard else Ico.Gallery, null, Modifier.size(20.dp), tint = colors.chipOnInk)
+                Box(Modifier.size(44.dp).clip(Squircle(12.dp)).background(colors.bar), contentAlignment = Alignment.Center) {
+                    if (picture != null) Image(picture, null, Modifier.size(44.dp), contentScale = ContentScale.Crop)
+                    else if (kind != "shot") Icon(if (kind == "text") Ico.Clipboard else Ico.Gallery, null, Modifier.size(20.dp), tint = colors.chipOnInk)
+                }
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        when (kind) { "shot" -> "Your screenshot"; "text" -> "Text you copied"; "gif" -> "GIF you copied"; else -> "Image you copied" } + " · " + ago(at).let { if (it == "Just now") "just now" else it },
+                        fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = colors.foreground, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    )
+                    if (firstLine != null) Text(firstLine, fontSize = 12.sp, color = colors.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
             }
-            Spacer(Modifier.width(12.dp))
-            Column(Modifier.weight(1f)) {
+            if (words != null || picture != null) Box(Modifier.size(40.dp).clip(CircleShape).clickable { view() }, contentAlignment = Alignment.Center) {
+                Icon(Ico.FullScreen, if (words != null) "Read all of it" else "View the picture", Modifier.size(20.dp), tint = colors.muted)
+            }
+        }
+        }
+        }
+        }
+        if (reading && words != null) Sheet({ reading = false }, "Text you copied", subtitle = "%,d characters".format(words.length)) {
+            androidx.compose.foundation.text.selection.SelectionContainer {
                 Text(
-                    when (kind) { "shot" -> "Your screenshot"; "text" -> "Text you copied"; "gif" -> "GIF you copied"; else -> "Image you copied" } + " · " + ago(at).let { if (it == "Just now") "just now" else it },
-                    fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = colors.foreground, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                )
-                // What it says, on one line; too long to fit, it scrolls by as the chat header's status does.
-                if (words != null) Text(
-                    words, Modifier.basicMarquee(iterations = Int.MAX_VALUE, initialDelayMillis = 1500, spacing = MarqueeSpacing(32.dp), velocity = 28.dp),
-                    fontSize = 12.sp, color = colors.muted, maxLines = 1, softWrap = false,
+                    words,
+                    Modifier.fillMaxWidth().heightIn(max = 420.dp).verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 8.dp),
+                    fontSize = 16.sp, lineHeight = 24.sp, color = colors.foreground,
                 )
             }
-            Text(
-                "Send", Modifier.clip(CircleShape).background(colors.accentFill).clickable { send() }.padding(horizontal = 16.dp, vertical = 8.dp),
-                fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = Color.White,
-            )
-            Box(Modifier.size(36.dp).clip(CircleShape).clickable { skip() }, contentAlignment = Alignment.Center) {
-                Icon(Ico.Close, "Not now", Modifier.size(18.dp), tint = colors.muted)
-            }
+            SheetButtons("Paste into message", cancel = "Close", onCancel = { reading = false }) { reading = false; paste() }
         }
     }
 }

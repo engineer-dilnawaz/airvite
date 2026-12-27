@@ -110,7 +110,7 @@ fun PersonSheet(node: Node, who: Mentionable, go: Go, onConnect: () -> Unit, onD
     LaunchedEffect(who.id) {
         common = runCatching {
             withContext(Dispatchers.IO) {
-                val lounge = node.store.messages(LOUNGE_CHAT_ID).any { it.senderId == who.id }
+                val lounge = node.store.hasMessageFrom(LOUNGE_CHAT_ID, who.id)
                 (if (lounge) listOf(LOUNGE_CHAT_ID to "Wi-Fi Lounge") else emptyList()) +
                     node.store.groups().filter { it.has(who.id) && it.has(node.store.identity.id) }.map { it.id to it.name }
             }

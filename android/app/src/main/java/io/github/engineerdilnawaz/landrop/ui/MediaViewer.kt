@@ -1,7 +1,5 @@
 package io.github.engineerdilnawaz.landrop.ui
 
-import androidx.compose.foundation.MarqueeSpacing
-import androidx.compose.foundation.basicMarquee
 import androidx.compose.ui.layout.layout
 import androidx.compose.foundation.layout.plus
 import androidx.compose.foundation.layout.windowInsetsPadding
@@ -229,13 +227,14 @@ fun MediaViewer(
                 IconButton(onClick = onDismiss) { Icon(Ico.Back, "Back", tint = Color.White) }
                 Column(Modifier.weight(1f).padding(start = 2.dp)) {
                     Text(current?.from.orEmpty(), fontSize = 16.sp, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    // When it was sent, not its file name (often a number that says nothing); and whether it streams.
+                    // One with no time (a photo inside a zip): where it is instead.
+                    val about = (if (items.size > 1) "${(pager.currentPage + 1).grouped()} of ${items.size.grouped()} · " else "") +
+                            (current?.let { c -> if (c.at <= 0) c.name else chatDay(c.at) + ", " + java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT).format(java.util.Date(c.at)) + if (c.uri?.startsWith("http") == true) " · streamed" else if (sharing(c) == true) " · stopped" else "" }.orEmpty())
                     Text(
-                        // When it was sent, not its file name (often a number that says nothing); and whether it streams.
-                        // One with no time (a photo inside a zip): where it is instead.
-                        (if (items.size > 1) "${(pager.currentPage + 1).grouped()} of ${items.size.grouped()} · " else "") +
-                            (current?.let { c -> if (c.at <= 0) c.name else chatDay(c.at) + ", " + java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT).format(java.util.Date(c.at)) + if (c.uri?.startsWith("http") == true) " · streamed" else if (sharing(c) == true) " · stopped" else "" }.orEmpty()),
+                        about,
                         // Too long to fit: it scrolls, so all of it can be read, as the chat's status does.
-                        Modifier.basicMarquee(iterations = Int.MAX_VALUE, initialDelayMillis = 1500, spacing = MarqueeSpacing(32.dp), velocity = 28.dp),
+                        Modifier.ticker(about),
                         fontSize = 13.sp, color = Color.White.copy(alpha = 0.7f), maxLines = 1,
                     )
                 }
@@ -325,8 +324,16 @@ fun MediaViewer(
             )
         }
         // Every photo and video, small: the current one full and a little bigger, kept in the middle; a tap goes to it.
+        // Kept out here: hidden under a video's details and back, it's where it was, not scrolled up to it again.
+        // It opens already on the current one, in the middle, rather than at the first and scrolling over to it.
+        val strip = with(LocalDensity.current) {
+            val before = (androidx.compose.ui.platform.LocalWindowInfo.current.containerSize.width - THUMB_ON.roundToPx()) / 2 - 16.dp.roundToPx()
+            val each = (THUMB + 8.dp).roundToPx()
+            val n = (before + each - 1) / each
+            val at = pager.currentPage
+            rememberLazyListState(if (at >= n) at - n else 0, if (at >= n) n * each - before else 0)
+        }
         if (items.size > 1) AnimatedVisibility(!bare && drag.value == 0f && reveal == 0f) {
-            val strip = rememberLazyListState()
             val density = LocalDensity.current
             BoxWithConstraints(Modifier.fillMaxWidth().navigationBarsPadding()) {
                 val middle = with(density) { ((maxWidth - THUMB_ON) / 2).roundToPx() }
@@ -344,7 +351,7 @@ fun MediaViewer(
                             // Streamed: its sender's preview, kept here, rather than reading it from them.
                             val preview = if (items[i].thumb != null && items[i].uri?.startsWith("http") != false) rememberPreview(items[i].thumb) else null
                             if (preview != null) androidx.compose.foundation.Image(preview, null, Modifier.matchParentSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
-                            else Picture(items[i].seed, 1f, shape = RectangleShape, uri = items[i].uri, kept = items[i].thumb)
+                            else Picture(items[i].seed, 1f, shape = RectangleShape, uri = items[i].uri, kept = items[i].thumb, px = io.github.engineerdilnawaz.landrop.core.GRID_THUMB_PX)
                             if (items[i].video != null) {
                                 Box(Modifier.align(Alignment.Center).size(20.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.45f)), contentAlignment = Alignment.Center) {
                                     Icon(Ico.PlayBold, null, Modifier.size(11.dp), tint = Color.White)
@@ -528,13 +535,14 @@ private fun VideoPlayer(
     // Media3's player, opened as the page shows, so it has started loading before Play is tapped. It starts playing
     // once a quarter second is in, and again half a second after running dry: the sender is on the same Wi-Fi, so
     // more is always moments away, and waiting for seconds of it first is what made a stream feel slow. Played or
-    // paused, it keeps reading until a minute ahead is in, so there's time in hand before it's needed.
+    // paused, a stream keeps reading until a minute ahead is in, so there's time in hand before it's needed; a file
+    // here holds only seconds, as more is a read away, and the pages either side each hold a player too.
     val player = remember(item.uri) {
         item.uri?.let { uri ->
             runCatching {
                 androidx.media3.exoplayer.ExoPlayer.Builder(context)
                     .apply { if (streamed) setMediaSourceFactory(androidx.media3.exoplayer.source.DefaultMediaSourceFactory(streamCache(context, write = false))) }
-                    .setLoadControl(androidx.media3.exoplayer.DefaultLoadControl.Builder().setBufferDurationsMs(60_000, 60_000, 250, 500).build())
+                    .setLoadControl(androidx.media3.exoplayer.DefaultLoadControl.Builder().run { if (streamed) setBufferDurationsMs(60_000, 60_000, 250, 500) else setBufferDurationsMs(5_000, 10_000, 250, 500) }.build())
                     .build().apply {
                         addListener(object : androidx.media3.common.Player.Listener {
                             override fun onPlaybackStateChanged(state: Int) {
@@ -604,10 +612,11 @@ private fun VideoPlayer(
     }
     // A streamed video is read on in the background, from where it's at to its end, into the cache: its sender is on
     // the same Wi-Fi, so it comes far faster than it plays, and from then on playing on or jumping ahead finds it here.
-    // Ends when the video is closed; starts again from wherever a jump lands past what's read.
-    LaunchedEffect(player, aheadFrom) {
+    // Ends when the video is closed or swiped from (the ones either side read only what their player asks for);
+    // starts again from wherever a jump lands past what's read.
+    LaunchedEffect(player, aheadFrom, current) {
         val uri = item.uri ?: return@LaunchedEffect
-        if (!streamed || player == null) return@LaunchedEffect
+        if (!streamed || player == null || !current) return@LaunchedEffect
         val size = streamBytes.takeIf { it > 0 }
             ?: kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { io.github.engineerdilnawaz.landrop.core.streamSize(uri) }
             ?: return@LaunchedEffect
@@ -909,6 +918,8 @@ fun AlbumGrid(
     // As the composer's Attached: on the chat's wallpaper, each in your bubble's frame, Download all at the foot.
     WallpaperGrid(
         picked != null, toTop = true,
+        // A photo or video kept on this phone, as its tile reads it.
+        ahead = { n -> shown.getOrNull(n)?.value?.takeIf { it.small == null }?.uri?.takeIf { it.startsWith("file:") }?.let { prefetchStill(context, it, io.github.engineerdilnawaz.landrop.core.GRID_THUMB_PX) } },
         header = { picking ->
             if (picking) SelectingHeader(p.size, shown.isNotEmpty() && p.size == shown.size, onAll = { picked = if (it) shownMedia.map { m -> m.key }.toSet() else emptySet() }) { picked = null }
             // Select and Download all under ⋮, so the name has the room; the filter floats at the foot.
@@ -1139,7 +1150,7 @@ internal fun AlbumTile(item: MediaItem, picked: Set<String>?, modifier: Modifier
             if (!shown) Box(Modifier.matchParentSize().background(colors.field)) { PictureLoading() }
             else if (small != null) Picture(item.seed, 1f, shape = RectangleShape, tallest = 1f, uri = small, kept = item.thumb, fallback = item.uri, keep = "thumb:${item.message}")
             else if (preview != null) androidx.compose.foundation.Image(preview, null, Modifier.matchParentSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
-            else Picture(item.seed, 1f, shape = RectangleShape, tallest = 1f, uri = item.uri, kept = item.thumb)
+            else Picture(item.seed, 1f, shape = RectangleShape, tallest = 1f, uri = item.uri, kept = item.thumb, px = io.github.engineerdilnawaz.landrop.core.GRID_THUMB_PX)
             // A GIF or sticker plays over its still once it's read.
             if (shown && item.gif) item.uri?.let { src -> rememberAnimated(src)?.let { Animated(it, Modifier.matchParentSize()) } }
         }

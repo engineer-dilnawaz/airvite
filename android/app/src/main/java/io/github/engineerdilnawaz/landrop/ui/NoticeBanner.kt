@@ -37,10 +37,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.util.lerp
+import androidx.compose.ui.zIndex
 
 /**
  * Something a chat wants you to see under its header: a small label (`title`), one line (`body`), and what a tap does.
- * `progress` draws a thin bar under it; `onClose` adds a dismiss button.
+ * `progress` draws a thin bar under it; `onClose` adds a dismiss button. `urgent`: it has to be answered, so while the
+ * bar is folded its dome keeps stirring until it's opened.
  */
 class Notice(
     val key: String,
@@ -48,33 +51,53 @@ class Notice(
     val title: String,
     val body: String,
     val progress: Float? = null,
+    val urgent: Boolean = false,
     val onClose: (() -> Unit)? = null,
     val onAction: () -> Unit,
 )
 
 /**
  * The bar under a chat's header, as the pinned message always was. With more than one notice it's a carousel: swipe up
- * or down for the next, one at a time, and a slim track at the left shows which one of how many you're on.
+ * or down for the next, one at a time, and a slim track at the left shows which one of how many you're on. Swiped up
+ * past the last one, or left alone for 10 s, it folds away to a small chevron under the header; a new notice
+ * stirs the chevron rather than bringing it out.
  */
 @Composable
-fun NoticeBanner(notices: List<Notice>) {
+fun NoticeBanner(notices: List<Notice>, below: (@Composable () -> Unit)? = null) {
     // The last ones shown, so the bar can fold away showing what it was rather than going blank.
     var shown by remember { mutableStateOf(notices) }
     if (notices.isNotEmpty()) shown = notices
-    AnimatedVisibility(notices.isNotEmpty(), enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
+    // [below] (the Lounge's Wi-Fi pill) folds with the notices as one block, and coming up counts as something new.
+    val more = below != null
+    val keys = remember(notices, more) { notices.mapTo(HashSet()) { it.key }.apply { if (more) add("below") } }
+    // Counts the times something new came: only that brings the bar out again, not one going away.
+    val before = remember { arrayOf<Set<String>>(emptySet()) }
+    val arrivals = remember { IntArray(1) }
+    if (keys.any { it !in before[0] }) arrivals[0]++
+    before[0] = keys
+    // Over the messages below, so its chevron, which takes no room, draws and takes taps above them.
+    AnimatedVisibility(notices.isNotEmpty() || more, Modifier.zIndex(1f), enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
         val pager = rememberPagerState { shown.size }
-        Row(Modifier.fillMaxWidth().height(60.dp).background(colors.panel), verticalAlignment = Alignment.CenterVertically) {
-            Track(shown.size, pager.currentPage + pager.currentPageOffsetFraction)
-            VerticalPager(pager, Modifier.weight(1f).fillMaxHeight(), key = { shown[it].key }) { i ->
-                Line(shown[i])
+        // Folded until it's opened: a chat opens with only the dome showing.
+        Foldable(FoldEdge.Top, show = "Show notice", key = arrivals[0], attention = notices.any { it.urgent }, state = rememberFoldState(Fold.Away)) {
+            Column {
+                // While it closes with nothing left, it keeps showing what it was.
+                if (notices.isNotEmpty() || !more) Row(Modifier.fillMaxWidth().height(60.dp).background(colors.panel), verticalAlignment = Alignment.CenterVertically) {
+                    Track(shown.size, pager.currentPage + pager.currentPageOffsetFraction)
+                    VerticalPager(pager, Modifier.weight(1f).fillMaxHeight(), key = { shown[it].key }) { i ->
+                        Line(shown[i])
+                    }
+                }
+                below?.invoke()
             }
         }
     }
 }
 
-/** Which notice of how many: a segment per notice down the left edge, the current one in the accent. */
+/** Which of how many (notices, or the cards stacked on the message box): a segment each down the left edge, the
+ * current one in the accent. */
 @Composable
-private fun Track(count: Int, at: Float) {
+internal fun Track(count: Int, at: Float) {
     Column(
         Modifier.padding(start = 12.dp).width(3.dp).height(40.dp),
         verticalArrangement = Arrangement.spacedBy(3.dp),
