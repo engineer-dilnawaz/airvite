@@ -122,17 +122,12 @@ export function flashRow(row: HTMLElement) {
 export function RenameDialog({
   current,
   welcome = false,
-  restoreLabel,
-  onRestore,
   onSave,
   onCancel,
 }: {
   current: string;
   /** First join: confirm or change the guessed name, so keeping the guess is allowed too. */
   welcome?: boolean;
-  /** On a new phone: a way to get back a device it was before, with Face ID or similar. */
-  restoreLabel?: string;
-  onRestore?: () => void;
   onSave: (name: string) => void;
   onCancel: () => void;
 }) {
@@ -170,11 +165,6 @@ export function RenameDialog({
         <p className="mt-1 text-right text-[12px] text-muted tabular-nums">
           {MAX_DEVICE_NAME_LENGTH - name.length}
         </p>
-        {restoreLabel && onRestore && (
-          <button type="button" onClick={onRestore} className="mt-1 text-[14px] font-medium text-accent">
-            {restoreLabel}
-          </button>
-        )}
         <div className="mt-4 flex justify-end gap-2">
           <button type="button" onClick={onCancel} className={TEXT_BUTTON}>
             {welcome ? "Skip" : "Cancel"}

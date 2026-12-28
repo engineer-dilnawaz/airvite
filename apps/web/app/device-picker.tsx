@@ -5,8 +5,8 @@ import type { BluetoothState, GuestInvite, KnownDevice, NetworkDevice, NetworkDe
 import { ChatAvatar, SearchField, nameMatches } from "./chat-list";
 import { useEffect, useState, type ReactNode } from "react";
 import { shareableLinks } from "./join-dialog";
-import { MAX_DEVICE_NAME_LENGTH, guestChatId, joinLinkFrom, pairChatId, routes } from "@landrop/protocol";
-import { BackIcon, ChevronIcon, CopyIcon, copyText, DevicesIcon, EditIcon, FILLED_BUTTON, flashRow, ICON_BUTTON, Segmented, Sheet, Spinner, TEXT_BUTTON, TickIcon, WifiIcon } from "./ui";
+import { MAX_DEVICE_NAME_LENGTH, guestChatId, pairChatId } from "@landrop/protocol";
+import { ChevronIcon, CopyIcon, copyText, DevicesIcon, EditIcon, FILLED_BUTTON, flashRow, ICON_BUTTON, Segmented, Sheet, Spinner, TEXT_BUTTON, TickIcon, WifiIcon } from "./ui";
 
 export interface PickableDevice {
   /** The private chat with this device. */
@@ -28,7 +28,6 @@ export function DevicePicker({
   network,
   onPick,
   onInvite,
-  onJoinWithLink,
   onPair,
   paired,
   onUnpair,
@@ -60,8 +59,6 @@ export function DevicePicker({
   scanning?: boolean;
   onPick: (chatId: string) => void;
   onInvite: () => void;
-  /** Opens the join-with-a-link form beside the list. */
-  onJoinWithLink: () => void;
   /** Only on the host's own window: pairs with another laptop's LANDrop, so it shows in the chats from then on. */
   onPair?: (device: { id: string; name: string }) => void;
   /** Laptops already paired with (or unpaired since), by id. */
@@ -105,11 +102,15 @@ export function DevicePicker({
   // Online first; the status line and avatar dot tell the two apart.
   const found = devices.filter((d) => nameMatches(d.name, q));
   const onLanDrop = [...found.filter((d) => d.online), ...found.filter((d) => !d.online)];
-  const otherLanDrops = network?.filter((d) => d.landrop && nameMatches(d.landrop.name, q)) ?? [];
+  const { online, away, old } = listDevices(network ?? [], paired, q);
+  const listed = online.length + away.length + old.length;
+  const [showOld, setShowOld] = useState(false);
+  const groupProps = { onPair, paired, onUnpair, chats: devices, onPick };
   // Unfiltered first; a device the Wi-Fi scan hasn't turned up (yet) is waited for until the scan is done.
   useEffect(() => {
     if (!focus) return;
     if (search) return setSearch("");
+    if (!showOld && old.some((d) => d.id === focus.deviceId)) return setShowOld(true);
     const row = document.getElementById(`device-${focus.deviceId}`);
     if (row) flashRow(row);
     if (row || !scanning) onFocused?.();
@@ -144,7 +145,10 @@ export function DevicePicker({
         {onBluetoothOn && (bluetooth === "denied" || bluetooth === "off") && <BluetoothNote state={bluetooth} onTurnOn={onBluetoothOn} />}
         {tab === "landrop" ? (
           <>
-            <JoinWithLink onOpen={onJoinWithLink} />
+            <DeviceGroup title="Online" rows={online} loading={network === undefined || !!scanning} {...groupProps} />
+            <DeviceGroup title="Offline" rows={away.map((d) => ({ paired: d }))} {...groupProps} />
+            {/* A search opens the fold, so what it found is in view. */}
+            <DeviceGroup title="Not seen lately" rows={old.map((d) => ({ paired: d }))} open={showOld || !!q} onToggle={q ? undefined : () => setShowOld(!showOld)} {...groupProps} />
             <DeviceSection
               title={host ? "Guests" : "On the same AirVite"}
               devices={onLanDrop}
@@ -174,13 +178,12 @@ export function DevicePicker({
                 </button>
               </div>
             )}
-            <LanDropSection devices={otherLanDrops} loading={network === undefined || !!scanning} onPair={onPair} paired={paired} onUnpair={onUnpair} chats={devices} onPick={onPick} />
-            {q && onLanDrop.length === 0 && otherLanDrops.length === 0 && (
+            {q && onLanDrop.length === 0 && listed === 0 && (
               <EmptyState kind="search" title="No devices found">
                 Nothing matches “{q}”. Try a different name.
               </EmptyState>
             )}
-            {!q && onLanDrop.length === 0 && otherLanDrops.length === 0 && network !== undefined && !scanning && (
+            {!q && onLanDrop.length === 0 && listed === 0 && network !== undefined && !scanning && (
               <EmptyState kind="devices" title="No other devices yet">
                 Show the QR code to let a phone or computer on this Wi-Fi join: it’s on the left, or at the top of Chats on a phone.
               </EmptyState>
@@ -298,52 +301,90 @@ function DeviceSection({
   );
 }
 
+/** Paired devices not heard from for this long go under Not seen lately, folded, as on the phone. */
+const NOT_SEEN_LATELY_MS = 2 * 24 * 60 * 60_000;
+
+/** A row of the device list: a paired device, or one found on the Wi-Fi running its own AirVite. */
+type Listed = { paired: KnownDevice } | { seen: NetworkDevice };
+const listedName = (r: Listed) => ("paired" in r ? r.paired.name : r.seen.landrop!.name).toLowerCase();
+const listedId = (r: Listed) => ("paired" in r ? r.paired.id : (r.seen.landrop!.id ?? r.seen.address));
+
 /**
- * Other phones and computers on the Wi-Fi running their own LANDrop, paired ones first. From the host's own window, Pair starts pairing with it, so
- * the two laptops chat from then on; elsewhere Join opens theirs, as their QR code would.
+ * The devices, in one list as on the phone: Online (paired ones here now, and others on the Wi-Fi running their own
+ * AirVite, tagged "not on AirVite", by name), then Offline (paired, last seen first), then Not seen lately, folded.
+ * Sorted here, where the lists are built, by name then id, so equal names never swap and rows only move when a device
+ * comes or goes; the host already waits out a missed beat (PEER_GRACE_MS) before calling one away.
  */
-function LanDropSection({
-  devices,
+function listDevices(network: NetworkDevice[], paired: ReadonlyMap<string, KnownDevice> | undefined, q: string) {
+  const pairedHere = (id?: string) => !!id && !!paired?.get(id) && !paired.get(id)!.unpaired;
+  const kept = [...(paired?.values() ?? [])].filter((d) => !d.unpaired && nameMatches(d.name, q));
+  const online: Listed[] = [
+    ...kept.filter((d) => d.here).map((d) => ({ paired: d })),
+    // A paired device found on the Wi-Fi is listed once, as paired; one unpaired since shows as found, to connect again.
+    ...network.filter((d) => d.landrop && !pairedHere(d.landrop.id) && nameMatches(d.landrop.name, q)).map((d) => ({ seen: d })),
+  ].sort((a, b) => {
+    const [x, y] = [listedName(a), listedName(b)];
+    return x < y ? -1 : x > y ? 1 : listedId(a) < listedId(b) ? -1 : listedId(a) > listedId(b) ? 1 : 0;
+  });
+  const gone = kept.filter((d) => !d.here).sort((a, b) => b.lastSeen - a.lastSeen);
+  const lately = Date.now() - NOT_SEEN_LATELY_MS;
+  return { online, away: gone.filter((d) => d.lastSeen >= lately), old: gone.filter((d) => d.lastSeen < lately) };
+}
+
+/**
+ * One group of the device list. From the host's own window, Connect pairs with a device found on the Wi-Fi, so the two
+ * chat from then on; elsewhere Join opens theirs, as their QR code would. A paired device's row opens its chat.
+ */
+function DeviceGroup({
+  title,
+  rows,
   loading,
+  open,
+  onToggle,
   onPair,
   paired,
   onUnpair,
   chats,
   onPick,
 }: {
-  devices: NetworkDevice[];
+  title: string;
+  rows: Listed[];
+  /** The Wi-Fi is still being searched: placeholders shaped like the rows, so nothing moves when they come. */
+  loading?: boolean;
+  /** With `onToggle`, folded away until opened, as Not seen lately is. */
+  open?: boolean;
+  onToggle?: () => void;
   /** The devices this one can already message: a phone the laptop passes messages to opens its chat from here. */
   chats: PickableDevice[];
   onPick: (chatId: string) => void;
-  /** The Wi-Fi is still being searched: placeholders shaped like the rows, so nothing moves when they come. */
-  loading: boolean;
   onPair?: (device: { id: string; name: string }) => void;
   paired?: ReadonlyMap<string, KnownDevice>;
   onUnpair?: (device: KnownDevice) => void;
 }) {
-  const [open, setOpen] = useState(true);
-  if (!devices.length && !loading) return null;
-  const isPairedId = (id?: string) => !!id && !!paired?.get(id) && !paired.get(id)!.unpaired;
-  // Paired devices on top, the rest below, each group in the order the Wi-Fi turned them up.
-  const sorted = [...devices].sort((a, b) => Number(isPairedId(b.landrop!.id)) - Number(isPairedId(a.landrop!.id)));
+  if (!rows.length && !loading) return null;
   return (
-    <section aria-label="Running their own AirVite" aria-busy={loading}>
-      <SectionTitle count={devices.length} loading={loading && !devices.length} open={open || loading} onToggle={() => setOpen(!open)}>
-        Running their own AirVite
+    <section aria-label={title} aria-busy={loading}>
+      <SectionTitle count={rows.length} loading={loading && !rows.length} open={onToggle ? open : undefined} onToggle={onToggle}>
+        {title}
       </SectionTitle>
-      <ul className="px-2" hidden={!open && !loading}>
-        {sorted.map((d) => {
-          const { name, url, id } = d.landrop!;
-          const pairedDevice = id ? paired?.get(id) : undefined;
-          const isPaired = !!pairedDevice && !pairedDevice.unpaired;
-          // Found on this Wi-Fi, so online, unless the directory says a paired one isn't answering yet.
-          const online = !isPaired || !!pairedDevice.here;
-          const connecting = isPaired && !online && pairedDevice.state === "reaching";
-          // A phone runs the app, with no page for a browser to open: it's messaged through this laptop once they're
-          // paired, so Join would only open a blank page.
-          const phone = d.kind === "phone" && !onPair;
-          const chat = phone && id ? chats.find((c) => c.deviceIds.includes(id)) : undefined;
-          const status = phone && !chat ? "Pair it with this laptop to talk here" : !isPaired ? (pairedDevice ? "Unpaired" : "Available") : online ? "Paired · online" : connecting ? "Paired · connecting…" : "Paired · offline";
+      <ul className="px-2" hidden={!!onToggle && !open}>
+        {rows.map((r) => {
+          let row: { name: string; id?: string; online: boolean; connecting?: boolean; status: string; tag?: string; pairedDevice?: KnownDevice; url?: string; chat?: PickableDevice; phone?: boolean };
+          if ("paired" in r) {
+            const d = r.paired;
+            const connecting = !d.here && d.state === "reaching";
+            row = { name: d.name, id: d.id, online: !!d.here, connecting, status: d.here ? "Paired · online" : connecting ? "Paired · connecting…" : "Paired · offline", pairedDevice: d };
+          } else {
+            const { name, url, id } = r.seen.landrop!;
+            const known = id ? paired?.get(id) : undefined;
+            // A phone runs the app, with no page for a browser to open: it's messaged through this laptop once they're
+            // paired, so Join would only open a blank page.
+            const phone = r.seen.kind === "phone" && !onPair;
+            const chat = phone && id ? chats.find((c) => c.deviceIds.includes(id)) : undefined;
+            const status = phone && !chat ? "Pair it with this laptop to talk here" : known ? "Unpaired" : "Available";
+            row = { name, id, online: true, status, tag: known ? undefined : "not on AirVite", url, chat, phone };
+          }
+          const { name, id, online, connecting, status, tag, pairedDevice, url, chat, phone } = row;
           // It runs LANDrop, so it has a face: the same one its chat shows. The plain icon is for what doesn't.
           const face = (
             <>
@@ -356,25 +397,29 @@ function LanDropSection({
               )}
               <div className="flex min-w-0 flex-1 flex-col justify-center gap-0.5">
                 <p className="truncate text-[15.5px] font-medium">{name}</p>
-                <p className="truncate text-[13.5px] text-muted">{status}</p>
+                <p className="flex min-w-0 items-center gap-1.5 text-[13.5px] text-muted">
+                  <span className="truncate">{status}</span>
+                  {/* Flat: muted on the field tone, 5.2:1 light and 4.9:1 dark. */}
+                  {tag && <span className="shrink-0 rounded-full bg-field px-[7px] text-[12px]">{tag}</span>}
+                </p>
               </div>
             </>
           );
           return (
             <li
-              key={d.address + url}
+              key={"paired" in r ? `p${r.paired.id}` : r.seen.address + url}
               id={id && `device-${id}`}
-              className={`flex h-[68px] items-center gap-3.5 rounded-2xl px-3 transition-colors ${isPaired && id ? "hover:bg-hover active:bg-field" : ""}`}
+              className={`flex h-[68px] items-center gap-3.5 rounded-2xl px-3 transition-colors ${pairedDevice ? "hover:bg-hover active:bg-field" : ""}`}
             >
               {/* A paired device's row opens its chat; Unpair stays its own button. */}
-              {isPaired && id ? (
-                <button onClick={() => onPick(pairChatId(id))} aria-label={`Message ${name}`} className="flex h-full min-w-0 flex-1 items-center gap-3.5 text-left">
+              {pairedDevice ? (
+                <button onClick={() => onPick(pairChatId(pairedDevice.id))} aria-label={`Message ${name}`} className="flex h-full min-w-0 flex-1 items-center gap-3.5 text-left">
                   {face}
                 </button>
               ) : (
                 face
               )}
-              {isPaired && onUnpair && (
+              {pairedDevice && onUnpair && (
                 <button
                   onClick={() => onUnpair(pairedDevice)}
                   aria-label={`Unpair ${name}`}
@@ -392,7 +437,7 @@ function LanDropSection({
                   Message
                 </button>
               )}
-              {!isPaired && !phone && (
+              {!pairedDevice && !phone && (
                 <button
                   onClick={() => (onPair && id ? onPair({ id, name }) : void window.open(url, "_blank"))}
                   aria-label={onPair && id ? `Connect with ${name}` : `Join ${name}'s AirVite`}
@@ -405,7 +450,7 @@ function LanDropSection({
           );
         })}
         {/* Two while there's nothing yet; one below what's listed while new ones may still turn up. */}
-        {loading && Array.from({ length: devices.length ? 1 : 2 }, (_, i) => <DeviceRowPlaceholder key={i} />)}
+        {loading && Array.from({ length: rows.length ? 1 : 2 }, (_, i) => <DeviceRowPlaceholder key={i} />)}
       </ul>
     </section>
   );
@@ -414,12 +459,12 @@ function LanDropSection({
 /** A device row's exact shape, shimmering: the same sizes and line heights, so the real row takes its place unmoved. */
 /**
  * A browser joining as a guest with only a fresh invite (its saved login lost), while this computer has past guests: is
- * it one of them? As the phone's GuestAskSheet. Only the owner's click gives it a past guest's chat; "No, someone new",
- * closing this, or no answer in time lets it in as someone new.
+ * it one of them? As the phone's GuestAskSheet. Only the owner's click gives it a past guest's chat; "No, someone new"
+ * lets it in as someone new. Closing this decides nothing: the guest waits, and the question stays in Chats.
  */
-export function GuestAskSheet({ past, onAnswer }: { past: { id: string; name: string; status: string }[]; onAnswer: (guestId?: string) => void }) {
+export function GuestAskSheet({ past, onAnswer, onClose }: { past: { id: string; name: string; status: string }[]; onAnswer: (guestId?: string) => void; onClose: () => void }) {
   return (
-    <Sheet labelledBy="guest-ask-title" onClose={() => onAnswer()}>
+    <Sheet labelledBy="guest-ask-title" onClose={onClose}>
       <div className="px-6 pb-2 pt-2">
         <h2 id="guest-ask-title" className="text-[17px] font-medium">
           A guest is joining
@@ -511,8 +556,7 @@ function BluetoothNote({ state, onTurnOn }: { state: "denied" | "off"; onTurnOn:
 }
 
 /**
- * Copies this LANDrop's link, for someone on another computer to paste into "Join with a link" (or
- * open in a browser). Worked out when Devices opens, so the click copies at once: some browsers only
+ * Copies this LANDrop's link, for someone on another computer to open in a browser. Worked out when Devices opens, so the click copies at once: some browsers only
  * allow copying straight from a click, not after waiting on the network. On this computer's own window it's a guest
  * invite (the same link as the QR code's), made again before it runs out.
  */
@@ -560,121 +604,6 @@ function CopyLinkButton({ networkAddresses, guestInvite }: { networkAddresses: (
         {copied ? <TickIcon /> : <CopyIcon />}
       </span>
     </button>
-  );
-}
-
-/**
- * The fallback when another computer's LANDrop isn't found on its own: paste the link it shows under
- * its QR code (or type its address), and it opens like Join does.
- */
-function JoinWithLink({ onOpen }: { onOpen: () => void }) {
-  return (
-    <>
-      <button
-        onClick={onOpen}
-        className="mx-2 mt-1 flex h-[60px] w-[calc(100%-1rem)] items-center gap-3.5 rounded-2xl px-3 text-left transition-colors hover:bg-hover active:bg-field"
-      >
-        <span aria-hidden className="flex size-[49px] shrink-0 items-center justify-center rounded-full bg-chip-on text-chip-on-ink">
-          <DevicesIcon />
-        </span>
-        <span className="min-w-0">
-          <span className="block text-[15.5px] font-medium">Join with a link</span>
-          <span className="block truncate text-[13.5px] text-muted">Another computer’s AirVite, from its link or address</span>
-        </span>
-      </button>
-    </>
-  );
-}
-
-/** Joining another computer's LANDrop by its link or address, in the pane beside the Devices list. */
-export function JoinLinkPane({ onClose }: { onClose: () => void }) {
-  const [text, setText] = useState("");
-  const [problem, setProblem] = useState<string>();
-  const [checking, setChecking] = useState(false);
-  async function join() {
-    const link = joinLinkFrom(text);
-    if (!link) return setProblem("That isn’t an address on this Wi-Fi. It looks like 192.168.0.42 or http://192.168.0.42:4545.");
-    setChecking(true);
-    setProblem(undefined);
-    try {
-      // Make sure a LANDrop answers there before opening a window onto nothing.
-      const res = await fetch(link + routes.health, { signal: AbortSignal.timeout(3000) });
-      const body = (await res.json()) as { ok?: unknown };
-      if (body.ok !== true) throw new Error();
-      // Phone browsers block windows opened after waiting on the check; there, go in this tab. The Mac and
-      // Windows app always opens its own window (and `window.open` returns nothing there by design).
-      if (!window.open(link, "_blank") && !("landrop" in window)) location.assign(link);
-      onClose();
-    } catch {
-      setProblem("No AirVite answered there. Check the address, that AirVite is open on that computer, and that both are on the same Wi-Fi.");
-    } finally {
-      setChecking(false);
-    }
-  }
-  return (
-    <div className="flex min-h-0 flex-1 flex-col bg-panel md:bg-bar">
-      <header className="flex h-16 shrink-0 items-center gap-1 px-2 pt-[env(safe-area-inset-top)] box-content md:box-border md:px-8 md:pt-0">
-        <button onClick={onClose} className={`${ICON_BUTTON} text-foreground md:hidden`} aria-label="Back to devices">
-          <BackIcon />
-        </button>
-        <h2 id="join-link-title" className="pl-2 text-[22px] font-bold md:pl-0">
-          Join with a link
-        </h2>
-      </header>
-      <form
-        className="page-in mx-auto w-full max-w-xl px-5 py-5 md:px-8"
-        aria-labelledby="join-link-title"
-        onSubmit={(e) => {
-          e.preventDefault();
-          void join();
-        }}
-      >
-        <p className="text-[14px] text-muted">
-          On the other computer, open AirVite’s QR code and copy the link under it, or read out the address.
-        </p>
-        {/* "http://" is written for them: LANDrop only serves plain HTTP, so a pasted one (or "https://") is dropped. */}
-        <label className="mt-4 flex h-11 w-full items-center rounded-xl bg-field px-4 text-[16px] transition-colors focus-within:bg-hover">
-          <span aria-hidden className="shrink-0 text-muted">
-            http://
-          </span>
-          <input
-            autoFocus
-            value={text}
-            onChange={(e) => {
-              // Only what an address is made of goes in, as on the phone's keypad: digits, dots and the port's colon.
-              // A pasted link keeps just its address: the "http://" before it and any "/…" after it are dropped.
-              setText(
-                e.target.value
-                  .replace(/^\s*[a-z]+:\/\//i, "")
-                  .replace(/\/.*$/, "")
-                  .replace(/[^\d.:]/g, ""),
-              );
-              setProblem(undefined);
-            }}
-            inputMode="url"
-            autoCapitalize="off"
-            autoCorrect="off"
-            spellCheck={false}
-            aria-label="Address, after http://"
-            placeholder="192.168.0.42:4545"
-            className="h-full min-w-0 flex-1 bg-transparent outline-none placeholder:text-muted select-text [-webkit-user-select:text]"
-          />
-        </label>
-        {problem && (
-          <p role="alert" className="mt-2 text-[13.5px] text-danger">
-            {problem}
-          </p>
-        )}
-        <div className="mt-4 flex justify-end gap-2">
-          <button type="button" onClick={onClose} className={TEXT_BUTTON}>
-            Cancel
-          </button>
-          <button type="submit" disabled={!text.trim() || checking} className={FILLED_BUTTON}>
-            {checking ? "Checking…" : "Join"}
-          </button>
-        </div>
-      </form>
-    </div>
   );
 }
 

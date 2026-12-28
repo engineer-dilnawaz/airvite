@@ -5,9 +5,9 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * A browser guest may change or take back only their own words, and only for as long as anyone in the app may (two
- * days): the phone's own messages, another chat's, anything older or already deleted stay exactly as said, whatever a
- * page sends. As the laptop's guests.ts mayChange.
+ * A browser guest may change or take back only their own words, as anyone in the app may: an edit any time, a delete
+ * for everyone within two days. The phone's own messages, another chat's, anything already deleted (or older, to
+ * delete) stay exactly as said, whatever a page sends. As the laptop's guests.ts mayChange.
  */
 class GuestChangeTest {
     private val guest = "a".repeat(32)
@@ -20,8 +20,15 @@ class GuestChangeTest {
     fun theirOwnRecentWordsCanBeEditedAndDeleted() {
         assertTrue(Guests.mayChange(said(), chat, guest, now, edit = true))
         assertTrue(Guests.mayChange(said(), chat, guest, now, edit = false))
-        // Right at the limit still counts.
-        assertTrue(Guests.mayChange(said(at = now - DELETE_FOR_EVERYONE_MS), chat, guest, now, edit = true))
+        // Right at the limit still counts for a delete.
+        assertTrue(Guests.mayChange(said(at = now - DELETE_FOR_EVERYONE_MS), chat, guest, now, edit = false))
+    }
+
+    @Test
+    fun anEditHasNoTimeLimitButADeleteForEveryoneDoes() {
+        val old = said(at = now - 5 * DELETE_FOR_EVERYONE_MS)
+        assertTrue(Guests.mayChange(old, chat, guest, now, edit = true))
+        assertFalse(Guests.mayChange(old, chat, guest, now, edit = false))
     }
 
     @Test

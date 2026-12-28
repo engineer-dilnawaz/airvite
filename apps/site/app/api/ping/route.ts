@@ -1,8 +1,8 @@
-const store = require("./_store");
+import * as store from "../../../lib/store";
 
 const OS = new Set(["darwin", "win32", "linux"]);
 const ARCH = new Set(["arm64", "x64"]);
-const clamp = (n) => (Number.isFinite(n) ? Math.max(0, Math.min(Math.trunc(n), 100_000)) : 0);
+const clamp = (n: unknown) => (typeof n === "number" && Number.isFinite(n) ? Math.max(0, Math.min(Math.trunc(n), 100_000)) : 0);
 const YEAR = 400 * 86_400;
 const PLATFORMS = ["ios", "android", "desktop", "other"];
 /** Performance numbers summed per version and day (see apps/desktop/src/perf.ts); cpuAvg is kept in tenths. */
@@ -13,10 +13,11 @@ const PEAK_BANDS = [300, 600, 1000];
 const LOW_RAM_GB = 8;
 
 /** The perf block, with every number checked; undefined if it's missing or doesn't look like one. */
-function perfOf(body) {
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function perfOf(body: Record<string, any>): Record<string, number> | undefined {
   const p = body.perf;
   if (!p || typeof p !== "object") return undefined;
-  const out = {};
+  const out: Record<string, number> = {};
   for (const k of [...PERF, "ramGB"]) {
     if (!Number.isFinite(p[k]) || p[k] < 0) return undefined;
     out[k] = clamp(k === "cpuAvg" ? p[k] * 10 : p[k]);
@@ -29,21 +30,21 @@ function perfOf(body) {
  * were active (overall, and by version, system and country) plus the day's totals for guests, messages and files.
  * The country comes from Vercel's request header; the address itself is never read or kept.
  */
-module.exports = async function handler(request, response) {
-  if (request.method !== "POST") return response.status(405).end();
-  if (!store.configured) return response.status(204).end();
-  const body = request.body && typeof request.body === "object" ? request.body : {};
+export async function POST(request: Request) {
+  if (!store.configured()) return store.empty(204);
+  const body = await store.bodyOf(request);
   const id = typeof body.id === "string" && /^[0-9a-f-]{16,64}$/i.test(body.id) ? body.id : undefined;
   const version = typeof body.version === "string" && /^\d{1,3}\.\d{1,3}\.\d{1,5}(-beta\.\d{1,5})?$/.test(body.version) ? body.version : undefined;
-  if (!id || !version || !OS.has(body.os) || !ARCH.has(body.arch)) return response.status(400).end();
-  const country = /^[A-Z]{2}$/.test(String(request.headers["x-vercel-ip-country"])) ? request.headers["x-vercel-ip-country"] : "ZZ";
+  if (!id || !version || !OS.has(body.os) || !ARCH.has(body.arch)) return store.empty(400);
+  const header = String(request.headers.get("x-vercel-ip-country"));
+  const country = /^[A-Z]{2}$/.test(header) ? header : "ZZ";
   const day = new Date().toISOString().slice(0, 10);
 
   try {
     // AirVite Test, the beta, is only counted apart: everyone's numbers stay everyone's.
     if (body.test === true) {
       await store.run([["PFADD", `act:test:${day}`, id], ["EXPIRE", `act:test:${day}`, YEAR]]);
-      return response.status(204).end();
+      return store.empty(204);
     }
     const key = (suffix = "") => `act:${day}${suffix}`;
     const [fresh] = await store.run([
@@ -85,8 +86,8 @@ module.exports = async function handler(request, response) {
         ]);
       }
     }
-    return response.status(204).end();
+    return store.empty(204);
   } catch {
-    return response.status(204).end();
+    return store.empty(204);
   }
-};
+}

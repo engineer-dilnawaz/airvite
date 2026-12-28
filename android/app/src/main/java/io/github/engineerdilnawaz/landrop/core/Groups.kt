@@ -1,5 +1,7 @@
 package io.github.engineerdilnawaz.landrop.core
 
+import io.github.engineerdilnawaz.landrop.crypto.PairCrypto as C
+
 /**
  * A group of paired devices, as this phone keeps it. There's no laptop in the middle: every member keeps its own copy
  * and tells the others what's said and what changed, over the paired channel it has with each of them (see [Paired]).
@@ -24,10 +26,22 @@ data class Group(
     val names: Map<String, String> = emptyMap(),
     /** Who left, and when. */
     val left: Map<String, Long> = emptyMap(),
+    /**
+     * The creator's public key and the salt the id was made from, once they're shown to fit the id
+     * (PairCrypto.groupIdOf): only then is `createdBy` known for sure, and only removals signed with this key are taken.
+     * Missing for a group made before ids were made this way: nobody can be removed from one of those.
+     */
+    val creatorKey: String? = null,
+    val creatorSalt: String? = null,
+    /** When each member last joined as far as this phone heard: a removal signed before then is an old one replayed. */
+    val addedAt: Map<String, Long> = emptyMap(),
 ) {
     fun has(id: String) = id in members
 
-    fun toWire() = WireGroup(id, name, icon, members, createdBy, createdAt, updatedAt, names.filterKeys { it in members }.takeIf { it.isNotEmpty() })
+    fun toWire() = WireGroup(
+        id, name, icon, members, createdBy, createdAt, updatedAt, names.filterKeys { it in members }.takeIf { it.isNotEmpty() },
+        creatorKey = creatorKey?.takeIf { creatorSalt != null }, creatorSalt = creatorSalt?.takeIf { creatorKey != null },
+    )
 }
 
 object Groups {
@@ -39,10 +53,10 @@ object Groups {
     /** The laptops' group icon ids: lower-case words, as GroupIconSchema. */
     private val ICON = Regex("^[a-z-]{1,32}$")
 
-    /** A new group's id, in the laptops' form. */
-    fun newId(): String {
-        val bytes = ByteArray(16).also { java.security.SecureRandom().nextBytes(it) }
-        return "grp:" + bytes.joinToString("") { "%02x".format(it) }
+    /** A new group's id, in the laptops' form, made from its creator's key with a fresh salt (PairCrypto.groupIdOf): the id and the salt. */
+    fun newId(creatorKey: String): Pair<String, String> {
+        val salt = C.nonce()
+        return C.groupIdOf(creatorKey, salt) to salt
     }
 
     /**
@@ -72,11 +86,20 @@ object Groups {
         val passedOn = incoming.names.orEmpty()
             .filter { (id, n) -> DEVICE_ID.matches(id) && n.isNotBlank() }
             .mapValues { it.value.trim().take(MAX_MEMBER_NAME) }
+        // Who made it: proven once its key and salt fit the id, and from then on never changed; till then only as claimed.
+        val proof = when {
+            local?.creatorKey != null -> local.creatorKey to local.creatorSalt
+            C.groupCreatorProven(incoming.id, incoming.creatorKey, incoming.creatorSalt) -> incoming.creatorKey to incoming.creatorSalt
+            else -> null
+        }
         return Group(
             id = incoming.id,
             name = if (newer) name else local!!.name,
             icon = if (newer) incoming.icon?.takeIf { ICON.matches(it) } else local!!.icon,
-            createdBy = local?.createdBy ?: incoming.createdBy,
+            createdBy = proof?.first?.let(C::deviceIdOf) ?: local?.createdBy ?: incoming.createdBy,
+            creatorKey = proof?.first,
+            creatorSalt = proof?.second,
+            addedAt = local?.addedAt.orEmpty() + joined.associateWith { incoming.updatedAt },
             createdAt = local?.createdAt ?: incoming.createdAt,
             updatedAt = maxOf(local?.updatedAt ?: 0L, incoming.updatedAt),
             members = members,
@@ -97,6 +120,27 @@ object Groups {
      */
     fun remove(group: Group, by: String, member: String, at: Long): Group? =
         if (by != group.createdBy || member == by || !group.has(by)) null else leave(group, member, at)
+
+    /**
+     * A removal signed by the creator (`event`, from whichever member passed it on): that member is out, as if they'd
+     * left. Null to ignore it: when the creator isn't proven (by what this phone holds, or the key and salt the removal
+     * carries), the signature doesn't check, it was signed before the member last joined (an old one replayed), the
+     * creator had left by then, or the member isn't in it (already out: heard twice, so it isn't passed on again).
+     * The laptops' removeSigned (phone-groups.ts).
+     */
+    fun removeSigned(group: Group, event: PeerEvent.GroupRemove, now: Long): Group? {
+        val proof = when {
+            group.creatorKey != null -> group.creatorKey to group.creatorSalt
+            C.groupCreatorProven(group.id, event.creatorKey, event.creatorSalt) -> event.creatorKey!! to event.creatorSalt
+            else -> return null
+        }
+        if (!C.groupRemovalValid(proof.first, group.id, event.member, event.at, event.sig)) return null
+        if (event.at <= (group.addedAt[event.member] ?: -1L)) return null
+        val by = C.deviceIdOf(proof.first)
+        val creatorWasIn = group.has(by) || (group.left[by] ?: -1L) > event.at
+        if (!creatorWasIn || event.member == by || !group.has(event.member)) return null
+        return leave(group, event.member, minOf(event.at, now))!!.copy(createdBy = by, creatorKey = proof.first, creatorSalt = proof.second)
+    }
 
     /**
      * Who hears what this phone says in a group: every other member it's paired with and still paired to. Members it

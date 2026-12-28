@@ -32,8 +32,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListLayoutInfo
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -130,8 +128,6 @@ private class Pdf(file: File) {
 @Composable
 fun PdfReader(
     name: String, file: File?,
-    /** Off for a file that's only picked to send. */
-    canShare: Boolean = true,
     onDismiss: () -> Unit,
 ) {
     BackHandler(onBack = onDismiss)
@@ -143,22 +139,6 @@ fun PdfReader(
     var jumping by remember { mutableStateOf(false) }
     val list = rememberLazyListState()
     val scope = rememberCoroutineScope()
-    val context = androidx.compose.ui.platform.LocalContext.current
-    val toaster = LocalToaster.current
-    // Shared under its own name (the copy here is kept under the message's id), through Android's share sheet.
-    val share = { f: File ->
-        scope.launch {
-            runCatching {
-                val named = kotlinx.coroutines.withContext(Dispatchers.IO) {
-                    File(context.cacheDir, "share/${name.substringAfterLast('/')}").also { it.parentFile?.mkdirs(); f.copyTo(it, overwrite = true) }
-                }
-                val uri = androidx.core.content.FileProvider.getUriForFile(context, "${context.packageName}.files", named)
-                val send = android.content.Intent(android.content.Intent.ACTION_SEND).setType("application/pdf")
-                    .putExtra(android.content.Intent.EXTRA_STREAM, uri).addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                context.startActivity(android.content.Intent.createChooser(send, "Share $name"))
-            }.onFailure { toaster.show("Couldn't share it", alert = true) }
-        }
-    }
     val page = list.firstVisibleItemIndex + 1
     // The page pill shows while scrolling and a moment after.
     var pill by remember { mutableStateOf(true) }
@@ -194,14 +174,17 @@ fun PdfReader(
 
     Column(Modifier.fillMaxSize().background(colors.panel).clickable(enabled = false) {}) {
         AnimatedVisibility(chrome, enter = androidx.compose.animation.expandVertically() + fadeIn(), exit = androidx.compose.animation.shrinkVertically() + fadeOut()) {
-            Header(name, subtitle = pdf?.let { if (it.count == 1) "1 page" else "${it.count.grouped()} pages" } ?: if (file == null) "Opening…" else "Couldn't open it", back = onDismiss) {
-                if (canShare && file != null) IconButton(onClick = { share(file) }) { Icon(Ico.Share, "Share", Modifier.size(22.dp), tint = colors.muted) }
-            }
+            Header(name, subtitle = pdf?.let { if (it.count == 1) "1 page" else "${it.count.grouped()} pages" } ?: if (file == null) "Opening…" else "Couldn't open it", back = onDismiss)
         }
         Box(Modifier.fillMaxSize().background(colors.field)) {
             when {
                 file == null -> Text("Opening…", Modifier.align(Alignment.Center), color = colors.muted, fontSize = 14.sp)
-                pdf == null -> Text("This PDF can't be opened", Modifier.align(Alignment.Center), color = colors.muted, fontSize = 14.sp)
+                // As the laptop says it, less its "Save it to try another app": there's no Save here.
+                pdf == null -> Text(
+                    "Couldn't open this PDF. The sender may be offline, or it may be damaged.",
+                    Modifier.align(Alignment.Center).padding(horizontal = 24.dp), color = colors.muted, fontSize = 14.sp,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                )
                 else -> LazyColumn(
                     Modifier.fillMaxSize()
                         .pointerInput(Unit) {

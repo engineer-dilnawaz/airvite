@@ -10,7 +10,7 @@ import { buildApp, type AppOptions } from "../src/app.js";
 import { ContactsStore } from "../src/contacts.js";
 import { fakeDiscovery } from "../src/discovery.js";
 
-/** A page connected to a LANDrop: its own window, or a guest's browser. */
+/** A page connected to a LANDrop: its own window. */
 export interface Window {
   token: string;
   /** The window's own device id on this Wi-Fi. */
@@ -79,14 +79,13 @@ export const TEST_GRACE_MS = 300;
 
 /**
  * A LANDrop on a laptop, on this machine's loopback, finding the others on the same `bus` as if by Bonjour. Every
- * connection from 127.0.0.1 is its own window unless `guests` is turned on.
+ * connection from 127.0.0.1 is its own window.
  */
 export async function laptop(bus: ReturnType<typeof fakeDiscovery.bus>, name: string, dir?: string, networkId = "home", options: Partial<AppOptions> & { bluetooth?: Radio; broadcast?: Broadcaster } = {}) {
   const dataDir = dir ?? (await mkdtemp(join(tmpdir(), "landrop-laptop-")));
   const contacts = await ContactsStore.open(dataDir);
   const discovery = fakeDiscovery(bus);
-  const flags = { guests: false };
-  const app = await buildApp({ oldGuests: true, dataDir: join(dataDir, "networks", networkId), networkId, isHost: () => !flags.guests, paired: { contacts, discovery, bluetooth: options.bluetooth, broadcast: options.broadcast }, scanNetwork: async () => [], peerGraceMs: TEST_GRACE_MS, ...options });
+  const app = await buildApp({ dataDir: join(dataDir, "networks", networkId), networkId, isHost: () => true, paired: { contacts, discovery, bluetooth: options.bluetooth, broadcast: options.broadcast }, scanNetwork: async () => [], peerGraceMs: TEST_GRACE_MS, ...options });
   await app.listen({ host: "127.0.0.1", port: 0 });
   const base = `http://127.0.0.1:${(app.server.address() as { port: number }).port}`;
   const window = await connect(base, name);
@@ -97,7 +96,6 @@ export async function laptop(bus: ReturnType<typeof fakeDiscovery.bus>, name: st
     app,
     contacts,
     discovery,
-    flags,
     window,
     id: contacts.identity().id,
     async close() {

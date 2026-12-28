@@ -56,6 +56,7 @@ export function MediaViewer({
   onCopied,
   onSharing,
   canCopy = true,
+  onShow,
   onClose,
 }: {
   /** The photos and videos to move between, in order. */
@@ -69,11 +70,17 @@ export function MediaViewer({
   onSharing?: (id: string, stop: boolean) => void;
   /** False to only look (Deleted for me): no Copy; with no `download`, no Save either. */
   canCopy?: boolean;
+  /** The one on screen changed (and when it opens): the guest page streams only that video. */
+  onShow?: (id: string) => void;
   onClose: () => void;
 }) {
   const [shown, setIndex] = useState(() => Math.max(0, items.findIndex((m) => m.id === startId)));
   // After the last one is removed, the one before it shows.
   const index = Math.min(shown, items.length - 1);
+  const shownId = items[index]?.id;
+  useEffect(() => {
+    if (shownId) onShow?.(shownId);
+  }, [shownId]); // eslint-disable-line react-hooks/exhaustive-deps
   const [dx, setDx] = useState(0);
   const [zoom, setZoom] = useState<Zoom>(NO_ZOOM);
   const [dragging, setDragging] = useState(false);

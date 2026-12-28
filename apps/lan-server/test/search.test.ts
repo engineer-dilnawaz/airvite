@@ -81,14 +81,32 @@ describe("search in a chat on the host", () => {
     expect(await walk(s, "京に")).toEqual([hits[2]]);
   });
 
-  // The laptop's search always found files by their name; the phones' finds words only.
-  it("finds a file by its name", async () => {
-    const file = store.createAttachment(friend, chat, { name: "Quarterly-report.pdf", mimeType: "application/pdf", size: 10, live: true }).id;
-    say("the report is coming");
+  // Search finds what people wrote, as on the phone: a file whose name matches isn't a match, by the index or reading.
+  it("never finds a file by its name", async () => {
+    store.createAttachment(friend, chat, { name: "Quarterly-report.pdf", mimeType: "application/pdf", size: 10, live: true });
+    const said = say("the report is coming");
     const s = as(me.id);
-    expect(await s.count("quarterly")).toBe(1);
-    expect(await walk(s, "quarterly")).toEqual([file]);
-    expect(await s.count("report")).toBe(2);
+    expect(await s.count("quarterly")).toBe(0);
+    expect(await walk(s, "report")).toEqual([said]);
+    expect(await walk(s, "report", true)).toEqual([said]);
+    expect(await s.count("rt")).toBe(1);
+  });
+
+  // An index made when file names were in it is made again without them, so an old history stops finding files by name.
+  it("remakes an index that held file names", async () => {
+    store.createAttachment(friend, chat, { name: "Quarterly-report.pdf", mimeType: "application/pdf", size: 10, live: true });
+    store.close();
+    const db = openDatabase(join(dir, "landrop.db"));
+    dropSearchIndex(db);
+    db.exec("CREATE VIRTUAL TABLE messages_fts USING fts5(text, name, chat, content='', contentless_delete=1, tokenize='unicode61 remove_diacritics 2')");
+    db.exec("CREATE TABLE search_index (top INTEGER NOT NULL, upto INTEGER NOT NULL)");
+    db.exec("INSERT INTO search_index (top, upto) SELECT MAX(rowid), MAX(rowid) FROM messages");
+    db.exec("INSERT INTO messages_fts (rowid, text, name, chat) SELECT rowid, text, att_name, hex(chat_id) FROM messages");
+    db.close();
+    store = await ChatStore.open(dir, () => {});
+    await vi.waitFor(async () => expect(await as(me.id).count("quarterly")).toBe(0));
+    say("quarterly numbers");
+    expect(await as(me.id).count("quarterly")).toBe(1);
   });
 
   it("counts no further than the cap, and steps on past it reading the chat", async () => {
@@ -220,15 +238,15 @@ describe("search in a paired chat", () => {
   const s = (): Store => ({ count: (q) => contacts.searchCount(chat, q), step: (q, from, older, dense) => contacts.searchStep(chat, q, from, older, dense) });
   const at = (i: number, more: Partial<Message>): Message => ({ id: randomUUID(), chatId: chat, senderId: JOHN.id, senderName: "x", createdAt: 1000 + Math.floor(i / 3), ...more });
 
-  it("finds words and file names, in order with shared milliseconds, and follows edits and deletes", async () => {
+  it("finds words, never file names, in order with shared milliseconds, and follows edits and deletes", async () => {
     const ms = [at(0, { text: "Holiday photos" }), at(1, { attachment: { name: "holiday.jpg", mimeType: "image/jpeg", size: 1, status: "ready" } }), at(2, { text: "nothing" }), at(3, { text: "more holidays" })];
     for (const m of ms) contacts.addMessage(m, "home");
-    expect(await s().count("holiday")).toBe(3);
-    expect(await walk(s(), "holiday")).toEqual([ms[3]!.id, ms[1]!.id, ms[0]!.id]);
-    expect(await walk(s(), "holiday", true)).toEqual([ms[3]!.id, ms[1]!.id, ms[0]!.id]);
+    expect(await s().count("holiday")).toBe(2);
+    expect(await walk(s(), "holiday")).toEqual([ms[3]!.id, ms[0]!.id]);
+    expect(await walk(s(), "holiday", true)).toEqual([ms[3]!.id, ms[0]!.id]);
     contacts.updateMessage({ ...ms[0]!, text: "Weekend photos", editedAt: 2000 });
     contacts.deleteMessage(ms[3]!.id);
-    expect(await walk(s(), "holiday")).toEqual([ms[1]!.id]);
+    expect(await walk(s(), "holiday")).toEqual([]);
     expect(await walk(s(), "weekend")).toEqual([ms[0]!.id]);
     contacts.clearChat(chat);
     expect(await s().count("photos")).toBe(0);
@@ -245,7 +263,7 @@ describe("what a search in a chat reads", () => {
   let db: ReturnType<typeof openDatabase>;
   /** Each message a search looks at past the index: counted by the chat's scope, which every one of them is checked against. */
   let reads = 0;
-  const columns: SearchColumns = { text: (r) => `${r}text`, name: (r) => `${r}att_name`, found: (r) => `${r}deleted IS NOT 1`, watched: "text, att_name, deleted", chatIndex: "messages_chat" };
+  const columns: SearchColumns = { text: (r) => `${r}text`, found: (r) => `${r}deleted IS NOT 1`, watched: "text, deleted", chatIndex: "messages_chat" };
   const scope = (chatId: string) => ({ sql: "counted(m.rowid) AND m.chat_id = ?", params: [chatId] });
   const asDb = () => ({ prepare: (sql: string) => db.prepare(sql), transaction: <T>(op: () => T) => op() }) as never;
   const fill = (chatId: string, n: number, text: (i: number) => string, at = 1000) => {

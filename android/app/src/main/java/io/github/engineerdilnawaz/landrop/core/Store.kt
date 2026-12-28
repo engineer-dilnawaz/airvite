@@ -177,7 +177,7 @@ private const val KV_SMALL = 1024
  * chats, the outbox of news still to deliver, and what's been read. The phone's own counterpart of a laptop's
  * contacts.db. Every change bumps `changes`, which the screens watch to read again.
  */
-class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 24), PeerStore {
+class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 25), PeerStore {
     /** Where the chats' files are kept, one per message, named by its id: Documents/LANDrop/Files (see [Backup]). */
     val filesDir = Backup.filesDir(context)
     val cacheDir: java.io.File = context.cacheDir
@@ -274,6 +274,7 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 24
         addLookupIndexes(db)
         addSearchIndex(db)
         addKeptCounts(db)
+        addCleanIndex(db)
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
@@ -313,6 +314,7 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 24
         if (oldVersion < 23) addSearchIndex(db)
         // Every chat counted once, its links too, then kept by the database as messages come, change and go.
         if (oldVersion < 24) addKeptCounts(db)
+        if (oldVersion < 25) addCleanIndex(db)
     }
 
     /**
@@ -418,6 +420,10 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 24
         db.execSQL("CREATE INDEX IF NOT EXISTS messages_signer ON messages (lounge_signer, sender_id) WHERE lounge_signer IS NOT NULL")
         db.execSQL("CREATE INDEX IF NOT EXISTS messages_lounge ON messages (chat_id, lounge_network, created_at) WHERE lounge_network IS NOT NULL")
     }
+
+    /** Others' files kept here, oldest first: Remove old files reads only those due (dueToClean), never every file. */
+    private fun addCleanIndex(db: SQLiteDatabase) =
+        db.execSQL("CREATE INDEX IF NOT EXISTS messages_clean ON messages (created_at) WHERE att_status = 'ready' AND deleted = 0 AND sender_id != 'self'")
 
     /** The pick a message was sent in (Message.albumId). */
     private fun addAlbumColumn(db: SQLiteDatabase, table: String) = db.execSQL("ALTER TABLE $table ADD COLUMN album_id TEXT")
@@ -681,6 +687,11 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 24
         changed()
     }
 
+    /** A chat's notes gone, with the chat: a group deleted after leaving it. */
+    fun clearChatEvents(deviceId: String) {
+        if (writableDatabase.delete("chat_events", "device_id = ?", arrayOf(deviceId)) > 0) changed()
+    }
+
     /** A device's chat events, oldest first. */
     fun chatEvents(deviceId: String): List<ChatEvent> =
         readableDatabase.rawQuery("SELECT kind, at, count FROM chat_events WHERE device_id = ? ORDER BY at", arrayOf(deviceId)).use { c ->
@@ -817,12 +828,6 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 24
                 "AND (lounge_stopped = 1 OR (att_expires_at IS NOT NULL AND att_expires_at <= ?))",
             arrayOf(chatId, "${System.currentTimeMillis()}"),
         ).use { if (it.moveToFirst()) it.getInt(0) else 0 }
-
-    /** The name a sender last went by in a chat: for someone in a browser, who has no device of their own here. */
-    fun lastNameOf(chatId: String, senderId: String): String? =
-        readableDatabase.rawQuery(
-            "SELECT sender_name FROM messages WHERE chat_id = ? AND sender_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 1", arrayOf(chatId, senderId),
-        ).use { if (it.moveToFirst()) it.getString(0) else null }
 
     /** Up to `limit` of a chat's messages just after `after` (a created_at and rowid), oldest first, each with its rowid. */
     fun messagesAfter(chatId: String, after: Pair<Long, Long>?, limit: Int): List<Pair<Message, Long>> =
@@ -1297,11 +1302,6 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 24
         if (writableDatabase.update("messages", ContentValues().apply { attachment(a) }, "id = ? AND deleted = 0", arrayOf(id)) > 0) changed(chatOf(id))
     }
 
-    /** The chats with paired laptops' guests that have anything in them (`dm:` chats, which the laptops pass on). */
-    fun relayChats(): List<String> =
-        readableDatabase.rawQuery("${everyChat}SELECT chat_id FROM c WHERE chat_id LIKE 'dm:%'", null)
-            .use { c -> buildList { while (c.moveToNext()) add(c.getString(0)) } }
-
     /** Files of a paired device that haven't arrived yet, and this phone's own still being copied in. */
     fun waitingFiles(chatId: String): List<Message> =
         rows("SELECT $messageColumns FROM messages INDEXED BY messages_uploading WHERE chat_id = ? AND att_status = 'uploading' ORDER BY created_at", arrayOf(chatId)) { message() }
@@ -1543,6 +1543,16 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 24
                 (if (chatId != null) " AND chat_id = ?" else "") + " ORDER BY att_size DESC",
             chatId?.let { arrayOf(it) },
         ).use { c -> buildList { while (c.moveToNext()) add(StoredFile(c.getString(0), c.getString(1), c.getString(2), c.getString(3), c.getLong(4), c.getLong(5))) } }
+
+    /**
+     * Remove old files: up to `limit` files others sent that are kept here and were sent before `before`, oldest first.
+     * This phone's own are never due: a voice note or camera shot may have no copy but this one.
+     */
+    fun dueToClean(before: Long, limit: Int): List<String> =
+        readableDatabase.rawQuery(
+            "SELECT id FROM messages INDEXED BY messages_clean WHERE att_status = 'ready' AND deleted = 0 AND sender_id != 'self' AND created_at < ? ORDER BY created_at LIMIT ?",
+            arrayOf(before.toString(), limit.toString()),
+        ).use { c -> buildList { while (c.moveToNext()) add(c.getString(0)) } }
 
     /**
      * Removes files from this phone to free up space: each message stays, saying its file was removed. The other side of

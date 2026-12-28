@@ -465,7 +465,7 @@ fun ChatBubble(
                                 when { media -> Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, top = 6.dp, bottom = 4.dp); attach != null -> Modifier.fillMaxWidth().padding(start = 2.dp, top = 8.dp); else -> Modifier.fillMaxWidth() },
                             ) {
                             if (emoji > 0) {
-                                Text(text, fontSize = when (emoji) { 1 -> 48.sp; 2 -> 40.sp; else -> 34.sp }, lineHeight = 56.sp, modifier = Modifier.padding(bottom = 14.dp))
+                                Text(text, fontSize = when (emoji) { 1 -> 48.sp; 2 -> 40.sp; else -> 34.sp }, lineHeight = 56.sp, modifier = Modifier.padding(bottom = 20.dp))
                             } else {
                                 val cut = if (expanded) null else cutPoint(text)
                                 // The app's own label, not part of the message: blue in theirs, the read ticks' pale sky in yours.
@@ -645,9 +645,16 @@ fun DayChip(at: Long, top: Dp = 16.dp) {
     }
 }
 
-/** A pairing, unpairing or history request, said as the laptops say it; [name] is the other device. Null for one this phone doesn't know. */
+/**
+ * A pairing, unpairing or history request, said as the laptops say it; [name] is the other device. In a group, who its
+ * creator removed (Paired.removedLine). Null for one this phone doesn't know.
+ */
 private fun eventText(e: io.github.engineerdilnawaz.landrop.core.ChatEvent, name: String): String? {
     val messages = { n: Int? -> "${(n ?: 0).grouped()} message${if (n == 1) "" else "s"}" }
+    if (e.kind.startsWith(io.github.engineerdilnawaz.landrop.core.Paired.GROUP_REMOVED + "\n")) {
+        val (by, member) = e.kind.split('\n').drop(1).takeIf { it.size == 2 } ?: return null
+        return "$by removed $member"
+    }
     return when (e.kind) {
         "paired" -> "Paired with this device"
         "unpaired" -> "Unpaired"
@@ -690,6 +697,7 @@ fun EventChips(events: List<io.github.engineerdilnawaz.landrop.core.ChatEvent>, 
 private fun EventChip(e: io.github.engineerdilnawaz.landrop.core.ChatEvent, text: String, more: Int = 0, onClick: (() -> Unit)? = null) {
     val icon = when {
         e.kind.startsWith("history") -> Ico.History
+        e.kind.startsWith(io.github.engineerdilnawaz.landrop.core.Paired.GROUP_REMOVED) -> Ico.People
         e.kind == "paired" -> Ico.Link
         else -> Ico.LinkOff
     }
@@ -798,30 +806,6 @@ fun GuestScopeCard(name: String) {
             Text("Guest in a browser", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = colors.foreground)
             Text(
                 "$name uses AirVite in a browser on this Wi-Fi. Messages and files are sealed end to end, so only that browser and this phone can read them. Files stay with whoever sent them until they're downloaded. Nothing goes to the internet.",
-                fontSize = 13.sp, lineHeight = 18.sp, color = colors.muted,
-            )
-        }
-    }
-}
-
-/**
- * At the top of a chat with someone using LANDrop in a browser on a paired laptop: that laptop passes it on and can
- * read it, so it isn't end-to-end encrypted, whatever the paired chats are. `laptop` is unknown once it no longer
- * names them.
- */
-@Composable
-fun RelayScopeCard(name: String, laptop: String?) {
-    Row(
-        Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 12.dp)
-            .clip(Squircle(22.dp)).background(colors.panel.copy(alpha = 0.94f)).padding(14.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        IconTile(Ico.Devices, background = colors.chipOn, tint = colors.chipOnInk, size = 40)
-        Spacer(Modifier.width(12.dp))
-        Column(Modifier.weight(1f)) {
-            Text(if (laptop != null) "Relayed by $laptop" else "Relayed by a laptop", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = colors.foreground)
-            Text(
-                "Not end-to-end encrypted. $name uses AirVite in a browser on ${laptop ?: "a laptop you're paired with"}, which passes your messages and files on and can read them. Nothing goes to the internet.",
                 fontSize = 13.sp, lineHeight = 18.sp, color = colors.muted,
             )
         }

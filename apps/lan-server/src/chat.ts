@@ -57,6 +57,9 @@ import {
   type UpdateChatMetaRequest,
 } from "@landrop/protocol";
 
+/** What Remove old files may take here (dueToClean): a Lounge file fetched from the LANDrop holding it. Also its index's words. */
+const CLEAN_DUE = "att_status = 'ready' AND lounge_holder IS NOT NULL AND deleted IS NULL";
+
 /** Brings a database up to the current schema: a new one, an older version's, or one recreated after its folder vanished. */
 function setUpSchema(db: DatabaseSync): void {
   db.exec(SCHEMA);
@@ -71,6 +74,8 @@ function setUpSchema(db: DatabaseSync): void {
   db.exec("CREATE INDEX IF NOT EXISTS messages_links ON messages (chat_id, created_at) WHERE text LIKE '%http%' OR text LIKE '%www.%'");
   // A big album opened is read on its own through this (page with `album`), never by walking its chat.
   db.exec("CREATE INDEX IF NOT EXISTS messages_album ON messages (album_id, created_at) WHERE album_id IS NOT NULL");
+  // Remove old files reads only what's due through this, oldest first (dueToClean).
+  db.exec(`CREATE INDEX IF NOT EXISTS messages_clean ON messages (created_at) WHERE ${CLEAN_DUE}`);
   // Lounge files used to end, a day after sent unless their sender picked otherwise; now they're shared until stopped.
   // Once, those shared before keep the end they had, so a file someone shared for a day isn't offered again.
   if ((db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version < 1) {
@@ -89,11 +94,7 @@ function setUpSchema(db: DatabaseSync): void {
   if (!groupColumns.includes("icon")) db.exec("ALTER TABLE groups ADD COLUMN icon TEXT");
   // Further secrets a device can join with, given when a fresh browser turned out to be on its machine.
   db.exec("CREATE TABLE IF NOT EXISTS device_keys (device_id TEXT NOT NULL, secret_hash TEXT NOT NULL)");
-  // Face ID restore: each passkey's public key, for the device it gives back. The private half stays on the phone.
-  db.exec("CREATE TABLE IF NOT EXISTS passkeys (credential_id TEXT PRIMARY KEY, device_id TEXT NOT NULL, public_key TEXT NOT NULL, at INTEGER NOT NULL)");
   db.exec("CREATE TABLE IF NOT EXISTS network_names (key TEXT PRIMARY KEY, name TEXT NOT NULL)");
-  // One row per page opened from the join QR code, so the code can show how often it was scanned.
-  db.exec("CREATE TABLE IF NOT EXISTS qr_scans (at INTEGER NOT NULL, device_id TEXT NOT NULL)");
   // Clipboard entries a device chose to share with everyone, one at a time. Private clipboard history never comes here.
   db.exec("CREATE TABLE IF NOT EXISTS shared_clips (id TEXT PRIMARY KEY, text TEXT NOT NULL, device_id TEXT NOT NULL, at INTEGER NOT NULL)");
   // Who copied each shared entry: one row per device, its latest copy.
@@ -155,12 +156,11 @@ const HOST_COLUMNS: MessageColumns = {
   watched: "chat_id, created_at, deleted, text, att_mime, att_size, att_status, att_folder_files",
 };
 const HOST_KINDS = kinds(HOST_COLUMNS);
-/** How the host's history keeps a message's words and file name, for search in a chat (search-index.ts). */
+/** How the host's history keeps a message's words, for search in a chat (search-index.ts). */
 const HOST_SEARCH: SearchColumns = {
   text: (r) => `${r}text`,
-  name: (r) => `${r}att_name`,
   found: (r) => `${r}deleted IS NOT 1`,
-  watched: "text, att_name, deleted",
+  watched: "text, deleted",
   chatIndex: "messages_chat",
 };
 
@@ -541,11 +541,6 @@ const HOST_CAP: CapColumns = {
 export class ChatStore {
   private readonly uploads = new Map<string, Upload>();
   private lastTime = 0;
-  /**
-   * Whether `id` is someone a device here may start a private chat with though it isn't a browser here: a paired phone
-   * this computer passes messages on to (relay.ts). Set by the app.
-   */
-  relayable: (id: string) => boolean = () => false;
   /** A file is stored here now (an upload checked, or a Lounge file fetched): the storage limit makes room. Set by the app. */
   onFileStored: (id: string) => void = () => {};
   /** Whether every message from before search had its index is in it (search-index.ts); until then search reads the chat. */
@@ -649,24 +644,6 @@ export class ChatStore {
     const secret = randomBytes(32).toString("hex");
     this.db.prepare("INSERT INTO device_keys (device_id, secret_hash) VALUES (?, ?)").run(id, createHash("sha256").update(secret).digest("hex"));
     return secret;
-  }
-
-  addPasskey(credentialId: string, deviceId: string, publicKey: string): void {
-    this.db
-      .prepare("INSERT INTO passkeys (credential_id, device_id, public_key, at) VALUES (?, ?, ?, ?) ON CONFLICT (credential_id) DO UPDATE SET device_id = excluded.device_id, public_key = excluded.public_key, at = excluded.at")
-      .run(credentialId, deviceId, publicKey, Date.now());
-  }
-
-  /** The device a passkey gives back and its public key, if it's one this LANDrop kept. */
-  passkey(credentialId: string): { deviceId: string; publicKey: string } | undefined {
-    const row = this.db.prepare("SELECT device_id, public_key FROM passkeys WHERE credential_id = ?").get(credentialId) as
-      | { device_id: string; public_key: string }
-      | undefined;
-    return row && { deviceId: row.device_id, publicKey: row.public_key };
-  }
-
-  hasPasskey(deviceId: string): boolean {
-    return !!this.db.prepare("SELECT 1 FROM passkeys WHERE device_id = ?").get(deviceId);
   }
 
   /** A device's current name, if it's a device on this LANDrop. */
@@ -793,17 +770,6 @@ export class ChatStore {
   setNetworkName(key: string, name: string): void {
     if (name) this.db.prepare("INSERT INTO network_names (key, name) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET name = excluded.name").run(key, name);
     else this.db.prepare("DELETE FROM network_names WHERE key = ?").run(key);
-  }
-
-  /** How many times a page has been opened from the join QR code. */
-  qrScans(): number {
-    return (this.db.prepare("SELECT COUNT(*) AS n FROM qr_scans").get() as { n: number }).n;
-  }
-
-  /** Records one page opened from the join QR code; returns the new total. */
-  recordQrScan(deviceId: string): number {
-    this.db.prepare("INSERT INTO qr_scans (at, device_id) VALUES (?, ?)").run(Date.now(), deviceId);
-    return this.qrScans();
   }
 
   /** Clipboard entries shared with every device, newest first. */
@@ -1242,37 +1208,6 @@ export class ChatStore {
   /** The chat a message is in, if it's here. */
   chatOf(id: string): string | undefined {
     return this.get(id)?.chatId;
-  }
-
-  /**
-   * A message a paired phone sent one of this computer's guests, which this computer passes on (relay.ts): kept and
-   * delivered like any private message. Its time is never in the future, whatever the phone's clock says. A file comes
-   * as "uploading" and is ready once its bytes are fetched from the phone and match.
-   */
-  receiveRelayed(
-    sender: Device,
-    m: { id: string; chatId: string; createdAt: number; text?: string; attachment?: { name: string; size: number; mimeType: string; thumb?: string }; replyToId?: string; albumId?: string },
-  ): Message {
-    this.assertCanPost(m.chatId, sender.id);
-    // A reply to something no longer here still arrives, without its quote.
-    let replyTo: Pick<Message, "replyTo"> = {};
-    try {
-      replyTo = this.replyTo(m.replyToId, m.chatId);
-    } catch {}
-    const message: Message = {
-      id: m.id,
-      chatId: m.chatId,
-      senderId: sender.id,
-      senderName: sender.name,
-      createdAt: Math.min(m.createdAt, this.clock()),
-      ...(m.text !== undefined && { text: m.text }),
-      ...(m.attachment && { attachment: { ...m.attachment, status: "uploading" as const } }),
-      ...replyTo,
-      ...(m.albumId && { albumId: m.albumId }),
-    };
-    this.insert(message);
-    this.broadcast({ type: "message:created", message }, m.chatId);
-    return message;
   }
 
   createAttachment(
@@ -2045,6 +1980,18 @@ export class ChatStore {
     return this.get(id);
   }
 
+  /**
+   * Remove old files: up to `limit` files due sent before `before`, oldest first. Only Lounge files fetched here from
+   * another LANDrop are ever due: its holder keeps its copy, and this one goes back to being fetched on a tap. Every
+   * other file stored here is the one copy its chat reads, so taking it would take it from everyone.
+   */
+  dueToClean(before: number, limit: number): string[] {
+    const rows = this.db
+      .prepare(`SELECT id FROM messages INDEXED BY messages_clean WHERE ${CLEAN_DUE} AND created_at < ? ORDER BY created_at LIMIT ?`)
+      .all(before, limit) as { id: string }[];
+    return rows.map((r) => r.id);
+  }
+
   /** A Lounge file asked for that's bigger than the whole storage limit: not fetched, and no longer waited for. */
   refuseLounge(id: string): void {
     this.db.prepare("UPDATE messages SET att_wanted = NULL WHERE id = ?").run(id);
@@ -2221,12 +2168,6 @@ export class ChatStore {
     return [...new Set(ids)].filter((id) => known.get(id));
   }
 
-  /** The device used last on a phone or computer, by its hardware address. */
-  latestOn(machine: string): string | undefined {
-    const row = this.db.prepare("SELECT id FROM devices WHERE machine = ? ORDER BY last_seen DESC LIMIT 1").get(machine) as { id: string } | undefined;
-    return row?.id;
-  }
-
   // ---------- Internals ----------
 
   /**
@@ -2250,7 +2191,7 @@ export class ChatStore {
     if (!members?.includes(deviceId)) throw new HttpError(403, "You are not in this chat");
     if (isGroupId(chatId)) return;
     const other = members[0] === deviceId ? members[1] : members[0];
-    if (!this.db.prepare("SELECT 1 FROM devices WHERE id = ?").get(other) && !this.relayable(other)) throw new HttpError(404, "Unknown device");
+    if (!this.db.prepare("SELECT 1 FROM devices WHERE id = ?").get(other)) throw new HttpError(404, "Unknown device");
   }
 
   private replyTo(replyToId: string | undefined, chatId: string): Pick<Message, "replyTo"> {

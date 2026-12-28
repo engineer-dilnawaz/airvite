@@ -9,6 +9,8 @@ export interface GuestFile {
   thumb?: string;
   ratio?: number;
   seconds?: number;
+  /** The phone's file it no longer shares (it stopped the stream, or the file can't be read there): drawn blurred, as the apps draw a stopped stream. */
+  stopped?: boolean;
 }
 
 export interface GuestQuote {
@@ -55,13 +57,15 @@ export interface GuestState {
   /** Sentence to show when denied. */
   why?: string;
   /** `apkSize`: bytes of the app the phone serves at /g/app.apk, when it said. */
-  host?: { name: string; apkSize?: number };
+  host?: { name: string; apkSize?: number; face?: string };
   me?: { guestId: string; name: string };
   /** Before the welcome: its owner is being asked who this browser is (it came with only an invite). Their name. */
   waiting?: string;
   /** Oldest first. */
   messages: GuestMsg[];
   issues: GuestIssue[];
+  /** Something to say once in the pill toast (a queued edit or delete, or a new name, the phone refused); `n` tells one from the next. */
+  notice?: { text: string; n: number };
 }
 
 export interface GuestConnection {
@@ -70,9 +74,9 @@ export interface GuestConnection {
   subscribe(listener: () => void): () => void;
   /** `replyTo`: the id of the message it answers. */
   sendText(text: string, replyTo?: string): void;
-  /** New words for one of this page's own text messages, within DELETE_FOR_EVERYONE_MS; throws GuestSendError when it can't go. */
+  /** New words for one of this page's own text messages, any time; shown at once, queued while offline (kept across reloads) and sent on reconnect. Throws GuestSendError when too long. */
   edit(id: string, text: string): void;
-  /** This page's own messages among `ids`, within DELETE_FOR_EVERYONE_MS, deleted for everyone; throws GuestSendError when offline. */
+  /** This page's own messages among `ids`, within DELETE_FOR_EVERYONE_MS, deleted for everyone; queued while offline as edits are. */
   deleteForEveryone(ids: string[]): void;
   /** Deleted for this browser alone: hidden here for good, the phone keeps them. */
   hide(ids: string[]): void;
@@ -88,10 +92,22 @@ export interface GuestConnection {
    * address for it. `onProgress`: bytes opened so far.
    */
   readFile(id: string, opts?: { px?: number; onProgress?: (bytes: number) => void; signal?: AbortSignal }): Promise<Blob>;
-  /** One of this guest's issues' screenshots, small, read sealed from the phone (n is 0-based). */
-  readShot(issueId: string, n: number): Promise<Blob>;
+  /**
+   * Plaintext bytes [start, end] of the phone's file, read sealed as the whole chunks covering them and opened here:
+   * what a video or song streams from, a window at a time.
+   */
+  readRange(id: string, start: number, end: number, signal?: AbortSignal): Promise<Uint8Array>;
+  /**
+   * A one-use, minute-long address that downloads the phone's file UNENCRYPTED (/g/plain/<token>): only for a file of
+   * at least GUEST_PLAIN_MIN_BYTES, on an iPhone, after the guest said yes. Rejects with a GuestSendError to toast.
+   */
+  plainLink(id: string): Promise<string>;
+  /** One of this guest's issues' screenshots, small (or `full` size, to open full screen), read sealed from the phone (n is 0-based). */
+  readShot(issueId: string, n: number, full?: boolean): Promise<Blob>;
   /** This page's own picked file, while it can still be read. */
   localFile(id: string): File | undefined;
+  /** Asks the phone to call this guest `name` (trimmed): shown at once, settled by the phone, which may refuse (a notice says why). Throws GuestSendError offline. */
+  rename(name: string): void;
   report(issue: { title: string; points: string[]; shots: Blob[] }): void;
   askIssues(): void;
   /** A file of this page's is being read by the phone now (a pull answered in the last few seconds). */

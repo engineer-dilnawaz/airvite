@@ -47,7 +47,6 @@ import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import io.github.engineerdilnawaz.landrop.core.storedOlderThan
 import io.github.engineerdilnawaz.landrop.core.Message
 import io.github.engineerdilnawaz.landrop.core.Node
 import androidx.compose.animation.core.animateFloatAsState
@@ -349,7 +348,7 @@ fun ChatsSettingsPage(node: Node) {
         ) { days ->
             node.save {
                 store.setSetting("files_clean", days)
-                days.toInt().takeIf { it > 0 }?.let { store.removeFiles(store.storedOlderThan(it)) }
+                cleanFiles()
             }
         }
     }

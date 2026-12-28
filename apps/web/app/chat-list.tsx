@@ -59,6 +59,22 @@ export interface ChatSummary {
   removed?: boolean;
 }
 
+/**
+ * A browser guest waits to be let in while its question ("chatted before?") is unanswered: it stays here until it is,
+ * and Answer opens the question again. As the phone's GuestAskCard.
+ */
+function GuestAskCard({ onAnswer }: { onAnswer: () => void }) {
+  return (
+    <div className="mx-2 my-1.5 bg-chip-on p-4 sq-24">
+      <p className="text-[15px] font-semibold text-foreground">A guest is joining</p>
+      <p className="text-[13px] text-chip-on-ink">Is this someone you've chatted with before? They wait until you answer.</p>
+      <button onClick={onAnswer} className="mt-3 h-11 w-full pill bg-accent-fill text-[14px] font-semibold text-white transition-[filter] hover:brightness-95">
+        Answer
+      </button>
+    </div>
+  );
+}
+
 /** The search box over a list: a magnifier, the words, and a cross to clear them. */
 export function SearchField({ value, onChange, placeholder, label, className = "mx-3" }: { value: string; onChange: (value: string) => void; placeholder: string; label: string; className?: string }) {
   // The phones' SearchField: 40 high on a Squircle(16).
@@ -109,6 +125,7 @@ export function ChatList({
   onNewChat,
   onNewGroup,
   onSettings,
+  guestAsks = [],
 }: {
   chats: ChatSummary[];
   activeId?: string;
@@ -122,6 +139,8 @@ export function ChatList({
   /** Starts a group of chosen devices. */
   onNewGroup: () => void;
   onSettings: () => void;
+  /** Browser guests waiting to be let in, their question unanswered: each stays atop the list until it's answered. */
+  guestAsks?: { id: string; onAnswer: () => void }[];
 }) {
   const pressable = usePressAndHold(onOpen, onHold);
   const app = useInstallApp();
@@ -206,6 +225,11 @@ export function ChatList({
       </div>
 
       <ul className="flex flex-1 flex-col overflow-y-auto px-2 pb-20 md:pb-2" aria-label="Chats">
+        {guestAsks.map((ask) => (
+          <li key={"ask" + ask.id}>
+            <GuestAskCard onAnswer={ask.onAnswer} />
+          </li>
+        ))}
         {shown.map((chat, i) => (
           <Fragment key={chat.id}>
             {/* With pinned chats, the list reads in two groups. */}

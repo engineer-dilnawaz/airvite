@@ -8,28 +8,6 @@ import { z } from "zod";
 export const PROTOCOL_VERSION = 12;
 export const DEFAULT_LAN_PORT = 4545;
 
-/**
- * The address of a LANDrop someone pasted or typed ("192.168.0.42", "…:4600", the full link, a
- * ".local" name), as "http://host:port"; undefined for anything not on the local network.
- */
-export function joinLinkFrom(input: string): string | undefined {
-  const text = input.trim();
-  if (!text) return undefined;
-  let url: URL;
-  try {
-    url = new URL(/^[a-z]+:\/\//i.test(text) ? text : `http://${text}`);
-  } catch {
-    return undefined;
-  }
-  if (url.protocol !== "http:") return undefined;
-  const host = url.hostname.toLowerCase();
-  const octets = host.split(".").map(Number);
-  const isIpv4 = octets.length === 4 && host.split(".").every((o) => /^\d{1,3}$/.test(o)) && octets.every((o) => o <= 255);
-  const [a, b] = octets;
-  const local = isIpv4 ? a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) : host.endsWith(".local");
-  if (!local) return undefined;
-  return `http://${host}:${url.port || DEFAULT_LAN_PORT}`;
-}
 export const API_PREFIX = "/api/v1";
 
 export const MAX_TEXT_LENGTH = 64 * 1024;
@@ -165,26 +143,37 @@ export interface LoungePeer {
   face?: string;
 }
 
-/** routes.guestInvite: the link a guest's QR code holds, and until when a new guest can join with it. */
+/**
+ * routes.guestInvite: the link a guest's QR code holds (`url`, through GUEST_SITE for the guest's pass), the same
+ * invite straight to this host for a guest without internet (`direct`), and until when a new guest can join with it.
+ */
 export interface GuestInvite {
   url: string;
+  direct: string;
   until: number;
 }
+/** Where a guest's QR goes first, for the guest's pass for that host (apps/site /g), before the host's own page. */
+export const GUEST_SITE = "https://airvite.vercel.app";
 /** How long an invite to the guest page lets a new guest join. */
 export const GUEST_INVITE_MS = 10 * 60_000;
-/** How long a browser joining with only an invite waits for the owner to say who it is, before it joins as someone new. */
-export const GUEST_ASK_MS = 60_000;
+/**
+ * A host's file at least this big may be saved on an iPhone through a plain link (/g/plain/<token>): Safari can't keep
+ * a file this size in memory to open it, so it travels UNENCRYPTED on the Wi-Fi, only after the guest says yes. Smaller
+ * files, and every other browser, save sealed. Both hosts refuse plain links below it.
+ */
+export const GUEST_PLAIN_MIN_BYTES = 500 * 1024 * 1024;
+/** How long a plain link lasts: it's used once, at once, by the Save that asked for it. */
+export const GUEST_PLAIN_MS = 60_000;
 
 /**
  * A browser joining as a guest with only a fresh invite (its saved login lost: storage cleared, Safari's 7-day wipe,
  * another browser) while this computer has past guests: is it one of them? `name`: what it'd be called as someone new;
- * `past`: guests not removed and not here now, newest first; `until`: when it joins as someone new unanswered.
+ * `past`: guests not removed and not here now, newest first. It waits until the owner answers.
  */
 export interface GuestAsk {
   id: string;
   name: string;
   past: { id: string; name: string; lastSeen: number }[];
-  until: number;
 }
 /** routes.guestAnswer's body: the past guest this browser is (their chat carries on in it), or none for someone new. */
 export const GuestAnswerSchema = z.object({ guestId: z.string().regex(/^[0-9a-f]{32}$/).optional() });
@@ -231,11 +220,6 @@ export interface KnownDevice extends Device {
    */
   browsers?: string[];
   /**
-   * A phone with the LANDrop app paired with this computer, as its guests see it: this computer passes their chat on,
-   * reading it on the way, so it isn't end-to-end encrypted. Its value is this computer's name.
-   */
-  relayedBy?: string;
-  /**
    * A paired device this computer asked for its copy of the chat: how much has come, and no total while it's still
    * waiting for an answer. This computer's own window only.
    */
@@ -265,10 +249,14 @@ export interface PairEvent {
     | "history-declined"
     | "history-asked-by"
     | "history-sent"
-    | "history-refused";
+    | "history-refused"
+    | "group-removed";
   at: number;
   /** History only: messages restored (asked) or sent (gave). */
   count?: number;
+  /** "group-removed" only: who removed whom, by name ("You" for this computer). */
+  by?: string;
+  member?: string;
 }
 
 /** Profile photos are small squares made in the browser; anything bigger is refused. */
@@ -381,6 +369,8 @@ export interface Group {
   left?: boolean;
   /** Left because its creator removed this computer: their name, for "<name> removed you". */
   removedBy?: string;
+  /** A group of paired devices: who its creator removed and when, oldest first, shown among the messages. */
+  events?: PairEvent[];
 }
 
 const DeviceIdSchema = z.string().regex(/^[0-9a-f]{32}$/);
@@ -413,32 +403,7 @@ export const RemoveGroupMemberRequestSchema = z.object({ member: DeviceIdSchema 
 export const MergeDevicesRequestSchema = z.object({ deviceIds: z.array(z.string().min(1).max(64)).min(2).max(MAX_GROUP_MEMBERS) });
 export type MergeDevicesRequest = z.input<typeof MergeDevicesRequestSchema>;
 
-/** A device's identity and saved settings, handed from the page at one address to the page at another. */
-export const HandoverRequestSchema = z.object({ storage: z.record(z.string().max(200), z.string().max(200_000)) });
-export type HandoverRequest = z.input<typeof HandoverRequestSchema>;
-export const HandoverClaimSchema = z.object({ code: z.string().regex(/^[A-Za-z0-9_-]{20,64}$/) });
-/** The identity to take on, made for the claiming page, and the settings the other page had. */
-export interface HandoverClaimed {
-  deviceId: string;
-  deviceSecret: string;
-  name: string;
-  storage: Record<string, string>;
-}
-
-const Base64Url = z.string().regex(/^[A-Za-z0-9_-]+$/).max(4096);
-/** "create" sets Face ID restore up for this device; "get" restores a device on this phone. */
 export const NotificationsReadRequestSchema = z.object({ upTo: z.number().int().nonnegative() });
-export const PasskeyChallengeRequestSchema = z.object({ purpose: z.enum(["create", "get"]) });
-export const PasskeyRegisterRequestSchema = z.object({ challenge: Base64Url, credentialId: Base64Url, publicKey: Base64Url, clientDataJSON: Base64Url });
-export const PasskeyRestoreRequestSchema = z.object({
-  challenge: Base64Url,
-  credentialId: Base64Url,
-  clientDataJSON: Base64Url,
-  authenticatorData: Base64Url,
-  signature: Base64Url,
-});
-export type PasskeyRegisterRequest = z.input<typeof PasskeyRegisterRequestSchema>;
-export type PasskeyRestoreRequest = z.input<typeof PasskeyRestoreRequestSchema>;
 
 /** The host's own name for something on the Wi-Fi that isn't on LANDrop; an empty name clears it. */
 export const RenameNetworkDeviceRequestSchema = z.object({ address: z.string().max(45), name: z.string().trim().max(MAX_DEVICE_NAME_LENGTH) });
@@ -568,6 +533,11 @@ export const PairedSettingsSchema = z.object({
   pairMode: z.enum(["ask", "compare", "type"]),
   /** Auto-clean: the Wi-Fi Lounge's messages and files go after this many days (LOUNGE_CLEAN_DAYS); 0 keeps them. */
   loungeClean: z.union([z.literal(0), z.literal(1), z.literal(7), z.literal(30)]),
+  /**
+   * Remove old files: files others sent more than this many days ago go from this computer only (FILES_CLEAN_DAYS),
+   * their messages staying as "Removed to save space"; 0 keeps them. As the phone's own setting.
+   */
+  filesClean: z.union([z.literal(0), z.literal(30), z.literal(90), z.literal(180)]),
   /** Settings → Storage → Keep at most: one of STORAGE_CAP_CHOICES, in bytes; 0 is no limit. Unset means the default. */
   storageCap: z.union([z.literal(STORAGE_CAP_CHOICES[0]), z.literal(STORAGE_CAP_CHOICES[1]), z.literal(STORAGE_CAP_CHOICES[2]), z.literal(STORAGE_CAP_CHOICES[3])]).optional(),
   /**
@@ -689,6 +659,8 @@ export const LOUNGE_AUDIO_AT_ONCE_BYTES = 10 * 1024 * 1024;
 export const fetchedAtOnce = (file: { mimeType: string; size: number }) => file.mimeType.startsWith("audio/") && file.size <= LOUNGE_AUDIO_AT_ONCE_BYTES;
 /** What the Lounge's auto-clean can be set to, in days; 0 keeps everything. */
 export const LOUNGE_CLEAN_DAYS = [0, 1, 7, 30] as const;
+/** What Remove old files can be set to, in days; 0 keeps everything. */
+export const FILES_CLEAN_DAYS = [0, 30, 90, 180] as const;
 
 /** What the members of a chat share: its one pinned message and, for the LANDrop group, its name. */
 export interface ChatMeta {
@@ -1176,22 +1148,6 @@ export type StreamsAsk = z.infer<typeof StreamsAskSchema>;
 export const StreamsAnswerSchema = z.object({ shared: z.array(z.string().uuid()).max(MAX_STREAMS_ASKED) });
 export type StreamsAnswer = z.infer<typeof StreamsAnswerSchema>;
 
-/** A laptop tells a paired phone about this many of its guests at most, those seen last. */
-export const MAX_RELAYED_GUESTS = 200;
-
-const TwoMemberChatIdSchema = z.string().refine((id) => Array.isArray(chatMembers(id)), "Not a chat between two devices");
-
-/**
- * A message in the chat between a paired phone and one of the laptop's guests (`dm:<guest>:<phone>`, as the guest's
- * own browser names it), passed on by the laptop. Sealed only between the phone and the laptop: the laptop reads it,
- * and its guest gets it in the clear on the Wi-Fi. Whoever receives it, its sender is the chat's other member; a
- * guest's name comes with it for the phone.
- */
-const RelayMessageSchema = PeerMessageSchema.omit({ chatId: true, vouch: true }).extend({
-  chatId: TwoMemberChatIdSchema,
-  senderName: DeviceNameSchema.optional(),
-});
-
 /** A group of paired devices as its members tell each other of it: a Group, when it last changed, and members' names. */
 const WireGroupSchema = z.object({
   id: z.string().max(200),
@@ -1202,6 +1158,14 @@ const WireGroupSchema = z.object({
   createdAt: z.number().int().nonnegative(),
   updatedAt: z.number().int().nonnegative(),
   names: z.record(z.string().max(64), z.string().max(200)).optional(),
+  /**
+   * What proves who made it: the creator's public key and the random salt its id was made from (the id is
+   * "grp:" + the first 16 bytes of hash("landrop-group", creatorKey, creatorSalt), pair-crypto groupIdOf). Not secret.
+   * Anyone can check it, nobody else can make another key fit the id, and removals are signed with that key. Missing
+   * from groups made before it, and from groups passed on by an older app.
+   */
+  creatorKey: z.string().max(200).optional(),
+  creatorSalt: z.string().max(64).optional(),
 });
 export type WireGroup = z.infer<typeof WireGroupSchema>;
 
@@ -1272,20 +1236,6 @@ export const SinglePeerEventSchema = z.union([
   /** Part of an allowed history, oldest first; `done` on the last. */
   z.object({ type: z.literal("history:batch"), requestId: z.string().uuid(), messages: z.array(HistoryMessageSchema).max(200), done: z.boolean() }),
   /**
-   * A laptop's guests (browsers that joined its LANDrop, never its own windows), for a paired phone to chat with
-   * through it. Sent whenever they change and each time the phone is reached, never queued: older news of who's
-   * online is wrong news.
-   */
-  z.object({
-    type: z.literal("guests"),
-    guests: z
-      .array(z.object({ id: DeviceIdSchema, name: DeviceNameSchema, online: z.boolean(), lastSeen: z.number().int().nonnegative() }))
-      .max(MAX_RELAYED_GUESTS),
-  }),
-  z.object({ type: z.literal("relay"), message: RelayMessageSchema }),
-  /** The phone, or the guest the laptop speaks for, read a relayed chat up to `upTo`. */
-  z.object({ type: z.literal("relay:read"), chatId: TwoMemberChatIdSchema, upTo: z.number().int().nonnegative() }),
-  /**
    * Groups of paired devices, made on phones, which every member keeps its own copy of (the Android app's Groups.kt).
    * Each goes to each member separately, sealed for that member like everything else here. A group's state, sent
    * when it's made or changed, with the devices just `added`; a message in it, whose chatId is the group's id; how
@@ -1301,8 +1251,19 @@ export const SinglePeerEventSchema = z.union([
    * The group's creator removed `member` (only the creator can): sent to every member, the removed one too. Each takes
    * it as that member leaving at `at`, so the removed one's chat goes read only and it refuses the group's news from
    * then on. Older apps refuse it (400) and keep sending to the removed member until they're updated.
+   * `sig` is the creator's signature over it (pair-crypto signGroupRemoval) and `creatorKey`/`creatorSalt` prove the key
+   * made the group, so it's taken from any member that passes it on, not only from the creator; one without them is
+   * ignored. Signed, not encrypted beyond the paired channel it travels on.
    */
-  z.object({ type: z.literal("group:remove"), groupId: z.string().max(200), member: z.string().max(64), at: z.number().int().nonnegative() }),
+  z.object({
+    type: z.literal("group:remove"),
+    groupId: z.string().max(200),
+    member: z.string().max(64),
+    at: z.number().int().nonnegative(),
+    sig: z.string().max(200).optional(),
+    creatorKey: z.string().max(200).optional(),
+    creatorSalt: z.string().max(64).optional(),
+  }),
   /** The sender is typing in a group, or stopped. Sent as it happens, never queued; no draft, which isn't for everyone. */
   z.object({ type: z.literal("group:typing"), chatId: z.string().max(200), typing: z.boolean() }),
   /**
@@ -1397,8 +1358,6 @@ export const ClientMessageSchema = z.discriminatedUnion("type", [
     /** New on every page load. Live files belong to the tab that holds them, not to the device. */
     tabId: z.string().regex(/^[0-9a-f]{32}$/),
     name: DeviceNameSchema,
-    /** Set on the first hello of a page opened from the join QR code, so the host can count scans. */
-    viaQr: z.literal(true).optional(),
     /** Set when this browser has just made up its identity, so the host may recognise the phone and give its old one back. */
     fresh: z.literal(true).optional(),
     /** This device shows and shares live drafts (Settings → Chats → Live typing). */
@@ -1640,8 +1599,6 @@ export type ServerEvent =
       isHost: boolean;
       /** The host machine is on a VPN, which takes LANDrop's announcements down the tunnel with everything else. */
       vpn: boolean;
-      /** How many times a page has been opened from the join QR code. */
-      qrScans: number;
       /** Clipboard entries shared with every device, newest first. */
       clips: SharedClip[];
       /** This device's notifications, newest first. */
@@ -1675,8 +1632,6 @@ export type ServerEvent =
   | { type: "clip:unshared"; id: string }
   /** To its sharer only: another device copied their shared clipboard entry. */
   | { type: "clip:copied"; id: string; copy: ClipCopy }
-  /** To everyone: someone opened LANDrop from the join QR code. */
-  | { type: "qr:scanned"; scans: number }
   /** To the host device measuring storage: how many files it has looked at so far. */
   | { type: "storage:progress"; files: number }
   /** To this computer's own window: a file from someone else wasn't kept, being bigger than the whole storage limit. */
@@ -1943,20 +1898,8 @@ export const routes = {
   deviceAvatar: (id: string) => `${API_PREFIX}/devices/${id}/avatar`,
   /** POST MergeDevicesRequest (host only) → { devices: KnownDevice[] }: from now on these are shown as one device. */
   mergeDevices: `${API_PREFIX}/devices/merge`,
-  /** POST HandoverRequest → { code }: a one-time code another page of this LANDrop can claim this device with, for a minute. */
-  handover: `${API_PREFIX}/handover`,
-  /** POST { code } (no session needed: the code is the proof) → HandoverClaimed. */
-  handoverClaim: `${API_PREFIX}/handover/claim`,
   /** POST { upTo } → 204: this device has seen its notifications up to then. */
   notificationsRead: `${API_PREFIX}/notifications/read`,
-  /** GET → { enabled }: whether this device has Face ID restore set up. */
-  passkey: `${API_PREFIX}/passkey`,
-  /** POST { purpose } → { challenge, host }: what the passkey must sign, valid for a few minutes. */
-  passkeyChallenge: `${API_PREFIX}/passkey/challenge`,
-  /** POST PasskeyRegisterRequest → 204: keeps a new passkey's public key for this device. */
-  passkeyRegister: `${API_PREFIX}/passkey/register`,
-  /** POST PasskeyRestoreRequest → { deviceId, deviceSecret, name }: the device the passkey belongs to, for this page to become. */
-  passkeyRestore: `${API_PREFIX}/passkey/restore`,
   /** GET ?dir=… → FolderListing: what's directly inside one subfolder ("" or no dir for the top). */
   folderFiles: (id: string) => `${API_PREFIX}/messages/${id}/folder`,
   /** GET ?path=…&token=… → one file from a shared folder (add &preview=1 to show a photo or video inline). */

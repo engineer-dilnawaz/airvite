@@ -102,12 +102,14 @@ export function JoinPane({
   const [png, setPng] = useState<string>();
   const [copied, setCopied] = useState(false);
   const [getApp, setGetApp] = useState(false);
+  /** The invite straight to this computer instead of through our site: for a guest whose phone has no internet. */
+  const [offline, setOffline] = useState(false);
   /** The invite shown now; undefined while it's made, null when it can't be (no Wi-Fi). */
   const [guestInvite, setGuestInvite] = useState<GuestInvite | null>();
   const [problem, setProblem] = useState<string>();
   const [now, setNow] = useState(() => Date.now());
   const address = urls?.[chosen];
-  const url = getApp ? address && address + routes.getLanDrop : guestInvite?.url;
+  const url = getApp ? address && address + routes.getLanDrop : offline ? guestInvite?.direct : guestInvite?.url;
 
   useEffect(() => {
     if (!getApp) return;
@@ -212,9 +214,21 @@ export function JoinPane({
             <p className="mt-6 text-[14px] text-muted">Android, Mac and Windows. iPhones just use the browser.</p>
           ) : (
             guestInvite && (
-              <p className="mt-4 text-[13px] tabular-nums text-muted" aria-live="off">
-                New code in {left(guestInvite.until - now)}
-              </p>
+              <>
+                <p className="mt-4 text-[13px] tabular-nums text-muted" aria-live="off">
+                  New code in {left(guestInvite.until - now)}
+                </p>
+                {/* The usual code stops at our site for a second (so a returning guest gets their chat back); this one doesn't. */}
+                <button
+                  onClick={() => {
+                    setOffline(!offline);
+                    setCopied(false);
+                  }}
+                  className="mt-1 rounded-full px-3 py-1 text-[13px] text-muted hover:bg-hover"
+                >
+                  {offline ? "Show the usual code" : "Guest has no internet? Show the offline code"}
+                </button>
+              </>
             )
           )}
 

@@ -5,14 +5,13 @@ import { link, open, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { homedir, networkInterfaces, release, tmpdir } from "node:os";
 import { dirname, extname, join } from "node:path";
 import { format } from "node:util";
-import { hotspotBridges, joinUrls, vmBridge, type StorageProblem } from "@landrop/lan-server/app";
+import { joinUrls, type StorageProblem } from "@landrop/lan-server/app";
 import { helperRadio } from "@landrop/lan-server/bluetooth";
 import { startHost } from "@landrop/lan-server/host";
 import { isAllowedOrigin } from "@landrop/lan-server/origin";
 import { DEFAULT_LAN_PORT, MAX_CLIP_PICTURE_BYTES, routes } from "@landrop/protocol";
 import { hasShared, registerShareScheme, serveShared, shareIn, takeShared } from "./share-in";
-import { BrowserWindow, WebContentsView, Menu, globalShortcut, screen, Notification, Tray, app, nativeImage, clipboard, dialog, ipcMain, powerMonitor, powerSaveBlocker, session, shell, ShareMenu, type MenuItemConstructorOptions } from "electron";
-import QRCode from "qrcode";
+import { BrowserWindow, WebContentsView, Menu, globalShortcut, screen, Notification, Tray, app, nativeImage, clipboard, dialog, ipcMain, powerMonitor, powerSaveBlocker, session, shell, type MenuItemConstructorOptions } from "electron";
 import { DEFAULT_CLIPBOARD_SETTINGS, cleanSettings, clipboardHistory, type ClipboardSettings } from "./clipboard-history";
 import { devMode, readRemoteFile, readShared } from "./dev-mode";
 import { DEFAULT_NOTIFY_ABOUT, describeMessage, isNewer, newestBeta, releaseFrom, wantsMessage, wantsNotification, type NotifyAbout, type Release } from "./notices";
@@ -139,7 +138,7 @@ const ICON = MAC
 const COMPUTER = MAC ? "Mac" : "computer";
 const TRAY = MAC ? "menu bar" : "system tray";
 const REPO = "engineer-dilnawaz/airvite";
-const WEBSITE = "https://landdrop.vercel.app";
+const WEBSITE = "https://airvite.vercel.app";
 // Overridable so feedback can be tried against a local stand-in; a development build never sends it otherwise.
 const FEEDBACK_API = process.env.LANDROP_FEEDBACK_URL ?? `${WEBSITE}/api/feedback`;
 // Overridable so the update flow can be tried against a local stand-in for GitHub.
@@ -207,7 +206,6 @@ let updateState: UpdateState = { phase: "idle" };
 let downloadedInstaller: string | undefined;
 let downloadAbort: AbortController | undefined;
 let tray: Tray | undefined;
-let qrWindow: BrowserWindow | undefined;
 let chatWindow: BrowserWindow | undefined;
 /** How LANDrop runs on this computer, for the usage ping; started once the app is ready. */
 let perf: ReturnType<typeof perfRecorder> | undefined;
@@ -321,7 +319,7 @@ if (!app.requestSingleInstanceLock()) {
     shareFiles([path]);
   });
   shareFiles(sentPaths(process.argv));
-  // Opening LANDrop again (from Finder or Launchpad) brings up the QR code; with files sent to it, it asks where they go.
+  // Opening LANDrop again (from Finder or Launchpad) brings up its window; with files sent to it, it asks where they go.
   app.on("second-instance", (_event, argv) => {
     if (!shareFiles(sentPaths(argv))) openChat();
   });
@@ -648,26 +646,14 @@ async function start() {
     copied.clear();
     await server.clearContent();
   });
+  // Settings → Storage → Delete old files, a chat's files, or a lower Keep at most: the owner confirms it's them first.
+  ipcMain.handle("storage:confirm-delete", async (event) => {
+    if (!fromChat(event)) return "failed";
+    const owner = await confirmOwner("delete files from this computer");
+    if (owner !== "confirmed") return owner;
+  });
   ipcMain.handle("guest:leave", (event) => {
     if (event.sender === guest?.bar.webContents) closeGuest();
-  });
-  ipcMain.handle("qr:save", async (event) => {
-    if (!qrWindow || event.sender !== qrWindow.webContents || !joinUrls(PORT)[0]) return;
-    const { filePath } = await dialog.showSaveDialog(qrWindow, {
-      defaultPath: join(app.getPath("downloads"), "Join AirVite.png"),
-      filters: [{ name: "PNG image", extensions: ["png"] }],
-    });
-    if (filePath) await writeFile(filePath, await qrImage(joinUrls(PORT)[0]));
-  });
-  ipcMain.handle("qr:share", async (event) => {
-    // The share sheet only exists on macOS; the QR page doesn't offer the button elsewhere.
-    if (!MAC) return;
-    const url = joinUrls(PORT)[0];
-    if (!qrWindow || event.sender !== qrWindow.webContents || !url) return;
-    // Shared as a file, so apps like Messages and AirDrop receive the image itself.
-    const file = join(tmpdir(), "Join AirVite.png");
-    await writeFile(file, await qrImage(url));
-    new ShareMenu({ filePaths: [file], texts: [`Join AirVite on our Wi-Fi: ${url}`] }).popup({ window: qrWindow });
   });
 
   tray = new Tray(ICON);
@@ -718,7 +704,7 @@ function quickActions(): MenuItemConstructorOptions[] {
     // The key works from any app (registered in start); here it's only shown.
     { label: "Phone Mode", type: "checkbox", checked: !!settings.phoneMode, accelerator: PHONE_KEY, registerAccelerator: false, click: (item) => setPhoneMode(item.checked) },
     { label: "Keep on Top", type: "checkbox", checked: !!settings.onTop, click: (item) => setOnTop(item.checked) },
-    // A browser joins as a guest now, from the window's Invite a guest (the old join QR window, showQr, is off).
+    // A browser joins as a guest, from the window's Invite a guest.
     { label: "Invite a Guest…", accelerator: "CmdOrCtrl+J", click: () => openChat("#/invite") },
     {
       label: "Copy Guest Invite Link",
@@ -1360,50 +1346,6 @@ function saveSettings() {
   writeFileSync(settingsFile(), JSON.stringify(settings));
 }
 
-async function showQr() {
-  if (qrWindow) {
-    qrWindow.show();
-    app.focus({ steal: true });
-    return;
-  }
-  const urls = joinUrls(PORT);
-  const qr = urls[0] && (await QRCode.toDataURL(urls[0], { margin: 1, width: 480, errorCorrectionLevel: "M" }));
-  const hotspotAt = await hotspotUrl(urls[0]);
-  const hotspot = hotspotAt && { url: hotspotAt, qr: await QRCode.toDataURL(hotspotAt, { margin: 1, width: 480, errorCorrectionLevel: "M" }) };
-  qrWindow = new BrowserWindow({
-    width: 340,
-    // Room for the switch between the Wi-Fi's code and the hotspot's.
-    height: hotspot ? 630 : 590,
-    resizable: false,
-    title: "Join AirVite",
-    show: false,
-    webPreferences: { preload: join(__dirname, "preload.cjs") },
-  });
-  qrWindow.on("closed", () => (qrWindow = undefined));
-  trackWindow(qrWindow);
-  qrWindow.once("ready-to-show", () => {
-    qrWindow?.show();
-    app.focus({ steal: true });
-  });
-  await qrWindow.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(qrPage(urls, qr, hotspot || undefined))}`);
-}
-
-/**
- * This Mac's address for phones on its own hotspot (Internet Sharing), when it isn't the one the QR shows already.
- * A virtual machine's bridge looks the same from Node, so each is asked what it bridges; one that can't be read still
- * counts, as the window labels it as the hotspot's.
- */
-async function hotspotUrl(shown: string | undefined): Promise<string | undefined> {
-  if (!MAC) return undefined;
-  for (const { name, address } of hotspotBridges(networkInterfaces())) {
-    const url = `http://${address}:${PORT}`;
-    if (url === shown) continue;
-    const info = await new Promise<string>((done) => execFile("/sbin/ifconfig", [name], { timeout: 2_000 }, (err, out) => done(err ? "" : String(out))));
-    if (!vmBridge(info)) return url;
-  }
-  return undefined;
-}
-
 /**
  * Another computer's LANDrop on this Wi-Fi (Devices → Join) opens inside the chat window; links to
  * other sites open in the browser, not inside LANDrop.
@@ -1596,62 +1538,6 @@ function setOnTop(on: boolean) {
   settings.onTop = on;
   chatWindow?.setAlwaysOnTop(on, "floating");
   windowModeChanged();
-}
-
-/** The join QR code as a PNG, the same code the QR window shows. */
-function qrImage(url: string): Promise<Buffer> {
-  return QRCode.toBuffer(url, { margin: 2, width: 960, errorCorrectionLevel: "M" });
-}
-
-/** The QR window's page. Addresses are this computer's own IPv4 addresses, so nothing here needs escaping. */
-function qrPage(urls: string[], qr: string | undefined, hotspot?: { url: string; qr: string }): string {
-  return `<!doctype html>
-<html><head><meta charset="utf-8"><title>Join AirVite</title>
-<style>
-  :root { color-scheme: light dark; --muted: #6e6e73; }
-  @media (prefers-color-scheme: dark) { :root { --muted: #98989d; } }
-  body { margin: 0; padding: 24px 20px; font: 13px -apple-system, system-ui, sans-serif; text-align: center; background: Canvas; color: CanvasText; user-select: none; }
-  h1 { font-size: 17px; margin: 0 0 4px; }
-  p { color: var(--muted); margin: 4px 0; line-height: 1.4; }
-  .qr { margin: 16px auto 12px; width: 240px; height: 240px; padding: 8px; background: #fff; border-radius: 12px; box-sizing: border-box; }
-  .qr img { width: 100%; height: 100%; image-rendering: pixelated; }
-  .url { font: 13px ui-monospace, monospace; color: CanvasText; user-select: text; }
-  .help { margin-top: 16px; font-size: 12px; }
-  .actions { display: flex; gap: 8px; justify-content: center; margin: 14px 0 4px; }
-  .actions button { font: inherit; padding: 6px 14px; border-radius: 7px; border: 1px solid color-mix(in srgb, CanvasText 20%, transparent); background: Canvas; color: CanvasText; }
-  .actions button:active { opacity: .7; }
-  .tabs { display: inline-flex; gap: 2px; margin: 12px 0 0; padding: 2px; border-radius: 8px; background: color-mix(in srgb, CanvasText 8%, transparent); }
-  .tabs button { font: inherit; padding: 4px 12px; border: 0; border-radius: 6px; background: none; color: CanvasText; }
-  .tabs button.on { background: Canvas; font-weight: 600; }
-</style></head><body>
-  <h1>Join AirVite</h1>
-  ${
-    qr
-      ? `${
-          // A Mac sharing its internet: phones on its hotspot need the bridge's address, not the router network's.
-          hotspot
-            ? `<div class="tabs"><button class="on" onclick="pick(0)">Your Wi-Fi</button><button onclick="pick(1)">This Mac's hotspot</button></div>
-  <div id="hotspot" hidden>
-  <p>Phones on this Mac's hotspot: scan this.</p>
-  <div class="qr"><img src="${hotspot.qr}" alt="QR code for ${hotspot.url}"></div>
-  <p class="url">${hotspot.url.replace("http://", "")}</p>
-  </div>
-  <script>function pick(i){document.querySelectorAll(".tabs button").forEach((b,j)=>b.classList.toggle("on",i===j));document.getElementById("hotspot").hidden=!i;document.getElementById("wifi").hidden=!!i;}</script>`
-            : ""
-        }<div id="wifi">
-  <p>Scan with a phone camera. It must be on the same Wi-Fi as this ${COMPUTER}.</p>
-  <div class="qr"><img src="${qr}" alt="QR code for ${urls[0]}"></div>
-  ${urls.map((u) => `<p class="url">${u.replace("http://", "")}</p>`).join("")}
-  <div class="actions">
-    <button onclick="window.landrop.saveQr()">Save Image…</button>
-    ${MAC ? '<button onclick="window.landrop.shareQr()">Share…</button>' : ""}
-  </div>
-  </div>
-  <p class="help">Can't open it on Android? In Chrome, turn off Settings → Privacy and security → Always use secure connections.</p>`
-      : `<p>This ${COMPUTER} isn't connected to a network. Join a Wi-Fi network, then open this again.</p>`
-  }
-  <p class="help">AirVite keeps running in the ${TRAY} when you close this window.</p>
-</body></html>`;
 }
 
 function fail(err: unknown) {

@@ -22,7 +22,7 @@ import { deviceDetails, deviceLines } from "./device-details";
 import { createPortal } from "react-dom";
 import { AVATARS, AVATAR_KINDS, AvatarArt, avatarPicture, defaultAvatar, findAvatars, suggestedAvatars, type AvatarId, type AvatarKind } from "./avatars";
 import { guessDeviceName, suggestNames } from "./device-name";
-import { Avatar, BackIcon, BellIcon, CameraIcon, ChatsIcon, ChevronIcon, CloseIcon, DoubleTickIcon, FILLED_BUTTON, formatBytes, ICON_BUTTON, ImageIcon, InfoIcon, InstallIcon, Logo, NewChatIcon, PeopleIcon, RestartIcon, SearchIcon, StorageIcon, Sheet, Spinner, StreamIcon, EditIcon, SunIcon, TEXT_BUTTON, TickIcon, Toast, UserIcon, useEscape, WifiIcon, type ToastNotice } from "./ui";
+import { Avatar, BackIcon, BellIcon, CameraIcon, ChatsIcon, ChevronIcon, CloseIcon, DoubleTickIcon, FILLED_BUTTON, formatBytes, ICON_BUTTON, ImageIcon, InfoIcon, InstallIcon, Logo, NewChatIcon, PeopleIcon, RestartIcon, SearchIcon, StorageIcon, Sheet, Spinner, StreamIcon, EditIcon, SunIcon, TEXT_BUTTON, TickIcon, Toast, TrashIcon, UserIcon, useEscape, WifiIcon, type ToastNotice } from "./ui";
 import { setPerfMonitor, usePerfMonitor } from "./perf-monitor";
 import { CARD, CardSwitchRow, ChoiceRow, Divider, GroupLabel, SwitchCard } from "./settings-kit";
 import { ReleaseNotes, type NotifyAbout, type UpdateState } from "./host-update";
@@ -147,7 +147,6 @@ export function Settings({
   selfId,
   page,
   onPage,
-  passkey,
   isHost,
 }: {
   selfName?: string;
@@ -155,7 +154,6 @@ export function Settings({
   /** This computer's own window: only it has the peer diagnostics. */
   isHost?: boolean;
   /** Face ID restore, on phones: whether it's set up for this device, and setting it up. */
-  passkey?: { on: boolean; label: string; setUp: () => void };
   /** The page open on the right; on a phone, none until one is tapped. */
   page?: SettingsPage;
   onPage: (page: SettingsPage) => void;
@@ -201,21 +199,6 @@ export function Settings({
               <span className="min-w-0 flex-1">
                 <span className="block text-[16px]">Install app</span>
                 <span className="block truncate text-[13px] text-muted">{app.kind === "android-app" ? "Get the AirVite Android app" : "Add AirVite to your home screen"}</span>
-              </span>
-            </button>
-          )}
-          {passkey && (
-            <button onClick={passkey.setUp} className="flex w-full items-center gap-4 px-5 py-3 text-left hover:bg-hover">
-              <span className="flex size-10 shrink-0 items-center justify-center text-muted">
-                <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-                  <path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2M9 9.5v1M15 9.5v1M12 9.5v3.5h-1M9.5 15.5a3.5 3.5 0 0 0 5 0" />
-                </svg>
-              </span>
-              <span className="min-w-0 flex-1">
-                <span className="block text-[16px]">Restore with {passkey.label}</span>
-                <span className="block truncate text-[13px] text-muted">
-                  {passkey.on ? "On: a new phone can get this device back" : "Set up, so a new phone can get this device back"}
-                </span>
               </span>
             </button>
           )}
@@ -1323,6 +1306,26 @@ function LoungeCleanSetting({ value, onChange }: { value: PairedSettings["lounge
   );
 }
 
+/** Auto-clean for chats, as on the phones: files others sent older than this go from this computer; the messages stay and say so. */
+function FilesCleanSetting({ value, onChange }: { value: PairedSettings["filesClean"]; onChange: (value: PairedSettings["filesClean"]) => void }) {
+  return (
+    <ChoiceRow
+      icon={<TrashIcon size={20} />}
+      tint="#ea580c"
+      title="Remove old files"
+      hint="The messages stay."
+      choices={[
+        ["0", "Never"],
+        ["30", "30 days"],
+        ["90", "90 days"],
+        ["180", "180 days"],
+      ]}
+      value={String(value) as "0" | "30" | "90" | "180"}
+      onChange={(v) => onChange(Number(v) as PairedSettings["filesClean"])}
+    />
+  );
+}
+
 /** How Pair confirms with another laptop: typing the code it shows, or comparing codes on both screens. */
 function PairModeSetting({ value, onChange }: { value: PairedSettings["pairMode"]; onChange: (value: PairedSettings["pairMode"]) => void }) {
   return (
@@ -1437,6 +1440,12 @@ function ChatsPage({ paired }: { paired?: { settings: PairedSettings; onChange: 
         <SendWaySetting />
         <Divider />
         <PreviewSizeSetting />
+        {paired && (
+          <>
+            <Divider />
+            <FilesCleanSetting value={paired.settings.filesClean} onChange={(filesClean) => paired.onChange({ filesClean })} />
+          </>
+        )}
       </div>
       {paired && (
         <>

@@ -466,7 +466,7 @@ internal fun ChatSheetsState.ChatSheets() {
     pdf?.let { name ->
         val context = androidx.compose.ui.platform.LocalContext.current
         val file by produceState<java.io.File?>(null, name, pdfUri) { value = pdfUri?.let { runCatching { cacheCopy(context, it, name) }.getOrNull() } }
-        PdfReader(name, file, canShare = !previewingPicked) { pdf = null }
+        PdfReader(name, file) { pdf = null }
     }
     streamed?.let { (m, a) ->
         val from = whoSent(m.senderId, m.senderName)
@@ -499,22 +499,25 @@ internal fun ChatSheetsState.ChatSheets() {
             }
         }
     }
-    // Something open full screen, or its sheet, that its sender stops sharing: it closes at once, saying why.
+    // Something open full screen, or its sheet, or a song playing anywhere in the chat (its bubble, an album's tile, the
+    // mini player), that its sender stops sharing: it closes or stops at once, saying why. A copy kept here plays on.
     fun closeStopped(stored: List<Message>) {
         val stopped = stored.filter { it.senderId != "self" && it.attachment?.let { a -> (a.live || a.holder != null) && a.stopped } == true }.associateBy { it.id }
         if (stopped.isEmpty()) return
-        val gone = media?.first?.firstNotNullOfOrNull { stopped[it.key.substringBefore('/')] ?: folded.members[it.key.substringBefore('/')]?.firstNotNullOfOrNull(stopped::get) }
+        val shown = media?.first?.firstNotNullOfOrNull { stopped[it.key.substringBefore('/')] ?: folded.members[it.key.substringBefore('/')]?.firstNotNullOfOrNull(stopped::get) }
             ?: streamed?.first?.let { stopped[it.id] }
-            ?: audio?.first?.takeIf { audio?.second?.asset?.startsWith("http") == true }?.let { stopped[it.id] }
+        // Only a song playing from its sender: one copied here (a file, not an http link) plays on.
+        val playing = player.current?.takeIf { player.sound(it)?.startsWith("http") == true }?.let(stopped::get)
+        val gone = shown ?: audio?.first?.takeIf { audio?.second?.asset?.startsWith("http") == true }?.let { stopped[it.id] } ?: playing
         if (gone != null) {
-            media = null
-            streamed = null
+            if (shown != null) { media = null; streamed = null }
+            if (playing != null) player.stop()
             if (audio?.first?.id == gone.id) { player.stop(); audio = null }
             toaster.show("${gone.senderName} stopped sharing it")
         }
     }
     // Watched only while something's open: what the pages hold is read as they change, never otherwise.
-    val viewing = media != null || streamed != null || audio != null
+    val viewing = media != null || streamed != null || audio != null || player.current != null
     LaunchedEffect(viewing) {
         if (viewing) androidx.compose.runtime.snapshotFlow { stored }.collect { stored -> closeStopped(stored) }
     }

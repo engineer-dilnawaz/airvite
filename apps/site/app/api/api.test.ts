@@ -1,0 +1,155 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { GET as admin } from "./admin/route";
+import { POST as crash } from "./crash/route";
+import { GET as issues, POST as saveIssue } from "./devissue/route";
+import { POST as feedback } from "./feedback/route";
+import { POST as ping } from "./ping/route";
+import { GET as stats } from "./stats/route";
+
+// These routes replaced landdrop.vercel.app's api/*.js, which installed apps keep calling through a redirect: every
+// status and body here is what those apps were written against, so a change shows up as a failing test, not a lost report.
+
+const post = (path: string, body: unknown, headers: Record<string, string> = {}) =>
+  new Request(`https://airvite.vercel.app${path}`, { method: "POST", headers: { "Content-Type": "application/json", ...headers }, body: JSON.stringify(body) });
+const ID = "0123456789abcdef0123";
+
+/** A stand-in Upstash: answers each pipelined command with `answer(command)` and keeps what was asked. */
+function fakeStore(answer: (command: unknown[]) => unknown = () => 1) {
+  const asked: unknown[][] = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (_url: string, init: RequestInit) => {
+      const commands = JSON.parse(String(init.body)) as unknown[][];
+      asked.push(...commands);
+      return Response.json(commands.map((c) => ({ result: answer(c) })));
+    }),
+  );
+  return asked;
+}
+
+beforeEach(() => {
+  vi.stubEnv("UPSTASH_REDIS_REST_URL", "https://store.test");
+  vi.stubEnv("UPSTASH_REDIS_REST_TOKEN", "t");
+});
+afterEach(() => {
+  vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
+});
+
+describe("/api/ping", () => {
+  it("counts a well-formed ping, with the country from Vercel's header", async () => {
+    const asked = fakeStore();
+    const r = await ping(post("/api/ping", { id: ID, version: "0.2.10", os: "darwin", arch: "arm64" }, { "x-vercel-ip-country": "PK" }));
+    expect(r.status).toBe(204);
+    expect(asked).toContainEqual(["SADD", "set:c", "PK"]);
+  });
+  it("refuses a ping without an install id, version or known system", async () => {
+    fakeStore();
+    expect((await ping(post("/api/ping", { version: "0.2.10", os: "darwin", arch: "arm64" }))).status).toBe(400);
+    expect((await ping(post("/api/ping", { id: ID, version: "two", os: "darwin", arch: "arm64" }))).status).toBe(400);
+    expect((await ping(post("/api/ping", { id: ID, version: "0.2.10", os: "beos", arch: "arm64" }))).status).toBe(400);
+  });
+  it("keeps the beta's pings apart from everyone's", async () => {
+    const asked = fakeStore();
+    await ping(post("/api/ping", { id: ID, version: "0.2.10-beta.3", os: "win32", arch: "x64", test: true }));
+    expect(asked.every((c) => String(c[1]).startsWith("act:test:"))).toBe(true);
+  });
+  it("answers 204 without storing when the store isn't set up, so apps never retry", async () => {
+    vi.stubEnv("UPSTASH_REDIS_REST_URL", "");
+    expect((await ping(post("/api/ping", {}))).status).toBe(204);
+  });
+});
+
+describe("/api/crash", () => {
+  it("keeps a crash with a known kind and a message", async () => {
+    const asked = fakeStore();
+    expect((await crash(post("/api/crash", { kind: "main", message: "boom", install: ID }))).status).toBe(204);
+    expect(asked.some((c) => c[0] === "LPUSH" && c[1] === "cr:items")).toBe(true);
+  });
+  it("refuses an unknown kind or an empty message", async () => {
+    fakeStore();
+    expect((await crash(post("/api/crash", { kind: "nope", message: "boom" }))).status).toBe(400);
+    expect((await crash(post("/api/crash", { kind: "main", message: "  " }))).status).toBe(400);
+  });
+  it("stops one install sending more than 20 a day", async () => {
+    fakeStore((c) => (String(c[1]).startsWith("cr:inst:") ? 21 : 1));
+    expect((await crash(post("/api/crash", { kind: "main", message: "boom", install: ID }))).status).toBe(429);
+  });
+  it("is unavailable without the store", async () => {
+    vi.stubEnv("UPSTASH_REDIS_REST_URL", "");
+    expect((await crash(post("/api/crash", { kind: "main", message: "boom" }))).status).toBe(503);
+  });
+});
+
+describe("/api/feedback", () => {
+  it("keeps feedback and drops what the person wasn't shown", async () => {
+    const asked = fakeStore();
+    expect((await feedback(post("/api/feedback", { kind: "idea", message: "dark mode", ip: "1.2.3.4" }))).status).toBe(204);
+    const item = JSON.parse(String(asked.find((c) => c[0] === "LPUSH")![2]));
+    expect(item).toMatchObject({ kind: "idea", message: "dark mode", source: "web" });
+    expect(item.ip).toBeUndefined();
+  });
+  it("tells the person what's wrong with their feedback", async () => {
+    fakeStore();
+    const short = await feedback(post("/api/feedback", { kind: "idea", message: "x" }));
+    expect(short.status).toBe(400);
+    expect(await short.json()).toEqual({ message: "Tick what happened or write a few words" });
+    const email = await feedback(post("/api/feedback", { kind: "idea", message: "hello", email: "nope" }));
+    expect(email.status).toBe(400);
+    expect(await email.json()).toEqual({ message: "That email does not look right" });
+  });
+  it("pretends to take a bot's form without storing it", async () => {
+    const asked = fakeStore();
+    expect((await feedback(post("/api/feedback", { website: "spam", kind: "idea", message: "buy" }))).status).toBe(204);
+    expect(asked).toEqual([]);
+  });
+});
+
+describe("/api/admin", () => {
+  it("shows the dashboard's data to no one without the owner's token", async () => {
+    vi.stubEnv("ADMIN_TOKEN", "secret");
+    const r = await admin(new Request("https://airvite.vercel.app/api/admin", { headers: { Authorization: "Bearer wrong" } }));
+    expect(r.status).toBe(401);
+    expect(r.headers.get("cache-control")).toBe("no-store");
+  });
+  it("shows nothing at all while no token is set", async () => {
+    vi.stubEnv("ADMIN_TOKEN", "");
+    expect((await admin(new Request("https://airvite.vercel.app/api/admin", { headers: { Authorization: "Bearer " } }))).status).toBe(401);
+  });
+});
+
+describe("/api/devissue", () => {
+  it("says uploads aren't set up without the GitHub token", async () => {
+    vi.stubEnv("DEV_ISSUES_TOKEN", "");
+    expect((await saveIssue(post("/api/devissue", {}))).status).toBe(503);
+  });
+  it("refuses an issue outside the dev-issues folder or without its files", async () => {
+    vi.stubEnv("DEV_ISSUES_TOKEN", "t");
+    fakeStore();
+    const outside = await saveIssue(post("/api/devissue", { folder: "../main", files: { "issue.md": "", "issue.json": "" } }));
+    expect(outside.status).toBe(400);
+    const noJson = await saveIssue(post("/api/devissue", { folder: "dev-issues/2026-12-29-1200-crash-abc123", files: { "issue.md": "" } }));
+    expect(noJson.status).toBe(400);
+  });
+  it("hands out only screenshots and recordings from an issue folder", async () => {
+    vi.stubEnv("DEV_ISSUES_TOKEN", "t");
+    const r = await issues(new Request("https://airvite.vercel.app/api/devissue?file=dev-issues/2026-12-29-1200-crash-abc123/log.txt"));
+    expect(r.status).toBe(400);
+  });
+});
+
+describe("/api/stats", () => {
+  it("shows nothing until downloads and weekly users reach the thresholds", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) =>
+        url.startsWith("https://api.github.com")
+          ? Response.json([{ prerelease: false, tag_name: "v0.2.1", assets: [{ name: "a.dmg", download_count: 10 }] }])
+          : Response.json([{ result: 3 }, { result: ["PK"] }]),
+      ),
+    );
+    const r = await stats();
+    expect(await r.json()).toEqual({ show: false });
+    expect(r.headers.get("cache-control")).toBe("public, s-maxage=3600, stale-while-revalidate=86400");
+  });
+});

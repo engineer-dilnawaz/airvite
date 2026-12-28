@@ -64,8 +64,6 @@ private data class ChatRow(
     val unread: Int,
     val theyRead: Long,
     val at: Long,
-    /** A chat with a paired laptop's guest, which that laptop passes on: the guest, while the laptop still names them. */
-    val guest: io.github.engineerdilnawaz.landrop.core.Paired.RelayGuest? = null,
     val relayed: Boolean = false,
     /** A guest this phone hosts in a browser on its Wi-Fi (see core/Guests.kt): `seed` is their id. */
     val hosted: Boolean = false,
@@ -93,6 +91,7 @@ internal fun nameMatches(name: String, q: String): Boolean {
 
 @Composable
 fun ChatsScreen(node: Node, incoming: List<PairView>, go: Go, modifier: Modifier) {
+    val guestAsks by node.guests.asks.collectAsStateWithLifecycle()
     val rows = query(node, null as List<ChatRow>?) {
         val last = node.store.lastMessages()
         // The Lounge first while nothing has been said anywhere; after that it takes its turn by what was said last.
@@ -102,14 +101,6 @@ fun ChatsScreen(node: Node, incoming: List<PairView>, go: Go, modifier: Modifier
         )
         // Always there, like WhatsApp's chat with yourself: it sits by its last message like any chat.
         val mine = ChatRow(MINE_CHAT_ID, mineName(node), MINE_CHAT_ID, null, last[MINE_CHAT_ID], node.store.unread(MINE_CHAT_ID), 0L, at = 0L)
-        // Chats with paired laptops' guests, once something's been said in them.
-        val guests = node.paired.guests().associateBy { node.paired.guestChat(it.id) }
-        val relayed = node.store.relayChats().mapNotNull { chatId ->
-            val guestId = node.paired.guestIn(chatId) ?: return@mapNotNull null
-            val g = guests[chatId]
-            val name = g?.name ?: last[chatId]?.takeIf { it.senderId == guestId }?.senderName ?: "Someone"
-            ChatRow(chatId, name, guestId, null, last[chatId], node.store.unread(chatId), node.store.readUpTo(chatId, guestId), 0L, guest = g, relayed = true)
-        }
         // Groups this phone is in, and those it left until they're deleted: read only, with what was said.
         val deleted = node.store.list(io.github.engineerdilnawaz.landrop.core.Paired.DELETED_GROUPS).toSet()
         val selfId = node.store.identity.id
@@ -125,7 +116,7 @@ fun ChatsScreen(node: Node, incoming: List<PairView>, go: Go, modifier: Modifier
         listOf(lounge, mine) + node.store.paired().map { d ->
             val chatId = pairChatId(d.id)
             ChatRow(chatId, d.name, d.face ?: d.id, d, last[chatId], node.store.unread(chatId), node.store.readUpTo(chatId, d.id), d.pairedAt)
-        } + relayed + hosted + groups
+        } + hosted + groups
     }
     val pins = query(node, emptyList()) { node.store.list("pinned_chats") }
     val heard by node.peers.here.collectAsStateWithLifecycle()
@@ -194,13 +185,14 @@ fun ChatsScreen(node: Node, incoming: List<PairView>, go: Go, modifier: Modifier
             ToTopOnRetap(go, Tab.Chats) { list.animateScrollToItem(0) }
             LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(bottom = BarSpace)) {
                 items(incoming, key = { it.requestId }) { IncomingCard(node, it) }
+                items(guestAsks, key = { "ask" + it.id }) { GuestAskCard { node.guests.reopen(it.id) } }
                 if (pinned.isNotEmpty()) item { Section("Pinned", top = 0.dp) }
                 itemsIndexed(pinned, key = { _, it -> "p" + it.chatId }) { i, row ->
-                    ChatListRow(node, row, (row.device != null && heard.containsKey(row.device.id)) || row.guest?.online == true || (row.hosted && row.seed in liveGuests), typing[row.chatId], draftOf(row.chatId), pinned = true, i < pinned.lastIndex, { go.chat(row.chatId) }) { actionsFor = row }
+                    ChatListRow(node, row, (row.device != null && heard.containsKey(row.device.id)) || (row.hosted && row.seed in liveGuests), typing[row.chatId], draftOf(row.chatId), pinned = true, i < pinned.lastIndex, { go.chat(row.chatId) }) { actionsFor = row }
                 }
                 if (pinned.isNotEmpty() && rest.isNotEmpty()) item { Section("All chats", top = 12.dp) }
                 itemsIndexed(rest, key = { _, it -> it.chatId }) { i, row ->
-                    ChatListRow(node, row, (row.device != null && heard.containsKey(row.device.id)) || row.guest?.online == true || (row.hosted && row.seed in liveGuests), typing[row.chatId], draftOf(row.chatId), pinned = false, i < rest.lastIndex, { go.chat(row.chatId) }) { actionsFor = row }
+                    ChatListRow(node, row, (row.device != null && heard.containsKey(row.device.id)) || (row.hosted && row.seed in liveGuests), typing[row.chatId], draftOf(row.chatId), pinned = false, i < rest.lastIndex, { go.chat(row.chatId) }) { actionsFor = row }
                 }
                 // Nothing stands in for an empty list: the Lounge is always there, and Devices is a tap away.
                 if (rows != null && shown.isEmpty()) {
@@ -337,6 +329,25 @@ private fun ChatListRow(node: Node, row: ChatRow, here: Boolean, typist: io.gith
         }
     }
     if (divider) Box(Modifier.fillMaxWidth().padding(start = 82.dp, end = 20.dp).height(1.dp).background(colors.divider))
+    }
+}
+
+/**
+ * A browser guest waits to be let in while its question ("chatted before?") is unanswered: it stays here until it is,
+ * and Answer opens the question again.
+ */
+@Composable
+fun GuestAskCard(onAnswer: () -> Unit) {
+    Column(
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp).clip(Squircle(24.dp)).background(colors.chipOn).padding(16.dp),
+    ) {
+        Text("A guest is joining", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = colors.foreground)
+        Text("Is this someone you've chatted with before? They wait until you answer.", fontSize = 13.sp, color = colors.chipOnInk)
+        Spacer(Modifier.height(12.dp))
+        Box(
+            Modifier.fillMaxWidth().height(44.dp).clip(Pill).background(colors.accentFill).clickable(onClick = onAnswer),
+            contentAlignment = Alignment.Center,
+        ) { Text("Answer", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = Color.White) }
     }
 }
 

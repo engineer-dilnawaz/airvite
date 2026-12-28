@@ -155,6 +155,8 @@ declare global {
         capture(): Promise<DevShot | undefined>;
         attach(bytes: Uint8Array): Promise<DevShot | undefined>;
         shot(name: string): Promise<string | undefined>;
+        /** A screenshot at full size, to open full screen, where `shot` gives a small one for lists (a browser guest's page). */
+        fullShot?(name: string): Promise<string | undefined>;
         /** Words saying why it can't be kept (too big to send), or nothing once it's kept. */
         save(issue: { id?: string; title: string; points: string[]; shots: string[]; video?: string }): Promise<string | undefined>;
         /** The window as it is now, a JPEG, for a screen recording. */
@@ -186,6 +188,8 @@ declare global {
         /** Nothing when it's done; why not when the owner didn't confirm it's them, or couldn't be asked. */
         clearLounge?(): Promise<"cancelled" | "failed" | undefined | void>;
         clearContent?(): Promise<"cancelled" | "failed" | undefined | void>;
+        /** Before files are deleted: nothing once the owner confirms it's them (or there's nothing to ask with); else why not. */
+        confirmDelete?(): Promise<"cancelled" | "failed" | undefined | void>;
       };
     };
   }

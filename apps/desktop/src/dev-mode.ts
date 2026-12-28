@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, statSync, unlinkSync, writ
 import { join } from "node:path";
 
 /** The website's function that commits issues to GitHub (api/devissue.js): it holds the token, so the app needs none. */
-export const ISSUES_URL = process.env.LANDROP_ISSUES_URL ?? "https://landdrop.vercel.app/api/devissue";
+export const ISSUES_URL = process.env.LANDROP_ISSUES_URL ?? "https://airvite.vercel.app/api/devissue";
 /** How much log each issue keeps: the end of it, where the trouble is. The same as the Android app. */
 export const LOG_KEEP = 400_000;
 /** The website takes six screenshots an issue. */

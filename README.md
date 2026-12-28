@@ -11,7 +11,7 @@ No cloud, no accounts, no app to install on phones.
 ![Platform](https://img.shields.io/badge/host-macOS%20%7C%20Windows-black)
 ![Clients](https://img.shields.io/badge/clients-any%20web%20browser-blue)
 
-[**Download for Mac (Apple silicon)**](https://github.com/engineer-dilnawaz/airvite/releases/latest/download/LANDrop-mac-arm64.dmg) · [Mac (Intel)](https://github.com/engineer-dilnawaz/airvite/releases/latest/download/LANDrop-mac-x64.dmg) · [Windows](https://github.com/engineer-dilnawaz/airvite/releases/latest/download/LANDrop-win-x64.exe) · [Website](https://landdrop.vercel.app) · [Releases](https://github.com/engineer-dilnawaz/airvite/releases)
+[**Download for Mac (Apple silicon)**](https://github.com/engineer-dilnawaz/airvite/releases/latest/download/LANDrop-mac-arm64.dmg) · [Mac (Intel)](https://github.com/engineer-dilnawaz/airvite/releases/latest/download/LANDrop-mac-x64.dmg) · [Windows](https://github.com/engineer-dilnawaz/airvite/releases/latest/download/LANDrop-win-x64.exe) · [Website](https://airvite.vercel.app) · [Releases](https://github.com/engineer-dilnawaz/airvite/releases)
 
 </div>
 
@@ -21,7 +21,7 @@ No cloud, no accounts, no app to install on phones.
 
 Moving a video from an Android phone to a Mac, or a document from a Windows laptop to an iPhone, still usually means a cloud upload, a cable, or a messaging app that compresses everything. LANDrop turns your Mac into a private hub on your local network: every phone, tablet and computer on the same Wi-Fi can chat and exchange files directly, at network speed.
 
-- **Private by design.** Messages and files travel only over your own network and are stored on your Mac; they are never sent to the internet. The only thing the Mac app sends is one tiny anonymous usage count a day (a random number, version, system and totals, never content), which you can turn off in its menu. [Exactly what is counted](https://landdrop.vercel.app/privacy.html).
+- **Private by design.** Messages and files travel only over your own network and are stored on your Mac; they are never sent to the internet. The only thing the Mac app sends is one tiny anonymous usage count a day (a random number, version, system and totals, never content), which you can turn off in its menu. [Exactly what is counted](https://airvite.vercel.app/privacy).
 - **No size limit.** Share a 40 GB file. Files too big to copy are streamed live from the sender's device, so others can watch or save them while the sender is online.
 - **Every device.** iPhone, Android, iPad, Windows, Linux and Mac: anything with a modern browser can join.
 - **Zero setup for guests.** Scan a QR code and you're in. No app store, no sign-up.
@@ -110,7 +110,7 @@ This is an npm workspaces monorepo built with [Turborepo](https://turbo.build).
 | `apps/lan-server` | Fastify server: HTTP API, WebSocket chat, file storage and live streaming. |
 | `apps/web` | Next.js client (static export) that every device opens in its browser. |
 | `packages/protocol` | Shared types and constants used by the server and clients. |
-| `site` | The marketing website, deployed to [landdrop.vercel.app](https://landdrop.vercel.app). |
+| `apps/site` | The website, deployed to [airvite.vercel.app](https://airvite.vercel.app), with the usage, crash, feedback and dashboard endpoints under `/api`. |
 
 ## Development
 

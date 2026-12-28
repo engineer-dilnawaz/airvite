@@ -3,6 +3,7 @@ package io.github.engineerdilnawaz.landrop.core
 import android.content.Context
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.yield
 
 /**
  * What LANDrop keeps on this phone, in bytes, split as the laptops' Settings → Storage splits it. Everything here is this
@@ -74,3 +75,27 @@ suspend fun clearCache(context: Context, previews: Previews) = withContext(Dispa
 }
 
 private fun sizeOf(dir: java.io.File): Long = dir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+
+/** How many files Remove old files takes at a time: each slice is a short read and write, so nothing waits on it. */
+const val CLEAN_SLICE = 100
+
+/**
+ * Remove old files (Settings, "files_clean"): files others sent more than `days` ago go from this phone, a slice at a
+ * time, until none is due. `due` reads only what's due, oldest first, so a run costs the same however long the history.
+ * Stops if a slice comes back unchanged, rather than going round forever. Returns how many went.
+ */
+suspend fun cleanOldFiles(days: Int, now: Long, due: (before: Long, limit: Int) -> List<String>, remove: (List<String>) -> Unit): Int {
+    if (days <= 0) return 0
+    val before = now - days * DAY_MS
+    var gone = 0
+    var last = emptyList<String>()
+    while (true) {
+        val ids = due(before, CLEAN_SLICE)
+        if (ids.isEmpty() || ids == last) return gone
+        remove(ids)
+        gone += ids.size
+        if (ids.size < CLEAN_SLICE) return gone
+        last = ids
+        yield()
+    }
+}

@@ -21,7 +21,6 @@ describe("other Wi-Fis' Lounge", () => {
   let port: number;
   let base: string;
   let network: Network;
-  let fromHost: boolean;
   let host: Awaited<ReturnType<typeof startHost>>;
 
   beforeEach(async () => {
@@ -34,15 +33,13 @@ describe("other Wi-Fis' Lounge", () => {
     });
     base = `http://127.0.0.1:${port}`;
     network = office;
-    fromHost = true;
     host = await startHost({
       dataDir,
       port,
       checkMs: 10,
       readNetwork: async () => network,
       readWifiName: async () => (network === office ? "Office Wi-Fi" : "Home"),
-      isHost: () => fromHost,
-      oldGuests: true,
+      isHost: () => true,
       discovery: fakeDiscovery(fakeDiscovery.bus()),
     });
   });
@@ -63,14 +60,9 @@ describe("other Wi-Fis' Lounge", () => {
   /** Says things in the office's Lounge, then takes the computer home, where the office is a past Wi-Fi. */
   async function chatAtOfficeThenGoHome() {
     const laptop = await join_("Laptop");
-    fromHost = false;
-    const guest = await join_("Guest phone");
-    fromHost = true;
     expect((await post(laptop.token, { chatId: GROUP_CHAT_ID, text: "Standup at ten" })).status).toBe(201);
-    expect((await post(guest.token, { chatId: GROUP_CHAT_ID, text: "On my way" })).status).toBe(201);
-    expect((await post(guest.token, { chatId: GROUP_CHAT_ID, attachment: { name: "slides.pdf", size: 10, mimeType: "application/pdf" } })).status).toBe(201);
+    expect((await post(laptop.token, { chatId: GROUP_CHAT_ID, attachment: { name: "slides.pdf", size: 10, mimeType: "application/pdf" } })).status).toBe(201);
     laptop.window.close();
-    guest.window.close();
 
     network = home;
     for (let i = 0; i < 200 && host.networkId() !== homeId; i++) await new Promise((r) => setTimeout(r, 20));
@@ -97,25 +89,14 @@ describe("other Wi-Fis' Lounge", () => {
     const lounge = await get(laptop.token, routes.wifiLounge(officeId));
     expect(lounge.status).toBe(200);
     const { messages, mine } = (await lounge.json()) as { messages: Message[]; mine: string[] };
-    expect(messages.map((m) => m.text ?? m.attachment?.name)).toEqual(["Standup at ten", "On my way", "slides.pdf"]);
+    expect(messages.map((m) => m.text ?? m.attachment?.name)).toEqual(["Standup at ten", "slides.pdf"]);
     // The laptop's own words there show as its own.
     expect(mine).toEqual([officeLaptop]);
     // Its files stayed on that Wi-Fi: shown, never offered for download from here.
-    const file = messages[2]!.attachment!;
+    const file = messages[1]!.attachment!;
     expect(isAvailable(file)).toBe(false);
     expect(file.expiresAt! < Date.now()).toBe(true);
     laptop.window.close();
-  });
-
-  it("never shows a guest another Wi-Fi's history, nor the list of Wi-Fis", async () => {
-    await chatAtOfficeThenGoHome();
-    fromHost = false;
-    const guest = await join_("Guest phone");
-    expect((await get(guest.token, routes.wifis)).status).toBe(403);
-    expect((await get(guest.token, routes.wifiLounge(officeId))).status).toBe(403);
-    // Without a session at all, neither.
-    expect((await fetch(base + routes.wifiLounge(officeId))).status).toBe(401);
-    guest.window.close();
   });
 
   it("skips a Wi-Fi whose history can't be read, and reads nothing outside the Wi-Fis' folders", async () => {
@@ -133,7 +114,7 @@ describe("other Wi-Fis' Lounge", () => {
   });
 
   // Said away from a Wi-Fi, as on the phones: it waits with a clock in that Wi-Fi's history, and goes only once back.
-  it("keeps words for a past Wi-Fi's Lounge waiting there, as this computer's own, and only from its own window", async () => {
+  it("keeps words for a past Wi-Fi's Lounge waiting there, as this computer's own", async () => {
     const officeLaptop = await chatAtOfficeThenGoHome();
     const laptop = await join_("Laptop");
     const say = (token: string, body: unknown) =>
@@ -145,12 +126,8 @@ describe("other Wi-Fis' Lounge", () => {
     expect(messages.at(-1)).toMatchObject({ text: "Back tomorrow", waiting: true });
     // Files' bytes are fetched from here, so they go only while on that Wi-Fi.
     expect((await say(laptop.token, { chatId: GROUP_CHAT_ID, attachment: { name: "a.pdf", size: 1, mimeType: "application/pdf" } })).status).toBe(400);
-    // Never this Wi-Fi's own Lounge by this way, and never from a guest.
+    // Never this Wi-Fi's own Lounge by this way.
     expect((await fetch(base + routes.wifiLounge(homeId), { method: "POST", headers: { authorization: `Bearer ${laptop.token}`, "content-type": "application/json" }, body: JSON.stringify({ chatId: GROUP_CHAT_ID, text: "x" }) })).status).toBe(404);
-    fromHost = false;
-    const guest = await join_("Guest phone");
-    expect((await say(guest.token, { chatId: GROUP_CHAT_ID, text: "Not mine to say" })).status).toBe(403);
-    guest.window.close();
     laptop.window.close();
   });
 

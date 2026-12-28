@@ -1,0 +1,13 @@
+{
+  "about": "A group made by device A of crypto-vectors.json: its id comes from A's key and the salt; A signed the removal.",
+  "creatorKey": "BL7RYFJxlAM7SlkA9kKsOEkSmCYUUpXSy5gPXIcTohjZeu04WtBYAZO8gqC4DTpoavdwUD6K4_i36AAs1uPynsc",
+  "creatorId": "c75926686cbf37553b133491b6c0578a",
+  "creatorSalt": "Z3JvdXAtc2FsdC0xMjM0NQ",
+  "groupId": "grp:a3c423a4774bbf4b064fc9133899720d",
+  "removal": {
+    "groupId": "grp:a3c423a4774bbf4b064fc9133899720d",
+    "member": "cccccccccccccccccccccccccccccccc",
+    "at": 4500,
+    "sig": "h3yZf68abCZtCI8uFCORqEyxtKeZ8s5MVE2GS87Tth0FElRiLTDy1GD7K-f30deuL_SSYFBdi05EnlaZt7yVlQ"
+  }
+}

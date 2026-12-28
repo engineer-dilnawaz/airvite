@@ -52,4 +52,27 @@ class GuestRulesTest {
         assertNull(Guests.reportTaken(true, full, now))
         assertEquals(listOf(now - 5, now), Guests.reportTaken(true, listOf(now - 5), now))
     }
+
+    // A guest's name is theirs to pick but the phone decides: never another kept guest's (any case), never empty or too
+    // long, and not in a loop. As the laptop's renameRefusal ("a guest renaming themselves").
+    @Test
+    fun aGuestRenamesWithinTheLimitsAndNeverToAnotherGuestsName() {
+        val now = 10 * 60_000L
+        val others = listOf(
+            HostedGuest("b".repeat(32), "t", "Cousin", "", 0, key = "k"),
+            HostedGuest("c".repeat(32), "", "Bea", "", 0, removed = true),
+            HostedGuest(guest, "t", "iPhone guest", "", 0, key = "k"),
+        )
+        assertNull(Guests.renameRefusal(others, guest, "Aunt May", emptyList(), now))
+        assertEquals("Someone here is already called “cousin”. Pick another name.", Guests.renameRefusal(others, guest, "cousin", emptyList(), now))
+        // A removed guest's name is free, and so is their own.
+        assertNull(Guests.renameRefusal(others, guest, "bea", emptyList(), now))
+        assertNull(Guests.renameRefusal(others, guest, "iPhone guest", emptyList(), now))
+        assertEquals("Your name can't be empty.", Guests.renameRefusal(others, guest, Guests.guestName(" \n\u0007 "), emptyList(), now))
+        assertEquals("Your name can be at most 64 characters.", Guests.renameRefusal(others, guest, "x".repeat(65), emptyList(), now))
+        assertNull(Guests.renameRefusal(others, guest, "x".repeat(64), emptyList(), now))
+        assertEquals("You've changed your name a lot. Try again in a minute.", Guests.renameRefusal(others, guest, "Ali", List(Guests.RENAMES_PER_MINUTE) { now - it }, now))
+        assertNull(Guests.renameRefusal(others, guest, "Ali", List(Guests.RENAMES_PER_MINUTE) { now - 60_000L - it }, now))
+        assertEquals("Ali", Guests.guestName("\u0007 Al\u0000i \t"))
+    }
 }

@@ -65,7 +65,7 @@ describe("fresh start for AirVite", () => {
     expect(await freshStart(dir, [clipboard, pictures])).toBe(true);
 
     // Chats, messages, the Lounge (the group chat's messages), notifications and clips: gone. Everything else: kept,
-    // so the host's name and guests' identities (devices, device_keys, passkeys) still sign in as before.
+    // so the host's name and guests' identities (devices, device_keys) still sign in as before.
     const chats = counts(join(network, "landrop.db"));
     for (const table of NETWORK_CONTENT) expect(chats[table], table).toBe(0);
     for (const [table, n] of Object.entries(chats)) if (!NETWORK_CONTENT.includes(table)) expect(n, table).toBe(chatsBefore[table]);
@@ -152,7 +152,7 @@ describe("clearing all content while running", () => {
       const chats = counts(join(network, "landrop.db"));
       for (const table of NETWORK_CONTENT) expect(chats[table], table).toBe(0);
       // Who signs in here stays (devices away long enough are forgotten by the running app on their own, so not counted).
-      for (const kept of ["device_keys", "passkeys"]) expect(chats[kept], kept).toBe(chatsBefore[kept]);
+      for (const kept of ["device_keys"]) expect(chats[kept], kept).toBe(chatsBefore[kept]);
       const contacts = counts(join(dir, "contacts.db"));
       for (const table of CONTACT_CONTENT) expect(contacts[table], table).toBe(0);
       for (const kept of ["identity", "paired", "settings"]) expect(contacts[kept], kept).toBe(contactsBefore[kept]);

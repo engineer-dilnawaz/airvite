@@ -53,6 +53,8 @@ fun GroupInfoScreen(node: Node, groupId: String, onFiles: () -> Unit, onOpenChat
     val selfId = remember { node.store.identity.id }
     val selfName = query(node, "You") { node.store.name() ?: "You" }
     val group = query(node, null, groupId) { node.store.group(groupId) }
+    // Only in a group whose id came from this phone's key: one made before then has nobody who can remove anyone.
+    val canRemove = query(node, false, groupId) { node.paired.canRemoveFrom(groupId) }
     val members = query(node, emptyList(), groupId) {
         val g = node.store.group(groupId) ?: return@query emptyList()
         g.members.filter { it != selfId }.map { id ->
@@ -78,7 +80,7 @@ fun GroupInfoScreen(node: Node, groupId: String, onFiles: () -> Unit, onOpenChat
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).navigationBarsPadding()) {
             // One left can still look, but changes nothing.
             val member = group?.has(selfId) == true
-            val creator = member && group?.createdBy == selfId
+            val creator = member && group?.createdBy == selfId && canRemove
             Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 // Tapped, its icons open under it to pick another, as on the laptops; the pen says it can be changed.
                 Box(Modifier.clip(CircleShape).clickable(enabled = member, onClickLabel = "Change the group's icon") { choosingIcon = !choosingIcon }) {

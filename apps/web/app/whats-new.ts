@@ -18,16 +18,97 @@ export const RELEASES: { version: string; required?: boolean; features: Feature[
     version: "0.2.27",
     features: [
       {
+        title: "Only a group's maker can remove people",
+        description: "A new group of paired devices is tied to its maker's key, and each removal is signed with it, so no other member can pretend to have made the group and remove someone. Members pass a removal on, so it reaches those not paired with the maker, and the chat says \"<maker> removed <name>\". Groups made before this update can't remove anyone; make a new group instead.",
+        tryIt: "Make a group of three paired devices, open Group info and remove one: the third device's chat says who removed them.",
+      },
+      {
+        title: "Remove old files on the laptop",
+        on: "laptop",
+        description: "Settings → Chats → Files has Remove old files, as on the phone: Never, 30, 90 or 180 days. Files others sent you older than that go from this computer only, checked every hour; the messages stay and say Removed to save space. Your own files and everyone else's copies stay.",
+        tryIt: "Open Settings → Chats and pick a time under Remove old files.",
+      },
+      {
+        title: "Remove old files keeps your own",
+        on: "android",
+        description: "Remove old files now takes only files others sent you, never your own, since a voice note or camera shot may have no other copy. It stays quick however long your chats get.",
+        tryIt: "Open Settings → Chats and pick a time under Remove old files.",
+      },
+      {
+        title: "Deleting files asks it's you",
+        description: "In Settings → Storage, deleting old files, a chat's files, or lowering Keep at most now asks for your fingerprint, face or screen lock on the phone, and Touch ID, your password or Windows Hello on the laptop, before anything goes. A device with no lock set goes ahead after the usual confirm.",
+        tryIt: "Open Settings → Storage, tap Delete old files, pick an age and confirm.",
+      },
+      {
         title: "Invite a guest",
         on: "android",
         description: "Anyone on your Wi-Fi can chat with your phone from their browser, no app needed: texts, photos, videos and files both ways, streamed straight from whoever shares them, and replies with quotes. Remove a guest from the chat menu to end their page; Clear chat empties it on their side too. Guest chats are sealed end to end, so only the two of you can read them, even though the browser's address bar says \"Not secure\", and the page says so.",
         tryIt: "Open Devices, tap the person icon at the top and let a friend scan the code.",
       },
       {
+        title: "Guests watch videos as they come",
+        description: "A guest's browser plays your videos and songs while they download, still encrypted end to end, however big they are, and jumps anywhere in them. On an iPhone, saving a file over 500 MB asks first, because it then travels unencrypted on the Wi-Fi.",
+        tryIt: "Send a guest a long video and have them tap it: it starts in a moment and they can skip ahead.",
+      },
+      {
+        title: "Guests wait for your answer",
+        description: "When someone who's chatted with you before joins from a new browser, they wait until you say whether it's them. Closing the question no longer lets them in as someone new: it stays at the top of Chats until you answer, and on the phone in its own Guests notification.",
+        tryIt: "Have a past guest scan a new code in another browser, close the question, then tap Answer at the top of Chats.",
+      },
+      {
+        title: "Removed guests say so",
+        description: "In a chat with a guest you've removed, \"<name> was removed\" shows where the message box was, so it's clear nothing more goes to them.",
+        tryIt: "Remove a guest from their chat's menu and look at the bottom of the chat.",
+      },
+      {
+        title: "Guests pick their own name",
+        description: "A guest can change the name you see them by from their chat's menu. It shows at once in your Chats, Devices and their chat, and stays when they come back. Two guests can't share a name, and the page says so if it's taken.",
+        tryIt: "As a guest, open the chat menu, tap Change your name and save a new one.",
+      },
+      {
+        title: "Guests can edit any time, even offline",
+        description: "Guests can edit their messages at any time, as in the app; deleting for everyone still works for two days. An edit or delete made while their Wi-Fi drops shows at once and goes through when they're back; if it can't, they're told.",
+        tryIt: "As a guest, turn the Wi-Fi off, edit one of your messages, and turn it back on.",
+      },
+      {
+        title: "Guest page: sharper screenshots, install help",
+        description: "A screenshot opened from a guest's Issues list shows at full size. On an Android phone, tapping Install on the guest page now says what to do next: open the download, allow installing from the browser, and tap Install.",
+        tryIt: "On an Android phone's guest page, tap Install.",
+      },
+      {
+        title: "All your devices in one list",
+        description: "Devices no longer splits into On AirVite and Nearby. Everything is in one list: the ones online now come first, then the ones that are offline. A device on your Wi-Fi you haven't connected with yet shows a small \"not on AirVite\" tag beside it, with Connect as before.",
+        tryIt: "Open Devices with another phone or laptop on the same Wi-Fi.",
+      },
+      {
+        title: "Save keeps a copy of a streamed file",
+        on: "laptop",
+        description: "Saving a file someone streamed to the laptop now keeps a copy in AirVite, as on the phone, so it stays after they stop sharing it. Its ring shows how far it's got; if they go away part-way, Save again carries on from where it stopped.",
+        tryIt: "Stream a video from your phone to the laptop, then press Save beside it on the laptop.",
+      },
+      {
         title: "Search the whole chat",
         on: "laptop",
         description: "Searching a chat on the laptop now finds matches in all of its history, not only the messages already loaded, and jumps to each one, as on the phone.",
         tryIt: "Open a long chat, search for an old word and press Enter to step back through the matches.",
+      },
+      {
+        title: "Search finds what was written",
+        on: "laptop",
+        description: "Searching a chat finds the words in its messages, as on the phone, and no longer turns up files just because their name matches.",
+        tryIt: "Search a chat for a word that's only in a file's name: nothing comes up.",
+      },
+      {
+        title: "Go to a page in a PDF",
+        on: "laptop",
+        description: "A PDF shows which page you're on in a small pill at the bottom, as on the phone; click it, type a page number and press Go to jump there. Pages sit a little apart with softly rounded corners, as on the phone.",
+        tryIt: "Open a PDF of a few pages, click the \"1 / 8\" pill and go to the last page.",
+      },
+      {
+        title: "Simpler PDF reader",
+        on: "android",
+        description: "The PDF reader's header no longer has a Share button, and a PDF that can't be opened now says why: its sender may be offline, or it may be damaged.",
+        tryIt: "Open a PDF from a chat and look at the top bar.",
       },
       {
         title: "Lighter, steadier audio",
@@ -104,6 +185,11 @@ export const RELEASES: { version: string; required?: boolean; features: Feature[
         title: "Guests get their chat back",
         description: "A guest whose browser forgot them can get their chat back: you're asked who's joining and pick them, or let them in as someone new.",
         tryIt: "Have a guest clear their browser's data and scan a new code.",
+      },
+      {
+        title: "Returning guests are recognised",
+        description: "A guest's code now opens our website for about a second, which remembers their browser and tells your phone or laptop who they are, so a returning guest gets their chat back without you being asked, even after an iPhone forgets the page or your address changes. Nothing they say or send goes there, and each host sees a different pass. No internet? Tap \"Show the offline code\" under the code.",
+        tryIt: "Invite a guest, chat, close their tab and clear its site data, then have them scan a new code.",
       },
       {
         title: "Remove from a group",
@@ -252,6 +338,24 @@ export const RELEASES: { version: string; required?: boolean; features: Feature[
         on: "android",
         description: "Photos and videos show their preview at once; files look like pages in their type's colour; zips open inside the app; videos turn sideways with the phone and scroll up to their details; unread counts and filters are clearer; tap a group's picture in Group info to change it; names in groups read clearly in both themes.",
         tryIt: "Open a chat with photos and files.",
+      },
+      {
+        title: "Your code on your hotspot too",
+        on: "android",
+        description: "When your phone is on a Wi-Fi and gives out a hotspot at the same time, its code and its guest invite can show either one, so devices on your hotspot can join as well.",
+        tryIt: "Turn on your hotspot while on Wi-Fi, open Connect and pick This phone's hotspot.",
+      },
+      {
+        title: "Pair from a guest invite",
+        on: "android",
+        description: "Scanning a guest invite in the app now offers Pair instead, which pairs you with the device that made it.",
+        tryIt: "Open Connect, tap Scan and scan someone's guest invite.",
+      },
+      {
+        title: "Stopped songs stop",
+        on: "android",
+        description: "A song someone stops sharing while you listen now stops wherever it plays, in its bubble, an album or the mini player, and says who stopped it. A copy you saved keeps playing.",
+        tryIt: "Play a song someone streams to you and ask them to stop sharing it.",
       },
     ],
   },

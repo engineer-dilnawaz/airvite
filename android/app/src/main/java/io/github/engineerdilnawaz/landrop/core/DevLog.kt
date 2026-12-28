@@ -42,7 +42,7 @@ private const val TAG = "LANDropDev"
 /** A screenshot name that's a path in the repo rather than a file on this phone. */
 const val REMOTE = "repo:"
 /** The website's function that commits issues to GitHub: it holds the token, so phones need none. */
-private const val ISSUES_URL = "https://landdrop.vercel.app/api/devissue"
+private const val ISSUES_URL = "https://airvite.vercel.app/api/devissue"
 /** How much log each issue keeps: the end of it, where the trouble is. */
 private const val LOG_KEEP = 400_000
 /**

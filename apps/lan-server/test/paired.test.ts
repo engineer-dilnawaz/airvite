@@ -167,7 +167,7 @@ describe("talking to a paired laptop", () => {
     const john = await laptop(bus, "John's MacBook");
     open.push(me, john);
     pairDirectly(me, john);
-    const other = await buildApp({ oldGuests: true,
+    const other = await buildApp({
       dataDir: join(me.dataDir, "networks", "work"),
       networkId: "work",
       isHost: () => true,
@@ -357,7 +357,7 @@ describe("talking to a paired laptop", () => {
     // Long enough for this laptop to give John up as away, so only a quiet retry, many seconds off, is planned.
     await new Promise((r) => setTimeout(r, 800));
     const contacts = await ContactsStore.open(john.dataDir);
-    const back = await buildApp({ oldGuests: true,
+    const back = await buildApp({
       dataDir: join(john.dataDir, "networks", "home"),
       networkId: "home",
       isHost: () => true,
@@ -431,7 +431,7 @@ describe("talking to a paired laptop", () => {
     }
   });
 
-  it("zips files from a paired chat for this laptop's window only", async () => {
+  it("zips files from a paired chat for this laptop's window", async () => {
     const { me, john } = await laptops();
     const a = await sendFile(me, john, "a.pdf", Buffer.from("first file"));
     const b = await sendFile(me, john, "b.pdf", Buffer.from("second file"));
@@ -439,10 +439,6 @@ describe("talking to a paired laptop", () => {
     const zip = await fetch(`${john.base}${routes.zip}?ids=${a.id},${b.id}`, { headers: { authorization: `Bearer ${john.window.token}` } });
     expect(zip.status).toBe(200);
     expect(Buffer.from(await zip.arrayBuffer()).includes("second file")).toBe(true);
-    john.flags.guests = true;
-    const guest = await connect(john.base, "Guest phone");
-    expect((await fetch(`${john.base}${routes.zip}?ids=${a.id}`, { headers: { authorization: `Bearer ${guest.token}` } })).status).toBe(404);
-    guest.close();
   });
 
   it("sends a file while John is away, and he gets it when he's back", async () => {
@@ -459,11 +455,8 @@ describe("talking to a paired laptop", () => {
   });
 
   // Clips from a paired laptop live in its contacts, so only this laptop's own window sees them, never a guest's phone.
-  it("shares clips with the paired laptop, tells who copied them, takes them back, and keeps them from guests", async () => {
+  it("shares clips with the paired laptop, tells who copied them, and takes them back", async () => {
     const { me, john } = await laptops();
-    john.flags.guests = true;
-    const guest = await connect(john.base, "Guest phone");
-    john.flags.guests = false;
     me.window.send({ type: "clip:share", text: "wifi password 1234" });
     const shared = await john.window.waitFor("clip:shared", (e) => e.clip.text === "wifi password 1234");
     expect(shared.clip.deviceId).toBe(me.id);
@@ -476,16 +469,11 @@ describe("talking to a paired laptop", () => {
     expect(copied.copy.deviceId).toBe(john.id);
     me.window.send({ type: "clip:unshare", id: shared.clip.id });
     await john.window.waitFor("clip:unshared", (e) => e.id === shared.clip.id);
-    expect(guest.events.some((e) => e.type === "clip:shared" || e.type === "clip:unshared")).toBe(false);
-    guest.close();
   });
 
-  // A copied picture must reach the paired laptop byte for byte, sealed between the two, and only its window may see it.
+  // A copied picture must reach the paired laptop byte for byte, sealed between the two.
   it("shares a copied picture with the paired laptop, which fetches it sealed and drops it when it's taken back", async () => {
     const { me, john } = await laptops();
-    john.flags.guests = true;
-    const guest = await connect(john.base, "Guest phone");
-    john.flags.guests = false;
     const bytes = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), randomBytes(50_000)]);
     const res = await fetch(me.base + routes.clipPictures, {
       method: "POST",
@@ -497,15 +485,11 @@ describe("talking to a paired laptop", () => {
     expect(shared.clip).toMatchObject({ text: "", deviceId: me.id, image: { mimeType: "image/jpeg", size: bytes.length } });
     const got = await fetch(`${john.base}${routes.clipPicture(shared.clip.id)}?token=${john.window.token}`);
     expect(Buffer.from(await got.arrayBuffer())).toEqual(bytes);
-    // John's guests never see what my laptop shares with John's.
-    expect((await fetch(`${john.base}${routes.clipPicture(shared.clip.id)}?token=${guest.token}`)).status).toBe(404);
     // Only a paired laptop that signs for it gets the bytes, never someone just asking.
     expect((await fetch(me.base + routes.peerClip(shared.clip.id))).status).toBeGreaterThanOrEqual(400);
     me.window.send({ type: "clip:unshare", id: shared.clip.id });
     await john.window.waitFor("clip:unshared", (e) => e.id === shared.clip.id);
     expect((await fetch(`${john.base}${routes.clipPicture(shared.clip.id)}?token=${john.window.token}`)).status).toBe(404);
-    expect(guest.events.some((e) => e.type === "clip:shared")).toBe(false);
-    guest.close();
   });
 
   const sharePicture = async (l: Laptop, bytes: Buffer) => {
@@ -605,18 +589,6 @@ describe("talking to a paired laptop", () => {
     await say(me, john, "again");
     await until(() => texts(john, me).includes("again"));
     expect(scans).toBe(1);
-  });
-
-  it("keeps paired chats from guests' phones", async () => {
-    const { me, john } = await laptops();
-    me.flags.guests = true;
-    const guest = await connect(me.base, "Guest phone");
-    expect((await guest.api("POST", routes.messages, { chatId: pairChatId(john.id), text: "sneaky" })).status).toBe(403);
-    await say(john, me, "for Sayyam only");
-    await me.window.waitFor("message:created", (e) => e.message.text === "for Sayyam only");
-    await new Promise((r) => setTimeout(r, 100));
-    expect(guest.events.some((e) => e.type === "message:created")).toBe(false);
-    guest.close();
   });
 
   // The chat marks when the two laptops paired and unpaired, so either person can see where it stopped and picked up.
@@ -897,22 +869,13 @@ describe("talking to a paired laptop", () => {
     await me.window.waitFor("device:updated", (e) => e.device.id === john.id && e.device.here === true && e.device.lastSeen >= sent.createdAt);
   });
 
-  it("lists LANDrops heard on the Wi-Fi in the device picker, with their ids, for the window only", async () => {
+  it("lists LANDrops heard on the Wi-Fi in the device picker, with their ids", async () => {
     const bus = fakeDiscovery.bus();
     const me = await laptop(bus, "Sayyam's Mac", undefined, "home", { scanNetwork: async () => [] });
     const john = await laptop(bus, "John's MacBook");
     open.push(me, john);
     const { devices } = (await (await me.window.api("GET", routes.network)).json()) as { devices: { landrop?: { id?: string; url: string } }[] };
     expect(devices.find((d) => d.landrop?.id === john.id)?.landrop?.url).toBe(john.base);
-    me.flags.guests = true;
-    const guest = await connect(me.base, "Guest phone");
-    const seenByGuest = (await (await guest.api("GET", routes.network)).json()) as { devices: { landrop?: { id?: string } }[] };
-    expect(seenByGuest.devices.some((d) => d.landrop?.id === john.id)).toBe(false);
-    guest.close();
-    // A guest asking forgets nothing for the window.
-    me.flags.guests = false;
-    const again = (await (await me.window.api("GET", routes.network)).json()) as { devices: { landrop?: { id?: string } }[] };
-    expect(again.devices.some((d) => d.landrop?.id === john.id)).toBe(true);
   });
 
   // The Devices list is live: a LANDrop that quit without a goodbye (crashed, lost power) drops off once it doesn't
@@ -955,20 +918,6 @@ describe("talking to a paired laptop", () => {
       expect(again.messages.find((m) => m.id === mine.id)?.senderId).toBe(again.self.id);
     });
 
-    it("never shows paired devices to a guest phone, and refuses it their chats", async () => {
-      const { me, john } = await laptops();
-      await say(john, me, "private");
-      await until(() => texts(me, john).length === 1);
-      me.flags.guests = true;
-      const guest = await connect(me.base, "Guest phone");
-      const w = await guest.waitFor("session:welcome");
-      expect(w.directory.some((d) => d.id === john.id)).toBe(false);
-      expect(w.messages.some((m) => m.chatId === pairChatId(john.id))).toBe(false);
-      expect((await guest.api("POST", routes.chatRead(pairChatId(john.id)), { upTo: Date.now() })).status).toBe(403);
-      expect((await guest.api("GET", routes.pairedSettings)).status).toBe(403);
-      guest.close();
-    });
-
     // One conversation everywhere: a paired chat follows you between Wi-Fis, so nothing said elsewhere may go missing.
     // An older window still sending the removed "per Wi-Fi" choice is ignored rather than refused.
     it("shows every message whichever Wi-Fi it was sent on, and ignores the old per-Wi-Fi choice", async () => {
@@ -981,7 +930,7 @@ describe("talking to a paired laptop", () => {
       const elsewhere: Message = { id: crypto.randomUUID(), chatId: pairChatId(john.id), senderId: "self", senderName: "", createdAt: Date.now() - 1000, text: "said at home" };
       me.contacts.addMessage(elsewhere, "home");
       const ids = async () => (await welcome(me)).messages.filter((m) => m.chatId === pairChatId(john.id)).map((m) => m.id);
-      expect(await (await me.window.api("GET", routes.pairedSettings)).json()).toEqual({ pairMode: "ask", loungeClean: 0, storageCap: DEFAULT_STORAGE_CAP_BYTES });
+      expect(await (await me.window.api("GET", routes.pairedSettings)).json()).toEqual({ pairMode: "ask", loungeClean: 0, filesClean: 0, storageCap: DEFAULT_STORAGE_CAP_BYTES });
       expect(await ids()).toEqual([elsewhere.id, here.id]);
       expect((await me.window.api("PUT", routes.pairedSettings, { pairedHistory: "perWifi" })).status).toBe(200);
       expect(await ids()).toEqual([elsewhere.id, here.id]);

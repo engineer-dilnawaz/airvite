@@ -114,7 +114,8 @@ if (typeof document !== "undefined") {
 export function batchProgress(tiles: AlbumTileData[]): { sent: number; total: number; fraction: number } | undefined {
   // Sent from this device: a photo shown from its file here, or anything with upload progress.
   // Not someone's Lounge file being downloaded here: that isn't sending.
-  const sending = tiles.filter((t) => (t.local || t.progress) && t.message.attachment!.status === "uploading" && !readFromSender(t.message));
+  // Streamed here and a copy being saved: its ring is the batch's too, as it comes in.
+  const sending = tiles.filter((t) => ((t.local || t.progress) && t.message.attachment!.status === "uploading" && !readFromSender(t.message)) || (!t.own && t.progress && t.message.attachment!.status === "live"));
   if (!sending.length) return undefined;
   const size = sending.reduce((sum, t) => sum + t.message.attachment!.size, 0);
   const done = sending.reduce((sum, t) => sum + Math.min(t.progress?.bytesReceived ?? 0, t.message.attachment!.size), 0);

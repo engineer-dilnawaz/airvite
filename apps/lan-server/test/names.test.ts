@@ -1,7 +1,6 @@
 import dgram from "node:dgram";
 import { afterEach, describe, expect, it } from "vitest";
 import net from "node:net";
-import { joinLinkFrom } from "@landrop/protocol";
 import { bonjourNames, knockTcp, netbiosNames } from "../src/names.js";
 
 // Most phones and computers don't tell the router their name, but Apple devices, printers and TVs
@@ -126,24 +125,6 @@ describe("knocking on addresses", () => {
       expect(Date.now() - started).toBeLessThan(1500);
     } finally {
       await new Promise((resolve) => open.close(resolve));
-    }
-  });
-});
-
-// When automatic discovery can't find a colleague's LANDrop, they send their link (or read out their
-// address) and it's pasted into "Join with a link". Only addresses on the local network are accepted.
-describe("reading a pasted LANDrop link or address", () => {
-  it("accepts the shapes people paste and turns them into the LANDrop's address", () => {
-    expect(joinLinkFrom("192.168.0.42")).toBe("http://192.168.0.42:4545");
-    expect(joinLinkFrom("192.168.0.42:4600")).toBe("http://192.168.0.42:4600");
-    expect(joinLinkFrom(" http://192.168.0.42:4545/ ")).toBe("http://192.168.0.42:4545");
-    expect(joinLinkFrom("http://10.0.0.5:4545/#/chat/abc")).toBe("http://10.0.0.5:4545");
-    expect(joinLinkFrom("Alis-MacBook-Pro.local")).toBe("http://alis-macbook-pro.local:4545");
-  });
-
-  it("turns away anything that isn't a LANDrop on this network", () => {
-    for (const input of ["", "hello", "google.com", "8.8.8.8", "http://8.8.8.8:4545", "https://192.168.0.42", "ftp://192.168.0.42", "192.168.0.300"]) {
-      expect(joinLinkFrom(input), input).toBeUndefined();
     }
   });
 });

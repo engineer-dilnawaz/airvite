@@ -44,7 +44,7 @@ class WipeTest {
             "private_key", "public_key", "name", "pair_mode", "proves.d1", "network_name.n1",
             "setting.theme", "setting.accent", "setting.wallpaper", "setting.text_size", "setting.avatar", "setting.avatar_at",
             "setting.name_source", "setting.notify", "setting.last_port", "setting.backup_tree", "setting.lounge_network",
-            "setting.no_groups:d1", "setting.streams:d1", "setting.relay_guests:d1", "setting.${Wipe.MARKER}",
+            "setting.no_groups:d1", "setting.streams:d1", "setting.${Wipe.MARKER}",
         )
         for (k in kept) assertFalse(k, Wipe.isContent(k))
     }

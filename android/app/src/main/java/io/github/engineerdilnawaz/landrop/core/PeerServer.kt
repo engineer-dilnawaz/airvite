@@ -108,6 +108,7 @@ class PeerServer(
         get("/g/file/{id}") { call.guestRoute { guests.file(this) } }
         get("/g/app.apk") { call.guestRoute { guests.apk(this) } }
         get("/g/shot/{issue}/{n}") { call.guestRoute { guests.shot(this) } }
+        get("/g/plain/{token}") { call.guestRoute { guests.plain(this) } }
         get(Routes.HEALTH) {
             val challenge = call.request.queryParameters["challenge"]?.takeIf { it.length in 16..64 }
             call.respondText(wire.encodeToString(Health.serializer(), health(challenge)), ContentType.Application.Json)

@@ -58,10 +58,10 @@ object Routes {
 
 fun pairChatId(deviceId: String) = "pair:$deviceId"
 
-/** The chat between two devices, the same whichever of them asks: the laptops' privateChatId. */
-fun privateChatId(a: String, b: String) = listOf(a, b).sorted().let { (first, second) -> "dm:$first:$second" }
-
-/** The two devices of a chat between two, or null for any other chat: the laptops' chatMembers. */
+/**
+ * The two devices of a chat between two, or null for any other chat: the laptops' chatMembers. On this phone such a
+ * `dm:` chat is only ever one kept from the old laptop-relayed guests, read only.
+ */
 fun chatMembers(chatId: String): Pair<String, String>? =
     Regex("^dm:([0-9a-f]{32}):([0-9a-f]{32})$").matchEntire(chatId)?.destructured?.let { (a, b) -> if (a < b) a to b else null }
 
@@ -154,22 +154,6 @@ val wire = Json {
 @Serializable data class WirePictureClip(val id: String, val at: Long, val image: WireClipImage)
 /** The biggest picture shared through the clipboard, as the laptops' MAX_CLIP_PICTURE_BYTES. */
 const val MAX_CLIP_PICTURE_BYTES = 10L * 1024 * 1024
-/** One of a paired laptop's guests: a browser that joined it, which this phone chats with through that laptop. */
-@Serializable data class Guest(val id: String, val name: String, val online: Boolean, val lastSeen: Long)
-/**
- * A message in the chat with a laptop's guest (`dm:<guest>:<phone>`), which the laptop passes on: sealed between this
- * phone and the laptop only. Its sender is the chat's other member; a guest's name comes with theirs.
- */
-@Serializable data class RelayMessage(
-    val id: String,
-    val chatId: String,
-    val createdAt: Long,
-    val text: String? = null,
-    val attachment: WireAttachment? = null,
-    val replyTo: ReplyTo? = null,
-    val senderName: String? = null,
-    val albumId: String? = null,
-)
 /**
  * A group of paired devices as its members tell each other of it: the laptops' Group, plus the names the sender knows
  * its members by, so a member this phone isn't paired with still has a name. Phones keep them, and laptops that can (Health.groups).
@@ -183,6 +167,9 @@ const val MAX_CLIP_PICTURE_BYTES = 10L * 1024 * 1024
     val createdAt: Long,
     val updatedAt: Long,
     val names: Map<String, String>? = null,
+    /** The creator's public key and the salt the id was made from (PairCrypto.groupIdOf): proof of who made it. */
+    val creatorKey: String? = null,
+    val creatorSalt: String? = null,
 )
 /** A message of a restored history: either side may have sent it, so it says who, by long-term device id. */
 @Serializable data class HistoryMessage(
@@ -237,11 +224,6 @@ const val MAX_CLIP_PICTURE_BYTES = 10L * 1024 * 1024
         val pages: Boolean? = null,
     ) : PeerEvent
     @Serializable @SerialName("history:batch") data class HistoryBatch(val requestId: String, val messages: List<HistoryMessage>, val done: Boolean) : PeerEvent
-    /** A paired laptop's guests, whenever they change and each time it reaches this phone. */
-    @Serializable @SerialName("guests") data class Guests(val guests: List<Guest>) : PeerEvent
-    @Serializable @SerialName("relay") data class Relay(val message: RelayMessage) : PeerEvent
-    /** This phone, or the guest the laptop speaks for, read a relayed chat up to `upTo`. */
-    @Serializable @SerialName("relay:read") data class RelayRead(val chatId: String, val upTo: Long) : PeerEvent
     /**
      * Groups of paired devices, which phones keep among themselves (see [Groups]): new types of their own, so an older laptop or
      * phone refuses them (400) instead of filing a group's words in the chat with the sender. A group's state,
@@ -253,8 +235,18 @@ const val MAX_CLIP_PICTURE_BYTES = 10L * 1024 * 1024
     @Serializable @SerialName("group:message") data class GroupMessage(val message: PeerMessage) : PeerEvent
     @Serializable @SerialName("group:read") data class GroupRead(val chatId: String, val upTo: Long) : PeerEvent
     @Serializable @SerialName("group:leave") data class GroupLeave(val groupId: String, val at: Long) : PeerEvent
-    /** The group's creator removed `member` (only the creator can); every member hears, the removed one too. */
-    @Serializable @SerialName("group:remove") data class GroupRemove(val groupId: String, val member: String, val at: Long) : PeerEvent
+    /**
+     * The group's creator removed `member` (only the creator can); every member hears, the removed one too, and passes
+     * it on. `sig` is the creator's signature (PairCrypto.signGroupRemoval), `creatorKey`/`creatorSalt` prove it made the group.
+     */
+    @Serializable @SerialName("group:remove") data class GroupRemove(
+        val groupId: String,
+        val member: String,
+        val at: Long,
+        val sig: String? = null,
+        val creatorKey: String? = null,
+        val creatorSalt: String? = null,
+    ) : PeerEvent
     /** The sender is typing in a group, or stopped. Sent as it happens, never queued; no draft, which isn't for everyone. */
     @Serializable @SerialName("group:typing") data class GroupTyping(val chatId: String, val typing: Boolean) : PeerEvent
     /** A chat's own news, heard the same alone or together: it may go in a batch. A group's goes alone, as its refusal means something. */

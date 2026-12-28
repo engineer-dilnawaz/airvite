@@ -40,6 +40,8 @@ interface Ask {
   title: string;
   body: string;
   action: string;
+  /** Files go, so this computer's owner confirms it's them first (Touch ID, password or Windows Hello). */
+  owner?: boolean;
   run: () => Promise<void>;
 }
 
@@ -229,6 +231,7 @@ function HostStorage({ api, scanned, chatTitle, chatAvatar, preview, onOpenClipb
             title: `Delete data from ${report.otherNetworks.count} other ${report.otherNetworks.count === 1 ? "network" : "networks"} (${formatBytes(report.otherNetworks.bytes)})?`,
             body: "Their chats and files are deleted from this computer. If you go back to one of those Wi-Fi networks, it starts empty. This can't be undone.",
             action: "Delete",
+            owner: true,
             run: () => api<StorageRemoved>(routes.storageOtherNetworks, "POST").then(removed),
           })
         }
@@ -313,6 +316,7 @@ function HostStorage({ api, scanned, chatTitle, chatAvatar, preview, onOpenClipb
                       : `Delete ${files(o.files)} (${formatBytes(o.bytes)}) for everyone?`,
                     body: `${some ? `The oldest ${files(removable.files)} sent more than ${o.days} days ago are` : `Every file sent more than ${o.days} days ago is`} removed from every device's chats. The messages stay and say the file was removed. This can't be undone.${some ? " Run it again for the rest." : ""}`,
                     action: "Delete for everyone",
+                    owner: true,
                     run: () => removeOlder(o.days),
                   });
                 }}
@@ -362,6 +366,7 @@ function KeepAtMost({
       title: `Remove ${files} (${formatBytes(removes.bytes)})?`,
       body: `To keep at most ${storageCapLabel(cap)}, the oldest photos, videos and zips you received are removed now. Their messages stay and say Removed to save space. This can't be undone.`,
       action: "Remove",
+      owner: true,
       run: () => save(cap),
     });
   };
@@ -594,6 +599,7 @@ function ChatFiles({
                 title: `Delete ${describeFiles(chosen)} (${formatBytes(bytes)}) for everyone?`,
                 body: "They're removed from every device's chats. The messages stay and say the file was removed. This can't be undone.",
                 action: "Delete for everyone",
+                owner: true,
                 run: () =>
                   api<StorageRemoved>(routes.storageRemove, "POST", { messageIds: chosen.map((f) => f.messageId) }).then((freed) => {
                     setPicked(new Set());
@@ -752,6 +758,10 @@ function Confirm({ ask, onClose, onNotice }: { ask: Ask; onClose: () => void; on
   const go = async () => {
     setBusy(true);
     try {
+      // Only in the desktop app: a plain browser isn't asked. Backing out leaves the sheet open, to try again or cancel.
+      const not = ask.owner ? await window.landrop?.storage?.confirmDelete?.() : undefined;
+      if (not === "cancelled") return setBusy(false);
+      if (not === "failed") throw new Error("Couldn't check it's you, so nothing was deleted. Try again.");
       await ask.run();
       onClose();
     } catch (err) {

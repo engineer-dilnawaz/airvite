@@ -186,6 +186,41 @@ object PairCrypto {
         false
     }
 
+    // ---------- Groups of paired devices, as on the laptops (pair-crypto.ts) ----------
+
+    /**
+     * A group's id made from its creator's public key and a random salt: "grp:" + the first 16 bytes of
+     * hash("landrop-group", key, salt), in hex. Whoever shows a key and salt that make the id is the one who made it.
+     */
+    fun groupIdOf(creatorKey: String, salt: String): String = "grp:" + hex(hash("landrop-group", creatorKey, salt).copyOf(16))
+
+    /** Whether `creatorKey` and `salt` made group `groupId`: its creator is then deviceIdOf(creatorKey). */
+    fun groupCreatorProven(groupId: String, creatorKey: String?, salt: String?): Boolean = try {
+        creatorKey != null && salt != null && unb64(creatorKey).firstOrNull() == 4.toByte() && groupIdOf(creatorKey, salt) == groupId
+    } catch (e: Exception) {
+        false
+    }
+
+    /** The creator's signature that it removed `member` from `groupId` at `at`: signed, not encrypted. */
+    fun signGroupRemoval(identity: Identity, groupId: String, member: String, at: Long): String {
+        val der = Signature.getInstance("SHA256withECDSA").run {
+            initSign(identity.privateKey)
+            update(hash("landrop-group-remove", groupId, member, at.toString()))
+            sign()
+        }
+        return b64(derToRaw(der))
+    }
+
+    fun groupRemovalValid(creatorKey: String, groupId: String, member: String, at: Long, sig: String?): Boolean = try {
+        sig != null && Signature.getInstance("SHA256withECDSA").run {
+            initVerify(publicKeyOf(creatorKey))
+            update(hash("landrop-group-remove", groupId, member, at.toString()))
+            verify(rawToDer(unb64(sig)))
+        }
+    } catch (e: Exception) {
+        false
+    }
+
     // ---------- Proving who answers, as on the laptops (pair-crypto.ts) ----------
 
     /** This device's answer to a health check's challenge: its signature over the challenge and its id. */

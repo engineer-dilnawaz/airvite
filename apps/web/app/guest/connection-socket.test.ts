@@ -61,7 +61,10 @@ function hi(sock: FakeSocket, base: Uint8Array) {
   const hello = JSON.parse(sock.sent.at(-1)!) as Record<string, string>;
   const guestPub = unb64u(hello.e!);
   const keys = sessionKeys(base, r, unb64u(hello.r!), host.pub, guestPub, agree(host.secret, guestPub));
-  return { hello, h2g: new FrameCipher(keys.h2g) };
+  // The page's own frames: its hello's box was the first.
+  const g2h = new FrameCipher(keys.g2h);
+  g2h.open(unb64u(hello.box!));
+  return { hello, h2g: new FrameCipher(keys.h2g), g2h };
 }
 
 beforeEach(() => {
@@ -132,5 +135,50 @@ describe("the page's answer to a plain denied or removed", () => {
     sock.plain({ t: "removed", host: { name: "forged" } });
     expect(conn.state().status).toBe("online");
     expect(JSON.parse(store.get(KEY)!)).toEqual(creds);
+  });
+});
+
+// A guest fixing a typo or taking something back on a train shouldn't have to wait for the Wi-Fi: the change shows at
+// once and goes when the page is back, even after a reload. But the phone has the last word: what it refuses must not
+// stay shown as done here, and the guest is told.
+describe("edits and deletes made offline", () => {
+  it("are shown at once, kept across a reload, sent on reconnect, and dropped with a toast when the phone refuses", async () => {
+    browser();
+    store.set(KEY, JSON.stringify(creds));
+    const typo = { id: "guestmsg00000001", from: "guest", text: "helo", at: Date.now() };
+    const bye = { id: "guestmsg00000002", from: "guest", text: "bye", at: Date.now() };
+    const welcome = (sock: FakeSocket, h2g: FrameCipher) =>
+      sock.onmessage?.({ data: h2g.sealJson({ t: "welcome", ...creds, ticket: "t", name: "Guest", host: { name: "Sam" }, history: [typo, bye] }).slice().buffer });
+    const first = await page();
+    const sock1 = FakeSocket.all[0]!;
+    welcome(sock1, hi(sock1, unb64u(creds.key)).h2g);
+    sock1.close();
+    expect(first.state().status).toBe("offline");
+
+    // Offline: nothing thrown, shown at once, kept.
+    first.edit(typo.id, "hello");
+    first.deleteForEveryone([bye.id]);
+    expect(first.state().messages.find((m) => m.id === typo.id)).toMatchObject({ text: "hello" });
+    expect(first.state().messages.find((m) => m.id === bye.id)?.deleted).toBe(true);
+    expect(JSON.parse(store.get("airvite.guest.changes")!).changes).toHaveLength(2);
+
+    // Reloaded, and back on the Wi-Fi: the history comes, the changes go out and still show.
+    const conn = await page();
+    const sock = FakeSocket.all.at(-1)!;
+    const { h2g, g2h } = hi(sock, unb64u(creds.key));
+    welcome(sock, h2g);
+    const sent = (sock.sent as unknown[]).filter((d): d is Uint8Array => d instanceof Uint8Array).map((d) => g2h.open(d)).map((f) => (f.kind === "json" ? f.value : null));
+    expect(sent).toEqual(expect.arrayContaining([{ t: "edit", id: typo.id, text: "hello" }, { t: "delete", id: bye.id }]));
+    expect(conn.state().messages.find((m) => m.id === typo.id)).toMatchObject({ text: "hello" });
+    expect(conn.state().messages.find((m) => m.id === bye.id)?.deleted).toBe(true);
+
+    // The phone takes the edit but refuses the delete (sending it back as it is): it shows again, and the toast says so.
+    sock.onmessage?.({ data: h2g.sealJson({ t: "msg", msg: { ...typo, text: "hello", edited: Date.now() } }).slice().buffer });
+    expect(conn.state().notice).toBeUndefined();
+    sock.onmessage?.({ data: h2g.sealJson({ t: "msg", msg: bye }).slice().buffer });
+    expect(conn.state().messages.find((m) => m.id === bye.id)).toMatchObject({ text: "bye" });
+    expect(conn.state().messages.find((m) => m.id === bye.id)?.deleted).toBeUndefined();
+    expect(conn.state().notice?.text).toBe("Couldn't delete that message for everyone.");
+    expect(store.get("airvite.guest.changes")).toBeUndefined();
   });
 });

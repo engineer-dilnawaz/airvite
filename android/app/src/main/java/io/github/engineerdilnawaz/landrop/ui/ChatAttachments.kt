@@ -613,6 +613,8 @@ class Player(private val context: android.content.Context? = null) {
     private var mediaFor: String? = null
 
     fun at(id: String) = progress[id] ?: 0f
+    /** Where that one plays from, once played: a stream from its sender is an http link, a copy kept here isn't. */
+    fun sound(id: String) = sounds[id]
     fun isPlaying(id: String) = playing && current == id
 
     /** Its length in seconds, as read from the sound once played: one sent without saying gets it then. */

@@ -6,7 +6,7 @@ import io.ktor.client.request.setBody
 import kotlinx.serialization.Serializable
 
 /** Where the laptops' hosts relay feedback to; this phone has its own internet, so it sends straight there. */
-private const val FEEDBACK_URL = "https://landdrop.vercel.app/api/feedback"
+private const val FEEDBACK_URL = "https://airvite.vercel.app/api/feedback"
 
 @Serializable data class FeedbackDevice(val device: String, val os: String, val screen: String, val language: String)
 

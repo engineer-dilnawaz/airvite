@@ -55,7 +55,7 @@ import java.util.concurrent.atomic.AtomicInteger
  * 32-byte guest key their channel is sealed with, base64url), and when last here. `removed`: the owner removed them;
  * their secrets are forgotten (blank), their chat stays until cleared.
  */
-@Serializable data class HostedGuest(val id: String, val token: String, val name: String, val ua: String, val lastSeen: Long, val removed: Boolean = false, val key: String = "")
+@Serializable data class HostedGuest(val id: String, val token: String, val name: String, val ua: String, val lastSeen: Long, val removed: Boolean = false, val key: String = "", val pass: String = "")
 
 /** An issue a guest filed from their page: its DevLog id, title and when, and its repo folder once known. */
 @Serializable data class GuestIssue(val id: String, val title: String, val at: Long, val folder: String? = null)
@@ -86,6 +86,8 @@ class Guests(
     private val selfName: () -> String,
     /** This phone's address on the Wi-Fi, like http://192.168.0.42:4545; null with none. */
     private val address: () -> String?,
+    /** This phone's address on the hotspot it gives out, like http://10.42.0.1:4545, when there is one besides [address]. */
+    private val hotspot: () -> String? = { null },
     private val onMessage: (Message) -> Unit,
     /** Someone is waiting to be let in ([asks] not empty) or no one is any more: a notification while the app isn't on screen. */
     private val onAsking: (Boolean) -> Unit = {},
@@ -109,6 +111,12 @@ class Guests(
     private val sockets = ConcurrentHashMap<String, Session>()
     /** Live connections' tickets: guest id and that connection's file key, by ticket. Gone with the connection. */
     private val tickets = ConcurrentHashMap<String, Pair<String, ByteArray>>()
+    /**
+     * Plain download links (/g/plain/<token>) a guest asked for over their sealed socket: each for one of this phone's
+     * own files in their chat, used once, within [PLAIN_MS], and only while the connection that asked (its ticket) lasts.
+     */
+    private data class Plain(val ticket: String, val guestId: String, val id: String, val until: Long)
+    private val plains = ConcurrentHashMap<String, Plain>()
     private val _live = MutableStateFlow<Set<String>>(emptySet())
     /** The guests whose browser is connected now. */
     val live: StateFlow<Set<String>> = _live
@@ -116,9 +124,12 @@ class Guests(
     /**
      * A browser joining with only a fresh invite (its saved login lost: storage cleared, Safari's 7-day wipe, another
      * browser) while this phone has past guests: the owner says whether it's one of them, [past], newest first. `name`:
-     * what it'd be called as someone new.
+     * what it'd be called as someone new. `open`: its sheet is up; closed, the question still waits (in Chats and the
+     * notification) until the owner answers it, as nothing but an answer decides.
      */
-    data class GuestAsk(val id: String, val name: String, val past: List<HostedGuest>, val until: Long)
+    data class GuestAsk(val id: String, val name: String, val past: List<HostedGuest>, val open: Boolean = true)
+    /** Who a browser joining with an invite is ([whoJoins]): a guest known by its pass, or the past guests to ask about. */
+    data class Join(val known: String? = null, val ask: List<HostedGuest> = emptyList())
     private val _asks = MutableStateFlow<List<GuestAsk>>(emptyList())
     /** Browsers waiting for the owner's answer, oldest first: the sheet asks about the first. */
     val asks: StateFlow<List<GuestAsk>> = _asks
@@ -131,6 +142,12 @@ class Guests(
     fun answer(askId: String, guestId: String?) {
         answers[askId]?.complete(guestId ?: NEW)
     }
+
+    /** The question's sheet closed without an answer: it waits, unanswered, until it's opened again ([reopen]). */
+    fun close(askId: String) = _asks.update { list -> list.map { if (it.id == askId) it.copy(open = false) else it } }
+
+    /** A closed question asked again (from Chats, or `null` for all of them, from the notification). */
+    fun reopen(askId: String?) = _asks.update { list -> list.map { if (askId == null || it.id == askId) it.copy(open = true) else it } }
 
     private class Pull(val guestId: String, val answers: Channel<ByteArray>, val id: String = "")
     private val pulls = ConcurrentHashMap<Int, Pull>()
@@ -181,6 +198,12 @@ class Guests(
         return "$at/g#i=$id&k=${PairCrypto.b64(key)}"
     }
 
+    /**
+     * The QR's link for an invite (from [invite], or the same at the hotspot's address): through [GUEST_SITE], which
+     * adds the guest's pass for this phone and moves on to `direct`. `direct` itself works without internet.
+     */
+    fun siteLink(direct: String): String = siteLink(direct, store.identity.publicKey) ?: direct
+
     private class Denied(val why: String) : Exception(why)
     /** A hello from a guest the owner removed: told so, with who ended it. */
     private class Removed : Exception()
@@ -193,7 +216,7 @@ class Guests(
         scope.launch(loop) {
             val all = all()
             if (all.none { it.id == guestId }) return@launch
-            keep(all.map { if (it.id == guestId) it.copy(token = "", key = "", removed = true) else it })
+            keep(all.map { if (it.id == guestId) it.copy(token = "", key = "", pass = "", removed = true) else it })
             sockets.remove(guestId)?.let { session ->
                 tickets.remove(session.ticket)
                 _live.update { it - guestId }
@@ -221,7 +244,7 @@ class Guests(
      */
     private class Admitted(val guest: HostedGuest?, val isNew: Boolean, val inbound: GuestCrypto.Frames, val h2g: ByteArray, val joining: Joining? = null)
     /** A browser with a fresh invite, waiting on the owner: its user agent, what it'd be called, and the past guests it may be. */
-    private class Joining(val ua: String, val name: String, val past: List<HostedGuest>)
+    private class Joining(val ua: String, val name: String, val past: List<HostedGuest>, val pass: String?)
 
     /**
      * The guest a hello is from: one known by its id whose box opens with their guest key and holds their token, or a
@@ -261,23 +284,28 @@ class Guests(
         val (inner, inbound, h2g) = opened(invite.key) ?: throw Denied("This invite can't be used. Ask for a new QR code.")
         val ua = inner.str("ua").orEmpty().take(400)
         val name = inner.str("name")?.trim()?.take(40)?.takeIf { it.isNotEmpty() } ?: nameFor(ua)
-        // Past guests not here now: it may be one of them, whose saved login this browser lost. Only the owner can say.
-        val past = pastGuests(all, sockets.keys)
-        // At most MAX_ASKS asks at once (taken here, on the loop; given back when the ask ends): past that, someone new,
-        // as an unanswered ask would be, so no one queues.
-        if (asksOwner(past, asking)) {
+        // Its guest pass, when it came through GUEST_SITE sealed to this phone, for one of its addresses and this invite:
+        // a known one is that guest, back without asking the owner.
+        val own = listOfNotNull(address(), hotspot()).map { it.removePrefix("http://") }
+        val pass = sealedPass(inner.str("pass"), store.identity.privateKey, PairCrypto.unb64(store.identity.publicKey), hello.str("i")!!, own)
+        // Else past guests not here now: it may be one of them, whose saved login this browser lost. Only the owner can
+        // say. At most MAX_ASKS asks at once (taken here, on the loop; given back when the ask ends): past that, someone
+        // new, as an unanswered ask would be, so no one queues.
+        val who = whoJoins(all, pass, sockets.keys, asking)
+        if (who.ask.isNotEmpty()) {
             asking++
-            return Admitted(null, true, inbound, h2g, Joining(ua, name, past))
+            return Admitted(null, true, inbound, h2g, Joining(ua, name, who.ask, pass))
         }
-        val (kept, guest) = settled(all, null, ua, name, now, hex(random(16)), PairCrypto.b64(random(32)), PairCrypto.b64(random(32)))
+        val (kept, guest) = settled(all, who.known, ua, name, now, hex(random(16)), PairCrypto.b64(random(32)), PairCrypto.b64(random(32)), pass)
         keep(kept)
         return Admitted(guest, true, inbound, h2g)
     }
 
     /**
-     * The owner is asked who a joining browser is, while its page says it's waiting: up to [ASK_MS], then it's someone
-     * new. Null when the browser left meanwhile. Picked, a past guest is handed to this browser with a new key and token
-     * (their old ones stop working) and their history; anyone else is a new guest.
+     * The owner is asked who a joining browser is, while its page says it's waiting, for as long as it takes: only an
+     * answer decides (closing the question doesn't). Null when the browser left meanwhile. Picked, a past guest is
+     * handed to this browser with a new key and token (their old ones stop working) and their history; anyone else is a
+     * new guest.
      */
     private suspend fun asked(s: DefaultWebSocketServerSession, mine: Session, j: Joining): HostedGuest? {
         val id = hex(random(16))
@@ -285,9 +313,9 @@ class Guests(
         answers[id] = answer
         val choice = try {
             mine.send(buildJsonObject { put("t", "wait"); putJsonObject("host") { put("name", selfName()) } }.toString())
-            _asks.update { it + GuestAsk(id, j.name, j.past, System.currentTimeMillis() + ASK_MS) }
+            _asks.update { it + GuestAsk(id, j.name, j.past) }
             onAsking(true)
-            withTimeoutOrNull(ASK_MS) {
+            run {
                 var got: String? = null
                 while (got == null) {
                     got = kotlinx.coroutines.selects.select<String?> {
@@ -305,8 +333,8 @@ class Guests(
                         }
                     }
                 }
-                got
-            } ?: NEW
+                checkNotNull(got)
+            }
         } finally {
             answers.remove(id)
             withContext(loop + kotlinx.coroutines.NonCancellable) { asking-- }
@@ -315,7 +343,7 @@ class Guests(
         }
         if (choice == GONE) return null
         return withContext(loop) {
-            val (kept, guest) = settled(all(), choice.takeIf { it != NEW }, j.ua, j.name, System.currentTimeMillis(), hex(random(16)), PairCrypto.b64(random(32)), PairCrypto.b64(random(32)))
+            val (kept, guest) = settled(all(), choice.takeIf { it != NEW }, j.ua, j.name, System.currentTimeMillis(), hex(random(16)), PairCrypto.b64(random(32)), PairCrypto.b64(random(32)), j.pass)
             keep(kept)
             guest
         }
@@ -374,6 +402,8 @@ class Guests(
                     mine.send("""{"t":"ping"}""")
                 }
             }
+            // As kept now: a rename changes what their later messages carry.
+            var who = guest
             try {
                 for (frame in s.incoming) when (frame) {
                     is Frame.Binary -> {
@@ -381,7 +411,10 @@ class Guests(
                         // Removed (or replaced by a newer tab) meanwhile: nothing more it says counts.
                         if (sockets[guest.id] !== mine) continue
                         when (o) {
-                            is GuestCrypto.Json -> heard(mine, guest, obj(o.text))
+                            is GuestCrypto.Json -> {
+                                val json = obj(o.text)
+                                if (json.str("t") == "rename") who = rename(mine, who, json.str("name")) else heard(mine, who, json)
+                            }
                             is GuestCrypto.Pull -> answered(guest.id, o.req, o.payload)
                         }
                     }
@@ -396,7 +429,10 @@ class Guests(
         } finally {
             val guest = me
             val mine = session
-            if (mine != null) tickets.remove(mine.ticket)
+            if (mine != null) {
+                tickets.remove(mine.ticket)
+                plains.values.removeIf { it.ticket == mine.ticket }
+            }
             if (guest != null && mine != null && sockets.remove(guest.id, mine)) {
                 _live.update { it - guest.id }
                 for (p in pulls.values) if (p.guestId == guest.id) p.answers.close(PeerError(503, "Not here"))
@@ -436,6 +472,8 @@ class Guests(
             if (isNew) put("key", guest.key)
             putJsonObject("host") {
                 put("name", selfName())
+                // What picks this phone's default face, as its own SelfAvatar does; its photo or picked animal the page reads from /api/peer/avatar.
+                put("face", store.identity.id)
                 // The app a guest on Android installs from /g/app.apk: its size, for the install sheet.
                 runCatching { java.io.File(context.applicationInfo.sourceDir).length() }.getOrNull()?.takeIf { it > 0 }?.let { put("apkSize", it) }
             }
@@ -443,6 +481,29 @@ class Guests(
         }.toString())
         // What this phone said while they were away has reached them now.
         withContext(loop) { for (m in history) if (m.senderId == "self" && !m.delivered) store.markDelivered(m.id) }
+    }
+
+    /** When each guest asked to be renamed, this run: for [renameRefusal]. Changed on the loop only. */
+    private val renames = HashMap<String, List<Long>>()
+
+    /**
+     * A guest asks to be called `raw`: kept (so Chats, Devices and their chat's title show it), and said back with the
+     * name they have now, and why not when refused. Their guest as kept now.
+     */
+    private suspend fun rename(s: Session, guest: HostedGuest, raw: String?): HostedGuest {
+        val name = guestName(raw.orEmpty().take(1000))
+        val (now, why) = withContext(loop) {
+            val at = System.currentTimeMillis()
+            val times = renames[guest.id].orEmpty().filter { at - it < 60_000L }
+            renames[guest.id] = times + at
+            val all = read()
+            val kept = all?.firstOrNull { it.id == guest.id && !it.removed }
+            val why = if (all == null || kept == null) "Couldn't change your name. Try again later." else renameRefusal(all, guest.id, name, times, at)
+            if (why == null && kept!!.name != name) keep(all!!.map { if (it.id == guest.id) it.copy(name = name) else it })
+            (kept?.let { if (why == null) it.copy(name = name) else it } ?: guest) to why
+        }
+        s.send(buildJsonObject { put("t", "name"); put("name", now.name); if (why != null) put("why", why) }.toString())
+        return now
     }
 
     private suspend fun heard(s: Session, guest: HostedGuest, o: JsonObject) {
@@ -514,6 +575,21 @@ class Guests(
             "seen" -> withContext(loop) { store.markRead(chatId, guest.id, now) }
             "report" -> report(s, guest, o.str("text").orEmpty(), o["shots"])
             "issues" -> issues(s, guest)
+            // A Save on an iPhone of a file too big to open there: a one-use link to it, served UNENCRYPTED. Asked for
+            // only over this sealed socket (never with the plain ticket header, which anyone on the Wi-Fi can see), and
+            // only for a file at least PLAIN_MIN_BYTES, after the guest said yes on their page.
+            "plain" -> {
+                val id = idOf(o)
+                val a = withContext(loop) { hostFile(guest.id, id) }
+                if (a == null || a.size < PLAIN_MIN_BYTES) {
+                    s.send(buildJsonObject { put("t", "plain"); put("id", id); put("why", "This file can't be saved that way.") }.toString())
+                    return
+                }
+                plains.values.removeIf { it.until < now }
+                val token = PairCrypto.b64(random(32))
+                plains[token] = Plain(s.ticket, guest.id, id, now + PLAIN_MS)
+                s.send(buildJsonObject { put("t", "plain"); put("id", id); put("token", token) }.toString())
+            }
             "gone" -> o["req"]?.jsonPrimitive?.longOrNull?.toInt()?.let { req -> pulls[req]?.takeIf { it.guestId == guest.id }?.answers?.close(PeerError(410, "No longer shared")) }
             else -> {}
         }
@@ -620,11 +696,31 @@ class Guests(
      */
     fun sent(m: Message, album: Pair<Int, Int>? = null) {
         if (!isGuestChat(m.chatId)) return
+        // Stopped with no preview kept: one made now, so their page draws it blurred, whether they're here now or later.
+        if (stoppedWithoutPreview(m)) {
+            scope.launch {
+                val shown = withPreview(m)
+                val s = sockets[m.chatId.removePrefix("guest:")] ?: return@launch
+                runCatching { s.send(buildJsonObject { put("t", "msg"); put("msg", msg(shown, album.takeIf { m.albumId != null })) }.toString()) }
+            }
+            return
+        }
         val s = sockets[m.chatId.removePrefix("guest:")] ?: return
         scope.launch {
             runCatching { s.send(buildJsonObject { put("t", "msg"); put("msg", msg(m, album.takeIf { m.albumId != null })) }.toString()) }
                 .onSuccess { withContext(loop) { store.markDelivered(m.id) } }
         }
+    }
+
+    private fun stoppedWithoutPreview(m: Message) =
+        m.senderId == "self" && m.attachment?.let { it.live && it.stopped && it.thumb == null && it.source != null && isMedia(it.mimeType) } == true
+
+    /** This phone's own photo or video stopped streaming, with its small preview made from where it is and kept with it. */
+    private suspend fun withPreview(m: Message): Message {
+        val a = m.attachment!!
+        val thumb = runCatching { streamPreview(context, a.source!!, a.mimeType) }.getOrNull() ?: return m
+        withContext(loop) { store.message(m.id)?.attachment?.takeIf { it.thumb == null }?.let { store.setAttachment(m.id, it.copy(thumb = thumb)) } }
+        return m.copy(attachment = a.copy(thumb = thumb))
     }
 
     /**
@@ -730,8 +826,7 @@ class Guests(
         val id = call.parameters["id"].orEmpty()
         val found = withContext(loop) {
             val (guest, key) = ticketed(call) ?: return@withContext HttpStatusCode.Unauthorized
-            val m = store.message(id)?.takeIf { it.chatId == guestChatId(guest.id) && it.senderId == "self" && !it.deleted }
-            m?.attachment?.takeIf { !it.removed && !(it.live && it.stopped) && (it.ready || it.source != null) }?.let { Triple(m, it, key) } ?: HttpStatusCode.NotFound
+            hostFile(guest.id, id)?.let { Triple(store.message(id)!!, it, key) } ?: HttpStatusCode.NotFound
         }
         if (found is HttpStatusCode) return call.respond(found)
         @Suppress("UNCHECKED_CAST") val (m, a, key) = found as Triple<Message, Attachment, ByteArray>
@@ -758,8 +853,37 @@ class Guests(
         }
     }
 
+    /** One of this phone's own files in that guest's chat, still shared as sent: what /g/file and /g/plain may serve. On the loop. */
+    private fun hostFile(guestId: String, id: String): Attachment? {
+        val m = store.message(id)?.takeIf { it.chatId == guestChatId(guestId) && it.senderId == "self" && !it.deleted }
+        return m?.attachment?.takeIf { !it.removed && !(it.live && it.stopped) && (it.ready || it.source != null) }
+    }
+
     /**
-     * A screenshot of one of the guest's own issues, small (at most [SHOT_PX] on its long side), sealed as a file body:
+     * One of this phone's own files by a plain link its guest asked for ("plain" over the socket), UNENCRYPTED, as a
+     * download: the link works once, within [PLAIN_MS], while the connection that asked for it lasts, for that file alone.
+     */
+    suspend fun plain(call: ApplicationCall) {
+        val token = call.parameters["token"].orEmpty()
+        val p = plains.remove(token)
+        val found = withContext(loop) {
+            if (p == null || p.until < System.currentTimeMillis() || tickets[p.ticket]?.first != p.guestId) return@withContext null
+            if (list().none { it.id == p.guestId && it.key.isNotEmpty() }) return@withContext null
+            hostFile(p.guestId, p.id)?.takeIf { it.size >= PLAIN_MIN_BYTES }
+        } ?: return call.respond(HttpStatusCode.NotFound)
+        val file = if (found.ready) store.file(p!!.id) else null
+        val ascii = found.name.map { if (it.code in 0x20..0x7e && it != '"' && it != '\\') it else '_' }.joinToString("")
+        val encoded = java.net.URLEncoder.encode(found.name, "UTF-8").replace("+", "%20")
+        val type = runCatching { ContentType.parse(found.mimeType) }.getOrDefault(ContentType.Application.OctetStream)
+        ranged(call, file?.length() ?: found.size, type, "attachment; filename=\"$ascii\"; filename*=UTF-8''$encoded") {
+            file?.inputStream() ?: context.contentResolver.openInputStream(android.net.Uri.parse(found.source))
+                ?: throw java.io.FileNotFoundException(found.source)
+        }
+    }
+
+    /**
+     * A screenshot of one of the guest's own issues, small (at most [SHOT_PX] on its long side), or with `?full=1` at
+     * full size (up to [FULL_SHOT_PX], for the page's full-screen view), sealed as a file body:
      * `/g/shot/<issue>/<n>` with the ticket header. Only that guest's issues; 401 for a bad ticket, 404 for anything else.
      */
     suspend fun shot(call: ApplicationCall) {
@@ -774,7 +898,8 @@ class Guests(
         @Suppress("UNCHECKED_CAST") val (name, key) = found as Pair<String, ByteArray>
         val jpeg = thumbTurns.withPermit {
             withContext(Dispatchers.IO) {
-                runCatching { DevLog.shotFile(context, name)?.let { small(it, SHOT_PX) } }.getOrNull()
+                val px = if (call.request.queryParameters["full"] == "1") FULL_SHOT_PX else SHOT_PX
+                runCatching { DevLog.shotFile(context, name)?.let { small(it, px) } }.getOrNull()
             }
         } ?: return call.respond(HttpStatusCode.NotFound)
         call.response.header(HttpHeaders.CacheControl, "no-store")
@@ -909,6 +1034,12 @@ class Guests(
                 // Its shape and length, so its bubble is drawn at its size before its picture comes (/g/file?size=).
                 a.ratio?.let { put("ratio", it) }
                 a.seconds?.let { put("seconds", it) }
+                // This phone's own file it stopped streaming: drawn blurred on their page, as the apps draw a stopped stream.
+                val stopped = m.senderId == "self" && a.live && a.stopped
+                if (stopped) put("stopped", true)
+                // Its JPEG preview, only where the page can't read one (as the laptop's guests.ts): stopped, or a HEIC
+                // photo, which no browser but Safari draws. Every other one reads its picture from here when shown.
+                a.thumb?.takeIf { m.senderId == "self" && isMedia(a.mimeType) && (stopped || isHeic(a)) }?.let { put("thumb", it) }
             }
         }
         val albumId = m.albumId
@@ -919,6 +1050,9 @@ class Guests(
         }
         put("at", m.createdAt)
     }
+
+    /** A HEIC or HEIF photo, by its type or name. */
+    private fun isHeic(a: Attachment) = a.mimeType.lowercase().let { it == "image/heic" || it == "image/heif" } || a.name.lowercase().let { it.endsWith(".heic") || it.endsWith(".heif") }
 
     private fun idOf(o: JsonObject) = o.str("id")?.takeIf { ID.matches(it) } ?: throw IllegalArgumentException("Bad id")
 
@@ -934,19 +1068,18 @@ class Guests(
         /** The guest list as it was the first time it couldn't be read: kept aside, never overwritten. */
         private const val KEPT_BROKEN = "hosted_guests_unreadable"
         private const val LIST_BROKEN = "This phone can't read its guest list right now, so nobody can join. Try again later."
-        /** How long a joining browser waits for the owner to say who it is before it's let in as someone new. */
-        const val ASK_MS = 60_000L
         private const val NEW = "new"
         private const val GONE = "gone"
 
         /**
-         * Whether a guest may edit (`edit`) or delete for everyone a message in their chat: only their own, still there,
-         * within DELETE_FOR_EVERYONE_MS of sending, and to edit, words without a file. As the laptop's guests.ts mayChange.
+         * Whether a guest may edit (`edit`) or delete for everyone a message in their chat: only their own, still there;
+         * an edit any time (as in the app), words without a file; a delete within DELETE_FOR_EVERYONE_MS of sending. As
+         * the laptop's guests.ts mayChange.
          */
         fun mayChange(m: Message?, chatId: String, guestId: String, now: Long, edit: Boolean): Boolean {
             if (m == null || m.chatId != chatId || m.senderId != guestId || m.deleted) return false
-            if (now - m.createdAt > DELETE_FOR_EVERYONE_MS) return false
-            return !edit || (m.text != null && m.attachment == null)
+            if (edit) return m.text != null && m.attachment == null
+            return now - m.createdAt <= DELETE_FOR_EVERYONE_MS
         }
 
         /**
@@ -977,6 +1110,27 @@ class Guests(
         fun reportTaken(devMode: Boolean, times: List<Long>, now: Long): List<Long>? =
             if (devMode && reportAllowed(times, now)) times + now else null
 
+        /** Renames a guest may make in a minute: past that, refused until the minute's over. As the laptop's. */
+        const val RENAMES_PER_MINUTE = 5
+        /** The longest name: the laptops' MAX_DEVICE_NAME_LENGTH. */
+        const val MAX_NAME = 64
+
+        /** A name a guest asked for, as it's kept: no control characters, trimmed. As the laptop's guestName. */
+        fun guestName(raw: String): String = raw.filterNot { it.isISOControl() }.trim()
+
+        /**
+         * Why a guest can't be called `name` (already cleaned by [guestName]), or null when they can: not empty, at most
+         * [MAX_NAME], under [RENAMES_PER_MINUTE] tries in the last minute (`times`), and not another kept guest's name
+         * (any case). As the laptop's renameRefusal.
+         */
+        fun renameRefusal(all: List<HostedGuest>, guestId: String, name: String, times: List<Long>, now: Long): String? = when {
+            times.count { now - it < 60_000L } >= RENAMES_PER_MINUTE -> "You've changed your name a lot. Try again in a minute."
+            name.isEmpty() -> "Your name can't be empty."
+            name.length > MAX_NAME -> "Your name can be at most $MAX_NAME characters."
+            all.any { it.id != guestId && !it.removed && it.name.equals(name, ignoreCase = true) } -> "Someone here is already called “$name”. Pick another name."
+            else -> null
+        }
+
         /** Browsers the owner may be asked about at once; past that, a joiner is let in as someone new. As the laptop's. */
         const val MAX_ASKS = 3
 
@@ -992,23 +1146,82 @@ class Guests(
             all.filter { !it.removed && it.key.isNotEmpty() && it.token.isNotEmpty() && it.id !in here }.sortedByDescending { it.lastSeen }
 
         /**
-         * The guests kept once a joining browser is let in, and who it is: the past guest `pick` (still kept, not removed)
-         * with the new `token` and `key`, so the old ones stop opening; otherwise someone new, `id`, with them.
+         * The guests kept once a joining browser is let in, and who it is: the past guest `pick` (still kept, not removed),
+         * or else the one already known by `pass` (a pass hash), with the new `token` and `key`, so the old ones stop
+         * opening; otherwise someone new, `id`, with them. A pass given is kept on whoever it is.
          */
-        fun settled(all: List<HostedGuest>, pick: String?, ua: String, name: String, now: Long, id: String, token: String, key: String): Pair<List<HostedGuest>, HostedGuest> {
+        fun settled(all: List<HostedGuest>, pick: String?, ua: String, name: String, now: Long, id: String, token: String, key: String, pass: String? = null): Pair<List<HostedGuest>, HostedGuest> {
             val old = pick?.let { p -> all.firstOrNull { it.id == p && !it.removed } }
+                ?: pass?.let { p -> all.firstOrNull { it.pass == p && !it.removed } }
             if (old != null) {
-                val back = old.copy(token = token, key = key, ua = ua.ifEmpty { old.ua }, lastSeen = now)
+                val back = old.copy(token = token, key = key, ua = ua.ifEmpty { old.ua }, lastSeen = now, pass = pass ?: old.pass)
                 return all.map { if (it.id == old.id) back else it } to back
             }
-            val guest = HostedGuest(id, token, name, ua, now, key = key)
+            val guest = HostedGuest(id, token, name, ua, now, key = key, pass = pass.orEmpty())
             return all + guest to guest
         }
+
+        /** Where a guest's QR goes first, for the guest's pass for this phone (protocol GUEST_SITE). */
+        const val GUEST_SITE = "https://airvite.vercel.app"
+
+        /** The guest pass a joining browser brought from [GUEST_SITE] (inside its sealed box), as kept: its SHA-256, base64url. */
+        fun passHash(pass: String?): String? = pass?.takeIf { PASS.matches(it) }?.let {
+            PairCrypto.b64(java.security.MessageDigest.getInstance("SHA-256").digest(it.toByteArray()))
+        }
+
+        /**
+         * Who a browser joining with an invite is: [Join.known], the guest its pass (hash) belongs to, let straight back
+         * in; else [Join.ask], the past guests the owner is asked about (only those not known by a pass yet when it brings
+         * one, since a pass that matches none of those is someone new), under [MAX_ASKS] open asks; else someone new.
+         */
+        fun whoJoins(all: List<HostedGuest>, pass: String?, here: Set<String>, asking: Int): Join {
+            val known = pass?.let { p -> all.firstOrNull { it.pass == p && !it.removed && it.key.isNotEmpty() && it.token.isNotEmpty() } }
+            if (known != null) return Join(known = known.id)
+            val past = pastGuests(all, here).filter { pass == null || it.pass.isEmpty() }
+            return Join(ask = if (asksOwner(past, asking)) past else emptyList())
+        }
+
+        /**
+         * The guest pass a joining browser brought (inside its sealed box), as kept ([passHash]), when it's really for this
+         * phone and this join: [GUEST_SITE] sealed it to this phone's identity key with the address it sent the browser to
+         * and the invite id. Null when it doesn't open, or names another address (a link that sent the browser to someone
+         * else's page, who passed it on) or invite: that join is then as one without a pass. Sealed = b64u(E ‖
+         * AES-256-GCM(HKDF-SHA256(ECDH(host, E).x, E ‖ hostPub, "airvite-guest-pass/1 seal"), 12 zero bytes, {p, h, i})),
+         * packages/protocol/fixtures/guest-pass-vectors.json. As the laptop's.
+         */
+        fun sealedPass(sealed: String?, hostSecret: java.security.PrivateKey, hostPub: ByteArray, inviteId: String, own: List<String>): String? = runCatching {
+            if (sealed == null || sealed.length > 2000) return null
+            val raw = PairCrypto.unb64(sealed)
+            if (raw.size < GuestCrypto.POINT + 16) return null
+            val e = raw.copyOfRange(0, GuestCrypto.POINT)
+            val key = PairCrypto.hkdf(GuestCrypto.agree(hostSecret, e), e + hostPub, "airvite-guest-pass/1 seal".toByteArray())
+            val plain = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding").run {
+                init(javax.crypto.Cipher.DECRYPT_MODE, javax.crypto.spec.SecretKeySpec(key, "AES"), javax.crypto.spec.GCMParameterSpec(128, ByteArray(12)))
+                doFinal(raw, GuestCrypto.POINT, raw.size - GuestCrypto.POINT)
+            }
+            val what = wire.parseToJsonElement(String(plain)).jsonObject
+            val h = what["h"]?.jsonPrimitive?.contentOrNull
+            if (what["i"]?.jsonPrimitive?.contentOrNull != inviteId || h == null || h !in own) return null
+            passHash(what["p"]?.jsonPrimitive?.contentOrNull)
+        }.getOrNull()
+
+        /**
+         * An invite's link through [GUEST_SITE], from its direct one (http://<ip:port>/g#i=…&k=…) and this phone's identity
+         * public key (b64u point), which the site seals the guest's pass to: null for any other link.
+         */
+        fun siteLink(direct: String, hostKey: String): String? =
+            Regex("^http://([^/#]+)/g#(i=[A-Za-z0-9_-]+&k=[A-Za-z0-9_-]+)$").find(direct)?.let { "$GUEST_SITE/g#h=${it.groupValues[1]}&${it.groupValues[2]}&g=$hostKey" }
+
+        private val PASS = Regex("^[A-Za-z0-9_-]{43}$")
         private const val FILED = "guest_issues"
         private const val MAX_GUEST_ISSUES = 200
         private const val JOIN_MS = 10 * 60_000L
         /** The header a guest's page shows its ticket in on /g/file and /g/shot reads. */
         const val TICKET_HEADER = "X-AirVite-Ticket"
+        /** As the protocol's GUEST_PLAIN_MIN_BYTES: a file this big may be saved on an iPhone by a plain link, unencrypted, once the guest says yes. */
+        const val PLAIN_MIN_BYTES = 500L * 1024 * 1024
+        /** As GUEST_PLAIN_MS: how long a plain link lasts. */
+        const val PLAIN_MS = 60_000L
         private const val UNKNOWN = "This phone doesn't know this browser any more. Ask for a new QR code."
         private const val OUT_OF_DATE = "This page is out of date. Reload it to keep chatting."
         private const val HELLO_MS = 15_000L
@@ -1023,6 +1236,8 @@ class Guests(
         private const val MAX_REPORT_SHOT_BYTES = 600 * 1024
         /** A guest's issue screenshot's long side, as their Issues list shows it. */
         private const val SHOT_PX = 320
+        /** The same screenshot opened full screen: as taken, unless bigger than this on its long side. */
+        private const val FULL_SHOT_PX = 4096
         private val ID = Regex("^[A-Za-z0-9_-]{8,64}$")
         /** The picture sizes the page asks for: a grid tile's, and a bubble's (protocol GRID_THUMB_PX, BUBBLE_THUMB_STEPS). */
         private val THUMB_SIZES = setOf(480, 720, 1080, 1440)

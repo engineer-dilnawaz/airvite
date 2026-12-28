@@ -60,12 +60,10 @@ internal class ChatHeaderState(
     val lounge: Boolean,
     val mine: Boolean,
     val many: Boolean,
-    val relayed: Boolean,
     val inGroup: Boolean,
     val unpaired: Boolean,
     val device: io.github.engineerdilnawaz.landrop.core.PairedDevice?,
     val deviceId: String,
-    val guest: io.github.engineerdilnawaz.landrop.core.Paired.RelayGuest?,
     val heard: Map<String, io.github.engineerdilnawaz.landrop.core.Seen>,
     val offline: Map<String, io.github.engineerdilnawaz.landrop.core.Offline>,
     val typing: Map<String, io.github.engineerdilnawaz.landrop.core.Paired.Typist>,
@@ -133,7 +131,7 @@ internal fun ChatHeaderState.ChatHeader() {
         )
         else -> ChatBar(
             name = name, seed = if (lounge) LOUNGE_CHAT_ID else device?.face ?: deviceId, deviceId = deviceId,
-            here = !many && (if (hosted) hostedOnline else if (relayed) guest?.online == true else heard.containsKey(deviceId)), unpaired = unpaired, lounge = lounge, self = if (mine) node else null,
+            here = !many && (if (hosted) hostedOnline else heard.containsKey(deviceId)), unpaired = unpaired, lounge = lounge, self = if (mine) node else null,
             groupIcon = if (inGroup) group?.icon ?: GROUP_ICONS[0].id else null,
             status = when {
                 // However many are here, the Lounge is the whole Wi-Fi, so that's what it says.
@@ -141,7 +139,6 @@ internal fun ChatHeaderState.ChatHeader() {
                 mine -> "Message yourself"
                 inGroup -> typing[chatId]?.who?.let { "$it is typing…" } ?: groupLine
                 hosted -> if (hostedOnline) "online · guest in a browser" else "guest in a browser · offline"
-                relayed -> guest?.let { g -> if (g.online) "online · via ${g.laptop.name}" else "last seen ${lastHere(g.lastSeen)} · via ${g.laptop.name}" } ?: "In a browser"
                 chatId in typing -> typing[chatId]?.picked ?: "typing…"
                 unpaired -> "Unpaired"
                 heard.containsKey(deviceId) -> "online"

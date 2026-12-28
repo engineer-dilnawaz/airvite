@@ -16,12 +16,14 @@
 // in the address that gets a sealed welcome.
 
 import { DELETE_FOR_EVERYONE_MS } from "@landrop/protocol";
-import { BodyOpener, FrameCipher, GUEST_CHUNK, GUEST_VERSION, agree, b64u, ephemeral, sessionKeys, unb64u } from "@landrop/protocol/guest-crypto";
+import { BodyOpener, FrameCipher, GUEST_CHUNK, GUEST_VERSION, agree, b64u, concat as concatBytes, ephemeral, sessionKeys, unb64u } from "@landrop/protocol/guest-crypto";
 import type { GuestConnection, GuestFile, GuestIssue, GuestMsg, GuestQuote, GuestState } from "./types";
 
 const KEY = "airvite.guest";
 /** Messages this browser deleted for itself alone (ids): still on the phone, never shown here again. */
 const HIDDEN_KEY = "airvite.guest.hidden";
+/** Edits and deletes for everyone not yet answered by the phone (made offline, or on their way): `{guestId, changes}`. */
+const CHANGES_KEY = "airvite.guest.changes";
 const MAX_HIDDEN = 5000;
 const CHUNK = 256 * 1024;
 const MAX_TEXT_BYTES = 65536;
@@ -50,6 +52,8 @@ export class GuestReadError extends Error {
   }
 }
 type ReadOpts = { px?: number; onProgress?: (bytes: number) => void; signal?: AbortSignal };
+/** How long the page waits for the host's answer to a plain link ask. */
+const PLAIN_WAIT_MS = 10_000;
 
 // ---------- pure parts (tested in connection.test.ts) ----------
 
@@ -81,16 +85,29 @@ export function* pullFrames(cipher: FrameCipher, req: number, bytes: ArrayBuffer
   yield cipher.sealPull(req, null);
 }
 
-/** The guest pass and invite read from the address after `#`: `i` = the invite's public id, `k` = its 32-byte key. */
-export function inviteOf(hash: string): { id: string; key: Uint8Array } | null {
+/**
+ * The invite and guest pass read from the address after `#`: `i` = the invite's public id, `k` = its 32-byte key, `p` =
+ * this browser's pass for this host from our site (only when the QR went through it), already sealed by the site to the
+ * host's identity key with this address and invite (this page can't open it), passed on only inside the sealed box.
+ */
+export function inviteOf(hash: string): { id: string; key: Uint8Array; pass?: string } | null {
   try {
     const id = /(?:^#|&)i=([A-Za-z0-9_-]+)/.exec(hash)?.[1];
     const k = /(?:^#|&)k=([A-Za-z0-9_-]+)/.exec(hash)?.[1];
+    const pass = /(?:^#|&)p=([A-Za-z0-9_-]{100,2000})(?:&|$)/.exec(hash)?.[1];
     const key = k ? unb64u(k) : null;
-    return id && key && key.length === 32 ? { id, key } : null;
+    return id && key && key.length === 32 ? { id, key, ...(pass && { pass }) } : null;
   } catch {
     return null;
   }
+}
+
+/** A sealed range's answer: the plaintext bytes its whole chunks hold, from its Content-Range. Null when it isn't one. */
+export function contentRange(header: string | null): { from: number; to: number; size: number } | null {
+  const m = /^bytes (\d+)-(\d+)\/(\d+)$/.exec(header?.trim() ?? "");
+  if (!m) return null;
+  const [from, to, size] = [Number(m[1]), Number(m[2]), Number(m[3])];
+  return from % GUEST_CHUNK === 0 && from <= to && to < size ? { from, to, size } : null;
 }
 
 /** The byte range a pull may read from a file of `size`: clamped to the file; end < start means just the end frame. */
@@ -156,6 +173,8 @@ interface RawMsg {
   deleted?: boolean;
 }
 type Frame = Record<string, unknown> & { t: string };
+/** An own edit or delete for everyone, as sent: queued until the phone answers. */
+type Change = { t: "edit"; id: string; text: string } | { t: "delete"; id: string };
 
 /** Files picked or dropped with a handle: the handle can be kept so the file streams again after a reload. */
 const handleOf = new WeakMap<File, Handle>();
@@ -199,7 +218,7 @@ function create(): GuestConnection {
 
   // Credentials (with the guest key this browser alone keeps) and the invite.
   let creds: { guestId: string; token: string; key: string } | null = null;
-  let join: { id: string; key: Uint8Array } | null = null;
+  let join: { id: string; key: Uint8Array; pass?: string } | null = null;
   if (browser) {
     try {
       const c = JSON.parse(localStorage.getItem(KEY) || "null");
@@ -234,6 +253,27 @@ function create(): GuestConnection {
   let listDirty = true;
   let messages: GuestMsg[] = [];
   let issues: GuestIssue[] = [];
+  /**
+   * Own edits and deletes for everyone the phone hasn't answered yet, by message id (the newest change wins), kept
+   * across reloads for the guest they were made as: shown here at once, sent now if connected and again on every
+   * welcome until the phone answers. `inFlight`: how many of each are on their way on this connection.
+   */
+  let changes = new Map<string, Change>();
+  let changesFor: string | undefined;
+  const inFlight = new Map<string, number>();
+  if (browser) {
+    try {
+      const c = JSON.parse(localStorage.getItem(CHANGES_KEY) || "null");
+      if (c && typeof c.guestId === "string" && Array.isArray(c.changes)) {
+        changesFor = c.guestId;
+        for (const x of c.changes) {
+          if (x && typeof x.id === "string" && (x.t === "delete" || (x.t === "edit" && typeof x.text === "string"))) changes.set(x.id, x.t === "edit" ? { t: "edit", id: x.id, text: x.text } : { t: "delete", id: x.id });
+        }
+      }
+    } catch {}
+  }
+  /** Something to say once, in the pill toast: a queued change the phone refused. */
+  let notice: GuestState["notice"];
   /** Deleted for this browser alone: left out of the chat here, kept across reloads. */
   let hidden = new Set<string>();
   if (browser) {
@@ -270,6 +310,13 @@ function create(): GuestConnection {
         l();
       } catch {}
     });
+  }
+  /** One of the phone's files it no longer serves: marked stopped here until the phone says otherwise (its next msg). */
+  function unshared(id: string) {
+    const r = raw.get(id);
+    if (r?.from !== "host" || !r.file || r.file.stopped || r.deleted) return;
+    raw.set(id, { ...r, file: { ...r.file, stopped: true } });
+    touch([id]);
   }
   function touch(ids: Iterable<string>) {
     for (const id of ids) if (raw.has(id)) dirty.add(id);
@@ -315,7 +362,7 @@ function create(): GuestConnection {
       });
       listDirty = false;
     }
-    snapshot = { status, why, host, me, messages, issues, ...(waiting !== undefined && { waiting }) };
+    snapshot = { status, why, host, me, messages, issues, ...(waiting !== undefined && { waiting }), ...(notice && { notice }) };
     return snapshot;
   }
 
@@ -348,6 +395,7 @@ function create(): GuestConnection {
       if (typeof f.thumb === "string" && f.thumb.startsWith("data:image/")) file.thumb = f.thumb;
       if (typeof f.ratio === "number" && isFinite(f.ratio) && f.ratio > 0) file.ratio = f.ratio;
       if (typeof f.seconds === "number" && isFinite(f.seconds) && f.seconds >= 0) file.seconds = f.seconds;
+      if (f.stopped === true && o.from !== "guest") file.stopped = true;
       r.file = file;
     }
     const a = o.album && typeof o.album === "object" ? (o.album as Record<string, unknown>) : null;
@@ -395,6 +443,9 @@ function create(): GuestConnection {
 
   function checkText(text: string) {
     if (!welcomed) throw new GuestSendError("Not connected yet. Reconnecting…");
+    checkLength(text);
+  }
+  function checkLength(text: string) {
     if (textBytes(text) > MAX_TEXT_BYTES) throw new GuestSendError("Too long for one message (64 KB at most). Send it as a file instead.");
   }
 
@@ -426,34 +477,98 @@ function create(): GuestConnection {
     emit();
   }
 
-  /** One of this page's own messages, through to the phone and still within DELETE_FOR_EVERYONE_MS: it can be changed. */
-  function changeable(r: RawMsg | undefined): r is RawMsg {
-    return !!r && r.from === "guest" && !pending.has(r.id) && !r.deleted && Date.now() - r.at <= DELETE_FOR_EVERYONE_MS;
+  /** One of this page's own messages, through to the phone and not deleted: its words can be edited any time. */
+  function ownSent(r: RawMsg | undefined): r is RawMsg {
+    return !!r && r.from === "guest" && !pending.has(r.id) && !r.deleted;
+  }
+  /** Deleted for everyone only within DELETE_FOR_EVERYONE_MS, as in the app. */
+  function deletable(r: RawMsg | undefined): r is RawMsg {
+    return ownSent(r) && Date.now() - r.at <= DELETE_FOR_EVERYONE_MS;
+  }
+
+  function keepChanges() {
+    try {
+      if (changes.size && me) localStorage.setItem(CHANGES_KEY, JSON.stringify({ guestId: changesFor ?? me.guestId, changes: [...changes.values()] }));
+      else localStorage.removeItem(CHANGES_KEY);
+    } catch {}
+  }
+  /** The change as this page shows it until the phone answers. */
+  function showChange(c: Change, r: RawMsg) {
+    raw.set(c.id, c.t === "edit" ? { ...r, text: c.text, edited: Date.now() } : { id: r.id, from: r.from, at: r.at, deleted: true });
+    dirty.add(c.id);
+  }
+  /** Sent now if it can be; otherwise on the next welcome. */
+  function sendChange(c: Change) {
+    if (welcomed && online && send(c)) inFlight.set(c.id, (inFlight.get(c.id) ?? 0) + 1);
+  }
+  /** Queued (kept across reloads), shown at once, and sent when connected: the phone's answer settles it. */
+  function change(c: Change, r: RawMsg) {
+    changesFor ??= me?.guestId;
+    changes.set(c.id, c);
+    keepChanges();
+    showChange(c, r);
+    sendChange(c);
+  }
+  function refused(c: Change) {
+    notice = { text: c.t === "edit" ? "Couldn't edit that message. It's back as it was." : "Couldn't delete that message for everyone.", n: Date.now() };
   }
 
   function edit(id: string, text: string) {
     const t = String(text ?? "").trim();
     const r = raw.get(id);
-    if (!t || !changeable(r) || r.file || r.text == null) return;
-    checkText(t);
+    if (!t || !ownSent(r) || r.file || r.text == null) return;
+    checkLength(t);
     if (t === r.text) return;
-    if (!send({ t: "edit", id, text: t })) throw new GuestSendError("Not connected. Try again once you're back online.");
-    // Shown at once; the phone's answer, edited or not, settles it.
-    raw.set(id, { ...r, text: t, edited: Date.now() });
-    touch([id]);
+    change({ t: "edit", id, text: t }, r);
+    emit();
   }
 
   function deleteForEveryone(ids: string[]) {
-    const mine = ids.map((id) => raw.get(id)).filter(changeable);
+    const mine = ids.map((id) => raw.get(id)).filter(deletable);
     if (!mine.length) return;
-    if (!welcomed || !online) throw new GuestSendError("Not connected. Try again once you're back online.");
     for (const r of mine) {
-      if (!send({ t: "delete", id: r.id })) throw new GuestSendError("Not connected. Try again once you're back online.");
       if (r.file) forgetOwnFile(r.id);
-      raw.set(r.id, { id: r.id, from: r.from, at: r.at, deleted: true });
-      dirty.add(r.id);
+      change({ t: "delete", id: r.id }, r);
     }
     emit();
+  }
+
+  /** The phone's answer to a queued change: settled once the last one sent has come back, refused unless it took. */
+  function answered(r: RawMsg) {
+    const c = changes.get(r.id);
+    if (!c) return;
+    const left = (inFlight.get(r.id) ?? 0) - 1;
+    if (left > 0) {
+      // Another change of it is still on its way: shown as it will be.
+      inFlight.set(r.id, left);
+      showChange(c, raw.get(r.id) ?? r);
+      return;
+    }
+    inFlight.delete(r.id);
+    changes.delete(r.id);
+    keepChanges();
+    if (c.t === "delete" ? !r.deleted : !r.deleted && r.text !== c.text) refused(c);
+  }
+
+  /**
+   * On a welcome: changes queued for another guest are dropped; the rest are shown on top of the history and sent
+   * again, except for a message no longer there (the chat was cleared), which is dropped as refused.
+   */
+  function resendChanges(guestId: string) {
+    inFlight.clear();
+    if (changesFor !== undefined && changesFor !== guestId) changes = new Map();
+    changesFor = guestId;
+    for (const c of [...changes.values()]) {
+      const r = raw.get(c.id);
+      if (!r || r.from !== "guest") {
+        changes.delete(c.id);
+        refused(c);
+        continue;
+      }
+      showChange(c, r);
+      sendChange(c);
+    }
+    keepChanges();
   }
 
   function hide(ids: string[]) {
@@ -959,7 +1074,7 @@ function create(): GuestConnection {
         const headers: Record<string, string> = { "X-AirVite-Ticket": ticket };
         if (next > 0) headers.Range = `bytes=${next * GUEST_CHUNK}-`;
         const res = await fetch(path, { headers, cache: "no-store", signal: opts.signal });
-        if (res.status === 404 || res.status === 416) throw new GuestReadError(res.status);
+        if (res.status === 404 || res.status === 410 || res.status === 416) throw new GuestReadError(res.status);
         if (!res.ok || (next > 0 && res.status !== 206)) throw new Error(`Read failed (${res.status})`);
         const opener = new BodyOpener(key, what, next);
         let turn = Date.now();
@@ -989,6 +1104,63 @@ function create(): GuestConnection {
         await new Promise((r) => setTimeout(r, 1000 * (tries + 1)));
       }
     }
+  }
+
+  /**
+   * Plaintext bytes [start, end] of one of the phone's files: the host answers with the whole sealed chunks covering
+   * them (fresh salt, each chunk at its own index, the file's last one marked), opened here and cut to what was asked.
+   * What media streaming reads, a window at a time.
+   */
+  async function readRange(id: string, start: number, end: number, signal?: AbortSignal): Promise<Uint8Array> {
+    for (let tries = 0; ; tries++) {
+      try {
+        const key = fileKey;
+        if (!key || !ticket) throw new Error("Not connected");
+        const res = await fetch("/g/file/" + encodeURIComponent(id), { headers: { "X-AirVite-Ticket": ticket, Range: `bytes=${start}-${end}` }, cache: "no-store", signal });
+        if (res.status === 404 || res.status === 410 || res.status === 416) throw new GuestReadError(res.status);
+        const span = res.status === 206 ? contentRange(res.headers.get("content-range")) : null;
+        if (!span || span.from > start) throw new Error(`Read failed (${res.status})`);
+        const opener = new BodyOpener(key, `file:${id}`, span.from / GUEST_CHUNK);
+        const parts: Uint8Array[] = [];
+        let turn = Date.now();
+        if (res.body) {
+          const reader = res.body.getReader();
+          for (;;) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            parts.push(...opener.push(value));
+            if (Date.now() - turn > SLICE_MS) {
+              await new Promise((r) => setTimeout(r, 0));
+              turn = Date.now();
+            }
+          }
+        } else parts.push(...opener.push(new Uint8Array(await res.arrayBuffer())));
+        parts.push(opener.end(span.to === span.size - 1));
+        const plain = parts.length === 1 ? parts[0]! : concatBytes(...parts);
+        if (plain.length !== span.to - span.from + 1) throw new Error("Cut short");
+        return plain.subarray(start - span.from, Math.min(end, span.to) - span.from + 1);
+      } catch (e) {
+        if (signal?.aborted || e instanceof GuestReadError || tries >= READ_TRIES) {
+          if (e instanceof GuestReadError && e.status !== 416) unshared(id);
+          throw e;
+        }
+        await new Promise((r) => setTimeout(r, 1000 * (tries + 1)));
+      }
+    }
+  }
+
+  /** Plain link asks waiting for the host's answer, by file id. */
+  const plainAsks = new Map<string, { resolve(path: string): void; reject(e: Error): void; timer: ReturnType<typeof setTimeout> }>();
+  function plainLink(id: string): Promise<string> {
+    return new Promise((resolve, reject) => {
+      plainAsks.get(id)?.reject(new GuestSendError("Couldn't save it. Try again."));
+      if (!send({ t: "plain", id })) return reject(new GuestSendError("You're offline. Try again when you're back."));
+      const timer = setTimeout(() => {
+        plainAsks.delete(id);
+        reject(new GuestSendError("Couldn't save it. Try again."));
+      }, PLAIN_WAIT_MS);
+      plainAsks.set(id, { resolve, reject, timer });
+    });
   }
 
   // ---------- reports ----------
@@ -1058,6 +1230,15 @@ function create(): GuestConnection {
         if (!send(f)) reports = [...reports, f];
       })
       .catch(() => {});
+  }
+
+  /** Asks the phone to call this guest `name`: shown here at once; the phone's answer (`name`) settles it. */
+  function rename(name: string) {
+    const n = String(name ?? "").trim();
+    if (!n || !me) return;
+    if (!welcomed || !online || !send({ t: "rename", name: n })) throw new GuestSendError("Couldn't change your name. You're offline — try again when connected.");
+    me = { ...me, name: n };
+    emit();
   }
 
   function askIssues() {
@@ -1216,6 +1397,8 @@ function create(): GuestConnection {
     } else if (join) {
       hello.i = join.id;
       base = join.key;
+      // This browser's pass for this host: a host that knows it lets it back into its chat without asking the owner.
+      if (join.pass) box.pass = join.pass;
     } else {
       setDenied("This link is missing its invite. Scan the QR code again.");
       sock.close();
@@ -1271,9 +1454,16 @@ function create(): GuestConnection {
         waiting = undefined;
         backoff = 1000;
         const h = m.host && typeof m.host === "object" ? (m.host as Record<string, unknown>) : null;
-        host = { name: h && h.name ? String(h.name) : "AirVite", ...(h && typeof h.apkSize === "number" && h.apkSize > 0 && { apkSize: h.apkSize }) };
+        host = {
+          name: h && h.name ? String(h.name) : "AirVite",
+          ...(h && typeof h.apkSize === "number" && h.apkSize > 0 && { apkSize: h.apkSize }),
+          ...(h && typeof h.face === "string" && h.face.length <= 128 && { face: h.face }),
+        };
         me = { guestId: m.guestId, name: typeof m.name === "string" && m.name ? m.name : "Guest" };
         onWelcomeHistory(m.history);
+        // Sent before setOnline below says so: queued edits and deletes go out on this connection.
+        online = true;
+        resendChanges(m.guestId);
         restoreHandles();
         (Array.isArray(m.history) ? m.history : []).forEach((x: unknown) => {
           const id = x && typeof x === "object" ? (x as { id?: unknown }).id : null;
@@ -1317,6 +1507,7 @@ function create(): GuestConnection {
         // One of this page's own files, deleted for everyone: no longer read from here.
         if (r.deleted && r.from === "guest" && was?.file) forgetOwnFile(r.id);
         addMsg(r, false);
+        answered(r);
         emit();
         break;
       }
@@ -1367,6 +1558,23 @@ function create(): GuestConnection {
       case "reported":
         send({ t: "issues" });
         break;
+      case "plain": {
+        // The host's answer to a plain link ask: the one-use path, or why not.
+        const ask = typeof m.id === "string" ? plainAsks.get(m.id) : undefined;
+        if (!ask) break;
+        plainAsks.delete(m.id as string);
+        clearTimeout(ask.timer);
+        if (typeof m.token === "string" && /^[A-Za-z0-9_-]+$/.test(m.token)) ask.resolve("/g/plain/" + m.token);
+        else ask.reject(new GuestSendError(typeof m.why === "string" && m.why ? m.why : "Couldn't save it. Try again."));
+        break;
+      }
+      case "name":
+        // The name the phone keeps for this guest now; `why` when it refused the one asked for.
+        if (me && typeof m.name === "string" && m.name) me = { ...me, name: m.name };
+        if (typeof m.why === "string" && m.why) notice = { text: m.why, n: Date.now() };
+        emit();
+        break;
+
       default:
         break; // anything unknown: ignored
     }
@@ -1417,16 +1625,23 @@ function create(): GuestConnection {
       const r = raw.get(id);
       const px = opts.px;
       const path = "/g/file/" + encodeURIComponent(id) + (px ? "?size=" + px : "");
-      return readBody(path, px ? `thumb:${id}:${px}` : `file:${id}`, px ? "image/jpeg" : r?.file?.mime || "application/octet-stream", opts);
+      const read = readBody(path, px ? `thumb:${id}:${px}` : `file:${id}`, px ? "image/jpeg" : r?.file?.mime || "application/octet-stream", opts);
+      // The phone's file it says isn't there any more (stopped, or unreadable there): shown as stopped, not read again.
+      // Only a whole read says so: a small picture can be missing while the file is still shared.
+      if (!px) read.catch((e) => e instanceof GuestReadError && e.status !== 416 && unshared(id));
+      return read;
     },
-    readShot(issueId, n) {
-      return readBody("/g/shot/" + encodeURIComponent(issueId) + "/" + n, `shot:${issueId}:${n}`, "image/jpeg", {});
+    readRange,
+    plainLink,
+    readShot(issueId, n, full) {
+      return readBody("/g/shot/" + encodeURIComponent(issueId) + "/" + n + (full ? "?full=1" : ""), `shot:${issueId}:${n}`, "image/jpeg", {});
     },
     localFile(id) {
       return files.get(id);
     },
     report,
     askIssues,
+    rename,
     moving() {
       return Date.now() - lastPull < MOVING_MS;
     },

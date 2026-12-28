@@ -943,7 +943,20 @@ const Label = ({ children }: { children: ReactNode }) => <p className="pb-2.5 pt
 
 /** A screenshot at full size over everything; a click or Escape closes it. */
 function ShotViewer({ name, onClose }: { name: string; onClose: () => void }) {
-  const url = useMedia(name);
+  const small = useMedia(name);
+  // Where lists get a small one (a browser guest's page), the full-size one is read for here; the small one shows meanwhile.
+  const [full, setFull] = useState<string>();
+  useEffect(() => {
+    const read = window.landrop?.dev?.fullShot;
+    if (!read) return;
+    let live = true;
+    void read(name).then((u) => live && setFull(u), () => {});
+    return () => {
+      live = false;
+      setFull(undefined);
+    };
+  }, [name]);
+  const url = full ?? small;
   useEscape(onClose);
   return createPortal(
     <div role="dialog" aria-modal="true" aria-label="Screenshot" onClick={onClose} className="fixed inset-0 z-[66] flex items-center justify-center bg-black p-6">

@@ -303,14 +303,6 @@ describe("pairing two laptops", () => {
     await old.stop();
   });
 
-  it("lets only this laptop's own window start a pairing", async () => {
-    const { me, john } = await two();
-    me.flags.guests = true;
-    const guest = await connect(me.base, "Guest phone");
-    expect((await guest.api("POST", routes.pairStart, { deviceId: john.id, mode: "compare" })).status).toBe(403);
-    guest.close();
-  });
-
   it("shows the request when John opens his window later", async () => {
     const { me, john } = await two();
     john.window.close();

@@ -375,13 +375,4 @@ describe("paired laptops through the directory", () => {
     const welcome = await (await connect(again.base, "Another tab")).waitFor("session:welcome");
     expect(welcome.directory.find((d) => d.id === john.id)?.name).toBe("John’s MacBook Pro");
   });
-
-  it("shows the directory to this computer's own window only", async () => {
-    const me = await laptop(fakeDiscovery.bus(), "Sayyam's Mac");
-    open.push(me);
-    me.flags.guests = true;
-    const guest = await connect(me.base, "Guest phone");
-    expect((await guest.api("GET", routes.peers)).status).toBe(403);
-    guest.close();
-  });
 });

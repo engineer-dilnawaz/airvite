@@ -114,8 +114,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * Devices, in two tabs: On LANDrop (paired, here now first, then away) to chat with, and Nearby (LANDrops on this Wi-Fi
- * to pair with), with how this phone shows to them and a way in by link when they can't see each other.
+ * Devices, in one list: online first (paired ones to chat with, and LANDrops on this Wi-Fi to pair with, tagged "not on
+ * AirVite"), then offline, with how this phone shows to them and a way in by link when they can't see each other.
  */
 @Composable
 fun DevicesScreen(node: Node, incoming: List<PairView>, go: Go, modifier: Modifier) {
@@ -128,8 +128,14 @@ fun DevicesScreen(node: Node, incoming: List<PairView>, go: Go, modifier: Modifi
     val all = query(node, emptyList()) { node.store.paired() }.filterNot { it.removed }
     val pairedIds = all.map { it.id }.toSet()
     val paired = all.filter { nameMatches(it.name, q) }
-    val nearby = heard.values.filter { it.id !in pairedIds && nameMatches(it.name, q) }.sortedBy { it.name.lowercase() }
-    val here = paired.filter { heard.containsKey(it.id) }.sortedBy { it.name.lowercase() }
+    // Online, paired or not, as one group by name (then id, so equal names never swap). Built once per change of who's
+    // here, the search or the paired list, not on every frame; presence itself already waits out a missed beat
+    // (PEER_GRACE_MS), so rows don't hop between Online and Offline.
+    val nearby = remember(heard, all, q) { heard.values.filter { it.id !in pairedIds && nameMatches(it.name, q) } }
+    // Each a paired device (PairedDevice) or one not on AirVite yet (Seen).
+    val online: List<Any> = remember(heard, all, q) {
+        (paired.filter { heard.containsKey(it.id) } + nearby).sortedWith(compareBy({ listedName(it).lowercase() }, { listedId(it) }))
+    }
     val gone = paired.filter { !heard.containsKey(it.id) }.sortedByDescending { it.lastSeen ?: 0L }
     // Not seen for days: folded away at the foot, so the ones in use stay in view.
     val lately = System.currentTimeMillis() - NOT_SEEN_LATELY_MS
@@ -137,15 +143,12 @@ fun DevicesScreen(node: Node, incoming: List<PairView>, go: Go, modifier: Modifi
     val old = gone - away.toSet()
     var showOld by rememberSaveable { mutableStateOf(false) }
     var removing by remember { mutableStateOf<io.github.engineerdilnawaz.landrop.core.PairedDevice?>(null) }
-    // People using LANDrop in a browser on a paired laptop, by laptop: chatted with through it. Online only while it's here.
-    val guests = query(node, emptyList(), heard.keys) { node.paired.guests() }.filter { nameMatches(it.name, q) }.groupBy { it.laptop.id }
     var joining by remember { mutableStateOf(false) }
     // Guests this phone hosts in a browser (core/Guests.kt), online while their socket is open.
     var inviting by remember { mutableStateOf(false) }
     val liveGuests by node.guests.live.collectAsStateWithLifecycle()
     val hosted = query(node, emptyList()) { node.guests.list() }.filter { nameMatches(it.name, q) }
         .sortedWith(compareByDescending<io.github.engineerdilnawaz.landrop.core.HostedGuest> { it.id in liveGuests }.thenByDescending { it.lastSeen })
-    var tab by rememberSaveable { mutableStateOf("paired") }
 
     fun pair(deviceId: String) {
         node.scope.launch {
@@ -164,13 +167,9 @@ fun DevicesScreen(node: Node, incoming: List<PairView>, go: Go, modifier: Modifi
             IconButton(onClick = { joining = true }) { Icon(Ico.Link, "Join with a link", tint = colors.foreground) }
             IconButton(onClick = go::connect) { Icon(Ico.Scan, "Connect by QR code", tint = colors.foreground) }
         }
-        // The tabs stay put, as on Clipboard; the list scrolls under them.
+        // The search stays put; the list scrolls under it.
         HidingBarList(Modifier.weight(1f), sticky = true, bar = {
             SearchField(search, { search = it }, "Search devices", Modifier.padding(horizontal = 16.dp).padding(bottom = 8.dp))
-            Tabs(
-                listOf(TabItem("paired", "On AirVite", paired.size, Ico.Devices), TabItem("nearby", "Nearby", nearby.size.takeIf { it > 0 }, Ico.Wifi)),
-                tab, Modifier.padding(start = 8.dp, end = 8.dp, bottom = 4.dp),
-            ) { tab = it }
         }) {
             val list = androidx.compose.foundation.lazy.rememberLazyListState()
             ToTopOnRetap(go, Tab.Devices) { list.animateScrollToItem(0) }
@@ -196,28 +195,23 @@ fun DevicesScreen(node: Node, incoming: List<PairView>, go: Go, modifier: Modifi
                 if (l !is Landing.Device) return@LaunchedEffect
                 // A search could hide it: cleared first, and this runs again on the whole list.
                 if (q.isNotEmpty()) { search = ""; return@LaunchedEffect }
-                // The request cards and the Bluetooth card come first.
-                var index = incoming.size + 1
-                val sections = listOf(here, away, old)
-                if (sections.any { s -> s.any { it.id == l.id } }) {
-                    tab = "paired"
-                    if (old.any { it.id == l.id }) showOld = true
+                // The request cards, the Bluetooth card and this phone come first.
+                var index = incoming.size + 2
+                val sections = listOf(online.map(::listedId), away.map { it.id }, old.map { it.id })
+                if (sections.any { l.id in it }) {
+                    if (l.id in old.map { it.id }) showOld = true
                     for (group in sections) {
                         if (group.isEmpty()) continue
                         index++ // its label
-                        val at = group.indexOfFirst { it.id == l.id }
+                        val at = group.indexOf(l.id)
                         if (at >= 0) { index += at; break }
                         index += group.size
                     }
-                } else if (nearby.any { it.id == l.id }) {
-                    tab = "nearby"
-                    // This phone, then the Wi-Fi's label.
-                    index += 2 + nearby.indexOfFirst { it.id == l.id }
                 } else return@LaunchedEffect // not listed yet: tried again as devices load, until it's dropped below
                 go.landing = null
                 // Not tied to this effect, which starts over whenever a device comes or goes.
                 scope.launch {
-                    // The tab's rows are laid out before scrolling to one of them.
+                    // The rows are laid out before scrolling to one of them.
                     kotlinx.coroutines.withTimeoutOrNull(1_000) { androidx.compose.runtime.snapshotFlow { list.layoutInfo.totalItemsCount }.first { it > index } }
                     list.animateScrollToItem(index)
                     lit = null
@@ -256,81 +250,60 @@ fun DevicesScreen(node: Node, incoming: List<PairView>, go: Go, modifier: Modifi
                     }
                 },
             ) {
-            LazyColumn(Modifier.fillMaxSize().swipeTabs(listOf("paired", "nearby"), tab) { tab = it }, state = list, contentPadding = PaddingValues(bottom = BarSpace)) {
+            LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(bottom = BarSpace)) {
                 items(incoming, key = { it.requestId }) { IncomingCard(node, it) }
                 item(key = "bluetooth") { BluetoothCard(node) }
-                if (tab == "paired") {
-                    if (q.isNotEmpty() && paired.isEmpty() && guests.isEmpty()) item {
-                        EmptyState(EmptyKind.Search, "No devices found", "Nothing matches “$q”. Try a different name.")
-                    } else if (paired.isEmpty()) item {
-                        EmptyState(EmptyKind.Devices, "No paired devices yet", "Connect with a laptop or phone nearby. It stays here, ready to chat, even when it’s away.", "Find nearby") { tab = "nearby" }
+                item(key = "me") { ThisPhone(node) { go.editProfile() } }
+                if (q.isNotEmpty() && paired.isEmpty() && nearby.isEmpty() && hosted.isEmpty()) item(key = "none") {
+                    EmptyState(EmptyKind.Search, "No devices found", "Nothing matches “$q”. Try a different name.")
+                } else if (paired.isEmpty() && nearby.isEmpty() && q.isEmpty()) item(key = "looking") { Looking() }
+                for ((title, group) in listOf<Pair<String, List<Any>>>("Online" to online, "Offline" to away, "Not seen lately" to old)) {
+                    if (group.isEmpty()) continue
+                    val folded = group === old
+                    item(key = title) {
+                        if (folded && q.isEmpty()) FoldLabel(title, group.size, showOld) { showOld = !showOld } else GroupLabel(title, group.size)
                     }
-                    for ((title, group) in listOf("Online" to here, "Offline" to away, "Not seen lately" to old)) {
-                        if (group.isEmpty()) continue
-                        val folded = group === old
-                        item(key = title) {
-                            if (folded && q.isEmpty()) FoldLabel(title, group.size, showOld) { showOld = !showOld } else GroupLabel(title, group.size)
-                        }
-                        // A search opens the fold, so what it found is in view.
-                        if (folded && !showOld && q.isEmpty()) continue
-                        itemsIndexed(group, key = { _, d -> "p" + d.id }) { i, d ->
-                            val online = heard.containsKey(d.id)
-                            DeviceRow(
-                                d.name, d.face ?: d.id, d.id, online,
-                                if (d.unpaired) "Unpaired" else if (online) "Online" else offlineStatus(offline[d.id], d.lastSeen).replaceFirstChar { it.uppercase() },
-                                divider = i < group.lastIndex, away = !d.unpaired, lit = lit == d.id,
-                                onClick = { go.chat(pairChatId(d.id)) },
-                                onHold = { removing = d },
-                            ) {
-                                if (d.unpaired && online) ChipAction("Connect again") { pair(d.id) }
-                                else RoundIcon(Ico.Chats, "Message ${d.name}") { go.chat(pairChatId(d.id)) }
-                            }
-                        }
-                    }
-                    for (group in guests.values) {
-                        val laptop = group.first().laptop
-                        val people = group.sortedWith(compareByDescending<io.github.engineerdilnawaz.landrop.core.Paired.RelayGuest> { it.online }.thenByDescending { it.lastSeen })
-                        item(key = "via" + laptop.id) { GroupLabel("Via ${laptop.name}", people.size) }
-                        itemsIndexed(people, key = { _, g -> "g" + g.id }) { i, g ->
-                            val chatId = node.paired.guestChat(g.id)
-                            DeviceRow(
-                                g.name, g.id, g.id, g.online,
-                                if (g.online) "Online · in a browser" else "In a browser · last seen ${lastHere(g.lastSeen)}",
-                                divider = i < people.lastIndex, away = true,
-                                onClick = { go.chat(chatId) },
-                            ) { RoundIcon(Ico.Chats, "Message ${g.name}") { go.chat(chatId) } }
-                        }
-                    }
-                    if (hosted.isNotEmpty()) {
-                        item(key = "guests") { GroupLabel("Guests", hosted.size) }
-                        itemsIndexed(hosted, key = { _, g -> "h" + g.id }) { i, g ->
-                            val chatId = io.github.engineerdilnawaz.landrop.core.guestChatId(g.id)
-                            val online = g.id in liveGuests
-                            DeviceRow(
-                                g.name, g.id, g.id, online,
-                                if (online) "Online · in a browser" else "In a browser · last seen ${lastHere(g.lastSeen)}",
-                                divider = i < hosted.lastIndex, away = true,
-                                onClick = { go.chat(chatId) },
-                            ) { RoundIcon(Ico.Chats, "Message ${g.name}") { go.chat(chatId) } }
-                        }
-                    }
-                } else {
-                    item(key = "me") { ThisPhone(node) { go.editProfile() } }
-                    if (nearby.isEmpty() && q.isNotEmpty()) item(key = "none") { EmptyState(EmptyKind.Search, "No devices found", "Nothing nearby matches “$q”.") }
-                    else if (nearby.isEmpty()) item(key = "looking") { Looking() }
-                    else {
-                        item(key = "wifi") { GroupLabel("On this Wi-Fi", nearby.size) }
-                        itemsIndexed(nearby, key = { _, n -> "n" + n.id }) { i, seen ->
-                            DeviceRow(seen.name, seen.face ?: seen.id, seen.id, true, "Available", divider = i < nearby.lastIndex, lit = lit == seen.id) {
-                                Box(Modifier.height(36.dp).clip(Pill).background(colors.accentFill).clickable { pair(seen.id) }.padding(horizontal = 18.dp), contentAlignment = Alignment.Center) {
+                    // A search opens the fold, so what it found is in view.
+                    if (folded && !showOld && q.isEmpty()) continue
+                    itemsIndexed(group, key = { _, d -> if (d is Seen) "n" + d.id else "p" + listedId(d) }) { i, d ->
+                        if (d is Seen) {
+                            // On this Wi-Fi but not paired: Connect pairs with it.
+                            DeviceRow(d.name, d.face ?: d.id, d.id, true, "Available", divider = i < group.lastIndex, lit = lit == d.id, tag = "not on AirVite") {
+                                Box(Modifier.height(36.dp).clip(Pill).background(colors.accentFill).clickable { pair(d.id) }.padding(horizontal = 18.dp), contentAlignment = Alignment.Center) {
                                     Text("Connect", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                                 }
                             }
+                            return@itemsIndexed
                         }
-                        item(key = "more") { LookingForMore() }
+                        if (d !is io.github.engineerdilnawaz.landrop.core.PairedDevice) return@itemsIndexed
+                        val online = heard.containsKey(d.id)
+                        DeviceRow(
+                            d.name, d.face ?: d.id, d.id, online,
+                            if (d.unpaired) "Unpaired" else if (online) "Online" else offlineStatus(offline[d.id], d.lastSeen).replaceFirstChar { it.uppercase() },
+                            divider = i < group.lastIndex, away = !d.unpaired, lit = lit == d.id,
+                            onClick = { go.chat(pairChatId(d.id)) },
+                            onHold = { removing = d },
+                        ) {
+                            if (d.unpaired && online) ChipAction("Connect again") { pair(d.id) }
+                            else RoundIcon(Ico.Chats, "Message ${d.name}") { go.chat(pairChatId(d.id)) }
+                        }
                     }
-                    item(key = "link") { JoinRow { joining = true } }
                 }
+                if (hosted.isNotEmpty()) {
+                    item(key = "guests") { GroupLabel("Guests", hosted.size) }
+                    itemsIndexed(hosted, key = { _, g -> "h" + g.id }) { i, g ->
+                        val chatId = io.github.engineerdilnawaz.landrop.core.guestChatId(g.id)
+                        val online = g.id in liveGuests
+                        DeviceRow(
+                            g.name, g.id, g.id, online,
+                            if (online) "Online · in a browser" else "In a browser · last seen ${lastHere(g.lastSeen)}",
+                            divider = i < hosted.lastIndex, away = true,
+                            onClick = { go.chat(chatId) },
+                        ) { RoundIcon(Ico.Chats, "Message ${g.name}") { go.chat(chatId) } }
+                    }
+                }
+                if (paired.isNotEmpty() || nearby.isNotEmpty()) item(key = "more") { LookingForMore() }
+                item(key = "link") { JoinRow { joining = true } }
             }
             }
         }
@@ -347,6 +320,10 @@ fun DevicesScreen(node: Node, incoming: List<PairView>, go: Go, modifier: Modifi
         }
     }
 }
+
+/** A row of the online group: a paired device, or one on this Wi-Fi not on AirVite yet. */
+private fun listedId(d: Any) = if (d is Seen) d.id else (d as io.github.engineerdilnawaz.landrop.core.PairedDevice).id
+private fun listedName(d: Any) = if (d is Seen) d.name else (d as io.github.engineerdilnawaz.landrop.core.PairedDevice).name
 
 /** Paired devices not heard from for this long go under Not seen lately, folded. */
 private const val NOT_SEEN_LATELY_MS = 2 * 24 * 60 * 60_000L
@@ -381,7 +358,7 @@ private fun RoundIcon(icon: ImageVector, label: String, onClick: () -> Unit) {
 
 /** One device: its face with a green dot when it's here, its name, where it is, and one action on the right. */
 @Composable
-private fun DeviceRow(name: String, seed: String, deviceId: String, online: Boolean, status: String, divider: Boolean, away: Boolean = false, lit: Boolean = false, onClick: (() -> Unit)? = null, onHold: (() -> Unit)? = null, action: @Composable () -> Unit) {
+private fun DeviceRow(name: String, seed: String, deviceId: String, online: Boolean, status: String, divider: Boolean, away: Boolean = false, lit: Boolean = false, tag: String? = null, onClick: (() -> Unit)? = null, onHold: (() -> Unit)? = null, action: @Composable () -> Unit) {
     val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
     // Flashed and faded when a notification brings you to it, as a message jumped to in a chat is.
     val flash = remember { androidx.compose.animation.core.Animatable(0f) }
@@ -401,7 +378,14 @@ private fun DeviceRow(name: String, seed: String, deviceId: String, online: Bool
             Column(Modifier.weight(1f)) {
                 Text(name, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = colors.foreground, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Spacer(Modifier.height(2.dp))
-                Text(status, fontSize = 13.5.sp, color = if (online) colors.accent else colors.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(status, Modifier.weight(1f, fill = false), fontSize = 13.5.sp, color = if (online) colors.accent else colors.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    // A small flat tag after the status, muted on the field tone: 5.2:1 light, 4.9:1 dark.
+                    if (tag != null) {
+                        Spacer(Modifier.width(6.dp))
+                        Text(tag, Modifier.clip(Pill).background(colors.field).padding(horizontal = 7.dp, vertical = 1.dp), fontSize = 12.sp, color = colors.muted, maxLines = 1)
+                    }
+                }
             }
             Spacer(Modifier.width(12.dp))
             action()
@@ -413,15 +397,16 @@ private fun DeviceRow(name: String, seed: String, deviceId: String, online: Bool
 
 /**
  * A browser joining as a guest with only a fresh invite (its saved login lost), while this phone has past guests: is it
- * one of them? Shown over whatever screen is open. Only the owner's tap gives it a past guest's chat; "No, someone new",
- * closing this, or no answer in time (Guests.ASK_MS) lets it in as someone new.
+ * one of them? Shown over whatever screen is open. Only the owner's tap gives it a past guest's chat; "No, someone new"
+ * lets it in as someone new. Closing this decides nothing: the guest waits, and the question stays in Chats and the
+ * notification until it's answered.
  */
 @Composable
 fun GuestAskSheet(node: Node) {
     val asks by node.guests.asks.collectAsStateWithLifecycle()
-    val ask = asks.firstOrNull() ?: return
+    val ask = asks.firstOrNull { it.open } ?: return
     androidx.compose.runtime.key(ask.id) {
-        Sheet({ node.guests.answer(ask.id, null) }, "A guest is joining", "Is this someone you've chatted with before?") {
+        Sheet({ node.guests.close(ask.id) }, "A guest is joining", "Is this someone you've chatted with before?") {
             androidx.compose.foundation.lazy.LazyColumn(Modifier.fillMaxWidth().heightIn(max = 380.dp)) {
                 itemsIndexed(ask.past, key = { _, g -> g.id }) { i, g ->
                     DeviceRow(
@@ -800,16 +785,35 @@ private fun BluetoothCard(node: Node) {
 private fun InviteSheet(node: Node, close: () -> Unit) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val toaster = LocalToaster.current
-    val link = remember { node.guests.invite() }
+    val invite = remember { node.guests.invite() }
+    // Giving out a hotspot while on a Wi-Fi: the same invite at the hotspot's address too, for a guest on the hotspot.
+    val wifi = remember { node.address() }
+    val hotspot = remember { node.hotspotUrl() }
+    var onHotspot by remember { mutableStateOf(false) }
+    val direct = if (onHotspot && hotspot != null && wifi != null) invite?.replaceFirst(wifi, hotspot) else invite
+    // The usual code goes through our site for a second, so a returning guest gets their chat back without asking;
+    // the offline one goes straight to this phone, for a guest without internet.
+    var offline by remember { mutableStateOf(false) }
+    val link = direct?.let { if (offline) it else node.guests.siteLink(it) }
     Sheet(onDismiss = close, title = "Invite a guest", subtitle = "Scan with any phone or computer on this Wi-Fi. They chat with this phone in their browser, sealed end to end. The code works for 10 minutes.") {
         Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             if (link == null) {
                 Text("Join a Wi-Fi first: guests reach this phone over it.", fontSize = 15.sp, color = colors.muted)
             } else {
+                if (hotspot != null && wifi != null && invite?.startsWith(wifi) == true) {
+                    HotspotSwitch(onHotspot) { onHotspot = it }
+                    Spacer(Modifier.height(12.dp))
+                }
                 // Always dark on white, the way every camera reads a code best, in either theme.
                 Box(Modifier.size(240.dp).clip(Squircle(28.dp)).background(Color.White).padding(12.dp)) { QrCode(link, Modifier.fillMaxSize()) }
                 Spacer(Modifier.height(14.dp))
                 Text(link, fontSize = 13.sp, color = colors.muted, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    if (offline) "Show the usual code" else "Guest has no internet? Show the offline code",
+                    Modifier.clip(Pill).clickable { offline = !offline }.padding(horizontal = 12.dp, vertical = 6.dp),
+                    fontSize = 13.sp, fontWeight = FontWeight.Medium, color = colors.foreground,
+                )
                 Spacer(Modifier.height(14.dp))
                 // The invite as a picture, drawn as the join code's picture is: for the Gallery or the share sheet.
                 val name = query(node, "") { node.selfName() }

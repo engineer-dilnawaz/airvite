@@ -150,7 +150,7 @@ fun App(app: LanDropApp, route: MutableState<String?>, shared: MutableState<Shar
     go.alerts = incoming.size + asks.size
     val unread = query(node, 0) {
         val groups = node.store.groups().filter { it.has(node.store.identity.id) }.map { it.id }
-        (node.store.paired().map { pairChatId(it.id) } + node.store.relayChats() + groups).sumOf { node.store.unread(it) }
+        (node.store.paired().map { pairChatId(it.id) } + groups).sumOf { node.store.unread(it) }
     }
 
     // What this phone copies is noted for the Clipboard tab: on coming to the front, and while open.
@@ -195,6 +195,8 @@ fun App(app: LanDropApp, route: MutableState<String?>, shared: MutableState<Shar
         route.value = null
         when {
             to == "devices" -> tab = Tab.Devices
+            // A guest waiting to be let in: their question, open again over Chats.
+            to == "guest-ask" -> { node.guests.reopen(null); go.home(Tab.Chats) }
             to == "notifications" -> go.notifications()
             to == "update" -> updateAsked++
             // "chat/<chatId>/<messageId>": the chat, at that message.

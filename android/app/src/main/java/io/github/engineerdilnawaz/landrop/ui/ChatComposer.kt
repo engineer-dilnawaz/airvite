@@ -143,8 +143,6 @@ internal class ChatComposerState(
     val chatId: String,
     val name: String,
     val lounge: Boolean,
-    val relayed: Boolean,
-    val guest: io.github.engineerdilnawaz.landrop.core.Paired.RelayGuest?,
     val context: android.content.Context,
     val scope: kotlinx.coroutines.CoroutineScope,
     val toaster: Toaster,
@@ -258,8 +256,6 @@ internal fun ChatComposerState.ChatComposer() {
         focusRequester = composerFocus,
         onSend = send@{
             val words = draft.trim()
-            // Their laptop was unpaired, or no longer names them: there's no way to reach them now.
-            if (relayed && guest == null && !io.github.engineerdilnawaz.landrop.core.isGuestChat(chatId)) { toaster.show("Can't reach $name now: the laptop they use isn't paired with this phone any more", alert = true); return@send }
             editing?.let { was ->
                 if (words.isEmpty()) return@send
                 if (words.length > MAX_TEXT_LENGTH) { toaster.show("That's too long for a message", alert = true); return@send }

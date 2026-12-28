@@ -1,5 +1,5 @@
-import { randomBytes } from "node:crypto";
 import { isGroupId, MAX_GROUP_MEMBERS, MAX_GROUP_NAME_LENGTH, type WireGroup } from "@landrop/protocol";
+import { deviceIdOf, groupCreatorProven, groupIdOf, groupRemovalValid, nonce } from "./pair-crypto.js";
 
 /**
  * A group made on paired phones that this laptop is in, as this laptop keeps it. There's no host in the middle:
@@ -26,10 +26,27 @@ export interface PhoneGroup {
   deleted?: boolean;
   /** Out because the creator removed this laptop: the creator's device id, for "<name> removed you". Never sent. */
   removedBy?: string;
+  /**
+   * The creator's public key and the salt the group's id was made from, once they're shown to fit the id (groupIdOf):
+   * only then is `createdBy` known for sure, and only removals signed with this key are taken. Missing for a group
+   * made before ids were made this way: nobody can be removed from one of those.
+   */
+  creatorKey?: string;
+  creatorSalt?: string;
+  /** When each member last joined as far as this laptop heard: a removal signed before then is an old one replayed. Never sent. */
+  addedAt?: Record<string, number>;
+  /** Who the creator removed and when, oldest first, for "<creator> removed <name>" in the chat. Never sent. */
+  removals?: { by: string; member: string; at: number }[];
 }
 
-/** A new group's id, in the phones' form (Groups.newId). */
-export const newGroupId = () => `grp:${randomBytes(16).toString("hex")}`;
+/** A new group's id, in the phones' form (Groups.newId): made from its creator's key (groupIdOf), with the salt that proves it. */
+export function newSignedGroupId(creatorKey: string): { id: string; creatorKey: string; creatorSalt: string } {
+  const creatorSalt = nonce();
+  return { id: groupIdOf(creatorKey, creatorSalt), creatorKey, creatorSalt };
+}
+
+/** The most removals a group remembers for its chat. */
+const MAX_REMOVALS = 200;
 
 const DEVICE_ID = /^[0-9a-f]{32}$/;
 const ICON = /^[a-z-]{1,32}$/;
@@ -66,11 +83,21 @@ export function mergeGroup(local: PhoneGroup | undefined, incoming: WireGroup, a
       .map(([id, n]) => [id, n.trim().slice(0, MAX_MEMBER_NAME)]),
   );
   const icon = newer ? (incoming.icon && ICON.test(incoming.icon) ? incoming.icon : undefined) : local!.icon;
+  // Who made it: proven once its key and salt fit the id, and from then on never changed; till then only as claimed.
+  const proven = local?.creatorKey
+    ? { creatorKey: local.creatorKey, creatorSalt: local.creatorSalt! }
+    : groupCreatorProven(incoming.id, incoming.creatorKey, incoming.creatorSalt)
+      ? { creatorKey: incoming.creatorKey, creatorSalt: incoming.creatorSalt! }
+      : undefined;
+  const addedAt = { ...local?.addedAt, ...Object.fromEntries(joined.map((m) => [m, incoming.updatedAt])) };
   return {
+    ...(local?.removals && { removals: local.removals }),
     id: incoming.id,
     name: newer ? name : local!.name,
     ...(icon && { icon }),
-    createdBy: local?.createdBy ?? incoming.createdBy,
+    createdBy: proven ? deviceIdOf(proven.creatorKey) : (local?.createdBy ?? incoming.createdBy),
+    ...proven,
+    addedAt,
     createdAt: local?.createdAt ?? incoming.createdAt,
     updatedAt: Math.max(local?.updatedAt ?? 0, incoming.updatedAt),
     members,
@@ -96,6 +123,32 @@ export function removeMember(group: PhoneGroup, by: string, member: string, at: 
   return leaveGroup(group, member, at);
 }
 
+/**
+ * A removal signed by the creator (`event`, from whichever member passed it on): that member is out, as if they'd
+ * left. Undefined to ignore it: when the creator isn't proven (by what this laptop holds, or the key and salt the
+ * removal carries), the signature doesn't check, it was signed before the member last joined (an old one replayed),
+ * the creator had left by then, or the member isn't in it (already out: heard twice, so it isn't passed on again).
+ */
+export function removeSigned(
+  group: PhoneGroup,
+  event: { member: string; at: number; sig?: string; creatorKey?: string; creatorSalt?: string },
+  now: number,
+): PhoneGroup | undefined {
+  const proven = group.creatorKey
+    ? { creatorKey: group.creatorKey, creatorSalt: group.creatorSalt! }
+    : groupCreatorProven(group.id, event.creatorKey, event.creatorSalt)
+      ? { creatorKey: event.creatorKey, creatorSalt: event.creatorSalt! }
+      : undefined;
+  if (!proven || !groupRemovalValid(proven.creatorKey, group.id, event.member, event.at, event.sig)) return undefined;
+  if (event.at <= (group.addedAt?.[event.member] ?? -1)) return undefined;
+  const by = deviceIdOf(proven.creatorKey);
+  const creatorWasIn = group.members.includes(by) || (group.left[by] ?? -1) > event.at;
+  if (!creatorWasIn || event.member === by || !group.members.includes(event.member)) return undefined;
+  const at = Math.min(event.at, now);
+  const out = leaveGroup(group, event.member, at)!;
+  return { ...out, createdBy: by, ...proven, removals: [...(group.removals ?? []), { by, member: event.member, at }].slice(-MAX_REMOVALS) };
+}
+
 /** As members tell each other of it: names only of those in it now. */
 export function toWire(group: PhoneGroup): WireGroup {
   const names = Object.fromEntries(Object.entries(group.names).filter(([id]) => group.members.includes(id)));
@@ -108,5 +161,6 @@ export function toWire(group: PhoneGroup): WireGroup {
     createdAt: group.createdAt,
     updatedAt: group.updatedAt,
     ...(Object.keys(names).length && { names }),
+    ...(group.creatorKey && group.creatorSalt && { creatorKey: group.creatorKey, creatorSalt: group.creatorSalt }),
   };
 }

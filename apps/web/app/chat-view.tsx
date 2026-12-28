@@ -22,7 +22,6 @@ import {
   Avatar,
   Marquee,
   BackIcon,
-  DevicesIcon,
   HistoryIcon,
   PeopleIcon,
   BottomSheet,
@@ -141,12 +140,12 @@ export interface OpenChat {
   paired?: PairedChat;
   /** A group of paired devices this computer left: read only, until it's deleted. */
   left?: { onDelete: () => void; /** Who removed this computer, when it didn't leave by itself. */ by?: string };
-  /** A phone with the LANDrop app, which this computer (named here) passes the chat on to and can read. */
-  relayedBy?: string;
+  /** A group of paired devices: who its creator removed, oldest first, shown among the messages as pairings are. */
+  events?: readonly PairEvent[];
   /** Says who can read it in place of what its kind says, on the card atop the chat (the browser guest page's). */
   scope?: { icon: ReactNode; title: string; body: string };
-  /** A browser guest this computer hosts: Remove, until they're removed. */
-  guest?: { onRemove?: () => void };
+  /** A browser guest this computer hosts: Remove, until they're removed; then "<name> was removed" in place of the box. */
+  guest?: { onRemove?: () => void; removed?: boolean };
 }
 
 export interface PairedChat {
@@ -704,7 +703,7 @@ export function ChatView({
   });
   // Each pairing and unpairing sits just before the first message after it; any after the last message come at the end.
   const pairMarks = useMemo(() => {
-    const events = chat.paired?.events ?? [];
+    const events = chat.paired?.events ?? chat.events ?? [];
     const before = new Map<string, PairMark[]>();
     // Kinds this version doesn't know aren't shown or counted.
     const marks = (es: readonly PairEvent[]): PairMark[] =>
@@ -720,7 +719,7 @@ export function ChatView({
       if (due.length) before.set(m.id, due);
     }
     return { before, after: marks(events.slice(next)) };
-  }, [chat.paired?.events, chat.title, messages]);
+  }, [chat.paired?.events, chat.events, chat.title, messages]);
 
   // Each match shown is brought into view and flashes, as any message gone to.
   useEffect(() => {
@@ -1190,7 +1189,7 @@ export function ChatView({
             <div className="page-in mx-1.5 mb-3 mt-2 flex flex-col bg-panel/94 p-3.5 sq-22">
               <div className="flex items-center">
               <span className="flex size-10 shrink-0 items-center justify-center rounded-full bg-chip-on text-chip-on-ink">
-                {chat.scope ? chat.scope.icon : chat.kind === "everyone" ? <PeopleIcon size={20} /> : chat.relayedBy ? <DevicesIcon size={20} /> : <LockIcon size={20} />}
+                {chat.scope ? chat.scope.icon : chat.kind === "everyone" ? <PeopleIcon size={20} /> : <LockIcon size={20} />}
               </span>
               <div className="ml-3 min-w-0 flex-1 text-left">
                 <p className="m3 text-[15px] font-semibold text-foreground">
@@ -1200,9 +1199,7 @@ export function ChatView({
                       ? "Just the devices in this group"
                       : chat.kind === "mine"
                         ? "Just you"
-                        : chat.relayedBy
-                          ? `Relayed by ${chat.relayedBy}`
-                          : "Just the two of you"}
+                        : "Just the two of you"}
                 </p>
                 <p className="text-[13px] leading-[18px] tracking-[0.5px] text-muted">
                   {chat.scope ? chat.scope.body : chat.kind === "everyone"
@@ -1215,8 +1212,6 @@ export function ChatView({
                         ? "Notes, links and files for yourself. They stay on this computer: nothing here is sent anywhere."
                       : chat.paired
                         ? `Messages and files here are sealed so only your laptop and ${chat.title} can read them. Nothing goes to the internet.`
-                      : chat.relayedBy
-                        ? `Not end-to-end encrypted: ${chat.title} uses the AirVite app, and ${chat.relayedBy} passes your messages and files on, so it can read them. Nothing goes to the internet.`
                         : `Messages here are only between you and ${chat.title}, and stay on this Wi-Fi.`}
                 </p>
               </div>
@@ -1298,6 +1293,8 @@ export function ChatView({
             <ClosedFooter title={chat.left.by ? `${chat.left.by} removed you` : "You left this group"} action={{ label: "Delete chat", danger: true, onClick: chat.left.onDelete }}>
               You can’t send or get messages here. What was said stays until you delete it.
             </ClosedFooter>
+          ) : chat.guest?.removed ? (
+            <ClosedFooter title={`${chat.title} was removed`} />
           ) : chat.paired?.unpaired ? (
             // Pairing needs the other laptop here to answer: on another Wi-Fi, or away, there's no one to ask.
             <ClosedFooter title="No longer paired" unpaired action={{ label: "Connect again", disabled: !chat.paired.here, onClick: chat.paired.onPairAgain }}>
@@ -1876,7 +1873,7 @@ function ClosedFooter({
   title: string;
   unpaired?: boolean;
   action?: { label: string; danger?: boolean; disabled?: boolean; onClick: () => void };
-  children: ReactNode;
+  children?: ReactNode;
 }) {
   return (
     <div role="status" className="pointer-events-auto flex flex-col items-center bg-panel px-6 pt-[18px] pb-[max(14px,env(safe-area-inset-bottom))] text-center">
@@ -1888,7 +1885,7 @@ function ClosedFooter({
         )}
         {title}
       </p>
-      <p className="mt-1 line-clamp-3 flex items-center justify-center gap-2 text-[13px] leading-[18px] tracking-[0.5px] text-muted">{children}</p>
+      {children && <p className="mt-1 line-clamp-3 flex items-center justify-center gap-2 text-[13px] leading-[18px] tracking-[0.5px] text-muted">{children}</p>}
       {action &&
         (action.danger ? (
           <button onClick={action.onClick} className="m3 mt-3 h-14 w-full bg-danger text-[16px] font-semibold text-panel transition-[filter] sq-18 hover:brightness-95">
@@ -2175,6 +2172,7 @@ function pairEventText(e: PairEvent, name: string): string | undefined {
     case "history-asked-by": return `${name} asked for your chat history`;
     case "history-sent": return `You sent your chat history to ${name} · ${messages(e.count)}`;
     case "history-refused": return `You declined ${name}'s history request`;
+    case "group-removed": return e.by && e.member ? `${e.by} removed ${e.member}` : undefined;
     default: return undefined;
   }
 }
@@ -2228,6 +2226,8 @@ function MarkIcon({ kind }: { kind: PairMark["kind"] }) {
     <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden className="shrink-0">
       {kind.startsWith("history") ? (
         <path d="M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5M12 7v5l3 2" />
+      ) : kind === "group-removed" ? (
+        <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8M22 11h-6" />
       ) : kind === "paired" ? (
         <path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7" />
       ) : (

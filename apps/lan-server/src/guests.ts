@@ -1,11 +1,11 @@
-import { createCipheriv, randomBytes, timingSafeEqual } from "node:crypto";
+import { createCipheriv, createDecipheriv, createECDH, createHash, hkdfSync, randomBytes, timingSafeEqual } from "node:crypto";
 import { open, readFile } from "node:fs/promises";
 import { Readable } from "node:stream";
 import { promisify } from "node:util";
 import { gzip } from "node:zlib";
 import type { FastifyBaseLogger, FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { RawData, WebSocket } from "ws";
-import { DELETE_FOR_EVERYONE_MS, GUEST_ASK_MS, GUEST_INVITE_MS, isMedia, MAX_TEXT_LENGTH, StreamThumbSchema, guestChatId, isGuestChat, type Attachment, type GuestAsk, type KnownDevice, type Message, type ReplyPreview, type ServerEvent } from "@landrop/protocol";
+import { DELETE_FOR_EVERYONE_MS, GUEST_INVITE_MS, GUEST_SITE, GUEST_PLAIN_MIN_BYTES, GUEST_PLAIN_MS, isMedia, MAX_DEVICE_NAME_LENGTH, MAX_TEXT_LENGTH, StreamThumbSchema, guestChatId, isGuestChat, type Attachment, type GuestAsk, type KnownDevice, type Message, type ReplyPreview, type ServerEvent } from "@landrop/protocol";
 import { agree, b64u, bodyKey, chunkCount, chunkSpan, ephemeral, FrameCipher, GUEST_CHUNK, GUEST_SALT, GUEST_VERSION, nonceOf, sealedLength, sessionKeys, unb64u } from "@landrop/protocol/guest-crypto";
 import { HttpError } from "./chat.js";
 import type { ContactsStore } from "./contacts.js";
@@ -38,6 +38,8 @@ export interface HostedGuest {
   lastSeen: number;
   removed?: boolean;
   key: string;
+  /** SHA-256 of the guest pass their browser joined with (passHash), never the pass; forgotten when removed. */
+  pass?: string;
 }
 
 /** An issue a guest filed from their page: its id here, title and when, as the Issues list shows it. */
@@ -76,6 +78,8 @@ export interface GuestsContext {
   contacts: ContactsStore;
   chats: GuestChats;
   selfName(): string;
+  /** What picks this laptop's default face (its window's own device id), so the guest page draws the face it has. */
+  selfFace?(): string | undefined;
   /** This laptop's address on the Wi-Fi, like http://192.168.0.42:4545; undefined with none. */
   address(): string | undefined;
   /** The built guest page (guest.html); none, and /g answers 404. */
@@ -89,8 +93,6 @@ export interface GuestsContext {
    * browser to ask about. False when no window was open to hear it.
    */
   tellWindow(event: ServerEvent): boolean | void;
-  /** How long a joining browser waits for the window's answer before it's someone new; GUEST_ASK_MS unless a test says. */
-  askMs?: number;
   issues?: GuestIssues;
   log: FastifyBaseLogger;
 }
@@ -124,6 +126,8 @@ export const REPORTS_PER_DAY = 20;
 export const MAX_ASKS = 3;
 /** A guest's issue screenshot's long side, as their Issues list shows it. */
 const SHOT_PX = 320;
+/** The same screenshot opened full screen (`?full=1`): as taken, unless bigger than this on its long side. */
+const FULL_SHOT_PX = 4096;
 const ID = /^[A-Za-z0-9_-]{8,64}$/;
 /** The picture sizes the page asks for: a grid tile's and a bubble's (GRID_THUMB_PX, BUBBLE_THUMB_STEPS). */
 const THUMB_SIZES = new Set([480, 720, 1080, 1440]);
@@ -151,29 +155,84 @@ export function pastGuests(all: HostedGuest[], here: (id: string) => boolean): H
 }
 
 /**
- * The guests kept once a joining browser is let in, and who it is: the past guest `pick` (still kept, not removed) with
- * a new token and key, so their old ones stop opening; otherwise someone new. As the phone's Guests.settled.
+ * The guests kept once a joining browser is let in, and who it is: the past guest `pick` (still kept, not removed), or
+ * else the one already known by `pass` (a pass hash), with a new token and key, so their old ones stop opening;
+ * otherwise someone new. A pass given is kept on whoever it is. As the phone's Guests.settled.
  */
-export function settled(all: HostedGuest[], pick: string | undefined, ua: string, name: string, now: number): { kept: HostedGuest[]; guest: HostedGuest } {
+export function settled(all: HostedGuest[], pick: string | undefined, ua: string, name: string, now: number, pass?: string): { kept: HostedGuest[]; guest: HostedGuest } {
   const token = b64u(randomBytes(32));
   const key = b64u(randomBytes(32));
-  const old = pick ? all.find((g) => g.id === pick && !g.removed) : undefined;
+  const old = (pick ? all.find((g) => g.id === pick && !g.removed) : undefined) ?? (pass ? all.find((g) => g.pass === pass && !g.removed) : undefined);
   if (old) {
-    const back: HostedGuest = { ...old, token, key, ua: ua || old.ua, lastSeen: now };
+    const back: HostedGuest = { ...old, token, key, ua: ua || old.ua, lastSeen: now, ...(pass && { pass }) };
     return { kept: all.map((g) => (g.id === old.id ? back : g)), guest: back };
   }
-  const guest: HostedGuest = { id: randomBytes(16).toString("hex"), token, name, ua, lastSeen: now, key };
+  const guest: HostedGuest = { id: randomBytes(16).toString("hex"), token, name, ua, lastSeen: now, key, ...(pass && { pass }) };
   return { kept: [...all, guest], guest };
 }
 
+/** A guest pass as kept: its SHA-256, base64url; undefined for anything but a whole pass. */
+export function passHash(pass: unknown): string | undefined {
+  return typeof pass === "string" && /^[A-Za-z0-9_-]{43}$/.test(pass) ? createHash("sha256").update(pass).digest("base64url") : undefined;
+}
+
 /**
- * Whether a guest may edit (`edit`) or delete for everyone one of the messages in their chat: only their own, still there,
- * within DELETE_FOR_EVERYONE_MS of sending, and to edit, words without a file. As the phone's Guests.mayChange.
+ * The guest pass a joining browser brought (inside its sealed box), as kept (passHash), when it's really for this host
+ * and this join: GUEST_SITE sealed it to this host's identity key (`hostSecret`, the P-256 scalar; `hostPub`, its point)
+ * with the address it sent the browser to and the invite id. Undefined when it doesn't open, or names another address
+ * (a link that sent the browser to someone else's page, who passed it on) or another invite: that join is then as one
+ * without a pass. Sealed = b64u(E ‖ AES-256-GCM(HKDF-SHA256(ECDH(hostSecret, E).x, E ‖ hostPub,
+ * "airvite-guest-pass/1 seal"), 12 zero bytes, {p, h, i})), fixtures/guest-pass-vectors.json. As the phone's.
+ */
+export function sealedPass(sealed: unknown, hostSecret: Buffer, hostPub: Buffer, inviteId: string, own: string[]): string | undefined {
+  try {
+    if (typeof sealed !== "string" || sealed.length > 2000) return undefined;
+    const raw = Buffer.from(sealed, "base64url");
+    if (raw.length < 65 + 16) return undefined;
+    const E = raw.subarray(0, 65);
+    const ecdh = createECDH("prime256v1");
+    ecdh.setPrivateKey(hostSecret);
+    const key = Buffer.from(hkdfSync("sha256", ecdh.computeSecret(E), Buffer.concat([E, hostPub]), "airvite-guest-pass/1 seal", 32));
+    const d = createDecipheriv("aes-256-gcm", key, Buffer.alloc(12));
+    d.setAuthTag(raw.subarray(raw.length - 16));
+    const what = JSON.parse(Buffer.concat([d.update(raw.subarray(65, raw.length - 16)), d.final()]).toString("utf8")) as { p?: unknown; h?: unknown; i?: unknown };
+    if (what.i !== inviteId || typeof what.h !== "string" || !own.includes(what.h)) return undefined;
+    return passHash(what.p);
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Who a browser joining with an invite is: `known`, the guest its pass (hash) belongs to, let straight back in; else
+ * `ask`, the past guests the owner is asked about (only those not known by a pass yet when it brings one, since a pass
+ * that matches none of those is someone new), under MAX_ASKS open asks; else someone new. As the phone's Guests.whoJoins.
+ */
+export function whoJoins(all: HostedGuest[], pass: string | undefined, here: (id: string) => boolean, asking: number): { known?: string; ask: HostedGuest[] } {
+  const known = pass ? all.find((g) => g.pass === pass && !g.removed && g.key && g.token) : undefined;
+  if (known) return { known: known.id, ask: [] };
+  const past = pastGuests(all, here).filter((g) => !pass || !g.pass);
+  return { ask: asking < MAX_ASKS ? past : [] };
+}
+
+/**
+ * An invite's link through GUEST_SITE, from its direct one (http://<ip:port>/g#i=…&k=…) and this host's identity
+ * public key (b64u point), which the site seals the guest's pass to: undefined for any other link.
+ */
+export function siteLink(direct: string, hostKey: string): string | undefined {
+  const m = /^http:\/\/([^/#]+)\/g#(i=[A-Za-z0-9_-]+&k=[A-Za-z0-9_-]+)$/.exec(direct);
+  return m ? `${GUEST_SITE}/g#h=${m[1]}&${m[2]}&g=${hostKey}` : undefined;
+}
+
+/**
+ * Whether a guest may edit (`edit`) or delete for everyone one of the messages in their chat: only their own, still there;
+ * an edit any time (as in the app), words without a file; a delete within DELETE_FOR_EVERYONE_MS of sending. As the
+ * phone's Guests.mayChange.
  */
 export function mayChange(m: Message | undefined, chatId: string, guestId: string, now: number, edit: boolean): boolean {
   if (!m || m.chatId !== chatId || m.senderId !== guestId || m.deleted) return false;
-  if (now - m.createdAt > DELETE_FOR_EVERYONE_MS) return false;
-  return !edit || (m.text !== undefined && !m.attachment);
+  if (edit) return m.text !== undefined && !m.attachment;
+  return now - m.createdAt <= DELETE_FOR_EVERYONE_MS;
 }
 
 /**
@@ -183,6 +242,28 @@ export function mayChange(m: Message | undefined, chatId: string, guestId: strin
 export function reportAllowed(times: number[], now: number): boolean {
   const day = times.filter((t) => now - t < 86_400_000);
   return day.length < REPORTS_PER_DAY && day.filter((t) => now - t < 3_600_000).length < REPORTS_PER_HOUR;
+}
+
+/** Renames a guest may make in a minute: past that, refused until the minute's over. As the phone's. */
+export const RENAMES_PER_MINUTE = 5;
+
+/** A name a guest asked for, as it's kept: no control characters, trimmed. */
+export function guestName(raw: string): string {
+  return raw.replace(/\p{Cc}/gu, "").trim();
+}
+
+/**
+ * Why a guest can't be called `name` (already cleaned by guestName), or undefined when they can: not empty, at most
+ * MAX_DEVICE_NAME_LENGTH, under RENAMES_PER_MINUTE tries in the last minute (`times`, epoch ms), and not another kept
+ * guest's name (any case). As the phone's Guests.renameRefusal.
+ */
+export function renameRefusal(all: HostedGuest[], guestId: string, name: string, times: number[], now: number): string | undefined {
+  if (times.filter((t) => now - t < 60_000).length >= RENAMES_PER_MINUTE) return "You've changed your name a lot. Try again in a minute.";
+  if (!name) return "Your name can't be empty.";
+  if (name.length > MAX_DEVICE_NAME_LENGTH) return `Your name can be at most ${MAX_DEVICE_NAME_LENGTH} characters.`;
+  const lower = name.toLowerCase();
+  if (all.some((g) => g.id !== guestId && !g.removed && g.name.toLowerCase() === lower)) return `Someone here is already called “${name}”. Pick another name.`;
+  return undefined;
 }
 
 /**
@@ -261,6 +342,9 @@ interface Pull {
   timer: ReturnType<typeof setTimeout>;
 }
 
+/** A HEIC or HEIF photo, by its type or name. */
+const isHeic = (a: Attachment) => /^image\/hei[cf]/i.test(a.mimeType) || /\.hei[cf]$/i.test(a.name);
+
 export function registerGuests(app: FastifyInstance, ctx: GuestsContext) {
   const { contacts } = ctx;
   let closed = false;
@@ -270,6 +354,11 @@ export function registerGuests(app: FastifyInstance, ctx: GuestsContext) {
   /** Live connections by their tickets, gone with the connection. */
   const tickets = new Map<string, Session>();
   const pulls = new Map<number, Pull>();
+  /**
+   * Plain download links (/g/plain/<token>) a guest asked for over their sealed socket: each for one of this laptop's
+   * own files in their chat, used once, within GUEST_PLAIN_MS, and only while the connection that asked (its ticket) lasts.
+   */
+  const plains = new Map<string, { ticket: string; guestId: string; id: string; until: number }>();
   let reqs = 0;
   /** Browsers waiting for the window to say who they are: each ask, and how it's settled (a past guest's id, or none). */
   const asks = new Map<string, { ask: GuestAsk; settle(pick: string | undefined): void }>();
@@ -338,6 +427,12 @@ export function registerGuests(app: FastifyInstance, ctx: GuestsContext) {
   /** A message as the guest's page reads it. */
   const wire = (m: Message) => {
     const a = m.attachment;
+    const host = m.senderId === "self";
+    // This laptop's own file it stopped streaming: drawn blurred there, as the apps draw a stopped stream.
+    const stopped = host && !!a?.streamed && !!a.stopped;
+    // Its JPEG preview, only where the page can't read one: stopped, or a HEIC photo (no browser but Safari draws those, and
+    // this laptop may have no maker of its own for /g/file?size=). Every other one reads its picture from here when shown.
+    const thumb = host && a?.thumb && isMedia(a.mimeType) && (stopped || isHeic(a)) ? a.thumb : undefined;
     const album = m.albumId && m.albumCount !== undefined && m.albumIndex !== undefined && m.albumCount > 1 ? m : undefined;
     return {
       id: m.id,
@@ -346,7 +441,7 @@ export function registerGuests(app: FastifyInstance, ctx: GuestsContext) {
       // What it answers: its id, whose it was and a line of it, so the page quotes it even when it's not loaded there.
       ...(m.replyTo && { replyTo: { id: m.replyTo.id, from: m.replyTo.senderId === "self" ? "host" : "guest", preview: m.replyTo.preview } }),
       // Its shape and length, so its bubble is drawn at its size before its picture comes (/g/file?size=).
-      ...(a && { file: { name: a.name, size: a.size, mime: a.mimeType, ...(a.ratio && { ratio: a.ratio }), ...(a.seconds && { seconds: a.seconds }) } }),
+      ...(a && { file: { name: a.name, size: a.size, mime: a.mimeType, ...(a.ratio && { ratio: a.ratio }), ...(a.seconds && { seconds: a.seconds }), ...(thumb && { thumb }), ...(stopped && { stopped: true }) } }),
       // A guest's own album goes back with the id their page gave it.
       ...(album && { album: { id: album.albumId!.startsWith("guest:") ? album.albumId!.split(":").slice(2).join(":") : album.albumId!, count: album.albumCount!, index: album.albumIndex! } }),
       // Changed by its sender, when; deleted for everyone: only who and when are left, shown as "This message was deleted".
@@ -431,7 +526,7 @@ export function registerGuests(app: FastifyInstance, ctx: GuestsContext) {
         const messageId = id();
         const old = contacts.message(messageId);
         const text = o.t === "edit" ? str(o, "text")?.slice(0, MAX_TEXT_LENGTH) : undefined;
-        // Refused (not theirs, too old, nothing left to say): their page is shown it as it is here, undoing its change.
+        // Refused (not theirs, too old to delete, nothing left to say): their page is shown it as it is here, undoing its change.
         if (!mayChange(old, chatId, guest.id, now, o.t === "edit") || (o.t === "edit" && !text?.trim())) {
           if (old?.chatId === chatId && shownToGuest(old)) send(s, { t: "msg", msg: wire(old) });
           return;
@@ -457,6 +552,18 @@ export function registerGuests(app: FastifyInstance, ctx: GuestsContext) {
         return void report(s, guest, str(o, "text") ?? "", o.shots);
       case "issues":
         return void issues(s, guest);
+      case "plain": {
+        // A Save on an iPhone of a file too big to open there: a one-use link to it, served UNENCRYPTED. Asked for
+        // only over this sealed socket (never with the plain ticket header, which anyone on the Wi-Fi can see), and
+        // only for a file at least GUEST_PLAIN_MIN_BYTES, after the guest said yes on their page.
+        const messageId = id();
+        const a = hostFile(guest.id, messageId);
+        if (!a || a.size < GUEST_PLAIN_MIN_BYTES) return send(s, { t: "plain", id: messageId, why: "This file can't be saved that way." });
+        for (const [k, p] of plains) if (p.until < now) plains.delete(k);
+        const token = b64u(randomBytes(32));
+        plains.set(token, { ticket: s.ticket, guestId: guest.id, id: messageId, until: now + GUEST_PLAIN_MS });
+        return send(s, { t: "plain", id: messageId, token });
+      }
       case "gone": {
         const req = num(o, "req");
         const p = req === undefined ? undefined : pulls.get(req);
@@ -505,6 +612,34 @@ export function registerGuests(app: FastifyInstance, ctx: GuestsContext) {
         reject(new HttpError(503, "Not here"));
       }
     });
+  }
+
+  // ---------- Names ----------
+
+  /** When each guest asked to be renamed, this run: for renameRefusal. */
+  const renames = new Map<string, number[]>();
+
+  /**
+   * A guest asks to be called `name`: kept, shown to the window (Devices, Chats, the chat's title) and said back with the
+   * name they have now, and why not when refused. Their guest as kept now.
+   */
+  function rename(s: Session, guest: HostedGuest, raw: unknown): HostedGuest {
+    const now = Date.now();
+    const name = guestName(typeof raw === "string" ? raw.slice(0, 1000) : "");
+    const times = (renames.get(guest.id) ?? []).filter((t) => now - t < 60_000);
+    renames.set(guest.id, [...times, now]);
+    const guests = read();
+    const kept = guests?.find((g) => g.id === guest.id && !g.removed);
+    const why = !guests || !kept ? "Couldn't change your name. Try again later." : renameRefusal(guests, guest.id, name, times, now);
+    if (why || !kept || name === kept.name) {
+      send(s, { t: "name", name: kept?.name ?? guest.name, ...(why && { why }) });
+      return kept ?? guest;
+    }
+    const now2 = { ...kept, name };
+    keep(guests!.map((g) => (g.id === guest.id ? now2 : g)));
+    send(s, { t: "name", name });
+    changed(guest.id);
+    return now2;
   }
 
   // ---------- Developer issues ----------
@@ -566,7 +701,7 @@ export function registerGuests(app: FastifyInstance, ctx: GuestsContext) {
     hello: Record<string, unknown>,
     serverRandom: Uint8Array,
     eph: { secret: Uint8Array; pub: Uint8Array },
-  ): { guest?: HostedGuest; isNew: boolean; inbound: FrameCipher; h2g: Uint8Array; joining?: { ua: string; name: string; past: HostedGuest[] } } {
+  ): { guest?: HostedGuest; isNew: boolean; inbound: FrameCipher; h2g: Uint8Array; joining?: { ua: string; name: string; past: HostedGuest[]; pass?: string } } {
     const now = Date.now();
     if (hello.v !== GUEST_VERSION) throw new Denied(OUT_OF_DATE);
     let clientRandom: Uint8Array;
@@ -621,11 +756,16 @@ export function registerGuests(app: FastifyInstance, ctx: GuestsContext) {
     if (!got) throw new Denied("This invite can't be used. Ask for a new QR code.");
     const ua = (str(got.inner, "ua") ?? "").slice(0, 400);
     const name = str(got.inner, "name")?.trim().slice(0, 40) || nameFor(ua);
-    // Past guests not here now: it may be one of them, whose saved login this browser lost. Only the owner can say.
-    const past = pastGuests(guests, (g) => sockets.has(g));
-    // At most MAX_ASKS asks at once: past that, someone new (as an unanswered ask would be), so no one queues.
-    if (past.length && asks.size < MAX_ASKS) return { isNew: true, inbound: got.inbound, h2g: got.h2g, joining: { ua, name, past } };
-    const { kept, guest } = settled(guests, undefined, ua, name, now);
+    // Its guest pass, when it came through GUEST_SITE sealed to this laptop, for this address and invite: a known one is
+    // that guest, back without asking the owner.
+    const me = contacts.identity();
+    const at = ctx.address()?.replace(/^http:\/\//, "");
+    const pass = at ? sealedPass(got.inner.pass, Buffer.from(me.privateKey.export({ format: "jwk" }).d!, "base64url"), Buffer.from(me.publicKey, "base64url"), inviteId!, [at]) : undefined;
+    // Else past guests not here now: it may be one of them, whose saved login this browser lost. Only the owner can
+    // say. At most MAX_ASKS asks at once: past that, someone new (as an unanswered ask would be), so no one queues.
+    const who = whoJoins(guests, pass, (g) => sockets.has(g), asks.size);
+    if (who.ask.length) return { isNew: true, inbound: got.inbound, h2g: got.h2g, joining: { ua, name, past: who.ask, pass } };
+    const { kept, guest } = settled(guests, who.known, ua, name, now, pass);
     keep(kept);
     return { guest, isNew: true, inbound: got.inbound, h2g: got.h2g };
   }
@@ -643,7 +783,7 @@ export function registerGuests(app: FastifyInstance, ctx: GuestsContext) {
       fileKey: b64u(s.fileKey),
       ...(isNew && { key: guest.key }),
       // The app a guest on Android installs from /g/app.apk: its size, when this laptop keeps one, for the install sheet.
-      host: { name: ctx.selfName(), ...(ctx.apk && { apkSize: ctx.apk.size }) },
+      host: { name: ctx.selfName(), ...(ctx.apk && { apkSize: ctx.apk.size }), ...(ctx.selfFace?.() && { face: ctx.selfFace()! }) },
       history: history.map(wire),
     });
   }
@@ -706,8 +846,10 @@ export function registerGuests(app: FastifyInstance, ctx: GuestsContext) {
         if (!guest) return;
         if (frame.kind === "pull") return answered(session.guestId, frame.req, frame.payload);
         if (!frame.value || typeof frame.value !== "object") return;
-        // Their name may have changed since the socket opened (it can't yet, but the list is the truth).
-        void heard(session, guest!, frame.value as Record<string, unknown>).catch((err) => {
+        const o = frame.value as Record<string, unknown>;
+        // A new name: what later messages of theirs carry, too.
+        if (o.t === "rename") return void (guest = rename(session, guest, o.name));
+        void heard(session, guest!, o).catch((err) => {
           ctx.log.debug(err, "a guest's frame was refused");
           end();
         });
@@ -736,24 +878,22 @@ export function registerGuests(app: FastifyInstance, ctx: GuestsContext) {
     }
 
     /**
-     * The window is asked who a joining browser is, while its page says it's waiting: up to askMs, then it's someone
-     * new; at once with no window open to ask. Picked, a past guest is handed to this browser with a new key and token
+     * The window is asked who a joining browser is, while its page says it's waiting, for as long as it takes: only an
+     * answer decides (closing the question in the window doesn't), and a window opened later is asked too. With no
+     * window open to ask, it's someone new at once. Picked, a past guest is handed to this browser with a new key and token
      * (their old ones stop working) and their history; anyone else is a new guest.
      */
-    function ask(s: Session, joining: { ua: string; name: string; past: HostedGuest[] }) {
+    function ask(s: Session, joining: { ua: string; name: string; past: HostedGuest[]; pass?: string }) {
       const id = randomBytes(16).toString("hex");
-      const ms = ctx.askMs ?? GUEST_ASK_MS;
-      const entry: GuestAsk = { id, name: joining.name, past: joining.past.map((g) => ({ id: g.id, name: g.name, lastSeen: g.lastSeen })), until: Date.now() + ms };
-      let timer: ReturnType<typeof setTimeout> | undefined;
+      const entry: GuestAsk = { id, name: joining.name, past: joining.past.map((g) => ({ id: g.id, name: g.name, lastSeen: g.lastSeen })) };
       const settle = (pick: string | undefined, gone = false) => {
         if (asking !== id) return;
         asking = undefined;
-        clearTimeout(timer);
         asks.delete(id);
         ctx.tellWindow({ type: "guest:asked", askId: id });
         if (gone || closed || socket.readyState !== socket.OPEN) return;
         try {
-          const { kept, guest: who } = settled(all(), pick, joining.ua, joining.name, Date.now());
+          const { kept, guest: who } = settled(all(), pick, joining.ua, joining.name, Date.now(), joining.pass);
           keep(kept);
           letIn(who, true);
         } catch (err) {
@@ -765,7 +905,6 @@ export function registerGuests(app: FastifyInstance, ctx: GuestsContext) {
       asks.set(id, { ask: entry, settle: (pick) => settle(pick) });
       send(s, { t: "wait", host: { name: ctx.selfName() } });
       if (ctx.tellWindow({ type: "guest:asking", ask: entry }) === false) return settle(undefined);
-      timer = setTimeout(() => settle(undefined), ms);
       socket.once("close", () => settle(undefined, true));
     }
 
@@ -774,6 +913,7 @@ export function registerGuests(app: FastifyInstance, ctx: GuestsContext) {
       clearInterval(ping);
       if (!session || !guest) return;
       tickets.delete(session.ticket);
+      for (const [k, p] of plains) if (p.ticket === session.ticket) plains.delete(k);
       if (sockets.get(guest.id) !== session) return;
       sockets.delete(guest.id);
       dropPulls(guest.id, new HttpError(503, "Its sender isn't here"));
@@ -815,6 +955,13 @@ export function registerGuests(app: FastifyInstance, ctx: GuestsContext) {
   /** The app for a guest on Android: this laptop's own copy when it keeps one, else the release's. */
   app.get("/g/app.apk", async (_request, reply) => reply.redirect(ctx.apk?.href ?? RELEASE_APK, 302));
 
+  /** One of this laptop's own files in that guest's chat, still shared as sent: what /g/file and /g/plain may serve. */
+  const hostFile = (guestId: string, id: string): Attachment | undefined => {
+    const m = contacts.message(id);
+    const a = m?.chatId === guestChatId(guestId) && m.senderId === "self" && !m.deleted ? m.attachment : undefined;
+    return a && !(a.streamed && a.stopped) && a.status === "ready" ? a : undefined;
+  };
+
   /**
    * The guest a file read is from: by the ticket header their page got in its sealed welcome, alive only while their
    * connection is, with that connection's file key. Seeing it on the Wi-Fi only gets someone sealed bytes they can't open.
@@ -832,9 +979,9 @@ export function registerGuests(app: FastifyInstance, ctx: GuestsContext) {
   app.get<{ Params: { id: string }; Querystring: { size?: string } }>("/g/file/:id", async (request, reply) => {
     const who = ticketed(request);
     if (!who) return reply.code(401).send();
-    const m = contacts.message(request.params.id);
-    const a = m?.chatId === guestChatId(who.guest.id) && m.senderId === "self" && !m.deleted ? m.attachment : undefined;
-    if (!m || !a || (a.streamed && a.stopped) || a.status !== "ready") return reply.code(404).send();
+    const a = hostFile(who.guest.id, request.params.id);
+    const m = a && contacts.message(request.params.id);
+    if (!m || !a) return reply.code(404).send();
     reply.header("cache-control", "no-store");
     // `?size=`: a photo's or video's picture at a bubble's or grid tile's size, a few KB instead of the whole file.
     if (request.query.size !== undefined) {
@@ -849,13 +996,37 @@ export function registerGuests(app: FastifyInstance, ctx: GuestsContext) {
     return sealedRanged(request, reply, path, a.size, who.key, `file:${m.id}`);
   });
 
-  /** A screenshot of one of the guest's own issues, small, sealed as a file body. Only that guest's issues. */
-  app.get<{ Params: { issue: string; n: string } }>("/g/shot/:issue/:n", async (request, reply) => {
+  /**
+   * One of this laptop's own files by a plain link its guest asked for (case "plain"), UNENCRYPTED, as a download: the
+   * link works once, within GUEST_PLAIN_MS, while the connection that asked for it lasts, for that file alone. No
+   * ranges: a used link is gone, so a broken download is asked for again from the page.
+   */
+  app.get<{ Params: { token: string } }>("/g/plain/:token", async (request, reply) => {
+    const p = plains.get(request.params.token);
+    plains.delete(request.params.token);
+    const s = p && tickets.get(p.ticket);
+    const guest = p && s && s.guestId === p.guestId ? all().find((g) => g.id === p.guestId && !g.removed && g.key) : undefined;
+    const a = p && guest && p.until >= Date.now() ? hostFile(guest.id, p.id) : undefined;
+    if (!p || !a || a.size < GUEST_PLAIN_MIN_BYTES) return reply.code(404).send();
+    const path = await ctx.chats.localPath(p.id).catch(() => undefined);
+    const file = path && (await open(path, "r").catch(() => undefined));
+    if (!file) return reply.code(404).send();
+    const ascii = a.name.replace(/[^\x20-\x7e]|["\\]/g, "_");
+    return reply
+      .header("cache-control", "no-store")
+      .header("content-disposition", `attachment; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(a.name)}`)
+      .header("content-length", a.size)
+      .type(a.mimeType || "application/octet-stream")
+      .send(file.createReadStream());
+  });
+
+  /** A screenshot of one of the guest's own issues, small (or at full size with `?full=1`), sealed as a file body. Only that guest's issues. */
+  app.get<{ Params: { issue: string; n: string }; Querystring: { full?: string } }>("/g/shot/:issue/:n", async (request, reply) => {
     const who = ticketed(request);
     if (!who) return reply.code(401).send();
     const n = Number(request.params.n);
     if (!Number.isInteger(n) || n < 0 || !(filed()[who.guest.id] ?? []).some((i) => i.id === request.params.issue)) return reply.code(404).send();
-    const jpeg = await ctx.issues?.shot(request.params.issue, n, SHOT_PX).catch(() => undefined);
+    const jpeg = await ctx.issues?.shot(request.params.issue, n, request.query.full === "1" ? FULL_SHOT_PX : SHOT_PX).catch(() => undefined);
     if (!jpeg) return reply.code(404).send();
     return reply.header("cache-control", "no-store").type("application/octet-stream").send(sealWhole(who.key, `shot:${request.params.issue}:${n}`, jpeg));
   });
@@ -887,8 +1058,11 @@ export function registerGuests(app: FastifyInstance, ctx: GuestsContext) {
   }
 
   return {
-    /** A fresh invite, joinable for GUEST_INVITE_MS and as often as needed meanwhile; undefined without a Wi-Fi address. */
-    invite(): { url: string; until: number } | undefined {
+    /**
+     * A fresh invite, joinable for GUEST_INVITE_MS and as often as needed meanwhile; undefined without a Wi-Fi address.
+     * `url` goes through GUEST_SITE for the guest's pass; `direct`, the same invite straight here, works without internet.
+     */
+    invite(): { url: string; direct: string; until: number } | undefined {
       const at = ctx.address();
       if (!at) return undefined;
       const now = Date.now();
@@ -897,7 +1071,8 @@ export function registerGuests(app: FastifyInstance, ctx: GuestsContext) {
       const key = randomBytes(32);
       const until = now + GUEST_INVITE_MS;
       joins.set(id, { key, until });
-      return { url: `${at}/g#i=${id}&k=${b64u(key)}`, until };
+      const direct = `${at}/g#i=${id}&k=${b64u(key)}`;
+      return { url: siteLink(direct, contacts.identity().publicKey) ?? direct, direct, until };
     },
 
     /** Every guest as the window lists them, removed ones too (their chats keep their names). */
@@ -907,6 +1082,9 @@ export function registerGuests(app: FastifyInstance, ctx: GuestsContext) {
     chats: () => all().map((g) => guestChatId(g.id)),
 
     here: (id: string) => sockets.has(id),
+
+    /** Joining browsers still waiting for the window's answer, oldest first: told again to a window that opens. */
+    asking: (): GuestAsk[] => [...asks.values()].map((a) => a.ask),
 
     /** The window's answer to a GuestAsk: `guestId` one of its past guests, or none for someone new. */
     answer(askId: string, guestId: string | undefined) {
@@ -923,7 +1101,7 @@ export function registerGuests(app: FastifyInstance, ctx: GuestsContext) {
     remove(guestId: string) {
       const guests = all();
       if (!guests.some((g) => g.id === guestId)) throw new HttpError(404, "No such guest");
-      keep(guests.map((g) => (g.id === guestId ? { ...g, token: "", key: "", removed: true } : g)));
+      keep(guests.map((g) => (g.id === guestId ? { ...g, token: "", key: "", pass: undefined, removed: true } : g)));
       const s = sockets.get(guestId);
       if (s) {
         sockets.delete(guestId);
@@ -986,6 +1164,7 @@ export function registerGuests(app: FastifyInstance, ctx: GuestsContext) {
       for (const s of sockets.values()) s.socket.close();
       sockets.clear();
       tickets.clear();
+      plains.clear();
       for (const p of pulls.values()) {
         clearTimeout(p.timer);
         p.reject(new HttpError(503, "Its sender isn't here"));

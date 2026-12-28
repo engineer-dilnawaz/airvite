@@ -209,6 +209,36 @@ describe("streaming files between paired devices", () => {
     expect(await read(john, sent.id)).toEqual({ status: 200, bytes });
   });
 
+  // A save cut short (its sender went away, the laptop closed) carries on from where it got to, as on the phones: a big
+  // file isn't read from the start again each try. Only whole pieces are trusted; a piece cut part-way is read again.
+  it("carries on a save cut short from the whole pieces it had", async () => {
+    const { me, john } = await laptops();
+    const bytes = randomBytes(STREAM_PIECE * 2 + 99);
+    const sent = await stream(me, john, "clip.mp4", bytes);
+    await until(() => !!john.contacts.message(sent.id));
+    // As a try cut off in its second piece leaves it.
+    await writeFile(join(john.contacts.filesDir, `${sent.id}.part`), Buffer.concat([bytes.subarray(0, STREAM_PIECE), randomBytes(500)]));
+    expect((await john.window.api("POST", routes.streamKeep(sent.id))).status).toBe(204);
+    expect(john.contacts.message(sent.id)?.attachment?.status).toBe("ready");
+    expect((await read(john, sent.id)).bytes.equals(bytes)).toBe(true);
+    // Its progress starts past the piece it had: that piece wasn't asked of its sender again.
+    const first = john.window.events.find((e) => e.type === "attachment:progress" && e.messageId === sent.id);
+    expect(first && "bytesReceived" in first && first.bytesReceived).toBeGreaterThan(STREAM_PIECE);
+  });
+
+  // Stopped by its sender, it won't be shared again to finish: what was saved of it so far doesn't stay on this laptop.
+  it("drops a save cut short once its sender stops sharing it", async () => {
+    const { me, john } = await laptops();
+    const bytes = randomBytes(STREAM_PIECE * 2 + 99);
+    const sent = await stream(me, john, "clip.mp4", bytes);
+    await until(() => !!john.contacts.message(sent.id));
+    const part = join(john.contacts.filesDir, `${sent.id}.part`);
+    await writeFile(part, bytes.subarray(0, STREAM_PIECE));
+    expect((await me.window.api("POST", routes.streamShare(sent.id), { shared: false })).status).toBe(204);
+    await until(() => !!john.contacts.message(sent.id)?.attachment?.stopped && !existsSync(part));
+    expect((await john.window.api("POST", routes.streamKeep(sent.id))).status).toBe(410);
+  });
+
   it("says when its sender isn't here, instead of waiting", async () => {
     const { me, john } = await laptops();
     const sent = await stream(me, john, "clip.mp4", randomBytes(500));

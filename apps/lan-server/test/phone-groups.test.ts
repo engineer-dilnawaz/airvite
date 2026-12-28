@@ -4,8 +4,8 @@ import { join } from "node:path";
 import { PeerEventSchema, phoneGroupChatId, routes, type Group, type Message, type PeerEvent } from "@landrop/protocol";
 import { afterEach, describe, expect, it } from "vitest";
 import { fakeDiscovery } from "../src/discovery.js";
-import { seal, sharedKey, signedHeaders } from "../src/pair-crypto.js";
-import { connect, laptop, pairDirectly, type Laptop } from "./peers.js";
+import { seal, sharedKey, signedHeaders, signGroupRemoval } from "../src/pair-crypto.js";
+import { laptop, pairDirectly, type Laptop } from "./peers.js";
 
 const open: Laptop[] = [];
 afterEach(async () => {
@@ -36,7 +36,7 @@ const said = (id: string, text: string) => ({ type: "group:message", message: { 
 // Groups made on phones have no host: each member keeps its own copy, and only members it's paired with may speak
 // in it. A laptop must never file a group's words anywhere else, above all not in one of its own groups.
 describe("groups made on paired phones", () => {
-  it("keeps what a paired member says, drops what anyone else says, and never mixes it with its own groups", async () => {
+  it("keeps what a paired member says and drops what anyone else says", async () => {
     const bus = fakeDiscovery.bus();
     const me = await laptop(bus, "Sayyam's Mac");
     const phone = await laptop(bus, "Pixel");
@@ -59,18 +59,6 @@ describe("groups made on paired phones", () => {
     await me.window.waitFor("message:created", (e) => e.message.text === "from a member");
     await new Promise((r) => setTimeout(r, 100));
     expect(me.contacts.messages(phoneGroupChatId(id)).map((m) => [m.text, m.senderId])).toEqual([["from a member", phone.id]]);
-
-    // A phone that names one of this laptop's own groups gets a group of its own, kept apart.
-    me.flags.guests = true;
-    const guest = await connect(me.base, "Guest");
-    me.flags.guests = false;
-    const own = (await (await me.window.api("POST", routes.groups, { name: "Office", members: [guest.self] })).json()) as Group;
-    expect((await forge(phone, me, phoneGroup(own.id, phone, [phone, me]))).status).toBe(204);
-    expect((await forge(phone, me, said(own.id, "not for the office"))).status).toBe(204);
-    const arrived = await me.window.waitFor("message:created", (e) => e.message.text === "not for the office");
-    expect(arrived.message.chatId).toBe(phoneGroupChatId(own.id));
-    expect(guest.events.some((e) => e.type === "message:created" && e.message.text === "not for the office")).toBe(false);
-    guest.close();
   });
 
   it("sends what this laptop says to each paired member, who files it in the same group", async () => {
@@ -307,5 +295,116 @@ describe("groups made on this laptop", () => {
     const typing = await me.window.waitFor("typing", (e) => e.chatId === phoneGroupChatId(id));
     expect(typing.deviceId).toBe(phone.id);
     expect(me.window.events.some((e) => e.type === "typing" && e.deviceId === outsider.id)).toBe(false);
+  });
+});
+
+// Who made a group used to be taken on the word of whoever first told a device of it, so a dishonest member could
+// claim to have made it and remove people on the others' copies; and a removal reached only members paired with the
+// creator. Now a group's id is made from its creator's key, removals are signed with that key, and members pass them on.
+describe("removals signed by a group's creator", () => {
+  const three = async () => {
+    const bus = fakeDiscovery.bus();
+    const me = await laptop(bus, "Sayyam's Mac");
+    const phone = await laptop(bus, "Pixel");
+    const friend = await laptop(bus, "Friend's Pixel");
+    open.push(me, phone, friend);
+    return { me, phone, friend };
+  };
+
+  it("reach a member not paired with the creator through one that is, and say who removed whom", async () => {
+    const { me, phone, friend } = await three();
+    // The friend is paired only with the phone, never with the group's creator.
+    pairDirectly(me, phone);
+    pairDirectly(phone, friend);
+    const group = (await (await me.window.api("POST", routes.groups, { name: "Weekend", members: [phone.id], paired: true })).json()) as Group;
+    const id = group.id.slice(1);
+    await until(() => !!phone.contacts.phoneGroup(id));
+    // Added by the phone, not the creator: the friend still knows for sure who made it, from the key the id was made from.
+    expect((await phone.window.api("PATCH", routes.group(group.id), { addMembers: [friend.id] })).status).toBe(200);
+    await until(() => !!friend.contacts.phoneGroup(id) && !!me.contacts.phoneGroup(id)?.members.includes(friend.id));
+    expect(friend.contacts.phoneGroup(id)).toMatchObject({ createdBy: me.id, creatorKey: me.contacts.identity().publicKey });
+
+    expect((await me.window.api("POST", routes.removeFromGroup(group.id), { member: friend.id })).status).toBe(204);
+    await until(() => !phone.contacts.phoneGroup(id)!.members.includes(friend.id));
+    // The phone passed it on, so the friend is out too, and knows it was the creator who removed it.
+    await until(() => !friend.contacts.phoneGroup(id)!.members.includes(friend.id));
+    expect(friend.contacts.phoneGroup(id)!.removedBy).toBe(me.id);
+    // Each other member's chat says so: "You" on the creator's own.
+    const onPhone = await phone.window.waitFor("group:updated", (e) => e.group.id === group.id && !!e.group.events?.length);
+    expect(onPhone.group.events).toEqual([expect.objectContaining({ kind: "group-removed", by: "Sayyam's Mac", member: "Friend's Pixel" })]);
+    const onMine = await me.window.waitFor("group:updated", (e) => e.group.id === group.id && !!e.group.events?.length);
+    expect(onMine.group.events).toEqual([expect.objectContaining({ kind: "group-removed", by: "You", member: "Friend's Pixel" })]);
+  });
+
+  it("are refused from anyone but the creator, however they're dressed up", async () => {
+    const { me, phone, friend } = await three();
+    pairDirectly(me, phone);
+    pairDirectly(me, friend);
+    pairDirectly(phone, friend);
+    const group = (await (await me.window.api("POST", routes.groups, { name: "Weekend", members: [phone.id, friend.id], paired: true })).json()) as Group;
+    const id = group.id.slice(1);
+    await until(() => !!phone.contacts.phoneGroup(id) && !!friend.contacts.phoneGroup(id));
+    const at = Date.now() + 1000;
+    const phoneKey = phone.contacts.identity();
+    // Unsigned; signed by the phone with its own key (which didn't make the id); or with the creator's key named but
+    // the phone's signature: neither the friend nor the creator takes the friend out.
+    for (const forged of [
+      { type: "group:remove", groupId: id, member: friend.id, at },
+      { type: "group:remove", groupId: id, member: friend.id, at, sig: signGroupRemoval(phoneKey, id, friend.id, at), creatorKey: phoneKey.publicKey, creatorSalt: "AAECAwQFBgcICQoLDA0ODw" },
+      { type: "group:remove", groupId: id, member: friend.id, at, sig: signGroupRemoval(phoneKey, id, friend.id, at), creatorKey: me.contacts.identity().publicKey, creatorSalt: me.contacts.phoneGroup(id)!.creatorSalt },
+    ]) {
+      expect((await forge(phone, friend, forged)).status).toBe(204);
+      expect((await forge(phone, me, forged)).status).toBe(204);
+    }
+    // Nor does a group sent by the phone claiming the phone made it change who did.
+    await forge(phone, friend, { type: "group", group: { ...toWireOf(phone, id), createdBy: phone.id, updatedAt: Date.now() } });
+    await new Promise((r) => setTimeout(r, 150));
+    expect(friend.contacts.phoneGroup(id)!.members).toContain(friend.id);
+    expect(me.contacts.phoneGroup(id)!.members).toContain(friend.id);
+    expect(friend.contacts.phoneGroup(id)!.createdBy).toBe(me.id);
+  });
+
+  it("can't be replayed once the member is back, and are taken once however often they come", async () => {
+    const { me, phone, friend } = await three();
+    pairDirectly(me, phone);
+    pairDirectly(me, friend);
+    pairDirectly(phone, friend);
+    const group = (await (await me.window.api("POST", routes.groups, { name: "Weekend", members: [phone.id, friend.id], paired: true })).json()) as Group;
+    const id = group.id.slice(1);
+    await until(() => !!phone.contacts.phoneGroup(id) && !!friend.contacts.phoneGroup(id));
+    expect((await me.window.api("POST", routes.removeFromGroup(group.id), { member: friend.id })).status).toBe(204);
+    await until(() => !phone.contacts.phoneGroup(id)!.members.includes(friend.id) && !friend.contacts.phoneGroup(id)!.members.includes(friend.id));
+    const { creatorKey, creatorSalt, left } = me.contacts.phoneGroup(id)!;
+    const old = { type: "group:remove", groupId: id, member: friend.id, at: left[friend.id]!, sig: signGroupRemoval(me.contacts.identity(), id, friend.id, left[friend.id]!), creatorKey, creatorSalt };
+    // Heard again while already out: nothing changes, and the phone's chat still says it once.
+    expect((await forge(friend, phone, old)).status).toBe(204);
+    await new Promise((r) => setTimeout(r, 100));
+    expect(phone.contacts.phoneGroup(id)!.removals).toHaveLength(1);
+
+    expect((await me.window.api("PATCH", routes.group(group.id), { addMembers: [friend.id] })).status).toBe(200);
+    await until(() => !!friend.contacts.phoneGroup(id)!.members.includes(friend.id) && !!phone.contacts.phoneGroup(id)!.members.includes(friend.id));
+    // The phone holds on to the old removal and sends it again: signed by the creator, but from before the friend came
+    // back, so nobody takes it.
+    expect((await forge(phone, friend, old)).status).toBe(204);
+    expect((await forge(phone, me, old)).status).toBe(204);
+    await new Promise((r) => setTimeout(r, 150));
+    expect(friend.contacts.phoneGroup(id)!.members).toContain(friend.id);
+    expect(me.contacts.phoneGroup(id)!.members).toContain(friend.id);
+  });
+
+  it("can't be made in a group made before ids came from the creator's key, nor taken in one", async () => {
+    const { me, phone } = await three();
+    pairDirectly(me, phone);
+    const id = `grp:${hex()}`;
+    me.contacts.savePhoneGroup({ id, name: "Old", createdBy: me.id, createdAt: 1, updatedAt: 1, members: [me.id, phone.id], names: {}, left: {} });
+    expect((await me.window.api("POST", routes.removeFromGroup(phoneGroupChatId(id)), { member: phone.id })).status).toBe(400);
+    expect(me.contacts.phoneGroup(id)!.members).toContain(phone.id);
+    // One the phone says it made, removing this laptop as before (unsigned): no longer taken.
+    const theirs = `grp:${hex()}`;
+    await forge(phone, me, phoneGroup(theirs, phone, [phone, me]));
+    await until(() => !!me.contacts.phoneGroup(theirs));
+    expect((await forge(phone, me, { type: "group:remove", groupId: theirs, member: me.id, at: Date.now() })).status).toBe(204);
+    await new Promise((r) => setTimeout(r, 100));
+    expect(me.contacts.phoneGroup(theirs)!.members).toContain(me.id);
   });
 });

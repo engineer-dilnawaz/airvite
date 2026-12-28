@@ -165,7 +165,11 @@ fun ConnectScreen(node: Node, go: Go, start: String = "code") {
 private fun MyCode(node: Node) {
     val toaster = LocalToaster.current
     val context = LocalContext.current
-    val url = remember { node.address() }
+    val wifi = remember { node.address() }
+    // Giving out a hotspot while on a Wi-Fi: devices on the hotspot need its own address, so both codes are offered.
+    val hotspot = remember { node.hotspotUrl() }
+    var onHotspot by remember { mutableStateOf(false) }
+    val url = if (onHotspot && hotspot != null) hotspot else wifi
     val name = query(node, "") { node.selfName() }
     var copied by rememberCopied()
     fun copy() {
@@ -187,6 +191,10 @@ private fun MyCode(node: Node) {
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Spacer(Modifier.height(4.dp))
+        if (hotspot != null) {
+            HotspotSwitch(onHotspot) { onHotspot = it }
+            Spacer(Modifier.height(10.dp))
+        }
         Column(
             Modifier.fillMaxWidth().clip(Squircle(32.dp)).background(colors.field).padding(start = 20.dp, end = 20.dp, top = 28.dp, bottom = 20.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -201,7 +209,7 @@ private fun MyCode(node: Node) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Pulse(10.dp)
                 Spacer(Modifier.width(6.dp))
-                Text("Visible on this Wi-Fi", fontSize = 13.5.sp, color = colors.accent)
+                Text(if (onHotspot && hotspot != null) "Visible on this phone’s hotspot" else "Visible on this Wi-Fi", fontSize = 13.5.sp, color = colors.accent)
             }
             Spacer(Modifier.height(20.dp))
             Row(
@@ -252,6 +260,18 @@ private fun MyCode(node: Node) {
             Text("Share address", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
         }
     }
+    }
+}
+
+/**
+ * A phone on a Wi-Fi that also gives out a hotspot: which network's code shows, as the Mac's join window offers.
+ * Devices on the hotspot can reach this phone only at its hotspot address.
+ */
+@Composable
+internal fun HotspotSwitch(onHotspot: Boolean, onChange: (Boolean) -> Unit) {
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        FilterChip("Your Wi-Fi", !onHotspot) { onChange(false) }
+        FilterChip("This phone’s hotspot", onHotspot) { onChange(true) }
     }
 }
 
@@ -405,6 +425,8 @@ private fun ScanCode(node: Node, onFound: (String) -> Unit) {
     var result by remember { mutableStateOf<Scanned?>(null) }
     // The camera reads a code many times a second: the same one is tried again only after a pause.
     var last by remember { mutableStateOf("" to 0L) }
+    // A guest invite caught: its link, picture and whether it came from the gallery, while asked whether to pair instead.
+    var invite by remember { mutableStateOf<Triple<String, Bitmap?, Boolean>?>(null) }
 
     // Without the camera the pill over the picture isn't there, and a picture from the gallery is answered once, so
     // either says it in the app's toast instead; the live camera keeps it on its pill while it goes on looking.
@@ -424,13 +446,7 @@ private fun ScanCode(node: Node, onFound: (String) -> Unit) {
         last = last.first to System.currentTimeMillis()
     }
 
-    fun read(text: String, picture: Bitmap?, picked: Boolean = false) {
-        val now = System.currentTimeMillis()
-        if (captured || (!picked && text == last.first && now - last.second < 3_000)) return
-        last = text to now
-        // A guest invite is a browser’s way in, not a device to pair with: said so rather than joined.
-        if (isGuestInvite(text)) return fail("That’s a guest invite. Open it in a browser", picked)
-        val address = landropAddress(text) ?: return fail("That’s not an AirVite code", picked)
+    fun join(address: String, picture: Bitmap?, picked: Boolean) {
         problem = null
         if (picked) toaster.show("AirVite code found")
         captured = true
@@ -457,11 +473,42 @@ private fun ScanCode(node: Node, onFound: (String) -> Unit) {
         }
     }
 
+    fun read(text: String, picture: Bitmap?, picked: Boolean = false) {
+        val now = System.currentTimeMillis()
+        if (captured || (!picked && text == last.first && now - last.second < 3_000)) return
+        last = text to now
+        // A guest invite is a browser’s way in: held, with a way to pair with the device that made it instead.
+        if (isGuestInvite(text)) {
+            problem = null
+            captured = true
+            invite = Triple(text, picture, picked)
+            return
+        }
+        val address = landropAddress(text) ?: return fail("That’s not an AirVite code", picked)
+        join(address, picture, picked)
+    }
+
     val gallery = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri == null || captured) return@rememberLauncherForActivityResult
         scope.launch {
             val (text, picture) = qrInPicture(context, uri)
             if (text == null) fail("No QR code in that picture", picked = true) else read(text, picture, picked = true)
+        }
+    }
+
+    invite?.let { (text, picture, picked) ->
+        fun cancel() { invite = null; resume() }
+        Sheet(onDismiss = ::cancel, title = "That’s a guest invite", subtitle = "It’s for a browser. You can pair with the device that made it instead.") {
+            Column(Modifier.padding(horizontal = 24.dp, vertical = 12.dp)) {
+                BigButton("Pair instead") {
+                    invite = null
+                    captured = false
+                    // The invite's link starts with its maker's own address, the same one its join code carries.
+                    landropAddress(text)?.let { join(it, picture, picked) } ?: resume()
+                }
+                Spacer(Modifier.height(10.dp))
+                BigButton("Cancel", secondary = true, onClick = ::cancel)
+            }
         }
     }
 

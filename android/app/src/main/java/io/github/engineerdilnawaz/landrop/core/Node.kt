@@ -15,6 +15,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 /**
@@ -203,7 +204,6 @@ class Node(private val context: Context, private val notify: Notifier, val store
         isHere = { it in peers.here.value },
         urlOf = { peers.here.value[it]?.url },
         onHint = { id, url -> scope.launch { peers.hinted(id, url) } },
-        onRelayMessage = notify::relayMessage,
         onGroupMessage = notify::groupMessage,
         onRevoked = ::forgetStreamed,
         onClipCopied = notify::clipCopied,
@@ -226,7 +226,7 @@ class Node(private val context: Context, private val notify: Notifier, val store
     /** Files moving because of a tap, in a notification with a progress bar (Android's transfer jobs from 14). */
     val transfers = Transfers(context, scope, paired.progress)
     /** Browsers on this Wi-Fi this phone hosts as guests, from Devices → Invite a guest. */
-    val guests = Guests(context, store, scope, loop, ::selfName, ::address, onMessage = notify::relayMessage, onAsking = notify::guestJoining)
+    val guests = Guests(context, store, scope, loop, ::selfName, ::address, ::hotspotUrl, onMessage = notify::relayMessage, onAsking = notify::guestJoining)
 
     /** Clears this phone's copy of the Wi-Fi Lounge, on every Wi-Fi, with what was streamed or previewed of its files. */
     suspend fun clearLounge() {
@@ -246,6 +246,9 @@ class Node(private val context: Context, private val notify: Notifier, val store
             store.partFile(messageId).delete()
         }
     }
+
+    /** One run at a time of Remove old files, whether the hour came round or the setting just changed. */
+    private val cleaning = kotlinx.coroutines.sync.Mutex()
 
     init {
         store.loungeNetwork = ::loungeNetwork
@@ -270,10 +273,18 @@ class Node(private val context: Context, private val notify: Notifier, val store
             while (true) {
                 val days = store.setting("lounge_clean")?.toIntOrNull() ?: 0
                 if (days > 0) lounge.clean(System.currentTimeMillis() - days * 86_400_000L)
-                val fileDays = store.setting("files_clean")?.toIntOrNull() ?: 0
-                if (fileDays > 0) runCatching { withContext(Dispatchers.IO) { store.removeFiles(store.storedOlderThan(fileDays)) } }
+                cleanFiles().join()
                 kotlinx.coroutines.delay(3_600_000)
             }
+        }
+    }
+
+    /** Remove old files: others' files older than the setting go from this phone, a slice at a time, off the main thread. */
+    fun cleanFiles() = scope.launch(Dispatchers.IO) {
+        cleaning.withLock {
+            val days = store.setting("files_clean")?.toIntOrNull() ?: 0
+            runCatching { cleanOldFiles(days, System.currentTimeMillis(), store::dueToClean) { store.removeFiles(it) } }
+                .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it; android.util.Log.w("Node", "remove old files", it) }
         }
     }
     private val server = PeerServer(
@@ -478,6 +489,16 @@ class Node(private val context: Context, private val notify: Notifier, val store
     }
 
     /**
+     * This phone's address on the hotspot it gives out, like http://10.42.0.1:4545, when it's on a Wi-Fi too and
+     * [address] is that Wi-Fi's: devices on the hotspot can't reach the Wi-Fi's address, only this. Null otherwise.
+     */
+    fun hotspotUrl(): String? {
+        val port = _port.value.takeIf { it > 0 } ?: return null
+        val ip = NetWatch.hotspotAddress()?.substringBefore('/') ?: return null
+        return "http://$ip:$port".takeIf { it != address() }
+    }
+
+    /**
      * Which Wi-Fi the Lounge's messages are tagged with now: "hotspot" for one this phone gives out, else the router's
      * address and size. Its name is kept for the filter chip when Android tells it (only with the location permission).
      */
@@ -552,7 +573,7 @@ interface Notifier {
     /** A VPN came on: devices may stop finding each other while it is. */
     fun vpnOn()
     fun message(message: Message, from: PairedDevice)
-    /** A paired laptop's guest said something to this phone, through that laptop. */
+    /** A guest this phone hosts in a browser said something (see Guests). */
     fun relayMessage(message: Message)
     /** A member said something in a group. */
     fun groupMessage(message: Message, group: Group)

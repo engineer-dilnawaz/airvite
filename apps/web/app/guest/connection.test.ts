@@ -49,6 +49,17 @@ describe("reading the invite", () => {
     expect(Array.from(got!.key)).toEqual(Array.from({ length: 32 }, (_, i) => i));
   });
 
+  // The sealed pass is this browser's identity on this host, opened only there: passed on whole, never a cut one.
+  it("takes the sealed guest pass from the site when there is one", () => {
+    const k = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8";
+    const p = "P".repeat(180);
+    expect(inviteOf(`#i=abc&k=${k}&p=${p}`)?.pass).toBe(p);
+    expect(inviteOf(`#i=abc&k=${k}&p=${p}&x=1`)?.pass).toBe(p);
+    expect(inviteOf(`#i=abc&k=${k}`)?.pass).toBeUndefined();
+    expect(inviteOf(`#i=abc&k=${k}&p=${p}!`)?.pass).toBeUndefined();
+    expect(inviteOf(`#i=abc&k=${k}&p=short`)?.pass).toBeUndefined();
+  });
+
   it("refuses an old key-only link, a short key or none", () => {
     expect(inviteOf("#k=AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8")).toBeNull();
     expect(inviteOf("#i=abc&k=AAEC")).toBeNull();

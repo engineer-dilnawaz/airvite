@@ -1,20 +1,31 @@
-import { randomBytes } from "node:crypto";
+import { createCipheriv, createECDH, hkdfSync, randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { mkdtemp, writeFile } from "node:fs/promises";
+import { mkdtemp, truncate, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import WebSocket from "ws";
-import { guestChatId, routes, type GuestInvite, type Message, type ServerEvent } from "@landrop/protocol";
+import { GUEST_PLAIN_MIN_BYTES, GUEST_PLAIN_MS, guestChatId, routes, type GuestInvite, type Message, type ServerEvent } from "@landrop/protocol";
 import { agree, b64u, BodyOpener, bodyKey, ephemeral, FrameCipher, GUEST_CHUNK, open as openSealed, sealBody, sessionKeys, unb64u } from "@landrop/protocol/guest-crypto";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { fakeDiscovery } from "../src/discovery.js";
-import { MAX_ASKS, mayResume, REPORTS_PER_HOUR, reportAllowed, sealWhole, type GuestIssues } from "../src/guests.js";
-import { laptop, type Laptop } from "./peers.js";
+import { guestName, MAX_ASKS, mayResume, passHash, sealedPass, siteLink, whoJoins, RENAMES_PER_MINUTE, renameRefusal, REPORTS_PER_HOUR, reportAllowed, sealWhole, type GuestIssues, type HostedGuest } from "../src/guests.js";
+import { connect, laptop, type Laptop } from "./peers.js";
 
 // The laptop hosts browser guests exactly as the Android app does (core/Guests.kt): these speak the guest page's wire
 // (docs/superpowers/specs/2026-12-27-guest-v0-contract.md) from outside, with the page's own crypto, so a laptop that
 // drifted from the phone's wire, or let one guest read another's chat, fails here.
 
+const passVectors = JSON.parse(readFileSync(new URL("../../../packages/protocol/fixtures/guest-pass-vectors.json", import.meta.url), "utf8"));
+/** A pass sealed to a host's identity key as the site's hop page seals it (apps/site/lib/guest-hop.ts sealPass). */
+function sealPass(hostKey: string, what: { p: string; h: string; i: string }): string {
+  const eph = createECDH("prime256v1");
+  eph.generateKeys();
+  const G = Buffer.from(hostKey, "base64url");
+  const E = eph.getPublicKey();
+  const key = Buffer.from(hkdfSync("sha256", eph.computeSecret(G), Buffer.concat([E, G]), "airvite-guest-pass/1 seal", 32));
+  const c = createCipheriv("aes-256-gcm", key, Buffer.alloc(12));
+  return Buffer.concat([E, c.update(JSON.stringify(what), "utf8"), c.final(), c.getAuthTag()]).toString("base64url");
+}
 const vectors = JSON.parse(readFileSync(new URL("../../../packages/protocol/fixtures/guest-vectors.json", import.meta.url), "utf8"));
 const hex = (s: string) => Buffer.from(s, "hex");
 
@@ -34,21 +45,21 @@ async function host(options: Parameters<typeof laptop>[4] = {}) {
   const dir = await mkdtemp(join(tmpdir(), "landrop-guests-"));
   const page = join(dir, "guest.html");
   await writeFile(page, "<!doctype html><title>AirVite</title><p>guest page</p>");
-  const me = await laptop(fakeDiscovery.bus(), "Sayyam's Mac", dir, "home", { ownUrls: (port) => [`http://127.0.0.1:${port}`], guestPage: page, oldGuests: false, guestAskMs: 200, ...options });
+  const me = await laptop(fakeDiscovery.bus(), "Sayyam's Mac", dir, "home", { ownUrls: (port) => [`http://127.0.0.1:${port}`], guestPage: page, ...options });
   open.push(me);
   return me;
 }
 async function invite(me: Laptop) {
   const res = await me.window.api("POST", routes.guestInvite);
   expect(res.status).toBe(200);
-  const { url } = (await res.json()) as GuestInvite;
-  const hash = new URLSearchParams(new URL(url).hash.slice(1));
-  return { url, i: hash.get("i")!, k: unb64u(hash.get("k")!) };
+  const { url, direct } = (await res.json()) as GuestInvite;
+  const hash = new URLSearchParams(new URL(direct).hash.slice(1));
+  return { url, direct, i: hash.get("i")!, k: unb64u(hash.get("k")!), g: new URLSearchParams(new URL(url).hash.slice(1)).get("g")!, h: new URL(direct).host };
 }
 
 type Frame = Record<string, unknown>;
 /** A browser on the guest page, speaking its wire with its crypto. */
-async function guest(base: string, join: { invite?: { i: string; k: Uint8Array }; creds?: { guestId: string; token: string; key: string }; name?: string; ua?: string; hello?: Frame }) {
+async function guest(base: string, join: { invite?: { i: string; k: Uint8Array }; pass?: string; creds?: { guestId: string; token: string; key: string }; name?: string; ua?: string; hello?: Frame }) {
   const socket = new WebSocket(base.replace("http", "ws") + "/g/ws");
   sockets.push(socket);
   const plain: Frame[] = [];
@@ -81,7 +92,7 @@ async function guest(base: string, join: { invite?: { i: string; k: Uint8Array }
   const hostPub = unb64u(r.e as string);
   const keys = sessionKeys(base32, unb64u(r.r as string), clientRandom, hostPub, eph.pub, agree(eph.secret, hostPub));
   const out = new FrameCipher(keys.g2h);
-  const box = out.sealJson({ t: "box", ua: join.ua ?? "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)", ...(join.name && { name: join.name }), ...(join.creds && { token: join.creds.token }) });
+  const box = out.sealJson({ t: "box", ua: join.ua ?? "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)", ...(join.name && { name: join.name }), ...(join.creds && { token: join.creds.token }), ...(join.pass && { pass: join.pass }) });
   session = { out, in: new FrameCipher(keys.h2g) };
   socket.send(JSON.stringify({ t: "hello", v: 3, r: b64u(clientRandom), e: b64u(eph.pub), box: b64u(box), ...(join.creds ? { g: join.creds.guestId } : { i: join.invite!.i }), ...join.hello }));
   const send = (value: unknown) => socket.send(session!.out.sealJson(value));
@@ -123,7 +134,10 @@ describe("hosting browser guests", () => {
   it("lets a new guest in with a fresh invite, chats both ways, and keeps the chat for the window", async () => {
     const me = await host();
     const inv = await invite(me);
-    expect(inv.url).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/g#i=[A-Za-z0-9_-]+&k=[A-Za-z0-9_-]{43}$/);
+    expect(inv.direct).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/g#i=[A-Za-z0-9_-]+&k=[A-Za-z0-9_-]{43}$/);
+    // The QR goes through the site for the guest's pass, carrying the same invite after `#` only.
+    expect(inv.url).toBe(`https://airvite.vercel.app/g#h=${new URL(inv.direct).host}&${inv.direct.split("#")[1]}&g=${inv.g}`);
+    expect(unb64u(inv.g).length).toBe(65);
     const g = await guest(me.base, { invite: inv });
     const w = await welcomeOf(g);
     expect(w.guestId).toMatch(/^[0-9a-f]{32}$/);
@@ -205,6 +219,9 @@ describe("hosting browser guests", () => {
     await until(() => plainAfter.closed());
 
     const replayer = await guest(me.base, { invite: inv });
+    // The first guest has gone, so the window is asked who this is: someone new.
+    const { ask } = await eventOf(me, "guest:asking");
+    expect((await me.window.api("POST", routes.guestAnswer(ask.id), {})).status).toBe(204);
     await welcomeOf(replayer);
     // Sealed as the next frame, then sent again: the counter has moved on, so the copy doesn't open.
     const sent: Buffer[] = [];
@@ -307,7 +324,7 @@ describe("hosting browser guests", () => {
 
   // A guest changes or takes back only their own words, and only for as long as anyone in the app may (two days): the
   // host's messages, and anything older, stay exactly as said. What either side changes shows on the other at once.
-  it("lets a guest edit and delete for everyone only their own recent messages, and shows the host's changes on their page", async () => {
+  it("lets a guest edit their own messages any time and delete them for everyone within two days, and shows the host's changes on their page", async () => {
     const me = await host();
     const g = await guest(me.base, { invite: await invite(me) });
     const w = await welcomeOf(g);
@@ -335,7 +352,7 @@ describe("hosting browser guests", () => {
     expect(me.contacts.message(hostMsg.id)).toMatchObject({ text: "from the host" });
     expect(me.contacts.message(hostMsg.id)?.deleted).toBeUndefined();
 
-    // Older than two days: theirs all the same, but it stays as said.
+    // Older than two days: its words can still be edited, as in the app, but it can't be deleted for everyone.
     g.send({ t: "send", id: "guestmsg00000011", text: "long ago" });
     await g.waitFor((f) => f.t === "msg" && (f.msg as Frame).id === "guestmsg00000011");
     me.contacts.updateMessage({ ...me.contacts.message("guestmsg00000011")!, createdAt: Date.now() - 3 * 24 * 60 * 60 * 1000 });
@@ -343,8 +360,10 @@ describe("hosting browser guests", () => {
     g.send({ t: "edit", id: "guestmsg00000011", text: "rewritten" });
     g.send({ t: "delete", id: "guestmsg00000011" });
     await until(() => g.frames.slice(mark).filter((f) => f.t === "msg").length >= 2);
-    expect(me.contacts.message("guestmsg00000011")).toMatchObject({ text: "long ago" });
+    expect(me.contacts.message("guestmsg00000011")).toMatchObject({ text: "rewritten" });
     expect(me.contacts.message("guestmsg00000011")?.deleted).toBeUndefined();
+    expect(latest("guestmsg00000011")).toMatchObject({ text: "rewritten" });
+    expect(latest("guestmsg00000011")!.deleted).toBeUndefined();
 
     // Their delete for everyone: "This message was deleted" in the window and on their page.
     g.send({ t: "delete", id: "guestmsg00000010" });
@@ -408,7 +427,7 @@ describe("hosting browser guests", () => {
   // fresh invite. Only the owner may say it's someone from before: a QR seen over a shoulder must never be enough to
   // read a past guest's chat, and once handed over, the old login must stop working.
   it("asks the window who a browser with only an invite is, and a past guest picked carries on there with new secrets", async () => {
-    const me = await host({ guestAskMs: 10_000 });
+    const me = await host();
     const first = await guest(me.base, { invite: await invite(me), name: "Cousin" });
     const w = await welcomeOf(first);
     first.send({ t: "send", id: "guestmsg00000010", text: "from before" });
@@ -446,8 +465,95 @@ describe("hosting browser guests", () => {
     expect((await welcomeOf(later)).guestId).toBe(w.guestId);
   });
 
-  it("lets a browser with only an invite in as someone new when the window says so, or doesn't answer in time", async () => {
-    const me = await host({ guestAskMs: 10_000 });
+  // A guest's pass (from the site's cookie, per browser and per host, sealed by the site to this host's identity key with
+  // the address and invite it's for) is how a browser that lost its saved login (Safari's 7-day wipe, the host's address
+  // changed) gets its chat back without the owner being asked. It still needs a live invite, a removed guest's pass is
+  // forgotten, and a pass no one has is someone new, never a past guest's chat.
+  it("lets a browser back in by its guest pass without asking, and a new pass in as someone new", async () => {
+    const me = await host();
+    const pass = b64u(randomBytes(32));
+    const sealedFor = (inv: Awaited<ReturnType<typeof invite>>, p = pass) => sealPass(inv.g, { p, h: inv.h, i: inv.i });
+    const inv1 = await invite(me);
+    const first = await guest(me.base, { invite: inv1, name: "Cousin", pass: sealedFor(inv1) });
+    const w = await welcomeOf(first);
+    first.send({ t: "send", id: "guestmsg00000020", text: "from before" });
+    await first.waitFor((f) => f.t === "msg");
+    first.socket.close();
+    await until(() => first.closed());
+    await eventOf(me, "device:updated", (e) => e.device.id === w.guestId && !e.device.here);
+
+    // Saved login gone, same browser (same pass): straight back in, new secrets, no question.
+    const inv2 = await invite(me);
+    const again = await guest(me.base, { invite: inv2, pass: sealedFor(inv2) });
+    const back = await welcomeOf(again);
+    expect(again.frames.some((f) => f.t === "wait")).toBe(false);
+    expect(back).toMatchObject({ guestId: w.guestId, name: "Cousin", history: [{ id: "guestmsg00000020" }] });
+    expect(back.key).not.toBe(w.key);
+    // The old login stops opening, as when the owner picks a past guest.
+    const old = await guest(me.base, { creds: { guestId: w.guestId, token: w.token, key: w.key! } });
+    await old.waitFor((f) => f.t === "denied", old.plain);
+
+    // Another browser's pass: someone new at once, since the only past guest is known by a pass already.
+    again.socket.close();
+    await until(() => again.closed());
+    const inv3 = await invite(me);
+    const other = await guest(me.base, { invite: inv3, pass: sealedFor(inv3, b64u(randomBytes(32))) });
+    const fresh = await welcomeOf(other);
+    expect(other.frames.some((f) => f.t === "wait")).toBe(false);
+    expect(fresh.guestId).not.toBe(w.guestId);
+    expect(fresh.history).toEqual([]);
+
+    // A pass alone with an expired or unknown invite opens nothing.
+    const noInvite = await guest(me.base, { invite: { i: "nosuchinvite", k: randomBytes(32) }, pass: sealedFor(inv3) });
+    await noInvite.waitFor((f) => f.t === "denied", noInvite.plain);
+
+    // Removed: their pass is forgotten, so the same browser comes back as a stranger, never into the old chat.
+    expect((await me.window.api("POST", routes.guestRemove(w.guestId))).status).toBe(204);
+    other.socket.close();
+    await until(() => other.closed());
+    const inv4 = await invite(me);
+    const removed = await guest(me.base, { invite: inv4, pass: sealedFor(inv4) });
+    const stranger = await welcomeOf(removed);
+    expect(removed.frames.some((f) => f.t === "wait")).toBe(false);
+    expect(stranger.guestId).not.toBe(w.guestId);
+    expect(stranger.history).toEqual([]);
+  });
+
+  // A link made with someone else's address `h` sends the victim's browser (and its sealed pass) to that someone's page,
+  // who may pass it on to the real host with a QR they saw. The host must take a pass only when it was sealed to its own
+  // key for its own address and for the invite joining; otherwise the join is as one without a pass (the owner is asked).
+  it("ignores a pass sealed for another address, another invite, or another host's key", async () => {
+    const me = await host();
+    const pass = b64u(randomBytes(32));
+    const inv1 = await invite(me);
+    const first = await guest(me.base, { invite: inv1, name: "Cousin", pass: sealPass(inv1.g, { p: pass, h: inv1.h, i: inv1.i }) });
+    const w = await welcomeOf(first);
+    first.socket.close();
+    await until(() => first.closed());
+    await eventOf(me, "device:updated", (e) => e.device.id === w.guestId && !e.device.here);
+
+    const otherKey = createECDH("prime256v1");
+    otherKey.generateKeys();
+    const inv = await invite(me);
+    const forged = [
+      sealPass(inv.g, { p: pass, h: "192.168.9.9:4545", i: inv.i }),
+      sealPass(inv.g, { p: pass, h: inv.h, i: inv1.i }),
+      sealPass(otherKey.getPublicKey().toString("base64url"), { p: pass, h: inv.h, i: inv.i }),
+      pass,
+    ];
+    for (const sealed of forged) {
+      const relayed = await guest(me.base, { invite: inv, pass: sealed });
+      // Not let in as Cousin: the owner is asked, as for a browser that brought no pass.
+      expect(await relayed.waitFor((f) => f.t === "wait")).toEqual({ t: "wait", host: { name: "Sayyam's Mac" } });
+      expect(relayed.frames.some((f) => f.t === "welcome")).toBe(false);
+      relayed.socket.close();
+      await until(() => relayed.closed());
+      await eventOf(me, "guest:asked");
+    }
+  });
+
+  it("lets a browser with only an invite in as someone new when the window says so", async () => {
+    const me = await host();
     const first = await guest(me.base, { invite: await invite(me), name: "Cousin" });
     const w = await welcomeOf(first);
     first.socket.close();
@@ -467,20 +573,35 @@ describe("hosting browser guests", () => {
     const cousin = await guest(me.base, { creds: { guestId: w.guestId, token: w.token, key: w.key! } });
     expect((await welcomeOf(cousin)).guestId).toBe(w.guestId);
 
-    // Unanswered: in as someone new once the wait is over.
-    const quick = await host();
-    const a = await guest(quick.base, { invite: await invite(quick) });
+  });
+
+  // Only the owner's answer decides who a joining browser is: no clock may hand it a chat (or make it someone new)
+  // behind their back, and a window opened later (the first closed, or reloaded) is asked the same open question.
+  it("keeps a browser with only an invite waiting until the window answers, asking a window opened later too", async () => {
+    const me = await host();
+    const a = await guest(me.base, { invite: await invite(me), name: "Cousin" });
     const wa = await welcomeOf(a);
     a.socket.close();
     await until(() => a.closed());
-    await eventOf(quick, "device:updated", (e) => e.device.id === wa.guestId && !e.device.here);
-    const b = await guest(quick.base, { invite: await invite(quick) });
+    await eventOf(me, "device:updated", (e) => e.device.id === wa.guestId && !e.device.here);
+
+    const b = await guest(me.base, { invite: await invite(me) });
     await b.waitFor((f) => f.t === "wait");
-    const { ask: unanswered } = await eventOf(quick, "guest:asking");
-    await eventOf(quick, "guest:asked", (e) => e.askId === unanswered.id);
-    const wb = await welcomeOf(b);
-    expect(wb.guestId).not.toBe(wa.guestId);
-    expect(wb.history).toEqual([]);
+    const { ask } = await eventOf(me, "guest:asking");
+    // Well past the old minute's worth of a short wait: still waiting, nothing settled.
+    await new Promise((r) => setTimeout(r, 500));
+    expect(b.frames.some((f) => f.t === "welcome")).toBe(false);
+    expect(me.window.events.some((e) => e.type === "guest:asked")).toBe(false);
+
+    const later = await connect(me.base, "Sayyam's Mac");
+    try {
+      const again = await later.waitFor("guest:asking", (e) => e.ask.id === ask.id);
+      expect(again.ask.past).toEqual([{ id: wa.guestId, name: "Cousin", lastSeen: expect.any(Number) }]);
+    } finally {
+      later.close();
+    }
+    expect((await me.window.api("POST", routes.guestAnswer(ask.id), { guestId: wa.guestId })).status).toBe(204);
+    expect((await welcomeOf(b)).guestId).toBe(wa.guestId);
   });
 
   it("gives a browser elsewhere on the Wi-Fi the guest page, never the app (the old guest mode is off)", async () => {
@@ -581,7 +702,7 @@ describe("what a guest can't do", () => {
 
   // A QR holder opening many tabs mustn't pile questions on the owner: past MAX_ASKS at once, a joiner is someone new.
   it("asks the window about at most a few joining browsers at once; the rest join as someone new", async () => {
-    const me = await host({ guestAskMs: 10_000 });
+    const me = await host();
     const first = await guest(me.base, { invite: await invite(me) });
     await welcomeOf(first);
     first.socket.close();
@@ -598,5 +719,175 @@ describe("what a guest can't do", () => {
     expect(extra.frames.some((f) => f.t === "wait")).toBe(false);
     expect(w.history).toEqual([]);
     for (const j of waiting) expect(j.frames.some((f) => f.t === "welcome")).toBe(false);
+  });
+});
+
+describe("a guest renaming themselves", () => {
+  // The host is the truth for a guest's name: the window, their later messages and their next welcome all follow it,
+  // and an untrusted page can't take another guest's name or rename in a loop.
+  it("keeps a new name for the window, later messages and the next welcome, and refuses another guest's", async () => {
+    const me = await host();
+    const cousin = await guest(me.base, { invite: await invite(me), name: "Cousin" });
+    await welcomeOf(cousin);
+    const g = await guest(me.base, { invite: await invite(me) });
+    const w = await welcomeOf(g);
+
+    // Taken by the other guest, in any case: refused in words the page toasts, keeping the name it has.
+    g.send({ t: "rename", name: "  cousin " });
+    const refused = await g.waitFor((f) => f.t === "name");
+    expect(refused).toEqual({ t: "name", name: "iPhone guest", why: "Someone here is already called “cousin”. Pick another name." });
+
+    g.send({ t: "rename", name: "  Aunt May\n" });
+    await g.waitFor((f) => f.t === "name" && f.name === "Aunt May" && !f.why);
+    await eventOf(me, "device:updated", (e) => e.device.id === w.guestId && e.device.name === "Aunt May");
+    g.send({ t: "send", id: "guestmsg00000100", text: "it's me" });
+    const created = await eventOf(me, "message:created", (e) => e.message.id === "guestmsg00000100");
+    expect(created.message.senderName).toBe("Aunt May");
+
+    g.socket.close();
+    await until(() => g.closed());
+    const back = await guest(me.base, { creds: { guestId: w.guestId, token: w.token, key: w.key! } });
+    expect((await welcomeOf(back)).name).toBe("Aunt May");
+  });
+
+  it("refuses an empty or too long name, and more than a few renames a minute", async () => {
+    const me = await host();
+    const g = await guest(me.base, { invite: await invite(me) });
+    await welcomeOf(g);
+    g.send({ t: "rename", name: "   " });
+    await g.waitFor((f) => f.t === "name" && f.why === "Your name can't be empty.");
+    g.send({ t: "rename", name: "x".repeat(65) });
+    await g.waitFor((f) => f.t === "name" && f.why === "Your name can be at most 64 characters.");
+    // Two tries used; the rest of the minute's allowance renames, and the next is refused.
+    for (let i = 2; i < RENAMES_PER_MINUTE; i++) g.send({ t: "rename", name: `Name ${i}` });
+    g.send({ t: "rename", name: "One too many" });
+    await g.waitFor((f) => f.t === "name" && f.why === "You've changed your name a lot. Try again in a minute.");
+    const last = g.frames.filter((f) => f.t === "name").at(-1)!;
+    expect(last.name).toBe(`Name ${RENAMES_PER_MINUTE - 1}`);
+
+    // The rule itself: a minute on, renames are allowed again; removed guests' names are free.
+    const now = 10 * 60_000;
+    const all: HostedGuest[] = [{ id: "a", token: "", key: "", name: "Bea", ua: "", lastSeen: 0, removed: true }];
+    expect(renameRefusal(all, "b", "bea", Array.from({ length: RENAMES_PER_MINUTE }, () => now - 60_000), now)).toBeUndefined();
+    expect(guestName("\u0007 Al\u0000i \t")).toBe("Ali");
+  });
+});
+
+describe("plain links for saving a big file on an iPhone", () => {
+  // The one way a host's file leaves unencrypted: so it must be asked for over the sealed socket, work once, soon,
+  // only while the connection that asked lasts, for that file in that guest's chat, and only for files too big to
+  // open on the phone. A link that outlives any of these is a plain copy of the owner's file for anyone on the Wi-Fi.
+  async function bigFile(me: Laptop, guestId: string, name: string, size: number) {
+    const path = join(me.dataDir, name);
+    await writeFile(path, "");
+    await truncate(path, size); // sparse: no half a gigabyte written
+    const res = await me.window.api("POST", routes.messages, { chatId: guestChatId(guestId), attachment: { name, size, mimeType: "video/mp4", live: true, path } });
+    expect(res.status).toBe(201);
+    return (await res.json()) as Message;
+  }
+  const ask = async (g: Awaited<ReturnType<typeof guest>>, id: string) => {
+    const before = g.frames.length;
+    g.send({ t: "plain", id });
+    await until(() => g.frames.slice(before).some((f) => f.t === "plain" && f.id === id));
+    return g.frames.slice(before).find((f) => f.t === "plain" && f.id === id)! as { token?: string; why?: string };
+  };
+  const fetchPlain = async (me: Laptop, token: string) => {
+    const res = await fetch(`${me.base}/g/plain/${token}`);
+    await res.body?.cancel();
+    return res;
+  };
+
+  it("gives a one-use link to a big file, plain, as a download, and never a second time", async () => {
+    const me = await host();
+    const g = await guest(me.base, { invite: await invite(me) });
+    const w = await welcomeOf(g);
+    const sent = await bigFile(me, w.guestId, "Holiday \u00e9t\u00e9.mp4", GUEST_PLAIN_MIN_BYTES);
+    const { token } = await ask(g, sent.id);
+    expect(token).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    const res = await fetchPlain(me, token!);
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-disposition")).toBe(`attachment; filename="Holiday _t_.mp4"; filename*=UTF-8''${encodeURIComponent("Holiday \u00e9t\u00e9.mp4")}`);
+    expect(Number(res.headers.get("content-length"))).toBe(GUEST_PLAIN_MIN_BYTES);
+    // Used: gone.
+    expect((await fetchPlain(me, token!)).status).toBe(404);
+    expect((await fetchPlain(me, "made-up")).status).toBe(404);
+  });
+
+  it("refuses a small file, another guest's file, a link past its minute, and one whose connection ended", async () => {
+    const me = await host();
+    const a = await guest(me.base, { invite: await invite(me) });
+    const wa = await welcomeOf(a);
+    const b = await guest(me.base, { invite: await invite(me), ua: "Mozilla/5.0 (Linux; Android 15)" });
+    const wb = await welcomeOf(b);
+    // Below the limit it opens sealed in the page: no plain link for it.
+    const small = await bigFile(me, wa.guestId, "small.mp4", GUEST_PLAIN_MIN_BYTES - 1);
+    expect(await ask(a, small.id)).toEqual(expect.objectContaining({ why: expect.any(String) }));
+    expect((await ask(a, small.id)).token).toBeUndefined();
+    // Another guest can't get a link to a file in someone else's chat.
+    const big = await bigFile(me, wa.guestId, "big.mp4", GUEST_PLAIN_MIN_BYTES);
+    expect((await ask(b, big.id)).token).toBeUndefined();
+
+    // Past GUEST_PLAIN_MS: refused, even unused.
+    const late = (await ask(a, big.id)).token!;
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(Date.now() + GUEST_PLAIN_MS + 1000);
+      expect((await fetchPlain(me, late)).status).toBe(404);
+    } finally {
+      vi.useRealTimers();
+    }
+
+    // The connection that asked ends: its links die with it.
+    const orphan = (await ask(a, big.id)).token!;
+    a.socket.close();
+    await until(() => a.closed());
+    await until(() => true, 50);
+    expect((await fetchPlain(me, orphan)).status).toBe(404);
+    expect(wb.guestId).not.toBe(wa.guestId);
+  });
+});
+
+describe("guest passes on the laptop", () => {
+  const g = (id: string, extra: Partial<HostedGuest> = {}): HostedGuest => ({ id, token: "t", key: "k", name: id, ua: "", lastSeen: 1, ...extra });
+  const nobody = () => false;
+
+  // Only a hash is kept: the pass itself is a bearer secret and must not sit in the host's storage.
+  it("keeps a pass as its hash, and only a pass of the right shape", () => {
+    const pass = b64u(randomBytes(32));
+    expect(passHash(pass)).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    expect(passHash(pass)).not.toBe(pass);
+    expect(passHash(pass)).toBe(passHash(pass));
+    expect(passHash("short")).toBeUndefined();
+    expect(passHash(42)).toBeUndefined();
+  });
+
+  it("lets a known pass straight in, never a removed guest's, and asks only about guests without one", () => {
+    const all = [g("a", { pass: "P1" }), g("b"), g("c", { pass: "P3", removed: true, key: "", token: "" })];
+    expect(whoJoins(all, "P1", nobody, 0)).toEqual({ known: "a", ask: [] });
+    expect(whoJoins(all, "P3", nobody, 0).known).toBeUndefined();
+    // A new pass: only "b" (no pass yet, so maybe this browser before it had one) is asked about.
+    expect(whoJoins(all, "P9", nobody, 0).ask.map((x) => x.id)).toEqual(["b"]);
+    // No pass (no internet at the join): every past guest, as before.
+    expect(whoJoins(all, undefined, nobody, 0).ask.map((x) => x.id).sort()).toEqual(["a", "b"]);
+    // Too many asks open: someone new.
+    expect(whoJoins(all, "P9", nobody, MAX_ASKS)).toEqual({ ask: [] });
+  });
+
+  it("makes the site link from the direct one and this host's identity key alone", () => {
+    const direct = `http://192.168.0.5:4545/g#i=${"A".repeat(22)}&k=${"B".repeat(43)}`;
+    expect(siteLink(direct, "G".repeat(87))).toBe(`https://airvite.vercel.app/g#h=192.168.0.5:4545&i=${"A".repeat(22)}&k=${"B".repeat(43)}&g=${"G".repeat(87)}`);
+    expect(siteLink("http://192.168.0.5:4545/elsewhere", "G".repeat(87))).toBeUndefined();
+  });
+
+  // The site seals with WebCrypto and the phone opens with its platform crypto: all three must agree byte for byte.
+  it("opens the shared sealed-pass vector, and only for its own address and invite", () => {
+    const secret = Buffer.from(passVectors.hostSecret, "hex");
+    const pub = Buffer.from(passVectors.hostPub, "base64url");
+    const { p, h, i } = JSON.parse(passVectors.plain);
+    expect(sealedPass(passVectors.sealed, secret, pub, i, [h])).toBe(passHash(p));
+    expect(sealedPass(passVectors.sealed, secret, pub, i, ["192.168.0.6:4545"])).toBeUndefined();
+    expect(sealedPass(passVectors.sealed, secret, pub, "B".repeat(22), [h])).toBeUndefined();
+    expect(sealedPass(passVectors.sealed.slice(0, -2) + "AA", secret, pub, i, [h])).toBeUndefined();
+    expect(sealedPass(p, secret, pub, i, [h])).toBeUndefined();
   });
 });

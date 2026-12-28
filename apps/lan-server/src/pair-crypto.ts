@@ -210,6 +210,44 @@ export function loungeSigner(m: LoungeCard): string | undefined | false {
   }
 }
 
+// ---------- Groups of paired devices ----------
+
+/**
+ * A group's id made from its creator's public key and a random salt (both base64url): "grp:" + the first 16 bytes of
+ * hash("landrop-group", key, salt), in hex, the same form as the random ids groups had before. Whoever shows a key and
+ * salt that make the id is the one who made it: nobody else can find another key that fits. The Android app's
+ * PairCrypto.groupIdOf makes the same.
+ */
+export function groupIdOf(creatorKey: string, salt: string): string {
+  return `grp:${hash("landrop-group", creatorKey, salt).subarray(0, 16).toString("hex")}`;
+}
+
+/** Whether `creatorKey` and `salt` made group `groupId`: its creator is then deviceIdOf(creatorKey). */
+export function groupCreatorProven(groupId: string, creatorKey: string | undefined, salt: string | undefined): creatorKey is string {
+  if (!creatorKey || !salt) return false;
+  try {
+    return Buffer.from(creatorKey, "base64url")[0] === 4 && groupIdOf(creatorKey, salt) === groupId;
+  } catch {
+    return false;
+  }
+}
+
+const groupRemovalDigest = (groupId: string, member: string, at: number) => hash("landrop-group-remove", groupId, member, String(at));
+
+/** The creator's signature that it removed `member` from `groupId` at `at`: signed, not encrypted. */
+export function signGroupRemoval(identity: Identity, groupId: string, member: string, at: number): string {
+  return signData("sha256", groupRemovalDigest(groupId, member, at), { key: identity.privateKey, dsaEncoding: "ieee-p1363" }).toString("base64url");
+}
+
+export function groupRemovalValid(creatorKey: string, groupId: string, member: string, at: number, sig: string | undefined): boolean {
+  if (!sig) return false;
+  try {
+    return verifyData("sha256", groupRemovalDigest(groupId, member, at), { key: publicKeyObject(creatorKey), dsaEncoding: "ieee-p1363" }, Buffer.from(sig, "base64url"));
+  } catch {
+    return false;
+  }
+}
+
 // ---------- Proving who answers ----------
 
 /**

@@ -1,0 +1,9 @@
+{
+  "hostSecret": "1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f",
+  "hostPub": "BGv4XV_oRZixDKYZnsCczX013NcZX90dx3N6DGcAbvJRuVLyXuwd7tH8oZGDiZBGY1fTFK37fpdguNmvyPOala0",
+  "ephSecret": "2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e",
+  "ephPub": "BAObhS22IkCKvlihjA8FZjGmykss_uwZiq4lAXytCdTo4gi2FuDcV3Wl2EB3XTja_UZ22jQQAhXovoV77SukrDA",
+  "plain": "{\"p\":\"PPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPP\",\"h\":\"192.168.0.5:4545\",\"i\":\"AAAAAAAAAAAAAAAAAAAAAA\"}",
+  "sealed": "BAObhS22IkCKvlihjA8FZjGmykss_uwZiq4lAXytCdTo4gi2FuDcV3Wl2EB3XTja_UZ22jQQAhXovoV77SukrDC64gWSwmSzroqFykHPJ-Vx3mQa_AHOY3P1H7Ktw248ZLugZWPZ9nL8t-Ldi7V0VUTmJfcoYBFmaQR3IhvQe_fkKIG8aK2aiWGdOK4JudsIZO6hgb8upsCcRlrMuZEr9cHfqvAHNW2FY6hvrfy-hz53ZhV6Fv6a_g",
+  "tag": "zID9aIyTg-SowX3pt58I3E"
+}

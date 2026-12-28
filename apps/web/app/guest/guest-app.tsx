@@ -3,14 +3,15 @@
 // The browser guest page: one chat with the phone that invited this browser, drawn with the app's own components
 // (ChatView, Bubble, the viewers, Developer mode). Only what's the guest's alone is here: joining and turned away,
 // the install strip, the end-to-end note, turning GuestConnection's state into the app's messages, and showing the
-// phone's files, which it serves only sealed: each is read and opened here (blobs.ts) before anything can show it.
+// phone's files, which it serves only sealed: each is read and opened here (blobs.ts) before anything can show it,
+// except videos and songs, which play while they download (stream.ts), still sealed on the wire.
 
 import { useEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore } from "react";
-import { BUBBLE_THUMB_STEPS, DELETE_FOR_EVERYONE_MS, GRID_THUMB_PX, bubbleThumbPx, isAvailable, previewKind, type Attachment, type Message } from "@landrop/protocol";
+import { BUBBLE_THUMB_STEPS, DELETE_FOR_EVERYONE_MS, GRID_THUMB_PX, GUEST_PLAIN_MIN_BYTES, bubbleThumbPx, isAvailable, previewKind, routes, type Attachment, type Message } from "@landrop/protocol";
 import { ChatView, type OpenChat } from "../chat-view";
 import { tileKind } from "../albums";
 import { AlbumView } from "../album";
-import { AudioPage } from "../audio-card";
+import { AudioPage, isVoiceName } from "../audio-card";
 import { MediaViewer, type MediaItem } from "../media-viewer";
 import { CantShowSheet, FileViewer, canOpenFile } from "../file-viewer";
 import { ConnectionBar } from "../connection-bar";
@@ -18,12 +19,13 @@ import { DevBubble } from "../dev-mode";
 import type { DevIssue, DevState } from "../host-update";
 import { ConfirmRemoveSheet, CopyChoiceSheet, saveWordsAsText } from "../selection";
 import { Toggle } from "../settings-kit";
-import { BellIcon, BottomSheet, CopyIcon, EditIcon, ReplyIcon, TrashIcon, FILLED_BUTTON, LockIcon, Logo, SaveIcon, StreamIcon, TEXT_BUTTON, Toast, WifiIcon, copyText, formatBytes, formatDay, formatTime, toastMs, type ToastNotice } from "../ui";
+import { AvatarPhotos, BellIcon, BottomSheet, CopyIcon, EditIcon, RenameDialog, ReplyIcon, TrashIcon, FILLED_BUTTON, LockIcon, Logo, SaveIcon, StreamIcon, TEXT_BUTTON, Toast, WifiIcon, copyText, formatBytes, formatDay, formatTime, toastMs, type ToastNotice } from "../ui";
 import { draftStore, useDraft } from "../drafts";
 import { movingName } from "../bubble";
 import { isHeic } from "../heic";
 import { blobCache } from "./blobs";
 import { GuestSendError, dropped } from "./connection";
+import { openStream, streamPlan, type StreamHandle } from "./stream";
 import type { GuestConnection, GuestMsg, GuestState } from "./types";
 
 const CHAT = "guest";
@@ -36,9 +38,12 @@ const DAY_MS = 86_400_000;
 const SHEET_RETRY_MS = 5000;
 /** Window errors go to the phone as issues while Developer mode is on: one at most this often. */
 const ERROR_EVERY_MS = 30_000;
-/** The phone's files up to this size are read whole, opened here and shown or played; bigger ones can only be saved. */
+/**
+ * The phone's files up to this size are read whole, opened here and shown or played; bigger ones can only be saved.
+ * Videos and songs that stream (stream.ts) have no limit: this is for those that can't (or whose stream failed).
+ */
 const OPEN_MAX = 200 * 1024 * 1024;
-/** Audio is read as soon as its bubble shows (to draw and play it): up to this size; bigger is saved instead. */
+/** Audio that doesn't stream (voice notes, or a type MSE won't take) is read as soon as its bubble shows: up to this size; bigger is saved instead. */
 const AUDIO_MAX = 16 * 1024 * 1024;
 /** Videos the viewer reads while swiping by; a bigger one shows only when opened from its own bubble. */
 const SWIPE_MAX = 32 * 1024 * 1024;
@@ -68,6 +73,20 @@ const keep = (key: string, value: string | null) => {
     // Not kept: only a convenience.
   }
 };
+
+/** iPhone and iPad (which says it's a Mac): Save of a big file there goes by a plain link (GUEST_PLAIN_MIN_BYTES). */
+const IOS = typeof navigator !== "undefined" && (/iPhone|iPad|iPod/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1));
+
+/**
+ * The phone's video or song plays while it downloads (stream.ts) where this browser can: never a voice note (small,
+ * read whole and drawn as a wave), nor a song whose length the phone didn't say (the player would read it to find out).
+ */
+function canStream(name: string, mime: string, size: number, seconds: number | undefined, stopped: boolean | undefined): boolean {
+  const kind = previewKind({ mimeType: mime, size });
+  if (stopped || (kind !== "video" && kind !== "audio")) return false;
+  if (kind === "audio" && (isVoiceName(name) || seconds === undefined)) return false;
+  return !!streamPlan(mime);
+}
 
 /** Saves a file from its address, as the app's Save does. */
 function download(url: string, name: string) {
@@ -113,6 +132,23 @@ function devBridge(conn: GuestConnection) {
       return e instanceof GuestSendError ? e.message : "Couldn't send it. Try again.";
     }
   };
+  // A screenshot by name: one picked here, or a filed one's read sealed from the phone once each, small or `full` size.
+  const filedShot = async (name: string, full: boolean) => {
+    const own = urls.get(name);
+    if (own) return own;
+    const filed = /^g~(.+)~(\d+)\.jpg$/.exec(name);
+    if (!filed) return undefined;
+    const key = full ? name + "~full" : name;
+    let url = filedShots.get(key);
+    if (!url) {
+      url = conn.readShot(filed[1]!, Number(filed[2]), full).then(
+        (blob) => URL.createObjectURL(blob),
+        () => (filedShots.delete(key), undefined),
+      );
+      filedShots.set(key, url);
+    }
+    return url;
+  };
   const dev = {
     get: async () => state(),
     set: async (next: boolean) => {
@@ -130,21 +166,9 @@ function devBridge(conn: GuestConnection) {
       urls.set(name, url);
       return { name, url };
     },
-    shot: async (name: string) => {
-      const own = urls.get(name);
-      if (own) return own;
-      const filed = /^g~(.+)~(\d+)\.jpg$/.exec(name);
-      if (!filed) return undefined;
-      let url = filedShots.get(name);
-      if (!url) {
-        url = conn.readShot(filed[1]!, Number(filed[2])).then(
-          (blob) => URL.createObjectURL(blob),
-          () => (filedShots.delete(name), undefined),
-        );
-        filedShots.set(name, url);
-      }
-      return url;
-    },
+    shot: (name: string) => filedShot(name, false),
+    // Opened full screen: read again at full size (the list's is small).
+    fullShot: (name: string) => filedShot(name, true),
     save: async (issue: { title: string; points: string[]; shots: string[] }) =>
       report({ title: issue.title, points: issue.points, shots: issue.shots.flatMap((n) => shots.get(n) ?? []) }),
     keepVideo: async () => undefined,
@@ -189,15 +213,15 @@ function devBridge(conn: GuestConnection) {
 
 // ---------- The guest's messages as the app's ----------
 
-function toMessage(g: GuestMsg, selfId: string, selfName: string, hostName: string, own: boolean, local: boolean): Message {
+function toMessage(g: GuestMsg, selfId: string, selfName: string, hostName: string, own: boolean, local: boolean, streams: boolean): Message {
   const f = g.file;
   let attachment: Attachment | undefined;
   if (f) {
     // Own: streamed from this page while it can read the file. The phone's: read from the phone, kept nowhere here.
-    const status: Attachment["status"] = own ? (g.stream && !g.stream.live ? "offline" : "live") : "ready";
+    const status: Attachment["status"] = own ? (g.stream && !g.stream.live ? "offline" : "live") : f.stopped ? "live" : "ready";
     const mime = f.mime || "application/octet-stream";
-    // The phone's file too big to read whole and open here: a plain file, saved (opened while saving).
-    const saveOnly = !own && (f.size > OPEN_MAX || (previewKind({ mimeType: mime, size: f.size }) === "audio" && f.size > AUDIO_MAX));
+    // The phone's file too big to read whole and open here, and that doesn't stream: a plain file, saved (opened while saving).
+    const saveOnly = !own && !streams && (f.size > OPEN_MAX || (previewKind({ mimeType: mime, size: f.size }) === "audio" && f.size > AUDIO_MAX));
     attachment = {
       name: f.name,
       size: f.size,
@@ -207,6 +231,8 @@ function toMessage(g: GuestMsg, selfId: string, selfName: string, hostName: stri
       ...(f.thumb && (!own || local) && { thumb: f.thumb }),
       ...(f.ratio && { ratio: f.ratio }),
       ...(f.seconds !== undefined && { seconds: f.seconds }),
+      // The phone stopped streaming it: the apps' stopped stream, its preview blurred in its place, nothing read.
+      ...(!own && f.stopped && { streamed: true as const, stopped: true as const }),
     };
   }
   return {
@@ -246,6 +272,29 @@ export function GuestApp({ conn }: { conn: GuestConnection }) {
     document.title = s.host ? `${s.host.name} · AirVite` : "AirVite";
   }, [s.host]);
 
+  // The host's face, as its own app draws it: its photo or picked animal from /api/peer/avatar (plain, as every LANDrop
+  // on the Wi-Fi reads it), read once per welcome; none there, the default its id (`face`) picks.
+  const face = s.host?.face;
+  const [hostPhoto, setHostPhoto] = useState<string>();
+  useEffect(() => {
+    if (!s.host) return;
+    let url: string | undefined;
+    let live = true;
+    fetch(routes.peerAvatar, { cache: "no-store" })
+      .then((r) => (r.ok && r.headers.get("content-type")?.startsWith("image/") ? r.blob() : undefined))
+      .then((b) => {
+        if (!b || !live) return;
+        url = URL.createObjectURL(b);
+        setHostPhoto(url);
+      })
+      .catch(() => {});
+    return () => {
+      live = false;
+      if (url) URL.revokeObjectURL(url);
+    };
+  }, [s.host]);
+  const hostFace = useMemo(() => (seed: string) => (seed === CHAT || seed === HOST ? { photo: hostPhoto, art: face } : undefined), [hostPhoto, face]);
+
   // Own photos and videos are shown from this page's own copy: one address each, let go with the page.
   const localUrls = useRef(new Map<string, { file: File; url: string }>());
   const localUrl = (id: string) => {
@@ -259,17 +308,25 @@ export function GuestApp({ conn }: { conn: GuestConnection }) {
     return url;
   };
 
+  // ---- The phone's videos and songs, streamed: one MediaSource each while it's played (stream.ts) ----
+  /** Streams by message id, and whether each is a video (let go when the viewer moves off it). */
+  const streams = useRef(new Map<string, { handle: StreamHandle; video: boolean }>());
+  /** Ones whose stream failed: played as before (unlocked whole, within OPEN_MAX / AUDIO_MAX) from then on. */
+  const [failedStreams] = useState(() => new Set<string>());
+  const [streamFails, streamFailed] = useReducer((n: number) => n + 1, 0);
+
   const { messages, byId, localPreviews } = useMemo(() => {
     const previews: Record<string, string> = {};
     const list = s.messages.map((g) => {
       const own = g.from === "guest";
       const url = own && g.file ? localUrl(g.id) : undefined;
       if (url) previews[g.id] = url;
-      return toMessage(g, selfId, selfName, hostName, own, !!url);
+      const f = g.file;
+      return toMessage(g, selfId, selfName, hostName, own, !!url, !own && !!f && !failedStreams.has(g.id) && canStream(f.name, f.mime, f.size, f.seconds, f.stopped));
     });
     return { messages: list, byId: new Map(list.map((m) => [m.id, m])), localPreviews: previews };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- localUrl reads the connection, which changes with `s`
-  }, [s.messages, selfId, selfName, hostName]);
+  }, [s.messages, selfId, selfName, hostName, streamFails]);
 
   const own = (m: Message) => m.senderId === selfId;
 
@@ -280,6 +337,37 @@ export function GuestApp({ conn }: { conn: GuestConnection }) {
   const whole = (id: string, start = true) => cache.get(id, (onProgress) => conn.readFile(id, { onProgress }), start);
   /** Its small picture at `px`, likewise. */
   const small = (id: string, px: number, start = true) => cache.get(`${id}@${px}`, () => conn.readFile(id, { px }), start);
+  /** The phone's video or song that streams (canStream), until its stream fails. */
+  const streamsOf = (m: Message) => {
+    const a = m.attachment;
+    return !!a && !own(m) && !failedStreams.has(m.id) && canStream(a.name, a.mimeType, a.size, a.seconds, a.stopped);
+  };
+  /** Its stream's address: nothing is read until a player opens it. A new one once the last was let go. */
+  const streamUrl = (m: Message) => {
+    const a = m.attachment!;
+    const id = m.id;
+    const kept = streams.current.get(id);
+    if (kept && !kept.handle.closed) return kept.handle.url;
+    const plan = streamPlan(a.mimeType);
+    if (!plan) return "";
+    const video = previewKind(a) === "video";
+    const handle = openStream({
+      size: a.size,
+      seconds: a.seconds,
+      plan,
+      read: (start, end, signal) => conn.readRange(id, start, end, signal),
+      onEnd: (failed, played) => {
+        if (streams.current.get(id)?.handle === handle) streams.current.delete(id);
+        if (!failed) return redraw();
+        // From now on it's unlocked whole first, as before streaming, where its size allows.
+        failedStreams.add(id);
+        streamFailed();
+        if (a.size > (video ? OPEN_MAX : AUDIO_MAX)) say(played ? `Couldn't play the rest of ${a.name}. Save it to watch it all.` : `Couldn't play ${a.name} here. Save it instead.`);
+      },
+    });
+    streams.current.set(id, { handle, video });
+    return handle.url;
+  };
   // An album's bubble shows its first four: the rest are read only when the album opens.
   const unseen = useMemo(() => {
     const count = new Map<string, number>();
@@ -304,9 +392,11 @@ export function GuestApp({ conn }: { conn: GuestConnection }) {
     return {
       download: SAVE + id,
       get preview() {
-        if (kind === "audio") return whole(id, start) ?? SILENT;
+        if (kind === "audio") return streamsOf(m) ? streamUrl(m) : (whole(id, start) ?? SILENT);
         if (kind !== "image") return whole(id, false) ?? "";
         const noSmall = cache.failed(`${id}@${GRID_THUMB_PX}`) || cache.failed(`${id}@${bubbleThumbPx(a.ratio)}`);
+        // A HEIC photo the host can't make a JPEG of: the JPEG preview it sent with it, as this page can't draw HEIC.
+        if (noSmall && a.thumb && isHeic(a.mimeType, a.name)) return small(id, bubbleThumbPx(a.ratio), false) ?? small(id, GRID_THUMB_PX, false) ?? a.thumb;
         // Its small picture stands in until the whole photo is here.
         return whole(id, start && (movingName(a) || noSmall)) ?? small(id, bubbleThumbPx(a.ratio), false) ?? small(id, GRID_THUMB_PX, false) ?? "";
       },
@@ -324,7 +414,15 @@ export function GuestApp({ conn }: { conn: GuestConnection }) {
       return { download: local, preview: local, thumb: "", sized: () => "" };
     }
     if (!m?.attachment) return { download: "", preview: "", thumb: "", sized: () => "" };
-    return hostUrls(m, !unseen.has(id));
+    // Stopped by the phone: nothing more is read of it, only what's already here is shown (blurred).
+    return hostUrls(m, !unseen.has(id) && !m.attachment.stopped);
+  };
+
+  /** The host's HEIC photo with no picture this page can draw: no JPEG from the host (a laptop without a maker), no preview. */
+  const heicBlank = (m: Message) => {
+    const a = m.attachment;
+    if (!a || own(m) || !isHeic(a.mimeType, a.name) || a.thumb || !cache.failed(`${m.id}@${VIEWER_PX}`)) return false;
+    return !small(m.id, bubbleThumbPx(a.ratio), false) && !small(m.id, GRID_THUMB_PX, false);
   };
 
   // Save on the phone's files: read, opened and saved here, saying how far it's got.
@@ -332,6 +430,8 @@ export function GuestApp({ conn }: { conn: GuestConnection }) {
   const saveHost = (id: string) => {
     const a = byId.get(id)?.attachment;
     if (!a) return;
+    // Too big for an iPhone to hold while it's unlocked: asked first, then saved by a plain link.
+    if (IOS && a.size >= GUEST_PLAIN_MIN_BYTES) return setPlainAsk(id);
     const ready = whole(id, false);
     if (ready) return download(ready, a.name);
     if (savingNow.current.has(id)) return;
@@ -357,6 +457,20 @@ export function GuestApp({ conn }: { conn: GuestConnection }) {
       })
       .catch(() => say(`Couldn't save ${a.name}. Try again.`))
       .finally(() => savingNow.current.delete(id));
+  };
+  /** A big file on an iPhone whose Save asks first: it would travel unencrypted. */
+  const [plainAsk, setPlainAsk] = useState<string>();
+  const savePlain = (id: string) => {
+    setPlainAsk(undefined);
+    const a = byId.get(id)?.attachment;
+    if (!a) return;
+    conn
+      .plainLink(id)
+      .then((path) => {
+        download(path, a.name);
+        say(`Saving ${a.name}…`, true);
+      })
+      .catch((e) => say(e instanceof GuestSendError ? e.message : `Couldn't save ${a.name}. Try again.`));
   };
   const saveRef = useRef(saveHost);
   useEffect(() => {
@@ -384,6 +498,11 @@ export function GuestApp({ conn }: { conn: GuestConnection }) {
     const timer = setTimeout(() => setToast(undefined), toastMs(toast.text));
     return () => clearTimeout(timer);
   }, [toast]);
+  // A queued edit or delete the phone refused: said once.
+  const notice = s.notice;
+  useEffect(() => {
+    if (notice) say(notice.text);
+  }, [notice?.n]); // eslint-disable-line react-hooks/exhaustive-deps
   /** Runs one of the connection's sends; what it says when it can't is the toast. */
   const attempt = (run: () => void) => {
     try {
@@ -435,17 +554,35 @@ export function GuestApp({ conn }: { conn: GuestConnection }) {
   };
   const savable = pickedMessages.filter((m) => m.attachment && isAvailable(m.attachment));
   /** One message picked, or one whole album: what Reply acts on, as on the laptop. */
-  /** Your own, through to the phone and sent within DELETE_FOR_EVERYONE_MS: it can be changed or deleted for everyone. */
-  const changeable = (m: Message) => own(m) && !m.waiting && !m.deleted && Date.now() - m.createdAt <= DELETE_FOR_EVERYONE_MS;
+  /** Your own, through to the phone: its words can be edited any time (offline too: sent on reconnect), as in the app. */
+  const editable = (m: Message) => own(m) && !m.waiting && !m.deleted;
+  /** And sent within DELETE_FOR_EVERYONE_MS: it can be deleted for everyone. */
+  const deletable = (m: Message) => editable(m) && Date.now() - m.createdAt <= DELETE_FOR_EVERYONE_MS;
   const [confirmingRemove, setConfirmingRemove] = useState(false);
   const pickedOne = pickedMessages.length === 1 || (pickedMessages.length > 1 && pickedMessages[0]!.albumId && pickedMessages.every((m) => m.albumId === pickedMessages[0]!.albumId)) ? pickedMessages[0] : undefined;
   const [copying, setCopying] = useState<Message[]>();
 
   // ---- What's open over the chat ----
   const [viewing, setViewing] = useState<{ id: string; within?: string[] }>();
+  /** The one the viewer has on screen: the only video that streams. */
+  const [shownId, setShownId] = useState<string>();
+  // A streamed video the viewer moved off, or closed: let go, with what it had buffered.
+  useEffect(() => {
+    for (const [id, s] of streams.current) if (s.video && id !== shownId) s.handle.close();
+  }, [shownId, viewing]);
   const [album, setAlbum] = useState<{ ids: string[]; startId: string }>();
   const [reading, setReading] = useState<string>();
   const [cantShow, setCantShow] = useState<string>();
+  // The host's HEIC photo opened full screen with no picture to draw: the app's "can't show it, Save it" instead.
+  const blankOpen = viewing && byId.get(viewing.id);
+  const blank = !!blankOpen && heicBlank(blankOpen);
+  useEffect(() => {
+    if (!blank || !viewing) return;
+    setViewing(undefined);
+    setCantShow(viewing.id);
+  }, [blank]); // eslint-disable-line react-hooks/exhaustive-deps
+  /** The app's own "Your name" sheet: the phone keeps the name and may refuse it (said in the toast). */
+  const [renaming, setRenaming] = useState(false);
   const [listening, setListening] = useState<string>();
   /** One of the phone's files being read to open it (read in full, or played full screen once it's here). */
   const [opening, setOpening] = useState<{ id: string; listen: boolean }>();
@@ -454,9 +591,11 @@ export function GuestApp({ conn }: { conn: GuestConnection }) {
     if (listen) setListening(m.id);
     else setReading(m.id);
   };
+  /** The phone's song full screen: streamed at once, or read whole first. */
+  const listenHost = (m: Message) => (streamsOf(m) ? setListening(m.id) : openHost(m, true));
   const openFile = (m: Message) => {
     const a = m.attachment!;
-    if (!own(m) && previewKind(a) === "audio") return openHost(m, true);
+    if (!own(m) && previewKind(a) === "audio") return listenHost(m);
     if (!canOpenFile(a.name, a.mimeType, true) || (!own(m) && a.size > OPEN_MAX)) return setCantShow(m.id);
     if (own(m)) setReading(m.id);
     else openHost(m, false);
@@ -489,6 +628,9 @@ export function GuestApp({ conn }: { conn: GuestConnection }) {
   // ---- The install sheet: once one of yours is through, at most once a day, never while typing or a file moves ----
   const target = useMemo(installTarget, []);
   const [installing, setInstalling] = useState(false);
+  // Android, once Install is tapped: how to install what's downloading.
+  const [installSteps, setInstallSteps] = useState(false);
+  const installed = () => target?.android && setInstallSteps(true);
   const [wantSheet, setWantSheet] = useState(false);
   const wasPending = useRef(new Set<string>());
   useEffect(() => {
@@ -560,6 +702,7 @@ export function GuestApp({ conn }: { conn: GuestConnection }) {
   const listeningMessage = listening ? byId.get(listening) : undefined;
 
   return (
+    <AvatarPhotos.Provider value={hostFace}>
     <div
       className="flex h-dvh flex-col bg-app text-foreground"
       onDragOver={(e) => e.preventDefault()}
@@ -569,7 +712,7 @@ export function GuestApp({ conn }: { conn: GuestConnection }) {
       }}
     >
       <ConnectionBar connection={s.status === "joining" ? "connecting" : online ? "online" : "offline"} onRetry={() => conn.retry()} />
-      {target && <InstallStrip target={target} />}
+      {target && <InstallStrip target={target} onInstall={installed} />}
       <section className="relative flex min-h-0 flex-1 flex-col">
         <ChatView
           chat={chat}
@@ -597,14 +740,15 @@ export function GuestApp({ conn }: { conn: GuestConnection }) {
             notice: (t) => say(t),
           }}
           headerAction={<DevSwitch on={dev} onChange={(on) => void bridge.set(on)} />}
-          menu={[]}
+          // The page shows no name or avatar of yours to tap: the chat menu is where you change it.
+          menu={s.me ? [{ label: "Change your name", onSelect: () => setRenaming(true) }] : []}
           filesOnSender={{ onSave: (m) => saveHost(m.id) }}
           onGroupInfo={() => {}}
           onLoungeInfo={() => {}}
           onShowFiles={() => {}}
           onLeaveGroup={() => {}}
           onClearChat={() => {}}
-          onOpenMedia={(m) => (!own(m) && m.attachment!.size > OPEN_MAX ? setCantShow(m.id) : setViewing({ id: m.id }))}
+          onOpenMedia={(m) => (!own(m) && m.attachment!.size > OPEN_MAX && !streamsOf(m) ? setCantShow(m.id) : setViewing({ id: m.id }))}
           onOpenFolder={() => {}}
           onOpenFile={openFile}
           // Straight from the tap: the browser only lets a picker open from one.
@@ -628,8 +772,8 @@ export function GuestApp({ conn }: { conn: GuestConnection }) {
             picked.length
               ? {
                   menu: [
-                    // Your own words can be changed while they may still be deleted for everyone: they show as edited.
-                    ...(pickedOne && pickedMessages.length === 1 && changeable(pickedOne) && pickedOne.text && !pickedOne.attachment
+                    // Your own words can be changed any time: they show as edited.
+                    ...(pickedOne && pickedMessages.length === 1 && editable(pickedOne) && pickedOne.text && !pickedOne.attachment
                       ? [
                           {
                             label: "Edit",
@@ -675,7 +819,7 @@ export function GuestApp({ conn }: { conn: GuestConnection }) {
           count={pickedMessages.length}
           trash={false}
           onForEveryone={
-            pickedMessages.every(changeable)
+            pickedMessages.every(deletable)
               ? () => {
                   setConfirmingRemove(false);
                   if (attempt(() => conn.deleteForEveryone(pickedMessages.map((m) => m.id)))) setPicked([]);
@@ -735,7 +879,7 @@ export function GuestApp({ conn }: { conn: GuestConnection }) {
           onToggle={() => {}}
           onOpenItem={(id) => {
             const m = byId.get(id)!;
-            if (previewKind(m.attachment!) === "audio") return own(m) ? setListening(id) : openHost(m, true);
+            if (previewKind(m.attachment!) === "audio") return own(m) ? setListening(id) : listenHost(m);
             if (tileKind(m) === "file") return openFile(m);
             setViewing({ id, within: albumMessages.map((x) => x.id) });
           }}
@@ -754,7 +898,9 @@ export function GuestApp({ conn }: { conn: GuestConnection }) {
           onClose={() => setListening(undefined)}
           onError={() => {
             setListening(undefined);
-            setCantShow(listeningMessage.id);
+            // Its stream failed: read whole and played, where it's small enough.
+            if (failedStreams.has(listeningMessage.id) && listeningMessage.attachment!.size <= AUDIO_MAX) openHost(listeningMessage, true);
+            else setCantShow(listeningMessage.id);
           }}
         />
       )}
@@ -769,14 +915,41 @@ export function GuestApp({ conn }: { conn: GuestConnection }) {
               if (!preview) return [];
               return [{ id: m.id, name: a!.name, kind, src: preview, download: saveUrl, title: sender(m), when: when(m), size: a!.size }];
             }
+            const id = m.id;
+            const still = () => small(id, bubbleThumbPx(a!.ratio), false) ?? small(id, GRID_THUMB_PX, false);
+            // A video that streams: played only while it's the one on screen (one MediaSource), its still either side.
+            // One too big to open whose stream failed: its still alone (Save still saves it).
+            const streamed = kind === "video" && streamsOf(m);
+            if (streamed || (kind === "video" && a!.size > OPEN_MAX)) {
+              const on = () => streamed && id === shownId;
+              return [
+                {
+                  id,
+                  name: a!.name,
+                  get kind() {
+                    return on() ? "video" : "image";
+                  },
+                  get src() {
+                    return on() ? streamUrl(m) : (still() ?? a!.thumb ?? "");
+                  },
+                  get thumb() {
+                    return small(id, GRID_THUMB_PX) ?? PIXEL;
+                  },
+                  download: SAVE + id,
+                  title: sender(m),
+                  when: when(m),
+                  size: a!.size,
+                },
+              ];
+            }
             // The phone's: read whole only when drawn (the one shown and either side), its small picture until then;
             // a big video only when it's the one opened.
             if (kind === "video" && a!.size > SWIPE_MAX && m.id !== viewing.id) return [];
-            const id = m.id;
-            const still = () => small(id, bubbleThumbPx(a!.ratio), false) ?? small(id, GRID_THUMB_PX, false);
-            // A HEIC photo, which this page can't draw: the host's largest JPEG of it instead, the whole photo only if
-            // the host can't make one. Save still saves the photo itself.
-            const heic = isHeic(a!.mimeType, a!.name) && !cache.failed(`${id}@${VIEWER_PX}`);
+            // A HEIC photo, which Chrome can't draw: never the photo itself, but the host's largest JPEG of it, else a
+            // smaller one, else the preview it sent with it; with none of those, "can't show" (heicBlank). Save still
+            // saves the photo itself.
+            const heic = isHeic(a!.mimeType, a!.name);
+            const jpeg = heic && !cache.failed(`${id}@${VIEWER_PX}`);
             return [
               {
                 id,
@@ -786,7 +959,8 @@ export function GuestApp({ conn }: { conn: GuestConnection }) {
                   return kind === "video" && !whole(id, false) ? "image" : kind;
                 },
                 get src() {
-                  return (heic ? small(id, VIEWER_PX) : whole(id)) ?? still() ?? "";
+                  if (heic) return (jpeg ? small(id, VIEWER_PX) : undefined) ?? still() ?? a!.thumb ?? PIXEL;
+                  return whole(id) ?? still() ?? "";
                 },
                 get thumb() {
                   return small(id, GRID_THUMB_PX) ?? PIXEL;
@@ -799,7 +973,11 @@ export function GuestApp({ conn }: { conn: GuestConnection }) {
             ];
           })}
           startId={viewing.id}
-          onClose={() => setViewing(undefined)}
+          onShow={setShownId}
+          onClose={() => {
+            setViewing(undefined);
+            setShownId(undefined);
+          }}
         />
       )}
       {readingMessage?.attachment && (
@@ -813,12 +991,52 @@ export function GuestApp({ conn }: { conn: GuestConnection }) {
           onClose={() => setReading(undefined)}
         />
       )}
+      {renaming && s.me && (
+        <RenameDialog
+          current={s.me.name}
+          onCancel={() => setRenaming(false)}
+          onSave={(name) => {
+            if (attempt(() => conn.rename(name))) setRenaming(false);
+          }}
+        />
+      )}
+      {plainAsk && byId.get(plainAsk)?.attachment && <PlainSaveSheet name={byId.get(plainAsk)!.attachment!.name} size={byId.get(plainAsk)!.attachment!.size} onSave={() => savePlain(plainAsk)} onClose={() => setPlainAsk(undefined)} />}
       {cantShowMessage?.attachment && <CantShowSheet name={cantShowMessage.attachment.name} download={urls(cantShowMessage.id).download} onClose={() => setCantShow(undefined)} />}
 
-      {installing && target && <InstallSheet target={target} hostName={hostName} apkSize={s.host?.apkSize} onClose={() => setInstalling(false)} />}
+      {installing && target && <InstallSheet target={target} hostName={hostName} apkSize={s.host?.apkSize} onClose={() => setInstalling(false)} onInstall={installed} />}
+      {installSteps && <InstallSteps onClose={() => setInstallSteps(false)} />}
       <DevBubble />
       <Toast notice={toast} onGone={() => setToast(undefined)} />
     </div>
+    </AvatarPhotos.Provider>
+  );
+}
+
+/**
+ * Save of a big file on an iPhone, asked first: Safari can't hold it to unlock it, so it would come as a plain download,
+ * which anyone on this Wi-Fi could see. Nothing is sent until "Save anyway".
+ */
+function PlainSaveSheet({ name, size, onSave, onClose }: { name: string; size: number; onSave: () => void; onClose: () => void }) {
+  return (
+    <BottomSheet label="Save without encryption?" onClose={onClose}>
+      <div className="px-6 text-center">
+        <h2 className="text-[20px] font-semibold tracking-tight text-foreground">Save without encryption?</h2>
+        <p className="pt-2 text-[14px] leading-6 text-muted">
+          This big file will travel unencrypted on the Wi-Fi. Save anyway?
+        </p>
+        <p className="truncate pt-1 text-[13px] text-muted">
+          {name} · {formatBytes(size)}
+        </p>
+      </div>
+      <div className="flex flex-col gap-1 px-6 pb-2 pt-5">
+        <button onClick={onSave} className={`${FILLED_BUTTON} w-full !py-3.5 !text-[16px]`}>
+          Save anyway
+        </button>
+        <button onClick={onClose} className={`${TEXT_BUTTON} w-full`}>
+          Cancel
+        </button>
+      </div>
+    </BottomSheet>
   );
 }
 
@@ -871,7 +1089,7 @@ function installTarget(): InstallTarget | undefined {
 const linkTarget = (href: string) => (href.startsWith("http") ? { target: "_blank", rel: "noopener" } : {});
 
 /** The AirVite app, always offered under the header on Android and computers: logo, why, Install. None on iPhone. */
-function InstallStrip({ target }: { target: InstallTarget }) {
+function InstallStrip({ target, onInstall }: { target: InstallTarget; onInstall: () => void }) {
   return (
     <div className="flex h-[56px] shrink-0 items-center gap-3 bg-gradient-to-r from-chip-on to-panel px-3">
       <span aria-hidden className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-panel text-accent">
@@ -881,7 +1099,7 @@ function InstallStrip({ target }: { target: InstallTarget }) {
         <span className="block truncate text-[14px] font-medium leading-5 text-foreground">Get the AirVite app</span>
         <span className="block truncate text-[12px] leading-4 text-chip-on-ink">Faster files, works in the background</span>
       </span>
-      <a href={target.href} {...linkTarget(target.href)} className={`${FILLED_BUTTON} shrink-0 !px-4 !py-2`}>
+      <a href={target.href} {...linkTarget(target.href)} onClick={onInstall} className={`${FILLED_BUTTON} shrink-0 !px-4 !py-2`}>
         Install
       </a>
     </div>
@@ -889,7 +1107,7 @@ function InstallStrip({ target }: { target: InstallTarget }) {
 }
 
 /** Why the app, in the phones' bottom sheet: what it is, where it comes from, three reasons, Install or Not now. */
-function InstallSheet({ target, hostName, apkSize, onClose }: { target: InstallTarget; hostName: string; apkSize?: number; onClose: () => void }) {
+function InstallSheet({ target, hostName, apkSize, onClose, onInstall }: { target: InstallTarget; hostName: string; apkSize?: number; onClose: () => void; onInstall: () => void }) {
   const line = target.android
     ? ["Free", ...(apkSize ? [formatBytes(apkSize)] : []), `downloads from ${hostName}, no internet needed`].join(" · ")
     : `Free · for ${target.os}`;
@@ -918,11 +1136,47 @@ function InstallSheet({ target, hostName, apkSize, onClose }: { target: InstallT
         ))}
       </ul>
       <div className="flex flex-col gap-1 px-6 pb-2 pt-5">
-        <a href={target.href} {...linkTarget(target.href)} onClick={onClose} className={`${FILLED_BUTTON} w-full !py-3.5 text-center !text-[16px]`}>
+        <a
+          href={target.href}
+          {...linkTarget(target.href)}
+          onClick={() => {
+            onClose();
+            onInstall();
+          }}
+          className={`${FILLED_BUTTON} w-full !py-3.5 text-center !text-[16px]`}
+        >
           Install
         </a>
         <button onClick={onClose} className={`${TEXT_BUTTON} w-full`}>
           Not now
+        </button>
+      </div>
+    </BottomSheet>
+  );
+}
+
+/** On an Android phone, once Install is tapped: the app is downloading, and how to install it from there. */
+function InstallSteps({ onClose }: { onClose: () => void }) {
+  const steps = ["Open the download", "Allow installing from your browser", "Tap Install"];
+  return (
+    <BottomSheet label="Install AirVite" onClose={onClose}>
+      <div className="px-6 text-center">
+        <h2 className="text-[22px] font-semibold tracking-tight text-foreground">Install AirVite</h2>
+        <p className="pt-1 text-[14px] text-muted">It's downloading. Then:</p>
+      </div>
+      <ol className="flex flex-col gap-4 px-8 pb-2 pt-6">
+        {steps.map((step, i) => (
+          <li key={step} className="flex items-center gap-4 text-[15px] text-foreground">
+            <span aria-hidden className="flex size-10 shrink-0 items-center justify-center rounded-full bg-chip-on text-[15px] font-semibold text-chip-on-ink">
+              {i + 1}
+            </span>
+            {step}
+          </li>
+        ))}
+      </ol>
+      <div className="flex flex-col px-6 pb-2 pt-5">
+        <button onClick={onClose} className={`${FILLED_BUTTON} w-full !py-3.5 !text-[16px]`}>
+          Got it
         </button>
       </div>
     </BottomSheet>

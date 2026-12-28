@@ -79,10 +79,11 @@ describe("search in what's loaded", () => {
     ...(text && { text }),
     ...(name && { attachment: { name, size: 1, mimeType: "application/pdf", status: "ready" as const } }),
   });
-  it("finds words or a file's name inside, newest first, and steps both ways", async () => {
+  // Search finds what people wrote, as on the phone: a file whose name matches isn't a match.
+  it("finds words inside, never a file's name, newest first, and steps both ways", async () => {
     const s = searchLoaded([m("1", "Report due"), m("2", "nothing"), m("3", undefined, "report.pdf"), m("4", "the REPORT")]);
-    expect(await s.count("report")).toEqual([3]);
-    expect(await walk(s, true, undefined, "report")).toEqual(["4", "3", "1"]);
-    expect(await walk(s, false, { id: "1", at: 0, row: 0, chat: 0 }, "report")).toEqual(["3", "4"]);
+    expect(await s.count("report")).toEqual([2]);
+    expect(await walk(s, true, undefined, "report")).toEqual(["4", "1"]);
+    expect(await walk(s, false, { id: "1", at: 0, row: 0, chat: 0 }, "report")).toEqual(["4"]);
   });
 });

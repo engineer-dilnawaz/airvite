@@ -60,8 +60,8 @@ export function searchAcross(chatIds: string[], ask: SearchAsk): ChatSearcher {
   };
 }
 
-/** Whether a message's words or file name hold `q` (lowercase), as search finds them in what's loaded. */
-const holds = (m: Message, q: string) => (m.text ?? "").toLowerCase().includes(q) || (m.attachment?.name ?? "").toLowerCase().includes(q);
+/** Whether a message's words hold `q` (lowercase), as search finds them in what's loaded: words only, never a file's name, as on the phone. */
+const holds = (m: Message, q: string) => (m.text ?? "").toLowerCase().includes(q);
 
 /**
  * Search in what's loaded, for a chat that's all here (a guest's page, another Wi-Fi's Lounge): the same steps over the

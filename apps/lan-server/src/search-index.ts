@@ -4,7 +4,7 @@ import { SEARCH_CAP, type SearchHit } from "@landrop/protocol";
 /**
  * Search in a chat, as the Android app's (Store.searchCount, searchStep): an index of every message's words, kept by
  * the database itself as messages come, change and go, so a search looks its words up instead of reading every
- * message. Beyond the Android app, a file's name is indexed too, as the laptop's search always found files by name.
+ * message. Like the Android app, only a message's words are found, never a file's name.
  * The messages there before the index are indexed in the background, a slice at a time (buildSearchIndex); until then
  * a search reads the chat a slice at a time, as before.
  */
@@ -12,8 +12,6 @@ import { SEARCH_CAP, type SearchHit } from "@landrop/protocol";
 /** How a store keeps a message, as SQL on a row named `r` ("new.", "old.", "m." or ""). */
 export interface SearchColumns {
   text: (r: string) => string;
-  /** Its file's name. */
-  name: (r: string) => string;
   /** True when it can be found: not deleted for everyone. */
   found: (r: string) => string;
   /** The columns those are read from, for the trigger that sees a message change. */
@@ -52,11 +50,11 @@ export const searchWords = (text: string): string[] => text.toLowerCase().normal
 const likeOf = (q: string) => "%" + q.replace(/\\/g, "\\\\").replace(/%/g, "\\%").replace(/_/g, "\\_") + "%";
 
 /**
- * The index's words for `q` in chat `chatId`, each matched as a word's start in a message's words or file name: "9941"
+ * The index's words for `q` in chat `chatId`, each matched as a word's start in a message's words: "9941"
  * finds "994120". The chat is a word of the index too (CHAT_TOKEN), so a word common in other chats is never read here.
  */
 const matchOf = (q: string, chatId: string) =>
-  `chat : "${Buffer.from(chatId, "utf8").toString("hex")}" AND {text name} : (${searchWords(q)
+  `chat : "${Buffer.from(chatId, "utf8").toString("hex")}" AND text : (${searchWords(q)
     .map((w) => `"${w}"*`)
     .join(" ")})`;
 
@@ -65,9 +63,10 @@ const CHAT_TOKEN = (r: string) => `hex(${r}chat_id)`;
 
 /**
  * The index: holds no copy of the words, only where they are; a row is taken out by its rowid. One made otherwise
- * (before it held each message's chat) is dropped and made again, filled in the background as any new one.
+ * (before it held each message's chat, or when it held file names too) is dropped and made again, filled in the
+ * background as any new one.
  */
-const FTS_SQL = `CREATE VIRTUAL TABLE messages_fts USING fts5(text, name, chat, content='', contentless_delete=1, tokenize='unicode61 remove_diacritics 2')`;
+const FTS_SQL = `CREATE VIRTUAL TABLE messages_fts USING fts5(text, chat, content='', contentless_delete=1, tokenize='unicode61 remove_diacritics 2')`;
 
 /** Each of `q`'s words starts a word of `text`, as the index matches them (any case, any accent). */
 const wordsIn = (text: string, q: string[]) => {
@@ -116,7 +115,7 @@ export function keepSearchIndex(db: DatabaseSync, c: SearchColumns): void {
 
 /** A message's words into the index, if it has any and can be found. */
 const add = (r: string, c: SearchColumns) =>
-  `INSERT INTO messages_fts (rowid, text, name, chat) SELECT ${r}rowid, ${c.text(r)}, ${c.name(r)}, ${CHAT_TOKEN(r)} WHERE ${c.found(r)} AND (${c.text(r)} IS NOT NULL OR ${c.name(r)} IS NOT NULL);`;
+  `INSERT INTO messages_fts (rowid, text, chat) SELECT ${r}rowid, ${c.text(r)}, ${CHAT_TOKEN(r)} WHERE ${c.found(r)} AND ${c.text(r)} IS NOT NULL;`;
 
 /** Takes the index out, to be added again and filled when the database is next opened: after VACUUM, which renumbers rows. */
 export function dropSearchIndex(db: DatabaseSync): void {
@@ -141,7 +140,7 @@ export async function buildSearchIndex(db: Db, c: SearchColumns, stopped: () => 
       const { top, upto } = db.prepare("SELECT top, upto FROM search_index").get() as { top: number; upto: number };
       if (upto >= top) return true;
       const to = Math.min(top, upto + INDEX_SLICE);
-      db.prepare(`INSERT INTO messages_fts (rowid, text, name, chat) SELECT rowid, ${c.text("")}, ${c.name("")}, ${CHAT_TOKEN("")} FROM messages WHERE rowid > ? AND rowid <= ? AND ${c.found("")} AND (${c.text("")} IS NOT NULL OR ${c.name("")} IS NOT NULL)`).run(upto, to);
+      db.prepare(`INSERT INTO messages_fts (rowid, text, chat) SELECT rowid, ${c.text("")}, ${CHAT_TOKEN("")} FROM messages WHERE rowid > ? AND rowid <= ? AND ${c.found("")} AND ${c.text("")} IS NOT NULL`).run(upto, to);
       db.prepare("UPDATE search_index SET upto = ?").run(to);
       return false;
     });
@@ -197,9 +196,9 @@ export async function searchCount(db: Db, c: SearchColumns, ready: boolean, chat
     const { n } = db
       .prepare(
         `SELECT COUNT(*) AS n FROM (SELECT 1 FROM messages m INDEXED BY ${c.chatIndex} WHERE ${scope.sql} AND ${slice.sql} AND ${c.found("m.")}
-           AND (${c.text("m.")} LIKE ? ESCAPE '\\' OR ${c.name("m.")} LIKE ? ESCAPE '\\') LIMIT ?)`,
+           AND ${c.text("m.")} LIKE ? ESCAPE '\\' LIMIT ?)`,
       )
-      .get(...scope.params, ...slice.params, like, like, SEARCH_CAP - count) as { n: number };
+      .get(...scope.params, ...slice.params, like, SEARCH_CAP - count) as { n: number };
     count += n;
     if (count >= SEARCH_CAP || !end) return count;
     from = end;
@@ -247,11 +246,11 @@ export async function searchStep(
       const slice = within(at, end, older);
       const rows = db
         .prepare(
-          `SELECT m.id, m.created_at AS at, m.rowid AS row, ${c.text("m.")} AS text, ${c.name("m.")} AS name FROM messages m INDEXED BY ${c.chatIndex}
-             WHERE ${scope.sql} AND ${slice.sql} AND ${c.found("m.")} AND (${c.text("m.")} LIKE ? ESCAPE '\\' OR ${c.name("m.")} LIKE ? ESCAPE '\\') ${order(older)} LIMIT ${CANDIDATES}`,
+          `SELECT m.id, m.created_at AS at, m.rowid AS row, ${c.text("m.")} AS text FROM messages m INDEXED BY ${c.chatIndex}
+             WHERE ${scope.sql} AND ${slice.sql} AND ${c.found("m.")} AND ${c.text("m.")} LIKE ? ESCAPE '\\' ${order(older)} LIMIT ${CANDIDATES}`,
         )
-        .all(...scope.params, ...slice.params, like, like) as { id: string; at: number; row: number; text: string | null; name: string | null }[];
-      for (const r of rows) if (!word || wordsIn(`${r.text ?? ""} ${r.name ?? ""}`, words)) return { id: r.id, at: r.at, row: r.row };
+        .all(...scope.params, ...slice.params, like) as { id: string; at: number; row: number; text: string | null }[];
+      for (const r of rows) if (!word || wordsIn(r.text ?? "", words)) return { id: r.id, at: r.at, row: r.row };
       if (rows.length < CANDIDATES) break;
       at = rows[rows.length - 1]!;
     }

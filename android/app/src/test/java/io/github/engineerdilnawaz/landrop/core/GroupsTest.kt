@@ -96,6 +96,6 @@ class GroupsTest {
         assertEquals(PeerEvent.GroupLeave(id, 3), wire.decodeFromString<PeerEvent>("""{"type":"group:leave","groupId":"$id","at":3}"""))
         assertTrue(PeerEvent.GroupRead(id, 1).aboutGroups)
         assertTrue(!PeerEvent.Read(id, 1).aboutGroups)
-        assertTrue(isGroupId(Groups.newId()))
+        assertTrue(isGroupId(Groups.newId(io.github.engineerdilnawaz.landrop.crypto.PairCrypto.newIdentity().publicKey).first))
     }
 }

@@ -132,6 +132,8 @@ function setUpContacts(db: DatabaseSync): void {
   // A big album opened is read on its own through this (page with `album`), never by walking its chat. Only valid JSON
   // is read for it, so a damaged row can never stop a write.
   db.exec(`CREATE INDEX IF NOT EXISTS messages_album ON messages (${ALBUM_OF}, created_at) WHERE ${ALBUM_OF} IS NOT NULL`);
+  // Remove old files reads only what's due through this, oldest first, never every file (dueToClean).
+  db.exec(`CREATE INDEX IF NOT EXISTS messages_clean ON messages (created_at) WHERE ${CLEAN_DUE}`);
   keepChatCounts(db, PAIRED_COLUMNS, { perDevice: false });
   keepThumbs(db, { gone: `${field("new.", "deleted")} IS 1 OR ${field("new.", "attachment.status")} IS NULL OR ${field("new.", "attachment.status")} = 'failed'`, watched: "json" });
   keepCapSizes(db, PAIRED_CAP);
@@ -153,14 +155,18 @@ const PAIRED_COLUMNS: MessageColumns = {
   watched: "chat_id, created_at, json",
 };
 const PAIRED_KINDS = kinds(PAIRED_COLUMNS);
-/** How a paired chat keeps a message's words and file name (in its JSON), for search in a chat (search-index.ts). */
+/** How a paired chat keeps a message's words (in its JSON), for search in a chat (search-index.ts). */
 const PAIRED_SEARCH: SearchColumns = {
   text: (r) => field(r, "text"),
-  name: (r) => field(r, "attachment.name"),
   found: (r) => `${field(r, "deleted")} IS NOT 1`,
   watched: "json",
   chatIndex: "messages_by_chat_time",
 };
+/**
+ * What Remove old files may take in paired chats: a file the other device sent, stored here. This laptop's own never
+ * go: a pasted picture or a recording may have no copy but this one. The same words make its index (messages_clean).
+ */
+const CLEAN_DUE = `${field("", "attachment.status")} = 'ready' AND ${field("", "senderId")} != 'self' AND ${field("", "deleted")} IS NOT 1`;
 /** What counts toward the storage limit in paired chats (capFiles): files stored here that the other device sent. */
 const PAIRED_CAP: CapColumns = {
   counted: (r) =>
@@ -862,6 +868,25 @@ export class ContactsStore {
 
   setLoungeClean(value: PairedSettings["loungeClean"]): void {
     this.db.prepare("INSERT INTO settings (key, value) VALUES ('loungeClean', ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value").run(String(value));
+  }
+
+  /** Remove old files: one of FILES_CLEAN_DAYS; 0 (keep them) until chosen. */
+  filesClean(): PairedSettings["filesClean"] {
+    const row = this.db.prepare("SELECT value FROM settings WHERE key = 'filesClean'").get() as { value: string } | undefined;
+    const days = Number(row?.value);
+    return days === 30 || days === 90 || days === 180 ? days : 0;
+  }
+
+  setFilesClean(value: PairedSettings["filesClean"]): void {
+    this.db.prepare("INSERT INTO settings (key, value) VALUES ('filesClean', ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value").run(String(value));
+  }
+
+  /** Remove old files: up to `limit` of paired chats' files due (CLEAN_DUE) sent before `before`, oldest first. */
+  dueToClean(before: number, limit: number): string[] {
+    const rows = this.db
+      .prepare(`SELECT id FROM messages INDEXED BY messages_clean WHERE ${CLEAN_DUE} AND created_at < ? ORDER BY created_at LIMIT ?`)
+      .all(before, limit) as { id: string }[];
+    return rows.map((r) => r.id);
   }
 
   /** Settings → Storage → Keep at most, for this whole computer; the default until it's chosen. */

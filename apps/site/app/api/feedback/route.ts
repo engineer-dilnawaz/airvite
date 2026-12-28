@@ -1,5 +1,5 @@
-const crypto = require("node:crypto");
-const store = require("./_store");
+import { randomUUID } from "node:crypto";
+import * as store from "../../../lib/store";
 
 const KINDS = new Set(["problem", "idea", "other"]);
 const SOURCES = new Set(["app", "web"]);
@@ -17,20 +17,19 @@ const PER_MINUTE = 20; // across everyone, a ceiling against floods
  * internet can still send) or from the website's form. Only what the person chose or typed is stored, with the app version
  * and kind of device. No address is read or kept.
  */
-module.exports = async function handler(request, response) {
-  if (request.method !== "POST") return response.status(405).end();
-  if (!store.configured) return response.status(503).json({ message: "Feedback is not available right now" });
-  const body = request.body && typeof request.body === "object" ? request.body : {};
+export async function POST(request: Request) {
+  if (!store.configured()) return Response.json({ message: "Feedback is not available right now" }, { status: 503 });
+  const body = await store.bodyOf(request);
   // A hidden field only bots fill in: pretend it worked.
-  if (body.website) return response.status(204).end();
+  if (body.website) return store.empty(204);
 
   const message = typeof body.message === "string" ? body.message.trim() : "";
   const email = typeof body.email === "string" ? body.email.trim() : "";
-  const tags = Array.isArray(body.tags) ? [...new Set(body.tags.filter((t) => TAGS.has(t)))] : [];
-  if (!KINDS.has(body.kind) || message.length > 2000 || (message.length < 3 && tags.length === 0)) return response.status(400).json({ message: "Tick what happened or write a few words" });
-  if (email && (email.length > 120 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))) return response.status(400).json({ message: "That email does not look right" });
+  const tags: string[] = Array.isArray(body.tags) ? [...new Set<string>(body.tags.filter((t: unknown) => TAGS.has(t as string)))] : [];
+  if (!KINDS.has(body.kind) || message.length > 2000 || (message.length < 3 && tags.length === 0)) return Response.json({ message: "Tick what happened or write a few words" }, { status: 400 });
+  if (email && (email.length > 120 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))) return Response.json({ message: "That email does not look right" }, { status: 400 });
   // Only the five details the person was shown, each a short string.
-  const device = {};
+  const device: Record<string, string> = {};
   if (body.device && typeof body.device === "object") {
     for (const key of ["device", "os", "browser", "screen", "language"]) {
       const value = body.device[key];
@@ -49,10 +48,10 @@ module.exports = async function handler(request, response) {
       install ? ["INCR", `fb:inst:${day}:${install}`] : ["GET", "fb:none"],
     ]);
     await store.run([["EXPIRE", `fb:rate:${minute}`, 120], ...(install ? [["EXPIRE", `fb:inst:${day}:${install}`, 90_000]] : [])]);
-    if (perMinute > PER_MINUTE || (install && perInstall > PER_INSTALL_PER_DAY)) return response.status(429).json({ message: "Too many messages, try again later" });
+    if (perMinute > PER_MINUTE || (install && perInstall > PER_INSTALL_PER_DAY)) return Response.json({ message: "Too many messages, try again later" }, { status: 429 });
 
     const item = {
-      id: crypto.randomUUID(),
+      id: randomUUID(),
       at: now,
       kind: body.kind,
       ...(message ? { message } : {}),
@@ -69,8 +68,8 @@ module.exports = async function handler(request, response) {
       ...(body.test === true ? { test: true } : {}),
     };
     await store.run([["LPUSH", "fb:items", JSON.stringify(item)], ["LTRIM", "fb:items", 0, KEEP - 1]]);
-    return response.status(204).end();
+    return store.empty(204);
   } catch {
-    return response.status(500).json({ message: "Could not save that, try again" });
+    return Response.json({ message: "Could not save that, try again" }, { status: 500 });
   }
-};
+}

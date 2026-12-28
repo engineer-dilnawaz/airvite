@@ -3,8 +3,6 @@ import type { NotifyAbout } from "./notices";
 
 // The only ways LANDrop's own windows reach the app. The main process checks which window is asking.
 contextBridge.exposeInMainWorld("landrop", {
-  saveQr: (): Promise<void> => ipcRenderer.invoke("qr:save"),
-  shareQr: (): Promise<void> => ipcRenderer.invoke("qr:share"),
   /** The bar over another computer's LANDrop goes back to this one's. */
   leaveOther: (): Promise<void> => ipcRenderer.invoke("guest:leave"),
   update: {
@@ -75,6 +73,8 @@ contextBridge.exposeInMainWorld("landrop", {
     clearLounge: (): Promise<"cancelled" | "failed" | undefined> => ipcRenderer.invoke("storage:clear-lounge"),
     /** Every chat, message, file, the Lounge, notifications and clipboard history go; settings and paired devices stay. The window reloads after. */
     clearContent: (): Promise<"cancelled" | "failed" | undefined> => ipcRenderer.invoke("storage:clear-content"),
+    /** Before Settings → Storage deletes files: nothing once the owner confirms it's them; else why not. */
+    confirmDelete: (): Promise<"cancelled" | "failed" | undefined> => ipcRenderer.invoke("storage:confirm-delete"),
   },
   /** Developer mode: the log, crashes written down as issues, and issues sent to LANDrop's repo. The chat window only. */
   dev: {

@@ -1,4 +1,4 @@
-import { createHash, generateKeyPairSync, randomBytes, sign } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { chmod, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
@@ -34,7 +34,7 @@ import {
 import type { DatabaseSync } from "node:sqlite";
 import { openDatabase } from "../src/chat-counts.js";
 import { ChatStore, platformOf } from "../src/chat.js";
-import { buildApp, contentDisposition, hotspotBridges, orderJoinAddresses, parseRange, vmBridge } from "../src/app.js";
+import { buildApp, contentDisposition, orderJoinAddresses, parseRange } from "../src/app.js";
 import { startHost } from "../src/host.js";
 import type { Network } from "../src/network.js";
 import { hostsOf, kindOf, parseGateway, parseNeighbours, probeLanDrop, type ScannedDevice } from "../src/network.js";
@@ -46,7 +46,7 @@ let dataDir: string;
 let app: Awaited<ReturnType<typeof buildApp>>;
 
 async function start(isHost?: () => boolean, liveGraceMs?: number) {
-  app = await buildApp({ oldGuests: true, dataDir, isHost, liveGraceMs });
+  app = await buildApp({ dataDir, isHost, liveGraceMs });
   await app.listen({ host: "127.0.0.1", port: 0 });
   base = `http://127.0.0.1:${(app.server.address() as { port: number }).port}`;
 }
@@ -180,18 +180,11 @@ describe("shared clipboard", () => {
     for (const c of [laptop, phone, later]) c.socket.close();
   });
 
-  it("lets only the sharer take an entry back, not another device and not the host", async () => {
-    // What you shared is yours: nobody else on the Wi-Fi, the host's own window included, can stop sharing it.
-    await app.close();
-    let fromHost = false;
-    app = await buildApp({ oldGuests: true, dataDir, isHost: () => fromHost });
-    await app.listen({ host: "127.0.0.1", port: 0 });
-    base = `http://127.0.0.1:${(app.server.address() as { port: number }).port}`;
+  it("lets only the sharer take an entry back, not another window", async () => {
+    // What you shared is yours: no other window can stop sharing it.
     const sharer = await join_("Sharer");
     const other = await join_("Other");
-    fromHost = true;
     const host = await join_("Host");
-    fromHost = false;
 
     sharer.socket.send(JSON.stringify({ type: "clip:share", text: "first" }));
     const first = (await other.waitFor("clip:shared")).clip;
@@ -432,39 +425,6 @@ describe("notifications", () => {
   });
 });
 
-describe("join QR code scans", () => {
-  /** A page opened from the QR code: its first hello carries viaQr. */
-  async function scan(name: string) {
-    const socket = new WebSocket(base.replace("http", "ws") + routes.ws);
-    await new Promise<void>((r) => socket.once("open", () => r()));
-    const welcome = new Promise<Extract<ServerEvent, { type: "session:welcome" }>>((resolve) =>
-      socket.on("message", (raw) => {
-        const event = JSON.parse(raw.toString()) as ServerEvent;
-        if (event.type === "session:welcome") resolve(event);
-      }),
-    );
-    const hello = { type: "hello", protocolVersion: PROTOCOL_VERSION, name, tabId: randomBytes(16).toString("hex"), viaQr: true, ...newIdentity() };
-    socket.send(JSON.stringify(hello));
-    return { socket, welcome: await welcome };
-  }
-
-  it("counts only pages opened from the code, and tells everyone the new total at once", async () => {
-    const mac = await join_("Mac");
-    const before = mac.welcome.qrScans;
-    // An ordinary join, like a reconnect or a typed address, is not a scan.
-    const typed = await join_("Typed");
-    expect(typed.welcome.qrScans).toBe(before);
-
-    const phone = await scan("Phone");
-    expect(phone.welcome.qrScans).toBe(before + 1);
-    // The computer showing the code sees the count go up without reloading.
-    await mac.waitFor("qr:scanned", (e) => e.scans === before + 1);
-    // And it survives: a device joining later is told the same total.
-    expect((await join_("Later")).welcome.qrScans).toBe(before + 1);
-    phone.socket.close();
-  });
-});
-
 describe("group chat", () => {
   it("shows every device who is online and drops them when they leave", async () => {
     const mac = await join_("Mac");
@@ -557,17 +517,12 @@ describe("group chat", () => {
     expect((await join_("Later")).welcome.messages.map((m) => m.id)).toContain(message.id);
   });
 
-  it("lets anyone delete any Lounge message for themselves, the host included, and no one for the others", async () => {
-    await app.close();
-    let hostAddressCheck = false;
-    await start(() => hostAddressCheck);
+  it("lets anyone delete any Lounge message for themselves, and no one for the others", async () => {
     const phone = await join_("iPhone");
     const laptop = await join_("Laptop");
     const res = await api(phone, "POST", routes.messages, { chatId: GROUP_CHAT_ID, text: "phone's message" });
     const { id } = (await res.json()) as Message;
 
-    expect((await api(laptop, "DELETE", routes.message(id))).status).toBe(204);
-    hostAddressCheck = true; // the same request, now coming from the host machine
     expect((await api(laptop, "DELETE", routes.message(id))).status).toBe(204);
     expect(phone.events.some((e) => e.type === "message:deleted" || e.type === "message:hidden")).toBe(false);
   });
@@ -1457,7 +1412,7 @@ describe("one address for everything", () => {
     await writeFile(join(webDir, "index.html"), "<!doctype html><title>LANDrop</title>");
     await writeFile(join(webDir, "_next", "static", "app-3f9a.js"), "console.log(1)");
     await app.close();
-    app = await buildApp({ oldGuests: true, dataDir, webDir });
+    app = await buildApp({ dataDir, webDir });
     await app.listen({ host: "127.0.0.1", port: 0 });
     base = `http://127.0.0.1:${(app.server.address() as { port: number }).port}`;
 
@@ -1479,7 +1434,7 @@ describe("one address for everything", () => {
 describe("other devices on the network", () => {
   async function startWithScan(scan: () => Promise<NetworkDevice[]>) {
     await app.close();
-    app = await buildApp({ oldGuests: true, dataDir, scanNetwork: scan, neighboursReadable: async () => true });
+    app = await buildApp({ dataDir, scanNetwork: scan, neighboursReadable: async () => true });
     await app.listen({ host: "127.0.0.1", port: 0 });
     base = `http://127.0.0.1:${(app.server.address() as { port: number }).port}`;
   }
@@ -1499,7 +1454,7 @@ describe("other devices on the network", () => {
     // A phone keeps its hardware address on one Wi-Fi, so the scan finding it again is the same phone.
     const macs = ["4a:11:22:33:44:55", "9e:66:77:88:99:00"];
     await app.close();
-    app = await buildApp({ oldGuests: true,
+    app = await buildApp({
       dataDir,
       machineOf: async () => macs.shift(),
       neighboursReadable: async () => true,
@@ -1524,7 +1479,7 @@ describe("other devices on the network", () => {
   // the host has to say so: otherwise the empty list looks like an empty Wi-Fi.
   it("says when the system won't let LANDrop see the network, so the app can ask for access", async () => {
     await app.close();
-    app = await buildApp({ oldGuests: true, dataDir, scanNetwork: async () => [], neighboursReadable: async () => false });
+    app = await buildApp({ dataDir, scanNetwork: async () => [], neighboursReadable: async () => false });
     await app.listen({ host: "127.0.0.1", port: 0 });
     base = `http://127.0.0.1:${(app.server.address() as { port: number }).port}`;
     const alice = await join_("Alice");
@@ -1533,7 +1488,7 @@ describe("other devices on the network", () => {
 
   it("says nothing extra when devices were found by asking them, even though the table is hidden", async () => {
     await app.close();
-    app = await buildApp({ oldGuests: true, dataDir, scanNetwork: async () => [{ address: "192.168.0.1", kind: "router" }], neighboursReadable: async () => false });
+    app = await buildApp({ dataDir, scanNetwork: async () => [{ address: "192.168.0.1", kind: "router" }], neighboursReadable: async () => false });
     await app.listen({ host: "127.0.0.1", port: 0 });
     base = `http://127.0.0.1:${(app.server.address() as { port: number }).port}`;
     const alice = await join_("Alice");
@@ -1616,7 +1571,7 @@ describe("one phone, several browsers, no hardware address", () => {
 
   beforeEach(async () => {
     await app.close();
-    app = await buildApp({ oldGuests: true, dataDir, machineOf: async () => undefined });
+    app = await buildApp({ dataDir, machineOf: async () => undefined });
     await app.listen({ host: "127.0.0.1", port: 0 });
     base = `http://127.0.0.1:${(app.server.address() as { port: number }).port}`;
   });
@@ -1668,7 +1623,7 @@ describe("naming devices that aren't on LANDrop", () => {
   let scan: ScannedDevice[] = [];
   async function startNaming(isHost: () => boolean) {
     await app.close();
-    app = await buildApp({ oldGuests: true, dataDir, isHost, machineOf: async () => undefined, neighboursReadable: async () => true, scanNetwork: async () => scan });
+    app = await buildApp({ dataDir, isHost, machineOf: async () => undefined, neighboursReadable: async () => true, scanNetwork: async () => scan });
     await app.listen({ host: "127.0.0.1", port: 0 });
     base = `http://127.0.0.1:${(app.server.address() as { port: number }).port}`;
   }
@@ -1705,12 +1660,8 @@ describe("naming devices that aren't on LANDrop", () => {
     expect((await listed(host))[0].name).toBe("Android_29GODV8G");
   });
 
-  it("is only for the host, and only for devices the scan found", async () => {
+  it("is only for devices the scan found", async () => {
     scan = [{ address: "192.168.0.60", mac: "3e:41:c2:83:2a:60" }];
-    await startNaming(() => false);
-    const guest = await join_("Guest");
-    await listed(guest);
-    expect((await rename(guest, "192.168.0.60", "Mine now")).status).toBe(403);
     await startNaming(() => true);
     const host = await join_("Mac");
     await listed(host);
@@ -1724,7 +1675,7 @@ describe("merging devices by hand", () => {
   async function startHostApp(isHost: () => boolean) {
     await app.close();
     nextMac = undefined;
-    app = await buildApp({ oldGuests: true, dataDir, isHost, machineOf: async () => nextMac });
+    app = await buildApp({ dataDir, isHost, machineOf: async () => nextMac });
     await app.listen({ host: "127.0.0.1", port: 0 });
     base = `http://127.0.0.1:${(app.server.address() as { port: number }).port}`;
   }
@@ -1761,13 +1712,6 @@ describe("merging devices by hand", () => {
     expect(seen.online.find((d) => d.id === ids[0])!.machine).toBe(machine);
   });
 
-  it("is only for the host, so a guest can't rearrange everyone's contacts", async () => {
-    await startHostApp(() => false);
-    const guest = await join_("Guest");
-    const other = await join_("Other");
-    expect((await merge(guest, [guest.welcome.self.id, other.welcome.self.id])).status).toBe(403);
-  });
-
   it("needs at least two devices that have joined", async () => {
     await startHostApp(() => true);
     const host = await join_("Mac");
@@ -1782,7 +1726,7 @@ describe("one phone, several browsers", () => {
     // Joins happen in order, so each lookup answers for the next browser to join.
     const machines = ["4a:11:22:33:44:55", "4a:11:22:33:44:55", "9e:66:77:88:99:00"];
     await app.close();
-    app = await buildApp({ oldGuests: true, dataDir, machineOf: async () => machines.shift() });
+    app = await buildApp({ dataDir, machineOf: async () => machines.shift() });
     await app.listen({ host: "127.0.0.1", port: 0 });
     base = `http://127.0.0.1:${(app.server.address() as { port: number }).port}`;
 
@@ -1803,205 +1747,6 @@ describe("one phone, several browsers", () => {
     const later = await join_("Mac · Safari");
     const directory = later.welcome.directory.filter((d) => d.id !== later.welcome.self.id && d.id !== laptop.welcome.self.id);
     expect(new Set(directory.map((d) => d.machine)).size).toBe(1);
-  });
-});
-
-describe("recognising a phone that comes back as new", () => {
-  // A browser's identity lives in its storage, which Safari clears after a week unused, a reinstalled
-  // Home Screen app loses, and another browser doesn't share. The phone's hardware address survives all
-  // of these on one Wi-Fi, so the host can give the phone back the device it was, with its chats.
-  const PHONE = "4a:11:22:33:44:55";
-  async function startWith(machineOf: () => Promise<string | undefined>) {
-    await app.close();
-    app = await buildApp({ oldGuests: true, dataDir, isHost: () => false, machineOf });
-    await app.listen({ host: "127.0.0.1", port: 0 });
-    base = `http://127.0.0.1:${(app.server.address() as { port: number }).port}`;
-  }
-  /** Waits until the host has looked up which phone this device is on. */
-  const known = (c: Client) => c.waitFor("presence:update", (e) => e.online.some((d) => d.id === c.welcome.self.id && !!d.machine));
-  /** A browser that has just made up its identity says hello; resolves with what the host answers first. */
-  async function freshHello() {
-    const { waitFor, ready } = open({ ...newIdentity(), fresh: true }, "iPhone · Safari");
-    await ready;
-    return Promise.race([waitFor("session:restore"), waitFor("session:welcome")]);
-  }
-
-  it("gives a fresh browser on a known phone that phone's device back, history and all", async () => {
-    await startWith(async () => PHONE);
-    const before = await join_("Sam's iPhone");
-    await known(before);
-    await api(before, "POST", routes.messages, { chatId: GROUP_CHAT_ID, text: "from before" });
-    before.socket.close();
-
-    const answer = await freshHello();
-    expect(answer).toMatchObject({ type: "session:restore", deviceId: before.welcome.self.id, name: "Sam's iPhone" });
-    const restored = answer as Extract<typeof answer, { type: "session:restore" }>;
-    const again = await join_(restored.name, { deviceId: restored.deviceId, deviceSecret: restored.deviceSecret });
-    expect(again.welcome.self.id).toBe(before.welcome.self.id);
-    expect(again.welcome.messages.map((m) => m.text)).toContain("from before");
-  });
-
-  it("keeps the phone's other browser signed in after restoring, since both are the same device", async () => {
-    await startWith(async () => PHONE);
-    const identity = newIdentity();
-    const chrome = await join_("Sam's iPhone", identity);
-    await known(chrome);
-    chrome.socket.close();
-    expect((await freshHello()).type).toBe("session:restore");
-    expect((await join_("Sam's iPhone", identity)).welcome.self.id).toBe(chrome.welcome.self.id);
-  });
-
-  it("joins as a new device when the hardware address is unknown, since an address alone may be another phone's now", async () => {
-    await startWith(async () => undefined);
-    const before = await join_("Sam's iPhone");
-    before.socket.close();
-    const answer = await freshHello();
-    expect(answer.type).toBe("session:welcome");
-  });
-
-  it("joins as a new device on a phone the host hasn't seen", async () => {
-    const macs = [PHONE, "9e:66:77:88:99:00"];
-    await startWith(async () => macs.shift());
-    const other = await join_("Alex's Pixel");
-    await other.waitFor("presence:update", (e) => e.online.some((d) => !!d.machine));
-    expect((await freshHello()).type).toBe("session:welcome");
-  });
-
-  it("gives the Android app back its device's name after a reinstall, instead of the name it guessed", async () => {
-    // The app's identity is fixed by the phone, so a reinstall says hello as a known device that has lost its name.
-    await startWith(async () => undefined);
-    const identity = newIdentity();
-    (await join_("Sam's Pixel", identity)).socket.close();
-    const { waitFor, ready } = open({ ...identity, fresh: true }, "Android phone");
-    await ready;
-    expect(await waitFor("session:restore")).toMatchObject({ deviceId: identity.deviceId, deviceSecret: identity.deviceSecret, name: "Sam's Pixel" });
-    expect((await join_("Sam's Pixel", identity)).welcome.self.name).toBe("Sam's Pixel");
-  });
-
-  it("doesn't hand a known device's name to someone without its secret", async () => {
-    await startWith(async () => undefined);
-    const identity = newIdentity();
-    (await join_("Sam's Pixel", identity)).socket.close();
-    const { waitFor, ready } = open({ deviceId: identity.deviceId, deviceSecret: newIdentity().deviceSecret, fresh: true }, "Intruder");
-    await ready;
-    expect((await waitFor("error")).message).toMatch(/already used/);
-  });
-
-  it("leaves an identity the browser already had alone, even on a known phone", async () => {
-    await startWith(async () => PHONE);
-    const before = await join_("Sam's iPhone");
-    await known(before);
-    before.socket.close();
-    // No fresh flag: this browser kept its own identity, e.g. one made on another Wi-Fi.
-    const kept = await join_("Sam's iPhone · Chrome");
-    expect(kept.welcome.self.id).not.toBe(before.welcome.self.id);
-  });
-});
-
-describe("moving a device to the computer's .local address", () => {
-  // Browsers keep saved data per address, so going from http://<ip> to http://<name>.local would make a new
-  // device; the page hands its identity and settings across instead.
-  it("gives the page at the other address the same device and its settings, once", async () => {
-    const phone = await join_("Sam's iPhone");
-    const res = await api(phone, "POST", routes.handover, { storage: { "landrop.theme": "dark" } });
-    const { code } = (await res.json()) as { code: string };
-    const claim = () => fetch(base + routes.handoverClaim, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ code }) });
-    const first = await claim();
-    expect(first.status).toBe(200);
-    const claimed = (await first.json()) as { deviceId: string; deviceSecret: string; name: string; storage: Record<string, string> };
-    expect(claimed).toMatchObject({ deviceId: phone.welcome.self.id, name: "Sam's iPhone", storage: { "landrop.theme": "dark" } });
-    expect((await join_(claimed.name, { deviceId: claimed.deviceId, deviceSecret: claimed.deviceSecret })).welcome.self.id).toBe(phone.welcome.self.id);
-    // A code that leaked can't be used again.
-    expect((await claim()).status).toBe(404);
-  });
-
-  it("only hands over the device that asked, which needs its session", async () => {
-    const res = await fetch(base + routes.handover, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ storage: {} }) });
-    expect(res.status).toBe(401);
-  });
-});
-
-describe("Face ID restore", () => {
-  // The phone's passkey lives on LANDrop's website (passkeys need HTTPS); the host trusts only the phone's
-  // signature, checked against the public key it kept, so the website can't hand anyone a device.
-  const SITE = "https://landdrop.vercel.app";
-  const b64 = (b: Buffer | string) => Buffer.from(b).toString("base64url");
-  const phoneKey = () => generateKeyPairSync("ec", { namedCurve: "prime256v1" });
-
-  async function challenge(client: Client, purpose: "create" | "get") {
-    return ((await (await api(client, "POST", routes.passkeyChallenge, { purpose })).json()) as { challenge: string }).challenge;
-  }
-  async function setUp(client: Client, keys = phoneKey(), credentialId = b64(randomBytes(16))) {
-    const c = await challenge(client, "create");
-    const clientDataJSON = b64(JSON.stringify({ type: "webauthn.create", challenge: c, origin: SITE }));
-    const publicKey = b64(keys.publicKey.export({ type: "spki", format: "der" }));
-    const res = await api(client, "POST", routes.passkeyRegister, { challenge: c, credentialId, publicKey, clientDataJSON });
-    return { res, keys, credentialId };
-  }
-  function assertion(keys: ReturnType<typeof phoneKey>, c: string, opts: { origin?: string; rpId?: string; flags?: number } = {}) {
-    const clientDataJSON = Buffer.from(JSON.stringify({ type: "webauthn.get", challenge: c, origin: opts.origin ?? SITE }));
-    const authData = Buffer.concat([createHash("sha256").update(opts.rpId ?? "landdrop.vercel.app").digest(), Buffer.from([opts.flags ?? 0x05]), Buffer.alloc(4)]);
-    const signature = sign("sha256", Buffer.concat([authData, createHash("sha256").update(clientDataJSON).digest()]), keys.privateKey);
-    return { clientDataJSON: b64(clientDataJSON), authenticatorData: b64(authData), signature: b64(signature) };
-  }
-  async function restore(client: Client, keys: ReturnType<typeof phoneKey>, credentialId: string, opts = {}) {
-    const c = await challenge(client, "get");
-    return api(client, "POST", routes.passkeyRestore, { challenge: c, credentialId, ...assertion(keys, c, opts) });
-  }
-
-  it("gives a new phone its old device back after Face ID", async () => {
-    const old = await join_("Sam's iPhone");
-    const { res, keys, credentialId } = await setUp(old);
-    expect(res.status).toBe(204);
-    expect(await (await api(old, "GET", routes.passkey)).json()).toEqual({ enabled: true });
-    old.socket.close();
-
-    const fresh = await join_("iPhone");
-    const answer = await restore(fresh, keys, credentialId);
-    expect(answer.status).toBe(200);
-    const restored = (await answer.json()) as { deviceId: string; deviceSecret: string; name: string };
-    expect(restored).toMatchObject({ deviceId: old.welcome.self.id, name: "Sam's iPhone" });
-    expect((await join_(restored.name, restored)).welcome.self.id).toBe(old.welcome.self.id);
-  });
-
-  it("refuses a signature from a key that isn't the passkey's", async () => {
-    const old = await join_("Sam's iPhone");
-    const { credentialId } = await setUp(old);
-    expect((await restore(await join_("Thief"), phoneKey(), credentialId)).status).toBe(403);
-  });
-
-  it("refuses an answer made on another website, or without Face ID", async () => {
-    const old = await join_("Sam's iPhone");
-    const { keys, credentialId } = await setUp(old);
-    const other = await join_("Other");
-    expect((await restore(other, keys, credentialId, { origin: "https://evil.example" })).status).toBe(403);
-    expect((await restore(other, keys, credentialId, { rpId: "evil.example" })).status).toBe(403);
-    // Present but not verified: the phone wasn't unlocked with Face ID, a fingerprint or the passcode.
-    expect((await restore(other, keys, credentialId, { flags: 0x01 })).status).toBe(403);
-  });
-
-  it("won't take the same signed answer twice", async () => {
-    const old = await join_("Sam's iPhone");
-    const { keys, credentialId } = await setUp(old);
-    const other = await join_("Other");
-    const c = await challenge(other, "get");
-    const body = { challenge: c, credentialId, ...assertion(keys, c) };
-    expect((await api(other, "POST", routes.passkeyRestore, body)).status).toBe(200);
-    expect((await api(other, "POST", routes.passkeyRestore, body)).status).toBe(400);
-  });
-
-  it("only lets a device set up Face ID for itself", async () => {
-    const sam = await join_("Sam's iPhone");
-    const alex = await join_("Alex's Pixel");
-    const c = await challenge(sam, "create");
-    const keys = phoneKey();
-    const res = await api(alex, "POST", routes.passkeyRegister, {
-      challenge: c,
-      credentialId: b64(randomBytes(16)),
-      publicKey: b64(keys.publicKey.export({ type: "spki", format: "der" })),
-      clientDataJSON: b64(JSON.stringify({ type: "webauthn.create", challenge: c, origin: SITE })),
-    });
-    expect(res.status).toBe(400);
   });
 });
 
@@ -2030,7 +1775,7 @@ describe("network boundary", () => {
 describe("history per network", () => {
   // A free port, so the restarted server can listen on the same one.
   const freePort = async () => {
-    const probe = await buildApp({ oldGuests: true, dataDir: await mkdtemp(join(tmpdir(), "landrop-port-")) });
+    const probe = await buildApp({ dataDir: await mkdtemp(join(tmpdir(), "landrop-port-")) });
     await probe.listen({ host: "127.0.0.1", port: 0 });
     const { port } = probe.server.address() as { port: number };
     await probe.close();
@@ -2121,7 +1866,7 @@ describe("history per network", () => {
 
   it("clears an older LANDrop's data once, before opening any history, and says so", async () => {
     // An install from before pairing kept everything directly in the data folder.
-    await (await buildApp({ oldGuests: true, dataDir })).close();
+    await (await buildApp({ dataDir })).close();
     await writeFile(join(dataDir, "files", "m1"), "attachment");
     const resets: true[] = [];
 
@@ -2153,7 +1898,7 @@ describe("finding other LANDrop computers", () => {
   }
 
   it("recognises a LANDrop computer by its health answer and names it", async () => {
-    const other = await buildApp({ oldGuests: true, dataDir: await mkdtemp(join(tmpdir(), "landrop-other-")) });
+    const other = await buildApp({ dataDir: await mkdtemp(join(tmpdir(), "landrop-other-")) });
     try {
       await other.listen({ host: "127.0.0.1", port: 0 });
       const port = (other.server.address() as AddressInfo).port;
@@ -2254,23 +1999,15 @@ describe("which address to share", () => {
     expect(orderJoinAddresses(fullTunnel, "10.8.0.1")).toEqual(["192.168.0.153", "10.8.0.6"]);
   });
 
-  // Phones on a Mac's own hotspot can't reach its address on the router's network, so the QR window offers the
-  // bridge's address as a second code. The router's network still goes first: a VM's bridge looks the same.
-  it("finds a Mac's hotspot bridge without ranking it ahead of the Wi-Fi", () => {
+  // Phones on a Mac's own hotspot can't reach its address on the router's network: the router's network goes first.
+  it("never ranks a Mac's hotspot bridge ahead of the Wi-Fi", () => {
     const sharing = {
       en0: [nic("192.168.0.153", "255.255.255.0")],
       bridge100: [nic("192.168.2.1", "255.255.255.0"), { ...nic("fe80::1", "ffff:ffff:ffff:ffff::"), family: "IPv6" as const, scopeid: 0 }],
       bridge0: [nic("192.168.3.1", "255.255.255.0")],
       bridge101: [nic("169.254.4.4", "255.255.0.0")],
     };
-    expect(hotspotBridges(sharing)).toEqual([{ name: "bridge100", address: "192.168.2.1" }]);
     expect(orderJoinAddresses(sharing, "192.168.0.1")[0]).toBe("192.168.0.153");
-    expect(hotspotBridges(windowsLaptop)).toEqual([]);
-  });
-
-  it("tells a virtual machine's bridge from the hotspot's by its members", () => {
-    expect(vmBridge("bridge100: flags=8863<UP>\n\tmember: vmenet0 flags=3<LEARNING,DISCOVER>\n\tinet 10.211.55.2")).toBe(true);
-    expect(vmBridge("bridge100: flags=8863<UP>\n\tmember: ap1 flags=3<LEARNING,DISCOVER>\n\tinet 192.168.2.1")).toBe(false);
   });
 });
 
@@ -2284,89 +2021,6 @@ describe("parseGateway", () => {
       parseGateway("Iface\tDestination\tGateway \tFlags\nwlan0\t00000000\t0100A8C0\t0003\nwlan0\t0000A8C0\t00000000\t0001\n"),
     ).toBe("192.168.0.1");
     expect(parseGateway("")).toBeUndefined();
-  });
-});
-
-describe("host message hook", () => {
-  // Why: the host app turns this into a system notification, so it must fire for what others send
-  // to the host, and never echo the host's own messages or leak chats the host isn't part of.
-  async function startWithHook(liveGraceMs?: number) {
-    await app.close();
-    const seen: { message: Message; groupName?: string; again?: true; mentioned?: true }[] = [];
-    let fromHost = false;
-    app = await buildApp({ oldGuests: true, dataDir, isHost: () => fromHost, onMessage: (e) => seen.push(e), liveGraceMs });
-    await app.listen({ host: "127.0.0.1", port: 0 });
-    base = `http://127.0.0.1:${(app.server.address() as { port: number }).port}`;
-    return { seen, asHost: (on: boolean) => (fromHost = on) };
-  }
-  const post = (client: Client, chatId: string, text: string) => api(client, "POST", routes.messages, { chatId, text });
-
-  // Why: whoever was waiting for a streamed file should hear it's back without watching the chat.
-  it("reports a streamed file shared again after its sender went offline", async () => {
-    const { seen, asHost } = await startWithHook(50);
-    asHost(true);
-    const host = await join_("Host");
-    asHost(false);
-    const identity = newIdentity();
-    const guest = await join_("Guest", identity);
-    const message = await goLive(guest, 1000);
-    guest.socket.close();
-    await host.waitFor("message:updated", (e) => e.message.id === message.id && e.message.attachment?.status === "offline");
-
-    const reloaded = await join_("Guest", identity);
-    expect((await api(reloaded, "POST", routes.rehost(message.id))).status).toBe(204);
-    expect(seen.map((e) => [e.message.id, e.again])).toEqual([
-      [message.id, undefined],
-      [message.id, true],
-    ]);
-    // Asked again while it's live: nothing new to tell.
-    expect((await api(reloaded, "POST", routes.rehost(message.id))).status).toBe(204);
-    expect(seen).toHaveLength(2);
-  });
-
-  it("reports what a guest sends to everyone, but not the host's own messages", async () => {
-    const { seen, asHost } = await startWithHook();
-    asHost(true);
-    const host = await join_("Host");
-    asHost(false);
-    const guest = await join_("Guest");
-
-    await post(guest, GROUP_CHAT_ID, "hello host");
-    expect(seen.map((e) => e.message.text)).toEqual(["hello host"]);
-
-    asHost(true);
-    await post(host, GROUP_CHAT_ID, "hello guests");
-    asHost(false);
-    expect(seen).toHaveLength(1);
-  });
-
-  // Why: in a busy Lounge or group, a message naming the host's user is the one they must not miss; the notification
-  // says so only when it's really their name after an "@", not an email address or someone else's name.
-  it("marks a Lounge message that @mentions the host's user, and names the Lounge for it", async () => {
-    const { seen, asHost } = await startWithHook();
-    asHost(true);
-    await join_("Host Mac");
-    asHost(false);
-    const guest = await join_("Guest");
-
-    await post(guest, GROUP_CHAT_ID, "hi @host mac, lunch?");
-    await post(guest, GROUP_CHAT_ID, "mail me at me@Host Mac or @Hosting");
-    expect(seen.map((e) => [e.mentioned, e.groupName])).toEqual([
-      [true, "Wi-Fi Lounge"],
-      [undefined, undefined],
-    ]);
-  });
-
-  it("stays quiet about private chats the host isn't in", async () => {
-    const { seen, asHost } = await startWithHook();
-    asHost(true);
-    await join_("Host");
-    asHost(false);
-    const alice = await join_("Alice");
-    const bob = await join_("Bob");
-
-    await post(alice, privateChatId(alice.welcome.self.id, bob.welcome.self.id), "secret");
-    expect(seen).toEqual([]);
   });
 });
 
@@ -2501,22 +2155,23 @@ describe("shared pins and name", () => {
 });
 
 describe("anonymous usage counts", () => {
-  it("gives the host totals for its guests and nothing else, and refuses everyone else", async () => {
+  it("gives the host totals and nothing else, and refuses everyone else", async () => {
     // Privacy promise: the usage ping is only ever counts. Nobody but the host's own app may read even those.
     await app.close();
-    let fromHost = false;
-    app = await buildApp({ oldGuests: true, dataDir, isHost: () => fromHost });
+    let fromHost = true;
+    app = await buildApp({ dataDir, isHost: () => fromHost });
     await app.listen({ host: "127.0.0.1", port: 0 });
     base = `http://127.0.0.1:${(app.server.address() as { port: number }).port}`;
     const phone = await join_("Alex's Galaxy");
     expect((await api(phone, "POST", routes.messages, { chatId: GROUP_CHAT_ID, text: "a private secret" })).status).toBe(201);
     await attach(phone, Buffer.from("x"), "holiday-photo.jpg", "image/jpeg");
 
+    fromHost = false;
     expect((await fetch(base + routes.usage)).status).toBe(403);
     fromHost = true;
     const answer = await fetch(base + routes.usage);
     const counts = await answer.json();
-    expect(counts).toEqual({ devices: 1, messages: 2, files: 1, platforms: { ios: 0, android: 0, desktop: 0, other: 1 } });
+    expect(counts).toMatchObject({ messages: 2, files: 1 });
     const raw = JSON.stringify(counts);
     expect(raw).not.toContain("secret");
     expect(raw).not.toContain("holiday");
@@ -2527,7 +2182,7 @@ describe("anonymous usage counts", () => {
 describe("feedback", () => {
   async function withHook(onFeedback?: (f: Feedback & { platform: string }) => Promise<boolean>) {
     await app.close();
-    app = await buildApp({ oldGuests: true, dataDir, isHost: () => false, onFeedback });
+    app = await buildApp({ dataDir, onFeedback });
     await app.listen({ host: "127.0.0.1", port: 0 });
     base = `http://127.0.0.1:${(app.server.address() as { port: number }).port}`;
   }
@@ -2540,7 +2195,7 @@ describe("feedback", () => {
     await api(phone, "POST", routes.messages, { chatId: GROUP_CHAT_ID, text: "a private secret" });
     const res = await api(phone, "POST", routes.feedback, { kind: "problem", message: "  Photos will not send  ", email: "" });
     expect(res.status).toBe(204);
-    expect(sent).toEqual([{ kind: "problem", message: "Photos will not send", email: undefined, platform: "other" }]);
+    expect(sent).toEqual([{ kind: "problem", message: "Photos will not send", email: undefined, platform: "desktop" }]);
     // Ticks alone are enough, and unknown choices are refused.
     const ticks = { kind: "problem", area: "sending", frequency: "always", tags: ["slow", "failed"] };
     expect((await api(phone, "POST", routes.feedback, ticks)).status).toBe(204);
@@ -2632,14 +2287,8 @@ describe("when the history folder gets in the way", () => {
 });
 
 describe("browser caching of shared files", () => {
-  it("tells this computer's own window not to keep a copy, since the file is already on its disk, while phones keep theirs", async () => {
+  it("tells this computer's own window not to keep a copy, since the file is already on its disk", async () => {
     // A second copy in the chat window's cache doubled the disk a photo used on the host Mac.
-    let fromHost = false;
-    await app.close();
-    app = await buildApp({ oldGuests: true, dataDir, isHost: () => fromHost });
-    await app.listen({ host: "127.0.0.1", port: 0 });
-    base = `http://127.0.0.1:${(app.server.address() as { port: number }).port}`;
-
     const phone = await join_("Phone");
     const data = randomBytes(500);
     const photo = await attach(phone, data, "photo.jpg", "image/jpeg");
@@ -2647,11 +2296,6 @@ describe("browser caching of shared files", () => {
     await api(phone, "POST", routes.attachmentChecksum(photo.id), { sha256: sha256(data) });
     const preview = () => fetch(base + routes.attachmentPreview(photo.id) + `?token=${phone.token}`);
 
-    // Phones keep it for a while, so scrolling back doesn't fetch it over the Wi-Fi again.
-    expect((await preview()).headers.get("cache-control")).toBe("private, max-age=3600");
-    expect((await download(phone, photo.id)).headers.get("cache-control")).toBeNull();
-
-    fromHost = true;
     expect((await preview()).headers.get("cache-control")).toBe("no-store");
     expect((await download(phone, photo.id)).headers.get("cache-control")).toBe("no-store");
     phone.socket.close();
@@ -2772,15 +2416,8 @@ describe("zip of chosen files", () => {
   });
 
   it("tells this computer's own window not to keep a copy", async () => {
-    let fromHost = false;
-    await app.close();
-    app = await buildApp({ oldGuests: true, dataDir, isHost: () => fromHost });
-    await app.listen({ host: "127.0.0.1", port: 0 });
-    base = `http://127.0.0.1:${(app.server.address() as { port: number }).port}`;
     const phone = await join_("Phone");
     const m = await shared(phone, randomBytes(10), "a.jpg");
-    expect((await zipOf(phone, [m.id])).headers.get("cache-control")).toBeNull();
-    fromHost = true;
     expect((await zipOf(phone, [m.id])).headers.get("cache-control")).toBe("no-store");
     phone.socket.close();
   });

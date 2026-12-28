@@ -3,6 +3,7 @@ package io.github.engineerdilnawaz.landrop.core
 import java.io.File
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -14,7 +15,8 @@ import org.junit.Test
  * phone read them differently, a group made on a laptop would never show here, or would be a different group.
  */
 class GroupsWireTest {
-    private val laptop = "aa".repeat(16)
+    /** Device A of crypto-vectors.json: its key made the fixture's group id (group-vectors.json). */
+    private val laptop = Json.parseToJsonElement(File("../../packages/protocol/fixtures/group-vectors.json").readText()).jsonObject["creatorId"]!!.jsonPrimitive.content
     private val me = "bb".repeat(16)
     private val friend = "cc".repeat(16)
     private val events = Json.parseToJsonElement(File("../../packages/protocol/fixtures/groups.json").readText()).jsonObject["events"]!!.jsonObject
@@ -28,6 +30,8 @@ class GroupsWireTest {
         assertEquals("Weekend", made.name)
         assertEquals("travel", made.icon)
         assertEquals(laptop, made.createdBy)
+        // Who made it is proven by the key the id was made from, so its removals can be checked.
+        assertEquals(create.group.creatorKey, made.creatorKey)
         assertEquals("Sayyam's Mac", made.names[laptop])
 
         val add = event("add") as PeerEvent.Group
@@ -48,8 +52,8 @@ class GroupsWireTest {
         assertEquals(listOf(me, friend), Groups.merge(left, rename.group, emptyList(), me, me)!!.members)
     }
 
-    // Only whoever made a group removes anyone. The removed one ends up exactly as if it had left, so an older member
-    // still telling it the group's news (with it still listed) can't put it back in.
+    // Only whoever made a group removes anyone, signing it with the key the group's id was made from. The removed one
+    // ends up exactly as if it had left, so an older member still telling it the group's news can't put it back in.
     @Test fun onlyTheCreatorRemovesAndTheRemovedStayOut() {
         val create = event("create") as PeerEvent.Group
         val add = event("add") as PeerEvent.Group
@@ -62,15 +66,21 @@ class GroupsWireTest {
         assertNull(Groups.remove(group, me, remove.member, remove.at))
         assertNull(Groups.remove(group, friend, laptop, remove.at))
         assertNull(Groups.remove(group, laptop, laptop, remove.at))
+        // Unsigned, or changed after it was signed: ignored, whoever passes it on.
+        assertNull(Groups.removeSigned(group, remove.copy(sig = null), remove.at))
+        assertNull(Groups.removeSigned(group, remove.copy(member = me), remove.at))
+        assertNull(Groups.removeSigned(group, remove.copy(at = remove.at + 1), remove.at))
 
-        val out = Groups.remove(group, laptop, remove.member, remove.at)!!
+        val out = Groups.removeSigned(group, remove, remove.at)!!
         assertEquals(listOf(laptop, me), out.members)
         assertEquals(mapOf(friend to remove.at), out.left)
+        // Heard again (passed on by another member): already out, so nothing more happens and it goes no further.
+        assertNull(Groups.removeSigned(out, remove, remove.at))
         assertNull(Groups.merge(out, add.group, emptyList(), me, me)?.takeIf { friend in it.members })
 
         // On the removed device: no longer in it, and the group's news can't bring it back, only being added again.
         val theirs = Groups.merge(null, add.group, add.added.orEmpty(), laptop, friend)!!
-        val removed = Groups.remove(theirs, laptop, friend, remove.at)!!
+        val removed = Groups.removeSigned(theirs, remove, remove.at)!!
         assertEquals(false, removed.has(friend))
         assertNull(Groups.merge(removed, add.group, emptyList(), me, friend))
         val back = add.group.copy(updatedAt = remove.at + 1)
@@ -79,10 +89,11 @@ class GroupsWireTest {
 
     @Test fun readsWhatALaptopSaysInAGroup() {
         val message = event("message") as PeerEvent.GroupMessage
-        assertEquals("grp:" + "12".repeat(16), message.message.chatId)
+        val id = (event("create") as PeerEvent.Group).group.id
+        assertEquals(id, message.message.chatId)
         assertEquals("hello group", message.message.text)
-        assertEquals(PeerEvent.GroupTyping("grp:" + "12".repeat(16), true), event("typing"))
-        assertEquals(PeerEvent.GroupRead("grp:" + "12".repeat(16), 4000), event("read"))
+        assertEquals(PeerEvent.GroupTyping(id, true), event("typing"))
+        assertEquals(PeerEvent.GroupRead(id, 4000), event("read"))
         // A stranger's word never puts this phone in it.
         val create = event("create") as PeerEvent.Group
         assertNull(Groups.merge(null, create.group, create.added.orEmpty(), friend, me))

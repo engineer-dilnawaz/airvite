@@ -64,6 +64,7 @@ class LanDropApp : Application(), Notifier, coil3.SingletonImageLoader.Factory {
         manager.createNotificationChannel(NotificationChannel(MESSAGES, "Messages", NotificationManager.IMPORTANCE_HIGH))
         manager.createNotificationChannel(NotificationChannel(PAIRING, "Pairing", NotificationManager.IMPORTANCE_HIGH))
         manager.createNotificationChannel(NotificationChannel(HISTORY, "Chat history", NotificationManager.IMPORTANCE_HIGH))
+        manager.createNotificationChannel(NotificationChannel(GUESTS, "Guests", NotificationManager.IMPORTANCE_HIGH))
         manager.createNotificationChannel(NotificationChannel(CLIPBOARD, "Clipboard", NotificationManager.IMPORTANCE_DEFAULT))
         manager.createNotificationChannel(NotificationChannel(GROUPS, "Groups", NotificationManager.IMPORTANCE_DEFAULT))
         manager.createNotificationChannel(NotificationChannel(NETWORK, "Network", NotificationManager.IMPORTANCE_DEFAULT))
@@ -177,7 +178,8 @@ class LanDropApp : Application(), Notifier, coil3.SingletonImageLoader.Factory {
 
     /**
      * A browser joining as a guest, waiting for the owner to say whether it's someone from before: the app's own sheet
-     * asks while it's on screen; otherwise this, which opens it. Gone once no one is waiting.
+     * asks while it's on screen (this then comes quietly); the notification stays, and a tap opens the question again,
+     * until it's answered. Gone once no one is waiting.
      */
     override fun guestJoining(waiting: Boolean) {
         val id = "guest-joining".hashCode()
@@ -186,16 +188,16 @@ class LanDropApp : Application(), Notifier, coil3.SingletonImageLoader.Factory {
             android.app.ActivityManager.RunningAppProcessInfo().also(android.app.ActivityManager::getMyMemoryState).importance <=
                 android.app.ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND
         }.getOrDefault(false)
-        if (foreground || !wants("notify_pairing")) return
+        if (!wants("notify_pairing")) return
         post(
             id,
-            NotificationCompat.Builder(this, PAIRING)
+            NotificationCompat.Builder(this, GUESTS)
                 .setSmallIcon(R.drawable.ic_notify)
                 .setContentTitle("A guest is joining")
-                .setContentText("Is this someone you've chatted with before? Open AirVite to answer.")
-                .setContentIntent(open("devices"))
-                .setAutoCancel(true)
-                .setTimeoutAfter(io.github.engineerdilnawaz.landrop.core.Guests.ASK_MS)
+                .setContentText("Is this someone you've chatted with before? They wait until you answer.")
+                .setContentIntent(open("guest-ask"))
+                .setOnlyAlertOnce(true)
+                .setSilent(foreground)
                 .build(),
         )
     }
@@ -369,6 +371,7 @@ class LanDropApp : Application(), Notifier, coil3.SingletonImageLoader.Factory {
         const val MESSAGES = "messages"
         const val PAIRING = "pairing"
         const val HISTORY = "history"
+        const val GUESTS = "guests"
         const val CLIPBOARD = "clipboard"
         const val GROUPS = "groups"
         const val NETWORK = "network"

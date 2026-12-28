@@ -67,14 +67,11 @@ import kotlinx.coroutines.launch
 fun ChatFilesScreen(node: Node, chatId: String, go: Go) {
     val toaster = LocalToaster.current
     val uri = LocalUriHandler.current
-    // Someone using LANDrop in a browser on a paired laptop: no pairing of their own to end, no history to ask for.
-    val guestId = remember(chatId) { node.paired.guestIn(chatId) }
-    val deviceId = guestId ?: chatId.removePrefix("pair:")
+    val deviceId = chatId.removePrefix("pair:")
     val device = query(node, null, chatId) { node.store.byId(deviceId) }
     val pinnedChats = query(node, emptyList()) { node.store.list("pinned_chats") }
     val heard by node.peers.here.collectAsStateWithLifecycle()
     val offline by node.peers.offline.collectAsStateWithLifecycle()
-    val guest = query(node, null, chatId, heard.keys) { if (guestId != null) node.paired.guest(chatId) else null }
     // My devices: no one device behind it.
     val mine = chatId == MINE_CHAT_ID
     // A group: no one device behind it either, and no pairing of its own to end or history to ask for.
@@ -89,7 +86,7 @@ fun ChatFilesScreen(node: Node, chatId: String, go: Go) {
     var person by remember { mutableStateOf<Mentionable?>(null) }
     val selfId = remember { node.store.identity.id }
     val selfName = query(node, "You") { node.store.name() ?: "You" }
-    val here = if (guestId != null) guest?.online == true else heard.containsKey(deviceId)
+    val here = heard.containsKey(deviceId)
     var tab by rememberSaveable { mutableIntStateOf(0) }
     // How many of the open tab's newest are read: a page, and a page more each time the list nears its end. Read and
     // sorted off the main thread through the tab's own index, so it costs the same in a chat of any length.
@@ -102,15 +99,13 @@ fun ChatFilesScreen(node: Node, chatId: String, go: Go) {
     val media = read?.media.orEmpty()
     val files = read?.files.orEmpty()
     val links = read?.links.orEmpty()
-    val guestName = query(node, null as String?, chatId, guestId) { guestId?.let { node.store.lastNameOf(chatId, it) } }
-    val name = if (lounge) LOUNGE_NAME else if (mine) mineName(node) else if (inGroup) group?.name.orEmpty() else if (guestId != null) guest?.name ?: guestName ?: "Someone" else device?.name.orEmpty()
+    val name = if (lounge) LOUNGE_NAME else if (mine) mineName(node) else if (inGroup) group?.name.orEmpty() else device?.name.orEmpty()
     val unpaired = device?.unpaired == true
 
     val status = when {
         lounge -> "Everyone on this Wi-Fi"
         mine -> "Message yourself"
         inGroup -> "Group · ${group?.members?.size ?: 0} devices"
-        guestId != null -> guest?.let { g -> (if (g.online) "Online" else "Last seen ${lastHere(g.lastSeen)}") + " · via ${g.laptop.name}" } ?: "In a browser"
         unpaired -> "No longer paired"
         here -> "Online"
         else -> offlineStatus(offline[deviceId], device?.lastSeen).replaceFirstChar { it.uppercase() }
@@ -356,7 +351,7 @@ fun ChatFilesScreen(node: Node, chatId: String, go: Go) {
             else node.scope.launch { node.store.setList("pinned_chats", if (pinned) pinnedChats - chatId else pinnedChats + chatId) }
         }
         if (!mine && !lounge) {
-            if (guestId == null && !inGroup) SheetItem("Ask for message history", Ico.History, enabled = !unpaired) {
+            if (!inGroup) SheetItem("Ask for message history", Ico.History, enabled = !unpaired) {
                 more = false; historyChoice = true
             }
             SheetItem("Copy device id", Ico.Copy) { more = false; copyText(context, deviceId); toaster.show("Device id copied") }
@@ -365,7 +360,7 @@ fun ChatFilesScreen(node: Node, chatId: String, go: Go) {
         if (inGroup && group?.has(node.store.identity.id) == true) SheetItem("Leave group", Ico.LinkOff, danger = true) { more = false; ask = "leave" }
         if (inGroup && group?.has(node.store.identity.id) == false) SheetItem("Delete chat", Ico.Trash, danger = true) { more = false; ask = "deleteGroup" }
         else SheetItem("Clear chat", Ico.Trash, danger = true) { more = false; ask = "clear" }
-        if (!unpaired && !mine && !inGroup && !lounge && guestId == null) SheetItem("Unpair $name", Ico.LinkOff, danger = true) { more = false; ask = "unpair" }
+        if (!unpaired && !mine && !inGroup && !lounge) SheetItem("Unpair $name", Ico.LinkOff, danger = true) { more = false; ask = "unpair" }
     }
 
     // Who's in the Lounge now: you, then each LANDrop heard here. A tap opens your chat with one you're paired with,

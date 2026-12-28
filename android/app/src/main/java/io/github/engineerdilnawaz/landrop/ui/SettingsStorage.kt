@@ -118,7 +118,7 @@ fun StorageCapQuestion(node: Node) {
 }
 
 /** One confirm: what it says will happen, and doing it. */
-/** `owner`: so much goes that the phone's fingerprint, face or screen lock is asked for first. */
+/** `owner`: files or content go, so the phone's fingerprint, face or screen lock is asked for first. */
 private class StorageAsk(val title: String, val body: String, val action: String, val owner: Boolean = false, val run: suspend () -> Unit)
 
 /**
@@ -238,7 +238,7 @@ fun StoragePage(node: Node, go: Go) {
                 ask = StorageAsk(
                     "Remove ${if (going.size == 1) "1 file" else "${going.size.grouped()} files"} (${bytes(size)}) from this phone?",
                     "To keep at most ${storageCapLabel(next)}, the oldest photos, videos and zip files others sent you are removed from this phone. Their messages stay and say Removed to save space.",
-                    "Remove",
+                    "Remove", owner = true,
                 ) {
                     val removed = withContext(Dispatchers.IO) {
                         node.store.setSetting(STORAGE_CAP_SETTING, picked)
@@ -326,7 +326,7 @@ fun StoragePage(node: Node, go: Go) {
                     ask = StorageAsk(
                         "Delete ${if (files == 1) "1 file" else "${files.grouped()} files"} (${bytes(size)}) from this phone?",
                         "Every file sent more than $days days ago is removed from this phone. The messages stay and say the file was removed. The laptops in your chats keep their copies.",
-                        "Delete",
+                        "Delete", owner = true,
                     ) { freed(withContext(Dispatchers.IO) { node.store.removeFiles(node.store.storedOlderThan(days)) }) }
                 }
             }
@@ -352,6 +352,7 @@ fun StoragePage(node: Node, go: Go) {
 @Composable
 private fun ChatFilesToFree(node: Node, chatId: String, title: String, onBack: () -> Unit, onFreed: (Long) -> Unit) {
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
     var files by remember { mutableStateOf<List<StoredFile>?>(null) }
     var picked by remember { mutableStateOf(setOf<String>()) }
     var asking by remember { mutableStateOf(false) }
@@ -421,17 +422,21 @@ private fun ChatFilesToFree(node: Node, chatId: String, title: String, onBack: (
     }
     if (asking) {
         var busy by remember { mutableStateOf(false) }
+        val question = "Delete ${describeFiles(chosen)} (${bytes(size)}) from this phone?"
         Sheet(
             { if (!busy) asking = false },
-            "Delete ${describeFiles(chosen)} (${bytes(size)}) from this phone?",
+            question,
             "They're removed from this phone only. The messages stay and say the file was removed. The laptop in this chat keeps its copy.",
         ) {
             SheetButtons(if (busy) "Working…" else "Delete", danger = true, enabled = !busy, onCancel = { asking = false }) {
-                busy = true
-                scope.launch {
-                    val bytes = withContext(Dispatchers.IO) { node.store.removeFiles(chosen.map { it.messageId }) }
-                    asking = false
-                    onFreed(bytes)
+                // Backing out of the lock leaves the sheet open, as Settings → Storage's other clean-ups.
+                confirmIt(context, question) {
+                    busy = true
+                    scope.launch {
+                        val bytes = withContext(Dispatchers.IO) { node.store.removeFiles(chosen.map { it.messageId }) }
+                        asking = false
+                        onFreed(bytes)
+                    }
                 }
             }
         }
@@ -447,10 +452,10 @@ private fun describeFiles(files: List<StoredFile>): String {
     return if (words.size > 1) words.dropLast(1).joinToString(", ") + " and " + words.last() else words.firstOrNull() ?: "nothing"
 }
 
-/** A chat's name as its list shows it: the Lounge, the paired device's name, a paired laptop's guest's, or a group's. */
+/** A chat's name as its list shows it: the Lounge, the paired device's name, a hosted guest's, or a group's. */
 private fun chatTitle(node: Node, chatId: String): String =
     if (chatId == LOUNGE_CHAT_ID) LOUNGE_NAME
-    else node.store.byId(chatId.removePrefix("pair:"))?.name ?: node.paired.guest(chatId)?.name ?: node.store.group(chatId)?.name ?: "Chat"
+    else node.store.byId(chatId.removePrefix("pair:"))?.name ?: node.guests.guest(chatId)?.name ?: node.store.group(chatId)?.name ?: "Chat"
 
 /** "42%", or "<1%" for a sliver. */
 private fun share(part: Long, total: Long): String {
@@ -467,7 +472,7 @@ private fun ChatStorageRow(node: Node, chatId: String, hint: String, size: Long,
         when {
             chatId == LOUNGE_CHAT_ID -> LoungeMark(44.dp)
             group != null -> GroupIconArt(group.icon, Modifier.size(44.dp))
-            else -> chatId.removePrefix("pair:").let { id -> Avatar(title, node.paired.guest(chatId)?.id ?: id, 44.dp, deviceId = id) }
+            else -> chatId.removePrefix("pair:").let { id -> Avatar(title, node.guests.guest(chatId)?.id ?: id, 44.dp, deviceId = id) }
         }
         Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {

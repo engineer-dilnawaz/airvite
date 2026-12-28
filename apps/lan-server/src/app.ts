@@ -48,16 +48,10 @@ import {
   CreateMessagesRequestSchema,
   UpdateChatMetaRequestSchema,
   MergeDevicesRequestSchema,
-  HandoverRequestSchema,
-  HandoverClaimSchema,
-  type HandoverClaimed,
-  PasskeyChallengeRequestSchema,
   NotificationsReadRequestSchema,
   describeNotification,
   type AppNotification,
   type Group,
-  PasskeyRegisterRequestSchema,
-  PasskeyRestoreRequestSchema,
   RenameNetworkDeviceRequestSchema,
   FeedbackRequestSchema,
   type Feedback,
@@ -102,7 +96,6 @@ import { hardwareAddressOf, inSubnet, neighboursReadable as hostNeighboursReadab
 import { FolderIndex } from "./folder.js";
 import { zipFolder } from "./zip.js";
 import { isAllowedOrigin } from "./origin.js";
-import { verifyAssertion, verifyRegistration } from "./passkey.js";
 import type { ContactsStore, PairedDevice } from "./contacts.js";
 import type { Discovery } from "./discovery.js";
 import { PEER_GRACE_MS, PeerDirectory, probeHealth } from "./peers.js";
@@ -112,9 +105,9 @@ import { registerPairing } from "./pairing.js";
 import { bluetoothFinder, type Radio } from "./bluetooth.js";
 import { registerStorage } from "./storage.js";
 import { oldestToRemove, type CountedFile } from "./storage-cap.js";
+import { cleanInSlices } from "./files-clean.js";
 import { appJump, registerInstallers } from "./installers.js";
 import { PEER_CONTENT_TYPE, registerPaired } from "./paired.js";
-import { relayGuests } from "./relay.js";
 import { registerGuests, type Guests, type GuestIssues } from "./guests.js";
 
 /** The largest thumbnail asked for (a tall photo in its bubble, BUBBLE_THUMB_STEPS), and how much of them is kept in memory. */
@@ -206,18 +199,10 @@ export interface AppOptions {
   };
   /** Whether this computer is on a Wi-Fi now; off it, what's said in the Lounge waits for it. Always, without the host. */
   online?: () => boolean;
-  /**
-   * The old browser-guest mode: any browser on the Wi-Fi joining as a device of this LANDrop, talking to everyone
-   * (relayed to paired phones by relay.ts, restored by passkey or handover). Off: only this computer's own window gets
-   * the app, and a browser gets the guest page (guests.ts). Tests of the old mode turn it on.
-   */
-  oldGuests?: boolean;
   /** The built guest page; by default guest.html in `webDir`. */
   guestPage?: string;
   /** Where a guest's developer reports go (the desktop app's Developer mode); without it they're dropped. */
   guestIssues?: GuestIssues;
-  /** How long a joining browser waits for the window to say who it is (GUEST_ASK_MS by default); tests make it short. */
-  guestAskMs?: number;
 }
 
 interface Session {
@@ -248,8 +233,6 @@ const NETWORK_SCAN_TTL_MS = 15_000;
 const FALLBACK_SCAN_MS = 60_000;
 /** How long an address is taken to still belong to the same phone. */
 const SAME_ADDRESS_MS = 24 * 60 * 60 * 1000;
-/** How long a fresh browser's first hello waits for its phone's hardware address before joining as a new device. */
-const RESTORE_LOOKUP_MS = 2000;
 
 type MessageParams = { id: string };
 
@@ -292,10 +275,8 @@ export async function buildApp({
   ownUrls = joinUrls,
   wifis,
   online: onWifi,
-  oldGuests = false,
   guestPage = webDir && join(webDir, "guest.html"),
   guestIssues,
-  guestAskMs,
 }: AppOptions) {
   const app = Fastify({
     // Shutdown must not wait on a client that never finishes reading a response (e.g. a sleeping phone).
@@ -314,16 +295,10 @@ export async function buildApp({
   /** Devices that have connected from the host machine itself, i.e. the host app's own chat window. */
   const hostDeviceIds = new Set<string>();
 
-  /** Paired phones this computer's guests chat with through it (relay.ts): set up once pairing is. */
-  let relay: ReturnType<typeof relayGuests> | undefined;
   /** Devices with a page open here now, once each. */
   const pagesOpen = (): Device[] => [...new Map([...sessions.values()].filter((s) => !s.background).map((s) => [s.device.id, s.device])).values()];
-  /** Who's online as every page shows it: devices with a page open here, and the phones guests reach through it that are here. */
-  const online = (): Device[] => [
-    ...pagesOpen(),
-    // Pages still closing as the app shuts down needn't hear of phones: their contacts may be closed by then.
-    ...((!shuttingDown && relay?.phones().filter((d) => peers?.here(d.id)).map((d) => ({ id: d.id, name: d.name }))) || []),
-  ];
+  /** Who's online as every page shows it: devices with a page open here. */
+  const online = (): Device[] => pagesOpen();
   /** The other LANDrops heard on this Wi-Fi now: every page lists them among the Wi-Fi Lounge's members. */
   const loungeHere = (): LoungePeer[] =>
     shuttingDown ? [] : (peers?.hereNow() ?? []).map((p) => ({ id: p.id, name: p.name, ...(p.avatarAt && { avatarAt: p.avatarAt }), ...(p.face && { face: p.face }) }));
@@ -348,8 +323,6 @@ export async function buildApp({
       if (members !== "everyone" && !members.includes(session.device.id) && !alsoTo.includes(session.device.id)) continue;
       if (socket.readyState === socket.OPEN) socket.send(data);
     }
-    // Who's here, or what they're called, changed: paired phones hear of this computer's guests too.
-    if (event.type === "presence:update") relay?.guestsChanged();
   };
 
   /**
@@ -477,7 +450,7 @@ export async function buildApp({
   // The app's page is this computer's own window's: a browser elsewhere on the Wi-Fi gets the guest page, which joins
   // with the QR code's invite (or says to scan it).
   app.addHook("onRequest", async (request, reply) => {
-    if (oldGuests || request.method !== "GET" || isHost(request.socket.remoteAddress)) return;
+    if (request.method !== "GET" || isHost(request.socket.remoteAddress)) return;
     const path = request.url.split("?")[0]!;
     if (path === "/" || path === "/index.html" || path === "/index.txt") return reply.redirect("/g", 302);
   });
@@ -596,16 +569,6 @@ export async function buildApp({
       ...(asked && { historyAsked: { got: asked.got, ...(asked.total !== undefined && { total: asked.total }) } }),
     };
   };
-  /** A paired phone as this computer's guests list it: one they chat with through this computer, never a paired chat of theirs. */
-  const relayListed = (d: PairedDevice): KnownDevice => {
-    const { lastSeen, avatarAt } = listed(d);
-    return { id: d.id, name: d.name, lastSeen, kind: "phone", relayedBy: selfName(), ...(avatarAt && { avatarAt }) };
-  };
-  /** Sends to every guest's page, never this computer's own window. */
-  const tellGuests = (event: ServerEvent) => {
-    const data = JSON.stringify(event);
-    for (const [socket, s] of sessions) if (!s.host && !s.background && socket.readyState === socket.OPEN) socket.send(data);
-  };
   /** A paired device's chat changed what it shows between the messages (a history request, say): the window redraws it. */
   const tellPaired = (id: string) => {
     const device = paired!.contacts.byId(id);
@@ -673,13 +636,6 @@ export async function buildApp({
         // Pairing just talked to it there.
         if (device.url) peers?.worked(device.id, device.url, "inbound", device.name);
         pairedChat?.reachable(device.id);
-        // A phone paired just now: guests here can chat with it, and it hears of them.
-        const phone = relay?.phones().find((d) => d.id === device.id);
-        if (phone) {
-          tellGuests({ type: "device:updated", device: relayListed(phone) });
-          broadcast(presence());
-          relay!.reachable(phone.id);
-        }
       },
       onIncoming: ({ requestId, fromId, name }) => {
         for (const id of hostDeviceIds) notifyDevice(id, { kind: "pair-request", deviceId: fromId, excerpt: name, link: `#/pair/${requestId}` });
@@ -773,8 +729,6 @@ export async function buildApp({
           })
           .catch((err) => app.log.debug(err, "the fallback scan failed"));
       },
-      onRelay: async (device, event) => relay?.received(device, event),
-      relayedFile: (device, id) => relay?.servedFile(device, id),
       // Only what this computer's own window shared goes to paired devices; a guest's stays on this Wi-Fi.
       ownClipPicture: (id) => {
         const clip = store.sharedClip(id);
@@ -802,33 +756,15 @@ export async function buildApp({
       contacts: paired.contacts,
       chats: pairedChat,
       selfName,
+      selfFace: () => selfFace()?.id,
       address: () => ownUrls(port())[0],
       pagePath: guestPage,
       apk,
       thumbnail: (id, attachment, px) => thumbnailOf(id, attachment, px),
       tellWindow: (event) => tellWindow(event),
-      askMs: guestAskMs,
       issues: guestIssues,
       log: app.log,
     });
-  }
-  if (paired && pairedChat && oldGuests) {
-    relay = relayGuests({
-      store,
-      contacts: paired.contacts,
-      broadcast,
-      tell: pairedChat.tell,
-      sendNow: pairedChat.sendNow,
-      fetchFile: pairedChat.fetchFile,
-      isHere: (id) => !!peers?.here(id),
-      online: () => new Set(pagesOpen().map((d) => d.id)),
-      browsersOf: (id) => {
-        const device = paired.contacts.byId(id);
-        return (device && listed(device).browsers) ?? [];
-      },
-      log: app.log,
-    });
-    store.relayable = relay.relayable;
   }
   store.onFileStored = (id) => {
     void keepWithinCap(id);
@@ -1007,6 +943,7 @@ export async function buildApp({
     thumbCache: paired!.contacts.thumbCache(),
     pairMode: paired!.contacts.pairMode(),
     loungeClean: paired!.contacts.loungeClean(),
+    filesClean: paired!.contacts.filesClean(),
     storageCap: paired!.contacts.storageCap(),
   });
   /** Auto-clean: the Lounge keeps only as many days as it's set to, checked now and every hour. */
@@ -1017,6 +954,29 @@ export async function buildApp({
   cleanLounge();
   const loungeSweep = setInterval(cleanLounge, 3_600_000);
   app.addHook("onClose", async () => clearInterval(loungeSweep));
+  /**
+   * Remove old files: files others sent more than the chosen days ago go from this computer only, their messages
+   * staying as "Removed to save space": paired chats' copies, and Lounge files fetched from the LANDrop holding them.
+   * Never this computer's own, and never a file its chats read from here alone. Checked now, every hour and when it's
+   * changed, one run at a time, a slice at a time.
+   */
+  let cleaningFiles = Promise.resolve();
+  const cleanFiles = () =>
+    (cleaningFiles = cleaningFiles
+      .then(async () => {
+        const days = paired?.contacts.filesClean() ?? 0;
+        if (!days || !paired) return;
+        const before = Date.now() - days * 86_400_000;
+        await cleanInSlices((n) => paired.contacts.dueToClean(before, n), (ids) => evict(ids, new Set(ids)));
+        await cleanInSlices((n) => store.dueToClean(before, n), (ids) => evict(ids, new Set()));
+      })
+      .catch((err) => app.log.warn(err, "couldn't remove old files")));
+  void cleanFiles();
+  const filesSweep = setInterval(() => void cleanFiles(), 3_600_000);
+  app.addHook("onClose", async () => {
+    clearInterval(filesSweep);
+    await cleaningFiles;
+  });
   app.get(routes.pairedSettings, async (request) => {
     windowSession(request);
     return pairedSettings();
@@ -1032,7 +992,7 @@ export async function buildApp({
   app.put(routes.pairedSettings, async (request) => {
     windowSession(request);
     // pairedHistory from an older window is ignored: paired chats always show every message.
-    const { pairMode, loungeClean, storageCap, thumbCache } = parse(PairedSettingsSchema.partial(), request.body);
+    const { pairMode, loungeClean, filesClean, storageCap, thumbCache } = parse(PairedSettingsSchema.partial(), request.body);
     if (thumbCache) {
       paired!.contacts.setThumbCache(thumbCache);
       // Made each time from now: those kept go at once. Kept: made ahead from now.
@@ -1043,6 +1003,10 @@ export async function buildApp({
     if (loungeClean !== undefined) {
       paired!.contacts.setLoungeClean(loungeClean);
       cleanLounge();
+    }
+    if (filesClean !== undefined) {
+      paired!.contacts.setFilesClean(filesClean);
+      await cleanFiles();
     }
     // A lower limit applies at once: the window confirmed what it removes first.
     if (storageCap !== undefined) {
@@ -1111,11 +1075,6 @@ export async function buildApp({
     const device = renamed ? { ...found, name: now.name } : found;
     // "Here", "Reaching" or "Away" (and why) under its name follows the directory. So do its name and photo.
     if (renamed || was?.state !== now.state || was?.why !== now.why || was?.a !== now.a || was?.f !== now.f) tellWindow({ type: "device:updated", device: listed(device) });
-    // A phone guests chat with through this computer: they see its name, photo and whether it's online too.
-    if (!relay?.relayable(id)) return;
-    if (back) relay.reachable(id);
-    if (renamed || was?.a !== now.a) tellGuests({ type: "device:updated", device: relayListed(device) });
-    if (renamed || wasHere !== here) broadcast(presence());
   }
   if (paired && peers) {
     let closed = false;
@@ -1182,7 +1141,6 @@ export async function buildApp({
       peers.close();
       pairing?.close();
       pairedChat?.close();
-      relay?.close();
       guests?.close();
     });
   }
@@ -1224,20 +1182,6 @@ export async function buildApp({
   function machineByAddress(deviceId: string, address: string, platform: GuestPlatform): string | undefined {
     if (platform === "other") return undefined;
     return store.machineAt(address, platform, deviceId, Date.now() - SAME_ADDRESS_MS) ?? machineId(`address:${address}:${deviceId}`);
-  }
-
-  /**
-   * The device last used on the phone at this address, found by its hardware address. Only a real hardware
-   * address counts, never the address alone, which the router may since have given to another phone. Waits
-   * briefly: past that, the browser joins as a new device.
-   */
-  async function restorableAt(address: string): Promise<{ id: string; name: string } | undefined> {
-    const timeout = new Promise<undefined>((resolve) => setTimeout(resolve, RESTORE_LOOKUP_MS));
-    const key = await Promise.race([machineOf(address), timeout]);
-    if (!key || key === "host") return undefined;
-    const id = store.latestOn(machineId(key));
-    const known = id ? store.directory().find((d) => d.id === id) : undefined;
-    return known && { id: known.id, name: known.name };
   }
 
   // Other Wi-Fis' history is this computer's user's alone: a guest on this Wi-Fi must never read what was said on another.
@@ -1321,8 +1265,6 @@ export async function buildApp({
 
   app.get(routes.ws, { websocket: true }, (socket, request) => {
     let session: Session | undefined;
-    // Set while a fresh browser's hello waits for the host to recognise its phone.
-    let restoring = false;
     let alive = true;
     socket.on("pong", () => (alive = true));
     // A big message still going out on a slow link (a long history) holds its pong back: alive while it keeps moving.
@@ -1355,9 +1297,9 @@ export async function buildApp({
       const message = parsed.data;
 
       if (message.type === "hello") {
-        if (session || restoring) return reply({ type: "error", message: "Already joined" });
+        if (session) return reply({ type: "error", message: "Already joined" });
         // Only this computer's own window gets the app now: a browser elsewhere is a guest, on the guest page (guests.ts).
-        if (!oldGuests && !isHost(request.socket.remoteAddress)) {
+        if (!isHost(request.socket.remoteAddress)) {
           reply({ type: "error", message: "Scan the QR code on the computer to chat with it." });
           return socket.close(1008, "Guests use the guest page");
         }
@@ -1388,7 +1330,6 @@ export async function buildApp({
           sessions.set(socket, session);
           sessionByToken.set(session.token, session);
           const { device, address } = session;
-          const qrScans = message.viaQr && !session.background ? store.recordQrScan(device.id) : store.qrScans();
           // Worked out after joining, so a slow lookup never delays it; lists group browsers once it's known.
           machineOf(address)
             .then((key) => {
@@ -1407,10 +1348,9 @@ export async function buildApp({
             online: online(),
             lounge: loungeHere(),
             // This laptop's paired devices and chats are its own window's, never a guest's.
-            // A guest's: the paired phones it can chat with through this laptop.
             directory: [
               ...store.directory(),
-              ...(session.host && paired ? paired.contacts.paired().map(listed) : (relay?.phones().map(relayListed) ?? [])),
+              ...(session.host && paired ? paired.contacts.paired().map(listed) : []),
               // The browser guests this laptop hosts, as their chats name them: its own window's only.
               ...(session.host ? (guests?.listed() ?? []) : []),
             ],
@@ -1423,7 +1363,6 @@ export async function buildApp({
             chatMeta: store.metaFor(session.device.id),
             isHost: isHost(request.socket.remoteAddress),
             vpn: onVpn,
-            qrScans,
             clips: session.background
               ? []
               : [...store.clips(session.device.id), ...(session.host && pairedChat ? pairedChat.clips() : [])].sort((a, b) => b.at - a.at),
@@ -1436,9 +1375,10 @@ export async function buildApp({
           if (isHost(request.socket.remoteAddress)) {
             hostDeviceIds.add(session.device.id);
             for (const event of pairing?.waiting() ?? []) reply(event);
+            // Guests waiting to be let in: the question stays until it's answered, in a window opened later too.
+            for (const ask of guests?.asking() ?? []) reply({ type: "guest:asking", ask });
             announce();
           }
-          if (message.viaQr) broadcast({ type: "qr:scanned", scans: qrScans });
           if (isNew) {
             for (const other of store.directory()) {
               if (other.id === device.id) continue;
@@ -1447,27 +1387,7 @@ export async function buildApp({
           }
           return broadcast(presence());
         };
-        if (!message.fresh || isHost(request.socket.remoteAddress)) return join();
-        // A fresh identity the host already knows is the Android app's fixed one, back after a reinstall that lost the
-        // device's name: give the name back rather than taking the one the app guessed.
-        if (store.hasDevice(message.deviceId)) {
-          const known = store.directory().find((d) => d.id === message.deviceId);
-          if (!known || !store.authenticateDevice(message.deviceId, message.deviceSecret, known.name)) return join();
-          reply({ type: "session:restore", deviceId: known.id, deviceSecret: message.deviceSecret, name: known.name });
-          return socket.close(1000, "Restored");
-        }
-        // A browser that has just made up its identity may be on a phone the host knows: if so it gets that device back.
-        restoring = true;
-        restorableAt(normalizeAddress(request.socket.remoteAddress))
-          .catch(() => undefined)
-          .then((known) => {
-            restoring = false;
-            if (socket.readyState !== socket.OPEN) return;
-            if (!known) return join();
-            reply({ type: "session:restore", deviceId: known.id, deviceSecret: store.addDeviceKey(known.id), name: known.name });
-            socket.close(1000, "Restored");
-          });
-        return;
+        return join();
       }
 
       if (!session) return reply({ type: "error", message: "Send hello first" });
@@ -1794,10 +1714,6 @@ export async function buildApp({
       return reply.code(201).send(message);
     }
     const { device, tab } = authenticate(request);
-    // A paired phone gets files itself, as a paired laptop does: never streamed from the sender, nor folders yet.
-    if ("attachment" in body && (body.attachment.live || body.attachment.folder) && relay?.passesOn(body.chatId)) {
-      throw new HttpError(400, "Phones with the AirVite app get files themselves: folders and streamed files can't be sent to them yet");
-    }
     // Off the Wi-Fi, words for the Lounge wait for it; its files' bytes are fetched from here, so they go only while on it.
     const away = body.chatId === GROUP_CHAT_ID && onWifi?.() === false;
     if (away && "attachment" in body) throw new HttpError(409, "Photos and files go in the Lounge once you're on its Wi-Fi");
@@ -1811,7 +1727,6 @@ export async function buildApp({
     if ("attachment" in body && body.attachment.folder) indexOf(message.id, body.attachment.folder.files);
     tellHost(message, request);
     toLounge(message);
-    relay?.fromGuest(message);
     return reply.code(201).send(message);
   });
 
@@ -1826,22 +1741,12 @@ export async function buildApp({
     return reply.code(201).send({ messages });
   });
 
-  /** Whether a message this device can see carries a folder. */
-  const isFolder = (id: string, deviceId: string) => {
-    try {
-      return !!store.availableAttachment(id, deviceId).folder;
-    } catch {
-      return false;
-    }
-  };
   app.post(routes.forward, async (request, reply) => {
     const { device } = authenticate(request);
     const body = parse(ForwardMessageRequestSchema, request.body);
-    if (relay?.passesOn(body.chatId) && isFolder(body.messageId, device.id)) throw new HttpError(400, "Phones with the AirVite app can't get folders yet");
     const message = await store.forward(device, body.messageId, body.chatId);
     tellHost(message, request);
     toLounge(message);
-    relay?.fromGuest(message);
     return reply.code(201).send(message);
   });
 
@@ -1929,7 +1834,6 @@ export async function buildApp({
     const read = store.markRead(request.params.id, device.id, upTo);
     // Everyone in the chat updates their ticks, including this device's other tabs.
     if (read) broadcast({ type: "chat:read", read }, read.chatId);
-    if (read) relay?.readByGuest(read);
     // In the Lounge, the other LANDrops whose messages it now read hear who saw them.
     if (read && read.chatId === GROUP_CHAT_ID) seenByDevice(device, read.upTo);
     return reply.code(204).send();
@@ -2181,100 +2085,12 @@ export async function buildApp({
     thumbs: () => (paired ? { cache: paired.contacts.thumbCache(), bytes: store.thumbnailBytes() + paired.contacts.thumbnailBytes() } : undefined),
   });
 
-  // ---------- Moving a device to another address of this LANDrop ----------
-
-  /**
-   * The page at one of this computer's addresses (its IP) hands its device to the page at another (its
-   * .local name, which survives the router giving the computer a new IP). Browsers keep a page's saved data
-   * per address, so the identity and settings travel through here, once, within a minute.
-   */
-  const handovers = new Map<string, { deviceId: string; storage: Record<string, string>; until: number }>();
-  const HANDOVER_MS = 60_000;
-
-  app.post(routes.handover, async (request) => {
-    const session = authenticate(request);
-    const { storage } = parse(HandoverRequestSchema, request.body);
-    const now = Date.now();
-    for (const [code, h] of handovers) if (h.until < now) handovers.delete(code);
-    const code = randomBytes(24).toString("base64url");
-    handovers.set(code, { deviceId: session.device.id, storage, until: now + HANDOVER_MS });
-    return { code };
-  });
-
-  app.post(routes.handoverClaim, async (request): Promise<HandoverClaimed> => {
-    // Moving a browser's device to another page belongs to the old guest mode.
-    if (!oldGuests && !isHost(request.socket.remoteAddress)) throw new HttpError(404, "Not found");
-    const { code } = parse(HandoverClaimSchema, request.body);
-    const found = handovers.get(code);
-    handovers.delete(code);
-    const name = found && found.until >= Date.now() ? store.deviceName(found.deviceId) : undefined;
-    if (!found || !name) throw new HttpError(404, "That link has expired. Open AirVite again from the QR code.");
-    return { deviceId: found.deviceId, deviceSecret: store.addDeviceKey(found.deviceId), name, storage: found.storage };
-  });
-
-  // ---------- Face ID restore ----------
-
-  /** What each passkey request must sign, kept until used or a few minutes pass. */
-  const passkeyChallenges = new Map<string, { purpose: "create" | "get"; deviceId: string; until: number }>();
-  const PASSKEY_CHALLENGE_MS = 5 * 60_000;
-  /** The challenge, once only and only for its purpose; a "create" one also only for the device that asked. */
-  const takeChallenge = (challenge: string, purpose: "create" | "get", deviceId: string) => {
-    const found = passkeyChallenges.get(challenge);
-    passkeyChallenges.delete(challenge);
-    if (!found || found.until < Date.now() || found.purpose !== purpose || (purpose === "create" && found.deviceId !== deviceId)) {
-      throw new HttpError(400, "That Face ID request has expired. Try again.");
-    }
-  };
-
-  app.get(routes.passkey, async (request) => ({ enabled: store.hasPasskey(authenticate(request).device.id) }));
-
   app.post(routes.notificationsRead, async (request, reply) => {
     const { device } = authenticate(request);
     const { upTo } = parse(NotificationsReadRequestSchema, request.body);
     store.readNotifications(device.id, upTo);
     sendToDevice(device.id, { type: "notifications:read", upTo });
     return reply.code(204).send();
-  });
-
-  app.post(routes.passkeyChallenge, async (request) => {
-    const session = authenticate(request);
-    const { purpose } = parse(PasskeyChallengeRequestSchema, request.body);
-    const now = Date.now();
-    for (const [c, v] of passkeyChallenges) if (v.until < now) passkeyChallenges.delete(c);
-    const challenge = randomBytes(32).toString("base64url");
-    passkeyChallenges.set(challenge, { purpose, deviceId: session.device.id, until: now + PASSKEY_CHALLENGE_MS });
-    return { challenge, host: hostname().replace(/\.local$/, "") };
-  });
-
-  app.post(routes.passkeyRegister, async (request, reply) => {
-    const session = authenticate(request);
-    const body = parse(PasskeyRegisterRequestSchema, request.body);
-    takeChallenge(body.challenge, "create", session.device.id);
-    let publicKey: string;
-    try {
-      publicKey = verifyRegistration(body, body.challenge);
-    } catch (err) {
-      throw new HttpError(400, (err as Error).message);
-    }
-    store.addPasskey(body.credentialId, session.device.id, publicKey);
-    return reply.code(204).send();
-  });
-
-  app.post(routes.passkeyRestore, async (request) => {
-    // Face ID restore of a browser's device belongs to the old guest mode.
-    if (!oldGuests && !isHost(request.socket.remoteAddress)) throw new HttpError(404, "Not found");
-    const session = authenticate(request);
-    const body = parse(PasskeyRestoreRequestSchema, request.body);
-    takeChallenge(body.challenge, "get", session.device.id);
-    const passkey = store.passkey(body.credentialId);
-    const name = passkey && store.deviceName(passkey.deviceId);
-    if (!passkey || !name) throw new HttpError(404, "That Face ID isn't set up on this computer's AirVite for this Wi-Fi.");
-    try {
-      verifyAssertion(body, body.challenge, passkey.publicKey);
-    } catch (err) {
-      throw new HttpError(403, (err as Error).message);
-    }
-    return { deviceId: passkey.deviceId, deviceSecret: store.addDeviceKey(passkey.deviceId), name };
   });
 
   /** This laptop's own photo, for the LANDrops on this Wi-Fi: it's the face they show next to its name. */
@@ -2289,7 +2105,7 @@ export async function buildApp({
     const session = authenticate(request, true);
     // Another LANDrop laptop's photo comes from that laptop, for this computer's own window; a phone guests chat with
     // through this computer, for them too.
-    const avatar = (await store.avatar(request.params.id)) ?? (session.host || relay?.relayable(request.params.id) ? await theirPhoto(request.params.id) : undefined);
+    const avatar = (await store.avatar(request.params.id)) ?? (session.host ? await theirPhoto(request.params.id) : undefined);
     if (!avatar) throw new HttpError(404, "No photo");
     // The URL carries the photo's version, so it can be cached until it changes.
     return reply
@@ -2368,7 +2184,6 @@ export async function buildApp({
     const message = await store.verify(request.params.id, device.id, sha256);
     // A Lounge file is offered to the other LANDrops once it's all here; one for a paired phone goes to it now.
     toLounge(message);
-    relay?.fromGuest(message);
     return message;
   });
 
@@ -2911,22 +2726,6 @@ export function orderJoinAddresses(interfaces: NodeJS.Dict<NetworkInterfaceInfo[
     .sort((a, b) => a.rank - b.rank || a.order - b.order)
     .map(({ net }) => net.address);
 }
-
-/**
- * A Mac sharing its internet (Internet Sharing) gives phones on its hotspot addresses on a bridge1xx adapter,
- * 192.168.2.1 by default, which the router's network can't reach. Virtual machines (VMware, Parallels, UTM) use
- * bridge1xx too, so these are only candidates: `vmBridge` tells them apart by the adapter's members.
- */
-export function hotspotBridges(interfaces: NodeJS.Dict<NetworkInterfaceInfo[]>): { name: string; address: string }[] {
-  return Object.entries(interfaces)
-    .filter(([name]) => /^bridge1\d\d$/.test(name))
-    .flatMap(([name, nets]) => (nets ?? []).map((net) => ({ name, net })))
-    .filter(({ net }) => net.family === "IPv4" && !net.internal && /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(net.address))
-    .map(({ name, net }) => ({ name, address: net.address }));
-}
-
-/** From `ifconfig bridge1xx`: a bridge made by macOS's virtual machine networking has vmenet members; a hotspot has the Wi-Fi's (ap1, en…). */
-export const vmBridge = (ifconfig: string): boolean => /member:\s*vmenet/.test(ifconfig);
 
 /** True when the request comes from the machine running this server. */
 /** The start of a clipboard entry, on one line, for a notification. */

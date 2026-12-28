@@ -214,7 +214,7 @@ export function Bubble({
   const shortText = expanded ? undefined : longText;
   /** Like WhatsApp, a message of just one to three emoji shows them big; more emoji a step up from text. */
   const emojis = message.text ? emojiOnlyCount(message.text) : 0;
-  const emojiSize = emojis === 0 ? "" : (["text-[48px] leading-[56px] pb-3.5", "text-[40px] leading-[56px] pb-3.5", "text-[34px] leading-[56px] pb-3.5"][emojis - 1] ?? "text-[24px] leading-8");
+  const emojiSize = emojis === 0 ? "" : (["text-[48px] leading-[56px] pb-5", "text-[40px] leading-[56px] pb-5", "text-[34px] leading-[56px] pb-5"][emojis - 1] ?? "text-[24px] leading-8");
   /** As on the phones: one to three emoji alone sit on the wall, with no bubble behind them. */
   const bare = emojis > 0 && emojis <= 3 && !message.attachment && !album && !message.replyTo;
   /** Your own solid bubble: its ink is white, so whatever's on it is drawn for that. */
@@ -233,8 +233,12 @@ export function Bubble({
   // can't be (they went away), its sender's small preview.
   const fromSender = !album && readFromSender(message);
   const [near, seen] = useSeen(fromSender);
+  // Streamed to this laptop, its sender here: Save keeps a copy here, read whole from them, as on the phones; its ring
+  // shows how far it's got, and nothing offers to save it again meanwhile.
+  const keep = !own && !album && a?.streamed && a.status === "live" && !a.stopped && onStream ? () => void onStream("keep") : undefined;
+  const keeping = !!keep && !!progress;
   // Someone's Lounge PDF or text file still on their device: View reads it from there in the app's reader, kept nowhere.
-  const viewable = !album && !!onOpenFile && (onSave ? !!a && canOpenFile(a.name, a.mimeType, true) : onSenderNow(message)) && !a?.away;
+  const viewable = !album && !!onOpenFile && (onSave || keep ? !!a && canOpenFile(a.name, a.mimeType, true) : onSenderNow(message)) && !a?.away;
   /**
    * Someone's Wi-Fi Lounge photo or video not here yet, as the phones draw it: "Stream" in a strip over it (offline while
    * its sender is away or can't be read from, or that it comes when they're back), then the picture alone; a click on it
@@ -466,7 +470,7 @@ export function Bubble({
             />
             {/* Stopped before it was read here, with no preview: nothing to read, so its place stays still. */}
             {!pictureLoaded && !((fromSender || stoppedStream) && a.thumb) && (stoppedStream && !own ? <PictureAway /> : <PictureLoading />)}
-            {loungeMedia && a.status === "uploading" && <Fetching size={a.size} progress={progress} />}
+            {((loungeMedia && a.status === "uploading") || keeping) && <Fetching size={a.size} progress={progress} />}
             {/* GIFs already loop in the bubble; the badge says why it's moving. */}
             {a.mimeType === "image/gif" && <span className={`${BADGE} ${a.status === "live" ? "left-11" : "left-2"} top-2`}>GIF</span>}
           </div>
@@ -515,7 +519,7 @@ export function Bubble({
               )}
               {!pictureLoaded && !((fromSender || stillOnly) && a.thumb) && <PictureLoading />}
               {/* Only the play mark, as on the phones: no length over the picture. */}
-              {loungeMedia && a.status === "uploading" ? (
+              {(loungeMedia && a.status === "uploading") || keeping ? (
                 <Fetching size={a.size} progress={progress} />
               ) : (
                 <span className="absolute inset-0 flex items-center justify-center">
@@ -646,7 +650,7 @@ export function Bubble({
                 Open folder
               </button>
             )}
-            {a.status === "uploading" && <UploadProgress size={a.size} progress={progress} />}
+            {(a.status === "uploading" || keeping) && <UploadProgress size={a.size} progress={progress} />}
             {a.status === "remote" && a.wanted && (
               // Said quietly under it, as a note rather than part of the file, as on the phones.
               <p className="mx-0.5 mt-1 flex items-center gap-[7px] rounded-[10px] bg-current/6 px-2.5 py-[7px] text-[12px] leading-4">
@@ -655,7 +659,7 @@ export function Bubble({
               </p>
             )}
             {/* Its sender here: look at it from them, or keep it here, as the phones' View and Save. */}
-            {(onWant || onSave) && !ended && !a.away && (
+            {(onWant || onSave || keep) && !keeping && !ended && !a.away && (
               <div className="flex gap-2 px-0.5 pb-0.5 pt-1.5">
                 {viewable && (
                   <button
@@ -667,7 +671,7 @@ export function Bubble({
                   </button>
                 )}
                 <button
-                  onClick={() => !gestureConsumedClick.current && (onWant ?? onSave)?.()}
+                  onClick={() => !gestureConsumedClick.current && (onWant ?? onSave ?? keep)?.()}
                   className="pill flex h-[38px] flex-1 items-center justify-center gap-[7px] bg-accent-fill text-white"
                 >
                   <SaveIcon size={17} />
@@ -772,8 +776,13 @@ export function Bubble({
         text={message.text}
         picture={a && isAvailable(a) && previewKind(a) === "image" ? downloadUrl : undefined}
         // A file read from its sender has Save copy on its card: no second save beside it, as on the phones.
-        save={a && isAvailable(a) && !((fromSender || onSave) && !["image", "video"].includes(previewKind(a) ?? "")) ? { url: downloadUrl, name: a.name, label: saveLabel(a) } : undefined}
-        upload={uploading && preview ? { size: a!.size, progress } : undefined}
+        // One streamed here keeps a copy instead (Save on its card, or beside a photo, video or song), and none while it does.
+        save={
+          keep
+            ? !keeping && preview ? { url: downloadUrl, name: a!.name, label: saveLabel(a!), keep } : undefined
+            : a && isAvailable(a) && !((fromSender || onSave) && !["image", "video"].includes(previewKind(a) ?? "")) ? { url: downloadUrl, name: a.name, label: saveLabel(a) } : undefined
+        }
+        upload={(uploading && preview) || (keeping && preview === "audio") ? { size: a!.size, progress } : undefined}
         onCopied={onCopied}
         onCopyChoice={onCopyChoice}
       />}
@@ -862,7 +871,8 @@ function QuickActions({
 }: {
   text?: string;
   picture?: string;
-  save?: { url: string; name: string; label: string };
+  /** `keep`, for a file streamed here: saving keeps a copy here rather than downloading it. */
+  save?: { url: string; name: string; label: string; keep?: () => void };
   upload?: { size: number; progress?: Progress };
   onCopied?: () => void;
   onCopyChoice?: () => void;
@@ -893,7 +903,7 @@ function QuickActions({
           <SaveIcon size={17} />
         </button>
       ) : save ? (
-        <button onClick={() => saveLink.current?.click()} aria-label={save.label} title={save.label} className={QUICK_ACTION}>
+        <button onClick={() => (save.keep ? save.keep() : saveLink.current?.click())} aria-label={save.label} title={save.label} className={QUICK_ACTION}>
           <SaveIcon size={17} />
         </button>
       ) : text ? (
@@ -911,7 +921,8 @@ function QuickActions({
           <button
             onClick={() => {
               setChoosing(false);
-              saveLink.current?.click();
+              if (save.keep) save.keep();
+              else saveLink.current?.click();
             }}
             className={SHEET_ROW}
           >
