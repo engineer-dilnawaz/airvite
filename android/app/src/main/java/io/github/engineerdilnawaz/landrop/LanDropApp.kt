@@ -33,7 +33,8 @@ class LanDropApp : Application(), Notifier, coil3.SingletonImageLoader.Factory {
     override fun newImageLoader(context: coil3.PlatformContext) = coil3.ImageLoader.Builder(context)
         .components {
             add(coil3.network.okhttp.OkHttpNetworkFetcherFactory(callFactory = {
-                okhttp3.OkHttpClient.Builder().connectTimeout(8, java.util.concurrent.TimeUnit.SECONDS).readTimeout(45, java.util.concurrent.TimeUnit.SECONDS).build()
+                okhttp3.OkHttpClient.Builder().connectTimeout(8, java.util.concurrent.TimeUnit.SECONDS).readTimeout(45, java.util.concurrent.TimeUnit.SECONDS)
+                    .followRedirects(false).followSslRedirects(false).build()
             }))
             add(io.github.engineerdilnawaz.landrop.core.VideoStillDecoder.Factory())
             // Drawings (SVG) too, on a backing that shows them, as the laptops do.
@@ -170,6 +171,31 @@ class LanDropApp : Application(), Notifier, coil3.SingletonImageLoader.Factory {
                 .setOnlyAlertOnce(true)
                 .setContentIntent(open("chat/$chatId/${news.first().id}"))
                 .setAutoCancel(true)
+                .build(),
+        )
+    }
+
+    /**
+     * A browser joining as a guest, waiting for the owner to say whether it's someone from before: the app's own sheet
+     * asks while it's on screen; otherwise this, which opens it. Gone once no one is waiting.
+     */
+    override fun guestJoining(waiting: Boolean) {
+        val id = "guest-joining".hashCode()
+        if (!waiting) return NotificationManagerCompat.from(this).cancel(id)
+        val foreground = runCatching {
+            android.app.ActivityManager.RunningAppProcessInfo().also(android.app.ActivityManager::getMyMemoryState).importance <=
+                android.app.ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND
+        }.getOrDefault(false)
+        if (foreground || !wants("notify_pairing")) return
+        post(
+            id,
+            NotificationCompat.Builder(this, PAIRING)
+                .setSmallIcon(R.drawable.ic_notify)
+                .setContentTitle("A guest is joining")
+                .setContentText("Is this someone you've chatted with before? Open AirVite to answer.")
+                .setContentIntent(open("devices"))
+                .setAutoCancel(true)
+                .setTimeoutAfter(io.github.engineerdilnawaz.landrop.core.Guests.ASK_MS)
                 .build(),
         )
     }

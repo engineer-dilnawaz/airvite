@@ -1,5 +1,7 @@
 package io.github.engineerdilnawaz.landrop.ui
 
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+
 import androidx.compose.ui.graphics.graphicsLayer
 import io.github.engineerdilnawaz.landrop.core.Group
 import androidx.compose.animation.core.tween
@@ -103,6 +105,8 @@ internal class ChatHeaderState(
 /** The chat's header: the picking bar while messages are picked, the search bar while searching, else the chat's own bar. */
 @Composable
 internal fun ChatHeaderState.ChatHeader() {
+    val hosted = io.github.engineerdilnawaz.landrop.core.isGuestChat(chatId)
+    val hostedOnline = hosted && chatId.removePrefix("guest:") in node.guests.live.collectAsStateWithLifecycle().value
     when {
         picked.isNotEmpty() -> PickingBar(
             count = picked.size,
@@ -129,13 +133,14 @@ internal fun ChatHeaderState.ChatHeader() {
         )
         else -> ChatBar(
             name = name, seed = if (lounge) LOUNGE_CHAT_ID else device?.face ?: deviceId, deviceId = deviceId,
-            here = !many && (if (relayed) guest?.online == true else heard.containsKey(deviceId)), unpaired = unpaired, lounge = lounge, self = if (mine) node else null,
+            here = !many && (if (hosted) hostedOnline else if (relayed) guest?.online == true else heard.containsKey(deviceId)), unpaired = unpaired, lounge = lounge, self = if (mine) node else null,
             groupIcon = if (inGroup) group?.icon ?: GROUP_ICONS[0].id else null,
             status = when {
                 // However many are here, the Lounge is the whole Wi-Fi, so that's what it says.
                 lounge -> "Everyone on this Wi-Fi"
                 mine -> "Message yourself"
                 inGroup -> typing[chatId]?.who?.let { "$it is typing…" } ?: groupLine
+                hosted -> if (hostedOnline) "online · guest in a browser" else "guest in a browser · offline"
                 relayed -> guest?.let { g -> if (g.online) "online · via ${g.laptop.name}" else "last seen ${lastHere(g.lastSeen)} · via ${g.laptop.name}" } ?: "In a browser"
                 chatId in typing -> typing[chatId]?.picked ?: "typing…"
                 unpaired -> "Unpaired"
@@ -144,7 +149,8 @@ internal fun ChatHeaderState.ChatHeader() {
             },
             typing = (!many || inGroup) && chatId in typing,
             onBack = { calm(); go.back() },
-            onTitle = { calm(); if (inGroup) groupInfo = true else go.files(chatId) },
+            // A guest's chat has no info page yet.
+            onTitle = { calm(); if (inGroup) groupInfo = true else if (!hosted) go.files(chatId) },
             onSearch = { searching = true },
             onMore = { calm(); menu = true },
         )

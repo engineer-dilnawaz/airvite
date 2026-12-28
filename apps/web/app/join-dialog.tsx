@@ -1,10 +1,9 @@
 "use client";
 
-import { routes } from "@landrop/protocol";
+import { routes, type GuestInvite } from "@landrop/protocol";
 import QRCode from "qrcode";
 import { useEffect, useState } from "react";
 import { BackIcon, ICON_BUTTON, SaveIcon, ShareIcon, copyText } from "./ui";
-import { useCountUp } from "./welcome-stats";
 
 const LOOPBACK = new Set(["localhost", "127.0.0.1", "[::1]"]);
 
@@ -15,9 +14,6 @@ export async function shareableLinks(networkAddresses: () => Promise<string[]>):
   const hosts = (await networkAddresses()).map((u) => new URL(u).hostname);
   return hosts.map((host) => `${location.protocol}//${host}${location.port ? `:${location.port}` : ""}`);
 }
-
-/** The address the code itself opens: tagged, so the host can count scans. Typed and shared links stay plain. */
-const scanUrl = (url: string) => `${url}/?via=qr`;
 
 /** Data modules: near-black dots, which every camera reads; only the corner eyes and the logo carry the accent. */
 const INK = "#111317";
@@ -77,21 +73,27 @@ async function qrPng(svg: string): Promise<string> {
   return canvas.toDataURL("image/png");
 }
 
+/** "9:42": what's left of an invite, as the code's quiet countdown says it. */
+const left = (ms: number) => {
+  const s = Math.max(0, Math.ceil(ms / 1000));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+};
+
 /**
- * The join screen: a QR code other devices scan, and how many times it has been. A page opened by
- * its network address shares that address; one opened as "localhost" on the host asks the server
- * for its network addresses, since "localhost" means nothing to a phone. "Get LANDrop" shares the
- * host's download page instead, so a friend installs LANDrop from it without the internet.
+ * Invite a guest, as the Android app's Devices → Invite a guest: a QR code any browser on this Wi-Fi opens to chat with
+ * this computer alone, on the guest page, no app needed. A fresh invite each time it opens, good for ten minutes, and a
+ * new one by itself when that runs out. Its key is after `#`, so the link never takes it to any server. "Get AirVite"
+ * shares the host's download page instead, so a friend installs AirVite from it without the internet.
  */
 export function JoinPane({
   networkAddresses,
-  scans,
+  invite,
   onClose,
 }: {
-  /** The host's addresses on its networks, e.g. ["http://192.168.0.102:4545"]. */
+  /** The host's addresses on its networks, e.g. ["http://192.168.0.102:4545"], for Get AirVite. */
   networkAddresses: () => Promise<string[]>;
-  /** How many times a page has been opened from the code, live from the host. */
-  scans: number;
+  /** A fresh guest invite from this computer (routes.guestInvite). */
+  invite: () => Promise<GuestInvite>;
   onClose: () => void;
 }) {
   const [urls, setUrls] = useState<string[]>();
@@ -100,10 +102,15 @@ export function JoinPane({
   const [png, setPng] = useState<string>();
   const [copied, setCopied] = useState(false);
   const [getApp, setGetApp] = useState(false);
+  /** The invite shown now; undefined while it's made, null when it can't be (no Wi-Fi). */
+  const [guestInvite, setGuestInvite] = useState<GuestInvite | null>();
+  const [problem, setProblem] = useState<string>();
+  const [now, setNow] = useState(() => Date.now());
   const address = urls?.[chosen];
-  const url = address && (getApp ? address + routes.getLanDrop : address);
+  const url = getApp ? address && address + routes.getLanDrop : guestInvite?.url;
 
   useEffect(() => {
+    if (!getApp) return;
     let cancelled = false;
     shareableLinks(networkAddresses).then(
       (found) => !cancelled && setUrls(found),
@@ -112,20 +119,48 @@ export function JoinPane({
     return () => {
       cancelled = true;
     };
-  }, [networkAddresses]);
+  }, [networkAddresses, getApp]);
+
+  // A fresh invite as the pane opens, and again each time the one shown runs out.
+  const expired = !!guestInvite && now >= guestInvite.until;
+  useEffect(() => {
+    if (getApp || (guestInvite && !expired)) return;
+    let cancelled = false;
+    invite().then(
+      (made) => {
+        if (cancelled) return;
+        setGuestInvite(made);
+        setProblem(undefined);
+        setCopied(false);
+      },
+      (err: Error) => {
+        if (cancelled) return;
+        setGuestInvite(null);
+        setProblem(err.message);
+      },
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [invite, getApp, guestInvite, expired]);
+  // The countdown, once a second while the code shows.
+  useEffect(() => {
+    if (getApp || !guestInvite) return;
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [getApp, guestInvite]);
 
   useEffect(() => {
     if (!url) return;
     let cancelled = false;
     const accent = getComputedStyle(document.documentElement).getPropertyValue("--accent-fill").trim() || "#04855d";
-    const text = getApp ? url : scanUrl(url);
     // eslint-disable-next-line react-hooks/set-state-in-effect -- the code depends on the address just found
-    setSvg(qrSvg(text, "var(--accent-fill)", true));
-    qrPng(qrSvg(text, accent, false)).then((data) => !cancelled && setPng(data));
+    setSvg(qrSvg(url, "var(--accent-fill)", true));
+    qrPng(qrSvg(url, accent, false)).then((data) => !cancelled && setPng(data));
     return () => {
       cancelled = true;
     };
-  }, [url, getApp]);
+  }, [url]);
 
   return (
     <div className="flex min-h-0 flex-1 flex-col bg-panel md:bg-bar">
@@ -134,7 +169,7 @@ export function JoinPane({
           <BackIcon />
         </button>
         <h2 id="join-title" className="flex-1 pl-2 text-[22px] font-bold md:pl-0">
-          Add a device
+          Invite a guest
         </h2>
       </header>
       <div className="min-h-0 flex-1 overflow-y-auto">
@@ -150,40 +185,51 @@ export function JoinPane({
                 aria-pressed={getApp === on}
                 className={`rounded-full px-3.5 py-1.5 text-[13px] ${getApp === on ? "bg-chip-on font-medium text-chip-on-ink" : "text-muted hover:bg-hover"}`}
               >
-                {on ? "Get AirVite" : "Join"}
+                {on ? "Get AirVite" : "Invite"}
               </button>
             ))}
           </div>
           <p className="text-[14px] text-muted">
-            {getApp ? "A friend scans this to download AirVite from this computer. No internet needed." : "Scan with a phone camera. It must be on the same Wi-Fi."}
+            {getApp
+              ? "A friend scans this to download AirVite from this computer. No internet needed."
+              : "Scan with any phone or computer on this Wi-Fi. They chat with this computer in their browser. The code works for 10 minutes."}
           </p>
 
           <div className="relative mt-6">
-            {!getApp && <ScanRipple scans={scans} />}
             {/* Always dark on white: cameras read QR codes best that way, in light or dark mode. */}
             <div className="relative flex size-72 items-center justify-center rounded-[28px] bg-white p-3">
               {svg && url ? (
-                <div role="img" aria-label={`QR code for ${url}`} className="qr-code size-full" dangerouslySetInnerHTML={{ __html: svg }} />
+                <div role="img" aria-label={getApp ? `QR code for ${url}` : "QR code to chat with this computer as a guest"} className="qr-code size-full" dangerouslySetInnerHTML={{ __html: svg }} />
               ) : (
-                <p className="text-[13px] text-neutral-500">{urls?.length === 0 ? "This computer isn't on a network." : "Making code…"}</p>
+                <p className="px-4 text-[13px] text-neutral-500">
+                  {getApp ? (urls?.length === 0 ? "This computer isn't on a network." : "Making code…") : guestInvite === null ? problem : "Making code…"}
+                </p>
               )}
             </div>
           </div>
 
-          {getApp ? <p className="mt-6 text-[14px] text-muted">Android, Mac and Windows. iPhones just use the browser.</p> : <ScanCount scans={scans} />}
+          {getApp ? (
+            <p className="mt-6 text-[14px] text-muted">Android, Mac and Windows. iPhones just use the browser.</p>
+          ) : (
+            guestInvite && (
+              <p className="mt-4 text-[13px] tabular-nums text-muted" aria-live="off">
+                New code in {left(guestInvite.until - now)}
+              </p>
+            )
+          )}
 
           {url && (
             <button
               onClick={() => {
                 if (copyText(url)) setCopied(true);
               }}
-              className="mt-5 rounded-full bg-field px-4 py-1.5 font-mono text-[13px] transition-all hover:brightness-95 active:scale-[0.97]"
-              aria-label={`Copy ${url}`}
+              className={getApp ? "mt-5 rounded-full bg-field px-4 py-1.5 font-mono text-[13px] transition-all hover:brightness-95 active:scale-[0.97]" : "mt-4 rounded-full bg-field px-5 py-2 text-[14px] font-medium transition-all hover:brightness-95 active:scale-[0.97]"}
+              aria-label={getApp ? `Copy ${url}` : "Copy the invite link"}
             >
-              {copied ? "Copied" : url.replace(/^https?:\/\//, "")}
+              {copied ? "Copied" : getApp ? url.replace(/^https?:\/\//, "") : "Copy link"}
             </button>
           )}
-          {urls && urls.length > 1 && (
+          {getApp && urls && urls.length > 1 && (
             // A host on several networks (Wi-Fi and Ethernet, say) can be reached by more than one address.
             <div className="mt-2 flex flex-wrap justify-center gap-1.5">
               {urls.map((u, i) => (
@@ -206,26 +252,6 @@ export function JoinPane({
       </div>
     </div>
   );
-}
-
-/** The live scan total: counts up and bumps whenever someone opens LANDrop from the code. */
-function ScanCount({ scans }: { scans: number }) {
-  const shown = Math.round(useCountUp(scans));
-  return (
-    <p className="mt-6 flex items-baseline gap-2" aria-live="polite">
-      <span key={scans} className="stat-bump text-[32px] font-semibold tabular-nums tracking-tight">
-        {shown.toLocaleString()}
-      </span>
-      <span className="text-[14px] text-muted">{shown === 1 ? "scan" : "scans"}</span>
-    </p>
-  );
-}
-
-/** A ring that spreads from the code each time it is scanned; nothing on first show. */
-function ScanRipple({ scans }: { scans: number }) {
-  const [first] = useState(scans);
-  if (scans === first) return null;
-  return <span key={scans} aria-hidden className="qr-ripple absolute inset-0 rounded-[28px] bg-accent" />;
 }
 
 const ACTION = "flex flex-1 flex-col items-center gap-1.5 rounded-xl bg-field px-2 py-3 text-[13px] transition-all hover:brightness-95 active:scale-[0.97]";

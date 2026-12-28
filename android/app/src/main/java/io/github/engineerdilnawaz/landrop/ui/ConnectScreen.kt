@@ -119,6 +119,7 @@ import io.github.engineerdilnawaz.landrop.core.Node
 import io.github.engineerdilnawaz.landrop.core.PeerError
 import io.github.engineerdilnawaz.landrop.core.decodeQr
 import io.github.engineerdilnawaz.landrop.core.decodeQrPixels
+import io.github.engineerdilnawaz.landrop.core.isGuestInvite
 import io.github.engineerdilnawaz.landrop.core.landropAddress
 import io.github.engineerdilnawaz.landrop.core.pairChatId
 import java.io.File
@@ -256,7 +257,7 @@ private fun MyCode(node: Node) {
 
 /** A small action under the code card: its icon and words on a field pill. */
 @Composable
-private fun CodeAction(icon: androidx.compose.ui.graphics.vector.ImageVector, text: String, modifier: Modifier, onClick: () -> Unit) {
+internal fun CodeAction(icon: androidx.compose.ui.graphics.vector.ImageVector, text: String, modifier: Modifier, onClick: () -> Unit) {
     Row(
         modifier.height(44.dp).clip(Pill).background(colors.field).clickable(onClick = onClick).padding(horizontal = 12.dp),
         horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically,
@@ -271,7 +272,7 @@ private fun CodeAction(icon: androidx.compose.ui.graphics.vector.ImageVector, te
  * This phone's code as a picture, drawn the way [QrCode] draws it, with its name underneath, on white so any camera
  * reads it. Written as a PNG in the cache's share folder, for the Gallery or the share sheet. Off the main thread.
  */
-private fun codePicture(context: android.content.Context, url: String, name: String, accent: Color): File {
+internal fun codePicture(context: android.content.Context, url: String, name: String, accent: Color): File {
     val matrix = QRCodeWriter().encode(url, BarcodeFormat.QR_CODE, 0, 0, mapOf(EncodeHintType.MARGIN to 0, EncodeHintType.ERROR_CORRECTION to ErrorCorrectionLevel.H))
     val n = matrix.width
     val width = 1080
@@ -427,6 +428,8 @@ private fun ScanCode(node: Node, onFound: (String) -> Unit) {
         val now = System.currentTimeMillis()
         if (captured || (!picked && text == last.first && now - last.second < 3_000)) return
         last = text to now
+        // A guest invite is a browser’s way in, not a device to pair with: said so rather than joined.
+        if (isGuestInvite(text)) return fail("That’s a guest invite. Open it in a browser", picked)
         val address = landropAddress(text) ?: return fail("That’s not an AirVite code", picked)
         problem = null
         if (picked) toaster.show("AirVite code found")
@@ -739,7 +742,7 @@ private val DotIn = CubicBezierEasing(0.34f, 1.56f, 0.64f, 1f)
  * than the 30% it can recover. With animations off, it's simply there.
  */
 @Composable
-private fun QrCode(text: String, modifier: Modifier) {
+internal fun QrCode(text: String, modifier: Modifier) {
     val accent = colors.accentFill
     val matrix = remember(text) {
         QRCodeWriter().encode(text, BarcodeFormat.QR_CODE, 0, 0, mapOf(EncodeHintType.MARGIN to 0, EncodeHintType.ERROR_CORRECTION to ErrorCorrectionLevel.H))

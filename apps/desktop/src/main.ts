@@ -216,6 +216,10 @@ let guest: { page: WebContentsView; bar: WebContentsView } | undefined;
 let awakeBlocker: number | undefined;
 /** Developer mode; made once the app is ready, recording only while it's on. */
 let dev: ReturnType<typeof devMode> | undefined;
+/** A fresh guest invite link from this computer's server, once it's running. */
+let inviteGuest: (() => string | undefined) | undefined;
+/** Where an uploaded issue's folder is on GitHub, as the window's Developer mode links it. */
+const ISSUES_TREE = "https://github.com/engineer-dilnawaz/airvite/tree/dev-issues/";
 
 // Everything LANDrop and its server write to the console also goes into Developer mode's log while it's on.
 for (const level of ["log", "info", "warn", "error"] as const) {
@@ -396,6 +400,25 @@ async function start() {
       installersDir: installersDir(),
       onMessage: notifyMessage,
       onNotification: notifyUpdate,
+      // A browser guest's report from their page goes in with this computer's own, while Developer mode is on.
+      guestIssues: {
+        file: async (title, points, shots) => dev?.writeGuest(title, points, shots),
+        get: (id) => {
+          const issue = dev?.issue(id);
+          if (!issue) return undefined;
+          const { title, points, shots, at, uploaded, status, fixedIn, folder } = issue;
+          return { title, points, shots: shots.length, at, uploaded, ...(status && { status }), ...(fixedIn && { fixedIn }), ...(folder && { link: `${ISSUES_TREE}${folder}` }) };
+        },
+        shot: async (id, n, px) => {
+          const name = dev?.issue(id)?.shots[n];
+          const jpeg = name ? dev?.shot(name) : undefined;
+          if (!jpeg) return undefined;
+          const picture = nativeImage.createFromBuffer(jpeg);
+          const { width, height } = picture.getSize();
+          if (!width || !height) return undefined;
+          return (Math.max(width, height) > px ? picture.resize(width >= height ? { width: px } : { height: px }) : picture).toJPEG(80);
+        },
+      },
       onNetworkState: (state) => {
         chatWindow?.webContents.send("network:state", state);
         if (!dev?.on) return;
@@ -578,6 +601,7 @@ async function start() {
     if (fromChat(event)) await copied.copied();
   });
   ipcDevMode(fromChat, (fill) => server.testData(fill));
+  inviteGuest = () => server.guestInvite()?.url;
   // This computer's own network, for the pill at the top of its window: a window opened mid-change asks once.
   ipcMain.handle("network:get", (event) => (fromChat(event) ? server.networkState() : undefined));
   // The Wi-Fi sheet explains why LANDrop asks for Location before asking; only it may ask, and only on a Mac.
@@ -694,12 +718,16 @@ function quickActions(): MenuItemConstructorOptions[] {
     // The key works from any app (registered in start); here it's only shown.
     { label: "Phone Mode", type: "checkbox", checked: !!settings.phoneMode, accelerator: PHONE_KEY, registerAccelerator: false, click: (item) => setPhoneMode(item.checked) },
     { label: "Keep on Top", type: "checkbox", checked: !!settings.onTop, click: (item) => setOnTop(item.checked) },
-    { label: "Show QR Code to Join…", accelerator: "CmdOrCtrl+J", click: () => void showQr() },
+    // A browser joins as a guest now, from the window's Invite a guest (the old join QR window, showQr, is off).
+    { label: "Invite a Guest…", accelerator: "CmdOrCtrl+J", click: () => openChat("#/invite") },
     {
-      label: "Copy Join Address",
+      label: "Copy Guest Invite Link",
       accelerator: "CmdOrCtrl+Shift+C",
       enabled: joinUrls(PORT).length > 0,
-      click: () => clipboard.writeText(joinUrls(PORT)[0]),
+      click: () => {
+        const url = inviteGuest?.();
+        if (url) clipboard.writeText(url);
+      },
     },
   ];
 }

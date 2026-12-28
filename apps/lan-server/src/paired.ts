@@ -7,10 +7,10 @@ import { isAbsolute, join } from "node:path";
 import { Readable, Transform, pipeline as linkStreams } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
-import { BATCHED_PEER_EVENTS, CHAT_FIRST, type ChatPage, type SharedPage, type SharedTab, DELETE_FOR_EVERYONE_MS, MAX_UNREAD_COUNTED, MAX_ATTACHMENT_BYTES, MAX_GROUP_MEMBERS, HISTORY_PAGE, HISTORY_PAGE_BYTES, MAX_GROUP_NAME_LENGTH, MAX_HISTORY_HAVE, MAX_PEER_BATCH, MAX_PEER_BATCH_BYTES, MAX_STREAMS_ASKED, MAX_STREAM_BYTES, MAX_THUMB_LENGTH, TRASH_KEEP_MS, type TrashedMessage, isMedia, isPairChat, isPhoneGroupChat, MINE_CHAT_ID, pairChatId, PeerEventSchema, phoneGroupChatId, SinglePeerEventSchema, type SharedClip, routes, SealedPeerEventSchema, StreamsAnswerSchema, StreamsAskSchema, WhereAnswerSchema, WhereAskSchema, type Attachment, type ChatRead, type Group, HistoryPageSchema, type HistoryMessage, type HistoryPage, type Message, type MessageInfo, type PeerEvent, type ServerEvent } from "@landrop/protocol";
+import { BATCHED_PEER_EVENTS, BUBBLE_THUMB_STEPS, CHAT_FIRST, GRID_THUMB_PX, type ChatPage, type SharedPage, type SharedTab, DELETE_FOR_EVERYONE_MS, MAX_UNREAD_COUNTED, MAX_ATTACHMENT_BYTES, MAX_GROUP_MEMBERS, HISTORY_PAGE, HISTORY_PAGE_BYTES, MAX_GROUP_NAME_LENGTH, MAX_HISTORY_HAVE, MAX_PEER_BATCH, MAX_PEER_BATCH_BYTES, MAX_STREAMS_ASKED, MAX_STREAM_BYTES, MAX_THUMB_LENGTH, TRASH_KEEP_MS, type TrashedMessage, isGuestChat, isMedia, isPairChat, isPhoneGroupChat, MINE_CHAT_ID, pairChatId, PeerEventSchema, phoneGroupChatId, SinglePeerEventSchema, type SharedClip, routes, SealedPeerEventSchema, StreamsAnswerSchema, StreamsAskSchema, WhereAnswerSchema, WhereAskSchema, type Attachment, type ChatRead, type Group, HistoryPageSchema, type HistoryMessage, type HistoryPage, type Message, type MessageInfo, type PeerEvent, type ServerEvent } from "@landrop/protocol";
 import { HttpError } from "./chat.js";
 import type { ContactsStore, PairedDevice } from "./contacts.js";
-import { leaveGroup, mergeGroup, newGroupId, toWire, type PhoneGroup } from "./phone-groups.js";
+import { leaveGroup, mergeGroup, newGroupId, removeMember, toWire, type PhoneGroup } from "./phone-groups.js";
 import { deliveryReceipt, open, openPieces, openStream, ownMessageKey, pieceCount, receiptValid, seal, sealedPiecesSize, sealPieces, STREAM_PIECE, timeTold, toldTime, sealedSize, sealStream, sharedKey, signedHeaders, validPieces, verify, vouch } from "./pair-crypto.js";
 
 /** Requests between paired laptops carry their exact bytes, so the signature can be checked over them. */
@@ -118,6 +118,20 @@ export interface PairedContext {
   mayKeep?(attachment: Attachment): boolean;
   /** A file from a paired device is stored now: the storage limit makes room for it. */
   onFileStored?(id: string): void;
+  /**
+   * Browser guests this laptop hosts (guests.ts): their chats (`guest:<id>`) are kept here with the paired ones, and
+   * what this laptop's user says in one goes to the guest's page rather than to a paired device.
+   */
+  guests?: {
+    /** Every guest chat to list, removed guests' too until cleared. */
+    chats(): string[];
+    /** One of this laptop's own messages in a guest chat, ready: to the guest now, or with their history. */
+    sent(message: Message): void;
+    /** A guest chat was cleared here: the guest's page empties too. */
+    cleared(chatId: string): void;
+    /** Bytes [start, end] of a file a guest offered, pulled from their browser as they're wanted. */
+    bytes(message: Message, start: number, end: number): AsyncGenerator<Buffer>;
+  };
 }
 
 /**
@@ -260,7 +274,7 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
     fetching.add(message.id);
     try {
       const path = routes.peerFile(message.id);
-      const res = await fetch(url + path, { headers: signFor(device, "GET", path, "") });
+      const res = await fetch(url + path, { redirect: "error", headers: signFor(device, "GET", path, "") });
       if (!res.ok || !res.body) return;
       const sha256 = await store(message.id, Readable.fromWeb(res.body as never), attachment.size, openStream(keyFor(device), fileLabel(message.id), attachment.size));
       if (sha256 !== attachment.sha256) {
@@ -317,7 +331,7 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
     const partial = `${path}.part`;
     try {
       const route = routes.peerClip(clip.id);
-      const res = await fetch(url + route, { headers: signFor(device, "GET", route, "") });
+      const res = await fetch(url + route, { redirect: "error", headers: signFor(device, "GET", route, "") });
       if (!res.ok || !res.body) return;
       const hash = createHash("sha256");
       let received = 0;
@@ -363,7 +377,8 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
    * the chat with yourself.
    */
   const hearers = (chatId: string): PairedDevice[] => {
-    if (chatId === MINE_CHAT_ID) return [];
+    // A guest hears through their page (ctx.guests), never as a paired device.
+    if (chatId === MINE_CHAT_ID || isGuestChat(chatId)) return [];
     if (isPhoneGroupChat(chatId)) {
       return (groupOf(chatId)?.members ?? []).flatMap((id) => {
         const device = id !== self.id ? contacts.byId(id) : undefined;
@@ -378,6 +393,7 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
     // A group keeps what's said even while none of the others can be reached, as long as this laptop is in it.
     if (isPhoneGroupChat(chatId) && !groupOf(chatId)) throw new HttpError(403, "You're no longer in this group");
     if (isPairChat(chatId) && otherOf(chatId).unpaired) throw new HttpError(403, "You're no longer paired with that device. Pair again to send.");
+    if (isGuestChat(chatId) && !ctx.guests?.chats().includes(chatId)) throw new HttpError(404, "Unknown chat");
     return hearers(chatId);
   };
   /**
@@ -385,6 +401,8 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
    * everyone in it able to play a stream (they said so). Anything else is copied.
    */
   const canStream = (chatId: string): boolean => {
+    // A guest's page reads files from here as they're wanted: nothing is copied to them, as on the phone.
+    if (isGuestChat(chatId)) return true;
     if (!isPairChat(chatId) && !groupOf(chatId)) return false;
     const devices = hearers(chatId);
     return devices.length > 0 && devices.every((d) => contacts.playsStreams(d.id));
@@ -409,6 +427,7 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
       createdAt: g.createdAt,
       ...(Object.keys(names).length && { names }),
       ...(!g.members.includes(self.id) && { left: true }),
+      ...(g.removedBy && !g.members.includes(self.id) && { removedBy: contacts.byId(g.removedBy)?.name ?? g.names[g.removedBy] ?? "Someone" }),
     };
   };
   /** A file a paired device streams, as kept here: it stays with its sender and is read from there whenever it's opened. */
@@ -462,6 +481,7 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
     ...contacts.paired().map((d) => pairChatId(d.id)),
     ...contacts.phoneGroups().flatMap((g) => (g.deleted ? [] : [phoneGroupChatId(g.id)])),
     MINE_CHAT_ID,
+    ...(ctx.guests?.chats() ?? []),
   ];
   const shown = (m: Message, window: { id: string; name: string } | undefined): Message => {
     if (!window) return m;
@@ -505,6 +525,7 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
           const headers = signFor(device, "POST", routes.peerEvents, body);
           const sending = fetch(url + routes.peerEvents, {
             method: "POST",
+            redirect: "error",
             headers: { ...headers, "content-type": PEER_CONTENT_TYPE, [TO_HEADER]: device.id },
             body,
             signal: AbortSignal.timeout(SEND_TIMEOUT_MS),
@@ -513,10 +534,13 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
         };
         let { headers, sentAt, sending: answer } = send();
         let res = await answer;
+        // Closed while it was on its way (a Wi-Fi change): its database is gone, and the new app sends it again.
+        if (closed) return;
         // Refused as signed at the wrong time, and told its time: once more, at its time.
         if (learnTime(device, res, headers["x-landrop-nonce"]!, sentAt)) {
           ({ headers, sending: answer } = send());
           res = await answer;
+          if (closed) return;
         }
         // Only the device itself can sign for what it got. Without that, whoever answered isn't it (once it has
         // signed before; one that never has is on an older LANDrop), and the news waits for the real one.
@@ -540,6 +564,7 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
         }
       }
     } catch (err) {
+      if (closed) return;
       app.log.debug(err, "a paired device couldn't be reached");
       ctx.onUnreachable(id, err instanceof Error && err.name === "TimeoutError" ? "no answer" : "couldn't connect");
     } finally {
@@ -573,6 +598,7 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
     const body = sealedBody(device, event);
     return fetch(url + routes.peerEvents, {
       method: "POST",
+      redirect: "error",
       headers: { ...signFor(device, "POST", routes.peerEvents, body), "content-type": PEER_CONTENT_TYPE, [TO_HEADER]: device.id },
       body,
       signal: AbortSignal.timeout(timeoutMs),
@@ -854,7 +880,7 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
         if (!asked?.cursor || !url || closed) return;
         const path = routes.peerHistoryPage(asked.requestId, asked.cursor);
         const headers = signFor(device, "GET", path, "");
-        const res = await fetch(url + path, { headers, signal: AbortSignal.timeout(HISTORY_PAGE_MS) }).catch(() => undefined);
+        const res = await fetch(url + path, { redirect: "error", headers, signal: AbortSignal.timeout(HISTORY_PAGE_MS) }).catch(() => undefined);
         // Its clock is off from this laptop's: told the time it keeps, asked again once.
         if (res?.status === 401 && !retimed && learnTime(device, res, headers["x-landrop-nonce"]!, Number(headers["x-landrop-at"]))) {
           retimed = true;
@@ -916,6 +942,7 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
       try {
         const res = await fetch(url + routes.peerStreamsState, {
           method: "POST",
+          redirect: "error",
           headers: { ...headers, "content-type": PEER_CONTENT_TYPE },
           body,
           signal: AbortSignal.timeout(STREAMS_TIMEOUT_MS),
@@ -962,6 +989,7 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
       try {
         const res = await fetch(url + routes.peerWhere, {
           method: "POST",
+          redirect: "error",
           headers: { ...headers, "content-type": PEER_CONTENT_TYPE },
           body,
           signal: AbortSignal.timeout(WHERE_TIMEOUT_MS),
@@ -1189,6 +1217,17 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
             if (left.members.includes(self.id)) ctx.tellWindow((w) => ({ type: "group:updated", group: shownGroup(left, w.device) }));
             break;
           }
+          // Only from the group's creator, about another member: that member is out, as if they'd left. When it's this
+          // laptop, the chat goes read only and nothing more of the group is taken (mergeGroup and the rest need it in).
+          case "group:remove": {
+            const group = contacts.phoneGroup(event.groupId);
+            const out = group && removeMember(group, device.id, event.member, Math.min(event.at, now()));
+            if (!out) break;
+            const kept = event.member === self.id ? { ...out, removedBy: device.id } : out;
+            contacts.savePhoneGroup(kept);
+            ctx.tellWindow((w) => ({ type: "group:updated", group: shownGroup(kept, w.device) }));
+            break;
+          }
           // Only one of this laptop's own streamed files, in the chat with them: it's theirs now, no longer read from here.
           case "stream:kept": {
             const message = contacts.message(event.messageId);
@@ -1250,8 +1289,10 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
     const inGroup = !!groupOf(message.chatId)?.members.includes(device.id);
     if (message.chatId !== pairChatId(device.id) && !inGroup) throw new HttpError(404, "No such file");
     const size = Number(request.params.size);
-    if (!/^\d+$/.test(request.params.size) || size < 32 || size > 1024) throw new HttpError(404, "No thumbnail");
-    const jpeg = ctx.thumbnail && (await ctx.thumbnail(id, await readPath(message), size, a.name));
+    if (!/^\d+$/.test(request.params.size) || size < 32 || size > BUBBLE_THUMB_STEPS.at(-1)!) throw new HttpError(404, "No thumbnail");
+    // Made, and kept, only at the sizes asked for anyway: any other size is the next one up, so a file has a few, not hundreds.
+    const step = [GRID_THUMB_PX, ...BUBBLE_THUMB_STEPS].find((px) => px >= size)!;
+    const jpeg = ctx.thumbnail && (await ctx.thumbnail(id, await readPath(message), step, a.name));
     if (!jpeg) throw new HttpError(404, "No thumbnail");
     return reply.header("content-type", "text/plain").send(seal(keyFor(device), jpeg, thumbLabel(id)));
   });
@@ -1300,6 +1341,7 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
       vouch: vouch(ownKey, { id: message.id, createdAt: message.createdAt }),
     });
     for (const device of audience(message.chatId)) tell(device.id, event);
+    if (isGuestChat(message.chatId)) ctx.guests?.sent(ready);
     return ready;
   }
 
@@ -1333,6 +1375,11 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
    * wanted, each piece checked before any of it is passed on; nothing is kept. Stops being read when the reader stops.
    */
   async function* streamBytes(message: Message, start: number, end: number): AsyncGenerator<Buffer> {
+    // A guest's file stays in their browser and is pulled from it over their page's socket.
+    if (isGuestChat(message.chatId)) {
+      if (!ctx.guests) throw new HttpError(503, "Its sender isn't here");
+      return yield* ctx.guests.bytes(message, start, end);
+    }
     const a = message.attachment!;
     const device = contacts.byId(message.senderId);
     if (!device || device.unpaired) throw new HttpError(410, "No longer shared");
@@ -1346,7 +1393,7 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
       const slow = setTimeout(() => controller.abort(), STREAM_ANSWER_MS);
       let res: Response;
       try {
-        res = await fetch(url + path, { headers: signFor(device, "GET", path, ""), signal: controller.signal });
+        res = await fetch(url + path, { redirect: "error", headers: signFor(device, "GET", path, ""), signal: controller.signal });
       } catch {
         throw new HttpError(503, "Its sender isn't here");
       } finally {
@@ -1540,6 +1587,7 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
         vouch: vouch(ownKey, { id, createdAt: ready.createdAt, sha256 }),
       });
       for (const device of audience(ready.chatId)) tell(device.id, event);
+      if (isGuestChat(ready.chatId)) ctx.guests?.sent(ready);
       return shown(ready, window);
     },
 
@@ -1679,6 +1727,7 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
         vouch: vouch(ownKey, { id: message.id, createdAt: message.createdAt, text }),
       });
       for (const device of devices) tell(device.id, event);
+      if (isGuestChat(chatId)) ctx.guests?.sent(message);
       return shown(message, window);
     },
 
@@ -1692,6 +1741,7 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
       updated(edited);
       const word = vouch(ownKey, { id, createdAt: message.createdAt, text });
       for (const device of hearers(message.chatId)) tell(device.id, { type: "edit", messageId: id, text, vouch: word });
+      if (isGuestChat(message.chatId)) ctx.guests?.sent(edited);
       return shown(edited, window);
     },
 
@@ -1713,7 +1763,7 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
       const url = device && !device.unpaired && ctx.isHere(device.id) ? ctx.urlOf(device.id) : undefined;
       if (!device || !url) return undefined;
       const path = routes.peerThumb(messageId, String(px));
-      const res = await fetch(url + path, { headers: signFor(device, "GET", path, ""), signal: AbortSignal.timeout(STREAM_ANSWER_MS) }).catch(() => undefined);
+      const res = await fetch(url + path, { redirect: "error", headers: signFor(device, "GET", path, ""), signal: AbortSignal.timeout(STREAM_ANSWER_MS) }).catch(() => undefined);
       // Its sender no longer shares it, whether or not their notice came: it's stopped here too.
       if (res?.status === 410) {
         const now = contacts.message(messageId);
@@ -1725,6 +1775,42 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
       } catch {
         return undefined;
       }
+    },
+
+    /**
+     * A guest's message (guests.ts), kept with the paired chats and shown to the window like a paired device's, with a
+     * notification. False when it was here already.
+     */
+    addGuestMessage(message: Message): boolean {
+      if (!contacts.addMessage(message, ctx.networkId)) return false;
+      ctx.tellWindow((w) => ({ type: "message:created", message: shown(message, w.device) }));
+      ctx.onMessage(message);
+      return true;
+    },
+
+    /** A guest's new words for one of their messages (guests.ts checked it's theirs and recent): shown edited, as a paired device's. */
+    guestEdit(id: string, text: string): Message | undefined {
+      const message = contacts.message(id);
+      if (!message || !isGuestChat(message.chatId) || message.deleted) return undefined;
+      const edited: Message = { ...message, text, editedAt: now() };
+      updated(edited);
+      return edited;
+    },
+
+    /** A guest deleted one of their messages for everyone (guests.ts checked it): "This message was deleted" here too. */
+    guestDelete(id: string): Message | undefined {
+      const message = contacts.message(id);
+      if (!message || !isGuestChat(message.chatId)) return undefined;
+      contacts.deleteMessage(id);
+      void rm(filePath(id), { force: true });
+      ctx.tellWindow(() => ({ type: "message:deleted", messageId: id, chatId: message.chatId }));
+      return contacts.message(id);
+    },
+
+    /** A guest's file can be read again (offered once more), or can't any more (their page lost it): its bubble follows. */
+    guestStream(id: string, stopped: boolean): void {
+      const message = contacts.message(id);
+      if (message && isGuestChat(message.chatId)) revoke(message, stopped, true);
     },
 
     /** Whether a message is in a paired chat, so its routes go here. */
@@ -1742,6 +1828,8 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
       void rm(filePath(messageId), { force: true });
       ctx.tellWindow(() => ({ type: "message:deleted", messageId, chatId: message.chatId }));
       for (const device of hearers(message.chatId)) tell(device.id, { type: "delete", messageId });
+      const gone = isGuestChat(message.chatId) && contacts.message(messageId);
+      if (gone) ctx.guests?.sent(gone);
     },
 
     /** "Delete for me": gone from this laptop's chat into its Deleted for me, file kept; the other side isn't told. */
@@ -1777,6 +1865,11 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
     info(messageId: string): MessageInfo {
       const message = contacts.message(messageId)!;
       if (message.chatId === MINE_CHAT_ID || message.senderId !== "self") return { reads: [] };
+      // A guest: read once their page said it saw the chat after it.
+      if (isGuestChat(message.chatId)) {
+        const guestId = message.chatId.slice("guest:".length);
+        return { reads: contacts.reads().some((r) => r.chatId === message.chatId && r.deviceId === guestId && r.upTo >= message.createdAt) ? [{ deviceId: guestId }] : [] };
+      }
       if (isPhoneGroupChat(message.chatId)) {
         const reads = contacts.reads().filter((r) => r.chatId === message.chatId && r.deviceId !== "self" && r.upTo >= message.createdAt);
         return { reads: reads.map((r) => ({ deviceId: r.deviceId })) };
@@ -1789,8 +1882,8 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
     read(window: { id: string }, chatId: string, upTo: number) {
       contacts.markRead(chatId, "self", upTo);
       ctx.tellWindow(() => ({ type: "chat:read", read: { chatId, deviceId: window.id, upTo } }));
-      // Nobody else reads the chat with yourself.
-      if (chatId === MINE_CHAT_ID) return;
+      // Nobody else reads the chat with yourself; a guest's page isn't told how far this laptop read, as on the phone.
+      if (chatId === MINE_CHAT_ID || isGuestChat(chatId)) return;
       // In a group made on phones, every member this laptop reaches hears how far it read.
       if (isPhoneGroupChat(chatId)) {
         for (const device of hearers(chatId)) tell(device.id, { type: "group:read", chatId: chatId.slice("p".length), upTo });
@@ -1817,6 +1910,7 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
       contacts.clearChat(chatId);
       const before = Date.now();
       ctx.tellWindow(() => ({ type: "chat:cleared", chatId, before }));
+      if (isGuestChat(chatId)) ctx.guests?.cleared(chatId);
     },
 
     typing(chatId: string, typing: boolean, draft: string | undefined, attachments: string | undefined) {
@@ -1962,6 +2056,18 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
       return { ...got, messages: got.messages.map((m) => shown(m, window)) };
     },
 
+    /** How many of a paired chat's messages match `q`, up to SEARCH_CAP (see ChatStore.searchCount). */
+    searchCount(chatId: string, q: string, stopped?: () => boolean): Promise<number> {
+      if (!pairedChats().includes(chatId)) throw new HttpError(404, "Chat not found");
+      return contacts.searchCount(chatId, q, stopped);
+    },
+
+    /** The next match in a paired chat from a hit, or its newest (see ChatStore.searchStep). */
+    searchStep(chatId: string, q: string, from: { at: number; row: number } | undefined, older: boolean, dense: boolean, stopped?: () => boolean) {
+      if (!pairedChats().includes(chatId)) throw new HttpError(404, "Chat not found");
+      return contacts.searchStep(chatId, q, from, older, dense, stopped);
+    },
+
     /** Each paired chat's unread count for a window tab (see ChatStore.unread). */
     unread(reads: Record<string, number>, fallback: number | undefined): Record<string, number> {
       const unread: Record<string, number> = {};
@@ -2053,6 +2159,22 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
       ctx.tellWindow((w) => ({ type: "group:updated", group: shownGroup(left, w.device) }));
     },
 
+    /**
+     * This laptop's user, the group's creator, removes a member: every member it reaches hears, the removed one too,
+     * before it's taken out here, and from then on nothing more goes to it. Only the creator can.
+     */
+    removeFromGroup(chatId: string, member: string): void {
+      const group = groupOf(chatId);
+      if (!group) throw new HttpError(404, "Group not found");
+      if (group.createdBy !== self.id) throw new HttpError(403, "Only whoever made the group can remove someone from it");
+      const at = now();
+      const out = removeMember(group, self.id, member, at);
+      if (!out) throw new HttpError(400, "That device isn't in the group");
+      for (const device of hearers(chatId)) tell(device.id, { type: "group:remove", groupId: group.id, member, at });
+      contacts.savePhoneGroup(out);
+      ctx.tellWindow((w) => ({ type: "group:updated", group: shownGroup(out, w.device) }));
+    },
+
     /** How far each side read each paired chat, with "self" as this window tab's device. */
     reads(window: { id: string }): ChatRead[] {
       return contacts.reads().map((r) => (r.deviceId === "self" ? { ...r, deviceId: window.id } : r));
@@ -2077,7 +2199,7 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
       const url = ctx.urlOf(device.id);
       if (!url) throw new Error("Not reachable now");
       const path = routes.peerFile(id);
-      const res = await fetch(url + path, { headers: signFor(device, "GET", path, "") });
+      const res = await fetch(url + path, { redirect: "error", headers: signFor(device, "GET", path, "") });
       if (!res.ok || !res.body) throw new Error(`Answered ${res.status}`);
       const opened = openStream(keyFor(device), fileLabel(id), size);
       pipeline(Readable.fromWeb(res.body as never), opened).catch((err) => opened.destroy(err));

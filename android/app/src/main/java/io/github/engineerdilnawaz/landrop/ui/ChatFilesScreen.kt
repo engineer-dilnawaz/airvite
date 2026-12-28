@@ -224,8 +224,19 @@ fun ChatFilesScreen(node: Node, chatId: String, go: Go) {
                     }
                 }
                 // Still reading.
-                if (read == null) items(4, key = { "wait$it" }) {
-                    Row(Modifier.padding(horizontal = 12.dp).padding(bottom = 3.dp), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                if (read == null) items(4, key = { "wait$it" }) { i ->
+                    // Files and links: rows shaped as theirs, so nothing moves when they come.
+                    if (tab != 0) {
+                        if (i > 0) InfoDivider()
+                        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Box(Modifier.size(44.dp).clip(Squircle(12.dp)).background(colors.field))
+                            Spacer(Modifier.width(12.dp))
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Box(Modifier.fillMaxWidth(0.6f).height(12.dp).clip(Squircle(6.dp)).background(colors.field))
+                                Box(Modifier.fillMaxWidth(0.4f).height(10.dp).clip(Squircle(5.dp)).background(colors.field))
+                            }
+                        }
+                    } else Row(Modifier.padding(horizontal = 12.dp).padding(bottom = 3.dp), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
                         repeat(3) { Box(Modifier.weight(1f).aspectRatio(1f).clip(Squircle(14.dp)).background(colors.field)) { PictureLoading() } }
                     }
                 }
@@ -380,7 +391,7 @@ fun ChatFilesScreen(node: Node, chatId: String, go: Go) {
 
     when (ask) {
         "clear" -> ChatConfirmSheet("Clear $name?", if (mine) "All messages so far are removed. This can't be undone." else "All messages so far are removed from this device. ${if (inGroup) "Everyone else in the group" else if (lounge) "Everyone else on the Wi-Fi" else name} keeps theirs.", "Clear chat", onDismiss = { ask = null }) {
-            node.scope.launch { node.store.clearChat(chatId) }
+            node.scope.launch { node.store.clearChat(chatId); node.guests.cleared(chatId) }
         }
         "leave" -> ChatConfirmSheet("Leave $name?", "You stop sending and getting its messages. What was said stays on this phone until you delete it.", "Leave", onDismiss = { ask = null }) {
             node.paired.leaveGroup(chatId)

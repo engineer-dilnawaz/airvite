@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { CloseIcon, PauseIcon, PlayIcon } from "./ui";
 
 export function formatClock(seconds: number): string {
@@ -75,10 +75,11 @@ function player(): HTMLAudioElement {
 }
 
 const BARS = 36;
-/** Bigger audio files aren't fetched a second time just to draw them; they get a stand-in shape. */
-const MAX_WAVEFORM_BYTES = 10 * 1024 * 1024;
 
-/** A steady pseudo-random shape from the message id, shown until (or instead of) the real waveform. */
+/**
+ * Its waveform, as the phones draw it: a steady shape from the message id. Nothing of the file is read for it, so a
+ * song streamed from a phone isn't fetched a second time just to draw it.
+ */
 function placeholderBars(seed: string): number[] {
   let h = 2166136261;
   for (const c of seed) h = Math.imul(h ^ c.charCodeAt(0), 16777619);
@@ -88,48 +89,17 @@ function placeholderBars(seed: string): number[] {
   });
 }
 
-/** The loudness of each slice of the recording, from 0.12 to 1, and its exact length. */
-function useWaveform(src: string, seed: string, size: number) {
-  const [wave, setWave] = useState<{ bars: number[]; duration?: number }>(() => ({ bars: placeholderBars(seed) }));
-  useEffect(() => {
-    if (size > MAX_WAVEFORM_BYTES || typeof AudioContext === "undefined") return;
-    let cancelled = false;
-    const context = new AudioContext();
-    fetch(src)
-      .then((r) => r.arrayBuffer())
-      .then((data) => context.decodeAudioData(data))
-      .then((audio) => {
-        const samples = audio.getChannelData(0);
-        const step = Math.floor(samples.length / BARS) || 1;
-        const levels = Array.from({ length: BARS }, (_, i) => {
-          let sum = 0;
-          for (let j = i * step; j < Math.min((i + 1) * step, samples.length); j++) sum += samples[j] * samples[j];
-          return Math.sqrt(sum / step);
-        });
-        const loudest = Math.max(...levels) || 1;
-        if (!cancelled) setWave({ bars: levels.map((l) => Math.max(0.12, l / loudest)), duration: audio.duration });
-      })
-      // Formats this browser can't decode keep the stand-in shape; playback doesn't depend on it.
-      .catch(() => {})
-      .finally(() => void context.close());
-    return () => {
-      cancelled = true;
-    };
-  }, [src, size]);
-  return wave;
-}
-
 /** Each audio's speed, kept while the app is open, as on the phones. */
 const speeds = new Map<string, number>();
 /** 1x, 1.5x, 2x, then 1x again. */
 export const nextSpeed = (speed: number) => (speed === 1 ? 1.5 : speed === 1.5 ? 2 : 1);
 export const speedLabel = (speed: number) => `${speed}x`;
 
-/** Its length from the file's header, read once without playing it, for one whose waveform doesn't give it. */
-function useMetaDuration(src: string, known: boolean) {
+/** Its length from the file's header, read once without playing it; none read without a `src`. */
+function useMetaDuration(src: string | undefined) {
   const [duration, setDuration] = useState<number>();
   useEffect(() => {
-    if (known) return;
+    if (!src) return;
     const probe = new Audio();
     probe.preload = "metadata";
     // Recordings made with MediaRecorder carry no duration in their header: seeking to the end makes the browser work it out.
@@ -146,7 +116,7 @@ function useMetaDuration(src: string, known: boolean) {
       probe.removeAttribute("src");
       probe.load();
     };
-  }, [src, known]);
+  }, [src]);
   return duration;
 }
 
@@ -154,14 +124,14 @@ function useMetaDuration(src: string, known: boolean) {
  * One audio's playback, for the players drawn over it: whether it plays, where it is, how long it is, its waveform,
  * and play/pause, seeking and the speed. It plays on the chat's one player.
  */
-export function useAudio({ id, src, size, onError }: { id: string; src: string; size: number; onError: () => void }) {
+export function useAudio({ id, src, seconds, onError }: { id: string; src: string; /** Its length from the message, when known: no header read. */ seconds?: number; onError: () => void }) {
   const current = useSyncExternalStore(subscribe, () => (now?.id === id ? now : undefined), () => undefined);
   const [speed, setSpeed] = useState(() => speeds.get(id) ?? 1);
   // Moved while not playing: kept with the others' places, and drawn from here.
   const [, moved] = useState(0);
-  const wave = useWaveform(src, id, size);
-  const metaDuration = useMetaDuration(src, wave.duration !== undefined);
-  const duration = wave.duration ?? current?.duration ?? metaDuration;
+  const bars = useMemo(() => placeholderBars(id), [id]);
+  const metaDuration = useMetaDuration(seconds === undefined ? src : undefined);
+  const duration = current?.duration ?? seconds ?? metaDuration;
   const playing = current?.playing ?? false;
   const time = current ? current.time : (positions.get(id) ?? 0);
   const progress = duration ? Math.min(1, time / duration) : 0;
@@ -203,7 +173,7 @@ export function useAudio({ id, src, size, onError }: { id: string; src: string; 
     time,
     duration,
     progress,
-    bars: wave.bars,
+    bars,
     speed,
     toggle: () => (playing ? player().pause() : play()),
     /** To this many seconds in. */
@@ -230,17 +200,17 @@ export function useAudio({ id, src, size, onError }: { id: string; src: string; 
 export function VoicePlayer({
   id,
   src,
-  size,
+  seconds,
   own,
   onError,
 }: {
   id: string;
   src: string;
-  size: number;
+  seconds?: number;
   own: boolean;
   onError: () => void;
 }) {
-  const { row, playing, time, duration, progress, bars, toggle, seek } = useAudio({ id, src, size, onError });
+  const { row, playing, time, duration, progress, bars, toggle, seek } = useAudio({ id, src, seconds, onError });
   const playhead = Math.floor(progress * BARS);
   return (
     <div ref={row} className="flex w-64 max-w-full items-center gap-3 py-1 md:w-72">

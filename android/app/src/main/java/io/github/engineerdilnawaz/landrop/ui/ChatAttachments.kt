@@ -323,6 +323,16 @@ internal fun androidx.compose.foundation.layout.BoxScope.PictureMissing() {
     }
 }
 
+/**
+ * A photo or video with nothing of it here and nothing to read (stopped or away with no preview): its place on the field
+ * colour, still, with the picture icon; a video's play mark, drawn over it, says it instead.
+ */
+@Composable
+internal fun androidx.compose.foundation.layout.BoxScope.PictureAway(video: Boolean = false) {
+    Box(Modifier.matchParentSize().background(colors.field))
+    if (!video) Icon(Ico.Gallery, null, Modifier.align(Alignment.Center).size(24.dp), tint = colors.muted)
+}
+
 private val pictureColours = listOf(
     0xFF9BD3F5 to 0xFF2F80ED, 0xFFFFD29D to 0xFFE76F51, 0xFFB8F0C8 to 0xFF2A9D8F,
     0xFFD9C2FF to 0xFF6D28D9, 0xFFFFC2D1 to 0xFFDB2777, 0xFFCDE7B0 to 0xFF4D7C0F,
@@ -424,8 +434,11 @@ private fun AlbumTile(t: Tile, modifier: Modifier, quiet: Boolean = false, count
     if (t.file != null) return FileTypeTile(t.file, modifier.clip(TileShape), counted)
     Box(modifier.clip(TileShape)) {
         // Not here: its sender's preview, or a streamed photo that came without one, read from them.
-        val sharp = if (t.uri == null) t.preview?.let { rememberThumbnail(it) } else null
-        val preview = if (t.uri == null) sharp ?: rememberPreview(t.thumb) ?: t.stream?.takeIf { t.seconds == null }?.let { rememberThumbnail(it, 720) } else null
+        val sharpRead = if (t.uri == null) t.preview?.let { rememberStill(it) } else null
+        var streamRead: Still? = null
+        val preview = if (t.uri == null) sharpRead?.bitmap ?: rememberPreview(t.thumb) ?: t.stream?.takeIf { t.seconds == null }?.let { s -> rememberStill(s, 720).also { streamRead = it }.bitmap } else null
+        // Something of it still being read; once every read has ended with nothing, its place stays still.
+        val reading = preview != null || sharpRead?.loading == true || streamRead?.loading == true
         // A streamed photo that came without its preview gets one kept, once it's drawn: only those on screen, never a
         // whole chat's at once, which ran the phone out of memory.
         if (t.uri == null && t.thumb == null && t.stream != null && t.seconds == null) t.message?.let { id ->
@@ -434,7 +447,10 @@ private fun AlbumTile(t: Tile, modifier: Modifier, quiet: Boolean = false, count
         }
         if (preview != null && SlowPictures.shown(t.message ?: "${t.seed}")) androidx.compose.foundation.Image(preview, null, Modifier.matchParentSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
         // Its picture still being read from its sender: the light sweeping across its place, as the album's page has.
-        else if (t.uri == null && (preview != null || t.stream != null || t.preview != null)) Box(Modifier.matchParentSize().background(colors.field)) { PictureLoading() }
+        else if (t.uri == null && reading) Box(Modifier.matchParentSize().background(colors.field)) { PictureLoading() }
+        // Nothing of it here and nothing to read: stopped or away with no preview, or a streamed video that came
+        // without one. Its place, still, never the light sweeping for ever.
+        else if (t.uri == null) PictureAway(video = t.seconds != null)
         else Picture(t.seed, null, Modifier.matchParentSize(), shape = TileShape, uri = t.uri, kept = t.thumb, owner = t.message)
         // A GIF or sticker plays over its still once it's read, as a lone one does in its bubble.
         if (t.moving != null && !t.stopped) (t.uri ?: t.stream)?.let { src -> rememberAnimated(src)?.let { Animated(it, Modifier.matchParentSize()) } }
@@ -525,8 +541,10 @@ private fun AudioCard(id: String, a: Attach.Audio, mine: Boolean, ink: Color, on
             Text(a.name, fontSize = 14.5.sp, lineHeight = 19.sp, color = ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Wave(a.name, progress, playing, button, ink.copy(alpha = 0.25f), Modifier.fillMaxWidth().height(24.dp).padding(vertical = 2.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
-                val at = if (progress > 0f) "${clock((progress * a.seconds).toInt())} / " else ""
-                Text("$at${clock(a.seconds)} · ${bytes(a.size)}", Modifier.weight(1f), fontSize = 12.sp, color = ink.soft, maxLines = 1)
+                // Its length as read from the sound once played: one streamed here comes without saying.
+                val seconds = a.seconds.takeIf { it > 0 } ?: player.length(id, 0)
+                val at = if (progress > 0f) "${clock((progress * seconds).toInt())} / " else ""
+                Text("$at${clock(seconds)} · ${bytes(a.size)}", Modifier.weight(1f), fontSize = 12.sp, color = ink.soft, maxLines = 1)
                 SpeedChip(player.speed(id), ink) { player.nextSpeed(id) }
             }
         }
@@ -1015,7 +1033,10 @@ internal fun Animated(p: androidx.compose.ui.graphics.painter.Painter, modifier:
  * A picture as read for the screen: none while it loads; `missing` once its file is gone (deleted, or no longer shared);
  * `unreadable` when it's there but can't be drawn here, or couldn't be read just now.
  */
-internal class Still(val bitmap: ImageBitmap?, val missing: Boolean = false, val unreadable: Boolean = false)
+internal class Still(val bitmap: ImageBitmap?, val missing: Boolean = false, val unreadable: Boolean = false) {
+    /** Still being read: no picture yet, and no word that it can't be had. */
+    val loading get() = bitmap == null && !missing && !unreadable
+}
 
 /**
  * A photo or video's picture, read by Coil at a screen-friendly size, never larger than it is. One read already, while

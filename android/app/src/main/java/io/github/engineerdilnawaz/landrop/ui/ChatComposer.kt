@@ -259,7 +259,7 @@ internal fun ChatComposerState.ChatComposer() {
         onSend = send@{
             val words = draft.trim()
             // Their laptop was unpaired, or no longer names them: there's no way to reach them now.
-            if (relayed && guest == null) { toaster.show("Can't reach $name now: the laptop they use isn't paired with this phone any more", alert = true); return@send }
+            if (relayed && guest == null && !io.github.engineerdilnawaz.landrop.core.isGuestChat(chatId)) { toaster.show("Can't reach $name now: the laptop they use isn't paired with this phone any more", alert = true); return@send }
             editing?.let { was ->
                 if (words.isEmpty()) return@send
                 if (words.length > MAX_TEXT_LENGTH) { toaster.show("That's too long for a message", alert = true); return@send }

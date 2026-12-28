@@ -9,6 +9,7 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.withPermit
 import kotlin.coroutines.coroutineContext
 import io.github.engineerdilnawaz.landrop.crypto.PairCrypto
 import kotlinx.serialization.Serializable
@@ -61,6 +62,11 @@ private const val BATCH = 200
  */
 private const val FOLLOW_AGAIN_MS = 5_000L
 private const val FOLLOW_AGAIN_MAX_MS = 120_000L
+
+/** How long a Lounge picture asked for waits for a turn before being told to come back (503). */
+private const val THUMB_WAIT_MS = 1_500L
+/** Lounge pictures kept in memory for the next to ask, by total size. */
+private const val THUMB_KEPT_BYTES = 16L * 1024 * 1024
 private const val FOLLOW_LASTED_MS = 30_000L
 
 /** A LANDrop heard in the Lounge within this long isn't said to have joined again: a reconnect or Wi-Fi blip isn't news. */
@@ -539,6 +545,55 @@ class Lounge(
         if (a.ended) throw PeerError(410, "No longer shared")
         if (!a.ready) throw PeerError(409, "Not here yet")
         return store.file(id)
+    }
+
+    /** This phone's own Lounge photo or video that another LANDrop may see now, as [servable], with its type; else 404. */
+    fun servableMedia(id: String): Pair<java.io.File, String> {
+        val file = servable(id)
+        val mime = store.message(id)?.attachment?.mimeType?.takeIf(::isMedia) ?: throw PeerError(404, "No thumbnail")
+        return file to mime
+    }
+
+    // A few at a time: a grid of thousands asks for many at once, and each decodes a photo or a video's frame.
+    private val thumbTurns = kotlinx.coroutines.sync.Semaphore(3)
+    // Pictures made lately, newest last, within THUMB_KEPT_BYTES; and those being made, so the same one asked twice is made once.
+    private val thumbKept = LinkedHashMap<String, ByteArray>(16, 0.75f, true)
+    private var thumbKeptBytes = 0L
+    private val thumbMaking = mutableMapOf<String, kotlinx.coroutines.Deferred<ByteArray?>>()
+
+    /**
+     * The picture of this phone's own Lounge photo or video `id` (its `file`), `px` on its longer side, as a JPEG; null
+     * when it can't be made. Kept a while in memory, and made once however many ask at once. With every turn taken for
+     * longer than a moment it answers 503 to come back shortly, rather than queueing without end.
+     */
+    suspend fun thumb(id: String, file: java.io.File, mime: String, px: Int): ByteArray? {
+        val key = "$id $px"
+        synchronized(thumbKept) { thumbKept[key]?.let { return it }; thumbMaking[key] }?.let { return it.await() }
+        kotlinx.coroutines.withTimeoutOrNull(THUMB_WAIT_MS) { thumbTurns.acquire() }
+            ?: throw PeerError(503, "Busy", mapOf("retry-after" to "2"))
+        // Made or started by another meanwhile: that one, and the turn goes back.
+        val making = synchronized(thumbKept) {
+            thumbKept[key]?.let { thumbTurns.release(); return it }
+            thumbMaking[key]?.also { thumbTurns.release() } ?: scope.async(kotlinx.coroutines.Dispatchers.IO) {
+                try {
+                    val jpeg = pickedPicture(context, android.net.Uri.fromFile(file), mime, px)?.let { bitmap ->
+                        try {
+                            java.io.ByteArrayOutputStream().also { bitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG, 80, it) }.toByteArray()
+                        } finally { bitmap.recycle() }
+                    }
+                    if (jpeg != null) synchronized(thumbKept) {
+                        if (thumbKept.put(key, jpeg) == null) thumbKeptBytes += jpeg.size
+                        val oldest = thumbKept.entries.iterator()
+                        while (thumbKeptBytes > THUMB_KEPT_BYTES && oldest.hasNext()) { thumbKeptBytes -= oldest.next().value.size; oldest.remove() }
+                    }
+                    jpeg
+                } finally {
+                    thumbTurns.release()
+                    synchronized(thumbKept) { thumbMaking.remove(key) }
+                }
+            }.also { thumbMaking[key] = it }
+        }
+        return making.await()
     }
 
     /** Auto-clean: the Lounge's messages, and their files, from before `before` go from this phone. */

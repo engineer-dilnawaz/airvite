@@ -15,13 +15,18 @@ class BroadcastTest {
         assertEquals(true, protocol.contains("BROADCAST_ANSWER = \"${Broadcast.ANSWER}\";"))
     }
 
-    // An answer is only an address to check, and anything else on the port is ignored.
+    // An answer is only an address to check, and anything else on the port is ignored, including the other kind of
+    // build's packets: a test build ("-test" after each word) and a real AirVite must never hear each other.
     @Test
     fun readsOnlyLanDropsOwnPackets() {
-        assertEquals(Broadcast.Ask, Broadcast.read("landrop?1"))
-        assertEquals(Broadcast.Answer(4545), Broadcast.read("landrop!1:4545"))
-        assertNull(Broadcast.read("landrop!1:99999"))
-        assertNull(Broadcast.read("landrop!1:x"))
+        val own = if (Net.TEST_NETWORK) "-test" else ""
+        val other = if (Net.TEST_NETWORK) "" else "-test"
+        assertEquals(Broadcast.Ask, Broadcast.read("landrop?1$own"))
+        assertEquals(Broadcast.Answer(4545), Broadcast.read("landrop!1:${own}4545"))
+        assertNull(Broadcast.read("landrop?1$other"))
+        assertNull(Broadcast.read("landrop!1:${other}4545"))
+        assertNull(Broadcast.read("landrop!1:${own}99999"))
+        assertNull(Broadcast.read("landrop!1:${own}x"))
         assertNull(Broadcast.read("hello"))
     }
 }

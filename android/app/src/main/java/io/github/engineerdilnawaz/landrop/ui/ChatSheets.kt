@@ -49,6 +49,8 @@ fun ChatMenuSheet(
     lounge: Boolean = false,
     /** The Lounge or the chat with yourself: no one device to unpair or ask for history. */
     many: Boolean = lounge,
+    /** Whether "Media and files" is offered: not for a hosted guest's chat, which has no info page yet. */
+    files: Boolean = true,
     onDismiss: () -> Unit,
     onFiles: () -> Unit,
     onAskHistory: () -> Unit,
@@ -62,15 +64,18 @@ fun ChatMenuSheet(
     /** How many messages deleted for me wait in this chat's bin; its row shows only when there are some. */
     trashed: Int = 0,
     onTrash: () -> Unit = {},
+    /** A guest this phone hosts: ends their page and forgets them, after a confirm. */
+    onRemoveGuest: (() -> Unit)? = null,
 ) = Sheet(onDismiss, name) {
     onGroupInfo?.let { SheetItem("Group info", Ico.People) { onDismiss(); it() } }
-    if (!lounge) SheetItem("Media and files", Ico.Gallery) { onDismiss(); onFiles() }
+    if (!lounge && files) SheetItem("Media and files", Ico.Gallery) { onDismiss(); onFiles() }
     if (!unpaired && !many) SheetItem("Ask $name for history", Ico.History) { onDismiss(); onAskHistory() }
     onSecurityCode?.let { SheetItem("Security code", Ico.Lock) { onDismiss(); it() } }
     SheetItem(if (pinned) "Unpin chat" else "Pin chat to top", Ico.Pin) { onDismiss(); onPin() }
     if (trashed > 0) SheetItem("Deleted for me ($trashed)", Ico.History) { onDismiss(); onTrash() }
     SheetItem("Clear chat", Ico.Trash, danger = true) { onDismiss(); onClear() }
     if (!unpaired && !many) SheetItem("Unpair", Ico.LinkOff, danger = true) { onDismiss(); onUnpair() }
+    onRemoveGuest?.let { SheetItem("Remove", Ico.LinkOff, danger = true) { onDismiss(); it() } }
 }
 
 /** A question with Cancel and one danger answer. */

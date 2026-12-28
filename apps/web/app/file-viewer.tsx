@@ -1,15 +1,18 @@
 "use client";
 
 import { PdfViewer, isPdf } from "./pdf-viewer";
+import { isTableName } from "./table";
+import { TableViewer } from "./table-viewer";
 import { TextViewer, isTextName } from "./text-viewer";
 import { ZipViewer, isZip } from "./zip-viewer";
 import { CloseIcon, SHEET_ITEM, SaveIcon, Sheet } from "./ui";
 
 /**
- * Whether LANDrop can show a file itself: a PDF, or text such as .txt, .md or code; and a zip once it's kept on the
- * laptop (`ready`), not a shared folder, which opens in the folder browser.
+ * Whether LANDrop can show a file itself: a PDF, text such as .txt, .md or code, or a zip, kept here or still on its
+ * sender (read a piece at a time either way), as on the phones. A shared folder never comes here: it opens in the folder
+ * browser. `_ready` is no longer needed.
  */
-export const canOpenFile = (name: string, mimeType?: string, ready?: boolean) => isPdf(name, mimeType) || isTextName(name) || (!!ready && isZip(name, mimeType));
+export const canOpenFile = (name: string, mimeType?: string, _ready?: boolean) => isPdf(name, mimeType) || isTextName(name) || isZip(name, mimeType);
 
 /** A single file sent in a chat, shown full screen in the viewer that suits it. */
 export function FileViewer({ name, mimeType, title, size, src, download, live, onClose }: {
@@ -25,8 +28,9 @@ export function FileViewer({ name, mimeType, title, size, src, download, live, o
   live?: { own: boolean; senderName: string };
   onClose: () => void;
 }) {
-  if (isZip(name, mimeType) && !live) return <ZipViewer name={name} title={title} size={size} src={src} download={download} onClose={onClose} />;
+  if (isZip(name, mimeType)) return <ZipViewer name={name} title={title} size={size} src={src} download={download} onClose={onClose} />;
   if (isPdf(name, mimeType)) return <PdfViewer name={name} title={title} size={size} src={src} download={download} live={live} onClose={onClose} />;
+  if (isTableName(name)) return <TableViewer name={name} size={size} src={src} download={download} live={live} onClose={onClose} />;
   // A file on its own has no folder for a README's pictures to come from.
   return <TextViewer name={name} path={name} title={title} size={size} src={src} download={download} fileUrl={() => ""} live={live} onClose={onClose} backLabel="Back to the chat" />;
 }

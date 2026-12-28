@@ -165,6 +165,30 @@ export interface LoungePeer {
   face?: string;
 }
 
+/** routes.guestInvite: the link a guest's QR code holds, and until when a new guest can join with it. */
+export interface GuestInvite {
+  url: string;
+  until: number;
+}
+/** How long an invite to the guest page lets a new guest join. */
+export const GUEST_INVITE_MS = 10 * 60_000;
+/** How long a browser joining with only an invite waits for the owner to say who it is, before it joins as someone new. */
+export const GUEST_ASK_MS = 60_000;
+
+/**
+ * A browser joining as a guest with only a fresh invite (its saved login lost: storage cleared, Safari's 7-day wipe,
+ * another browser) while this computer has past guests: is it one of them? `name`: what it'd be called as someone new;
+ * `past`: guests not removed and not here now, newest first; `until`: when it joins as someone new unanswered.
+ */
+export interface GuestAsk {
+  id: string;
+  name: string;
+  past: { id: string; name: string; lastSeen: number }[];
+  until: number;
+}
+/** routes.guestAnswer's body: the past guest this browser is (their chat carries on in it), or none for someone new. */
+export const GuestAnswerSchema = z.object({ guestId: z.string().regex(/^[0-9a-f]{32}$/).optional() });
+
 /** A device as listed in the directory: every device that has ever joined. */
 export interface KnownDevice extends Device {
   /** When the device was last connected (ms since epoch). */
@@ -216,6 +240,13 @@ export interface KnownDevice extends Device {
    * waiting for an answer. This computer's own window only.
    */
   historyAsked?: { got: number; total?: number };
+  /**
+   * A browser guest this computer hosts (its chat is `guest:<id>`): `here` while their page is open. This computer's
+   * own window only.
+   */
+  guest?: true;
+  /** A guest this computer's user removed: their chat stays until it's cleared, nothing reaches them. */
+  removed?: true;
 }
 
 /**
@@ -304,8 +335,18 @@ export const MINE_CHAT_ID = "mine";
 export const phoneGroupChatId = (groupId: string) => `p${groupId}`;
 export const isPhoneGroupChat = (chatId: string) => /^pgrp:[0-9a-f]{32}$/.test(chatId);
 
-/** A chat only this computer's own window has: with one paired device, a group made on paired phones, or with yourself. */
-export const isPairedChat = (chatId: string) => isPairChat(chatId) || isPhoneGroupChat(chatId) || chatId === MINE_CHAT_ID;
+/**
+ * The chat with a browser guest this computer hosts (its page at /g, packages/protocol/src/guest-crypto.ts): one per
+ * guest, as the Android app names it.
+ */
+export const guestChatId = (guestId: string) => `guest:${guestId}`;
+export const isGuestChat = (chatId: string) => /^guest:[0-9a-f]{32}$/.test(chatId);
+
+/**
+ * A chat only this computer's own window has: with one paired device, a group made on paired phones, with yourself, or
+ * with a browser guest it hosts.
+ */
+export const isPairedChat = (chatId: string) => isPairChat(chatId) || isPhoneGroupChat(chatId) || chatId === MINE_CHAT_ID || isGuestChat(chatId);
 
 /** "everyone" for the group, the two device ids for a private chat, undefined for anything malformed. */
 export function chatMembers(chatId: string): "everyone" | [string, string] | undefined {
@@ -338,6 +379,8 @@ export interface Group {
   names?: Record<string, string>;
   /** A group of paired devices this computer left: its chat stays, read only, until it's deleted. */
   left?: boolean;
+  /** Left because its creator removed this computer: their name, for "<name> removed you". */
+  removedBy?: string;
 }
 
 const DeviceIdSchema = z.string().regex(/^[0-9a-f]{32}$/);
@@ -361,6 +404,8 @@ export const UpdateGroupRequestSchema = z
   .object({ name: GroupNameSchema.optional(), icon: GroupIconSchema.optional(), addMembers: z.array(DeviceIdSchema).min(1).max(MAX_GROUP_MEMBERS).optional() })
   .refine((r) => r.name !== undefined || r.icon !== undefined || r.addMembers !== undefined, "Nothing to change");
 export type UpdateGroupRequest = z.input<typeof UpdateGroupRequestSchema>;
+/** A group of paired devices' creator removes one of its members. */
+export const RemoveGroupMemberRequestSchema = z.object({ member: DeviceIdSchema });
 
 // ---------- Chat details everyone in a chat shares ----------
 
@@ -733,10 +778,36 @@ export const ChatPageQuerySchema = z.object({
   after: z.string().min(1).max(200).optional(),
   around: z.string().min(1).max(200).optional(),
   /** Only this album's messages, oldest first (after `after`): a big album read whole on its own when it's opened. */
-  album: z.string().uuid().optional(),
+  album: z.string().min(1).max(200).optional(),
   limit: z.coerce.number().int().min(1).max(CHAT_HELD).default(CHAT_PAGE),
 });
 export type ChatPageQuery = z.input<typeof ChatPageQuerySchema>;
+
+/** Search in a chat counts its matches up to this, shown as "999+" past it, as the Android app's SEARCH_CAP. */
+export const SEARCH_CAP = 1000;
+/** A message found by search in a chat, and where it sits there (its time, then its row), to step on from. */
+export interface SearchHit {
+  id: string;
+  at: number;
+  row: number;
+}
+/** How many of a chat's messages match `q`, counted up to SEARCH_CAP. */
+export interface ChatSearchCount {
+  count: number;
+}
+export const ChatSearchQuerySchema = z.object({ q: z.string().trim().min(1).max(500) });
+export type ChatSearchQuery = z.input<typeof ChatSearchQuerySchema>;
+/** The next match older (or newer) than `at`/`row`, or the newest with neither; `dense`: SEARCH_CAP or more match. */
+export interface ChatSearchStep {
+  hit: SearchHit | null;
+}
+export const ChatSearchStepQuerySchema = ChatSearchQuerySchema.extend({
+  at: z.coerce.number().int().optional(),
+  row: z.coerce.number().int().min(0).max(Number.MAX_SAFE_INTEGER).optional(),
+  older: z.stringbool().default(true),
+  dense: z.stringbool().default(false),
+});
+export type ChatSearchStepQuery = z.input<typeof ChatSearchStepQuerySchema>;
 
 /**
  * How many messages from others are unread in each of this device's chats, counted up to MAX_UNREAD_COUNTED. `reads`
@@ -920,7 +991,8 @@ export interface Message {
   waiting?: true;
 }
 
-const ReplyToIdSchema = z.string().uuid().optional();
+/** A message's id: a UUID, or a browser guest's own (guests.ts makes them 8–64 letters, digits, - and _). */
+const ReplyToIdSchema = z.string().regex(/^[A-Za-z0-9_-]{8,64}$/).optional();
 /** The pick a file was sent in, made by the window that picked it: the same for every file of it, in however many requests. */
 const AlbumIdSchema = z.string().uuid().optional();
 
@@ -1225,6 +1297,12 @@ export const SinglePeerEventSchema = z.union([
   z.object({ type: z.literal("group:message"), message: PeerMessageSchema }),
   z.object({ type: z.literal("group:read"), chatId: z.string().max(200), upTo: z.number().int().nonnegative() }),
   z.object({ type: z.literal("group:leave"), groupId: z.string().max(200), at: z.number().int().nonnegative() }),
+  /**
+   * The group's creator removed `member` (only the creator can): sent to every member, the removed one too. Each takes
+   * it as that member leaving at `at`, so the removed one's chat goes read only and it refuses the group's news from
+   * then on. Older apps refuse it (400) and keep sending to the removed member until they're updated.
+   */
+  z.object({ type: z.literal("group:remove"), groupId: z.string().max(200), member: z.string().max(64), at: z.number().int().nonnegative() }),
   /** The sender is typing in a group, or stopped. Sent as it happens, never queued; no draft, which isn't for everyone. */
   z.object({ type: z.literal("group:typing"), chatId: z.string().max(200), typing: z.boolean() }),
   /**
@@ -1263,7 +1341,8 @@ export type PeerEvent = z.infer<typeof PeerEventSchema>;
 export const EditMessageRequestSchema = z.object({ text: z.string().trim().min(1).max(MAX_TEXT_LENGTH) });
 
 /** Sends a copy of a message you can see to another chat. */
-export const ForwardMessageRequestSchema = z.object({ messageId: z.string().uuid(), chatId: ChatIdSchema });
+/** `messageId`: a UUID, or a browser guest's own id (8–64 letters, digits, - and _), as replies take. */
+export const ForwardMessageRequestSchema = z.object({ messageId: z.string().regex(/^[A-Za-z0-9_-]{8,64}$/), chatId: ChatIdSchema });
 
 export const SubmitChecksumRequestSchema = z.object({
   sha256: z.string().regex(/^[0-9a-f]{64}$/),
@@ -1278,11 +1357,13 @@ export const SubmitChecksumRequestSchema = z.object({
 export const PREVIEWABLE_IMAGES: ReadonlySet<string> = new Set(["image/jpeg", "image/png", "image/gif", "image/webp", "image/avif", "image/heic", "image/heif", "image/svg+xml"]);
 export const PREVIEWABLE_VIDEOS: ReadonlySet<string> = new Set(["video/mp4", "video/quicktime", "video/webm"]);
 /** Voice messages and audio files play in the chat. Browsers record voice as WebM (Chrome, Firefox) or MP4 (Safari). */
-const PLAYABLE_AUDIO = new Set(["audio/webm", "audio/mp4", "audio/x-m4a", "audio/mpeg", "audio/ogg", "audio/wav", "audio/aac"]);
+const PLAYABLE_AUDIO = new Set(["audio/webm", "audio/mp4", "audio/x-m4a", "audio/mpeg", "audio/mp3", "audio/ogg", "audio/wav", "audio/x-wav", "audio/wave", "audio/aac", "audio/flac", "audio/x-flac"]);
 /** A grid tile's thumbnail, on its longer side: sharp at the grid's widest tiles on a Retina screen. The host makes it ahead and keeps it for every photo and video. */
 export const GRID_THUMB_PX = 480;
 /** The sizes of a photo's thumbnail in its chat bubble, on its longer side: few, so each photo has few kept. */
 export const BUBBLE_THUMB_STEPS = [720, 1080, 1440];
+/** The sizes a Lounge photo's or video's picture is asked for from the LANDrop holding it (routes.loungeThumb): a grid tile's and a bubble's. */
+export const LOUNGE_THUMB_SIZES: readonly number[] = [GRID_THUMB_PX, ...BUBBLE_THUMB_STEPS];
 /**
  * A photo's thumbnail size in its chat bubble: wide enough to fill the bubble (330 points, 660 pixels on a Retina screen)
  * however tall the photo is (`ratio`, width over height), so it's as sharp as the whole file would be. Of a photo whose
@@ -1613,6 +1694,10 @@ export type ServerEvent =
   | { type: "bluetooth"; state: BluetoothState }
   /** This laptop's window only: the LANDrops heard on the Wi-Fi changed, so the Devices list may have. */
   | { type: "network:changed" }
+  /** This laptop's window only: a browser joining as a guest may be a past one; the window asks (routes.guestAnswer). */
+  | { type: "guest:asking"; ask: GuestAsk }
+  /** This laptop's window only: that ask is settled (answered, timed out, or the browser left): its sheet closes. */
+  | { type: "guest:asked"; askId: string }
   /** To a chat's members: its pinned message or name changed. */
   | { type: "chat:meta"; meta: ChatMeta }
   /** To a chat's members: one of them has read further. */
@@ -1678,6 +1763,11 @@ export const routes = {
   loungeLive: `${API_PREFIX}/lounge/live`,
   /** A Lounge file's bytes, from the LANDrop holding it, to any LANDrop that asks while it's offered. Ranges resume. */
   loungeFile: (id: string) => `${API_PREFIX}/lounge/files/${id}`,
+  /**
+   * A Lounge photo's or video's picture, JPEG, `size` (one of LOUNGE_THUMB_SIZES) on its longer side, from the LANDrop
+   * holding it, as loungeFile is offered: a bubble or grid tile reads a few KB instead of the whole file. 404 for none.
+   */
+  loungeThumb: (id: string, size: number | string) => `${API_PREFIX}/lounge/files/${id}/thumbs/${size}`,
   /** A window asks its own LANDrop to fetch a Lounge file: now, or the moment its sender is back. */
   loungeWant: (id: string) => `${API_PREFIX}/lounge/files/${id}/want`,
   /** The sender stops sharing their Lounge file: no LANDrop can fetch it from now on. */
@@ -1701,6 +1791,15 @@ export const routes = {
   getLanDrop: "/get",
   /** GET → { urls: string[] }: addresses other devices on the network can open to join. */
   join: `${API_PREFIX}/join`,
+  /**
+   * POST (this computer's own window) → GuestInvite: a fresh link to the guest page, joinable for GUEST_INVITE_MS. Its
+   * key is after `#`, so it never reaches a server.
+   */
+  guestInvite: `${API_PREFIX}/guests/invite`,
+  /** POST (this computer's own window) → 204: removes a browser guest; their page ends and their saved link stops working. */
+  guestRemove: (id: string) => `${API_PREFIX}/guests/${id}/remove`,
+  /** POST GuestAnswer (this computer's own window) → 204: who a joining browser is (a GuestAsk); 404 once it's settled. */
+  guestAnswer: (askId: string) => `${API_PREFIX}/guests/asks/${askId}`,
   /** GET (host machine only) → { devices, messages, files }: totals for the last 24 hours, for the anonymous usage ping. Never content. */
   usage: `${API_PREFIX}/usage`,
   /** POST FeedbackRequest → 204: the host sends it to the developer. 503 when this build cannot. */
@@ -1817,6 +1916,8 @@ export const routes = {
   group: (id: string) => `${API_PREFIX}/groups/${id}`,
   /** POST: this device leaves the group. */
   leaveGroup: (id: string) => `${API_PREFIX}/groups/${id}/leave`,
+  /** POST RemoveGroupMemberRequest: a group of paired devices' creator removes a member. */
+  removeFromGroup: (id: string) => `${API_PREFIX}/groups/${id}/remove`,
   /** DELETE: deletes the chat's history for this device only; the others in it keep theirs. */
   chat: (id: string) => `${API_PREFIX}/chats/${id}`,
   /** POST MarkReadRequest: this device has read the chat up to then. */
@@ -1827,6 +1928,10 @@ export const routes = {
   chatUnread: `${API_PREFIX}/chats/unread`,
   /** GET (SharedQuery) → SharedPage: a page of the chat info's Media, Files or Links, with what the chat holds. */
   chatShared: (id: string) => `${API_PREFIX}/chats/${id}/shared`,
+  /** GET ?q= → ChatSearchCount: how many of the whole chat match, up to SEARCH_CAP. */
+  chatSearch: (id: string) => `${API_PREFIX}/chats/${id}/search`,
+  /** GET ?q=&at=&row=&older=&dense= → ChatSearchStep: the next match from a hit, read from the whole chat. */
+  chatSearchStep: (id: string) => `${API_PREFIX}/chats/${id}/search/step`,
   /**
    * POST a PNG or JPEG (at most MAX_CLIP_PICTURE_BYTES) → SharedClip: shares a copied picture with every device, as
    * clip:share does text. 413 when it's too big; the same picture shared again by the same device answers 409.

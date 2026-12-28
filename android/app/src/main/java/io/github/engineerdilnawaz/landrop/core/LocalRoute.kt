@@ -33,7 +33,8 @@ object LocalRoute {
             val caps = cm.getNetworkCapabilities(n)
             val link = cm.getLinkProperties(n)
             caps != null && link != null &&
-                (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) || caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)) &&
+                // Not a VPN, which says it's a Wi-Fi when it runs over one and can carry private ranges of its own.
+                NetWatch.isLocal(caps) &&
                 // An fe80:: address names its interface: only that one reaches it.
                 ((to as? Inet6Address)?.scopedInterface?.name?.let { it == link.interfaceName } ?: true) &&
                 link.routes.any { !it.isDefaultRoute && it.matches(to) }

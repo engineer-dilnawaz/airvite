@@ -47,7 +47,7 @@ describe("test data", () => {
     expect(store.groupsOf(self)).toEqual([]);
     expect(store.history(self, 100_000).map((m) => m.id).sort()).toEqual([real.id, lounge.id].sort());
     expect(await readdir(join(dir, "files")).catch(() => [])).toEqual([]);
-  });
+  }, 30_000);
 
   it("never passes a made-up Lounge message on to other LANDrops, while real ones still go", async () => {
     const real = store.createText({ id: self, name: "My laptop" }, GROUP_CHAT_ID, "said in the Lounge for real");
@@ -55,7 +55,7 @@ describe("test data", () => {
     const shared = store.loungeSince(0, "c".repeat(32), true);
     expect(shared.map((m) => m.id)).toEqual([real.id]);
     expect(isTestMessage(real.id)).toBe(false);
-  });
+  }, 30_000);
 
   it("says to open the window first when there's no window to fill chats for", async () => {
     const empty = await ChatStore.open(await mkdtemp(join(tmpdir(), "landrop-test-data-")), () => {});

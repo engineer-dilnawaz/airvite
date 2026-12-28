@@ -48,6 +48,35 @@ class GroupsWireTest {
         assertEquals(listOf(me, friend), Groups.merge(left, rename.group, emptyList(), me, me)!!.members)
     }
 
+    // Only whoever made a group removes anyone. The removed one ends up exactly as if it had left, so an older member
+    // still telling it the group's news (with it still listed) can't put it back in.
+    @Test fun onlyTheCreatorRemovesAndTheRemovedStayOut() {
+        val create = event("create") as PeerEvent.Group
+        val add = event("add") as PeerEvent.Group
+        val group = Groups.merge(Groups.merge(null, create.group, create.added.orEmpty(), laptop, me), add.group, add.added.orEmpty(), laptop, me)!!
+        val remove = event("remove") as PeerEvent.GroupRemove
+        assertEquals(group.id, remove.groupId)
+        assertEquals(friend, remove.member)
+
+        // Not the creator, or the creator removing itself: nothing changes.
+        assertNull(Groups.remove(group, me, remove.member, remove.at))
+        assertNull(Groups.remove(group, friend, laptop, remove.at))
+        assertNull(Groups.remove(group, laptop, laptop, remove.at))
+
+        val out = Groups.remove(group, laptop, remove.member, remove.at)!!
+        assertEquals(listOf(laptop, me), out.members)
+        assertEquals(mapOf(friend to remove.at), out.left)
+        assertNull(Groups.merge(out, add.group, emptyList(), me, me)?.takeIf { friend in it.members })
+
+        // On the removed device: no longer in it, and the group's news can't bring it back, only being added again.
+        val theirs = Groups.merge(null, add.group, add.added.orEmpty(), laptop, friend)!!
+        val removed = Groups.remove(theirs, laptop, friend, remove.at)!!
+        assertEquals(false, removed.has(friend))
+        assertNull(Groups.merge(removed, add.group, emptyList(), me, friend))
+        val back = add.group.copy(updatedAt = remove.at + 1)
+        assertEquals(true, Groups.merge(removed, back, listOf(friend), laptop, friend)?.has(friend))
+    }
+
     @Test fun readsWhatALaptopSaysInAGroup() {
         val message = event("message") as PeerEvent.GroupMessage
         assertEquals("grp:" + "12".repeat(16), message.message.chatId)

@@ -11,11 +11,12 @@ import { AudioCard, isVoiceName } from "./audio-card";
 import { JsonViewer, parseJson } from "./json-viewer";
 import { detectSnippet } from "./snippets";
 import { SnippetViewer } from "./snippet-viewer";
-import { AlbumTiles, useSeen, type AlbumTileData } from "./album";
+import { AlbumTiles, PictureAway, useSeen, type AlbumTileData } from "./album";
 import { onSenderNow, readFromSender } from "./lounge";
 import { Img, isHeic } from "./heic";
 import { canCopyPictures, copyPicture } from "./copy-picture";
 import { Mentions } from "./mentions";
+import { canOpenFile } from "./file-viewer";
 import {
   BottomSheet,
   ChevronIcon,
@@ -120,6 +121,7 @@ export function Bubble({
   onOpenFile,
   onShareAgain,
   onWant,
+  onSave,
   onRetry,
   onStream,
   onCopied,
@@ -155,6 +157,11 @@ export function Bubble({
   onShareAgain?: () => void;
   /** A Wi-Fi Lounge file kept on its sender's LANDrop: fetch it here. */
   onWant?: () => void;
+  /**
+   * Someone's file that stays on their device and is read from there (the browser guest page's view of the phone's
+   * files): View and Save on its card, as the phones show a streamed file, and no second Save beside it.
+   */
+  onSave?: () => void;
   /** Your own file that didn't finish sending (or an album's): send it again. */
   onRetry?: () => void;
   /**
@@ -179,7 +186,7 @@ export function Bubble({
   /** This is the chat's pinned message: a pin shows beside its time. */
   pinned?: boolean;
   /** Photos and videos sent together: drawn as tiles, with the last one's time and ticks. */
-  album?: { tiles: AlbumTileData[]; onOpen: (id: string, item?: boolean) => void };
+  album?: { tiles: AlbumTileData[]; onOpen: (id: string, item?: boolean) => void; senderAway?: boolean };
   /** Messages deleted for everyone together (an album), drawn as this one deleted line. */
   deletedCount?: number;
   /** Only to look at (Deleted for me): no swipe, no ⌄ actions, no Copy or Save beside it. */
@@ -227,7 +234,7 @@ export function Bubble({
   const fromSender = !album && readFromSender(message);
   const [near, seen] = useSeen(fromSender);
   // Someone's Lounge PDF or text file still on their device: View reads it from there in the app's reader, kept nowhere.
-  const viewable = !album && !!onOpenFile && onSenderNow(message) && !a?.away;
+  const viewable = !album && !!onOpenFile && (onSave ? !!a && canOpenFile(a.name, a.mimeType, true) : onSenderNow(message)) && !a?.away;
   /**
    * Someone's Wi-Fi Lounge photo or video not here yet, as the phones draw it: "Stream" in a strip over it (offline while
    * its sender is away or can't be read from, or that it comes when they're back), then the picture alone; a click on it
@@ -240,17 +247,19 @@ export function Bubble({
   // rather than swapped for something else and back each time it's stopped and shared again.
   const stoppedStream = !!a?.streamed && !!a.stopped;
   const preview = a && (isAvailable(a) || uploading || fromSender || stoppedStream) && !previewFailed ? previewKind(a) : undefined;
-  // Read from its sender and it failed: most likely they're out of reach for a moment. It's tried again a little later,
-  // and again less often, so it comes back by itself once they're here, as an album's tiles do.
+  // Read from its sender (a Lounge file, a stream, or a file too big to upload played live) and it failed: most likely
+  // they're out of reach for a moment. It's tried again a little later, and again less often, so it comes back by itself
+  // once they're here, as an album's tiles do.
+  const liveFromSender = fromSender || a?.status === "live";
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
-    if (!previewFailed || !fromSender || stoppedStream) return;
+    if (!previewFailed || !liveFromSender || stoppedStream) return;
     const timer = setTimeout(() => {
       setPreviewFailed(false);
       setAttempt((n) => n + 1);
     }, Math.min(30_000, 3_000 * 2 ** Math.min(attempt, 4)));
     return () => clearTimeout(timer);
-  }, [previewFailed, fromSender, stoppedStream, attempt]);
+  }, [previewFailed, liveFromSender, stoppedStream, attempt]);
   // A photo shows the host's small picture of it, a few dozen KB rather than the whole file; a GIF or sticker plays, so
   // it's read whole, and where the host can't make one, the file is, as before.
   const [thumbGone, setThumbGone] = useState(false);
@@ -433,7 +442,7 @@ export function Bubble({
             <span className="truncate">{loungeStrip}</span>
           </div>
         )}
-        {album && <AlbumTiles tiles={album.tiles} onOpen={(id, item) => !gestureConsumedClick.current && album.onOpen(id, item)} />}
+        {album && <AlbumTiles tiles={album.tiles} senderAway={album.senderAway} onOpen={(id, item) => !gestureConsumedClick.current && album.onOpen(id, item)} />}
         {a && preview === "image" && (
           <div ref={near} className={`relative ${streamBlur(stoppedStream)}`}>
             <Img
@@ -455,7 +464,8 @@ export function Bubble({
               // As the phones: the bubble's width at its own shape, a tall one cut to 4:5.
               className="block w-[330px] max-w-full cursor-zoom-in rounded-(--media-radius) bg-field object-cover"
             />
-            {!pictureLoaded && !((fromSender || stoppedStream) && a.thumb) && <PictureLoading />}
+            {/* Stopped before it was read here, with no preview: nothing to read, so its place stays still. */}
+            {!pictureLoaded && !((fromSender || stoppedStream) && a.thumb) && (stoppedStream && !own ? <PictureAway /> : <PictureLoading />)}
             {loungeMedia && a.status === "uploading" && <Fetching size={a.size} progress={progress} />}
             {/* GIFs already loop in the bubble; the badge says why it's moving. */}
             {a.mimeType === "image/gif" && <span className={`${BADGE} ${a.status === "live" ? "left-11" : "left-2"} top-2`}>GIF</span>}
@@ -522,13 +532,14 @@ export function Bubble({
             <div className="flex items-center gap-1">
               <div className="min-w-0 flex-1">
                 {isVoiceName(a.name) ? (
-                  <VoicePlayer id={message.id} src={previewUrl} size={a.size} own={own} onError={() => setPreviewFailed(true)} />
+                  <VoicePlayer id={message.id} src={previewUrl} seconds={a.seconds} own={own} onError={() => setPreviewFailed(true)} />
                 ) : (
                   // An audio file, as the phones' card: its name, and full screen a click away.
                   <AudioCard
                     id={message.id}
                     name={a.name}
                     src={previewUrl}
+                    seconds={a.seconds}
                     size={a.size}
                     own={own}
                     from={own ? "You" : senderName}
@@ -644,7 +655,7 @@ export function Bubble({
               </p>
             )}
             {/* Its sender here: look at it from them, or keep it here, as the phones' View and Save. */}
-            {onWant && !ended && !a.away && (
+            {(onWant || onSave) && !ended && !a.away && (
               <div className="flex gap-2 px-0.5 pb-0.5 pt-1.5">
                 {viewable && (
                   <button
@@ -656,7 +667,7 @@ export function Bubble({
                   </button>
                 )}
                 <button
-                  onClick={() => !gestureConsumedClick.current && onWant()}
+                  onClick={() => !gestureConsumedClick.current && (onWant ?? onSave)?.()}
                   className="pill flex h-[38px] flex-1 items-center justify-center gap-[7px] bg-accent-fill text-white"
                 >
                   <SaveIcon size={17} />
@@ -761,7 +772,7 @@ export function Bubble({
         text={message.text}
         picture={a && isAvailable(a) && previewKind(a) === "image" ? downloadUrl : undefined}
         // A file read from its sender has Save copy on its card: no second save beside it, as on the phones.
-        save={a && isAvailable(a) && !(fromSender && !["image", "video"].includes(previewKind(a) ?? "")) ? { url: downloadUrl, name: a.name, label: saveLabel(a) } : undefined}
+        save={a && isAvailable(a) && !((fromSender || onSave) && !["image", "video"].includes(previewKind(a) ?? "")) ? { url: downloadUrl, name: a.name, label: saveLabel(a) } : undefined}
         upload={uploading && preview ? { size: a!.size, progress } : undefined}
         onCopied={onCopied}
         onCopyChoice={onCopyChoice}
@@ -1125,6 +1136,9 @@ export const movingName = (a: { mimeType: string }) => a.mimeType === "image/gif
 
 export const streamBlur = (stopped: boolean) =>
   `overflow-hidden rounded-(--media-radius) [&_img]:transition-[filter,opacity] [&_video]:transition-[filter,opacity] [&_img]:duration-300 [&_video]:duration-300 motion-reduce:[&_img]:transition-none motion-reduce:[&_video]:transition-none ${stopped ? "[&_img]:blur-[6px] [&_video]:blur-[6px]" : ""}`;
+
+/** A stopped stream's file or song tile, as the phones' stoppedBlur on it: the whole tile softly blurred, eased in and out. */
+export const stoppedTileBlur = (stopped: boolean) => `transition-[filter] duration-300 motion-reduce:transition-none ${stopped ? "blur-[6px]" : ""}`;
 
 /**
  * Under a file streamed between paired devices, as on the phones: where it's read from, and what can be done. Your

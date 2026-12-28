@@ -85,6 +85,11 @@ class Discovery(context: Context) {
         Log.w(TAG, "local network not allowed: ${e.message}")
         _blocked.value = true
         false
+    } catch (e: Exception) {
+        // Android's own refusals (a listener it still holds, a service it can't take): some come on its thread, where
+        // a throw would close the app. Tried again at the next rescan.
+        Log.w(TAG, "Bonjour refused: ${e.message}")
+        false
     }
 
     private val browsing = object : NsdManager.DiscoveryListener {
@@ -93,7 +98,8 @@ class Discovery(context: Context) {
             // Tried again when "Nearby devices" is allowed: on Android 17 its refusal arrives here, not as an exception.
             synchronized(this@Discovery) { browsingOn = false }
         }
-        override fun onStopDiscoveryFailed(type: String, code: Int) {}
+        // Still browsing: a rescan waiting on the stop would otherwise wait for good, and every later one with it.
+        override fun onStopDiscoveryFailed(type: String, code: Int) { synchronized(this@Discovery) { restarting = false } }
         override fun onDiscoveryStarted(type: String) {}
         override fun onDiscoveryStopped(type: String) {
             synchronized(this@Discovery) {

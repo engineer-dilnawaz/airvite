@@ -1,6 +1,8 @@
 import type { Broadcaster } from "./broadcast.js";
 import { createHash, randomBytes } from "node:crypto";
 import { createReadStream } from "node:fs";
+import { stat } from "node:fs/promises";
+import { join } from "node:path";
 import { hostname, networkInterfaces, platform, type NetworkInterfaceInfo } from "node:os";
 import type { Socket } from "node:net";
 import { PassThrough, Readable, pipeline } from "node:stream";
@@ -18,8 +20,13 @@ import {
   CreateGroupRequestSchema,
   CreateMessageRequestSchema,
   ForwardMessageRequestSchema,
+  GuestAnswerSchema,
   CHAT_FIRST,
   ChatPageQuerySchema,
+  ChatSearchQuerySchema,
+  ChatSearchStepQuerySchema,
+  type ChatSearchCount,
+  type ChatSearchStep,
   SharedQuerySchema,
   type ChatUnread,
   ChatUnreadRequestSchema,
@@ -55,13 +62,16 @@ import {
   FeedbackRequestSchema,
   type Feedback,
   UpdateGroupRequestSchema,
+  RemoveGroupMemberRequestSchema,
   MAX_ZIP_ITEMS,
   previewKind,
   GRID_THUMB_PX,
+  LOUNGE_THUMB_SIZES,
   THUMB_CACHE_BYTES,
   privateChatId,
   pairChatId,
   isPairedChat,
+  type GuestInvite,
   isPhoneGroupChat,
   phoneGroupChatId,
   EditMessageRequestSchema,
@@ -105,9 +115,14 @@ import { oldestToRemove, type CountedFile } from "./storage-cap.js";
 import { appJump, registerInstallers } from "./installers.js";
 import { PEER_CONTENT_TYPE, registerPaired } from "./paired.js";
 import { relayGuests } from "./relay.js";
+import { registerGuests, type Guests, type GuestIssues } from "./guests.js";
 
 /** The largest thumbnail asked for (a tall photo in its bubble, BUBBLE_THUMB_STEPS), and how much of them is kept in memory. */
 const THUMB_MAX_PX = 1440;
+/** The most a Lounge picture fetched from its holder may be: a 1440 px JPEG is a few hundred KB. */
+const LOUNGE_THUMB_MAX_BYTES = 4 * 1024 * 1024;
+/** The largest websocket message: a guest's report with five screenshots (guests.ts). The app's own socket allows far less. */
+const GUEST_SOCKET_BYTES = 8 * 1024 * 1024;
 const THUMB_MEMORY_BYTES = 64 * 1024 * 1024;
 
 export interface AppOptions {
@@ -191,6 +206,18 @@ export interface AppOptions {
   };
   /** Whether this computer is on a Wi-Fi now; off it, what's said in the Lounge waits for it. Always, without the host. */
   online?: () => boolean;
+  /**
+   * The old browser-guest mode: any browser on the Wi-Fi joining as a device of this LANDrop, talking to everyone
+   * (relayed to paired phones by relay.ts, restored by passkey or handover). Off: only this computer's own window gets
+   * the app, and a browser gets the guest page (guests.ts). Tests of the old mode turn it on.
+   */
+  oldGuests?: boolean;
+  /** The built guest page; by default guest.html in `webDir`. */
+  guestPage?: string;
+  /** Where a guest's developer reports go (the desktop app's Developer mode); without it they're dropped. */
+  guestIssues?: GuestIssues;
+  /** How long a joining browser waits for the window to say who it is (GUEST_ASK_MS by default); tests make it short. */
+  guestAskMs?: number;
 }
 
 interface Session {
@@ -234,6 +261,8 @@ declare module "fastify" {
     testData(fill: boolean): Promise<string>;
     /** Settings → Storage → Clear Wi-Fi Lounge now: this Wi-Fi's Lounge, messages and files, goes from this computer. */
     clearLounge(): Promise<void>;
+    /** A fresh guest invite (guests.ts), for the host app's own menu; undefined without a Wi-Fi address or paired chats. */
+    guestInvite(): { url: string; until: number } | undefined;
   }
 }
 
@@ -263,6 +292,10 @@ export async function buildApp({
   ownUrls = joinUrls,
   wifis,
   online: onWifi,
+  oldGuests = false,
+  guestPage = webDir && join(webDir, "guest.html"),
+  guestIssues,
+  guestAskMs,
 }: AppOptions) {
   const app = Fastify({
     // Shutdown must not wait on a client that never finishes reading a response (e.g. a sleeping phone).
@@ -419,7 +452,8 @@ export async function buildApp({
     // content-encoding: big folders' lists of files are sent gzipped.
     allowedHeaders: ["authorization", "content-type", "content-encoding"],
   });
-  await app.register(websocket, { options: { maxPayload: MAX_TEXT_LENGTH * 2 } });
+  // Big enough for a guest's report with its screenshots (guests.ts); the app's own socket keeps its smaller limit itself.
+  await app.register(websocket, { options: { maxPayload: GUEST_SOCKET_BYTES } });
   // Registered after the websocket plugin so its hooks still close rejected upgrade sockets.
   app.addHook("onRequest", async (request) => {
     if (!isAllowedOrigin(request.headers.origin)) throw new HttpError(403, "Origin not allowed");
@@ -439,6 +473,13 @@ export async function buildApp({
     if (request.method !== "GET" || request.url.split("?")[0] !== "/") return;
     const jump = appJump(request.headers["user-agent"], request.headers.host, "web" in (request.query as Record<string, unknown>));
     if (jump) return reply.redirect(jump, 302);
+  });
+  // The app's page is this computer's own window's: a browser elsewhere on the Wi-Fi gets the guest page, which joins
+  // with the QR code's invite (or says to scan it).
+  app.addHook("onRequest", async (request, reply) => {
+    if (oldGuests || request.method !== "GET" || isHost(request.socket.remoteAddress)) return;
+    const path = request.url.split("?")[0]!;
+    if (path === "/" || path === "/index.html" || path === "/index.txt") return reply.redirect("/g", 302);
   });
 
   if (webDir) {
@@ -601,7 +642,7 @@ export async function buildApp({
     if (!a) return undefined;
     const cached = theirPhotos.get(id);
     if (cached?.a === a) return cached;
-    const res = await fetch(url + routes.peerAvatar, { signal: AbortSignal.timeout(3000) }).catch(() => undefined);
+    const res = await fetch(url + routes.peerAvatar, { redirect: "error", signal: AbortSignal.timeout(3000) }).catch(() => undefined);
     if (!res?.ok || Number(res.headers.get("content-length") ?? 0) > MAX_AVATAR_BYTES) return undefined;
     const data = Buffer.from(await res.arrayBuffer());
     const type = data.length <= MAX_AVATAR_BYTES ? imageType(data) : undefined;
@@ -659,6 +700,8 @@ export async function buildApp({
       },
       listed,
     });
+  /** Browser guests this laptop hosts (guests.ts), kept with the paired chats: set up once the paired chats are. */
+  let guests: Guests | undefined;
   let lastFallbackScan = 0;
   const pairedChat =
     paired &&
@@ -706,7 +749,7 @@ export async function buildApp({
         }
       },
       urlOf: (id) => peers?.url(id),
-      isHere: (id) => !!peers?.here(id),
+      isHere: (id) => !!peers?.here(id) || !!guests?.here(id),
       onHint: (id, url) => void peers?.offered(id, url, "gossip"),
       onReached: (id, url) => peers?.worked(id, url, "remembered"),
       onHeardFrom: (id, address) => peers?.heardFrom(id, address),
@@ -743,8 +786,33 @@ export async function buildApp({
         void keepWithinCap(id);
         makeAhead(id);
       },
+      guests: {
+        chats: () => guests?.chats() ?? [],
+        sent: (message) => guests?.sent(message),
+        cleared: (chatId) => guests?.cleared(chatId),
+        bytes: (message, start, end) => {
+          if (!guests) throw new HttpError(503, "Its sender isn't here");
+          return guests.bytes(message, start, end);
+        },
+      },
     });
   if (paired && pairedChat) {
+    const apk = webDir ? await stat(join(webDir, "LANDrop.apk")).then((f) => (f.isFile() ? { href: "/LANDrop.apk", size: f.size } : undefined), () => undefined) : undefined;
+    guests = registerGuests(app, {
+      contacts: paired.contacts,
+      chats: pairedChat,
+      selfName,
+      address: () => ownUrls(port())[0],
+      pagePath: guestPage,
+      apk,
+      thumbnail: (id, attachment, px) => thumbnailOf(id, attachment, px),
+      tellWindow: (event) => tellWindow(event),
+      askMs: guestAskMs,
+      issues: guestIssues,
+      log: app.log,
+    });
+  }
+  if (paired && pairedChat && oldGuests) {
     relay = relayGuests({
       store,
       contacts: paired.contacts,
@@ -1073,7 +1141,7 @@ export async function buildApp({
       port: () => (app.server.listening ? port() : undefined),
       found: (url) => {
         if (closed) return;
-        void fetch(`${url}${routes.health}`, { signal: AbortSignal.timeout(1_500) })
+        void fetch(`${url}${routes.health}`, { redirect: "error", signal: AbortSignal.timeout(1_500) })
           .then((res) => res.json() as Promise<{ id?: string; test?: boolean }>)
           .then(({ id, test: theirs }) => {
             if ((theirs === true) !== test) return;
@@ -1115,11 +1183,33 @@ export async function buildApp({
       pairing?.close();
       pairedChat?.close();
       relay?.close();
+      guests?.close();
     });
   }
 
   // Read on each request: the host may have changed networks since it started.
   app.get(routes.join, async () => ({ urls: joinUrls((app.server.address() as { port: number }).port) }));
+  // Invite a guest: a fresh QR link to the guest page. Only this computer's own window hosts guests.
+  app.post(routes.guestInvite, async (request): Promise<GuestInvite> => {
+    windowSession(request);
+    if (!guests) throw new HttpError(404, "Guests aren't hosted here");
+    const invite = guests.invite();
+    if (!invite) throw new HttpError(409, "Join a Wi-Fi first: guests reach this computer over it.");
+    return invite;
+  });
+  app.post<{ Params: { id: string } }>(routes.guestRemove(":id"), async (request, reply) => {
+    windowSession(request);
+    if (!guests) throw new HttpError(404, "No such guest");
+    guests.remove(request.params.id);
+    return reply.code(204).send();
+  });
+  // Who a browser joining with only an invite is: one of the past guests, or someone new.
+  app.post<{ Params: { id: string } }>(routes.guestAnswer(":id"), async (request, reply) => {
+    windowSession(request);
+    if (!guests) throw new HttpError(404, "They've already joined");
+    guests.answer(request.params.id, parse(GuestAnswerSchema, request.body ?? {}).guestId);
+    return reply.code(204).send();
+  });
   // Only this computer's own app may ask; guests' browsers get nothing.
   app.get(routes.usage, async (request, reply) => {
     if (!isHost(request.socket.remoteAddress)) return reply.code(403).send({ message: "Only the host can read this" });
@@ -1266,6 +1356,11 @@ export async function buildApp({
 
       if (message.type === "hello") {
         if (session || restoring) return reply({ type: "error", message: "Already joined" });
+        // Only this computer's own window gets the app now: a browser elsewhere is a guest, on the guest page (guests.ts).
+        if (!oldGuests && !isHost(request.socket.remoteAddress)) {
+          reply({ type: "error", message: "Scan the QR code on the computer to chat with it." });
+          return socket.close(1008, "Guests use the guest page");
+        }
         const join = () => {
           const isNew = !store.hasDevice(message.deviceId);
           // A browser can't join as a paired device, or as this laptop: it would read and speak in their chats here.
@@ -1313,7 +1408,12 @@ export async function buildApp({
             lounge: loungeHere(),
             // This laptop's paired devices and chats are its own window's, never a guest's.
             // A guest's: the paired phones it can chat with through this laptop.
-            directory: [...store.directory(), ...(session.host && paired ? paired.contacts.paired().map(listed) : (relay?.phones().map(relayListed) ?? []))],
+            directory: [
+              ...store.directory(),
+              ...(session.host && paired ? paired.contacts.paired().map(listed) : (relay?.phones().map(relayListed) ?? [])),
+              // The browser guests this laptop hosts, as their chats name them: its own window's only.
+              ...(session.host ? (guests?.listed() ?? []) : []),
+            ],
             // The background connection only needs names, for its notifications: no history.
             messages: session.background
               ? []
@@ -1439,7 +1539,10 @@ export async function buildApp({
       }
     };
     // A failing database call must cost this socket, not the whole app: thrown here, it would be uncaught.
-    socket.on("message", (raw) => {
+    socket.on("message", (raw: Buffer | ArrayBuffer | Buffer[]) => {
+      // The websocket allows a guest's big report (GUEST_SOCKET_BYTES); the app's own messages stay within this.
+      const bytes = Array.isArray(raw) ? raw.reduce((n, b) => n + b.length, 0) : raw instanceof ArrayBuffer ? raw.byteLength : raw.length;
+      if (bytes > MAX_TEXT_LENGTH * 2) return socket.close(1009, "Message too big");
       try {
         onMessage(raw);
       } catch (err) {
@@ -1517,7 +1620,7 @@ export async function buildApp({
     for (const f of loungeFollowers) if (f.seen) f.sendSeen({ seen });
     const body = JSON.stringify({ seen });
     for (const d of loungePeers()) {
-      void fetch(d.url + routes.loungeSeen, { method: "POST", headers: { "content-type": "application/json" }, body, signal: AbortSignal.timeout(5000) }).catch(() => {});
+      void fetch(d.url + routes.loungeSeen, { redirect: "error", method: "POST", headers: { "content-type": "application/json" }, body, signal: AbortSignal.timeout(5000) }).catch(() => {});
     }
   }
   /**
@@ -1544,7 +1647,7 @@ export async function buildApp({
     toFollowers(m);
     const body = JSON.stringify({ messages: [m] });
     for (const d of loungePeers()) {
-      void fetch(d.url + routes.lounge, { method: "POST", headers: { "content-type": "application/json" }, body, signal: AbortSignal.timeout(5000) }).catch(() => {});
+      void fetch(d.url + routes.lounge, { redirect: "error", method: "POST", headers: { "content-type": "application/json" }, body, signal: AbortSignal.timeout(5000) }).catch(() => {});
     }
   }
   /** This computer's own Lounge messages said while away go now that it's back on this Wi-Fi, to every LANDrop here. */
@@ -1580,7 +1683,7 @@ export async function buildApp({
   // Declared, not assigned, so a LANDrop heard while the app is still being built can already be caught up with.
   async function catchUpLounge(url: string) {
     try {
-      const res = await fetch(`${url}${routes.lounge}?since=${Date.now() - LOUNGE_CATCH_UP_MS}&files=1`, { signal: AbortSignal.timeout(10_000) });
+      const res = await fetch(`${url}${routes.lounge}?since=${Date.now() - LOUNGE_CATCH_UP_MS}&files=1`, { redirect: "error", signal: AbortSignal.timeout(10_000) });
       if (res.ok) fromLounge(parse(LoungeMessagesSchema, await res.json()).messages);
     } catch {
       // Not there after all, or not a LANDrop that has the Lounge yet: it hands over what's said from now on.
@@ -1631,6 +1734,17 @@ export async function buildApp({
     const attachment = store.loungeServable(request.params.id);
     reply.header("content-type", "application/octet-stream").header("content-disposition", contentDisposition(attachment.name)).header("cache-control", "no-store");
     return sendFile(request, reply, request.params.id, attachment);
+  });
+  // A picture of one of this LANDrop's own Lounge photos or videos, offered as its file is (routes.loungeFile), at a
+  // grid tile's or bubble's size: another LANDrop shows it from a few KB instead of reading the whole file.
+  app.get<{ Params: { id: string; size: string } }>(routes.loungeThumb(":id", ":size"), async (request, reply) => {
+    const size = Number(request.params.size);
+    if (!LOUNGE_THUMB_SIZES.includes(size)) throw new HttpError(404, "No thumbnail");
+    const attachment = store.loungeServable(request.params.id);
+    const kind = previewKind(attachment);
+    const jpeg = kind === "image" || kind === "video" ? await thumbnailOf(request.params.id, attachment, size) : undefined;
+    if (!jpeg) throw new HttpError(404, "No thumbnail");
+    return reply.header("content-type", "image/jpeg").header("x-content-type-options", "nosniff").header("cache-control", "private, max-age=31536000, immutable").send(jpeg);
   });
   // Someone here asks for a Lounge file kept on another LANDrop: fetched now if it's here, else the moment it's back.
   app.post<{ Params: MessageParams }>(routes.loungeWant(":id"), async (request, reply) => {
@@ -1843,6 +1957,31 @@ export async function buildApp({
     return store.shared(device.id, request.params.id, query);
   });
 
+  // Search in a chat, in the whole of it on this computer, through its words' index (search-index.ts): how many match,
+  // up to SEARCH_CAP, and each match stepped to from the last, so neither grows with the chat.
+  // A search read slice by slice stops once whoever asked has gone (a new search, the chat closed).
+  const gone = (request: FastifyRequest) => () => request.raw.socket?.destroyed === true;
+  app.get<{ Params: MessageParams }>(routes.chatSearch(":id"), async (request): Promise<ChatSearchCount> => {
+    const { q } = parse(ChatSearchQuerySchema, request.query);
+    if (isPairedChat(request.params.id)) {
+      const { chat } = windowSession(request);
+      return { count: await chat.searchCount(request.params.id, q, gone(request)) };
+    }
+    const { device } = authenticate(request);
+    return { count: await store.searchCount(device.id, request.params.id, q, gone(request)) };
+  });
+
+  app.get<{ Params: MessageParams }>(routes.chatSearchStep(":id"), async (request): Promise<ChatSearchStep> => {
+    const { q, at, row, older, dense } = parse(ChatSearchStepQuerySchema, request.query);
+    const from = at === undefined || row === undefined ? undefined : { at, row };
+    if (isPairedChat(request.params.id)) {
+      const { chat } = windowSession(request);
+      return { hit: await chat.searchStep(request.params.id, q, from, older, dense, gone(request)) };
+    }
+    const { device } = authenticate(request);
+    return { hit: await store.searchStep(device.id, request.params.id, q, from, older, dense, gone(request)) };
+  });
+
   // Each chat's unread count from how far this page has read it, counted here rather than from what it has loaded.
   app.post(routes.chatUnread, async (request): Promise<ChatUnread> => {
     const { reads, fallback } = parse(ChatUnreadRequestSchema, request.body);
@@ -1932,6 +2071,13 @@ export async function buildApp({
     }
     const { device } = authenticate(request);
     await store.leaveGroup(request.params.id, device.id);
+    return reply.code(204).send();
+  });
+
+  // Only a group of paired devices; only its creator (the window's chat refuses anyone else).
+  app.post<{ Params: MessageParams }>(routes.removeFromGroup(":id"), async (request, reply) => {
+    if (!isPhoneGroupChat(request.params.id)) throw new HttpError(404, "Group not found");
+    windowSession(request).chat.removeFromGroup(request.params.id, parse(RemoveGroupMemberRequestSchema, request.body).member);
     return reply.code(204).send();
   });
 
@@ -2056,6 +2202,8 @@ export async function buildApp({
   });
 
   app.post(routes.handoverClaim, async (request): Promise<HandoverClaimed> => {
+    // Moving a browser's device to another page belongs to the old guest mode.
+    if (!oldGuests && !isHost(request.socket.remoteAddress)) throw new HttpError(404, "Not found");
     const { code } = parse(HandoverClaimSchema, request.body);
     const found = handovers.get(code);
     handovers.delete(code);
@@ -2113,6 +2261,8 @@ export async function buildApp({
   });
 
   app.post(routes.passkeyRestore, async (request) => {
+    // Face ID restore of a browser's device belongs to the old guest mode.
+    if (!oldGuests && !isHost(request.socket.remoteAddress)) throw new HttpError(404, "Not found");
     const session = authenticate(request);
     const body = parse(PasskeyRestoreRequestSchema, request.body);
     takeChallenge(body.challenge, "get", session.device.id);
@@ -2364,10 +2514,48 @@ export async function buildApp({
     const path = pairedChat?.owns(id) || pairedChat?.ownsTrashed(id) ? await pairedChat.localPath(id) : attachment.status === "ready" ? store.storedPath(id) : undefined;
     return path ? cachedThumbnail(id, path, size, attachment.name) : undefined;
   }
+  /**
+   * Someone else's Lounge photo or video still on its sender: its picture from the LANDrop holding it (routes.loungeThumb),
+   * at the nearest size it serves, kept like any other so it's fetched once. Undefined where the holder has none (an older
+   * LANDrop, or away): the window then reads the file from its sender as before.
+   */
+  async function holderThumbnail(id: string, holder: string, size: number): Promise<Buffer | undefined> {
+    const px = [...LOUNGE_THUMB_SIZES].reverse().find((s) => s <= size) ?? LOUNGE_THUMB_SIZES[0]!;
+    return keptThumbnail(id, px, async () => {
+      const at = loungePeers().find((d) => d.id === holder);
+      if (!at) return undefined;
+      try {
+        let res = await fetch(at.url + routes.loungeThumb(id, px), { redirect: "error", signal: AbortSignal.timeout(15_000) });
+        // The holder is busy making others (503): asked again when it says, a couple of times, then read as before.
+        for (let tries = 1; res.status === 503 && tries < 3; tries++) {
+          await res.body?.cancel().catch(() => {});
+          const wait = Math.min(Math.max(Number(res.headers.get("retry-after")) || 2, 1), 5);
+          await new Promise((r) => setTimeout(r, wait * 1000));
+          res = await fetch(at.url + routes.loungeThumb(id, px), { redirect: "error", signal: AbortSignal.timeout(15_000) });
+        }
+        if (!res.ok || !res.body || res.headers.get("content-type")?.split(";")[0]?.trim() !== "image/jpeg") return undefined;
+        const chunks: Buffer[] = [];
+        let length = 0;
+        for await (const chunk of res.body as AsyncIterable<Uint8Array>) {
+          length += chunk.length;
+          // No picture of a bubble's size is this big: not taken.
+          if (length > LOUNGE_THUMB_MAX_BYTES) return undefined;
+          chunks.push(Buffer.from(chunk));
+        }
+        const jpeg = Buffer.concat(chunks);
+        return jpeg[0] === 0xff && jpeg[1] === 0xd8 && jpeg[2] === 0xff ? jpeg : undefined;
+      } catch {
+        return undefined;
+      }
+    });
+  }
   const sendThumbnail = async (request: FastifyRequest, reply: FastifyReply, id: string, size: number) => {
-    const attachment = readableAttachment(request, id);
+    const remote = store.loungeRemote(id, authenticate(request, true).device.id);
+    const attachment = remote ? undefined : readableAttachment(request, id);
     if (!Number.isInteger(size) || size < 32 || size > THUMB_MAX_PX) throw new HttpError(404, "No thumbnail");
-    const jpeg = await thumbnailOf(id, attachment, size);
+    const jpeg = remote
+      ? previewKind(remote.attachment) === "image" || previewKind(remote.attachment) === "video" ? await holderThumbnail(id, remote.holder, size) : undefined
+      : await thumbnailOf(id, attachment!, size);
     if (!jpeg) throw new HttpError(404, "No thumbnail");
     return reply
       .header("content-type", "image/jpeg")
@@ -2440,7 +2628,7 @@ export async function buildApp({
     const slow = setTimeout(() => controller.abort(), 10_000);
     let res: Response;
     try {
-      res = await fetch(at.url + routes.loungeFile(id), { headers: start > 0 ? { range: `bytes=${start}-` } : {}, signal: controller.signal });
+      res = await fetch(at.url + routes.loungeFile(id), { redirect: "error", headers: start > 0 ? { range: `bytes=${start}-` } : {}, signal: controller.signal });
     } catch {
       throw new HttpError(503, "Its sender isn't here");
     } finally {
@@ -2638,6 +2826,7 @@ export async function buildApp({
 
   app.decorate("networkBack", networkBack);
   app.decorate("clearLounge", () => store.cleanLounge(Number.MAX_SAFE_INTEGER));
+  app.decorate("guestInvite", () => guests?.invite());
   app.decorate("testData", async (fill: boolean) => {
     if (!fill) {
       await store.removeTestData();

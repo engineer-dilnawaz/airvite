@@ -56,6 +56,18 @@ fun <T> query(node: Node, initial: T, vararg keys: Any?, read: () -> T): T {
     }.value
 }
 
+/**
+ * As [query], starting from what it last read for this screen: [kept] lives as long as the screen is in the back stack,
+ * so coming back from one opened over it (a chat's info, say) shows it as it was at once, not blank and then filled in.
+ */
+@Composable
+fun <T> keptQuery(node: Node, kept: MutableMap<String, Any?>, name: String, initial: T, vararg keys: Any?, read: () -> T): T {
+    @Suppress("UNCHECKED_CAST")
+    val value = query(node, if (kept.containsKey(name)) kept[name] as T else initial, *keys, read = read)
+    androidx.compose.runtime.SideEffect { kept[name] = value }
+    return value
+}
+
 /** The avatars, in apps/web/app/avatars.tsx's order: a seed picks the same one there and here. */
 private val faces = listOf(
     R.drawable.avatar_panda, R.drawable.avatar_fox, R.drawable.avatar_cat, R.drawable.avatar_deer, R.drawable.avatar_dog,

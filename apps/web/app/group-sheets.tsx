@@ -6,7 +6,7 @@ import { createPortal } from "react-dom";
 import { GroupLabel } from "./settings-kit";
 import { MAX_GROUP_NAME_LENGTH, type Group } from "@landrop/protocol";
 import { ChatAvatar } from "./chat-list";
-import { Avatar, BackIcon, CloseIcon, EditIcon, FILLED_BUTTON, ICON_BUTTON, ImageIcon, LinkOffIcon, PickMark, PlusIcon, SearchIcon, Sheet, TEXT_BUTTON, useEscape } from "./ui";
+import { Avatar, BackIcon, ChatSheet, CloseIcon, EditIcon, FILLED_BUTTON, ICON_BUTTON, ImageIcon, LinkOffIcon, PickMark, PlusIcon, SearchIcon, Sheet, TEXT_BUTTON, useEscape } from "./ui";
 import { DEFAULT_GROUP_ICON, GROUP_ICONS, GroupIconArt, groupIcon, iconForName, type GroupIconId } from "./group-icons";
 
 /** A phone or computer to pick: every browser on it joins together, so the group shows wherever it's opened. */
@@ -277,6 +277,7 @@ export function GroupInfoScreen({
   onFiles,
   onOpen,
   onLeave,
+  onRemove,
   onClose,
 }: {
   group: Group;
@@ -294,9 +295,13 @@ export function GroupInfoScreen({
   onFiles: () => void;
   onOpen: (id: string) => void;
   onLeave: () => void;
+  /** Only for the group's creator: removes a member, once confirmed. */
+  onRemove?: (id: string) => void;
   onClose: () => void;
 }) {
   useEscape(onClose);
+  // The member whose removal is being confirmed.
+  const [removing, setRemoving] = useState<string>();
   const [editing, setEditing] = useState(false);
   const [name, setName] = useState(group.name);
   const [choosingIcon, setChoosingIcon] = useState(false);
@@ -381,7 +386,7 @@ export function GroupInfoScreen({
                 {group.name}
               </h2>
             )}
-            <p className="mt-0.5 text-[14px] text-muted">{left ? "You left this group" : `Group · ${count.toLocaleString()} devices`}</p>
+            <p className="mt-0.5 text-[14px] text-muted">{left ? (group.removedBy ? `${group.removedBy} removed you` : "You left this group") : `Group · ${count.toLocaleString()} devices`}</p>
           </div>
           {/* One that left can still look, but changes nothing. */}
           {!left && (
@@ -407,7 +412,7 @@ export function GroupInfoScreen({
           <ul aria-label="Members">
             {selfId && <MemberRow name={nameOf(selfId)} seed={selfId} status="You" />}
             {others.map((id) => (
-              <MemberRow key={id} name={nameOf(id)} seed={id} status={statusOf(id)} onClick={() => onOpen(id)} />
+              <MemberRow key={id} name={nameOf(id)} seed={id} status={statusOf(id)} onClick={() => onOpen(id)} onRemove={onRemove && (() => setRemoving(id))} />
             ))}
           </ul>
           {!left && (
@@ -418,13 +423,24 @@ export function GroupInfoScreen({
           )}
         </div>
       </div>
+      {removing && onRemove && (
+        <ChatSheet
+          title={nameOf(removing)}
+          action="removeMember"
+          onConfirm={() => {
+            setRemoving(undefined);
+            onRemove(removing);
+          }}
+          onClose={() => setRemoving(undefined)}
+        />
+      )}
     </div>,
     document.body,
   );
 }
 
-/** A member: face, name and how they're doing; clicking opens your own chat with them. */
-function MemberRow({ name, seed, status, onClick }: { name: string; seed: string; status: string; onClick?: () => void }) {
+/** A member: face, name and how they're doing; clicking opens your own chat with them. The creator can remove them. */
+function MemberRow({ name, seed, status, onClick, onRemove }: { name: string; seed: string; status: string; onClick?: () => void; onRemove?: () => void }) {
   const body = (
     <>
       <Avatar name={name} seed={seed} size="row" />
@@ -435,13 +451,18 @@ function MemberRow({ name, seed, status, onClick }: { name: string; seed: string
     </>
   );
   return (
-    <li>
+    <li className="flex items-center">
       {onClick ? (
-        <button onClick={onClick} className="flex w-full items-center px-4 py-2.5 text-left transition-colors hover:bg-hover">
+        <button onClick={onClick} className="flex min-w-0 flex-1 items-center px-4 py-2.5 text-left transition-colors hover:bg-hover">
           {body}
         </button>
       ) : (
-        <div className="flex items-center px-4 py-2.5">{body}</div>
+        <div className="flex min-w-0 flex-1 items-center px-4 py-2.5">{body}</div>
+      )}
+      {onRemove && (
+        <button onClick={onRemove} aria-label={`Remove ${name}`} className={`${TEXT_BUTTON} mr-3 shrink-0 !text-danger`}>
+          Remove
+        </button>
       )}
     </li>
   );

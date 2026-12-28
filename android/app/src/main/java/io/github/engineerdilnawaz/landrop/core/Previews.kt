@@ -49,8 +49,12 @@ class Previews(
         onMade()
     }
 
-    /** Makes this message's sharp preview from `url`, where its sender serves it, unless it's made or tried already. */
-    fun make(messageId: String, url: String, mime: String, size: Long) {
+    /**
+     * Makes this message's sharp preview from `url`, where its sender serves it, unless it's made or tried already. With
+     * `thumb` (a Lounge file: where its holder serves its picture at a size), that picture is taken as it is, a few KB
+     * instead of the whole photo; a holder without one (an older LANDrop) is read from `url` as before.
+     */
+    fun make(messageId: String, url: String, mime: String, size: Long, ratio: Float? = null, thumb: ((Int) -> String)? = null) {
         if (!mime.startsWith("image/") && !mime.startsWith("video/")) return
         if (!tried.add(messageId)) return
         scope.launch(making) {
@@ -58,6 +62,15 @@ class Previews(
             if (out.isFile) return@launch
             val screen = context.resources.displayMetrics.let { minOf(it.widthPixels, it.heightPixels) }.coerceIn(480, MAX_PREVIEW_SIDE)
             val side = when (size()) { "small" -> 480; "medium" -> minOf(960, screen); else -> screen }
+            thumb?.let { jpegAt(it(loungeThumbPx(side, ratio))) }?.let { jpeg ->
+                val made = runCatching {
+                    out.parentFile?.mkdirs()
+                    val part = java.io.File(out.path + ".part")
+                    part.writeBytes(jpeg)
+                    part.renameTo(out)
+                }.getOrDefault(false)
+                if (made) return@launch onMade()
+            }
             val bitmap = remoteFrame(url, mime, size, side) ?: return@launch run { tried.remove(messageId); Unit }
             val made = runCatching {
                 out.parentFile?.mkdirs()
@@ -70,6 +83,47 @@ class Previews(
         }
     }
 }
+
+/**
+ * A JPEG served at `url`, no bigger than a picture of a bubble's size can be (in bytes and in pixels, read from its header
+ * before it's kept), taken within [THUMB_DEADLINE_MS] in all; null for anything else or none.
+ */
+private val deadlines by lazy { java.util.Timer("lounge-thumb-deadlines", true) }
+
+private fun jpegAt(url: String): ByteArray? = runCatching {
+    (java.net.URL(url).openConnection() as java.net.HttpURLConnection).run {
+        // A holder that trickles its bytes is cut off at the deadline, however each read keeps within its timeout.
+        val deadline = object : java.util.TimerTask() { override fun run() = disconnect() }.also { deadlines.schedule(it, THUMB_DEADLINE_MS) }
+        try {
+            instanceFollowRedirects = false
+            connectTimeout = 8_000; readTimeout = 15_000
+            if (responseCode != 200 || contentType?.substringBefore(';')?.trim() != "image/jpeg") return@run null
+            val bytes = inputStream.use { it.readNBytes(MAX_THUMB_BYTES + 1) }
+            if (bytes.size !in 3..MAX_THUMB_BYTES || bytes[0] != 0xFF.toByte() || bytes[1] != 0xD8.toByte() || bytes[2] != 0xFF.toByte()) return@run null
+            val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+            bytes.takeIf { bounds.outWidth in 1..MAX_PREVIEW_SIDE && bounds.outHeight in 1..MAX_PREVIEW_SIDE }
+        } finally { deadline.cancel(); disconnect() }
+    }
+}.getOrNull()
+
+/** The sizes a Lounge photo's or video's picture is asked for from the LANDrop holding it: the protocol's LOUNGE_THUMB_SIZES. */
+val LOUNGE_THUMB_SIZES = listOf(GRID_THUMB_PX, 720, 1080, 1440)
+
+/**
+ * The size, on its longer side, to ask a Lounge picture's holder for, for a preview `side` wide of a picture shaped
+ * `ratio` (width over height; an upright one is taller, up to twice its width): the largest it gives within that, as
+ * the laptops ask (Medium's 960 asks 720), and never below a grid tile's.
+ */
+fun loungeThumbPx(side: Int, ratio: Float?): Int {
+    val longer = if (ratio != null && ratio > 0f && ratio < 1f) minOf(side * 2f, side / ratio) else side.toFloat()
+    return LOUNGE_THUMB_SIZES.lastOrNull { it <= longer } ?: LOUNGE_THUMB_SIZES.first()
+}
+
+/** No picture of a bubble's size is this big. */
+private const val MAX_THUMB_BYTES = 4 * 1024 * 1024
+/** A Lounge picture not all here this long after asking is given up on (the whole file is read instead). */
+private const val THUMB_DEADLINE_MS = 20_000L
 
 /** Settings → Chats: how big the previews of photos and videos not here yet are made. */
 const val PREVIEW_SIZE_SETTING = "preview_size"

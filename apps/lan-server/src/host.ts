@@ -213,6 +213,8 @@ export async function startHost({
         switching = undefined;
       }
     },
+    /** A fresh link inviting a browser guest to this computer (guests.ts); undefined while switching networks or off one. */
+    guestInvite: () => app?.guestInvite(),
     /** Developer mode's test data, in or out of the current Wi-Fi's history: see buildApp. */
     testData: (fill: boolean) => (app ? app.testData(fill) : Promise.reject(new Error("AirVite is switching networks; try again in a moment"))),
     async close() {

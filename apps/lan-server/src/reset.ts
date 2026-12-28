@@ -2,6 +2,7 @@ import { existsSync } from "node:fs";
 import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { openDatabase } from "./chat-counts.js";
+import { dropSearchIndex } from "./search-index.js";
 
 /** Bumped when LANDrop's data can't be carried over: the next start clears everything once. */
 const DATA_VERSION = "2";
@@ -54,6 +55,8 @@ async function emptyTables(file: string, tables: string[], keepIfUnreadable = fa
       const have = new Set((db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as { name: string }[]).map((t) => t.name));
       db.exec("BEGIN");
       for (const table of tables) if (have.has(table)) db.exec(`DELETE FROM ${table}`);
+      // The search index holds the messages' words: it goes with them, and is made again, empty, when next opened.
+      if (tables.includes("messages")) dropSearchIndex(db);
       db.exec("COMMIT");
       db.exec("VACUUM");
     } finally {
@@ -121,6 +124,8 @@ export async function clearPastLounges(dataDir: string, currentId: string): Prom
         db.prepare("DELETE FROM messages WHERE chat_id = ?").run(LOUNGE_CHAT_ID);
         db.exec("COMMIT");
         db.exec("VACUUM");
+        // VACUUM may renumber the messages' rows, which the search index finds them by: it's made again when next opened.
+        dropSearchIndex(db);
       } finally {
         db.close();
       }

@@ -1190,6 +1190,51 @@ export function showSendWay(): boolean {
   }
 }
 
+const PREVIEW_SIZE_KEY = "landrop.previewSize";
+type PreviewSize = "small" | "medium" | "sharp";
+
+/** Settings → Chats → Streamed previews, as on the phones: Small, Medium or Sharp (the default). Kept per device. */
+function previewSize(): PreviewSize {
+  try {
+    const size = localStorage.getItem(PREVIEW_SIZE_KEY);
+    return size === "small" || size === "medium" ? size : "sharp";
+  } catch {
+    return "sharp";
+  }
+}
+
+/**
+ * How big a photo's or video's preview is read from its sender while it's not here yet (streamed here, or a Lounge
+ * file on its sender's device), at most: as the bubble asks when Sharp, or no more than 960 (Medium) or 480 (Small),
+ * as on the phones, to save space.
+ */
+export function streamedPreviewCap(): number {
+  const size = previewSize();
+  return size === "small" ? 480 : size === "medium" ? 960 : Infinity;
+}
+
+function PreviewSizeSetting() {
+  const [size, setSize] = useState(previewSize);
+  return (
+    <ChoiceRow
+      icon={<ImageIcon size={20} />}
+      tint="#7c3aed"
+      title="Streamed previews"
+      hint="Of photos not here yet."
+      choices={[
+        ["small", "Small", "Least space"],
+        ["medium", "Medium", "Clear in a chat"],
+        ["sharp", "Sharp", "Fills the screen"],
+      ]}
+      value={size}
+      onChange={(v) => {
+        save(PREVIEW_SIZE_KEY, v);
+        setSize(v);
+      }}
+    />
+  );
+}
+
 function SendWaySetting() {
   const [stream, setStream] = useState(sendStream);
   const [show, setShow] = useState(showSendWay);
@@ -1390,6 +1435,8 @@ function ChatsPage({ paired }: { paired?: { settings: PairedSettings; onChange: 
       <GroupLabel>Files</GroupLabel>
       <div className={CARD}>
         <SendWaySetting />
+        <Divider />
+        <PreviewSizeSetting />
       </div>
       {paired && (
         <>

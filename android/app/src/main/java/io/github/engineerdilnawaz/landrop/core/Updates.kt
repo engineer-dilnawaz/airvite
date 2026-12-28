@@ -40,8 +40,10 @@ import kotlinx.serialization.Serializable
 /**
  * A newer app: its build number, the version people see, where it's from (a laptop's name, or GitHub), the app's
  * address and its release notes' (What's new as JSON, see apps/web/scripts/release-notes.mts) when they're known.
+ * `github`: set only where an offer is made from GitHub's releases, so only those are fetched following redirects;
+ * never decided by `from`, which a laptop here names itself and could call "GitHub".
  */
-data class Offer(val versionCode: Int, val version: String, val from: String, val apk: String, val notes: String? = null)
+data class Offer(val versionCode: Int, val version: String, val from: String, val apk: String, val notes: String? = null, val github: Boolean = false)
 
 /** What an offer from the internet says it's from. */
 const val GITHUB = "GitHub"
@@ -105,7 +107,7 @@ fun newestBeta(releases: List<GhRelease>): Offer? = releases.firstNotNullOfOrNul
     val apk = r.assets.firstOrNull { it.name == TEST_APK }?.url
     val code = betaBuildOf(r.tag)
     if (!r.prerelease || r.draft || apk == null || code == null) null
-    else Offer(code, r.tag.removePrefix("v"), GITHUB, apk, r.assets.firstOrNull { it.name == "whats-new.json" }?.url)
+    else Offer(code, r.tag.removePrefix("v"), GITHUB, apk, r.assets.firstOrNull { it.name == "whats-new.json" }?.url, github = true)
 }
 
 @Serializable private data class ApkVersion(val versionCode: Int)
@@ -139,7 +141,7 @@ object Updates {
 
     /** The newest release on GitHub, when it has the Android app. */
     private suspend fun latest(): Offer? = runCatching {
-        val res = Net.client.get(LATEST_RELEASE) {
+        val res = Net.web.get(LATEST_RELEASE) {
             header("Accept", "application/vnd.github+json")
             timeout { requestTimeoutMillis = 8_000; connectTimeoutMillis = 5_000 }
         }
@@ -147,12 +149,12 @@ object Updates {
         val release = wire.decodeFromString(GhRelease.serializer(), res.bodyAsText())
         val code = buildOf(release.tag) ?: return null
         val apk = release.assets.firstOrNull { it.name == "LANDrop.apk" }?.url ?: return null
-        Offer(code, release.tag.removePrefix("v"), GITHUB, apk, release.assets.firstOrNull { it.name == "whats-new.json" }?.url)
+        Offer(code, release.tag.removePrefix("v"), GITHUB, apk, release.assets.firstOrNull { it.name == "whats-new.json" }?.url, github = true)
     }.getOrNull()
 
     /** The newest beta pre-release on GitHub with AirVite Test's app. */
     private suspend fun beta(): Offer? = runCatching {
-        val res = Net.client.get(RECENT_RELEASES) {
+        val res = Net.web.get(RECENT_RELEASES) {
             header("Accept", "application/vnd.github+json")
             timeout { requestTimeoutMillis = 8_000; connectTimeoutMillis = 5_000 }
         }
@@ -163,7 +165,7 @@ object Updates {
     /** An offer's notes for its version, and whether it's a hard update, from where it's from; neither when they can't be had. */
     suspend fun details(offer: Offer): Details = offer.notes?.let { url ->
         runCatching {
-            val res = Net.client.get(url) { timeout { requestTimeoutMillis = 8_000 } }
+            val res = (if (offer.github) Net.web else Net.client).get(url) { timeout { requestTimeoutMillis = 8_000 } }
             if (!res.status.isSuccess()) return@runCatching null
             val json = res.bodyAsText()
             // A beta's build numbers aren't releases', so a beta is never a hard update.
@@ -205,7 +207,7 @@ object Updates {
     suspend fun download(context: Context, offer: Offer, progress: (Float) -> Unit): File = withContext(Dispatchers.IO) {
         val dir = File(context.cacheDir, "update").apply { deleteRecursively(); mkdirs() }
         val file = File(dir, "LANDrop.apk")
-        Net.client.prepareGet(offer.apk) {
+        (if (offer.github) Net.web else Net.client).prepareGet(offer.apk) {
             timeout { connectTimeoutMillis = 8_000; socketTimeoutMillis = 30_000; requestTimeoutMillis = Long.MAX_VALUE }
         }.execute { res ->
             if (!res.status.isSuccess()) throw PeerError(res.status.value, "${offer.from} didn't send the update")

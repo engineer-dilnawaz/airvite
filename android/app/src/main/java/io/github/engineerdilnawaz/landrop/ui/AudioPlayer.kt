@@ -68,7 +68,7 @@ fun AudioScreen(m: Message, a: Attach.Audio, onDismiss: () -> Unit) {
     )
     // Its length: from the message, else read from the file itself (laptop recordings often don't say).
     val context = androidx.compose.ui.platform.LocalContext.current
-    val seconds by androidx.compose.runtime.produceState(a.seconds, a.asset) {
+    val read by androidx.compose.runtime.produceState(a.seconds, a.asset) {
         if (a.seconds > 0 || a.asset == null) return@produceState
         value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
             runCatching {
@@ -77,6 +77,8 @@ fun AudioScreen(m: Message, a: Attach.Audio, onDismiss: () -> Unit) {
             }.getOrDefault(0L).toInt()
         }
     }
+    // One streamed here can't be read that way (it's on the network): the player says, once it plays.
+    val seconds = read.takeIf { it > 0 } ?: player.length(m.id, 0)
     fun skip(by: Int) = player.seek(m.id, progress + by.toFloat() / seconds.coerceAtLeast(1))
 
     Column(

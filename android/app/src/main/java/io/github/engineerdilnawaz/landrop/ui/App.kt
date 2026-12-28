@@ -366,6 +366,7 @@ fun App(app: LanDropApp, route: MutableState<String?>, shared: MutableState<Shar
                 ) { to -> shareTo(pairChatId(to.id), to.name) }
             }
             PairSheet(node, views.values.filter { it.stage != PairView.Stage.Incoming }, go::chat)
+            GuestAskSheet(node)
             RestoreOffer(node)
             StorageCapQuestion(node)
             UpdatePrompt(node, updateAsked)

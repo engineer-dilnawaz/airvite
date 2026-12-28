@@ -13,6 +13,9 @@ import {
   isGroupId,
   isPairChat,
   isPairedChat,
+  isGuestChat,
+  guestChatId,
+  type GuestInvite,
   MAX_PICK,
   isPhoneGroupChat,
   MINE_CHAT_ID,
@@ -35,6 +38,8 @@ import {
   type Device,
   type ChatMeta,
   type ChatPage,
+  type ChatSearchCount,
+  type ChatSearchStep,
   type SharedPage,
   type ChatUnread,
   CHAT_FIRST,
@@ -48,10 +53,10 @@ import {
   type PairEvent,
   type Message,
   type MessageInfo,
-  type MergeDevicesRequest,
   type RenameNetworkDeviceRequest,
   type NetworkDevice,
   type ServerEvent,
+  type GuestAsk,
   type BluetoothOnResponse,
   type BluetoothState,
   type WifiNetwork,
@@ -66,7 +71,7 @@ import { MentionChooser, PersonSheet, type MentionsHere } from "./mentions";
 import { sameName, type Mentionable } from "@landrop/protocol/mentions";
 import { guessDeviceName } from "./device-name";
 import { claimHandover, finishPasskey, moveToLocalName, passkeyLabel, shouldTryLocalName, startPasskey, takeArrival, type Arrival } from "./device-move";
-import { DevicePicker, JoinLinkPane, type PickableDevice } from "./device-picker";
+import { DevicePicker, GuestAskSheet, JoinLinkPane, type PickableDevice } from "./device-picker";
 import { GroupInfoScreen, GroupMembersSheet, type Contact } from "./group-sheets";
 import { JoinPane } from "./join-dialog";
 import { PairRequestSheet } from "./pair-card";
@@ -98,9 +103,10 @@ import { MAX_PINNED_CHATS, pinChat, unpinChat, usePins } from "./pins";
 import { StorageAskSheet, ThumbsAskSheet } from "./storage";
 import { draftStore, loadTrays, saveTray, useDraft, useDrafts, trayLabel, type KeptPick } from "./drafts";
 import { SendToScreen } from "./send-to";
-import { ConfirmRemoveSheet, ConfirmUnshareSheet, ForwardSheet, SelectionBar, rememberForwardedTo, type SelectionActions } from "./selection";
+import { ConfirmRemoveSheet, ConfirmUnshareSheet, CopyChoiceSheet, ForwardSheet, SelectionBar, rememberForwardedTo, saveWordsAsText, type SelectionActions } from "./selection";
 import { groupAlbums, tileKind } from "./albums";
 import { AudioPage } from "./audio-card";
+import { nowPlayingId, stopNow } from "./voice";
 import { removedText } from "./bubble";
 import { Settings, SettingsDetail, liveTyping, sendStream, showSendWay, type SettingsPage } from "./settings";
 import { TYPING_SHOWS_MS, typingLabel, typingStore, useTyping, useTypingSender } from "./typing";
@@ -127,6 +133,7 @@ import {
   TrashIcon,
   type ToastNotice,
   LockIcon,
+  UserIcon,
   Logo,
   PlusIcon,
   RenameDialog,
@@ -137,6 +144,7 @@ import {
   textAsFile,
 } from "./ui";
 import { TOAST_AFTER_RELOAD_KEY, freshStart } from "./fresh-start";
+import { searchAcross } from "./chat-search";
 
 // Once for AirVite, before anything reads what this browser kept: chats' drafts and state go, settings stay.
 if (typeof window !== "undefined") freshStart();
@@ -197,6 +205,8 @@ interface State {
   storageScanned?: number;
   /** No storage limit chosen yet, and keeping new files would remove these: this computer's window asks once. */
   storageAsk?: { files: number; bytes: number; cap: StorageCap };
+  /** This computer's window: browsers joining as guests with only an invite, waiting to hear whether they're past guests. */
+  guestAsks?: GuestAsk[];
   /** The host machine is on a VPN: devices may stop finding each other while it is. */
   vpn: boolean;
   online: Device[];
@@ -248,6 +258,7 @@ type Action =
   | { type: "disconnected" }
   | { type: "notice"; notice?: string; done?: boolean }
   | { type: "storageAsked" }
+  | { type: "guestAsked"; askId: string }
   | { type: "loadRead"; stored: Record<string, number> | null }
   | { type: "read"; chatId: string }
   /** A page of a chat read from the host (see chat-pages.ts). */
@@ -315,8 +326,9 @@ const LOUNGE_SETTLES_MS = 10_000;
 const JOINED_SHOWS_MS = 4_000;
 
 function reducer(state: State, action: Action): State {
-  if (action.type === "disconnected") return { ...state, connection: "offline", online: [], lounge: [], token: undefined };
+  if (action.type === "disconnected") return { ...state, connection: "offline", online: [], lounge: [], token: undefined, guestAsks: undefined };
   if (action.type === "storageAsked") return { ...state, storageAsk: undefined };
+  if (action.type === "guestAsked") return { ...state, guestAsks: state.guestAsks?.filter((a) => a.id !== action.askId) };
   if (action.type === "notice") return { ...state, notice: action.notice, noticeAt: undefined, noticeDone: action.done };
   if (action.type === "pairing") {
     const { [action.requestId]: current, ...rest } = state.pairings;
@@ -411,6 +423,10 @@ function reducer(state: State, action: Action): State {
       return { ...state, storageScanned: e.files };
     case "storage:ask":
       return { ...state, storageAsk: { files: e.files, bytes: e.bytes, cap: e.cap } };
+    case "guest:asking":
+      return { ...state, guestAsks: [...(state.guestAsks ?? []).filter((a) => a.id !== e.ask.id), e.ask] };
+    case "guest:asked":
+      return { ...state, guestAsks: state.guestAsks?.filter((a) => a.id !== e.askId) };
     case "storage:refused":
       return { ...state, notice: `Too big for your storage limit (${storageCapLabel(e.cap)}). Change it in Settings → Storage.`, noticeAt: undefined, noticeDone: true };
     case "vpn":
@@ -719,6 +735,8 @@ function LanDropPage() {
   const [infoFor, setInfoFor] = useState<{ id: string; album?: string[] }>();
   /** The chat whose press-and-hold menu is open in the list. */
   const [heldChat, setHeldChat] = useState<ChatSummary>();
+  /** A browser guest whose Remove is being confirmed. */
+  const [removingGuest, setRemovingGuest] = useState<KnownDevice>();
   /** The chat whose actions (pin, clear or delete) are open; "Clear" or "Delete" then asks via heldChat. */
   const [chatMenu, setChatMenu] = useState<ChatSummary>();
   /** The chats pinned to the top of the list on this device: a personal choice, up to two. */
@@ -792,6 +810,9 @@ function LanDropPage() {
     } else if (link === "#/settings/storage") {
       goTo("settings");
       setSettingsPage("storage");
+    } else if (link === "#/invite") {
+      // The desktop app's Invite a Guest…: the QR code to chat with this computer.
+      setInviting(true);
     } else return false;
     return true;
   }
@@ -900,6 +921,13 @@ function LanDropPage() {
   /** Checks the connection now and reconnects if it's gone: the "Try again" button. */
   const reconnectRef = useRef<() => void>(() => {});
   const tokenRef = useRef<string | undefined>(undefined);
+  /** A fresh guest invite from this computer, for the QR code and Copy link: the same function each render. */
+  const makeGuestInvite = useCallback(async (): Promise<GuestInvite> => {
+    const res = await fetch(serverBase() + routes.guestInvite, { method: "POST", headers: { authorization: `Bearer ${tokenRef.current}` } });
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(json.message ?? `Request failed (${res.status})`);
+    return json as GuestInvite;
+  }, []);
   const identityRef = useRef<Identity | null>(null);
   /** Uploads in progress by message id, so they can be stopped if the connection drops. */
   const uploadsRef = useRef(new Map<string, { stopped: boolean; xhr?: XMLHttpRequest }>());
@@ -942,6 +970,11 @@ function LanDropPage() {
   const usedRef = useRef(new Set<string>());
 
   const selfId = state.self?.id;
+  /** This device, and the song open full screen: read by the socket's handler when a sender stops sharing one. */
+  const stopWatch = useRef<{ self?: string; listening?: string }>({});
+  useEffect(() => {
+    stopWatch.current = { self: selfId, listening: listening?.id };
+  }, [selfId, listening?.id]);
 
   async function api<T>(path: string, method: string, body?: unknown): Promise<T> {
     // A Blob is JSON already written out: a folder's announcement.
@@ -1160,6 +1193,18 @@ function LanDropPage() {
         // The message being replied to was deleted (for you, or by everyone): there's nothing left to quote.
         if (event.type === "message:deleted" || event.type === "message:hidden") setReplyTo((r) => (r?.id === event.messageId ? undefined : r));
         dispatch({ type: "event", event, using: event.type === "message:updated" && usedRef.current.has(event.message.id) });
+        // Someone else's song playing here, or open full screen, that its sender stops sharing: it stops and closes at
+        // once, saying why, as on the phones. A copy kept here ("ready") plays on.
+        const changed = event.type === "message:updated" ? [event.message] : event.type === "messages:updated" ? event.messages : [];
+        const { self, listening: full } = stopWatch.current;
+        const gone = changed.find(
+          (m) => m.senderId !== self && !!m.attachment?.stopped && m.attachment.status !== "ready" && (m.id === nowPlayingId() || m.id === full),
+        );
+        if (gone) {
+          if (gone.id === nowPlayingId()) stopNow();
+          if (gone.id === full) setListening(undefined);
+          dispatch({ type: "notice", notice: `${gone.senderName} stopped sharing it`, done: true });
+        }
         // Back after the host restarted: this page still holds the files it streamed, so they stream again.
         if (event.type === "session:welcome") {
           for (const m of event.messages) {
@@ -1540,6 +1585,8 @@ function LanDropPage() {
     // The Wi-Fi Lounge keeps every file on this LANDrop, whatever its size, and each one there pulls it when they ask:
     // nothing streams from this page, which may close.
     if (chatId === GROUP_CHAT_ID) return false;
+    // A browser guest reads files from here as they're wanted: nothing is ever copied to them, as on the phone.
+    if (isGuestChat(chatId)) return true;
     if (mustStream(file)) return true;
     // The chat with yourself keeps a copy of everything here: nobody else is there to stream to.
     if (chatId === MINE_CHAT_ID) return false;
@@ -1918,7 +1965,8 @@ function LanDropPage() {
   // Stable while names don't change, so messages in the open chat aren't redrawn when someone types.
   const devices = state.devices;
   const nameOf = useCallback((id: string | undefined, fallback: string) => (id && devices[id]?.name) || fallback, [devices]);
-  const isOnline = (id: string) => state.online.some((d) => d.id === id);
+  // A browser guest this computer hosts is online while their page is open (guests.ts), not in the presence list.
+  const isOnline = (id: string) => state.online.some((d) => d.id === id) || (!!state.devices[id]?.guest && !!state.devices[id]?.here);
   /**
    * A device's profile photo, or for a private chat the other person's. A phone or computer shows the
    * same photo whichever of its browsers set it.
@@ -1926,7 +1974,7 @@ function LanDropPage() {
   const photoFor = (seed: string) => {
     const members = chatMembers(seed);
     // The chat with yourself wears your own face.
-    const id = seed === MINE_CHAT_ID ? selfId : isPairChat(seed) ? seed.slice("pair:".length) : Array.isArray(members) ? members.find((m) => m !== selfId) : seed;
+    const id = seed === MINE_CHAT_ID ? selfId : isPairChat(seed) ? seed.slice("pair:".length) : isGuestChat(seed) ? seed.slice("guest:".length) : Array.isArray(members) ? members.find((m) => m !== selfId) : seed;
     const device = id ? state.devices[id] : undefined;
     // Another LANDrop laptop: the face its owner has there. Its photo comes through this computer's host.
     const heard = id ? (networkDevices?.find((d) => d.landrop?.id === id)?.landrop ?? state.lounge.find((p) => p.id === id)) : undefined;
@@ -1959,8 +2007,10 @@ function LanDropPage() {
     canOpenFile(m.attachment!.name, m.attachment!.mimeType, m.attachment!.status === "ready" && !m.attachment!.folder) ? setReading(m.id) : setCantShow(m);
 
   // Paired laptops have chats of their own (pair:<id>), apart from the Wi-Fi's devices.
-  const otherDevices = selfId ? Object.values(state.devices).filter((d) => d.id !== selfId && !d.paired) : [];
+  const otherDevices = selfId ? Object.values(state.devices).filter((d) => d.id !== selfId && !d.paired && !d.guest) : [];
   const pairedDevices = Object.values(state.devices).filter((d) => d.paired);
+  // Browser guests this computer hosts have chats of their own (guest:<id>), as on the phone.
+  const guestDevices = Object.values(state.devices).filter((d) => d.guest);
   /** The chat with yourself is named after you, as WhatsApp names it. */
   const youTitle = `${(selfId && state.devices[selfId]?.name) || state.self?.name || "You"} (You)`;
   // An unpaired chat says so in the chat itself, not in the list.
@@ -2007,7 +2057,7 @@ function LanDropPage() {
         icon: group.icon,
         online: false,
         subtitle: (group.left ? names : [...names, "You"]).join(", "),
-        ...(group.left && { left: { onDelete: () => void deleteLeftGroup(group) } }),
+        ...(group.left && { left: { onDelete: () => void deleteLeftGroup(group), by: group.removedBy } }),
       };
     }
     if (chatId === MINE_CHAT_ID) return { id: chatId, chatIds: [chatId], title: youTitle, kind: "mine", online: false, subtitle: "Message yourself" };
@@ -2042,6 +2092,26 @@ function LanDropPage() {
         },
       };
     }
+    if (isGuestChat(chatId)) {
+      const device = state.devices[chatId.slice("guest:".length)];
+      if (!device) return undefined;
+      return {
+        id: chatId,
+        chatIds: [chatId],
+        title: device.name,
+        kind: "private",
+        online: !!device.here,
+        offline: !device.here,
+        subtitle: device.here ? "online · guest in a browser" : "guest in a browser · offline",
+        guest: { ...(!device.removed && { onRemove: () => setRemovingGuest(device) }) },
+        // As the phone's GuestScopeCard: what this chat is, and who can read it.
+        scope: {
+          icon: <UserIcon size={20} />,
+          title: "Guest in a browser",
+          body: `${device.name} uses AirVite in a browser on this Wi-Fi. Messages and files are sealed end to end, so only that browser and this computer can read them. Files stay with whoever sent them until they're downloaded. Nothing goes to the internet.`,
+        },
+      };
+    }
     const members = chatMembers(chatId);
     if (members === "everyone") {
       return {
@@ -2071,7 +2141,7 @@ function LanDropPage() {
   const activeTypists = activeChat ? typistsIn(activeChat.chatIds) : [];
   /** Clear or delete a chat: its sheet asks first. */
   const holdChat = (chat: OpenChat) =>
-    setHeldChat(chats.find((c) => c.id === chat.id) ?? { id: chat.id, title: chat.title, kind: chat.kind, online: chat.online, unread: 0 });
+    setHeldChat(chats.find((c) => c.id === chat.id) ?? { id: chat.id, title: chat.title, kind: chat.kind, online: chat.online, unread: 0, ...(chat.guest && { guest: true }) });
   /** A chat info's ⋮, as the phones': pin it, ask for its history, then the ones you can't take back. */
   const infoMenu = (chat: OpenChat) => [
     { label: pins.chats.includes(chat.id) ? "Unpin chat" : "Pin chat to top", onSelect: () => togglePinChat(chat.id) },
@@ -2153,6 +2223,17 @@ function LanDropPage() {
       for (const id of openIds ?? []) if (state.pages[id]?.newer) void readPage(id, "replace", {}, CHAT_FIRST);
     },
   };
+  // Search in the open chat asks the host, which looks in the whole of it, not only the pages here (chat-search.ts).
+  const chatSearch = openIds
+    ? searchAcross(openIds, {
+        count: (chatId, q) => api<ChatSearchCount>(`${routes.chatSearch(chatId)}?${new URLSearchParams({ q })}`, "GET").then((r) => r.count),
+        step: (chatId, q, from, older, dense) =>
+          api<ChatSearchStep>(
+            `${routes.chatSearchStep(chatId)}?${new URLSearchParams({ q, older: older ? "1" : "0", dense: dense ? "1" : "0", ...(from && { at: String(from.at), row: String(from.row) }) })}`,
+            "GET",
+          ).then((r) => r.hit),
+      })
+    : undefined;
   // A chat left goes back to its newest page, so what was scrolled through isn't kept: read again when it's opened.
   const openKey = openIds?.join(" ");
   useEffect(() => {
@@ -2492,8 +2573,10 @@ function LanDropPage() {
           paired: true,
           status: pairedStatus(d),
         })),
+        // Guests from when they join, as on the phone; a removed one's chat stays until it's cleared.
+        ...guestDevices.map((d) => ({ ...summarize(guestChatId(d.id), d.name, "private", !!d.here), offline: !d.here, guest: true, ...(d.removed && { removed: true }) })),
       ]
-        .filter((c) => c.kind !== "private" || c.lastAt !== undefined || c.id === activeChat?.id || isPairChat(c.id))
+        .filter((c) => c.kind !== "private" || c.lastAt !== undefined || c.id === activeChat?.id || isPairChat(c.id) || (c.guest && !c.removed))
         .map((c) => ({ ...c, pinned: pins.chats.includes(c.id) }))
         // Pinned chats first, then the most recent conversation; an empty one just opened sits at the end.
         .sort((a, b) => Number(b.pinned) - Number(a.pinned) || (b.lastAt ?? -1) - (a.lastAt ?? -1))
@@ -2534,10 +2617,16 @@ function LanDropPage() {
   ].sort((a, b) => Number(b.online) - Number(a.online) || a.name.localeCompare(b.name));
   // A phone that has the app, paired here, is listed once, as the app: not again as the browser it first joined with.
   const appBrowsers = new Set(pairedDevices.flatMap((d) => (d.unpaired ? [] : (d.browsers ?? []))));
-  const pickableDevices: PickableDevice[] = panel !== "devices" ? [] : people
-    .filter((p) => !p.deviceIds.every((id) => appBrowsers.has(id)))
-    .map((p) => ({ chatId: p.id, name: p.name, online: p.online, status: (p.online ? "online" : formatLastSeen(p.lastSeen)) + (p.relayedBy ? ` · ${APP_MARK}` : ""), deviceIds: p.deviceIds }))
-    .sort((a, b) => a.name.localeCompare(b.name));
+  const pickableDevices: PickableDevice[] = panel !== "devices" ? [] : state.isHost
+    ? // This computer's own window: the browser guests it hosts, as the phone lists them (Guests · N), here first.
+      guestDevices
+        .filter((d) => !d.removed)
+        .sort((a, b) => Number(!!b.here) - Number(!!a.here) || b.lastSeen - a.lastSeen)
+        .map((d) => ({ chatId: guestChatId(d.id), name: d.name, online: !!d.here, status: d.here ? "Online · in a browser" : `In a browser · ${formatLastSeen(d.lastSeen)}`, deviceIds: [d.id] }))
+    : people
+        .filter((p) => !p.deviceIds.every((id) => appBrowsers.has(id)))
+        .map((p) => ({ chatId: p.id, name: p.name, online: p.online, status: (p.online ? "online" : formatLastSeen(p.lastSeen)) + (p.relayedBy ? ` · ${APP_MARK}` : ""), deviceIds: p.deviceIds }))
+        .sort((a, b) => a.name.localeCompare(b.name));
 
   // ---------- Picking several messages ----------
 
@@ -2740,16 +2829,7 @@ function LanDropPage() {
 
   /** Saves picked words as "LANDrop message 2026-12-17 21.05.txt", to attach where pasting that much isn't allowed. */
   function savePickedText(ms: Message[]) {
-    const d = new Date(ms[0]?.createdAt ?? Date.now());
-    const two = (n: number) => String(n).padStart(2, "0");
-    const url = URL.createObjectURL(new Blob([wordsOf(ms)], { type: "text/plain;charset=utf-8" }));
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = `AirVite message ${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}.${two(d.getMinutes())}.txt`;
-    document.body.append(link);
-    link.click();
-    link.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    saveWordsAsText(wordsOf(ms), ms[0]?.createdAt ?? Date.now());
     setCopying(undefined);
   }
 
@@ -3098,6 +3178,7 @@ function LanDropPage() {
               network={networkDevices}
               scanning={scanned !== `${networkScan}:${networkChanged}`}
               networkAddresses={fetchNetworkAddresses}
+              guestInvite={state.isHost ? makeGuestInvite : undefined}
               localNetworkBlocked={state.isHost && localNetworkBlocked}
               bluetooth={state.isHost ? state.bluetooth : undefined}
               onBluetoothOn={() =>
@@ -3106,15 +3187,7 @@ function LanDropPage() {
                   (err: Error) => dispatch({ type: "notice", notice: err.message }),
                 )
               }
-              onMerge={
-                state.isHost
-                  ? (deviceIds) =>
-                      api(routes.mergeDevices, "POST", { deviceIds } satisfies MergeDevicesRequest).then(
-                        () => {},
-                        (err: Error) => dispatch({ type: "notice", notice: err.message }),
-                      )
-                  : undefined
-              }
+              // No Merge: guests are each their own browser, and old browser devices no longer join this computer.
               onRenameNetwork={
                 state.isHost
                   ? async (address, name) => {
@@ -3176,7 +3249,7 @@ function LanDropPage() {
         </Sidebar>
         <section className={`${inviting || panel === "clipboard" || panel === "alerts" ? "flex" : panel === "settings" ? (settingsPage ? "flex" : "hidden md:flex") : showJoinLink || activeChat ? "flex" : "hidden md:flex"} min-w-0 flex-1 flex-col`}>
           {inviting ? (
-            <JoinPane networkAddresses={fetchNetworkAddresses} scans={state.qrScans} onClose={() => setInviting(false)} />
+            <JoinPane networkAddresses={fetchNetworkAddresses} invite={makeGuestInvite} onClose={() => setInviting(false)} />
           ) : panel === "alerts" ? (
             <>
               <NotificationsPanel
@@ -3279,6 +3352,7 @@ function LanDropPage() {
               }
               selfId={selfId}
               pages={shownWifi || shownAll ? undefined : chatPages}
+              search={shownWifi || shownAll ? undefined : chatSearch}
               nameOf={nameOf}
               clipboard={{ clips: state.clips, pictureUrl: (id) => `${serverBase()}${routes.clipPicture(id)}?token=${state.token}` }}
               urls={urls}
@@ -3444,6 +3518,8 @@ function LanDropPage() {
               senderName: nameOf(m.senderId, m.senderName),
             }))}
             startId={openAlbum.startId}
+            // Someone else's whose sender (a paired device or a guest) isn't here: what's still to come stays still.
+            senderAway={albumMessages[0]!.senderId !== selfId && !!activeChat && activeChat.kind === "private" && (!!activeChat.paired || !!activeChat.guest) && !activeChat.online}
             picked={albumPicked}
             bar={(selectAll) =>
               albumPicked && <SelectionBar {...pickedActions} count={albumPicked.size} selectAll={selectAll} onCancel={() => setSelection(undefined)} />
@@ -3477,6 +3553,7 @@ function LanDropPage() {
             id={listening.id}
             name={listening.attachment!.name}
             src={localPreviews[listening.id] ?? urls(listening.id).preview}
+            seconds={listening.attachment!.seconds}
             size={listening.attachment!.size}
             from={listening.senderId === selfId ? "You" : nameOf(listening.senderId, listening.senderName)}
             when={`${formatDay(listening.createdAt)}, ${formatTime(listening.createdAt)}`}
@@ -3773,23 +3850,7 @@ function LanDropPage() {
             </div>
           </Sheet>
         )}
-        {copying && (
-          // As the phones': a bottom sheet, as a picture's Save or copy is.
-          <BottomSheet label={copying.length === 1 ? "Copy message" : `Copy ${copying.length.toLocaleString()} messages`} onClose={() => setCopying(undefined)}>
-            <h2 className="px-6 pb-2 text-[17px] font-medium">{copying.length === 1 ? "1 message" : `${copying.length.toLocaleString()} messages`}</h2>
-            <button onClick={() => copyPicked(copying)} className="flex w-full items-center px-6 py-3.5 text-left transition-colors hover:bg-hover">
-              <CopyIcon size={22} />
-              <span className="m3 ml-4 text-[15px]">Copy text</span>
-            </button>
-            <button onClick={() => savePickedText(copying)} className="flex w-full items-center px-6 py-3.5 text-left transition-colors hover:bg-hover">
-              <SaveIcon size={22} />
-              <span className="ml-4">
-                <span className="m3 block text-[15px]">Save as .txt</span>
-                <span className="block text-[13px] text-muted">To Downloads, to attach where pasting this much isn&apos;t allowed</span>
-              </span>
-            </button>
-          </BottomSheet>
-        )}
+        {copying && <CopyChoiceSheet count={copying.length} onCopy={() => copyPicked(copying)} onSaveText={() => savePickedText(copying)} onClose={() => setCopying(undefined)} />}
         {askingHistory && (
           <Sheet labelledBy="history-title" onClose={() => setAskingHistory(undefined)}>
             <div className="px-6 pb-2 pt-3">
@@ -3852,13 +3913,25 @@ function LanDropPage() {
         {heldChat && (
           <ChatSheet
             title={heldChat.title}
-            action={heldChat.kind === "private" ? "delete" : "clear"}
+            action={heldChat.guest ? "clearGuest" : heldChat.kind === "private" ? "delete" : "clear"}
             onConfirm={() => {
-              // A deleted private chat leaves the list, so it can't stay open either.
-              if (heldChat.kind === "private" && activeChat?.id === heldChat.id) openChat(undefined);
+              // A deleted private chat leaves the list, so it can't stay open either. A guest's is only cleared.
+              if (heldChat.kind === "private" && !heldChat.guest && activeChat?.id === heldChat.id) openChat(undefined);
               void deleteChat(heldChat);
             }}
             onClose={() => setHeldChat(undefined)}
+          />
+        )}
+        {removingGuest && (
+          <ChatSheet
+            title={removingGuest.name}
+            action="removeGuest"
+            onConfirm={() => {
+              const id = removingGuest.id;
+              setRemovingGuest(undefined);
+              api(routes.guestRemove(id), "POST").catch((err: Error) => dispatch({ type: "notice", notice: `Couldn't remove them: ${err.message}` }));
+            }}
+            onClose={() => setRemovingGuest(undefined)}
           />
         )}
         {leaving && (
@@ -3905,6 +3978,11 @@ function LanDropPage() {
               openSender(id);
             }}
             onLeave={() => setLeaving(openGroup)}
+            onRemove={
+              isPhoneGroupChat(openGroup.id) && !openGroup.left && openGroup.createdBy === selfId
+                ? (member) => void api(routes.removeFromGroup(openGroup.id), "POST", { member }).catch((err: Error) => dispatch({ type: "notice", notice: `Couldn't remove them: ${err.message}` }))
+                : undefined
+            }
             onClose={() => setGroupInfo(false)}
           />
         )}
@@ -3921,6 +3999,18 @@ function LanDropPage() {
         )}
         {infoIds && state.isHost && pairedSettings && !pairedSettings.thumbCache && !thumbsAskLater && (
           <ThumbsAskSheet onChoose={(thumbCache) => void changePairedSettings({ thumbCache })} onClose={() => setThumbsAskLater(true)} />
+        )}
+        {state.guestAsks?.[0] && (
+          <GuestAskSheet
+            key={state.guestAsks[0].id}
+            past={state.guestAsks[0].past.map((g) => ({ id: g.id, name: g.name, status: `In a browser · ${formatLastSeen(g.lastSeen)}` }))}
+            onAnswer={(guestId) => {
+              const askId = state.guestAsks![0]!.id;
+              dispatch({ type: "guestAsked", askId });
+              // Already settled (it timed out, or they left): nothing more to do.
+              api(routes.guestAnswer(askId), "POST", guestId ? { guestId } : {}).catch(() => {});
+            }}
+          />
         )}
         {state.storageAsk && (
           <StorageAskSheet

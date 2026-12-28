@@ -6,6 +6,7 @@ import { chatCounts, keepChatCounts, kinds, type MessageColumns } from "./chat-c
 import { capSizes, capTypeSql, cappedOldest, keepCapSizes, type CapColumns } from "./cap-sizes.js";
 import { keepThumb, keepThumbs, keptThumb, thumbBytes, trimThumbs } from "./thumbs.js";
 import { CLIP_COLUMNS, StoreDatabase, toClip, type ClipRow, type StorageProblem } from "./chat.js";
+import { buildSearchIndex, keepSearchIndex, searchCount, searchIndexed, searchStep, type SearchColumns } from "./search-index.js";
 import { exportPrivateKey, importIdentity, newIdentity, type Identity } from "./pair-crypto.js";
 import type { PhoneGroup } from "./phone-groups.js";
 
@@ -134,6 +135,7 @@ function setUpContacts(db: DatabaseSync): void {
   keepChatCounts(db, PAIRED_COLUMNS, { perDevice: false });
   keepThumbs(db, { gone: `${field("new.", "deleted")} IS 1 OR ${field("new.", "attachment.status")} IS NULL OR ${field("new.", "attachment.status")} = 'failed'`, watched: "json" });
   keepCapSizes(db, PAIRED_CAP);
+  keepSearchIndex(db, PAIRED_SEARCH);
 }
 
 /** A paired message's field, from its JSON; nothing from one that isn't JSON, rather than every write failing. */
@@ -151,6 +153,14 @@ const PAIRED_COLUMNS: MessageColumns = {
   watched: "chat_id, created_at, json",
 };
 const PAIRED_KINDS = kinds(PAIRED_COLUMNS);
+/** How a paired chat keeps a message's words and file name (in its JSON), for search in a chat (search-index.ts). */
+const PAIRED_SEARCH: SearchColumns = {
+  text: (r) => field(r, "text"),
+  name: (r) => field(r, "attachment.name"),
+  found: (r) => `${field(r, "deleted")} IS NOT 1`,
+  watched: "json",
+  chatIndex: "messages_by_chat_time",
+};
 /** What counts toward the storage limit in paired chats (capFiles): files stored here that the other device sent. */
 const PAIRED_CAP: CapColumns = {
   counted: (r) =>
@@ -177,6 +187,10 @@ export class ContactsStore {
     private readonly clipsDir: string,
   ) {}
 
+  /** Whether every message from before search had its index is in it (search-index.ts); until then search reads the chat. */
+  private searchReady = false;
+  private closed = false;
+
   static async open(dataDir: string, onProblem?: (problem: StorageProblem) => void): Promise<ContactsStore> {
     const db = new StoreDatabase(dataDir, onProblem, { file: "contacts.db", schema: setUpContacts, dirs: ["contacts/files", "contacts/photos", "contacts/clips"] });
     const row = db.prepare("SELECT private_key FROM identity").get() as { private_key: string } | undefined;
@@ -186,7 +200,13 @@ export class ContactsStore {
       self = newIdentity();
       db.prepare("INSERT INTO identity (private_key) VALUES (?)").run(exportPrivateKey(self.privateKey));
     }
-    return new ContactsStore(db, self, join(dataDir, "contacts", "files"), join(dataDir, "contacts", "photos"), join(dataDir, "contacts", "clips"));
+    const store = new ContactsStore(db, self, join(dataDir, "contacts", "files"), join(dataDir, "contacts", "photos"), join(dataDir, "contacts", "clips"));
+    // The messages from before search had its index are indexed in the background, a slice at a time.
+    if (!(store.searchReady = searchIndexed(db)))
+      buildSearchIndex(db, PAIRED_SEARCH, () => store.closed)
+        .then((done) => void (store.searchReady = done))
+        .catch((err) => !store.closed && console.error("AirVite couldn't index paired chats for search:", err));
+    return store;
   }
 
   identity(): Identity {
@@ -438,6 +458,16 @@ export class ContactsStore {
       .prepare(`SELECT json FROM messages INDEXED BY ${index} WHERE chat_id = ? AND ${kind} ${from ? "AND (created_at, rowid) < (?, ?)" : ""} ORDER BY created_at DESC, rowid DESC LIMIT ?`)
       .all(chatId, ...(from ? [from.at, from.row] : []), limit + 1) as unknown as { json: string }[];
     return { counts: chatCounts(this.db, chatId), messages: rows.slice(0, limit).map((r) => JSON.parse(r.json) as Message), older: rows.length > limit };
+  }
+
+  /** How many of a chat's messages match `q`, counted up to SEARCH_CAP (search-index.ts). */
+  searchCount(chatId: string, q: string, stopped?: () => boolean): Promise<number> {
+    return searchCount(this.db, PAIRED_SEARCH, this.searchReady, chatId, { sql: "m.chat_id = ?", params: [chatId] }, q, stopped);
+  }
+
+  /** The next match of `q` in a chat older or newer than `from`, or its newest (search-index.ts). */
+  searchStep(chatId: string, q: string, from: { at: number; row: number } | undefined, older: boolean, dense: boolean, stopped?: () => boolean) {
+    return searchStep(this.db, PAIRED_SEARCH, this.searchReady, chatId, { sql: "m.chat_id = ?", params: [chatId] }, q, from, older, dense, stopped);
   }
 
   /** A thumbnail made before for this message's file, at `px` (thumbs.ts). */
@@ -814,6 +844,16 @@ export class ContactsStore {
 
   // ---------- Settings and replay protection ----------
 
+  /** A setting another part keeps here by its own key (guests.ts): its text, or undefined. */
+  setting(key: string): string | undefined {
+    return (this.db.prepare("SELECT value FROM settings WHERE key = ?").get(key) as { value: string } | undefined)?.value;
+  }
+
+  setSetting(key: string, value: string | undefined): void {
+    if (value === undefined) this.db.prepare("DELETE FROM settings WHERE key = ?").run(key);
+    else this.db.prepare("INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value").run(key, value);
+  }
+
   loungeClean(): PairedSettings["loungeClean"] {
     const row = this.db.prepare("SELECT value FROM settings WHERE key = 'loungeClean'").get() as { value: string } | undefined;
     const days = Number(row?.value);
@@ -913,6 +953,7 @@ export class ContactsStore {
   }
 
   close(): void {
+    this.closed = true;
     this.db.close();
   }
 }

@@ -27,6 +27,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.engineerdilnawaz.landrop.core.DELETE_FOR_EVERYONE_MS
+import io.github.engineerdilnawaz.landrop.core.isGuestChat
 import io.github.engineerdilnawaz.landrop.core.Message
 import kotlinx.coroutines.launch
 import androidx.compose.runtime.MutableState
@@ -116,6 +117,8 @@ internal class ChatSheetsState(
     val openAttachment: (Message, Attach) -> Unit,
     val openAlbumItem: (List<MediaItem>, Int) -> Unit,
     val playStreamed: (Message, Attach.File) -> Unit,
+    /** Whether a message's sender is on the Wi-Fi now, as the chat's files read it. */
+    val senderHere: (String) -> Boolean,
     val keep: (Message, Attach.File) -> Unit,
     val openOrDownload: (Message, Attach.File) -> Unit,
     val previewPicked: (Picked, Preview) -> Unit,
@@ -168,14 +171,18 @@ internal class ChatSheetsState(
 @Composable
 internal fun ChatSheetsState.ChatSheets() {
     val trashed = query(node, 0, chatId, menu) { node.store.trashCount(chatId) }
+    // A guest this phone hosts and hasn't removed yet: the menu offers Remove.
+    val removable = query(node, false, chatId, menu) { node.guests.guest(chatId)?.removed == false }
     if (menu) ChatMenuSheet(
         // A guest has no pairing to end and no history to ask for.
         name = name, pinned = chatId in pinnedChats, unpaired = unpaired, lounge = lounge, many = many || relayed,
         onDismiss = { menu = false },
+        files = !io.github.engineerdilnawaz.landrop.core.isGuestChat(chatId),
         onFiles = { go.files(chatId) },
         onAskHistory = askHistory,
         onPin = togglePinChat,
         onClear = { ask = Ask.Clear },
+        onRemoveGuest = if (removable) ({ ask = Ask.RemoveGuest }) else null,
         onUnpair = { ask = Ask.Unpair },
         onSecurityCode = device?.let { { securityCode = true } },
         onGroupInfo = if (inGroup) ({ groupInfo = true }) else null,
@@ -277,7 +284,7 @@ internal fun ChatSheetsState.ChatSheets() {
             onSave = { done(); scope.launch { saveMediaToGallery(context, toaster, toGallery, toDownloads) } },
             fetchable = toFetch.size,
             onFetch = { done(); toFetch.forEach(node.lounge::want); toaster.show(if (toFetch.size == 1) "Downloading" else "Downloading ${toFetch.size.grouped()} files") },
-            canEdit = chosen.size == 1 && chosen[0].let { it.senderId == "self" && !it.text.isNullOrEmpty() && it.attachment == null && !it.deleted } && !unpaired && !relayed && !leftGroup,
+            canEdit = chosen.size == 1 && chosen[0].let { it.senderId == "self" && !it.text.isNullOrEmpty() && it.attachment == null && !it.deleted } && !unpaired && (!relayed || isGuestChat(chatId)) && !leftGroup,
             onEdit = { done(); calm(); replyTo = null; editing = chosen.firstOrNull(); draft = editing?.text.orEmpty() },
             onStopSharing = chosen.singleOrNull()?.takeIf {
                 ownStreams.any { s -> ownShared(s)?.ended == false }
@@ -409,15 +416,25 @@ internal fun ChatSheetsState.ChatSheets() {
         suspend fun fileOf(id: String): Pair<Message, Attach>? =
             storedById[id]?.let { s -> (attachments[s.id]?.takeUnless { it is Attach.Album } ?: attachFor(s))?.let { s to it } }
                 ?: withContext(Dispatchers.IO) { node.store.message(id) }?.let { s -> attachFor(s)?.let { s to it } }
-        // Its songs and recordings, each playing in its tile: those its name says are sound, read as fileOf does.
+        // Its songs and recordings, each playing in its tile: those its name says are sound. Those on the chat's page at
+        // once; the rest read from the store a batch at a time, not one by one, each batch playable as it lands.
         val audioFiles by produceState(emptyMap<String, AlbumAudio>(), a) {
-            value = files.filter { isSoundName(it.name) }.mapNotNull { f ->
-                fileOf(f.id)?.takeIf { (s, _) -> s.attachment?.mimeType?.startsWith("audio/") == true }?.let { (s, x) ->
-                    // Played from here once copied, else from its sender while they share it.
-                    val sound = when (x) { is Attach.Audio -> x.asset; is Attach.File -> x.uri ?: x.stream; else -> null }
-                    f.id to AlbumAudio(s.id, sound, s.attachment?.seconds ?: 0)
-                }
-            }.toMap()
+            fun audioOf(s: Message, x: Attach?): AlbumAudio? = x?.takeIf { s.attachment?.mimeType?.startsWith("audio/") == true }?.let {
+                // Played from here once copied, else from its sender while they share it.
+                val sound = when (it) { is Attach.Audio -> it.asset; is Attach.File -> it.uri ?: it.stream; else -> null }
+                AlbumAudio(s.id, sound, s.attachment?.seconds ?: 0)
+            }
+            val found = HashMap<String, AlbumAudio>()
+            val away = ArrayList<String>()
+            for (f in files) if (isSoundName(f.name)) {
+                val s = storedById[f.id]
+                if (s == null) away += f.id else audioOf(s, attachments[s.id]?.takeUnless { it is Attach.Album } ?: attachFor(s))?.let { found[f.id] = it }
+            }
+            value = HashMap(found)
+            for (part in away.chunked(500)) {
+                withContext(Dispatchers.IO) { node.store.messagesById(part).forEach { s -> audioOf(s, attachFor(s))?.let { found[s.id] = it } } }
+                value = HashMap(found)
+            }
         }
         // Deleted while open: the page closes.
         LaunchedEffect(onPage == null) { if (onPage == null) album = null }
@@ -435,6 +452,8 @@ internal fun ChatSheetsState.ChatSheets() {
                 onFile = { f -> scope.launch { fileOf(f.id)?.let { (s, x) -> openAttachment(s, x) } } },
                 onOpen = { openAlbumItem(items, it) },
                 sharing = ownSharing, onSharing = setSharing, toCome = (a.count - a.tiles.size).coerceAtLeast(0), greyedFiles = greyedFiles,
+                // Someone else's whose sender left or stopped it partway: the rest won't come while that lasts.
+                toComeStill = m != null && m.senderId != "self" && (!senderHere(m.senderId) || a.stoppedStreams > 0),
             ) { album = null }
         }
     }
@@ -540,19 +559,23 @@ internal fun ChatSheetsState.ChatSheets() {
         Ask.Clear -> ChatConfirmSheet(
             "Clear $name?", "All messages so far are removed from this device. ${if (inGroup) "Everyone else in the group" else name} keeps theirs.", "Clear chat",
             onDismiss = { ask = null },
-        ) { node.scope.launch { node.store.clearChat(chatId) } }
+        ) { node.scope.launch { node.store.clearChat(chatId); node.guests.cleared(chatId) } }
+        Ask.RemoveGuest -> ChatConfirmSheet(
+            "Remove $name?", "Their page ends and their saved link stops working. To chat again they scan a new QR code. This chat stays here until you clear it.", "Remove",
+            onDismiss = { ask = null },
+        ) { node.guests.remove(chatId.removePrefix("guest:")) }
         Ask.Unpair -> ChatConfirmSheet(
             "Unpair $name?", "Neither of you can send anything more until you pair again. This chat's history stays on both.", "Unpair",
             onDismiss = { ask = null },
         ) { node.paired.unpair(deviceId) }
         Ask.Remove -> {
-            // Your own, sent within DELETE_FOR_EVERYONE_MS, can also go for everyone; never with a guest (their laptop
-            // doesn't pass deletes on), nor once unpaired, nor in a group you left (it can't be told). The chat with
-            // yourself is on this phone alone: a plain delete.
+            // Your own, sent within DELETE_FOR_EVERYONE_MS, can also go for everyone; never with a laptop's guest (their
+            // laptop doesn't pass deletes on; a guest this phone hosts is told), nor once unpaired, nor in a group you
+            // left (it can't be told). The chat with yourself is on this phone alone: a plain delete.
             val now = System.currentTimeMillis()
             val ids = folded.expand(target)
             val chosen = stored.filter { it.id in ids }
-            val forEveryone = !mine && !relayed && !unpaired && !leftGroup && chosen.isNotEmpty() &&
+            val forEveryone = !mine && (!relayed || isGuestChat(chatId)) && !unpaired && !leftGroup && chosen.isNotEmpty() &&
                 chosen.all { it.senderId == "self" && !it.deleted && now - it.createdAt <= DELETE_FOR_EVERYONE_MS }
             val close = { ask = null; done() }
             Sheet(

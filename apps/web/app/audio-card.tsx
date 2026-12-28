@@ -69,6 +69,7 @@ export function AudioCard({
   id,
   name,
   src,
+  seconds,
   size,
   own,
   from,
@@ -79,6 +80,8 @@ export function AudioCard({
   id: string;
   name: string;
   src: string;
+  /** Its length from the message, when known. */
+  seconds?: number;
   size: number;
   own: boolean;
   /** Who sent it and when, for the top of the full-screen player. */
@@ -88,7 +91,7 @@ export function AudioCard({
   allow: () => boolean;
   onError: () => void;
 }) {
-  const player = useAudio({ id, src, size, onError });
+  const player = useAudio({ id, src, seconds, onError });
   const { row, playing, time, duration, progress, bars, speed } = player;
   const [full, setFull] = useState(false);
   // Yours: the bubble's ink, its mark in the bubble's colour; theirs: the accent, its mark white.
@@ -140,8 +143,8 @@ export function AudioCard({
 }
 
 /** An audio file opened from an album's grid: straight to its full-screen player. */
-export function AudioPage({ id, name, src, size, from, when, onClose, onError }: { id: string; name: string; src: string; size: number; from: string; when: string; onClose: () => void; onError: () => void }) {
-  const player = useAudio({ id, src, size, onError });
+export function AudioPage({ id, name, src, seconds, size, from, when, onClose, onError }: { id: string; name: string; src: string; seconds?: number; size: number; from: string; when: string; onClose: () => void; onError: () => void }) {
+  const player = useAudio({ id, src, seconds, onError });
   return <AudioScreen name={name} size={size} from={from} when={when} player={player} onClose={onClose} />;
 }
 
@@ -325,15 +328,17 @@ function Aura({ top, bottom, playing }: { top: string; bottom: string; playing: 
  * shows a wave swaying in place of its type; the strip above the filter has its controls. Anywhere else opens it full
  * screen. Its player is made only once it's played: an album of thousands doesn't load thousands.
  */
-export function AlbumAudioTile({ id, name, src, size, current, onOpen }: { id: string; name: string; src: string; size: number; current: boolean; onOpen?: () => void }) {
+export function AlbumAudioTile({ id, name, src, seconds, size, current, onOpen, stopped }: { id: string; name: string; src: string; seconds?: number; size: number; current: boolean; onOpen?: () => void; stopped?: boolean }) {
   const [armed, setArmed] = useState(false);
   const [failed, setFailed] = useState(false);
-  if (armed && !failed) return <PlayingAudioTile id={id} name={name} src={src} size={size} current={current} onOpen={onOpen} onError={() => setFailed(true)} />;
+  // Stopped by its sender: nothing of it plays or opens, as on the phones.
+  if (stopped) return <AudioTileFace name={name} />;
+  if (armed && !failed) return <PlayingAudioTile id={id} name={name} src={src} seconds={seconds} size={size} current={current} onOpen={onOpen} onError={() => setFailed(true)} />;
   return <AudioTileFace name={name} onOpen={onOpen} onPlay={failed ? undefined : () => setArmed(true)} />;
 }
 
-function PlayingAudioTile({ id, name, src, size, current, onOpen, onError }: { id: string; name: string; src: string; size: number; current: boolean; onOpen?: () => void; onError: () => void }) {
-  const player = useAudio({ id, src, size, onError });
+function PlayingAudioTile({ id, name, src, seconds, size, current, onOpen, onError }: { id: string; name: string; src: string; seconds?: number; size: number; current: boolean; onOpen?: () => void; onError: () => void }) {
+  const player = useAudio({ id, src, seconds, onError });
   // Pressed play to get here: it starts at once.
   const started = useRef(false);
   useEffect(() => {
@@ -375,7 +380,7 @@ function AudioTileFace({
       title={name}
       // The one playing on its cover's colours, as the strip above the filter.
       style={{ background: bars ? `linear-gradient(90deg, ${art(name)[0]}, ${art(name)[1]})` : `color-mix(in srgb, ${colour} 16%, transparent)` }}
-      className="relative flex size-full cursor-pointer items-center justify-center transition-[background] duration-300"
+      className={`relative flex size-full items-center justify-center transition-[background] duration-300 ${onOpen ? "cursor-pointer" : ""}`}
     >
       <span className="flex size-14 items-center justify-center text-[13px] font-bold text-white sq-16" style={{ background: bars ? "rgb(255 255 255 / 0.18)" : colour }}>
         {bars ? <Wave bars={bars} count={5} progress={1} playing={playing} on="#fff" off="#fff" className="audio-tile-in h-[26px] w-8" /> : ext}

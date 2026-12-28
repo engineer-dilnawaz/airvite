@@ -70,12 +70,15 @@ describe("fresh start for AirVite", () => {
     for (const table of NETWORK_CONTENT) expect(chats[table], table).toBe(0);
     for (const [table, n] of Object.entries(chats)) if (!NETWORK_CONTENT.includes(table)) expect(n, table).toBe(chatsBefore[table]);
     expect(chats.devices).toBeGreaterThan(0);
+    // Search's index of the messages' words goes with them, made again empty when the history is next opened.
+    expect(chats.messages_fts).toBeUndefined();
 
     // Paired chats' history goes; the pairings themselves (identity, paired keys, peers) and settings stay.
     const contacts = counts(join(dir, "contacts.db"));
     for (const table of CONTACT_CONTENT) expect(contacts[table], table).toBe(0);
     for (const [table, n] of Object.entries(contacts)) if (!CONTACT_CONTENT.includes(table)) expect(n, table).toBe(contactsBefore[table]);
     for (const kept of ["identity", "paired", "settings", "peers", "routes"]) expect(contacts[kept], kept).toBeGreaterThan(0);
+    expect(contacts.messages_fts).toBeUndefined();
 
     expect(existsSync(join(network, "files"))).toBe(false);
     expect(existsSync(join(network, "clips"))).toBe(false);

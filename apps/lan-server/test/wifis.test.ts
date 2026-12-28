@@ -42,6 +42,7 @@ describe("other Wi-Fis' Lounge", () => {
       readNetwork: async () => network,
       readWifiName: async () => (network === office ? "Office Wi-Fi" : "Home"),
       isHost: () => fromHost,
+      oldGuests: true,
       discovery: fakeDiscovery(fakeDiscovery.bus()),
     });
   });

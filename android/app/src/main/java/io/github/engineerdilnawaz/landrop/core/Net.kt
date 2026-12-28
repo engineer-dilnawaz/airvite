@@ -42,11 +42,18 @@ object Net {
                 // OkHttp holds back a sixth request to one device until another ends; a Lounge follow and a few files
                 // from the same laptop can run longer than that, so the limits are CIO's, which this client used before.
                 .dispatcher(okhttp3.Dispatcher().apply { maxRequests = 1000; maxRequestsPerHost = 100 })
+                // Another device's redirect is never followed: a hostile one could point this phone at its own
+                // localhost or the rest of the Wi-Fi. A 3xx comes back as a refusal.
+                .followRedirects(false).followSslRedirects(false)
                 .build()
         }
+        followRedirects = false
         install(HttpTimeout)
         expectSuccess = false
     }
+
+    /** For our own website and GitHub only, which may redirect (release files do): never for another device. */
+    val web = client.config { followRedirects = true }
 
     /** Sent as bytes so the content type goes exactly as given: a signature covers the body as it is. */
     fun body(text: String, type: String = "application/json") = ByteArrayContent(text.encodeToByteArray(), ContentType.parse(type))

@@ -232,8 +232,12 @@ export function ChatSheet({
   onClose,
 }: {
   title: string;
-  /** "clear" the LANDrop group or a group, "delete" a private chat, "leave" a group. */
-  action: "clear" | "delete" | "leave";
+  /**
+   * "clear" the LANDrop group or a group, "delete" a private chat, "leave" a group; a browser guest's chat is cleared
+   * ("clearGuest"), and the guest removed ("removeGuest"); a group's creator removes a member ("removeMember"), as the
+   * Android app words them.
+   */
+  action: "clear" | "delete" | "leave" | "clearGuest" | "removeGuest" | "removeMember";
   onConfirm: () => void;
   onClose: () => void;
 }) {
@@ -241,6 +245,9 @@ export function ChatSheet({
     clear: [`Clear ${title}?`, "All messages so far are removed from this device. Everyone else keeps theirs.", "Clear chat"],
     delete: [`Delete chat with ${title}?`, `All messages are removed from this device. ${title} keeps their copy.`, "Delete chat"],
     leave: [`Leave ${title}?`, "You'll stop getting its messages and files. The others can add you back.", "Leave group"],
+    clearGuest: [`Clear ${title}?`, `All messages so far are removed from this device. ${title} keeps theirs.`, "Clear chat"],
+    removeMember: [`Remove ${title}?`, "They stop getting this group's messages and files. What was said stays on their device until they delete it.", "Remove"],
+    removeGuest: [`Remove ${title}?`, "Their page ends and their saved link stops working. To chat again they scan a new QR code. This chat stays here until you clear it.", "Remove"],
   }[action];
   return (
     <Sheet labelledBy="chat-sheet-title" onClose={onClose}>

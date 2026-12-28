@@ -87,7 +87,7 @@ async function describe(
 export async function probeLanDrop(address: string, port: number, timeoutMs = 1000, test = false): Promise<{ name: string; url: string; id?: string; phone?: true } | undefined> {
   const url = `http://${address}:${port}`;
   try {
-    const res = await fetch(url + routes.health, { signal: AbortSignal.timeout(timeoutMs) });
+    const res = await fetch(url + routes.health, { redirect: "error", signal: AbortSignal.timeout(timeoutMs) });
     const body = (await res.json()) as { ok?: unknown; host?: unknown; id?: unknown; kind?: unknown; test?: unknown };
     if (body.ok !== true || typeof body.host !== "string") return undefined;
     // A test build (AirVite Test, the dev app) and a real one aren't AirVites to each other.

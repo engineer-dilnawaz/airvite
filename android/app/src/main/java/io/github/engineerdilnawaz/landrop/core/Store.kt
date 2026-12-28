@@ -866,6 +866,10 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 24
     fun messages(chatId: String): List<Message> =
         rows("SELECT $messageColumns FROM messages WHERE chat_id = ? ORDER BY created_at, rowid", arrayOf(chatId)) { message() }
 
+    /** A chat's newest `limit` messages, oldest first: a guest's history as they join. */
+    fun recent(chatId: String, limit: Int): List<Message> =
+        rows("SELECT $messageColumns FROM messages WHERE chat_id = ? ORDER BY created_at DESC, rowid DESC LIMIT $limit", arrayOf(chatId)) { message() }.asReversed()
+
     /** Only a chat's messages that match `where` (SQL on the messages table, with `args`), oldest first: never the whole chat to sift. */
     fun messagesWhere(chatId: String, where: String, vararg args: String): List<Message> =
         rows("SELECT $messageColumns FROM messages WHERE chat_id = ? AND ($where) ORDER BY created_at, rowid", arrayOf(chatId, *args)) { message() }
@@ -1031,6 +1035,10 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 24
     /** Every message of an album, oldest first: a big one's whole, read when it's opened. */
     fun albumMessages(albumId: String, from: Int = 0, limit: Int = -1): List<Message> =
         rows("SELECT $pageColumns FROM messages WHERE album_id = ? ORDER BY created_at, rowid LIMIT $limit OFFSET $from", arrayOf(albumId)) { message() }
+
+    /** An album's message ids alone, in the order it's kept: each one's place in it. */
+    fun albumIds(albumId: String): List<String> =
+        rows("SELECT id FROM messages WHERE album_id = ? ORDER BY created_at, rowid", arrayOf(albumId)) { getString(0) }
 
     /**
      * The Wi-Fis the Lounge has messages from, most recently used first: one filter chip each. Found by stepping from one

@@ -80,6 +80,7 @@ fun openFile(context: Context, uri: String): InputStream? =
     // A file streamed to this phone is read from its sender, through this phone's own stream proxy: given up on if it
     // stalls longer than the proxy waits on the sender, rather than waited on for ever.
     if (uri.startsWith("http")) (java.net.URL(uri).openConnection() as java.net.HttpURLConnection).run {
+        instanceFollowRedirects = false
         connectTimeout = 8_000
         readTimeout = 45_000
         inputStream
@@ -243,7 +244,7 @@ fun FilePreview(name: String, uri: String, kind: Preview, onSave: (() -> Unit)?,
             runCatching {
                 when (kind) {
                     Preview.Text -> textSnippet(name, readText(openFile(context, uri)!!))
-                    Preview.Table -> parseTable(readText(openFile(context, uri)!!), if (name.endsWith(".tsv", true)) '\t' else ',')
+                    Preview.Table -> readTable(openFile(context, uri)!!, if (name.endsWith(".tsv", true)) '\t' else ',')
                     Preview.Zip -> ZipFile(cacheCopy(context, uri, name)).use { zip -> zip.entries().toList().map { ZipItem(it.name.trimEnd('/'), it.isDirectory, it.size, it.compressedSize) } }
                     Preview.Pdf -> Unit
                 }
@@ -355,18 +356,31 @@ private fun jsonSnippet(name: String, text: String): Snippet? {
 
 // ---------- Tables (CSV, TSV) ----------
 
-private class Table(val head: List<String>, val rows: List<List<String>>, val more: Boolean)
+/** [more]: more rows than are shown; [cut]: only the file's first megabyte was read, the rest is in the file. */
+internal data class Table(val head: List<String>, val rows: List<List<String>>, val more: Boolean, val cut: Boolean = false)
 
-private const val MAX_ROWS = 5_000
+internal const val MAX_ROWS = 5_000
+private const val TABLE_REST = "… the rest is in the file; save it to see all of it"
 
-/** CSV as spreadsheets write it: quoted cells may hold the separator, quotes ("") and line breaks. */
-private fun parseTable(text: String, sep: Char): Table {
+/** The start of a table file, as the laptop reads it (table.ts readTable): a file cut short loses its last, partial line. */
+internal fun readTable(input: InputStream, sep: Char): Table = input.use {
+    val bytes = it.readNBytes(MAX_TEXT + 1)
+    val cut = bytes.size > MAX_TEXT
+    val text = String(bytes, 0, minOf(bytes.size, MAX_TEXT), Charsets.UTF_8)
+    parseTable(if (cut) text.substringBeforeLast('\n') else text, sep).copy(cut = cut)
+}
+
+/** CSV as spreadsheets write it: quoted cells may hold the separator, quotes ("") and line breaks. Rows with nothing in them are left out. */
+internal fun parseTable(source: String, sep: Char): Table {
+    // A byte-order mark isn't part of the first heading (the laptop's TextDecoder drops it too).
+    val text = source.removePrefix("\uFEFF")
     val rows = mutableListOf<List<String>>()
     var row = mutableListOf<String>()
     val cell = StringBuilder()
     var quoted = false
     var i = 0
-    while (i < text.length && rows.size <= MAX_ROWS) {
+    // The heading, the rows shown and one more, to know there are more.
+    while (i < text.length && rows.size <= MAX_ROWS + 1) {
         val c = text[i]
         when {
             quoted && c == '"' && text.getOrNull(i + 1) == '"' -> { cell.append('"'); i++ }
@@ -415,7 +429,7 @@ private fun TableView(name: String, t: Table, onSave: (() -> Unit)?, onDismiss: 
     Column(Modifier.fillMaxSize().background(colors.panel).clickable(enabled = false) {}) {
         Header(
             name,
-            subtitle = "%,d rows · %d columns".format(t.rows.size, columns) + if (t.more) " · first %,d".format(MAX_ROWS) else "",
+            subtitle = "%,d %s · %d %s".format(t.rows.size, if (t.rows.size == 1) "row" else "rows", columns, if (columns == 1) "column" else "columns") + if (t.more) " · first %,d".format(MAX_ROWS) else "",
             back = onDismiss,
         ) { SaveButton(onSave) }
         LazyColumn(Modifier.fillMaxSize().horizontalScroll(across), contentPadding = PaddingValues(bottom = 24.dp)) {
@@ -426,6 +440,7 @@ private fun TableView(name: String, t: Table, onSave: (() -> Unit)?, onDismiss: 
             itemsIndexed(t.rows) { i, r ->
                 TableRow(r, widths, numeric, numberWidth, i + 1, if (i % 2 == 1) Modifier.background(colors.field.copy(alpha = 0.45f)) else Modifier)
             }
+            if (t.cut) item { Text(TABLE_REST, Modifier.padding(horizontal = 12.dp, vertical = 12.dp), fontSize = 13.5.sp, color = colors.muted) }
             item { Spacer(Modifier.navigationBarsPadding()) }
         }
     }
@@ -561,7 +576,7 @@ private fun ZipView(name: String, uri: String, items: List<ZipItem>, onSave: (()
                     }
                     previewOf(short) == Preview.Pdf -> pdf = short to unpack(e)
                     previewOf(short) == Preview.Table -> table = short to withContext(Dispatchers.IO) {
-                        parseTable(readText(unpack(e).inputStream()), if (short.endsWith(".tsv", true)) '\t' else ',')
+                        readTable(unpack(e).inputStream(), if (short.endsWith(".tsv", true)) '\t' else ',')
                     }
                     else -> open = withContext(Dispatchers.IO) { textSnippet(short, readText(unpack(e).inputStream())) }
                 }

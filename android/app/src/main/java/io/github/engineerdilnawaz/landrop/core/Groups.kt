@@ -91,6 +91,14 @@ object Groups {
         if (!group.has(who)) null else group.copy(members = group.members - who, left = group.left + (who to at))
 
     /**
+     * Its creator (`by`) removed `member` at `at`: taken as that member leaving, so news from members who hadn't heard
+     * yet can't bring them back. Null unless `by` is the creator and still in it, and `member` is someone else in it:
+     * only the creator removes anyone, and never themselves. The laptops' removeMember (phone-groups.ts).
+     */
+    fun remove(group: Group, by: String, member: String, at: Long): Group? =
+        if (by != group.createdBy || member == by || !group.has(by)) null else leave(group, member, at)
+
+    /**
      * Who hears what this phone says in a group: every other member it's paired with and still paired to. Members it
      * isn't paired with can't be reached from here at all.
      */

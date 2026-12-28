@@ -167,7 +167,7 @@ describe("talking to a paired laptop", () => {
     const john = await laptop(bus, "John's MacBook");
     open.push(me, john);
     pairDirectly(me, john);
-    const other = await buildApp({
+    const other = await buildApp({ oldGuests: true,
       dataDir: join(me.dataDir, "networks", "work"),
       networkId: "work",
       isHost: () => true,
@@ -357,7 +357,7 @@ describe("talking to a paired laptop", () => {
     // Long enough for this laptop to give John up as away, so only a quiet retry, many seconds off, is planned.
     await new Promise((r) => setTimeout(r, 800));
     const contacts = await ContactsStore.open(john.dataDir);
-    const back = await buildApp({
+    const back = await buildApp({ oldGuests: true,
       dataDir: join(john.dataDir, "networks", "home"),
       networkId: "home",
       isHost: () => true,

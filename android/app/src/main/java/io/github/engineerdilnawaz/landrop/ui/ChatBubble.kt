@@ -568,7 +568,13 @@ private fun saveLabel(a: Attach, mine: Boolean): String? = when (a) {
     is Attach.Audio -> "Save audio"
     is Attach.Folder -> "Save folder"
     // One streamed or still on its sender has Save on its card: no second one beside it.
-    is Attach.File -> if (a.state == FileState.Ready && !a.streamed && !a.held) "Save file" else null
+    // A streamed photo or video drawn as its picture has no card, so its Save goes beside it.
+    is Attach.File -> when {
+        a.state == FileState.Ready && !a.streamed && !a.held -> "Save file"
+        a.streamed && !a.unshared && a.download && (a.video || isPhotoName(a.name)) && (a.thumb != null || a.preview != null || (!a.video && a.stream != null)) ->
+            if (a.video) "Save video" else "Save photo"
+        else -> null
+    }
     // What its sender stopped sharing isn't yours to keep: only the rest are saved, and nothing to save, no button.
     is Attach.Album -> (if (mine) a.count else a.count - a.stoppedStreams).let { n -> if (a.sending != null || n == 0) null else "Save all ${n.grouped()}" }
     else -> null
@@ -773,6 +779,26 @@ fun GroupScopeCard(cantJoin: List<String> = emptyList(), onInfo: () -> Unit) {
             if (cantJoin.isNotEmpty()) Text(
                 "${cantJoin.joinToString(", ")} can't join groups yet, so ${if (cantJoin.size == 1) "it doesn't" else "they don't"} get these messages.",
                 Modifier.padding(top = 4.dp), fontSize = 13.sp, lineHeight = 18.sp, fontWeight = FontWeight.Medium, color = colors.danger,
+            )
+        }
+    }
+}
+
+/** The top of a hosted guest's chat: what it is, and that it isn't encrypted. */
+@Composable
+fun GuestScopeCard(name: String) {
+    Row(
+        Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 12.dp)
+            .clip(Squircle(22.dp)).background(colors.panel.copy(alpha = 0.94f)).padding(14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        IconTile(Ico.User, background = colors.chipOn, tint = colors.chipOnInk, size = 40)
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text("Guest in a browser", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = colors.foreground)
+            Text(
+                "$name uses AirVite in a browser on this Wi-Fi. Messages and files are sealed end to end, so only that browser and this phone can read them. Files stay with whoever sent them until they're downloaded. Nothing goes to the internet.",
+                fontSize = 13.sp, lineHeight = 18.sp, color = colors.muted,
             )
         }
     }

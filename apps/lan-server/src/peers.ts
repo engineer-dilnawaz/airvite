@@ -128,7 +128,7 @@ export const OTHER_BUILD = "a test build and a real one don't connect";
 export async function probeHealth(url: string, id: string, contacts?: ContactsStore, test = false): Promise<true | string> {
   try {
     const challenge = randomBytes(16).toString("base64url");
-    const res = await fetch(`${url}${api.health}?challenge=${challenge}`, { signal: AbortSignal.timeout(PROBE_TIMEOUT_MS) });
+    const res = await fetch(`${url}${api.health}?challenge=${challenge}`, { redirect: "error", signal: AbortSignal.timeout(PROBE_TIMEOUT_MS) });
     if (!res.ok) return `answered ${res.status}`;
     const health = (await res.json()) as { id?: string; proof?: string; streams?: boolean; groups?: boolean; test?: boolean };
     // Someone else at its old address (a phone running both AirVite and AirVite Test, say): only a wrong address, not

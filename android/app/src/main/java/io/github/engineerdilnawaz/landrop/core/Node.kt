@@ -47,8 +47,12 @@ class Node(private val context: Context, private val notify: Notifier, val store
         if (net.state.value != NetWatch.Net.Local) return
         discovery.rescan()
         kotlinx.coroutines.withContext(Dispatchers.IO) { askWhoIsHere() }
-        peers.reconnect()
-        for (id in store.withNews()) paired.reachable(id)
+        // On the loop, as everything else that changes the directory: from the screen's thread it could change it
+        // while the loop was mid-way through it.
+        withContext(loop) {
+            peers.reconnect()
+            for (id in store.withNews()) paired.reachable(id)
+        }
     }
 
     private fun askWhoIsHere() {
@@ -221,6 +225,8 @@ class Node(private val context: Context, private val notify: Notifier, val store
     )
     /** Files moving because of a tap, in a notification with a progress bar (Android's transfer jobs from 14). */
     val transfers = Transfers(context, scope, paired.progress)
+    /** Browsers on this Wi-Fi this phone hosts as guests, from Devices → Invite a guest. */
+    val guests = Guests(context, store, scope, loop, ::selfName, ::address, onMessage = notify::relayMessage, onAsking = notify::guestJoining)
 
     /** Clears this phone's copy of the Wi-Fi Lounge, on every Wi-Fi, with what was streamed or previewed of its files. */
     suspend fun clearLounge() {
@@ -256,6 +262,9 @@ class Node(private val context: Context, private val notify: Notifier, val store
         // This phone's own Lounge files are offered once they're copied in.
         paired.onLoungeFile = { lounge.offer(it) }
         paired.onTransfer = transfers::follow
+        // A guest's chat goes over their socket, and their files are pulled through it.
+        paired.toGuest = { m, album -> guests.sent(m, album) }
+        paired.guestPieces = guests::pieces
         // Auto-clean: the Lounge keeps only as many days as it's set to, and chats' files too, checked now and every hour.
         scope.launch {
             while (true) {
@@ -277,6 +286,7 @@ class Node(private val context: Context, private val notify: Notifier, val store
             )
         },
         photo = { avatars.served(store.setting("avatar")) },
+        guests = guests,
     )
 
     private var started = false
@@ -327,19 +337,22 @@ class Node(private val context: Context, private val notify: Notifier, val store
                 // Off the local network, or onto another: who was here was heard on the last one.
                 val network = network()
                 val moved = network != on
-                if (moved || (before == NetWatch.Net.Local && now != NetWatch.Net.Local)) peers.networkChanged()
-                // Onto a network, or another: whoever's found there in the next few seconds was already there, not joining.
-                if (moved || now != before) lounge.networkChanged()
+                // One change that fails is written down; the next is still followed.
+                keepGoing {
+                    if (moved || (before == NetWatch.Net.Local && now != NetWatch.Net.Local)) peers.networkChanged()
+                    // Onto a network, or another: whoever's found there in the next few seconds was already there, not joining.
+                    if (moved || now != before) lounge.networkChanged()
+                    if (now == NetWatch.Net.Local && (before != NetWatch.Net.Local || moved)) {
+                        // Asked who's here afresh: a device the router gave a new address is found without waiting.
+                        discovery.rescan()
+                        launch(Dispatchers.IO) { askWhoIsHere() }
+                    }
+                    if (now == NetWatch.Net.Local && before != NetWatch.Net.Local) {
+                        peers.reconnect()
+                        for (id in store.withNews()) paired.reachable(id)
+                    }
+                }
                 on = network
-                if (now == NetWatch.Net.Local && (before != NetWatch.Net.Local || moved)) {
-                    // Asked who's here afresh: a device the router gave a new address is found without waiting.
-                    discovery.rescan()
-                    launch(Dispatchers.IO) { askWhoIsHere() }
-                }
-                if (now == NetWatch.Net.Local && before != NetWatch.Net.Local) {
-                    peers.reconnect()
-                    for (id in store.withNews()) paired.reachable(id)
-                }
                 before = now
             }
         }
@@ -357,8 +370,10 @@ class Node(private val context: Context, private val notify: Notifier, val store
         scope.launch {
             var before = emptyMap<String, Seen>()
             discovery.heard.collect { now ->
-                for ((id, seen) in now) if (before[id] != seen) peers.sighted(seen)
-                for (id in before.keys - now.keys) peers.quiet(id)
+                keepGoing {
+                    for ((id, seen) in now) if (before[id] != seen) peers.sighted(seen)
+                    for (id in before.keys - now.keys) peers.quiet(id)
+                }
                 before = now
             }
         }
@@ -366,27 +381,29 @@ class Node(private val context: Context, private val notify: Notifier, val store
         scope.launch {
             var before = emptyMap<String, Seen>()
             peers.here.collect { now ->
-                // Every LANDrop here is followed, so its Lounge reaches this phone even when it can't reach back.
-                lounge.follow(now)
-                // Bluetooth looks while a paired device is away.
-                bluetooth.update()
-                for ((id, seen) in now) {
-                    if (before[id] == seen) continue
-                    // A LANDrop just found, or found somewhere new: catch up on what the Lounge said while it wasn't heard.
-                    if (before[id]?.url != seen.url) lounge.catchUp(seen.url)
-                    // Its photo, fetched once per version it announces. Heard over Bonjour (whose TXT always
-                    // carries a face seed) without one: it went back to its default face.
-                    if (seen.photo != null) scope.launch { avatars.fetch(id, seen.url, seen.photo) }
-                    else if (seen.face != null) avatars.forget(id)
-                    val device = store.byId(id) ?: continue
-                    store.seen(id, seen.url, seen.face)
-                    store.rename(id, seen.name)
-                    paired.reachable(device.id)
+                keepGoing {
+                    // Every LANDrop here is followed, so its Lounge reaches this phone even when it can't reach back.
+                    lounge.follow(now)
+                    // Bluetooth looks while a paired device is away.
+                    bluetooth.update()
+                    for ((id, seen) in now) {
+                        if (before[id] == seen) continue
+                        // A LANDrop just found, or found somewhere new: catch up on what the Lounge said while it wasn't heard.
+                        if (before[id]?.url != seen.url) lounge.catchUp(seen.url)
+                        // Its photo, fetched once per version it announces. Heard over Bonjour (whose TXT always
+                        // carries a face seed) without one: it went back to its default face.
+                        if (seen.photo != null) scope.launch { avatars.fetch(id, seen.url, seen.photo) }
+                        else if (seen.face != null) avatars.forget(id)
+                        val device = store.byId(id) ?: continue
+                        store.seen(id, seen.url, seen.face)
+                        store.rename(id, seen.name)
+                        paired.reachable(device.id)
+                    }
+                    // Gossip: one arrived or went, and the paired devices here are asked where the others are.
+                    if (now.keys != before.keys) for (id in now.keys) if (store.byId(id)?.unpaired == false) paired.askWhere(id)
+                    // One went: the Wi-Fi is asked who's on it.
+                    if (!now.keys.containsAll(before.keys)) askWhoIsHere()
                 }
-                // Gossip: one arrived or went, and the paired devices here are asked where the others are.
-                if (now.keys != before.keys) for (id in now.keys) if (store.byId(id)?.unpaired == false) paired.askWhere(id)
-                // One went: the Wi-Fi is asked who's on it.
-                if (!now.keys.containsAll(before.keys)) askWhoIsHere()
                 before = now
             }
         }
@@ -498,13 +515,24 @@ class Node(private val context: Context, private val notify: Notifier, val store
      * Which Wi-Fi this is, to rank each device's addresses by where they were found: its router's address and the
      * network's size. Naming it (the Wi-Fi's name) would take the location permission, which this doesn't need.
      */
-    private fun network(): String {
-        val cm = context.getSystemService(android.net.ConnectivityManager::class.java) ?: return "unknown"
-        val link = cm.getLinkProperties(cm.activeNetwork) ?: return "unknown"
-        val router = link.routes.firstOrNull { it.isDefaultRoute && it.gateway is java.net.Inet4Address }?.gateway?.hostAddress ?: return "unknown"
-        val prefix = link.linkAddresses.firstOrNull { it.address is java.net.Inet4Address }?.prefixLength
-        return "$router/$prefix"
-    }
+    private fun network(): String = runCatching {
+        val cm = context.getSystemService(android.net.ConnectivityManager::class.java) ?: return@runCatching "unknown"
+        val active = cm.activeNetwork
+        // Every network, not only the way out: a Wi-Fi without internet (a phone's hotspot with no data) leaves mobile
+        // data as the way out, and a VPN takes its place, yet the devices are on that Wi-Fi.
+        @Suppress("DEPRECATION")
+        val links = cm.allNetworks.mapNotNull { n ->
+            val caps = cm.getNetworkCapabilities(n) ?: return@mapNotNull null
+            val link = cm.getLinkProperties(n) ?: return@mapNotNull null
+            NetWatch.Link(
+                active = n == active,
+                local = NetWatch.isLocal(caps),
+                router = link.routes.firstOrNull { it.isDefaultRoute && it.gateway is java.net.Inet4Address }?.gateway?.hostAddress,
+                prefix = link.linkAddresses.firstOrNull { it.address is java.net.Inet4Address }?.prefixLength,
+            )
+        }
+        NetWatch.networkId(links, NetWatch.hotspotAddress())
+    }.getOrDefault("unknown")
 
     /** Everything the Devices screen lists: LANDrops here now, and paired ones here or away. */
     val devices = combine(peers.here, store.changes) { heard, _ -> heard to store.paired() }
@@ -546,6 +574,8 @@ interface Notifier {
     fun groupAdded(group: Group, by: PairedDevice)
     /** Streams in a chat stopped or shared again by their sender, `title` who: one notice for those not looked at yet. */
     fun streamNews(chatId: String, title: String)
+    /** A browser guest is waiting to be let in (Guests.asks), or no one is any more. */
+    fun guestJoining(waiting: Boolean)
 }
 
 /** A grid tile's picture from its sender's computer, on its longer side: sharp at a third of a phone's width. */

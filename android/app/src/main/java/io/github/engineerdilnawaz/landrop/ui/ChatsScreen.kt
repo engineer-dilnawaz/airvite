@@ -67,6 +67,8 @@ private data class ChatRow(
     /** A chat with a paired laptop's guest, which that laptop passes on: the guest, while the laptop still names them. */
     val guest: io.github.engineerdilnawaz.landrop.core.Paired.RelayGuest? = null,
     val relayed: Boolean = false,
+    /** A guest this phone hosts in a browser on its Wi-Fi (see core/Guests.kt): `seed` is their id. */
+    val hosted: Boolean = false,
     /** A group of paired devices this phone is in. */
     val group: io.github.engineerdilnawaz.landrop.core.Group? = null,
 ) {
@@ -114,14 +116,21 @@ fun ChatsScreen(node: Node, incoming: List<PairView>, go: Go, modifier: Modifier
         val groups = node.store.groups().filter { it.has(selfId) || (selfId in it.left && it.id !in deleted) }.map { g ->
             ChatRow(g.id, g.name, g.id, null, last[g.id], node.store.unread(g.id), node.paired.groupReadUpTo(g.id), g.createdAt, group = g)
         }
+        // Guests this phone hosts, from when they join; a removed one's chat stays until it's cleared.
+        val hosted = node.guests.all().mapNotNull { g ->
+            val chatId = io.github.engineerdilnawaz.landrop.core.guestChatId(g.id)
+            if (g.removed && last[chatId] == null) return@mapNotNull null
+            ChatRow(chatId, g.name, g.id, null, last[chatId], node.store.unread(chatId), node.store.readUpTo(chatId, g.id), g.lastSeen, relayed = true, hosted = true)
+        }
         listOf(lounge, mine) + node.store.paired().map { d ->
             val chatId = pairChatId(d.id)
             ChatRow(chatId, d.name, d.face ?: d.id, d, last[chatId], node.store.unread(chatId), node.store.readUpTo(chatId, d.id), d.pairedAt)
-        } + relayed + groups
+        } + relayed + hosted + groups
     }
     val pins = query(node, emptyList()) { node.store.list("pinned_chats") }
     val heard by node.peers.here.collectAsStateWithLifecycle()
     val typing by node.paired.typing.collectAsStateWithLifecycle()
+    val liveGuests by node.guests.live.collectAsStateWithLifecycle()
     val drafts = query(node, emptyMap()) { node.store.drafts() }
     // A chat's draft as its row says it: a voice note or files kept there first, then the words.
     fun draftOf(chatId: String) = listOfNotNull(Drafts.said(chatId), drafts[chatId]?.replace('\n', ' ')).joinToString(" · ").ifEmpty { null }
@@ -187,11 +196,11 @@ fun ChatsScreen(node: Node, incoming: List<PairView>, go: Go, modifier: Modifier
                 items(incoming, key = { it.requestId }) { IncomingCard(node, it) }
                 if (pinned.isNotEmpty()) item { Section("Pinned", top = 0.dp) }
                 itemsIndexed(pinned, key = { _, it -> "p" + it.chatId }) { i, row ->
-                    ChatListRow(node, row, (row.device != null && heard.containsKey(row.device.id)) || row.guest?.online == true, typing[row.chatId], draftOf(row.chatId), pinned = true, i < pinned.lastIndex, { go.chat(row.chatId) }) { actionsFor = row }
+                    ChatListRow(node, row, (row.device != null && heard.containsKey(row.device.id)) || row.guest?.online == true || (row.hosted && row.seed in liveGuests), typing[row.chatId], draftOf(row.chatId), pinned = true, i < pinned.lastIndex, { go.chat(row.chatId) }) { actionsFor = row }
                 }
                 if (pinned.isNotEmpty() && rest.isNotEmpty()) item { Section("All chats", top = 12.dp) }
                 itemsIndexed(rest, key = { _, it -> it.chatId }) { i, row ->
-                    ChatListRow(node, row, (row.device != null && heard.containsKey(row.device.id)) || row.guest?.online == true, typing[row.chatId], draftOf(row.chatId), pinned = false, i < rest.lastIndex, { go.chat(row.chatId) }) { actionsFor = row }
+                    ChatListRow(node, row, (row.device != null && heard.containsKey(row.device.id)) || row.guest?.online == true || (row.hosted && row.seed in liveGuests), typing[row.chatId], draftOf(row.chatId), pinned = false, i < rest.lastIndex, { go.chat(row.chatId) }) { actionsFor = row }
                 }
                 // Nothing stands in for an empty list: the Lounge is always there, and Devices is a tap away.
                 if (rows != null && shown.isEmpty()) {
@@ -230,7 +239,7 @@ fun ChatsScreen(node: Node, incoming: List<PairView>, go: Go, modifier: Modifier
         Sheet(onDismiss = { deleting = null }, title = title, subtitle = subtitle) {
             SheetButtons(if (row.many) "Clear chat" else "Delete chat", danger = true, onCancel = { deleting = null }) {
                 deleting = null
-                node.scope.launch { node.store.clearChat(row.chatId) }
+                node.scope.launch { node.store.clearChat(row.chatId); node.guests.cleared(row.chatId) }
             }
         }
     }
@@ -260,6 +269,11 @@ private fun ChatListRow(node: Node, row: ChatRow, here: Boolean, typist: io.gith
             Row(verticalAlignment = Alignment.CenterVertically) {
                 // The name takes all the room the time leaves; it's cut only when it doesn't fit.
                 Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+                    // A guest in a browser: marked, so they're not taken for a paired device.
+                    if (row.hosted) {
+                        Icon(Ico.User, "Guest", Modifier.size(15.dp), tint = colors.muted)
+                        Spacer(Modifier.width(4.dp))
+                    }
                     Text(row.name, fontSize = 15.5.sp, fontWeight = FontWeight.Medium, color = colors.foreground, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
                 }
                 row.last?.let {

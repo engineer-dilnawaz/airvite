@@ -6,6 +6,8 @@ import { DocPage } from "./bubble";
 import { CantShowSheet } from "./file-viewer";
 import { MediaViewer } from "./media-viewer";
 import { PdfViewer, isPdf } from "./pdf-viewer";
+import { isTableName } from "./table";
+import { TableViewer } from "./table-viewer";
 import { TextViewer, isTextName } from "./text-viewer";
 import { VoicePlayer, nowPlayingId, stopNow } from "./voice";
 import { ArrowRightIcon, BackIcon, EyeIcon, FileIcon, FolderIcon, ImageIcon, MusicIcon, PlayIcon, SaveIcon, Sheet, SortIcon, Toast, VideoIcon, formatBytes, useEscape, type ToastNotice } from "./ui";
@@ -42,8 +44,6 @@ const SOUND = "zip:";
 /** Whether a file inside opens here: a picture, a video, audio, a PDF, text, code or a table. */
 const opensHere = (name: string) => ["Photo", "Video", "Audio"].includes(kindOf(name)) || isPdf(name) || isTextName(name);
 const junk = (path: string) => path.startsWith("__MACOSX") || path.endsWith(".DS_Store");
-/** Bigger than this, a file inside is saved with the zip rather than unpacked into the page. */
-const MAX_OPEN_BYTES = 512 * 1024 * 1024;
 const ROWS_PER_PAGE = 200;
 const leaf = (path: string) => path.split("/").pop()!;
 
@@ -151,7 +151,6 @@ export function ZipViewer({ name, size, src, download, onClose }: {
   const say = (text: string) => setToast({ text, n: ++said.current });
   async function openEntry(e: ZipEntry) {
     const short = leaf(e.path);
-    if (e.size > MAX_OPEN_BYTES) return say(`${short} is too big to open inside the zip. Save the zip to open it.`);
     setBusy(e.path);
     try {
       const kind = kindOf(short);
@@ -168,7 +167,6 @@ export function ZipViewer({ name, size, src, download, onClose }: {
   /** Saves one file from inside the zip, got out on its own as when it opens here. */
   async function saveEntry(e: ZipEntry) {
     const short = leaf(e.path);
-    if (e.size > MAX_OPEN_BYTES) return say(`${short} is too big to save on its own. Save the zip instead.`);
     try {
       const url = URL.createObjectURL(await unzipEntry(read, e, ""));
       const link = Object.assign(document.createElement("a"), { href: url, download: short });
@@ -359,12 +357,13 @@ export function ZipViewer({ name, size, src, download, onClose }: {
           <div className="px-6 pb-4 pt-3">
             <p className="truncate text-[16px] font-semibold">{opened}</p>
             <p className="mb-3 truncate text-[13px] text-muted">{where}</p>
-            <VoicePlayer id={SOUND + open.entry.path} src={open.url} size={open.entry.size} own={false} onError={() => say(`Couldn't play ${opened}`)} />
+            <VoicePlayer id={SOUND + open.entry.path} src={open.url} own={false} onError={() => say(`Couldn't play ${opened}`)} />
           </div>
         </Sheet>
       )}
       {open && opened && isPdf(opened) && <PdfViewer name={opened} title={where} size={open.entry.size} src={open.url} onClose={() => setOpen(undefined)} />}
-      {open && opened && !isPdf(opened) && isTextName(opened) && kindOf(opened) !== "Photo" && (
+      {open && opened && isTableName(opened) && <TableViewer name={opened} size={open.entry.size} src={open.url} onClose={() => setOpen(undefined)} backLabel="Back to the zip" />}
+      {open && opened && !isPdf(opened) && isTextName(opened) && !isTableName(opened) && kindOf(opened) !== "Photo" && (
         <TextViewer name={opened} path={opened} title={where} size={open.entry.size} src={open.url} fileUrl={() => ""} onClose={() => setOpen(undefined)} backLabel="Back to the zip" />
       )}
       {asking && <CantShowSheet name={leaf(asking.path)} onSave={() => void saveEntry(asking)} onClose={() => setAsking(undefined)} />}

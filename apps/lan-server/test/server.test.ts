@@ -46,7 +46,7 @@ let dataDir: string;
 let app: Awaited<ReturnType<typeof buildApp>>;
 
 async function start(isHost?: () => boolean, liveGraceMs?: number) {
-  app = await buildApp({ dataDir, isHost, liveGraceMs });
+  app = await buildApp({ oldGuests: true, dataDir, isHost, liveGraceMs });
   await app.listen({ host: "127.0.0.1", port: 0 });
   base = `http://127.0.0.1:${(app.server.address() as { port: number }).port}`;
 }
@@ -184,7 +184,7 @@ describe("shared clipboard", () => {
     // What you shared is yours: nobody else on the Wi-Fi, the host's own window included, can stop sharing it.
     await app.close();
     let fromHost = false;
-    app = await buildApp({ dataDir, isHost: () => fromHost });
+    app = await buildApp({ oldGuests: true, dataDir, isHost: () => fromHost });
     await app.listen({ host: "127.0.0.1", port: 0 });
     base = `http://127.0.0.1:${(app.server.address() as { port: number }).port}`;
     const sharer = await join_("Sharer");
@@ -1457,7 +1457,7 @@ describe("one address for everything", () => {
     await writeFile(join(webDir, "index.html"), "<!doctype html><title>LANDrop</title>");
     await writeFile(join(webDir, "_next", "static", "app-3f9a.js"), "console.log(1)");
     await app.close();
-    app = await buildApp({ dataDir, webDir });
+    app = await buildApp({ oldGuests: true, dataDir, webDir });
     await app.listen({ host: "127.0.0.1", port: 0 });
     base = `http://127.0.0.1:${(app.server.address() as { port: number }).port}`;
 
@@ -1479,7 +1479,7 @@ describe("one address for everything", () => {
 describe("other devices on the network", () => {
   async function startWithScan(scan: () => Promise<NetworkDevice[]>) {
     await app.close();
-    app = await buildApp({ dataDir, scanNetwork: scan, neighboursReadable: async () => true });
+    app = await buildApp({ oldGuests: true, dataDir, scanNetwork: scan, neighboursReadable: async () => true });
     await app.listen({ host: "127.0.0.1", port: 0 });
     base = `http://127.0.0.1:${(app.server.address() as { port: number }).port}`;
   }
@@ -1499,7 +1499,7 @@ describe("other devices on the network", () => {
     // A phone keeps its hardware address on one Wi-Fi, so the scan finding it again is the same phone.
     const macs = ["4a:11:22:33:44:55", "9e:66:77:88:99:00"];
     await app.close();
-    app = await buildApp({
+    app = await buildApp({ oldGuests: true,
       dataDir,
       machineOf: async () => macs.shift(),
       neighboursReadable: async () => true,
@@ -1524,7 +1524,7 @@ describe("other devices on the network", () => {
   // the host has to say so: otherwise the empty list looks like an empty Wi-Fi.
   it("says when the system won't let LANDrop see the network, so the app can ask for access", async () => {
     await app.close();
-    app = await buildApp({ dataDir, scanNetwork: async () => [], neighboursReadable: async () => false });
+    app = await buildApp({ oldGuests: true, dataDir, scanNetwork: async () => [], neighboursReadable: async () => false });
     await app.listen({ host: "127.0.0.1", port: 0 });
     base = `http://127.0.0.1:${(app.server.address() as { port: number }).port}`;
     const alice = await join_("Alice");
@@ -1533,7 +1533,7 @@ describe("other devices on the network", () => {
 
   it("says nothing extra when devices were found by asking them, even though the table is hidden", async () => {
     await app.close();
-    app = await buildApp({ dataDir, scanNetwork: async () => [{ address: "192.168.0.1", kind: "router" }], neighboursReadable: async () => false });
+    app = await buildApp({ oldGuests: true, dataDir, scanNetwork: async () => [{ address: "192.168.0.1", kind: "router" }], neighboursReadable: async () => false });
     await app.listen({ host: "127.0.0.1", port: 0 });
     base = `http://127.0.0.1:${(app.server.address() as { port: number }).port}`;
     const alice = await join_("Alice");
@@ -1616,7 +1616,7 @@ describe("one phone, several browsers, no hardware address", () => {
 
   beforeEach(async () => {
     await app.close();
-    app = await buildApp({ dataDir, machineOf: async () => undefined });
+    app = await buildApp({ oldGuests: true, dataDir, machineOf: async () => undefined });
     await app.listen({ host: "127.0.0.1", port: 0 });
     base = `http://127.0.0.1:${(app.server.address() as { port: number }).port}`;
   });
@@ -1668,7 +1668,7 @@ describe("naming devices that aren't on LANDrop", () => {
   let scan: ScannedDevice[] = [];
   async function startNaming(isHost: () => boolean) {
     await app.close();
-    app = await buildApp({ dataDir, isHost, machineOf: async () => undefined, neighboursReadable: async () => true, scanNetwork: async () => scan });
+    app = await buildApp({ oldGuests: true, dataDir, isHost, machineOf: async () => undefined, neighboursReadable: async () => true, scanNetwork: async () => scan });
     await app.listen({ host: "127.0.0.1", port: 0 });
     base = `http://127.0.0.1:${(app.server.address() as { port: number }).port}`;
   }
@@ -1724,7 +1724,7 @@ describe("merging devices by hand", () => {
   async function startHostApp(isHost: () => boolean) {
     await app.close();
     nextMac = undefined;
-    app = await buildApp({ dataDir, isHost, machineOf: async () => nextMac });
+    app = await buildApp({ oldGuests: true, dataDir, isHost, machineOf: async () => nextMac });
     await app.listen({ host: "127.0.0.1", port: 0 });
     base = `http://127.0.0.1:${(app.server.address() as { port: number }).port}`;
   }
@@ -1782,7 +1782,7 @@ describe("one phone, several browsers", () => {
     // Joins happen in order, so each lookup answers for the next browser to join.
     const machines = ["4a:11:22:33:44:55", "4a:11:22:33:44:55", "9e:66:77:88:99:00"];
     await app.close();
-    app = await buildApp({ dataDir, machineOf: async () => machines.shift() });
+    app = await buildApp({ oldGuests: true, dataDir, machineOf: async () => machines.shift() });
     await app.listen({ host: "127.0.0.1", port: 0 });
     base = `http://127.0.0.1:${(app.server.address() as { port: number }).port}`;
 
@@ -1813,7 +1813,7 @@ describe("recognising a phone that comes back as new", () => {
   const PHONE = "4a:11:22:33:44:55";
   async function startWith(machineOf: () => Promise<string | undefined>) {
     await app.close();
-    app = await buildApp({ dataDir, isHost: () => false, machineOf });
+    app = await buildApp({ oldGuests: true, dataDir, isHost: () => false, machineOf });
     await app.listen({ host: "127.0.0.1", port: 0 });
     base = `http://127.0.0.1:${(app.server.address() as { port: number }).port}`;
   }
@@ -2030,7 +2030,7 @@ describe("network boundary", () => {
 describe("history per network", () => {
   // A free port, so the restarted server can listen on the same one.
   const freePort = async () => {
-    const probe = await buildApp({ dataDir: await mkdtemp(join(tmpdir(), "landrop-port-")) });
+    const probe = await buildApp({ oldGuests: true, dataDir: await mkdtemp(join(tmpdir(), "landrop-port-")) });
     await probe.listen({ host: "127.0.0.1", port: 0 });
     const { port } = probe.server.address() as { port: number };
     await probe.close();
@@ -2121,7 +2121,7 @@ describe("history per network", () => {
 
   it("clears an older LANDrop's data once, before opening any history, and says so", async () => {
     // An install from before pairing kept everything directly in the data folder.
-    await (await buildApp({ dataDir })).close();
+    await (await buildApp({ oldGuests: true, dataDir })).close();
     await writeFile(join(dataDir, "files", "m1"), "attachment");
     const resets: true[] = [];
 
@@ -2153,7 +2153,7 @@ describe("finding other LANDrop computers", () => {
   }
 
   it("recognises a LANDrop computer by its health answer and names it", async () => {
-    const other = await buildApp({ dataDir: await mkdtemp(join(tmpdir(), "landrop-other-")) });
+    const other = await buildApp({ oldGuests: true, dataDir: await mkdtemp(join(tmpdir(), "landrop-other-")) });
     try {
       await other.listen({ host: "127.0.0.1", port: 0 });
       const port = (other.server.address() as AddressInfo).port;
@@ -2294,7 +2294,7 @@ describe("host message hook", () => {
     await app.close();
     const seen: { message: Message; groupName?: string; again?: true; mentioned?: true }[] = [];
     let fromHost = false;
-    app = await buildApp({ dataDir, isHost: () => fromHost, onMessage: (e) => seen.push(e), liveGraceMs });
+    app = await buildApp({ oldGuests: true, dataDir, isHost: () => fromHost, onMessage: (e) => seen.push(e), liveGraceMs });
     await app.listen({ host: "127.0.0.1", port: 0 });
     base = `http://127.0.0.1:${(app.server.address() as { port: number }).port}`;
     return { seen, asHost: (on: boolean) => (fromHost = on) };
@@ -2505,7 +2505,7 @@ describe("anonymous usage counts", () => {
     // Privacy promise: the usage ping is only ever counts. Nobody but the host's own app may read even those.
     await app.close();
     let fromHost = false;
-    app = await buildApp({ dataDir, isHost: () => fromHost });
+    app = await buildApp({ oldGuests: true, dataDir, isHost: () => fromHost });
     await app.listen({ host: "127.0.0.1", port: 0 });
     base = `http://127.0.0.1:${(app.server.address() as { port: number }).port}`;
     const phone = await join_("Alex's Galaxy");
@@ -2527,7 +2527,7 @@ describe("anonymous usage counts", () => {
 describe("feedback", () => {
   async function withHook(onFeedback?: (f: Feedback & { platform: string }) => Promise<boolean>) {
     await app.close();
-    app = await buildApp({ dataDir, isHost: () => false, onFeedback });
+    app = await buildApp({ oldGuests: true, dataDir, isHost: () => false, onFeedback });
     await app.listen({ host: "127.0.0.1", port: 0 });
     base = `http://127.0.0.1:${(app.server.address() as { port: number }).port}`;
   }
@@ -2636,7 +2636,7 @@ describe("browser caching of shared files", () => {
     // A second copy in the chat window's cache doubled the disk a photo used on the host Mac.
     let fromHost = false;
     await app.close();
-    app = await buildApp({ dataDir, isHost: () => fromHost });
+    app = await buildApp({ oldGuests: true, dataDir, isHost: () => fromHost });
     await app.listen({ host: "127.0.0.1", port: 0 });
     base = `http://127.0.0.1:${(app.server.address() as { port: number }).port}`;
 
@@ -2774,7 +2774,7 @@ describe("zip of chosen files", () => {
   it("tells this computer's own window not to keep a copy", async () => {
     let fromHost = false;
     await app.close();
-    app = await buildApp({ dataDir, isHost: () => fromHost });
+    app = await buildApp({ oldGuests: true, dataDir, isHost: () => fromHost });
     await app.listen({ host: "127.0.0.1", port: 0 });
     base = `http://127.0.0.1:${(app.server.address() as { port: number }).port}`;
     const phone = await join_("Phone");

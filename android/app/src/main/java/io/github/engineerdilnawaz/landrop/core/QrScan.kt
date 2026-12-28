@@ -43,3 +43,12 @@ fun landropAddress(text: String): String? {
     if (!Regex("""\d{1,3}(\.\d{1,3}){3}""").matches(host) && !host.startsWith("[") && !host.endsWith(".local")) return null
     return "${uri.scheme.lowercase()}://${uri.host}" + if (uri.port > 0) ":${uri.port}" else ""
 }
+
+/**
+ * A guest invite (http://192.168.0.42:4545/g#i=…&k=…): a one-person link for a browser, not a device to pair with.
+ * Its key rides after the #, so the app mustn't treat it as a plain address and join the host behind the guest's back.
+ */
+fun isGuestInvite(text: String): Boolean {
+    val uri = runCatching { URI(text.trim()) }.getOrNull() ?: return false
+    return landropAddress(text) != null && uri.path == "/g" && uri.fragment?.contains("k=") == true
+}

@@ -1,4 +1,4 @@
-import { chatMembers, isPairChat, type Group, type KnownDevice, type Message } from "@landrop/protocol";
+import { chatMembers, isGuestChat, isPairChat, type Group, type KnownDevice, type Message } from "@landrop/protocol";
 
 /** WhatsApp's ticks: one grey, two grey once everyone has it, two blue once everyone has read it. */
 export type Receipt = "sent" | "delivered" | "read";
@@ -37,8 +37,8 @@ export function recipientsOf(m: Message, ctx: ReceiptContext): Recipient[] {
       ? Object.values(ctx.devices)
           .filter((d) => ctx.isOnline(d.id) || d.lastSeen >= m.createdAt - STALE_MS)
           .map((d) => d.id)
-      : // A paired chat is with the one device it's named after.
-        (members ?? (isPairChat(m.chatId) ? [m.chatId.slice("pair:".length)] : ctx.groups[m.chatId]?.members) ?? []);
+      : // A paired chat is with the one device it's named after, a guest's with that guest.
+        (members ?? (isPairChat(m.chatId) ? [m.chatId.slice("pair:".length)] : isGuestChat(m.chatId) ? [m.chatId.slice("guest:".length)] : ctx.groups[m.chatId]?.members) ?? []);
   const people = new Map<string, KnownDevice[]>();
   for (const id of ids) {
     const d = ctx.devices[id];

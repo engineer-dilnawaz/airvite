@@ -30,7 +30,7 @@ data class Feedback(
 
 /** Sends it; null when it arrived, otherwise words for a toast. */
 suspend fun sendFeedback(feedback: Feedback): String? = runCatching {
-    val res = Net.client.post(FEEDBACK_URL) {
+    val res = Net.web.post(FEEDBACK_URL) {
         timeout { requestTimeoutMillis = 15_000; connectTimeoutMillis = 10_000 }
         setBody(Net.body(wire.encodeToString(Feedback.serializer(), feedback)))
     }

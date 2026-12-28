@@ -424,6 +424,22 @@ export function devMode({
         return undefined;
       }
     },
+    /**
+     * A browser guest's report from their page (the LAN server's guests.ts), filed as this computer's own, with its
+     * screenshots: its id. Only while Developer mode is on, as everything it keeps is.
+     */
+    writeGuest(title: string, points: string[], shots: Buffer[]): string | undefined {
+      if (!on) return undefined;
+      const names = shots.slice(0, MAX_SHOTS).flatMap((jpeg) => api.keepShot(jpeg) ?? []);
+      const id = randomUUID();
+      api.note(`guest issue written: ${title}`);
+      add({ id, title: title.trim().slice(0, 200) || "Untitled", points, shots: names, at: Date.now(), uploaded: false }, log.text());
+      return id;
+    },
+    /** An issue kept here, by id. */
+    issue(id: string): DevIssue | undefined {
+      return issues.find((i) => i.id === id);
+    },
     /** Screenshots taken for an issue that was then cancelled. */
     discard(names: string[]) {
       for (const name of names) if (!issues.some((i) => i.shots.includes(name) || i.video === name)) quietly(() => unlinkSync(shotPath(name)));

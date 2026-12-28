@@ -882,6 +882,8 @@ fun AlbumGrid(
     onSharing: (List<MediaItem>, stop: Boolean) -> Unit = { _, _ -> },
     /** How many of it are still on their way: their places shimmer at its end until each arrives, as on the laptops. */
     toCome: Int = 0,
+    /** Its sender gone or the album stopped: what's still to come won't, so its places stay still instead of shimmering. */
+    toComeStill: Boolean = false,
     /** Its files greyed as stopped: `stoppedFiles`, and your own stopped ones, which still open. */
     greyedFiles: Set<String> = stoppedFiles,
     onDismiss: () -> Unit,
@@ -987,7 +989,7 @@ fun AlbumGrid(
             }
         }
         if (show == "all") items(toCome, key = { "to-come:$it" }) {
-            Box(Modifier.aspectRatio(1f).pickedFrame(16.dp).background(colors.field)) { PictureLoading() }
+            Box(Modifier.aspectRatio(1f).pickedFrame(16.dp).background(colors.field)) { if (toComeStill) PictureAway() else PictureLoading() }
         }
         if (shown.isEmpty() && shownFiles.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
             Text(
@@ -1114,9 +1116,18 @@ private const val STREAM_CACHE_PIECE = 2L * 1024 * 1024
  * (`write`) keeps what it fetches: the player only reads, as a player that kept its own would hold the rest of the
  * file to itself while it's open and the reading on would wait on it.
  */
+/**
+ * Streams come from another device: its redirect is never followed, as a hostile one could point the player at this
+ * phone's own localhost or the rest of the Wi-Fi. One client for every player, so they share its connections.
+ */
+private val streamClient by lazy {
+    okhttp3.OkHttpClient.Builder().connectTimeout(8, java.util.concurrent.TimeUnit.SECONDS).readTimeout(8, java.util.concurrent.TimeUnit.SECONDS)
+        .followRedirects(false).followSslRedirects(false).build()
+}
+
 private fun streamCache(context: android.content.Context, write: Boolean) = androidx.media3.datasource.cache.CacheDataSource.Factory()
     .setCache(StreamCache.of(context))
-    .setUpstreamDataSourceFactory(androidx.media3.datasource.DefaultHttpDataSource.Factory())
+    .setUpstreamDataSourceFactory(androidx.media3.datasource.okhttp.OkHttpDataSource.Factory(streamClient))
     .setCacheWriteDataSinkFactory(if (write) androidx.media3.datasource.cache.CacheDataSink.Factory().setCache(StreamCache.of(context)).setFragmentSize(STREAM_CACHE_PIECE) else null)
 
 /**
@@ -1150,6 +1161,8 @@ internal fun AlbumTile(item: MediaItem, picked: Set<String>?, modifier: Modifier
             if (!shown) Box(Modifier.matchParentSize().background(colors.field)) { PictureLoading() }
             else if (small != null) Picture(item.seed, 1f, shape = RectangleShape, tallest = 1f, uri = small, kept = item.thumb, fallback = item.uri, keep = "thumb:${item.message}")
             else if (preview != null) androidx.compose.foundation.Image(preview, null, Modifier.matchParentSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+            // Nothing of it to show or read (stopped or away with no preview): its place, still, as in the chat.
+            else if (item.uri == null) PictureAway(video = item.video != null)
             else Picture(item.seed, 1f, shape = RectangleShape, tallest = 1f, uri = item.uri, kept = item.thumb, px = io.github.engineerdilnawaz.landrop.core.GRID_THUMB_PX)
             // A GIF or sticker plays over its still once it's read.
             if (shown && item.gif) item.uri?.let { src -> rememberAnimated(src)?.let { Animated(it, Modifier.matchParentSize()) } }

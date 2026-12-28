@@ -68,6 +68,8 @@ fun GroupInfoScreen(node: Node, groupId: String, onFiles: () -> Unit, onOpenChat
     var renaming by remember { mutableStateOf(false) }
     var adding by remember { mutableStateOf(false) }
     var leaving by remember { mutableStateOf(false) }
+    // The member whose removal is being confirmed: only the group's creator removes anyone.
+    var removing by remember { mutableStateOf<Member?>(null) }
     var choosingIcon by remember { mutableStateOf(false) }
     val name = group?.name.orEmpty()
 
@@ -76,6 +78,7 @@ fun GroupInfoScreen(node: Node, groupId: String, onFiles: () -> Unit, onOpenChat
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).navigationBarsPadding()) {
             // One left can still look, but changes nothing.
             val member = group?.has(selfId) == true
+            val creator = member && group?.createdBy == selfId
             Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 // Tapped, its icons open under it to pick another, as on the laptops; the pen says it can be changed.
                 Box(Modifier.clip(CircleShape).clickable(enabled = member, onClickLabel = "Change the group's icon") { choosingIcon = !choosingIcon }) {
@@ -113,7 +116,10 @@ fun GroupInfoScreen(node: Node, groupId: String, onFiles: () -> Unit, onOpenChat
                     m.cant -> "Can't join groups yet"
                     else -> lastSeen(heard.containsKey(m.id), m.device.lastSeen)
                 }
-                MemberRow(m.name, m.device?.face ?: m.id, m.id, status, onClick = m.device?.takeIf { !it.unpaired }?.let { d -> { onOpenChat(d.id) } })
+                MemberRow(
+                    m.name, m.device?.face ?: m.id, m.id, status, onClick = m.device?.takeIf { !it.unpaired }?.let { d -> { onOpenChat(d.id) } },
+                    trailing = if (creator) ({ TextAction("Remove", color = colors.danger) { removing = m } }) else null,
+                )
             }
             // Said plainly, so no one thinks a message reached someone it can't: each two members talk over their own pairing.
             if (members.any { it.device == null || it.device.unpaired || it.cant }) Text(
@@ -149,6 +155,12 @@ fun GroupInfoScreen(node: Node, groupId: String, onFiles: () -> Unit, onOpenChat
         })
         Spacer(Modifier.height(12.dp))
     }
+    removing?.let { m ->
+        ChatConfirmSheet(
+            "Remove ${m.name}?", "They stop getting this group's messages and files. What was said stays on their device until they delete it.", "Remove",
+            onDismiss = { removing = null },
+        ) { node.paired.removeFromGroup(groupId, m.id) }
+    }
     if (leaving) ChatConfirmSheet(
         "Leave $name?", "You stop sending and getting its messages. What was said stays on this phone until you delete it.", "Leave",
         onDismiss = { leaving = false },
@@ -160,7 +172,7 @@ fun GroupInfoScreen(node: Node, groupId: String, onFiles: () -> Unit, onOpenChat
 
 /** A member: face, name and how they're doing; a tap opens your own chat with them, when there is one. */
 @Composable
-fun MemberRow(name: String, seed: String, deviceId: String, status: String, onClick: (() -> Unit)?, selfAvatar: Node? = null) {
+fun MemberRow(name: String, seed: String, deviceId: String, status: String, onClick: (() -> Unit)?, selfAvatar: Node? = null, trailing: (@Composable () -> Unit)? = null) {
     Row(
         Modifier.fillMaxWidth().then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier).padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -171,5 +183,6 @@ fun MemberRow(name: String, seed: String, deviceId: String, status: String, onCl
             Text(name, fontSize = 15.5.sp, fontWeight = FontWeight.Medium, color = colors.foreground, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(status, fontSize = 13.sp, color = colors.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
+        trailing?.invoke()
     }
 }

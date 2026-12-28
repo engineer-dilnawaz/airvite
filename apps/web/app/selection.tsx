@@ -1,7 +1,7 @@
 "use client";
 
 import { ChatAvatar, type ChatSummary } from "./chat-list";
-import { CloseIcon, DropdownMenu, ICON_BUTTON, PinIcon, RoundPickMark, SHEET_ITEM, Sheet, TEXT_BUTTON, FILLED_BUTTON, useEscape } from "./ui";
+import { BottomSheet, CloseIcon, CopyIcon, DropdownMenu, ICON_BUTTON, PinIcon, RoundPickMark, SHEET_ITEM, SaveIcon, Sheet, TEXT_BUTTON, FILLED_BUTTON, useEscape } from "./ui";
 
 /** What can be done with the picked messages: everything under ⋮, with Pin beside it, like WhatsApp. */
 export interface SelectionActions {
@@ -144,9 +144,12 @@ export function ConfirmRemoveSheet({
   onForEveryone,
   onForMe,
   onClose,
+  trash = true,
 }: {
   count: number;
   self?: boolean;
+  /** False where there's no Deleted for me to put it back from (the guest page): it's just gone from here. */
+  trash?: boolean;
   /** Offered only when every picked message may still be deleted for everyone. */
   onForEveryone?: () => void;
   onForMe: () => void;
@@ -160,8 +163,8 @@ export function ConfirmRemoveSheet({
           {self
             ? "It's gone from this device. This can't be undone."
             : onForEveryone
-              ? "For everyone, it disappears from every device in this chat. For you, only from this device, and it waits 30 days under ⋮ → Deleted for me."
-              : "It's gone from this device; the others keep their copy. It waits 30 days under ⋮ → Deleted for me."}
+              ? `For everyone, it disappears from every device in this chat. For you, only from this device${trash ? ", and it waits 30 days under ⋮ → Deleted for me" : ""}.`
+              : `It's gone from this device; the others keep their copy.${trash ? " It waits 30 days under ⋮ → Deleted for me." : ""}`}
         </p>
       </div>
       {/* No Cancel: Esc or a click outside closes it. A soft red, not a solid one; 12% keeps the words over 4.5:1. */}
@@ -177,4 +180,38 @@ export function ConfirmRemoveSheet({
       </div>
     </Sheet>
   );
+}
+
+/** Copy or Save as .txt for picked messages' words, as the phones': a bottom sheet, as a picture's Save or copy is. */
+export function CopyChoiceSheet({ count, onCopy, onSaveText, onClose }: { count: number; onCopy: () => void; onSaveText: () => void; onClose: () => void }) {
+  return (
+    <BottomSheet label={count === 1 ? "Copy message" : `Copy ${count.toLocaleString()} messages`} onClose={onClose}>
+      <h2 className="px-6 pb-2 text-[17px] font-medium">{count === 1 ? "1 message" : `${count.toLocaleString()} messages`}</h2>
+      <button onClick={onCopy} className="flex w-full items-center px-6 py-3.5 text-left transition-colors hover:bg-hover">
+        <CopyIcon size={22} />
+        <span className="m3 ml-4 text-[15px]">Copy text</span>
+      </button>
+      <button onClick={onSaveText} className="flex w-full items-center px-6 py-3.5 text-left transition-colors hover:bg-hover">
+        <SaveIcon size={22} />
+        <span className="ml-4">
+          <span className="m3 block text-[15px]">Save as .txt</span>
+          <span className="block text-[13px] text-muted">To Downloads, to attach where pasting this much isn&apos;t allowed</span>
+        </span>
+      </button>
+    </BottomSheet>
+  );
+}
+
+/** Saves words as "AirVite message 2026-12-17 21.05.txt" (`at`'s time), to attach where pasting that much isn't allowed. */
+export function saveWordsAsText(words: string, at: number) {
+  const d = new Date(at);
+  const two = (n: number) => String(n).padStart(2, "0");
+  const url = URL.createObjectURL(new Blob([words], { type: "text/plain;charset=utf-8" }));
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = `AirVite message ${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}.${two(d.getMinutes())}.txt`;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
 }

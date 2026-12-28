@@ -10,6 +10,7 @@ import { fillTestData, isTestMessage, removeTestData } from "./test-data.js";
 import { chatCounts, keepChatCounts, kinds, openDatabase, type MessageColumns } from "./chat-counts.js";
 import { capSizes, capTypeSql, cappedOldest, keepCapSizes, type CapColumns } from "./cap-sizes.js";
 import { keepThumb, keepThumbs, keptThumb, thumbBytes, trimThumbs } from "./thumbs.js";
+import { buildSearchIndex, keepSearchIndex, searchCount, searchIndexed, searchStep, type SearchColumns, type SearchScope } from "./search-index.js";
 import {
   MINE_CHAT_ID,
   GROUP_CHAT_ID,
@@ -125,6 +126,7 @@ function setUpSchema(db: DatabaseSync): void {
   // Removed for everyone, its file removed to free space, or never arrived: its thumbnails go with it.
   keepThumbs(db, { gone: "new.deleted IS 1 OR new.att_status IS NULL OR new.att_status = 'failed'", watched: "deleted, att_status" });
   keepCapSizes(db, HOST_CAP);
+  keepSearchIndex(db, HOST_SEARCH);
   // How far each device has read each chat, kept as reads come: a join reads a row per chat and member, never every read
   // there ever was (chat_reads keeps those, for message info). Filled once from them when first made.
   const furthestNew = !db.prepare("SELECT 1 FROM sqlite_master WHERE name = 'chat_read_furthest'").get();
@@ -153,6 +155,14 @@ const HOST_COLUMNS: MessageColumns = {
   watched: "chat_id, created_at, deleted, text, att_mime, att_size, att_status, att_folder_files",
 };
 const HOST_KINDS = kinds(HOST_COLUMNS);
+/** How the host's history keeps a message's words and file name, for search in a chat (search-index.ts). */
+const HOST_SEARCH: SearchColumns = {
+  text: (r) => `${r}text`,
+  name: (r) => `${r}att_name`,
+  found: (r) => `${r}deleted IS NOT 1`,
+  watched: "text, att_name, deleted",
+  chatIndex: "messages_chat",
+};
 
 /** What went wrong with the database file, if it's something outside LANDrop that it can recover from. */
 function storageFailure(err: unknown): "full" | "unreachable" | undefined {
@@ -538,6 +548,9 @@ export class ChatStore {
   relayable: (id: string) => boolean = () => false;
   /** A file is stored here now (an upload checked, or a Lounge file fetched): the storage limit makes room. Set by the app. */
   onFileStored: (id: string) => void = () => {};
+  /** Whether every message from before search had its index is in it (search-index.ts); until then search reads the chat. */
+  private searchReady = false;
+  private closed = false;
 
   private constructor(
     private readonly db: StoreDatabase,
@@ -556,7 +569,16 @@ export class ChatStore {
     // Live files exist only in their senders' tabs, which a restart has disconnected.
     store.forgetLiveFiles();
     await store.pruneIdleDevices();
+    store.indexForSearch();
     return store;
+  }
+
+  /** Indexes the messages from before search had its index, in the background, a slice at a time. */
+  private indexForSearch(): void {
+    if ((this.searchReady = searchIndexed(this.db))) return;
+    buildSearchIndex(this.db, HOST_SEARCH, () => this.closed)
+      .then((done) => void (this.searchReady = done))
+      .catch((err) => !this.closed && console.error("AirVite couldn't index the history for search:", err));
   }
 
   /**
@@ -589,6 +611,7 @@ export class ChatStore {
   }
 
   close(): void {
+    this.closed = true;
     for (const upload of this.uploads.values()) upload.controller.abort();
     this.db.close();
   }
@@ -1028,6 +1051,26 @@ export class ChatStore {
     }
     const got = older(limit, anchor);
     return { messages: got.rows.map(toMessage), older: got.more, newer: at.before !== undefined };
+  }
+
+  /** How many of a chat's messages this device sees match `q`, counted up to SEARCH_CAP (search-index.ts). */
+  searchCount(deviceId: string, chatId: string, q: string, stopped?: () => boolean): Promise<number> {
+    return searchCount(this.db, HOST_SEARCH, this.searchReady, chatId, this.searchScope(deviceId, chatId), q, stopped);
+  }
+
+  /** The next match of `q` older or newer than `from` (or the newest) among a chat's messages this device sees. */
+  searchStep(deviceId: string, chatId: string, q: string, from: { at: number; row: number } | undefined, older: boolean, dense: boolean, stopped?: () => boolean) {
+    return searchStep(this.db, HOST_SEARCH, this.searchReady, chatId, this.searchScope(deviceId, chatId), q, from, older, dense, stopped);
+  }
+
+  /** A chat's messages as this device sees them (cleared and hidden ones left out), for search, as page() reads them. */
+  private searchScope(deviceId: string, chatId: string): SearchScope {
+    if (!this.canSee(chatId, deviceId)) throw new HttpError(404, "Chat not found");
+    const cleared = (this.db.prepare("SELECT cleared_at FROM chat_clears WHERE device_id = ? AND chat_id = ?").get(deviceId, chatId) as { cleared_at: number } | undefined)?.cleared_at ?? -1;
+    return {
+      sql: "m.chat_id = ? AND m.created_at > ? AND NOT EXISTS (SELECT 1 FROM message_hides h WHERE h.device_id = ? AND h.message_id = m.id)",
+      params: [chatId, cleared, deviceId],
+    };
   }
 
   /**
@@ -1659,6 +1702,7 @@ export class ChatStore {
     const upload: Upload = { chatId: row.chat_id, controller, progress: { lastAt: performance.now(), lastBytes: start } };
     try {
       const res = await fetch(url + routes.loungeFile(id), {
+        redirect: "error",
         headers: start > 0 ? { range: `bytes=${start}-` } : {},
         signal: AbortSignal.any([controller.signal, AbortSignal.timeout(24 * 3_600_000)]),
       });

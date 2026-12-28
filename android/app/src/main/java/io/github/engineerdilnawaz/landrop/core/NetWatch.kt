@@ -105,7 +105,7 @@ class NetWatch(private val context: Context, private val scope: CoroutineScope, 
         @Suppress("DEPRECATION")
         for (network in manager?.allNetworks.orEmpty()) {
             val caps = manager?.getNetworkCapabilities(network) ?: continue
-            if (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) || caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)) {
+            if (isLocal(caps)) {
                 val link = manager.getLinkProperties(network)
                 local = "${link?.interfaceName}:${link?.linkAddresses?.firstOrNull { it.address is Inet4Address }}"
             }
@@ -124,6 +124,9 @@ class NetWatch(private val context: Context, private val scope: CoroutineScope, 
         .firstOrNull { i -> i.isUp && !i.isLoopback && HOTSPOT.matches(i.name) && i.inetAddresses.toList().any { it is Inet4Address && it.isSiteLocalAddress } }
         ?.let { "hotspot:${it.name}" }
 
+    /** One network Android lists, for [networkId]: whether it's the way out now, whether it's [isLocal], its router and size. */
+    data class Link(val active: Boolean, val local: Boolean, val router: String?, val prefix: Int?)
+
     companion object {
         private const val SETTLE_MS = 4_000L
         // Not wlan0: that's the Wi-Fi this phone joins, and it can keep its address for a moment after leaving.
@@ -137,11 +140,41 @@ class NetWatch(private val context: Context, private val scope: CoroutineScope, 
          * a hotspot it gives out, then a wired one.
          */
         fun localIp(): Inet4Address? = runCatching {
-            NetworkInterface.getNetworkInterfaces()?.toList().orEmpty()
-                .filter { it.isUp && !it.isLoopback && !NOT_LOCAL.containsMatchIn(it.name) }
-                .sortedBy { i -> if (i.name == "wlan0") 0 else if (HOTSPOT.matches(i.name)) 1 else if (i.name.startsWith("eth")) 2 else 3 }
-                .flatMap { it.inetAddresses.toList() }
-                .firstOrNull { it is Inet4Address && it.isSiteLocalAddress } as Inet4Address?
+            pickLocalIp(NetworkInterface.getNetworkInterfaces()?.toList().orEmpty().filter { it.isUp && !it.isLoopback }.map { it.name to it.inetAddresses.toList() })
+        }.getOrNull()
+
+        /** [localIp]'s choice among the interfaces that are up, by name with their addresses. */
+        fun pickLocalIp(interfaces: List<Pair<String, List<java.net.InetAddress>>>): Inet4Address? = interfaces
+            .filter { (name, _) -> !NOT_LOCAL.containsMatchIn(name) }
+            .sortedBy { (name, _) -> if (name == "wlan0") 0 else if (HOTSPOT.matches(name)) 1 else if (name.startsWith("eth")) 2 else 3 }
+            .flatMap { it.second }
+            .firstOrNull { it is Inet4Address && it.isSiteLocalAddress } as Inet4Address?
+
+        /**
+         * A Wi-Fi or wired network, where the devices nearby are. Not a VPN: Android gives a VPN the kinds of the
+         * networks under it, so one over Wi-Fi says it's a Wi-Fi too.
+         */
+        fun isLocal(caps: NetworkCapabilities): Boolean =
+            (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) || caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)) &&
+                !caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
+
+        /**
+         * Which local network this is, as its router's address and size: the Wi-Fi or wired one the phone is on, even
+         * while mobile data or a VPN is the way out; else a hotspot this phone gives out ([hotspotAddress], as it is
+         * that network's router); else the way out, as before; else "unknown".
+         */
+        fun networkId(links: List<Link>, hotspot: String?): String {
+            val routed = links.filter { it.router != null }
+            val local = routed.firstOrNull { it.active && it.local } ?: routed.firstOrNull { it.local }
+            return local?.let { "${it.router}/${it.prefix}" } ?: hotspot ?: routed.firstOrNull { it.active }?.let { "${it.router}/${it.prefix}" } ?: "unknown"
+        }
+
+        /** The hotspot this phone gives out, as its own address there and the network's size; null when it gives none. */
+        fun hotspotAddress(): String? = runCatching {
+            NetworkInterface.getNetworkInterfaces()?.toList().orEmpty().filter { it.isUp && HOTSPOT.matches(it.name) }
+                .flatMap { it.interfaceAddresses }
+                .firstOrNull { it.address is Inet4Address && it.address.isSiteLocalAddress }
+                ?.let { "${it.address.hostAddress}/${it.networkPrefixLength}" }
         }.getOrNull()
 
         /** Every interface that's up with its IPv4 addresses, for Developer mode's log when a network won't work. */

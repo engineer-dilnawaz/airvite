@@ -5,7 +5,7 @@ import { createPortal } from "react-dom";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { isAvailable, previewKind, type Message } from "@landrop/protocol";
 import type { TileKind } from "./albums";
-import { LONG_PRESS_MS, ZipIcon, extension, movingName, streamBlur } from "./bubble";
+import { LONG_PRESS_MS, ZipIcon, extension, movingName, stoppedTileBlur, streamBlur } from "./bubble";
 import { AlbumAudioTile, NowPlayingStrip } from "./audio-card";
 import { extColour } from "./chat-files";
 import { stopNow, useNowPlaying, useNowPlayingId } from "./voice";
@@ -58,14 +58,47 @@ export function albumSlots(tiles: AlbumTileData[]): (AlbumTileData | undefined)[
   return slots;
 }
 
-/** A place in an album whose file hasn't arrived yet: the light sweeping across it, as over a picture on its way. */
-function TileToCome({ className, overlay }: { className: string; overlay?: ReactNode }) {
+/**
+ * A place in an album whose file hasn't arrived yet: the light sweeping across it, as over a picture on its way. `still`
+ * once it won't come for now (its sender gone, or the album stopped): its place, still, as the phones.
+ */
+function TileToCome({ className, overlay, still }: { className: string; overlay?: ReactNode; still?: boolean }) {
   return (
     <div aria-hidden className={`relative min-h-0 overflow-hidden ${className}`}>
-      <span className="picture-loading absolute inset-0" />
+      {still ? <PictureAway /> : <span className="picture-loading absolute inset-0" />}
       {overlay}
     </div>
   );
+}
+
+/**
+ * A photo or video with nothing of it here and nothing to read (stopped, or its sender gone, with no preview), as the
+ * phones' PictureAway: its place on the field colour, still, with the picture icon; a video's play mark says it instead.
+ */
+export function PictureAway({ video = false }: { video?: boolean }) {
+  return (
+    <span aria-hidden className="pointer-events-none absolute inset-0 flex items-center justify-center bg-field text-muted/50">
+      {video ? (
+        <span className="flex size-10 items-center justify-center rounded-full bg-black/45 text-white">
+          <PlayIcon size={20} />
+        </span>
+      ) : (
+        <ImageIcon size={28} />
+      )}
+    </span>
+  );
+}
+
+/**
+ * Someone else's album whose sender is away or stopped some of it: what's still to come won't while that lasts.
+ * `senderAway`: its sender isn't here now, as the chat knows it (they sent copies and left partway).
+ */
+function toComeStill(tiles: AlbumTileData[], senderAway = false): boolean {
+  if (senderAway && tiles.some((t) => !t.own)) return true;
+  return tiles.some((t) => {
+    const a = t.message.attachment!;
+    return !t.own && ((!!a.streamed && !!a.stopped) || a.status === "offline" || !!a.away);
+  });
 }
 
 // Every light sweeping across a picture on its way moves as one, wherever and whenever it was drawn: a place whose file
@@ -94,12 +127,13 @@ export function batchProgress(tiles: AlbumTileData[]): { sent: number; total: nu
  * shows it all. Pressing any tile opens the album at it.
  */
 /** `onOpen(id, true)`: a photo or video opens full screen, as on the phones; `+N`, a file, or a batch still sending opens the album. */
-export function AlbumTiles({ tiles: sent, onOpen }: { tiles: AlbumTileData[]; onOpen: (id: string, item?: boolean) => void }) {
+export function AlbumTiles({ tiles: sent, onOpen, senderAway }: { tiles: AlbumTileData[]; onOpen: (id: string, item?: boolean) => void; senderAway?: boolean }) {
   const slots = albumSlots(sent);
   const tiles = slots.filter((t): t is AlbumTileData => t !== undefined);
   const shown = slots.slice(0, SHOWN);
   const more = slots.length - SHOWN;
   const batch = batchProgress(tiles);
+  const still = toComeStill(tiles, senderAway);
   // As on the phones: two side by side at 4:5, three as one down the left beside two, four as a square of squares; each
   // tile its own 14-round squircle, 3 apart.
   const shape = (i: number) => `overflow-hidden sq-14 ${slots.length === 3 && i === 0 ? "row-span-2 aspect-[1/2]" : slots.length === 2 ? "aspect-[4/5]" : "aspect-square"}`;
@@ -108,7 +142,7 @@ export function AlbumTiles({ tiles: sent, onOpen }: { tiles: AlbumTileData[]; on
     <div className="relative grid w-[min(330px,70vw)] max-w-full grid-cols-2 gap-[3px]">
       {shown.map((tile, i) => {
         const last = i === shown.length - 1;
-        if (!tile) return <TileToCome key={`to-come-${i}`} className={shape(i)} overlay={last && more > 0 ? plus : undefined} />;
+        if (!tile) return <TileToCome key={`to-come-${i}`} className={shape(i)} still={still} overlay={last && more > 0 ? plus : undefined} />;
         return (
           <Tile
             // Shown from the file here: by that file, so the tile drawn while the pick was sending stays once it's sent.
@@ -201,6 +235,9 @@ function Tile({
   // The host's thumbnail where it can make one; where it can't, the file itself, as before.
   const [thumbGone, setThumbGone] = useState(false);
   const thumb = tile.thumb && !thumbGone ? tile.thumb : undefined;
+  // Stopped before it was read here, or still: nothing more can be read, so only its sender's small preview, or, with
+  // none, its place, still. A video with a still of its own still shows it.
+  const unread = frozen || (stoppedStream && !tile.own && !loaded && (tile.kind === "image" || (!a.thumb && !thumb)));
   const onError = () => setSettled({ src: tile.src, failed: true });
   // Read from its sender and it failed: most likely they're out of reach for a moment. It's tried again a little later,
   // and again less often, so it comes back by itself once they're here; "Offline" stays until it does, never a flash.
@@ -222,7 +259,8 @@ function Tile({
   if (tile.kind === "file") {
     return (
       <div id={anchor ? `message-${tile.message.id}` : undefined} className={`relative min-h-0 overflow-hidden ${className}`}>
-        <FileTile tile={tile} onOpen={showable ? onOpen : undefined} counted={!!overlay} />
+        {/* Stopped by its sender: nothing of it opens, the album's page neither, as on the phones. Your own still does. */}
+        <FileTile tile={tile} onOpen={showable && !(stoppedStream && !tile.own) ? onOpen : undefined} counted={!!overlay} stopped={stoppedStream} />
         {overlay}
       </div>
     );
@@ -242,7 +280,7 @@ function Tile({
             <img src={a.thumb} alt="" draggable={false} className="absolute inset-0 size-full object-cover" />
           )}
           {/* Stopped before it was read here: nothing more can be read, so only its sender's small preview. */}
-          {!seen || frozen || (stoppedStream && !tile.own && !loaded && tile.kind === "image") ? null : tile.kind === "image" ? (
+          {!seen || unread ? null : tile.kind === "image" ? (
             thumb ? thumbImg : <Img key={attempt} heic={isHeic(a.mimeType, a.name)} src={tile.src} alt="" loading="lazy" draggable={false} onLoad={onLoad} onError={onError} className={fit} />
           ) : (
             <>
@@ -262,7 +300,9 @@ function Tile({
             </>
           )}
           {/* On its way: a light sweeps across its place. If it can't come, say so instead of a broken picture. */}
-          {failed ? (
+          {unread ? (
+            !a.thumb && <PictureAway video={tile.kind === "video" && !overlay} />
+          ) : failed ? (
             fromSender ? (
               // Most likely its sender went away: what's shown stays, and Download waits for them.
               <>
@@ -278,7 +318,7 @@ function Tile({
             )
           ) : (
             !loaded &&
-            !(fromSender && a.thumb) && (
+            !((fromSender || stoppedStream) && a.thumb) && (
               // Which it is shows in the middle while it comes, so a grid still loading reads at a glance.
               <span aria-hidden className="picture-loading pointer-events-none absolute inset-0 flex items-center justify-center">
                 {!overlay && (
@@ -325,7 +365,7 @@ export function useSeen<T extends HTMLElement = HTMLDivElement>(lazy: boolean) {
 }
 
 /** A PDF or other file in an album: its type, name and size, like its own bubble's card. Pressing it opens it. */
-function FileTile({ tile, onOpen, counted }: { tile: AlbumTileData; onOpen?: () => void; counted?: boolean }) {
+function FileTile({ tile, onOpen, counted, stopped = false }: { tile: AlbumTileData; onOpen?: () => void; counted?: boolean; stopped?: boolean }) {
   const a = tile.message.attachment!;
   const status = a.status === "offline" ? "Offline" : a.status === "failed" ? "Didn't finish sending" : a.status === "uploading" ? "Sending…" : formatBytes(a.size);
   // A name with no plain extension ("notes", "a.me(work)") says FILE, as on the phones.
@@ -339,7 +379,7 @@ function FileTile({ tile, onOpen, counted }: { tile: AlbumTileData; onOpen?: () 
       aria-label={`${onOpen ? "Open " : ""}${a.name}, ${status}`}
       title={a.name}
       style={{ background: `color-mix(in srgb, ${colour} 16%, transparent)` }}
-      className={`flex h-full w-full items-center justify-center ${onOpen ? "cursor-pointer" : ""}`}
+      className={`flex h-full w-full items-center justify-center ${onOpen ? "cursor-pointer" : ""} ${stoppedTileBlur(stopped)}`}
     >
       {ext === "ZIP" ? (
         <ZipIcon className="size-14" />
@@ -370,10 +410,13 @@ export function AlbumView({
   onOpenItem,
   onSave,
   onClose,
+  senderAway,
 }: {
   title: string;
   subtitle: string;
   tiles: AlbumTileData[];
+  /** Someone else's album whose sender isn't here now: what's still to come stays still, as on the phone. */
+  senderAway?: boolean;
   /** Scrolled into view on opening: the tile pressed in the chat. */
   startId: string;
   /** Picked items, while picking. */
@@ -390,6 +433,7 @@ export function AlbumView({
   // Each tile's progress as it ticks, read here rather than passed in, so a tick doesn't redraw the whole app.
   const progress = useProgressOf(given.map((t) => t.message.id));
   const tiles = useMemo(() => given.map((t, i) => (progress[i] ? { ...t, progress: progress[i] } : t)), [given, progress]);
+  const still = useMemo(() => toComeStill(given, senderAway), [given, senderAway]);
   const list = useRef<HTMLDivElement>(null);
   // A couple of rows down: the way back to the top shows, as the chat's back to the newest.
   const [down, setDown] = useState(false);
@@ -504,7 +548,7 @@ export function AlbumView({
               {ordered.slice(row.index * cols, (row.index + 1) * cols).map((tile, j) => {
               if (!tile) return (
                 <li key={`to-come-${row.index * cols + j}`} className="relative overflow-hidden sq-16">
-                  <TileToCome className="aspect-square" />
+                  <TileToCome className="aspect-square" still={still} />
                 </li>
               );
               const id = tile.message.id;
@@ -558,8 +602,9 @@ export function AlbumView({
                   }}
                 >
                   {audio(tile) ? (
-                    <div className="aspect-square">
-                      <AlbumAudioTile id={id} name={tile.message.attachment!.name} src={tile.src} size={tile.message.attachment!.size} current={id === playingId} onOpen={() => onOpenItem(id)} />
+                    // Stopped, yours or theirs: greyed as its photos and videos are; only theirs stops playing.
+                    <div className={`aspect-square ${stoppedTileBlur(streamedStopped(tile))}`}>
+                      <AlbumAudioTile id={id} name={tile.message.attachment!.name} src={tile.src} seconds={tile.message.attachment!.seconds} size={tile.message.attachment!.size} current={id === playingId} onOpen={() => onOpenItem(id)} stopped={!tile.own && streamedStopped(tile)} />
                     </div>
                   ) : (
                     <Tile tile={tile} className="aspect-square" onOpen={() => onOpenItem(id)} />

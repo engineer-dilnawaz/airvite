@@ -5,7 +5,7 @@
   "scripts": {
     "dev": "next dev",
     "build": "next build",
-    "postbuild": "node scripts/gzip-out.mjs",
+    "postbuild": "tsx scripts/guest-page.mts --laptop && node scripts/gzip-out.mjs",
     "lint": "eslint",
     "typecheck": "tsc --noEmit",
     "test": "vitest run"

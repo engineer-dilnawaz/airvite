@@ -299,6 +299,47 @@ describe("files in the Wi-Fi Lounge", () => {
     await until(async () => (await read()).status === 503);
   });
 
+  // A Lounge photo in someone's bubble or grid is read from its sender as a picture of a few KB, not the whole file, and
+  // once: kept here like any thumbnail, so it's not asked for again (and still shows with its sender gone). A sender
+  // that has no picture to give (an older LANDrop or phone) gets a 404, and the window reads the file as before.
+  it("shows another LANDrop's photo from its sender's small picture, fetched once", { timeout: 10_000 }, async () => {
+    const bus = fakeDiscovery.bus();
+    const jpeg = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff]), randomBytes(500)]);
+    const me = await laptop(bus, "Sayyam's Mac", undefined, "home", { thumbnail: async () => jpeg });
+    open.push(me);
+    const old = await laptop(bus, "Ann's old Mac", undefined, "home", { thumbnail: async () => undefined });
+    open.push(old);
+    const john = await onWifi(bus, "John's MacBook");
+    const photo = await share(me, randomBytes(50_000), { name: "team.jpg", mimeType: "image/jpeg" });
+    const pdf = await share(me, randomBytes(5_000));
+    const oldPhoto = await share(old, randomBytes(50_000), { name: "cat.jpg", mimeType: "image/jpeg" });
+    for (const m of [photo, pdf, oldPhoto]) await john.window.waitFor("message:created", (e) => e.message.id === m.id);
+    // Its sender gives only a grid tile's and a bubble's sizes, and only of photos and videos.
+    for (const px of [480, 720, 1080, 1440]) {
+      const res = await fetch(me.base + routes.loungeThumb(photo.id, px));
+      expect(res.status).toBe(200);
+      expect(res.headers.get("content-type")).toBe("image/jpeg");
+    }
+    for (const px of [100, 960, 2000, "x"]) expect((await fetch(me.base + routes.loungeThumb(photo.id, px))).status).toBe(404);
+    expect((await fetch(me.base + routes.loungeThumb(pdf.id, 480))).status).toBe(404);
+    const thumbOf = (id: string, px: number) => fetch(`${john.base}${routes.attachmentPreview(id)}?size=${px}`, { headers: { authorization: `Bearer ${john.window.token}` } });
+    // Medium previews (960) get the nearest size below that its sender gives.
+    const shown = await thumbOf(photo.id, 960);
+    expect(shown.status).toBe(200);
+    expect(Buffer.from(await shown.arrayBuffer()).equals(jpeg)).toBe(true);
+    expect((await thumbOf(pdf.id, 480)).status).toBe(404);
+    expect((await thumbOf(oldPhoto.id, 720)).status).toBe(404);
+    // Kept: with its sender gone it still shows, so it was never asked for twice.
+    await me.close();
+    open.splice(open.indexOf(me), 1);
+    const again = await thumbOf(photo.id, 720);
+    expect(again.status).toBe(200);
+    expect(Buffer.from(await again.arrayBuffer()).equals(jpeg)).toBe(true);
+    expect((await thumbOf(photo.id, 1440)).status).toBe(404);
+    // Read, not fetched: still only the card on John's laptop.
+    expect(john.window.events.some((e) => e.type === "message:updated" && e.message.id === photo.id)).toBe(false);
+  });
+
   // Stopping isn't for good: its sender can share it again, and those who saw it end can fetch it after all.
   it("shares a stopped file again, and the others can fetch it once more", async () => {
     const bus = fakeDiscovery.bus();

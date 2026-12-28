@@ -95,6 +95,7 @@ dependencies {
     // The small server other LANDrops talk to, and the client this one talks to them with: OkHttp, whose sockets can
     // be put on the Wi-Fi when the phone's way out is mobile data (see LocalRoute).
     implementation("io.ktor:ktor-server-cio:3.6.2")
+    implementation("io.ktor:ktor-server-websockets:3.6.2")
     implementation("io.ktor:ktor-client-okhttp:3.6.2")
     // Draws this phone's QR code on the Devices tab.
     implementation("com.google.zxing:core:3.5.3")
@@ -106,6 +107,8 @@ dependencies {
     implementation("androidx.camera:camera-video:1.6.1")
     // Plays videos, streamed ones too, starting as soon as a moment of them is in.
     implementation("androidx.media3:media3-exoplayer:1.11.1")
+    // Streams read over OkHttp, which can be told never to follow a device's redirect (Media3's own HTTP reader can't).
+    implementation("androidx.media3:media3-datasource-okhttp:1.11.1")
     // Shrinks a screen recording small enough to send with a Developer mode issue.
     implementation("androidx.media3:media3-transformer:1.11.1")
     implementation("androidx.media3:media3-effect:1.11.1")

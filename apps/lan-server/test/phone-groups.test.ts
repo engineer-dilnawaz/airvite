@@ -143,12 +143,13 @@ describe("groups made on this laptop", () => {
     expect((await me.window.api("PATCH", routes.group(group.id), { name: "Long weekend", icon: "party" })).status).toBe(200);
     expect((await me.window.api("POST", routes.messages, { chatId: group.id, text: "hello group" })).status).toBe(201);
     expect((await me.window.api("POST", routes.chatRead(group.id), { upTo: Date.now() })).status).toBe(204);
+    expect((await me.window.api("POST", routes.removeFromGroup(group.id), { member: friend })).status).toBe(204);
     expect((await me.window.api("POST", routes.leaveGroup(group.id))).status).toBe(204);
 
     const sent = outbox(me, phone);
-    expect(sent.map((e) => e.type)).toEqual(["group", "group", "group", "group:message", "group:read", "group:leave"]);
-    const [create, add, rename, message, read, leave] = sent;
-    for (const [name, event] of Object.entries({ create, add, rename, message, read, leave })) {
+    expect(sent.map((e) => e.type)).toEqual(["group", "group", "group", "group:message", "group:read", "group:remove", "group:leave"]);
+    const [create, add, rename, message, read, remove, leave] = sent;
+    for (const [name, event] of Object.entries({ create, add, rename, message, read, remove, leave })) {
       expect(PeerEventSchema.safeParse(event).success, name).toBe(true);
       expect(shape(event), name).toEqual(shape(groupsFixture[name]));
     }
@@ -159,13 +160,17 @@ describe("groups made on this laptop", () => {
     expect(rename).toMatchObject({ group: { name: "Long weekend", icon: "party" } });
     expect("added" in rename!).toBe(false);
     expect(message).toMatchObject({ message: { chatId: id, text: "hello group" } });
+    expect(remove).toMatchObject({ groupId: id, member: friend });
     expect(leave).toMatchObject({ groupId: id });
     // Each change is later than the one before, so it wins on every phone whatever its clock says.
     const times = [create, add, rename].map((e) => (e as Extract<PeerEvent, { type: "group" }>).group.updatedAt);
     expect(times[1]).toBeGreaterThan(times[0]!);
     expect(times[2]).toBeGreaterThan(times[1]!);
-    // The friend added later hears of the group from then on, starting with being put in it.
-    expect(outbox(me, friend)[0]).toMatchObject({ type: "group", added: [friend] });
+    // The friend added later hears of the group from then on, starting with being put in it; removed, it hears that
+    // last, and nothing after (not even this laptop leaving).
+    const toFriend = outbox(me, friend);
+    expect(toFriend[0]).toMatchObject({ type: "group", added: [friend] });
+    expect(toFriend.at(-1)).toMatchObject({ type: "group:remove", member: friend });
   });
 
   it("only ever has paired devices in it", async () => {
@@ -234,6 +239,57 @@ describe("groups made on this laptop", () => {
     const back = await me.window.waitFor("group:updated", (e) => e.group.id === group.id);
     expect(back.group.left).toBeUndefined();
     expect(back.group.members).toContain(me.window.self);
+  });
+
+  // Only whoever made a group removes anyone from it. The removed device must end up exactly as if it had left: read
+  // only, refusing the group's news, so a member on an older version that keeps sending to it reaches nothing.
+  it("lets only its creator remove a member: the others drop it, and it takes nothing more of the group", async () => {
+    const bus = fakeDiscovery.bus();
+    const me = await laptop(bus, "Sayyam's Mac");
+    const phone = await laptop(bus, "Pixel");
+    const friend = await laptop(bus, "Friend's Pixel");
+    open.push(me, phone, friend);
+    pairDirectly(me, phone);
+    pairDirectly(me, friend);
+    pairDirectly(phone, friend);
+    const group = (await (await me.window.api("POST", routes.groups, { name: "Weekend", members: [phone.id, friend.id], paired: true })).json()) as Group;
+    const id = group.id.slice(1);
+    await until(() => !!phone.contacts.phoneGroup(id) && !!friend.contacts.phoneGroup(id));
+
+    // Not the creator: refused on its own laptop, and ignored by the others when it says so anyway.
+    expect((await phone.window.api("POST", routes.removeFromGroup(group.id), { member: friend.id })).status).toBe(403);
+    expect((await forge(phone, friend, { type: "group:remove", groupId: id, member: me.id, at: Date.now() })).status).toBe(204);
+    expect((await forge(phone, me, { type: "group:remove", groupId: id, member: friend.id, at: Date.now() })).status).toBe(204);
+    // The creator can't remove itself (it leaves instead), nor someone not in it.
+    expect((await me.window.api("POST", routes.removeFromGroup(group.id), { member: me.id })).status).toBe(400);
+    expect((await me.window.api("POST", routes.removeFromGroup(group.id), { member: hex() })).status).toBe(400);
+    await new Promise((r) => setTimeout(r, 100));
+    expect(friend.contacts.phoneGroup(id)!.members).toContain(me.id);
+    expect(me.contacts.phoneGroup(id)!.members).toContain(friend.id);
+
+    expect((await me.window.api("POST", routes.removeFromGroup(group.id), { member: friend.id })).status).toBe(204);
+    expect(me.contacts.phoneGroup(id)!.members).toEqual([me.id, phone.id]);
+    await until(() => !phone.contacts.phoneGroup(id)!.members.includes(friend.id));
+    // The removed one's chat is read only, saying who removed it.
+    const out = await friend.window.waitFor("group:updated", (e) => e.group.id === group.id && !!e.group.left);
+    expect(out.group.removedBy).toBe("Sayyam's Mac");
+    expect((await friend.window.api("POST", routes.messages, { chatId: group.id, text: "still here?" })).status).toBe(403);
+
+    // A member on an older version, that never heard, keeps sending to it: none of it is taken, nor can it put it back.
+    expect((await forge(phone, friend, said(id, "missed the news"))).status).toBe(204);
+    expect((await forge(phone, friend, { type: "group", group: { ...toWireOf(phone, id), members: [me.id, phone.id, friend.id] } })).status).toBe(204);
+    await new Promise((r) => setTimeout(r, 100));
+    expect(friend.contacts.messages(group.id).map((m) => m.text)).not.toContain("missed the news");
+    expect(friend.contacts.phoneGroup(id)!.members).not.toContain(friend.id);
+    // Nor does the news of an older member bring it back for the others.
+    await forge(phone, me, { type: "group", group: { ...toWireOf(phone, id), members: [me.id, phone.id, friend.id], updatedAt: Date.now() } });
+    await new Promise((r) => setTimeout(r, 100));
+    expect(me.contacts.phoneGroup(id)!.members).not.toContain(friend.id);
+
+    // Added back by the creator, it's in again and no longer says it was removed.
+    expect((await me.window.api("PATCH", routes.group(group.id), { addMembers: [friend.id] })).status).toBe(200);
+    const back = await friend.window.waitFor("group:updated", (e) => e.group.id === group.id && !e.group.left);
+    expect(back.group.removedBy).toBeUndefined();
   });
 
   it("shows who's typing in a group made on a phone, from members only", async () => {

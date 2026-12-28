@@ -52,6 +52,8 @@ object Routes {
     fun peerClip(id: String) = "$API/peer/clips/$id"
     /** A Lounge file's bytes, from the LANDrop holding it, to any that asks while it's offered. Ranges resume. */
     fun loungeFile(id: String) = "$API/lounge/files/$id"
+    /** A Lounge photo's or video's picture, JPEG, `size` (one of [LOUNGE_THUMB_SIZES]) on its longer side, from the LANDrop holding it. */
+    fun loungeThumb(id: String, size: String) = "$API/lounge/files/$id/thumbs/$size"
 }
 
 fun pairChatId(deviceId: String) = "pair:$deviceId"
@@ -251,6 +253,8 @@ const val MAX_CLIP_PICTURE_BYTES = 10L * 1024 * 1024
     @Serializable @SerialName("group:message") data class GroupMessage(val message: PeerMessage) : PeerEvent
     @Serializable @SerialName("group:read") data class GroupRead(val chatId: String, val upTo: Long) : PeerEvent
     @Serializable @SerialName("group:leave") data class GroupLeave(val groupId: String, val at: Long) : PeerEvent
+    /** The group's creator removed `member` (only the creator can); every member hears, the removed one too. */
+    @Serializable @SerialName("group:remove") data class GroupRemove(val groupId: String, val member: String, val at: Long) : PeerEvent
     /** The sender is typing in a group, or stopped. Sent as it happens, never queued; no draft, which isn't for everyone. */
     @Serializable @SerialName("group:typing") data class GroupTyping(val chatId: String, val typing: Boolean) : PeerEvent
     /** A chat's own news, heard the same alone or together: it may go in a batch. A group's goes alone, as its refusal means something. */

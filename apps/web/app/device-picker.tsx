@@ -1,11 +1,11 @@
 "use client";
 
 import { EmptyState } from "./empty-state";
-import type { BluetoothState, KnownDevice, NetworkDevice, NetworkDeviceKind } from "@landrop/protocol";
+import type { BluetoothState, GuestInvite, KnownDevice, NetworkDevice, NetworkDeviceKind } from "@landrop/protocol";
 import { ChatAvatar, SearchField, nameMatches } from "./chat-list";
 import { useEffect, useState, type ReactNode } from "react";
 import { shareableLinks } from "./join-dialog";
-import { MAX_DEVICE_NAME_LENGTH, joinLinkFrom, pairChatId, routes } from "@landrop/protocol";
+import { MAX_DEVICE_NAME_LENGTH, guestChatId, joinLinkFrom, pairChatId, routes } from "@landrop/protocol";
 import { BackIcon, ChevronIcon, CopyIcon, copyText, DevicesIcon, EditIcon, FILLED_BUTTON, flashRow, ICON_BUTTON, Segmented, Sheet, Spinner, TEXT_BUTTON, TickIcon, WifiIcon } from "./ui";
 
 export interface PickableDevice {
@@ -40,6 +40,7 @@ export function DevicePicker({
   onMerge,
   onRenameNetwork,
   networkAddresses,
+  guestInvite,
   wifiName,
   onWifiNamed,
   host = false,
@@ -79,6 +80,8 @@ export function DevicePicker({
   onRenameNetwork?: (address: string, name: string) => Promise<void>;
   /** The host's addresses on its networks, for the copy-link button. */
   networkAddresses: () => Promise<string[]>;
+  /** Only on the host's own window: a fresh guest invite, which the copy-link button copies. */
+  guestInvite?: () => Promise<GuestInvite>;
   /** Only on the host's own window: the Wi-Fi's name, once the app may read it. */
   wifiName?: string;
   /** The app has read the Wi-Fi's name again: the host is asked for it once more. */
@@ -117,7 +120,7 @@ export function DevicePicker({
         <div className="min-w-0 flex-1 pl-3">
           <WifiTitle name={wifiName} onNamed={onWifiNamed} />
         </div>
-        <CopyLinkButton networkAddresses={networkAddresses} />
+        <CopyLinkButton networkAddresses={networkAddresses} guestInvite={guestInvite} />
       </header>
       <div className="shrink-0 pb-1">
         <SearchField value={search} onChange={setSearch} placeholder="Search devices" label="Search devices" />
@@ -143,7 +146,7 @@ export function DevicePicker({
           <>
             <JoinWithLink onOpen={onJoinWithLink} />
             <DeviceSection
-              title={host ? "Guests on this laptop" : "On the same AirVite"}
+              title={host ? "Guests" : "On the same AirVite"}
               devices={onLanDrop}
               onPick={merging ? toggle : onPick}
               selected={merging}
@@ -409,6 +412,42 @@ function LanDropSection({
 }
 
 /** A device row's exact shape, shimmering: the same sizes and line heights, so the real row takes its place unmoved. */
+/**
+ * A browser joining as a guest with only a fresh invite (its saved login lost), while this computer has past guests: is
+ * it one of them? As the phone's GuestAskSheet. Only the owner's click gives it a past guest's chat; "No, someone new",
+ * closing this, or no answer in time lets it in as someone new.
+ */
+export function GuestAskSheet({ past, onAnswer }: { past: { id: string; name: string; status: string }[]; onAnswer: (guestId?: string) => void }) {
+  return (
+    <Sheet labelledBy="guest-ask-title" onClose={() => onAnswer()}>
+      <div className="px-6 pb-2 pt-2">
+        <h2 id="guest-ask-title" className="text-[17px] font-medium">
+          A guest is joining
+        </h2>
+        <p className="mt-1 text-[14px] text-muted">Is this someone you've chatted with before?</p>
+      </div>
+      <ul className="max-h-[380px] overflow-y-auto px-2">
+        {past.map((g) => (
+          <li key={g.id}>
+            <button onClick={() => onAnswer(g.id)} className="flex h-[68px] w-full items-center gap-3.5 rounded-2xl px-3 text-left transition-colors hover:bg-hover active:bg-field">
+              <ChatAvatar chat={{ id: guestChatId(g.id), title: g.name, kind: "private", online: false }} />
+              <div className="flex min-w-0 flex-1 flex-col justify-center gap-0.5">
+                <p className="truncate text-[15.5px] font-medium">{g.name}</p>
+                <p className="truncate text-[13.5px] text-muted">{g.status}</p>
+              </div>
+            </button>
+          </li>
+        ))}
+      </ul>
+      <div className="flex justify-end px-4 pt-2">
+        <button onClick={() => onAnswer()} className={FILLED_BUTTON}>
+          No, someone new
+        </button>
+      </div>
+    </Sheet>
+  );
+}
+
 function DeviceRowPlaceholder() {
   return (
     <li aria-hidden className="flex h-[68px] items-center gap-3.5 rounded-2xl px-3">
@@ -474,21 +513,36 @@ function BluetoothNote({ state, onTurnOn }: { state: "denied" | "off"; onTurnOn:
 /**
  * Copies this LANDrop's link, for someone on another computer to paste into "Join with a link" (or
  * open in a browser). Worked out when Devices opens, so the click copies at once: some browsers only
- * allow copying straight from a click, not after waiting on the network.
+ * allow copying straight from a click, not after waiting on the network. On this computer's own window it's a guest
+ * invite (the same link as the QR code's), made again before it runs out.
  */
-function CopyLinkButton({ networkAddresses }: { networkAddresses: () => Promise<string[]> }) {
+function CopyLinkButton({ networkAddresses, guestInvite }: { networkAddresses: () => Promise<string[]>; guestInvite?: () => Promise<GuestInvite> }) {
   const [link, setLink] = useState<string>();
   const [copied, setCopied] = useState(false);
   useEffect(() => {
     let cancelled = false;
-    shareableLinks(networkAddresses).then(
-      (links) => !cancelled && setLink(links[0]),
-      () => {},
-    );
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const fresh = () =>
+      guestInvite!().then(
+        (made) => {
+          if (cancelled) return;
+          setLink(made.url);
+          // A minute before it runs out, a new one, so what's copied always still works.
+          timer = setTimeout(fresh, Math.max(5_000, made.until - Date.now() - 60_000));
+        },
+        () => {},
+      );
+    if (guestInvite) void fresh();
+    else
+      shareableLinks(networkAddresses).then(
+        (links) => !cancelled && setLink(links[0]),
+        () => {},
+      );
     return () => {
       cancelled = true;
+      clearTimeout(timer);
     };
-  }, [networkAddresses]);
+  }, [networkAddresses, guestInvite]);
   useEffect(() => {
     if (!copied) return;
     const timer = setTimeout(() => setCopied(false), 2000);
@@ -499,8 +553,8 @@ function CopyLinkButton({ networkAddresses }: { networkAddresses: () => Promise<
     <button
       onClick={() => copyText(link) && setCopied(true)}
       className={ICON_BUTTON}
-      aria-label={copied ? `Copied ${link}` : `Copy this AirVite’s link: ${link}`}
-      title={copied ? "Copied" : `Copy link: ${link.replace(/^https?:\/\//, "")}`}
+      aria-label={copied ? (guestInvite ? "Copied the guest invite link" : `Copied ${link}`) : guestInvite ? "Copy a guest invite link" : `Copy this AirVite’s link: ${link}`}
+      title={copied ? "Copied" : guestInvite ? "Copy a guest invite link" : `Copy link: ${link.replace(/^https?:\/\//, "")}`}
     >
       <span aria-live="polite" className={copied ? "text-accent" : undefined}>
         {copied ? <TickIcon /> : <CopyIcon />}

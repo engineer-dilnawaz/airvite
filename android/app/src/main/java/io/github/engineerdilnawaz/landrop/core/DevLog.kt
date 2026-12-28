@@ -70,6 +70,8 @@ data class DevIssue(
     val video: String? = null,
     /** "Android", "Mac" or "Windows", for issues read back from the repo; null for this phone's own. */
     val platform: String? = null,
+    /** Filed by a guest in a browser through this phone: their words and pictures only, sent whether or not Developer mode is on. */
+    val guest: Boolean = false,
 )
 
 /**
@@ -254,13 +256,37 @@ object DevLog {
         return (before + now).takeLast(LOG_KEEP - latest.length.coerceAtMost(LOG_KEEP / 4)) + "\n--- latest 500 lines ---\n" + latest.takeLast(LOG_KEEP / 4)
     }
 
-    /** A new issue, kept with the log as it is now. */
-    fun write(title: String, points: List<String>, shots: List<String>, video: String?) {
+    /** A new issue, kept with the log as it is now. Returns its id. */
+    /**
+     * Ready to keep a guest's report with Developer mode off: its folder, and the issues already kept there. Nothing is
+     * recorded about this phone.
+     */
+    @Synchronized
+    fun ready(context: Context) {
+        if (!::dir.isInitialized) dir = File(context.filesDir, "devlog")
+        File(dir, "shots").mkdirs()
+        if (!_on.value && _issues.value.isEmpty()) _issues.value = runCatching { wire.decodeFromString(ListSerializer(DevIssue.serializer()), issuesFile.readText()) }.getOrDefault(emptyList())
+    }
+
+    /**
+     * A guest's report: their words and screenshots, without this phone's log. Kept and uploaded only while Developer
+     * mode is on (Guests checks before calling), as the laptop drops them otherwise.
+     */
+    fun writeGuest(context: Context, title: String, points: List<String>, shots: List<String>): String {
+        ready(context)
+        val id = UUID.randomUUID().toString()
+        add(DevIssue(id, title, points, shots, System.currentTimeMillis(), guest = true))
+        uploadPending()
+        return id
+    }
+
+    fun write(title: String, points: List<String>, shots: List<String>, video: String?): String {
         val id = UUID.randomUUID().toString()
         Log.i(TAG, "issue written: $title")
         logOf(id).writeText(logNow())
         add(DevIssue(id, title, points, shots, System.currentTimeMillis(), video = video))
         uploadPending()
+        return id
     }
 
     /** Saved changes to an issue go up again, into the same folder. */
@@ -309,10 +335,11 @@ object DevLog {
 
     /** Uploads every issue not in GitHub yet, one at a time; one that can't go waits for the next save or network. */
     fun uploadPending() {
+        // With Developer mode off, nothing goes, guests' reports included: they wait until it's on again.
         if (!_on.value) return
         uploads.launch {
             busy.withLock {
-                for (issue in _issues.value.filter { !it.uploaded }) {
+                for (issue in _issues.value.filter { !it.uploaded && _on.value }) {
                     _uploading.value = issue.id
                     val folder = issue.folder ?: folderFor(issue)
                     val problem = runCatching { upload(folder, files(issue), "${if (issue.folder == null) "New" else "Updated"} issue: ${issue.title}") }
@@ -323,7 +350,7 @@ object DevLog {
                     // Edited while it went: the newer words go next time round.
                     _issues.value.firstOrNull { it.id == issue.id }?.let { now -> edit(now.copy(uploaded = now == issue, folder = folder)) }
                 }
-                readShared()
+                if (_on.value) readShared()
             }
         }
     }
@@ -360,12 +387,12 @@ object DevLog {
                 appendLine("[Screen recording](video-1.mp4)")
                 appendLine()
             }
-            appendLine("[The app's log when this was written](log.txt)")
+            if (!issue.guest) appendLine("[The app's log when this was written](log.txt)")
         }
         return buildMap {
             put("issue.md", md.encodeToByteArray())
             put("issue.json", wire.encodeToString(DevIssueFile.serializer(), about).encodeToByteArray())
-            put("log.txt", (logOf(issue.id).takeIf { it.exists() }?.readText().orEmpty()).encodeToByteArray())
+            if (!issue.guest) put("log.txt", (logOf(issue.id).takeIf { it.exists() }?.readText().orEmpty()).encodeToByteArray())
             shots.forEachIndexed { i, name -> put("shot-${i + 1}.jpg", shot(name).readBytes()) }
             recording?.let { put("video-1.mp4", it.readBytes()) }
         }
@@ -391,7 +418,7 @@ object DevLog {
 
     private suspend fun readShared() {
         runCatching {
-            val res = Net.client.get(ISSUES_URL) { timeout { requestTimeoutMillis = 30_000; connectTimeoutMillis = 10_000 } }
+            val res = Net.web.get(ISSUES_URL) { timeout { requestTimeoutMillis = 30_000; connectTimeoutMillis = 10_000 } }
             if (res.status.value != 200) return
             val items = (Json.parseToJsonElement(res.bodyAsText()) as JsonObject)["items"] as JsonArray
             _shared.value = items.mapNotNull { item ->
@@ -422,7 +449,7 @@ object DevLog {
         }.toString()
         // Over what the website takes it would only be turned away, again and again.
         if (body.length > 4_400_000) return "This issue is too big to send. Edit it and take out a screenshot or the screen recording."
-        val res = Net.client.post(ISSUES_URL) {
+        val res = Net.web.post(ISSUES_URL) {
             timeout { requestTimeoutMillis = 90_000; connectTimeoutMillis = 10_000 }
             setBody(Net.body(body))
         }
@@ -442,7 +469,7 @@ object DevLog {
         val file = File(context.cacheDir, "devshots/${path.replace('/', '_')}")
         if (file.exists()) return file
         val bytes = runCatching {
-            val res = Net.client.get(ISSUES_URL) { url { parameters.append("file", path) }; timeout { requestTimeoutMillis = 30_000 } }
+            val res = Net.web.get(ISSUES_URL) { url { parameters.append("file", path) }; timeout { requestTimeoutMillis = 30_000 } }
             if (res.status.value == 200) res.readRawBytes() else null
         }.getOrNull() ?: return null
         file.parentFile?.mkdirs()
@@ -458,4 +485,20 @@ object DevLog {
 val Survive = kotlinx.coroutines.CoroutineExceptionHandler { _, error ->
     runCatching { Log.e("LANDrop", "kept running after an error", error) }
     runCatching { DevLog.recovered(error) }
+}
+
+/**
+ * One step of work that must go on after it (a loop, or a collector of the network's or Bonjour's news): what the step
+ * throws is written down as [Survive] does, and the next step still runs. Without it one failure ended the loop for
+ * good, and the app stopped reacting to network changes, or stopped sending, until it was restarted.
+ */
+inline fun keepGoing(step: () -> Unit) {
+    try {
+        step()
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        runCatching { Log.e("LANDrop", "kept running after an error", e) }
+        runCatching { DevLog.recovered(e) }
+    }
 }

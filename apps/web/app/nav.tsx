@@ -56,7 +56,7 @@ export function Rail({ panel, unread, alerts, selfName, selfId, inviting, onPane
       <RailButton label="Notifications" active={!inviting && panel === "alerts"} onClick={() => onPanel("alerts")} badge={alerts}>
         <BellIcon bold={panel === "alerts"} />
       </RailButton>
-      <RailButton label="Add a device: show QR code" active={inviting} onClick={onInvite}>
+      <RailButton label="Invite a guest: show QR code" active={inviting} onClick={onInvite}>
         <QrIcon />
       </RailButton>
       <span className="flex-1" />

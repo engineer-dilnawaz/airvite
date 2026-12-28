@@ -27,6 +27,8 @@ fun attachOf(
         // softly blurred, rather than swapped for a card and back each time it's stopped and shared again.
         if (a.stopped) return Attach.File(a.name, a.size, FileState.Remote, video = a.mimeType.startsWith("video/"), streamed = true, unshared = true, thumb = a.thumb)
         val url = streamAt(m.id)
+        // A song or recording with its sender here: its player, playing straight from them, as one kept here does.
+        if (url != null && progress == null && a.mimeType.startsWith("audio/")) return Attach.Audio(a.name, a.seconds ?: 0, a.size, url)
         return Attach.File(
             a.name, a.size, if (progress != null) FileState.Sending else FileState.Remote, progress ?: 0f, null,
             note = if (progress != null) null else if (url == null) "offline" else m.senderName,
@@ -76,7 +78,8 @@ fun attachOf(
     return when {
         uri != null && state != FileState.Failed && mime.startsWith("image/") -> Attach.Photo(seed, a.ratio ?: (4f / 3f), mime == "image/gif", uri, streamed = a.live && !kept, stopped = (a.live || ownLounge) && a.ended, moves = mime == "image/gif" || mime == "image/webp", thumb = a.thumb)
         uri != null && state != FileState.Failed && mime.startsWith("video/") -> Attach.Video(seed, a.seconds ?: 0, uri, a.ratio ?: (16f / 10f), streamed = a.live && !kept, stopped = (a.live || ownLounge) && a.ended)
-        a.ready && mime.startsWith("audio/") -> Attach.Audio(a.name, a.seconds ?: 0, a.size, uri)
+        // Kept here, or this phone's own streamed one, right here where it was picked or recorded: its player.
+        (a.ready || (mine && a.live && uri != null)) && mime.startsWith("audio/") -> Attach.Audio(a.name, a.seconds ?: 0, a.size, uri)
         // A photo or video on its way shows its sender's small preview, with a ring, until it's here.
         else -> Attach.File(
             a.name, a.size, state, progress ?: 0f, uri.takeIf { a.ready || a.live }, note = note ?: (if (kept) "they saved a copy" else if (a.stopped) "you stopped sharing it" else "streaming from here").takeIf { a.live },
@@ -193,7 +196,8 @@ fun fold(
         // Still on their sender's device and not asked for yet: what the album's download fetches.
         val fetch = run.filter { remote(it) && (attachments[it.id] as? Attach.File)?.download == true }
         // As big as its sender said from its first, so its "+" never climbs as the rest arrive.
-        val said = run.maxOf { it.albumCount ?: 0 }
+        // Your own is whole here from the moment it's sent: one of it deleted leaves no "+" waiting for it.
+        val said = run.maxOf { if (it.senderId == "self") 0 else it.albumCount ?: 0 }
         attachments[head.id] = if (rest != null) Attach.Album(tiles, sending, fetch.map { it.id }, fetch.sumOf { it.attachment!!.size }, maxOf(rest.count, said), rest.streams, rest.stoppedStreams, head.albumId, here = rest.count)
             else Attach.Album(tiles, sending, fetch.map { it.id }, fetch.sumOf { it.attachment!!.size }, maxOf(tiles.size, said), albumId = head.albumId, here = tiles.size)
         members[head.id] = (rest?.ids ?: run.map { it.id }) + listOfNotNull(words?.id)

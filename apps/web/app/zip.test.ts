@@ -85,6 +85,30 @@ describe("reading a zip a piece at a time", () => {
     expect(await (await unzipEntry(read, entries.find((e) => e.path === "Trip/plan.md")!)).text()).toBe("# Day one");
   });
 
+  it("streams a file's packed bytes when it can, so a file of gigabytes inside is never held whole to unpack", async () => {
+    const zip = makeZip(files);
+    const { read } = reader(zip);
+    const entries = await readZip(read, zip.length);
+    let whole = 0;
+    const streamed: ReadRange = Object.assign(async (start: number, end: number) => {
+      whole += end - start + 1;
+      return zip.slice(start, end + 1);
+    }, {
+      // Handed over a few bytes at a time, as a network body comes.
+      stream: async (start: number, end: number) =>
+        new ReadableStream<Uint8Array<ArrayBuffer>>({
+          start(out) {
+            for (let at = start; at <= end; at += 7) out.enqueue(zip.slice(at, Math.min(end, at + 6) + 1));
+            out.close();
+          },
+        }),
+    });
+    const notes = entries.find((e) => e.path === "Trip/notes.txt")!;
+    expect(await (await unzipEntry(streamed, notes)).text()).toBe("Packed and ready ".repeat(200));
+    // Only its 30-byte header is read whole; the packed bytes come through the stream.
+    expect(whole).toBe(30);
+  });
+
   it("says plainly when the file isn't a zip", async () => {
     const notZip = new TextEncoder().encode("just some text, not a zip at all");
     await expect(readZip(reader(notZip).read, notZip.length)).rejects.toThrow("isn't a zip");

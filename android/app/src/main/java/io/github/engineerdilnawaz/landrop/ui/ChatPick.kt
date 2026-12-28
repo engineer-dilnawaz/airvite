@@ -266,7 +266,10 @@ internal fun describeFile(context: Context, uri: Uri): Picked? = runCatching {
             if (!c.isNull(1)) size = c.getLong(1)
         }
     }
-    val mime = resolver.getType(uri) ?: android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(name.substringAfterLast('.', "").lowercase()) ?: "application/octet-stream"
+    // A provider that doesn't know what it holds (Downloads and some file managers say "application/octet-stream" of a
+    // HEIC or a photo) goes by its name, as the laptops' browsers do: a photo or video then shows as one, without its name.
+    val given = resolver.getType(uri)?.takeUnless { it == "application/octet-stream" }
+    val mime = given ?: android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(name.substringAfterLast('.', "").lowercase()) ?: "application/octet-stream"
     if (mime == DocumentsContract.Document.MIME_TYPE_DIR) return@runCatching null
     val measured = io.github.engineerdilnawaz.landrop.core.measure(context, uri, mime)
     Picked(uri.toString(), name, size, mime, measured.ratio ?: 4f / 3f, measured.seconds ?: 0)

@@ -65,8 +65,12 @@ import {
 import { SEEN_STREAMS_KEY, useSeenEdits } from "./seen-edits";
 import { Appear, Foldable, Stack } from "./fold";
 import { VideoStill } from "./video-still";
+import { readFromSender } from "./lounge";
+import { streamedPreviewCap } from "./settings";
 import { useDraft } from "./drafts";
 import { useTypistsIn } from "./typing";
+import { SEARCH_CAP } from "@landrop/protocol";
+import { matchLabel, searchLoaded, totalOf, type ChatSearcher, type Found } from "./chat-search";
 
 /**
  * Browsers name every pasted screenshot or copied image "image.png"; give each a distinct,
@@ -136,9 +140,13 @@ export interface OpenChat {
   /** A chat with a paired laptop: what only those chats can do. */
   paired?: PairedChat;
   /** A group of paired devices this computer left: read only, until it's deleted. */
-  left?: { onDelete: () => void };
+  left?: { onDelete: () => void; /** Who removed this computer, when it didn't leave by itself. */ by?: string };
   /** A phone with the LANDrop app, which this computer (named here) passes the chat on to and can read. */
   relayedBy?: string;
+  /** Says who can read it in place of what its kind says, on the card atop the chat (the browser guest page's). */
+  scope?: { icon: ReactNode; title: string; body: string };
+  /** A browser guest this computer hosts: Remove, until they're removed. */
+  guest?: { onRemove?: () => void };
 }
 
 export interface PairedChat {
@@ -207,7 +215,11 @@ export function ChatView({
   mentions,
   wifi,
   pages,
+  search: searcher,
   clipboard,
+  headerAction,
+  menu,
+  filesOnSender,
 }: {
   chat: OpenChat;
   /** Others' live drafts (with Live typing on) and what they've picked to send, as they change. */
@@ -245,8 +257,14 @@ export function ChatView({
     /** Something just copied in another app, to send in a tap (the laptop app's window only). */
     offer?: CopyOffer;
   };
-  /** Leaves the chat: back to the list on phones, the welcome screen on computers. */
-  onBack: () => void;
+  /** Leaves the chat: back to the list on phones, the welcome screen on computers. None where there's nowhere to go back to. */
+  onBack?: () => void;
+  /** Beside the search button in the header: the guest page's Developer mode switch. */
+  headerAction?: ReactNode;
+  /** The chat menu's items in place of a chat's own; none, no menu. */
+  menu?: { label: string; onSelect: () => void; danger?: boolean }[];
+  /** Others' files stay on their sender and are read from there: View and Save on each file's card, as the phones show them. */
+  filesOnSender?: { onSave: (message: Message) => void };
   /** A group's members, name and settings. */
   onGroupInfo: () => void;
   /** The Wi-Fi Lounge's name, members, media and settings. */
@@ -310,6 +328,8 @@ export function ChatView({
    * short of the newest. Each `on…` reads the next page that way; onAround reads around a message not loaded.
    */
   pages?: { older: boolean; newer: boolean; onOlder: () => void; onNewer: () => void; onAround: (id: string) => Promise<boolean>; onNewest: () => void };
+  /** Search in the whole chat on the host (chat-search.ts); without it, search looks in what's loaded, all of a chat here. */
+  search?: ChatSearcher;
   /** The clips shared on this Wi-Fi and where a shared picture is fetched from, for the + sheet's Clipboard picker. */
   clipboard?: { clips: SharedClip[]; pictureUrl: (id: string) => string };
   /** Set while messages are picked: which are, and what can be done with them. */
@@ -321,6 +341,8 @@ export function ChatView({
     onCancel: () => void;
   };
 }) {
+  // Read each time the chat draws, so a size just picked in Settings applies when it's back.
+  const previewCap = streamedPreviewCap();
   const bottomRef = useRef<HTMLDivElement>(null);
   const scrollerRef = useRef<HTMLElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
@@ -411,32 +433,67 @@ export function ChatView({
   }
 
   /**
-   * Search in this chat: what's typed, what was last searched for (Enter or the search button; typing alone
-   * never moves the chat), and which match is shown, counted from the oldest. Undefined when not searching.
+   * Search in this chat: what's typed, what was last searched for (Enter or the search button; typing alone never moves
+   * the chat), and which match is shown, counted from the newest (0), as on the phones. `count`, how many match, up to
+   * SEARCH_CAP, and `counts` per chat, undefined while they're looked for; `hit`, the match shown. Undefined when not searching.
    */
-  const [searching, setSearch] = useState<{ chatId: string; query: string; searched: string; at: number }>();
+  const [searching, setSearch] = useState<{ chatId: string; query: string; searched: string; match: number; count?: number; counts?: number[]; hit?: Found }>();
   // A search belongs to the chat it was started in; another chat opens without one.
   const search = searching?.chatId === chat.id ? searching : undefined;
-  const needle = search?.searched.trim().toLowerCase() ?? "";
-  const matches = needle
-    ? messages.filter((m) => (m.text ?? "").toLowerCase().includes(needle) || (m.attachment?.name ?? "").toLowerCase().includes(needle)).map((m) => m.id)
-    : [];
-  const at = search ? Math.min(search.at, matches.length - 1) : -1;
-  const currentMatch = at >= 0 ? matches[at] : undefined;
-
+  const currentMatch = search?.hit?.id;
+  /** Answers for a search or a step no longer asked for (another search, a closed one, another chat) are dropped. */
+  const searchAsked = useRef(0);
+  /** A step on its way: another press waits for it rather than stepping from the same match again. */
+  const stepping = useRef(false);
+  const messagesNow = useRef(messages);
+  messagesNow.current = messages;
+  const searchIn = () => searcher ?? searchLoaded(messagesNow.current);
   /** A message asked for before it was drawn: shown once it is. */
   const pendingJump = useRef<{ id: string; smooth: boolean }>(undefined);
   /** A message asked for that wasn't loaded: gone to once its page is. */
   const pendingPage = useRef<string>(undefined);
 
-  /** Searches for what's typed, starting on the newest match as WhatsApp does; older ones are up. */
+  /** Searches the whole chat for what's typed, starting on the newest match as WhatsApp does; older ones are up. */
   const runSearch = () => {
     if (!search) return;
-    const q = search.query.trim().toLowerCase();
-    const count = q ? messages.filter((m) => (m.text ?? "").toLowerCase().includes(q) || (m.attachment?.name ?? "").toLowerCase().includes(q)).length : 0;
-    setSearch({ ...search, searched: search.query, at: count - 1 });
+    const q = search.query.trim();
+    const asked = ++searchAsked.current;
+    stepping.current = false;
+    setSearch({ chatId: search.chatId, query: search.query, searched: search.query, match: 0 });
+    if (!q) return;
+    const where = searchIn();
+    void (async () => {
+      const counts = await where.count(q);
+      const first = totalOf(counts) ? await where.step(q, counts, undefined, true) : undefined;
+      if (asked !== searchAsked.current) return;
+      setSearch((s) => s && { ...s, counts, count: first ? totalOf(counts) : 0, hit: first });
+    })().catch(() => asked === searchAsked.current && setSearch((s) => s && { ...s, counts: [], count: 0 }));
   };
-  const step = (by: number) => setSearch((s) => s && { ...s, at: Math.max(0, Math.min(matches.length - 1, at + by)) });
+  /** The next match older or newer than the one shown; past the last older one, the count is known exactly. */
+  const step = (older: boolean) => {
+    const s = search;
+    if (!s?.hit || !s.counts || stepping.current) return;
+    const asked = searchAsked.current;
+    stepping.current = true;
+    void searchIn()
+      .step(s.searched.trim(), s.counts, s.hit, older)
+      .then((next) => {
+        if (asked !== searchAsked.current) return;
+        if (!next) {
+          if (older) setSearch((x) => x && { ...x, count: x.match + 1 });
+          return;
+        }
+        setSearch((x) => x && { ...x, hit: next, match: x.match + (older ? 1 : -1) });
+      })
+      .catch(() => {})
+      .finally(() => (stepping.current = false));
+  };
+  const canOlder = search?.count !== undefined && (search.count >= SEARCH_CAP || search.match < search.count - 1);
+  const canNewer = !!search && search.match > 0;
+  const closeSearch = () => {
+    searchAsked.current++;
+    setSearch(undefined);
+  };
 
   /**
    * Whether the newest messages are in view (for the way back down), and the newest that was when you were last there:
@@ -560,7 +617,7 @@ export function ChatView({
   // Rows only redraw when their own message changes, so their handlers are read at call time, never stale.
   const handlers = useRef<RowActions>(undefined!);
   useLayoutEffect(() => {
-    handlers.current = { onOpenMedia, onOpenFolder, onOpenFile, onShareAgain, onWant, onRetry, onStream, onCopied, onCopyChoice, onReply, onLongPress, onOpenSender, onToggle: (m) => selection?.onToggle(m), onOpenAlbum, onLongPressAlbum, onToggleMany: (ms) => selection?.onToggleMany(ms), showMessage, quoteOf: quoteLook.current };
+    handlers.current = { onOpenMedia, onOpenFolder, onOpenFile, onShareAgain, onWant, onSave: (m) => filesOnSender?.onSave(m), onRetry, onStream, onCopied, onCopyChoice, onReply, onLongPress, onOpenSender, onToggle: (m) => selection?.onToggle(m), onOpenAlbum, onLongPressAlbum, onToggleMany: (ms) => selection?.onToggleMany(ms), showMessage, quoteOf: quoteLook.current };
   });
 
   const [rowActions] = useState<RowActions>(() => ({
@@ -569,6 +626,7 @@ export function ChatView({
     onOpenFile: (m) => handlers.current.onOpenFile(m),
     onShareAgain: (m) => handlers.current.onShareAgain(m),
     onWant: (m) => handlers.current.onWant(m),
+    onSave: (m) => handlers.current.onSave(m),
     onRetry: (ms) => handlers.current.onRetry(ms),
     onStream: (ms, what) => handlers.current.onStream(ms, what),
     onCopied: (m) => handlers.current.onCopied(m),
@@ -736,6 +794,8 @@ export function ChatView({
                   thumbUrls={ids.map((id) => urls(id).thumb)}
                   localPreviews={ids.map((id) => localPreviews[id])}
                   receipt={own ? receiptOf(last) : undefined}
+                  // Someone else's whose sender (a paired device or a guest) isn't here: what's still to come stays still.
+                  senderAway={!own && chat.kind === "private" && (!!chat.paired || !!chat.guest) && !chat.online}
                   actions={rowActions}
                 />
               );
@@ -768,9 +828,11 @@ export function ChatView({
                 pinned={!!pinned && all.includes(pinned.id)}
                 downloadUrl={download}
                 previewUrl={preview}
-                thumbUrl={sized(bubbleThumbPx(m.attachment?.ratio))}
+                // Not here yet, read from its sender: no bigger than Settings → Chats → Streamed previews.
+                thumbUrl={sized(readFromSender(m) ? Math.min(previewCap, bubbleThumbPx(m.attachment?.ratio)) : bubbleThumbPx(m.attachment?.ratio))}
                 localPreview={localPreviews[m.id]}
                 receipt={own ? receiptOf(m) : undefined}
+                onSender={!!filesOnSender && !own}
                 actions={rowActions}
               />
             );
@@ -938,7 +1000,7 @@ export function ChatView({
       // As the phones' SearchBar: the field, then a round search button until it's searched, then which match of how
       // many and steps to older and newer ones.
       <header className="z-10 flex h-16 shrink-0 items-center bg-panel pl-1 pr-2 pt-[env(safe-area-inset-top)] box-content md:box-border md:pt-0">
-        <button onClick={() => setSearch(undefined)} className="flex size-12 shrink-0 items-center justify-center rounded-full text-foreground" aria-label="Close search" title="Close search">
+        <button onClick={closeSearch} className="flex size-12 shrink-0 items-center justify-center rounded-full text-foreground" aria-label="Close search" title="Close search">
           <BackIcon />
         </button>
         <input
@@ -952,11 +1014,11 @@ export function ChatView({
             if (e.key === "Enter") {
               e.preventDefault();
               if (search.query !== search.searched) runSearch();
-              else step(e.shiftKey ? 1 : -1);
+              else if (e.shiftKey ? canNewer : canOlder) step(!e.shiftKey);
             }
             if (e.key === "Escape") {
               e.stopPropagation();
-              setSearch(undefined);
+              closeSearch();
             }
           }}
           placeholder="Search this chat"
@@ -977,14 +1039,14 @@ export function ChatView({
         ) : (
           <>
             <span aria-live="polite" className="m3 shrink-0 pl-2.5 text-[13px] tabular-nums text-muted">
-              {matches.length ? `${(at + 1).toLocaleString()} of ${matches.length.toLocaleString()}` : "No results"}
+              {search.count === undefined ? "" : search.count ? matchLabel(search.match, search.count) : "No results"}
             </span>
-            <button onClick={() => step(-1)} disabled={at <= 0} className="flex size-12 shrink-0 items-center justify-center rounded-full text-foreground disabled:text-muted/40" aria-label="Older match" title="Older match">
+            <button onClick={() => step(true)} disabled={!canOlder} className="flex size-12 shrink-0 items-center justify-center rounded-full text-foreground disabled:text-muted/40" aria-label="Older match" title="Older match">
               <span className="rotate-180">
                 <ChevronIcon size={24} />
               </span>
             </button>
-            <button onClick={() => step(1)} disabled={at < 0 || at >= matches.length - 1} className="flex size-12 shrink-0 items-center justify-center rounded-full text-foreground disabled:text-muted/40" aria-label="Newer match" title="Newer match">
+            <button onClick={() => step(false)} disabled={!canNewer} className="flex size-12 shrink-0 items-center justify-center rounded-full text-foreground disabled:text-muted/40" aria-label="Newer match" title="Newer match">
               <ChevronIcon size={24} />
             </button>
           </>
@@ -994,12 +1056,14 @@ export function ChatView({
       // As the phones' ChatBar: back, who it is and whether they're here, search and the menu, on the panel. The laptop
       // has its chat list beside it, so no back there.
       <header className="z-10 flex h-16 shrink-0 items-center bg-panel px-1 pt-[env(safe-area-inset-top)] box-content md:box-border md:pl-2 md:pt-0">
-        <button onClick={onBack} className="flex size-12 shrink-0 items-center justify-center rounded-full text-foreground md:hidden" aria-label="Back to chats">
-          <BackIcon />
-        </button>
+        {onBack && (
+          <button onClick={onBack} className="flex size-12 shrink-0 items-center justify-center rounded-full text-foreground md:hidden" aria-label="Back to chats">
+            <BackIcon />
+          </button>
+        )}
         {/* Like WhatsApp, a group's or the Lounge's name opens its info; any other chat's, what's been shared in it. */}
         <button
-          onClick={chat.kind === "group" ? onGroupInfo : chat.kind === "everyone" ? onLoungeInfo : onShowFiles}
+          onClick={chat.kind === "group" ? onGroupInfo : chat.kind === "everyone" ? onLoungeInfo : chat.guest ? undefined : onShowFiles}
           className="flex min-w-0 flex-1 items-center px-1 py-1.5 text-left transition-colors sq-14 hover:bg-hover"
           aria-label={chat.kind === "group" ? `${chat.title}: group info` : chat.kind === "everyone" ? `${chat.title}: info` : `${chat.title}: media and files`}
         >
@@ -1009,32 +1073,38 @@ export function ChatView({
             <Marquee className={`m3 text-[13px] ${chat.typingStatus ? "text-accent" : "text-muted"}`}>{chat.typingStatus ?? chat.subtitle}</Marquee>
           </span>
         </button>
-        <button onClick={() => setSearch({ chatId: chat.id, query: "", searched: "", at: -1 })} className="flex size-12 shrink-0 items-center justify-center rounded-full text-foreground" aria-label="Search this chat" title="Search">
+        {headerAction}
+        <button onClick={() => {
+            searchAsked.current++;
+            setSearch({ chatId: chat.id, query: "", searched: "", match: 0 });
+          }} className="flex size-12 shrink-0 items-center justify-center rounded-full text-foreground" aria-label="Search this chat" title="Search">
           <SearchIcon size={24} />
         </button>
-        <DropdownMenu
+        {(!menu || menu.length > 0) && <DropdownMenu
           label="Chat menu"
           buttonClass="!size-12 !text-foreground"
-          items={wifi && !wifi.current ? [
+          items={menu ?? (wifi && !wifi.current ? [
             // A past Wi-Fi's Lounge is only to read: what the menu does would act on this Wi-Fi's.
-            { label: "Close chat", onSelect: onBack },
+            ...(onBack ? [{ label: "Close chat", onSelect: onBack }] : []),
           ] : [
             ...(chat.kind === "group" ? [{ label: "Group info", onSelect: onGroupInfo }] : []),
             ...(chat.kind === "everyone" ? [{ label: "Lounge info", onSelect: onLoungeInfo }] : []),
-            { label: "Media and files", onSelect: onShowFiles },
+            // A guest's chat has no info page yet, as on the phone.
+            ...(chat.guest ? [] : [{ label: "Media and files", onSelect: onShowFiles }]),
             ...(onShowTrash ? [{ label: "Deleted for me", onSelect: onShowTrash }] : []),
             ...(chat.paired && !chat.paired.unpaired ? [{ label: `Ask ${chat.title} for history`, onSelect: chat.paired.onAskHistory }] : []),
             ...(chat.paired ? [{ label: "Security code", onSelect: chat.paired.onSecurityCode }] : []),
             // Put aside from above the message box and still fresh: brought back.
             ...(composer.offer?.dismissed && !files.length && !editing ? [{ label: "Show copied", onSelect: composer.offer.dismissed.restore }] : []),
             { label: chatPinned ? "Unpin chat" : "Pin chat to top", onSelect: onTogglePinChat },
-            { label: "Close chat", onSelect: onBack },
-            { label: chat.kind === "private" ? "Delete chat" : "Clear chat", onSelect: onClearChat, danger: true },
+            ...(onBack ? [{ label: "Close chat", onSelect: onBack }] : []),
+            { label: chat.kind === "private" && !chat.guest ? "Delete chat" : "Clear chat", onSelect: onClearChat, danger: true },
+            ...(chat.guest?.onRemove ? [{ label: "Remove", onSelect: chat.guest.onRemove, danger: true }] : []),
             ...(chat.kind === "group" && !chat.left ? [{ label: "Leave group", onSelect: onLeaveGroup, danger: true }] : []),
             ...(chat.left ? [{ label: "Delete group", onSelect: chat.left.onDelete, danger: true }] : []),
             ...(chat.paired && !chat.paired.unpaired ? [{ label: "Unpair", onSelect: chat.paired.onUnpair, danger: true }] : []),
-          ]}
-        />
+          ])}
+        />}
       </header>
       )}
 
@@ -1120,11 +1190,11 @@ export function ChatView({
             <div className="page-in mx-1.5 mb-3 mt-2 flex flex-col bg-panel/94 p-3.5 sq-22">
               <div className="flex items-center">
               <span className="flex size-10 shrink-0 items-center justify-center rounded-full bg-chip-on text-chip-on-ink">
-                {chat.kind === "everyone" ? <PeopleIcon size={20} /> : chat.relayedBy ? <DevicesIcon size={20} /> : <LockIcon size={20} />}
+                {chat.scope ? chat.scope.icon : chat.kind === "everyone" ? <PeopleIcon size={20} /> : chat.relayedBy ? <DevicesIcon size={20} /> : <LockIcon size={20} />}
               </span>
               <div className="ml-3 min-w-0 flex-1 text-left">
                 <p className="m3 text-[15px] font-semibold text-foreground">
-                  {chat.kind === "everyone"
+                  {chat.scope ? chat.scope.title : chat.kind === "everyone"
                     ? "Everyone on this Wi-Fi"
                     : chat.kind === "group"
                       ? "Just the devices in this group"
@@ -1135,7 +1205,7 @@ export function ChatView({
                           : "Just the two of you"}
                 </p>
                 <p className="text-[13px] leading-[18px] tracking-[0.5px] text-muted">
-                  {chat.kind === "everyone"
+                  {chat.scope ? chat.scope.body : chat.kind === "everyone"
                     ? "Messages here go to everyone on this Wi-Fi who opens AirVite. Nothing goes to the internet."
                     : chat.kind === "group" && isPhoneGroupChat(chat.id)
                       ? "A group of paired devices. Messages and files are sealed between each two members, so only they can read them. Only members your laptop is paired with get what you send here. Nothing goes to the internet."
@@ -1225,7 +1295,7 @@ export function ChatView({
               {wifi.loading && <Spinner size={12} />} These messages are from {wifi.name}. You’re not on that Wi-Fi, so you can only read them.
             </ClosedFooter>
           ) : chat.left ? (
-            <ClosedFooter title="You left this group" action={{ label: "Delete chat", danger: true, onClick: chat.left.onDelete }}>
+            <ClosedFooter title={chat.left.by ? `${chat.left.by} removed you` : "You left this group"} action={{ label: "Delete chat", danger: true, onClick: chat.left.onDelete }}>
               You can’t send or get messages here. What was said stays until you delete it.
             </ClosedFooter>
           ) : chat.paired?.unpaired ? (
@@ -1849,6 +1919,8 @@ interface RowActions {
   onOpenFile: (message: Message) => void;
   onShareAgain: (message: Message) => void;
   onWant: (message: Message) => void;
+  /** Saves someone's file read from its sender (filesOnSender). */
+  onSave: (message: Message) => void;
   onRetry: (messages: Message[]) => void;
   onStream: (messages: Message[], what: "keep" | "stop" | "share") => Promise<void>;
   /** Its words or picture were copied from the bubble: its sender may hear so. */
@@ -1890,8 +1962,11 @@ const MessageRow = memo(function MessageRow({
   receipt,
   actions,
   deletedCount,
+  onSender = false,
 }: RowLook & {
   message: Message;
+  /** Someone's file read from its sender: View and Save on its card. */
+  onSender?: boolean;
   /** Text sent with this photo or video, drawn under it. */
   caption?: Message;
   pinned: boolean;
@@ -1937,6 +2012,7 @@ const MessageRow = memo(function MessageRow({
         onOpenFile={m.attachment ? () => actions.onOpenFile(m) : undefined}
         onShareAgain={own && m.attachment?.status === "offline" && !m.attachment.folder ? () => actions.onShareAgain(m) : undefined}
         onWant={m.attachment?.status === "remote" && !m.attachment.wanted ? () => actions.onWant(m) : undefined}
+        onSave={onSender && m.attachment ? () => actions.onSave(m) : undefined}
         onRetry={() => actions.onRetry([m])}
         onStream={m.attachment?.streamed ? (what) => actions.onStream([m], what) : undefined}
         onCopied={() => actions.onCopied(m)}
@@ -1980,9 +2056,12 @@ const AlbumRow = memo(
     thumbUrls,
     localPreviews,
     receipt,
+    senderAway,
     actions,
   }: RowLook & {
     messages: Message[];
+    /** Someone else's album whose sender isn't here now. */
+    senderAway: boolean;
     /** Text sent with the album, drawn under its tiles. */
     caption?: Message;
     pinned: boolean;
@@ -2032,7 +2111,7 @@ const AlbumRow = memo(
           pinned={pinned}
           downloadUrl=""
           previewUrl=""
-          album={{ tiles, onOpen: (id, item) => actions.onOpenAlbum(messages, id, item) }}
+          album={{ tiles, senderAway, onOpen: (id, item) => actions.onOpenAlbum(messages, id, item) }}
           onStream={messages.some((x) => x.attachment?.streamed) ? (what) => actions.onStream(messages, what) : undefined}
           onRetry={() => actions.onRetry(messages)}
           onOpenMedia={() => actions.onOpenAlbum(messages, m.id)}

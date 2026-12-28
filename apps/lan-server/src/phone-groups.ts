@@ -24,6 +24,8 @@ export interface PhoneGroup {
   left: Record<string, number>;
   /** Left and then deleted here: off the chat list until someone adds this laptop again. Never sent. */
   deleted?: boolean;
+  /** Out because the creator removed this laptop: the creator's device id, for "<name> removed you". Never sent. */
+  removedBy?: string;
 }
 
 /** A new group's id, in the phones' form (Groups.newId). */
@@ -82,6 +84,16 @@ export function mergeGroup(local: PhoneGroup | undefined, incoming: WireGroup, a
 export function leaveGroup(group: PhoneGroup, who: string, at: number): PhoneGroup | undefined {
   if (!group.members.includes(who)) return undefined;
   return { ...group, members: group.members.filter((m) => m !== who), left: { ...group.left, [who]: at } };
+}
+
+/**
+ * Its creator (`by`) removed `member` at `at`: taken as that member leaving, so news from members who hadn't heard yet
+ * can't bring them back. Undefined unless `by` is the creator and still in it, and `member` is someone else in it:
+ * only the creator removes anyone, and never themselves.
+ */
+export function removeMember(group: PhoneGroup, by: string, member: string, at: number): PhoneGroup | undefined {
+  if (by !== group.createdBy || member === by || !group.members.includes(by)) return undefined;
+  return leaveGroup(group, member, at);
 }
 
 /** As members tell each other of it: names only of those in it now. */

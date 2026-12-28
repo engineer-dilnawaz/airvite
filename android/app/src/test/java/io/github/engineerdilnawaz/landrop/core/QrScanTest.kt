@@ -82,4 +82,12 @@ class QrScanTest {
         assertNull(landropAddress("https://example.com/menu"))
         assertEquals("http://my-mac.local:4545", landropAddress("http://my-mac.local:4545"))
     }
+
+    // A guest invite carries a one-person key for a browser: the scanner must say so, never pair with its host.
+    @Test fun aGuestInviteIsToldApartFromADevicesCode() {
+        assertEquals(true, isGuestInvite("http://192.168.0.42:4545/g#i=abc&k=xyz"))
+        assertEquals(false, isGuestInvite("http://192.168.0.42:4545/?via=qr"))
+        assertEquals(false, isGuestInvite("http://192.168.0.42:4545"))
+        assertEquals(false, isGuestInvite("https://example.com/g#i=abc&k=xyz"))
+    }
 }

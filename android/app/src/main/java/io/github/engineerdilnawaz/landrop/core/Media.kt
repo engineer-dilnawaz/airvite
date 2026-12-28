@@ -144,6 +144,7 @@ fun streamSize(url: String): Long? = runCatching { rangeOf(url, "0-0")?.second }
 private fun rangeOf(url: String, range: String): Pair<ByteArray, Long?>? {
     val c = java.net.URL(url).openConnection() as java.net.HttpURLConnection
     return try {
+        c.instanceFollowRedirects = false
         c.connectTimeout = 8_000; c.readTimeout = 15_000
         c.setRequestProperty("Range", "bytes=$range")
         if (c.responseCode != 206) null
@@ -208,14 +209,13 @@ fun pickedPicture(context: android.content.Context, source: android.net.Uri, mim
 fun remoteFrame(url: String, mime: String, size: Long, side: Int): android.graphics.Bitmap? = runCatching {
     if (mime.startsWith("video/")) android.media.MediaMetadataRetriever().run {
         try {
-            setDataSource(url, HashMap())
             // The same moment as the sender's own preview, sharper.
-            still(side, side * 2)
+            RangedSource(url, size).use { setDataSource(it); still(side, side * 2) }
         } finally { release() }
     } else {
         if (size !in 1..MAX_PREVIEWED_PHOTO_BYTES) return null
         val bytes = (java.net.URL(url).openConnection() as java.net.HttpURLConnection).run {
-            try { connectTimeout = 8_000; readTimeout = 15_000; inputStream.use { it.readBytes() } } finally { disconnect() }
+            try { instanceFollowRedirects = false; connectTimeout = 8_000; readTimeout = 15_000; inputStream.use { it.readBytes() } } finally { disconnect() }
         }
         android.graphics.ImageDecoder.decodeBitmap(android.graphics.ImageDecoder.createSource(java.nio.ByteBuffer.wrap(bytes))) { d, info, _ ->
             val k = minOf(1f, side.toFloat() / info.size.width, side * 2f / info.size.height)
@@ -224,6 +224,39 @@ fun remoteFrame(url: String, mime: String, size: Long, side: Int): android.graph
         }
     }
 }.getOrNull()
+
+/**
+ * A file over HTTP for MediaMetadataRetriever, read in ranges through rangeOf, which never follows a redirect: the
+ * retriever's own HTTP reader would, and a hostile device could point it at this phone's localhost or the Wi-Fi.
+ * Read RANGED_PIECE at a time, as the retriever asks for a few KB at once.
+ */
+private class RangedSource(private val url: String, known: Long) : android.media.MediaDataSource() {
+    /** Its size: as its message says, else as its server does. */
+    private val total by lazy { known.takeIf { it > 0 } ?: streamSize(url) ?: -1L }
+    private var pieceAt = 0L
+    private var piece = ByteArray(0)
+
+    override fun getSize() = total
+
+    @Synchronized override fun readAt(position: Long, buffer: ByteArray, offset: Int, size: Int): Int {
+        if (size <= 0) return 0
+        if (total in 0..position) return -1
+        if (position !in pieceAt until pieceAt + piece.size) {
+            val end = position + RANGED_PIECE - 1
+            piece = rangeOf(url, "$position-${if (total > 0) minOf(total - 1, end) else end}")?.first ?: throw java.io.IOException("unreadable")
+            pieceAt = position
+            if (piece.isEmpty()) return -1
+        }
+        val from = (position - pieceAt).toInt()
+        val n = minOf(size, piece.size - from)
+        piece.copyInto(buffer, offset, from, from + n)
+        return n
+    }
+
+    override fun close() { piece = ByteArray(0) }
+}
+
+private const val RANGED_PIECE = 256 * 1024
 
 /** Nearly black all over: a fade-in's first frame, no use as a preview. */
 /**

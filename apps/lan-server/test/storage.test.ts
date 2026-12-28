@@ -33,7 +33,7 @@ let fromHost = false;
 beforeEach(async () => {
   root = await mkdtemp(join(tmpdir(), "landrop-storage-"));
   dataDir = join(root, "networks", "home");
-  app = await buildApp({ dataDir, networkId: "home", isHost: () => fromHost });
+  app = await buildApp({ oldGuests: true, dataDir, networkId: "home", isHost: () => fromHost });
   await app.listen({ host: "127.0.0.1", port: 0 });
   base = `http://127.0.0.1:${(app.server.address() as { port: number }).port}`;
 });
@@ -333,7 +333,7 @@ describe("a folder that isn't where it should be", () => {
     const neighbour = join(root, "precious");
     await mkdir(neighbour, { recursive: true });
     await writeFile(join(neighbour, "keep.txt"), "mine");
-    app = await buildApp({ dataDir: elsewhere, networkId: "home", isHost: () => fromHost });
+    app = await buildApp({ oldGuests: true, dataDir: elsewhere, networkId: "home", isHost: () => fromHost });
     await app.listen({ host: "127.0.0.1", port: 0 });
     base = `http://127.0.0.1:${(app.server.address() as { port: number }).port}`;
     const host = await join_("Mac", true);

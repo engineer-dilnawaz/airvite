@@ -20,6 +20,9 @@ import io.ktor.server.response.respondText
 import io.ktor.server.routing.get
 import io.ktor.server.routing.post
 import io.ktor.server.routing.routing
+import io.ktor.server.application.install
+import io.ktor.server.websocket.WebSockets
+import io.ktor.server.websocket.webSocket
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -38,6 +41,8 @@ class PeerServer(
     /** This device's health; asked with a challenge, signed to prove it's this device. */
     private val health: (challenge: String?) -> Health,
     private val photo: () -> Photo?,
+    /** Browsers this phone hosts as guests: their page, socket and files (see Guests). */
+    private val guests: Guests,
 ) {
     private var server: EmbeddedServer<*, *>? = null
 
@@ -48,7 +53,10 @@ class PeerServer(
     suspend fun start(last: Int? = null): Int {
         for (port in listOfNotNull(DEFAULT_PORT, last?.takeIf { it in 1024..65535 && it != DEFAULT_PORT }, 0)) {
             try {
-                val s = embeddedServer(CIO, port = port, host = "0.0.0.0") { routing { routes() } }
+                val s = embeddedServer(CIO, port = port, host = "0.0.0.0") {
+                    install(WebSockets) { maxFrameSize = MAX_GUEST_FRAME }
+                    routing { routes() }
+                }
                 s.startSuspend(wait = false)
                 server = s
                 return s.engine.resolvedConnectors().first().port
@@ -81,9 +89,25 @@ class PeerServer(
         }
     }
 
+    /** A guest route that fails answers 500, never more. */
+    private suspend fun ApplicationCall.guestRoute(handle: suspend ApplicationCall.() -> Unit) {
+        try {
+            handle()
+        } catch (e: Exception) {
+            android.util.Log.w("PeerServer", "guest route", e)
+            runCatching { respond(HttpStatusCode.InternalServerError) }
+        }
+    }
+
     private fun <T> parse(s: KSerializer<T>, text: String) = wire.decodeFromString(s, text)
 
     private fun io.ktor.server.routing.Route.routes() {
+        // A guest's browser: its page, its socket, this phone's files in its chat, and this app to install.
+        get("/g") { call.guestRoute { guests.page(this) } }
+        webSocket("/g/ws") { guests.serve(this) }
+        get("/g/file/{id}") { call.guestRoute { guests.file(this) } }
+        get("/g/app.apk") { call.guestRoute { guests.apk(this) } }
+        get("/g/shot/{issue}/{n}") { call.guestRoute { guests.shot(this) } }
         get(Routes.HEALTH) {
             val challenge = call.request.queryParameters["challenge"]?.takeIf { it.length in 16..64 }
             call.respondText(wire.encodeToString(Health.serializer(), health(challenge)), ContentType.Application.Json)
@@ -140,6 +164,20 @@ class PeerServer(
                     }
                 }
             })
+        }
+        // A picture of one of this phone's own Lounge photos or videos, offered as its file is, at a grid tile's or
+        // bubble's size: another LANDrop shows it from a few KB instead of reading the whole file.
+        get(Routes.loungeThumb("{id}", "{size}")) {
+            val jpeg = try {
+                val px = call.parameters["size"]?.toIntOrNull()?.takeIf { it in LOUNGE_THUMB_SIZES } ?: throw PeerError(404, "No thumbnail")
+                val (file, mime) = withContext(loop) { lounge.servableMedia(call.parameters["id"].orEmpty()) }
+                lounge.thumb(call.parameters["id"].orEmpty(), file, mime, px) ?: throw PeerError(404, "No thumbnail")
+            } catch (e: Exception) {
+                return@get call.answer<Unit>(null) { throw e }
+            }
+            call.response.header("cache-control", "private, max-age=31536000, immutable")
+            call.response.header("x-content-type-options", "nosniff")
+            call.respondBytes(jpeg, ContentType.Image.JPEG)
         }
         post(Routes.PAIR_INCOMING) {
             val body = call.text()
@@ -258,5 +296,7 @@ class PeerServer(
 
     companion object {
         const val DEFAULT_PORT = 4545
+        /** A guest's binary frames are at most 256 KB, with their 4-byte header. */
+        private const val MAX_GUEST_FRAME = 4 * 1024 * 1024L
     }
 }

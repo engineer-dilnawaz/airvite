@@ -216,6 +216,15 @@ class ChatPages(
      * Paging adds the ends only once they're read, so notes and the card at the top never land before their place.
      */
     val rows = combine(messageRows, notes) { rows, notes -> rows.insertSeparators<ChatItem.Msg, ChatItem> { newer, older -> gap(newer, older, notes) } }
+        // Held as drawn: coming back from the chat's info, the list has its rows on its first frame, not blank till read.
+        .cachedIn(viewModelScope)
+
+    /** Whether the first page has come in, and whether the newest is loaded: kept, so coming back doesn't start over. */
+    val wasIn = booleanArrayOf(false)
+    val atNewest = booleanArrayOf(false)
+
+    /** What the chat screen last read for its header and bars (see [keptQuery]), shown at once on coming back. */
+    val seen = HashMap<String, Any?>()
 
     /** What goes between `newer` and `older` (null at an end), or null for nothing. */
     private fun gap(newer: ChatItem.Msg?, older: ChatItem.Msg?, notes: List<ChatEvent>): ChatItem.Gap? {

@@ -1,0 +1,61 @@
+{
+  "note": "Made by packages/protocol/scripts/guest-vectors.mts from src/guest-crypto.ts. Bytes are hex; *Plain strings are UTF-8.",
+  "inviteKey": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+  "serverRandom": "404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f",
+  "clientRandom": "808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9f",
+  "hostSecret": "1112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f30",
+  "hostPub": "044c6336e3b8b3de771b613a1c7a1734834cd69c1a4f5ffecb240c63bc0ddb1574f6896c5d14ca44e0037791c2300333259a71b901e5258575d107e5b8ac48b424",
+  "guestSecret": "3132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f50",
+  "guestPub": "040c7fcc321c77119203dbe79864907e4f0a01917789dea2d4731531a52a22e2bac1766d21e4617d72fbbef87d6edf2d8f80b526956e3c2c1701f16b7f311500c6",
+  "shared": "60b840ba83e0254cfd9f35076dfcfd0fe67b2885225a0425853d185a029f557e",
+  "g2hKey": "22d9ff95b789ba39e7ff92e27a3a43bc04d08420fe130fde8419250d7da87037",
+  "h2gKey": "4a935c4433ce26c4bec16463d0636b090efaf6396ffa94c167a347454d87ac7a",
+  "nonces": [
+    {
+      "counter": 0,
+      "last": false,
+      "nonce": "000000000000000000000000"
+    },
+    {
+      "counter": 4294967301,
+      "last": false,
+      "nonce": "000000000000000100000005"
+    },
+    {
+      "counter": 3,
+      "last": true,
+      "nonce": "010000000000000000000003"
+    }
+  ],
+  "helloBoxPlain": "\u0001{\"ua\":\"Mozilla/5.0 (vectors)\",\"name\":\"Guest é ✓\"}",
+  "helloBox": "8a1b24e18c68fe035d32fe5685cba22ae2cd328434d198fdbbc6f943442f93f6f585dff708ed7c648095abd8fc4c80ce78968c6773e0faa50f255ef8129151010d3fa1d419",
+  "pong": "0c219b0b817df1185d333d52dc7b0b6e0cf516ae909ce084559307102d",
+  "pull": {
+    "counter": 2,
+    "req": 3735928559,
+    "payloadPlain": "bytes of a guest file",
+    "sealed": "2db44b6feda543197fd6e326a9ba7bcd7b117ae2a41e88e643c27dc7bdab930a86cd7f529e46789a6792"
+  },
+  "welcomePlain": "\u0001{\"t\":\"welcome\",\"guestId\":\"0123456789abcdef0123456789abcdef\",\"ticket\":\"tkt\",\"fileKey\":\"oKGio6SlpqeoqaqrrK2ur7CxsrO0tba3uLm6u7y9vr8\"}",
+  "welcome": "9513bf6948c879b67c81a27b1c5a18a5acd8997a318b6b5eb973897992182e84d68b0abfe291acc05b7e3870801bf61558e6ac70f1e6388d55ee02559788c8a35e6fd386cd18a0bb7694e8de8a2342e3b2dcfb7c88af2d8326e4a2bd94e22e7562d0bbcabedc1d4d14cb0970133da0d31a08ce6b783a7a3f6e9b31ab1c6c0d0e6178013df57a938964b7ac5445d96d85a151df2b",
+  "file": {
+    "fileKey": "a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf",
+    "salt": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedf",
+    "what": "file:abcdefgh12345678",
+    "key": "04931c0dfd69a62083316e2da08f1afd302eb066ec511cb5245fc1ab34415f4f",
+    "small": {
+      "plain": "hi",
+      "body": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedf51b618c170400f1c7877c4270a56bfedf150"
+    },
+    "empty": {
+      "body": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedfee5919244f6d096e5ee880a30e0605a5"
+    },
+    "big": {
+      "size": 132072,
+      "pattern": "byte i = i % 251",
+      "bodyLength": 132152,
+      "bodySha256": "f204842f4b89dab1942cebb3fede4ba0db618f91488120f0cc45e322d0d22e3e"
+    },
+    "chunk1Tag": "65452d8a2374f5ac5b8c42f457c38036"
+  }
+}

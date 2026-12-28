@@ -140,6 +140,11 @@ fun DevicesScreen(node: Node, incoming: List<PairView>, go: Go, modifier: Modifi
     // People using LANDrop in a browser on a paired laptop, by laptop: chatted with through it. Online only while it's here.
     val guests = query(node, emptyList(), heard.keys) { node.paired.guests() }.filter { nameMatches(it.name, q) }.groupBy { it.laptop.id }
     var joining by remember { mutableStateOf(false) }
+    // Guests this phone hosts in a browser (core/Guests.kt), online while their socket is open.
+    var inviting by remember { mutableStateOf(false) }
+    val liveGuests by node.guests.live.collectAsStateWithLifecycle()
+    val hosted = query(node, emptyList()) { node.guests.list() }.filter { nameMatches(it.name, q) }
+        .sortedWith(compareByDescending<io.github.engineerdilnawaz.landrop.core.HostedGuest> { it.id in liveGuests }.thenByDescending { it.lastSeen })
     var tab by rememberSaveable { mutableStateOf("paired") }
 
     fun pair(deviceId: String) {
@@ -155,6 +160,7 @@ fun DevicesScreen(node: Node, incoming: List<PairView>, go: Go, modifier: Modifi
 
     Column(modifier.fillMaxSize().background(colors.panel)) {
         NetworkHeader(node) {
+            IconButton(onClick = { inviting = true }) { Icon(Ico.User, "Invite a guest", tint = colors.foreground) }
             IconButton(onClick = { joining = true }) { Icon(Ico.Link, "Join with a link", tint = colors.foreground) }
             IconButton(onClick = go::connect) { Icon(Ico.Scan, "Connect by QR code", tint = colors.foreground) }
         }
@@ -295,6 +301,19 @@ fun DevicesScreen(node: Node, incoming: List<PairView>, go: Go, modifier: Modifi
                             ) { RoundIcon(Ico.Chats, "Message ${g.name}") { go.chat(chatId) } }
                         }
                     }
+                    if (hosted.isNotEmpty()) {
+                        item(key = "guests") { GroupLabel("Guests", hosted.size) }
+                        itemsIndexed(hosted, key = { _, g -> "h" + g.id }) { i, g ->
+                            val chatId = io.github.engineerdilnawaz.landrop.core.guestChatId(g.id)
+                            val online = g.id in liveGuests
+                            DeviceRow(
+                                g.name, g.id, g.id, online,
+                                if (online) "Online · in a browser" else "In a browser · last seen ${lastHere(g.lastSeen)}",
+                                divider = i < hosted.lastIndex, away = true,
+                                onClick = { go.chat(chatId) },
+                            ) { RoundIcon(Ico.Chats, "Message ${g.name}") { go.chat(chatId) } }
+                        }
+                    }
                 } else {
                     item(key = "me") { ThisPhone(node) { go.editProfile() } }
                     if (nearby.isEmpty() && q.isNotEmpty()) item(key = "none") { EmptyState(EmptyKind.Search, "No devices found", "Nothing nearby matches “$q”.") }
@@ -318,6 +337,7 @@ fun DevicesScreen(node: Node, incoming: List<PairView>, go: Go, modifier: Modifi
     }
 
     if (joining) JoinSheet(node) { joining = false }
+    if (inviting) InviteSheet(node) { inviting = false }
     removing?.let { d ->
         Sheet({ removing = null }, "Remove ${d.name}?", "It leaves this list and is unpaired. Your chat stays in Chats. To talk again, pair again.") {
             Column(Modifier.padding(horizontal = 24.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -388,6 +408,32 @@ private fun DeviceRow(name: String, seed: String, deviceId: String, online: Bool
         }
         // A hairline from where the words start, between rows but not after a group's last.
         if (divider) Box(Modifier.fillMaxWidth().padding(start = 88.dp, end = 16.dp).height(1.dp).background(colors.divider))
+    }
+}
+
+/**
+ * A browser joining as a guest with only a fresh invite (its saved login lost), while this phone has past guests: is it
+ * one of them? Shown over whatever screen is open. Only the owner's tap gives it a past guest's chat; "No, someone new",
+ * closing this, or no answer in time (Guests.ASK_MS) lets it in as someone new.
+ */
+@Composable
+fun GuestAskSheet(node: Node) {
+    val asks by node.guests.asks.collectAsStateWithLifecycle()
+    val ask = asks.firstOrNull() ?: return
+    androidx.compose.runtime.key(ask.id) {
+        Sheet({ node.guests.answer(ask.id, null) }, "A guest is joining", "Is this someone you've chatted with before?") {
+            androidx.compose.foundation.lazy.LazyColumn(Modifier.fillMaxWidth().heightIn(max = 380.dp)) {
+                itemsIndexed(ask.past, key = { _, g -> g.id }) { i, g ->
+                    DeviceRow(
+                        g.name, g.id, g.id, false, "In a browser · last seen ${lastHere(g.lastSeen)}",
+                        divider = i < ask.past.lastIndex, away = true, onClick = { node.guests.answer(ask.id, g.id) },
+                    ) {}
+                }
+            }
+            Row(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 12.dp), horizontalArrangement = Arrangement.End) {
+                FilledAction("No, someone new") { node.guests.answer(ask.id, null) }
+            }
+        }
     }
 }
 
@@ -743,5 +789,61 @@ private fun BluetoothCard(node: Node) {
             }.padding(horizontal = 14.dp, vertical = 7.dp),
             color = colors.banner, fontSize = 13.sp, fontWeight = FontWeight.Medium,
         )
+    }
+}
+
+/**
+ * Invite a guest: a QR code any browser on this Wi-Fi opens to chat with this phone, no app needed. A fresh invite each
+ * time it opens, good for ten minutes. Plain, not encrypted: said under the code.
+ */
+@Composable
+private fun InviteSheet(node: Node, close: () -> Unit) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val toaster = LocalToaster.current
+    val link = remember { node.guests.invite() }
+    Sheet(onDismiss = close, title = "Invite a guest", subtitle = "Scan with any phone or computer on this Wi-Fi. They chat with this phone in their browser, sealed end to end. The code works for 10 minutes.") {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            if (link == null) {
+                Text("Join a Wi-Fi first: guests reach this phone over it.", fontSize = 15.sp, color = colors.muted)
+            } else {
+                // Always dark on white, the way every camera reads a code best, in either theme.
+                Box(Modifier.size(240.dp).clip(Squircle(28.dp)).background(Color.White).padding(12.dp)) { QrCode(link, Modifier.fillMaxSize()) }
+                Spacer(Modifier.height(14.dp))
+                Text(link, fontSize = 13.sp, color = colors.muted, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                Spacer(Modifier.height(14.dp))
+                // The invite as a picture, drawn as the join code's picture is: for the Gallery or the share sheet.
+                val name = query(node, "") { node.selfName() }
+                val scope = rememberCoroutineScope()
+                val accent = colors.accentFill
+                fun picture(then: suspend (java.io.File) -> Unit) = scope.launch {
+                    val file = withContext(Dispatchers.IO) { runCatching { codePicture(context, link, name, accent) }.getOrNull() }
+                    if (file == null) toaster.show("Couldn’t make the picture", alert = true) else then(file)
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    CodeAction(Ico.Download, "Save image", Modifier.weight(1f)) {
+                        picture { file ->
+                            val saved = saveToGallery(context, Uri.fromFile(file).toString(), file.name, video = false)
+                            toaster.show(if (saved) "Saved to Gallery" else "Couldn’t save to Gallery", alert = !saved)
+                        }
+                    }
+                    CodeAction(Ico.Share, "Share", Modifier.weight(1f)) {
+                        picture { file ->
+                            runCatching {
+                                val shared = androidx.core.content.FileProvider.getUriForFile(context, "${context.packageName}.files", file)
+                                val send = Intent(Intent.ACTION_SEND).setType("image/png").putExtra(Intent.EXTRA_STREAM, shared)
+                                    .putExtra(Intent.EXTRA_TEXT, link).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                context.startActivity(Intent.createChooser(send, "Share the guest invite"))
+                            }.onFailure { toaster.show("Couldn’t share the invite", alert = true) }
+                        }
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                BigButton("Copy link", secondary = true) {
+                    io.github.engineerdilnawaz.landrop.core.copyText(context, link, "AirVite guest invite")
+                    toaster.show("Link copied")
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+        }
     }
 }

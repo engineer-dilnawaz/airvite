@@ -29,7 +29,7 @@ import javax.crypto.spec.SecretKeySpec
  */
 object PairCrypto {
     private val random = SecureRandom()
-    private val curve: ECParameterSpec by lazy {
+    internal val curve: ECParameterSpec by lazy {
         AlgorithmParameters.getInstance("EC").apply { init(ECGenParameterSpec("secp256r1")) }.getParameterSpec(ECParameterSpec::class.java)
     }
 
@@ -78,9 +78,9 @@ object PairCrypto {
         }
     }
 
-    private fun rawPublicKey(key: ECPublicKey): String = b64(byteArrayOf(4) + fixed32(key.w.affineX) + fixed32(key.w.affineY))
+    internal fun rawPublicKey(key: ECPublicKey): String = b64(byteArrayOf(4) + fixed32(key.w.affineX) + fixed32(key.w.affineY))
 
-    private fun publicKeyOf(publicKey: String): PublicKey {
+    internal fun publicKeyOf(publicKey: String): PublicKey {
         val raw = unb64(publicKey)
         require(raw.size == 65 && raw[0] == 4.toByte()) { "Not an uncompressed P-256 point" }
         val point = ECPoint(BigInteger(1, raw.copyOfRange(1, 33)), BigInteger(1, raw.copyOfRange(33, 65)))

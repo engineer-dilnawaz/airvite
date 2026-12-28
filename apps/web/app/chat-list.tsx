@@ -20,6 +20,7 @@ import {
   SearchIcon,
   TickIcon,
   PeopleIcon,
+  UserIcon,
   formatTime,
 } from "./ui";
 
@@ -52,6 +53,10 @@ export interface ChatSummary {
   paired?: boolean;
   /** For a paired device: "Online", "Connecting…" or "Offline", shown beside its name. */
   status?: string;
+  /** A browser guest this computer hosts (`guest:<id>`): marked, so they're not taken for a paired device. */
+  guest?: boolean;
+  /** A guest this computer's user removed: their chat stays until it's cleared. */
+  removed?: boolean;
 }
 
 /** The search box over a list: a magnifier, the words, and a cross to clear them. */
@@ -138,7 +143,7 @@ export function ChatList({
           <span className="hidden md:inline">Chats</span>
         </h1>
         {/* The QR code's one place on phones; computers have it on the left strip. */}
-        <button onClick={onInvite} className={`${ICON_BUTTON} md:hidden`} aria-label="Add a device: show QR code" title="Add a device">
+        <button onClick={onInvite} className={`${ICON_BUTTON} md:hidden`} aria-label="Invite a guest: show QR code" title="Invite a guest">
           <QrIcon />
         </button>
         <button onClick={onNewChat} className={`${ICON_BUTTON} hidden bg-field text-foreground hover:bg-hover md:flex`} aria-label="New chat" title="New chat">
@@ -219,6 +224,11 @@ export function ChatList({
               <div className="flex min-w-0 flex-1 flex-col justify-center gap-0.5">
                 <div className="flex items-baseline justify-between gap-2">
                   <p className="flex min-w-0 items-center gap-1.5 text-[15.5px] font-medium">
+                    {chat.guest && (
+                      <span className="shrink-0 text-muted" title="A guest in a browser">
+                        <UserIcon size={15} />
+                      </span>
+                    )}
                     {chat.device && (
                       <span className="shrink-0 text-muted" title={!chat.paired ? "On this computer's AirVite" : chat.device === "phone" ? "A paired phone" : "A paired laptop"}>
                         {chat.device === "computer" ? <ComputerIcon /> : <PhoneIcon />}

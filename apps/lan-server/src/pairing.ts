@@ -125,6 +125,7 @@ export function registerPairing(app: FastifyInstance, ctx: PairingContext) {
   const post = async (url: string, path: string, body: unknown) => {
     const res = await fetch(url + path, {
       method: "POST",
+      redirect: "error",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(body),
       signal: AbortSignal.timeout(STEP_TIMEOUT_MS),
@@ -247,7 +248,7 @@ export function registerPairing(app: FastifyInstance, ctx: PairingContext) {
   /** Whether the other laptop still answers, as itself. */
   const answers = async (p: Pairing) => {
     try {
-      const res = await fetch(p.other.url + routes.health, { signal: AbortSignal.timeout(WATCH_MS) });
+      const res = await fetch(p.other.url + routes.health, { redirect: "error", signal: AbortSignal.timeout(WATCH_MS) });
       return ((await res.json()) as { id?: string }).id === p.other.id;
     } catch {
       return false;
