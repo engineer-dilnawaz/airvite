@@ -31,6 +31,11 @@ export function useEscape(onClose: () => void) {
   }, []);
 }
 
+/** Closes the newest open dialog, as Escape does: the phone's back gesture uses it. */
+export function closeNewestDialog() {
+  escapeStack.at(-1)?.current();
+}
+
 /**
  * Everything that pops up is a bottom sheet: it slides up from the bottom edge (centred and
  * width-capped on computers). A click on the dimmed backdrop, or Escape, closes it. Rendered on

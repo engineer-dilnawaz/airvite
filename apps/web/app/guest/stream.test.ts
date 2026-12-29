@@ -11,6 +11,8 @@ import { Remux, streamPlan } from "./stream";
 Log.setLogLevel(Log.error);
 /** Three seconds of a tone, AAC in a plain (not fragmented) M4A, index first: what afconvert makes on a Mac. */
 const tone = new Uint8Array(readFileSync(new URL("../../fixtures/tone.m4a", import.meta.url)));
+/** A second of video with sound (H.264 and AAC in a plain MP4, from a stock clip via avconvert): what most videos are. */
+const clip = new Uint8Array(readFileSync(new URL("../../fixtures/clip.mp4", import.meta.url)));
 
 /** The file read a window at a time from wherever the remuxer asks, as the page reads ranges from the host. */
 function remuxAll(file: Uint8Array, window: number) {
@@ -108,6 +110,23 @@ describe("remuxing a plain MP4 to fragments as it arrives", () => {
     expect(reads.some((at) => at >= moov.at)).toBe(true);
     expect(reads.findIndex((at) => at >= moov.at)).toBeLessThan(reads.length - 1);
     expect(parse(joined(out)).tracks[0]!.nb_samples).toBe(parse(tone).tracks[0]!.nb_samples);
+  });
+
+  // MSE rejects an init segment missing a track its type names ("misses expected mp4a track"), so a video with sound
+  // whose audio wasn't segmented never played on the guest page at all.
+  it("keeps both the picture and the sound of a video, in the init segment and the fragments", () => {
+    const source = parse(clip);
+    expect(source.videoTracks.length).toBe(1);
+    expect(source.audioTracks.length).toBe(1);
+    const { mime, out, finished } = remuxAll(clip, 4096);
+    expect(mime).toMatch(/^video\/mp4; codecs="avc1\.[^,]+,mp4a\.40\.2"$/);
+    expect(finished).toBe(true);
+    const made = parse(joined(out));
+    expect(made.isFragmented).toBe(true);
+    // Every sample of both tracks, whichever order the tracks come in.
+    const samples = (m: Movie) => Object.fromEntries(m.tracks.map((t) => [t.codec.split(".")[0], t.nb_samples]));
+    expect(Object.keys(samples(made)).sort()).toEqual(["avc1", "mp4a"]);
+    expect(samples(made)).toEqual(samples(source));
   });
 
   it("says where in the file to read from to play from a later time", () => {

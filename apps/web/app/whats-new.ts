@@ -15,6 +15,16 @@ export interface Feature {
  */
 export const RELEASES: { version: string; required?: boolean; features: Feature[] }[] = [
   {
+    version: "0.2.28",
+    features: [
+      {
+        title: "Guests: videos play, Back stays in the chat",
+        description: "Videos with sound now play on a guest's page instead of showing an error. The phone's Back gesture closes whatever is open on the guest page rather than leaving it, so guests no longer have to scan the QR again. With Developer mode on, a guest's new issue starts with a picture of the page, and the keyboard covers Save and Cancel instead of pushing them up.",
+        tryIt: "Send a video with sound to a guest, open it there, then swipe back: the viewer closes and the chat stays.",
+      },
+    ],
+  },
+  {
     version: "0.2.27",
     features: [
       {

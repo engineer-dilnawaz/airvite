@@ -19,7 +19,7 @@ import { DevBubble } from "../dev-mode";
 import type { DevIssue, DevState } from "../host-update";
 import { ConfirmRemoveSheet, CopyChoiceSheet, saveWordsAsText } from "../selection";
 import { Toggle } from "../settings-kit";
-import { AvatarPhotos, BellIcon, BottomSheet, CopyIcon, EditIcon, RenameDialog, ReplyIcon, TrashIcon, FILLED_BUTTON, LockIcon, Logo, SaveIcon, StreamIcon, TEXT_BUTTON, Toast, WifiIcon, copyText, formatBytes, formatDay, formatTime, toastMs, type ToastNotice } from "../ui";
+import { AvatarPhotos, BellIcon, BottomSheet, CopyIcon, EditIcon, RenameDialog, ReplyIcon, TrashIcon, FILLED_BUTTON, closeNewestDialog, LockIcon, Logo, SaveIcon, StreamIcon, TEXT_BUTTON, Toast, WifiIcon, copyText, formatBytes, formatDay, formatTime, toastMs, type ToastNotice } from "../ui";
 import { draftStore, useDraft } from "../drafts";
 import { movingName } from "../bubble";
 import { isHeic } from "../heic";
@@ -103,8 +103,8 @@ function download(url: string, name: string) {
 /**
  * dev-mode.tsx reads Developer mode from `window.landrop.dev`, which the laptop app gives it. Here it's this page's:
  * on or off is kept in the browser, issues go to the phone (conn.report) and the list is the phone's (conn.askIssues).
- * A browser can't take a picture of its own window, so an issue's screenshots are added from the picker; and there's no
- * recording (no `frame`).
+ * A browser can't take a picture of its own window, so the first screenshot is the page redrawn from its DOM and more
+ * come from the picker; and there's no recording (no `frame`).
  */
 function devBridge(conn: GuestConnection) {
   let on = load(DEV_KEY) === "1";
@@ -157,7 +157,12 @@ function devBridge(conn: GuestConnection) {
       tell();
       return state();
     },
-    capture: async () => undefined,
+    // The page as it looks now, redrawn from the DOM (a browser can't take a picture of its own window).
+    capture: async () => {
+      const { domToBlob } = await import("modern-screenshot");
+      const blob = await domToBlob(document.body, { type: "image/jpeg", quality: 0.85, width: innerWidth, height: innerHeight, scale: Math.min(devicePixelRatio, 2) });
+      return dev.attach(new Uint8Array(await blob.arrayBuffer()));
+    },
     attach: async (bytes: Uint8Array) => {
       const name = `guest-shot-${Date.now()}-${shots.size}.jpg`;
       const blob = new Blob([bytes as BlobPart], { type: bytes[0] === 0x89 ? "image/png" : "image/jpeg" });
@@ -271,6 +276,31 @@ export function GuestApp({ conn }: { conn: GuestConnection }) {
   useEffect(() => {
     document.title = s.host ? `${s.host.name} · AirVite` : "AirVite";
   }, [s.host]);
+
+  // Back stays on this page: it closes whatever is open on top, as Escape does, and with nothing open does nothing,
+  // since a guest who left would have to scan the QR again. One extra history entry stands in front of the page and
+  // is put back each time Back takes it. It is added on the first tap: Chrome's Back skips entries a page added
+  // before the user touched it.
+  useEffect(() => {
+    const guard = () => history.pushState({ guestBack: true }, "", location.pathname + location.search);
+    const arm = () => {
+      removeEventListener("pointerdown", arm, true);
+      removeEventListener("keydown", arm, true);
+      if (!history.state?.guestBack) guard();
+    };
+    const back = () => {
+      closeNewestDialog();
+      guard();
+    };
+    addEventListener("pointerdown", arm, true);
+    addEventListener("keydown", arm, true);
+    addEventListener("popstate", back);
+    return () => {
+      removeEventListener("pointerdown", arm, true);
+      removeEventListener("keydown", arm, true);
+      removeEventListener("popstate", back);
+    };
+  }, []);
 
   // The host's face, as its own app draws it: its photo or picked animal from /api/peer/avatar (plain, as every LANDrop
   // on the Wi-Fi reads it), read once per welcome; none there, the default its id (`face`) picks.

@@ -84,10 +84,13 @@ export class Remux {
     // The first picture track and the first sound track; others (a second angle, a commentary) are left out.
     const picked = [info.videoTracks[0], info.audioTracks[0]].filter((t) => !!t);
     if (!picked.length) return this.out.error(new Error("Nothing to play in it"));
+    // mp4box takes one samples-per-segment for every track and refuses a track asking another (leaving it out of the
+    // init segment, which MSE then rejects for missing the sound its type names): about two seconds of a 30 fps video
+    // (and its sound alongside), or four of AAC alone.
+    const nbSamples = info.videoTracks.length ? 60 : 200;
     for (const t of picked) {
       this.tracks.add(t.id);
-      // About two seconds of a 30 fps video, or four of AAC, per segment.
-      this.file.setSegmentOptions(t.id, undefined, { nbSamples: info.videoTracks[0]?.id === t.id ? 60 : 200 });
+      this.file.setSegmentOptions(t.id, undefined, { nbSamples });
     }
     const init = this.file.initializeSegmentation();
     const kind = info.videoTracks.length ? "video" : "audio";

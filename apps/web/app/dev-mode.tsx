@@ -460,7 +460,7 @@ function Screen({
         </div>
         {action}
       </div>
-      <div className="min-h-0 flex-1 overflow-y-auto">
+      <div className="min-h-0 flex-1 overflow-y-auto pb-[env(keyboard-inset-height,0px)]">
         <div className="mx-auto w-full max-w-2xl">{children}</div>
       </div>
       {footer && <div className="mx-auto flex w-full max-w-2xl shrink-0 flex-col gap-2 p-4">{footer}</div>}
@@ -996,6 +996,15 @@ function IssueEditor({
   const added = useRef<string[]>(firstShot ? [firstShot] : []);
   const picker = useRef<HTMLInputElement>(null);
   const described = useRef<HTMLTextAreaElement>(null);
+  // As on the phone, the keyboard covers Save and Cancel rather than pushing them up (Chrome on Android; elsewhere the
+  // page still shrinks). The scroll area keeps clear of it with env(keyboard-inset-height).
+  useEffect(() => {
+    const keyboard = (navigator as Navigator & { virtualKeyboard?: { overlaysContent: boolean } }).virtualKeyboard;
+    if (!keyboard) return;
+    const was = keyboard.overlaysContent;
+    keyboard.overlaysContent = true;
+    return () => void (keyboard.overlaysContent = was);
+  }, []);
 
   const attach = async (files: File[]) => {
     if (!dev || !files.length) return;
