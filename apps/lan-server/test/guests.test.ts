@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import WebSocket from "ws";
 import { GUEST_PLAIN_MIN_BYTES, GUEST_PLAIN_MS, guestChatId, routes, SHARE_MAX_PENDING, type GuestInvite, type Message, type ServerEvent, type ShareDetail } from "@landrop/protocol";
-import { agree, b64u, BodyOpener, bodyKey, ephemeral, FrameCipher, GUEST_CHUNK, open as openSealed, sealBody, sessionKeys, unb64u } from "@landrop/protocol/guest-crypto";
+import { agree, b64u, BodyOpener, bodyKey, ephemeral, FrameCipher, GUEST_CHUNK, nonceOf, open as openSealed, seal, sealBody, sessionKeys, unb64u } from "@landrop/protocol/guest-crypto";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { fakeDiscovery } from "../src/discovery.js";
 import { guestName, MAX_ASKS, mayResume, passHash, sealedPass, siteLink, whoJoins, RENAMES_PER_MINUTE, renameRefusal, REPORTS_PER_HOUR, reportAllowed, sealWhole, type GuestIssues, type HostedGuest } from "../src/guests.js";
@@ -1083,5 +1083,20 @@ describe("share links", () => {
     expect(shareDecision(true, undefined, true, SHARE_MAX_PENDING)).toBe("full");
     // Already waiting: asked again, it keeps its place rather than being turned away.
     expect(shareDecision(true, { state: "pending" }, true, SHARE_MAX_PENDING)).toBe("waiting");
+  });
+});
+
+// The Mac and Windows apps run this server inside Electron, whose crypto has no ChaCha20-Poly1305, so file bodies are
+// sealed there with guest-crypto's seal instead. A guest's page or a link's viewer can open them only if both give the
+// very same bytes; when they didn't, every picture and file on a laptop's link page stayed blank.
+describe("sealing file bodies without the platform's cipher", () => {
+  it("gives exactly the bytes Node's ChaCha20-Poly1305 gives, last chunk mark and all", () => {
+    const key = randomBytes(32);
+    for (const [index, last] of [[0, false], [7, false], [2 ** 33 + 5, true]] as const) {
+      const plain = randomBytes(1000 + index % 97);
+      const cipher = createCipheriv("chacha20-poly1305", key, nonceOf(index, last), { authTagLength: 16 });
+      const native = Buffer.concat([cipher.update(plain), cipher.final(), cipher.getAuthTag()]);
+      expect(Buffer.from(seal(key, index, plain, last))).toEqual(native);
+    }
   });
 });

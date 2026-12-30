@@ -1,4 +1,4 @@
-import { createCipheriv, createDecipheriv, createECDH, createHash, hkdfSync, randomBytes, timingSafeEqual } from "node:crypto";
+import { createCipheriv, createDecipheriv, createECDH, createHash, getCiphers, hkdfSync, randomBytes, timingSafeEqual } from "node:crypto";
 import { open, readFile, rm, stat } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { Readable } from "node:stream";
@@ -7,7 +7,7 @@ import { gzip } from "node:zlib";
 import type { FastifyBaseLogger, FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { RawData, WebSocket } from "ws";
 import { isReactionEmoji, DELETE_FOR_EVERYONE_MS, GUEST_INVITE_MS, GUEST_SITE, GUEST_PLAIN_MIN_BYTES, GUEST_PLAIN_MS, isMedia, MAX_DEVICE_NAME_LENGTH, MAX_TEXT_LENGTH, StreamThumbSchema, guestChatId, isGuestChat, type Attachment, type GuestAsk, type KnownDevice, type Message, type ReplyPreview, type ServerEvent, type ShareDetail, type ShareRequest, type ShareSummary } from "@landrop/protocol";
-import { agree, b64u, bodyKey, chunkCount, chunkSpan, ephemeral, FrameCipher, GUEST_CHUNK, GUEST_SALT, GUEST_VERSION, nonceOf, sealedLength, sessionKeys, unb64u } from "@landrop/protocol/guest-crypto";
+import { agree, b64u, bodyKey, chunkCount, chunkSpan, ephemeral, FrameCipher, GUEST_CHUNK, GUEST_SALT, GUEST_VERSION, nonceOf, seal, sealedLength, sessionKeys, unb64u } from "@landrop/protocol/guest-crypto";
 import { HttpError } from "./chat.js";
 import type { ContactsStore } from "./contacts.js";
 import { reactable } from "./reactions.js";
@@ -306,8 +306,15 @@ class Denied extends Error {}
 /** A hello from a guest the owner removed: told so, with who ended it. */
 class Removed extends Error {}
 
-/** One chunk of a file body sealed with the platform's ChaCha20-Poly1305 (the same RFC 8439 the page opens). */
+/** Whether this runtime's crypto has ChaCha20-Poly1305: Node's does, Electron's (BoringSSL) doesn't. */
+const NATIVE_CHACHA = getCiphers().includes("chacha20-poly1305");
+
+/**
+ * One chunk of a file body sealed with ChaCha20-Poly1305 (the same RFC 8439 the page opens): the platform's where it
+ * has it, else the page's own (@noble/ciphers, via guest-crypto's seal), which gives the same bytes.
+ */
 function sealChunk(key: Uint8Array, index: number, plain: Buffer, last: boolean): Buffer {
+  if (!NATIVE_CHACHA) return Buffer.from(seal(key, index, plain, last));
   const cipher = createCipheriv("chacha20-poly1305", key, nonceOf(index, last), { authTagLength: 16 });
   return Buffer.concat([cipher.update(plain), cipher.final(), cipher.getAuthTag()]);
 }
