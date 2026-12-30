@@ -236,13 +236,13 @@ object Backup {
         val pending = context.getDatabasePath(PENDING).takeIf { it.exists() } ?: return
         val db = context.getDatabasePath(DB)
         // A copy's rows may be numbered afresh (VACUUM INTO), and search's index points at them by number: it's made
-        // again from the restored messages (Store.addSearchIndex) instead of trusted.
+        // again from the restored messages (Store.onOpen) instead of trusted. Its version stays as it was: winding it back
+        // would run upgrades it already has again, and those fail on tables and columns that are already there.
         runCatching {
             android.database.sqlite.SQLiteDatabase.openDatabase(pending.path, null, android.database.sqlite.SQLiteDatabase.OPEN_READWRITE).use {
                 for (t in listOf("messages_fts_ai", "messages_fts_bu", "messages_fts_au", "messages_fts_bd")) it.execSQL("DROP TRIGGER IF EXISTS $t")
                 it.execSQL("DROP TABLE IF EXISTS messages_fts")
                 it.execSQL("DROP TABLE IF EXISTS search_index")
-                if (it.version > 22) it.version = 22
             }
         }.onFailure { Log.w(TAG, "couldn't reset search in the restored chats", it) }
         listOf("", "-wal", "-shm", "-journal").forEach { File(db.path + it).delete() }

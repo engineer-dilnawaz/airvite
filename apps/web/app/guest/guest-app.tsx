@@ -275,7 +275,9 @@ function toMessage(g: GuestMsg, selfId: string, selfName: string, hostName: stri
  */
 export function useBackGuard() {
   useEffect(() => {
-    const guard = () => history.pushState({ guestBack: true }, "", location.pathname + location.search);
+    // A share link's address keeps its #s=…&k= (it's all the page has to open the link again on a reload); a guest's
+    // invite is dropped from it once welcomed, so there's nothing after # to keep.
+    const guard = () => history.pushState({ guestBack: true }, "", location.pathname + location.search + (/(?:^#|&)s=/.test(location.hash) ? location.hash : ""));
     const arm = () => {
       removeEventListener("pointerdown", arm, true);
       removeEventListener("keydown", arm, true);

@@ -281,6 +281,21 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 27
         addReactions(db)
     }
 
+    /** A restored backup comes without its search index (Backup.swapInRestored): made again here, then filled in the background. */
+    override fun onOpen(db: SQLiteDatabase) {
+        super.onOpen(db)
+        if (db.isReadOnly) return
+        val missing = db.rawQuery("SELECT 1 FROM sqlite_master WHERE name = 'messages_fts'", null).use { !it.moveToFirst() }
+        if (!missing) return
+        db.beginTransaction()
+        try {
+            addSearchIndex(db)
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+    }
+
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
         if (oldVersion < 2) addAttachmentColumns(db)
         if (oldVersion < 3) addDeletedColumn(db)

@@ -228,18 +228,21 @@ export function Tile({
   const frozen = stoppedStream && !tile.own && movingName(a);
   const showable = isAvailable(a) || tile.local || fromSender || stoppedStream;
   const [near, seen] = useSeen(fromSender);
-  // Which picture has arrived or failed; a new address (the host's, after your own file's) starts over.
-  const [settled, setSettled] = useState<{ src: string; failed: boolean }>();
-  const loaded = settled?.src === tile.src && !settled.failed;
-  const failed = settled?.src === tile.src && settled.failed;
-  const onLoad = () => setSettled({ src: tile.src, failed: false });
   // The host's thumbnail where it can make one; where it can't, the file itself, as before.
   const [thumbGone, setThumbGone] = useState(false);
   const thumb = tile.thumb && !thumbGone ? tile.thumb : undefined;
+  // Which picture has arrived or failed, by the address actually drawn: a new one (the host's, after your own file's)
+  // starts over. Not the file's address while its thumbnail is drawn: the file being read meanwhile (opened in the
+  // viewer) changes that, and the thumbnail, unchanged, never loads again to say so; the tile stayed hidden.
+  const drawn = thumb ?? (tile.kind !== "image" && a.thumb && !tile.local ? a.thumb : tile.src);
+  const [settled, setSettled] = useState<{ src: string; failed: boolean }>();
+  const loaded = settled?.src === drawn && !settled.failed;
+  const failed = settled?.src === drawn && settled.failed;
+  const onLoad = () => setSettled({ src: drawn, failed: false });
   // Stopped before it was read here, or still: nothing more can be read, so only its sender's small preview, or, with
   // none, its place, still. A video with a still of its own still shows it.
   const unread = frozen || (stoppedStream && !tile.own && !loaded && (tile.kind === "image" || (!a.thumb && !thumb)));
-  const onError = () => setSettled({ src: tile.src, failed: true });
+  const onError = () => setSettled({ src: drawn, failed: true });
   // Read from its sender and it failed: most likely they're out of reach for a moment. It's tried again a little later,
   // and again less often, so it comes back by itself once they're here; "Offline" stays until it does, never a flash.
   const [attempt, setAttempt] = useState(0);
