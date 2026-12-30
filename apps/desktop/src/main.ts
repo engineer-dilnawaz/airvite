@@ -14,7 +14,7 @@ import { hasShared, registerShareScheme, serveShared, shareIn, takeShared } from
 import { BrowserWindow, WebContentsView, Menu, globalShortcut, screen, Notification, Tray, app, nativeImage, clipboard, dialog, ipcMain, powerMonitor, powerSaveBlocker, session, shell, type MenuItemConstructorOptions } from "electron";
 import { DEFAULT_CLIPBOARD_SETTINGS, cleanSettings, clipboardHistory, type ClipboardSettings } from "./clipboard-history";
 import { devMode, readRemoteFile, readShared } from "./dev-mode";
-import { DEFAULT_NOTIFY_ABOUT, describeMessage, isNewer, newestBeta, releaseFrom, wantsMessage, wantsNotification, type NotifyAbout, type Release } from "./notices";
+import { DEFAULT_NOTIFY_ABOUT, describeMessage, describeReaction, isNewer, newestBeta, releaseFrom, wantsMessage, wantsNotification, type NotifyAbout, type Release } from "./notices";
 import { perfRecorder } from "./perf";
 import { sendFeedback, sendUsagePing, type UsagePing } from "./usage";
 import { windowsWifiReader, wifiReader } from "./wifi-name";
@@ -152,6 +152,9 @@ const RELEASES_URL = process.env.LANDROP_RELEASES_URL ?? `https://api.github.com
 
 /** How often a running LANDrop looks for a newer release. */
 const UPDATE_CHECK_MS = 6 * 60 * 60 * 1000;
+/** Coming back to a window looks again at most this often: GitHub allows 60 reads an hour without signing in. */
+const FOCUS_CHECK_MS = 10 * 60 * 1000;
+let lastUpdateCheck = 0;
 
 interface Settings {
   askedAboutLogin: boolean;
@@ -388,7 +391,8 @@ async function start() {
       ...(existsSync(BLUETOOTH_HELPER) && { bluetooth: (bluetooth = helperRadio(BLUETOOTH_HELPER)) }),
       ...(readWifi && { readWifiName: async () => (await readWifi()).name }),
       extraResetFiles: ["settings.json", "clipboard.json", "perf.json"].map((file) => join(app.getPath("userData"), file)),
-      freshStartPaths: ["clipboard.json", "clipboard-pictures"].map((file) => join(app.getPath("userData"), file)),
+      shareFilesDir: join(app.getPath("userData"), "share-pictures"),
+      freshStartPaths: ["clipboard.json", "clipboard-pictures", "share-pictures"].map((file) => join(app.getPath("userData"), file)),
       onReset: () => {
         wiped = true;
         settings = { ...DEFAULT_SETTINGS };
@@ -398,6 +402,8 @@ async function start() {
       installersDir: installersDir(),
       onMessage: notifyMessage,
       onNotification: notifyUpdate,
+      onShareRequest: notifyShareRequest,
+      onReaction: notifyReaction,
       // A browser guest's report from their page goes in with this computer's own, while Developer mode is on.
       guestIssues: {
         file: async (title, points, shots) => dev?.writeGuest(title, points, shots),
@@ -514,7 +520,7 @@ async function start() {
     if (MOCK_UPDATE) return { latest: "0.2.5" };
     try {
       const latest = await latestRelease();
-      availableUpdate = isNewer(latest.version, app.getVersion()) ? latest : undefined;
+      offerUpdate(isNewer(latest.version, app.getVersion()) ? latest : undefined);
       if (availableUpdate) autoDownload(availableUpdate);
       return { latest: availableUpdate?.version };
     } catch {
@@ -574,6 +580,21 @@ async function start() {
   });
   ipcMain.handle("clipboard:clear", (event) => {
     if (fromChat(event)) copied.clear();
+  });
+  // A Clipboard picture added to a new share link: written into AirVite's own folder (a share link is read from a
+  // file on this computer) under its own name, so it stays while the link does even if the Clipboard drops it.
+  ipcMain.handle("files:keep", async (event, data: unknown, name: unknown) => {
+    if (!fromChat(event) || !(data instanceof Uint8Array) || data.length > MAX_CLIP_PICTURE_BYTES || typeof name !== "string") return undefined;
+    const safe = name.replace(/[/\\:]/g, "_").slice(-120) || "picture";
+    const dir = join(app.getPath("userData"), "share-pictures", randomUUID());
+    try {
+      mkdirSync(dir, { recursive: true });
+      const path = join(dir, safe);
+      await writeFile(path, data);
+      return path;
+    } catch {
+      return undefined;
+    }
   });
   // A copied picture's bytes, to show or share; and a picture to put on this computer's clipboard.
   ipcMain.handle("clipboard:picture", async (event, id: unknown) => (fromChat(event) && typeof id === "string" ? copied.picture(id) : undefined));
@@ -669,6 +690,10 @@ async function start() {
 
   void checkForUpdates({ quiet: true });
   setInterval(() => void checkForUpdates({ quiet: true }), UPDATE_CHECK_MS).unref();
+  // Every time AirVite comes to the front, so a new version is offered without Check for Updates.
+  app.on("browser-window-focus", () => {
+    if (Date.now() - lastUpdateCheck >= FOCUS_CHECK_MS) void checkForUpdates({ quiet: true });
+  });
   // A minute after start, so it never competes with opening, then about once a day while LANDrop stays open.
   setTimeout(() => void reportUsage(), 60_000).unref();
   setInterval(() => void reportUsage(), 24 * 60 * 60 * 1000).unref();
@@ -706,6 +731,8 @@ function quickActions(): MenuItemConstructorOptions[] {
     { label: "Keep on Top", type: "checkbox", checked: !!settings.onTop, click: (item) => setOnTop(item.checked) },
     // A browser joins as a guest, from the window's Invite a guest.
     { label: "Invite a Guest…", accelerator: "CmdOrCtrl+J", click: () => openChat("#/invite") },
+    // Files and words for anyone on the Wi-Fi, from a link or QR: the window's Share links, on a new one.
+    { label: "New Share Link…", click: () => openChat("#/shares/new") },
     {
       label: "Copy Guest Invite Link",
       accelerator: "CmdOrCtrl+Shift+C",
@@ -843,10 +870,33 @@ function notifyMessage(event: Parameters<typeof describeMessage>[0]) {
   notification.show();
 }
 
+/**
+ * Tells the user someone reacted to one of their own messages, as a message in that chat would (its switch, and never
+ * while they're looking at AirVite). This computer has no per-chat mute: turning that chat's kind off silences it.
+ */
+function notifyReaction(event: Parameters<typeof describeReaction>[0]) {
+  if (!settings.notifications || !wantsMessage({ message: event.message }, notifyAbout()) || !Notification.isSupported() || chatWindow?.isFocused()) return;
+  const { title, body } = describeReaction(event, settings.previews);
+  const notification = new Notification({ title, body });
+  notification.on("click", () => openChat(`#/chat/${encodeURIComponent(event.message.chatId)}/${event.message.id}`));
+  notification.show();
+}
+
 /** Tells the user about something new in the Notifications tab, like a new device joining. Opens what it's about. */
 function notifyUpdate({ kind, text, link }: { kind: Parameters<typeof wantsNotification>[0]; text: string; link: string }) {
   if (!settings.notifications || !wantsNotification(kind, notifyAbout()) || !Notification.isSupported() || chatWindow?.isFocused()) return;
   const notification = new Notification({ title: "AirVite", body: text });
+  notification.on("click", () => openChat(link));
+  notification.show();
+}
+
+/**
+ * Someone on the Wi-Fi asks to open one of this computer's private share links: said even with the window in front,
+ * as they're waiting for an answer. Opens that link's screen, where Allow and Reject are.
+ */
+function notifyShareRequest({ name, link }: { name: string; link: string }) {
+  if (!settings.notifications || !Notification.isSupported()) return;
+  const notification = new Notification({ title: "AirVite", body: `${name} wants to open your link` });
   notification.on("click", () => openChat(link));
   notification.show();
 }
@@ -869,6 +919,7 @@ async function latestRelease(): Promise<Release> {
 
 async function checkForUpdates({ quiet = false } = {}) {
   let latest: Release;
+  lastUpdateCheck = Date.now();
   try {
     latest = await latestRelease();
   } catch {
@@ -881,11 +932,11 @@ async function checkForUpdates({ quiet = false } = {}) {
     return;
   }
   if (!isNewer(latest.version, app.getVersion())) {
-    availableUpdate = undefined;
+    offerUpdate(undefined);
     if (!quiet) await dialog.showMessageBox({ message: "AirVite is up to date", detail: `You have the latest version, ${app.getVersion()}.` });
     return;
   }
-  availableUpdate = latest;
+  offerUpdate(latest);
   if (!quiet) return showUpdate(latest);
   if (autoDownload(latest)) return;
   if (settings.announcedVersion === latest.version) return;
@@ -1173,6 +1224,17 @@ function updateMenuItems(): MenuItemConstructorOptions[] {
     return [{ label: `Restart to Update to AirVite ${updateState.version}…`, click: () => void installDownloadedUpdate() }];
   }
   return availableUpdate ? [{ label: `Update Available: AirVite ${availableUpdate.version}…`, click: () => void showUpdate(availableUpdate!) }] : [];
+}
+
+/**
+ * Keeps the newest release on offer, and the chat window's update strip saying so with its Update button, until it's
+ * taken: it stays up whenever the window is open. A download under way or done is left alone.
+ */
+function offerUpdate(release: Release | undefined) {
+  availableUpdate = release;
+  if (updateState.phase === "downloading" || updateState.phase === "ready") return;
+  if (release) setUpdateState({ phase: "available", version: release.version });
+  else if (updateState.phase === "available") setUpdateState({ phase: "idle" });
 }
 
 function setUpdateState(next: UpdateState) {
@@ -1475,6 +1537,7 @@ function openChat(at?: string) {
     chatWindow = undefined;
   });
   chatWindow.on("resize", layoutGuest);
+  chatWindow.on("resize", leavePhoneModeIfResized);
   trackWindow(chatWindow);
   openLinks(chatWindow.webContents);
   void chatWindow.loadURL(`http://localhost:${PORT}/${at ?? ""}`);
@@ -1504,6 +1567,24 @@ function fitOnScreen(window: BrowserWindow) {
   window.setBounds({ x, y, width, height }, true);
 }
 
+/**
+ * Resized away from a phone's size (wider, narrower or taller) while in phone mode: phone mode is off from that moment,
+ * the window keeping the size it was given and Keep on top going back to what it was. Shorter only (a small screen, or
+ * dragged down) is still a phone.
+ */
+let phoneModeSince = 0;
+function leavePhoneModeIfResized() {
+  // Not its own sizing: leaving full screen and shrinking to a phone send resizes of their own for a moment.
+  if (!settings.phoneMode || !chatWindow || chatWindow.isFullScreen() || Date.now() - phoneModeSince < 1000) return;
+  const [width, height] = chatWindow.getContentSize();
+  const slack = 16;
+  if (Math.abs(width - PHONE_SIZE.width) <= slack && height <= PHONE_SIZE.height + slack) return;
+  settings.phoneMode = false;
+  settings.onTop = !!settings.onTopBefore;
+  chatWindow.setAlwaysOnTop(settings.onTop, "floating");
+  windowModeChanged();
+}
+
 const windowMode = () => ({ phone: !!settings.phoneMode, onTop: !!settings.onTop });
 
 /** Tells the chat window and the menus its mode changed. */
@@ -1518,6 +1599,7 @@ function setPhoneMode(on: boolean) {
   if (!!settings.phoneMode === on) return;
   settings.phoneMode = on;
   if (on) {
+    phoneModeSince = Date.now();
     settings.onTopBefore = !!settings.onTop;
     settings.onTop = true;
   } else settings.onTop = !!settings.onTopBefore;

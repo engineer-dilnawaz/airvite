@@ -6,6 +6,12 @@ import androidx.compose.foundation.content.hasMediaType
 import androidx.compose.foundation.content.consume
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.layout
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.platform.LocalDensity
@@ -37,7 +43,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -169,6 +174,8 @@ internal class ChatComposerState(
     copyViewing: MutableState<MediaItem?>,
     attach: MutableState<Boolean>,
     attachMore: MutableState<Boolean>,
+    /** The emoji picker is open in the keyboard's place (ChatScreen's calm closes it with the keyboard). */
+    emojiOpen: MutableState<Boolean>,
     val calm: () -> Unit,
     val chooseWay: (Boolean) -> Unit,
     val pasteCopy: (words: String?) -> Unit,
@@ -192,6 +199,7 @@ internal class ChatComposerState(
     var copyViewing by copyViewing
     var attach by attach
     var attachMore by attachMore
+    var emojiOpen by emojiOpen
 }
 
 /** At the foot of the chat: the copy or screenshot offered to send, and the message box with what's picked, the reply and
@@ -206,13 +214,21 @@ internal fun ChatComposerState.ChatComposer() {
         replyTo = null
     }
     val voice = rememberVoice(chatId, sendVoice)
-    // Pulled past the newest message and held: recording, hands-free, as a tap on the mic does.
+    // Pulled past the newest message and held: recording, hands-free, as a tap on the mic does. The microphone not
+    // allowed yet: Android asks, and allowed, recording starts at once, as if it had been allowed all along.
+    fun pullRecord() {
+        calm()
+        if (voice.start()) voice.lock() else toaster.show("Couldn't start recording", alert = true)
+    }
+    val askMic = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) { if (voice.phase == VoicePhase.Idle) pullRecord() }
+        else toaster.show("Allow the microphone in Settings to record voice notes", alert = true)
+    }
     LaunchedEffect(pullStarts) {
         if (pullStarts == 0 || voice.phase != VoicePhase.Idle) return@LaunchedEffect
         if (androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED)
-            return@LaunchedEffect toaster.show("Tap the mic once to let AirVite use it", alert = true)
-        calm()
-        if (voice.start()) voice.lock() else toaster.show("Couldn't start recording", alert = true)
+            return@LaunchedEffect askMic.launch(android.Manifest.permission.RECORD_AUDIO)
+        pullRecord()
     }
     // A screenshot just taken or something just copied: put in the message in a tap, for what's on another app's screen
     // right now. While typing, a copy is offered to paste into the message instead (over the message box).
@@ -254,6 +270,8 @@ internal fun ChatComposerState.ChatComposer() {
         onCancelReply = { if (editing != null) { editing = null; draft = "" } else replyTo = null },
         onAttach = { calm(); attachMore = false; attach = true },
         focusRequester = composerFocus,
+        emojiOpen = emojiOpen,
+        onEmojiOpen = { emojiOpen = it },
         onSend = send@{
             val words = draft.trim()
             editing?.let { was ->
@@ -319,7 +337,8 @@ private fun Composer(
     draft: String, picked: List<Picked>, reading: Int?, onRemovePicked: (Int) -> Unit, onClearPicked: () -> Unit, onOpenPicked: (Int) -> Unit, onViewAllPicked: () -> Unit,
     streaming: Pair<Boolean, (Boolean) -> Unit>? = null,
     paste: String?, onPaste: () -> Unit, onImages: (List<android.net.Uri>) -> Unit, onSkipPaste: () -> Unit, onPasteHeight: (Int) -> Unit, onFocus: (Boolean) -> Unit,
-    onDraft: (String) -> Unit, replyTo: Message?, editing: Boolean, replyPreview: String, replyAttach: Attach?, onQuote: () -> Unit, onCancelReply: () -> Unit, onAttach: () -> Unit, focusRequester: FocusRequester, onSend: () -> Unit) {
+    onDraft: (String) -> Unit, replyTo: Message?, editing: Boolean, replyPreview: String, replyAttach: Attach?, onQuote: () -> Unit, onCancelReply: () -> Unit, onAttach: () -> Unit, focusRequester: FocusRequester,
+    emojiOpen: Boolean, onEmojiOpen: (Boolean) -> Unit, onSend: () -> Unit) {
     val canSend = draft.isNotBlank() || picked.isNotEmpty()
     // The field keeps its own state (that's what lets the keyboard hand it pictures); the draft follows it, and a
     // change from outside (sent, pasted) is put back into it.
@@ -330,7 +349,42 @@ private fun Composer(
     LaunchedEffect(draft) { if (draft != told && field.text.toString() != draft) { told = draft; field.edit { replace(0, length, draft) } } }
     val follow by androidx.compose.runtime.rememberUpdatedState(onDraft)
     LaunchedEffect(field) { snapshotFlow { field.text.toString() }.collect { told = it; follow(it) } }
-    Column(Modifier.fillMaxWidth().navigationBarsPadding().imePadding()) {
+    // The emoji picker takes the keyboard's place, at the keyboard's height: the room under the box is whichever is
+    // taller, so swapping one for the other never moves the box. Opening it lets the keyboard go down behind it; the
+    // keyboard coming back up (a tap on the words, or the keyboard button) closes it once it's nearly all the way up.
+    val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
+    val imeInsets = WindowInsets.ime
+    val navInsets = WindowInsets.navigationBars
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    // The keyboard's full height over the navigation bar, as last seen: the picker's height (a guess until then).
+    val keyboardHeight = remember { intArrayOf(0) }
+    val openNow by androidx.compose.runtime.rememberUpdatedState(emojiOpen)
+    // The picker's search field has the keyboard: the picker shrinks to the field and a row of results over it, and
+    // the keyboard rising doesn't close it.
+    val searchingState = remember { mutableStateOf(false) }
+    var searching by searchingState
+    LaunchedEffect(emojiOpen) {
+        if (!emojiOpen) { searching = false; return@LaunchedEffect }
+        var last = (imeInsets.getBottom(density) - navInsets.getBottom(density)).coerceAtLeast(0)
+        var rising = false
+        snapshotFlow { (imeInsets.getBottom(density) - navInsets.getBottom(density)).coerceAtLeast(0) }.collect { now ->
+            if (searchingState.value) { last = now; rising = false; return@collect }
+            if (now > last && !rising) {
+                rising = true
+                // Back however tall it is: once nearly up, or shortly after it started, whichever comes first.
+                launch { delay(600); onEmojiOpen(false) }
+            }
+            if (rising && keyboardHeight[0] > 0 && now >= keyboardHeight[0] * 9 / 10) onEmojiOpen(false)
+            last = now
+        }
+    }
+    androidx.activity.compose.BackHandler(emojiOpen) { onEmojiOpen(false) }
+    val insertEmoji = { e: String ->
+        val from = minOf(field.selection.start, field.selection.end)
+        val to = maxOf(field.selection.start, field.selection.end)
+        field.edit { replace(from, to, e); selection = androidx.compose.ui.text.TextRange(from + e.length) }
+    }
+    Column(Modifier.fillMaxWidth().navigationBarsPadding()) {
     val mentionInk = colors.mention
     val tint = LocalMentions.current?.let { here ->
         remember(here, mentionInk) {
@@ -426,11 +480,11 @@ private fun Composer(
             Box(Modifier.size(44.dp).clip(CircleShape).clickable(onClick = onAttach), contentAlignment = Alignment.Center) {
                 Icon(Ico.Add, "Attach", tint = colors.muted)
             }
-            Box(Modifier.weight(1f).heightIn(min = 44.dp).padding(start = 4.dp, end = 8.dp, top = 11.dp, bottom = 11.dp), contentAlignment = Alignment.CenterStart) {
+            Box(Modifier.weight(1f).heightIn(min = 44.dp).padding(start = 0.dp, end = 0.dp, top = 11.dp, bottom = 11.dp), contentAlignment = Alignment.CenterStart) {
                 if (draft.isEmpty()) Text(if (picked.isEmpty()) "Type a message" else "Add a caption", color = colors.muted, style = chatText)
                 BasicTextField(
                     field,
-                    Modifier.fillMaxWidth().focusRequester(focusRequester).onFocusChanged { onFocus(it.isFocused) }
+                    Modifier.fillMaxWidth().focusRequester(focusRequester).onFocusChanged { onFocus(it.isFocused); if (it.isFocused && searchingState.value) onEmojiOpen(false) }
                         // Pictures and GIFs from the keyboard (its clipboard, GIFs, stickers) come with leave to read them.
                         .contentReceiver { content ->
                             if (!content.hasMediaType(androidx.compose.foundation.content.MediaType.Image)) return@contentReceiver content
@@ -445,6 +499,21 @@ private fun Composer(
                     keyboardOptions = KeyboardOptions(capitalization = androidx.compose.ui.text.input.KeyboardCapitalization.Sentences),
                 )
             }
+            // Emoji ↔ keyboard, at the end of the words as in WhatsApp; the picker opens in the keyboard's place.
+            Box(
+                Modifier.size(44.dp).clip(CircleShape).clickable(onClickLabel = if (emojiOpen) "Keyboard" else "Emoji") {
+                    if (emojiOpen) { focusRequester.requestFocus(); keyboard?.show() }
+                    else { onEmojiOpen(true); keyboard?.hide() }
+                },
+                contentAlignment = Alignment.Center,
+            ) {
+                androidx.compose.animation.Crossfade(emojiOpen, label = "emoji") { open ->
+                    Icon(
+                        ImageVector.vectorResource(if (open) io.github.engineerdilnawaz.landrop.R.drawable.ic_keyboard else io.github.engineerdilnawaz.landrop.R.drawable.ic_emoji),
+                        if (open) "Keyboard" else "Emoji", Modifier.size(24.dp), tint = colors.muted,
+                    )
+                }
+            }
             }
             // Nothing typed or picked: the mic, to hold for a voice note. It stays while recording, under the thumb.
             if (voice != null && (!canSend || voice.phase != VoicePhase.Idle)) { MicButton(voice); return@Row }
@@ -454,10 +523,30 @@ private fun Composer(
             val sendHaptics = androidx.compose.ui.platform.LocalHapticFeedback.current
             Box(
                 Modifier.size(44.dp).graphicsLayer { alpha = 0.4f + 0.6f * awake; scaleX = 0.92f + 0.08f * awake; scaleY = scaleX }
-                    .clip(CircleShape).background(colors.accentFill).clickable(enabled = canSend) { sendHaptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.Confirm); onSend() },
+                    .clip(CircleShape).background(colors.accentFill).clickable(enabled = canSend) { sendHaptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.Confirm); onEmojiOpen(false); onSend() },
                 contentAlignment = Alignment.Center,
             ) { Icon(Ico.SendBold, "Send", Modifier.size(20.dp).offset(x = 1.dp), tint = Color.White) }
         }
+    }
+    // The keyboard's room, or the picker's: whichever is taller, worked out as the keyboard moves (layout only, so
+    // nothing here is composed again on each frame of it).
+    Box(
+        Modifier.fillMaxWidth().layout { measurable, constraints ->
+            val ime = (imeInsets.getBottom(this) - navInsets.getBottom(this)).coerceAtLeast(0)
+            if (ime > keyboardHeight[0]) keyboardHeight[0] = ime
+            if (openNow && searchingState.value) {
+                // Searching: the field and one row of results sit on top of the keyboard.
+                val compact = 112.dp.roundToPx()
+                val p = measurable.measure(constraints.copy(minHeight = compact, maxHeight = compact))
+                return@layout layout(p.width, ime + compact) { p.place(0, 0) }
+            }
+            val picker = if (openNow) keyboardHeight[0].takeIf { it > 0 } ?: 280.dp.roundToPx() else 0
+            val h = maxOf(ime, picker)
+            val p = measurable.measure(constraints.copy(minHeight = h, maxHeight = h))
+            layout(p.width, h) { p.place(0, 0) }
+        },
+    ) {
+        if (emojiOpen) EmojiPicker(Modifier.fillMaxSize().background(if (colors.dark) colors.field else colors.panel), onSearching = { searching = it }) { insertEmoji(it) }
     }
     }
 }

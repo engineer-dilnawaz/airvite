@@ -114,7 +114,7 @@ declare global {
         auto(on?: boolean): Promise<boolean | undefined>;
       };
       /** Where a file picked in this window is on this computer; empty for one that isn't a file there. */
-      files?: { path(file: File): string };
+      files?: { path(file: File): string; keep?(data: Uint8Array, name: string): Promise<string | undefined> };
       app?: {
         info(): Promise<{ version: string; previous?: string; system?: string } | undefined>;
         seen(): Promise<void>;
@@ -178,7 +178,8 @@ declare global {
       };
       /** Files sent to AirVite from Finder's Open With or Windows' Send to, each fetched from its url. Older apps don't have it. */
       share?: {
-        take(): Promise<{ url: string; name: string; size: number }[]>;
+        /** `path`: where the file is on this computer, for a share link (newer apps). */
+        take(): Promise<{ url: string; name: string; size: number; path?: string }[]>;
         onFiles(listener: () => void): () => void;
       };
       /** What the host app keeps besides the chats: its clipboard history and its cache. */

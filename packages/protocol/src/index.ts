@@ -166,6 +166,86 @@ export const GUEST_PLAIN_MIN_BYTES = 500 * 1024 * 1024;
 export const GUEST_PLAIN_MS = 60_000;
 
 /**
+ * Share links (guest contract, "Share links"): a read-only bundle of text and files anyone on the Wi-Fi opens from a
+ * link or QR, served from the sender's device. How long one can last (null = until stopped), the first being the
+ * default; how many files one holds; how many private-link requests may wait at once.
+ */
+export const SHARE_EXPIRY_MS: readonly (number | null)[] = [24 * 3600_000, 3600_000, 7 * 24 * 3600_000, null];
+export const SHARE_MAX_FILES = 500;
+export const SHARE_MAX_PENDING = 20;
+
+/** A file in a share link, as the owner's window and the viewer's page see it (never where it is on this computer). */
+export interface ShareFile {
+  id: string;
+  name: string;
+  size: number;
+  mime: string;
+  ratio?: number;
+  seconds?: number;
+}
+/** Where a share link is now: open, stopped by its owner, or past its `until`. */
+export type ShareState = "open" | "stopped" | "expired";
+/** One browser asking to open a private share link (`who`: its guest pass hash, or a per-connection id without one). */
+export interface ShareRequest {
+  who: string;
+  name: string;
+  /** What the browser runs on, as the owner's list shows it ("iPhone", "Mac"…), from its user agent. */
+  ua: string;
+  state: "pending" | "allowed" | "rejected";
+  at: number;
+}
+/** A share link as the owner's list shows it (routes.shares). */
+export interface ShareSummary {
+  id: string;
+  text: string;
+  /** The first file, for the row's small picture and title; `files` = how many there are. */
+  first?: ShareFile;
+  /** Its first four files, for the list's mosaic (newer hosts; older ones send only `first`). */
+  shown?: ShareFile[];
+  files: number;
+  private: boolean;
+  until: number | null;
+  createdAt: number;
+  stoppedAt?: number;
+  state: ShareState;
+  /** Distinct browsers that opened it. */
+  views: number;
+  /** Requests waiting for an answer (private links). */
+  pending: number;
+}
+/**
+ * One share link as its own screen shows it (routes.share): everything in it, its requests newest first, and its links
+ * (`url` through GUEST_SITE for the guest pass, `direct` straight here for a browser without internet), both undefined
+ * while this computer has no Wi-Fi address. The share key is in both, after `#`: only this computer's own window gets them.
+ */
+export interface ShareDetail extends ShareSummary {
+  fileList: ShareFile[];
+  requests: ShareRequest[];
+  url?: string;
+  direct?: string;
+}
+/** routes.shares POST: files by where they are on this computer (never copied), words, who can open it, how long it lasts. */
+export const ShareCreateSchema = z
+  .object({
+    files: z
+      .array(
+        z.object({
+          path: z.string().min(1).max(4096),
+          mime: z.string().max(255).optional(),
+          ratio: z.number().min(0.1).max(10).optional(),
+          seconds: z.number().int().min(0).max(1_000_000).optional(),
+        }),
+      )
+      .max(SHARE_MAX_FILES),
+    text: z.string().max(MAX_TEXT_LENGTH),
+    private: z.boolean(),
+    expiry: z.number().nullable().refine((v) => SHARE_EXPIRY_MS.includes(v), "Pick how long the link lasts"),
+  })
+  .refine((s) => s.files.length > 0 || s.text.trim().length > 0, "Add a file or a message");
+/** routes.shareAnswer's body: let that browser in, or not. */
+export const ShareAnswerSchema = z.object({ who: z.string().regex(/^[A-Za-z0-9_:-]{1,64}$/), allow: z.boolean() });
+
+/**
  * A browser joining as a guest with only a fresh invite (its saved login lost: storage cleared, Safari's 7-day wipe,
  * another browser) while this computer has past guests: is it one of them? `name`: what it'd be called as someone new;
  * `past`: guests not removed and not here now, newest first. It waits until the owner answers.
@@ -552,6 +632,29 @@ export type PairedSettings = z.infer<typeof PairedSettingsSchema>;
 export const HistoryAskRequestSchema = z.object({ wantFiles: z.boolean() });
 export const HistoryAnswerRequestSchema = z.object({ requestId: z.string().uuid(), allowed: z.boolean() });
 
+/** The quick reactions offered first, in order, on every platform; ➕ opens the full picker. */
+export const QUICK_REACTIONS = ["👍", "❤️", "😂", "😮", "😢"] as const;
+/** At most this many UTF-16 units in a reaction's emoji (one grapheme: the longest family or flag sequences fit). */
+export const MAX_REACTION_LENGTH = 32;
+const graphemes = typeof Intl !== "undefined" && "Segmenter" in Intl ? new Intl.Segmenter(undefined, { granularity: "grapheme" }) : undefined;
+/**
+ * Whether `s` is one emoji a reaction may be: a single grapheme of at most MAX_REACTION_LENGTH UTF-16 units that holds
+ * an Extended_Pictographic code point, or is a flag (two regional indicators) or a keycap (0–9, # or * then U+20E3).
+ */
+export function isReactionEmoji(s: string): boolean {
+  // A joiner at either end joins nothing: not an emoji, though it can stay one grapheme.
+  if (!s || s.length > MAX_REACTION_LENGTH || s.startsWith("\u200D") || s.endsWith("\u200D")) return false;
+  if (graphemes) {
+    let n = 0;
+    for (const _ of graphemes.segment(s)) if (++n > 1) return false;
+  }
+  return /\p{Extended_Pictographic}/u.test(s) || /^[\u{1F1E6}-\u{1F1FF}]{2}$/u.test(s) || /^[0-9#*]\uFE0F?\u20E3$/u.test(s);
+}
+export const ReactionEmojiSchema = z.string().max(MAX_REACTION_LENGTH).refine(isReactionEmoji, "Not one emoji");
+/** POST routes.messageReact: this device's reaction to a message, replacing any it had; null takes it back. */
+export const ReactRequestSchema = z.object({ emoji: ReactionEmojiSchema.nullable() });
+export type ReactRequest = z.infer<typeof ReactRequestSchema>;
+
 export const MAX_LOUNGE_NAME_LENGTH = 40;
 
 /**
@@ -620,8 +723,30 @@ export const LoungeMessageSchema = z.object({
   sig: z.string().regex(/^[A-Za-z0-9_-]{86}$/).optional(),
 }).refine((m) => !!m.text !== !!m.file, "Words or a file");
 export type LoungeMessage = z.infer<typeof LoungeMessageSchema>;
-/** Lounge messages said on the LANDrop sending them, or kept there (a catch-up answer). */
-export const LoungeMessagesSchema = z.object({ messages: z.array(LoungeMessageSchema).max(200) });
+/**
+ * A reaction to a Wi-Fi Lounge message, carried with the Lounge's messages (LoungeMessagesSchema `reactions`): `by` is
+ * the reacting LANDrop's id (its senderId in the Lounge; a browser's device id for one joined on a laptop), `emoji` one
+ * emoji, or null (or missing) when they took theirs back, `at` their time: the newest per (messageId, by) wins. Like who
+ * saw what, not signed: anyone on the Wi-Fi can read the Lounge, so a name is only what the receiver knows of `by`, and
+ * one claiming to be the receiver itself is refused. `name` is said by laptops only and may be ignored.
+ */
+export const LoungeReactionSchema = z.object({
+  messageId: z.string().uuid(),
+  by: z.string().min(1).max(64),
+  emoji: ReactionEmojiSchema.nullable().optional(),
+  at: z.number().int().nonnegative(),
+  name: z.string().trim().min(1).max(MAX_DEVICE_NAME_LENGTH).optional().catch(undefined),
+});
+export type LoungeReaction = z.infer<typeof LoungeReactionSchema>;
+/**
+ * Lounge messages said on the LANDrop sending them, or kept there (a catch-up answer), and reactions to Lounge messages
+ * (LoungeReactionSchema), which go the same way: POSTed to routes.lounge to every LANDrop found here (a body of
+ * reactions alone has `messages: []`), given with a catch-up (GET with &reactions=1) for the messages it gives, and to a
+ * follower of routes.loungeLive that asked with ?reactions=1 as `event: reactions` (data: this object's `reactions`).
+ * Older LANDrops drop the unknown `reactions` key, so a body of reactions alone is nothing to them. Each reaction is read
+ * alone: one that can't be is skipped, not the rest.
+ */
+export const LoungeMessagesSchema = z.object({ messages: z.array(LoungeMessageSchema).max(200), reactions: z.array(z.unknown()).max(200).optional() });
 /**
  * Who has seen a Wi-Fi Lounge message: a LANDrop whose person had it on screen tells the others, and the sender's
  * LANDrop keeps who and when for its Message info. Only ever for the Lounge, which anyone on the Wi-Fi can read; never
@@ -641,6 +766,7 @@ export const LoungeSeenSchema = z.object({
     .max(200),
 });
 export type LoungeSeen = z.infer<typeof LoungeSeenSchema>;
+
 /** How far back a LANDrop catches up on the Lounge when it finds another. */
 export const LOUNGE_CATCH_UP_MS = 7 * 86_400_000;
 /** How long after saying it a sender may still delete a Lounge message for everyone (checked where it's offered). */
@@ -961,6 +1087,21 @@ export interface Message {
    * other LANDrops by itself once this computer is back on it.
    */
   waiting?: true;
+  /**
+   * Who reacted with what, oldest first, one per person: read with its page, never stored in the message itself, and
+   * kept up to date by message:reactions. Missing on a message:updated means "as it was", not none.
+   */
+  reactions?: Reaction[];
+}
+
+/**
+ * One person's reaction to a message, as a window or page reads it. `by` is a device id the window can name (its own
+ * for this computer's user); `name` is said where the window may not know them (another LANDrop in the Wi-Fi Lounge).
+ */
+export interface Reaction {
+  by: string;
+  emoji: string;
+  name?: string;
 }
 
 /** A message's id: a UUID, or a browser guest's own (guests.ts makes them 8–64 letters, digits, - and _). */
@@ -1276,6 +1417,15 @@ export const SinglePeerEventSchema = z.union([
   z.object({ type: z.literal("stream:kept"), messageId: z.string().uuid() }),
   z.object({ type: z.literal("stream:stopped"), messageId: z.string().uuid(), album: z.literal(true).optional() }),
   z.object({ type: z.literal("stream:shared"), messageId: z.string().uuid(), album: z.literal(true).optional() }),
+  /**
+   * Its user reacted to a message in the chat with this device, or in a group both are in (found by its id, as "delete"
+   * finds it): `emoji` replaces their earlier reaction to it; null (always written; a missing one reads the same) takes
+   * it back. The newest `at` (the sender's clock)
+   * wins, so news arriving late or twice changes nothing. Always sent inside a "batch", even alone: an older app
+   * refuses a lone unknown event (400) but skips an unknown piece of a batch, so it ignores reactions quietly. Sealed
+   * (encrypted and authenticated to the pair) like every peer event; not signed beyond that.
+   */
+  z.object({ type: z.literal("react"), messageId: z.string().uuid(), emoji: ReactionEmojiSchema.nullable().optional(), at: z.number().int().nonnegative() }),
 ]);
 export type SinglePeerEvent = z.infer<typeof SinglePeerEventSchema>;
 
@@ -1286,7 +1436,9 @@ export const MAX_PEER_BATCH_BYTES = 8 * 1024 * 1024;
  * The news that may go in a batch: a chat's own, heard the same alone or together. A group's goes alone, as its
  * refusal (400) means something.
  */
-export const BATCHED_PEER_EVENTS = ["message", "delete", "edit", "read", "copied", "stream:kept", "stream:stopped", "stream:shared"] as const;
+export const BATCHED_PEER_EVENTS = ["message", "delete", "edit", "read", "copied", "stream:kept", "stream:stopped", "stream:shared", "react"] as const;
+/** News that only ever goes inside a batch, even alone, so an older app skips it rather than refusing it (400). */
+export const ONLY_IN_BATCH_PEER_EVENTS = ["react"] as const;
 
 /**
  * News between paired devices: one piece, or a batch of them in order (an album of hundreds, a stop for all of it),
@@ -1653,12 +1805,20 @@ export type ServerEvent =
   | { type: "guest:asking"; ask: GuestAsk }
   /** This laptop's window only: that ask is settled (answered, timed out, or the browser left): its sheet closes. */
   | { type: "guest:asked"; askId: string }
+  /** This laptop's window only: a share link is new or changed (views, waiting requests, stopped, expired). */
+  | { type: "share:updated"; share: ShareSummary }
+  /** This laptop's window only: a request to open a private share link is new or answered. */
+  | { type: "share:request"; shareId: string; request: ShareRequest }
+  /** This laptop's window only: a stopped share link was deleted. */
+  | { type: "share:deleted"; id: string }
   /** To a chat's members: its pinned message or name changed. */
   | { type: "chat:meta"; meta: ChatMeta }
   /** To a chat's members: one of them has read further. */
   | { type: "chat:read"; read: ChatRead }
   /** Someone copied one of this device's messages: an open Message info fetches it again. */
   | { type: "message:copied"; chatId: string; messageId: string }
+  /** To a chat's members: who reacted to one of its messages changed; `reactions` is all of them now. */
+  | { type: "message:reactions"; chatId: string; messageId: string; reactions: Reaction[] }
   /** To a group's members whenever it is created, renamed or gains or loses members. */
   | { type: "group:updated"; group: Group }
   /** To every tab of a device that left a group: forget it. */
@@ -1755,6 +1915,18 @@ export const routes = {
   guestRemove: (id: string) => `${API_PREFIX}/guests/${id}/remove`,
   /** POST GuestAnswer (this computer's own window) → 204: who a joining browser is (a GuestAsk); 404 once it's settled. */
   guestAnswer: (askId: string) => `${API_PREFIX}/guests/asks/${askId}`,
+  /** GET (this computer's own window) → { shares: ShareSummary[] }, newest first. POST ShareCreateSchema → ShareDetail. */
+  shares: `${API_PREFIX}/shares`,
+  /** GET (this computer's own window) → ShareDetail. */
+  share: (id: string) => `${API_PREFIX}/shares/${id}`,
+  /** POST (this computer's own window) → 204: stops a share link; open pages are told and closed, files read 404. */
+  shareStop: (id: string) => `${API_PREFIX}/shares/${id}/stop`,
+  /** POST (this computer's own window) → 204: deletes a stopped or expired share link; 409 while it's open. */
+  shareDelete: (id: string) => `${API_PREFIX}/shares/${id}/delete`,
+  /** POST ShareAnswerSchema (this computer's own window) → 204: Allow or Reject one request to open a private link. */
+  shareAnswer: (id: string) => `${API_PREFIX}/shares/${id}/answer`,
+  /** GET (this computer's own window, ?token=) → image/jpeg: a share file's picture, `size` px on its long side. */
+  shareThumb: (id: string, fileId: string, size: number | string) => `${API_PREFIX}/shares/${id}/files/${fileId}/thumbs/${size}`,
   /** GET (host machine only) → { devices, messages, files }: totals for the last 24 hours, for the anonymous usage ping. Never content. */
   usage: `${API_PREFIX}/usage`,
   /** POST FeedbackRequest → 204: the host sends it to the developer. 503 when this build cannot. */
@@ -1908,6 +2080,8 @@ export const routes = {
   messageInfo: (id: string) => `${API_PREFIX}/messages/${id}/info`,
   /** POST → 204: this device copied someone else's message; its sender sees it in Message info. */
   messageCopied: (id: string) => `${API_PREFIX}/messages/${id}/copied`,
+  /** POST ReactRequest → 204: this device's reaction to a message (null takes it back); its chat hears message:reactions. */
+  messageReact: (id: string) => `${API_PREFIX}/messages/${id}/react`,
   message: (id: string) => `${API_PREFIX}/messages/${id}`,
   /** GET → { messages: TrashedMessage[] }: the chat's messages this device deleted for itself, kept TRASH_KEEP_MS. */
   chatTrash: (id: string) => `${API_PREFIX}/chats/${id}/trash`,

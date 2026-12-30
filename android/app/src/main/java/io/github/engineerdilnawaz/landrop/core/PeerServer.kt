@@ -126,7 +126,9 @@ class PeerServer(
             val body = call.text()
             call.answer<Unit>(null) {
                 if (body.length > 1024 * 1024) throw PeerError(413, "Too much at once")
-                lounge.receive(parse(LoungeMessages.serializer(), body).messages)
+                val given = parse(LoungeMessages.serializer(), body)
+                lounge.receive(given.messages)
+                lounge.heardReactions(given.reactions)
             }
         }
         // Who saw which Lounge messages: kept only for this phone's own, and only ever in the Lounge.

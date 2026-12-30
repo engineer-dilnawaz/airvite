@@ -47,6 +47,28 @@ export function describeMessage(
   return { title, body: `Sent a file: ${attachment.name}` };
 }
 
+/**
+ * What a notification of a reaction to the user's own message says: "<name> reacted ❤️ to: <message>". `preview: false`
+ * leaves out what the message said.
+ */
+export function describeReaction({ message, name, emoji, groupName }: { message: Message; name: string; emoji: string; groupName?: string }, preview: boolean): { title: string; body: string } {
+  const title = groupName ? `${name} in ${groupName}` : name;
+  if (!preview) return { title, body: `${name} reacted ${emoji} to your message` };
+  const a = message.attachment;
+  const what = !a
+    ? (message.text ?? "your message")
+    : a.folder
+      ? `Folder: ${a.name}`
+      : a.mimeType.startsWith("image/")
+        ? "Photo"
+        : a.mimeType.startsWith("video/")
+          ? "Video"
+          : a.mimeType.startsWith("audio/")
+            ? "Audio message"
+            : a.name;
+  return { title, body: `${name} reacted ${emoji} to: ${what.length > 120 ? `${what.slice(0, 119)}…` : what}` };
+}
+
 /** Streams stopped or shared again, as the chat's strip says it: "3 media stream off", "…on", or "off/on" for both. */
 export function streamNewsText({ off, on }: { off: number; on: number }): string {
   return `${off + on} media stream ${off && on ? "off/on" : off ? "off" : "on"}`;

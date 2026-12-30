@@ -13,10 +13,33 @@ export interface GuestFile {
   stopped?: boolean;
 }
 
+/** One file of a share link (viewer mode): `id` is what /g/file reads it by. */
+export interface ShareFile extends GuestFile {
+  id: string;
+}
+
+/**
+ * Viewer mode (the address had `#s=…&k=…`): a share link's read-only bundle rather than a chat. `asked` is false only
+ * for a private link (`m=p`) whose viewer hasn't typed their name yet; `name` is what they typed (prefilled with the one
+ * typed last on this browser). `share` once the host showed it (sealed `shared`); gone again when the link stopped.
+ */
+export interface ShareView {
+  private: boolean;
+  asked: boolean;
+  name?: string;
+  share?: { id: string; text: string; files: ShareFile[]; until: number | null };
+}
+
 export interface GuestQuote {
   id: string;
   from: "guest" | "host";
   preview: string;
+}
+
+/** One side's reaction to a message: one each at most. */
+export interface GuestReaction {
+  by: "guest" | "host";
+  emoji: string;
 }
 
 export interface GuestMsg {
@@ -32,6 +55,8 @@ export interface GuestMsg {
   edited?: number;
   /** Deleted for everyone by its sender: shown as "This message was deleted". */
   deleted?: boolean;
+  /** Who of the two reacted with what, as the phone last said (or as this page just did). */
+  reactions?: GuestReaction[];
   /** Own message not yet echoed by the phone. */
   pending?: boolean;
   /** Own file's stream: live while this page can read it; changed when the file on disk no longer matches. */
@@ -66,6 +91,8 @@ export interface GuestState {
   issues: GuestIssue[];
   /** Something to say once in the pill toast (a queued edit or delete, or a new name, the phone refused); `n` tells one from the next. */
   notice?: { text: string; n: number };
+  /** Viewer mode: a share link, not a chat (then `messages` stays empty and `status` "online" means shown it). */
+  view?: ShareView;
 }
 
 export interface GuestConnection {
@@ -78,6 +105,8 @@ export interface GuestConnection {
   edit(id: string, text: string): void;
   /** This page's own messages among `ids`, within DELETE_FOR_EVERYONE_MS, deleted for everyone; queued while offline as edits are. */
   deleteForEveryone(ids: string[]): void;
+  /** This guest's reaction to a message (null takes it back): shown at once, settled by the phone's updated msg. Throws GuestSendError offline. */
+  react(id: string, emoji: string | null): void;
   /** Deleted for this browser alone: hidden here for good, the phone keeps them. */
   hide(ids: string[]): void;
   /** Shares picked files as streams (never uploaded); 2+ photos/videos become one album; caption sent after. A reply quotes on the first file. */
@@ -112,6 +141,10 @@ export interface GuestConnection {
   askIssues(): void;
   /** A file of this page's is being read by the phone now (a pull answered in the last few seconds). */
   moving(): boolean;
+  /** Viewer mode, private link: asks the host to open it as `name` (trimmed, 1–64 characters), then connects. Throws GuestSendError to toast. */
+  ask(name: string): void;
+  /** Viewer mode: "Join as guest" — the host answers with a guest invite the page then opens. Throws GuestSendError offline. */
+  join(): void;
   /** Reconnect now (ConnectionBar "Try again"), resetting the backoff. */
   retry(): void;
 }

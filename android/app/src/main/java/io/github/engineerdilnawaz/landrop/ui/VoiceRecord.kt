@@ -88,12 +88,18 @@ private const val SHORTEST_MS = 700L
 private const val LONGEST_MS = 15 * 60_000L
 
 /** One voice note being recorded: AAC in an .m4a, mono, in the cache until it's sent (the chat keeps its own copy). */
-private class VoiceRecorder(private val context: Context) {
+internal class VoiceRecorder(private val context: Context) {
     private var recorder: MediaRecorder? = null
     private var file: File? = null
     private var startedAt = 0L
 
-    val elapsed get() = if (recorder == null) 0L else SystemClock.elapsedRealtime() - startedAt
+    private var pausedAt = 0L
+    val paused get() = pausedAt != 0L
+    val elapsed get() = if (recorder == null) 0L else (if (paused) pausedAt else SystemClock.elapsedRealtime()) - startedAt
+
+    /** Holds the recording; [resume] carries on in the same file, the pause left out of its length. */
+    fun pause() { if (recorder != null && !paused && runCatching { recorder!!.pause() }.isSuccess) pausedAt = SystemClock.elapsedRealtime() }
+    fun resume() { if (paused && runCatching { recorder!!.resume() }.isSuccess) { startedAt += SystemClock.elapsedRealtime() - pausedAt; pausedAt = 0L } }
 
     fun start(): Boolean {
         val dir = File(context.cacheDir, "voice").apply { mkdirs() }
@@ -113,7 +119,7 @@ private class VoiceRecorder(private val context: Context) {
             r.setOutputFile(f.path)
             r.prepare()
             r.start()
-            recorder = r; file = f; startedAt = SystemClock.elapsedRealtime()
+            recorder = r; file = f; startedAt = SystemClock.elapsedRealtime(); pausedAt = 0L
         }.onFailure { r.release(); f.delete() }.isSuccess
     }
 
@@ -127,6 +133,7 @@ private class VoiceRecorder(private val context: Context) {
         val ok = runCatching { r.stop() }.isSuccess
         r.release()
         recorder = null
+        pausedAt = 0L
         val f = file.also { file = null } ?: return null
         return if (ok && ms >= SHORTEST_MS && f.length() > 0) f to ms else { f.delete(); null }
     }
@@ -472,3 +479,39 @@ private fun SlideToCancel(slideX: Float, modifier: Modifier) {
 
 /** A recorded voice note's length for its card: whole seconds, at least one. */
 fun voiceSeconds(ms: Long): Int = (ms / 1000f).roundToInt().coerceAtLeast(1)
+
+/**
+ * Voice notes recorded one after another (the same recorder settings, so the same AAC track) joined into [out] as one,
+ * each carrying on where the last ended: their samples copied as they are, nothing re-encoded. False if it couldn't.
+ */
+internal fun joinVoice(parts: List<File>, out: File): Boolean = runCatching {
+    val muxer = android.media.MediaMuxer(out.path, android.media.MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+    try {
+        val buffer = java.nio.ByteBuffer.allocate(1 shl 18)
+        val info = android.media.MediaCodec.BufferInfo()
+        var track = -1
+        var offset = 0L
+        for (part in parts) {
+            val extractor = android.media.MediaExtractor()
+            try {
+                extractor.setDataSource(part.path)
+                val t = (0 until extractor.trackCount).first { extractor.getTrackFormat(it).getString(android.media.MediaFormat.KEY_MIME)?.startsWith("audio/") == true }
+                extractor.selectTrack(t)
+                if (track < 0) { track = muxer.addTrack(extractor.getTrackFormat(t)); muxer.start() }
+                var last = 0L
+                while (true) {
+                    val size = extractor.readSampleData(buffer, 0)
+                    if (size < 0) break
+                    val key = extractor.sampleFlags and android.media.MediaExtractor.SAMPLE_FLAG_SYNC != 0
+                    info.set(0, size, offset + extractor.sampleTime, if (key) android.media.MediaCodec.BUFFER_FLAG_KEY_FRAME else 0)
+                    muxer.writeSampleData(track, buffer, info)
+                    last = extractor.sampleTime
+                    extractor.advance()
+                }
+                // The next one starts a frame after this one's last: 1024 samples at 44.1 kHz.
+                offset += last + 23_220
+            } finally { extractor.release() }
+        }
+        muxer.stop()
+    } finally { muxer.release() }
+}.onFailure { out.delete() }.isSuccess

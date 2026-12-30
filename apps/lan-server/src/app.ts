@@ -2,7 +2,7 @@ import type { Broadcaster } from "./broadcast.js";
 import { createHash, randomBytes } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { stat } from "node:fs/promises";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { hostname, networkInterfaces, platform, type NetworkInterfaceInfo } from "node:os";
 import type { Socket } from "node:net";
 import { PassThrough, Readable, pipeline } from "node:stream";
@@ -21,6 +21,8 @@ import {
   CreateMessageRequestSchema,
   ForwardMessageRequestSchema,
   GuestAnswerSchema,
+  ShareAnswerSchema,
+  ShareCreateSchema,
   CHAT_FIRST,
   ChatPageQuerySchema,
   ChatSearchQuerySchema,
@@ -77,6 +79,9 @@ import {
   type LoungeMessage,
   LoungeMessagesSchema,
   LoungeSeenSchema,
+  LoungeReactionSchema,
+  type LoungeReaction,
+  ReactRequestSchema,
   type LoungeSeen,
   LOUNGE_CATCH_UP_MS,
   type Message,
@@ -185,6 +190,15 @@ export interface AppOptions {
   onStorageProblem?: (problem: StorageProblem) => void;
   /** Something new in the Notifications tab of this computer's own LANDrop, worded, so the host app can show an alert. Its kind lets the app's switches pick which to show. */
   onNotification?: (notification: { kind: AppNotification["kind"]; text: string; link: string }) => void;
+  /** Someone asks to open one of this computer's private share links: the host app tells its user (opens `link`). */
+  onShareRequest?: (request: { shareId: string; name: string; link: string }) => void;
+  /** The host app's own folder of files it made for share links (Clipboard pictures): one in it goes when its link is deleted. */
+  shareFilesDir?: string;
+  /**
+   * Someone else reacted to one of the host's own messages (never for a reaction taken back), so the host app can say
+   * "<name> reacted ❤️ to: <message>". `groupName` is set in a group, the Lounge's name in the Wi-Fi Lounge.
+   */
+  onReaction?: (event: { message: Message; name: string; emoji: string; groupName?: string }) => void;
   /** True the first time it's asked after a start that cleared an older LANDrop's data, so the window says so once. */
   takeResetNote?: () => boolean;
   /**
@@ -266,6 +280,9 @@ export async function buildApp({
   machineOf = async (address) => (isHost(address) ? "host" : hardwareAddressOf(address)),
   onMessage,
   onNotification,
+  onShareRequest,
+  shareFilesDir,
+  onReaction,
   onFeedback,
   onStorageProblem,
   paired,
@@ -680,6 +697,7 @@ export async function buildApp({
         onMessage?.({ message, ...(groupName && { groupName }), ...(mentioned && { mentioned: true as const }), ...(repliedToMe && { repliedToMe: true as const }) });
       },
       onStreamNews: (message, streams, groupName) => onMessage?.({ message, streams, ...(groupName && { groupName }) }),
+      onReaction: (message, name, emoji, groupName) => onReaction?.({ message, name, emoji, ...(groupName && { groupName }) }),
       onAddedToGroup: (group, device) => {
         for (const id of hostDeviceIds) notifyDevice(id, { kind: "group-added", deviceId: device.id, excerpt: group.name, link: `#/chat/${encodeURIComponent(phoneGroupChatId(group.id))}` });
       },
@@ -763,6 +781,10 @@ export async function buildApp({
       thumbnail: (id, attachment, px) => thumbnailOf(id, attachment, px),
       tellWindow: (event) => tellWindow(event),
       issues: guestIssues,
+      shares: store.shares,
+      shareThumbnail: (id, path, px, name) => cachedThumbnail(id, path, px, name),
+      shareFilesDir,
+      onShareRequest: ({ shareId, name }) => onShareRequest?.({ shareId, name, link: `#/shares/${encodeURIComponent(shareId)}` }),
       log: app.log,
     });
   }
@@ -1168,6 +1190,48 @@ export async function buildApp({
     guests.answer(request.params.id, parse(GuestAnswerSchema, request.body ?? {}).guestId);
     return reply.code(204).send();
   });
+  // Share links (guests.ts, shares.ts): only this computer's own window makes, lists and answers them.
+  const shareHost = (request: FastifyRequest) => {
+    windowSession(request);
+    if (!guests) throw new HttpError(404, "Share links aren't hosted here");
+    return guests;
+  };
+  app.get(routes.shares, async (request) => ({ shares: shareHost(request).shares() }));
+  app.post(routes.shares, async (request) => {
+    const host = shareHost(request);
+    const body = parse(ShareCreateSchema, request.body ?? {});
+    return host.createShare({
+      ...body,
+      files: body.files.map((f) => {
+        const name = basename(f.path);
+        return { ...f, name, mime: f.mime?.includes("/") ? f.mime : (typeFromName(name) ?? "application/octet-stream") };
+      }),
+    });
+  });
+  app.get<{ Params: { id: string } }>(routes.share(":id"), async (request) => shareHost(request).share(request.params.id));
+  app.post<{ Params: { id: string } }>(routes.shareStop(":id"), async (request, reply) => {
+    shareHost(request).stopShare(request.params.id);
+    return reply.code(204).send();
+  });
+  app.post<{ Params: { id: string } }>(routes.shareDelete(":id"), async (request, reply) => {
+    shareHost(request).deleteShare(request.params.id);
+    return reply.code(204).send();
+  });
+  app.post<{ Params: { id: string } }>(routes.shareAnswer(":id"), async (request, reply) => {
+    const { who, allow } = parse(ShareAnswerSchema, request.body ?? {});
+    shareHost(request).answerShare(request.params.id, who, allow);
+    return reply.code(204).send();
+  });
+  // A share file's picture for the window's list and tiles: <img> can't send a header, so the token may come as ?token=.
+  app.get<{ Params: { id: string; fileId: string; size: string } }>(routes.shareThumb(":id", ":fileId", ":size"), async (request, reply) => {
+    const session = authenticate(request, true);
+    if (!session.host || !guests) throw new HttpError(403, "Only this computer's own AirVite can do that");
+    const size = Number(request.params.size);
+    if (!Number.isInteger(size) || size < 32 || size > 1440) throw new HttpError(404, "No thumbnail");
+    const jpeg = await guests.shareThumb(request.params.id, request.params.fileId, size);
+    if (!jpeg) throw new HttpError(404, "No thumbnail");
+    return reply.header("content-type", "image/jpeg").header("x-content-type-options", "nosniff").header("cache-control", "no-store").send(jpeg);
+  });
   // Only this computer's own app may ask; guests' browsers get nothing.
   app.get(routes.usage, async (request, reply) => {
     if (!isHost(request.socket.remoteAddress)) return reply.code(403).send({ message: "Only the host can read this" });
@@ -1526,7 +1590,14 @@ export async function buildApp({
    * LANDrops that can't be reached back follow the Lounge here instead: each is sent what this one learns. Files'
    * cards only to those that said they know them.
    */
-  const loungeFollowers = new Set<{ files: boolean; seen: boolean; send: (m: LoungeMessage) => void; sendSeen: (s: LoungeSeen) => void }>();
+  const loungeFollowers = new Set<{
+    files: boolean;
+    seen: boolean;
+    reactions: boolean;
+    send: (m: LoungeMessage) => void;
+    sendSeen: (s: LoungeSeen) => void;
+    sendReactions: (r: { reactions: LoungeReaction[] }) => void;
+  }>();
   /** A Lounge message learned here, to everyone following this LANDrop. */
   function toFollowers(m: LoungeMessage) {
     for (const f of loungeFollowers) if (f.files || !m.file) f.send(m);
@@ -1542,6 +1613,25 @@ export async function buildApp({
     for (const d of loungePeers()) {
       void fetch(d.url + routes.loungeSeen, { redirect: "error", method: "POST", headers: { "content-type": "application/json" }, body, signal: AbortSignal.timeout(5000) }).catch(() => {});
     }
+  }
+  /**
+   * Reactions to Lounge messages, to every other LANDrop found here (with the Lounge's messages, none of them) and
+   * every one following this one that asked for them.
+   */
+  function reactionsToLounge(reactions: LoungeReaction[]) {
+    if (!reactions.length) return;
+    for (const f of loungeFollowers) if (f.reactions) f.sendReactions({ reactions });
+    const body = JSON.stringify({ messages: [], reactions });
+    for (const d of loungePeers()) {
+      void fetch(d.url + routes.lounge, { redirect: "error", method: "POST", headers: { "content-type": "application/json" }, body, signal: AbortSignal.timeout(5000) }).catch(() => {});
+    }
+  }
+  /** The Lounge's name, as its notifications say it. */
+  const loungeName = () => store.metaFor("").find((m) => m.chatId === GROUP_CHAT_ID)?.name ?? "Wi-Fi Lounge";
+  /** Someone else reacted to a message one of this computer's own windows sent: the host app says so. */
+  function tellHostReaction(message: Message, name: string, emoji: string | null) {
+    if (!emoji || !onReaction || !message.senderId || !hostDeviceIds.has(message.senderId)) return;
+    onReaction({ message, name, emoji, groupName: message.chatId === GROUP_CHAT_ID ? loungeName() : store.groupName(message.chatId) });
   }
   /**
    * A device here read the Lounge up to `upTo`: the other LANDrops' messages it hadn't been said to have seen are said
@@ -1599,19 +1689,40 @@ export async function buildApp({
       if (card) toFollowers(card);
     }
   }
+  /**
+   * Reactions another LANDrop handed over or gave with a catch-up: each read alone (one that can't be is skipped), kept
+   * for a Lounge message here, the host app told of one to its own; handed over ones (`onward`) go on to whoever follows
+   * this LANDrop and asked for them.
+   */
+  function reactionsFromLounge(raw: unknown[] | undefined, onward: boolean) {
+    if (!raw?.length) return;
+    const reactions = raw.flatMap((r) => {
+      const read = LoungeReactionSchema.safeParse(r);
+      return read.success ? [read.data] : [];
+    });
+    const nameOf = (id: string) => loungePeers().find((d) => d.id === id)?.name;
+    for (const { message, name, emoji } of store.loungeReactions(reactions, loungeId(), nameOf)) tellHostReaction(message, name, emoji);
+    if (onward && reactions.length) for (const f of loungeFollowers) if (f.reactions) f.sendReactions({ reactions });
+  }
   /** Catches up on what a LANDrop just found kept in the Lounge while this one wasn't there to hear it. */
   // Declared, not assigned, so a LANDrop heard while the app is still being built can already be caught up with.
   async function catchUpLounge(url: string) {
     try {
-      const res = await fetch(`${url}${routes.lounge}?since=${Date.now() - LOUNGE_CATCH_UP_MS}&files=1`, { redirect: "error", signal: AbortSignal.timeout(10_000) });
-      if (res.ok) fromLounge(parse(LoungeMessagesSchema, await res.json()).messages);
+      const res = await fetch(`${url}${routes.lounge}?since=${Date.now() - LOUNGE_CATCH_UP_MS}&files=1&reactions=1`, { redirect: "error", signal: AbortSignal.timeout(10_000) });
+      if (res.ok) {
+        const { messages, reactions } = parse(LoungeMessagesSchema, await res.json());
+        fromLounge(messages);
+        reactionsFromLounge(reactions, false);
+      }
     } catch {
       // Not there after all, or not a LANDrop that has the Lounge yet: it hands over what's said from now on.
     }
   }
   // Open to anyone on the Wi-Fi, as the Lounge itself is: only texts, each checked, and none speaking for a device here.
   app.post(routes.lounge, { bodyLimit: 4 * 1024 * 1024 }, async (request, reply) => {
-    fromLounge(parse(LoungeMessagesSchema, request.body).messages);
+    const { messages, reactions } = parse(LoungeMessagesSchema, request.body);
+    fromLounge(messages);
+    reactionsFromLounge(reactions, true);
     return reply.code(204).send();
   });
   // Who saw which Lounge messages, from the LANDrop they saw them on: kept for those said here, and passed on to whoever
@@ -1624,15 +1735,17 @@ export async function buildApp({
   });
   // A LANDrop that can't be reached back follows the Lounge here: everything this one learns, as it happens. Who saw
   // what only for one that asks (?seen=1): an older one would take it for a message.
-  app.get<{ Querystring: { files?: string; seen?: string } }>(routes.loungeLive, async (request, reply) => {
+  app.get<{ Querystring: { files?: string; seen?: string; reactions?: string } }>(routes.loungeLive, async (request, reply) => {
     reply.hijack();
     reply.raw.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive" });
     reply.raw.write(": following\n\n");
     const send = {
       files: !!request.query.files,
       seen: !!request.query.seen,
+      reactions: !!request.query.reactions,
       send: (m: LoungeMessage) => reply.raw.write(`data: ${JSON.stringify(m)}\n\n`),
       sendSeen: (s: LoungeSeen) => reply.raw.write(`event: seen\ndata: ${JSON.stringify(s)}\n\n`),
+      sendReactions: (r: { reactions: LoungeReaction[] }) => reply.raw.write(`event: reactions\ndata: ${JSON.stringify(r)}\n\n`),
     };
     loungeFollowers.add(send);
     // A quiet Lounge still says something now and then, so a connection nothing passes through isn't dropped.
@@ -1644,9 +1757,13 @@ export async function buildApp({
     request.raw.on("close", stop);
     request.raw.on("error", stop);
   });
-  app.get<{ Querystring: { since?: string; files?: string } }>(routes.lounge, async (request) => {
+  // With &reactions=1 the reactions to the messages it gives come too; an older LANDrop never asks, and gets none.
+  app.get<{ Querystring: { since?: string; files?: string; reactions?: string } }>(routes.lounge, async (request) => {
     const since = Math.max(Number(request.query.since) || 0, Date.now() - LOUNGE_CATCH_UP_MS);
-    return { messages: store.loungeSince(since, loungeId(), !!request.query.files, loungeIdentity()) };
+    const messages = store.loungeSince(since, loungeId(), !!request.query.files, loungeIdentity());
+    if (!request.query.reactions) return { messages };
+    const reactions = store.loungeReactionsOf(messages.map((m) => m.id), loungeId());
+    return { messages, ...(reactions.length && { reactions }) };
   });
   // A file shared in the Lounge here, to any LANDrop that asks while it's offered, as the Lounge is open to all on this
   // Wi-Fi. Only this LANDrop's own, never one it fetched; always as a download, never shown inline. Ranges resume.
@@ -1902,6 +2019,23 @@ export async function buildApp({
     if (pairedChat?.owns(request.params.id)) return windowSession(request).chat.info(request.params.id);
     const { device } = authenticate(request);
     return store.messageInfo(request.params.id, device.id);
+  });
+  // This device reacts to a message, replacing its reaction there; null takes it back. Its chat hears message:reactions.
+  app.post<{ Params: MessageParams }>(routes.messageReact(":id"), async (request, reply) => {
+    const { emoji } = parse(ReactRequestSchema, request.body);
+    if (pairedChat?.owns(request.params.id)) {
+      windowSession(request).chat.react(request.params.id, emoji);
+      return reply.code(204).send();
+    }
+    const { device } = authenticate(request);
+    const { message, changed, at } = store.react(device, request.params.id, emoji);
+    if (!changed) return reply.code(204).send();
+    const fromHost = hostDeviceIds.has(device.id);
+    if (!fromHost) tellHostReaction(message, device.name, emoji);
+    // In the Lounge, every other LANDrop hears it: this computer's own windows react as it, as they speak there.
+    const by = fromHost ? loungeId() : device.id;
+    if (message.chatId === GROUP_CHAT_ID && by && onWifi?.() !== false) reactionsToLounge([{ messageId: message.id, by, name: device.name, emoji, at }]);
+    return reply.code(204).send();
   });
   // This device copied someone else's message: its sender sees who and how often in Message info.
   app.post<{ Params: MessageParams }>(routes.messageCopied(":id"), async (request, reply) => {

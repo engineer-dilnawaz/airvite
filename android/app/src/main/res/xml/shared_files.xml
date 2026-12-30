@@ -10,4 +10,8 @@
     <files-path name="clips" path="clips/" />
     <!-- A chat's picture under its own name, for the clipboard: a chat file is kept under its id, which says nothing. -->
     <cache-path name="pictures" path="share/" />
+    <!-- A voice note recorded for a share link, before the link is made. -->
+    <cache-path name="voice" path="voice/" />
+    <!-- A photo, video or voice note made here for a share link, kept as long as the link is. -->
+    <files-path name="shared" path="shared/" />
 </paths>

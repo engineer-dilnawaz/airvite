@@ -1,15 +1,16 @@
 import { createCipheriv, createECDH, hkdfSync, randomBytes } from "node:crypto";
-import { readFileSync } from "node:fs";
-import { mkdtemp, truncate, writeFile } from "node:fs/promises";
+import { existsSync, readFileSync } from "node:fs";
+import { mkdir, mkdtemp, truncate, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import WebSocket from "ws";
-import { GUEST_PLAIN_MIN_BYTES, GUEST_PLAIN_MS, guestChatId, routes, type GuestInvite, type Message, type ServerEvent } from "@landrop/protocol";
+import { GUEST_PLAIN_MIN_BYTES, GUEST_PLAIN_MS, guestChatId, routes, SHARE_MAX_PENDING, type GuestInvite, type Message, type ServerEvent, type ShareDetail } from "@landrop/protocol";
 import { agree, b64u, BodyOpener, bodyKey, ephemeral, FrameCipher, GUEST_CHUNK, open as openSealed, sealBody, sessionKeys, unb64u } from "@landrop/protocol/guest-crypto";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { fakeDiscovery } from "../src/discovery.js";
 import { guestName, MAX_ASKS, mayResume, passHash, sealedPass, siteLink, whoJoins, RENAMES_PER_MINUTE, renameRefusal, REPORTS_PER_HOUR, reportAllowed, sealWhole, type GuestIssues, type HostedGuest } from "../src/guests.js";
 import { connect, laptop, type Laptop } from "./peers.js";
+import { shareDecision } from "../src/shares.js";
 
 // The laptop hosts browser guests exactly as the Android app does (core/Guests.kt): these speak the guest page's wire
 // (docs/superpowers/specs/2026-12-27-guest-v0-contract.md) from outside, with the page's own crypto, so a laptop that
@@ -889,5 +890,198 @@ describe("guest passes on the laptop", () => {
     expect(sealedPass(passVectors.sealed, secret, pub, "B".repeat(22), [h])).toBeUndefined();
     expect(sealedPass(passVectors.sealed.slice(0, -2) + "AA", secret, pub, i, [h])).toBeUndefined();
     expect(sealedPass(p, secret, pub, i, [h])).toBeUndefined();
+  });
+});
+
+// Share links ride the guest channel (contract, "Share links"): a viewer's hello carries `s` (the share id) and its box is
+// sealed with the share key from the link. These speak that wire from outside, so a host that let one share's viewer read
+// another's files, ignored a Reject, or kept serving a stopped link fails here.
+describe("share links", () => {
+  /** A share made in the window, with its links' parts. */
+  async function share(me: Laptop, body: { files?: { path: string }[]; text?: string; private?: boolean; expiry?: number | null }) {
+    const res = await me.window.api("POST", routes.shares, { files: [], text: "", private: false, expiry: 24 * 3600_000, ...body });
+    expect(res.status).toBe(200);
+    const detail = (await res.json()) as ShareDetail;
+    const hash = new URLSearchParams(new URL(detail.direct!).hash.slice(1));
+    const site = new URLSearchParams(new URL(detail.url!).hash.slice(1));
+    return { detail, s: hash.get("s")!, k: unb64u(hash.get("k")!), g: site.get("g")!, h: site.get("h")! };
+  }
+  /** A browser opening a share link: the guest page's hello with `s` in place of `i`, sealed with the share key. */
+  const viewer = (me: Laptop, sh: { s: string; k: Uint8Array }, join: { name?: string; pass?: string; ua?: string } = {}) =>
+    guest(me.base, { invite: { i: "", k: sh.k }, ...join, hello: { i: undefined, s: sh.s } });
+  const file = async (me: Laptop, name: string, bytes: Buffer) => {
+    const path = join(me.dataDir, name);
+    await writeFile(path, bytes);
+    return path;
+  };
+
+  it("shows a public link to anyone with it, counts the view, and serves its files sealed for that connection only", async () => {
+    const me = await host();
+    const bytes = randomBytes(GUEST_CHUNK + 777);
+    const sh = await share(me, { files: [{ path: await file(me, "notes.bin", bytes) }], text: "Slides from today" });
+    // The QR goes through the site for the pass; the offline code comes straight here. The key only ever after `#`.
+    expect(sh.detail.url).toBe(`https://airvite.vercel.app/s#h=${sh.h}&s=${sh.s}&k=${b64u(sh.k)}&g=${sh.g}`);
+    expect(sh.detail.direct).toBe(`http://${sh.h}/g#s=${sh.s}&k=${b64u(sh.k)}`);
+    const v = await viewer(me, sh);
+    const shared = (await v.waitFor((f) => f.t === "shared")) as { ticket: string; fileKey: string; host: { name: string }; share: { id: string; text: string; files: { id: string; name: string; size: number }[]; private: boolean } };
+    expect(shared.host.name).toBe("Sayyam's Mac");
+    expect(shared.share).toMatchObject({ id: sh.s, text: "Slides from today", private: false, files: [{ name: "notes.bin", size: bytes.length }] });
+    // Where the file is on this computer never reaches the page.
+    expect(JSON.stringify(shared)).not.toContain(me.dataDir);
+    await eventOf(me, "share:updated", (e) => e.share.id === sh.s && e.share.views === 1);
+
+    const url = `${me.base}/g/file/${shared.share.files[0]!.id}`;
+    expect((await fetch(url)).status).toBe(401);
+    const whole = await fetch(url, { headers: { "x-airvite-ticket": shared.ticket } });
+    expect(whole.status).toBe(200);
+    const body = Buffer.from(await whole.arrayBuffer());
+    expect(body.includes(bytes.subarray(0, 64))).toBe(false);
+    const opener = new BodyOpener(unb64u(shared.fileKey), `file:${shared.share.files[0]!.id}`);
+    expect(Buffer.concat([...opener.push(body), opener.end()])).toEqual(bytes);
+    // A range, as a guest's: whole chunks at their own indexes.
+    const part = await fetch(url, { headers: { "x-airvite-ticket": shared.ticket, range: `bytes=${GUEST_CHUNK + 1}-` } });
+    expect(part.status).toBe(206);
+    const ranged = new BodyOpener(unb64u(shared.fileKey), `file:${shared.share.files[0]!.id}`, 1);
+    expect(Buffer.concat([...ranged.push(Buffer.from(await part.arrayBuffer())), ranged.end()])).toEqual(bytes.subarray(GUEST_CHUNK));
+
+    // A box sealed with anything but the share key is an invalid link, said plainly, and nothing about the share.
+    const wrong = await guest(me.base, { invite: { i: "", k: randomBytes(32) }, hello: { i: undefined, s: sh.s } });
+    await wrong.waitFor((f) => f.t === "denied", wrong.plain);
+    expect(wrong.plain.find((f) => f.t === "denied")!.why).toBe("This link isn't valid. Ask for a new one.");
+  });
+
+  it("asks the owner about a private link, lets in whoever they allow, and keeps a rejected browser out under any name", async () => {
+    const me = await host();
+    const sh = await share(me, { text: "Wi-Fi password: hunter2", private: true });
+    const passOf = (p: string, forId = sh.s) => sealPass(sh.g, { p, h: sh.h, i: forId });
+    // No name, no request: the owner is never asked about nobody.
+    const anon = await viewer(me, sh);
+    expect((await anon.waitFor((f) => f.t === "refused")).why).toBe("Type your name to ask for this link.");
+    await until(() => anon.closed());
+
+    const amy = b64u(randomBytes(32));
+    const a = await viewer(me, sh, { name: "Amy", pass: passOf(amy) });
+    expect(await a.waitFor((f) => f.t === "waiting")).toMatchObject({ host: { name: "Sayyam's Mac" } });
+    const asked = await eventOf(me, "share:request", (e) => e.shareId === sh.s && e.request.name === "Amy");
+    expect(asked.request).toMatchObject({ state: "pending", ua: "iPhone" });
+    // Waiting, it's shown nothing: no words, no ticket.
+    expect(a.frames.some((f) => f.t === "shared")).toBe(false);
+    expect((await me.window.api("POST", routes.shareAnswer(sh.s), { who: asked.request.who, allow: true })).status).toBe(204);
+    const shared = await a.waitFor((f) => f.t === "shared");
+    expect((shared.share as { text: string }).text).toBe("Wi-Fi password: hunter2");
+    // Allowed, the same browser (its pass) comes straight in next time.
+    const again = await viewer(me, sh, { name: "Amy", pass: passOf(amy) });
+    await again.waitFor((f) => f.t === "shared");
+
+    const bob = b64u(randomBytes(32));
+    const b = await viewer(me, sh, { name: "Bob", pass: passOf(bob) });
+    await b.waitFor((f) => f.t === "waiting");
+    const bobAsked = await eventOf(me, "share:request", (e) => e.request.name === "Bob");
+    expect((await me.window.api("POST", routes.shareAnswer(sh.s), { who: bobAsked.request.who, allow: false })).status).toBe(204);
+    expect((await b.waitFor((f) => f.t === "refused")).why).toBe("Sayyam's Mac didn't let you in.");
+    await until(() => b.closed());
+    // Another name changes nothing: the decision is about the browser (its pass), not what it types.
+    const b2 = await viewer(me, sh, { name: "Robert", pass: passOf(bob) });
+    expect((await b2.waitFor((f) => f.t === "refused")).why).toBe("Sayyam's Mac didn't let you in.");
+
+    // A pass sealed for another share is no pass here: Amy's allowed pass, sealed for another link, isn't let straight in.
+    const other = await share(me, { text: "other", private: true });
+    const c = await viewer(me, sh, { name: "Amy", pass: passOf(amy, other.s) });
+    await c.waitFor((f) => f.t === "waiting");
+    expect(c.frames.some((f) => f.t === "shared")).toBe(false);
+
+    const detail = (await (await me.window.api("GET", routes.share(sh.s))).json()) as ShareDetail;
+    expect(detail.requests.map((r) => [r.name, r.state]).sort()).toEqual([["Amy", "allowed"], ["Amy", "pending"], ["Bob", "rejected"]].sort());
+    expect(detail.views).toBe(1);
+  });
+
+  it("tells open pages a stopped link has stopped, refuses it after, and serves none of its files", async () => {
+    const me = await host();
+    const sh = await share(me, { files: [{ path: await file(me, "a.txt", Buffer.from("hello")) }] });
+    const v = await viewer(me, sh);
+    const shared = (await v.waitFor((f) => f.t === "shared")) as { ticket: string; share: { files: { id: string }[] } };
+    const url = `${me.base}/g/file/${shared.share.files[0]!.id}`;
+    expect((await fetch(url, { headers: { "x-airvite-ticket": shared.ticket } })).status).toBe(200);
+    // Deleting needs it stopped first.
+    expect((await me.window.api("POST", routes.shareDelete(sh.s))).status).toBe(409);
+    expect((await me.window.api("POST", routes.shareStop(sh.s))).status).toBe(204);
+    await v.waitFor((f) => f.t === "stopped");
+    await until(() => v.closed());
+    expect((await fetch(url, { headers: { "x-airvite-ticket": shared.ticket } })).status).toBe(401);
+    const late = await viewer(me, sh);
+    await late.waitFor((f) => f.t === "denied", late.plain);
+    expect(late.plain.find((f) => f.t === "denied")!.why).toBe("This link was stopped.");
+    expect((await me.window.api("POST", routes.shareDelete(sh.s))).status).toBe(204);
+    const gone = await viewer(me, sh);
+    await gone.waitFor((f) => f.t === "denied", gone.plain);
+    expect(gone.plain.find((f) => f.t === "denied")!.why).toBe("This link isn't valid. Ask for a new one.");
+  });
+
+  it("deletes a picture the app made for a link along with the link, but never a file of the user's", async () => {
+    // A Clipboard picture is written into the app's own folder for the link; nothing else uses it, so it must not pile
+    // up after the link is gone. A file picked from the computer is the user's and must survive.
+    const made = await mkdtemp(join(tmpdir(), "landrop-made-"));
+    const me = await host({ shareFilesDir: made });
+    const pictureDir = join(made, "one");
+    await mkdir(pictureDir);
+    const picture = join(pictureDir, "Clipboard picture.png");
+    await writeFile(picture, Buffer.from("png"));
+    const mine = await file(me, "mine.txt", Buffer.from("keep me"));
+    const sh = await share(me, { files: [{ path: picture }, { path: mine }] });
+    expect((await me.window.api("POST", routes.shareStop(sh.s))).status).toBe(204);
+    expect((await me.window.api("POST", routes.shareDelete(sh.s))).status).toBe(204);
+    await until(() => !existsSync(pictureDir));
+    expect(existsSync(mine)).toBe(true);
+    expect(existsSync(made)).toBe(true);
+  });
+
+  it("refuses an expired link and stops serving its files at its end", async () => {
+    const me = await host();
+    const sh = await share(me, { files: [{ path: await file(me, "a.txt", Buffer.from("hello")) }], expiry: 3600_000 });
+    const v = await viewer(me, sh);
+    const shared = (await v.waitFor((f) => f.t === "shared")) as { ticket: string; share: { files: { id: string }[] } };
+    const url = `${me.base}/g/file/${shared.share.files[0]!.id}`;
+    // An hour and a minute on.
+    const real = Date.now.bind(Date);
+    const later = vi.spyOn(Date, "now").mockImplementation(() => real() + 3660_000);
+    try {
+      expect((await fetch(url, { headers: { "x-airvite-ticket": shared.ticket } })).status).toBe(404);
+      const late = await viewer(me, sh);
+      await late.waitFor((f) => f.t === "denied", late.plain);
+      expect(late.plain.find((f) => f.t === "denied")!.why).toBe("This link has expired.");
+      const listed = (await (await me.window.api("GET", routes.shares)).json()) as { shares: { id: string; state: string }[] };
+      expect(listed.shares.find((x) => x.id === sh.s)!.state).toBe("expired");
+    } finally {
+      later.mockRestore();
+    }
+  });
+
+  it("serves a viewer only its own share's files, a guest none of them, and nothing moved or changed since", async () => {
+    const me = await host();
+    const a = await share(me, { files: [{ path: await file(me, "a.txt", Buffer.from("for a")) }] });
+    const bPath = await file(me, "b.txt", Buffer.from("for b"));
+    const b = await share(me, { files: [{ path: bPath }] });
+    const va = (await (await viewer(me, a)).waitFor((f) => f.t === "shared")) as { ticket: string };
+    const vb = (await (await viewer(me, b)).waitFor((f) => f.t === "shared")) as { ticket: string; share: { files: { id: string }[] } };
+    const bFile = `${me.base}/g/file/${vb.share.files[0]!.id}`;
+    expect((await fetch(bFile, { headers: { "x-airvite-ticket": va.ticket } })).status).toBe(404);
+    const g = await guest(me.base, { invite: await invite(me) });
+    const w = await welcomeOf(g);
+    expect((await fetch(bFile, { headers: { "x-airvite-ticket": w.ticket } })).status).toBe(404);
+    expect((await fetch(bFile, { headers: { "x-airvite-ticket": vb.ticket } })).status).toBe(200);
+    // Changed where it is: no longer what was shared, so it reads as gone rather than as it is now.
+    await writeFile(bPath, Buffer.from("changed, longer"));
+    expect((await fetch(bFile, { headers: { "x-airvite-ticket": vb.ticket } })).status).toBe(404);
+  });
+
+  it("decides a hello by the browser's own request for that share, and lets no more than SHARE_MAX_PENDING wait", () => {
+    expect(shareDecision(false, { state: "rejected" }, false, 0)).toBe("shared");
+    expect(shareDecision(true, { state: "allowed" }, false, 0)).toBe("shared");
+    expect(shareDecision(true, { state: "rejected" }, true, 0)).toBe("rejected");
+    expect(shareDecision(true, undefined, false, 0)).toBe("noName");
+    expect(shareDecision(true, undefined, true, SHARE_MAX_PENDING - 1)).toBe("waiting");
+    expect(shareDecision(true, undefined, true, SHARE_MAX_PENDING)).toBe("full");
+    // Already waiting: asked again, it keeps its place rather than being turned away.
+    expect(shareDecision(true, { state: "pending" }, true, SHARE_MAX_PENDING)).toBe("waiting");
   });
 });

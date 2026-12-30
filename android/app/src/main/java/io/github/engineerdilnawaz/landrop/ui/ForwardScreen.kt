@@ -46,6 +46,8 @@ fun ForwardScreen(
     groups: List<ForwardGroup> = emptyList(), onGroup: (ForwardGroup) -> Unit = {},
     /** Chat ids forwarded to before, the latest first. */
     forwardedTo: List<String> = emptyList(),
+    /** Files shared into the app: "Make a share link" first, opening New link with them. */
+    onShareLink: (() -> Unit)? = null,
     onPick: (PairedDevice) -> Unit,
 ) {
     BackHandler(onBack = onDismiss)
@@ -65,6 +67,9 @@ fun ForwardScreen(
             SearchField(q, { q = it }, "Search by name")
         }
         LazyColumn(Modifier.fillMaxSize().imePadding(), contentPadding = PaddingValues(bottom = 8.dp)) {
+            if (onShareLink != null && q.isBlank()) item(key = "share-link") {
+                ForwardRow("Make a share link", null, { IconTile(Ico.Link, colors.chipOn, colors.chipOnInk, 48) }, "Anyone on this Wi-Fi opens it from a link or QR", onShareLink)
+            }
             when {
                 all.isEmpty() -> item { EmptyState(EmptyKind.Private, "No other chats yet", "Pair another device and it shows up here.") }
                 shown.isEmpty() -> item { EmptyState(EmptyKind.Search, "No one called \"${q.trim()}\"", "Try another name.") }
@@ -87,7 +92,7 @@ fun ForwardScreen(
 private class Target(val chatId: String, val name: String, val device: PairedDevice? = null, val group: ForwardGroup? = null)
 
 @Composable
-private fun ForwardRow(name: String, last: Message?, avatar: @Composable () -> Unit, onClick: () -> Unit) {
+private fun ForwardRow(name: String, last: Message?, avatar: @Composable () -> Unit, hint: String? = null, onClick: () -> Unit) {
     Row(
         Modifier.fillMaxWidth().clickable(interactionSource = null, indication = null, onClick = onClick).padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -97,7 +102,7 @@ private fun ForwardRow(name: String, last: Message?, avatar: @Composable () -> U
         Column(Modifier.weight(1f)) {
             Text(name, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = colors.foreground, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(
-                last?.let { (if (it.senderId == "self") "You: " else "") + (it.text?.lineSequence()?.firstOrNull() ?: "Attachment") } ?: "No messages yet",
+                hint ?: last?.let { (if (it.senderId == "self") "You: " else "") + (it.text?.lineSequence()?.firstOrNull() ?: "Attachment") } ?: "No messages yet",
                 fontSize = 14.sp, color = colors.muted, maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
         }

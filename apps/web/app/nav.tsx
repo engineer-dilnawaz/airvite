@@ -1,7 +1,7 @@
 "use client";
 
 import type { ReactNode } from "react";
-import { Avatar, BellIcon, ChatsIcon, ClipboardIcon, DevicesIcon, Logo, QrIcon, SettingsIcon } from "./ui";
+import { Avatar, BellIcon, ChatsIcon, ClipboardIcon, DevicesIcon, LinkIcon, Logo, QrIcon, SettingsIcon } from "./ui";
 
 /** Which list the left column shows, like WhatsApp's Chats / Settings tabs. */
 export type Panel = "chats" | "devices" | "clipboard" | "alerts" | "settings";
@@ -18,9 +18,13 @@ interface NavProps {
 }
 
 /** The narrow icon strip on the far left of WhatsApp Web. Computers only. */
-export function Rail({ panel, unread, alerts, selfName, selfId, inviting, onPanel, onInvite, onHome, vpnPutAway, onShowVpn }: NavProps & {
+export function Rail({ panel, unread, alerts, selfName, selfId, inviting, sharing = false, onPanel, onInvite, onShareLinks, onHome, vpnPutAway, onShowVpn }: NavProps & {
   /** The QR code screen is open. */
   inviting: boolean;
+  /** The Share links screen is open. */
+  sharing?: boolean;
+  /** Opens Share links: this computer's own window only. */
+  onShareLinks?: () => void;
   /** The mark: from anywhere, back to the welcome screen with Chats selected. */
   onHome: () => void;
   /** A VPN is on and its banner has been put away: the mark carries the warning instead. */
@@ -44,21 +48,26 @@ export function Rail({ panel, unread, alerts, selfName, selfId, inviting, onPane
       >
         <Logo size={34} animated={vpnPutAway} />
       </button>
-      <RailButton label="Chats" active={!inviting && panel === "chats"} onClick={() => onPanel("chats")} badge={unread}>
+      <RailButton label="Chats" active={!inviting && !sharing && panel === "chats"} onClick={() => onPanel("chats")} badge={unread}>
         <ChatsIcon bold={panel === "chats"} />
       </RailButton>
-      <RailButton label="Devices" active={!inviting && panel === "devices"} onClick={() => onPanel("devices")}>
+      <RailButton label="Devices" active={!inviting && !sharing && panel === "devices"} onClick={() => onPanel("devices")}>
         <DevicesIcon bold={panel === "devices"} />
       </RailButton>
-      <RailButton label="Clipboard" active={!inviting && panel === "clipboard"} onClick={() => onPanel("clipboard")}>
+      <RailButton label="Clipboard" active={!inviting && !sharing && panel === "clipboard"} onClick={() => onPanel("clipboard")}>
         <ClipboardIcon bold={panel === "clipboard"} />
       </RailButton>
-      <RailButton label="Notifications" active={!inviting && panel === "alerts"} onClick={() => onPanel("alerts")} badge={alerts}>
+      <RailButton label="Notifications" active={!inviting && !sharing && panel === "alerts"} onClick={() => onPanel("alerts")} badge={alerts}>
         <BellIcon bold={panel === "alerts"} />
       </RailButton>
       <RailButton label="Invite a guest: show QR code" active={inviting} onClick={onInvite}>
         <QrIcon />
       </RailButton>
+      {onShareLinks && (
+        <RailButton label="Share links" active={sharing} onClick={onShareLinks}>
+          <LinkIcon size={24} />
+        </RailButton>
+      )}
       <span className="flex-1" />
       {/* Your avatar opens Settings, like WhatsApp Web's profile picture. */}
       <button

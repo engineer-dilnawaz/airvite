@@ -5,14 +5,27 @@ import { createPortal } from "react-dom";
 import { ChatAvatar, SearchField, formatListTime, nameMatches, type ChatSummary } from "./chat-list";
 import { EmptyState } from "./empty-state";
 import { forwardedTo } from "./selection";
-import { BackIcon, useEscape } from "./ui";
+import { BackIcon, LinkIcon, useEscape } from "./ui";
 
 /**
  * Where files sent to AirVite from Finder or Windows go, full screen, as the phones' share sheet: a search that filters
  * as you type, and one list of chats, the Wi-Fi Lounge and groups together, where you last sent to first, then whoever
  * you talked with most recently, then everyone else by name. Picking one sends them there.
  */
-export function SendToScreen({ count, chats, onPick, onClose }: { count: number; chats: ChatSummary[]; onPick: (chat: ChatSummary) => void; onClose: () => void }) {
+export function SendToScreen({
+  count,
+  chats,
+  onPick,
+  onShareLink,
+  onClose,
+}: {
+  count: number;
+  chats: ChatSummary[];
+  onPick: (chat: ChatSummary) => void;
+  /** Makes a share link of them instead (this computer's own window, files it can place): New link opens with them. */
+  onShareLink?: () => void;
+  onClose: () => void;
+}) {
   useEscape(onClose);
   const [query, setQuery] = useState("");
   const before = forwardedTo();
@@ -37,6 +50,17 @@ export function SendToScreen({ count, chats, onPick, onClose }: { count: number;
           <SearchField value={query} onChange={setQuery} placeholder="Search by name" label="Search chats" className="mx-4" />
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto pb-2">
+          {onShareLink && !q && (
+            <button onClick={onShareLink} className="flex w-full items-center px-4 py-2.5 text-left">
+              <span className="flex size-12 shrink-0 items-center justify-center rounded-full bg-accent-fill text-white">
+                <LinkIcon size={22} />
+              </span>
+              <span className="ml-3.5 min-w-0 flex-1">
+                <span className="block truncate text-[16px] font-semibold text-foreground">Make a share link</span>
+                <span className="block truncate text-[14px] text-muted">Anyone on this Wi-Fi opens them from a link or QR</span>
+              </span>
+            </button>
+          )}
           {chats.length === 0 ? (
             <EmptyState kind="private" title="No other chats yet">
               Pair another device and it shows up here.

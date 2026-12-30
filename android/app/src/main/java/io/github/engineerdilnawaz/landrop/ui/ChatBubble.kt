@@ -50,6 +50,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.foundation.text.InlineTextContent
@@ -135,7 +137,7 @@ fun chatInfoTime(at: Long): String = "${chatDay(at)}, ${DateFormat.getTimeInstan
 
 private fun isEmoji(cp: Int) = Character.getType(cp) == Character.OTHER_SYMBOL.toInt() || cp in 0x1F000..0x1FAFF || cp in 0x2600..0x27BF
 
-/** How many emoji a message is, when it's nothing but emoji (up to 3); 0 otherwise. Text that doesn't start with one
+/** 1 when a message is a single emoji and nothing else (shown big, with no bubble); 0 otherwise: two or more sit in a bubble as text. Text that doesn't start with one
  * is told at once, without splitting it into characters. */
 private fun emojiOnly(text: String): Int {
     val t = text.trim()
@@ -153,7 +155,7 @@ private fun emojiOnly(text: String): Int {
         start = end
         end = it.next()
     }
-    return if (count in 1..3) count else 0
+    return if (count == 1) 1 else 0
 }
 
 internal val urlPattern = Regex("""(https?://|www\.)[^\s<>"]+[^\s<>".,;:!?)\]]""")
@@ -297,6 +299,10 @@ fun ChatBubble(
     browse: Boolean = false,
     /** Said before its time, inside the bubble: how long Deleted for me keeps it ("21 days left"). */
     left: String? = null,
+    /** Held: where its bubble is on screen, for the reaction bar (null when it can't be told); before onPick. */
+    onHold: ((androidx.compose.ui.geometry.Rect?) -> Unit)? = null,
+    /** Its reactions' chips tapped: who reacted with what. */
+    onReactions: () -> Unit = {},
 ) {
     val mine = m.senderId == "self"
     var choose by remember { mutableStateOf(false) }
@@ -325,8 +331,15 @@ fun ChatBubble(
         if (highlighted) { flash.snapTo(1f); flash.animateTo(0f, tween(1400)) }
     }
 
+    // Where its bubble was last placed, read only when it's held: the reaction bar opens over it.
+    val placed = remember { arrayOfNulls<androidx.compose.ui.layout.LayoutCoordinates>(1) }
+    val held = {
+        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+        onHold?.invoke(placed[0]?.takeIf { it.isAttached }?.boundsInRoot())
+        onPick()
+    }
     // Taps inside it (a photo, a file, play) still let a hold pick the message, and a tap pick it while picking.
-    val hold = BubbleHold(picking, onPick) { haptics.performHapticFeedback(HapticFeedbackType.LongPress); onPick() }
+    val hold = BubbleHold(picking, onPick, held)
     androidx.compose.runtime.CompositionLocalProvider(LocalBubbleHold provides hold) {
     // Ones already there when the chat opened skip the animation's machinery: about a third of what a row cost to compose.
     val body = @Composable {
@@ -339,7 +352,7 @@ fun ChatBubble(
                 .combinedClickable(
                     interactionSource = null, indication = null,
                     onClick = { if (picking) onPick() },
-                    onLongClick = { haptics.performHapticFeedback(HapticFeedbackType.LongPress); onPick() },
+                    onLongClick = held,
                 )
                 .padding(vertical = 2.dp)
                 .pointerInput(picking, browse) {
@@ -420,8 +433,11 @@ fun ChatBubble(
                     // Words alone (a name or a quote over them maybe): as wide as its widest line, so its time can sit at
                     // the bubble's right edge, not just after the words.
                     val words = attach == null && snippet == null
+                    // The bubble, and under it its reactions.
+                    Column(horizontalAlignment = if (mine) Alignment.End else Alignment.Start) {
                     Column(
-                        Modifier.widthIn(min = 76.dp, max = widest)
+                        Modifier.reactLift(m.id).onPlaced { placed[0] = it }
+                            .widthIn(min = 76.dp, max = widest)
                             .then(if (words) Modifier.width(IntrinsicSize.Max) else Modifier)
                             .clip(shape)
                             .background(if (emoji > 0) Color.Transparent else if (mine) colors.bubbleOut else colors.bubbleIn)
@@ -465,7 +481,7 @@ fun ChatBubble(
                                 when { media -> Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, top = 6.dp, bottom = 4.dp); attach != null -> Modifier.fillMaxWidth().padding(start = 2.dp, top = 8.dp); else -> Modifier.fillMaxWidth() },
                             ) {
                             if (emoji > 0) {
-                                Text(text, fontSize = when (emoji) { 1 -> 48.sp; 2 -> 40.sp; else -> 34.sp }, lineHeight = 56.sp, modifier = Modifier.padding(bottom = 20.dp))
+                                Text(text, fontSize = 48.sp, lineHeight = 56.sp, modifier = Modifier.padding(bottom = 20.dp))
                             } else {
                                 val cut = if (expanded) null else cutPoint(text)
                                 // The app's own label, not part of the message: blue in theirs, the read ticks' pale sky in yours.
@@ -499,6 +515,8 @@ fun ChatBubble(
                         } else if (attach != null && !media && attach !is Attach.Voice) {
                             Box(Modifier.align(Alignment.End).padding(top = 4.dp)) { meta(metaInk) }
                         }
+                    }
+                    if (m.reactions.isNotEmpty()) ReactionChips(m.reactions, mine, Modifier.padding(horizontal = 8.dp).offset(y = (-4).dp), onReactions)
                     }
                     if (!mine) copy()
                 }

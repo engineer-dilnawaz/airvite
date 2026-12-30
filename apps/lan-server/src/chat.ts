@@ -10,6 +10,8 @@ import { fillTestData, isTestMessage, removeTestData } from "./test-data.js";
 import { chatCounts, keepChatCounts, kinds, openDatabase, type MessageColumns } from "./chat-counts.js";
 import { capSizes, capTypeSql, cappedOldest, keepCapSizes, type CapColumns } from "./cap-sizes.js";
 import { keepThumb, keepThumbs, keptThumb, thumbBytes, trimThumbs } from "./thumbs.js";
+import { setUpShares, ShareStore } from "./shares.js";
+import { keepReactions, lastReactedAt, reactable, reactionsFor, setReaction, withReactions } from "./reactions.js";
 import { buildSearchIndex, keepSearchIndex, searchCount, searchIndexed, searchStep, type SearchColumns, type SearchScope } from "./search-index.js";
 import {
   MINE_CHAT_ID,
@@ -43,6 +45,8 @@ import {
   type KnownDevice,
   type LoungeMessage,
   type LoungeSeen,
+  type LoungeReaction,
+  type Reaction,
   type ChatPage,
   type SharedPage,
   type SharedTab,
@@ -63,6 +67,8 @@ const CLEAN_DUE = "att_status = 'ready' AND lounge_holder IS NOT NULL AND delete
 /** Brings a database up to the current schema: a new one, an older version's, or one recreated after its folder vanished. */
 function setUpSchema(db: DatabaseSync): void {
   db.exec(SCHEMA);
+  // Share links made on this Wi-Fi (shares.ts).
+  setUpShares(db);
   const existing = new Set((db.prepare("PRAGMA table_info(messages)").all() as { name: string }[]).map((c) => c.name));
   for (const column of ADDED_COLUMNS) {
     if (!existing.has(column.split(" ")[0])) db.exec(`ALTER TABLE messages ADD COLUMN ${column}`);
@@ -128,6 +134,8 @@ function setUpSchema(db: DatabaseSync): void {
   keepThumbs(db, { gone: "new.deleted IS 1 OR new.att_status IS NULL OR new.att_status = 'failed'", watched: "deleted, att_status" });
   keepCapSizes(db, HOST_CAP);
   keepSearchIndex(db, HOST_SEARCH);
+  // Who reacted to what, by device id (another LANDrop's id, with a name, in the Lounge); gone with the message.
+  keepReactions(db, { deleted: "new.deleted IS 1", watched: "deleted", trash: false });
   // How far each device has read each chat, kept as reads come: a join reads a row per chat and member, never every read
   // there ever was (chat_reads keeps those, for message info). Filled once from them when first made.
   const furthestNew = !db.prepare("SELECT 1 FROM sqlite_master WHERE name = 'chat_read_furthest'").get();
@@ -546,6 +554,8 @@ export class ChatStore {
   /** Whether every message from before search had its index is in it (search-index.ts); until then search reads the chat. */
   private searchReady = false;
   private closed = false;
+  /** Share links made on this Wi-Fi (shares.ts), kept in this history's database. */
+  readonly shares: ShareStore;
 
   private constructor(
     private readonly db: StoreDatabase,
@@ -554,7 +564,9 @@ export class ChatStore {
     private readonly broadcast: Broadcast,
     /** Shared clipboard pictures, one per entry id. */
     private readonly clipsDir: string,
-  ) {}
+  ) {
+    this.shares = new ShareStore(db);
+  }
 
   static async open(dataDir: string, broadcast: Broadcast, onStorageProblem?: (problem: StorageProblem) => void): Promise<ChatStore> {
     const filesDir = join(dataDir, "files");
@@ -1003,20 +1015,20 @@ export class ChatStore {
       const rows = this.db
         .prepare(`SELECT *, rowid AS seq FROM messages m INDEXED BY messages_album WHERE album_id = ? AND ${seenAfter} AND (created_at, rowid) > (?, ?) ORDER BY created_at, rowid LIMIT ?`)
         .all(at.album, chatId, cleared, deviceId, from.at, from.row, limit + 1) as unknown as MessageRow[];
-      return { messages: rows.slice(0, limit).map(toMessage), older: false, newer: rows.length > limit };
+      return { messages: this.reacted(rows.slice(0, limit).map(toMessage)), older: false, newer: rows.length > limit };
     }
     if (at.after !== undefined) {
       const got = newer(limit, anchor!);
-      return { messages: got.rows.map(toMessage), older: true, newer: got.more };
+      return { messages: this.reacted(got.rows.map(toMessage)), older: true, newer: got.more };
     }
     if (at.around !== undefined) {
       const before = older(Math.floor(limit / 2), anchor);
       const self = this.db.prepare(`SELECT *, rowid AS seq FROM messages m WHERE ${seen} AND rowid = ?`).all(chatId, cleared, deviceId, anchor!.row) as unknown as MessageRow[];
       const after = newer(Math.max(0, limit - before.rows.length - 1), anchor!);
-      return { messages: [...before.rows, ...self, ...after.rows].map(toMessage), older: before.more, newer: after.more };
+      return { messages: this.reacted([...before.rows, ...self, ...after.rows].map(toMessage)), older: before.more, newer: after.more };
     }
     const got = older(limit, anchor);
-    return { messages: got.rows.map(toMessage), older: got.more, newer: at.before !== undefined };
+    return { messages: this.reacted(got.rows.map(toMessage)), older: got.more, newer: at.before !== undefined };
   }
 
   /** How many of a chat's messages this device sees match `q`, counted up to SEARCH_CAP (search-index.ts). */
@@ -1420,7 +1432,7 @@ export class ChatStore {
     if (!message || !this.canSee(message.chatId, deviceId)) throw new HttpError(404, "Message not found");
     const put = this.db.prepare("DELETE FROM message_hides WHERE device_id = ? AND message_id = ? AND at >= ?").run(deviceId, id, this.clock() - TRASH_KEEP_MS);
     if (!put.changes) throw new HttpError(404, "Message not found");
-    return message;
+    return this.reacted([message])[0]!;
   }
 
   /**
@@ -1464,6 +1476,75 @@ export class ChatStore {
     const told = this.db.prepare("INSERT INTO lounge_seen_told (message_id, device_id) VALUES (?, ?) ON CONFLICT DO NOTHING");
     for (const r of rows) told.run(r.id, deviceId);
     return rows.map((r) => r.id);
+  }
+
+  /** Messages with who reacted to them, read with their page. */
+  private reacted(messages: Message[]): Message[] {
+    return withReactions(this.db, messages);
+  }
+
+  /** Who reacted to a message with what, oldest first. */
+  reactionsOf(id: string): Reaction[] {
+    return reactionsFor(this.db, [id]).get(id) ?? [];
+  }
+
+  /**
+   * A device's reaction to a message in a chat it's in (null takes it back), replacing any it had: its chat hears who
+   * reacted now. `changed` is false when it already was so.
+   */
+  react(device: Device, id: string, emoji: string | null): { message: Message; changed: boolean; at: number } {
+    const message = this.get(id);
+    if (!message || !this.canSee(message.chatId, device.id)) throw new HttpError(404, "Message not found");
+    if (!reactable(message)) throw new HttpError(409, "This message can't be reacted to");
+    // Always later than their last, so it wins wherever it goes, even if this computer's clock went back.
+    const at = Math.max(this.clock(), lastReactedAt(this.db, id, device.id) + 1);
+    const changed = setReaction(this.db, id, device.id, emoji, at);
+    if (changed) this.broadcast({ type: "message:reactions", chatId: message.chatId, messageId: id, reactions: this.reactionsOf(id) }, message.chatId);
+    return { message, changed, at };
+  }
+
+  /**
+   * Another LANDrop says who there reacted to Lounge messages. Only for a Lounge message here that can still be reacted
+   * to; one claiming to be this LANDrop (`self`) or a device here is refused, as for who saw what. Returns those that
+   * changed something, for the host app's notifications.
+   */
+  loungeReactions(notes: LoungeReaction[], self: string, nameOf: (id: string) => string | undefined): { message: Message; name: string; emoji: string | null }[] {
+    const changed: { message: Message; name: string; emoji: string | null }[] = [];
+    // A clock far ahead can't pin a reaction past every later change of mind.
+    const latest = this.clock() + 86_400_000;
+    for (const n of notes) {
+      const message = this.get(n.messageId);
+      if (!message || message.chatId !== GROUP_CHAT_ID || !reactable(message)) continue;
+      if (n.by === self || this.hasDevice(n.by)) continue;
+      const emoji = n.emoji ?? null;
+      const name = nameOf(n.by) ?? n.name;
+      if (!setReaction(this.db, n.messageId, n.by, emoji, Math.min(n.at, latest), name)) continue;
+      this.broadcast({ type: "message:reactions", chatId: GROUP_CHAT_ID, messageId: n.messageId, reactions: this.reactionsOf(n.messageId) }, GROUP_CHAT_ID);
+      changed.push({ message, name: name ?? "Someone", emoji });
+    }
+    return changed;
+  }
+
+  /**
+   * The reactions to these Lounge messages as they go to another LANDrop catching up: this computer's own windows' as
+   * this LANDrop (`self`, the newest of theirs), a browser's here by its device id, another LANDrop's as it said.
+   */
+  loungeReactionsOf(ids: string[], self: string): LoungeReaction[] {
+    if (!ids.length) return [];
+    const hostWindows = this.hostDevices();
+    const out = new Map<string, LoungeReaction>();
+    for (let i = 0; i < ids.length; i += 500) {
+      const part = ids.slice(i, i + 500);
+      const rows = this.db
+        .prepare(`SELECT message_id AS messageId, by, emoji, at FROM reactions WHERE message_id IN (${part.map(() => "?").join(",")}) AND emoji IS NOT NULL`)
+        .all(...part) as { messageId: string; by: string; emoji: string; at: number }[];
+      for (const r of rows) {
+        const by = hostWindows.has(r.by) ? self : r.by;
+        const key = `${r.messageId} ${by}`;
+        if ((out.get(key)?.at ?? -1) < r.at) out.set(key, { messageId: r.messageId, by, emoji: r.emoji, at: r.at });
+      }
+    }
+    return [...out.values()];
   }
 
   /** Whether a message is in the Wi-Fi Lounge, where deleting is for the one deleting only. */

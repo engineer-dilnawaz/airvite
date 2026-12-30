@@ -17,6 +17,7 @@ import { Img, isHeic } from "./heic";
 import { canCopyPictures, copyPicture } from "./copy-picture";
 import { Mentions } from "./mentions";
 import { canOpenFile } from "./file-viewer";
+import { ReactionChips } from "./reactions";
 import {
   BottomSheet,
   ChevronIcon,
@@ -30,6 +31,7 @@ import {
   MenuIcon,
   Marquee,
   SaveIcon,
+  SmileyIcon,
   StreamIcon,
   PinIcon,
   TickIcon,
@@ -133,6 +135,9 @@ export function Bubble({
   deletedCount = 1,
   browse = false,
   left,
+  selfId,
+  onReact,
+  onOpenReactions,
 }: {
   /** An album's first message; its reply quote and sender show, and swiping replies to it. */
   message: Message;
@@ -193,11 +198,21 @@ export function Bubble({
   browse?: boolean;
   /** Said before its time: how long Deleted for me keeps it ("21 days left"). */
   left?: string;
+  /** This device's id: its own reaction's chip is highlighted. */
+  selfId?: string;
+  /**
+   * Opens the reaction bar over this bubble (its element, and where it was pressed): from the 😊 beside it on hover, a
+   * right-click, or a press and hold. Absent where it can't be reacted to.
+   */
+  onReact?: (bubble: HTMLElement, point?: { x: number; y: number }) => void;
+  /** A press on its reactions' chips: the Reactions sheet. */
+  onOpenReactions?: () => void;
 }) {
   const a = album ? undefined : message.attachment;
   const senderName = nameOf(message.senderId, message.senderName);
   const [dx, setDx] = useState(0);
   const gesture = useRef<Gesture | null>(null);
+  const bubbleRef = useRef<HTMLDivElement>(null);
   /** Set when the last press was a long press or swipe, so its trailing click doesn't also open the photo. */
   const gestureConsumedClick = useRef(false);
   const [previewFailed, setPreviewFailed] = useState(false);
@@ -212,11 +227,10 @@ export function Bubble({
   const hasViewer = json !== undefined || snippet !== undefined;
   const longText = message.text ? truncateLongText(message.text) : undefined;
   const shortText = expanded ? undefined : longText;
-  /** Like WhatsApp, a message of just one to three emoji shows them big; more emoji a step up from text. */
+  /** As on the phones: a single emoji alone shows big and sits on the wall, with no bubble behind it; two or more are text in a bubble. */
   const emojis = message.text ? emojiOnlyCount(message.text) : 0;
-  const emojiSize = emojis === 0 ? "" : (["text-[48px] leading-[56px] pb-5", "text-[40px] leading-[56px] pb-5", "text-[34px] leading-[56px] pb-5"][emojis - 1] ?? "text-[24px] leading-8");
-  /** As on the phones: one to three emoji alone sit on the wall, with no bubble behind them. */
-  const bare = emojis > 0 && emojis <= 3 && !message.attachment && !album && !message.replyTo;
+  const bare = emojis === 1 && !message.attachment && !album && !message.replyTo;
+  const emojiSize = bare ? "text-[48px] leading-[56px] pb-5" : "";
   /** Your own solid bubble: its ink is white, so whatever's on it is drawn for that. */
   const solid = own && !bare;
   /** The bubble's corners, with its tail on the first of a run, as on the phones. */
@@ -305,6 +319,7 @@ export function Bubble({
         g.longPressed = true;
         navigator.vibrate?.(10);
         onLongPress();
+        if (bubbleRef.current) onReact?.(bubbleRef.current, { x: g.x, y: g.y });
       }, LONG_PRESS_MS);
       gesture.current = g;
     },
@@ -346,7 +361,9 @@ export function Bubble({
     // Right-click on computers; on Android a long press also fires this, which the timer has already handled.
     onContextMenu: (e: React.MouseEvent) => {
       e.preventDefault();
-      if (!gesture.current?.longPressed) onLongPress();
+      if (gesture.current?.longPressed) return;
+      onLongPress();
+      if (bubbleRef.current) onReact?.(bubbleRef.current, { x: e.clientX, y: e.clientY });
     },
   };
 
@@ -390,10 +407,12 @@ export function Bubble({
     );
   }
 
+  const reactions = message.reactions?.length && !browse ? message.reactions : undefined;
   return (
     <div
       id={`message-${message.id}`}
-      className={`relative flex items-center ${own ? "flex-row-reverse justify-start" : "justify-start"}`}
+      // Room under the bubble for its reactions' chips, which hang off its bottom edge.
+      className={`group/row relative flex items-center ${own ? "flex-row-reverse justify-start" : "justify-start"} ${reactions ? "pb-[18px]" : ""}`}
     >
       <span aria-hidden className="pointer-events-none absolute left-2 top-1/2 -translate-y-1/2 text-muted" style={{ opacity: Math.min(1, Math.max(0, dx) / SWIPE_TRIGGER_PX) }}>
         <ReplyIcon size={22} />
@@ -405,6 +424,7 @@ export function Bubble({
       {avatar && <span className="mr-2 shrink-0 self-start">{avatar}</span>}
       <div
         {...handlers}
+        ref={bubbleRef}
         data-bubble
         aria-label={own ? undefined : `${senderName}:`}
         style={{ transform: dx ? `translateX(${dx}px)` : undefined }}
@@ -759,7 +779,27 @@ export function Bubble({
             <SparkleField />
           </span>
         )} */}
+        {reactions && (
+          <ReactionChips
+            reactions={reactions}
+            selfId={selfId}
+            onOpen={() => onOpenReactions?.()}
+            className={`absolute -bottom-[20px] z-[1] ${own ? "right-2.5" : "left-2.5"}`}
+          />
+        )}
       </div>
+      {/* WhatsApp's 😊 beside the bubble on hover: the reaction bar, as press and hold or a right-click open it. */}
+      {onReact && !browse && (
+        <button
+          type="button"
+          onClick={() => bubbleRef.current && onReact(bubbleRef.current)}
+          aria-label="React"
+          title="React"
+          className="mx-1 hidden size-8 shrink-0 items-center justify-center rounded-full text-muted opacity-0 transition-opacity hover:text-foreground focus-visible:opacity-100 group-hover/row:opacity-100 md:flex"
+        >
+          <SmileyIcon size={20} />
+        </button>
+      )}
       {failed && (
         <button
           type="button"

@@ -436,9 +436,9 @@ fun HidingBarList(modifier: Modifier = Modifier, sticky: Boolean = false, bar: @
 
 /** A search field: 40dp, field fill, search icon and a clear ✕. */
 @Composable
-fun SearchField(value: String, onChange: (String) -> Unit, placeholder: String, modifier: Modifier = Modifier) {
+fun SearchField(value: String, onChange: (String) -> Unit, placeholder: String, modifier: Modifier = Modifier, fill: Color = colors.field) {
     Row(
-        modifier.fillMaxWidth().height(40.dp).clip(Squircle(16.dp)).background(colors.field).padding(start = 12.dp, end = 4.dp),
+        modifier.fillMaxWidth().height(40.dp).clip(Squircle(16.dp)).background(fill).padding(start = 12.dp, end = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(Ico.Search, null, Modifier.size(18.dp), tint = colors.muted)

@@ -556,9 +556,9 @@ private fun CopiedBy(by: List<Pair<String, Long>>, names: Map<String, String>, o
     }
 }
 
-/** List or grid, as two icons in a pill; the chosen one sits on a panel-coloured squircle. */
+/** List or grid, as two icons in a pill; the chosen one sits on a panel-coloured squircle. Share links uses it too. */
 @Composable
-private fun ViewToggle(grid: Boolean, onChange: (Boolean) -> Unit) {
+internal fun ViewToggle(grid: Boolean, onChange: (Boolean) -> Unit) {
     Row(Modifier.padding(end = 4.dp).clip(Pill).background(colors.field).padding(3.dp)) {
         ToggleIcon(Ico.List, "List", !grid) { onChange(false) }
         ToggleIcon(Ico.Grid, "Grid", grid) { onChange(true) }

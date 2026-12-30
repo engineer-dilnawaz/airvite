@@ -1,7 +1,7 @@
 "use client";
 
 import { AvatarArt, defaultAvatar } from "./avatars";
-import { Add, ArrowDown2, ArrowRight2, ArrowSwapVertical, Edit2, User, ArrowLeft, Back, Camera, ClipboardText, Clock, Copy, Danger, Devices, DocumentDownload, Driver, Element3, DocumentText, EmojiHappy, Export, Eye, Folder2, Forward, Gallery, Import, InfoCircle, Link1, Link2, Refresh2, Lock1, Microphone2, Music, MagicStar, Maximize4, MessageAdd1, Backward10Seconds, Forward10Seconds, VolumeHigh, VolumeSlash, Messages1, Mobile, Monitor, More, Notification, Pause, People, Play, Refresh, RowVertical, Scan, SearchNormal1, Send2, Setting2, Setting4, Sun1, TickSquare, Trash, Video, Wifi } from "iconsax-react";
+import { Add, ArrowDown2, ArrowRight2, ArrowSwapVertical, Edit2, User, ArrowLeft, Back, Camera, ClipboardText, Clock, Copy, Danger, Devices, DocumentDownload, Driver, Element3, DocumentText, Export, Eye, Folder2, Forward, Gallery, Import, InfoCircle, Link1, Link2, Refresh2, Lock1, Microphone2, Music, MagicStar, Maximize4, MessageAdd1, Backward10Seconds, Forward10Seconds, VolumeHigh, VolumeSlash, Messages1, Mobile, Monitor, More, Notification, Pause, People, Play, Refresh, RowVertical, Scan, SearchNormal1, Send2, Setting2, Setting4, Sun1, TickSquare, Trash, Video, Wifi } from "iconsax-react";
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { MAX_DEVICE_NAME_LENGTH } from "@landrop/protocol";
@@ -297,7 +297,15 @@ export const TrashIcon = icon(Trash, 20);
 export const ShareIcon = icon(Export, 24);
 export const InstallIcon = icon(Import, 24);
 export const RestartIcon = icon(Refresh, 24);
-export const SmileyIcon = icon(EmojiHappy, 24);
+/** A round face with a wide grin, as WhatsApp's emoji button (Iconsax's is a rounded square). Same drawing as Android's ic_emoji. */
+export const SmileyIcon = ({ size = 24 }: IconProps) => (
+  <svg {...iconProps} width={size} height={size} strokeWidth={1.6}>
+    <circle cx="12" cy="12" r="9.2" />
+    <path d="M7.6 13.6h8.8a4.4 4.4 0 0 1-8.8 0Z" />
+    <ellipse cx="9" cy="9.6" rx="1.05" ry="1.35" fill="currentColor" stroke="none" />
+    <ellipse cx="15" cy="9.6" rx="1.05" ry="1.35" fill="currentColor" stroke="none" />
+  </svg>
+);
 export const PlayIcon = icon(Play, 22, "Bold");
 export const PauseIcon = icon(Pause, 22, "Bold");
 export const Back10Icon = icon(Backward10Seconds, 24);

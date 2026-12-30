@@ -70,6 +70,12 @@
       },
       "icon": "assets/icon.png",
       "hardenedRuntime": false,
+      "extraFiles": [
+        {
+          "from": "native/bin/AirViteShare.appex",
+          "to": "PlugIns/AirViteShare.appex"
+        }
+      ],
       "extraResources": [
         {
           "from": "native/bin/landrop-bluetooth",

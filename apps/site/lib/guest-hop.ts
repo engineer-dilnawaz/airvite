@@ -54,17 +54,22 @@ const concat = (...parts: Uint8Array[]) => {
 };
 const utf8 = (s: string) => new TextEncoder().encode(s);
 
-/** The site link's parts, checked: where to go on the Wi-Fi (without the pass), and the host's identity key. */
-export function hopOf(hash: string): { direct: string; h: string; i: string; hostKey: Uint8Array } | null {
+/**
+ * The site link's parts, checked: where to go on the Wi-Fi (without the pass), and the host's identity key. A guest
+ * invite carries `i`; a share link (`share` true, apps/site /s) carries the share's id `s` instead, and `m=p` when it's
+ * private. Either id is what the sealed pass names as `i`.
+ */
+export function hopOf(hash: string, share = false): { direct: string; h: string; i: string; hostKey: Uint8Array } | null {
   const at = new URLSearchParams(hash.replace(/^#/, ""));
   const h = at.get("h") ?? "";
-  const i = at.get("i") ?? "";
+  const i = at.get(share ? "s" : "i") ?? "";
   const k = at.get("k") ?? "";
   const g = at.get("g") ?? "";
   if (!isLanHost(h) || !INVITE_ID.test(i) || !INVITE_KEY.test(k) || !HOST_KEY.test(g)) return null;
   const hostKey = unb64u(g);
   if (hostKey.length !== 65 || hostKey[0] !== 4) return null;
-  return { direct: `http://${h}/g#i=${i}&k=${k}`, h, i, hostKey };
+  const direct = share ? `http://${h}/g#s=${i}&k=${k}${at.get("m") === "p" ? "&m=p" : ""}` : `http://${h}/g#i=${i}&k=${k}`;
+  return { direct, h, i, hostKey };
 }
 
 /** The tag a pass is worked out for: SHA-256("airvite-guest-host/2 " ‖ host identity key), base64url, 22 chars. */
@@ -100,8 +105,8 @@ export async function sealPass(hostKey: Uint8Array, what: { p: string; h: string
  * can't be had within `waitMs` (no internet, this site down) or sealed: the host then asks its owner whether this is
  * someone from before. Null for a link that isn't one of ours.
  */
-export async function hopTo(hash: string, getPass: (tag: string, signal: AbortSignal) => Promise<unknown>, waitMs = PASS_WAIT_MS): Promise<string | null> {
-  const hop = hopOf(hash);
+export async function hopTo(hash: string, getPass: (tag: string, signal: AbortSignal) => Promise<unknown>, waitMs = PASS_WAIT_MS, share = false): Promise<string | null> {
+  const hop = hopOf(hash, share);
   if (!hop) return null;
   const stop = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;

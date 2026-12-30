@@ -37,6 +37,7 @@ fun decodeQrPixels(pixels: IntArray, width: Int, height: Int): String? = try {
  * or is a website's: LANDrop's codes always carry a number address (or a .local name), never a domain.
  */
 fun landropAddress(text: String): String? {
+    viaSite(text)?.let { return it.second }
     val uri = runCatching { URI(text.trim()) }.getOrNull() ?: return null
     if (uri.scheme?.lowercase() !in setOf("http", "https") || uri.host.isNullOrEmpty()) return null
     val host = uri.host.lowercase()
@@ -49,6 +50,31 @@ fun landropAddress(text: String): String? {
  * Its key rides after the #, so the app mustn't treat it as a plain address and join the host behind the guest's back.
  */
 fun isGuestInvite(text: String): Boolean {
+    viaSite(text)?.let { return it.first == "/g" }
     val uri = runCatching { URI(text.trim()) }.getOrNull() ?: return false
-    return landropAddress(text) != null && uri.path == "/g" && uri.fragment?.contains("k=") == true
+    return landropAddress(text) != null && uri.path == "/g" && uri.fragment?.contains("i=") == true && uri.fragment?.contains("k=") == true
+}
+
+/** A share link, for a browser to open: through the website (airvite.vercel.app/s#h=…&s=…) or straight (http://…/g#s=…&k=…). */
+fun isShareLink(text: String): Boolean {
+    viaSite(text)?.let { return it.first == "/s" }
+    val uri = runCatching { URI(text.trim()) }.getOrNull() ?: return false
+    return landropAddress(text) != null && uri.path == "/g" && uri.fragment?.contains("s=") == true && uri.fragment?.contains("k=") == true
+}
+
+/** The website AirVite's guest invites and share links pass through on their way to a device; the old one forwards to it. */
+private val SITES = setOf("airvite.vercel.app", "landdrop.vercel.app")
+
+/**
+ * A guest invite or share link that goes by the website (https://airvite.vercel.app/g#h=192.168.0.42:4545&i=…, or /s
+ * for a share link): its path ("/g" or "/s") and the device it leads to (`h`, after the #) as an address, or null when it
+ * isn't one or `h` isn't a device on the network.
+ */
+private fun viaSite(text: String): Pair<String, String>? {
+    val uri = runCatching { URI(text.trim()) }.getOrNull() ?: return null
+    if (uri.scheme?.lowercase() != "https" || uri.host?.lowercase() !in SITES || uri.path !in setOf("/g", "/s")) return null
+    val h = uri.rawFragment?.split('&')?.firstOrNull { it.startsWith("h=") }?.removePrefix("h=")?.let { java.net.URLDecoder.decode(it, "UTF-8") } ?: return null
+    if (h.contains('/') || h.contains('@')) return null
+    val address = landropAddress("http://$h") ?: return null
+    return uri.path to address
 }

@@ -10,6 +10,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
+import io.github.engineerdilnawaz.landrop.core.LOUNGE_CHAT_ID
 import io.github.engineerdilnawaz.landrop.core.LOUNGE_NAME
 import io.github.engineerdilnawaz.landrop.core.Message
 import io.github.engineerdilnawaz.landrop.core.Node
@@ -65,6 +66,7 @@ class LanDropApp : Application(), Notifier, coil3.SingletonImageLoader.Factory {
         manager.createNotificationChannel(NotificationChannel(PAIRING, "Pairing", NotificationManager.IMPORTANCE_HIGH))
         manager.createNotificationChannel(NotificationChannel(HISTORY, "Chat history", NotificationManager.IMPORTANCE_HIGH))
         manager.createNotificationChannel(NotificationChannel(GUESTS, "Guests", NotificationManager.IMPORTANCE_HIGH))
+        manager.createNotificationChannel(NotificationChannel(SHARES, "Share requests", NotificationManager.IMPORTANCE_HIGH))
         manager.createNotificationChannel(NotificationChannel(CLIPBOARD, "Clipboard", NotificationManager.IMPORTANCE_DEFAULT))
         manager.createNotificationChannel(NotificationChannel(GROUPS, "Groups", NotificationManager.IMPORTANCE_DEFAULT))
         manager.createNotificationChannel(NotificationChannel(NETWORK, "Network", NotificationManager.IMPORTANCE_DEFAULT))
@@ -130,6 +132,30 @@ class LanDropApp : Application(), Notifier, coil3.SingletonImageLoader.Factory {
     override fun groupMessage(message: Message, group: io.github.engineerdilnawaz.landrop.core.Group) = said(message, "${group.name} · ${message.senderName}${mentioned(message)}", "notify_messages")
 
     override fun loungeMessage(message: Message) = said(message, "$LOUNGE_NAME · ${message.senderName}${mentioned(message)}", "notify_lounge")
+
+    /**
+     * A reaction to one of your own messages, in a chat that isn't on screen: "Sam reacted ❤️ to: …", under the same
+     * switch the chat's messages follow (Messages, or Wi-Fi Lounge), so a chat kind turned off stays silent. Each chat
+     * keeps one, replaced by the next; taking a reaction back never notifies.
+     */
+    override fun reaction(message: Message, who: String, emoji: String) {
+        if (openChat == message.chatId) return
+        if (!wants(if (message.chatId == LOUNGE_CHAT_ID) "notify_lounge" else "notify_messages")) return
+        val preview = message.text?.takeIf { it.isNotBlank() }?.replace('\n', ' ')?.take(80) ?: message.attachment?.name ?: "your message"
+        val text = if (node.store.switch("notify_text", true)) "$who reacted $emoji to: $preview" else "$who reacted $emoji"
+        post(
+            "react:${message.chatId}".hashCode(),
+            NotificationCompat.Builder(this, MESSAGES)
+                .setSmallIcon(R.drawable.ic_notify)
+                .setContentTitle(who)
+                .setContentText(text)
+                .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+                .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+                .setContentIntent(open("chat/${message.chatId}/${message.id}"))
+                .setAutoCancel(true)
+                .build(),
+        )
+    }
 
     /** Named with an @mention: the notification says so, so it isn't lost among the group's others. */
     private fun mentioned(message: Message) =
@@ -201,6 +227,36 @@ class LanDropApp : Application(), Notifier, coil3.SingletonImageLoader.Factory {
                 .build(),
         )
     }
+
+    /**
+     * Someone asks to open one of this phone's private share links: Allow and Reject right on it (ShareActionReceiver),
+     * and a tap opens that link's page with its requests. Replaced, quietly, when the same browser asks again.
+     */
+    override fun shareRequest(share: io.github.engineerdilnawaz.landrop.core.Share, request: io.github.engineerdilnawaz.landrop.core.ShareRequest) {
+        if (!wants("notify_pairing")) return
+        fun action(allow: Boolean) = PendingIntent.getBroadcast(
+            this, "share:${share.id}:${request.who}:$allow".hashCode(),
+            Intent(this, ShareActionReceiver::class.java).putExtra(ShareActionReceiver.SHARE, share.id).putExtra(ShareActionReceiver.WHO, request.who).putExtra(ShareActionReceiver.ALLOW, allow),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        post(
+            shareNote(share.id, request.who),
+            NotificationCompat.Builder(this, SHARES)
+                .setSmallIcon(R.drawable.ic_notify)
+                .setContentTitle("${request.name} wants to open your link")
+                .setContentText(io.github.engineerdilnawaz.landrop.core.Shares.title(share))
+                .setContentIntent(open("share/${share.id}"))
+                .addAction(0, "Allow", action(true))
+                .addAction(0, "Reject", action(false))
+                .setOnlyAlertOnce(true)
+                .setAutoCancel(true)
+                .build(),
+        )
+    }
+
+    override fun shareAnswered(shareId: String, who: String) = NotificationManagerCompat.from(this).cancel(shareNote(shareId, who))
+
+    private fun shareNote(shareId: String, who: String) = "share-request:$shareId:$who".hashCode()
 
     override fun pairRequest(view: PairView) {
         if (!wants("notify_pairing")) return
@@ -372,6 +428,7 @@ class LanDropApp : Application(), Notifier, coil3.SingletonImageLoader.Factory {
         const val PAIRING = "pairing"
         const val HISTORY = "history"
         const val GUESTS = "guests"
+        const val SHARES = "shares"
         const val CLIPBOARD = "clipboard"
         const val GROUPS = "groups"
         const val NETWORK = "network"
@@ -383,3 +440,20 @@ class LanDropApp : Application(), Notifier, coil3.SingletonImageLoader.Factory {
 /** Where streamed files' small pictures are kept (Coil's disk cache), and at most how much of them. */
 const val THUMBS_DIR = "thumbs"
 private const val THUMBS_BYTES = 100L * 1024 * 1024
+
+/** Allow or Reject on a share request's notification, without opening the app. */
+class ShareActionReceiver : android.content.BroadcastReceiver() {
+    override fun onReceive(context: android.content.Context, intent: Intent) {
+        runCatching {
+            val share = intent.getStringExtra(SHARE) ?: return
+            val who = intent.getStringExtra(WHO) ?: return
+            (context.applicationContext as LanDropApp).node.shares.answer(share, who, intent.getBooleanExtra(ALLOW, false))
+        }
+    }
+
+    companion object {
+        const val SHARE = "share"
+        const val WHO = "who"
+        const val ALLOW = "allow"
+    }
+}

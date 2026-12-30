@@ -3,6 +3,7 @@
 import { InstallBanner, useInstallApp } from "./install-app";
 import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import type { WindowMode } from "./host-update";
+import type { Receipt } from "./receipts";
 import { LONG_PRESS_MS } from "./bubble";
 import { EmptyState } from "./empty-state";
 import { GroupIconArt } from "./group-icons";
@@ -19,6 +20,8 @@ import {
   QrIcon,
   SearchIcon,
   TickIcon,
+  ClockIcon,
+  DoubleTickIcon,
   PeopleIcon,
   UserIcon,
   formatTime,
@@ -39,6 +42,8 @@ export interface ChatSummary {
   connecting?: boolean;
   /** Last message line, already prefixed with "You: " or the sender's name in the group. */
   preview?: string;
+  /** Your own last message in a one-to-one chat: how far it got, for its ticks (waiting: a clock). None elsewhere. */
+  receipt?: Receipt | "waiting";
   lastAt?: number;
   unread: number;
   /** Pinned to the top of the list on this device. */
@@ -125,6 +130,7 @@ export function ChatList({
   onNewChat,
   onNewGroup,
   onSettings,
+  onShareLinks,
   guestAsks = [],
 }: {
   chats: ChatSummary[];
@@ -139,6 +145,8 @@ export function ChatList({
   /** Starts a group of chosen devices. */
   onNewGroup: () => void;
   onSettings: () => void;
+  /** Opens Share links (this computer's own window only): in the menu here, on the left strip on computers. */
+  onShareLinks?: () => void;
   /** Browser guests waiting to be let in, their question unanswered: each stays atop the list until it's answered. */
   guestAsks?: { id: string; onAnswer: () => void }[];
 }) {
@@ -173,6 +181,7 @@ export function ChatList({
           items={[
             { label: "New chat", onSelect: onNewChat },
             { label: "New group", onSelect: onNewGroup },
+            ...(onShareLinks ? [{ label: "Share links", onSelect: onShareLinks }] : []),
             ...(windowMode
               ? [
                   {
@@ -278,7 +287,7 @@ export function ChatList({
                         <span className="truncate">{chat.draft}</span>
                       </>
                     ) : (
-                      <Preview text={chat.preview} />
+                      <Preview text={chat.preview} receipt={chat.receipt} />
                     )}
                   </p>
                   {(chat.pinned || chat.unread > 0) && (
@@ -346,14 +355,18 @@ function useWindowMode(): WindowMode | undefined {
   return mode;
 }
 
-/** Your own last message gets WhatsApp's tick instead of a "You:" label. */
-function Preview({ text }: { text?: string }) {
+/**
+ * Your own last message in a one-to-one chat gets its ticks instead of a "You:" label, as on the phone: blue two when
+ * read, grey two when delivered, one when sent, a clock while it waits. In groups and the Lounge it keeps "You:".
+ */
+function Preview({ text, receipt }: { text?: string; receipt?: Receipt | "waiting" }) {
   if (!text) return <span className="truncate">No messages yet</span>;
-  if (!text.startsWith("You: ")) return <span className="truncate">{text}</span>;
+  if (!text.startsWith("You: ") || !receipt) return <span className="truncate">{text}</span>;
+  const label = { waiting: "Waiting to send", sent: "Sent", delivered: "Delivered", read: "Read" }[receipt];
   return (
     <>
-      <span className="shrink-0 text-muted">
-        <TickIcon />
+      <span aria-label={label} title={label} className={`flex shrink-0 ${receipt === "read" ? "text-[#53bdeb]" : "text-muted"}`}>
+        {receipt === "waiting" ? <ClockIcon size={15} /> : receipt === "sent" ? <TickIcon /> : <DoubleTickIcon />}
       </span>
       <span className="truncate">{text.slice(5)}</span>
     </>

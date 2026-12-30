@@ -16,10 +16,11 @@ object Wipe {
     /** The setting holding the generation this phone's data belongs to. */
     const val MARKER = "data_generation"
 
-    /** Chats and their messages, the Lounge, groups, clipboard history and everything tied to them. */
+    /** Chats and their messages, the Lounge, groups, clipboard history, share links and everything tied to them. */
     val TABLES = listOf(
         "messages", "trash", "trash_at", "forgotten", "lounge_forgotten", "lounge_seen", "outbox", "reads",
         "clips", "copies", "chat_events", "groups", "group_members",
+        "shares", "share_files", "share_requests", "share_views", "reactions",
     )
 
     /** The kv keys that hold content (drafts, the Copied list, notes, per-message marks, the backup lock), not settings. */

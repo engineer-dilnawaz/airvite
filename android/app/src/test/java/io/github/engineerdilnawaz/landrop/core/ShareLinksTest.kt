@@ -1,0 +1,142 @@
+package io.github.engineerdilnawaz.landrop.core
+
+import io.github.engineerdilnawaz.landrop.crypto.GuestCrypto
+import io.github.engineerdilnawaz.landrop.crypto.PairCrypto
+import java.io.File
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * A share link hands a read-only bundle to whoever opens it, so who gets in is the whole of its security: a public link
+ * shows to anyone holding it; a private one only to whom the owner allowed, decided by the browser (its pass) and never
+ * by the name it types; a stopped or expired link opens nothing; and a viewer of one link can never read another's files.
+ * Same rules as the laptop's.
+ */
+class ShareLinksTest {
+    private val now = 1_000_000L
+    private val photo = ShareFile("f".repeat(16), "beach.jpg", 1000, "image/jpeg", 1.5f, null, "content://a/1")
+    private val doc = ShareFile("g".repeat(16), "notes.pdf", 2000, "application/pdf", null, null, "content://a/2")
+    private val public = Share("A".repeat(22), "K".repeat(43), "Hi", listOf(photo), isPrivate = false, until = now + 3_600_000, createdAt = now - 1)
+    private val private = public.copy(id = "B".repeat(22), isPrivate = true, files = listOf(doc))
+    private val host = "Pixel"
+    private fun request(state: String, name: String = "Sam") = ShareRequest(private.id, "pass-hash", name, "iPhone", state, now - 10)
+
+    @Test
+    fun aPublicLinkIsShownToAnyoneHoldingIt() {
+        assertEquals(Shares.Answer.Shared, Shares.decide(public, true, now, null, null, 0, host))
+        // Even past MAX_PENDING: waiting only concerns private links.
+        assertEquals(Shares.Answer.Shared, Shares.decide(public, true, now, null, null, Shares.MAX_PENDING, host))
+    }
+
+    // Nothing is shown before the owner says so, and Allow is what lets that same browser in, now or next time.
+    @Test
+    fun aPrivateLinkWaitsForTheOwnerThenShowsOnceAllowed() {
+        assertEquals(Shares.Answer.Waiting, Shares.decide(private, true, now, null, "Sam", 0, host))
+        // Asking again while still waiting waits on (its request refreshed), not counted against the limit.
+        assertEquals(Shares.Answer.Waiting, Shares.decide(private, true, now, request(Shares.PENDING), "Sam", Shares.MAX_PENDING, host))
+        assertEquals(Shares.Answer.Shared, Shares.decide(private, true, now, request(Shares.ALLOWED), "Sam", 0, host))
+        // Allowed is about the browser: it needn't type its name again.
+        assertEquals(Shares.Answer.Shared, Shares.decide(private, true, now, request(Shares.ALLOWED), null, 0, host))
+    }
+
+    // A rejected browser can't get in by typing a different name: the decision is by who (pass hash), not by name.
+    @Test
+    fun aRejectedBrowserStaysRefusedWhateverNameItGives() {
+        val refused = Shares.Answer.Refused("Pixel didn't let you in.")
+        assertEquals(refused, Shares.decide(private, true, now, request(Shares.REJECTED), "Sam", 0, host))
+        assertEquals(refused, Shares.decide(private, true, now, request(Shares.REJECTED, name = "Sam"), "Totally someone else", 0, host))
+    }
+
+    @Test
+    fun aPrivateLinkNeedsANameAndKeepsAtMostTwentyWaiting() {
+        assertEquals(Shares.Answer.Refused(Shares.NO_NAME), Shares.decide(private, true, now, null, null, 0, host))
+        assertEquals(20, Shares.MAX_PENDING)
+        assertEquals(Shares.Answer.Waiting, Shares.decide(private, true, now, null, "Sam", Shares.MAX_PENDING - 1, host))
+        assertEquals(Shares.Answer.Refused(Shares.TOO_MANY), Shares.decide(private, true, now, null, "Sam", Shares.MAX_PENDING, host))
+        // A name is kept as typed but cleaned: no control characters, trimmed, 1–64 characters.
+        assertEquals("Sam", Shares.viewerName("  Sa\u0000m \n"))
+        assertNull(Shares.viewerName("   "))
+        assertNull(Shares.viewerName("x".repeat(65)))
+    }
+
+    // Stopping or the end passing must close the link to everyone, even someone allowed before.
+    @Test
+    fun aStoppedOrExpiredLinkOpensNothing() {
+        val stopped = public.copy(stoppedAt = now - 5)
+        assertEquals(Shares.Answer.Denied(Shares.STOPPED), Shares.decide(stopped, true, now, null, null, 0, host))
+        assertEquals(Shares.Answer.Denied(Shares.STOPPED), Shares.decide(private.copy(stoppedAt = now - 5), true, now, request(Shares.ALLOWED), "Sam", 0, host))
+        val expired = public.copy(until = now - 1)
+        assertEquals(Shares.Answer.Denied(Shares.EXPIRED), Shares.decide(expired, true, now, null, null, 0, host))
+        assertEquals(Shares.Answer.Denied(Shares.EXPIRED), Shares.decide(private.copy(until = now - 1), true, now, request(Shares.ALLOWED), "Sam", 0, host))
+        // Its files stop with it.
+        assertNull(Shares.fileFor(stopped, stopped.id, photo.id, now))
+        assertNull(Shares.fileFor(expired, expired.id, photo.id, now))
+        // Until stopped: no end.
+        assertEquals(Shares.Answer.Shared, Shares.decide(public.copy(until = null), true, Long.MAX_VALUE, null, null, 0, host))
+    }
+
+    // The share id is public (in the hello, plain): only the share key, which never reaches this phone, opens it.
+    @Test
+    fun anUnknownLinkOrABoxThatDoesntOpenIsInvalid() {
+        assertEquals(Shares.Answer.Denied(Shares.INVALID), Shares.decide(null, false, now, null, "Sam", 0, host))
+        assertEquals(Shares.Answer.Denied(Shares.INVALID), Shares.decide(public, false, now, null, null, 0, host))
+        // Even a stopped one says no more than invalid to someone without its key.
+        assertEquals(Shares.Answer.Denied(Shares.INVALID), Shares.decide(public.copy(stoppedAt = 1), false, now, null, null, 0, host))
+    }
+
+    /**
+     * A sealed pass names the share it was made for (`i` = the share id): one made for another share (or an invite) is
+     * ignored, so that browser is just this connection, never someone the owner already allowed elsewhere.
+     */
+    @Test
+    fun aSealedPassForAnotherShareIsIgnored() {
+        val v = Json.parseToJsonElement(File("../../packages/protocol/fixtures/guest-pass-vectors.json").readText()).jsonObject
+        fun str(k: String) = v[k]!!.jsonPrimitive.content
+        val secret = GuestCrypto.secretOf(str("hostSecret").chunked(2).map { it.toInt(16).toByte() }.toByteArray())
+        val pub = PairCrypto.unb64(str("hostPub"))
+        val plain = Json.parseToJsonElement(str("plain")).jsonObject
+        val sealedFor = plain["i"]!!.jsonPrimitive.content
+        val h = plain["h"]!!.jsonPrimitive.content
+        assertNotNull(Guests.sealedPass(str("sealed"), secret, pub, sealedFor, listOf(h)))
+        // The fixture was sealed for share id "AAAA…": any other share id opens nothing.
+        assertNull(Guests.sealedPass(str("sealed"), secret, pub, "C".repeat(22), listOf(h)))
+    }
+
+    // A viewer's ticket belongs to one share: asking it for another share's file id finds nothing (404).
+    @Test
+    fun anotherSharesFileIsNotFound() {
+        assertEquals(photo, Shares.fileFor(public, public.id, photo.id, now))
+        assertNull(Shares.fileFor(public, private.id, photo.id, now))
+        assertNull(Shares.fileFor(private, private.id, photo.id, now))
+        assertNull(Shares.fileFor(null, public.id, photo.id, now))
+    }
+
+    // The key only ever sits after `#`, so neither the site nor any server sees it; `m=p` only tells the page to ask a name.
+    @Test
+    fun linksCarryTheKeyOnlyAfterTheHash() {
+        val g = "G".repeat(87)
+        assertEquals(
+            "https://airvite.vercel.app/s#h=192.168.0.5:4545&s=${public.id}&k=${public.key}&g=$g",
+            Shares.siteLink("192.168.0.5:4545", public.id, public.key, g, false),
+        )
+        assertEquals("http://192.168.0.5:4545/g#s=${private.id}&k=${private.key}&m=p", Shares.directLink("192.168.0.5:4545", private.id, private.key, true))
+        assertTrue(Shares.siteLink("10.0.0.2:4545", private.id, private.key, g, true).endsWith("&m=p"))
+    }
+
+    @Test
+    fun aLinkIsListedByWhatItHolds() {
+        assertEquals("beach.jpg", Shares.title(public))
+        assertEquals("beach.jpg +2 more", Shares.title(public.copy(fileCount = 3)))
+        assertEquals("Wifi password", Shares.title(public.copy(files = emptyList(), text = "\nWifi password\nis below")))
+        assertEquals("ends in 23 h", Shares.endsIn(now + 23 * 3_600_000L - 5, now))
+        assertEquals("ends in 7 days", Shares.endsIn(now + 7 * 24 * 3_600_000L, now))
+        assertNull(Shares.endsIn(null, now))
+        assertEquals(listOf(24 * 3_600_000L, 3_600_000L, 7 * 24 * 3_600_000L, null), Shares.EXPIRY_MS)
+    }
+}

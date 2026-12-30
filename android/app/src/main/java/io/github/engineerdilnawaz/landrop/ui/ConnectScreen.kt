@@ -83,7 +83,6 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.graphics.drawscope.withTransform
-import kotlin.math.hypot
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
@@ -95,6 +94,7 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathFillType
@@ -120,6 +120,7 @@ import io.github.engineerdilnawaz.landrop.core.PeerError
 import io.github.engineerdilnawaz.landrop.core.decodeQr
 import io.github.engineerdilnawaz.landrop.core.decodeQrPixels
 import io.github.engineerdilnawaz.landrop.core.isGuestInvite
+import io.github.engineerdilnawaz.landrop.core.isShareLink
 import io.github.engineerdilnawaz.landrop.core.landropAddress
 import io.github.engineerdilnawaz.landrop.core.pairChatId
 import java.io.File
@@ -477,6 +478,12 @@ private fun ScanCode(node: Node, onFound: (String) -> Unit) {
         val now = System.currentTimeMillis()
         if (captured || (!picked && text == last.first && now - last.second < 3_000)) return
         last = text to now
+        // A share link is for a browser: it opens there, as it would from the camera app.
+        if (isShareLink(text)) {
+            val opened = runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(text.trim())).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.isSuccess
+            if (!opened) fail("No browser to open that share link", picked)
+            return
+        }
         // A guest invite is a browser’s way in: held, with a way to pair with the device that made it instead.
         if (isGuestInvite(text)) {
             problem = null
@@ -780,12 +787,16 @@ private val markStrokes = listOf(
     "M6.4 13.9Q8.5 12 10.6 13.9" to 1.4f,
 )
 
-/** How the laptops' code dots pop in: past full size a touch, then settling. */
-private val DotIn = CubicBezierEasing(0.34f, 1.56f, 0.64f, 1f)
+/** How the code appears, as the laptops' .qr-reveal: quick out of the centre, settling softly. */
+private val QrReveal = CubicBezierEasing(0.33f, 1f, 0.68f, 1f)
+
+/** The whole reveal, whatever the code's size. */
+private const val QrRevealMs = 420
 
 /**
  * The join code the way the laptops draw it: round near-black dots that ripple in from the centre, rounded corner eyes
- * and AirVite's mark in the middle in the accent. Error correction H leaves room for the mark, which covers far less
+ * and AirVite's mark in the middle in the accent. The ripple is one soft-edged circle growing over a single path of all
+ * the dots, so every frame costs the same however dense the code. Error correction H leaves room for the mark, which covers far less
  * than the 30% it can recover. With animations off, it's simply there.
  */
 @Composable
@@ -801,29 +812,37 @@ internal fun QrCode(text: String, modifier: Modifier) {
     val hole = (n * 0.11f).toInt() * 2 + 1
     val start = (n - hole) / 2f
     fun inHole(r: Int, c: Int) = r >= start - 0.5f && r < start + hole + 0.5f && c >= start - 0.5f && c < start + hole + 0.5f
-    // Each dot with when it starts popping in: further from the centre, later.
+    // Every dot in one path, in module units with the two-module margin, built once per code.
     val dots = remember(text) {
-        buildList {
+        Path().apply {
             for (r in 0 until n) for (c in 0 until n) {
-                if (matrix[c, r] && !inEye(r, c) && !inHole(r, c)) add(Triple(r, c, (hypot(r - n / 2f, c - n / 2f) * 18).toInt()))
+                if (matrix[c, r] && !inEye(r, c) && !inHole(r, c)) addOval(Rect(Offset(c + 2.5f, r + 2.5f), 0.42f))
             }
         }
     }
-    val total = (dots.maxOfOrNull { it.third } ?: 0) + 360
     val clock = remember(text) { Animatable(0f) }
-    LaunchedEffect(text) { clock.animateTo(total.toFloat(), tween(total, easing = LinearEasing)) }
+    LaunchedEffect(text) { clock.animateTo(1f, tween(QrRevealMs, easing = QrReveal)) }
     val mark = remember { markStrokes.map { (d, width) -> PathParser().parsePathString(d).toPath() to width } }
 
-    Canvas(modifier) {
+    // The whole code settles in on the layer (no redraw for that); only the dots' mask moves in the draw.
+    Canvas(modifier.graphicsLayer {
+        val t = clock.value
+        alpha = (t / 0.7f).coerceAtMost(1f)
+        scaleX = 0.94f + 0.06f * t
+        scaleY = scaleX
+    }) {
         // The code plus two modules of white all round, as the laptops' viewBox has.
         val cell = size.minDimension / (n + 4)
         fun at(r: Float, c: Float) = Offset((c + 2) * cell, (r + 2) * cell)
         val t = clock.value
-        for ((r, c, delay) in dots) {
-            val p = ((t - delay) / 360f).coerceIn(0f, 1f)
-            if (p <= 0f) continue
-            val scale = 0.2f + 0.8f * DotIn.transform(p)
-            drawCircle(QrInk.copy(alpha = p), radius = 0.42f * cell * scale, center = at(r + 0.5f, c + 0.5f))
+        withTransform({ scale(cell, cell, Offset.Zero) }) {
+            if (t >= 1f) drawPath(dots, QrInk)
+            else {
+                // Solid ink out to 75% of the circle, fading to nothing at its edge; at the end it covers every corner.
+                val centre = Offset(n / 2f + 2, n / 2f + 2)
+                val radius = (t * (n * 0.71f + 1) / 0.75f).coerceAtLeast(0.01f)
+                drawPath(dots, Brush.radialGradient(0f to QrInk, 0.75f to QrInk, 1f to Color.Transparent, center = centre, radius = radius))
+            }
         }
         for ((er, ec) in eyes) {
             drawRoundRect(accent, at(er + 0.5f, ec + 0.5f), Size(6 * cell, 6 * cell), CornerRadius(1.8f * cell), style = Stroke(cell))

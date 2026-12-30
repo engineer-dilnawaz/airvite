@@ -107,6 +107,12 @@ class Go(private val nav: NavHostController, private val setTab: (Tab) -> Unit) 
     fun profile() = nav.navigate("profile") { launchSingleTop = true }
     fun editProfile() = nav.navigate("profile/edit") { launchSingleTop = true }
     fun settings(page: String) = nav.navigate("settings/$page") { launchSingleTop = true }
+    /** Share links: the list, a new one (with files shared into the app, `seed`), and one link's page. */
+    fun shares() = nav.navigate("shares") { launchSingleTop = true }
+    fun newShare(seed: Shared? = null) { shareSeed = seed; nav.navigate("share-new") { launchSingleTop = true } }
+    fun share(id: String) = nav.navigate("share/$id") { launchSingleTop = true }
+    /** Files shared into the app for New link, taken by it once it opens. */
+    var shareSeed: Shared? = null
     fun back() = nav.popBackStack()
 
     /** Where a notification asked to land inside a screen; that screen takes it once it's open, and clears it. */
@@ -198,6 +204,8 @@ fun App(app: LanDropApp, route: MutableState<String?>, shared: MutableState<Shar
             // A guest waiting to be let in: their question, open again over Chats.
             to == "guest-ask" -> { node.guests.reopen(null); go.home(Tab.Chats) }
             to == "notifications" -> go.notifications()
+            // A share request's notification: that link's page, with its requests.
+            to.startsWith("share/") -> go.share(to.removePrefix("share/"))
             to == "update" -> updateAsked++
             // "chat/<chatId>/<messageId>": the chat, at that message.
             to.startsWith("chat/") -> {
@@ -315,6 +323,15 @@ fun App(app: LanDropApp, route: MutableState<String?>, shared: MutableState<Shar
                     val chatId = entry.arguments?.getString("chatId") ?: return@composable
                     TrashScreen(node, chatId, go)
                 }
+                composable("shares") { SharesScreen(node, go) }
+                composable("share-new") {
+                    val seed = remember { go.shareSeed.also { go.shareSeed = null } }
+                    NewShareScreen(node, go, seed)
+                }
+                composable("share/{id}") { entry ->
+                    val id = entry.arguments?.getString("id") ?: return@composable
+                    ShareDetailScreen(node, go, id)
+                }
                 composable("settings/{page}") { entry ->
                     val page = entry.arguments?.getString("page") ?: return@composable
                     SettingsPage(node, page, go)
@@ -365,6 +382,8 @@ fun App(app: LanDropApp, route: MutableState<String?>, shared: MutableState<Shar
                 ForwardScreen(
                     count, chats, last, onDismiss = { shared.value = null }, title = if (count == 1) "Send to" else "Send ${count.grouped()} files to",
                     groups = groups, onGroup = { shareTo(it.chatId, it.name) }, forwardedTo = order,
+                    // Files shared in can go out as a share link instead, to anyone on this Wi-Fi.
+                    onShareLink = { shared.value = null; go.newShare(s) },
                 ) { to -> shareTo(pairChatId(to.id), to.name) }
             }
             PairSheet(node, views.values.filter { it.stage != PairView.Stage.Incoming }, go::chat)

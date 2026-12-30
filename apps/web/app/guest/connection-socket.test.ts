@@ -182,3 +182,51 @@ describe("edits and deletes made offline", () => {
     expect(store.get("airvite.guest.changes")).toBeUndefined();
   });
 });
+
+// One reaction each, the phone's word final: a reaction must travel sealed (never plain on the Wi-Fi), show at once,
+// and then be exactly what the phone answers, so a refused one (or the host's own) can't drift from what the host keeps.
+describe("reactions", () => {
+  it("sends the guest's reaction sealed, shows it at once, and then shows the phone's answer as it is", async () => {
+    browser();
+    store.set(KEY, JSON.stringify(creds));
+    const hostMsg = { id: "hostmsg000000001", from: "host", text: "hi", at: Date.now() };
+    const conn = await page();
+    const sock = FakeSocket.all[0]!;
+    const { h2g, g2h } = hi(sock, unb64u(creds.key));
+    const say = (value: unknown) => sock.onmessage?.({ data: h2g.sealJson(value).slice().buffer });
+    say({ t: "welcome", ...creds, ticket: "t", name: "Guest", host: { name: "Sam" }, history: [hostMsg] });
+    const reactionsOf = () => conn.state().messages.find((m) => m.id === hostMsg.id)?.reactions;
+    // Each sealed frame opens once (its counter moves on): opened as they go out, kept.
+    const opened: unknown[] = [];
+    let read = 0;
+    const sentFrames = () => {
+      for (const d of sock.sent.slice(read) as unknown[]) if (d instanceof Uint8Array) opened.push(((f) => (f.kind === "json" ? f.value : null))(g2h.open(d)));
+      read = sock.sent.length;
+      return opened;
+    };
+
+    conn.react(hostMsg.id, "👍");
+    expect(sentFrames()).toContainEqual({ t: "react", id: hostMsg.id, emoji: "👍" });
+    expect(sock.sent.some((d) => typeof d === "string" && d.includes("react"))).toBe(false);
+    expect(reactionsOf()).toEqual([{ by: "guest", emoji: "👍" }]);
+
+    // The phone's updated msg is the truth: the host's own reaction comes with it.
+    say({ t: "msg", msg: { ...hostMsg, reactions: [{ by: "host", emoji: "❤️" }, { by: "guest", emoji: "👍" }] } });
+    expect(reactionsOf()).toEqual([{ by: "host", emoji: "❤️" }, { by: "guest", emoji: "👍" }]);
+
+    // Taken back: null goes out, only the host's stays shown.
+    conn.react(hostMsg.id, null);
+    expect(sentFrames()).toContainEqual({ t: "react", id: hostMsg.id, emoji: null });
+    expect(reactionsOf()).toEqual([{ by: "host", emoji: "❤️" }]);
+
+    // A refused reaction comes back as the message is on the phone, undoing what was shown.
+    conn.react(hostMsg.id, "😂");
+    say({ t: "msg", msg: hostMsg });
+    expect(reactionsOf()).toBeUndefined();
+
+    // Offline it can't go: it says so (a toast) instead of showing a reaction the phone never got.
+    sock.close();
+    expect(() => conn.react(hostMsg.id, "😮")).toThrow("offline");
+    expect(reactionsOf()).toBeUndefined();
+  });
+});

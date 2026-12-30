@@ -1,11 +1,36 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { Fragment, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import type { HighlightRequest } from "./highlight.worker";
 import type { Snippet } from "./snippets";
 import { cleanMarkdown, followMarkdownLink, useWorkerHtml } from "./text-viewer";
 import { BackIcon, CopyIcon, TickIcon, copyText, useEscape } from "./ui";
+
+const escapeHtml = (t: string) => t.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+
+/**
+ * highlight.js's HTML split into its lines, each whole on its own: a colour span running across lines (a long comment
+ * or string) is closed at each line's end and opened again at the next line's start. Its HTML holds only escaped text
+ * and <span class="…"> … </span>.
+ */
+export function highlightedLines(html: string): string[] {
+  const lines: string[] = [];
+  const open: string[] = [];
+  let line = "";
+  for (const part of html.split(/(<span[^>]*>|<\/span>|\n)/)) {
+    if (part === "\n") {
+      lines.push(line + "</span>".repeat(open.length));
+      line = open.join("");
+    } else {
+      if (part.startsWith("<span")) open.push(part);
+      else if (part === "</span>") open.pop();
+      line += part;
+    }
+  }
+  lines.push(line);
+  return lines;
+}
 
 /**
  * A curl command, code or Markdown pasted into the chat, shown full screen: line numbers and colours
@@ -15,6 +40,8 @@ export function SnippetViewer({ snippet, onClose }: { snippet: Snippet; onClose:
   const markdown = snippet.kind === "markdown";
   const [showCode, setShowCode] = useState(false);
   const [copied, setCopied] = useState(false);
+  /** Long lines wrapped to the window, as the phone's Wrap; off, they scroll sideways. */
+  const [wrap, setWrap] = useState(false);
   useEscape(onClose);
 
   const text = snippet.text;
@@ -56,6 +83,16 @@ export function SnippetViewer({ snippet, onClose }: { snippet: Snippet; onClose:
             ))}
           </div>
         )}
+        {!formatted && (
+          // The phone's Wrap toggle: the accent's soft tint when on.
+          <button
+            aria-pressed={wrap}
+            onClick={() => setWrap((w) => !w)}
+            className={`mr-1 shrink-0 pill px-3.5 py-2 text-[14px] font-semibold transition-colors ${wrap ? "bg-chip-on text-chip-on-ink" : "bg-field text-muted hover:text-foreground"}`}
+          >
+            Wrap
+          </button>
+        )}
         <button
           onClick={() => {
             if (!copyText(text)) return;
@@ -77,17 +114,30 @@ export function SnippetViewer({ snippet, onClose }: { snippet: Snippet; onClose:
           <p className="px-6 py-12 text-center text-[14px] text-muted">Formatting…</p>
         ) : (
           // Two columns of one <pre> each: cheap to draw even for a long paste.
-          <div className="flex min-w-max font-mono text-[13px] leading-[1.6]">
-            <pre aria-hidden className="sticky left-0 select-none bg-panel px-3 py-3 text-right text-muted">
-              {Array.from({ length: lines }, (_, i) => i + 1).join("\n")}
-            </pre>
-            {html !== undefined ? (
-              // Safe as HTML: it's highlight.js's escaped copy of the text, with colour spans added.
-              <pre className="code-colours px-4 py-3" dangerouslySetInnerHTML={{ __html: html }} />
-            ) : (
-              <pre className="px-4 py-3">{text}</pre>
-            )}
-          </div>
+          wrap ? (
+            // Wrapped, a line can take several rows, so each carries its own number beside it.
+            <div className="grid grid-cols-[auto_1fr] font-mono text-[13px] leading-[1.6] py-3">
+              {(html !== undefined ? highlightedLines(html) : text.split("\n").map(escapeHtml)).map((line, i) => (
+                <Fragment key={i}>
+                  <span aria-hidden className="select-none px-3 text-right text-muted">{i + 1}</span>
+                  {/* Safe as HTML: a line of highlight.js's escaped copy, or of the text escaped here. */}
+                  <span className="code-colours whitespace-pre-wrap break-words pl-4 pr-4" dangerouslySetInnerHTML={{ __html: line || " " }} />
+                </Fragment>
+              ))}
+            </div>
+          ) : (
+            <div className="flex min-w-max font-mono text-[13px] leading-[1.6]">
+              <pre aria-hidden className="sticky left-0 select-none bg-panel px-3 py-3 text-right text-muted">
+                {Array.from({ length: lines }, (_, i) => i + 1).join("\n")}
+              </pre>
+              {html !== undefined ? (
+                // Safe as HTML: it's highlight.js's escaped copy of the text, with colour spans added.
+                <pre className="code-colours px-4 py-3" dangerouslySetInnerHTML={{ __html: html }} />
+              ) : (
+                <pre className="px-4 py-3">{text}</pre>
+              )}
+            </div>
+          )
         )}
       </div>
     </div>,

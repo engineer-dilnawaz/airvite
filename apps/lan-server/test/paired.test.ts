@@ -529,6 +529,7 @@ describe("talking to a paired laptop", () => {
   });
 
   // A picture John was told about while my laptop couldn't be reached must not be forgotten when his laptop restarts.
+  // Four laptop starts and a wait of up to 8 s for the fetch: more than vitest's 5 s default when the whole suite runs at once.
   it("fetches a picture it was told about after a restart, once the sharer is back", async () => {
     const { bus, me, john } = await laptops();
     await john.close();
@@ -551,7 +552,7 @@ describe("talking to a paired laptop", () => {
     expect(johnNow.contacts.isPendingClip(clip.id)).toBe(false);
     const got = await fetch(`${johnNow.base}${routes.clipPicture(clip.id)}?token=${johnNow.window.token}`);
     expect(Buffer.from(await got.arrayBuffer())).toEqual(bytes);
-  });
+  }, 15_000);
 
   // A phone copying what I shared leaves a note in Notifications; the paired laptop copying it must too, by its name,
   // or I only learn it if I happen to look at the clip.

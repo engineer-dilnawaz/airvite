@@ -7,9 +7,10 @@ import { isAbsolute, join } from "node:path";
 import { Readable, Transform, pipeline as linkStreams } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
-import { BATCHED_PEER_EVENTS, BUBBLE_THUMB_STEPS, CHAT_FIRST, GRID_THUMB_PX, type ChatPage, type SharedPage, type SharedTab, DELETE_FOR_EVERYONE_MS, MAX_UNREAD_COUNTED, MAX_ATTACHMENT_BYTES, MAX_GROUP_MEMBERS, HISTORY_PAGE, HISTORY_PAGE_BYTES, MAX_GROUP_NAME_LENGTH, MAX_HISTORY_HAVE, MAX_PEER_BATCH, MAX_PEER_BATCH_BYTES, MAX_STREAMS_ASKED, MAX_STREAM_BYTES, MAX_THUMB_LENGTH, TRASH_KEEP_MS, type TrashedMessage, isGuestChat, isMedia, isPairChat, isPhoneGroupChat, MINE_CHAT_ID, pairChatId, PeerEventSchema, phoneGroupChatId, SinglePeerEventSchema, type SharedClip, routes, SealedPeerEventSchema, StreamsAnswerSchema, StreamsAskSchema, WhereAnswerSchema, WhereAskSchema, type Attachment, type ChatRead, type Group, HistoryPageSchema, type HistoryMessage, type HistoryPage, type Message, type MessageInfo, type PeerEvent, type ServerEvent } from "@landrop/protocol";
+import { BATCHED_PEER_EVENTS, ONLY_IN_BATCH_PEER_EVENTS, type Reaction, BUBBLE_THUMB_STEPS, CHAT_FIRST, GRID_THUMB_PX, type ChatPage, type SharedPage, type SharedTab, DELETE_FOR_EVERYONE_MS, MAX_UNREAD_COUNTED, MAX_ATTACHMENT_BYTES, MAX_GROUP_MEMBERS, HISTORY_PAGE, HISTORY_PAGE_BYTES, MAX_GROUP_NAME_LENGTH, MAX_HISTORY_HAVE, MAX_PEER_BATCH, MAX_PEER_BATCH_BYTES, MAX_STREAMS_ASKED, MAX_STREAM_BYTES, MAX_THUMB_LENGTH, TRASH_KEEP_MS, type TrashedMessage, isGuestChat, isMedia, isPairChat, isPhoneGroupChat, MINE_CHAT_ID, pairChatId, PeerEventSchema, phoneGroupChatId, SinglePeerEventSchema, type SharedClip, routes, SealedPeerEventSchema, StreamsAnswerSchema, StreamsAskSchema, WhereAnswerSchema, WhereAskSchema, type Attachment, type ChatRead, type Group, HistoryPageSchema, type HistoryMessage, type HistoryPage, type Message, type MessageInfo, type PeerEvent, type ServerEvent } from "@landrop/protocol";
 import { HttpError } from "./chat.js";
 import type { ContactsStore, PairedDevice } from "./contacts.js";
+import { reactable } from "./reactions.js";
 import { leaveGroup, mergeGroup, newSignedGroupId, removeMember, removeSigned, toWire, type PhoneGroup } from "./phone-groups.js";
 import { deliveryReceipt, signGroupRemoval, open, openPieces, openStream, ownMessageKey, pieceCount, receiptValid, seal, sealedPiecesSize, sealPieces, STREAM_PIECE, timeTold, toldTime, sealedSize, sealStream, sharedKey, signedHeaders, validPieces, verify, vouch } from "./pair-crypto.js";
 
@@ -78,6 +79,11 @@ export interface PairedContext {
   tellWindow(event: (window: WindowSession) => ServerEvent | undefined): void;
   /** A paired device's message arrived, for the host app's notification; in a group made on phones, with its name. */
   onMessage(message: Message, groupName?: string): void;
+  /**
+   * Someone reacted to one of this laptop's user's own messages (never a reaction taken back), for the host app's
+   * notification: who by name, and in a group made on phones, its name.
+   */
+  onReaction?(message: Message, name: string, emoji: string, groupName?: string): void;
   /**
    * A paired device stopped sharing streams in a chat (off), or shared them again (on): one notice for a batch, for the
    * host app's notification, `message` the first of them.
@@ -493,11 +499,22 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
     MINE_CHAT_ID,
     ...(ctx.guests?.chats() ?? []),
   ];
+  /** Reactions as kept ("self", or "host" and "guest" in a guest's chat) as one window tab names them: by device id. */
+  const shownReactions = (chatId: string, reactions: Reaction[], window: { id: string }): Reaction[] =>
+    reactions.map((r) => ({ ...r, by: r.by === "self" || r.by === "host" ? window.id : r.by === "guest" ? chatId.slice("guest:".length) : r.by }));
+  /** Who in a chat this laptop's user reacts as: "host" in a guest's chat (as the guest page calls it), else "self". */
+  const ownReactor = (chatId: string) => (isGuestChat(chatId) ? "host" : "self");
+  /** A message's reactions changed: each window tab hears all of them now. */
+  const reactionsChanged = (message: Message) => {
+    const reactions = contacts.reactionsOf(message.id);
+    ctx.tellWindow((w) => ({ type: "message:reactions", chatId: message.chatId, messageId: message.id, reactions: shownReactions(message.chatId, reactions, w.device) }));
+  };
   const shown = (m: Message, window: { id: string; name: string } | undefined): Message => {
     if (!window) return m;
     const mine = (id: string | undefined) => (id === "self" ? window.id : id);
     return {
       ...m,
+      ...(m.reactions && { reactions: shownReactions(m.chatId, m.reactions, window) }),
       senderId: mine(m.senderId)!,
       ...(m.senderId === "self" && { senderName: window.name }),
       ...(m.replyTo && { replyTo: { ...m.replyTo, senderId: mine(m.replyTo.senderId) } }),
@@ -529,7 +546,9 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
         // A chat's news goes together, as much of what's waiting in a row as fits a batch: an album of hundreds, or
         // a stop for all of it, is a few requests, not one each.
         const going = batchOf(waiting);
-        const body = sealedBody(device, going.length > 1 ? { type: "batch", events: going.map((w) => w.event) } : next.event);
+        // A reaction goes in a batch even alone: an older app skips it there, where it would refuse it alone.
+        const onlyInBatch = going.some((w) => (ONLY_IN_BATCH_PEER_EVENTS as readonly string[]).includes(w.event.type));
+        const body = sealedBody(device, going.length > 1 || onlyInBatch ? { type: "batch", events: going.map((w) => w.event) } : next.event);
         const send = () => {
           const sentAt = now();
           const headers = signFor(device, "POST", routes.peerEvents, body);
@@ -1059,6 +1078,18 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
               await rm(filePath(message.id), { force: true });
               ctx.tellWindow(() => ({ type: "message:deleted", messageId: message.id, chatId: message.chatId }));
             }
+            break;
+          }
+          case "react": {
+            // A message in the chat with them, or in a group made on phones both are in, that can still be reacted to.
+            const message = contacts.message(event.messageId);
+            const group = message && isPhoneGroupChat(message.chatId) ? groupOf(message.chatId) : undefined;
+            if (!reactable(message) || (message.chatId !== chatId && !group?.members.includes(device.id))) break;
+            // A missing emoji reads as taken back, as null does.
+            const emoji = event.emoji ?? null;
+            if (!contacts.react(message.id, device.id, emoji, event.at)) break;
+            reactionsChanged(message);
+            if (emoji && message.senderId === "self") ctx.onReaction?.(message, device.name, emoji, group?.name);
             break;
           }
           case "copied": {
@@ -1864,6 +1895,35 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
       const message = contacts.restoreMessage(messageId);
       if (!message) throw new HttpError(404, "Message not found");
       ctx.tellWindow((w) => ({ type: "message:restored", message: shown(message, w.device) }));
+    },
+
+    /**
+     * This laptop's user reacts to a message (null takes it back), replacing any reaction they had: every window tab, the
+     * other side or the group's members, or the guest's page, hears it.
+     */
+    react(id: string, emoji: string | null): void {
+      const message = contacts.message(id);
+      if (!message) throw new HttpError(404, "Message not found");
+      if (!reactable(message)) throw new HttpError(409, "This message can't be reacted to");
+      const by = ownReactor(message.chatId);
+      // Always later than their last here, so it wins on every side even if this laptop's clock went back.
+      const at = Math.max(now(), contacts.reactedAt(id, by) + 1);
+      if (!contacts.react(id, by, emoji, at)) return;
+      reactionsChanged(message);
+      for (const device of hearers(message.chatId)) tell(device.id, { type: "react", messageId: id, emoji, at });
+      if (isGuestChat(message.chatId)) ctx.guests?.sent(message);
+    },
+
+    /** A guest reacted to a message in their chat (guests.ts checked it): kept as "guest", shown, and noted for the host app. */
+    guestReact(id: string, emoji: string | null, name: string): Message | undefined {
+      const message = contacts.message(id);
+      if (!message || !isGuestChat(message.chatId) || !reactable(message)) return undefined;
+      const at = Math.max(now(), contacts.reactedAt(id, "guest") + 1);
+      if (contacts.react(id, "guest", emoji, at)) {
+        reactionsChanged(message);
+        if (emoji && message.senderId === "self") ctx.onReaction?.(message, name, emoji);
+      }
+      return message;
     },
 
     /** This laptop's user copied the other side's message: they hear so, sealed like everything between you. */

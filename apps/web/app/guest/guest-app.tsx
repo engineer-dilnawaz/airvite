@@ -25,6 +25,7 @@ import { movingName } from "../bubble";
 import { isHeic } from "../heic";
 import { blobCache } from "./blobs";
 import { GuestSendError, dropped } from "./connection";
+import { SplashMark } from "./splash-mark";
 import { openStream, streamPlan, type StreamHandle } from "./stream";
 import type { GuestConnection, GuestMsg, GuestState } from "./types";
 
@@ -42,21 +43,21 @@ const ERROR_EVERY_MS = 30_000;
  * The phone's files up to this size are read whole, opened here and shown or played; bigger ones can only be saved.
  * Videos and songs that stream (stream.ts) have no limit: this is for those that can't (or whose stream failed).
  */
-const OPEN_MAX = 200 * 1024 * 1024;
+export const OPEN_MAX = 200 * 1024 * 1024;
 /** Audio that doesn't stream (voice notes, or a type MSE won't take) is read as soon as its bubble shows: up to this size; bigger is saved instead. */
-const AUDIO_MAX = 16 * 1024 * 1024;
+export const AUDIO_MAX = 16 * 1024 * 1024;
 /** Videos the viewer reads while swiping by; a bigger one shows only when opened from its own bubble. */
-const SWIPE_MAX = 32 * 1024 * 1024;
+export const SWIPE_MAX = 32 * 1024 * 1024;
 /** A host's HEIC photo full screen: the largest picture the host makes of it (BUBBLE_THUMB_STEPS). */
-const VIEWER_PX = BUBBLE_THUMB_STEPS.at(-1)!;
+export const VIEWER_PX = BUBBLE_THUMB_STEPS.at(-1)!;
 /** Opened copies of the phone's files kept at once, the least recently shown let go first. */
-const KEEP_BYTES = 256 * 1024 * 1024;
+export const KEEP_BYTES = 256 * 1024 * 1024;
 /** A clear pixel: a video's still while its own is read, so the bubble never reads the video for it. */
-const PIXEL = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
+export const PIXEL = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
 /** A moment of silence: an audio bubble's sound while its own is read. */
-const SILENT = "data:audio/wav;base64,UklGRiwAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQgAAACAgICAgICAgA==";
+export const SILENT = "data:audio/wav;base64,UklGRiwAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQgAAACAgICAgICAgA==";
 /** Where Save points for the phone's files: such a click is caught (saveClicks) and the file read, opened and saved. */
-const SAVE = "#airvite-save:";
+export const SAVE = "#airvite-save:";
 
 const load = (key: string) => {
   try {
@@ -75,13 +76,13 @@ const keep = (key: string, value: string | null) => {
 };
 
 /** iPhone and iPad (which says it's a Mac): Save of a big file there goes by a plain link (GUEST_PLAIN_MIN_BYTES). */
-const IOS = typeof navigator !== "undefined" && (/iPhone|iPad|iPod/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1));
+export const IOS = typeof navigator !== "undefined" && (/iPhone|iPad|iPod/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1));
 
 /**
  * The phone's video or song plays while it downloads (stream.ts) where this browser can: never a voice note (small,
  * read whole and drawn as a wave), nor a song whose length the phone didn't say (the player would read it to find out).
  */
-function canStream(name: string, mime: string, size: number, seconds: number | undefined, stopped: boolean | undefined): boolean {
+export function canStream(name: string, mime: string, size: number, seconds: number | undefined, stopped: boolean | undefined): boolean {
   const kind = previewKind({ mimeType: mime, size });
   if (stopped || (kind !== "video" && kind !== "audio")) return false;
   if (kind === "audio" && (isVoiceName(name) || seconds === undefined)) return false;
@@ -89,7 +90,7 @@ function canStream(name: string, mime: string, size: number, seconds: number | u
 }
 
 /** Saves a file from its address, as the app's Save does. */
-function download(url: string, name: string) {
+export function download(url: string, name: string) {
   const link = document.createElement("a");
   link.href = url;
   link.download = name;
@@ -260,27 +261,19 @@ function toMessage(g: GuestMsg, selfId: string, selfName: string, hostName: stri
     ...(own && g.pending && { waiting: true as const }),
     ...(g.edited && { editedAt: g.edited }),
     ...(g.deleted && { deleted: true as const }),
+    ...(g.reactions && { reactions: g.reactions.map((r) => ({ by: r.by === "guest" ? selfId : HOST, emoji: r.emoji })) }),
   };
 }
 
 // ---------- The page ----------
 
-export function GuestApp({ conn }: { conn: GuestConnection }) {
-  const s = useSyncExternalStore(conn.subscribe, conn.state);
-  const [bridge] = useState(() => devBridge(conn));
-  const dev = useSyncExternalStore(bridge.onChange, bridge.isOn);
-  const hostName = s.host?.name ?? "Phone";
-  const selfId = s.me?.guestId ?? "me";
-  const selfName = s.me?.name ?? "You";
-
-  useEffect(() => {
-    document.title = s.host ? `${s.host.name} · AirVite` : "AirVite";
-  }, [s.host]);
-
-  // Back stays on this page: it closes whatever is open on top, as Escape does, and with nothing open does nothing,
-  // since a guest who left would have to scan the QR again. One extra history entry stands in front of the page and
-  // is put back each time Back takes it. It is added on the first tap: Chrome's Back skips entries a page added
-  // before the user touched it.
+/**
+ * Back stays on this page: it closes whatever is open on top, as Escape does, and with nothing open does nothing,
+ * since a guest who left would have to scan the QR again. One extra history entry stands in front of the page and
+ * is put back each time Back takes it. It is added on the first tap: Chrome's Back skips entries a page added
+ * before the user touched it. (The guest's chat and a share link's page alike.)
+ */
+export function useBackGuard() {
   useEffect(() => {
     const guard = () => history.pushState({ guestBack: true }, "", location.pathname + location.search);
     const arm = () => {
@@ -301,13 +294,18 @@ export function GuestApp({ conn }: { conn: GuestConnection }) {
       removeEventListener("popstate", back);
     };
   }, []);
+}
 
-  // The host's face, as its own app draws it: its photo or picked animal from /api/peer/avatar (plain, as every LANDrop
-  // on the Wi-Fi reads it), read once per welcome; none there, the default its id (`face`) picks.
-  const face = s.host?.face;
+/**
+ * The host's face, as its own app draws it: its photo or picked animal from /api/peer/avatar (plain and
+ * unauthenticated, as every LANDrop on the Wi-Fi reads it), read once per welcome (or `shared`); none there, the
+ * default its id (`face`) picks. For AvatarPhotos: the seeds "guest" and "host" are the host.
+ */
+export function useHostFace(host: GuestState["host"]) {
+  const face = host?.face;
   const [hostPhoto, setHostPhoto] = useState<string>();
   useEffect(() => {
-    if (!s.host) return;
+    if (!host) return;
     let url: string | undefined;
     let live = true;
     fetch(routes.peerAvatar, { cache: "no-store" })
@@ -322,8 +320,24 @@ export function GuestApp({ conn }: { conn: GuestConnection }) {
       live = false;
       if (url) URL.revokeObjectURL(url);
     };
+  }, [host]);
+  return useMemo(() => (seed: string) => (seed === CHAT || seed === HOST ? { photo: hostPhoto, art: face } : undefined), [hostPhoto, face]);
+}
+
+export function GuestApp({ conn }: { conn: GuestConnection }) {
+  const s = useSyncExternalStore(conn.subscribe, conn.state);
+  const [bridge] = useState(() => devBridge(conn));
+  const dev = useSyncExternalStore(bridge.onChange, bridge.isOn);
+  const hostName = s.host?.name ?? "Phone";
+  const selfId = s.me?.guestId ?? "me";
+  const selfName = s.me?.name ?? "You";
+
+  useEffect(() => {
+    document.title = s.host ? `${s.host.name} · AirVite` : "AirVite";
   }, [s.host]);
-  const hostFace = useMemo(() => (seed: string) => (seed === CHAT || seed === HOST ? { photo: hostPhoto, art: face } : undefined), [hostPhoto, face]);
+
+  useBackGuard();
+  const hostFace = useHostFace(s.host);
 
   // Own photos and videos are shown from this page's own copy: one address each, let go with the page.
   const localUrls = useRef(new Map<string, { file: File; url: string }>());
@@ -773,6 +787,8 @@ export function GuestApp({ conn }: { conn: GuestConnection }) {
           // The page shows no name or avatar of yours to tap: the chat menu is where you change it.
           menu={s.me ? [{ label: "Change your name", onSelect: () => setRenaming(true) }] : []}
           filesOnSender={{ onSave: (m) => saveHost(m.id) }}
+          // Either side's message that says or carries something, once the phone has it (not deleted for everyone).
+          reactions={{ react: (m, emoji) => void attempt(() => conn.react(m.id, emoji)), can: (m) => !m.deleted && !m.waiting && (m.text !== undefined || !!m.attachment) }}
           onGroupInfo={() => {}}
           onLoungeInfo={() => {}}
           onShowFiles={() => {}}
@@ -1046,7 +1062,7 @@ export function GuestApp({ conn }: { conn: GuestConnection }) {
  * Save of a big file on an iPhone, asked first: Safari can't hold it to unlock it, so it would come as a plain download,
  * which anyone on this Wi-Fi could see. Nothing is sent until "Save anyway".
  */
-function PlainSaveSheet({ name, size, onSave, onClose }: { name: string; size: number; onSave: () => void; onClose: () => void }) {
+export function PlainSaveSheet({ name, size, onSave, onClose }: { name: string; size: number; onSave: () => void; onClose: () => void }) {
   return (
     <BottomSheet label="Save without encryption?" onClose={onClose}>
       <div className="px-6 text-center">
@@ -1090,12 +1106,16 @@ function DevSwitch({ on, onChange }: { on: boolean; onChange: (on: boolean) => v
 }
 
 /** Joining, turned away or ended: the app's logo and what's happening, over the whole page; maybe one thing to do. */
-function Cover({ title, detail, bad = false, action }: { title: string; detail: string; bad?: boolean; action?: { label: string; href: string } }) {
+export function Cover({ title, detail, bad = false, action }: { title: string; detail: string; bad?: boolean; action?: { label: string; href: string } }) {
   return (
     <div role="status" aria-live="polite" className="flex h-dvh flex-col items-center justify-center gap-4 bg-bar px-10 text-center text-foreground">
-      <span className={bad ? "text-danger" : "text-accent"}>
-        <Logo size={88} animated={!bad} />
-      </span>
+      {bad ? (
+        <span className="text-danger">
+          <Logo size={88} />
+        </span>
+      ) : (
+        <SplashMark />
+      )}
       <p className="max-w-md text-[20px] font-medium">{title}</p>
       <p className="max-w-md text-[14px] leading-6 text-muted">{detail}</p>
       {action && (
@@ -1107,19 +1127,19 @@ function Cover({ title, detail, bad = false, action }: { title: string; detail: 
   );
 }
 
-type InstallTarget = { href: string; android: boolean; os: string };
+export type InstallTarget = { href: string; android: boolean; os: string };
 /** Where this browser gets the AirVite app: an Android phone from the phone itself, a computer from the releases; none on iPhone. */
-function installTarget(): InstallTarget | undefined {
+export function installTarget(): InstallTarget | undefined {
   const ua = navigator.userAgent;
   if (/iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1)) return undefined;
   if (/Android/i.test(ua)) return { href: "/g/app.apk", android: true, os: "Android" };
   if (/Macintosh|Mac OS X|Windows/.test(ua)) return { href: "https://github.com/engineer-dilnawaz/airvite/releases/latest", android: false, os: /Windows/.test(ua) ? "Windows" : "Mac" };
   return undefined;
 }
-const linkTarget = (href: string) => (href.startsWith("http") ? { target: "_blank", rel: "noopener" } : {});
+export const linkTarget = (href: string) => (href.startsWith("http") ? { target: "_blank", rel: "noopener" } : {});
 
 /** The AirVite app, always offered under the header on Android and computers: logo, why, Install. None on iPhone. */
-function InstallStrip({ target, onInstall }: { target: InstallTarget; onInstall: () => void }) {
+export function InstallStrip({ target, onInstall }: { target: InstallTarget; onInstall: () => void }) {
   return (
     <div className="flex h-[56px] shrink-0 items-center gap-3 bg-gradient-to-r from-chip-on to-panel px-3">
       <span aria-hidden className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-panel text-accent">
@@ -1186,7 +1206,7 @@ function InstallSheet({ target, hostName, apkSize, onClose, onInstall }: { targe
 }
 
 /** On an Android phone, once Install is tapped: the app is downloading, and how to install it from there. */
-function InstallSteps({ onClose }: { onClose: () => void }) {
+export function InstallSteps({ onClose }: { onClose: () => void }) {
   const steps = ["Open the download", "Allow installing from your browser", "Tap Install"];
   return (
     <BottomSheet label="Install AirVite" onClose={onClose}>

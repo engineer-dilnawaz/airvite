@@ -1,7 +1,7 @@
 "use client";
 
 import { parseJson } from "./json-viewer";
-import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type HTMLAttributes, type ReactNode } from "react";
 import { MAX_ATTACHMENT_BYTES, bubbleThumbPx, MAX_TEXT_LENGTH, isAvailable, isPhoneGroupChat, previewKind, type Message, type PairEvent, type SharedClip } from "@landrop/protocol";
 import { Bubble, LONG_PRESS_MS, SearchWords, TIME_GAP_MS, movingName } from "./bubble";
 import type { AlbumTileData } from "./album";
@@ -70,6 +70,8 @@ import { useDraft } from "./drafts";
 import { useTypistsIn } from "./typing";
 import { SEARCH_CAP } from "@landrop/protocol";
 import { matchLabel, searchLoaded, totalOf, type ChatSearcher, type Found } from "./chat-search";
+import { ReactionBar, ReactionsSheet, myReaction } from "./reactions";
+import { ComposerEmojiButton, EmojiPopover } from "./emoji-picker";
 
 /**
  * Browsers name every pasted screenshot or copied image "image.png"; give each a distinct,
@@ -219,6 +221,7 @@ export function ChatView({
   headerAction,
   menu,
   filesOnSender,
+  reactions,
 }: {
   chat: OpenChat;
   /** Others' live drafts (with Live typing on) and what they've picked to send, as they change. */
@@ -331,6 +334,11 @@ export function ChatView({
   search?: ChatSearcher;
   /** The clips shared on this Wi-Fi and where a shared picture is fetched from, for the + sheet's Clipboard picker. */
   clipboard?: { clips: SharedClip[]; pictureUrl: (id: string) => string };
+  /**
+   * Reacting to messages: `react` sets this device's reaction (null takes it back); `can` says whether a message can be
+   * reacted to here. Without it, no reactions are offered (their chips still show).
+   */
+  reactions?: { react: (message: Message, emoji: string | null) => void; can: (message: Message) => boolean };
   /** Set while messages are picked: which are, and what can be done with them. */
   selection?: SelectionActions & {
     ids: ReadonlySet<string>;
@@ -400,6 +408,29 @@ export function ChatView({
   // Rows ask for their quote while they draw, before the effect below runs, so this one is kept current during render.
   const quoteLook = useRef(quoteOf);
   quoteLook.current = quoteOf;
+  /** An emoji picked in the composer's picker goes in at the caret (over what's selected), the caret after it. */
+  // Each send closes the emoji sheet: what was picked has gone, so the chat comes back into view.
+  const [sends, setSends] = useState(0);
+  const send = () => {
+    composer.send();
+    setSends((n) => n + 1);
+  };
+  function insertEmoji(emoji: string) {
+    const field = fieldRef.current;
+    const start = field?.selectionStart ?? text.length;
+    const end = field?.selectionEnd ?? text.length;
+    const next = text.slice(0, start) + emoji + text.slice(end);
+    if (next.length > MAX_TEXT_LENGTH) return;
+    composer.setText(next);
+    const at = start + emoji.length;
+    setCursor(at);
+    requestAnimationFrame(() => {
+      if (!fieldRef.current) return;
+      // Not on a phone, where focusing would bring the keyboard up over the picker.
+      if (!touch()) fieldRef.current.focus();
+      fieldRef.current.setSelectionRange(at, at);
+    });
+  }
   /** The Clipboard picker from the + sheet is open. */
   const [clipPicking, setClipPicking] = useState(false);
   /**
@@ -613,13 +644,37 @@ export function ChatView({
     };
   }, []);
 
+  /**
+   * The reaction bar open over a bubble, the full picker opened from its ➕, or the Reactions sheet of a message: held
+   * here, outside the list, so none of them redraws a message.
+   */
+  const [reacting, setReacting] = useState<{ message: Message; bubble: HTMLElement; point?: { x: number; y: number } }>();
+  const [reactPicking, setReactPicking] = useState<{ message: Message; at: DOMRect; own: boolean }>();
+  const [reactionsOf, setReactionsOf] = useState<string>();
+  /** Reacts, and ends a pick the press and hold that opened the bar started on that message alone. */
+  const react = (m: Message, emoji: string | null) => {
+    reactions?.react(m, emoji);
+    if (selection?.ids.size === 1 && selection.ids.has(m.id)) selection.onCancel();
+  };
+  const canReact = useRef((m: Message) => !!reactions?.can(m));
+  canReact.current = (m: Message) => !!reactions?.can(m);
+  const onReactAt = (m: Message, bubble: HTMLElement, point?: { x: number; y: number }) => {
+    if (!reactions?.can(m)) return;
+    setReactPicking(undefined);
+    setReacting({ message: m, bubble, point });
+  };
+
   // Rows only redraw when their own message changes, so their handlers are read at call time, never stale.
   const handlers = useRef<RowActions>(undefined!);
   useLayoutEffect(() => {
-    handlers.current = { onOpenMedia, onOpenFolder, onOpenFile, onShareAgain, onWant, onSave: (m) => filesOnSender?.onSave(m), onRetry, onStream, onCopied, onCopyChoice, onReply, onLongPress, onOpenSender, onToggle: (m) => selection?.onToggle(m), onOpenAlbum, onLongPressAlbum, onToggleMany: (ms) => selection?.onToggleMany(ms), showMessage, quoteOf: quoteLook.current };
+    handlers.current = { onReactAt, onOpenReactions: setReactionsOf, canReact: (m) => canReact.current(m), onOpenMedia, onOpenFolder, onOpenFile, onShareAgain, onWant, onSave: (m) => filesOnSender?.onSave(m), onRetry, onStream, onCopied, onCopyChoice, onReply, onLongPress, onOpenSender, onToggle: (m) => selection?.onToggle(m), onOpenAlbum, onLongPressAlbum, onToggleMany: (ms) => selection?.onToggleMany(ms), showMessage, quoteOf: quoteLook.current };
   });
 
   const [rowActions] = useState<RowActions>(() => ({
+    onReactAt: (m, bubble, point) => handlers.current.onReactAt(m, bubble, point),
+    onOpenReactions: (id) => handlers.current.onOpenReactions(id),
+    // Asked while rows draw, before the effect above runs: read from the ref kept current during render.
+    canReact: (m) => canReact.current(m),
     onOpenMedia: (m) => handlers.current.onOpenMedia(m),
     onOpenFolder: (m) => handlers.current.onOpenFolder(m),
     onOpenFile: (m) => handlers.current.onOpenFile(m),
@@ -788,6 +843,7 @@ export function ChatView({
                   // Ticked when any of it is picked, so picking only its photos still shows.
                   selected={all.some((id) => selection?.ids.has(id))}
                   nameOf={nameOf}
+                  selfId={selfId}
                   pinned={!!pinned && all.includes(pinned.id)}
                   previewUrls={ids.map((id) => urls(id).preview)}
                   thumbUrls={ids.map((id) => urls(id).thumb)}
@@ -824,6 +880,7 @@ export function ChatView({
                 selecting={!!selection}
                 selected={all.some((id) => selection?.ids.has(id))}
                 nameOf={nameOf}
+                selfId={selfId}
                 pinned={!!pinned && all.includes(pinned.id)}
                 downloadUrl={download}
                 previewUrl={preview}
@@ -866,7 +923,12 @@ export function ChatView({
     // As on the phones, it glides into place a third of the way down. From off screen it first lands most of a screen
     // short of there, on the side you're coming from, so the glide is always short, eased, and in the right direction.
     const height = scroller.clientHeight;
-    const target = scroller.scrollTop + row.getBoundingClientRect().top - scroller.getBoundingClientRect().top - height / 3;
+    // Worked out afresh each frame: rows drawn and measured on the way move it, and a place worked out once would miss.
+    const aim = () => {
+      const now = (document.getElementById(`message-${id}`)?.closest<HTMLElement>("[data-row]") ?? row).getBoundingClientRect();
+      return scroller.scrollTop + now.top - scroller.getBoundingClientRect().top - height / 3;
+    };
+    const target = aim();
     const box = row.getBoundingClientRect();
     const view = scroller.getBoundingClientRect();
     if (smooth && (box.bottom < view.top || box.top > view.bottom)) scroller.scrollTop = target + (target < scroller.scrollTop ? height * 0.6 : -height * 0.6);
@@ -877,7 +939,8 @@ export function ChatView({
     if (!smooth) {
       scroller.scrollTop = target;
       done();
-    } else glide(scroller, target, done);
+      hold(scroller, aim);
+    } else glide(scroller, aim, () => (done(), hold(scroller, aim)));
     return true;
   }
 
@@ -976,6 +1039,47 @@ export function ChatView({
     {/* Outside the chat's paste catcher: pasting into its search box only searches. */}
     {clipPicking && clipboard && (
       <ClipboardPicker clips={clipboard.clips} selfId={selfId} nameOf={(id) => nameOf(id, "A device")} pictureUrl={clipboard.pictureUrl} onPick={pickClip} onClose={() => setClipPicking(false)} />
+    )}
+    {/* Reacting: the bar over the pressed bubble, the full picker from its ➕, and who reacted with what. */}
+    {reacting && (
+      <ReactionBar
+        key={reacting.message.id}
+        anchor={reacting.bubble}
+        point={reacting.point}
+        own={reacting.message.senderId === selfId}
+        current={myReaction((byId.get(reacting.message.id) ?? reacting.message).reactions, selfId)}
+        onPick={(emoji) => {
+          setReacting(undefined);
+          react(reacting.message, emoji);
+        }}
+        onMore={(at) => {
+          setReacting(undefined);
+          setReactPicking({ message: reacting.message, at, own: reacting.message.senderId === selfId });
+        }}
+        onClose={() => setReacting(undefined)}
+      />
+    )}
+    {reactPicking && (
+      <EmojiPopover
+        anchor={reactPicking.at}
+        align={reactPicking.own ? "end" : "start"}
+        label="Pick a reaction"
+        onPick={(emoji) => {
+          setReactPicking(undefined);
+          const current = myReaction((byId.get(reactPicking.message.id) ?? reactPicking.message).reactions, selfId);
+          react(reactPicking.message, emoji === current ? null : emoji);
+        }}
+        onClose={() => setReactPicking(undefined)}
+      />
+    )}
+    {reactionsOf && !!byId.get(reactionsOf)?.reactions?.length && (
+      <ReactionsSheet
+        reactions={byId.get(reactionsOf)!.reactions!}
+        selfId={selfId}
+        nameOf={(id, fallback) => nameOf(id, fallback)}
+        onRemove={reactions?.can(byId.get(reactionsOf)!) ? () => react(byId.get(reactionsOf)!, null) : undefined}
+        onClose={() => setReactionsOf(undefined)}
+      />
     )}
     <div className="flex min-h-0 flex-1 flex-col" onPaste={attachPasted}>
       {longPaste !== undefined && (
@@ -1325,7 +1429,7 @@ export function ChatView({
                 </Appear>
                 {/* One card holds it all, as on the phones: what you're replying to, what you picked, then +, the words and
                     send. The whole of it grows and shrinks smoothly as they come and go. */}
-                <SmoothHeight className="relative z-[1] bg-panel sq-28 dark:bg-field">
+                <SmoothHeight data-composer className="relative z-[1] bg-panel sq-28 dark:bg-field">
                   {editing && <ReplyCard key={editing.id} reply={editing} title="Editing message" own editing cancelLabel="Cancel edit" thumbnail={quoteThumb(editing)} onTap={() => showMessage(editing.id)} onCancel={composer.cancelEdit} />}
                   {replyTo && !editing && (
                     <ReplyCard
@@ -1343,13 +1447,13 @@ export function ChatView({
                   )}
                   <div className="flex items-end p-1.5">
                     <AttachMenu onFiles={composer.chooseFiles} onClipboard={clipboard && hasClipboard(clipboard.clips, selfId) ? () => setClipPicking(true) : undefined} />
-                    <div className="relative flex min-h-11 min-w-0 flex-1 items-center pl-1 pr-2">
+                    <div className="relative flex min-h-11 min-w-0 flex-1 items-center pl-1">
                       {tinted && (
                         // Same box as the textarea (padding, font, wrapping, scroll), so each letter sits under its own.
                         <div
                           ref={tintRef}
                           aria-hidden
-                          className="pointer-events-none absolute inset-y-0 left-1 right-2 overflow-y-auto whitespace-pre-wrap break-words py-[11px] text-(length:--chat-text) leading-(--chat-leading) tracking-normal [scrollbar-color:transparent_transparent]"
+                          className="pointer-events-none absolute inset-y-0 left-1 right-0 overflow-y-auto whitespace-pre-wrap break-words py-[11px] text-(length:--chat-text) leading-(--chat-leading) tracking-normal [scrollbar-color:transparent_transparent]"
                         >
                           {tinted}
                         </div>
@@ -1376,7 +1480,7 @@ export function ChatView({
                           // On phones Return adds a line, like WhatsApp; on computers Enter sends.
                           if (e.key === "Enter" && !e.shiftKey && !touch()) {
                             e.preventDefault();
-                            composer.send();
+                            send();
                           }
                         }}
                         rows={1}
@@ -1386,9 +1490,10 @@ export function ChatView({
                         className={`relative max-h-[calc(6*var(--chat-leading)+22px)] min-w-0 max-w-full flex-1 resize-none bg-transparent py-[11px] text-(length:--chat-text) leading-(--chat-leading) tracking-normal caret-accent outline-none placeholder:text-muted select-text [-webkit-user-select:text] [field-sizing:content] ${tinted ? "text-transparent" : ""}`}
                       />
                     </div>
+                    <ComposerEmojiButton onPick={insertEmoji} closeOn={sends} />
                     {/* It wakes as you type: brightening and growing a touch, instead of switching on. */}
                     <button
-                      onClick={() => composer.send()}
+                      onClick={send}
                       disabled={!text.trim() && !files.length}
                       aria-label={editing ? "Save edit" : "Send"}
                       className="flex size-11 shrink-0 items-center justify-center rounded-full bg-accent-fill text-white transition-[opacity,scale] duration-180 ease-(--ease-compose) disabled:scale-[0.92] disabled:opacity-40"
@@ -1626,19 +1731,41 @@ function AttachMenu({ onFiles, onClipboard }: { onFiles: (files: File[]) => void
 }
 
 /** Scrolls to `to` over 560ms on Compose's FastOutSlowIn curve, as the phones' animateScrollBy(tween(560)), then `done`. */
-function glide(scroller: HTMLElement, to: number, done: () => void) {
+/** Where `aim` says, kept inside what the scroller can reach. */
+const clampTo = (scroller: HTMLElement, aim: () => number) => Math.max(0, Math.min(aim(), scroller.scrollHeight - scroller.clientHeight));
+
+/** Scrolls to where `aim` says, eased over 560 ms; aimed again each frame, as rows drawn on the way can move it. */
+function glide(scroller: HTMLElement, aim: () => number, done: () => void) {
   const from = scroller.scrollTop;
-  const end = Math.max(0, Math.min(to, scroller.scrollHeight - scroller.clientHeight));
-  if (Math.abs(end - from) < 1 || matchMedia("(prefers-reduced-motion: reduce)").matches) {
-    scroller.scrollTop = end;
+  if (Math.abs(clampTo(scroller, aim) - from) < 1 || matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    scroller.scrollTop = clampTo(scroller, aim);
     return done();
   }
   const start = performance.now();
   const step = (now: number) => {
     const t = Math.min(1, (now - start) / 560);
-    scroller.scrollTop = from + (end - from) * fastOutSlowIn(t);
+    scroller.scrollTop = from + (clampTo(scroller, aim) - from) * fastOutSlowIn(t);
     if (t < 1) requestAnimationFrame(step);
     else done();
+  };
+  requestAnimationFrame(step);
+}
+
+/**
+ * Keeps a message just gone to where `aim` says for a moment after, while the rows around it finish drawing (photos
+ * loading, rows measured), so it doesn't come into view and slip out again. Scrolling, a touch or a key lets go at once.
+ */
+function hold(scroller: HTMLElement, aim: () => number, ms = 700) {
+  const until = performance.now() + ms;
+  let held = true;
+  const letGo = () => (held = false);
+  const events = ["wheel", "touchstart", "pointerdown", "keydown"] as const;
+  events.forEach((e) => scroller.addEventListener(e, letGo, { passive: true, once: true }));
+  const step = (now: number) => {
+    if (!held || now > until) return events.forEach((e) => scroller.removeEventListener(e, letGo));
+    const to = clampTo(scroller, aim);
+    if (Math.abs(to - scroller.scrollTop) > 1) scroller.scrollTop = to;
+    requestAnimationFrame(step);
   };
   requestAnimationFrame(step);
 }
@@ -1733,7 +1860,7 @@ export function Reveal({
 }
 
 /** Grows and shrinks to what's in it over 220ms, as the phones' animateContentSize: the message box's card. */
-function SmoothHeight({ className = "", children }: { className?: string; children: ReactNode }) {
+function SmoothHeight({ className = "", children, ...rest }: { className?: string; children: ReactNode } & HTMLAttributes<HTMLDivElement>) {
   const inner = useRef<HTMLDivElement>(null);
   const [height, setHeight] = useState<number>();
   useLayoutEffect(() => {
@@ -1744,7 +1871,7 @@ function SmoothHeight({ className = "", children }: { className?: string; childr
     return () => observer.disconnect();
   }, []);
   return (
-    <div className={`overflow-hidden transition-[height] duration-220 ease-(--ease-compose) ${className}`} style={{ height }}>
+    <div {...rest} className={`overflow-hidden transition-[height] duration-220 ease-(--ease-compose) ${className}`} style={{ height }}>
       <div ref={inner}>{children}</div>
     </div>
   );
@@ -1911,6 +2038,12 @@ const keepsPlace = typeof CSS !== "undefined" && CSS.supports("overflow-anchor",
 const PAGE_AHEAD_ROWS = 25;
 
 interface RowActions {
+  /** Opens the reaction bar over a message's bubble. */
+  onReactAt: (message: Message, bubble: HTMLElement, point?: { x: number; y: number }) => void;
+  /** Opens the Reactions sheet of a message, by id. */
+  onOpenReactions: (id: string) => void;
+  /** Whether a message can be reacted to here. */
+  canReact: (message: Message) => boolean;
   onOpenMedia: (message: Message) => void;
   onOpenFolder: (message: Message) => void;
   onOpenFile: (message: Message) => void;
@@ -1960,8 +2093,11 @@ const MessageRow = memo(function MessageRow({
   actions,
   deletedCount,
   onSender = false,
+  selfId,
 }: RowLook & {
   message: Message;
+  /** This device's id, for its own reaction's chip. */
+  selfId?: string;
   /** Someone's file read from its sender: View and Save on its card. */
   onSender?: boolean;
   /** Text sent with this photo or video, drawn under it. */
@@ -1992,8 +2128,8 @@ const MessageRow = memo(function MessageRow({
       label={`Select message from ${nameOf(m.senderId, m.senderName)}`}
     >
       <Bubble
-        // With a caption, the bubble ends in its words and time, like WhatsApp.
-        message={caption ? { ...m, text: caption.text, createdAt: caption.createdAt } : m}
+        // With a caption, the bubble ends in its words and time, like WhatsApp, and its reactions are the caption's.
+        message={caption ? { ...m, text: caption.text, createdAt: caption.createdAt, reactions: caption.reactions } : m}
         nameOf={nameOf}
         own={own}
         showSender={groupLike && !own && startsRun}
@@ -2026,6 +2162,10 @@ const MessageRow = memo(function MessageRow({
         receipt={receipt}
         avatar={rowAvatar(m, own, startsRun, groupLike, nameOf, actions)}
         deletedCount={deletedCount}
+        selfId={selfId}
+        // A bubble's reactions are its shown (last) message's, as on the phones: the caption's when it has one.
+        onReact={actions.canReact(caption ?? m) ? (bubble, point) => actions.onReactAt(caption ?? m, bubble, point) : undefined}
+        onOpenReactions={() => actions.onOpenReactions((caption ?? m).id)}
       />
     </RowShell>
   );
@@ -2055,8 +2195,11 @@ const AlbumRow = memo(
     receipt,
     senderAway,
     actions,
+    selfId,
   }: RowLook & {
     messages: Message[];
+    /** This device's id, for its own reaction's chip. */
+    selfId?: string;
     /** Someone else's album whose sender isn't here now. */
     senderAway: boolean;
     /** Text sent with the album, drawn under its tiles. */
@@ -2071,6 +2214,8 @@ const AlbumRow = memo(
     const progress = useProgressOf(messages.map((x) => x.id));
     const senderName = nameOf(m.senderId, m.senderName);
     const picks = caption ? [...messages, caption] : messages;
+    /** The message the album bubble shows last: what its reactions are on. */
+    const shownLast = caption ?? messages[messages.length - 1]!;
     const tiles = messages.map(
       (x, i): AlbumTileData => ({
         message: x,
@@ -2099,8 +2244,9 @@ const AlbumRow = memo(
         label={`Select ${messages.length.toLocaleString()} photos and videos from ${senderName}`}
       >
         <Bubble
-          // With a caption, the bubble ends in its words and time, like WhatsApp.
-          message={caption ? { ...m, text: caption.text, createdAt: caption.createdAt } : m}
+          // With a caption, the bubble ends in its words and time, like WhatsApp. Its reactions are its shown (last)
+          // message's, as on the phones: the caption's, else the album's last.
+          message={caption ? { ...m, text: caption.text, createdAt: caption.createdAt, reactions: caption.reactions } : { ...m, reactions: shownLast.reactions }}
           nameOf={nameOf}
           own={own}
           showSender={groupLike && !own && startsRun}
@@ -2122,6 +2268,9 @@ const AlbumRow = memo(
           quoted={m.replyTo && actions.quoteOf(m.replyTo.id)}
           receipt={receipt}
           avatar={rowAvatar(m, own, startsRun, groupLike, nameOf, actions)}
+          selfId={selfId}
+          onReact={actions.canReact(shownLast) ? (bubble, point) => actions.onReactAt(shownLast, bubble, point) : undefined}
+          onOpenReactions={() => actions.onOpenReactions(shownLast.id)}
         />
       </RowShell>
     );

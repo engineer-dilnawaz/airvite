@@ -36,9 +36,12 @@ const val LOUNGE_ALL_NETWORKS = "all"
 
 /**
  * Which Wi-Fi's messages the Lounge shows: the one picked, else the one this phone is on, else All (null) — also once the
- * picked one has no messages left here.
+ * picked one has no messages left here. A pick lasts while the phone stays on the Wi-Fi it was made on ([pickedOn]):
+ * on another one the Lounge is that Wi-Fi's again, as on a laptop, or what's said would wait for the old Wi-Fi and
+ * what others say here would go unseen. Off Wi-Fi (`here` null) the pick holds.
  */
-fun loungeFilter(saved: String?, networks: Collection<String>, here: String?): String? = when {
+fun loungeFilter(saved: String?, networks: Collection<String>, here: String?, pickedOn: String? = null): String? = when {
+    saved != null && here != null && pickedOn != here -> here.takeIf { it in networks }
     saved == LOUNGE_ALL_NETWORKS -> null
     saved != null && saved in networks -> saved
     else -> here?.takeIf { it in networks }
@@ -171,8 +174,26 @@ fun loungeCardAllowed(m: LoungeMessage, signer: String?, kept: Boolean, keptSign
     return m.deleted != true
 }
 
-/** Lounge messages said on the LANDrop sending them, or kept there (a catch-up answer). */
-@Serializable data class LoungeMessages(val messages: List<LoungeMessage>)
+/**
+ * Lounge messages said on the LANDrop sending them, or kept there (a catch-up answer), and reactions to Lounge messages
+ * ([LoungeReaction]), which go the same way: handed to every LANDrop here, and in a catch-up for the messages it gives.
+ * Older LANDrops ignore `reactions` (unknown keys are dropped), so a body of reactions alone is nothing to them.
+ */
+@Serializable data class LoungeMessages(val messages: List<LoungeMessage>, val reactions: List<LoungeReaction>? = null)
+
+/**
+ * A reaction in the Lounge: `by` is the reacting LANDrop's id (its senderId there), `emoji` one emoji or null when they
+ * took theirs back, `at` their time (the newest wins). Like who saw what, not signed: anyone on the Wi-Fi can read the
+ * Lounge, and a reaction claiming to be this phone is refused.
+ */
+@OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
+@Serializable data class LoungeReaction(
+    val messageId: String,
+    val by: String,
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.ALWAYS)
+    val emoji: kotlinx.serialization.json.JsonElement = kotlinx.serialization.json.JsonNull,
+    val at: Long,
+)
 
 /**
  * Who has seen which Lounge messages, as LANDrops tell one another: the laptops' LoungeSeenSchema. Only ever the Lounge,
@@ -203,6 +224,8 @@ class Lounge(
     private val onRevoked: (String) -> Unit = {},
     /** A file asked for with a tap started coming, under a title for its notification (see Transfers). */
     private val onTransfer: (Collection<String>, String) -> Unit = { _, _ -> },
+    /** Someone reacted (not took it back) to one of this phone's own Lounge messages: who, and with what. */
+    private val onReaction: (Message, String, String) -> Unit = { _, _, _ -> },
 ) {
     /**
      * Says `text` in the Lounge of `network` (the Wi-Fi this phone is on when not given): it's kept here, then handed to
@@ -262,6 +285,40 @@ class Lounge(
         pulls.remove(m.id)?.cancel()
         store.deleteMessage(m.id, at)
         if (m.delivered) card(m.copy(text = null, replyTo = null, attachment = null, deleted = true, editedAt = at))?.let(::hand)
+    }
+
+    /**
+     * This phone's person reacted to a Lounge message (`emoji`), or took theirs back (null): kept here, then handed to
+     * every LANDrop heard on this Wi-Fi, as a message is. Not on one deleted for everyone.
+     */
+    fun react(messageId: String, emoji: String?) = scope.launch {
+        if (emoji != null && !validReactionEmoji(emoji)) return@launch
+        val m = store.message(messageId)?.takeIf { it.chatId == LOUNGE_CHAT_ID && !it.deleted } ?: return@launch
+        val at = System.currentTimeMillis()
+        if (!store.react(m.id, "self", emoji, at)) return@launch
+        // One of this phone's own still waiting for its Wi-Fi: nobody else has it to react to.
+        if (m.senderId == "self" && !m.delivered) return@launch
+        val body = wire.encodeToString(LoungeMessages.serializer(), LoungeMessages(emptyList(), listOf(LoungeReaction(m.id, store.identity.id, reactionJson(emoji), at))))
+        for (peer in peers()) scope.launch { runCatching { Net.post<Unit>(peer.url, Routes.LOUNGE, body, null, 5_000) } }
+    }
+
+    /**
+     * Reactions another LANDrop handed over, or gave with a catch-up: each kept if it's about a Lounge message here
+     * (not deleted) and newer than what's kept for its sender. One claiming to be this phone is refused.
+     */
+    fun heardReactions(reactions: List<LoungeReaction>?) {
+        if (reactions.isNullOrEmpty()) return
+        val now = System.currentTimeMillis()
+        for (r in reactions.take(BATCH)) {
+            if (r.by.isEmpty() || r.by.length > 64 || r.by == store.identity.id || r.by == "self" || r.messageId.length > 64) continue
+            val emoji = reactionOf(r.emoji)
+            if (emoji != null && !validReactionEmoji(emoji)) continue
+            val m = store.message(r.messageId)?.takeIf { it.chatId == LOUNGE_CHAT_ID && !it.deleted } ?: continue
+            // A clock far ahead can't pin a reaction past every later change of mind.
+            if (store.react(m.id, r.by, emoji, minOf(r.at, now + 86_400_000L)) && emoji != null && m.senderId == "self") {
+                onReaction(m, store.loungeName(r.by) ?: "Someone", emoji)
+            }
+        }
     }
 
     /** A reply's quote carries the name others see, never "You". */
@@ -359,7 +416,10 @@ class Lounge(
             .mapNotNull(::card)
             .filter { files || it.file == null }
             .takeLast(BATCH)
-        return LoungeMessages(messages)
+        // The reactions to what's given, as they are here; this phone's own under its id.
+        val reacted = store.withReactions(store.messagesById(messages.map { it.id }))
+        val reactions = reacted.flatMap { m -> m.reactions.map { LoungeReaction(m.id, if (it.by == "self") store.identity.id else it.by, reactionJson(it.emoji), it.at) } }
+        return LoungeMessages(messages, reactions.takeIf { it.isNotEmpty() })
     }
 
     /**
@@ -612,8 +672,8 @@ class Lounge(
     fun catchUp(url: String) = scope.launch {
         val since = System.currentTimeMillis() - CATCH_UP_MS
         // Not there after all, or not a LANDrop that has the Lounge yet: it hands over what's said from now on.
-        runCatching { Net.get(url, "${Routes.LOUNGE}?since=$since&files=1", LoungeMessages.serializer(), 10_000) }
-            .getOrNull()?.let { receive(it.messages) }
+        runCatching { Net.get(url, "${Routes.LOUNGE}?since=$since&files=1&reactions=1", LoungeMessages.serializer(), 10_000) }
+            .getOrNull()?.let { receive(it.messages); heardReactions(it.reactions) }
     }
 
     /**
@@ -666,15 +726,18 @@ class Lounge(
         while (coroutineContext.isActive) {
             val started = System.currentTimeMillis()
             runCatching {
-                // Who saw what comes too, each marked `event: seen`; a laptop from before sends only messages.
+                // Who saw what comes too, each marked `event: seen`, and reactions, marked `event: reactions` (asked
+                // for, so a LANDrop from before that doesn't know them never gets them); a laptop from before sends
+                // only messages.
                 var event = ""
-                Net.follow(url, "${Routes.LOUNGE_LIVE}?files=1&seen=1") { line ->
+                Net.follow(url, "${Routes.LOUNGE_LIVE}?files=1&seen=1&reactions=1") { line ->
                     val data = line.removePrefix("data:").trim()
                     when {
                         line.startsWith("event:") -> event = line.removePrefix("event:").trim()
                         // Anything else is a comment keeping the connection open.
                         line.startsWith("data:") && data.isNotEmpty() -> {
                             if (event == "seen") runCatching { heardSeen(wire.decodeFromString(LoungeSeen.serializer(), data).seen) }
+                            else if (event == "reactions") runCatching { heardReactions(wire.decodeFromString(LoungeMessages.serializer(), data).reactions) }
                             else receive(listOf(wire.decodeFromString(LoungeMessage.serializer(), data)))
                         }
                         line.isEmpty() -> event = ""

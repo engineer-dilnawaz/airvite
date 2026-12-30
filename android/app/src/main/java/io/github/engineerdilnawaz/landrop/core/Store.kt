@@ -55,6 +55,8 @@ data class Message(
     val albumId: String? = null,
     /** How many its album holds, as its sender said with its first: the album shows whole while the rest arrive. */
     val albumCount: Int? = null,
+    /** Who reacted with what, oldest first: read with a chat's page (Store.bubbles), never stored on the row. */
+    val reactions: List<Reaction> = emptyList(),
 )
 
 /**
@@ -177,7 +179,7 @@ private const val KV_SMALL = 1024
  * chats, the outbox of news still to deliver, and what's been read. The phone's own counterpart of a laptop's
  * contacts.db. Every change bumps `changes`, which the screens watch to read again.
  */
-class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 25), PeerStore {
+class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 27), PeerStore {
     /** Where the chats' files are kept, one per message, named by its id: Documents/LANDrop/Files (see [Backup]). */
     val filesDir = Backup.filesDir(context)
     val cacheDir: java.io.File = context.cacheDir
@@ -275,6 +277,8 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 25
         addSearchIndex(db)
         addKeptCounts(db)
         addCleanIndex(db)
+        addShares(db)
+        addReactions(db)
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
@@ -315,6 +319,10 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 25
         // Every chat counted once, its links too, then kept by the database as messages come, change and go.
         if (oldVersion < 24) addKeptCounts(db)
         if (oldVersion < 25) addCleanIndex(db)
+        // Share links (Shares): each link, its files (where they're read from, never copied), who asked and who opened it.
+        if (oldVersion < 26) addShares(db)
+        // A new table only: every message from before has no reactions.
+        if (oldVersion < 27) addReactions(db)
     }
 
     /**
@@ -512,6 +520,39 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 25
         """CREATE TABLE routes (device_id TEXT NOT NULL, url TEXT NOT NULL, network TEXT NOT NULL, source TEXT NOT NULL,
            seen_at INTEGER NOT NULL, worked_at INTEGER, PRIMARY KEY (device_id, url, network))""",
     )
+
+    /**
+     * Share links (see [Shares]): each link with its key (only in the link after `#`, kept here to open its viewers'
+     * hellos), its files in order with the content URI each is read from (a persisted read grant, never a copy), the
+     * private links' requests by who asked (a pass hash or a per-connection id), and who it was shown to (its views).
+     */
+    private fun addShares(db: SQLiteDatabase) {
+        db.execSQL(
+            """CREATE TABLE shares (id TEXT PRIMARY KEY, share_key TEXT NOT NULL, text TEXT NOT NULL, private INTEGER NOT NULL,
+               until INTEGER, created_at INTEGER NOT NULL, stopped_at INTEGER)""",
+        )
+        db.execSQL(
+            """CREATE TABLE share_files (share_id TEXT NOT NULL, id TEXT NOT NULL, idx INTEGER NOT NULL, name TEXT NOT NULL,
+               size INTEGER NOT NULL, mime TEXT NOT NULL, ratio REAL, seconds INTEGER, uri TEXT NOT NULL, PRIMARY KEY (share_id, id))""",
+        )
+        db.execSQL("CREATE INDEX share_files_order ON share_files (share_id, idx)")
+        db.execSQL(
+            """CREATE TABLE share_requests (share_id TEXT NOT NULL, who TEXT NOT NULL, name TEXT NOT NULL, ua TEXT NOT NULL,
+               state TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (share_id, who))""",
+        )
+        db.execSQL("CREATE TABLE share_views (share_id TEXT NOT NULL, who TEXT NOT NULL, PRIMARY KEY (share_id, who))")
+    }
+
+    /**
+     * Reactions (see [Reaction]): one row per person per message, newest `at` kept; a removal stays as a null emoji so
+     * an older one arriving late can't bring it back. Read by message id with a page (the key's index), never by
+     * scanning. A message's go with it, by the database itself: deleted from here, or deleted for everyone.
+     */
+    private fun addReactions(db: SQLiteDatabase) {
+        db.execSQL("CREATE TABLE reactions (message_id TEXT NOT NULL, \"by\" TEXT NOT NULL, emoji TEXT, at INTEGER NOT NULL, PRIMARY KEY (message_id, \"by\"))")
+        db.execSQL("CREATE TRIGGER reactions_gone AFTER DELETE ON messages BEGIN DELETE FROM reactions WHERE message_id = old.id; END")
+        db.execSQL("CREATE TRIGGER reactions_deleted AFTER UPDATE OF deleted ON messages WHEN new.deleted != 0 BEGIN DELETE FROM reactions WHERE message_id = new.id; END")
+    }
 
     private fun addChatEvents(db: SQLiteDatabase) {
         db.execSQL("CREATE TABLE chat_events (id TEXT PRIMARY KEY, device_id TEXT NOT NULL, kind TEXT NOT NULL, at INTEGER NOT NULL, count INTEGER)")
@@ -871,9 +912,9 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 25
     fun messages(chatId: String): List<Message> =
         rows("SELECT $messageColumns FROM messages WHERE chat_id = ? ORDER BY created_at, rowid", arrayOf(chatId)) { message() }
 
-    /** A chat's newest `limit` messages, oldest first: a guest's history as they join. */
+    /** A chat's newest `limit` messages, oldest first, with their reactions: a guest's history as they join. */
     fun recent(chatId: String, limit: Int): List<Message> =
-        rows("SELECT $messageColumns FROM messages WHERE chat_id = ? ORDER BY created_at DESC, rowid DESC LIMIT $limit", arrayOf(chatId)) { message() }.asReversed()
+        withReactions(rows("SELECT $messageColumns FROM messages WHERE chat_id = ? ORDER BY created_at DESC, rowid DESC LIMIT $limit", arrayOf(chatId)) { message() }.asReversed())
 
     /** Only a chat's messages that match `where` (SQL on the messages table, with `args`), oldest first: never the whole chat to sift. */
     fun messagesWhere(chatId: String, where: String, vararg args: String): List<Message> =
@@ -932,7 +973,13 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 25
                     rests[album] = AlbumRest(ids, c.getInt(0), c.getInt(1), c.getInt(2) == c.getInt(0), c.getInt(3), c.getInt(4))
                 }
             }
-            return keys.mapNotNull { k -> byKey[k.key]?.takeIf { it.isNotEmpty() }?.let { Bubble(k.key, k.at, it, rests[k.key]) } }
+            // Their reactions, in one look by the page's message ids: a page costs the same however many there are elsewhere.
+            val reacted = reactionsOf(db, byKey.values.flatMap { ms -> ms.map { it.id } })
+            return keys.mapNotNull { k ->
+                byKey[k.key]?.takeIf { it.isNotEmpty() }
+                    ?.let { ms -> if (reacted.isEmpty()) ms else ms.map { m -> reacted[m.id]?.let { m.copy(reactions = it) } ?: m } }
+                    ?.let { Bubble(k.key, k.at, it, rests[k.key]) }
+            }
         } finally {
             db.endTransaction()
         }
@@ -1662,6 +1709,49 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 25
         }
     }
 
+    // ---------- Reactions ----------
+
+    /**
+     * Keeps `by`'s reaction to message `messageId` (null: they took it back) if it's newer than the one here; true when
+     * it was kept. Only on a message still here and not deleted for everyone. No transaction of its own: it's heard
+     * inside a batch's, and an inner one ending early would undo the whole batch.
+     */
+    fun react(messageId: String, by: String, emoji: String?, at: Long): Boolean {
+        val db = writableDatabase
+        val chat = db.rawQuery("SELECT chat_id FROM messages WHERE id = ? AND deleted = 0", arrayOf(messageId))
+            .use { if (it.moveToFirst()) it.getString(0) else null } ?: return false
+        val kept = db.rawQuery("SELECT at FROM reactions WHERE message_id = ? AND \"by\" = ?", arrayOf(messageId, by))
+            .use { if (it.moveToFirst()) it.getLong(0) else null }
+        if (!reactionIsNewer(kept, at)) return false
+        db.execSQL("INSERT OR REPLACE INTO reactions (message_id, \"by\", emoji, at) VALUES (?, ?, ?, ?)", arrayOf<Any?>(messageId, by, emoji, at))
+        changed(chat)
+        return true
+    }
+
+    /** These messages' reactions (removals left out), oldest first, by message id: one look by the key's index. */
+    private fun reactionsOf(db: SQLiteDatabase, ids: Collection<String>): Map<String, List<Reaction>> {
+        if (ids.isEmpty()) return emptyMap()
+        val out = HashMap<String, MutableList<Reaction>>()
+        for (part in ids.distinct().chunked(900)) db.rawQuery(
+            "SELECT message_id, \"by\", emoji, at FROM reactions WHERE message_id IN (${part.joinToString(",") { "?" }}) AND emoji IS NOT NULL ORDER BY at",
+            part.toTypedArray(),
+        ).use { c -> while (c.moveToNext()) out.getOrPut(c.getString(0)) { mutableListOf() } += Reaction(c.getString(1), c.getString(2), c.getLong(3)) }
+        return out
+    }
+
+    /** These messages with their reactions, read in one look. */
+    fun withReactions(ms: List<Message>): List<Message> {
+        val reacted = reactionsOf(readableDatabase, ms.map { it.id })
+        return if (reacted.isEmpty()) ms else ms.map { m -> reacted[m.id]?.let { m.copy(reactions = it) } ?: m }
+    }
+
+    fun withReactions(m: Message): Message = withReactions(listOf(m)).first()
+
+    /** A Lounge sender's name, from one of their signed messages here (by its index): who a reaction there is from. */
+    fun loungeName(senderId: String): String? =
+        readableDatabase.rawQuery("SELECT sender_name FROM messages WHERE lounge_signer = ? AND sender_id = ? LIMIT 1", arrayOf(senderId, senderId))
+            .use { if (it.moveToFirst()) it.getString(0) else null }
+
     /** Removes this chat's messages, and their files, from this phone only; the other side keeps its copy. */
     fun clearChat(chatId: String) {
         val ids = readableDatabase.rawQuery("SELECT id FROM messages WHERE chat_id = ? AND att_name IS NOT NULL", arrayOf(chatId))
@@ -1862,6 +1952,126 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 25
     /** True when it was here (and its picture, if any, should go too). */
     fun removeClip(id: String, deviceId: String): Boolean =
         (writableDatabase.delete("clips", "id = ? AND device_id = ?", arrayOf(id, deviceId)) > 0).also { if (it) changed() }
+
+    // ---------- Share links ----------
+
+    /** A new share link and its files, in one write. */
+    fun addShare(share: Share) {
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            db.insertOrThrow("shares", null, ContentValues().apply {
+                put("id", share.id); put("share_key", share.key); put("text", share.text); put("private", if (share.isPrivate) 1 else 0)
+                put("until", share.until); put("created_at", share.createdAt); put("stopped_at", share.stoppedAt)
+            })
+            share.files.forEachIndexed { i, f ->
+                db.insertOrThrow("share_files", null, ContentValues().apply {
+                    put("share_id", share.id); put("id", f.id); put("idx", i); put("name", f.name); put("size", f.size); put("mime", f.mime)
+                    put("ratio", f.ratio); put("seconds", f.seconds); put("uri", f.uri)
+                })
+            }
+            db.setTransactionSuccessful()
+        } finally { db.endTransaction() }
+        changed()
+    }
+
+    private fun Cursor.shareRow(files: List<ShareFile>, count: Int) = Share(
+        id = getString(0), key = getString(1), text = getString(2), isPrivate = getInt(3) != 0,
+        until = if (isNull(4)) null else getLong(4), createdAt = getLong(5), stoppedAt = if (isNull(6)) null else getLong(6),
+        files = files, fileCount = count,
+    )
+
+    private fun shareFiles(shareId: String, limit: Int = -1): List<ShareFile> =
+        readableDatabase.rawQuery(
+            "SELECT id, name, size, mime, ratio, seconds, uri FROM share_files WHERE share_id = ? ORDER BY idx" + (if (limit > 0) " LIMIT $limit" else ""),
+            arrayOf(shareId),
+        ).use { c ->
+            buildList {
+                while (c.moveToNext()) add(ShareFile(c.getString(0), c.getString(1), c.getLong(2), c.getString(3), if (c.isNull(4)) null else c.getFloat(4), if (c.isNull(5)) null else c.getInt(5), c.getString(6)))
+            }
+        }
+
+    private val shareColumns = "id, share_key, text, private, until, created_at, stopped_at"
+
+    /** A share link with all its files (`files`), or with none read (a file read only needs whether it's live). */
+    fun share(id: String, files: Boolean = true): Share? =
+        readableDatabase.rawQuery("SELECT $shareColumns, (SELECT COUNT(*) FROM share_files WHERE share_id = shares.id) FROM shares WHERE id = ?", arrayOf(id)).use { c ->
+            if (!c.moveToFirst()) null else c.shareRow(if (files) shareFiles(id) else emptyList(), c.getInt(7))
+        }
+
+    /** One file of one share link: a file of another link is never found through this one. */
+    fun shareFile(shareId: String, fileId: String): ShareFile? =
+        readableDatabase.rawQuery("SELECT id, name, size, mime, ratio, seconds, uri FROM share_files WHERE share_id = ? AND id = ?", arrayOf(shareId, fileId)).use { c ->
+            if (!c.moveToFirst()) null else ShareFile(c.getString(0), c.getString(1), c.getLong(2), c.getString(3), if (c.isNull(4)) null else c.getFloat(4), if (c.isNull(5)) null else c.getInt(5), c.getString(6))
+        }
+
+    /** Every share link, newest first, each with its first file only, how many it has, its views and its waiting requests. */
+    fun shareSummaries(): List<ShareSummary> =
+        readableDatabase.rawQuery(
+            """SELECT $shareColumns, (SELECT COUNT(*) FROM share_files WHERE share_id = shares.id),
+               (SELECT COUNT(*) FROM share_views WHERE share_id = shares.id),
+               (SELECT COUNT(*) FROM share_requests WHERE share_id = shares.id AND state = 'pending')
+               FROM shares ORDER BY created_at DESC""",
+            null,
+        ).use { c ->
+            buildList { while (c.moveToNext()) add(ShareSummary(c.shareRow(shareFiles(c.getString(0), 4), c.getInt(7)), c.getInt(8), c.getInt(9))) }
+        }
+
+    fun stopShare(id: String, at: Long): Boolean =
+        (writableDatabase.update("shares", ContentValues().apply { put("stopped_at", at) }, "id = ? AND stopped_at IS NULL", arrayOf(id)) > 0).also { if (it) changed() }
+
+    /** A share link gone for good, with its files, requests and views: the URIs it read from, to give their grants back. */
+    fun deleteShare(id: String): List<String> {
+        val uris = shareFiles(id).map { it.uri }
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            for (table in listOf("share_files", "share_requests", "share_views")) db.delete(table, "share_id = ?", arrayOf(id))
+            db.delete("shares", "id = ?", arrayOf(id))
+            db.setTransactionSuccessful()
+        } finally { db.endTransaction() }
+        changed()
+        return uris
+    }
+
+    /** Every file a share link still reads, so its read grant is kept (Paired.letGo gives back the rest). */
+    fun shareSources(): Set<String> =
+        readableDatabase.rawQuery("SELECT DISTINCT uri FROM share_files", null).use { c -> buildSet { while (c.moveToNext()) add(c.getString(0)) } }
+
+    private fun Cursor.request() = ShareRequest(getString(0), getString(1), getString(2), getString(3), getString(4), getLong(5))
+
+    /** A private link's requests, newest first. */
+    fun shareRequests(shareId: String): List<ShareRequest> =
+        readableDatabase.rawQuery("SELECT share_id, who, name, ua, state, at FROM share_requests WHERE share_id = ? ORDER BY at DESC", arrayOf(shareId))
+            .use { c -> buildList { while (c.moveToNext()) add(c.request()) } }
+
+    fun shareRequest(shareId: String, who: String): ShareRequest? =
+        readableDatabase.rawQuery("SELECT share_id, who, name, ua, state, at FROM share_requests WHERE share_id = ? AND who = ?", arrayOf(shareId, who))
+            .use { c -> if (c.moveToFirst()) c.request() else null }
+
+    fun pendingShareRequests(shareId: String): Int =
+        readableDatabase.rawQuery("SELECT COUNT(*) FROM share_requests WHERE share_id = ? AND state = 'pending'", arrayOf(shareId)).use { c -> if (c.moveToFirst()) c.getInt(0) else 0 }
+
+    fun putShareRequest(r: ShareRequest) {
+        writableDatabase.insertWithOnConflict("share_requests", null, ContentValues().apply {
+            put("share_id", r.shareId); put("who", r.who); put("name", r.name); put("ua", r.ua); put("state", r.state); put("at", r.at)
+        }, SQLiteDatabase.CONFLICT_REPLACE)
+        changed()
+    }
+
+    /** The owner's answer to a request: false when there's no such request. */
+    fun setShareRequestState(shareId: String, who: String, state: String): Boolean =
+        (writableDatabase.update("share_requests", ContentValues().apply { put("state", state) }, "share_id = ? AND who = ?", arrayOf(shareId, who)) > 0).also { if (it) changed() }
+
+    /** How many were shown a link (distinct whos). */
+    fun shareViews(shareId: String): Int =
+        readableDatabase.rawQuery("SELECT COUNT(*) FROM share_views WHERE share_id = ?", arrayOf(shareId)).use { c -> if (c.moveToFirst()) c.getInt(0) else 0 }
+
+    /** Someone was shown a link: counted once per who. */
+    fun addShareView(shareId: String, who: String) {
+        val added = writableDatabase.insertWithOnConflict("share_views", null, ContentValues().apply { put("share_id", shareId); put("who", who) }, SQLiteDatabase.CONFLICT_IGNORE)
+        if (added != -1L) changed()
+    }
 }
 
 /** How long a message deleted for me stays in its chat's bin, to be put back. */

@@ -75,6 +75,8 @@ class Paired(
     private val onGroupAdded: (Group, PairedDevice) -> Unit = { _, _ -> },
     /** Streams stopped or shared again in a chat, by `from`: one notice for a batch (an album stopped is one). */
     private val onStreamNews: (chatId: String, from: PairedDevice) -> Unit = { _, _ -> },
+    /** Someone reacted (not took it back) to one of this phone's own messages: who, and with what. */
+    private val onReaction: (Message, String, String) -> Unit = { _, _, _ -> },
 ) {
     private val self get() = store.identity
     /** The one thread the store's news is handled on, as the laptops' server handles it. */
@@ -121,7 +123,7 @@ class Paired(
                 // A chat's news goes together, as much of what's waiting in a row as fits a batch: an album of hundreds,
                 // or a stop for all of it, is a few requests, not one each.
                 val going = batchOf(waiting)
-                val body = sealedBody(device, if (going.size > 1) PeerEvent.Batch(going.map { wire.encodeToJsonElement(PeerEvent.serializer(), it.event) }) else next.event)
+                val body = sealedBody(device, if (going.size > 1 || next.event.alwaysBatched) PeerEvent.Batch(going.map { wire.encodeToJsonElement(PeerEvent.serializer(), it.event) }) else next.event)
                 val sentAt = System.currentTimeMillis()
                 var headers = signed(device, "POST", Routes.PEER_EVENTS, body)
                 var answer = Net.postSignedReceipt(url, Routes.PEER_EVENTS, body, headers + (TO_HEADER to device.id), SEND_TIMEOUT_MS)
@@ -742,7 +744,8 @@ class Paired(
      * from (Android keeps only 512). A folder kept to write in (the backup's) isn't a pick, and stays.
      */
     private fun letGo() {
-        val needed = store.unsentSources().flatMap { source ->
+        // Share links' files too: they're read where they were picked for as long as the link is kept.
+        val needed = (store.unsentSources() + store.shareSources()).flatMap { source ->
             val uri = android.net.Uri.parse(source)
             // A file in a picked folder needs the folder's permission.
             listOfNotNull(source, if (android.provider.DocumentsContract.isTreeUri(uri)) android.provider.DocumentsContract.buildTreeDocumentUri(uri.authority, android.provider.DocumentsContract.getTreeDocumentId(uri)).toString() else null)
@@ -1068,6 +1071,22 @@ class Paired(
         for (device in audience(message.chatId)) tell(device.id, PeerEvent.Edit(messageId, words, vouch))
         // A guest this phone hosts: their page shows it edited too.
         if (isGuestChat(message.chatId)) store.message(messageId)?.let { toGuest(it, null) }
+    }
+
+    /**
+     * This phone's person reacted to a message (`emoji`), or took theirs back (null): kept here, then told to the other
+     * device, or every member of a group this phone reaches, as a delete is; a guest's page is shown it. Not on a
+     * message deleted for everyone, nor in an old read-only `dm:` chat or a group this phone has left.
+     */
+    fun react(messageId: String, emoji: String?) = scope.launch {
+        if (emoji != null && !validReactionEmoji(emoji)) return@launch
+        val m = store.message(messageId)?.takeIf { !it.deleted } ?: return@launch
+        if (m.chatId == LOUNGE_CHAT_ID || chatMembers(m.chatId) != null) return@launch
+        if (isGroupId(m.chatId) && store.group(m.chatId)?.has(self.id) != true) return@launch
+        val at = System.currentTimeMillis()
+        if (!store.react(m.id, "self", emoji, at)) return@launch
+        for (device in audience(m.chatId)) tell(device.id, PeerEvent.React(m.id, reactionJson(emoji), at))
+        if (isGuestChat(m.chatId)) store.message(m.id)?.let { toGuest(store.withReactions(it), null) }
     }
 
     fun deleteForBoth(messageId: String) = scope.launch {
@@ -1569,8 +1588,7 @@ class Paired(
         // A batch is heard piece by piece, in order, saved as one: a piece that can't be read, or is refused, is
         // skipped, not the rest.
         if (event is PeerEvent.Batch) store.batch {
-            for (piece in event.events) {
-                val one = runCatching { wire.decodeFromJsonElement(PeerEvent.serializer(), piece) }.getOrNull()?.takeIf { it !is PeerEvent.Batch } ?: continue
+            for (one in batchItems(event)) {
                 try { hear(device, one, chatId) } catch (e: Exception) { if (e is kotlinx.coroutines.CancellationException) throw e }
             }
         } else hear(device, event, chatId)
@@ -1602,6 +1620,15 @@ class Paired(
                 ?.takeIf { (it.chatId == chatId || isGroupId(it.chatId)) && it.senderId == device.id && it.text != null && it.attachment == null && event.text.isNotBlank() && event.text.length <= MAX_TEXT_LENGTH }
                 ?.let { store.editMessage(it.id, event.text, System.currentTimeMillis(), event.vouch) }
             is PeerEvent.Read -> store.markRead(chatId, device.id, event.upTo)
+            // A reaction to a message in your chat, or in a group you're both in; one emoji, or null to take theirs back.
+            is PeerEvent.React -> {
+                val emoji = reactionOf(event.emoji)
+                if (emoji != null && !validReactionEmoji(emoji)) return
+                val m = store.message(event.messageId)
+                    ?.takeIf { !it.deleted && (it.chatId == chatId || (isGroupId(it.chatId) && store.group(it.chatId)?.let { g -> g.has(self.id) && g.has(device.id) } == true)) }
+                    ?: return
+                if (store.react(m.id, device.id, emoji, event.at) && emoji != null && m.senderId == "self") onReaction(m, device.name, emoji)
+            }
             // Only one of this phone's own messages in the chat with them counts.
             is PeerEvent.Copied -> store.message(event.messageId)
                 ?.takeIf { it.chatId == chatId && it.senderId == "self" }

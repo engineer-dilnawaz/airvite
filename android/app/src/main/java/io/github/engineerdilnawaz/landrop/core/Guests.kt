@@ -91,6 +91,8 @@ class Guests(
     private val onMessage: (Message) -> Unit,
     /** Someone is waiting to be let in ([asks] not empty) or no one is any more: a notification while the app isn't on screen. */
     private val onAsking: (Boolean) -> Unit = {},
+    /** The guest reacted (not took it back) to one of this phone's own messages in their chat: who, and with what. */
+    private val onReaction: (Message, String, String) -> Unit = { _, _, _ -> },
 ) {
     /** An invite: its key (in the QR after `#`, never sent here) and until when it can be joined with. */
     private class Invite(val key: ByteArray, val until: Long)
@@ -103,7 +105,7 @@ class Guests(
      * what the page shows for its /g/file and /g/shot reads while this connection lasts; `fileKey`: what every file
      * body for this connection is sealed with, sent only in the sealed welcome and forgotten with the connection.
      */
-    private class Session(val s: DefaultWebSocketServerSession, val inbound: GuestCrypto.Frames, h2g: ByteArray, val ticket: String, val fileKey: ByteArray) {
+    internal class Session(val s: DefaultWebSocketServerSession, val inbound: GuestCrypto.Frames, h2g: ByteArray, val ticket: String, val fileKey: ByteArray) {
         private val outbound = GuestCrypto.Frames(h2g)
         private val lock = Mutex()
         suspend fun send(json: String) = lock.withLock { s.send(Frame.Binary(true, outbound.sealJson(json))) }
@@ -117,6 +119,8 @@ class Guests(
      */
     private data class Plain(val ticket: String, val guestId: String, val id: String, val until: Long)
     private val plains = ConcurrentHashMap<String, Plain>()
+    /** Share links (see [Shares]), which ride this channel: their hellos, file reads and plain links are handed there. Set by Node. */
+    @Volatile var shares: Shares? = null
     private val _live = MutableStateFlow<Set<String>>(emptySet())
     /** The guests whose browser is connected now. */
     val live: StateFlow<Set<String>> = _live
@@ -253,17 +257,7 @@ class Guests(
     private fun admit(hello: JsonObject, serverRandom: ByteArray, eph: GuestCrypto.Ephemeral): Admitted {
         val now = System.currentTimeMillis()
         if (hello["v"]?.jsonPrimitive?.longOrNull != GuestCrypto.VERSION.toLong()) throw Denied(OUT_OF_DATE)
-        val clientRandom = runCatching { PairCrypto.unb64(hello.str("r")!!) }.getOrNull()?.takeIf { it.size == 32 } ?: throw Denied(UNKNOWN)
-        val box = runCatching { PairCrypto.unb64(hello.str("box")!!) }.getOrNull() ?: throw Denied(UNKNOWN)
-        val guestPub = runCatching { PairCrypto.unb64(hello.str("e")!!) }.getOrNull() ?: throw Denied(UNKNOWN)
-        // Throws on anything but a point on the curve.
-        val shared = runCatching { GuestCrypto.agree(eph.secret, guestPub) }.getOrNull() ?: throw Denied(UNKNOWN)
-        /** The box opened with keys from `base`, as the connection's first guest-to-host frame; null when it doesn't. */
-        fun opened(base: ByteArray): Triple<JsonObject, GuestCrypto.Frames, ByteArray>? = runCatching {
-            val (g2h, h2g) = GuestCrypto.sessionKeys(base, serverRandom, clientRandom, eph.pub, guestPub, shared)
-            val inbound = GuestCrypto.Frames(g2h)
-            Triple(obj((inbound.open(box) as GuestCrypto.Json).text), inbound, h2g)
-        }.getOrNull()
+        val opened = opener(hello, serverRandom, eph) ?: throw Denied(UNKNOWN)
         // An unreadable guest list: nobody joins (fail closed), rather than a write that forgets every guest.
         val all = read() ?: throw Denied(LIST_BROKEN)
         val id = hello.str("g")
@@ -299,6 +293,26 @@ class Guests(
         val (kept, guest) = settled(all, who.known, ua, name, now, hex(random(16)), PairCrypto.b64(random(32)), PairCrypto.b64(random(32)), pass)
         keep(kept)
         return Admitted(guest, true, inbound, h2g)
+    }
+
+    /**
+     * What opens a hello's box: given `base` (an invite's, a guest's or a share's key), the box opened with that
+     * connection's keys as its first guest-to-host frame, its frames and its host-to-guest key; null when it doesn't
+     * open. Null itself when the hello's random value, box or ephemeral key is missing or off the curve.
+     */
+    internal fun opener(hello: JsonObject, serverRandom: ByteArray, eph: GuestCrypto.Ephemeral): ((ByteArray) -> Triple<JsonObject, GuestCrypto.Frames, ByteArray>?)? {
+        val clientRandom = runCatching { PairCrypto.unb64(hello.str("r")!!) }.getOrNull()?.takeIf { it.size == 32 } ?: return null
+        val box = runCatching { PairCrypto.unb64(hello.str("box")!!) }.getOrNull() ?: return null
+        val guestPub = runCatching { PairCrypto.unb64(hello.str("e")!!) }.getOrNull() ?: return null
+        // Throws on anything but a point on the curve.
+        val shared = runCatching { GuestCrypto.agree(eph.secret, guestPub) }.getOrNull() ?: return null
+        return { base ->
+            runCatching {
+                val (g2h, h2g) = GuestCrypto.sessionKeys(base, serverRandom, clientRandom, eph.pub, guestPub, shared)
+                val inbound = GuestCrypto.Frames(g2h)
+                Triple(obj((inbound.open(box) as GuestCrypto.Json).text), inbound, h2g)
+            }.getOrNull()
+        }
     }
 
     /**
@@ -365,6 +379,11 @@ class Guests(
             val first = withTimeoutOrNull(HELLO_MS) { s.incoming.receive() } as? Frame.Text ?: return
             val hello = obj(first.readText())
             if (hello.str("t") != "hello") return
+            // A share link's viewer (`s`, not `i` or `g`): the same handshake, answered by Shares.
+            if (hello.str("s") != null) {
+                shares?.serve(s, hello, serverRandom, eph) ?: s.send(Frame.Text(buildJsonObject { put("t", "denied"); put("why", Shares.INVALID) }.toString()))
+                return
+            }
             val admitted = try {
                 withContext(loop) { admit(hello, serverRandom, eph) }
             } catch (e: Denied) {
@@ -557,7 +576,7 @@ class Guests(
                 val old = withContext(loop) { store.message(id) }
                 // Refused (not theirs, too old, nothing left to say): their page is shown it as it is here, undoing its change.
                 if (!mayChange(old, chatId, guest.id, now, edit) || (edit && words.isNullOrBlank())) {
-                    old?.takeIf { it.chatId == chatId }?.let { s.send(buildJsonObject { put("t", "msg"); put("msg", msg(it)) }.toString()) }
+                    old?.takeIf { it.chatId == chatId }?.let { s.send(buildJsonObject { put("t", "msg"); put("msg", msg(store.withReactions(it))) }.toString()) }
                     return
                 }
                 val changed = withContext(loop) {
@@ -568,9 +587,22 @@ class Guests(
                         for (p in pulls.values) if (p.guestId == guest.id && p.id == id) p.answers.close(PeerError(410, "No longer shared"))
                         store.deleteMessage(id)
                     }
-                    store.message(id)
+                    store.message(id)?.let(store::withReactions)
                 } ?: return
                 s.send(buildJsonObject { put("t", "msg"); put("msg", msg(changed)) }.toString())
+            }
+            // A reaction from the guest (`emoji`: one emoji, or null / left out to take theirs back) to a message in their
+            // chat, not deleted: kept as by "guest", and the message goes back with its reactions as they are now, which
+            // also undoes a refused one on their page.
+            "react" -> {
+                val id = idOf(o)
+                val emoji = reactionOf(o["emoji"])
+                val shown = withContext(loop) {
+                    val m = store.message(id)
+                    if (mayReact(m, chatId, emoji) && store.react(id, "guest", emoji, now) && emoji != null && m!!.senderId == "self") onReaction(m, guest.name, emoji)
+                    store.message(id)?.takeIf { it.chatId == chatId }?.let(store::withReactions)
+                } ?: return
+                s.send(buildJsonObject { put("t", "msg"); put("msg", msg(shown)) }.toString())
             }
             "seen" -> withContext(loop) { store.markRead(chatId, guest.id, now) }
             "report" -> report(s, guest, o.str("text").orEmpty(), o["shots"])
@@ -823,6 +855,8 @@ class Guests(
      * 64 KB chunks), by range of whole chunks. Sent as plain octets, no name: its type and name are in the sealed chat.
      */
     suspend fun file(call: ApplicationCall) {
+        // A share link viewer's ticket: one of that share's files.
+        shares?.let { if (it.owns(call)) return it.file(call) }
         val id = call.parameters["id"].orEmpty()
         val found = withContext(loop) {
             val (guest, key) = ticketed(call) ?: return@withContext HttpStatusCode.Unauthorized
@@ -831,13 +865,22 @@ class Guests(
         if (found is HttpStatusCode) return call.respond(found)
         @Suppress("UNCHECKED_CAST") val (m, a, key) = found as Triple<Message, Attachment, ByteArray>
         val file = if (a.ready) store.file(m.id) else null
+        sealedFile(call, key, m.id, a.mimeType, if (file != null) file.length() else a.size, file, a.source)
+    }
+
+    /**
+     * A file body sealed with a connection's file key: `?size=` a photo's or video's picture (`thumb:<id>:<px>`), else
+     * the file by range of whole chunks (`file:<id>`), read from `file` here or else from `source` (a content URI).
+     * Shared by guests' host files and share links' files.
+     */
+    internal suspend fun sealedFile(call: ApplicationCall, key: ByteArray, id: String, mime: String, size: Long, file: java.io.File?, source: String?) {
         // `?size=`: a photo's or video's picture at a bubble's or grid tile's size, a few KB instead of the whole file.
-        call.request.queryParameters["size"]?.let { size ->
-            val px = size.toIntOrNull()?.takeIf { it in THUMB_SIZES && isMedia(a.mimeType) } ?: return call.respond(HttpStatusCode.NotFound)
-            val source = file?.let { android.net.Uri.fromFile(it) } ?: android.net.Uri.parse(a.source)
+        call.request.queryParameters["size"]?.let { asked ->
+            val px = asked.toIntOrNull()?.takeIf { it in THUMB_SIZES && isMedia(mime) } ?: return call.respond(HttpStatusCode.NotFound)
+            val uri = file?.let { android.net.Uri.fromFile(it) } ?: android.net.Uri.parse(source)
             val jpeg = thumbTurns.withPermit {
                 withContext(Dispatchers.IO) {
-                    pickedPicture(context, source, a.mimeType, px)?.let { bitmap ->
+                    pickedPicture(context, uri, mime, px)?.let { bitmap ->
                         try {
                             java.io.ByteArrayOutputStream().also { bitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG, 80, it) }.toByteArray()
                         } finally { bitmap.recycle() }
@@ -845,11 +888,11 @@ class Guests(
                 }
             } ?: return call.respond(HttpStatusCode.NotFound)
             call.response.header(HttpHeaders.CacheControl, "no-store")
-            return call.respondBytes(GuestCrypto.sealBody(key, "thumb:${m.id}:$px", jpeg), ContentType.Application.OctetStream)
+            return call.respondBytes(GuestCrypto.sealBody(key, "thumb:$id:$px", jpeg), ContentType.Application.OctetStream)
         }
-        sealedRanged(call, if (file != null) file.length() else a.size, key, "file:${m.id}") {
-            file?.inputStream() ?: context.contentResolver.openInputStream(android.net.Uri.parse(a.source))
-                ?: throw java.io.FileNotFoundException(a.source)
+        sealedRanged(call, size, key, "file:$id") {
+            file?.inputStream() ?: context.contentResolver.openInputStream(android.net.Uri.parse(source))
+                ?: throw java.io.FileNotFoundException(source)
         }
     }
 
@@ -866,18 +909,25 @@ class Guests(
     suspend fun plain(call: ApplicationCall) {
         val token = call.parameters["token"].orEmpty()
         val p = plains.remove(token)
+        // Not a guest's: maybe a share link viewer's.
+        if (p == null) shares?.let { if (it.plain(call, token)) return }
         val found = withContext(loop) {
             if (p == null || p.until < System.currentTimeMillis() || tickets[p.ticket]?.first != p.guestId) return@withContext null
             if (list().none { it.id == p.guestId && it.key.isNotEmpty() }) return@withContext null
             hostFile(p.guestId, p.id)?.takeIf { it.size >= PLAIN_MIN_BYTES }
         } ?: return call.respond(HttpStatusCode.NotFound)
         val file = if (found.ready) store.file(p!!.id) else null
-        val ascii = found.name.map { if (it.code in 0x20..0x7e && it != '"' && it != '\\') it else '_' }.joinToString("")
-        val encoded = java.net.URLEncoder.encode(found.name, "UTF-8").replace("+", "%20")
-        val type = runCatching { ContentType.parse(found.mimeType) }.getOrDefault(ContentType.Application.OctetStream)
-        ranged(call, file?.length() ?: found.size, type, "attachment; filename=\"$ascii\"; filename*=UTF-8''$encoded") {
-            file?.inputStream() ?: context.contentResolver.openInputStream(android.net.Uri.parse(found.source))
-                ?: throw java.io.FileNotFoundException(found.source)
+        plainFile(call, found.name, found.mimeType, found.size, file, found.source)
+    }
+
+    /** A file UNENCRYPTED as a download under its own name and type (a plain link's), from `file` here or else `source`. */
+    internal suspend fun plainFile(call: ApplicationCall, name: String, mime: String, size: Long, file: java.io.File?, source: String?) {
+        val ascii = name.map { if (it.code in 0x20..0x7e && it != '"' && it != '\\') it else '_' }.joinToString("")
+        val encoded = java.net.URLEncoder.encode(name, "UTF-8").replace("+", "%20")
+        val type = runCatching { ContentType.parse(mime) }.getOrDefault(ContentType.Application.OctetStream)
+        ranged(call, file?.length() ?: size, type, "attachment; filename=\"$ascii\"; filename*=UTF-8''$encoded") {
+            file?.inputStream() ?: context.contentResolver.openInputStream(android.net.Uri.parse(source))
+                ?: throw java.io.FileNotFoundException(source)
         }
     }
 
@@ -1048,6 +1098,10 @@ class Guests(
             put("id", albumId.substringAfter(":").substringAfter(":").takeIf { albumId.startsWith("guest:") } ?: albumId)
             put("count", album.first); put("index", album.second)
         }
+        // Who reacted with what: the guest's own as "guest", this phone's person's as "host". Old pages ignore it.
+        if (m.reactions.isNotEmpty()) put("reactions", buildJsonArray {
+            for (r in m.reactions) add(buildJsonObject { put("by", if (r.by == "self") "host" else "guest"); put("emoji", r.emoji) })
+        })
         put("at", m.createdAt)
     }
 
@@ -1070,6 +1124,13 @@ class Guests(
         private const val LIST_BROKEN = "This phone can't read its guest list right now, so nobody can join. Try again later."
         private const val NEW = "new"
         private const val GONE = "gone"
+
+        /**
+         * Whether a guest may react to a message (`emoji`, or null to take theirs back): any message in their own chat,
+         * either side's, still there (not deleted for everyone), with one emoji as validReactionEmoji has it.
+         */
+        fun mayReact(m: Message?, chatId: String, emoji: String?): Boolean =
+            m != null && m.chatId == chatId && !m.deleted && (emoji == null || validReactionEmoji(emoji))
 
         /**
          * Whether a guest may edit (`edit`) or delete for everyone a message in their chat: only their own, still there;
@@ -1223,7 +1284,7 @@ class Guests(
         /** As GUEST_PLAIN_MS: how long a plain link lasts. */
         const val PLAIN_MS = 60_000L
         private const val UNKNOWN = "This phone doesn't know this browser any more. Ask for a new QR code."
-        private const val OUT_OF_DATE = "This page is out of date. Reload it to keep chatting."
+        internal const val OUT_OF_DATE = "This page is out of date. Reload it to keep chatting."
         private const val HELLO_MS = 15_000L
         private const val PING_MS = 20_000L
         private const val PULL_WAIT_MS = 20_000L

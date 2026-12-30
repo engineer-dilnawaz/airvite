@@ -18,12 +18,16 @@ export async function shareableLinks(networkAddresses: () => Promise<string[]>):
 /** Data modules: near-black dots, which every camera reads; only the corner eyes and the logo carry the accent. */
 const INK = "#111317";
 
+let qrIds = 0;
+
 /**
  * The join code as SVG: round dots, rounded corner eyes and the LANDrop drop in the middle. Error
  * correction "H" leaves room for the logo, which covers far less than the 30% it can recover.
  * `animate` adds the reveal for the screen; the saved image is drawn without it, or it would be blank.
  */
 function qrSvg(text: string, accent: string, animate: boolean): string {
+  // The mask's id is unique on the page, so two codes on screen never borrow each other's reveal.
+  const id = `qr-reveal-${++qrIds}`;
   const { modules } = QRCode.create(text, { errorCorrectionLevel: "H" });
   const n = modules.size;
   const at = (r: number, c: number) => modules.data[r * n + c] === 1;
@@ -38,13 +42,12 @@ function qrSvg(text: string, accent: string, animate: boolean): string {
   const start = (n - hole) / 2;
   const inHole = (r: number, c: number) => r >= start - 0.5 && r < start + hole + 0.5 && c >= start - 0.5 && c < start + hole + 0.5;
 
-  const dots: string[] = [];
+  // Every dot in one path, so the reveal animates a single thing however dense the code is.
+  let dots = "";
   for (let r = 0; r < n; r++)
     for (let c = 0; c < n; c++) {
       if (!at(r, c) || inEye(r, c) || inHole(r, c)) continue;
-      // Ripples out from the centre on screen.
-      const delay = animate ? ` style="animation-delay:${Math.round(Math.hypot(r - n / 2, c - n / 2) * 18)}ms"` : "";
-      dots.push(`<circle class="qr-dot" cx="${c + 0.5}" cy="${r + 0.5}" r="0.42"${delay}/>`);
+      dots += `M${c + 0.08} ${r + 0.5}a.42 .42 0 1 0 .84 0a.42 .42 0 1 0 -.84 0`;
     }
   const eye = ([r, c]: number[]) =>
     `<rect x="${c + 0.5}" y="${r + 0.5}" width="6" height="6" rx="1.8" fill="none" stroke="${accent}" stroke-width="1"/>` +
@@ -56,9 +59,15 @@ function qrSvg(text: string, accent: string, animate: boolean): string {
     `<g fill="none" stroke="#fff" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 17.4L8.5 6.6L12.5 17.4" stroke-width="2.1"/>` +
     `<path d="M11.5 6.6L15.5 17.4L19.5 6.6" stroke-width="2.1"/><path d="M6.4 13.9Q8.5 12 10.6 13.9" stroke-width="1.4"/></g></g>`;
   return (
-    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="-2 -2 ${n + 4} ${n + 4}" shape-rendering="geometricPrecision">` +
+    `<svg xmlns="http://www.w3.org/2000/svg"${animate ? ' class="qr-in"' : ""} viewBox="-2 -2 ${n + 4} ${n + 4}" shape-rendering="geometricPrecision">` +
     `<rect x="-2" y="-2" width="${n + 4}" height="${n + 4}" fill="#fff"/>` +
-    `<g fill="${INK}">${dots.join("")}</g>${eyes.map(eye).join("")}${logo}</svg>`
+    // On screen the dots ripple in from the centre: one soft-edged circle in a mask grows out (see .qr-reveal).
+    (animate
+      ? `<mask id="${id}" maskUnits="userSpaceOnUse" x="-2" y="-2" width="${n + 4}" height="${n + 4}">` +
+        `<radialGradient id="${id}-fade"><stop offset="0.75" stop-color="#fff"/><stop offset="1" stop-color="#000"/></radialGradient>` +
+        `<circle class="qr-reveal" cx="${n / 2}" cy="${n / 2}" r="${(n * 0.71 + 1) / 0.75}" fill="url(#${id}-fade)"/></mask>`
+      : "") +
+    `<path fill="${INK}"${animate ? ` mask="url(#${id})"` : ""} d="${dots}"/>${eyes.map(eye).join("")}${logo}</svg>`
   );
 }
 
@@ -80,6 +89,53 @@ const left = (ms: number) => {
 };
 
 /**
+ * A link's QR code, drawn for the screen (`svg`, with its reveal) and as a PNG for saving and sharing (`png`), in the
+ * accent the screen shows; both undefined without a link. Made again only when the link changes.
+ */
+export function useQr(url: string | undefined): { svg?: string; png?: string } {
+  const [made, setMade] = useState<{ url: string; svg: string; png?: string }>();
+  useEffect(() => {
+    if (!url) return;
+    let cancelled = false;
+    const accent = getComputedStyle(document.documentElement).getPropertyValue("--accent-fill").trim() || "#04855d";
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- the code depends on the address just found
+    setMade({ url, svg: qrSvg(url, "var(--accent-fill)", true) });
+    qrPng(qrSvg(url, accent, false)).then((png) => !cancelled && setMade((m) => (m?.url === url ? { ...m, png } : m)));
+    return () => {
+      cancelled = true;
+    };
+  }, [url]);
+  return made && made.url === url ? { svg: made.svg, png: made.png } : {};
+}
+
+/** The code itself, always dark on white (cameras read QR codes best that way, in light or dark mode); `placeholder` until it's drawn. */
+export function QrBox({ svg, label, placeholder }: { svg?: string; label: string; placeholder: string }) {
+  return (
+    <div className="relative mt-6">
+      <div className="relative flex size-72 items-center justify-center rounded-[28px] bg-white p-3">
+        {svg ? (
+          <div role="img" aria-label={label} className="qr-code size-full" dangerouslySetInnerHTML={{ __html: svg }} />
+        ) : (
+          <p className="px-4 text-[13px] text-neutral-500">{placeholder}</p>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/**
+ * The usual code stops at our site for a second (so a returning browser is recognised); the offline one goes straight to
+ * this computer, for a phone with no internet.
+ */
+export function OfflineSwitch({ offline, onChange, lead = "Guest has no internet?" }: { offline: boolean; onChange: (offline: boolean) => void; lead?: string }) {
+  return (
+    <button onClick={() => onChange(!offline)} className="mt-1 rounded-full px-3 py-1 text-[13px] text-muted hover:bg-hover">
+      {offline ? "Show the usual code" : `${lead} Show the offline code`}
+    </button>
+  );
+}
+
+/**
  * Invite a guest, as the Android app's Devices → Invite a guest: a QR code any browser on this Wi-Fi opens to chat with
  * this computer alone, on the guest page, no app needed. A fresh invite each time it opens, good for ten minutes, and a
  * new one by itself when that runs out. Its key is after `#`, so the link never takes it to any server. "Get AirVite"
@@ -98,8 +154,6 @@ export function JoinPane({
 }) {
   const [urls, setUrls] = useState<string[]>();
   const [chosen, setChosen] = useState(0);
-  const [svg, setSvg] = useState<string>();
-  const [png, setPng] = useState<string>();
   const [copied, setCopied] = useState(false);
   const [getApp, setGetApp] = useState(false);
   /** The invite straight to this computer instead of through our site: for a guest whose phone has no internet. */
@@ -152,17 +206,7 @@ export function JoinPane({
     return () => clearInterval(timer);
   }, [getApp, guestInvite]);
 
-  useEffect(() => {
-    if (!url) return;
-    let cancelled = false;
-    const accent = getComputedStyle(document.documentElement).getPropertyValue("--accent-fill").trim() || "#04855d";
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- the code depends on the address just found
-    setSvg(qrSvg(url, "var(--accent-fill)", true));
-    qrPng(qrSvg(url, accent, false)).then((data) => !cancelled && setPng(data));
-    return () => {
-      cancelled = true;
-    };
-  }, [url]);
+  const { svg, png } = useQr(url);
 
   return (
     <div className="flex min-h-0 flex-1 flex-col bg-panel md:bg-bar">
@@ -197,18 +241,11 @@ export function JoinPane({
               : "Scan with any phone or computer on this Wi-Fi. They chat with this computer in their browser. The code works for 10 minutes."}
           </p>
 
-          <div className="relative mt-6">
-            {/* Always dark on white: cameras read QR codes best that way, in light or dark mode. */}
-            <div className="relative flex size-72 items-center justify-center rounded-[28px] bg-white p-3">
-              {svg && url ? (
-                <div role="img" aria-label={getApp ? `QR code for ${url}` : "QR code to chat with this computer as a guest"} className="qr-code size-full" dangerouslySetInnerHTML={{ __html: svg }} />
-              ) : (
-                <p className="px-4 text-[13px] text-neutral-500">
-                  {getApp ? (urls?.length === 0 ? "This computer isn't on a network." : "Making code…") : guestInvite === null ? problem : "Making code…"}
-                </p>
-              )}
-            </div>
-          </div>
+          <QrBox
+            svg={url ? svg : undefined}
+            label={getApp ? `QR code for ${url}` : "QR code to chat with this computer as a guest"}
+            placeholder={getApp ? (urls?.length === 0 ? "This computer isn't on a network." : "Making code…") : guestInvite === null ? (problem ?? "") : "Making code…"}
+          />
 
           {getApp ? (
             <p className="mt-6 text-[14px] text-muted">Android, Mac and Windows. iPhones just use the browser.</p>
@@ -218,16 +255,13 @@ export function JoinPane({
                 <p className="mt-4 text-[13px] tabular-nums text-muted" aria-live="off">
                   New code in {left(guestInvite.until - now)}
                 </p>
-                {/* The usual code stops at our site for a second (so a returning guest gets their chat back); this one doesn't. */}
-                <button
-                  onClick={() => {
-                    setOffline(!offline);
+                <OfflineSwitch
+                  offline={offline}
+                  onChange={(on) => {
+                    setOffline(on);
                     setCopied(false);
                   }}
-                  className="mt-1 rounded-full px-3 py-1 text-[13px] text-muted hover:bg-hover"
-                >
-                  {offline ? "Show the usual code" : "Guest has no internet? Show the offline code"}
-                </button>
+                />
               </>
             )
           )}
@@ -261,7 +295,7 @@ export function JoinPane({
               ))}
             </div>
           )}
-          {url && png && <ShareActions url={url} qr={png} getApp={getApp} />}
+          {url && png && <ShareActions url={url} qr={png} title={getApp ? "Get AirVite" : "Join AirVite"} />}
         </div>
       </div>
     </div>
@@ -275,8 +309,7 @@ const ACTION = "flex flex-1 flex-col items-center gap-1.5 rounded-xl bg-field px
  * on secure pages (LANDrop opened as localhost); phones reach LANDrop over plain http, so they get
  * links that hand the address to WhatsApp, Messages or email instead.
  */
-function ShareActions({ url, qr, getApp }: { url: string; qr: string; getApp: boolean }) {
-  const title = getApp ? "Get AirVite" : "Join AirVite";
+export function ShareActions({ url, qr, title }: { url: string; qr: string; title: string }) {
   const text = `${title} on our Wi-Fi: ${url}`;
   const [file, setFile] = useState<File>();
   useEffect(() => {

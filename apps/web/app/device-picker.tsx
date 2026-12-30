@@ -3,10 +3,11 @@
 import { EmptyState } from "./empty-state";
 import type { BluetoothState, GuestInvite, KnownDevice, NetworkDevice, NetworkDeviceKind } from "@landrop/protocol";
 import { ChatAvatar, SearchField, nameMatches } from "./chat-list";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
 import { shareableLinks } from "./join-dialog";
+import { SplashMark } from "./guest/splash-mark";
 import { MAX_DEVICE_NAME_LENGTH, guestChatId, pairChatId } from "@landrop/protocol";
-import { ChevronIcon, CopyIcon, copyText, DevicesIcon, EditIcon, FILLED_BUTTON, flashRow, ICON_BUTTON, Segmented, Sheet, Spinner, TEXT_BUTTON, TickIcon, WifiIcon } from "./ui";
+import { ChevronIcon, ComputerIcon, CopyIcon, copyText, DevicesIcon, EditIcon, FILLED_BUTTON, flashRow, ICON_BUTTON, PhoneIcon, PlusIcon, Segmented, SHEET_ITEM, ShareIcon, Sheet, Spinner, TEXT_BUTTON, TickIcon, UserIcon, WifiIcon } from "./ui";
 
 export interface PickableDevice {
   /** The private chat with this device. */
@@ -45,6 +46,7 @@ export function DevicePicker({
   host = false,
   focus,
   onFocused,
+  onShareLinks,
 }: {
   /**
    * Those on the same AirVite as this window: on the host's own window, the guests that joined it in a browser by its
@@ -86,6 +88,8 @@ export function DevicePicker({
   /** A notification about pairing with this device: its row is brought into view and flashes, once it's listed. */
   focus?: { deviceId: string };
   onFocused?: () => void;
+  /** Only on the host's own window: opens Share links, from the Share files & text button. */
+  onShareLinks?: () => void;
 }) {
   const [tab, setTab] = useState<"landrop" | "local">("landrop");
   const [search, setSearch] = useState("");
@@ -105,6 +109,10 @@ export function DevicePicker({
   const { online, away, old } = listDevices(network ?? [], paired, q);
   const listed = online.length + away.length + old.length;
   const [showOld, setShowOld] = useState(false);
+  /** The + at the top: the ways to reach someone who isn't found by itself. */
+  const [connecting, setConnecting] = useState(false);
+  /** No one at all yet: nothing to search, so the search field waits until there is (as on the phones). */
+  const nobody = !q && onLanDrop.length === 0 && listed === 0;
   const groupProps = { onPair, paired, onUnpair, chats: devices, onPick };
   // Unfiltered first; a device the Wi-Fi scan hasn't turned up (yet) is waited for until the scan is done.
   useEffect(() => {
@@ -121,11 +129,15 @@ export function DevicePicker({
         <div className="min-w-0 flex-1 pl-3">
           <WifiTitle name={wifiName} onNamed={onWifiNamed} />
         </div>
-        <CopyLinkButton networkAddresses={networkAddresses} guestInvite={guestInvite} />
+        <button onClick={() => setConnecting(true)} className={ICON_BUTTON} aria-label="Connect a device" title="Connect a device">
+          <PlusIcon />
+        </button>
       </header>
-      <div className="shrink-0 pb-1">
-        <SearchField value={search} onChange={setSearch} placeholder="Search devices" label="Search devices" />
-      </div>
+      {!nobody && (
+        <div className="shrink-0 pb-1">
+          <SearchField value={search} onChange={setSearch} placeholder="Search devices" label="Search devices" />
+        </div>
+      )}
       {/* Hidden for now: only devices on LANDrop are listed. Restore this to bring back "Not on LANDrop".
       <div className="shrink-0 px-3 pb-1">
         <Segmented
@@ -140,7 +152,7 @@ export function DevicePicker({
       </div>
       */}
 
-      <div className="flex-1 overflow-y-auto">
+      <div className={`relative flex-1 overflow-y-auto ${onShareLinks ? "pb-20" : ""}`}>
         {localNetworkBlocked && <LocalNetworkNote />}
         {onBluetoothOn && (bluetooth === "denied" || bluetooth === "off") && <BluetoothNote state={bluetooth} onTurnOn={onBluetoothOn} />}
         {tab === "landrop" ? (
@@ -183,16 +195,83 @@ export function DevicePicker({
                 Nothing matches “{q}”. Try a different name.
               </EmptyState>
             )}
-            {!q && onLanDrop.length === 0 && listed === 0 && network !== undefined && !scanning && (
-              <EmptyState kind="devices" title="No other devices yet">
-                Show the QR code to let a phone or computer on this Wi-Fi join: it’s on the left, or at the top of Chats on a phone.
-              </EmptyState>
-            )}
+            {nobody && network !== undefined && !scanning && <NoOneNearby onInvite={onInvite} />}
           </>
         ) : (
           <NetworkSection devices={network?.filter((d) => !d.landrop)} onInvite={onInvite} onRescan={onRescan} onRename={onRenameNetwork} />
         )}
       </div>
+      {/* Share link, the way to hand files and text to anyone here: always in reach, at the panel's foot. */}
+      {onShareLinks && (
+        <div className="pointer-events-none relative h-0">
+          <button
+            onClick={onShareLinks}
+            className="pointer-events-auto absolute bottom-4 right-4 flex h-[52px] items-center gap-2 bg-accent-fill px-[18px] text-[15px] font-semibold text-white transition-[filter,scale] sq-18 hover:brightness-105 active:scale-[0.97]"
+          >
+            <ShareIcon size={22} />
+            Share files &amp; text
+          </button>
+        </div>
+      )}
+      {connecting && (
+        <Sheet label="Connect" onClose={() => setConnecting(false)}>
+          <h2 className="px-6 pb-2 pt-3 text-[20px] font-medium">Connect</h2>
+          <button
+            onClick={() => {
+              setConnecting(false);
+              onInvite();
+            }}
+            className={SHEET_ITEM}
+          >
+            <UserIcon size={22} />
+            <span>
+              <span className="block">Invite a guest</span>
+              <span className="block text-[13px] text-muted">Chat with someone&apos;s phone browser, no app needed</span>
+            </span>
+          </button>
+          <CopyLinkRow networkAddresses={networkAddresses} guestInvite={guestInvite} />
+        </Sheet>
+      )}
+    </div>
+  );
+}
+
+/**
+ * No one here yet: devices go slowly round AirVite's name (the splash's), steadily and upright, while it keeps looking (still for
+ * people who ask for less motion), with what to do on the other device and a guest invite for one without the app.
+ * As the phones' Devices.
+ */
+function NoOneNearby({ onInvite }: { onInvite: () => void }) {
+  const around = [ComputerIcon, PhoneIcon, DevicesIcon, PhoneIcon];
+  return (
+    <div className="flex flex-col items-center px-6 pt-8 text-center">
+      <div className="relative size-[230px]">
+        <div className="devices-orbit absolute inset-0">
+          {around.map((Icon, i) => (
+            <span key={i} className="absolute left-1/2 top-1/2 size-0" style={{ transform: `rotate(${i * 90}deg) translateY(-98px)` }}>
+              <span className="devices-orbit-upright absolute -left-[13px] -top-[13px] flex size-[26px] items-center justify-center text-accent/45" style={{ "--a": `${i * 90}deg` } as CSSProperties}>
+                <Icon size={26} />
+              </span>
+            </span>
+          ))}
+        </div>
+        <span className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2">
+          <SplashMark width={104} />
+        </span>
+      </div>
+      <p className="mt-5 text-[18px] font-semibold">No one nearby yet</p>
+      <p className="mt-1.5 max-w-[280px] text-[13.5px] leading-normal text-muted">Devices with AirVite open on this Wi-Fi appear here on their own.</p>
+      <ol className="mt-5 flex w-full max-w-[300px] flex-col gap-2.5 text-left text-[13.5px]">
+        {["Open AirVite on the other phone or laptop", "Make sure it’s on the same Wi-Fi"].map((step, i) => (
+          <li key={i} className="flex items-center gap-3">
+            <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-accent/12 text-[12px] font-semibold text-accent">{i + 1}</span>
+            {step}
+          </li>
+        ))}
+      </ol>
+      <button onClick={onInvite} className="mt-4 rounded-full px-3 py-2 text-[14px] font-semibold text-accent transition-colors hover:bg-hover">
+        No app on it? Invite them as a guest →
+      </button>
     </div>
   );
 }
@@ -560,7 +639,7 @@ function BluetoothNote({ state, onTurnOn }: { state: "denied" | "off"; onTurnOn:
  * allow copying straight from a click, not after waiting on the network. On this computer's own window it's a guest
  * invite (the same link as the QR code's), made again before it runs out.
  */
-function CopyLinkButton({ networkAddresses, guestInvite }: { networkAddresses: () => Promise<string[]>; guestInvite?: () => Promise<GuestInvite> }) {
+function CopyLinkRow({ networkAddresses, guestInvite }: { networkAddresses: () => Promise<string[]>; guestInvite?: () => Promise<GuestInvite> }) {
   const [link, setLink] = useState<string>();
   const [copied, setCopied] = useState(false);
   useEffect(() => {
@@ -594,14 +673,13 @@ function CopyLinkButton({ networkAddresses, guestInvite }: { networkAddresses: (
   }, [copied]);
   if (!link) return null;
   return (
-    <button
-      onClick={() => copyText(link) && setCopied(true)}
-      className={ICON_BUTTON}
-      aria-label={copied ? (guestInvite ? "Copied the guest invite link" : `Copied ${link}`) : guestInvite ? "Copy a guest invite link" : `Copy this AirVite’s link: ${link}`}
-      title={copied ? "Copied" : guestInvite ? "Copy a guest invite link" : `Copy link: ${link.replace(/^https?:\/\//, "")}`}
-    >
+    <button onClick={() => copyText(link) && setCopied(true)} className={SHEET_ITEM}>
       <span aria-live="polite" className={copied ? "text-accent" : undefined}>
-        {copied ? <TickIcon /> : <CopyIcon />}
+        {copied ? <TickIcon /> : <CopyIcon size={22} />}
+      </span>
+      <span>
+        <span className="block">{copied ? "Copied" : guestInvite ? "Copy a guest invite link" : "Copy this AirVite’s link"}</span>
+        <span className="block text-[13px] text-muted">{guestInvite ? "The same link as the QR code, to send another way" : link.replace(/^https?:\/\//, "")}</span>
       </span>
     </button>
   );

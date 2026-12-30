@@ -1,7 +1,7 @@
 import { copyFile, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
-import { DEFAULT_STORAGE_CAP_BYTES, MAX_SHARED_CLIPS, STORAGE_CAP_CHOICES, type StorageCap, type ChatRead, type HistoryLog, type Message, type PairEvent, type PairedSettings, type PeerEvent, type PeerRoute, type PeerRouteSource, type SharedClip, type SharedPage, type SharedTab } from "@landrop/protocol";
+import { DEFAULT_STORAGE_CAP_BYTES, MAX_SHARED_CLIPS, STORAGE_CAP_CHOICES, type StorageCap, type ChatRead, type HistoryLog, type Message, type PairEvent, type PairedSettings, type PeerEvent, type PeerRoute, type PeerRouteSource, type Reaction, type SharedClip, type SharedPage, type SharedTab } from "@landrop/protocol";
 import { chatCounts, keepChatCounts, kinds, type MessageColumns } from "./chat-counts.js";
 import { capSizes, capTypeSql, cappedOldest, keepCapSizes, type CapColumns } from "./cap-sizes.js";
 import { keepThumb, keepThumbs, keptThumb, thumbBytes, trimThumbs } from "./thumbs.js";
@@ -9,6 +9,7 @@ import { CLIP_COLUMNS, StoreDatabase, toClip, type ClipRow, type StorageProblem 
 import { buildSearchIndex, keepSearchIndex, searchCount, searchIndexed, searchStep, type SearchColumns } from "./search-index.js";
 import { exportPrivateKey, importIdentity, newIdentity, type Identity } from "./pair-crypto.js";
 import type { PhoneGroup } from "./phone-groups.js";
+import { dropTrashed, keepReactions, lastReactedAt, reactionsFor, setReaction, withReactions } from "./reactions.js";
 
 /** A device this laptop's user paired with, as this laptop knows it. */
 export interface PairedDevice {
@@ -138,6 +139,8 @@ function setUpContacts(db: DatabaseSync): void {
   keepThumbs(db, { gone: `${field("new.", "deleted")} IS 1 OR ${field("new.", "attachment.status")} IS NULL OR ${field("new.", "attachment.status")} = 'failed'`, watched: "json" });
   keepCapSizes(db, PAIRED_CAP);
   keepSearchIndex(db, PAIRED_SEARCH);
+  // Who reacted to what: "self" is this laptop's user, "host" and "guest" the two sides of a guest's chat.
+  keepReactions(db, { deleted: `${field("new.", "deleted")} IS 1`, watched: "json", trash: true });
 }
 
 /** A paired message's field, from its JSON; nothing from one that isn't JSON, rather than every write failing. */
@@ -400,7 +403,7 @@ export class ContactsStore {
     const rows = this.db
       .prepare("SELECT json FROM (SELECT json, created_at, rowid AS row FROM messages WHERE chat_id = ? ORDER BY created_at DESC, rowid DESC LIMIT ?) ORDER BY created_at, row")
       .all(chatId, limit) as unknown as { json: string }[];
-    return rows.map((r) => JSON.parse(r.json) as Message);
+    return withReactions(this.db, rows.map((r) => JSON.parse(r.json) as Message));
   }
 
   /**
@@ -429,7 +432,7 @@ export class ContactsStore {
         .all(chatId, from.at, from.row, n + 1) as unknown as Row[];
       return { rows: rows.slice(0, n), more: rows.length > n };
     };
-    const read = (rows: Row[]) => rows.map((r) => JSON.parse(r.json) as Message);
+    const read = (rows: Row[]) => withReactions(this.db, rows.map((r) => JSON.parse(r.json) as Message));
     if (at.album !== undefined) {
       // One album, oldest first, a page at a time after `after`: read through its own index, however long the chat.
       const from = anchor ?? { at: -Infinity, row: 0 };
@@ -618,8 +621,9 @@ export class ContactsStore {
       const { chatId, senderId, senderName, createdAt } = message;
       this.db.prepare("UPDATE messages SET json = ? WHERE id = ?").run(JSON.stringify({ id, chatId, senderId, senderName, createdAt, deleted: true } satisfies Message), id);
     }
-    // Not to be put back from Deleted for me either.
+    // Not to be put back from Deleted for me either, nor its reactions.
     this.db.prepare("DELETE FROM trash WHERE id = ?").run(id);
+    dropTrashed(this.db, [id]);
     this.db.prepare("DELETE FROM sources WHERE id = ?").run(id);
     // Remembered, so news of it arriving late, twice, or in a history can't bring it back.
     this.db.prepare("INSERT INTO deleted (id) VALUES (?) ON CONFLICT (id) DO NOTHING").run(id);
@@ -659,7 +663,7 @@ export class ContactsStore {
     this.db.prepare("INSERT OR IGNORE INTO messages (id, chat_id, network, created_at, json) SELECT id, chat_id, network, created_at, json FROM trash WHERE id = ?").run(id);
     this.db.prepare("DELETE FROM trash WHERE id = ?").run(id);
     this.db.prepare("DELETE FROM deleted WHERE id = ?").run(id);
-    return message;
+    return withReactions(this.db, [message])[0];
   }
 
   /** Empties what's been in the trash since before `before`; returns their ids, for their files to go too. */
@@ -667,6 +671,7 @@ export class ContactsStore {
     const ids = (this.db.prepare("SELECT id FROM trash WHERE at < ?").all(before) as { id: string }[]).map((r) => r.id);
     this.db.prepare("DELETE FROM trash WHERE at < ?").run(before);
     for (const id of ids) this.db.prepare("DELETE FROM sources WHERE id = ?").run(id);
+    dropTrashed(this.db, ids);
     return ids;
   }
 
@@ -681,6 +686,21 @@ export class ContactsStore {
   fileOwners(): Set<string> {
     const rows = this.db.prepare("SELECT id FROM messages UNION SELECT id FROM trash").all() as { id: string }[];
     return new Set(rows.map((r) => r.id));
+  }
+
+  /** Keeps `by`'s reaction to a message (null: taken back) when newer than theirs here; true when it changed anything. */
+  react(messageId: string, by: string, emoji: string | null, at: number): boolean {
+    return setReaction(this.db, messageId, by, emoji, at);
+  }
+
+  /** When `by` last reacted to a message, or 0. */
+  reactedAt(messageId: string, by: string): number {
+    return lastReactedAt(this.db, messageId, by);
+  }
+
+  /** Who reacted to a message with what, oldest first, as kept. */
+  reactionsOf(messageId: string): Reaction[] {
+    return reactionsFor(this.db, [messageId]).get(messageId) ?? [];
   }
 
   /** Reading only moves forward. */

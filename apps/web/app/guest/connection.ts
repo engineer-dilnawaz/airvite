@@ -14,16 +14,27 @@
 // Wi-Fi could send one, it never deletes the saved login: it only shows the end state and stops reconnecting until
 // the page is reloaded (a forged one costs a reload, never the chat). A login is only ever replaced by a fresh invite
 // in the address that gets a sealed welcome.
+//
+// Viewer mode (contract "Share links"): an address with `#s=<shareId>&k=<shareKey>` opens a share link instead of a
+// chat, on the same channel: the hello carries `s` and a box sealed with keys from the share key (exactly as a new
+// guest's with an invite key), and the host's `waiting`, `shared`, `refused`, `stopped` and `invite` come sealed
+// (encrypted + authenticated with this connection's keys; nothing is signed). The share key and the sealed pass stay in
+// this page's memory only, for reconnects: never stored, never sent. File bodies are sealed with the `fileKey` from the
+// sealed `shared`, as a guest's are with the welcome's. Unlike an invite, the link stays in the address bar so a reload
+// still opens it: it's meant to be passed on, so it's no more secret than what the viewer was given. Only the sealed pass
+// (`p`) leaves it, kept in this tab's sessionStorage instead (see passKey).
 
-import { DELETE_FOR_EVERYONE_MS } from "@landrop/protocol";
+import { DELETE_FOR_EVERYONE_MS, MAX_DEVICE_NAME_LENGTH, SHARE_MAX_FILES } from "@landrop/protocol";
 import { BodyOpener, FrameCipher, GUEST_CHUNK, GUEST_VERSION, agree, b64u, concat as concatBytes, ephemeral, sessionKeys, unb64u } from "@landrop/protocol/guest-crypto";
-import type { GuestConnection, GuestFile, GuestIssue, GuestMsg, GuestQuote, GuestState } from "./types";
+import type { GuestConnection, GuestFile, GuestIssue, GuestMsg, GuestQuote, GuestReaction, GuestState, ShareFile, ShareView } from "./types";
 
 const KEY = "airvite.guest";
 /** Messages this browser deleted for itself alone (ids): still on the phone, never shown here again. */
 const HIDDEN_KEY = "airvite.guest.hidden";
 /** Edits and deletes for everyone not yet answered by the phone (made offline, or on their way): `{guestId, changes}`. */
 const CHANGES_KEY = "airvite.guest.changes";
+/** The name this browser last typed for itself (a guest's rename, a private share link's "Your name"): only to prefill. */
+const NAME_KEY = "airvite.guest.name";
 const MAX_HIDDEN = 5000;
 const CHUNK = 256 * 1024;
 const MAX_TEXT_BYTES = 65536;
@@ -102,6 +113,25 @@ export function inviteOf(hash: string): { id: string; key: Uint8Array; pass?: st
   }
 }
 
+/**
+ * A share link read from the address after `#` (viewer mode): `s` = the share's public id (22 b64u chars), `k` = its
+ * 32-byte key (never sent to the host in any form: only the keys made from it are used), `m=p` = a private link (the
+ * page asks the viewer's name first; the host decides), `p` = this browser's pass sealed by our site to the host's
+ * identity key (this page can't open it; passed on only inside the sealed box).
+ */
+export function shareOf(hash: string): { id: string; key: Uint8Array; private: boolean; pass?: string } | null {
+  try {
+    const id = /(?:^#|&)s=([A-Za-z0-9_-]{22})(?:&|$)/.exec(hash)?.[1];
+    const k = /(?:^#|&)k=([A-Za-z0-9_-]+)/.exec(hash)?.[1];
+    const pass = /(?:^#|&)p=([A-Za-z0-9_-]{100,2000})(?:&|$)/.exec(hash)?.[1];
+    const key = k ? unb64u(k) : null;
+    if (!id || !key || key.length !== 32) return null;
+    return { id, key, private: /(?:^#|&)m=p(?:&|$)/.test(hash), ...(pass && { pass }) };
+  } catch {
+    return null;
+  }
+}
+
 /** A sealed range's answer: the plaintext bytes its whole chunks hold, from its Content-Range. Null when it isn't one. */
 export function contentRange(header: string | null): { from: number; to: number; size: number } | null {
   const m = /^bytes (\d+)-(\d+)\/(\d+)$/.exec(header?.trim() ?? "");
@@ -171,6 +201,7 @@ interface RawMsg {
   at: number;
   edited?: number;
   deleted?: boolean;
+  reactions?: GuestReaction[];
 }
 type Frame = Record<string, unknown> & { t: string };
 /** An own edit or delete for everyone, as sent: queued until the phone answers. */
@@ -226,6 +257,45 @@ function create(): GuestConnection {
     } catch {}
     join = inviteOf(location.hash || "");
   }
+
+  // Viewer mode: the share link, in memory only (a reconnect says hello with it again), and the name a private one is
+  // asked with. Nothing here is stored except the typed name, to prefill it next time.
+  const link = browser ? shareOf(location.hash || "") : null;
+  /**
+   * The sealed pass, kept for this tab only (sessionStorage) so a reload or reconnect sends it again and a private
+   * viewer let in once isn't asked about again. Trade-off: it's a bearer secret for this share at this host (whoever
+   * holds it, with the link, is "this browser" to that share), so it lives only as long as the tab, never in
+   * localStorage, and goes on `refused`/`stopped`.
+   */
+  const passKey = link ? `airvite.share.pass.${link.id}` : "";
+  if (link) {
+    try {
+      if (link.pass) sessionStorage.setItem(passKey, link.pass);
+      else {
+        const kept = sessionStorage.getItem(passKey);
+        if (kept && /^[A-Za-z0-9_-]{100,2000}$/.test(kept)) link.pass = kept;
+      }
+    } catch {}
+  }
+  const forgetPass = () => {
+    try {
+      if (passKey) sessionStorage.removeItem(passKey);
+    } catch {}
+  };
+  let viewerName: string | undefined;
+  let view: ShareView | undefined;
+  if (link) {
+    let saved: string | null = null;
+    try {
+      saved = localStorage.getItem(NAME_KEY);
+    } catch {}
+    view = { private: link.private, asked: !link.private, ...(saved && { name: saved }) };
+  }
+  const keepName = (name: string) => {
+    try {
+      localStorage.setItem(NAME_KEY, name);
+    } catch {}
+  };
 
   // Socket, and its sealed session from the hello; `opened` once a sealed frame from the phone has opened on it.
   let ws: WebSocket | null = null;
@@ -313,6 +383,14 @@ function create(): GuestConnection {
   }
   /** One of the phone's files it no longer serves: marked stopped here until the phone says otherwise (its next msg). */
   function unshared(id: string) {
+    const files = view?.share?.files;
+    if (files) {
+      // A share link's file the host no longer serves (stopped, or gone from where it was picked): shown stopped.
+      if (!files.some((f) => f.id === id && !f.stopped)) return;
+      view = { ...view!, share: { ...view!.share!, files: files.map((f) => (f.id === id ? { ...f, stopped: true } : f)) } };
+      emit();
+      return;
+    }
     const r = raw.get(id);
     if (r?.from !== "host" || !r.file || r.file.stopped || r.deleted) return;
     raw.set(id, { ...r, file: { ...r.file, stopped: true } });
@@ -333,6 +411,7 @@ function create(): GuestConnection {
     if (r.replyTo) m.replyTo = r.replyTo;
     if (r.edited) m.edited = r.edited;
     if (r.deleted) m.deleted = true;
+    if (r.reactions) m.reactions = r.reactions;
     if (pending.has(r.id)) m.pending = true;
     if (own && r.file && !r.deleted) {
       m.stream = { live: files.has(r.id) };
@@ -362,7 +441,7 @@ function create(): GuestConnection {
       });
       listDirty = false;
     }
-    snapshot = { status, why, host, me, messages, issues, ...(waiting !== undefined && { waiting }), ...(notice && { notice }) };
+    snapshot = { status, why, host, me, messages, issues, ...(waiting !== undefined && { waiting }), ...(notice && { notice }), ...(view && { view }) };
     return snapshot;
   }
 
@@ -404,6 +483,13 @@ function create(): GuestConnection {
     }
     const q = o.replyTo && typeof o.replyTo === "object" ? (o.replyTo as Record<string, unknown>) : null;
     if (q && typeof q.id === "string") r.replyTo = { id: q.id, from: q.from === "guest" ? "guest" : "host", preview: typeof q.preview === "string" ? q.preview : "" };
+    // Who of the two reacted with what: the whole of it each time (missing means none).
+    if (Array.isArray(o.reactions)) {
+      const reactions = o.reactions
+        .filter((x): x is Record<string, unknown> => !!x && typeof x === "object" && (x.by === "guest" || x.by === "host") && typeof x.emoji === "string")
+        .map((x) => ({ by: x.by as GuestReaction["by"], emoji: x.emoji as string }));
+      if (reactions.length) r.reactions = reactions;
+    }
     return r;
   }
 
@@ -530,6 +616,20 @@ function create(): GuestConnection {
       if (r.file) forgetOwnFile(r.id);
       change({ t: "delete", id: r.id }, r);
     }
+    emit();
+  }
+
+  /**
+   * This guest's reaction to a message (null takes it back): shown at once, sealed to the phone, whose updated `msg`
+   * settles it (a refused one comes back as it was). Throws GuestSendError offline.
+   */
+  function react(id: string, emoji: string | null) {
+    const r = raw.get(id);
+    if (!r || r.deleted || pending.has(id)) return;
+    if (!welcomed || !online || !send({ t: "react", id, emoji })) throw new GuestSendError("You're offline. Try again when you're back.");
+    const reactions = [...(r.reactions ?? []).filter((x) => x.by !== "guest"), ...(emoji ? [{ by: "guest" as const, emoji }] : [])];
+    raw.set(id, { ...r, reactions: reactions.length ? reactions : undefined });
+    dirty.add(id);
     emit();
   }
 
@@ -1238,6 +1338,7 @@ function create(): GuestConnection {
     if (!n || !me) return;
     if (!welcomed || !online || !send({ t: "rename", name: n })) throw new GuestSendError("Couldn't change your name. You're offline — try again when connected.");
     me = { ...me, name: n };
+    keepName(n);
     emit();
   }
 
@@ -1311,7 +1412,8 @@ function create(): GuestConnection {
 
   function open() {
     clearTimeout(retryTimer);
-    if (denied || !browser) return;
+    // A private share link connects only once its viewer typed a name and asked.
+    if (denied || !browser || (view && !view.asked)) return;
     let sock: WebSocket;
     try {
       sock = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/g/ws");
@@ -1388,7 +1490,14 @@ function create(): GuestConnection {
     const box: Frame = { t: "box", ua };
     const hello: Frame = { t: "hello", v: GUEST_VERSION };
     let base: Uint8Array;
-    if (creds && (!triedCreds || !join)) {
+    if (link) {
+      // Viewer mode: a new guest's handshake with the share key as base; the name (private link) and the sealed pass
+      // travel only inside the sealed box.
+      hello.s = link.id;
+      base = link.key;
+      if (viewerName) box.name = viewerName;
+      if (link.pass) box.pass = link.pass;
+    } else if (creds && (!triedCreds || !join)) {
       hello.g = creds.guestId;
       box.token = creds.token;
       base = unb64u(creds.key);
@@ -1425,10 +1534,29 @@ function create(): GuestConnection {
     sock.send(JSON.stringify(hello));
   }
 
+  /** The host as a welcome or `shared` describes it. */
+  function hostOf(v: unknown): GuestState["host"] {
+    const h = v && typeof v === "object" ? (v as Record<string, unknown>) : null;
+    return {
+      name: h && h.name ? String(h.name) : "AirVite",
+      ...(h && typeof h.apkSize === "number" && h.apkSize > 0 && { apkSize: h.apkSize }),
+      ...(h && typeof h.face === "string" && h.face.length <= 128 && { face: h.face }),
+    };
+  }
+  function cleanShareFile(v: unknown): ShareFile | null {
+    if (!v || typeof v !== "object") return null;
+    const o = v as Record<string, unknown>;
+    if (typeof o.id !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(o.id)) return null;
+    const f: ShareFile = { id: o.id, name: String(o.name ?? "file"), size: Number(o.size) || 0, mime: String(o.mime || "application/octet-stream") };
+    if (typeof o.ratio === "number" && isFinite(o.ratio) && o.ratio > 0) f.ratio = o.ratio;
+    if (typeof o.seconds === "number" && isFinite(o.seconds) && o.seconds >= 0) f.seconds = o.seconds;
+    return f;
+  }
+
   function handle(m: Record<string, unknown>, sock: WebSocket) {
     switch (m.t) {
       case "welcome": {
-        if (typeof m.guestId !== "string" || typeof m.token !== "string") return;
+        if (link || typeof m.guestId !== "string" || typeof m.token !== "string") return;
         // A new guest's key comes once, here; a returning one already has it.
         const key = typeof m.key === "string" ? m.key : creds?.guestId === m.guestId ? creds.key : null;
         if (!key) return;
@@ -1453,12 +1581,7 @@ function create(): GuestConnection {
         welcomed = true;
         waiting = undefined;
         backoff = 1000;
-        const h = m.host && typeof m.host === "object" ? (m.host as Record<string, unknown>) : null;
-        host = {
-          name: h && h.name ? String(h.name) : "AirVite",
-          ...(h && typeof h.apkSize === "number" && h.apkSize > 0 && { apkSize: h.apkSize }),
-          ...(h && typeof h.face === "string" && h.face.length <= 128 && { face: h.face }),
-        };
+        host = hostOf(m.host);
         me = { guestId: m.guestId, name: typeof m.name === "string" && m.name ? m.name : "Guest" };
         onWelcomeHistory(m.history);
         // Sent before setOnline below says so: queued edits and deletes go out on this connection.
@@ -1491,7 +1614,7 @@ function create(): GuestConnection {
           open();
           return;
         }
-        setDenied(typeof m.why === "string" && m.why ? m.why : "This invite can't be used. Ask for a new QR code.");
+        setDenied(typeof m.why === "string" && m.why ? m.why : link ? "This link isn't valid. Ask for a new one." : "This invite can't be used. Ask for a new QR code.");
         try {
           sock.close();
         } catch {}
@@ -1530,7 +1653,72 @@ function create(): GuestConnection {
         } catch {}
         break;
       }
+      // Viewer mode (sealed, so the host's): shown the share, still asked about, refused, or the link ended.
+      case "shared": {
+        const sh = m.share && typeof m.share === "object" ? (m.share as Record<string, unknown>) : null;
+        if (!link || !view || !sh || typeof m.ticket !== "string") return;
+        ticket = m.ticket;
+        try {
+          fileKey = typeof m.fileKey === "string" ? unb64u(m.fileKey) : null;
+        } catch {
+          fileKey = null;
+        }
+        if (fileKey?.length !== 32) fileKey = null;
+        const list = (Array.isArray(sh.files) ? sh.files : []).slice(0, SHARE_MAX_FILES).map(cleanShareFile).filter((f): f is ShareFile => !!f);
+        view = { ...view, share: { id: link.id, text: typeof sh.text === "string" ? sh.text : "", files: list, until: typeof sh.until === "number" ? sh.until : null } };
+        host = hostOf(m.host);
+        welcomed = true;
+        waiting = undefined;
+        backoff = 1000;
+        // The link stays in the address bar (a reload opens it again); only the sealed pass leaves it (kept for this tab).
+        if (/(?:^#|&)p=/.test(location.hash)) {
+          try {
+            const rest = location.hash.slice(1).split("&").filter((part) => !part.startsWith("p=")).join("&");
+            history.replaceState(null, "", location.pathname + location.search + (rest ? "#" + rest : ""));
+          } catch {}
+        }
+        setOnline(true);
+        break;
+      }
+      case "refused": {
+        if (!link || !view) return;
+        forgetPass();
+        if (!viewerName) {
+          // Asked without a name (the link didn't say it's private): asked for one, then tried again.
+          view = { ...view, private: true, asked: false };
+          status = "joining";
+          emit();
+        } else setDenied(typeof m.why === "string" && m.why ? m.why : "You can't open this link.");
+        try {
+          sock.close();
+        } catch {}
+        break;
+      }
+      case "stopped": {
+        if (!link || !view) return;
+        forgetPass();
+        const until = view.share?.until;
+        // Its files go with it: nothing more is read.
+        view = { ...view, share: undefined };
+        ticket = null;
+        fileKey = null;
+        setDenied(typeof until === "number" && Date.now() >= until - 5000 ? "This link has expired." : "This link was stopped.");
+        try {
+          sock.close();
+        } catch {}
+        break;
+      }
+      case "invite":
+        // The answer to "Join as guest": the host's own guest invite link, opened here.
+        if (link && typeof m.url === "string" && /^https?:\/\//.test(m.url)) {
+          try {
+            location.assign(m.url);
+          } catch {}
+        }
+        break;
+      case "waiting":
       case "wait": {
+        if ((m.t === "waiting") !== !!link) return;
         // The owner is asked whether this browser is someone from before; the welcome follows.
         const h = m.host && typeof m.host === "object" ? (m.host as Record<string, unknown>).name : undefined;
         waiting = typeof h === "string" && h ? h : "AirVite";
@@ -1585,7 +1773,10 @@ function create(): GuestConnection {
       document.addEventListener("visibilitychange", () => {
         try {
           if (document.visibilityState !== "visible") return;
-          if (welcomed && online) send({ t: "seen" });
+          if (welcomed && online) {
+            // A share link's viewer has no chat to have seen.
+            if (!link) send({ t: "seen" });
+          }
           else if (!denied && (!ws || ws.readyState > 1)) {
             backoff = 1000;
             open();
@@ -1616,6 +1807,7 @@ function create(): GuestConnection {
     sendText,
     edit,
     deleteForEveryone,
+    react,
     hide,
     share,
     pick,
@@ -1625,7 +1817,7 @@ function create(): GuestConnection {
       const r = raw.get(id);
       const px = opts.px;
       const path = "/g/file/" + encodeURIComponent(id) + (px ? "?size=" + px : "");
-      const read = readBody(path, px ? `thumb:${id}:${px}` : `file:${id}`, px ? "image/jpeg" : r?.file?.mime || "application/octet-stream", opts);
+      const read = readBody(path, px ? `thumb:${id}:${px}` : `file:${id}`, px ? "image/jpeg" : r?.file?.mime || view?.share?.files.find((f) => f.id === id)?.mime || "application/octet-stream", opts);
       // The phone's file it says isn't there any more (stopped, or unreadable there): shown as stopped, not read again.
       // Only a whole read says so: a small picture can be missing while the file is still shared.
       if (!px) read.catch((e) => e instanceof GuestReadError && e.status !== 416 && unshared(id));
@@ -1644,6 +1836,24 @@ function create(): GuestConnection {
     rename,
     moving() {
       return Date.now() - lastPull < MOVING_MS;
+    },
+    ask(name) {
+      const n = String(name ?? "").trim();
+      if (!link || !view) return;
+      if (!n) throw new GuestSendError("Type your name first.");
+      if ([...n].length > MAX_DEVICE_NAME_LENGTH) throw new GuestSendError(`Your name can be at most ${MAX_DEVICE_NAME_LENGTH} characters.`);
+      viewerName = n;
+      keepName(n);
+      view = { ...view, asked: true, name: n };
+      denied = false;
+      status = "joining";
+      why = undefined;
+      backoff = 1000;
+      emit();
+      open();
+    },
+    join() {
+      if (!link || !welcomed || !online || !send({ t: "join" })) throw new GuestSendError("You're offline. Try again when you're back.");
     },
     retry() {
       try {

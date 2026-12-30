@@ -206,7 +206,7 @@ function BatchRing({ fraction, label }: { fraction: number; label: string }) {
   );
 }
 
-function Tile({
+export function Tile({
   tile,
   className,
   onOpen,

@@ -28,6 +28,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
@@ -48,6 +50,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.foundation.layout.navigationBarsPadding
 import android.Manifest
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -144,6 +147,8 @@ fun DevicesScreen(node: Node, incoming: List<PairView>, go: Go, modifier: Modifi
     var showOld by rememberSaveable { mutableStateOf(false) }
     var removing by remember { mutableStateOf<io.github.engineerdilnawaz.landrop.core.PairedDevice?>(null) }
     var joining by remember { mutableStateOf(false) }
+    // The + at the top: the ways to reach someone who isn't found by itself (a guest invite, a link); Scan sits beside it.
+    var connecting by remember { mutableStateOf(false) }
     // Guests this phone hosts in a browser (core/Guests.kt), online while their socket is open.
     var inviting by remember { mutableStateOf(false) }
     val liveGuests by node.guests.live.collectAsStateWithLifecycle()
@@ -161,15 +166,17 @@ fun DevicesScreen(node: Node, incoming: List<PairView>, go: Go, modifier: Modifi
         }
     }
 
-    Column(modifier.fillMaxSize().background(colors.panel)) {
+    // No one at all yet: nothing to search, so the search field waits until there is.
+    val nobody = all.isEmpty() && heard.values.none { it.id !in pairedIds } && query(node, emptyList()) { node.guests.list() }.isEmpty()
+    Box(modifier.fillMaxSize()) {
+    Column(Modifier.fillMaxSize().background(colors.panel)) {
         NetworkHeader(node) {
-            IconButton(onClick = { inviting = true }) { Icon(Ico.User, "Invite a guest", tint = colors.foreground) }
-            IconButton(onClick = { joining = true }) { Icon(Ico.Link, "Join with a link", tint = colors.foreground) }
-            IconButton(onClick = go::connect) { Icon(Ico.Scan, "Connect by QR code", tint = colors.foreground) }
+            IconButton(onClick = { connecting = true }) { Icon(Ico.Add, "Connect a device", tint = colors.foreground) }
+            IconButton(onClick = go::connect) { Icon(Ico.Scan, "Scan a QR code", tint = colors.foreground) }
         }
         // The search stays put; the list scrolls under it.
         HidingBarList(Modifier.weight(1f), sticky = true, bar = {
-            SearchField(search, { search = it }, "Search devices", Modifier.padding(horizontal = 16.dp).padding(bottom = 8.dp))
+            if (!nobody || q.isNotEmpty()) SearchField(search, { search = it }, "Search devices", Modifier.padding(horizontal = 16.dp).padding(bottom = 8.dp))
         }) {
             val list = androidx.compose.foundation.lazy.rememberLazyListState()
             ToTopOnRetap(go, Tab.Devices) { list.animateScrollToItem(0) }
@@ -195,8 +202,8 @@ fun DevicesScreen(node: Node, incoming: List<PairView>, go: Go, modifier: Modifi
                 if (l !is Landing.Device) return@LaunchedEffect
                 // A search could hide it: cleared first, and this runs again on the whole list.
                 if (q.isNotEmpty()) { search = ""; return@LaunchedEffect }
-                // The request cards, the Bluetooth card and this phone come first.
-                var index = incoming.size + 2
+                // The request cards and the Bluetooth card come first.
+                var index = incoming.size + 1
                 val sections = listOf(online.map(::listedId), away.map { it.id }, old.map { it.id })
                 if (sections.any { l.id in it }) {
                     if (l.id in old.map { it.id }) showOld = true
@@ -250,13 +257,13 @@ fun DevicesScreen(node: Node, incoming: List<PairView>, go: Go, modifier: Modifi
                     }
                 },
             ) {
-            LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(bottom = BarSpace)) {
+            // Room under the last row for the Share files & text button too.
+            LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(bottom = BarSpace + 64.dp)) {
                 items(incoming, key = { it.requestId }) { IncomingCard(node, it) }
                 item(key = "bluetooth") { BluetoothCard(node) }
-                item(key = "me") { ThisPhone(node) { go.editProfile() } }
                 if (q.isNotEmpty() && paired.isEmpty() && nearby.isEmpty() && hosted.isEmpty()) item(key = "none") {
                     EmptyState(EmptyKind.Search, "No devices found", "Nothing matches “$q”. Try a different name.")
-                } else if (paired.isEmpty() && nearby.isEmpty() && q.isEmpty()) item(key = "looking") { Looking() }
+                } else if (paired.isEmpty() && nearby.isEmpty() && hosted.isEmpty() && q.isEmpty()) item(key = "looking") { Looking { inviting = true } }
                 for ((title, group) in listOf<Pair<String, List<Any>>>("Online" to online, "Offline" to away, "Not seen lately" to old)) {
                     if (group.isEmpty()) continue
                     val folded = group === old
@@ -302,11 +309,17 @@ fun DevicesScreen(node: Node, incoming: List<PairView>, go: Go, modifier: Modifi
                         ) { RoundIcon(Ico.Chats, "Message ${g.name}") { go.chat(chatId) } }
                     }
                 }
-                if (paired.isNotEmpty() || nearby.isNotEmpty()) item(key = "more") { LookingForMore() }
-                item(key = "link") { JoinRow { joining = true } }
             }
             }
         }
+    }
+    // Share link, the way to hand files and text to anyone here: always in reach, above the tab bar.
+    ShareLinkButton(Modifier.align(Alignment.BottomEnd).navigationBarsPadding().padding(end = 16.dp, bottom = 92.dp), go::shares)
+    }
+
+    if (connecting) Sheet({ connecting = false }, "Connect") {
+        SheetItem("Invite a guest", Ico.User, hint = "Chat with someone's phone browser, no app needed") { connecting = false; inviting = true }
+        SheetItem("Join with a link", Ico.Link, hint = "Use the link under someone's QR code") { connecting = false; joining = true }
     }
 
     if (joining) JoinSheet(node) { joining = false }
@@ -503,33 +516,6 @@ private fun NetworkHeader(node: Node, actions: @Composable androidx.compose.foun
     }
 }
 
-/** How this phone shows to others on the Wi-Fi, with a way to change its name. */
-@Composable
-private fun ThisPhone(node: Node, onEdit: () -> Unit) {
-    val name = query(node, "") { node.selfName() }
-    Row(
-        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp).clip(Squircle(24.dp)).background(colors.field).padding(16.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        SelfAvatar(node, 52.dp)
-        Spacer(Modifier.width(16.dp))
-        Column(Modifier.weight(1f)) {
-            Text("Others see this phone as", fontSize = 12.5.sp, color = colors.muted)
-            Text(name, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = colors.foreground, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Spacer(Modifier.height(4.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Pulse(10.dp)
-                Spacer(Modifier.width(6.dp))
-                Text("Visible on this Wi-Fi", fontSize = 13.sp, color = colors.accent)
-            }
-        }
-        Spacer(Modifier.width(8.dp))
-        Box(Modifier.height(36.dp).clip(Pill).background(colors.panel).clickable(onClick = onEdit).padding(horizontal = 16.dp), contentAlignment = Alignment.Center) {
-            Text("Edit", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = colors.foreground)
-        }
-    }
-}
-
 /** A dot with a ring that keeps spreading out of it, softly: something is live. */
 @Composable
 internal fun Pulse(size: androidx.compose.ui.unit.Dp) {
@@ -540,33 +526,6 @@ internal fun Pulse(size: androidx.compose.ui.unit.Dp) {
         val r = this.size.minDimension / 2
         drawCircle(accent.copy(alpha = 0.35f * (1f - p)), radius = r * (0.45f + 0.55f * p))
         drawCircle(accent, radius = r * 0.45f)
-    }
-}
-
-/** Under the nearby list: it keeps looking, so a device that opens LANDrop later still shows up. */
-@Composable
-private fun LookingForMore() {
-    Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-        Pulse(12.dp)
-        Spacer(Modifier.width(10.dp))
-        Text("Looking for more on this Wi-Fi", fontSize = 13.5.sp, color = colors.muted)
-    }
-}
-
-/** For when devices can't see each other: join one by its link. */
-@Composable
-private fun JoinRow(onClick: () -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp).clip(Squircle(20.dp)).background(colors.field).clickable(onClick = onClick).padding(16.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        IconTile(Ico.Link, background = colors.panel)
-        Spacer(Modifier.width(14.dp))
-        Column(Modifier.weight(1f)) {
-            Text("Can’t see a device?", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = colors.foreground)
-            Text("Join it with the link under its QR code", fontSize = 13.sp, color = colors.muted)
-        }
-        Icon(Ico.ArrowRight, null, Modifier.size(18.dp), tint = colors.muted)
     }
 }
 
@@ -678,32 +637,104 @@ private fun PadKey(
     ) { content() }
 }
 
-/** Looking for LANDrops: rings spread out of LANDrop's mark like a signal, gently, and still when animations are off. */
+/**
+ * No one here yet: devices go slowly round AirVite's name (the opening's), steadily and upright, while it keeps looking (still when
+ * animations are off), with what to do on the other device and a guest invite for one without the app.
+ */
 @Composable
-private fun Looking() {
-    val transition = rememberInfiniteTransition(label = "looking")
-    val time by transition.animateFloat(0f, 1f, infiniteRepeatable(tween(2600, easing = LinearEasing), RepeatMode.Restart), label = "rings")
-    val accent = colors.accent
-    Column(
-        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp).clip(Squircle(28.dp)).background(colors.bar).padding(horizontal = 24.dp, vertical = 20.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Box(Modifier.size(180.dp), contentAlignment = Alignment.Center) {
-            Canvas(Modifier.fillMaxSize()) {
-                val inner = 36.dp.toPx()
-                val outer = size.minDimension / 2 - 2.dp.toPx()
-                for (i in 0 until 3) {
-                    val p = (time + i / 3f) % 1f
-                    drawCircle(accent.copy(alpha = 0.5f * (1f - p)), radius = inner + (outer - inner) * p, center = Offset(size.width / 2, size.height / 2), style = Stroke(2.dp.toPx()))
+private fun Looking(onInvite: () -> Unit) {
+    val still = rememberReduceMotion()
+    val turn = if (still) 0f else {
+        val transition = rememberInfiniteTransition(label = "orbit")
+        transition.animateFloat(0f, 360f, infiniteRepeatable(tween(40_000, easing = LinearEasing), RepeatMode.Restart), label = "turn").value
+    }
+    val icons = colors.accent.copy(alpha = 0.45f)
+    Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp).padding(top = 32.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(Modifier.size(230.dp), contentAlignment = Alignment.Center) {
+            for ((i, icon) in listOf(Ico.Monitor, Ico.Mobile, Ico.Devices, Ico.Mobile).withIndex()) {
+                Icon(
+                    icon, null,
+                    Modifier.graphicsLayer {
+                        val a = Math.toRadians((turn + i * 90f).toDouble())
+                        val r = 98.dp.toPx()
+                        translationX = (r * kotlin.math.sin(a)).toFloat()
+                        translationY = (-r * kotlin.math.cos(a)).toFloat()
+                    }.size(26.dp),
+                    tint = icons,
+                )
+            }
+            SplashName(Modifier.width(104.dp))
+        }
+        Spacer(Modifier.height(20.dp))
+        Text("No one nearby yet", fontSize = 18.sp, fontWeight = FontWeight.SemiBold, color = colors.foreground)
+        Spacer(Modifier.height(6.dp))
+        Text("Devices with AirVite open on this Wi-Fi appear here on their own.", fontSize = 13.5.sp, color = colors.muted, textAlign = TextAlign.Center)
+        Spacer(Modifier.height(20.dp))
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            for ((n, step) in listOf("Open AirVite on the other phone or laptop", "Make sure it's on the same Wi-Fi").withIndex()) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(24.dp).clip(CircleShape).background(colors.accent.copy(alpha = 0.12f)), contentAlignment = Alignment.Center) {
+                        Text("${n + 1}", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = colors.accent)
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Text(step, fontSize = 13.5.sp, color = colors.foreground)
                 }
             }
-            Box(Modifier.size(72.dp).clip(CircleShape).background(colors.accentFill), contentAlignment = Alignment.Center) {
-                Image(painterResource(R.drawable.ic_launcher_foreground), null, Modifier.size(120.dp), colorFilter = ColorFilter.tint(Color.White))
-            }
         }
-        Text("Looking for AirVite nearby", fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = colors.foreground)
-        Spacer(Modifier.height(6.dp))
-        Text("Open AirVite on a laptop or phone on this Wi-Fi and it shows up here.", fontSize = 13.5.sp, color = colors.muted, textAlign = TextAlign.Center)
+        Spacer(Modifier.height(18.dp))
+        Text(
+            "No app on it? Invite them as a guest →", Modifier.clip(Pill).clickable(onClick = onInvite).padding(horizontal = 12.dp, vertical = 8.dp),
+            fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = colors.accent,
+        )
+    }
+}
+
+/**
+ * AirVite's name as the opening ends (intro_green / intro_purple, and the guest page's splash-mark.tsx): the A and the
+ * V crossed in the app icon's light-to-deep sweep, the A's Wi-Fi arc, and "ir", "ite" in the theme's tinted ink. Still.
+ */
+@Composable
+private fun SplashName(modifier: Modifier) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val purple = remember { io.github.engineerdilnawaz.landrop.AppIcon.current(context) == io.github.engineerdilnawaz.landrop.AppIcon.PURPLE }
+    val sweep = if (purple) listOf(Color(0xFF8B9CFF), Color(0xFF7C3AED), Color(0xFF5B21B6)) else listOf(Color(0xFF5EEAB0), Color(0xFF10B981), Color(0xFF047857))
+    val ink = colors.chipOnInk
+    val paths = remember {
+        val parse = { d: String -> androidx.compose.ui.graphics.vector.PathParser().parsePathString(d).toPath() }
+        object {
+            val a = parse("M5,47 L23,5 L41,47")
+            val v = parse("M76,5 L94,47 L112,5")
+            val bar = parse("M14,36 Q23,28 32,36")
+            val strokes = listOf("M51,29 L51,47", "M59,29 L59,47", "M59,37 Q60,29 69,29.5", "M115,29 L115,47", "M123,19 L123,42 Q123,47 128.5,47", "M119,29 L128,29",
+                "M134,38 L151,38 Q151,29 142.5,29 Q134,29 134,38 Q134,47 143,47 Q148.5,47 150.5,44").map(parse)
+            val dots = listOf("M47.4,19 a3.6,3.6 0 1,0 7.2,0 a3.6,3.6 0 1,0 -7.2,0", "M111.4,19 a3.6,3.6 0 1,0 7.2,0 a3.6,3.6 0 1,0 -7.2,0").map(parse)
+        }
+    }
+    Canvas(modifier.aspectRatio(155f / 52f)) {
+        val k = size.width / 155f
+        scale(k, k, pivot = Offset.Zero) {
+            val round = { w: Float -> Stroke(w, cap = androidx.compose.ui.graphics.StrokeCap.Round, join = androidx.compose.ui.graphics.StrokeJoin.Round) }
+            // Each mark in its own space, as on the icon, so the A and the V carry the same sweep.
+            val sweepAt = { x: Float -> androidx.compose.ui.graphics.Brush.linearGradient(sweep, Offset(x, 0f), Offset(x + 46f, 52f)) }
+            drawPath(paths.a, sweepAt(0f), style = round(9f))
+            drawPath(paths.bar, sweepAt(0f), style = round(6f))
+            for (p in paths.strokes) drawPath(p, ink, style = round(6.5f))
+            for (p in paths.dots) drawPath(p, ink)
+            drawPath(paths.v, sweepAt(71f), style = round(9f))
+        }
+    }
+}
+
+/** The green Share files & text button (a share link), floating at the foot of Devices. */
+@Composable
+private fun ShareLinkButton(modifier: Modifier, onClick: () -> Unit) {
+    Row(
+        modifier.height(52.dp).clip(Squircle(18.dp)).background(colors.accentFill).clickable(onClick = onClick).padding(horizontal = 18.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(Ico.Share, null, Modifier.size(22.dp), tint = Color.White)
+        Spacer(Modifier.width(8.dp))
+        Text("Share files & text", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
     }
 }
 

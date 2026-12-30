@@ -40,6 +40,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -350,7 +351,9 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
     // The keyboard goes away before anything else takes the screen, and comes up when a reply is started.
     val focus = LocalFocusManager.current
     val composerFocus = remember { FocusRequester() }
-    fun calm() = focus.clearFocus()
+    /** The composer's emoji picker, open in the keyboard's place: it goes with the keyboard. */
+    val emojiOpenState = remember { mutableStateOf(false) }
+    fun calm() { focus.clearFocus(); emojiOpenState.value = false }
 
     val draftState = remember(chatId) { mutableStateOf("") }
     var draft by draftState
@@ -736,6 +739,15 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
     }
 
     fun togglePick(id: String) { calm(); picked = if (id in picked) picked - id else picked + id }
+
+    // Reactions: the bar over a held bubble, who reacted (from a bubble's chips), and the whole picker from the bar's ➕.
+    val reactBar = remember { ReactBar() }
+    var reactionsOf by remember { mutableStateOf<Message?>(null) }
+    var reactMore by remember { mutableStateOf<Message?>(null) }
+    /** Whether this phone's person can react to `m` here: not deleted, and a chat that can still hear it. */
+    fun canReact(m: Message) = !m.deleted && !unpaired && !leftGroup && hostedGuest?.removed != true && !elsewhere(m) &&
+        io.github.engineerdilnawaz.landrop.core.chatMembers(chatId) == null
+    fun react(m: Message, chosen: String) = node.react(m, io.github.engineerdilnawaz.landrop.core.pickedReaction(m.reactions.firstOrNull { it.by == "self" }?.emoji, chosen))
     fun togglePinChat() {
         val on = chatId in pinnedChats
         if (!on && pinnedChats.size >= 2) { toaster.show("You can pin up to 2 chats. Unpin one first.", alert = true); return }
@@ -851,6 +863,24 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
         }
     }
     choosing?.let { same -> MentionChooser(same, onPick = { choosing = null; openMentioned(it) }) { choosing = null } }
+    reactMore?.let { m -> ReactionPickerSheet(onPick = { react(m, it) }, onDismiss = { reactMore = null }) }
+    reactionsOf?.let { m ->
+        // Each reactor's name, read off the screen's thread once for the sheet.
+        val names by androidx.compose.runtime.produceState(emptyMap<String, String>(), m) {
+            value = withContext(Dispatchers.IO) {
+                m.reactions.associate { r ->
+                    r.by to when {
+                        r.by == "self" -> "You"
+                        r.by == "guest" -> hostedGuest?.name ?: name
+                        lounge -> node.store.loungeName(r.by) ?: "Someone on the Wi-Fi"
+                        inGroup -> group?.names?.get(r.by) ?: node.store.byId(r.by)?.name ?: "Someone"
+                        else -> device?.name ?: name
+                    }
+                }
+            }
+        }
+        ReactionsSheet(m, names, onRemove = if (canReact(m)) ({ node.react(m, null) }) else null, onDismiss = { reactionsOf = null })
+    }
     person?.let { who -> PersonSheet(node, who, go, onConnect = {
         person = null
         scope.launch { try { node.pairing.start(who.id) } catch (e: PeerError) { toaster.show(e.message, alert = true) } }
@@ -979,6 +1009,8 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
     BackHandler(picked.isNotEmpty() || searching) {
         if (picked.isNotEmpty()) picked = emptySet() else { searching = false; search = ""; typed = "" }
     }
+    // The bar is for the one message it was opened over: picking more, or none, closes it.
+    LaunchedEffect(picked) { reactBar.target?.let { if (picked != setOf(it.message.id)) reactBar.close() } }
 
     // One audio at a time in this chat; leaving the chat stops it.
     val player = rememberPlayer(chatId)
@@ -1015,8 +1047,10 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
     }
     var showDay by remember { mutableStateOf(false) }
     LaunchedEffect(list.isScrollInProgress) { if (list.isScrollInProgress) showDay = true else { delay(1200); showDay = false } }
+    // The list moving under it (a new message, a jump) closes the reaction bar.
+    LaunchedEffect(list.isScrollInProgress) { if (list.isScrollInProgress) reactBar.close() }
 
-    CompositionLocalProvider(LocalPlayer provides player, LocalMentions provides mentions) {
+    CompositionLocalProvider(LocalPlayer provides player, LocalMentions provides mentions, LocalReactBar provides reactBar) {
     Box(Modifier.fillMaxSize()) {
         ChatWallpaper(LocalLook.current.wallpaper, Modifier.fillMaxSize())
         Column(Modifier.fillMaxSize()) {
@@ -1092,10 +1126,13 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
             // At the newest message, pulled on past it and held: a voice note starts recording, hands-free.
             val canPullVoice = !unpaired && !leftGroup && editing == null && picked.isEmpty()
             val pullRoom = with(LocalDensity.current) { PULL_VOICE_DP.dp.toPx() }
+            // A pull that began with the keyboard or the emoji picker up only puts them away: it never records.
+            val pullHeld = remember { booleanArrayOf(false) }
+            val imeNow = androidx.compose.foundation.layout.WindowInsets.ime
             val pullVoice = remember(pullRoom) {
                 object : androidx.compose.ui.input.nestedscroll.NestedScrollConnection {
                     override fun onPostScroll(consumed: androidx.compose.ui.geometry.Offset, available: androidx.compose.ui.geometry.Offset, source: androidx.compose.ui.input.nestedscroll.NestedScrollSource): androidx.compose.ui.geometry.Offset {
-                        if (!canPullVoice || source != androidx.compose.ui.input.nestedscroll.NestedScrollSource.UserInput || list.canScrollBackward) return androidx.compose.ui.geometry.Offset.Zero
+                        if (!canPullVoice || pullHeld[0] || source != androidx.compose.ui.input.nestedscroll.NestedScrollSource.UserInput || list.canScrollBackward) return androidx.compose.ui.geometry.Offset.Zero
                         // The finger going up past the newest message (the list runs bottom up) pulls; going back down lets go.
                         if (available.y < 0f || pulled > 0f) {
                             pulled = (pulled - available.y).coerceIn(0f, pullRoom * 1.15f)
@@ -1128,7 +1165,11 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
                 // Any touch on the messages (a tap, a hold, a swipe, a scroll) puts the keyboard away first.
                 // Pulled for a voice note: the messages rise with the finger, leaving room under them for the hint.
                 Modifier.fillMaxSize().graphicsLayer { translationY = -rise }.pointerInput(Unit) {
-                    awaitEachGesture { awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial); calm() }
+                    awaitEachGesture {
+                        awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                        pullHeld[0] = imeNow.getBottom(this) > 0 || emojiOpenState.value
+                        calm()
+                    }
                 },
                 state = list,
                 reverseLayout = true,
@@ -1201,6 +1242,8 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
                                 // In a group, they turn once every member this phone reaches has it, and has read it.
                                 // In the Lounge only while one waits for its Wi-Fi: its clock.
                                 ticks = !many || inGroup || (lounge && !m.delivered),
+                                onHold = { at -> if (picked.isEmpty() && at != null && canReact(m)) reactBar.open(ReactTarget(m, at, m.senderId == "self")) },
+                                onReactions = { calm(); reactionsOf = m },
                             )
                         }
                         // Over a message: the card at the top of the chat, its day, then the notes said just before it;
@@ -1318,6 +1361,7 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
                     copyViewing = copyViewingState,
                     attach = attachState,
                     attachMore = attachMoreState,
+                    emojiOpen = emojiOpenState,
                     calm = ::calm,
                     chooseWay = chooseWay,
                     pasteCopy = ::pasteCopy,
@@ -1330,6 +1374,14 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
                 ).ChatComposer()
                 }
             }
+
+            // Over the messages and the message box (the header stays usable for what's picked): the reaction bar.
+            ReactionOverlay(
+                reactBar,
+                current = reactBar.target?.message?.reactions?.firstOrNull { it.by == "self" }?.emoji,
+                onPick = { e -> reactBar.target?.message?.let { react(it, e) }; picked = emptySet() },
+                onMore = { reactMore = reactBar.target?.message; picked = emptySet() },
+            )
             }
         }
     }

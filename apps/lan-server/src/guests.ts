@@ -1,14 +1,17 @@
 import { createCipheriv, createDecipheriv, createECDH, createHash, hkdfSync, randomBytes, timingSafeEqual } from "node:crypto";
-import { open, readFile } from "node:fs/promises";
+import { open, readFile, rm, stat } from "node:fs/promises";
+import { dirname, resolve } from "node:path";
 import { Readable } from "node:stream";
 import { promisify } from "node:util";
 import { gzip } from "node:zlib";
 import type { FastifyBaseLogger, FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { RawData, WebSocket } from "ws";
-import { DELETE_FOR_EVERYONE_MS, GUEST_INVITE_MS, GUEST_SITE, GUEST_PLAIN_MIN_BYTES, GUEST_PLAIN_MS, isMedia, MAX_DEVICE_NAME_LENGTH, MAX_TEXT_LENGTH, StreamThumbSchema, guestChatId, isGuestChat, type Attachment, type GuestAsk, type KnownDevice, type Message, type ReplyPreview, type ServerEvent } from "@landrop/protocol";
+import { isReactionEmoji, DELETE_FOR_EVERYONE_MS, GUEST_INVITE_MS, GUEST_SITE, GUEST_PLAIN_MIN_BYTES, GUEST_PLAIN_MS, isMedia, MAX_DEVICE_NAME_LENGTH, MAX_TEXT_LENGTH, StreamThumbSchema, guestChatId, isGuestChat, type Attachment, type GuestAsk, type KnownDevice, type Message, type ReplyPreview, type ServerEvent, type ShareDetail, type ShareRequest, type ShareSummary } from "@landrop/protocol";
 import { agree, b64u, bodyKey, chunkCount, chunkSpan, ephemeral, FrameCipher, GUEST_CHUNK, GUEST_SALT, GUEST_VERSION, nonceOf, sealedLength, sessionKeys, unb64u } from "@landrop/protocol/guest-crypto";
 import { HttpError } from "./chat.js";
 import type { ContactsStore } from "./contacts.js";
+import { reactable } from "./reactions.js";
+import { deviceOf, shareDecision, shareLinks, shareState, shownFile, type KeptShareFile, type Share, type ShareStore } from "./shares.js";
 
 /**
  * Browser guests this laptop hosts, as the Android app does (android/…/core/Guests.kt, the reference, and
@@ -69,6 +72,8 @@ export interface GuestChats {
   guestEdit(id: string, text: string): Message | undefined;
   /** A guest deleted one of their messages for everyone (checked by mayChange): "This message was deleted" here too. */
   guestDelete(id: string): Message | undefined;
+  /** A guest's reaction to a message in their chat (checked by mayReact; null takes it back), kept as "guest". */
+  guestReact(id: string, emoji: string | null, name: string): Message | undefined;
   guestStream(id: string, stopped: boolean): void;
   /** Where one of this laptop's own files is on it, while it's still shared as it was sent. */
   localPath(id: string): Promise<string | undefined>;
@@ -94,6 +99,14 @@ export interface GuestsContext {
    */
   tellWindow(event: ServerEvent): boolean | void;
   issues?: GuestIssues;
+  /** Share links made on this Wi-Fi (shares.ts); none, and a share hello is answered as an unknown link. */
+  shares?: ShareStore;
+  /** A share file's picture at most `px` on its long side, from where it is on this computer. */
+  shareThumbnail?(id: string, path: string, px: number, name: string): Promise<Buffer | undefined>;
+  /** The host app's folder of files made for share links: a deleted link's files in it are deleted too. */
+  shareFilesDir?: string;
+  /** Someone asks to open a private share link: the desktop app says so (an OS notification opening that link). */
+  onShareRequest?(request: { shareId: string; name: string }): void;
   log: FastifyBaseLogger;
 }
 
@@ -107,6 +120,12 @@ const MAX_GUEST_ISSUES = 200;
 /** The header a guest's page shows its ticket in on /g/file and /g/shot reads. */
 export const TICKET_HEADER = "x-airvite-ticket";
 const UNKNOWN = "This computer doesn't know this browser any more. Ask for a new QR code.";
+/** Said (plain) to a share hello for a link this computer doesn't have, or whose box doesn't open with its key. */
+const LINK_INVALID = "This link isn't valid. Ask for a new one.";
+/** A share id: 16 random bytes, base64url. */
+const SHARE_ID = /^[A-Za-z0-9_-]{22}$/;
+/** setTimeout's longest wait; a share's expiry further off is looked at again then. */
+const MAX_TIMER_MS = 2 ** 31 - 1;
 const OUT_OF_DATE = "This page is out of date. Reload it to keep chatting.";
 const HELLO_MS = 15_000;
 const PING_MS = 20_000;
@@ -236,6 +255,15 @@ export function mayChange(m: Message | undefined, chatId: string, guestId: strin
 }
 
 /**
+ * Whether a guest may react with `emoji` (null: take theirs back) to a message: one in their chat that says or carries
+ * something and wasn't deleted for everyone, either side's; `emoji` one emoji (isReactionEmoji). As the phone's.
+ */
+export function mayReact(m: Message | undefined, chatId: string, emoji: unknown): emoji is string | null {
+  if (!reactable(m) || m.chatId !== chatId) return false;
+  return emoji === null || (typeof emoji === "string" && isReactionEmoji(emoji));
+}
+
+/**
  * Whether a guest who filed reports at `times` (epoch ms) may file one more at `now`: under REPORTS_PER_HOUR in the last
  * hour and REPORTS_PER_DAY in the last day. As the phone's Guests.reportAllowed.
  */
@@ -330,6 +358,22 @@ interface Session {
   fileKey: Uint8Array;
 }
 
+/**
+ * A browser open on a share link (guest contract, "Share links"): its sealed connection (`s`, whose `guestId` is empty:
+ * a viewer is no guest), the share, and who it is to that share (`who`: its guest pass hash, or a per-connection id
+ * when it came without one). `shown` once it got `shared`; `end` tells it the link stopped or expired and closes it.
+ */
+interface Viewer {
+  s: Session;
+  shareId: string;
+  who: string;
+  shown: boolean;
+  /** Refuses it with `why` (sealed `refused`) and closes it. */
+  refuse(why: string): void;
+  /** Its share stopped or expired: sealed `stopped`, then closed. */
+  end(): void;
+}
+
 interface Pull {
   guestId: string;
   /** The message whose file it reads. */
@@ -358,10 +402,14 @@ export function registerGuests(app: FastifyInstance, ctx: GuestsContext) {
    * Plain download links (/g/plain/<token>) a guest asked for over their sealed socket: each for one of this laptop's
    * own files in their chat, used once, within GUEST_PLAIN_MS, and only while the connection that asked (its ticket) lasts.
    */
-  const plains = new Map<string, { ticket: string; guestId: string; id: string; until: number }>();
+  const plains = new Map<string, { ticket: string; guestId: string; id: string; until: number; share?: string }>();
   let reqs = 0;
   /** Browsers waiting for the window to say who they are: each ask, and how it's settled (a past guest's id, or none). */
   const asks = new Map<string, { ask: GuestAsk; settle(pick: string | undefined): void }>();
+  /** Browsers open on a share link now, shown it or waiting to be let in. */
+  const viewers = new Set<Viewer>();
+  /** Viewers shown their share, by their connection's ticket: what /g/file and /g/plain serve them by. */
+  const viewerTickets = new Map<string, Viewer>();
 
   /**
    * Every guest kept, removed ones too (their chats stay until cleared); undefined when the list is there but can't be
@@ -447,8 +495,15 @@ export function registerGuests(app: FastifyInstance, ctx: GuestsContext) {
       // Changed by its sender, when; deleted for everyone: only who and when are left, shown as "This message was deleted".
       ...(m.editedAt && !m.deleted && { edited: m.editedAt }),
       ...(m.deleted && { deleted: true }),
+      // Who of the two reacted with what, oldest first; none once deleted.
+      ...(!m.deleted && reactionsWired(m)),
       at: m.createdAt,
     };
+  };
+  /** A message's reactions as the guest's page reads them, `by` "guest" or "host": read with its page, or now. */
+  const reactionsWired = (m: Message) => {
+    const reactions = (m.reactions ?? contacts.reactionsOf(m.id)).filter((r) => r.by === "guest" || r.by === "host").map((r) => ({ by: r.by, emoji: r.emoji }));
+    return reactions.length ? { reactions } : {};
   };
   /** What a guest's page is shown of a chat: messages with words or a file, and those deleted for everyone, as such. */
   const shownToGuest = (m: Message) => m.deleted || m.text !== undefined || !!m.attachment;
@@ -541,6 +596,19 @@ export function registerGuests(app: FastifyInstance, ctx: GuestsContext) {
         dropPulls(guest.id, new HttpError(410, "No longer shared"), messageId);
         const gone = ctx.chats.guestDelete(messageId);
         if (gone) send(s, { t: "msg", msg: wire(gone) });
+        return;
+      }
+      case "react": {
+        // Refused (not in their chat, deleted, not one emoji): their page is shown it as it is here, undoing its change.
+        const messageId = id();
+        const old = contacts.message(messageId);
+        const emoji = o.emoji === undefined ? null : o.emoji;
+        if (!mayReact(old, chatId, emoji)) {
+          if (old?.chatId === chatId && shownToGuest(old)) send(s, { t: "msg", msg: wire(old) });
+          return;
+        }
+        const kept = ctx.chats.guestReact(messageId, emoji, guest.name);
+        if (kept) send(s, { t: "msg", msg: wire(kept) });
         return;
       }
       case "seen": {
@@ -694,16 +762,71 @@ export function registerGuests(app: FastifyInstance, ctx: GuestsContext) {
     send(s, { t: "issues", list });
   }
 
+  // ---------- Share links ----------
+
+  /**
+   * The guest pass (as kept: passHash) a box brought, sealed to this computer's identity key for `forId` (an invite's or
+   * a share's id) and this computer's own address; undefined otherwise (sealedPass). Encrypted + authenticated to this
+   * computer's key, not signed.
+   */
+  const passFor = (sealed: unknown, forId: string): string | undefined => {
+    const at = ctx.address()?.replace(/^http:\/\//, "");
+    if (!at || sealed === undefined) return undefined;
+    const me = contacts.identity();
+    return sealedPass(sealed, Buffer.from(me.privateKey.export({ format: "jwk" }).d!, "base64url"), Buffer.from(me.publicKey, "base64url"), forId, [at]);
+  };
+
+  /** A request as this computer's window lists it: what the browser runs on rather than its whole user agent. */
+  const requestShown = (r: ShareRequest): ShareRequest => ({ ...r, ua: deviceOf(r.ua) });
+  const shareChanged = (id: string) => {
+    const share = ctx.shares?.get(id);
+    if (share) ctx.tellWindow({ type: "share:updated", share: ctx.shares!.summary(share, Date.now()) });
+  };
+  const requestChanged = (shareId: string, r: ShareRequest) => ctx.tellWindow({ type: "share:request", shareId, request: requestShown(r) });
+
+  /**
+   * Where one of a share's files is, while it's still there as it was picked (same size, not changed since): a file
+   * moved, deleted or changed reads as gone (404) rather than as it is now.
+   */
+  const stillThere = async (f: KeptShareFile): Promise<string | undefined> => {
+    const now = await stat(f.path).catch(() => undefined);
+    return now?.isFile() && now.size === f.size && now.mtimeMs === f.changedAt ? f.path : undefined;
+  };
+
+  /** A share open now, for a viewer's file read; undefined once it's stopped, expired or deleted. */
+  const openShare = (id: string): Share | undefined => {
+    const share = ctx.shares?.get(id);
+    return share && shareState(share, Date.now()) === "open" ? share : undefined;
+  };
+
+  /** The window hears of shares that expired, at their `until`: one timer, for the soonest. */
+  let expiryTimer: ReturnType<typeof setTimeout> | undefined;
+  let expiryCheckedAt = Date.now();
+  const watchExpiry = () => {
+    clearTimeout(expiryTimer);
+    if (closed || !ctx.shares) return;
+    const now = Date.now();
+    for (const share of ctx.shares.expiredBetween(expiryCheckedAt, now)) shareChanged(share.id);
+    expiryCheckedAt = now;
+    const next = ctx.shares.nextExpiry(now);
+    if (next === undefined) return;
+    expiryTimer = setTimeout(watchExpiry, Math.min(MAX_TIMER_MS, next - now + 10));
+    expiryTimer.unref?.();
+  };
+  try {
+    watchExpiry();
+  } catch (err) {
+    ctx.log.warn(err, "couldn't read the share links");
+  }
+
   // ---------- The socket ----------
 
-  /** The guest a hello is from, and its connection's keys; throws Denied or Removed. */
-  function admit(
-    hello: Record<string, unknown>,
-    serverRandom: Uint8Array,
-    eph: { secret: Uint8Array; pub: Uint8Array },
-  ): { guest?: HostedGuest; isNew: boolean; inbound: FrameCipher; h2g: Uint8Array; joining?: { ua: string; name: string; past: HostedGuest[]; pass?: string } } {
-    const now = Date.now();
-    if (hello.v !== GUEST_VERSION) throw new Denied(OUT_OF_DATE);
+  /**
+   * A hello's ECDH with this connection's ephemeral key, and how to open its box with keys from a `base` (an invite key,
+   * a guest key or a share key) as the connection's first guest-to-host frame: undefined when it doesn't open. Throws
+   * Denied(`why`) for a hello whose fields are off, or whose key isn't a point on the curve.
+   */
+  function handshake(hello: Record<string, unknown>, serverRandom: Uint8Array, eph: { secret: Uint8Array; pub: Uint8Array }, why: string) {
     let clientRandom: Uint8Array;
     let box: Uint8Array;
     let guestPub: Uint8Array;
@@ -715,11 +838,10 @@ export function registerGuests(app: FastifyInstance, ctx: GuestsContext) {
       // Throws on anything but a point on the curve.
       shared = agree(eph.secret, guestPub);
     } catch {
-      throw new Denied(UNKNOWN);
+      throw new Denied(why);
     }
-    if (clientRandom.length !== 32) throw new Denied(UNKNOWN);
-    /** The box opened with keys from `base`, as the connection's first guest-to-host frame; undefined when it doesn't. */
-    const opened = (base: Uint8Array) => {
+    if (clientRandom.length !== 32) throw new Denied(why);
+    return (base: Uint8Array) => {
       try {
         const { g2h, h2g } = sessionKeys(base, serverRandom, clientRandom, eph.pub, guestPub, shared);
         const inbound = new FrameCipher(g2h);
@@ -730,6 +852,17 @@ export function registerGuests(app: FastifyInstance, ctx: GuestsContext) {
         return undefined;
       }
     };
+  }
+
+  /** The guest a hello is from, and its connection's keys; throws Denied or Removed. */
+  function admit(
+    hello: Record<string, unknown>,
+    serverRandom: Uint8Array,
+    eph: { secret: Uint8Array; pub: Uint8Array },
+  ): { guest?: HostedGuest; isNew: boolean; inbound: FrameCipher; h2g: Uint8Array; joining?: { ua: string; name: string; past: HostedGuest[]; pass?: string } } {
+    const now = Date.now();
+    if (hello.v !== GUEST_VERSION) throw new Denied(OUT_OF_DATE);
+    const opened = handshake(hello, serverRandom, eph, UNKNOWN);
     // An unreadable guest list: nobody joins (fail closed), rather than a write that forgets every guest.
     const guests = read();
     if (!guests) throw new Denied(LIST_BROKEN);
@@ -758,9 +891,7 @@ export function registerGuests(app: FastifyInstance, ctx: GuestsContext) {
     const name = str(got.inner, "name")?.trim().slice(0, 40) || nameFor(ua);
     // Its guest pass, when it came through GUEST_SITE sealed to this laptop, for this address and invite: a known one is
     // that guest, back without asking the owner.
-    const me = contacts.identity();
-    const at = ctx.address()?.replace(/^http:\/\//, "");
-    const pass = at ? sealedPass(got.inner.pass, Buffer.from(me.privateKey.export({ format: "jwk" }).d!, "base64url"), Buffer.from(me.publicKey, "base64url"), inviteId!, [at]) : undefined;
+    const pass = passFor(got.inner.pass, inviteId!);
     // Else past guests not here now: it may be one of them, whose saved login this browser lost. Only the owner can
     // say. At most MAX_ASKS asks at once: past that, someone new (as an unanswered ask would be), so no one queues.
     const who = whoJoins(guests, pass, (g) => sockets.has(g), asks.size);
@@ -768,6 +899,24 @@ export function registerGuests(app: FastifyInstance, ctx: GuestsContext) {
     const { kept, guest } = settled(guests, who.known, ua, name, now, pass);
     keep(kept);
     return { guest, isNew: true, inbound: got.inbound, h2g: got.h2g };
+  }
+
+  /**
+   * The share a share hello (`s` in place of `i`) is for, its box opened with that share's key; throws Denied with the
+   * contract's plain answers: an unknown share or a box that doesn't open (checked before anything about the share is
+   * said), then stopped, then expired.
+   */
+  function admitViewer(hello: Record<string, unknown>, serverRandom: Uint8Array, eph: { secret: Uint8Array; pub: Uint8Array }) {
+    if (hello.v !== GUEST_VERSION) throw new Denied(OUT_OF_DATE);
+    const id = str(hello, "s");
+    const share = id && SHARE_ID.test(id) ? ctx.shares?.get(id) : undefined;
+    if (!share) throw new Denied(LINK_INVALID);
+    const got = handshake(hello, serverRandom, eph, LINK_INVALID)(unb64u(share.key));
+    if (!got) throw new Denied(LINK_INVALID);
+    const state = shareState(share, Date.now());
+    if (state === "stopped") throw new Denied("This link was stopped.");
+    if (state === "expired") throw new Denied("This link has expired.");
+    return { share, ...got };
   }
 
   /** Sealed: their id, token and this connection's ticket and file key, a new guest's key, and the chat's last messages. */
@@ -783,9 +932,30 @@ export function registerGuests(app: FastifyInstance, ctx: GuestsContext) {
       fileKey: b64u(s.fileKey),
       ...(isNew && { key: guest.key }),
       // The app a guest on Android installs from /g/app.apk: its size, when this laptop keeps one, for the install sheet.
-      host: { name: ctx.selfName(), ...(ctx.apk && { apkSize: ctx.apk.size }), ...(ctx.selfFace?.() && { face: ctx.selfFace()! }) },
+      host: hostInfo(),
       history: history.map(wire),
     });
+  }
+
+  /** This computer as a guest's or viewer's page draws it: its name, its default face, and the app's size for Android. */
+  const hostInfo = () => ({ name: ctx.selfName(), ...(ctx.apk && { apkSize: ctx.apk.size }), ...(ctx.selfFace?.() && { face: ctx.selfFace()! }) });
+
+  /**
+   * A viewer is shown its share (sealed `shared`): this connection's ticket and file key for its file reads, and what's
+   * in it (never where its files are on this computer). Counted as a view once per browser.
+   */
+  function show(v: Viewer, share: Share) {
+    if (v.shown) return;
+    v.shown = true;
+    viewerTickets.set(v.s.ticket, v);
+    send(v.s, {
+      t: "shared",
+      ticket: v.s.ticket,
+      fileKey: b64u(v.s.fileKey),
+      host: hostInfo(),
+      share: { id: share.id, text: share.text, files: share.files.map(shownFile), until: share.until, private: share.private },
+    });
+    if (ctx.shares!.view(share.id, v.who)) shareChanged(share.id);
   }
 
   /**
@@ -801,6 +971,9 @@ export function registerGuests(app: FastifyInstance, ctx: GuestsContext) {
     let guest: HostedGuest | undefined;
     /** Waiting for the window to say who this browser is: its ask's id. */
     let asking: string | undefined;
+    /** A browser open on a share link rather than a guest's chat. */
+    let viewer: Viewer | undefined;
+    let viewerExpiry: ReturnType<typeof setTimeout> | undefined;
     let heardAt = Date.now();
     const end = () => {
       try {
@@ -827,6 +1000,18 @@ export function registerGuests(app: FastifyInstance, ctx: GuestsContext) {
           const hello = JSON.parse(bytes.toString("utf8")) as Record<string, unknown>;
           if (!hello || hello.t !== "hello") return end();
           clearTimeout(helloWait);
+          if (hello.s !== undefined) {
+            let got: ReturnType<typeof admitViewer>;
+            try {
+              got = admitViewer(hello, serverRandom, eph);
+            } catch (err) {
+              if (err instanceof Denied) socket.send(JSON.stringify({ t: "denied", why: err.message }));
+              else ctx.log.warn(err, "a share hello failed");
+              return end();
+            }
+            session = { socket, guestId: "", inbound: got.inbound, outbound: new FrameCipher(got.h2g), ticket: b64u(randomBytes(32)), fileKey: randomBytes(32) };
+            return view(session, got.share, got.inner);
+          }
           let admitted: ReturnType<typeof admit>;
           try {
             admitted = admit(hello, serverRandom, eph);
@@ -842,6 +1027,7 @@ export function registerGuests(app: FastifyInstance, ctx: GuestsContext) {
         }
         if (!isBinary) throw new Error("Plain frame after the handshake");
         const frame = session.inbound.open(bytes);
+        if (viewer) return viewerSaid(viewer, frame);
         // Still waiting to be let in: nothing it says counts yet.
         if (!guest) return;
         if (frame.kind === "pull") return answered(session.guestId, frame.req, frame.payload);
@@ -858,6 +1044,83 @@ export function registerGuests(app: FastifyInstance, ctx: GuestsContext) {
         end();
       }
     });
+
+    /**
+     * A browser opened a share link (its box already opened with the share's key): shown it, refused, or asked about
+     * (guest contract, "Share links"). Who it is to the share: its guest pass, when the site sealed one to this computer
+     * for this share and address, else this connection alone.
+     */
+    function view(s: Session, share: Share, inner: Record<string, unknown>) {
+      const pass = passFor(inner.pass, share.id);
+      const ua = (str(inner, "ua") ?? "").slice(0, 400);
+      const name = guestName((str(inner, "name") ?? "").slice(0, 1000)).slice(0, MAX_DEVICE_NAME_LENGTH);
+      const v: Viewer = {
+        s,
+        shareId: share.id,
+        who: pass ?? `c:${b64u(randomBytes(12))}`,
+        shown: false,
+        refuse: (why) => {
+          send(s, { t: "refused", why });
+          end();
+        },
+        end: () => {
+          send(s, { t: "stopped" });
+          end();
+        },
+      };
+      viewer = v;
+      viewers.add(v);
+      // Stopped by the owner or not, it ends at its `until` while open.
+      if (share.until !== null) {
+        const wait = share.until - Date.now();
+        viewerExpiry = setTimeout(() => v.end(), Math.max(0, Math.min(MAX_TIMER_MS, wait)));
+      }
+      const shares = ctx.shares!;
+      const asked = shares.request(share.id, v.who);
+      switch (shareDecision(share.private, asked, !!name, shares.pending(share.id))) {
+        case "shared":
+          return show(v, share);
+        case "rejected":
+          return v.refuse(`${ctx.selfName()} didn't let you in.`);
+        case "noName":
+          return v.refuse("Type your name to ask for this link.");
+        case "full":
+          return v.refuse("Too many people are waiting. Try again later.");
+        case "waiting": {
+          const request: ShareRequest = { who: v.who, name, ua, state: "pending", at: asked?.at ?? Date.now() };
+          shares.setRequest(share.id, request);
+          send(s, { t: "waiting", host: { name: ctx.selfName() } });
+          requestChanged(share.id, request);
+          shareChanged(share.id);
+          // Asked once per browser: one already waiting that comes back isn't news.
+          if (!asked) ctx.onShareRequest?.({ shareId: share.id, name });
+          return;
+        }
+      }
+    }
+
+    /** What a viewer says once its connection is sealed: only once it's been shown the share, and only these. */
+    function viewerSaid(v: Viewer, frame: ReturnType<FrameCipher["open"]>) {
+      if (!v.shown || frame.kind !== "json" || !frame.value || typeof frame.value !== "object") return;
+      const o = frame.value as Record<string, unknown>;
+      if (o.t === "join") {
+        // "Join as guest": a fresh guest invite, as the Invite pane makes, its site link said back.
+        const invite = ctx.address() ? api.invite() : undefined;
+        if (invite) send(v.s, { t: "invite", url: invite.url });
+        return;
+      }
+      if (o.t === "plain") {
+        // As a guest's: a one-use link to a big file of this share, served UNENCRYPTED, asked only over this sealed socket.
+        const id = str(o, "id") ?? "";
+        const f = openShare(v.shareId)?.files.find((x) => x.id === id);
+        if (!f || f.size < GUEST_PLAIN_MIN_BYTES) return send(v.s, { t: "plain", id, why: "This file can't be saved that way." });
+        const now = Date.now();
+        for (const [k, p] of plains) if (p.until < now) plains.delete(k);
+        const token = b64u(randomBytes(32));
+        plains.set(token, { ticket: v.s.ticket, guestId: "", id, until: now + GUEST_PLAIN_MS, share: v.shareId });
+        return send(v.s, { t: "plain", id, token });
+      }
+    }
 
     /** Let in as `who`: this connection is theirs, and their page is welcomed with their history. */
     function letIn(who: HostedGuest, isNew: boolean) {
@@ -911,6 +1174,13 @@ export function registerGuests(app: FastifyInstance, ctx: GuestsContext) {
     socket.on("close", () => {
       clearTimeout(helloWait);
       clearInterval(ping);
+      clearTimeout(viewerExpiry);
+      if (viewer && session) {
+        viewers.delete(viewer);
+        viewerTickets.delete(session.ticket);
+        for (const [k, p] of plains) if (p.ticket === session.ticket) plains.delete(k);
+        return;
+      }
       if (!session || !guest) return;
       tickets.delete(session.ticket);
       for (const [k, p] of plains) if (p.ticket === session.ticket) plains.delete(k);
@@ -977,6 +1247,9 @@ export function registerGuests(app: FastifyInstance, ctx: GuestsContext) {
    * range of whole chunks. Plain octets with no name: its type and name are in the sealed chat.
    */
   app.get<{ Params: { id: string }; Querystring: { size?: string } }>("/g/file/:id", async (request, reply) => {
+    // A share link's viewer: only files of their connection's share, while it's open and the file is still as picked.
+    const v = viewerTickets.get(String(request.headers[TICKET_HEADER] ?? ""));
+    if (v) return viewerFile(request, reply, v);
     const who = ticketed(request);
     if (!who) return reply.code(401).send();
     const a = hostFile(who.guest.id, request.params.id);
@@ -1004,21 +1277,55 @@ export function registerGuests(app: FastifyInstance, ctx: GuestsContext) {
   app.get<{ Params: { token: string } }>("/g/plain/:token", async (request, reply) => {
     const p = plains.get(request.params.token);
     plains.delete(request.params.token);
+    if (p?.share !== undefined) {
+      // A share link's file: only while the viewer's connection that asked lasts and the share is open.
+      const v = viewerTickets.get(p.ticket);
+      const f = v?.shareId === p.share && p.until >= Date.now() ? openShare(p.share)?.files.find((x) => x.id === p.id) : undefined;
+      const path = f && f.size >= GUEST_PLAIN_MIN_BYTES ? await stillThere(f) : undefined;
+      if (!f || !path) return reply.code(404).send();
+      return plainDownload(reply, path, f.name, f.size, f.mime);
+    }
     const s = p && tickets.get(p.ticket);
     const guest = p && s && s.guestId === p.guestId ? all().find((g) => g.id === p.guestId && !g.removed && g.key) : undefined;
     const a = p && guest && p.until >= Date.now() ? hostFile(guest.id, p.id) : undefined;
     if (!p || !a || a.size < GUEST_PLAIN_MIN_BYTES) return reply.code(404).send();
     const path = await ctx.chats.localPath(p.id).catch(() => undefined);
-    const file = path && (await open(path, "r").catch(() => undefined));
+    if (!path) return reply.code(404).send();
+    return plainDownload(reply, path, a.name, a.size, a.mimeType);
+  });
+
+  /** A file UNENCRYPTED, as a download (a plain link's): its name and type said, as the contract's /g/plain says. */
+  async function plainDownload(reply: FastifyReply, path: string, name: string, size: number, mime: string) {
+    const file = await open(path, "r").catch(() => undefined);
     if (!file) return reply.code(404).send();
-    const ascii = a.name.replace(/[^\x20-\x7e]|["\\]/g, "_");
+    const ascii = name.replace(/[^\x20-\x7e]|["\\]/g, "_");
     return reply
       .header("cache-control", "no-store")
-      .header("content-disposition", `attachment; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(a.name)}`)
-      .header("content-length", a.size)
-      .type(a.mimeType || "application/octet-stream")
+      .header("content-disposition", `attachment; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(name)}`)
+      .header("content-length", size)
+      .type(mime || "application/octet-stream")
       .send(file.createReadStream());
-  });
+  }
+
+  /**
+   * One of a share's files to a viewer of it, sealed with their connection's file key exactly as a guest's host files
+   * are (`file:<fileId>`, or `thumb:<fileId>:<px>` for `?size=`), by range. 404 once the share is stopped, expired or
+   * deleted, for a file not in it, or one moved, deleted or changed since it was picked.
+   */
+  async function viewerFile(request: FastifyRequest<{ Params: { id: string }; Querystring: { size?: string } }>, reply: FastifyReply, v: Viewer) {
+    const f = openShare(v.shareId)?.files.find((x) => x.id === request.params.id);
+    const path = f && (await stillThere(f));
+    if (!f || !path) return reply.code(404).send();
+    reply.header("cache-control", "no-store");
+    if (request.query.size !== undefined) {
+      const px = Number(request.query.size);
+      if (!THUMB_SIZES.has(px) || !isMedia(f.mime)) return reply.code(404).send();
+      const jpeg = await ctx.shareThumbnail?.(f.id, path, px, f.name).catch(() => undefined);
+      if (!jpeg) return reply.code(404).send();
+      return reply.type("application/octet-stream").send(sealWhole(v.s.fileKey, `thumb:${f.id}:${px}`, jpeg));
+    }
+    return sealedRanged(request, reply, path, f.size, v.s.fileKey, `file:${f.id}`);
+  }
 
   /** A screenshot of one of the guest's own issues, small (or at full size with `?full=1`), sealed as a file body. Only that guest's issues. */
   app.get<{ Params: { issue: string; n: string }; Querystring: { full?: string } }>("/g/shot/:issue/:n", async (request, reply) => {
@@ -1057,7 +1364,7 @@ export function registerGuests(app: FastifyInstance, ctx: GuestsContext) {
     return reply.send(body);
   }
 
-  return {
+  const api = {
     /**
      * A fresh invite, joinable for GUEST_INVITE_MS and as often as needed meanwhile; undefined without a Wi-Fi address.
      * `url` goes through GUEST_SITE for the guest's pass; `direct`, the same invite straight here, works without internet.
@@ -1092,6 +1399,110 @@ export function registerGuests(app: FastifyInstance, ctx: GuestsContext) {
       if (!waiting) throw new HttpError(404, "They've already joined");
       if (guestId !== undefined && !waiting.ask.past.some((g) => g.id === guestId)) throw new HttpError(404, "No such guest");
       waiting.settle(guestId);
+    },
+
+    // ---------- Share links, for this computer's own window ----------
+
+    /** Every share link, newest first. */
+    shares(): ShareSummary[] {
+      return ctx.shares?.list(Date.now()) ?? [];
+    },
+
+    /** One share link with its files, requests and links (undefined while this computer has no Wi-Fi address). */
+    share(id: string): ShareDetail {
+      const share = ctx.shares?.get(id);
+      if (!share) throw new HttpError(404, "No such link");
+      const at = ctx.address();
+      return {
+        ...ctx.shares!.summary(share, Date.now()),
+        fileList: share.files.map(shownFile),
+        requests: ctx.shares!.requests(id).map(requestShown),
+        ...(at && shareLinks(at, share, contacts.identity().publicKey)),
+      };
+    },
+
+    /**
+     * A new share link of `files` (where they are on this computer: read from there, never copied; each must be a file)
+     * and `text`. Its key is made here and only ever leaves in its links, after `#`.
+     */
+    async createShare(input: { files: { path: string; name: string; mime: string; ratio?: number; seconds?: number }[]; text: string; private: boolean; expiry: number | null }): Promise<ShareDetail> {
+      if (!ctx.shares) throw new HttpError(404, "Share links aren't hosted here");
+      const files: KeptShareFile[] = [];
+      // Looked at a slice at a time: a big pick never holds everything else up.
+      for (let at = 0; at < input.files.length; at += 32) {
+        const slice = input.files.slice(at, at + 32);
+        const found = await Promise.all(slice.map((f) => stat(f.path).catch(() => undefined)));
+        for (const [i, info] of found.entries()) {
+          const f = slice[i]!;
+          if (!info?.isFile()) throw new HttpError(400, `${f.name} isn't a file AirVite can share. It may have moved.`);
+          files.push({
+            id: b64u(randomBytes(12)),
+            name: f.name.slice(0, 255),
+            size: info.size,
+            mime: f.mime,
+            ...(f.ratio !== undefined && isMedia(f.mime) && { ratio: f.ratio }),
+            ...(f.seconds !== undefined && { seconds: f.seconds }),
+            path: f.path,
+            changedAt: info.mtimeMs,
+          });
+        }
+      }
+      const now = Date.now();
+      const share: Share = { id: b64u(randomBytes(16)), key: b64u(randomBytes(32)), text: input.text, files, private: input.private, until: input.expiry === null ? null : now + input.expiry, createdAt: now };
+      ctx.shares.add(share);
+      shareChanged(share.id);
+      watchExpiry();
+      return api.share(share.id);
+    },
+
+    /** The owner stops a link: its open pages are told (sealed `stopped`) and closed, and its files read 404 from now. */
+    stopShare(id: string) {
+      if (!ctx.shares?.get(id)) throw new HttpError(404, "No such link");
+      ctx.shares.stop(id, Date.now());
+      for (const v of [...viewers]) if (v.shareId === id) v.end();
+      shareChanged(id);
+    },
+
+    /** A stopped or expired link goes, with its requests and views. */
+    deleteShare(id: string) {
+      const share = ctx.shares?.get(id);
+      if (!share) throw new HttpError(404, "No such link");
+      if (shareState(share, Date.now()) === "open") throw new HttpError(409, "Stop the link before deleting it");
+      ctx.shares!.delete(id);
+      // A file the host app made for this link (a Clipboard picture) has nothing else using it: it goes too, with its folder.
+      const own = ctx.shareFilesDir && resolve(ctx.shareFilesDir);
+      if (own) for (const f of share.files) {
+        const dir = dirname(resolve(f.path));
+        if (dirname(dir) === own) void rm(dir, { recursive: true, force: true }).catch(() => undefined);
+      }
+      ctx.tellWindow({ type: "share:deleted", id });
+    },
+
+    /**
+     * Allow or Reject one browser for this share only: every open page of theirs on it is shown it (sealed `shared`) or
+     * refused and closed. Allowed, a browser that came with a guest pass gets straight in next time.
+     */
+    answerShare(id: string, who: string, allow: boolean) {
+      const share = ctx.shares?.get(id);
+      const asked = share && ctx.shares!.request(id, who);
+      if (!share || !asked) throw new HttpError(404, "No such request");
+      const request: ShareRequest = { ...asked, state: allow ? "allowed" : "rejected" };
+      ctx.shares!.setRequest(id, request);
+      const open = shareState(share, Date.now()) === "open";
+      for (const v of [...viewers]) {
+        if (v.shareId !== id || v.who !== who) continue;
+        if (!allow) v.refuse(`${ctx.selfName()} didn't let you in.`);
+        else if (open) show(v, share);
+      }
+      requestChanged(id, request);
+      shareChanged(id);
+    },
+
+    /** A share file's picture for this computer's window. */
+    async shareThumb(id: string, fileId: string, px: number): Promise<Buffer | undefined> {
+      const f = ctx.shares?.get(id)?.files.find((x) => x.id === fileId);
+      const path = f && isMedia(f.mime) ? await stillThere(f) : undefined;
+      return path ? ctx.shareThumbnail?.(f!.id, path, px, f!.name) : undefined;
     },
 
     /**
@@ -1170,7 +1581,12 @@ export function registerGuests(app: FastifyInstance, ctx: GuestsContext) {
         p.reject(new HttpError(503, "Its sender isn't here"));
       }
       pulls.clear();
+      clearTimeout(expiryTimer);
+      for (const v of viewers) v.s.socket.close();
+      viewers.clear();
+      viewerTickets.clear();
     },
   };
+  return api;
 }
 export type Guests = ReturnType<typeof registerGuests>;

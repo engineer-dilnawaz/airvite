@@ -15,6 +15,60 @@ export interface Feature {
  */
 export const RELEASES: { version: string; required?: boolean; features: Feature[] }[] = [
   {
+    version: "0.2.29",
+    features: [
+      {
+        title: "Share links",
+        description: "Turn photos, videos, files and a note into a link and a QR code that anyone on your Wi-Fi can open in their browser, no app needed. Everything stays on your device and is sent straight from it, encrypted, while the link is on. Choose who can open it (anyone with the link, or only people you let in) and how long it lasts, preview what you picked before it goes live, and paste from the Clipboard into the note. Stop a link at any time; your links show as a list or a grid with the time each has left.",
+        tryIt: "Open Devices, tap Share files & text, add a photo and tap Create link, then scan the code with another phone.",
+      },
+      {
+        title: "Share links open in any browser",
+        description: "Someone without the app sees your note and files on a clean page: photos and videos to swipe through, songs and videos that play as they arrive, and Save all. Everything stays encrypted, and the AirVite opening plays while it connects.",
+        tryIt: "Make a share link, then scan its code with a phone that doesn't have AirVite.",
+      },
+      {
+        title: "Record a voice note for a link",
+        on: "android",
+        description: "A share link can hold a voice note recorded right there, full screen: pause and carry on, listen back in the app's player, then record more onto the end before you add it.",
+        tryIt: "In a new link, tap Voice note, say something, tap play to listen, then Add to link.",
+      },
+      {
+        title: "AirVite in the Mac Share menu",
+        on: "laptop",
+        description: "Share files to AirVite from Finder or Photos: pick a chat to send them to, or turn them into a share link.",
+        tryIt: "Select a file in Finder, choose Share, then AirVite. If it isn't listed, tick AirVite under Share → Edit Extensions.",
+      },
+      {
+        title: "Updates show up on their own",
+        description: "A new version is offered as soon as you open AirVite or come back to it, with no need to check by hand. Later hides it until you next open the app.",
+        tryIt: "When a new version is out, open AirVite and tap Update.",
+      },
+      {
+        title: "Emoji and reactions",
+        description: "Every message box has an emoji picker with search, skin tones and your recent ones, in the keyboard's place on the phone. Press and hold a message on the phone, or point at it on the laptop, to react with 👍 ❤️ 😂 😮 😢 or any emoji; tap a reaction to see who gave it. A message of a single emoji shows large, without a bubble.",
+        tryIt: "Open a chat, tap the smiley in the message box, pick an emoji and send it; then hold a message and react to it.",
+      },
+      {
+        title: "A simpler Devices tab",
+        description: "Devices is one clean list. The + at the top invites a guest or joins with a link, and Share files & text sits at the foot. With no one nearby yet, device icons drift slowly around the logo and two steps say how to bring someone in.",
+        tryIt: "Open Devices and tap the + at the top.",
+      },
+      {
+        title: "Scan a QR code from Devices",
+        on: "android",
+        description: "The scan icon at the top of Devices opens the camera to join another device or a link from its QR code.",
+        tryIt: "Open Devices, tap the scan icon at the top right and point it at another device's code.",
+      },
+      {
+        title: "Phone size follows the window",
+        on: "laptop",
+        description: "Resizing the window away from phone size now turns phone mode off at once, instead of leaving it ticked.",
+        tryIt: "Tick Phone Mode in the menu-bar icon's menu, then drag the window wider: the tick goes.",
+      },
+    ],
+  },
+  {
     version: "0.2.28",
     features: [
       {

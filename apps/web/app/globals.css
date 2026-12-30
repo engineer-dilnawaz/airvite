@@ -316,6 +316,137 @@ body {
   }
 }
 
+/* The guest page's waiting mark (guest/splash-mark.tsx): the phone app's opening, intro_green.xml, with its timings and
+   curves (intro_in_out, intro_out, intro_pop). Everything rests on the finished name, so less motion shows just that.
+   Then a soft light runs along the A and the V every few seconds while the guest waits. */
+.splash-mark {
+  --sm-0: #5eeab0;
+  --sm-1: #10b981;
+  --sm-2: #047857;
+}
+:root[data-accent="purple"] .splash-mark {
+  --sm-0: #8b9cff;
+  --sm-1: #7c3aed;
+  --sm-2: #5b21b6;
+}
+.splash-mark .sm-s0 {
+  stop-color: var(--sm-0);
+}
+.splash-mark .sm-s1 {
+  stop-color: var(--sm-1);
+}
+.splash-mark .sm-s2 {
+  stop-color: var(--sm-2);
+}
+/* The name's letters: the theme's tinted ink, 4.5:1 or more on the page in both themes. */
+.splash-mark .sm-ink {
+  stroke: var(--chip-on-ink);
+}
+.splash-mark .sm-dot {
+  fill: var(--chip-on-ink);
+}
+@keyframes sm-draw {
+  from {
+    stroke-dashoffset: 93;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+.splash-mark .sm-draw {
+  stroke-dasharray: 92 200;
+  animation: sm-draw 560ms cubic-bezier(0.65, 0, 0.35, 1) both;
+}
+.splash-mark .sm-draw.sm-later {
+  animation-delay: 140ms;
+}
+@keyframes sm-pop {
+  from {
+    transform: translate(23px, 33px) scale(0) translate(-23px, -33px);
+  }
+  to {
+    transform: translate(23px, 33px) scale(1) translate(-23px, -33px);
+  }
+}
+.splash-mark .sm-bar {
+  animation: sm-pop 380ms cubic-bezier(0.34, 1.56, 0.64, 1) 620ms both;
+}
+/* The pair starts centred, then slides left as the name grows (at 900 ms and 1420 ms). */
+@keyframes sm-slide {
+  0%,
+  48.39% {
+    transform: translateX(38.4px);
+    animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  76.34% {
+    transform: translateX(18.9px);
+    animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  100% {
+    transform: translateX(0);
+  }
+}
+.splash-mark .sm-slide {
+  animation: sm-slide 1860ms both;
+}
+@keyframes sm-v {
+  from {
+    transform: translateX(32px);
+  }
+  to {
+    transform: translateX(71px);
+  }
+}
+.splash-mark .sm-v {
+  transform: translateX(71px);
+  animation: sm-v 620ms cubic-bezier(0.22, 1, 0.36, 1) 900ms both;
+}
+@keyframes sm-rise {
+  from {
+    opacity: 0;
+    transform: translateY(5px) translate(var(--px), var(--py)) scale(0.9) translate(calc(-1 * var(--px)), calc(-1 * var(--py)));
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) translate(var(--px), var(--py)) scale(1) translate(calc(-1 * var(--px)), calc(-1 * var(--py)));
+  }
+}
+.splash-mark .sm-rise {
+  animation: sm-rise 420ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+@keyframes sm-glint {
+  0% {
+    stroke-dashoffset: 13;
+    opacity: 0;
+  }
+  4% {
+    opacity: 0.55;
+  }
+  19% {
+    opacity: 0.55;
+  }
+  23%,
+  100% {
+    stroke-dashoffset: -92;
+    opacity: 0;
+  }
+}
+.splash-mark .sm-glint {
+  stroke: #fff;
+  stroke-dasharray: 12 300;
+  stroke-dashoffset: 13;
+  opacity: 0;
+  animation: sm-glint 5200ms cubic-bezier(0.65, 0, 0.35, 1) 2400ms infinite;
+}
+.splash-mark .sm-glint.sm-later {
+  animation-delay: 2540ms;
+}
+@media (prefers-reduced-motion: reduce) {
+  .splash-mark * {
+    animation: none !important;
+  }
+}
+
 /* The mark carrying a VPN warning: a shiver every few seconds, so it keeps catching the eye without nagging. */
 @keyframes logo-shake {
   0%,
@@ -430,6 +561,21 @@ body {
 .page-in {
   animation: page-in 320ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
+/* A share link's page (guest/share-parts.tsx): its sections rise 14px into place once, one after another. */
+@keyframes share-rise {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
+  }
+}
+.share-rise {
+  animation: share-rise 560ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+@media (prefers-reduced-motion: reduce) {
+  .share-rise {
+    animation: none;
+  }
+}
 /* An album opening from its bubble: it rises into place. */
 @keyframes album-in {
   from {
@@ -536,10 +682,15 @@ body {
   animation: caret-blink 1s ease-in-out infinite;
 }
 /* The join QR code: its dots ripple in from the centre, and a ring spreads from the card on each scan. */
-@keyframes qr-dot-in {
+@keyframes qr-in {
   from {
     opacity: 0;
-    transform: scale(0.2);
+    transform: scale(0.94);
+  }
+}
+@keyframes qr-reveal {
+  from {
+    transform: scale(0);
   }
 }
 @keyframes qr-ripple {
@@ -557,10 +708,14 @@ body {
   width: 100%;
   height: 100%;
 }
-.qr-dot {
+/* 420ms whatever the code's size: the whole code settles in while one masked circle uncovers the dots from the centre. */
+.qr-in {
+  animation: qr-in 300ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.qr-reveal {
   transform-box: fill-box;
   transform-origin: center;
-  animation: qr-dot-in 360ms cubic-bezier(0.34, 1.56, 0.64, 1) both;
+  animation: qr-reveal 420ms cubic-bezier(0.33, 1, 0.68, 1) both;
 }
 .qr-ripple {
   animation: qr-ripple 900ms cubic-bezier(0.22, 1, 0.36, 1) both;
@@ -576,7 +731,8 @@ body {
   .typing-dot,
   .letter-in,
   .caret,
-  .qr-dot,
+  .qr-in,
+  .qr-reveal,
   .qr-ripple {
     animation: none;
   }
@@ -1380,4 +1536,161 @@ body {
 }
 .dome-drop > * {
   animation: dome-drop-x var(--spring-05-200-ms) var(--spring-05-200-capped) both;
+}
+
+/* Reactions (reactions.tsx): the bar springs up from where the bubble was pressed, its items popping in 25 ms apart with
+   a slight overshoot, over a dimming scrim; it all leaves quicker (140 ms, ease-in) and in reverse. A chip that comes or
+   becomes yours pops in. Transform and opacity only; with reduced motion, fades. */
+@keyframes reaction-bar-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.6);
+  }
+}
+@keyframes reaction-bar-out {
+  to {
+    opacity: 0;
+    transform: translateY(4px) scale(0.7);
+  }
+}
+@keyframes reaction-item-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.3);
+  }
+}
+@keyframes reaction-item-out {
+  to {
+    opacity: 0;
+    transform: scale(0.5);
+  }
+}
+@keyframes reaction-fade-in {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes reaction-fade-out {
+  to {
+    opacity: 0;
+  }
+}
+@keyframes reaction-chip-pop {
+  0% {
+    opacity: 0;
+    transform: scale(0.4);
+  }
+  60% {
+    opacity: 1;
+    transform: scale(1.18);
+  }
+}
+.reaction-bar {
+  animation: reaction-bar-in 320ms cubic-bezier(0.34, 1.56, 0.64, 1) both;
+}
+.reaction-item {
+  animation: reaction-item-in 300ms cubic-bezier(0.34, 1.56, 0.64, 1) both;
+  animation-delay: calc(var(--i, 0) * 25ms + 40ms);
+}
+.reaction-scrim {
+  animation: reaction-fade-in 220ms ease-out both;
+}
+[data-leaving] .reaction-bar {
+  animation: reaction-bar-out 140ms cubic-bezier(0.4, 0, 1, 1) both;
+}
+[data-leaving] .reaction-item {
+  animation: reaction-item-out 110ms cubic-bezier(0.4, 0, 1, 1) both;
+  animation-delay: calc((5 - var(--i, 0)) * 6ms);
+}
+[data-leaving] .reaction-scrim {
+  animation: reaction-fade-out 140ms cubic-bezier(0.4, 0, 1, 1) both;
+}
+.reaction-chip-pop {
+  animation: reaction-chip-pop 360ms cubic-bezier(0.34, 1.56, 0.64, 1) both;
+}
+.emoji-popover {
+  animation: reaction-bar-in 260ms cubic-bezier(0.34, 1.56, 0.64, 1) both;
+}
+@media (prefers-reduced-motion: reduce) {
+  .reaction-bar,
+  .reaction-item,
+  .reaction-chip-pop,
+  .emoji-popover {
+    animation: reaction-fade-in 160ms ease-out both;
+  }
+  [data-leaving] .reaction-bar,
+  [data-leaving] .reaction-item,
+  [data-leaving] .reaction-scrim {
+    animation: reaction-fade-out 100ms ease-in both;
+  }
+}
+
+/* The emoji picker (emoji-panel.tsx) in the app's own colours, flat: no border, no shadow. */
+.emoji-panel.EmojiPickerReact,
+.emoji-panel {
+  --epr-bg-color: var(--panel);
+  --epr-category-label-bg-color: var(--panel);
+  --epr-text-color: var(--foreground);
+  --epr-hover-bg-color: var(--hover);
+  --epr-hover-bg-color-reduced-opacity: var(--hover);
+  --epr-focus-bg-color: var(--hover);
+  --epr-highlight-color: var(--accent);
+  --epr-search-input-bg-color: var(--field);
+  --epr-search-input-bg-color-active: var(--field);
+  --epr-category-icon-active-color: var(--accent);
+  --epr-picker-border-color: transparent;
+  --epr-skin-tone-picker-menu-color: var(--panel);
+  --epr-emoji-variation-picker-bg-color: var(--panel);
+  --epr-reactions-bg-color: var(--panel);
+  --epr-dark-bg-color: var(--panel);
+  --epr-dark-category-label-bg-color: var(--panel);
+  --epr-dark-text-color: var(--foreground);
+  --epr-dark-hover-bg-color: var(--hover);
+  --epr-dark-hover-bg-color-reduced-opacity: var(--hover);
+  --epr-dark-focus-bg-color: var(--hover);
+  --epr-dark-highlight-color: var(--accent);
+  --epr-dark-search-input-bg-color: var(--field);
+  --epr-dark-search-input-bg-color-active: var(--field);
+  --epr-dark-category-icon-active-color: var(--accent);
+  --epr-dark-picker-border-color: transparent;
+  --epr-dark-skin-tone-picker-menu-color: var(--panel);
+  --epr-dark-emoji-variation-picker-bg-color: var(--panel);
+  --epr-dark-reactions-bg-color: var(--panel);
+  border: 0 !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+}
+.emoji-panel [data-epr-part="search-input"] {
+  border: 0 !important;
+  box-shadow: none !important;
+}
+.emoji-panel [data-epr-part="variation-picker"] {
+  box-shadow: none !important;
+  border: 0 !important;
+  background: var(--panel);
+}
+
+/* Devices' empty state (device-picker.tsx NoOneNearby): the devices go round the mark once every 40 s, upright. */
+.devices-orbit {
+  animation: devices-orbit 40s linear infinite;
+}
+.devices-orbit-upright {
+  transform: rotate(calc(-1 * var(--a)));
+  animation: devices-upright 40s linear infinite;
+}
+@keyframes devices-orbit {
+  to {
+    rotate: 360deg;
+  }
+}
+@keyframes devices-upright {
+  to {
+    rotate: -360deg;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .devices-orbit,
+  .devices-orbit-upright {
+    animation: none;
+  }
 }

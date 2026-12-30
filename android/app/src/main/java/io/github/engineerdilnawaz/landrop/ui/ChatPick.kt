@@ -514,7 +514,7 @@ fun PickedViewer(items: List<Picked>, at: Int, onDismiss: () -> Unit) {
  * wash of its colour. Its own ✕ removes it at once; while picking, a mark shows instead.
  */
 @Composable
-private fun PickedTile(p: Picked, mark: Boolean?, onRemove: () -> Unit, onTap: () -> Unit, onLong: () -> Unit) {
+internal fun PickedTile(p: Picked, mark: Boolean?, onRemove: () -> Unit, onTap: () -> Unit, onLong: () -> Unit) {
     Box(Modifier.aspectRatio(1f).pickedFrame(16.dp).combinedClickable(onLongClick = onLong, onClick = onTap)) {
         if (p.picture) PickedFace(p, Modifier.matchParentSize())
         else {

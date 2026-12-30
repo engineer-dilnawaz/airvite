@@ -15,6 +15,8 @@ export interface SharedFile {
   url: string;
   name: string;
   size: number;
+  /** Where it is on this computer: a share link made of it reads it from there (never copied). The chat window only. */
+  path: string;
 }
 
 /** Waiting for the chat window. */
@@ -50,7 +52,7 @@ export function shareIn(paths: string[]): boolean {
       if (!info.isFile()) continue;
       const id = randomUUID();
       offered.set(id, path);
-      waiting.push({ url: `${SCHEME}://${id}`, name: basename(path), size: info.size });
+      waiting.push({ url: `${SCHEME}://${id}`, name: basename(path), size: info.size, path });
       added = true;
     } catch {
       // Gone, or not a path at all (one of Electron's own arguments).

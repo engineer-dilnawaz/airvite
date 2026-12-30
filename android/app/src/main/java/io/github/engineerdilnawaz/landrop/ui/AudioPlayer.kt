@@ -54,18 +54,15 @@ internal val artColours = listOf(
 /**
  * An audio file full screen: its cover (the type on a gradient that breathes while playing), name and size, a big
  * waveform you can tap or drag to move through, its times, and back 10 s, play/pause, ahead 10 s and the speed.
+ * [action]: at the header's right, such as Add to link; [extra]: at the right of the controls, across from the speed.
  */
 @Composable
-fun AudioScreen(m: Message, a: Attach.Audio, onDismiss: () -> Unit) {
-    BackHandler(onBack = onDismiss)
+fun AudioScreen(m: Message, a: Attach.Audio, action: (@Composable () -> Unit)? = null, extra: (@Composable () -> Unit)? = null, onDismiss: () -> Unit) {
     val player = LocalPlayer.current
     val playing = player.isPlaying(m.id)
     val progress = player.at(m.id)
     val ext = a.name.substringAfterLast('.', "").uppercase().take(4).ifEmpty { "AUDIO" }
     val (top, bottom) = artColours[abs(a.name.hashCode()) % artColours.size]
-    val breath by rememberInfiniteTransition(label = "breath").animateFloat(
-        1f, 1.04f, infiniteRepeatable(tween(1200), RepeatMode.Reverse), label = "scale",
-    )
     // Its length: from the message, else read from the file itself (laptop recordings often don't say).
     val context = androidx.compose.ui.platform.LocalContext.current
     val read by androidx.compose.runtime.produceState(a.seconds, a.asset) {
@@ -81,74 +78,97 @@ fun AudioScreen(m: Message, a: Attach.Audio, onDismiss: () -> Unit) {
     val seconds = read.takeIf { it > 0 } ?: player.length(m.id, 0)
     fun skip(by: Int) = player.seek(m.id, progress + by.toFloat() / seconds.coerceAtLeast(1))
 
+    AudioFrame(
+        Color(top), Color(bottom), playing, onDismiss, whoSent(m.senderId, m.senderName), chatInfoTime(m.createdAt), a.name, "${bytes(a.size)} · $ext", action,
+        cover = {
+            Wave(a.name, 1f, playing, Color.White.copy(alpha = 0.9f), Color.White, Modifier.fillMaxWidth(0.6f).height(72.dp), count = 18)
+            Text(ext, Modifier.align(Alignment.BottomStart).padding(20.dp), fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Color.White.copy(alpha = 0.85f))
+        },
+    ) {
+        // Tap or drag along the waveform to move through it.
+        Wave(
+            a.name, progress, playing, colors.accentFill, colors.foreground.copy(alpha = 0.18f),
+            Modifier.fillMaxWidth().height(56.dp)
+                .pointerInput(m.id) { detectTapGestures { player.seek(m.id, it.x / size.width) } }
+                .pointerInput(m.id) { detectHorizontalDragGestures { change, _ -> player.seek(m.id, change.position.x / size.width) } },
+            count = 56,
+        )
+        Spacer(Modifier.height(8.dp))
+        Row {
+            // Where it is, and how long it is in all.
+            Text(longClock((progress * seconds).toInt()), fontSize = 13.sp, color = colors.muted)
+            Spacer(Modifier.weight(1f))
+            if (seconds > 0) Text(longClock(seconds), fontSize = 13.sp, color = colors.muted)
+        }
+        Spacer(Modifier.height(20.dp))
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.width(64.dp)) { SpeedChip(player.speed(m.id), colors.foreground, big = true) { player.nextSpeed(m.id) } }
+            Spacer(Modifier.weight(1f))
+            IconButton(onClick = { skip(-10) }, Modifier.size(52.dp)) { Icon(Ico.Back10, "Back 10 seconds", Modifier.size(30.dp), tint = colors.foreground) }
+            Spacer(Modifier.width(16.dp))
+            Box(
+                Modifier.size(72.dp).clip(CircleShape).background(colors.accentFill).clickable { player.toggle(m.id, a.name, a.seconds, a.asset) },
+                contentAlignment = Alignment.Center,
+            ) { Icon(if (playing) Ico.PauseBold else Ico.PlayBold, if (playing) "Pause" else "Play", Modifier.size(30.dp), tint = Color.White) }
+            Spacer(Modifier.width(16.dp))
+            IconButton(onClick = { skip(10) }, Modifier.size(52.dp)) { Icon(Ico.Ahead10, "Ahead 10 seconds", Modifier.size(30.dp), tint = colors.foreground) }
+            Spacer(Modifier.weight(1f))
+            Box(Modifier.width(64.dp), contentAlignment = Alignment.CenterEnd) { extra?.invoke() }
+        }
+    }
+}
+
+/**
+ * The audio player's page, shared with the voice recorder: the top, from the bar to the name, on two colours drifting
+ * slowly (livelier while [lively]); the header (close, [title] over [subtitle], [action] at its right); the cover, a
+ * squircle on the two colours that breathes while lively, holding [cover]; [name] and [detail] under it; then [controls].
+ */
+@Composable
+internal fun AudioFrame(
+    top: Color, bottom: Color, lively: Boolean, onDismiss: () -> Unit,
+    title: String, subtitle: String, name: String, detail: String,
+    action: (@Composable () -> Unit)? = null,
+    cover: @Composable androidx.compose.foundation.layout.BoxScope.() -> Unit,
+    controls: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit,
+) {
+    BackHandler(onBack = onDismiss)
+    val breath by rememberInfiniteTransition(label = "breath").animateFloat(
+        1f, 1.04f, infiniteRepeatable(tween(1200), RepeatMode.Reverse), label = "scale",
+    )
     Column(
         Modifier.fillMaxSize().background(colors.panel).clickable(interactionSource = null, indication = null) {}
             .navigationBarsPadding(),
     ) {
-        // The top, from the bar to the name, sits on the cover's colours drifting slowly, livelier while it plays.
         Box(Modifier.weight(1f).fillMaxWidth()) {
-        Aura(Color(top), Color(bottom), playing, Modifier.matchParentSize())
+        Aura(top, bottom, lively, Modifier.matchParentSize())
         // The glow runs up under the status bar; only what's on it keeps clear.
         Column(Modifier.fillMaxSize().statusBarsPadding()) {
         Row(Modifier.fillMaxWidth().height(64.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onDismiss) { Icon(Ico.Back, "Close", tint = colors.foreground) }
             Column(Modifier.weight(1f)) {
-                Text(whoSent(m.senderId, m.senderName), fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = colors.foreground, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(title, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = colors.foreground, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 // Over the glow, plain grey can fall below 4.5:1; the text colour softened stays well above it.
-                Text(chatInfoTime(m.createdAt), fontSize = 13.sp, color = colors.foreground.copy(alpha = 0.75f), maxLines = 1)
+                Text(subtitle, fontSize = 13.sp, color = colors.foreground.copy(alpha = 0.75f), maxLines = 1)
             }
+            action?.invoke()
         }
         Column(
             Modifier.weight(1f).fillMaxWidth().padding(horizontal = 32.dp),
             horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
         ) {
             Box(
-                Modifier.fillMaxWidth(0.78f).aspectRatio(1f).scale(if (playing) breath else 1f).clip(Squircle(40.dp))
-                    .background(Brush.linearGradient(listOf(Color(top), Color(bottom)))),
-                contentAlignment = Alignment.Center,
-            ) {
-                Wave(a.name, 1f, playing, Color.White.copy(alpha = 0.9f), Color.White, Modifier.fillMaxWidth(0.6f).height(72.dp), count = 18)
-                Text(ext, Modifier.align(Alignment.BottomStart).padding(20.dp), fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Color.White.copy(alpha = 0.85f))
-            }
-            Spacer(Modifier.height(36.dp))
-            Text(a.name, fontSize = 20.sp, lineHeight = 26.sp, fontWeight = FontWeight.SemiBold, color = colors.foreground, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            Spacer(Modifier.height(6.dp))
-            Text("${bytes(a.size)} · $ext", fontSize = 14.sp, color = colors.foreground.copy(alpha = 0.75f))
-        }
-        }
-        }
-        Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 24.dp)) {
-            // Tap or drag along the waveform to move through it.
-            Wave(
-                a.name, progress, playing, colors.accentFill, colors.foreground.copy(alpha = 0.18f),
-                Modifier.fillMaxWidth().height(56.dp)
-                    .pointerInput(m.id) { detectTapGestures { player.seek(m.id, it.x / size.width) } }
-                    .pointerInput(m.id) { detectHorizontalDragGestures { change, _ -> player.seek(m.id, change.position.x / size.width) } },
-                count = 56,
+                Modifier.fillMaxWidth(0.78f).aspectRatio(1f).scale(if (lively) breath else 1f).clip(Squircle(40.dp))
+                    .background(Brush.linearGradient(listOf(top, bottom))),
+                contentAlignment = Alignment.Center, content = cover,
             )
-            Spacer(Modifier.height(8.dp))
-            Row {
-                // Where it is, and how long it is in all.
-                Text(longClock((progress * seconds).toInt()), fontSize = 13.sp, color = colors.muted)
-                Spacer(Modifier.weight(1f))
-                if (seconds > 0) Text(longClock(seconds), fontSize = 13.sp, color = colors.muted)
-            }
-            Spacer(Modifier.height(20.dp))
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.width(64.dp)) { SpeedChip(player.speed(m.id), colors.foreground, big = true) { player.nextSpeed(m.id) } }
-                Spacer(Modifier.weight(1f))
-                IconButton(onClick = { skip(-10) }, Modifier.size(52.dp)) { Icon(Ico.Back10, "Back 10 seconds", Modifier.size(30.dp), tint = colors.foreground) }
-                Spacer(Modifier.width(16.dp))
-                Box(
-                    Modifier.size(72.dp).clip(CircleShape).background(colors.accentFill).clickable { player.toggle(m.id, a.name, a.seconds, a.asset) },
-                    contentAlignment = Alignment.Center,
-                ) { Icon(if (playing) Ico.PauseBold else Ico.PlayBold, if (playing) "Pause" else "Play", Modifier.size(30.dp), tint = Color.White) }
-                Spacer(Modifier.width(16.dp))
-                IconButton(onClick = { skip(10) }, Modifier.size(52.dp)) { Icon(Ico.Ahead10, "Ahead 10 seconds", Modifier.size(30.dp), tint = colors.foreground) }
-                Spacer(Modifier.weight(1f))
-                Spacer(Modifier.width(64.dp))
-            }
+            Spacer(Modifier.height(36.dp))
+            Text(name, fontSize = 20.sp, lineHeight = 26.sp, fontWeight = FontWeight.SemiBold, color = colors.foreground, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Spacer(Modifier.height(6.dp))
+            Text(detail, fontSize = 14.sp, color = colors.foreground.copy(alpha = 0.75f))
         }
+        }
+        }
+        Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 24.dp), content = controls)
     }
 }
 

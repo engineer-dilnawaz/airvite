@@ -25,7 +25,7 @@ class WipeTest {
     // Every chat, the Lounge, groups and the clipboard go; paired devices, their routes and the settings table don't.
     @Test
     fun clearsContentTablesOnly() {
-        for (t in listOf("messages", "trash", "trash_at", "forgotten", "lounge_forgotten", "lounge_seen", "outbox", "reads", "clips", "copies", "chat_events", "groups", "group_members")) {
+        for (t in listOf("messages", "trash", "trash_at", "forgotten", "lounge_forgotten", "lounge_seen", "outbox", "reads", "clips", "copies", "chat_events", "groups", "group_members", "reactions")) {
             assertTrue(t, t in Wipe.TABLES)
         }
         for (t in listOf("devices", "routes", "kv", "nonces")) assertFalse(t, t in Wipe.TABLES)

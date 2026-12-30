@@ -249,9 +249,32 @@ const val MAX_CLIP_PICTURE_BYTES = 10L * 1024 * 1024
     ) : PeerEvent
     /** The sender is typing in a group, or stopped. Sent as it happens, never queued; no draft, which isn't for everyone. */
     @Serializable @SerialName("group:typing") data class GroupTyping(val chatId: String, val typing: Boolean) : PeerEvent
+    /**
+     * The sender reacted to a message in your chat, or in a group you share (`emoji`: one emoji, or null when they took
+     * theirs back), at their `at`: the newest wins. Sealed to the pair like every peer event (encrypted and
+     * authenticated), not signed beyond that. Always sent inside a [Batch], even alone ([alwaysBatched]): a released
+     * laptop answers a lone unknown event 400 but skips an unknown item in a batch, and so does every phone.
+     */
+    @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
+    @Serializable @SerialName("react") data class React(
+        val messageId: String,
+        /** Always on the wire, `null` spelled out (explicitNulls is off here): a JsonNull isn't a Kotlin null. */
+        @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.ALWAYS)
+        val emoji: kotlinx.serialization.json.JsonElement = kotlinx.serialization.json.JsonNull,
+        val at: Long,
+    ) : PeerEvent
     /** A chat's own news, heard the same alone or together: it may go in a batch. A group's goes alone, as its refusal means something. */
     val batched: Boolean get() = this is Message || this is Delete || this is Edit || this is Read || this is Copied ||
-        this is StreamKept || this is StreamStopped || this is StreamShared
+        this is StreamKept || this is StreamStopped || this is StreamShared || this is React
+    /** Goes in a batch even alone, so a LANDrop that doesn't know it skips it instead of refusing it (see [React]). */
+    val alwaysBatched: Boolean get() = this is React
     /** Several pieces of news in order, sealed and signed once; each is read alone, so one that can't be is skipped. */
     @Serializable @SerialName("batch") data class Batch(val events: List<kotlinx.serialization.json.JsonElement>) : PeerEvent
 }
+
+/**
+ * A batch's pieces this app can read, in order: one it doesn't know (a newer LANDrop's, such as a reaction to an older
+ * app) or can't read is skipped, never the rest, and a batch inside a batch is never taken.
+ */
+fun batchItems(b: PeerEvent.Batch): List<PeerEvent> =
+    b.events.mapNotNull { piece -> runCatching { wire.decodeFromJsonElement(PeerEvent.serializer(), piece) }.getOrNull()?.takeIf { it !is PeerEvent.Batch } }

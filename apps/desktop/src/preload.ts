@@ -22,6 +22,8 @@ contextBridge.exposeInMainWorld("landrop", {
   /** Where a file picked in this window is on this computer, so a stream to a paired phone is read from there. */
   files: {
     path: (file: File): string => webUtils.getPathForFile(file),
+    /** A picture held in the window (a Clipboard one) written into AirVite's folder, for a share link: its path, or nothing. */
+    keep: (data: Uint8Array, name: string): Promise<string | undefined> => ipcRenderer.invoke("files:keep", data, name),
   },
   app: {
     info: (): Promise<{ version: string; previous?: string; system?: string } | undefined> => ipcRenderer.invoke("app:info"),
@@ -102,7 +104,7 @@ contextBridge.exposeInMainWorld("landrop", {
   },
   /** Files sent to AirVite from Finder's Open With or Windows' Send to, each fetched from its url. The chat window only. */
   share: {
-    take: (): Promise<{ url: string; name: string; size: number }[]> => ipcRenderer.invoke("share:take"),
+    take: (): Promise<{ url: string; name: string; size: number; path: string }[]> => ipcRenderer.invoke("share:take"),
     onFiles: (listener: () => void): (() => void) => {
       const handler = () => listener();
       ipcRenderer.on("share:files", handler);

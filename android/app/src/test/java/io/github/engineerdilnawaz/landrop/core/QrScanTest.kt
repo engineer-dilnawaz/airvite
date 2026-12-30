@@ -88,6 +88,29 @@ class QrScanTest {
         assertEquals(true, isGuestInvite("http://192.168.0.42:4545/g#i=abc&k=xyz"))
         assertEquals(false, isGuestInvite("http://192.168.0.42:4545/?via=qr"))
         assertEquals(false, isGuestInvite("http://192.168.0.42:4545"))
+    }
+
+    // Since 0.2.27 a laptop's or phone's invite and share codes go by the website, the device's address after the #.
+    // Scanning one with the app must not say "That's not an AirVite code" (owner's P1): an invite offers to pair with
+    // its maker, a share link opens in the browser.
+    @Test
+    fun codesThroughTheWebsiteAreAirViteCodes() {
+        val invite = "https://airvite.vercel.app/g#h=10.0.2.16:4545&i=abcDEF123_-abcDEF123_-&k=keykeykeykeykeykeykeyk&g=BAAA"
+        assertEquals(true, isGuestInvite(invite))
+        assertEquals(false, isShareLink(invite))
+        assertEquals("http://10.0.2.16:4545", landropAddress(invite))
+        val share = "https://airvite.vercel.app/s#h=192.168.1.5:4545&s=TWHaM9N&k=abc&g=BAAA"
+        assertEquals(true, isShareLink(share))
+        assertEquals(false, isGuestInvite(share))
+        assertEquals(true, isShareLink("http://192.168.1.5:4545/g#s=TWHaM9N&k=abc"))
+        assertEquals(false, isGuestInvite("http://192.168.1.5:4545/g#s=TWHaM9N&k=abc"))
+        // The old website forwards to the new one, so its codes count too.
+        assertEquals("http://10.0.2.16:4545", landropAddress("https://landdrop.vercel.app/g#h=10.0.2.16:4545&i=a&k=b"))
+        // Only a device on the network after the #, and only from AirVite's own website.
+        assertNull(landropAddress("https://airvite.vercel.app/g#h=evil.example.com&i=a&k=b"))
+        assertNull(landropAddress("https://airvite.vercel.app/g#h=10.0.0.1@evil.com&i=a&k=b"))
+        assertNull(landropAddress("https://elsewhere.app/g#h=10.0.2.16:4545&i=a&k=b"))
+        assertNull(landropAddress("https://airvite.vercel.app/dashboard#h=10.0.2.16:4545"))
         assertEquals(false, isGuestInvite("https://example.com/g#i=abc&k=xyz"))
     }
 }

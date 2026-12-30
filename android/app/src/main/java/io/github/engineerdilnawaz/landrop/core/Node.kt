@@ -210,6 +210,7 @@ class Node(private val context: Context, private val notify: Notifier, val store
         onClipUnshared = notify::clipUnshared,
         onGroupAdded = notify::groupAdded,
         onStreamNews = { chatId, from -> notify.streamNews(chatId, store.group(chatId)?.let { "${from.name} in ${it.name}" } ?: from.name) },
+        onReaction = notify::reaction,
     )
     /** Sharp previews of photos and videos not here yet, made from the file while its sender is here. */
     val previews = Previews(context, scope, { store.setting(PREVIEW_SIZE_SETTING) }) { store.touch() }
@@ -222,11 +223,18 @@ class Node(private val context: Context, private val notify: Notifier, val store
         moved = paired::moved,
         onRevoked = ::forgetStreamed,
         onTransfer = { ids, title -> transfers.follow(ids, title) },
+        onReaction = notify::reaction,
     )
     /** Files moving because of a tap, in a notification with a progress bar (Android's transfer jobs from 14). */
     val transfers = Transfers(context, scope, paired.progress)
     /** Browsers on this Wi-Fi this phone hosts as guests, from Devices → Invite a guest. */
-    val guests = Guests(context, store, scope, loop, ::selfName, ::address, ::hotspotUrl, onMessage = notify::relayMessage, onAsking = notify::guestJoining)
+    val guests = Guests(context, store, scope, loop, ::selfName, ::address, ::hotspotUrl, onMessage = notify::relayMessage, onAsking = notify::guestJoining, onReaction = notify::reaction)
+    /** Share links (Devices → Share links): read-only bundles this phone serves over the guest channel. */
+    val shares = Shares(context, store, scope, loop, guests, ::selfName, ::address, ::hotspotUrl, onRequest = notify::shareRequest, onAnswered = notify::shareAnswered)
+        .also { guests.shares = it }
+
+    /** This phone's person reacted to a message with `emoji`, or took theirs back (null): the Lounge's way, or the chats'. */
+    fun react(m: Message, emoji: String?) { if (m.chatId == LOUNGE_CHAT_ID) lounge.react(m.id, emoji) else paired.react(m.id, emoji) }
 
     /** Clears this phone's copy of the Wi-Fi Lounge, on every Wi-Fi, with what was streamed or previewed of its files. */
     suspend fun clearLounge() {
@@ -523,12 +531,14 @@ class Node(private val context: Context, private val notify: Notifier, val store
         combine(net.wifi, store.chatChanges(LOUNGE_CHAT_ID), loungePicks) { _, _, _ ->
             val networks = store.loungeNetworks()
             val here = loungeNetwork()
-            LoungeWifi(networks, here, loungeFilter(store.setting("lounge_network"), networks, here))
+            LoungeWifi(networks, here, loungeFilter(store.setting("lounge_network"), networks, here, store.setting("lounge_network_on")))
         }.flowOn(Dispatchers.IO).stateIn(scope, SharingStarted.Eagerly, null)
 
     /** Shows the Lounge's messages from one Wi-Fi, or from all ([LOUNGE_ALL_NETWORKS]); kept for next time. */
     fun pickLoungeNetwork(value: String) {
         store.setSetting("lounge_network", value)
+        // Where it was picked: the pick lasts only while the phone stays on that Wi-Fi (loungeFilter).
+        store.setSetting("lounge_network_on", loungeNetwork().orEmpty())
         loungePicks.value++
     }
 
@@ -577,6 +587,8 @@ interface Notifier {
     fun relayMessage(message: Message)
     /** A member said something in a group. */
     fun groupMessage(message: Message, group: Group)
+    /** Someone (`who`) reacted with `emoji` to one of this phone's own messages; never for a reaction taken back. */
+    fun reaction(message: Message, who: String, emoji: String)
     /** Someone said something in the Wi-Fi Lounge, which belongs to no device. */
     fun loungeMessage(message: Message)
     fun pairRequest(view: PairView)
@@ -597,6 +609,10 @@ interface Notifier {
     fun streamNews(chatId: String, title: String)
     /** A browser guest is waiting to be let in (Guests.asks), or no one is any more. */
     fun guestJoining(waiting: Boolean)
+    /** Someone asks to open a private share link (Shares). */
+    fun shareRequest(share: Share, request: ShareRequest)
+    /** A share link's request was answered: its notification goes. */
+    fun shareAnswered(shareId: String, who: String)
 }
 
 /** A grid tile's picture from its sender's computer, on its longer side: sharp at a third of a phone's width. */

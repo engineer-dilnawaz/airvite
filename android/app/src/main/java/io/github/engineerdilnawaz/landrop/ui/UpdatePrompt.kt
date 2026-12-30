@@ -99,37 +99,47 @@ fun AllowInstallSheet(updater: Updater) {
     }
 }
 
-/** How long Later keeps a soft update from asking again. */
-private const val LATER_MS = 24 * 60 * 60 * 1000L
+/** How often coming back to the app asks GitHub again: it allows a phone 60 reads an hour. */
+private const val RECHECK_MS = 10 * 60 * 1000L
 
 /**
- * A newer version, offered on its own a few seconds after the app opens, from a laptop here or GitHub. A soft update
- * has Later, which keeps that version quiet for a day; a hard one (a release marked required in What's new) stays
- * up until it's installed, since this version can't be used with the others any more. `asked` goes up with each tap
- * on the update notification, which looks again at once and shows it even when put off with Later.
+ * A newer version, offered every time the app comes to the front, from a laptop here or GitHub. A soft update has
+ * Later, which hides it until the app is next opened; a hard one (a release marked required in What's new) stays up
+ * until it's installed, since this version can't be used with the others any more. Coming back within a few minutes
+ * shows what the last look found without asking again. `asked` goes up with each tap on the update notification,
+ * which looks again at once.
  */
 @Composable
 fun UpdatePrompt(node: Node, asked: Int = 0) {
     val updater = rememberUpdater()
     var found by remember { mutableStateOf<Pair<Offer, Details>?>(null) }
+    var hidden by remember { mutableStateOf(false) }
     var notes by remember { mutableStateOf(false) }
-    LaunchedEffect(asked) {
+    var fronts by remember { mutableStateOf(0) }
+    var checkedAt by remember { mutableStateOf(0L) }
+    androidx.lifecycle.compose.LifecycleStartEffect(Unit) {
+        fronts++
+        hidden = false
+        onStopOrDispose {}
+    }
+    LaunchedEffect(asked, fronts) {
+        if (fronts == 0) return@LaunchedEffect
         // A debug build is always older than every release, so it's offered only from the notification.
         if (asked == 0 && io.github.engineerdilnawaz.landrop.BuildConfig.DEBUG) return@LaunchedEffect
-        // Long enough for the laptops here to be found.
-        if (asked == 0) delay(5_000)
-        val offer = runCatching { Updates.check(node.peers.here.value.values) }.getOrNull() ?: return@LaunchedEffect
-        val details = Updates.details(offer)
-        val later = node.store.setting("update_later")?.split(":")
-        val snoozed = later?.getOrNull(0) == "${offer.versionCode}" && (later.getOrNull(1)?.toLongOrNull() ?: 0) > System.currentTimeMillis() - LATER_MS
-        if (details.required || asked > 0 || !snoozed) found = offer to details
+        if (asked == 0 && System.currentTimeMillis() - checkedAt < RECHECK_MS) return@LaunchedEffect
+        // Long enough for the laptops here to be found, on the first look only.
+        if (asked == 0 && checkedAt == 0L) delay(5_000)
+        val offer = runCatching { Updates.check(node.peers.here.value.values) }.getOrNull()
+        checkedAt = System.currentTimeMillis()
+        // Offline or nothing newer: what an earlier look found stays offered.
+        if (offer == null) return@LaunchedEffect
+        found = offer to Updates.details(offer)
+        hidden = false
     }
     val (offer, details) = found ?: return
+    if (hidden && !details.required) return
     val release = details.notes?.toRelease()
-    fun later() {
-        node.store.setSetting("update_later", "${offer.versionCode}:${System.currentTimeMillis()}")
-        found = null
-    }
+    fun later() { hidden = true }
     if (notes && release != null) ReleaseNotesSheet(release, upcoming = true, onDismiss = { notes = false }) { notes = false; updater.start(offer) }
     UpdateSheet(offer.version, offer.from, release, details.required, updater.progress, onUpdate = { updater.start(offer) }, onNotes = { notes = true }, onLater = ::later)
     AllowInstallSheet(updater)

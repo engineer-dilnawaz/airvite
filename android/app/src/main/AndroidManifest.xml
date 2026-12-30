@@ -142,6 +142,10 @@
             android:name=".LanDropService"
             android:exported="false"
             android:foregroundServiceType="remoteMessaging" />
+        <!-- Allow / Reject on a share link request's notification. -->
+        <receiver
+            android:name=".ShareActionReceiver"
+            android:exported="false" />
         <service
             android:name=".core.TransferJob"
             android:exported="false"

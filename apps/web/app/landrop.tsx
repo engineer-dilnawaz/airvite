@@ -52,6 +52,7 @@ import {
   type LoungePeer,
   type PairEvent,
   type Message,
+  type ReactRequest,
   type MessageInfo,
   type RenameNetworkDeviceRequest,
   type NetworkDevice,
@@ -102,6 +103,7 @@ import { MAX_PINNED_CHATS, pinChat, unpinChat, usePins } from "./pins";
 import { StorageAskSheet, ThumbsAskSheet } from "./storage";
 import { draftStore, loadTrays, saveTray, useDraft, useDrafts, trayLabel, type KeptPick } from "./drafts";
 import { SendToScreen } from "./send-to";
+import { SharesPane, pickedFromPaths, shareEvent, sharesViewFromHash, type SharesView } from "./share-links";
 import { ConfirmRemoveSheet, ConfirmUnshareSheet, CopyChoiceSheet, ForwardSheet, SelectionBar, rememberForwardedTo, saveWordsAsText, type SelectionActions } from "./selection";
 import { groupAlbums, tileKind } from "./albums";
 import { AudioPage } from "./audio-card";
@@ -277,8 +279,16 @@ function upsert(messages: Message[], message: Message): Message[] {
     return [...messages.slice(0, at), message, ...messages.slice(at)];
   }
   const next = [...messages];
-  next[index] = message;
+  next[index] = keepReactions(messages[index]!, message);
   return next;
+}
+
+/**
+ * A changed message keeps the reactions it had unless it says otherwise: they come with its page and with
+ * message:reactions, not with every change. Deleted for everyone, it has none.
+ */
+function keepReactions(was: Message, now: Message): Message {
+  return now.reactions === undefined && was.reactions && !now.deleted ? { ...now, reactions: was.reactions } : now;
 }
 
 /** Merges presence into the directory; a device that just went offline was last seen now. */
@@ -418,6 +428,11 @@ function reducer(state: State, action: Action): State {
       return { ...state, guestAsks: [...(state.guestAsks ?? []).filter((a) => a.id !== e.ask.id), e.ask] };
     case "guest:asked":
       return { ...state, guestAsks: state.guestAsks?.filter((a) => a.id !== e.askId) };
+    // Share links' screens follow these themselves (share-links.tsx); nothing here keeps them.
+    case "share:updated":
+    case "share:request":
+    case "share:deleted":
+      return state;
     case "storage:refused":
       return { ...state, notice: `Too big for your storage limit (${storageCapLabel(e.cap)}). Change it in Settings → Storage.`, noticeAt: undefined, noticeDone: true };
     case "vpn":
@@ -511,7 +526,15 @@ function reducer(state: State, action: Action): State {
     // Several at once: files the host removed to free up space, each now a placeholder.
     case "messages:updated": {
       const changed = new Map(e.messages.map((m) => [m.id, m]));
-      return { ...state, messages: state.messages.map((m) => changed.get(m.id) ?? m) };
+      return { ...state, messages: state.messages.map((m) => (changed.has(m.id) ? keepReactions(m, changed.get(m.id)!) : m)) };
+    }
+    // Only that message is drawn again: its chips change, nothing else does.
+    case "message:reactions": {
+      const i = state.messages.findIndex((m) => m.id === e.messageId);
+      if (i === -1) return state;
+      const messages = [...state.messages];
+      messages[i] = { ...messages[i]!, reactions: e.reactions.length ? e.reactions : undefined };
+      return { ...state, messages };
     }
     // Deleted for this device only: it simply leaves this chat.
     case "message:restored":
@@ -765,6 +788,8 @@ function LanDropPage() {
   /** Set for a brand-new device, whose guessed name the user should confirm once it has joined. */
   const askForName = useRef(false);
   const [inviting, setInviting] = useState(false);
+  /** The Share links screen, when open (this computer's own window only). */
+  const [sharesView, setSharesView] = useState<SharesView>();
   /** The "Available devices" screen, shown in place of the chat list. */
   /** What the list column shows: chats, the device list (WhatsApp's "New chat") or settings. */
   const [panel, setPanel] = useState<Panel>("chats");
@@ -774,6 +799,7 @@ function LanDropPage() {
   const goTo = (next: Panel) => {
     setSettingsPage(undefined);
     setInviting(false);
+    setSharesView(undefined);
     setPanel(next);
   };
   /** Where a notification's link points inside Clipboard › Shared or Devices, until that tab has shown it. */
@@ -787,7 +813,13 @@ function LanDropPage() {
     const tab = TAB_LINKS[link];
     const shared = /^#\/clipboard\/shared(?:\/([^/]+))?$/.exec(link);
     const device = /^#\/devices\/([^/]+)$/.exec(link);
+    const shares = sharesViewFromHash(link);
     if (tab) goTo(tab);
+    else if (shares) {
+      // The desktop app's New Share Link… and a request's notification: that Share links screen.
+      setInviting(false);
+      setSharesView(shares);
+    }
     else if (shared) {
       goTo("clipboard");
       setClipFocus({ clipId: shared[1] && decodeURIComponent(shared[1]) });
@@ -1107,6 +1139,8 @@ function LanDropPage() {
         }
         // The LANDrops heard on the Wi-Fi changed: the Devices list, if open, is fetched again.
         if (event.type === "network:changed") return setNetworkChanged((n) => n + 1);
+        // Share links' news goes to whichever of its screens is open, which reads the rest itself.
+        if (event.type === "share:updated" || event.type === "share:request" || event.type === "share:deleted") return shareEvent(event);
         if (event.type === "stream:request") {
           return void serveLiveRange(event, liveFilesRef.current, liveAnnouncementsRef.current, tokenRef.current);
         }
@@ -1303,6 +1337,7 @@ function LanDropPage() {
   /** `messageId`: brings that message into view, as a notification or a notice's Show button does. */
   function openChat(id: string | undefined, messageId?: string) {
     setInviting(false);
+    setSharesView(undefined);
     // Each chat keeps its own draft and picked files; a reply belongs to the chat it was made in.
     setReplyTo(undefined);
     setSelection(undefined);
@@ -2306,7 +2341,7 @@ function LanDropPage() {
     };
   }, [state.isHost]);
   /** Files sent to AirVite from Finder or Windows' Send to, while their chat is picked. */
-  const [sharedIn, setSharedIn] = useState<{ url: string; name: string; size: number }[]>();
+  const [sharedIn, setSharedIn] = useState<{ url: string; name: string; size: number; path?: string }[]>();
   useEffect(() => {
     const share = window.landrop?.share;
     if (!share) return;
@@ -2318,6 +2353,17 @@ function LanDropPage() {
     take();
     return share.onFiles(take);
   }, []);
+  /** Opens a Share links screen, in place of whatever the right side shows. */
+  function openShares(view: SharesView) {
+    setInviting(false);
+    setSharesView(view);
+  }
+  /** Files sent to AirVite make a new share link instead, read from where they are on this computer. */
+  function shareSharedIn() {
+    const files = (sharedIn ?? []).flatMap((f) => (f.path ? [{ name: f.name, size: f.size, path: f.path }] : []));
+    setSharedIn(undefined);
+    openShares({ kind: "new", files: pickedFromPaths(files) });
+  }
   /** Sends the files sent to AirVite to the chat picked, and opens it to see them go. */
   async function sendSharedIn(target: ChatSummary) {
     const files = sharedIn ?? [];
@@ -2475,6 +2521,8 @@ function LanDropPage() {
       kind,
       online,
       preview: last && (last.deleted && last.senderId === selfId ? "🚫 You deleted this message" : last.deleted ? messagePreview(last) : who + messagePreview(last)),
+      // Ticks only where one other device answers for it, as on the phone: not the Lounge, a group or your own chat.
+      receipt: last && last.senderId === selfId && !last.deleted && kind === "private" ? (last.waiting ? "waiting" : receiptOf(last, receiptContext)) : undefined,
       lastAt: last?.createdAt,
       unread: chatIds.reduce((sum, c) => sum + (unreadByChat.get(c) ?? 0), 0),
       typing: typingLabel(kind, typistsIn(chatIds)),
@@ -2757,6 +2805,16 @@ function LanDropPage() {
    * Someone else's message was copied here: its sender sees who and how often in Message info. Not in the Wi-Fi Lounge,
    * which anyone can read, or the chat with yourself. Only a hint for them, so a failure stays quiet.
    */
+  /** Reacting: this device's reaction to a message, set on the host, which tells every tab and the others (message:reactions). */
+  const reactions = {
+    react: (m: Message, emoji: string | null) =>
+      void api(routes.messageReact(m.id), "POST", { emoji } satisfies ReactRequest).catch(() =>
+        dispatch({ type: "notice", notice: emoji ? "Couldn't react to that message" : "Couldn't remove your reaction", done: true }),
+      ),
+    // Another Wi-Fi's Lounge is only to read; a message deleted, removed, or still waiting to go can't be reacted to.
+    can: (m: Message) => !readOnly(m) && !m.deleted && !m.removed && !m.waiting && (m.text !== undefined || !!m.attachment),
+  };
+
   function reportCopy(m: Message | undefined) {
     if (!m || m.senderId === selfId || m.chatId === GROUP_CHAT_ID || m.chatId === MINE_CHAT_ID || m.deleted) return;
     void api(routes.messageCopied(m.id), "POST").catch(() => {});
@@ -3104,13 +3162,15 @@ function LanDropPage() {
           onPanel={goTo}
           inviting={inviting}
           onInvite={() => setInviting(true)}
+          sharing={!inviting && !!sharesView}
+          onShareLinks={state.isHost ? () => openShares({ kind: "list" }) : undefined}
           onHome={() => {
             // From anywhere: back to the welcome screen's stats, with Chats selected.
             goTo("chats");
             openChat(undefined);
           }}
         />
-        <Sidebar hidden={panel === "settings" ? !!settingsPage : !!activeChat} hiddenEverywhere={inviting || panel === "clipboard" || panel === "alerts"}>
+        <Sidebar hidden={panel === "settings" ? !!settingsPage : !!activeChat} hiddenEverywhere={inviting || !!sharesView || panel === "clipboard" || panel === "alerts"}>
           {panel === "devices" ? (
             <DevicePicker
               devices={pickableDevices}
@@ -3123,6 +3183,7 @@ function LanDropPage() {
               scanning={scanned !== `${networkScan}:${networkChanged}`}
               networkAddresses={fetchNetworkAddresses}
               guestInvite={state.isHost ? makeGuestInvite : undefined}
+              onShareLinks={state.isHost ? () => openShares({ kind: "list" }) : undefined}
               localNetworkBlocked={state.isHost && localNetworkBlocked}
               bluetooth={state.isHost ? state.bluetooth : undefined}
               onBluetoothOn={() =>
@@ -3174,6 +3235,7 @@ function LanDropPage() {
               onNewChat={() => goTo("devices")}
               onNewGroup={() => setGroupPicker("create")}
               onSettings={() => goTo("settings")}
+              onShareLinks={state.isHost ? () => openShares({ kind: "list" }) : undefined}
               guestAsks={state.guestAsks?.map((a) => ({
                 id: a.id,
                 onAnswer: () =>
@@ -3187,9 +3249,20 @@ function LanDropPage() {
           )}
           <BottomTabs panel={panel} unread={totalUnread} alerts={newAlerts} onPanel={goTo} />
         </Sidebar>
-        <section className={`${inviting || panel === "clipboard" || panel === "alerts" ? "flex" : panel === "settings" ? (settingsPage ? "flex" : "hidden md:flex") : activeChat ? "flex" : "hidden md:flex"} min-w-0 flex-1 flex-col`}>
+        <section className={`${inviting || sharesView || panel === "clipboard" || panel === "alerts" ? "flex" : panel === "settings" ? (settingsPage ? "flex" : "hidden md:flex") : activeChat ? "flex" : "hidden md:flex"} min-w-0 flex-1 flex-col`}>
           {inviting ? (
             <JoinPane networkAddresses={fetchNetworkAddresses} invite={makeGuestInvite} onClose={() => setInviting(false)} />
+          ) : sharesView && state.isHost ? (
+            <SharesPane
+              view={sharesView}
+              onView={setSharesView}
+              onClose={() => setSharesView(undefined)}
+              api={api}
+              base={serverBase()}
+              token={state.token}
+              notify={(notice, done) => dispatch({ type: "notice", notice, done })}
+              clipboard={{ clips: state.clips, selfId, nameOf: (id) => nameOf(id, "A device"), pictureUrl: (id) => `${serverBase()}${routes.clipPicture(id)}?token=${state.token}` }}
+            />
           ) : panel === "alerts" ? (
             <>
               <NotificationsPanel
@@ -3366,6 +3439,7 @@ function LanDropPage() {
                 setViewing(id);
               }}
               onLongPressAlbum={(ms) => !ms.some(readOnly) && holdMessages(ms)}
+              reactions={reactions}
               chatPinned={pins.chats.includes(activeChat.id)}
               joined={
                 joinedNow && {
@@ -3928,7 +4002,7 @@ function LanDropPage() {
           />
         )}
         {sharedIn && (
-          <SendToScreen count={sharedIn.length} chats={chats.filter((c) => c.kind !== "mine")} onPick={(chat) => void sendSharedIn(chat)} onClose={() => setSharedIn(undefined)} />
+          <SendToScreen count={sharedIn.length} chats={chats.filter((c) => c.kind !== "mine")} onPick={(chat) => void sendSharedIn(chat)} onShareLink={state.isHost && sharedIn.some((f) => f.path) ? shareSharedIn : undefined} onClose={() => setSharedIn(undefined)} />
         )}
         {infoIds && state.isHost && pairedSettings && !pairedSettings.thumbCache && !thumbsAskLater && (
           <ThumbsAskSheet onChoose={(thumbCache) => void changePairedSettings({ thumbCache })} onClose={() => setThumbsAskLater(true)} />

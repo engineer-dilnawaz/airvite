@@ -84,6 +84,18 @@ describe("redirect target", () => {
     // Not a public point: no link.
     expect(hopOf(link("192.168.0.5:4545", "A".repeat(87)))).toBeNull();
   });
+
+  // A share link names its share in `s`; the host's page needs `m=p` to ask a private link's viewer their name first,
+  // and the sealed pass must name the share, since the host takes a pass only for the share that's joining.
+  it("takes a share link's id and private mark on /s only, and seals the pass to that share", async () => {
+    const share = `#h=192.168.0.5:4545&s=${I}&k=${K}&g=${G}&m=p`;
+    expect(hopOf(share, true)).toMatchObject({ direct: `http://192.168.0.5:4545/g#s=${I}&k=${K}&m=p`, i: I });
+    expect(hopOf(share.replace("&m=p", "&m=evil"), true)!.direct).toBe(`http://192.168.0.5:4545/g#s=${I}&k=${K}`);
+    expect(hopOf(share)).toBeNull();
+    expect(hopOf(link("192.168.0.5:4545"), true)).toBeNull();
+    const to = (await hopTo(share, async () => PASS, undefined, true))!;
+    expect(opened(new URLSearchParams(to.split("#")[1]).get("p")!)).toEqual({ p: PASS, h: "192.168.0.5:4545", i: I });
+  });
 });
 
 // The page at `h` is plain http and may be anyone's (a link made with an attacker's `h` and the real host's key): it must

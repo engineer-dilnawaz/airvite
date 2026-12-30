@@ -202,14 +202,14 @@ export function CopyChoiceSheet({ count, onCopy, onSaveText, onClose }: { count:
   );
 }
 
-/** Saves words as "AirVite message 2026-12-17 21.05.txt" (`at`'s time), to attach where pasting that much isn't allowed. */
-export function saveWordsAsText(words: string, at: number) {
+/** Saves words as "AirVite message 2026-12-17 21.05.txt" (`at`'s time), or as `name`, to attach where pasting that much isn't allowed. */
+export function saveWordsAsText(words: string, at: number, name?: string) {
   const d = new Date(at);
   const two = (n: number) => String(n).padStart(2, "0");
   const url = URL.createObjectURL(new Blob([words], { type: "text/plain;charset=utf-8" }));
   const link = document.createElement("a");
   link.href = url;
-  link.download = `AirVite message ${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}.${two(d.getMinutes())}.txt`;
+  link.download = name ?? `AirVite message ${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}.${two(d.getMinutes())}.txt`;
   document.body.append(link);
   link.click();
   link.remove();
