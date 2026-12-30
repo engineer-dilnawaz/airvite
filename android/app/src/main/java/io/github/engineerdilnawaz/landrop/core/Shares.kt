@@ -14,6 +14,7 @@ import io.ktor.websocket.readBytes
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -40,10 +41,15 @@ data class ShareFile(val id: String, val name: String, val size: Long, val mime:
 data class Share(
     val id: String, val key: String, val text: String, val files: List<ShareFile>, val isPrivate: Boolean, val until: Long?,
     val createdAt: Long, val stoppedAt: Long? = null, val fileCount: Int = files.size,
+    /** How long it was given when made or last changed (one of [Shares.EXPIRY_MS]); null = until stopped. */
+    val lasts: Long? = until?.let { it - createdAt },
 )
 
 /** Someone asking to open a private link: `who` = their pass hash, or a per-connection id when they came without one. */
 data class ShareRequest(val shareId: String, val who: String, val name: String, val ua: String, val state: String, val at: Long)
+
+/** Someone shown a link ("Opened by"): their name (null for views kept before names were), browser and when. */
+data class ShareViewer(val who: String, val name: String?, val ua: String, val at: Long?)
 
 /** A share link as the list shows it: its first four files, its views and its waiting requests. */
 data class ShareSummary(val share: Share, val views: Int, val pending: Int)
@@ -78,15 +84,19 @@ class Shares(
      * A viewer's connection after its handshake: its share, who it is, and whether it's been shown the share (only then
      * do its ticket's file reads work). `told`: it was answered `waiting`, so an Allow may now send it `shared`.
      */
-    private class Conn(val session: Guests.Session, val shareId: String, val who: String) {
+    private class Conn(val session: Guests.Session, val shareId: String, val who: String, val name: String?, val ua: String) {
         val shared = AtomicBoolean(false)
         @Volatile var told = false
+        /** Its end while it's open: told `stopped`, then closed; started again when the end changes. */
+        @Volatile var ender: Job? = null
     }
     /** Open viewers' connections, by their ticket. */
     private val conns = ConcurrentHashMap<String, Conn>()
     /** One-use plain download links (/g/plain/<token>) a viewer asked for over their sealed socket. */
     private data class Plain(val ticket: String, val fileId: String, val until: Long)
     private val plains = ConcurrentHashMap<String, Plain>()
+    /** Files taken out of a live link ("share id/file id"), so a read of one still going is cut off mid-body. */
+    private val removed = ConcurrentHashMap.newKeySet<String>()
 
     /**
      * A viewer's socket, from its hello (`s` = the share id; `box` sealed with keys from the share key) to its end. As
@@ -107,7 +117,7 @@ class Shares(
         val pass = inner?.let { Guests.sealedPass(it.str("pass"), store.identity.privateKey, PairCrypto.unb64(store.identity.publicKey), shareId, own) }
         val who = pass ?: ("c:" + PairCrypto.b64(GuestCrypto.random(12)))
         val mine = opened?.let { (_, inbound, h2g) -> Guests.Session(s, inbound, h2g, PairCrypto.b64(GuestCrypto.random(32)), GuestCrypto.random(32)) }
-        val conn = mine?.let { Conn(it, shareId, who) }
+        val conn = mine?.let { Conn(it, shareId, who, name, ua) }
         // Decided, kept and (when it's let in or waits) made an open connection in one step on the loop, where the
         // owner's answers run too, so an answer never misses it.
         val answer = withContext(loop) {
@@ -116,13 +126,14 @@ class Shares(
             val a = decide(share, opened != null, now, known, name, share?.let { store.pendingShareRequests(it.id) } ?: 0, selfName())
             when (a) {
                 is Answer.Waiting -> {
-                    val r = ShareRequest(shareId, who, name!!, ua, PENDING, now)
+                    // Back without a name while already asking: still asking under the name it had.
+                    val r = ShareRequest(shareId, who, name ?: known!!.name, ua, PENDING, now)
                     store.putShareRequest(r)
                     conns[conn!!.session.ticket] = conn
                     scope.launch { runCatching { onRequest(share!!, r) } }
                 }
                 is Answer.Shared -> {
-                    store.addShareView(shareId, who)
+                    store.addShareView(shareId, who, name ?: known?.name ?: deviceName(ua), ua, now)
                     conns[conn!!.session.ticket] = conn
                 }
                 else -> {}
@@ -136,7 +147,7 @@ class Shares(
                 return
             }
             is Answer.Waiting -> {
-                mine!!.send(buildJsonObject { put("t", "waiting"); putJsonObject("host") { put("name", selfName()) } }.toString())
+                mine!!.send(waiting())
                 conn!!.told = true
                 // Allowed between being kept and `waiting` reaching them: let in now.
                 withContext(loop) { store.shareRequest(shareId, who) }?.takeIf { it.state == ALLOWED }?.let { show(conn, shareId) }
@@ -163,6 +174,7 @@ class Shares(
             }
         } finally {
             ping.cancel()
+            me.ender?.cancel()
             conns.remove(session.ticket, me)
             plains.values.removeIf { it.ticket == session.ticket }
         }
@@ -171,7 +183,20 @@ class Shares(
     /** The share, sealed, with this connection's ticket and file key; and its end, if it has one, while it's open. */
     private suspend fun show(conn: Conn, shareId: String) {
         if (!conn.shared.compareAndSet(false, true)) return
-        val share = withContext(loop) { store.share(shareId) }
+        sendShared(conn, withContext(loop) { store.share(shareId) })
+    }
+
+    /**
+     * `shared` to a connection already shown the share, again, after the owner changed it (its end, its files, who can
+     * open it): the same ticket and file key, so the page replaces what it shows in place.
+     */
+    private fun reshow(shareId: String) {
+        val share = store.share(shareId)
+        // Checked again as it goes: one moved back to waiting meanwhile isn't shown it.
+        for (c in conns.values.filter { it.shareId == shareId && it.shared.get() }) scope.launch { runCatching { if (c.shared.get()) sendShared(c, share) } }
+    }
+
+    private suspend fun sendShared(conn: Conn, share: Share?) {
         if (share == null || !live(share, System.currentTimeMillis())) {
             runCatching { conn.session.send("""{"t":"stopped"}""") }
             runCatching { conn.session.s.close() }
@@ -197,8 +222,9 @@ class Shares(
                 put("private", share.isPrivate)
             }
         }.toString())
-        // Its end while it's open: told `stopped`, then closed. Gone with the socket.
-        share.until?.let { until ->
+        // Its end while it's open: told `stopped`, then closed. Gone with the socket; a changed end replaces it.
+        conn.ender?.cancel()
+        conn.ender = share.until?.let { until ->
             conn.session.s.launch {
                 delay((until - System.currentTimeMillis()).coerceAtLeast(0))
                 runCatching { conn.session.send("""{"t":"stopped"}""") }
@@ -245,7 +271,7 @@ class Shares(
                 if (!store.setShareRequestState(shareId, who, if (allow) ALLOWED else REJECTED)) return@runCatching
                 runCatching { onAnswered(shareId, who) }
                 val waiting = conns.values.filter { it.shareId == shareId && it.who == who && it.told && !it.shared.get() }
-                if (allow && waiting.isNotEmpty()) store.addShareView(shareId, who)
+                if (allow && waiting.isNotEmpty()) store.addShareView(shareId, who, store.shareRequest(shareId, who)?.name ?: deviceName(waiting[0].ua), waiting[0].ua, System.currentTimeMillis())
                 for (c in waiting) scope.launch {
                     if (allow) runCatching { show(c, shareId) }
                     else {
@@ -273,10 +299,96 @@ class Shares(
         check(held.size + fresh <= MAX_GRANTS) { "Android lets AirVite keep at most $MAX_GRANTS files shared. Delete an old link or pick fewer files." }
         // A file shared into the app by another app may not offer a lasting grant: it then reads only until the app restarts.
         for (f in files) runCatching { resolver.takePersistableUriPermission(android.net.Uri.parse(f.uri), android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) }
-        val now = System.currentTimeMillis()
-        val share = Share(PairCrypto.b64(GuestCrypto.random(16)), PairCrypto.b64(GuestCrypto.random(32)), words, files, isPrivate, lasts?.let { now + it }, now)
+        val share = fresh(words, files, isPrivate, lasts, System.currentTimeMillis())
         withContext(loop) { store.addShare(share) }
         share
+    }
+
+    // ---------- Changing a live link (contract, "Share link editing") ----------
+
+    /**
+     * Who can open a live link changed. Public → private: every viewer shown it who isn't already allowed must ask
+     * ([mustAsk]): a pending request kept (named as in their hello, else by their browser), sealed `waiting`, their
+     * ticket's reads refused from now (a read going on is cut off), and the owner told as for any request. Private →
+     * public: everyone waiting is let in and each of their open connections gets `shared`.
+     */
+    fun setPrivate(shareId: String, isPrivate: Boolean) {
+        scope.launch(loop) {
+            runCatching {
+                val share = store.share(shareId, files = false)?.takeIf { live(it, System.currentTimeMillis()) && it.isPrivate != isPrivate } ?: return@runCatching
+                if (!store.setSharePrivate(shareId, isPrivate)) return@runCatching
+                val now = System.currentTimeMillis()
+                val open = conns.values.filter { it.shareId == shareId }
+                if (isPrivate) {
+                    val shown = open.filter { it.shared.get() }
+                    val asking = mustAsk(shown.map { it.who }) { store.shareRequest(shareId, it)?.state == ALLOWED }
+                    for (who in asking) {
+                        val mine = shown.filter { it.who == who }
+                        val first = mine.first()
+                        val r = ShareRequest(shareId, who, first.name ?: deviceName(first.ua), first.ua, PENDING, now)
+                        store.putShareRequest(r)
+                        for (c in mine) {
+                            c.shared.set(false)
+                            c.told = true
+                            c.ender?.cancel()
+                            plains.values.removeIf { it.ticket == c.session.ticket }
+                            scope.launch { runCatching { c.session.send(waiting()) } }
+                        }
+                        scope.launch { runCatching { onRequest(share.copy(isPrivate = true), r) } }
+                    }
+                } else {
+                    val let = store.allowPendingShareRequests(shareId)
+                    for (who in let) runCatching { onAnswered(shareId, who) }
+                    for (c in open.filter { !it.shared.get() && it.told && it.who in let }) {
+                        store.addShareView(shareId, c.who, store.shareRequest(shareId, c.who)?.name ?: deviceName(c.ua), c.ua, now)
+                        scope.launch { runCatching { show(c, shareId) } }
+                    }
+                }
+            }.onFailure { android.util.Log.w("Shares", "setPrivate", it) }
+        }
+    }
+
+    /** How long a live link lasts changed: its new end counts from now ([relast]); open viewers get a fresh `shared`. */
+    fun setLasts(shareId: String, lasts: Long?) {
+        scope.launch(loop) {
+            runCatching {
+                val share = store.share(shareId, files = false)?.takeIf { live(it, System.currentTimeMillis()) } ?: return@runCatching
+                val changed = relast(share, lasts, System.currentTimeMillis())
+                if (store.setShareUntil(shareId, changed.until, changed.lasts)) reshow(shareId)
+            }.onFailure { android.util.Log.w("Shares", "setLasts", it) }
+        }
+    }
+
+    /**
+     * A file taken out of a link: reads of it 404 at once and one going on is cut off ([cutOff]); open viewers get a
+     * fresh `shared` without it. Refused for the last file of a link without text ([canRemove]). Its read grant is
+     * given back when nothing else reads it.
+     */
+    fun removeFile(shareId: String, fileId: String) {
+        scope.launch(loop) {
+            runCatching {
+                val uri = store.removeShareFile(shareId, fileId) ?: return@runCatching
+                removed += "$shareId/$fileId"
+                plains.values.removeIf { p -> p.fileId == fileId && conns[p.ticket]?.shareId == shareId }
+                reshow(shareId)
+                if (uri !in store.unsentSources() + store.shareSources()) withContext(Dispatchers.IO) {
+                    runCatching { context.contentResolver.releasePersistableUriPermission(android.net.Uri.parse(uri), android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+                    keptFile(context, uri)?.delete()
+                }
+            }.onFailure { android.util.Log.w("Shares", "removeFile", it) }
+        }
+    }
+
+    /**
+     * Use again, for a stopped or expired link: a NEW link (new id, key and address) with the same text, the files of it
+     * that can still be read, the same privacy and the same length counted from now. The old one stays ended. Throws
+     * [IllegalStateException] with a sentence to show when nothing of it can be shared any more. Off the main thread.
+     */
+    suspend fun again(shareId: String): Share {
+        val old = withContext(loop) { store.share(shareId) } ?: throw IllegalStateException("This link is gone.")
+        val files = old.files.filter { readable(it.uri) }.map { it.copy(id = PairCrypto.b64(GuestCrypto.random(12))) }
+        check(old.text.isNotBlank() || files.isNotEmpty()) { "Its files can't be read any more." }
+        return create(old.text, files, old.isPrivate, old.lasts)
     }
 
     /** The owner stops a link: its open viewers are told `stopped` and closed, and its files read as 404 from now. */
@@ -341,8 +453,13 @@ class Shares(
         val f = withContext(loop) { servedFile(conn.shareId, id) }
             ?: return call.respond(HttpStatusCode.NotFound)
         if (!readable(f.uri)) return call.respond(HttpStatusCode.NotFound)
-        guests.sealedFile(call, conn.session.fileKey, f.id, f.mime, f.size, null, f.uri)
+        val ticket = conn.session.ticket
+        guests.sealedFile(call, conn.session.fileKey, f.id, f.mime, f.size, null, f.uri, alive = { stillReads(ticket, conn, id) })
     }
+
+    /** Whether a read going on may go on: its connection still open and shown the share, and the file still in it. */
+    private fun stillReads(ticket: String, conn: Conn, fileId: String) =
+        conns[ticket] === conn && conn.shared.get() && "${conn.shareId}/$fileId" !in removed
 
     /** A plain link a viewer asked for: once, within PLAIN_MS, while their connection lasts and the share is live. False when it isn't one of ours. */
     suspend fun plain(call: ApplicationCall, token: String): Boolean {
@@ -350,7 +467,7 @@ class Shares(
         val conn = conns[p.ticket]?.takeIf { it.shared.get() && p.until >= System.currentTimeMillis() }
         val f = conn?.let { c -> withContext(loop) { servedFile(c.shareId, p.fileId) } }
             ?.takeIf { it.size >= Guests.PLAIN_MIN_BYTES && readable(it.uri) }
-        if (f == null) call.respond(HttpStatusCode.NotFound) else guests.plainFile(call, f.name, f.mime, f.size, null, f.uri)
+        if (f == null) call.respond(HttpStatusCode.NotFound) else guests.plainFile(call, f.name, f.mime, f.size, null, f.uri, alive = { stillReads(p.ticket, conn, p.fileId) })
         return true
     }
 
@@ -364,6 +481,8 @@ class Shares(
     private suspend fun readable(uri: String): Boolean = withContext(Dispatchers.IO) {
         runCatching { context.contentResolver.openFileDescriptor(android.net.Uri.parse(uri), "r")?.use { true } }.getOrNull() == true
     }
+
+    private fun waiting() = buildJsonObject { put("t", "waiting"); putJsonObject("host") { put("name", selfName()) } }.toString()
 
     private fun refused(why: String) = buildJsonObject { put("t", "refused"); put("why", why) }.toString()
 
@@ -420,6 +539,33 @@ class Shares(
             return java.io.File(java.io.File(context.filesDir, "shared"), name).takeIf { !name.contains('/') && !name.contains("..") }
         }
 
+        /** A new link's own: a new id and key, its end counted from `now`. */
+        fun fresh(text: String, files: List<ShareFile>, isPrivate: Boolean, lasts: Long?, now: Long): Share =
+            Share(PairCrypto.b64(GuestCrypto.random(16)), PairCrypto.b64(GuestCrypto.random(32)), text, files, isPrivate, lasts?.let { now + it }, now, lasts = lasts)
+
+        /** A link given a new length: its end counts from `now`, not from when it was made. */
+        fun relast(share: Share, lasts: Long?, now: Long): Share = share.copy(until = lasts?.let { now + it }, lasts = lasts)
+
+        /** Public → private: which of the viewers shown it (by who) must ask now: everyone not already allowed. */
+        fun mustAsk(shown: Collection<String>, allowed: (String) -> Boolean): Set<String> = shown.filterNot(allowed).toSet()
+
+        /** Whether a file may be taken out of a link: a link keeps its text or at least one file. */
+        fun canRemove(share: Share): Boolean = share.text.isNotBlank() || share.fileCount > 1
+
+        /** A browser's name from its user agent, for someone who gave none: "iPhone", "Android", "Mac", "Windows", else "Browser". */
+        fun deviceName(ua: String): String = Guests.nameFor(ua).removeSuffix(" guest").let { if (it == "Guest") "Browser" else it }
+
+        /**
+         * A file read that ends the moment `alive` says no: the next read throws, so the response is destroyed mid-body
+         * (a file taken out of its link, a viewer moved back to waiting, a link stopped).
+         */
+        fun cutOff(input: java.io.InputStream, alive: () -> Boolean): java.io.InputStream = object : java.io.FilterInputStream(input) {
+            private fun check() { if (!alive()) throw java.io.IOException("No longer shared") }
+            override fun read(): Int { check(); return super.read() }
+            override fun read(b: ByteArray, off: Int, len: Int): Int { check(); return super.read(b, off, len) }
+            override fun skip(n: Long): Long { check(); return super.skip(n) }
+        }
+
         fun live(share: Share, now: Long): Boolean = share.stoppedAt == null && (share.until == null || now <= share.until)
 
         /** One of `share`'s files a viewer of `viewing` may read: only its own share's, only while it's live. */
@@ -442,8 +588,10 @@ class Shares(
             !share.isPrivate -> Answer.Shared
             request?.state == ALLOWED -> Answer.Shared
             request?.state == REJECTED -> Answer.Refused("$host didn't let you in.")
-            name == null -> Answer.Refused(NO_NAME)
+            // Already asked (moved to waiting when the link went private, reloading its old public link with no name):
+            // its request answers it, rather than being asked for a name again.
             request?.state == PENDING -> Answer.Waiting
+            name == null -> Answer.Refused(NO_NAME)
             pending >= MAX_PENDING -> Answer.Refused(TOO_MANY)
             else -> Answer.Waiting
         }

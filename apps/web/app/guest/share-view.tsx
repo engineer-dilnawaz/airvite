@@ -1,32 +1,32 @@
 "use client";
 
 // A share link opened in the browser (viewer mode, guest contract "Share links"): no chat, only what the sender picked —
-// their words and files — drawn with the app's own pieces (album tiles and page, the photo/video viewer, the file
+// their words and files — drawn with the app's own pieces (album tiles, the photo/video viewer, the file
 // viewers, the song player, the pill toast). The files stay on the sender's device and are sealed on the wire with this
 // connection's file key (encrypted + authenticated, nothing signed): each is read and opened here before it shows,
 // except videos and songs, which play while they download (stream.ts), as on the guest page.
 
 import { useEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore } from "react";
 import { GRID_THUMB_PX, GUEST_PLAIN_MIN_BYTES, MAX_DEVICE_NAME_LENGTH, bubbleThumbPx, previewKind, type Message } from "@landrop/protocol";
-import { AlbumView, Tile, type AlbumTileData } from "../album";
+import { Tile, type AlbumTileData } from "../album";
 import { AudioPage } from "../audio-card";
 import { MediaViewer, type MediaItem } from "../media-viewer";
 import { CantShowSheet, FileViewer, canOpenFile } from "../file-viewer";
 import { DocPage, movingName, stoppedTileBlur } from "../bubble";
 import { isHeic } from "../heic";
-import { AvatarPhotos, CopyIcon, FILLED_BUTTON, ICON_BUTTON, Logo, SaveIcon, TEXT_BUTTON, Toast, copyText, formatBytes, formatDuration, linkify, toastMs, truncateLongText, type ToastNotice } from "../ui";
+import { AvatarPhotos, CopyIcon, FILLED_BUTTON, ICON_BUTTON, ImageIcon, Logo, PlayIcon, SaveIcon, TEXT_BUTTON, Toast, copyText, formatBytes, formatDuration, linkify, toastMs, truncateLongText, type ToastNotice } from "../ui";
 import { saveWordsAsText } from "../selection";
 import { blobCache } from "./blobs";
 import { GuestSendError } from "./connection";
 import { openStream, streamPlan, type StreamHandle } from "./stream";
 import { AUDIO_MAX, Cover, IOS, InstallSteps, KEEP_BYTES, OPEN_MAX, PIXEL, PlainSaveSheet, SAVE, SILENT, SWIPE_MAX, VIEWER_PX, canStream, download, installTarget, useBackGuard, useHostFace } from "./guest-app";
-import { AppCard, OfflineCard, PAGE, SURFACE, SaveAllBar, ShareHero, mosaic, rise } from "./share-parts";
+import { AppCard, OfflineCard, PAGE, SURFACE, SaveAllButton, ShareHeader, ShareToolbar, rise, useNear, type ShareFilter, type ShareLayout } from "./share-parts";
 import type { GuestConnection, ShareFile } from "./types";
 
 /** The seed AvatarPhotos knows as the host (useHostFace). */
 const HOST = "host";
-/** Photos and videos drawn on the page; the rest open with "+N" on the last, in the album page. */
-const SHOWN = 12;
+/** The viewer's grid or list, kept on this browser for the next link. */
+const LAYOUT_KEY = "airvite.share.layout";
 
 /** The shared text's file: "Shared by Sam 2026-12-29.txt", only letters, digits, spaces, dots, dashes and underscores. */
 export function textFileName(host: string, at: number): string {
@@ -48,10 +48,22 @@ export function endsLabel(until: number | null, now: number): string {
   return `Ends in ${Math.round(ms / 86_400_000)} days`;
 }
 
-const isPicture = (f: ShareFile) => {
+/** The page's title: the note's first line, else how many files ("3 files") or things ("12 items", photos among them). */
+export function shareTitle(text: string, files: ShareFile[]): string {
+  const first = text.trim().split("\n")[0]?.trim();
+  if (first) return first;
+  const n = files.length;
+  const word = files.every((f) => !isPicture(f)) ? (n === 1 ? "file" : "files") : n === 1 ? "item" : "items";
+  return `${n.toLocaleString()} ${word}`;
+}
+
+/** The title already says all of the note (one short line), so it isn't repeated in a card under it. */
+export const noteIsTitle = (text: string) => !!text.trim() && !text.trim().includes("\n") && text.trim().length <= 80;
+
+function isPicture(f: ShareFile) {
   const kind = previewKind({ mimeType: f.mime, size: f.size });
   return kind === "image" || kind === "video";
-};
+}
 
 /** A share's file as the app's message, so its own tiles and viewers draw it; stopped as the apps draw a stopped stream. */
 function asMessage(f: ShareFile, hostName: string): Message {
@@ -279,7 +291,6 @@ export function ShareView({ conn }: { conn: GuestConnection }) {
   useEffect(() => {
     for (const [id, st] of streams.current) if (st.video && id !== shownId) st.handle.close();
   }, [shownId, viewing]);
-  const [album, setAlbum] = useState<string>();
   const [reading, setReading] = useState<string>();
   const [listening, setListening] = useState<string>();
   const [cantShow, setCantShow] = useState<string>();
@@ -327,6 +338,45 @@ export function ShareView({ conn }: { conn: GuestConnection }) {
     }
   });
 
+  // ---- The owner edited the link: what's open closes if its file left the share; all of it while asked about again ----
+  const lastFiles = useRef(fileOf);
+  useEffect(() => {
+    const before = lastFiles.current;
+    lastFiles.current = fileOf;
+    if (before === fileOf) return;
+    const gone = (id: string | undefined) => !!id && !fileOf.has(id);
+    const shownNow = shownId ?? viewing;
+    const removed = [shownNow, reading, listening, cantShow, opening?.id, plainAsk].find(gone);
+    if (gone(shownNow)) {
+      setViewing(undefined);
+      setShownId(undefined);
+    }
+    if (gone(reading)) setReading(undefined);
+    if (gone(listening)) setListening(undefined);
+    if (gone(cantShow)) setCantShow(undefined);
+    if (gone(opening?.id)) setOpening(undefined);
+    if (gone(plainAsk)) setPlainAsk(undefined);
+    // Waiting again (the link went private) drops every file without one being removed: no toast then.
+    if (removed && share) say(`${before.get(removed)?.name ?? "A file"} was removed`);
+  }, [fileOf, share, shownId, viewing, reading, listening, cantShow, opening, plainAsk]);
+
+  // Grid or list: the viewer's last choice on this browser, else grid when most of it is photos and videos.
+  const [layoutPick, setLayoutPick] = useState<ShareLayout | null>(() => {
+    try {
+      const v = localStorage.getItem(LAYOUT_KEY);
+      return v === "grid" || v === "list" ? v : null;
+    } catch {
+      return null;
+    }
+  });
+  const pickLayout = (l: ShareLayout) => {
+    setLayoutPick(l);
+    try {
+      localStorage.setItem(LAYOUT_KEY, l);
+    } catch {}
+  };
+  const [filterPick, setFilter] = useState<ShareFilter>("all");
+
   const target = useMemo(installTarget, []);
   const [installSteps, setInstallSteps] = useState(false);
 
@@ -344,16 +394,12 @@ export function ShareView({ conn }: { conn: GuestConnection }) {
 
   cache.pin([reading, listening, viewing]);
   const offline = s.status !== "online";
-  const shownPictures = pictures.slice(0, SHOWN);
-  const more = pictures.length - SHOWN;
   const live = files.filter((f) => !f.stopped);
   const total = live.reduce((sum, f) => sum + f.size, 0);
   const readingMessage = reading ? byId.get(reading) : undefined;
   const listeningMessage = listening ? byId.get(listening) : undefined;
   const cantShowMessage = cantShow ? byId.get(cantShow) : undefined;
   const plainFile = plainAsk ? fileOf.get(plainAsk) : undefined;
-  const shape = mosaic(shownPictures.length, shownPictures[0] && fileOf.get(shownPictures[0].id)?.ratio);
-  const textOnly = files.length === 0;
   const join = IOS
     ? () => {
         try {
@@ -363,26 +409,40 @@ export function ShareView({ conn }: { conn: GuestConnection }) {
         }
       }
     : undefined;
-  // Each section's place in the page's one rising entrance.
-  let step = 1;
-  const hero = (
-    <ShareHero
-      hostName={hostName}
-      seed={HOST}
-      files={files.length ? `${files.length.toLocaleString()} ${files.length === 1 ? "file" : "files"}${live.length ? ` · ${formatBytes(total)}` : ""}` : undefined}
-      ends={endsLabel(share.until, now)}
-      centered={textOnly}
-    />
-  );
-  const offlineCard = offline && <OfflineCard hostName={hostName} onRetry={() => conn.retry()} />;
-  const noteRise = rise(step++);
-  const note = share.text && (
-    // A note from the sender, shaped like a message that came in: who it's from and what to do with it on top, then
-    // the words set for reading.
-    <section aria-label={`Message from ${hostName}`} className={`${noteRise.className} rounded-[22px] rounded-tl-md px-4 pb-4 pt-2 text-left sm:px-5 ${SURFACE}`} style={noteRise.style}>
+
+  const counts: Record<ShareFilter, number> = { all: files.length, media: pictures.length, files: others.length };
+  // A kind the owner just emptied falls back to all of it.
+  const filter = counts[filterPick] ? filterPick : "all";
+  const layout = layoutPick ?? (pictures.length * 2 > files.length ? "grid" : "list");
+  const shownFiles = filter === "all" ? files : filter === "media" ? files.filter(isPicture) : others;
+  const open = (f: ShareFile) => (isPicture(f) ? openMedia(byId.get(f.id)!) : openFile(byId.get(f.id)!));
+
+  // The note in its card, unless the title already says all of it.
+  const noteCard = !!share.text.trim() && !noteIsTitle(share.text);
+  const copyNote = () => copyText(share.text) && say("Copied", true);
+  const saveAll =
+    live.length > 1 ? (
+      <SaveAllButton label={`Save all · ${formatBytes(total)}`} progress={allProgress} onSave={() => saveMany(files)} />
+    ) : live.length === 1 ? (
+      <SaveAllButton label={`Save · ${formatBytes(live[0]!.size)}`} onSave={() => saveFile(live[0]!.id)} />
+    ) : !files.length && !noteCard && share.text.trim() ? (
+      // Words alone in the title: Copy takes Save all's place.
+      <button onClick={copyNote} className={`${FILLED_BUTTON} flex w-full items-center justify-center gap-2 !rounded-full !py-3 !text-[15px] font-semibold sm:w-auto sm:shrink-0`}>
+        <CopyIcon size={20} />
+        Copy
+      </button>
+    ) : undefined;
+  const facts = [
+    `From ${hostName}`,
+    ...(files.length ? [`${files.length.toLocaleString()} ${files.length === 1 ? "file" : "files"}${live.length ? ` · ${formatBytes(total)}` : ""}`] : []),
+    endsLabel(share.until, now),
+  ];
+  const noteRise = rise(1);
+  const note = noteCard && (
+    <section aria-label={`Message from ${hostName}`} className={`${noteRise.className} rounded-[18px] px-4 pb-3.5 pt-2 sm:px-5 ${SURFACE}`} style={noteRise.style}>
       <div className="flex items-center gap-1">
-        <p className="m3 min-w-0 flex-1 truncate text-[13px] font-medium text-muted">Message from {hostName}</p>
-        <button onClick={() => copyText(share.text) && say("Copied", true)} className={NOTE_ACTION}>
+        <p className="m3 min-w-0 flex-1 truncate text-[13px] font-medium text-muted">Message</p>
+        <button onClick={copyNote} className={NOTE_ACTION}>
           <CopyIcon size={16} />
           Copy
         </button>
@@ -391,7 +451,7 @@ export function ShareView({ conn }: { conn: GuestConnection }) {
           Save as .txt
         </button>
       </div>
-      <p className="m3 mt-1.5 max-w-[65ch] whitespace-pre-wrap text-[16px] leading-[1.65] select-text [-webkit-user-select:text] [overflow-wrap:anywhere]">
+      <p className="m3 mt-1 max-w-[72ch] whitespace-pre-wrap text-[15px] leading-[1.6] select-text [-webkit-user-select:text] [overflow-wrap:anywhere]">
         {linkify(shortText && !allText ? `${shortText}…` : share.text, false, false)}
       </p>
       {shortText && (
@@ -401,123 +461,43 @@ export function ShareView({ conn }: { conn: GuestConnection }) {
       )}
     </section>
   );
-  const onlyPicture = files.length === 1 && pictures.length === 1 ? files[0] : undefined;
-  const picturesRise = rise(step++);
-  const picturesSection = shownPictures.length > 0 && (
-    <section aria-label="Photos and videos" className={picturesRise.className} style={picturesRise.style}>
-      <div className={`grid gap-1 ${shape.grid}`}>
-        {shownPictures.map((m, i) => {
-          const last = i === shownPictures.length - 1 && more > 0;
-          return (
-            <div key={m.id} className={`min-w-0 ${i === 0 ? shape.lead : shape.rest}`} style={i === 0 ? shape.style : undefined}>
-              <Tile
-                tile={tileOf(m)}
-                className="size-full overflow-hidden sq-12"
-                onOpen={() => (last ? setAlbum(m.id) : openMedia(m))}
-                overlay={
-                  last ? (
-                    <span className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/50 text-[26px] font-semibold text-white">+{more.toLocaleString()}</span>
-                  ) : undefined
-                }
-              />
-            </div>
-          );
-        })}
-      </div>
-      {/* One photo or video alone has no Save all bar: its Save sits under it. */}
-      {onlyPicture && !onlyPicture.stopped && (
-        <button onClick={() => saveFile(onlyPicture.id)} className={`${TEXT_BUTTON} mt-2 flex items-center gap-2 !px-3`}>
-          <SaveIcon size={18} />
-          Save · {formatBytes(onlyPicture.size)}
-        </button>
+  const itemsRise = rise(2);
+  const items = files.length > 0 && (
+    <section aria-label="Shared files" className={itemsRise.className} style={itemsRise.style}>
+      <ShareToolbar counts={counts} filter={filter} onFilter={setFilter} layout={layout} onLayout={pickLayout} />
+      {layout === "grid" ? (
+        <ul className="grid grid-cols-3 gap-1 pt-1 sm:grid-cols-[repeat(auto-fill,minmax(150px,1fr))] sm:gap-2">
+          {shownFiles.map((f) => (
+            <GridCell key={f.id} file={f} tile={() => tileOf(byId.get(f.id)!)} onOpen={() => open(f)} />
+          ))}
+        </ul>
+      ) : (
+        <ul className="flex flex-col pt-1">
+          {shownFiles.map((f) => (
+            <ListRow key={f.id} file={f} picture={isPicture(f)} thumb={() => (f.stopped ? undefined : small(f.id, GRID_THUMB_PX))} onOpen={() => open(f)} onSave={() => saveFile(f.id)} />
+          ))}
+        </ul>
       )}
     </section>
-  );
-  const filesRise = rise(step++);
-  const fileRows = others.length > 0 && (
-    <ul aria-label="Files" className={`${filesRise.className} flex flex-col rounded-[22px] p-1.5 ${SURFACE}`} style={filesRise.style}>
-      {others.map((f) => (
-        <li key={f.id} className="flex items-center gap-2 rounded-2xl py-2 pl-2.5 pr-1 transition-colors hover:bg-hover">
-          <button
-            onClick={() => openFile(byId.get(f.id)!)}
-            disabled={f.stopped}
-            aria-label={f.stopped ? `${f.name}, stopped` : `Open ${f.name}`}
-            className="flex min-w-0 flex-1 items-center gap-3 text-left disabled:cursor-default"
-          >
-            <span className={`shrink-0 ${stoppedTileBlur(!!f.stopped)}`}>
-              <DocPage name={f.name} className="h-[44px] w-[35px]" />
-            </span>
-            <span className="min-w-0 flex-1">
-              <span className="block truncate text-[15px] font-medium leading-5 text-foreground">{f.name}</span>
-              <span className="block truncate pt-0.5 text-[13px] leading-[18px] text-muted">
-                {f.stopped ? "Stopped by the sender" : [formatBytes(f.size), ...(f.seconds ? [formatDuration(f.seconds)] : [])].join(" · ")}
-              </span>
-            </span>
-          </button>
-          {!f.stopped && (
-            <button onClick={() => saveFile(f.id)} aria-label={`Save ${f.name}`} title="Save" className={ICON_BUTTON}>
-              <SaveIcon size={22} />
-            </button>
-          )}
-        </li>
-      ))}
-    </ul>
-  );
-  const appCard = <AppCard step={step++} hostName={hostName} target={target} onInstall={() => target?.android && setInstallSteps(true)} onJoin={join} />;
-  const footRise = rise(step++);
-  const foot = (
-    <p className={`${footRise.className} px-4 text-center text-[12px] leading-5 text-muted`} style={footRise.style}>
-      Sealed end to end: it comes straight from {hostName} over this Wi-Fi, never through the internet.
-    </p>
   );
 
   return (
     <AvatarPhotos.Provider value={hostFace}>
-      <div className={`flex h-dvh flex-col text-foreground ${PAGE}`}>
-        <main className="min-h-0 flex-1 overflow-y-auto">
-          {textOnly ? (
-            // Words alone: the sender and their note together in the middle of the screen, nothing stretched.
-            <div className="mx-auto flex min-h-full w-full max-w-xl flex-col justify-center gap-6 px-4 pb-[max(1.5rem,env(safe-area-inset-bottom))] pt-[max(2.5rem,env(safe-area-inset-top))]">
-              {hero}
-              {offlineCard}
-              {note}
-              {appCard}
-              {foot}
-            </div>
-          ) : (
-            // Files: the sender above them on a phone; on a wide screen, beside them, staying in view as they scroll.
-            <div className="mx-auto grid w-full max-w-[1080px] gap-8 px-4 pb-6 pt-[max(2.5rem,env(safe-area-inset-top))] lg:grid-cols-[minmax(0,320px)_minmax(0,1fr)] lg:gap-16 lg:px-10 lg:pt-16">
-              <div className="lg:sticky lg:top-16 lg:self-start">{hero}</div>
-              <div className="flex min-w-0 flex-col gap-4">
-                {offlineCard}
-                {note}
-                {picturesSection}
-                {fileRows}
-                <div className="flex flex-col gap-6 pt-4">
-                  {appCard}
-                  {foot}
-                </div>
-              </div>
-            </div>
-          )}
+      <div className={`min-h-dvh text-foreground ${PAGE}`}>
+        <main className="mx-auto flex w-full max-w-[1120px] flex-col gap-4 px-4 pb-[max(1.5rem,env(safe-area-inset-bottom))] pt-[max(1.25rem,env(safe-area-inset-top))] sm:px-7 sm:pt-8">
+          <ShareHeader hostName={hostName} seed={HOST} title={shareTitle(share.text, files)} facts={facts} action={saveAll} />
+          {offline && <OfflineCard hostName={hostName} onRetry={() => conn.retry()} />}
+          {note}
+          {items}
+          <footer className={`${rise(3).className} flex flex-col items-center gap-3 pt-4`} style={rise(3).style}>
+            <p className="px-4 text-center text-[13px] leading-5 text-muted">Comes straight from {hostName} over this Wi-Fi, encrypted end to end</p>
+            <AppCard hostName={hostName} target={target} onInstall={() => target?.android && setInstallSteps(true)} onJoin={join} />
+          </footer>
         </main>
-        {live.length > 1 && <SaveAllBar total={formatBytes(total)} progress={allProgress} onSave={() => saveMany(files)} />}
-
-        {album && (
-          <AlbumView
-            title={hostName}
-            subtitle={`${pictures.length.toLocaleString()} ${pictures.every((m) => previewKind(m.attachment!) === "image") ? "photos" : "photos and videos"}`}
-            tiles={pictures.map(tileOf)}
-            startId={album}
-            onPick={() => {}}
-            onToggle={() => {}}
-            onOpenItem={(id) => openMedia(byId.get(id)!)}
-            onSave={(ms) => saveMany(ms.flatMap((m) => fileOf.get(m.id) ?? []))}
-            onClose={() => setAlbum(undefined)}
-          />
-        )}
         {viewing && (
           <MediaViewer
+            // An edit that changes the photos and videos starts it again on the one on screen, so it stays put.
+            key={pictures.map((m) => m.id).join()}
             items={pictures.flatMap((m): MediaItem[] => {
               const a = m.attachment!;
               if (a.stopped) return [];
@@ -574,7 +554,7 @@ export function ShareView({ conn }: { conn: GuestConnection }) {
                 },
               ];
             })}
-            startId={viewing}
+            startId={shownId ?? viewing}
             onShow={setShownId}
             onClose={() => {
               setViewing(undefined);
@@ -617,6 +597,88 @@ export function ShareView({ conn }: { conn: GuestConnection }) {
         <Toast notice={toast} onGone={() => setToast(undefined)} />
       </div>
     </AvatarPhotos.Provider>
+  );
+}
+
+/** "Photo · 2.1 MB", "Video · 1:42 · 18 MB", a song's "3:05 · 4 MB", or a file's size. */
+function describe(f: ShareFile, picture: boolean): string {
+  if (f.stopped) return "Stopped by the sender";
+  const size = formatBytes(f.size);
+  const seconds = f.seconds ? formatDuration(f.seconds) : undefined;
+  if (!picture) return seconds ? `${seconds} · ${size}` : size;
+  return previewKind({ mimeType: f.mime, size: f.size }) === "video" ? ["Video", ...(seconds ? [seconds] : []), size].join(" · ") : `Photo · ${size}`;
+}
+
+/** One square of the grid: a photo or video as the app's album tile, a file as its type, name and size. Drawn only once it comes near the screen. */
+function GridCell({ file, tile, onOpen }: { file: ShareFile; tile: () => AlbumTileData; onOpen: () => void }) {
+  const [ref, near] = useNear<HTMLLIElement>();
+  const picture = isPicture(file);
+  const video = picture && previewKind({ mimeType: file.mime, size: file.size }) === "video";
+  return (
+    // The album tile rounds its picture by --media-radius: set to the cell's own corner, so no sliver shows between them.
+    <li ref={ref} className={`relative aspect-square min-w-0 overflow-hidden rounded-[10px] [--media-radius:10px] sm:rounded-[14px] sm:[--media-radius:14px] ${picture ? "" : SURFACE}`}>
+      {!near ? null : picture ? (
+        <>
+          <Tile tile={tile()} className="size-full" onOpen={onOpen} />
+          {video && file.seconds !== undefined && !file.stopped && (
+            <span className="pointer-events-none absolute bottom-1.5 left-1.5 rounded-full bg-black/55 px-2 py-px text-[12px] text-white">{formatDuration(file.seconds)}</span>
+          )}
+        </>
+      ) : (
+        <button
+          onClick={onOpen}
+          disabled={file.stopped}
+          aria-label={file.stopped ? `${file.name}, stopped` : `Open ${file.name}`}
+          className="flex size-full flex-col items-center justify-center gap-1.5 p-2.5 text-center transition-colors hover:bg-hover disabled:cursor-default"
+        >
+          <span className={stoppedTileBlur(!!file.stopped)}>
+            <DocPage name={file.name} className="h-[46px] w-[37px] sm:h-[54px] sm:w-[43px]" />
+          </span>
+          <span className="w-full truncate text-[12.5px] leading-4 text-foreground">{file.name}</span>
+          <span className="w-full truncate text-[11.5px] leading-4 text-muted">{file.stopped ? "Stopped" : formatBytes(file.size)}</span>
+        </button>
+      )}
+    </li>
+  );
+}
+
+/** One row of the list: its picture or type, name, what it is, and Save. The picture is read only once it comes near the screen. */
+function ListRow({ file, picture, thumb, onOpen, onSave }: { file: ShareFile; picture: boolean; thumb: () => string | undefined; onOpen: () => void; onSave: () => void }) {
+  const [ref, near] = useNear<HTMLLIElement>();
+  const video = picture && previewKind({ mimeType: file.mime, size: file.size }) === "video";
+  const src = picture && near ? thumb() : undefined;
+  const [failed, setFailed] = useState<string>();
+  return (
+    <li ref={ref} className="flex items-center gap-2 rounded-xl py-1.5 pl-1.5 pr-1 transition-colors hover:bg-hover">
+      <button onClick={onOpen} disabled={file.stopped} aria-label={file.stopped ? `${file.name}, stopped` : `Open ${file.name}`} className="flex min-w-0 flex-1 items-center gap-3.5 text-left disabled:cursor-default">
+        <span className={`relative flex size-12 shrink-0 items-center justify-center overflow-hidden rounded-[10px] ${picture ? "bg-field text-muted" : ""} ${stoppedTileBlur(!!file.stopped)}`}>
+          {!picture ? (
+            <DocPage name={file.name} className="h-[44px] w-[35px]" />
+          ) : src && failed !== src ? (
+            // eslint-disable-next-line @next/next/no-img-element -- the host's small picture, opened here
+            <img src={src} alt="" draggable={false} onError={() => setFailed(src)} className="size-full object-cover" />
+          ) : (
+            <ImageIcon size={22} />
+          )}
+          {video && (
+            <span aria-hidden className="absolute inset-0 flex items-center justify-center">
+              <span className="flex size-6 items-center justify-center rounded-full bg-black/45 text-white">
+                <PlayIcon size={12} />
+              </span>
+            </span>
+          )}
+        </span>
+        <span className="min-w-0 flex-1">
+          <span className="block truncate text-[15px] leading-5 text-foreground">{file.name}</span>
+          <span className="block truncate pt-0.5 text-[13px] leading-[18px] text-muted">{describe(file, picture)}</span>
+        </span>
+      </button>
+      {!file.stopped && (
+        <button onClick={onSave} aria-label={`Save ${file.name}`} title="Save" className={ICON_BUTTON}>
+          <SaveIcon size={22} />
+        </button>
+      )}
+    </li>
   );
 }
 

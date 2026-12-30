@@ -432,6 +432,7 @@ function reducer(state: State, action: Action): State {
     case "share:updated":
     case "share:request":
     case "share:deleted":
+    case "share:viewer":
       return state;
     case "storage:refused":
       return { ...state, notice: `Too big for your storage limit (${storageCapLabel(e.cap)}). Change it in Settings → Storage.`, noticeAt: undefined, noticeDone: true };
@@ -1140,7 +1141,7 @@ function LanDropPage() {
         // The LANDrops heard on the Wi-Fi changed: the Devices list, if open, is fetched again.
         if (event.type === "network:changed") return setNetworkChanged((n) => n + 1);
         // Share links' news goes to whichever of its screens is open, which reads the rest itself.
-        if (event.type === "share:updated" || event.type === "share:request" || event.type === "share:deleted") return shareEvent(event);
+        if (event.type === "share:updated" || event.type === "share:request" || event.type === "share:deleted" || event.type === "share:viewer") return shareEvent(event);
         if (event.type === "stream:request") {
           return void serveLiveRange(event, liveFilesRef.current, liveAnnouncementsRef.current, tokenRef.current);
         }

@@ -15,6 +15,21 @@ export interface Feature {
  */
 export const RELEASES: { version: string; required?: boolean; features: Feature[] }[] = [
   {
+    version: "0.2.32",
+    features: [
+      {
+        title: "Share links look like a shared folder",
+        description: "People opening your link see your note as the title, Save all at the top, and every photo, video and file in one grid or list, with Photos & videos and Files to narrow it down. Tap anything to preview it and move through the rest. Your own page for the link is laid out the same way, with the QR code a tap away.",
+        tryIt: "Open one of your share links, switch between grid and list, then tap QR code.",
+      },
+      {
+        title: "Change a link after you've made it",
+        description: "Switch who can open a link or how long it lasts while it's live: making it private sends people back to waiting until you let them in, and a new time counts from now. Remove a file and it stops downloading at once. A link that has ended can be used again as a new link.",
+        tryIt: "Open a live link, tap Change next to who can open it, and pick Only people you let in.",
+      },
+    ],
+  },
+  {
     version: "0.2.29",
     features: [
       {

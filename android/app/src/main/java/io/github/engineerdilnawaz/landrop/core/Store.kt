@@ -179,7 +179,7 @@ private const val KV_SMALL = 1024
  * chats, the outbox of news still to deliver, and what's been read. The phone's own counterpart of a laptop's
  * contacts.db. Every change bumps `changes`, which the screens watch to read again.
  */
-class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 27), PeerStore {
+class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 28), PeerStore {
     /** Where the chats' files are kept, one per message, named by its id: Documents/LANDrop/Files (see [Backup]). */
     val filesDir = Backup.filesDir(context)
     val cacheDir: java.io.File = context.cacheDir
@@ -279,6 +279,7 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 27
         addCleanIndex(db)
         addShares(db)
         addReactions(db)
+        addShareEdits(db)
     }
 
     /** A restored backup comes without its search index (Backup.swapInRestored): made again here, then filled in the background. */
@@ -338,6 +339,8 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 27
         if (oldVersion < 26) addShares(db)
         // A new table only: every message from before has no reactions.
         if (oldVersion < 27) addReactions(db)
+        // Links from before last as long as they were given; their viewers from before have no name (shown as their device).
+        if (oldVersion < 28) addShareEdits(db)
     }
 
     /**
@@ -556,6 +559,18 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 27
                state TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (share_id, who))""",
         )
         db.execSQL("CREATE TABLE share_views (share_id TEXT NOT NULL, who TEXT NOT NULL, PRIMARY KEY (share_id, who))")
+    }
+
+    /**
+     * Share links made editable: how long each was given (`lasts`, null = until stopped), so a new end counts from when
+     * it's changed and Use again gives the same length; and each view's name, browser and when, for "Opened by".
+     */
+    private fun addShareEdits(db: SQLiteDatabase) {
+        db.execSQL("ALTER TABLE shares ADD COLUMN lasts INTEGER")
+        db.execSQL("UPDATE shares SET lasts = until - created_at WHERE until IS NOT NULL")
+        db.execSQL("ALTER TABLE share_views ADD COLUMN name TEXT")
+        db.execSQL("ALTER TABLE share_views ADD COLUMN ua TEXT")
+        db.execSQL("ALTER TABLE share_views ADD COLUMN at INTEGER")
     }
 
     /**
@@ -1977,7 +1992,7 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 27
         try {
             db.insertOrThrow("shares", null, ContentValues().apply {
                 put("id", share.id); put("share_key", share.key); put("text", share.text); put("private", if (share.isPrivate) 1 else 0)
-                put("until", share.until); put("created_at", share.createdAt); put("stopped_at", share.stoppedAt)
+                put("until", share.until); put("created_at", share.createdAt); put("stopped_at", share.stoppedAt); put("lasts", share.lasts)
             })
             share.files.forEachIndexed { i, f ->
                 db.insertOrThrow("share_files", null, ContentValues().apply {
@@ -1993,7 +2008,7 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 27
     private fun Cursor.shareRow(files: List<ShareFile>, count: Int) = Share(
         id = getString(0), key = getString(1), text = getString(2), isPrivate = getInt(3) != 0,
         until = if (isNull(4)) null else getLong(4), createdAt = getLong(5), stoppedAt = if (isNull(6)) null else getLong(6),
-        files = files, fileCount = count,
+        files = files, fileCount = count, lasts = if (isNull(7)) null else getLong(7),
     )
 
     private fun shareFiles(shareId: String, limit: Int = -1): List<ShareFile> =
@@ -2006,12 +2021,12 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 27
             }
         }
 
-    private val shareColumns = "id, share_key, text, private, until, created_at, stopped_at"
+    private val shareColumns = "id, share_key, text, private, until, created_at, stopped_at, lasts"
 
     /** A share link with all its files (`files`), or with none read (a file read only needs whether it's live). */
     fun share(id: String, files: Boolean = true): Share? =
         readableDatabase.rawQuery("SELECT $shareColumns, (SELECT COUNT(*) FROM share_files WHERE share_id = shares.id) FROM shares WHERE id = ?", arrayOf(id)).use { c ->
-            if (!c.moveToFirst()) null else c.shareRow(if (files) shareFiles(id) else emptyList(), c.getInt(7))
+            if (!c.moveToFirst()) null else c.shareRow(if (files) shareFiles(id) else emptyList(), c.getInt(8))
         }
 
     /** One file of one share link: a file of another link is never found through this one. */
@@ -2029,7 +2044,7 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 27
                FROM shares ORDER BY created_at DESC""",
             null,
         ).use { c ->
-            buildList { while (c.moveToNext()) add(ShareSummary(c.shareRow(shareFiles(c.getString(0), 4), c.getInt(7)), c.getInt(8), c.getInt(9))) }
+            buildList { while (c.moveToNext()) add(ShareSummary(c.shareRow(shareFiles(c.getString(0), 4), c.getInt(8)), c.getInt(9), c.getInt(10))) }
         }
 
     fun stopShare(id: String, at: Long): Boolean =
@@ -2082,10 +2097,58 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 27
     fun shareViews(shareId: String): Int =
         readableDatabase.rawQuery("SELECT COUNT(*) FROM share_views WHERE share_id = ?", arrayOf(shareId)).use { c -> if (c.moveToFirst()) c.getInt(0) else 0 }
 
-    /** Someone was shown a link: counted once per who. */
-    fun addShareView(shareId: String, who: String) {
-        val added = writableDatabase.insertWithOnConflict("share_views", null, ContentValues().apply { put("share_id", shareId); put("who", who) }, SQLiteDatabase.CONFLICT_IGNORE)
+    /** Someone was shown a link: counted once per who, with the name and browser they were first shown it under. */
+    fun addShareView(shareId: String, who: String, name: String, ua: String, at: Long) {
+        val added = writableDatabase.insertWithOnConflict("share_views", null, ContentValues().apply {
+            put("share_id", shareId); put("who", who); put("name", name); put("ua", ua); put("at", at)
+        }, SQLiteDatabase.CONFLICT_IGNORE)
         if (added != -1L) changed()
+    }
+
+    /** Who was shown a link, newest first: "Opened by". Views from before names were kept have none. */
+    fun shareViewers(shareId: String): List<ShareViewer> =
+        readableDatabase.rawQuery("SELECT who, name, ua, at FROM share_views WHERE share_id = ? ORDER BY at DESC", arrayOf(shareId)).use { c ->
+            buildList { while (c.moveToNext()) add(ShareViewer(c.getString(0), c.getString(1), c.getString(2).orEmpty(), if (c.isNull(3)) null else c.getLong(3))) }
+        }
+
+    /** Who can open a link changed. False when there's no such live link. */
+    fun setSharePrivate(id: String, isPrivate: Boolean): Boolean =
+        (writableDatabase.update("shares", ContentValues().apply { put("private", if (isPrivate) 1 else 0) }, "id = ? AND stopped_at IS NULL", arrayOf(id)) > 0).also { if (it) changed() }
+
+    /** How long a link lasts changed: its new end and the length it was given. False when there's no such live link. */
+    fun setShareUntil(id: String, until: Long?, lasts: Long?): Boolean =
+        (writableDatabase.update("shares", ContentValues().apply { put("until", until); put("lasts", lasts) }, "id = ? AND stopped_at IS NULL", arrayOf(id)) > 0).also { if (it) changed() }
+
+    /**
+     * One file taken out of a link, unless it's the last of a link without text ([Shares.canRemove]): checked and done in
+     * one write. Its URI, to give its grant back when nothing else reads it; null when nothing was removed.
+     */
+    fun removeShareFile(shareId: String, fileId: String): String? {
+        val db = writableDatabase
+        var removed: String? = null
+        db.beginTransaction()
+        try {
+            val share = share(shareId, files = false)
+            val file = shareFile(shareId, fileId)
+            if (share != null && file != null && Shares.canRemove(share) && db.delete("share_files", "share_id = ? AND id = ?", arrayOf(shareId, fileId)) > 0) removed = file.uri
+            db.setTransactionSuccessful()
+        } finally { db.endTransaction() }
+        if (removed != null) changed()
+        return removed
+    }
+
+    /** Private → public: everyone waiting at a link is let in. Who they were. */
+    fun allowPendingShareRequests(shareId: String): List<String> {
+        val db = writableDatabase
+        var whos = emptyList<String>()
+        db.beginTransaction()
+        try {
+            whos = db.rawQuery("SELECT who FROM share_requests WHERE share_id = ? AND state = 'pending'", arrayOf(shareId)).use { c -> buildList { while (c.moveToNext()) add(c.getString(0)) } }
+            if (whos.isNotEmpty()) db.update("share_requests", ContentValues().apply { put("state", Shares.ALLOWED) }, "share_id = ? AND state = 'pending'", arrayOf(shareId))
+            db.setTransactionSuccessful()
+        } finally { db.endTransaction() }
+        if (whos.isNotEmpty()) changed()
+        return whos
     }
 }
 

@@ -1,5 +1,6 @@
 import type { DatabaseSync, SQLInputValue } from "node:sqlite";
-import { GUEST_SITE, SHARE_MAX_PENDING, type ShareFile, type ShareRequest, type ShareState, type ShareSummary } from "@landrop/protocol";
+import { randomBytes } from "node:crypto";
+import { GUEST_SITE, SHARE_MAX_PENDING, type ShareFile, type ShareRequest, type ShareState, type ShareSummary, type ShareViewer } from "@landrop/protocol";
 
 /**
  * Share links (guest contract, "Share links"): a read-only bundle of words and files this computer hands anyone on the
@@ -25,6 +26,8 @@ export interface Share {
   files: KeptShareFile[];
   private: boolean;
   until: number | null;
+  /** How long it was given when made or last changed (one of SHARE_EXPIRY_MS); null = until stopped. */
+  lasts: number | null;
   createdAt: number;
   stoppedAt?: number;
 }
@@ -34,7 +37,7 @@ export function setUpShares(db: DatabaseSync): void {
   db.exec(`
     CREATE TABLE IF NOT EXISTS shares (
       id TEXT PRIMARY KEY, key TEXT NOT NULL, text TEXT NOT NULL, files TEXT NOT NULL, private INTEGER NOT NULL,
-      until INTEGER, created_at INTEGER NOT NULL, stopped_at INTEGER
+      until INTEGER, created_at INTEGER NOT NULL, stopped_at INTEGER, lasts INTEGER
     );
     -- Who asked to open a private share: by their guest pass hash, or a per-connection id when they came without one.
     CREATE TABLE IF NOT EXISTS share_requests (
@@ -42,8 +45,19 @@ export function setUpShares(db: DatabaseSync): void {
       PRIMARY KEY (share_id, who)
     );
     -- Each browser that was shown a share, once: its views.
-    CREATE TABLE IF NOT EXISTS share_views (share_id TEXT NOT NULL, who TEXT NOT NULL, PRIMARY KEY (share_id, who));
+    CREATE TABLE IF NOT EXISTS share_views (share_id TEXT NOT NULL, who TEXT NOT NULL, name TEXT, ua TEXT, at INTEGER, PRIMARY KEY (share_id, who));
   `);
+  // Share links made editable ("Share link editing"): links from before last as long as they were given; their viewers
+  // from before have no name (shown as their device).
+  const columns = (table: string) => (db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[]).map((c) => c.name);
+  if (!columns("shares").includes("lasts")) {
+    db.exec("ALTER TABLE shares ADD COLUMN lasts INTEGER");
+    db.exec("UPDATE shares SET lasts = until - created_at WHERE until IS NOT NULL");
+  }
+  const views = columns("share_views");
+  if (!views.includes("name")) db.exec("ALTER TABLE share_views ADD COLUMN name TEXT");
+  if (!views.includes("ua")) db.exec("ALTER TABLE share_views ADD COLUMN ua TEXT");
+  if (!views.includes("at")) db.exec("ALTER TABLE share_views ADD COLUMN at INTEGER");
 }
 
 type Db = { prepare: (sql: string) => { get: (...args: SQLInputValue[]) => unknown; all: (...args: SQLInputValue[]) => unknown[]; run: (...args: SQLInputValue[]) => unknown } };
@@ -57,6 +71,7 @@ interface Row {
   until: number | null;
   created_at: number;
   stopped_at: number | null;
+  lasts: number | null;
 }
 
 const toShare = (r: Row): Share => ({
@@ -66,6 +81,7 @@ const toShare = (r: Row): Share => ({
   files: JSON.parse(r.files) as KeptShareFile[],
   private: !!r.private,
   until: r.until,
+  lasts: r.lasts,
   createdAt: r.created_at,
   ...(r.stopped_at !== null && { stoppedAt: r.stopped_at }),
 });
@@ -87,10 +103,28 @@ export const shownFile = ({ path: _path, changedAt: _changed, ...f }: KeptShareF
 export function shareDecision(priv: boolean, request: Pick<ShareRequest, "state"> | undefined, hasName: boolean, pending: number): "shared" | "rejected" | "noName" | "full" | "waiting" {
   if (!priv || request?.state === "allowed") return "shared";
   if (request?.state === "rejected") return "rejected";
-  if (!hasName) return "noName";
+  // Already asked (a viewer moved to waiting when the link went private, reloading its old public link with no name):
+  // its request answers it, rather than being asked for a name again.
   if (request?.state === "pending") return "waiting";
+  if (!hasName) return "noName";
   return pending >= SHARE_MAX_PENDING ? "full" : "waiting";
 }
+
+/** A new link's own: a new id and key, its end counted from `now`. */
+export function freshShare(text: string, files: KeptShareFile[], priv: boolean, lasts: number | null, now: number): Share {
+  return { id: b64u(randomBytes(16)), key: b64u(randomBytes(32)), text, files, private: priv, until: lasts === null ? null : now + lasts, lasts, createdAt: now };
+}
+
+/** A link given a new length: its end counts from `now`, not from when it was made. */
+export const relast = (share: Share, lasts: number | null, now: number): Share => ({ ...share, until: lasts === null ? null : now + lasts, lasts });
+
+/** Public → private: which of the viewers shown it (by who) must ask now: everyone not already allowed. */
+export const mustAsk = (shown: Iterable<string>, allowed: (who: string) => boolean): Set<string> => new Set([...shown].filter((who) => !allowed(who)));
+
+/** Whether a file may be taken out of a link: a link keeps its text or at least one file. */
+export const canRemove = (share: Pick<Share, "text" | "files">): boolean => share.text.trim().length > 0 || share.files.length > 1;
+
+const b64u = (bytes: Uint8Array) => Buffer.from(bytes).toString("base64url");
 
 /**
  * A share's links from this computer's address (http://<ip:port>) and its identity public key (b64u point, which the
@@ -117,14 +151,22 @@ export function deviceOf(ua: string): string {
   return "Browser";
 }
 
+/** A view as the owner's window shows it: what the browser runs on, never its whole user agent. */
+export const viewerShown = (r: { who: string; name: string | null; ua: string | null; at: number | null }): ShareViewer => ({
+  who: r.who,
+  ...(r.name !== null && { name: r.name }),
+  ua: deviceOf(r.ua ?? ""),
+  ...(r.at !== null && { at: r.at }),
+});
+
 /** Share links kept with this Wi-Fi's history (StoreDatabase or a bare DatabaseSync). */
 export class ShareStore {
   constructor(private readonly db: Db) {}
 
   add(share: Share): void {
     this.db
-      .prepare("INSERT INTO shares (id, key, text, files, private, until, created_at, stopped_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
-      .run(share.id, share.key, share.text, JSON.stringify(share.files), share.private ? 1 : 0, share.until, share.createdAt, share.stoppedAt ?? null);
+      .prepare("INSERT INTO shares (id, key, text, files, private, until, created_at, stopped_at, lasts) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
+      .run(share.id, share.key, share.text, JSON.stringify(share.files), share.private ? 1 : 0, share.until, share.createdAt, share.stoppedAt ?? null, share.lasts);
   }
 
   get(id: string): Share | undefined {
@@ -161,6 +203,33 @@ export class ShareStore {
     };
   }
 
+  /** Who can open a live link changed. False when there's no such live link. */
+  setPrivate(id: string, priv: boolean): boolean {
+    return (this.db.prepare("UPDATE shares SET private = ? WHERE id = ? AND stopped_at IS NULL").run(priv ? 1 : 0, id) as { changes: number | bigint }).changes > 0;
+  }
+
+  /** How long a live link lasts changed: its new end and the length it was given. False when there's no such live link. */
+  setUntil(id: string, until: number | null, lasts: number | null): boolean {
+    return (this.db.prepare("UPDATE shares SET until = ?, lasts = ? WHERE id = ? AND stopped_at IS NULL").run(until, lasts, id) as { changes: number | bigint }).changes > 0;
+  }
+
+  /** A link's files now (one taken out). */
+  setFiles(id: string, files: KeptShareFile[]): void {
+    this.db.prepare("UPDATE shares SET files = ? WHERE id = ?").run(JSON.stringify(files), id);
+  }
+
+  /** Private → public: everyone waiting at a link is let in. Who they were. */
+  allowPending(id: string): string[] {
+    const whos = (this.db.prepare("SELECT who FROM share_requests WHERE share_id = ? AND state = 'pending'").all(id) as { who: string }[]).map((r) => r.who);
+    if (whos.length) this.db.prepare("UPDATE share_requests SET state = 'allowed' WHERE share_id = ? AND state = 'pending'").run(id);
+    return whos;
+  }
+
+  /** Whether any share still has a file at `path` (an app-made file is deleted only once none does). */
+  pathUsed(path: string): boolean {
+    return (this.db.prepare("SELECT files FROM shares").all() as { files: string }[]).some((r) => (JSON.parse(r.files) as KeptShareFile[]).some((f) => f.path === path));
+  }
+
   stop(id: string, at: number): void {
     this.db.prepare("UPDATE shares SET stopped_at = ? WHERE id = ? AND stopped_at IS NULL").run(at, id);
   }
@@ -171,11 +240,15 @@ export class ShareStore {
     this.db.prepare("DELETE FROM shares WHERE id = ?").run(id);
   }
 
-  /** Counted once per browser. Whether it's a new view. */
-  view(id: string, who: string): boolean {
-    const before = this.views(id);
-    this.db.prepare("INSERT OR IGNORE INTO share_views (share_id, who) VALUES (?, ?)").run(id, who);
-    return this.views(id) !== before;
+  /** Counted once per browser, with the name and browser it was first shown it under. Whether it's a new view. */
+  view(id: string, who: string, name: string, ua: string, at: number): boolean {
+    const r = this.db.prepare("INSERT OR IGNORE INTO share_views (share_id, who, name, ua, at) VALUES (?, ?, ?, ?, ?)").run(id, who, name, ua, at) as { changes: number | bigint };
+    return r.changes > 0;
+  }
+
+  /** Who was shown a link, newest first: "Opened by". Views from before names were kept have none. */
+  viewers(id: string): ShareViewer[] {
+    return (this.db.prepare("SELECT who, name, ua, at FROM share_views WHERE share_id = ? ORDER BY at DESC").all(id) as { who: string; name: string | null; ua: string | null; at: number | null }[]).map(viewerShown);
   }
 
   views(id: string): number {

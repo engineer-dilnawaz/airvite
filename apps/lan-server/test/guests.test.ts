@@ -10,7 +10,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { fakeDiscovery } from "../src/discovery.js";
 import { guestName, MAX_ASKS, mayResume, passHash, sealedPass, siteLink, whoJoins, RENAMES_PER_MINUTE, renameRefusal, REPORTS_PER_HOUR, reportAllowed, sealWhole, type GuestIssues, type HostedGuest } from "../src/guests.js";
 import { connect, laptop, type Laptop } from "./peers.js";
-import { shareDecision } from "../src/shares.js";
+import { setUpShares, shareDecision, ShareStore } from "../src/shares.js";
+import { DatabaseSync } from "node:sqlite";
 
 // The laptop hosts browser guests exactly as the Android app does (core/Guests.kt): these speak the guest page's wire
 // (docs/superpowers/specs/2026-12-27-guest-v0-contract.md) from outside, with the page's own crypto, so a laptop that
@@ -1083,6 +1084,171 @@ describe("share links", () => {
     expect(shareDecision(true, undefined, true, SHARE_MAX_PENDING)).toBe("full");
     // Already waiting: asked again, it keeps its place rather than being turned away.
     expect(shareDecision(true, { state: "pending" }, true, SHARE_MAX_PENDING)).toBe("waiting");
+    // Already waiting and back with no name (moved to waiting when its link went private, reloading the old public
+    // link, which never asks a name): it's still waiting, not told to type a name it already gave.
+    expect(shareDecision(true, { state: "pending" }, false, 0)).toBe("waiting");
+  });
+
+  // ---------- Editing a live link (contract, "Share link editing") ----------
+
+  type Shared = { t: string; ticket: string; share: { files: { id: string; name: string }[]; until: number | null; text: string; private: boolean } };
+
+  it("moves everyone not allowed to waiting when a link goes private, reads nothing for them until allowed, and keeps a no-name reload waiting", async () => {
+    // Making a link private must not leave strangers already in reading on: their pages drop to waiting and their
+    // tickets read nothing, until the owner lets them in.
+    const me = await host();
+    const sh = await share(me, { files: [{ path: await file(me, "a.txt", Buffer.from("hello")) }] });
+    const passOf = (p: string) => sealPass(sh.g, { p, h: sh.h, i: sh.s });
+    const sam = b64u(randomBytes(32));
+    // A public link never asks a name: Sam came without one.
+    const a = await viewer(me, sh, { pass: passOf(sam) });
+    const shown = (await a.waitFor((f) => f.t === "shared")) as Shared;
+    const url = `${me.base}/g/file/${shown.share.files[0]!.id}`;
+    expect((await fetch(url, { headers: { "x-airvite-ticket": shown.ticket } })).status).toBe(200);
+    const opened = await eventOf(me, "share:viewer", (e) => e.shareId === sh.s);
+    expect(opened.viewer).toMatchObject({ name: "iPhone", ua: "iPhone" });
+
+    const res = await me.window.api("POST", routes.shareAccess(sh.s), { private: true });
+    expect(res.status).toBe(200);
+    const detail = (await res.json()) as ShareDetail;
+    expect(detail.private).toBe(true);
+    // Named by their browser, as they gave no name; the owner is asked as for any request.
+    expect(detail.requests).toMatchObject([{ name: "iPhone", state: "pending" }]);
+    expect(detail.viewers).toMatchObject([{ name: "iPhone", ua: "iPhone" }]);
+    await a.waitFor((f) => f.t === "waiting");
+    expect((await fetch(url, { headers: { "x-airvite-ticket": shown.ticket } })).status).toBe(404);
+
+    // Reloading the old public link (no name, no &m=p): still waiting under their request, not asked for a name.
+    const reload = await viewer(me, sh, { pass: passOf(sam) });
+    await reload.waitFor((f) => f.t === "waiting");
+    expect(reload.frames.some((f) => f.t === "refused")).toBe(false);
+    // Someone new without a name still can't ask.
+    const anon = await viewer(me, sh);
+    expect((await anon.waitFor((f) => f.t === "refused")).why).toBe("Type your name to ask for this link.");
+
+    expect((await me.window.api("POST", routes.shareAnswer(sh.s), { who: detail.requests[0]!.who, allow: true })).status).toBe(204);
+    await until(() => a.frames.filter((f) => f.t === "shared").length === 2);
+    expect((await fetch(url, { headers: { "x-airvite-ticket": shown.ticket } })).status).toBe(200);
+    await reload.waitFor((f) => f.t === "shared");
+
+    // Private → public: whoever is still waiting is let in at once.
+    const bea = await viewer(me, sh, { name: "Bea", pass: passOf(b64u(randomBytes(32))) });
+    await bea.waitFor((f) => f.t === "waiting");
+    const back = (await (await me.window.api("POST", routes.shareAccess(sh.s), { private: false })).json()) as ShareDetail;
+    expect(back.private).toBe(false);
+    expect(back.requests.find((r) => r.name === "Bea")!.state).toBe("allowed");
+    await bea.waitFor((f) => f.t === "shared");
+  });
+
+  it("takes a removed file out at once: its reads 404, a read in progress is cut off, and a link keeps something to show", async () => {
+    const me = await host();
+    const big = randomBytes(48 * 1024 * 1024);
+    const sh = await share(me, { files: [{ path: await file(me, "big.bin", big) }, { path: await file(me, "small.txt", Buffer.from("hi")) }] });
+    const v = await viewer(me, sh);
+    const shown = (await v.waitFor((f) => f.t === "shared")) as Shared;
+    const bigId = shown.share.files.find((f) => f.name === "big.bin")!.id;
+    const url = `${me.base}/g/file/${bigId}`;
+    const res = await fetch(url, { headers: { "x-airvite-ticket": shown.ticket } });
+    expect(res.status).toBe(200);
+    const reader = res.body!.getReader();
+    let got = (await reader.read()).value!.length;
+
+    const removed = await me.window.api("POST", routes.shareRemoveFile(sh.s, bigId));
+    expect(removed.status).toBe(200);
+    expect(((await removed.json()) as ShareDetail).fileList.map((f) => f.name)).toEqual(["small.txt"]);
+    // The download going on stops short: it never gets the whole file.
+    let cut = false;
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        got += value.length;
+      }
+    } catch {
+      cut = true;
+    }
+    expect(cut || got < big.length).toBe(true);
+    expect(got).toBeLessThan(big.length);
+    expect((await fetch(url, { headers: { "x-airvite-ticket": shown.ticket } })).status).toBe(404);
+    // Open pages get the share again without it, in place (same ticket).
+    const again = (await v.waitFor((f) => f.t === "shared" && (f as Shared).share.files.length === 1)) as Shared;
+    expect(again.ticket).toBe(shown.ticket);
+
+    // The last file of a link without a note can't go: there'd be nothing to show.
+    const last = again.share.files[0]!.id;
+    expect((await me.window.api("POST", routes.shareRemoveFile(sh.s, last))).status).toBe(409);
+  });
+
+  it("counts a new length from when it's changed, not from when the link was made", async () => {
+    // Giving a link made 10 hours ago "1 hour" must not end it at once.
+    const me = await host();
+    const sh = await share(me, { files: [{ path: await file(me, "a.txt", Buffer.from("hello")) }], expiry: 24 * 3600_000 });
+    const v = await viewer(me, sh);
+    const shown = (await v.waitFor((f) => f.t === "shared")) as Shared;
+    const url = `${me.base}/g/file/${shown.share.files[0]!.id}`;
+    const real = Date.now.bind(Date);
+    let shift = 10 * 3600_000;
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => real() + shift);
+    try {
+      expect((await me.window.api("POST", routes.shareLasts(sh.s), { expiry: 12345 })).status).toBe(400);
+      const res = await me.window.api("POST", routes.shareLasts(sh.s), { expiry: 3600_000 });
+      expect(res.status).toBe(200);
+      const detail = (await res.json()) as ShareDetail;
+      expect(detail.lasts).toBe(3600_000);
+      expect(Math.abs(detail.until! - (real() + shift + 3600_000))).toBeLessThan(5000);
+      expect(detail.state).toBe("open");
+      // Open pages are told the new end in place.
+      const told = (await v.waitFor((f) => f.t === "shared" && (f as Shared).share.until === detail.until)) as Shared;
+      expect(told.ticket).toBe(shown.ticket);
+      shift += 59 * 60_000;
+      expect((await fetch(url, { headers: { "x-airvite-ticket": shown.ticket } })).status).toBe(200);
+      shift += 2 * 60_000;
+      expect((await fetch(url, { headers: { "x-airvite-ticket": shown.ticket } })).status).toBe(404);
+    } finally {
+      clock.mockRestore();
+    }
+    // Until stopped: no end at all.
+    const sh2 = await share(me, { text: "note", expiry: 3600_000 });
+    const forever = (await (await me.window.api("POST", routes.shareLasts(sh2.s), { expiry: null })).json()) as ShareDetail;
+    expect(forever).toMatchObject({ until: null, lasts: null, state: "open" });
+  });
+
+  it("uses an ended link again as a new link with a new key, and leaves the old one ended", async () => {
+    // Anyone holding the old link (stopped for a reason) must not get into the new one.
+    const me = await host();
+    const sh = await share(me, { files: [{ path: await file(me, "a.txt", Buffer.from("hello")) }], text: "Slides", private: true, expiry: 7 * 24 * 3600_000 });
+    expect((await me.window.api("POST", routes.shareStop(sh.s))).status).toBe(204);
+    const res = await me.window.api("POST", routes.shareAgain(sh.s));
+    expect(res.status).toBe(200);
+    const made = (await res.json()) as ShareDetail;
+    const hash = new URLSearchParams(new URL(made.direct!).hash.slice(1));
+    expect(made.id).not.toBe(sh.s);
+    expect(hash.get("k")).not.toBe(b64u(sh.k));
+    expect(made).toMatchObject({ text: "Slides", private: true, lasts: 7 * 24 * 3600_000, state: "open" });
+    expect(made.fileList.map((f) => f.name)).toEqual(["a.txt"]);
+    expect(Math.abs(made.until! - (Date.now() + 7 * 24 * 3600_000))).toBeLessThan(5000);
+    // The old link is still stopped for everyone who has it.
+    const old = await viewer(me, sh, { name: "Amy" });
+    await old.waitFor((f) => f.t === "denied", old.plain);
+    expect(old.plain.find((f) => f.t === "denied")!.why).toBe("This link was stopped.");
+    // The old key doesn't open the new link.
+    const wrong = await viewer(me, { s: made.id, k: sh.k }, { name: "Amy" });
+    await wrong.waitFor((f) => f.t === "denied", wrong.plain);
+  });
+
+  it("keeps how long each link was given for links made before lengths were kept", () => {
+    // A laptop updated with links already made: they must keep working and last as long as they were given.
+    const db = new DatabaseSync(":memory:");
+    db.exec(`CREATE TABLE shares (id TEXT PRIMARY KEY, key TEXT NOT NULL, text TEXT NOT NULL, files TEXT NOT NULL, private INTEGER NOT NULL, until INTEGER, created_at INTEGER NOT NULL, stopped_at INTEGER);
+      CREATE TABLE share_views (share_id TEXT NOT NULL, who TEXT NOT NULL, PRIMARY KEY (share_id, who));
+      INSERT INTO shares VALUES ('a', 'k', 'note', '[]', 0, 1000 + 86400000, 1000, NULL), ('b', 'k', 'note', '[]', 1, NULL, 1000, NULL);
+      INSERT INTO share_views VALUES ('a', 'old-viewer');`);
+    setUpShares(db);
+    setUpShares(db);
+    const store = new ShareStore(db);
+    expect(store.get("a")!.lasts).toBe(86400000);
+    expect(store.get("b")!.lasts).toBeNull();
+    expect(store.viewers("a")).toEqual([{ who: "old-viewer", ua: "Browser" }]);
   });
 });
 

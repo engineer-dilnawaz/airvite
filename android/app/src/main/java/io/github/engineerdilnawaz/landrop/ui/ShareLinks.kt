@@ -98,6 +98,7 @@ import io.github.engineerdilnawaz.landrop.core.Share
 import io.github.engineerdilnawaz.landrop.core.ShareFile
 import io.github.engineerdilnawaz.landrop.core.ShareRequest
 import io.github.engineerdilnawaz.landrop.core.ShareSummary
+import io.github.engineerdilnawaz.landrop.core.ShareViewer
 import io.github.engineerdilnawaz.landrop.core.Shares
 import io.github.engineerdilnawaz.landrop.crypto.GuestCrypto
 import io.github.engineerdilnawaz.landrop.crypto.PairCrypto
@@ -473,25 +474,6 @@ private fun RemoveDisc(name: String, modifier: Modifier, onRemove: () -> Unit) {
     }
 }
 
-/** A file that isn't a picture, as a compact chip: its type, name and size, and a remove when it can go. */
-@Composable
-private fun FileChip(name: String, size: Long, modifier: Modifier, onRemove: (() -> Unit)? = null) {
-    Row(
-        modifier.fillMaxWidth().height(56.dp).clip(Squircle(16.dp)).background(colors.field).padding(start = 8.dp, end = if (onRemove != null) 4.dp else 14.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        ExtTile(name, Modifier.size(40.dp).clip(Squircle(12.dp)))
-        Spacer(Modifier.width(12.dp))
-        Column(Modifier.weight(1f)) {
-            Text(name, fontSize = 15.sp, color = colors.foreground, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(bytes(size), fontSize = 12.5.sp, color = colors.muted, maxLines = 1)
-        }
-        if (onRemove != null) Box(Modifier.size(44.dp).clip(CircleShape).clickable(onClick = onRemove), contentAlignment = Alignment.Center) {
-            Icon(Ico.Close, "Remove $name", Modifier.size(18.dp), tint = colors.muted)
-        }
-    }
-}
-
 /**
  * Something added or taken out of a grid: it grows in from a little smaller and fades up once, the first time it's
  * seen ([seen] remembers that across the rows it moves between), and shrinks away before [onGone] takes it out.
@@ -513,24 +495,6 @@ private fun Pop(key: String, seen: MutableSet<String>, modifier: Modifier, onGon
     }
     Box(modifier.graphicsLayer { alpha = shown.value.coerceIn(0f, 1f); val s = 0.86f + 0.14f * shown.value; scaleX = s; scaleY = s }) {
         content { leaving = true }
-    }
-}
-
-/** Pictures four to a row, a row per list item so hundreds stay quick; files as chips under them. */
-private fun LazyListScope.contentGrid(
-    pictures: List<Triple<String, String, Pair<Boolean, Int?>>>, seen: MutableSet<String>, prefix: String,
-    onRemove: ((String) -> Unit)?,
-) {
-    val rows = pictures.chunked(4)
-    items(rows.size, key = { "$prefix$it" }) { r ->
-        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 3.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            for ((uri, name, kind) in rows[r]) androidx.compose.runtime.key(uri) {
-                Pop(uri, seen, Modifier.weight(1f), onGone = { onRemove?.invoke(uri) }) { remove ->
-                    MediaTile(uri, kind.first, kind.second, name, Modifier.fillMaxWidth(), onRemove?.let { { remove() } })
-                }
-            }
-            repeat(4 - rows[r].size) { Spacer(Modifier.weight(1f)) }
-        }
     }
 }
 
@@ -1101,12 +1065,36 @@ private fun CreateButton(text: String, enabled: Boolean, onClick: () -> Unit) {
 // ── A link's page ──────────────────────────────────────────────────────────────────────────────────────────────────
 
 /** What a browser runs on, from its user agent: "iPhone", "Android", "Mac", "Windows", else "Browser". */
-private fun deviceOf(ua: String) = Guests.nameFor(ua).removeSuffix(" guest").let { if (it == "Guest") "Browser" else it }
+private fun deviceOf(ua: String) = Shares.deviceName(ua)
+
+/** A link's title on its page: its note's first line, else what it holds ("43 files"); never one file's name. */
+internal fun pageTitle(share: Share): String =
+    share.text.lineSequence().firstOrNull { it.isNotBlank() }?.trim()?.take(120)
+        ?: if (share.fileCount == 1) "1 file" else "${share.fileCount.grouped()} files"
+
+/** What a link holds, by kind: "20 photos, 2 videos, 21 files". */
+private fun kinds(files: List<ShareFile>): String {
+    val photos = files.count { it.mime.startsWith("image/") }
+    val videos = files.count { it.mime.startsWith("video/") }
+    val others = files.size - photos - videos
+    return listOf(photos to "photo", videos to "video", others to "file").filter { it.first > 0 }
+        .joinToString(", ") { (n, w) -> if (n == 1) "1 $w" else "${n.grouped()} ${w}s" }
+}
+
+private val ShareFile.media get() = mime.startsWith("image/") || mime.startsWith("video/")
+
+/** A link's file as the form's picked item, so it opens in the same viewers. */
+private fun ShareFile.picked() = Picked(uri, name, size, mime, ratio ?: (4f / 3f), seconds ?: 0)
+
+/** The page's filter: everything, photos and videos, or the other files. */
+private enum class LinkFilter(val label: String) { All("All"), Media("Photos & videos"), Files("Files") }
 
 /**
- * A link's page: its QR on white with its state and when it ends under it, then Copy link, Share and the offline code;
- * anyone waiting at a private link first (Allow / Reject), who was let in or turned away folded under it; its views,
- * what it holds; and Stop link quietly at the foot, Delete once it's ended.
+ * A link's page, as the viewer's page but with the owner's controls: its state and end, its title (the note's first
+ * line) and what it holds; the link with Copy link, Share and the QR code (in a sheet); who can open it and how long it
+ * lasts, changed in place; anyone waiting (Allow / Reject) and who opened it; Stop link. Then its files, filtered and as
+ * a grid or a list, each opening in the app's own viewers, each removable from the list's ⋯. An ended link offers Use
+ * again (a new link) and Delete in place of the controls.
  */
 @Composable
 fun ShareDetailScreen(node: Node, go: Go, id: String) {
@@ -1114,210 +1102,443 @@ fun ShareDetailScreen(node: Node, go: Go, id: String) {
     val toaster = LocalToaster.current
     val share = query(node, null as Share?, id) { node.store.share(id) }
     val requests = query(node, emptyList<ShareRequest>(), id) { node.store.shareRequests(id) }
-    val views = query(node, 0, id) { node.store.shareViews(id) }
+    val viewers = query(node, emptyList<ShareViewer>(), id) { node.store.shareViewers(id) }
+    val layout = query(node, null as String?) { node.store.setting("share_items_view") }
     val now = minuteClock()
     var offline by remember { mutableStateOf(false) }
     var onHotspot by remember { mutableStateOf(false) }
+    var showQr by remember { mutableStateOf(false) }
     var stopping by remember { mutableStateOf(false) }
     var deleting by remember { mutableStateOf(false) }
-    var showAllowed by remember { mutableStateOf(false) }
-    var showRejected by remember { mutableStateOf(false) }
+    var reusing by remember { mutableStateOf(false) }
+    var removing by remember { mutableStateOf<ShareFile?>(null) }
+    var filter by remember { mutableStateOf(LinkFilter.All) }
+    var everyone by remember { mutableStateOf(false) }
+    var viewing by remember { mutableStateOf<Int?>(null) }
+    var preview by remember { mutableStateOf<Triple<String, String, Preview>?>(null) }
+    var pdf by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var listening by remember { mutableStateOf<Picked?>(null) }
+    val player = rememberPlayer()
     val seen = remember { mutableSetOf<String>() }
     val wifi = remember { node.address() }
     val hotspot = remember { node.hotspotUrl() }
-    Column(Modifier.fillMaxSize().background(colors.panel)) {
-        Header(share?.let { Shares.title(it) } ?: "Share link", back = { go.back() })
-        val s = share ?: return@Column
+    Box(Modifier.fillMaxSize().background(colors.panel)) {
+        val s = share
+        if (s == null) {
+            Header("", back = { go.back() })
+            return@Box
+        }
         val live = Shares.live(s, now)
-        val link = if (live) remember(s.id, offline, onHotspot) { node.shares.link(s, onHotspot, offline) } else null
+        // The link names a private one (`m=p`, the page asks a name), so it's made again when that changes.
+        val link = if (live) remember(s.id, s.isPrivate, offline, onHotspot) { node.shares.link(s, onHotspot, offline) } else null
         val copy = { l: String ->
             io.github.engineerdilnawaz.landrop.core.copyText(context, l, "AirVite share link")
             toaster.show("Link copied")
         }
-        val (waiting, rest) = if (s.isPrivate) requests.partition { it.state == Shares.PENDING } else emptyList<ShareRequest>() to emptyList()
-        val allowed = rest.filter { it.state == Shares.ALLOWED }
-        val rejected = rest.filter { it.state == Shares.REJECTED }
-        LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(bottom = 24.dp)) {
-            item(key = "hero") {
-                Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    if (live && link != null && hotspot != null && wifi != null) {
-                        HotspotSwitch(onHotspot) { onHotspot = it }
-                        Spacer(Modifier.height(12.dp))
-                    }
-                    if (live && link != null) {
-                        // Always dark on white, the way every camera reads a code best, in either theme.
-                        Crossfade(link, label = "code") { l ->
-                            Box(Modifier.size(232.dp).clip(Squircle(28.dp)).background(Color.White).padding(14.dp)) { QrCode(l, Modifier.fillMaxSize()) }
-                        }
-                    } else {
-                        Box(Modifier.size(132.dp).clip(Squircle(28.dp)).background(colors.field), contentAlignment = Alignment.Center) {
-                            Icon(if (live) Ico.Wifi else Ico.LinkOff, null, Modifier.size(44.dp), tint = colors.muted)
-                        }
-                    }
-                    Spacer(Modifier.height(14.dp))
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        StatusPill(statusOf(s, now), live)
-                        if (live) {
-                            Spacer(Modifier.width(8.dp))
-                            Text((Shares.endsIn(s.until, now) ?: "until you stop it").replaceFirstChar { it.uppercase() }, fontSize = 13.sp, color = colors.muted)
-                        }
-                    }
-                    when {
-                        !live -> Text(
-                            if (s.stoppedAt != null) "This link was stopped. Nobody can open it any more." else "This link has expired. Nobody can open it any more.",
-                            Modifier.padding(top = 10.dp, start = 8.dp, end = 8.dp), fontSize = 14.sp, color = colors.muted, textAlign = TextAlign.Center,
-                        )
-                        link == null -> Text("Join a Wi-Fi first: people open the link over it.", Modifier.padding(top = 10.dp), fontSize = 14.sp, color = colors.muted, textAlign = TextAlign.Center)
-                        else -> {
-                            Spacer(Modifier.height(14.dp))
-                            // The link itself, on one line: a tap copies it.
-                            Row(
-                                Modifier.fillMaxWidth().height(44.dp).clip(Pill).background(colors.field).clickable { copy(link) }.padding(start = 16.dp, end = 12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text(link.substringAfter("://"), Modifier.weight(1f), fontSize = 13.5.sp, color = colors.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Spacer(Modifier.width(8.dp))
-                                Icon(Ico.Copy, "Copy the link", Modifier.size(18.dp), tint = colors.foreground)
-                            }
-                            Spacer(Modifier.height(10.dp))
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                ActionTile(Ico.Copy, "Copy link", false, Modifier.weight(1f)) { copy(link) }
-                                ActionTile(Ico.Share, "Share", false, Modifier.weight(1f)) {
-                                    runCatching {
-                                        val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, link)
-                                        context.startActivity(Intent.createChooser(send, "Share the link"))
-                                    }.onFailure { toaster.show("Couldn’t share the link", alert = true) }
-                                }
-                                ActionTile(Ico.Wifi, "Offline code", offline, Modifier.weight(1f)) { offline = !offline }
-                            }
-                            Crossfade(offline, label = "offline hint") { off ->
-                                Text(
-                                    if (off) "The offline code opens straight from this phone, for a phone with no internet." else "Opens on this Wi-Fi only, while AirVite is on here. Files stay on this phone and travel sealed end to end.",
-                                    Modifier.fillMaxWidth().padding(top = 10.dp, start = 8.dp, end = 8.dp), fontSize = 12.5.sp, color = colors.muted, textAlign = TextAlign.Center,
-                                )
-                            }
-                        }
-                    }
+        val waiting = if (s.isPrivate) requests.filter { it.state == Shares.PENDING } else emptyList()
+        val mediaCount = s.files.count { it.media }
+        val filesCount = s.files.size - mediaCount
+        // Both kinds there: the chips; one kind only: All is all there is.
+        val chips = mediaCount > 0 && filesCount > 0
+        val chosen = if (chips) filter else LinkFilter.All
+        val shown = remember(s.files, chosen) {
+            when (chosen) { LinkFilter.All -> s.files; LinkFilter.Media -> s.files.filter { it.media }; LinkFilter.Files -> s.files.filterNot { it.media } }
+        }
+        val picked = remember(shown) { shown.map { it.picked() } }
+        // Grid when it's mostly photos and videos, until the owner picks; the pick is kept for every link.
+        val grid = layout?.let { it == "grid" } ?: (mediaCount * 2 >= s.files.size)
+        val removable = live && Shares.canRemove(s)
+        fun open(i: Int) {
+            if (picked.getOrNull(i)?.audio == true) { listening = picked[i]; return }
+            openPicked(context, picked, i, onFail = { toaster.show(it, alert = true) },
+                preview = { p, kind -> if (kind == Preview.Pdf) pdf = p.name to p.uri else preview = Triple(p.name, p.uri, kind) }) { viewing = i }
+        }
+        fun useAgain() {
+            if (reusing) return
+            reusing = true
+            node.scope.launch {
+                val made = runCatching { node.shares.again(s.id) }
+                withContext(Dispatchers.Main) {
+                    reusing = false
+                    made.onSuccess { go.back(); go.share(it.id) }
+                        .onFailure { toaster.show((it as? IllegalStateException)?.message ?: "Couldn't make the link", alert = true) }
                 }
-            }
-            if (waiting.isNotEmpty()) {
-                item(key = "waiting") {
-                    Text(
-                        "WAITING TO OPEN · ${waiting.size.grouped()}", Modifier.animateItem().padding(start = 24.dp, end = 24.dp, top = 20.dp, bottom = 8.dp),
-                        fontSize = 11.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.8.sp, color = colors.chipOnInk,
-                    )
-                }
-                items(waiting, key = { "w" + it.who }) { r ->
-                    Pop("w" + r.who, seen, Modifier.animateItem().padding(horizontal = 16.dp, vertical = 3.dp)) { _ ->
-                        RequestRow(r, Modifier.clip(Squircle(18.dp)).background(colors.chipOn.copy(alpha = 0.5f))) {
-                            ChipAction("Reject", danger = true) { node.shares.answer(s.id, r.who, false) }
-                            if (live) {
-                                Spacer(Modifier.width(6.dp))
-                                FilledAction("Allow") { node.shares.answer(s.id, r.who, true) }
-                            }
-                        }
-                    }
-                }
-            }
-            item(key = "stats") {
-                Row(Modifier.animateItem().fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 20.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Stat(views.grouped(), if (views == 1) "view" else "views", Modifier.weight(1f))
-                    if (s.isPrivate) Stat(waiting.size.grouped(), "waiting", Modifier.weight(1f))
-                    Stat(s.files.size.grouped(), if (s.files.size == 1) "file" else "files", Modifier.weight(1f))
-                }
-            }
-            folded("allowed", "Allowed", allowed, showAllowed, { showAllowed = !showAllowed })
-            folded("rejected", "Rejected", rejected, showRejected, { showRejected = !showRejected })
-            item(key = "what") {
-                GroupLabel("In this link", Modifier.animateItem())
-                if (s.files.isNotEmpty()) Text(contents(s.files) + " · " + bytes(s.files.sumOf { it.size }), Modifier.padding(start = 24.dp, end = 24.dp, bottom = 8.dp), fontSize = 13.sp, color = colors.muted)
-                if (s.text.isNotEmpty()) Text(
-                    s.text, Modifier.padding(horizontal = 16.dp, vertical = 3.dp).fillMaxWidth().clip(Squircle(18.dp)).background(colors.field).padding(horizontal = 16.dp, vertical = 14.dp),
-                    fontSize = 15.sp, lineHeight = 21.sp, color = colors.foreground, maxLines = 6, overflow = TextOverflow.Ellipsis,
-                )
-            }
-            val pics = s.files.filter { it.mime.startsWith("image/") || it.mime.startsWith("video/") }
-            contentGrid(pics.map { Triple(it.uri, it.name, it.mime.startsWith("video/") to it.seconds) }, seen, "d", null)
-            items(s.files.filterNot { it in pics }, key = { "f" + it.id }) { f ->
-                FileChip(f.name, f.size, Modifier.animateItem().padding(horizontal = 16.dp, vertical = 3.dp))
-            }
-            item(key = "end") {
-                Spacer(Modifier.height(24.dp))
-                Row(
-                    Modifier.animateItem().fillMaxWidth().padding(horizontal = 16.dp).height(52.dp).clip(Squircle(18.dp))
-                        .clickable { if (live) stopping = true else deleting = true },
-                    horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(if (live) Ico.LinkOff else Ico.Trash, null, Modifier.size(18.dp), tint = colors.danger)
-                    Spacer(Modifier.width(8.dp))
-                    Text(if (live) "Stop link" else "Delete", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = colors.danger)
-                }
-                Spacer(Modifier.navigationBarsPadding())
             }
         }
-        if (stopping) Sheet({ stopping = false }, "Stop this link?", "Anyone who has it open sees it stopped, and nobody can open it again. You can delete it after.") {
+        Column(Modifier.fillMaxSize()) {
+            Header("", back = { go.back() })
+            LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(bottom = 24.dp)) {
+                item(key = "head") {
+                    Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 12.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            StatusPill(statusOf(s, now), live)
+                            if (live) {
+                                Spacer(Modifier.width(10.dp))
+                                Text((Shares.endsIn(s.until, now) ?: "until you stop it").replaceFirstChar { it.uppercase() }, fontSize = 13.5.sp, color = colors.muted, maxLines = 1)
+                            }
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        Text(pageTitle(s), fontSize = 19.sp, fontWeight = FontWeight.SemiBold, lineHeight = 24.sp, color = colors.foreground, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                        Spacer(Modifier.height(4.dp))
+                        val line = listOfNotNull(
+                            kinds(s.files).takeIf { it.isNotEmpty() },
+                            bytes(s.files.sumOf { it.size }).takeIf { s.files.isNotEmpty() },
+                            views(viewers.size),
+                        ).joinToString(" · ")
+                        Text(line, fontSize = 13.5.sp, color = colors.muted, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        // The note in full, when there's more of it than the title.
+                        if (s.text.isNotBlank() && s.text.trim() != pageTitle(s)) Text(
+                            s.text.trim(), Modifier.padding(top = 12.dp).fillMaxWidth().clip(Squircle(18.dp)).background(colors.field).padding(horizontal = 16.dp, vertical = 12.dp),
+                            fontSize = 15.sp, lineHeight = 21.sp, color = colors.foreground, maxLines = 8, overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+                item(key = "link") {
+                    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+                        when {
+                            !live -> {
+                                Text(
+                                    if (s.stoppedAt != null) "This link was stopped. Nobody can open it any more." else "This link has expired. Nobody can open it any more.",
+                                    Modifier.padding(bottom = 12.dp), fontSize = 14.sp, color = colors.muted,
+                                )
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Row(
+                                        Modifier.weight(1f).height(48.dp).alpha(if (reusing) 0.5f else 1f).clip(Pill).background(colors.accentFill).clickable(enabled = !reusing) { useAgain() },
+                                        horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Icon(Ico.Refresh, null, Modifier.size(18.dp), tint = Color.White)
+                                        Spacer(Modifier.width(8.dp))
+                                        Text(if (reusing) "Making the link…" else "Use again", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Color.White, maxLines = 1)
+                                    }
+                                    Row(
+                                        Modifier.height(48.dp).clip(Pill).background(colors.field).clickable { deleting = true }.padding(horizontal = 20.dp),
+                                        horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Icon(Ico.Trash, null, Modifier.size(18.dp), tint = colors.danger)
+                                        Spacer(Modifier.width(8.dp))
+                                        Text("Delete", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = colors.danger, maxLines = 1)
+                                    }
+                                }
+                            }
+                            link == null -> Text("Join a Wi-Fi first: people open the link over it.", fontSize = 14.sp, color = colors.muted)
+                            else -> {
+                                if (hotspot != null && wifi != null) {
+                                    HotspotSwitch(onHotspot) { onHotspot = it }
+                                    Spacer(Modifier.height(10.dp))
+                                }
+                                // The link on one line, Copy link filled at its end: the main thing to do here.
+                                Row(
+                                    Modifier.fillMaxWidth().height(48.dp).clip(Pill).background(colors.field).clickable { copy(link) }.padding(start = 16.dp, end = 5.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(link.substringAfter("://"), Modifier.weight(1f), fontSize = 13.5.sp, color = colors.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(
+                                        "Copy link", Modifier.clip(Pill).background(colors.accentFill).clickable { copy(link) }.padding(horizontal = 14.dp, vertical = 9.dp),
+                                        fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = Color.White, maxLines = 1,
+                                    )
+                                }
+                                Spacer(Modifier.height(10.dp))
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    CodeAction(Ico.Share, "Share", Modifier) {
+                                        runCatching {
+                                            val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, link)
+                                            context.startActivity(Intent.createChooser(send, "Share the link"))
+                                        }.onFailure { toaster.show("Couldn’t share the link", alert = true) }
+                                    }
+                                    CodeAction(Ico.Scan, "QR code", Modifier) { showQr = true }
+                                }
+                            }
+                        }
+                    }
+                }
+                if (live) item(key = "access") {
+                    LinkCard("General access") {
+                        AccessRow(
+                            if (s.isPrivate) Ico.Lock else Ico.Wifi,
+                            if (s.isPrivate) "Only people you let in" else "Anyone on this Wi-Fi",
+                            if (s.isPrivate) "You allow each person who asks" else "Anyone with the link can open it",
+                            listOf(Triple("Anyone", "with the link on this Wi-Fi", !s.isPrivate), Triple("Only people I let in", "you allow each one", s.isPrivate)),
+                        ) { i ->
+                            val priv = i == 1
+                            if (priv != s.isPrivate) {
+                                node.shares.setPrivate(s.id, priv)
+                                toaster.show(if (priv) "Only people you let in can open it now" else "Anyone with the link can open it now")
+                            }
+                        }
+                        AccessRow(
+                            Ico.Clock,
+                            (Shares.endsIn(s.until, now) ?: "Lasts until you stop it").replaceFirstChar { it.uppercase() },
+                            s.until?.let { endsAt(it, now).replaceFirstChar { c -> c.uppercase() } } ?: "No end time",
+                            LASTS.map { (i, label) -> Triple(label, Shares.EXPIRY_MS[i]?.let { "from now" }, s.lasts == Shares.EXPIRY_MS[i]) },
+                        ) { i ->
+                            val lasts = Shares.EXPIRY_MS[LASTS[i].first]
+                            node.shares.setLasts(s.id, lasts)
+                            toaster.show(lasts?.let { endsAt(now + it, now).replaceFirstChar { c -> c.uppercase() } } ?: "Lasts until you stop it")
+                        }
+                    }
+                }
+                if (waiting.isNotEmpty()) item(key = "waiting") {
+                    LinkCard("Waiting · ${waiting.size.grouped()}", Modifier.animateItem()) {
+                        for (r in waiting) androidx.compose.runtime.key(r.who) {
+                            Pop("w" + r.who, seen, Modifier) { _ ->
+                                RequestRow(r) {
+                                    ChipAction("Reject", danger = true) { node.shares.answer(s.id, r.who, false) }
+                                    if (live) {
+                                        Spacer(Modifier.width(6.dp))
+                                        FilledAction("Allow") { node.shares.answer(s.id, r.who, true) }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                if (viewers.isNotEmpty()) item(key = "viewers") {
+                    LinkCard("Opened by · ${viewers.size.grouped()}", Modifier.animateItem()) {
+                        val few = if (everyone) viewers else viewers.take(5)
+                        for (v in few) androidx.compose.runtime.key(v.who) { ViewerRow(v) }
+                        if (viewers.size > few.size || everyone && viewers.size > 5) Text(
+                            if (everyone) "Show fewer" else "Show all ${viewers.size.grouped()}",
+                            Modifier.padding(top = 4.dp).clip(Pill).clickable { everyone = !everyone }.padding(horizontal = 8.dp, vertical = 8.dp),
+                            fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = colors.chipOnInk,
+                        )
+                    }
+                }
+                if (live) item(key = "stop") {
+                    Row(
+                        Modifier.animateItem().fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).height(48.dp).clip(Pill).background(colors.field).clickable { stopping = true },
+                        horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(Ico.LinkOff, null, Modifier.size(18.dp), tint = colors.danger)
+                        Spacer(Modifier.width(8.dp))
+                        Text("Stop link", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = colors.danger)
+                    }
+                }
+                if (s.files.isNotEmpty()) item(key = "tools") {
+                    Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 12.dp, top = 16.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            if (chips) {
+                                FilterChip("${LinkFilter.All.label} ${s.files.size.grouped()}", chosen == LinkFilter.All) { filter = LinkFilter.All }
+                                FilterChip("${LinkFilter.Media.label} ${mediaCount.grouped()}", chosen == LinkFilter.Media) { filter = LinkFilter.Media }
+                                FilterChip("${LinkFilter.Files.label} ${filesCount.grouped()}", chosen == LinkFilter.Files) { filter = LinkFilter.Files }
+                            } else Text(
+                                if (mediaCount > 0) "Photos & videos" else "Files", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = colors.foreground,
+                            )
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        ViewToggle(grid) { wantGrid -> node.scope.launch { node.store.setSetting("share_items_view", if (wantGrid) "grid" else "list") } }
+                    }
+                }
+                if (grid) {
+                    val rows = shown.chunked(3)
+                    items(rows.size, key = { r -> "g" + rows[r].first().id }) { r ->
+                        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 2.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            for (f in rows[r]) androidx.compose.runtime.key(f.id) {
+                                val i = r * 3 + rows[r].indexOf(f)
+                                LinkTile(f, Modifier.weight(1f)) { open(i) }
+                            }
+                            repeat(3 - rows[r].size) { Spacer(Modifier.weight(1f)) }
+                        }
+                    }
+                } else items(shown.size, key = { i -> "l" + shown[i].id }) { i ->
+                    LinkFileRow(shown[i], live, removable, Modifier.animateItem(), onOpen = { open(i) }) { removing = shown[i] }
+                }
+                item(key = "end") { Spacer(Modifier.navigationBarsPadding()) }
+            }
+        }
+        if (showQr && link != null) Sheet({ showQr = false }) {
+            QrSheet(link, pageTitle(s), offline, onOffline = { offline = it })
+        }
+        if (stopping) Sheet({ stopping = false }, "Stop this link?", "Anyone who has it open sees it stopped, and nobody can open it again. You can use it again as a new link, or delete it after.") {
             SheetButtons("Stop link", danger = true, onCancel = { stopping = false }) { stopping = false; node.shares.stop(s.id) }
         }
         if (deleting) Sheet({ deleting = false }, "Delete this link?", "It leaves your list. The files stay where they are on this phone.") {
             SheetButtons("Delete", danger = true, onCancel = { deleting = false }) { deleting = false; node.shares.delete(s.id); go.back() }
         }
-    }
-}
-
-/** Allowed or Rejected: a row with its count that opens the list under it. */
-private fun LazyListScope.folded(key: String, title: String, list: List<ShareRequest>, open: Boolean, toggle: () -> Unit) {
-    if (list.isEmpty()) return
-    item(key = key) {
-        val turn by animateFloatAsState(if (open) 90f else 0f, label = "fold")
-        Row(
-            Modifier.animateItem().fillMaxWidth().padding(horizontal = 16.dp).padding(top = 8.dp).height(48.dp).clip(Squircle(16.dp)).clickable(onClick = toggle).padding(horizontal = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text("$title · ${list.size.grouped()}", Modifier.weight(1f), fontSize = 15.sp, fontWeight = FontWeight.Medium, color = colors.foreground)
-            Icon(Ico.ArrowRight, if (open) "Hide" else "Show", Modifier.size(18.dp).graphicsLayer { rotationZ = turn }, tint = colors.muted)
+        removing?.let { f ->
+            Sheet({ removing = null }, "Remove from link?", "“${f.name}” stops showing for anyone with the link, at once. The file stays on this phone.") {
+                SheetButtons("Remove", danger = true, onCancel = { removing = null }) {
+                    removing = null
+                    node.shares.removeFile(s.id, f.id)
+                    toaster.show("Removed from the link")
+                }
+            }
+        }
+        viewing?.let { PickedViewer(picked, it) { viewing = null } }
+        preview?.let { (n, u, k) -> FilePreview(n, u, k, onSave = null) { preview = null } }
+        pdf?.let { (name, uri) ->
+            val file by produceState<java.io.File?>(null, name, uri) { value = runCatching { cacheCopy(context, uri, name) }.getOrNull() }
+            PdfReader(name, file) { pdf = null }
+        }
+        listening?.let { p ->
+            androidx.compose.runtime.CompositionLocalProvider(LocalPlayer provides player) {
+                AudioScreen(
+                    io.github.engineerdilnawaz.landrop.core.Message("pick:" + p.uri, "", "", "You", System.currentTimeMillis(), null, null, delivered = true),
+                    Attach.Audio(p.name, p.seconds, p.size, p.uri),
+                ) { player.stop(); listening = null }
+            }
         }
     }
-    if (open) items(list, key = { key + it.who }) { r -> RequestRow(r, Modifier.animateItem()) {} }
 }
 
-/** A number over its word, on a field tile. */
+/** A card on a link's page: its heading in small capitals, then its rows. */
 @Composable
-private fun Stat(value: String, label: String, modifier: Modifier) {
-    Column(modifier.clip(Squircle(18.dp)).background(colors.field).padding(vertical = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(value, fontSize = 20.sp, fontWeight = FontWeight.Bold, color = colors.foreground, maxLines = 1)
-        Text(label, fontSize = 12.5.sp, color = colors.muted, maxLines = 1)
+private fun LinkCard(title: String, modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
+    Column(modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp).clip(Squircle(20.dp)).background(colors.field).padding(start = 16.dp, end = 12.dp, top = 14.dp, bottom = 8.dp)) {
+        Text(title.uppercase(), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.8.sp, color = colors.muted)
+        Spacer(Modifier.height(4.dp))
+        content()
     }
 }
 
-/** One of a link's actions: its icon over its word, on a field tile; [on] lifts it into the accent's tint. */
+/** One of General access's choices: its icon, what it is now and a line under it, and Change ▾ dropping the graphite menu. */
 @Composable
-private fun ActionTile(icon: ImageVector, text: String, on: Boolean, modifier: Modifier, onClick: () -> Unit) {
-    val fill by animateColorAsState(if (on) colors.chipOn else colors.field, label = "tile")
-    val ink by animateColorAsState(if (on) colors.chipOnInk else colors.foreground, label = "tile ink")
-    Column(
-        modifier.height(68.dp).clip(Squircle(18.dp)).background(fill).clickable(onClick = onClick),
-        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
+private fun AccessRow(icon: ImageVector, title: String, hint: String, options: List<Triple<String, String?, Boolean>>, onPick: (Int) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(40.dp).clip(CircleShape).background(colors.panel), contentAlignment = Alignment.Center) {
+            Icon(icon, null, Modifier.size(19.dp), tint = colors.accent)
+        }
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(title, fontSize = 15.sp, color = colors.foreground, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(hint, fontSize = 13.sp, color = colors.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        Spacer(Modifier.width(8.dp))
+        Box {
+            Row(Modifier.clip(Pill).clickable { open = true }.padding(horizontal = 8.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("Change", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = colors.chipOnInk)
+                Spacer(Modifier.width(3.dp))
+                Icon(Ico.ArrowDown, null, Modifier.size(14.dp), tint = colors.chipOnInk)
+            }
+            androidx.compose.material3.DropdownMenu(
+                open, { open = false }, shape = Squircle(20.dp), containerColor = menuFill, tonalElevation = 0.dp, shadowElevation = 0.dp,
+            ) {
+                for ((i, o) in options.withIndex()) MenuRow(null, o.first, o.second, o.third) { open = false; onPick(i) }
+            }
+        }
+    }
+}
+
+/** Someone a link was shown to: their name (else their browser), their browser and when. */
+@Composable
+private fun ViewerRow(v: ShareViewer) {
+    val name = v.name ?: deviceOf(v.ua)
+    Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Avatar(name, v.who, 36.dp)
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(name, fontSize = 15.sp, color = colors.foreground, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(listOfNotNull(deviceOf(v.ua), v.at?.let { ago(it) }).joinToString(" · "), fontSize = 13.sp, color = colors.muted, maxLines = 1)
+        }
+    }
+}
+
+/** The link's QR code on white (any camera reads it best), Save as picture and the offline code. */
+@Composable
+private fun QrSheet(link: String, title: String, offline: Boolean, onOffline: (Boolean) -> Unit) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val toaster = LocalToaster.current
+    val scope = rememberCoroutineScope()
+    val accent = colors.accentFill
+    Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp).padding(bottom = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Crossfade(link, label = "code") { l ->
+            Box(Modifier.size(240.dp).clip(Squircle(28.dp)).background(Color.White).padding(14.dp)) { QrCode(l, Modifier.fillMaxSize()) }
+        }
+        Spacer(Modifier.height(14.dp))
+        Text("Scan to open", fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = colors.foreground)
+        Crossfade(offline, label = "offline hint") { off ->
+            Text(
+                if (off) "The offline code opens straight from this phone, for a phone with no internet." else "Works on this Wi-Fi while AirVite is on here. Files stay on this phone and travel sealed end to end.",
+                Modifier.fillMaxWidth().padding(top = 4.dp), fontSize = 13.5.sp, color = colors.muted, textAlign = TextAlign.Center,
+            )
+        }
+        Spacer(Modifier.height(16.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            CodeAction(Ico.Download, "Save as picture", Modifier.weight(1f)) {
+                scope.launch {
+                    val file = withContext(Dispatchers.IO) { runCatching { codePicture(context, link, title, accent) }.getOrNull() }
+                    if (file == null) { toaster.show("Couldn’t make the picture", alert = true); return@launch }
+                    val saved = saveToGallery(context, Uri.fromFile(file).toString(), file.name, video = false)
+                    toaster.show(if (saved) "Saved to Gallery" else "Couldn’t save to Gallery", alert = !saved)
+                }
+            }
+            CodeAction(Ico.Wifi, if (offline) "Usual code" else "Offline code", Modifier.weight(1f)) { onOffline(!offline) }
+        }
+    }
+}
+
+/** One of a link's files in the grid, a square: a photo's or video's picture, a sound's play and wave, another file's type and name. */
+@Composable
+private fun LinkTile(f: ShareFile, modifier: Modifier, onOpen: () -> Unit) {
+    if (f.media) {
+        Box(modifier.clip(Squircle(14.dp)).clickable(onClick = onOpen)) { MediaTile(f.uri, f.mime.startsWith("video/"), f.seconds, f.name, Modifier.fillMaxWidth()) }
+        return
+    }
+    val ext = f.name.substringAfterLast('.', "").uppercase().take(4).ifEmpty { "FILE" }
+    val tint = extColour(ext)
+    Box(
+        modifier.aspectRatio(1f).clip(Squircle(14.dp)).background(colors.field).background(tint.copy(alpha = if (colors.dark) 0.18f else 0.12f)).clickable(onClick = onOpen),
+        contentAlignment = Alignment.Center,
     ) {
-        Icon(icon, null, Modifier.size(22.dp), tint = ink)
-        Spacer(Modifier.height(5.dp))
-        Text(text, fontSize = 12.5.sp, fontWeight = FontWeight.Medium, color = ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Column(Modifier.padding(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            if (f.mime.startsWith("audio/")) Box(Modifier.size(40.dp).clip(CircleShape).background(colors.accentFill), contentAlignment = Alignment.Center) {
+                Icon(Ico.PlayBold, "Play ${f.name}", Modifier.size(16.dp), tint = Color.White)
+            } else DocPage(tint, Color.White, ext, 38.dp)
+            Spacer(Modifier.height(6.dp))
+            Text(f.name, fontSize = 11.5.sp, color = colors.foreground, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        if (f.mime.startsWith("audio/") && (f.seconds ?: 0) > 0) Text(
+            clock(f.seconds!!),
+            // White on a dark wash: 4.5:1 over any tint.
+            Modifier.align(Alignment.BottomStart).padding(5.dp).clip(Pill).background(Color.Black.copy(alpha = 0.55f)).padding(horizontal = 6.dp, vertical = 1.dp),
+            fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = Color.White,
+        )
     }
 }
 
-/** What a link holds: "3 photos, 1 video and 2 files". */
-private fun contents(files: List<ShareFile>): String {
-    val photos = files.count { it.mime.startsWith("image/") }
-    val videos = files.count { it.mime.startsWith("video/") }
-    val others = files.size - photos - videos
-    val words = listOf(photos to "photo", videos to "video", others to "file").filter { it.first > 0 }.map { (n, w) -> if (n == 1) "1 $w" else "${n.grouped()} ${w}s" }
-    return if (words.size > 1) words.dropLast(1).joinToString(", ") + " and " + words.last() else words.firstOrNull() ?: "No files"
+/** One of a link's files in the list: its picture or type, name and what it is, and ⋯ with Remove from link. */
+@Composable
+private fun LinkFileRow(f: ShareFile, live: Boolean, removable: Boolean, modifier: Modifier, onOpen: () -> Unit, onRemove: () -> Unit) {
+    var menu by remember { mutableStateOf(false) }
+    Row(modifier.fillMaxWidth().clickable(onClick = onOpen).padding(start = 16.dp, end = 8.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(48.dp).clip(Squircle(12.dp)).background(colors.field)) {
+            if (f.media) SmallPicture(f.uri, Modifier.matchParentSize()) else ExtTile(f.name, Modifier.matchParentSize())
+        }
+        Spacer(Modifier.width(14.dp))
+        Column(Modifier.weight(1f)) {
+            Text(f.name, fontSize = 15.sp, color = colors.foreground, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            val kind = when {
+                f.mime.startsWith("video/") -> listOfNotNull("Video", f.seconds?.takeIf { it > 0 }?.let { clock(it) })
+                f.mime.startsWith("image/") -> listOf("Photo")
+                f.mime.startsWith("audio/") -> listOfNotNull("Audio", f.seconds?.takeIf { it > 0 }?.let { clock(it) })
+                else -> emptyList()
+            }
+            Text((kind + bytes(f.size)).joinToString(" · "), fontSize = 13.sp, color = colors.muted, maxLines = 1)
+        }
+        if (live) Box {
+            Box(
+                Modifier.size(44.dp).clip(CircleShape).clickable { menu = true },
+                contentAlignment = Alignment.Center,
+            ) { Icon(Ico.More, "More for ${f.name}", Modifier.size(20.dp), tint = colors.muted) }
+            androidx.compose.material3.DropdownMenu(
+                menu, { menu = false }, shape = Squircle(20.dp), containerColor = menuFill, tonalElevation = 0.dp, shadowElevation = 0.dp,
+            ) {
+                // The last file of a link without a note stays: a link keeps something to show.
+                MenuRow(Ico.Trash, "Remove from link", if (removable) "It stops showing at once" else "A link keeps its last file without a note", false) {
+                    menu = false
+                    if (removable) onRemove()
+                }
+            }
+        }
+    }
 }
 
 /** Someone who asked to open a private link: their name, their device and when, and what can be done about it. */
 @Composable
-private fun RequestRow(r: ShareRequest, modifier: Modifier = Modifier, actions: @Composable () -> Unit) {
-    Row(modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-        Avatar(r.name, r.who, 40.dp)
+private fun RequestRow(r: ShareRequest, actions: @Composable () -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Avatar(r.name, r.who, 36.dp)
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Text(r.name, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = colors.foreground, maxLines = 1, overflow = TextOverflow.Ellipsis)

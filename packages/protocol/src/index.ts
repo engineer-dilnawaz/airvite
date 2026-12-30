@@ -221,9 +221,24 @@ export interface ShareSummary {
 export interface ShareDetail extends ShareSummary {
   fileList: ShareFile[];
   requests: ShareRequest[];
+  /** How long it was given when made or last changed (one of SHARE_EXPIRY_MS); null = until stopped. */
+  lasts: number | null;
+  /** Who was shown it ("Opened by"), newest first. */
+  viewers: ShareViewer[];
   url?: string;
   direct?: string;
 }
+/** Someone shown a share link: their name (none for views kept before names were), what their browser runs on ("iPhone"…) and when. */
+export interface ShareViewer {
+  who: string;
+  name?: string;
+  ua: string;
+  at?: number;
+}
+/** routes.shareAccess's body: who can open a live link (guest contract, "Share link editing"). */
+export const ShareAccessSchema = z.object({ private: z.boolean() });
+/** routes.shareLasts's body: how long a live link lasts, counted from now. */
+export const ShareLastsSchema = z.object({ expiry: z.number().nullable().refine((v) => SHARE_EXPIRY_MS.includes(v), "Pick how long the link lasts") });
 /** routes.shares POST: files by where they are on this computer (never copied), words, who can open it, how long it lasts. */
 export const ShareCreateSchema = z
   .object({
@@ -1811,6 +1826,8 @@ export type ServerEvent =
   | { type: "share:request"; shareId: string; request: ShareRequest }
   /** This laptop's window only: a stopped share link was deleted. */
   | { type: "share:deleted"; id: string }
+  /** This laptop's window only: someone was shown a share link for the first time ("Opened by"). */
+  | { type: "share:viewer"; shareId: string; viewer: ShareViewer }
   /** To a chat's members: its pinned message or name changed. */
   | { type: "chat:meta"; meta: ChatMeta }
   /** To a chat's members: one of them has read further. */
@@ -1925,6 +1942,16 @@ export const routes = {
   shareDelete: (id: string) => `${API_PREFIX}/shares/${id}/delete`,
   /** POST ShareAnswerSchema (this computer's own window) → 204: Allow or Reject one request to open a private link. */
   shareAnswer: (id: string) => `${API_PREFIX}/shares/${id}/answer`,
+  /** POST ShareAccessSchema (this computer's own window) → ShareDetail: who can open a live link changed. */
+  shareAccess: (id: string) => `${API_PREFIX}/shares/${id}/access`,
+  /** POST ShareLastsSchema (this computer's own window) → ShareDetail: how long a live link lasts, from now. */
+  shareLasts: (id: string) => `${API_PREFIX}/shares/${id}/lasts`,
+  /** POST (this computer's own window) → ShareDetail: a file taken out of a link; 409 for the last one of a link without text. */
+  shareRemoveFile: (id: string, fileId: string) => `${API_PREFIX}/shares/${id}/files/${fileId}/remove`,
+  /** POST (this computer's own window) → ShareDetail of a NEW link: an ended one used again (new id and key). */
+  shareAgain: (id: string) => `${API_PREFIX}/shares/${id}/again`,
+  /** GET (this computer's own window, ?token=) → the file itself by range, for the window's own viewers. */
+  shareFile: (id: string, fileId: string) => `${API_PREFIX}/shares/${id}/files/${fileId}`,
   /** GET (this computer's own window, ?token=) → image/jpeg: a share file's picture, `size` px on its long side. */
   shareThumb: (id: string, fileId: string, size: number | string) => `${API_PREFIX}/shares/${id}/files/${fileId}/thumbs/${size}`,
   /** GET (host machine only) → { devices, messages, files }: totals for the last 24 hours, for the anonymous usage ping. Never content. */

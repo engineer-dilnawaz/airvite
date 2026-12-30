@@ -7,7 +7,10 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -138,5 +141,84 @@ class ShareLinksTest {
         assertEquals("ends in 7 days", Shares.endsIn(now + 7 * 24 * 3_600_000L, now))
         assertNull(Shares.endsIn(null, now))
         assertEquals(listOf(24 * 3_600_000L, 3_600_000L, 7 * 24 * 3_600_000L, null), Shares.EXPIRY_MS)
+    }
+
+    // ---------- Editing a live link (contract, "Share link editing") ----------
+
+    // Making a public link private must not leave strangers already in reading on: everyone shown it who isn't
+    // allowed has to ask again (once per browser, however many tabs), and someone already allowed stays in.
+    @Test
+    fun goingPrivateMakesEveryoneNotAllowedAskAgain() {
+        assertEquals(setOf("stranger"), Shares.mustAsk(listOf("allowed", "stranger", "stranger")) { it == "allowed" })
+        assertEquals(emptySet<String>(), Shares.mustAsk(listOf("allowed")) { true })
+    }
+
+    // A viewer moved back to waiting (or a file taken out, or the link stopped) must stop getting bytes at once, even
+    // mid-download: the read in progress fails, which destroys the response, rather than finishing the file.
+    @Test
+    fun aReadInProgressEndsTheMomentItsNoLongerAllowed() {
+        var allowed = true
+        val input = Shares.cutOff(java.io.ByteArrayInputStream(ByteArray(10)), { allowed })
+        assertEquals(4, input.read(ByteArray(4)))
+        allowed = false
+        assertThrows(java.io.IOException::class.java) { input.read(ByteArray(4)) }
+        assertThrows(java.io.IOException::class.java) { input.read() }
+    }
+
+    // A removed file is out of the share's list, so a viewer asking for it by id gets nothing (404), while the rest
+    // still read. And a link must keep something to show: the last file of a link without a note can't go.
+    @Test
+    fun aRemovedFileIsRefusedButALinkKeepsSomethingToShow() {
+        val both = public.copy(text = "", files = listOf(photo, doc), fileCount = 2)
+        val after = both.copy(files = listOf(doc), fileCount = 1)
+        assertNull(Shares.fileFor(after, after.id, photo.id, now))
+        assertEquals(doc, Shares.fileFor(after, after.id, doc.id, now))
+        assertTrue(Shares.canRemove(both))
+        assertFalse(Shares.canRemove(after))
+        // With a note, even its last file can go: the note is still there to show.
+        assertTrue(Shares.canRemove(after.copy(text = "Wifi password")))
+    }
+
+    // A new length counts from when it's changed: giving a link made 10 hours ago "1 hour" must not end it at once.
+    @Test
+    fun aNewLengthCountsFromNow() {
+        val old = public.copy(createdAt = now - 10 * 3_600_000L, until = now + 14 * 3_600_000L)
+        val hour = Shares.relast(old, 3_600_000L, now)
+        assertEquals(now + 3_600_000L, hour.until)
+        assertEquals(3_600_000L, hour.lasts)
+        assertTrue(Shares.live(hour, now + 3_599_000L))
+        val forever = Shares.relast(old, null, now)
+        assertNull(forever.until)
+        assertTrue(Shares.live(forever, Long.MAX_VALUE))
+        // A link from before lengths were kept lasts as long as it was given.
+        assertEquals(24 * 3_600_000L, Share(old.id, old.key, "", listOf(photo), false, old.until, old.createdAt).lasts)
+    }
+
+    // Use again must make a different link, never revive the old one: anyone holding the old link or key (stopped for
+    // a reason) can't open the new one. It keeps the text, privacy and length, its end counted from now.
+    @Test
+    fun useAgainMakesANewLinkWithANewKey() {
+        val old = private.copy(stoppedAt = now - 5, createdAt = now - 99_000_000L, until = now - 99_000_000L + 7 * 24 * 3_600_000L, lasts = 7 * 24 * 3_600_000L)
+        val again = Shares.fresh(old.text, old.files, old.isPrivate, old.lasts, now)
+        assertNotEquals(old.id, again.id)
+        assertNotEquals(old.key, again.key)
+        assertNotEquals(again.key, Shares.fresh(old.text, old.files, old.isPrivate, old.lasts, now).key)
+        assertEquals(now + 7 * 24 * 3_600_000L, again.until)
+        assertEquals(old.isPrivate, again.isPrivate)
+        assertEquals(old.text, again.text)
+        assertNull(again.stoppedAt)
+        assertTrue(Shares.live(again, now))
+        // The old one stays ended: its viewers' hellos are still refused.
+        assertEquals(Shares.Answer.Denied(Shares.STOPPED), Shares.decide(old, true, now, request(Shares.ALLOWED), "Sam", 0, host))
+    }
+
+    // A viewer moved to waiting when a public link went private reloads its old public link, which never asks a name:
+    // it must stay waiting under the request it already has, not be told to type a name. Someone new still must.
+    @Test
+    fun aMovedViewerReloadingWithNoNameStaysWaiting() {
+        assertEquals(Shares.Answer.Waiting, Shares.decide(private, true, now, request(Shares.PENDING), null, 0, host))
+        assertEquals(Shares.Answer.Refused(Shares.NO_NAME), Shares.decide(private, true, now, null, null, 0, host))
+        assertEquals(Shares.Answer.Shared, Shares.decide(private, true, now, request(Shares.ALLOWED), null, 0, host))
+        assertEquals(Shares.Answer.Refused("$host didn't let you in."), Shares.decide(private, true, now, request(Shares.REJECTED), null, 0, host))
     }
 }

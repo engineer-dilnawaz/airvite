@@ -871,9 +871,9 @@ class Guests(
     /**
      * A file body sealed with a connection's file key: `?size=` a photo's or video's picture (`thumb:<id>:<px>`), else
      * the file by range of whole chunks (`file:<id>`), read from `file` here or else from `source` (a content URI).
-     * Shared by guests' host files and share links' files.
+     * Shared by guests' host files and share links' files; `alive`: a share link's read, cut off once it says no.
      */
-    internal suspend fun sealedFile(call: ApplicationCall, key: ByteArray, id: String, mime: String, size: Long, file: java.io.File?, source: String?) {
+    internal suspend fun sealedFile(call: ApplicationCall, key: ByteArray, id: String, mime: String, size: Long, file: java.io.File?, source: String?, alive: (() -> Boolean)? = null) {
         // `?size=`: a photo's or video's picture at a bubble's or grid tile's size, a few KB instead of the whole file.
         call.request.queryParameters["size"]?.let { asked ->
             val px = asked.toIntOrNull()?.takeIf { it in THUMB_SIZES && isMedia(mime) } ?: return call.respond(HttpStatusCode.NotFound)
@@ -891,8 +891,9 @@ class Guests(
             return call.respondBytes(GuestCrypto.sealBody(key, "thumb:$id:$px", jpeg), ContentType.Application.OctetStream)
         }
         sealedRanged(call, size, key, "file:$id") {
-            file?.inputStream() ?: context.contentResolver.openInputStream(android.net.Uri.parse(source))
+            val input = file?.inputStream() ?: context.contentResolver.openInputStream(android.net.Uri.parse(source))
                 ?: throw java.io.FileNotFoundException(source)
+            if (alive == null) input else Shares.cutOff(input, alive)
         }
     }
 
@@ -921,13 +922,14 @@ class Guests(
     }
 
     /** A file UNENCRYPTED as a download under its own name and type (a plain link's), from `file` here or else `source`. */
-    internal suspend fun plainFile(call: ApplicationCall, name: String, mime: String, size: Long, file: java.io.File?, source: String?) {
+    internal suspend fun plainFile(call: ApplicationCall, name: String, mime: String, size: Long, file: java.io.File?, source: String?, alive: (() -> Boolean)? = null) {
         val ascii = name.map { if (it.code in 0x20..0x7e && it != '"' && it != '\\') it else '_' }.joinToString("")
         val encoded = java.net.URLEncoder.encode(name, "UTF-8").replace("+", "%20")
         val type = runCatching { ContentType.parse(mime) }.getOrDefault(ContentType.Application.OctetStream)
         ranged(call, file?.length() ?: size, type, "attachment; filename=\"$ascii\"; filename*=UTF-8''$encoded") {
-            file?.inputStream() ?: context.contentResolver.openInputStream(android.net.Uri.parse(source))
+            val input = file?.inputStream() ?: context.contentResolver.openInputStream(android.net.Uri.parse(source))
                 ?: throw java.io.FileNotFoundException(source)
+            if (alive == null) input else Shares.cutOff(input, alive)
         }
     }
 

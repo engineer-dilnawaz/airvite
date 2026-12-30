@@ -16,7 +16,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { formatListTime } from "./chat-list";
 import { EmptyState } from "./empty-state";
 import { useQr } from "./join-dialog";
-import { GroupLabel } from "./settings-kit";
+import { ago } from "./clipboard";
 import { extension, typeColour } from "./bubble";
 import { ClipboardPicker, hasClipboard, type ClipPick } from "./clipboard-picker";
 import { MediaViewer } from "./media-viewer";
@@ -27,7 +27,6 @@ import { isZip } from "./zip-viewer";
 import { isTableName } from "./table";
 import { isTextName } from "./text-viewer";
 import {
-  ArrowRightIcon,
   ChevronIcon,
   ClipboardIcon,
   PlayIcon,
@@ -39,20 +38,23 @@ import {
   BackIcon,
   BottomSheet,
   CloseIcon,
-  CopyIcon,
   FILLED_BUTTON,
-  FileIcon,
   FolderIcon,
   ICON_BUTTON,
   ImageIcon,
   LinkIcon,
   LinkOffIcon,
+  MenuIcon,
   PlusIcon,
+  QrIcon,
+  RestartIcon,
+  SaveIcon,
   ShareIcon,
   Spinner,
   TEXT_BUTTON,
   TickIcon,
   TrashIcon,
+  VideoIcon,
   WifiIcon,
   copyText,
   formatBytes,
@@ -81,7 +83,7 @@ export interface Picked {
 }
 
 /** The share events from the window's socket, for whichever Share links screen is open (pushed, never polled). */
-type ShareEvent = Extract<ServerEvent, { type: "share:updated" | "share:request" | "share:deleted" }>;
+type ShareEvent = Extract<ServerEvent, { type: "share:updated" | "share:request" | "share:deleted" | "share:viewer" }>;
 const listeners = new Set<(e: ShareEvent) => void>();
 /** The window's socket hands each share event here. */
 export function shareEvent(e: ShareEvent) {
@@ -374,24 +376,6 @@ function PickedVideo({ src }: { src: string }) {
       {near && <video src={`${src}#t=0.5`} muted playsInline preload="metadata" className="size-full object-cover" onLoadedMetadata={(e) => setSeconds(e.currentTarget.duration)} />}
       <LengthBadge seconds={Number.isFinite(seconds) ? seconds : undefined} />
     </span>
-  );
-}
-
-/** A file that isn't a picture, as a compact chip: its type, name and size, and a remove when it can go. */
-function FileChip({ name, size, onRemove, className = "" }: { name: string; size: number; onRemove?: () => void; className?: string }) {
-  return (
-    <div className={`flex h-14 items-center sq-16 bg-field pl-2 ${onRemove ? "pr-1" : "pr-3.5"} ${className}`}>
-      <ExtTile name={name} className="size-10 sq-12" />
-      <span className="ml-3 min-w-0 flex-1">
-        <span className="block truncate text-[15px]">{name}</span>
-        <span className="block truncate text-[12.5px] text-muted">{formatBytes(size)}</span>
-      </span>
-      {onRemove && (
-        <button onClick={onRemove} aria-label={`Remove ${name}`} title="Remove" className="flex size-11 shrink-0 items-center justify-center rounded-full text-muted transition-colors hover:bg-hover">
-          <CloseIcon size={18} />
-        </button>
-      )}
-    </div>
   );
 }
 
@@ -1097,42 +1081,100 @@ function NewShare({ api, onView, notify, clipboard, files, onFiles, onAdd, addin
 
 // ── A link's page ──────────────────────────────────────────────────────────────────────────────────────────────────
 
-/** One of a link's actions: its icon over its word, on a field tile; `on` lifts it into the accent's tint. */
-const ACTION_TILE = "flex h-[68px] flex-1 flex-col items-center justify-center gap-[5px] sq-18 text-[12.5px] font-medium transition-all active:scale-[0.97]";
-
-/** A number over its word, on a field tile. */
-function Stat({ value, label }: { value: number; label: string }) {
-  return (
-    <div className="flex flex-1 flex-col items-center sq-18 bg-field py-3">
-      <span className="text-[20px] font-bold">{value.toLocaleString()}</span>
-      <span className="text-[12.5px] text-muted">{label}</span>
-    </div>
-  );
+/** A link's title on its page: its note's first line, else what it holds ("43 files"); never one file's name. */
+export function pageTitle(s: Pick<ShareDetail, "text" | "fileList">): string {
+  const line = s.text.split("\n").find((l) => l.trim())?.trim().slice(0, 120);
+  return line || (s.fileList.length === 1 ? "1 file" : `${s.fileList.length.toLocaleString()} files`);
 }
 
-/** What a link holds: "3 photos, 1 video and 2 files". */
-function contents(files: ShareFile[]): string {
+/** What a link holds, by kind: "20 photos, 2 videos, 21 files". */
+export function kinds(files: ShareFile[]): string {
   const photos = files.filter((f) => f.mime.startsWith("image/")).length;
   const videos = files.filter((f) => f.mime.startsWith("video/")).length;
-  const words = ([[photos, "photo"], [videos, "video"], [files.length - photos - videos, "file"]] as const)
+  return ([[photos, "photo"], [videos, "video"], [files.length - photos - videos, "file"]] as const)
     .filter(([n]) => n > 0)
-    .map(([n, w]) => (n === 1 ? `1 ${w}` : `${n.toLocaleString()} ${w}s`));
-  return words.length > 1 ? `${words.slice(0, -1).join(", ")} and ${words.at(-1)}` : (words[0] ?? "No files");
+    .map(([n, w]) => (n === 1 ? `1 ${w}` : `${n.toLocaleString()} ${w}s`))
+    .join(", ");
 }
 
+const isSound = (f: ShareFile) => f.mime.startsWith("audio/") || /\.(mp3|m4a|aac|wav|flac|ogg|opus)$/i.test(f.name);
+/** One AirVite's own viewers can show: a photo or video, a sound, a PDF, a zip, a table or text. */
+const canShow = (f: ShareFile) => isPicture(f.mime) || isSound(f) || isPdf(f.name, f.mime) || isZip(f.name, f.mime) || isTableName(f.name) || isTextName(f.name);
+
+/** The page's filter: everything, photos and videos, or the other files. */
+type LinkFilter = "all" | "media" | "files";
+const FILTERS: [LinkFilter, string][] = [
+  ["all", "All"],
+  ["media", "Photos & videos"],
+  ["files", "Files"],
+];
+
+const ITEMS_KEY = "landrop.shares.items";
+/** Grid or list for a link's files, kept for every link once picked (as the phones' share_items_view); none until then. */
+function useItemsView(): ["grid" | "list" | undefined, (view: "grid" | "list") => void] {
+  const [view, setView] = useState<"grid" | "list" | undefined>(() => {
+    try {
+      const kept = localStorage.getItem(ITEMS_KEY);
+      return kept === "grid" || kept === "list" ? kept : undefined;
+    } catch {
+      return undefined;
+    }
+  });
+  return [
+    view,
+    (next) => {
+      setView(next);
+      try {
+        localStorage.setItem(ITEMS_KEY, next);
+      } catch {
+        // Private browsing: the choice lasts until reload.
+      }
+    },
+  ];
+}
+
+/** The side panel's place: beside the files once the screen is wide enough for both, as the mockup's; else under the head. */
+const WIDE_PX = 860;
+function useWide(el: HTMLElement | null): boolean {
+  const [wide, setWide] = useState(false);
+  useEffect(() => {
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(([entry]) => setWide((entry?.contentRect.width ?? 0) >= WIDE_PX));
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [el]);
+  return wide;
+}
+
+/** Whether a file may be taken out of a link: a link keeps its text or at least one file (as the host decides). */
+const canRemove = (s: Pick<ShareDetail, "text" | "fileList">) => s.text.trim().length > 0 || s.fileList.length > 1;
+
+/** A menu dropping from the right edge of what opens it (Change ▾, ⋯), so it stays on the screen. */
+const MENU_RIGHT = MENU.replace("left-0", "right-0").replace("min-w-full", "min-w-[220px]");
+
 /**
- * A link's page: its QR on white with its state and when it ends under it, then Copy link, Share and the offline code;
- * anyone waiting at a private link first (Allow / Reject), who was let in or turned away folded under it; its views,
- * what it holds; and Stop link quietly at the foot (asked first), Delete once it's ended.
+ * A link's page, as the viewer's page but with the owner's controls (as the phones' ShareDetailScreen): its state and
+ * end, its title (the note's first line) and what it holds; the link with Copy link, Share and the QR code (in a sheet);
+ * who can open it and how long it lasts, changed in place; anyone waiting (Allow / Reject) and who opened it; Stop link.
+ * Then its files, filtered and as a grid or a list, each opening in the app's own viewers, each removable from the
+ * list's ⋯. An ended link offers Use again (a new link) and Delete in place of the controls. On a wide window the link
+ * and its controls sit in a column on the right.
  */
 function ShareDetailView({ api, base, token, id, onView, notify }: SharesPaneProps & { id: string }) {
   const [share, setShare] = useState<ShareDetail | null>();
   const [offline, setOffline] = useState(false);
   const [busy, setBusy] = useState(false);
   const [confirm, setConfirm] = useState<"stop" | "delete">();
-  const [open, setOpen] = useState<{ allowed?: boolean; rejected?: boolean }>({});
-  /** Requests answered just now, sliding away before they move to their group. */
+  const [removing, setRemoving] = useState<ShareFile>();
+  const [showQr, setShowQr] = useState(false);
+  const [filter, setFilter] = useState<LinkFilter>("all");
+  const [everyone, setEveryone] = useState(false);
+  const [viewing, setViewing] = useState<ShareFile>();
+  const [kept, keepView] = useItemsView();
+  /** Requests answered just now, sliding away before they leave Waiting. */
   const [answered, setAnswered] = useState<ReadonlySet<string>>(new Set());
+  const [box, setBox] = useState<HTMLDivElement | null>(null);
+  const wide = useWide(box);
   const now = useMinute();
   useEffect(() => {
     let cancelled = false;
@@ -1148,12 +1190,26 @@ function ShareDetailView({ api, base, token, id, onView, notify }: SharesPanePro
   useShareEvents((e) => {
     if (e.type === "share:updated" && e.share.id === id) setShare((s) => s && { ...s, ...e.share });
     else if (e.type === "share:request" && e.shareId === id) setShare((s) => s && { ...s, requests: [e.request, ...s.requests.filter((r) => r.who !== e.request.who)] });
+    else if (e.type === "share:viewer" && e.shareId === id) setShare((s) => s && { ...s, viewers: [e.viewer, ...s.viewers.filter((v) => v.who !== e.viewer.who)] });
     else if (e.type === "share:deleted" && e.id === id) onView({ kind: "list" });
   });
   const url = share ? (offline ? share.direct : share.url) : undefined;
   const live = share?.state === "open";
-  const { svg, png } = useQr(live ? url : undefined);
+  const { svg, png } = useQr(live && showQr ? url : undefined);
 
+  /** A change to the link: the host answers with it as it is now. */
+  const change = async (path: string, body?: unknown): Promise<boolean> => {
+    setBusy(true);
+    try {
+      setShare(await api<ShareDetail>(path, "POST", body));
+      return true;
+    } catch (err) {
+      notify((err as Error).message);
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  };
   const act = async (path: string, body?: unknown) => {
     setBusy(true);
     try {
@@ -1189,6 +1245,17 @@ function ShareDetailView({ api, base, token, id, onView, notify }: SharesPanePro
     if (navigator.share) navigator.share({ title: "Open my AirVite link", text }).catch(() => {});
     else window.open(`https://wa.me/?text=${encodeURIComponent(text)}`, "_blank", "noopener");
   };
+  const reuse = async () => {
+    setBusy(true);
+    try {
+      const made = await api<ShareDetail>(routes.shareAgain(id), "POST");
+      onView({ kind: "detail", id: made.id });
+    } catch (err) {
+      notify((err as Error).message || "Couldn't make the link");
+    } finally {
+      setBusy(false);
+    }
+  };
 
   if (share === null)
     return (
@@ -1202,162 +1269,268 @@ function ShareDetailView({ api, base, token, id, onView, notify }: SharesPanePro
   if (!share)
     return (
       <>
-        <Header title="Share link" onBack={() => onView({ kind: "list" })} backAlways />
+        <Header title="" onBack={() => onView({ kind: "list" })} backAlways />
         <div className="flex justify-center py-10 text-muted">
           <Spinner size={20} />
         </div>
       </>
     );
 
-  const pending = share.private ? share.requests.filter((r) => r.state === "pending") : [];
-  const allowed = share.requests.filter((r) => r.state === "allowed");
-  const rejected = share.requests.filter((r) => r.state === "rejected");
-  const pictures = share.fileList.filter((f) => isPicture(f.mime));
-  const others = share.fileList.filter((f) => !isPicture(f.mime));
-  const size = share.fileList.reduce((n, f) => n + f.size, 0);
-  const folded = (key: "allowed" | "rejected", title: string, list: ShareRequest[]) =>
-    list.length > 0 && (
-      <>
+  const files = share.fileList;
+  const waiting = share.private ? share.requests.filter((r) => r.state === "pending") : [];
+  const mediaCount = files.filter((f) => isPicture(f.mime)).length;
+  const filesCount = files.length - mediaCount;
+  // Both kinds there: the chips; one kind only: All is all there is.
+  const chips = mediaCount > 0 && filesCount > 0;
+  const chosen = chips ? filter : "all";
+  const shown = chosen === "all" ? files : files.filter((f) => isPicture(f.mime) === (chosen === "media"));
+  // Grid when it's mostly photos and videos, until the owner picks; the pick is kept for every link.
+  const grid = kept ? kept === "grid" : mediaCount * 2 >= files.length;
+  const removable = live && canRemove(share);
+  const title = pageTitle(share);
+  const fileSrc = (f: ShareFile) => `${base}${routes.shareFile(share.id, f.id)}${token ? `?token=${encodeURIComponent(token)}` : ""}`;
+  const open = (f: ShareFile) => {
+    if (canShow(f)) setViewing(f);
+    else notify(`AirVite can’t show “${f.name}”`);
+  };
+  const counts: Record<LinkFilter, number> = { all: files.length, media: mediaCount, files: filesCount };
+  const media = shown.filter((f) => isPicture(f.mime));
+  const few = everyone ? share.viewers : share.viewers.slice(0, 5);
+
+  const side = (
+    <div className="flex flex-col">
+      {!live ? (
+        <>
+          <p className="pb-3 text-[14px] text-muted">{share.state === "stopped" ? "This link was stopped. Nobody can open it any more." : "This link has expired. Nobody can open it any more."}</p>
+          <div className="flex gap-2">
+            <button
+              disabled={busy}
+              onClick={() => void reuse()}
+              className="flex h-12 flex-1 items-center justify-center gap-2 pill bg-accent-fill text-[15px] font-semibold text-white transition-all hover:brightness-95 active:scale-[0.98] disabled:opacity-50"
+            >
+              <RestartIcon size={18} />
+              {busy ? "Making the link…" : "Use again"}
+            </button>
+            <button onClick={() => setConfirm("delete")} className="flex h-12 items-center justify-center gap-2 pill bg-field px-5 text-[15px] font-semibold text-danger transition-colors hover:bg-hover">
+              <TrashIcon size={18} />
+              Delete
+            </button>
+          </div>
+        </>
+      ) : !url ? (
+        <p className="text-[14px] text-muted">Join a Wi-Fi first: people open the link over it.</p>
+      ) : (
+        <>
+          {/* The link on one line, Copy link filled at its end: the main thing to do here. */}
+          <div className="flex h-12 items-center pill bg-field pl-4 pr-[5px]">
+            <button onClick={copy} className="min-w-0 flex-1 truncate text-left text-[13.5px] text-muted" aria-label="Copy the link">
+              {url.replace(/^[a-z]+:\/\//, "")}
+            </button>
+            <button onClick={copy} className="ml-2 shrink-0 pill bg-accent-fill px-3.5 py-[9px] text-[14px] font-semibold text-white transition-all hover:brightness-95 active:scale-[0.97]">
+              Copy link
+            </button>
+          </div>
+          <div className="mt-2.5 flex gap-2">
+            <CodeAction icon={<ShareIcon size={18} />} label="Share" onClick={shareLink} />
+            <CodeAction icon={<QrIcon size={18} />} label="QR code" onClick={() => setShowQr(true)} />
+          </div>
+        </>
+      )}
+      {live && (
+        <LinkCard title="General access">
+          <AccessRow
+            wrap={wide}
+            icon={share.private ? <LockIcon size={19} /> : <WifiIcon size={19} />}
+            title={share.private ? "Only people you let in" : "Anyone on this Wi-Fi"}
+            hint={share.private ? "You allow each person who asks" : "Anyone with the link can open it"}
+            options={[
+              { title: "Anyone", hint: "with the link on this Wi-Fi", chosen: !share.private },
+              { title: "Only people I let in", hint: "you allow each one", chosen: share.private },
+            ]}
+            onPick={async (i) => {
+              const priv = i === 1;
+              if (priv === share.private) return;
+              if (await change(routes.shareAccess(id), { private: priv })) notify(priv ? "Only people you let in can open it now" : "Anyone with the link can open it now", true);
+            }}
+          />
+          <AccessRow
+            wrap={wide}
+            icon={<ClockIcon size={19} />}
+            title={share.until === null ? "Lasts until you stop it" : endsIn(share.until, now).replace(/^./, (c) => c.toUpperCase())}
+            hint={share.until === null ? "No end time" : endsAt(share.until, now).replace(/^./, (c) => c.toUpperCase())}
+            options={LASTS.map(([key, label]) => ({ title: label, hint: EXPIRY_MS[key] === null ? undefined : "from now", chosen: share.lasts === EXPIRY_MS[key] }))}
+            onPick={async (i) => {
+              const lasts = EXPIRY_MS[LASTS[i]![0]]!;
+              if (await change(routes.shareLasts(id), { expiry: lasts })) notify(lasts === null ? "Lasts until you stop it" : endsAt(Date.now() + lasts, Date.now()).replace(/^./, (c) => c.toUpperCase()), true);
+            }}
+          />
+        </LinkCard>
+      )}
+      {waiting.length > 0 && (
+        <LinkCard title={`Waiting · ${waiting.length.toLocaleString()}`}>
+          {waiting.map((r) => (
+            <div key={r.who} className={`message-in transition-[opacity,transform] duration-150 motion-reduce:transition-none ${answered.has(r.who) ? "translate-x-4 opacity-0" : ""}`}>
+              <PersonRow name={r.name} seed={r.who} line={`${deviceOf(r.ua)} · ${formatListTime(r.at)}`} strong>
+                <button disabled={busy} onClick={() => void answer(r, false)} className="sq-16 bg-danger/10 px-3.5 py-[7px] text-[13px] font-medium text-danger transition-all active:scale-[0.97] disabled:opacity-40">
+                  Reject
+                </button>
+                {live && (
+                  <button disabled={busy} onClick={() => void answer(r, true)} className="ml-1.5 sq-12 bg-accent-fill px-5 py-2.5 text-[14px] font-medium text-white transition-all hover:brightness-90 active:scale-[0.97] disabled:opacity-40">
+                    Allow
+                  </button>
+                )}
+              </PersonRow>
+            </div>
+          ))}
+        </LinkCard>
+      )}
+      {share.viewers.length > 0 && (
+        <LinkCard title={`Opened by · ${share.viewers.length.toLocaleString()}`}>
+          {few.map((v) => {
+            const name = v.name ?? deviceOf(v.ua);
+            return <PersonRow key={v.who} name={name} seed={v.who} line={[deviceOf(v.ua), v.at !== undefined ? ago(v.at, now) : undefined].filter(Boolean).join(" · ")} />;
+          })}
+          {share.viewers.length > 5 && (
+            <button onClick={() => setEveryone((e) => !e)} className="mt-1 self-start pill px-2 py-2 text-[14px] font-semibold text-chip-on-ink transition-colors hover:bg-hover">
+              {everyone ? "Show fewer" : `Show all ${share.viewers.length.toLocaleString()}`}
+            </button>
+          )}
+        </LinkCard>
+      )}
+      {live && (
         <button
-          onClick={() => setOpen((o) => ({ ...o, [key]: !o[key] }))}
-          aria-expanded={!!open[key]}
-          className="mx-4 mt-2 flex h-12 w-[calc(100%-2rem)] items-center sq-16 px-2 text-left transition-colors hover:bg-hover"
+          onClick={() => setConfirm("stop")}
+          className="my-1 flex h-12 w-full items-center justify-center gap-2 pill bg-field text-[15px] font-semibold text-danger transition-colors hover:bg-hover"
         >
-          <span className="flex-1 text-[15px] font-medium">
-            {title} · {list.length.toLocaleString()}
-          </span>
-          <span className={`text-muted transition-transform duration-200 motion-reduce:transition-none ${open[key] ? "rotate-90" : ""}`}>
-            <ArrowRightIcon />
-          </span>
+          <LinkOffIcon size={18} />
+          Stop link
         </button>
-        {open[key] && (
-          <div className="page-in">
-            {list.map((r) => (
-              <RequestRow key={r.who} r={r} />
+      )}
+    </div>
+  );
+
+  // The files' column: on a wide window the page's own shade, the side panel's lighter one beside it (as the mockup's).
+  const page = wide ? "bg-bar dark:bg-app" : "bg-panel";
+  const gutter = wide ? "px-7" : "px-4";
+  const main = (
+    <>
+      <div className={`${gutter} ${wide ? "pb-[18px] pt-1" : "pb-3"}`}>
+        <div className="flex items-center gap-2.5">
+          <StatusPill s={share} />
+          {live && <span className="truncate text-[13.5px] text-muted">{endsIn(share.until, now).replace(/^./, (c) => c.toUpperCase())}</span>}
+        </div>
+        <h1 className={`mt-2 line-clamp-3 font-semibold text-foreground select-text [overflow-wrap:anywhere] ${wide ? "text-[26px] leading-[1.2] tracking-[-0.01em]" : "text-[19px] leading-6"}`}>{title}</h1>
+        <p className={`mt-1 line-clamp-2 text-muted ${wide ? "text-[14px]" : "text-[13.5px]"}`}>
+          {[kinds(files) || undefined, files.length ? formatBytes(files.reduce((n, f) => n + f.size, 0)) : undefined, views(share.viewers.length)].filter(Boolean).join(" · ")}
+        </p>
+        {/* The note in full, when there's more of it than the title. */}
+        {share.text.trim() && share.text.trim() !== title && (
+          <p className="mt-3 line-clamp-[8] whitespace-pre-wrap sq-18 bg-field px-4 py-3 text-[15px] leading-[21px] select-text [overflow-wrap:anywhere]">{share.text.trim()}</p>
+        )}
+      </div>
+      {!wide && <div className="px-4 pb-1">{side}</div>}
+      {files.length > 0 && (
+        <div className={`sticky top-0 z-10 flex items-center gap-2 ${page} ${gutter} ${wide ? "pb-3.5 pt-1.5" : "pb-2.5 pt-4"}`}>
+          <div role={chips ? "tablist" : undefined} aria-label="Show" className="flex min-w-0 flex-1 gap-2 overflow-x-auto [scrollbar-width:none]">
+            {chips ? (
+              FILTERS.map(([key, label]) => (
+                <button
+                  key={key}
+                  role="tab"
+                  aria-selected={chosen === key}
+                  onClick={() => setFilter(key)}
+                  className={`flex h-[34px] shrink-0 items-center whitespace-nowrap pill px-3.5 text-[13.5px] transition-colors ${chosen === key ? "bg-chip-on font-semibold text-chip-on-ink" : "bg-field font-medium text-muted hover:text-foreground"}`}
+                >
+                  {chosen === key && (
+                    <span className="mr-1.5 flex [&>svg]:size-[15px]">
+                      <TickIcon />
+                    </span>
+                  )}
+                  {label} {counts[key].toLocaleString()}
+                </button>
+              ))
+            ) : (
+              <span className="text-[15px] font-semibold">{mediaCount > 0 ? "Photos & videos" : "Files"}</span>
+            )}
+          </div>
+          <div role="group" aria-label="Show as" className="mr-1 flex shrink-0 pill bg-field p-[3px]">
+            {(
+              [
+                ["list", "List", <ListViewIcon key="l" size={18} />],
+                ["grid", "Grid", <GridViewIcon key="g" size={18} />],
+              ] as const
+            ).map(([key, label, glyph]) => (
+              <button
+                key={key}
+                onClick={() => keepView(key)}
+                aria-pressed={(key === "grid") === grid}
+                aria-label={label}
+                title={label}
+                className={`flex size-[34px] items-center justify-center pill transition-colors ${(key === "grid") === grid ? "bg-panel text-foreground" : "text-muted hover:text-foreground"}`}
+              >
+                {glyph}
+              </button>
             ))}
           </div>
-        )}
-      </>
-    );
+        </div>
+      )}
+      {grid ? (
+        <div className={`grid ${wide ? "grid-cols-[repeat(auto-fill,minmax(150px,1fr))] gap-2 px-7 pb-7" : "grid-cols-3 gap-1 px-4 pb-6"}`}>
+          {shown.map((f) => (
+            <LinkTile key={f.id} f={f} src={thumbOf(base, token, share.id, f)} onOpen={() => open(f)} />
+          ))}
+        </div>
+      ) : (
+        <div className={wide ? "px-5 pb-7" : "pb-6"}>
+          {shown.map((f) => (
+            <LinkFileRow key={f.id} f={f} src={thumbOf(base, token, share.id, f)} live={live} removable={removable} onOpen={() => open(f)} onRemove={() => setRemoving(f)} />
+          ))}
+        </div>
+      )}
+    </>
+  );
+
   return (
     <>
-      <Header title={shareTitle(share)} onBack={() => onView({ kind: "list" })} backAlways />
-      <div className="min-h-0 flex-1 overflow-y-auto pb-6">
-        <div className={`page-in ${COLUMN}`}>
-          <div className="flex flex-col items-center px-4 pt-2 text-center">
-            {live && url ? (
-              // Always dark on white, the way every camera reads a code best, in either theme.
-              <div className="flex size-[232px] items-center justify-center sq-28 bg-white p-3.5">
-                {svg ? <div key={url} role="img" aria-label="QR code to open this share link" className="qr-code page-in size-full" dangerouslySetInnerHTML={{ __html: svg }} /> : <Spinner size={20} className="text-neutral-500" />}
-              </div>
-            ) : (
-              <div className="flex size-[132px] items-center justify-center sq-28 bg-field text-muted">{live ? <WifiIcon size={44} /> : <LinkOffIcon size={44} />}</div>
-            )}
-            <div className="mt-3.5 flex items-center gap-2">
-              <StatusPill s={share} />
-              {live && <span className="text-[13px] text-muted">{endsIn(share.until, now).replace(/^./, (c) => c.toUpperCase())}</span>}
-            </div>
-            {!live ? (
-              <p className="mx-2 mt-2.5 text-[14px] text-muted">{share.state === "stopped" ? "This link was stopped. Nobody can open it any more." : "This link has expired. Nobody can open it any more."}</p>
-            ) : !url ? (
-              <p className="mt-2.5 text-[14px] text-muted">Join a Wi-Fi first: people open the link over it.</p>
-            ) : (
-              <>
-                {/* The link itself, on one line: a click copies it. */}
-                <button onClick={copy} className="mt-3.5 flex h-11 w-full items-center gap-2 pill bg-field pl-4 pr-3 text-left transition-colors hover:bg-hover" aria-label="Copy the link">
-                  <span className="min-w-0 flex-1 truncate text-[13.5px] text-muted">{url.replace(/^[a-z]+:\/\//, "")}</span>
-                  <CopyIcon size={18} />
-                </button>
-                <div className="mt-2.5 flex w-full gap-2">
-                  <button onClick={copy} className={`${ACTION_TILE} bg-field hover:bg-hover`}>
-                    <CopyIcon size={22} />
-                    Copy link
-                  </button>
-                  <button onClick={shareLink} className={`${ACTION_TILE} bg-field hover:bg-hover`}>
-                    <ShareIcon size={22} />
-                    Share
-                  </button>
-                  {share.url && (
-                    <button onClick={() => setOffline((o) => !o)} aria-pressed={offline} className={`${ACTION_TILE} ${offline ? "bg-chip-on text-chip-on-ink" : "bg-field hover:bg-hover"}`}>
-                      <WifiIcon size={22} />
-                      Offline code
-                    </button>
-                  )}
-                </div>
-                <p key={String(offline)} className="page-in mx-2 mt-2.5 text-[12.5px] text-muted">
-                  {offline ? "The offline code opens straight from this computer, for a phone with no internet." : "Opens on this Wi-Fi only, while AirVite is on here. Files stay on this computer and travel sealed end to end."}
-                </p>
-                {png && (
-                  <a href={png} download="Open my AirVite link.png" className="mt-1 rounded-full px-3 py-1 text-[13px] font-medium text-chip-on-ink hover:bg-hover">
-                    Save the code as a picture
-                  </a>
-                )}
-              </>
-            )}
-          </div>
-          {pending.length > 0 && (
-            <>
-              <h3 className="px-6 pb-2 pt-5 text-[11px] font-semibold uppercase tracking-[0.8px] text-chip-on-ink">Waiting to open · {pending.length.toLocaleString()}</h3>
-              {pending.map((r) => (
-                <div
-                  key={r.who}
-                  className={`message-in mx-4 my-[3px] sq-18 bg-chip-on/50 transition-[opacity,transform] duration-150 motion-reduce:transition-none ${answered.has(r.who) ? "translate-x-4 opacity-0" : ""}`}
-                >
-                  <RequestRow r={r}>
-                    <button disabled={busy} onClick={() => void answer(r, false)} className="sq-16 bg-danger/10 px-3.5 py-[7px] text-[13px] font-medium text-danger transition-all active:scale-[0.97] disabled:opacity-40">
-                      Reject
-                    </button>
-                    {live && (
-                      <button disabled={busy} onClick={() => void answer(r, true)} className="ml-1.5 sq-12 bg-accent-fill px-5 py-2.5 text-[14px] font-medium text-white transition-all hover:brightness-90 active:scale-[0.97] disabled:opacity-40">
-                        Allow
-                      </button>
-                    )}
-                  </RequestRow>
-                </div>
-              ))}
-            </>
-          )}
-          <div className="mx-4 mt-5 flex gap-2">
-            <Stat value={share.views} label={share.views === 1 ? "view" : "views"} />
-            {share.private && <Stat value={pending.length} label="waiting" />}
-            <Stat value={share.fileList.length} label={share.fileList.length === 1 ? "file" : "files"} />
-          </div>
-          {folded("allowed", "Allowed", allowed)}
-          {folded("rejected", "Rejected", rejected)}
-          <GroupLabel>In this link</GroupLabel>
-          {share.fileList.length > 0 && (
-            <p className="px-6 pb-2 text-[13px] text-muted">
-              {contents(share.fileList)} · {formatBytes(size)}
-            </p>
-          )}
-          {share.text.trim() && <p className="mx-4 my-[3px] line-clamp-6 whitespace-pre-wrap sq-18 bg-field px-4 py-3.5 text-[15px] leading-[21px]">{share.text}</p>}
-          {pictures.length > 0 && (
-            <div className="grid grid-cols-4 gap-1.5 px-4 py-[3px]">
-              {pictures.slice(0, TILES_SHOWN).map((f) => (
-                <DetailTile key={f.id} src={thumbOf(base, token, share.id, f)} file={f} />
-              ))}
-            </div>
-          )}
-          {pictures.length > TILES_SHOWN && <p className="mx-6 mt-1 text-[13px] text-muted">and {(pictures.length - TILES_SHOWN).toLocaleString()} more pictures</p>}
-          {others.slice(0, TILES_SHOWN).map((f) => (
-            <FileChip key={f.id} name={f.name} size={f.size} className="mx-4 my-[3px]" />
-          ))}
-          {others.length > TILES_SHOWN && <p className="mx-6 mt-1 text-[13px] text-muted">and {(others.length - TILES_SHOWN).toLocaleString()} more files</p>}
-          <button
-            disabled={busy}
-            onClick={() => setConfirm(live ? "stop" : "delete")}
-            className="mx-4 mt-6 flex h-[52px] w-[calc(100%-2rem)] items-center justify-center gap-2 sq-18 text-[15px] font-semibold text-danger transition-colors hover:bg-danger/10 disabled:opacity-40"
-          >
-            {live ? <LinkOffIcon size={18} /> : <TrashIcon size={18} />}
-            {live ? "Stop link" : "Delete"}
-          </button>
+      <div ref={setBox} className="flex min-h-0 flex-1">
+        <div className={`flex min-w-0 flex-1 flex-col ${page}`}>
+          <Header title="" onBack={() => onView({ kind: "list" })} backAlways />
+          <div className="page-in min-h-0 flex-1 overflow-y-auto">{main}</div>
         </div>
+        {wide && <aside className="page-in min-h-0 w-[380px] shrink-0 overflow-y-auto bg-panel p-5">{side}</aside>}
       </div>
+      {showQr && url && (
+        <BottomSheet label="QR code" onClose={() => setShowQr(false)}>
+          <div className="flex flex-col items-center px-6 pb-3">
+            {/* Always dark on white, the way every camera reads a code best, in either theme. */}
+            <div className="flex size-[240px] items-center justify-center sq-28 bg-white p-3.5">
+              {svg ? <div key={url} role="img" aria-label="QR code to open this share link" className="qr-code page-in size-full" dangerouslySetInnerHTML={{ __html: svg }} /> : <Spinner size={20} className="text-neutral-500" />}
+            </div>
+            <p className="mt-3.5 text-[16px] font-semibold">Scan to open</p>
+            <p key={String(offline)} className="page-in mt-1 text-center text-[13.5px] text-muted">
+              {offline ? "The offline code opens straight from this computer, for a phone with no internet." : "Works on this Wi-Fi while AirVite is on here. Files stay on this computer and travel sealed end to end."}
+            </p>
+            <div className="mt-4 flex w-full gap-2">
+              {png ? (
+                <a href={png} download="Open my AirVite link.png" className="flex h-11 min-w-0 flex-1 items-center justify-center gap-2 pill bg-field px-3 text-[14px] font-medium transition-colors hover:bg-hover">
+                  <SaveIcon size={18} />
+                  <span className="truncate">Save as picture</span>
+                </a>
+              ) : (
+                <CodeAction icon={<SaveIcon size={18} />} label="Save as picture" onClick={() => {}} />
+              )}
+              {share.url && <CodeAction icon={<WifiIcon size={18} />} label={offline ? "Usual code" : "Offline code"} onClick={() => setOffline((o) => !o)} />}
+            </div>
+          </div>
+        </BottomSheet>
+      )}
       {confirm && (
         <BottomSheet label={confirm === "stop" ? "Stop this link?" : "Delete this link?"} onClose={() => setConfirm(undefined)}>
           <h2 className="px-6 text-[20px] font-medium">{confirm === "stop" ? "Stop this link?" : "Delete this link?"}</h2>
           <p className="px-6 py-1.5 text-[14px] text-muted">
-            {confirm === "stop" ? "Anyone who has it open sees it stopped, and nobody can open it again. You can delete it after." : "It leaves your list. The files stay where they are on this computer."}
+            {confirm === "stop"
+              ? "Anyone who has it open sees it stopped, and nobody can open it again. You can use it again as a new link, or delete it after."
+              : "It leaves your list. The files stay where they are on this computer."}
           </p>
           <div className="flex justify-end gap-2 px-6 py-3">
             <button onClick={() => setConfirm(undefined)} className={TEXT_BUTTON}>
@@ -1381,40 +1554,221 @@ function ShareDetailView({ api, base, token, id, onView, notify }: SharesPanePro
           </div>
         </BottomSheet>
       )}
+      {removing && (
+        <BottomSheet label="Remove from link?" onClose={() => setRemoving(undefined)}>
+          <h2 className="px-6 text-[20px] font-medium">Remove from link?</h2>
+          <p className="px-6 py-1.5 text-[14px] text-muted [overflow-wrap:anywhere]">“{removing.name}” stops showing for anyone with the link, at once. The file stays on this computer.</p>
+          <div className="flex justify-end gap-2 px-6 py-3">
+            <button onClick={() => setRemoving(undefined)} className={TEXT_BUTTON}>
+              Cancel
+            </button>
+            <button
+              disabled={busy}
+              onClick={async () => {
+                const f = removing;
+                setRemoving(undefined);
+                if (await change(routes.shareRemoveFile(id, f.id))) notify("Removed from the link", true);
+              }}
+              className="rounded-lg bg-danger px-5 py-2.5 text-[14px] font-medium text-panel transition-all hover:brightness-90 active:scale-[0.97] disabled:opacity-40"
+            >
+              Remove
+            </button>
+          </div>
+        </BottomSheet>
+      )}
+      {viewing && isPicture(viewing.mime) ? (
+        <MediaViewer
+          items={media.map((f) => ({ id: f.id, name: f.name, kind: f.mime.startsWith("video/") ? "video" : "image", src: fileSrc(f), thumb: thumbOf(base, token, share.id, f), title: "You", size: f.size }))}
+          startId={viewing.id}
+          onClose={() => setViewing(undefined)}
+        />
+      ) : viewing && isSound(viewing) ? (
+        <AudioPage
+          id={`share:${viewing.id}`}
+          name={viewing.name}
+          src={fileSrc(viewing)}
+          seconds={viewing.seconds}
+          size={viewing.size}
+          from="You"
+          when="In this link"
+          onClose={() => setViewing(undefined)}
+          onError={() => {
+            setViewing(undefined);
+            notify("Couldn't play that");
+          }}
+        />
+      ) : viewing ? (
+        <FileViewer name={viewing.name} mimeType={viewing.mime} title="You" size={viewing.size} src={fileSrc(viewing)} onClose={() => setViewing(undefined)} />
+      ) : null}
     </>
   );
 }
 
-/** A photo or video in a link, from the host's small picture; a video says its length. */
-function DetailTile({ src, file }: { src?: string; file: ShareFile }) {
-  const [failed, setFailed] = useState(false);
+/** A small action under the link: its icon and words on a field pill. */
+function CodeAction({ icon, label, onClick }: { icon: ReactNode; label: string; onClick: () => void }) {
   return (
-    <div className="relative aspect-square overflow-hidden sq-14 bg-field" title={file.name}>
-      {src && !failed ? (
-        // eslint-disable-next-line @next/next/no-img-element -- a small picture from this computer's own server
-        <img src={src} alt="" loading="lazy" decoding="async" className="size-full object-cover" onError={() => setFailed(true)} />
-      ) : (
-        <span className="flex size-full items-center justify-center text-muted">
-          <FileIcon size={24} />
-        </span>
-      )}
-      {file.mime.startsWith("video/") && <LengthBadge seconds={file.seconds} />}
+    <button onClick={onClick} className="flex h-11 min-w-0 flex-1 items-center justify-center gap-2 pill bg-field px-3 text-[14px] font-medium text-foreground transition-colors hover:bg-hover active:scale-[0.98]">
+      <span className="shrink-0">{icon}</span>
+      <span className="truncate">{label}</span>
+    </button>
+  );
+}
+
+/** A card on a link's page: its heading in small capitals, then its rows. */
+function LinkCard({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <section className="my-1.5 flex flex-col sq-20 bg-field pb-2 pl-4 pr-3 pt-3.5">
+      <h3 className="mb-1 text-[12px] font-semibold uppercase tracking-[0.8px] text-muted">{title}</h3>
+      {children}
+    </section>
+  );
+}
+
+/** One of General access's choices: its icon, what it is now and a line under it, and Change ▾ dropping the graphite menu. */
+function AccessRow({ icon, title, hint, options, wrap, onPick }: { icon: ReactNode; title: string; hint: string; options: { title: string; hint?: string; chosen: boolean }[]; wrap?: boolean; onPick: (i: number) => void }) {
+  const [open, setOpen] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+  useMenuDismiss(open, box, () => setOpen(false));
+  return (
+    <div className="flex items-center py-2">
+      <span className="flex size-10 shrink-0 items-center justify-center rounded-full bg-panel text-accent">{icon}</span>
+      <span className="ml-3 min-w-0 flex-1">
+        {/* One line each on a phone's width, as the phones'; the side panel's narrower column lets them wrap once. */}
+        <span className={`text-[15px] leading-5 ${wrap ? "line-clamp-2" : "block truncate"}`}>{title}</span>
+        <span className={`text-[13px] leading-[18px] text-muted ${wrap ? "line-clamp-2" : "block truncate"}`}>{hint}</span>
+      </span>
+      <div ref={box} className="relative ml-2 shrink-0">
+        <button
+          aria-haspopup="menu"
+          aria-expanded={open}
+          onClick={() => setOpen((o) => !o)}
+          className="flex items-center gap-[3px] pill px-2 py-2 text-[14px] font-semibold text-chip-on-ink transition-colors hover:bg-hover"
+        >
+          Change
+          <span className={`transition-transform ${open ? "rotate-180" : ""}`}>
+            <ChevronIcon size={14} />
+          </span>
+        </button>
+        {open && (
+          <div role="menu" className={MENU_RIGHT}>
+            {options.map((o, i) => (
+              <MenuRow
+                key={o.title}
+                title={o.title}
+                hint={o.hint}
+                chosen={o.chosen}
+                onClick={() => {
+                  setOpen(false);
+                  onPick(i);
+                }}
+              />
+            ))}
+          </div>
+        )}
+      </div>
     </div>
   );
 }
 
-/** Someone who asked to open a private link: their face, name, device and when, and what can be done about it. */
-function RequestRow({ r, children }: { r: ShareRequest; children?: ReactNode }) {
+/** Someone on a link's page (asking, or who opened it): their face, name, a line under it, and what can be done. */
+function PersonRow({ name, seed, line, strong, children }: { name: string; seed: string; line: string; strong?: boolean; children?: ReactNode }) {
   return (
-    <div className="flex items-center px-3 py-2.5 text-left">
-      <Avatar name={r.name} seed={r.who} size="header" />
+    <div className="flex items-center py-2">
+      <Avatar name={name} seed={seed} size="header" />
       <span className="ml-3 min-w-0 flex-1">
-        <span className="block truncate text-[15px] font-semibold">{r.name}</span>
-        <span className="block truncate text-[13px] text-muted">
-          {deviceOf(r.ua)} · {formatListTime(r.at)}
-        </span>
+        <span className={`block truncate text-[15px] ${strong ? "font-semibold" : ""}`}>{name}</span>
+        <span className="block truncate text-[13px] text-muted">{line}</span>
       </span>
       {children}
+    </div>
+  );
+}
+
+/** One of a link's files in the grid, a square: a photo's or video's picture, a sound's play, another file's type and name. */
+function LinkTile({ f, src, onOpen }: { f: ShareFile; src?: string; onOpen: () => void }) {
+  const [failed, setFailed] = useState(false);
+  if (isPicture(f.mime))
+    return (
+      <button onClick={onOpen} title={f.name} aria-label={`Open ${f.name}`} className="relative aspect-square overflow-hidden sq-14 bg-field">
+        {src && !failed ? (
+          // eslint-disable-next-line @next/next/no-img-element -- a small picture from this computer's own server
+          <img src={src} alt="" loading="lazy" decoding="async" className="size-full object-cover" onError={() => setFailed(true)} />
+        ) : (
+          <span className="flex size-full items-center justify-center text-muted">{f.mime.startsWith("video/") ? <VideoIcon size={24} /> : <ImageIcon size={24} />}</span>
+        )}
+        {f.mime.startsWith("video/") && <LengthBadge seconds={f.seconds} />}
+      </button>
+    );
+  const raw = extension(f.name).toUpperCase();
+  const [page] = typeColour(/^[A-Z0-9]{1,4}$/.test(raw) ? raw : "FILE");
+  return (
+    <button onClick={onOpen} title={f.name} aria-label={`Open ${f.name}`} className="relative flex aspect-square items-center justify-center overflow-hidden sq-14 bg-field">
+      <span aria-hidden className="absolute inset-0 opacity-[0.12] dark:opacity-[0.18]" style={{ background: page }} />
+      <span className="relative flex w-full min-w-0 flex-col items-center p-2">
+        {isSound(f) ? (
+          <span className="flex size-10 items-center justify-center rounded-full bg-accent-fill text-white">
+            <PlayIcon size={16} />
+          </span>
+        ) : (
+          <ExtTile name={f.name} className="h-[46px] w-[38px] sq-8" />
+        )}
+        <span className="mt-1.5 block w-full truncate text-center text-[11.5px] text-foreground">{f.name}</span>
+      </span>
+      {isSound(f) && !!f.seconds && <span className="absolute bottom-[5px] left-[5px] pill bg-black/55 px-1.5 py-px text-[11px] font-semibold text-white">{clock(f.seconds)}</span>}
+    </button>
+  );
+}
+
+/** One of a link's files in the list: its picture or type, name and what it is, and ⋯ with Remove from link. */
+function LinkFileRow({ f, src, live, removable, onOpen, onRemove }: { f: ShareFile; src?: string; live: boolean; removable: boolean; onOpen: () => void; onRemove: () => void }) {
+  const [menu, setMenu] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+  useMenuDismiss(menu, box, () => setMenu(false));
+  const kind = f.mime.startsWith("video/")
+    ? ["Video", f.seconds ? clock(f.seconds) : undefined]
+    : f.mime.startsWith("image/")
+      ? ["Photo"]
+      : isSound(f)
+        ? ["Audio", f.seconds ? clock(f.seconds) : undefined]
+        : [];
+  return (
+    <div className="flex items-center rounded-xl pl-4 pr-2 transition-colors hover:bg-hover">
+      <button onClick={onOpen} className="flex min-w-0 flex-1 items-center py-1.5 text-left" title={f.name}>
+        <span className="relative size-12 shrink-0 overflow-hidden sq-12 bg-field">
+          {isPicture(f.mime) && src && !failed ? (
+            // eslint-disable-next-line @next/next/no-img-element -- a small picture from this computer's own server
+            <img src={src} alt="" loading="lazy" decoding="async" className="size-full object-cover" onError={() => setFailed(true)} />
+          ) : (
+            <ExtTile name={f.name} className="size-full" />
+          )}
+        </span>
+        <span className="ml-3.5 min-w-0 flex-1">
+          <span className="block truncate text-[15px]">{f.name}</span>
+          <span className="block truncate text-[13px] text-muted">{[...kind, formatBytes(f.size)].filter(Boolean).join(" · ")}</span>
+        </span>
+      </button>
+      {live && (
+        <div ref={box} className="relative shrink-0">
+          <button onClick={() => setMenu((m) => !m)} aria-haspopup="menu" aria-expanded={menu} aria-label={`More for ${f.name}`} className="flex size-11 items-center justify-center rounded-full text-muted transition-colors hover:bg-hover">
+            <MenuIcon size={20} />
+          </button>
+          {menu && (
+            <div role="menu" className={MENU_RIGHT}>
+              {/* The last file of a link without a note stays: a link keeps something to show. */}
+              <MenuRow
+                icon={<TrashIcon size={18} />}
+                title="Remove from link"
+                hint={removable ? "It stops showing at once" : "A link keeps its last file without a note"}
+                onClick={() => {
+                  setMenu(false);
+                  if (removable) onRemove();
+                }}
+              />
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 }

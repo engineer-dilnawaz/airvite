@@ -220,3 +220,37 @@ describe("what the host answers", () => {
     expect(location.assign).toHaveBeenCalledTimes(1);
   });
 });
+
+// The owner can edit a live link (contract "Share link editing"): what an open viewer sees must follow at once — a file
+// they removed must not stay on the page, and a link made private must hide its files until the owner lets them in.
+describe("a live link the owner edits", () => {
+  const a = { id: "file000000000001", name: "a.jpg", size: 5, mime: "image/jpeg" };
+  const b = { id: "file000000000002", name: "b.pdf", size: 7, mime: "application/pdf" };
+
+  it("a second shared replaces the files, end time and text in place, staying online", async () => {
+    browser(`#s=${shareId}&k=${b64u(shareKey)}`);
+    const conn = await page();
+    const { say } = hi(FakeSocket.all[0]!);
+    say(shared([a, b]));
+    say({ ...shared([b]), share: { id: shareId, text: "Edited", files: [b], until: 123_456, private: false } });
+    expect(conn.state().status).toBe("online");
+    expect(conn.state().view?.share).toMatchObject({ text: "Edited", until: 123_456 });
+    expect(conn.state().view?.share?.files.map((f) => f.id)).toEqual([b.id]);
+    // Still the same connection: nothing reconnects for an edit.
+    expect(FakeSocket.all).toHaveLength(1);
+  });
+
+  it("waiting after shared drops the files and shows waiting; a later shared shows them again", async () => {
+    browser(`#s=${shareId}&k=${b64u(shareKey)}`);
+    const conn = await page();
+    const { say } = hi(FakeSocket.all[0]!);
+    say(shared([a, b]));
+    say({ t: "waiting", host: { name: "Sam's Mac" } });
+    expect(conn.state().view?.share).toBeUndefined();
+    expect(conn.state().waiting).toBe("Sam's Mac");
+    expect(conn.state().status).not.toBe("denied");
+    say(shared([a, b]));
+    expect(conn.state().waiting).toBeUndefined();
+    expect(conn.state().view?.share?.files.map((f) => f.id)).toEqual([a.id, b.id]);
+  });
+});

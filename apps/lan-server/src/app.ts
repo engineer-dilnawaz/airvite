@@ -21,7 +21,9 @@ import {
   CreateMessageRequestSchema,
   ForwardMessageRequestSchema,
   GuestAnswerSchema,
+  ShareAccessSchema,
   ShareAnswerSchema,
+  ShareLastsSchema,
   ShareCreateSchema,
   CHAT_FIRST,
   ChatPageQuerySchema,
@@ -1221,6 +1223,33 @@ export async function buildApp({
     const { who, allow } = parse(ShareAnswerSchema, request.body ?? {});
     shareHost(request).answerShare(request.params.id, who, allow);
     return reply.code(204).send();
+  });
+  // Changing a live link (contract, "Share link editing"): each answers with the link as it is now.
+  app.post<{ Params: { id: string } }>(routes.shareAccess(":id"), async (request) => {
+    const host = shareHost(request);
+    return host.setShareAccess(request.params.id, parse(ShareAccessSchema, request.body ?? {}).private);
+  });
+  app.post<{ Params: { id: string } }>(routes.shareLasts(":id"), async (request) => {
+    const host = shareHost(request);
+    return host.setShareLasts(request.params.id, parse(ShareLastsSchema, request.body ?? {}).expiry);
+  });
+  app.post<{ Params: { id: string; fileId: string } }>(routes.shareRemoveFile(":id", ":fileId"), async (request) => shareHost(request).removeShareFile(request.params.id, request.params.fileId));
+  app.post<{ Params: { id: string } }>(routes.shareAgain(":id"), async (request) => shareHost(request).shareAgain(request.params.id));
+  // A share's file itself for the window's own viewers (a video seeks by range): <video> can't send a header, so ?token=.
+  app.get<{ Params: { id: string; fileId: string } }>(routes.shareFile(":id", ":fileId"), async (request, reply) => {
+    const session = authenticate(request, true);
+    if (!session.host || !guests) throw new HttpError(403, "Only this computer's own AirVite can do that");
+    const f = await guests.shareFilePath(request.params.id, request.params.fileId);
+    if (!f) throw new HttpError(404, "This file isn't there any more");
+    reply.header("x-content-type-options", "nosniff").header("accept-ranges", "bytes").header("cache-control", "no-store");
+    const range = parseRange(request.headers.range, f.size);
+    if (range === "unsatisfiable") return reply.code(416).header("content-range", `bytes */${f.size}`).send();
+    const { start, end } = range ?? { start: 0, end: f.size - 1 };
+    if (range) reply.code(206).header("content-range", `bytes ${start}-${end}/${f.size}`);
+    return reply
+      .header("content-length", Math.max(0, end - start + 1))
+      .type(f.mime || "application/octet-stream")
+      .send(f.size === 0 ? "" : createReadStream(f.at, { start, end }));
   });
   // A share file's picture for the window's list and tiles: <img> can't send a header, so the token may come as ?token=.
   app.get<{ Params: { id: string; fileId: string; size: string } }>(routes.shareThumb(":id", ":fileId", ":size"), async (request, reply) => {

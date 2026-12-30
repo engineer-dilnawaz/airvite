@@ -1722,6 +1722,8 @@ function create(): GuestConnection {
         // The owner is asked whether this browser is someone from before; the welcome follows.
         const h = m.host && typeof m.host === "object" ? (m.host as Record<string, unknown>).name : undefined;
         waiting = typeof h === "string" && h ? h : "AirVite";
+        // A share link made private while shown: its files go until the owner lets this viewer in again (a later `shared`).
+        if (link && view?.share) view = { ...view, share: undefined };
         emit();
         break;
       }
