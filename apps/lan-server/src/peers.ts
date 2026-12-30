@@ -1,6 +1,7 @@
-import { routes as api, type AwayReason, type PeerDiagnostics, type PeerRoute, type PeerRouteSource, type PeerState } from "@landrop/protocol";
+import { MAX_MODE_CHARS, routes as api, type AwayReason, type PeerDiagnostics, type PeerRoute, type PeerRouteSource, type PeerState } from "@landrop/protocol";
 import { randomBytes } from "node:crypto";
 import type { ContactsStore, StoredPeer } from "./contacts.js";
+import { journal, peerRef, shortMode } from "./journal.js";
 import { healthProven } from "./pair-crypto.js";
 
 /**
@@ -99,6 +100,15 @@ export function shown(peer: Peer, now: number): PeerState {
   return peer.state === "reaching" && now - peer.since < REACHING_SHOWN_AFTER_MS ? (peer.was ?? "away") : peer.state;
 }
 
+/**
+ * Whether an address the Wi-Fi gave for a paired device (a broadcast's answer) is worth checking: when it isn't here, or
+ * when it is but at another address. A device shown here only because it keeps calling this laptop (heardFrom) is kept
+ * at the port it was last reached on; once it comes back on another port (after a restart) that one refuses, and the
+ * answer with its real port was thrown away for being "here" already, so nothing ever reached it again. As on the
+ * phones (Peers.kt worthTrying).
+ */
+export const worthTrying = (paired: boolean, hereAt: string | undefined, url: string) => paired && hereAt !== url;
+
 // ---------- The directory ----------
 
 export interface PeerDirectoryOptions {
@@ -120,6 +130,17 @@ export interface PeerDirectoryOptions {
 const RECHECK_MS = 30_000;
 export const OTHER_BUILD = "a test build and a real one don't connect";
 
+/** Each paired device's mode as it last said, so the journal notes only a change. */
+const modes = new Map<string, string>();
+function heardMode(id: string, name: string, mode: string) {
+  const line = shortMode(mode.replace(/[\r\n]+/g, " ").slice(0, MAX_MODE_CHARS));
+  if (modes.get(id) === line) return;
+  modes.set(id, line);
+  journal(`${peerRef(name, id)} · their mode: ${line}`);
+}
+/** A paired device's mode as it last said, in the short form ("Wi-Fi "Home", no VPN"), for the journal's "here" lines. */
+export const peerMode = (id: string) => modes.get(id);
+
 /**
  * Asks a LANDrop's health route whether it's there and is who it should be. A paired device is asked to prove it,
  * by signing a fresh challenge with the key it paired with: an answer that only claims its id is someone else's,
@@ -130,7 +151,7 @@ export async function probeHealth(url: string, id: string, contacts?: ContactsSt
     const challenge = randomBytes(16).toString("base64url");
     const res = await fetch(`${url}${api.health}?challenge=${challenge}`, { redirect: "error", signal: AbortSignal.timeout(PROBE_TIMEOUT_MS) });
     if (!res.ok) return `answered ${res.status}`;
-    const health = (await res.json()) as { id?: string; proof?: string; streams?: boolean; groups?: boolean; test?: boolean };
+    const health = (await res.json()) as { id?: string; proof?: string; streams?: boolean; groups?: boolean; test?: boolean; mode?: unknown };
     // Someone else at its old address (a phone running both AirVite and AirVite Test, say): only a wrong address, not
     // a reason to think it's the other kind of build.
     if (health.id !== id) return "another AirVite answers there";
@@ -144,6 +165,8 @@ export async function probeHealth(url: string, id: string, contacts?: ContactsSt
       if (!healthProven(device.publicKey, id, challenge, health.proof)) return "didn't prove who it is";
       if (!device.proves) contacts!.markProves(id);
     }
+    // How it's connected (Wi-Fi, VPN, hotspot…), as it says now: noted in the journal when it changes.
+    if (typeof health.mode === "string") heardMode(id, device.name, health.mode);
     // Whether it plays streams, as it says now, once it's shown it's itself.
     contacts!.setPlaysStreams(id, health.streams === true);
     // One updated to an AirVite that can be put in groups stops being greyed out; one that doesn't say so stays as it was.
@@ -307,6 +330,27 @@ export class PeerDirectory {
   /** Tries each one that's not here at its remembered routes, without waiting for anyone to announce it. */
   reconnect(): void {
     for (const peer of this.peers.values()) if (peer.state === "away" && peer.routes.length) void this.check(peer.id);
+  }
+
+  /**
+   * Restore connection: what this laptop believed about who's here is dropped, and every paired device is checked again
+   * now at its routes (the health challenge is the handshake), with retries starting over from the shortest wait.
+   * Resolves once every check has ended.
+   */
+  async restore(): Promise<void> {
+    this.retries.clear();
+    const now = this.now();
+    const checks: Promise<void>[] = [];
+    for (const peer of [...this.peers.values()]) {
+      const device = this.options.contacts.byId(peer.id);
+      if (!device || device.unpaired || !peer.routes.length) continue;
+      clearTimeout(this.timers.get(peer.id));
+      this.timers.delete(peer.id);
+      // Silent, as if unheard for the whole grace period: a check decides afresh instead of trusting the last word.
+      if (peer.state !== "away") this.set({ ...peer, state: "reaching", since: now, was: "away", lastSeenAt: Math.min(peer.lastSeenAt ?? 0, now - this.graceMs) });
+      checks.push(this.check(peer.id));
+    }
+    await Promise.all(checks);
   }
 
   /** What the Settings diagnostics show. */

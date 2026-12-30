@@ -1,7 +1,6 @@
 package io.github.engineerdilnawaz.landrop.ui
 
 import io.github.engineerdilnawaz.landrop.core.copyText
-import android.graphics.ImageDecoder
 import android.net.Uri
 import android.os.Build
 import androidx.activity.compose.BackHandler
@@ -47,7 +46,6 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -61,9 +59,8 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.engineerdilnawaz.landrop.core.NameSource
 import io.github.engineerdilnawaz.landrop.core.Node
-import kotlinx.coroutines.Dispatchers
+import io.github.engineerdilnawaz.landrop.core.PhotoFrame
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 /** Your profile as others see it: face, name, whether you can be found, and this phone's details. Edit opens the edit flow. */
 @Composable
@@ -74,6 +71,22 @@ fun ProfileScreen(node: Node, go: Go) {
     val toaster = LocalToaster.current
     val context = androidx.compose.ui.platform.LocalContext.current
     var copied by rememberCopied()
+    val scope = rememberCoroutineScope()
+    // A new photo from the full-screen photo's header, with Edit profile's picker: just the one picture, no storage
+    // permission. It's framed first, then saved.
+    var framing by remember { mutableStateOf<Pair<Uri, ImageBitmap>?>(null) }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null) scope.launch {
+            val picture = decodeForFraming(context, uri)
+            if (picture == null) toaster.show("That picture couldn't be opened") else framing = uri to picture
+        }
+    }
+    framing?.let { (uri, picture) ->
+        FramePhotoSheet(picture, onCancel = { framing = null }) { frame ->
+            framing = null
+            scope.launch { toaster.show(if (node.usePhoto(uri, frame)) "Profile photo changed" else "That picture couldn't be used") }
+        }
+    }
 
     Column(Modifier.fillMaxSize().background(colors.panel)) {
         Header("Profile", back = { go.back() })
@@ -81,7 +94,7 @@ fun ProfileScreen(node: Node, go: Go) {
             Column(Modifier.fillMaxWidth().padding(top = 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 var full by remember { mutableStateOf(false) }
                 SelfAvatar(node, 128.dp, Modifier.clip(CircleShape).clickable { full = true })
-                if (full) FullAvatar({ full = false }) { SelfAvatar(node, it) }
+                if (full) FullAvatar({ full = false }, name, onChange = { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }) { SelfAvatar(node, it) }
                 Spacer(Modifier.height(16.dp))
                 Text(
                     name, Modifier.padding(horizontal = 24.dp), fontSize = 26.sp, fontWeight = FontWeight.Bold, color = colors.foreground,
@@ -168,7 +181,7 @@ private const val QUICK_AVATARS = 5
 private sealed interface Face {
     data object Keep : Face
     data class Animal(val id: String) : Face
-    data class Photo(val uri: Uri, val picture: ImageBitmap) : Face
+    data class Photo(val uri: Uri, val picture: ImageBitmap, val frame: PhotoFrame) : Face
     data object Default : Face
 }
 
@@ -219,18 +232,18 @@ fun EditProfileScreen(node: Node, go: Go) {
     val ideas = nameIdeas(name ?: "", Build.MODEL, animalName, round).filter { it != draft.trim() && it.length <= 64 }
 
     // The system's photo picker hands over just the one picture, so no storage permission is asked for.
+    // Framed first, as on the laptop; shown framed, saved with Save.
+    var framing by remember { mutableStateOf<Pair<Uri, ImageBitmap>?>(null) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) scope.launch {
-            val picture = withContext(Dispatchers.IO) {
-                runCatching {
-                    ImageDecoder.decodeBitmap(ImageDecoder.createSource(context.contentResolver, uri)) { d, info, _ ->
-                        d.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
-                        val short = minOf(info.size.width, info.size.height)
-                        if (short > 512) d.setTargetSize(info.size.width * 512 / short, info.size.height * 512 / short)
-                    }
-                }.getOrNull()
-            }
-            if (picture == null) toaster.show("That picture couldn't be opened") else face = Face.Photo(uri, picture.asImageBitmap())
+            val picture = decodeForFraming(context, uri)
+            if (picture == null) toaster.show("That picture couldn't be opened") else framing = uri to picture
+        }
+    }
+    framing?.let { (uri, picture) ->
+        FramePhotoSheet(picture, onCancel = { framing = null }) { frame ->
+            framing = null
+            face = Face.Photo(uri, picture.framed(frame), frame)
         }
     }
     val pickPhoto = { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
@@ -240,7 +253,7 @@ fun EditProfileScreen(node: Node, go: Go) {
         saving = true
         scope.launch {
             val ok = when (val f = face) {
-                is Face.Photo -> node.usePhoto(f.uri)
+                is Face.Photo -> node.usePhoto(f.uri, f.frame)
                 is Face.Animal -> { node.pickAvatar(f.id); true }
                 Face.Default -> { node.removePhoto(); true }
                 Face.Keep -> true

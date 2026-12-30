@@ -1859,7 +1859,15 @@ function create(): GuestConnection {
     },
     retry() {
       try {
-        if (denied || !browser || (ws && ws.readyState <= 1)) return;
+        if (denied || !browser || ws?.readyState === 1) return;
+        // Still trying a connection that may never answer (the Wi-Fi changed under it): dropped, and a fresh one now.
+        if (ws?.readyState === 0) {
+          const stale = ws;
+          ws = null;
+          try {
+            stale.close();
+          } catch {}
+        }
         backoff = 1000;
         open();
       } catch {}

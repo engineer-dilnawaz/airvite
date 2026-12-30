@@ -102,7 +102,7 @@ class Shares(
      * A viewer's socket, from its hello (`s` = the share id; `box` sealed with keys from the share key) to its end. As
      * for a guest: anything wrong ends this socket alone, and Guests.serve closes it.
      */
-    suspend fun serve(s: DefaultWebSocketServerSession, hello: JsonObject, serverRandom: ByteArray, eph: GuestCrypto.Ephemeral) {
+    suspend fun serve(s: DefaultWebSocketServerSession, hello: JsonObject, serverRandom: ByteArray, eph: GuestCrypto.Ephemeral, named: (String) -> Unit = {}) {
         suspend fun deny(why: String) = s.send(Frame.Text(buildJsonObject { put("t", "denied"); put("why", why) }.toString()))
         if (hello["v"]?.jsonPrimitive?.longOrNull != GuestCrypto.VERSION.toLong()) return deny(Guests.OUT_OF_DATE)
         val shareId = hello.str("s").orEmpty()
@@ -111,6 +111,8 @@ class Shares(
         val inner = opened?.first
         val ua = inner?.str("ua").orEmpty().take(400)
         val name = viewerName(inner?.str("name"))
+        // What the connection journal calls this viewer ("Chrome on Android" without a name), once its box is open.
+        if (opened != null) named(viewerTitle(name, ua))
         // Its guest pass, when it came through the site sealed to this phone, for one of its addresses and this share:
         // the same browser is then the same `who` each time (its decision kept); else this connection alone.
         val own = listOfNotNull(address(), hotspot()).map { it.removePrefix("http://") }
@@ -133,7 +135,7 @@ class Shares(
                     scope.launch { runCatching { onRequest(share!!, r) } }
                 }
                 is Answer.Shared -> {
-                    store.addShareView(shareId, who, name ?: known?.name ?: deviceName(ua), ua, now)
+                    store.addShareView(shareId, who, name ?: known?.name ?: browserName(ua), ua, now)
                     conns[conn!!.session.ticket] = conn
                 }
                 else -> {}
@@ -271,7 +273,7 @@ class Shares(
                 if (!store.setShareRequestState(shareId, who, if (allow) ALLOWED else REJECTED)) return@runCatching
                 runCatching { onAnswered(shareId, who) }
                 val waiting = conns.values.filter { it.shareId == shareId && it.who == who && it.told && !it.shared.get() }
-                if (allow && waiting.isNotEmpty()) store.addShareView(shareId, who, store.shareRequest(shareId, who)?.name ?: deviceName(waiting[0].ua), waiting[0].ua, System.currentTimeMillis())
+                if (allow && waiting.isNotEmpty()) store.addShareView(shareId, who, store.shareRequest(shareId, who)?.name ?: browserName(waiting[0].ua), waiting[0].ua, System.currentTimeMillis())
                 for (c in waiting) scope.launch {
                     if (allow) runCatching { show(c, shareId) }
                     else {
@@ -291,6 +293,17 @@ class Shares(
         val words = text.trim().take(MAX_TEXT_LENGTH)
         check(words.isNotEmpty() || files.isNotEmpty()) { "Add a file or a message first." }
         check(files.size <= MAX_FILES) { "A link can hold at most $MAX_FILES files." }
+        holdGrants(files)
+        val share = fresh(words, files, isPrivate, lasts, System.currentTimeMillis())
+        withContext(loop) { store.addShare(share) }
+        share
+    }
+
+    /**
+     * Files' read grants kept (never copied), as for a new link. Throws [IllegalStateException] with a sentence to show
+     * when Android would have to drop others to keep them.
+     */
+    private fun holdGrants(files: List<ShareFile>) {
         val resolver = context.contentResolver
         // Android keeps at most MAX_GRANTS files readable past a restart for each app, and drops the oldest past that
         // (maybe one a chat still streams): refused rather than squeezing others out.
@@ -299,9 +312,6 @@ class Shares(
         check(held.size + fresh <= MAX_GRANTS) { "Android lets AirVite keep at most $MAX_GRANTS files shared. Delete an old link or pick fewer files." }
         // A file shared into the app by another app may not offer a lasting grant: it then reads only until the app restarts.
         for (f in files) runCatching { resolver.takePersistableUriPermission(android.net.Uri.parse(f.uri), android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) }
-        val share = fresh(words, files, isPrivate, lasts, System.currentTimeMillis())
-        withContext(loop) { store.addShare(share) }
-        share
     }
 
     // ---------- Changing a live link (contract, "Share link editing") ----------
@@ -340,7 +350,7 @@ class Shares(
                     val let = store.allowPendingShareRequests(shareId)
                     for (who in let) runCatching { onAnswered(shareId, who) }
                     for (c in open.filter { !it.shared.get() && it.told && it.who in let }) {
-                        store.addShareView(shareId, c.who, store.shareRequest(shareId, c.who)?.name ?: deviceName(c.ua), c.ua, now)
+                        store.addShareView(shareId, c.who, store.shareRequest(shareId, c.who)?.name ?: browserName(c.ua), c.ua, now)
                         scope.launch { runCatching { show(c, shareId) } }
                     }
                 }
@@ -376,6 +386,28 @@ class Shares(
                     keptFile(context, uri)?.delete()
                 }
             }.onFailure { android.util.Log.w("Shares", "removeFile", it) }
+        }
+    }
+
+    /**
+     * More files put in a live link by its owner: read where they are, never copied (as at creation: one made here comes
+     * already kept by [keepMade]), after the ones it has; open viewers get a fresh `shared` with them. Throws
+     * [IllegalStateException] with a sentence to show when they can't be added ([addProblem]); anything kept for them
+     * then goes. Off the main thread.
+     */
+    suspend fun addFiles(shareId: String, files: List<ShareFile>): Unit = withContext(Dispatchers.IO) {
+        try {
+            val share = withContext(loop) { store.share(shareId, files = false) }
+            addProblem(share, files.size, System.currentTimeMillis())?.let { throw IllegalStateException(it) }
+            holdGrants(files)
+            withContext(loop) {
+                check(store.addShareFiles(shareId, files)) { "This link has ended." }
+                reshow(shareId)
+            }
+        } catch (e: Throwable) {
+            // Made here for this link only (a fresh name each), so nothing else reads them.
+            for (f in files) keptFile(context, f.uri)?.delete()
+            throw e
         }
     }
 
@@ -549,8 +581,53 @@ class Shares(
         /** Public → private: which of the viewers shown it (by who) must ask now: everyone not already allowed. */
         fun mustAsk(shown: Collection<String>, allowed: (String) -> Boolean): Set<String> = shown.filterNot(allowed).toSet()
 
+        /** Why `adding` more files can't go in a link now, or null when they can: it must be live and stay within MAX_FILES. */
+        fun addProblem(share: Share?, adding: Int, now: Long): String? = when {
+            share == null || !live(share, now) -> "This link has ended."
+            adding <= 0 -> "Pick something to add."
+            share.fileCount + adding > MAX_FILES -> "A link can hold at most $MAX_FILES files."
+            else -> null
+        }
+
         /** Whether a file may be taken out of a link: a link keeps its text or at least one file. */
         fun canRemove(share: Share): Boolean = share.text.isNotBlank() || share.fileCount > 1
+
+        /**
+         * A browser by what it is and runs on, from its user agent, for someone shown a link who gave no name: "Chrome on
+         * Android", "Safari on iPhone"; just one of them when only one is known; else "Browser". As the laptop's browserName.
+         */
+        fun browserName(ua: String): String {
+            val device = when {
+                ua.contains("iPad") -> "iPad"
+                ua.contains("iPhone") -> "iPhone"
+                ua.contains("Android") -> "Android"
+                ua.contains("Macintosh") || ua.contains("Mac OS") -> "Mac"
+                ua.contains("Windows") -> "Windows"
+                ua.contains("CrOS") -> "Chromebook"
+                ua.contains("Linux") -> "Linux"
+                else -> null
+            }
+            // Order matters: Edge, Opera and Samsung Internet also claim to be Chrome, and Chrome claims Safari.
+            val browser = when {
+                Regex("""Edg(e|A|iOS)?/""").containsMatchIn(ua) -> "Edge"
+                ua.contains("OPR/") || ua.contains("OPT/") -> "Opera"
+                ua.contains("SamsungBrowser/") -> "Samsung Internet"
+                ua.contains("Firefox/") || ua.contains("FxiOS") -> "Firefox"
+                ua.contains("Chrome/") || ua.contains("CriOS") -> "Chrome"
+                ua.contains("Safari/") -> "Safari"
+                else -> null
+            }
+            return when {
+                browser != null && device != null -> "$browser on $device"
+                else -> browser ?: device ?: "Browser"
+            }
+        }
+
+        /** What older versions kept as the name of someone who gave none: shown by their browser instead now. */
+        private val OLD_FALLBACKS = setOf("Browser", "iPhone", "iPad", "Android", "Mac", "Windows", "Linux", "Computer")
+
+        /** Who opened a link, as "Opened by" names them: the name they gave, else their browser ([browserName]). */
+        fun viewerTitle(name: String?, ua: String): String = name?.takeUnless { it.isBlank() || it in OLD_FALLBACKS } ?: browserName(ua)
 
         /** A browser's name from its user agent, for someone who gave none: "iPhone", "Android", "Mac", "Windows", else "Browser". */
         fun deviceName(ua: String): String = Guests.nameFor(ua).removeSuffix(" guest").let { if (it == "Guest") "Browser" else it }

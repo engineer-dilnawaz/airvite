@@ -10,6 +10,8 @@ import { ContactsStore } from "./contacts.js";
 import { bonjourDiscovery, type Discovery } from "./discovery.js";
 import { currentNetwork, type Network } from "./network.js";
 import { netSettler, type NetState } from "./net-state.js";
+import { connectionJournal, journal } from "./journal.js";
+import { noteMode, readMode, wifiPorts } from "./mode.js";
 import { cleanStart, clearPastLounges, freshStart, wipeContent } from "./reset.js";
 import { listWifis, NO_NETWORK, noteNetwork, pastLounge, readWifiName as readSystemWifiName, sayInPastLounge } from "./wifis.js";
 
@@ -48,6 +50,8 @@ type HostOptions = Omit<AppOptions, "dataDir" | "paired" | "wifis"> & {
   onNetworkState?: (state: NetState) => void;
   /** The host app's own files that a clean start clears too (its settings, clipboard history). */
   extraResetFiles?: string[];
+  /** Keeps the connection journal on disk under `dataDir` (the apps); without it, lines stay in memory (tests). */
+  journal?: boolean;
   /** Called when this start cleared an older LANDrop's data, so the app can tell its user once. */
   onReset?: () => void;
   /** The host app's own content (absolute paths) the one-time fresh start deletes too: its clipboard history. */
@@ -75,9 +79,12 @@ export async function startHost({
   discovery = bonjourDiscovery(test),
   bluetooth,
   broadcast = false,
+  journal: keepJournal = false,
   ...options
 }: HostOptions) {
   let resetNote = await cleanStart(dataDir, extraResetFiles);
+  // The connection journal, kept at the data folder's root: one for this computer, whatever network it's on.
+  if (keepJournal) await connectionJournal.open(dataDir);
   if (resetNote) onReset?.();
   // Once for AirVite: chats and files go, settings and paired devices stay (see DATA_GENERATION).
   await freshStart(dataDir, freshStartPaths);
@@ -92,6 +99,21 @@ export async function startHost({
   let network = await readNetwork();
   let current = network ? idOf(network) : NO_NETWORK;
   const settler = netSettler(network && current, (state) => onNetworkState?.(state));
+  /** How this computer is connected (Wi-Fi, Ethernet, VPN, its address): read again on each change, journaled when it differs. */
+  let vpnWas: string | undefined;
+  const readModeNow = async () => {
+    try {
+      const [name, ports] = await Promise.all([readWifiName().catch(() => undefined), wifiPorts()]);
+      const mode = readMode(networkInterfaces(), { wifiName: name, wifiPorts: ports, gateway: network?.gateway });
+      noteMode(mode, (line) => {
+        journal(`mode: ${line}`);
+        if (mode.vpn && !vpnWas) journal("⚠ VPN on: other devices may not see this computer");
+        vpnWas = mode.vpn;
+      });
+    } catch {
+      // Never into the app.
+    }
+  };
   const open = async (id: string) => {
     if (network) await adoptHistoryByAddress(dataDir, network);
     const folder = join(dataDir, "networks", id);
@@ -103,8 +125,15 @@ export async function startHost({
     };
     // Off every Wi-Fi (or between two), the Lounge's words wait to be handed over.
     const online = () => settler.state() === "local";
-    const app = await buildApp({ ...options, test, dataDir: folder, networkId: id, paired, takeResetNote, wifis, online });
-    await app.listen({ host: "0.0.0.0", port });
+    const app = await buildApp({ ...options, test, dataDir: folder, networkId: id, paired, takeResetNote, wifis, online, rereadNetwork: () => lookNow() });
+    try {
+      await app.listen({ host: "0.0.0.0", port });
+    } catch (err) {
+      journal(`server can't take port ${port}: ${(err as Error).message}`, true);
+      throw err;
+    }
+    journal(`server on port ${port} · network ${id === NO_NETWORK ? "none" : id}`);
+    void readModeNow();
     // Its name is read after the server is up, so a slow answer never holds it back.
     if (id !== NO_NETWORK) {
       const gateway = network?.gateway;
@@ -122,8 +151,10 @@ export async function startHost({
   let lost = false;
   const check = async (moved: boolean) => {
     const seen = await readNetwork();
+    void readModeNow();
     // Briefly losing Wi-Fi isn't joining another network; wait to see where the computer ends up.
     if (!seen) {
+      if (!lost) journal("network: lost (no router)", true);
       settler.seen(undefined);
       lost = true;
       // The addresses may come back before the router does: it's read again at the next look, not minutes later.
@@ -136,13 +167,17 @@ export async function startHost({
     settler.seen(next);
     if (next === current && app) {
       // Back on the same Wi-Fi, or on it at a new address: what waits goes now, and those away are tried at once.
-      if (lost || moved) app.networkBack();
+      if (lost || moved) {
+        journal(`network: ${lost ? "back on" : "new address on"} ${current} · ${ownAddresses() || "no addresses"}`);
+        app.networkBack();
+      }
       lost = false;
       return;
     }
     lost = false;
     // When this computer was last on the network it leaves, for the list of other Wi-Fis.
     if (current !== NO_NETWORK) await noteNetwork(join(dataDir, "networks", current));
+    journal(`network: moved from ${current} to ${next} · ${ownAddresses() || "no addresses"}`, true);
     await app?.close();
     app = undefined;
     network = seen;
@@ -169,6 +204,16 @@ export async function startHost({
       .finally(() => (switching = undefined));
   }, checkMs);
   timer.unref();
+  /** Looks at the network now (Restore connection), after any look already going. */
+  const lookNow = async () => {
+    await switching;
+    switching = check(true)
+      .catch((err) => console.error("AirVite couldn't switch to the new network's history:", err))
+      .finally(() => (switching = undefined));
+    // A switch reopens the server, whose closing waits for the Restore request asking: not waited for past a moment.
+    const look = switching;
+    await Promise.race([look, new Promise((resolve) => setTimeout(resolve, 3_000).unref())]);
+  };
 
   return {
     networkId: () => current,
@@ -213,6 +258,12 @@ export async function startHost({
         switching = undefined;
       }
     },
+    /** This computer's long-term id, which its paired devices know it by: the connection journal's device id. */
+    identityId: () => contacts.identity().id,
+    /** This computer's name to other LANDrops; undefined while switching networks. */
+    deviceName: () => app?.selfName(),
+    /** Restore connection from the host app (the tray), as the window's Restore does. */
+    restoreConnection: (why = "asked") => (app ? app.restoreConnection(undefined, why) : Promise.resolve({ back: [], still: [] })),
     /** A fresh link inviting a browser guest to this computer (guests.ts); undefined while switching networks or off one. */
     guestInvite: () => app?.guestInvite(),
     /** Developer mode's test data, in or out of the current Wi-Fi's history: see buildApp. */

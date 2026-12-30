@@ -18,6 +18,7 @@ import io.ktor.utils.io.ByteWriteChannel
 import io.ktor.utils.io.jvm.javaio.toOutputStream
 import io.ktor.websocket.Frame
 import io.ktor.websocket.close
+import io.ktor.server.plugins.origin
 import io.ktor.websocket.readBytes
 import io.ktor.websocket.readText
 import kotlinx.coroutines.CoroutineDispatcher
@@ -381,7 +382,16 @@ class Guests(
             if (hello.str("t") != "hello") return
             // A share link's viewer (`s`, not `i` or `g`): the same handshake, answered by Shares.
             if (hello.str("s") != null) {
-                shares?.serve(s, hello, serverRandom, eph) ?: s.send(Frame.Text(buildJsonObject { put("t", "denied"); put("why", Shares.INVALID) }.toString()))
+                val from = s.call.request.origin.remoteAddress
+                var title: String? = null
+                val sh = shares
+                if (sh == null) s.send(Frame.Text(buildJsonObject { put("t", "denied"); put("why", Shares.INVALID) }.toString()))
+                else try {
+                    sh.serve(s, hello, serverRandom, eph) { t ->
+                        title = t
+                        journal("guest \"$t\" joined (link viewer, share ${hello.str("s").orEmpty().take(8)}) from $from")
+                    }
+                } finally { title?.let { journal("guest \"$it\" left · connection closed") } }
                 return
             }
             val admitted = try {
@@ -415,6 +425,7 @@ class Guests(
             }
             // A new guest's key, or a past one's new key, handed to this browser: the only time it travels.
             welcome(mine, guest, admitted.isNew)
+            journal("guest \"${guest.name}\" joined from ${s.call.request.origin.remoteAddress}")
             val ping = s.launch {
                 while (true) {
                     delay(PING_MS)
@@ -445,6 +456,7 @@ class Guests(
             }
         } catch (e: Exception) {
             android.util.Log.w("Guests", "socket closed", e)
+            journal("guest socket closed: ${e.javaClass.simpleName}: ${e.message}")
         } finally {
             val guest = me
             val mine = session
@@ -454,6 +466,7 @@ class Guests(
             }
             if (guest != null && mine != null && sockets.remove(guest.id, mine)) {
                 _live.update { it - guest.id }
+                journal("guest \"${guest.name}\" left")
                 for (p in pulls.values) if (p.guestId == guest.id) p.answers.close(PeerError(503, "Not here"))
                 scope.launch(loop) { runCatching { seen(guest.id) } }
             }

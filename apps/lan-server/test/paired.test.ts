@@ -75,6 +75,27 @@ describe("talking to a paired laptop", () => {
     expect(peers.find((p) => p.id === john.id)!.routes.map((r) => r.url)).toEqual([back.base, john.base]);
   });
 
+  // Quitting the app (or a crash) while messages wait must not lose, reorder or double them: the outbox is on disk, and
+  // the reopened app carries on from it as soon as John is back.
+  it("keeps waiting messages through a restart of this laptop and sends them once, in order", async () => {
+    const { bus, me, john } = await laptops();
+    const [myDir, johnsDir] = [me.dataDir, john.dataDir];
+    await john.close();
+    open.splice(open.indexOf(john), 1);
+    for (const text of ["one", "two", "three"]) await say(me, john, text);
+    await me.close();
+    open.splice(open.indexOf(me), 1);
+    const meAgain = await laptop(bus, "Sayyam's Mac", myDir);
+    open.push(meAgain);
+    expect(meAgain.contacts.withNews().map((d) => d.id)).toEqual([john.id]);
+    const back = await laptop(bus, "John's MacBook", johnsDir);
+    open.push(back);
+    await until(() => texts(back, meAgain).length === 3);
+    await new Promise((r) => setTimeout(r, 200));
+    expect(texts(back, meAgain)).toEqual(["one", "two", "three"]);
+    expect(meAgain.contacts.withNews()).toEqual([]);
+  });
+
   // Each side's own copy says where it was when the message reached it, so "Separate per Wi-Fi" never hides a
   // message from the only Wi-Fi the two laptops share.
   it("tags each side's copy with that side's own Wi-Fi", async () => {

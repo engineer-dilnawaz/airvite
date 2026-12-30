@@ -94,8 +94,8 @@ class PeersTest {
 
     private fun health(id: String) = Health(ok = true, protocolVersion = PROTOCOL_VERSION, id = id, name = "John")
 
-    private fun directory(store: PeerStore, answers: () -> Boolean, probes: MutableList<String> = mutableListOf()) =
-        PeerDirectory(store, scope, network = { "home" }, probe = { url, _ -> probes += url; if (answers()) health(john.id) else null }, graceMs = grace, retryMs = listOf(100, 200))
+    private fun directory(store: PeerStore, answers: () -> Boolean, probes: MutableList<String> = mutableListOf(), retryMs: List<Long> = listOf(100, 200)) =
+        PeerDirectory(store, scope, network = { "home" }, probe = { url, _ -> probes += url; if (answers()) health(john.id) else null }, graceMs = grace, retryMs = retryMs)
 
     private fun <T> onLoop(block: suspend () -> T): T = runBlocking { withContext(thread) { block() } }
 
@@ -185,5 +185,53 @@ class PeersTest {
         onLoop { next.load(); next.reconnect() }
         runBlocking { delay(100) }
         assertEquals(home, next.here.value[john.id]?.url)
+    }
+
+    /**
+     * John's app restarted and came back on another port. He keeps calling this phone, so he shows online at the port he
+     * was last reached on, which now refuses: every message to him sat on the clock (P1 on v0.2.32). The Wi-Fi's answer
+     * with his real port was dropped because he was "here" already. It must be tried, and win once he proves it's him.
+     */
+    @Test
+    fun johnShownHereAtAPortThatNoLongerAnswersIsFoundAtTheOneTheWiFiGives() {
+        val moved = "http://192.168.1.20:40000"
+        val d = PeerDirectory(Memory(listOf(john.id)), scope, network = { "home" }, probe = { url, _ -> if (url == moved) health(john.id) else null }, graceMs = grace, retryMs = listOf(100, 200))
+        onLoop { d.worked(john.id, home, "bonjour") }
+        // A request from him: here, at the old port, though nothing answers there now.
+        onLoop { d.heardFrom(john.id, "192.168.1.20") }
+        assertEquals(home, d.here.value[john.id]?.url)
+        // The broadcast's answer: worth trying although he's here, as it's somewhere else.
+        assertTrue(worthTrying(paired = true, hereAt = d.here.value[john.id]?.url, url = moved))
+        // Later than when the old port last worked, so the newer proof ranks first.
+        runBlocking { delay(5) }
+        onLoop { d.hinted(john.id, moved, "broadcast") }
+        assertEquals(moved, d.here.value[john.id]?.url)
+    }
+
+    @Test
+    fun theWiFisAnswerIsNotCheckedAgainWhereHeIsAlreadyReachedNorForOneNotPaired() {
+        assertFalse(worthTrying(paired = true, hereAt = home, url = home))
+        assertTrue(worthTrying(paired = true, hereAt = null, url = home))
+        assertFalse(worthTrying(paired = false, hereAt = null, url = home))
+    }
+
+    /**
+     * Restore connection: John shows here (he called a moment ago), so the normal rules wouldn't check him for a whole
+     * grace period. Restore must drop that belief and ask him now, so a stale "here" can't hide that he's unreachable.
+     */
+    @Test
+    fun restoreChecksADeviceShownHereAtOnceInsteadOfTrustingIt() {
+        val probes = mutableListOf<String>()
+        var answering = true
+        // Retries far off: what's counted is restore's own check, not the quiet retry that follows a miss.
+        val d = directory(Memory(listOf(john.id)), answers = { answering }, probes, retryMs = listOf(60_000))
+        onLoop { d.worked(john.id, home, "bonjour") }
+        runBlocking { delay(50) }
+        probes.clear()
+        answering = false
+        onLoop { d.restore() }
+        runBlocking { delay(100) }
+        assertEquals(listOf(home), probes)
+        assertFalse("not shown here while he doesn't answer", john.id in d.here.value)
     }
 }

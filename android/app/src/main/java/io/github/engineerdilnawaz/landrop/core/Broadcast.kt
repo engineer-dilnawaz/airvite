@@ -42,9 +42,9 @@ class Broadcast(private val port: () -> Int, private val found: (url: String) ->
     }
 
     /** Asks now, unless it was asked less than ASK_EVERY_MS ago: one packet, answered once by each LANDrop. */
-    fun ask() {
+    fun ask(force: Boolean = false) {
         val now = System.currentTimeMillis()
-        if (socket == null || now - lastAsked < ASK_EVERY_MS) return
+        if (socket == null || (!force && now - lastAsked < ASK_EVERY_MS)) return
         lastAsked = now
         thread(isDaemon = true) { for (to in addresses()) send(ASKING, to) }
     }

@@ -66,7 +66,10 @@ fun ChatMenuSheet(
     onTrash: () -> Unit = {},
     /** A guest this phone hosts: ends their page and forgets them, after a confirm. */
     onRemoveGuest: (() -> Unit)? = null,
+    /** The paired device is offline: finds it again and sends what's waiting (Restore connection). */
+    onRestore: (() -> Unit)? = null,
 ) = Sheet(onDismiss, name) {
+    onRestore?.let { SheetItem("Restore connection", Ico.Refresh, hint = "$name looks offline. Find it again and send what's waiting") { onDismiss(); it() } }
     onGroupInfo?.let { SheetItem("Group info", Ico.People) { onDismiss(); it() } }
     if (!lounge && files) SheetItem("Media and files", Ico.Gallery) { onDismiss(); onFiles() }
     if (!unpaired && !many) SheetItem("Ask $name for history", Ico.History) { onDismiss(); onAskHistory() }

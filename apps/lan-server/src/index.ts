@@ -20,6 +20,8 @@ const host = await startHost({
   logger: true,
   webDir,
   broadcast: true,
+  // Kept locally; only the desktop app uploads it.
+  journal: true,
   onNetworkChange: (network) => console.log(`\nThis computer moved to another network (${network}); showing that network's history.\n`),
 });
 

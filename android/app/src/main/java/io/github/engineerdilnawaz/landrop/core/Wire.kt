@@ -104,6 +104,8 @@ val wire = Json {
     val streams: Boolean? = null,
     /** True only from a test build: test builds and real ones never connect to each other (Net.sameBuild). */
     val test: Boolean? = null,
+    /** How it's connected, one short line (ConnMode.summary), for the other side's connection journal. Older apps say nothing. */
+    val mode: String? = null,
 )
 @Serializable data class ErrorBody(val message: String)
 @Serializable data class Sealed(val sealed: String)

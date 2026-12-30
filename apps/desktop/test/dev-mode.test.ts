@@ -2,6 +2,7 @@ import { existsSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { Journal } from "@landrop/lan-server/journal";
 import { LOG_KEEP, MAX_VIDEO, devMode, folderFor, issueFiles, rollingLog, type DevState, type Post } from "../src/dev-mode";
 
 // What api/devissue.js accepts. If the laptop's folders or file names drift from these, the website turns every issue away.
@@ -148,6 +149,23 @@ describe("the queue of issues", () => {
     dev.write({ title: "x", points: [], shots: [] });
     await dev.settle();
     expect(JSON.parse(decode(bodies[0]!.files["issue.json"]!))).toMatchObject({ name: "Waseem's MacBook Pro", device: machine.device });
+  });
+
+  // Diagnostics are always on: the line that explains a problem was usually noted before anyone thought to turn
+  // Developer mode on, so an issue filed later must carry it.
+  it("puts lines noted with Developer mode off in the log of an issue filed later", async () => {
+    const bodies: Parameters<Post>[0][] = [];
+    const dir = join(mkdtempSync(join(tmpdir(), "landrop-dev-")), "devmode");
+    const journal = new Journal();
+    const dev = devMode({ dir, machine, post: async (b) => void bodies.push(b), readStatus: async () => ({}), onState: () => {}, always: journal });
+    dev.note("network local: en0 192.168.1.5");
+    journal.note("Infinix (ab12cd) away: no answer");
+    dev.start();
+    dev.write({ title: "Lost the phone", points: [], shots: [] });
+    await dev.settle();
+    const log = decode(bodies[0]!.files["log.txt"]!);
+    expect(log).toContain("network local: en0 192.168.1.5");
+    expect(log).toContain("Infinix (ab12cd) away: no answer");
   });
 
   it("writes the same crash down once a run, not once per repeat", async () => {

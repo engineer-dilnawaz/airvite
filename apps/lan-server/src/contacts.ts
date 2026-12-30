@@ -860,6 +860,11 @@ export class ContactsStore {
     return rows.map((row) => ({ seq: row.seq, event: JSON.parse(row.event) as ContactsOutboxEvent, length: row.event.length }));
   }
 
+  /** How many pieces of news wait for a device: for the connection journal. */
+  waitingCount(deviceId: string): number {
+    return (this.db.prepare("SELECT COUNT(*) AS n FROM outbox WHERE device_id = ?").get(deviceId) as { n: number }).n;
+  }
+
   done(seq: number): void {
     this.db.prepare("DELETE FROM outbox WHERE seq = ?").run(seq);
   }

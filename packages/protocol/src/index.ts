@@ -123,6 +123,34 @@ export interface BluetoothOnResponse {
   openSettings?: string;
 }
 
+/**
+ * A device's connection mode as one short line (Wi-Fi and its name, VPN, hotspot, mobile data, its address), sent as
+ * `mode` on routes.health so a paired device can note it in its connection journal. Optional: older apps don't send it.
+ */
+export const MAX_MODE_CHARS = 160;
+
+/** Something about how this computer (or the chat's device) is connected that likely stops them reaching each other. */
+export interface ConnectionBlocker {
+  kind: "vpn" | "offline" | "no-address" | "different-network";
+  /** Said to the person: what's wrong and what to do. */
+  text: string;
+  /** A system settings page that fixes it, where there is one. */
+  openSettings?: string;
+}
+
+/** GET routes.connectionCheck[?deviceId] (host only): what to fix first, before Restore connection is worth running. */
+export interface ConnectionCheckResponse {
+  /** This computer's mode, as the journal has it. */
+  mode: string;
+  blockers: ConnectionBlocker[];
+}
+
+/** POST routes.restoreConnection { deviceId? } (host only): who came back, and who still can't be reached and why. */
+export interface RestoreConnectionResponse {
+  back: string[];
+  still: { name: string; why: string }[];
+}
+
 /** GET routes.peers: what this laptop knows of the other LANDrops and how it reaches them. */
 export interface PeersReport {
   network: string;
@@ -228,7 +256,10 @@ export interface ShareDetail extends ShareSummary {
   url?: string;
   direct?: string;
 }
-/** Someone shown a share link: their name (none for views kept before names were), what their browser runs on ("iPhone"…) and when. */
+/**
+ * Someone shown a share link: their name (newer hosts: always, else their browser, "Chrome on Android"; none for views kept
+ * before names were on older ones), their browser ("Chrome on Android"; older hosts: what it runs on, "iPhone"…) and when.
+ */
 export interface ShareViewer {
   who: string;
   name?: string;
@@ -239,19 +270,19 @@ export interface ShareViewer {
 export const ShareAccessSchema = z.object({ private: z.boolean() });
 /** routes.shareLasts's body: how long a live link lasts, counted from now. */
 export const ShareLastsSchema = z.object({ expiry: z.number().nullable().refine((v) => SHARE_EXPIRY_MS.includes(v), "Pick how long the link lasts") });
+/** A file for a share link by where it is on this computer (never copied), with what's known of it. */
+const SharePickedFileSchema = z.object({
+  path: z.string().min(1).max(4096),
+  mime: z.string().max(255).optional(),
+  ratio: z.number().min(0.1).max(10).optional(),
+  seconds: z.number().int().min(0).max(1_000_000).optional(),
+});
+/** routes.shareAddFiles's body: more files for a live link, put in after the ones it has (guest contract, "Share link editing"). */
+export const ShareAddFilesSchema = z.object({ files: z.array(SharePickedFileSchema).min(1, "Pick something to add").max(SHARE_MAX_FILES) });
 /** routes.shares POST: files by where they are on this computer (never copied), words, who can open it, how long it lasts. */
 export const ShareCreateSchema = z
   .object({
-    files: z
-      .array(
-        z.object({
-          path: z.string().min(1).max(4096),
-          mime: z.string().max(255).optional(),
-          ratio: z.number().min(0.1).max(10).optional(),
-          seconds: z.number().int().min(0).max(1_000_000).optional(),
-        }),
-      )
-      .max(SHARE_MAX_FILES),
+    files: z.array(SharePickedFileSchema).max(SHARE_MAX_FILES),
     text: z.string().max(MAX_TEXT_LENGTH),
     private: z.boolean(),
     expiry: z.number().nullable().refine((v) => SHARE_EXPIRY_MS.includes(v), "Pick how long the link lasts"),
@@ -1946,6 +1977,8 @@ export const routes = {
   shareAccess: (id: string) => `${API_PREFIX}/shares/${id}/access`,
   /** POST ShareLastsSchema (this computer's own window) → ShareDetail: how long a live link lasts, from now. */
   shareLasts: (id: string) => `${API_PREFIX}/shares/${id}/lasts`,
+  /** POST ShareAddFilesSchema (this computer's own window) → ShareDetail: more files put in a live link; 409 once it's ended or past SHARE_MAX_FILES. */
+  shareAddFiles: (id: string) => `${API_PREFIX}/shares/${id}/files`,
   /** POST (this computer's own window) → ShareDetail: a file taken out of a link; 409 for the last one of a link without text. */
   shareRemoveFile: (id: string, fileId: string) => `${API_PREFIX}/shares/${id}/files/${fileId}/remove`,
   /** POST (this computer's own window) → ShareDetail of a NEW link: an ended one used again (new id and key). */
@@ -2046,6 +2079,10 @@ export const routes = {
   peerAvatar: `${API_PREFIX}/peer/avatar`,
   /** GET (this computer's own window only) → PeersReport, for the diagnostics in Settings. */
   peers: `${API_PREFIX}/peers`,
+  /** GET → ConnectionCheckResponse (host only). */
+  connectionCheck: `${API_PREFIX}/connection/check`,
+  /** POST { deviceId? } → RestoreConnectionResponse (host only). */
+  restoreConnection: `${API_PREFIX}/connection/restore`,
   /** GET (host only) → StorageReport; sends storage:progress to the asking device while it measures. */
   storage: `${API_PREFIX}/storage`,
   /** GET (host only) → { files: StorageFile[] }: a chat's stored files, biggest first. */

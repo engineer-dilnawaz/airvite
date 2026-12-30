@@ -1694,3 +1694,20 @@ body {
     animation: none;
   }
 }
+
+/* A waiting message's clock while a send is under way for it (ui.tsx TurningClockIcon): its hand goes round, once in 1.2 s. */
+.clock-turning .clock-hand {
+  transform-box: view-box;
+  transform-origin: 12px 12px;
+  animation: clock-turn 1.2s linear infinite;
+}
+@keyframes clock-turn {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .clock-turning .clock-hand {
+    animation: none;
+  }
+}

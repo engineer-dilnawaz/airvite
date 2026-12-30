@@ -1,5 +1,7 @@
 package io.github.engineerdilnawaz.landrop.ui
 
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+
 import io.github.engineerdilnawaz.landrop.core.copyText
 import io.github.engineerdilnawaz.landrop.core.copied
 import io.github.engineerdilnawaz.landrop.crypto.PairCrypto
@@ -173,7 +175,12 @@ internal fun ChatSheetsState.ChatSheets() {
     val trashed = query(node, 0, chatId, menu) { node.store.trashCount(chatId) }
     // A guest this phone hosts and hasn't removed yet: the menu offers Remove.
     val removable = query(node, false, chatId, menu) { node.guests.guest(chatId)?.removed == false }
+    val restore = rememberRestore(node)
+    val hereNow by node.peers.here.collectAsStateWithLifecycle()
+    // A paired device shown offline: the menu offers Restore connection for it.
+    val restorable = device?.takeIf { !unpaired && !many && !inGroup && it.id !in hereNow }
     if (menu) ChatMenuSheet(
+        onRestore = restorable?.let { d -> { restore(d.id) } },
         // A guest has no pairing to end and no history to ask for.
         name = name, pinned = chatId in pinnedChats, unpaired = unpaired, lounge = lounge, many = many || relayed,
         onDismiss = { menu = false },

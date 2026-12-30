@@ -28,6 +28,17 @@ class Photo(val bytes: ByteArray, val type: String)
  * LANDrops, and theirs, fetched once per version they announce and kept for when they're away. Laptops do the same
  * (apps/lan-server/src/app.ts, theirPhoto).
  */
+/** The square of a picked photo that becomes the round picture, in fractions of the photo's width (top too). */
+data class PhotoFrame(val left: Float, val top: Float, val side: Float) {
+    /** That square on a [width]×[height] copy of the photo, always inside it. */
+    fun on(width: Int, height: Int): android.graphics.Rect {
+        val s = (side * width).toInt().coerceIn(1, minOf(width, height))
+        val l = (left * width).toInt().coerceIn(0, width - s)
+        val t = (top * width).toInt().coerceIn(0, height - s)
+        return android.graphics.Rect(l, t, l + s, t + s)
+    }
+}
+
 class Avatars(private val context: Context) {
     private val own = File(context.filesDir, "avatar.jpg")
     private val dir = File(context.filesDir, "avatars")
@@ -68,7 +79,7 @@ class Avatars(private val context: Context) {
      * Makes the picked image this phone's photo: cropped to its middle square, 512px, a JPEG small enough to send.
      * False when it couldn't be read as an image.
      */
-    suspend fun setOwn(uri: Uri): Boolean = withContext(Dispatchers.IO) {
+    suspend fun setOwn(uri: Uri, frame: PhotoFrame? = null): Boolean = withContext(Dispatchers.IO) {
         val picked = runCatching {
             // ImageDecoder turns the photo the way the camera held it, and shrinks big ones while decoding.
             ImageDecoder.decodeBitmap(ImageDecoder.createSource(context.contentResolver, uri)) { decoder, info, _ ->
@@ -80,8 +91,10 @@ class Avatars(private val context: Context) {
                 }
             }
         }.getOrNull() ?: return@withContext false
+        // Where it was framed, or the middle square when it wasn't.
         val short = minOf(picked.width, picked.height)
-        val square = Bitmap.createBitmap(picked, (picked.width - short) / 2, (picked.height - short) / 2, short, short)
+        val r = frame?.on(picked.width, picked.height) ?: android.graphics.Rect((picked.width - short) / 2, (picked.height - short) / 2, (picked.width + short) / 2, (picked.height + short) / 2)
+        val square = Bitmap.createBitmap(picked, r.left, r.top, r.width(), r.height())
         val sized = Bitmap.createScaledBitmap(square, SIDE, SIDE, true)
         var quality = 90
         var bytes: ByteArray

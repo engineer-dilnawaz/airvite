@@ -37,6 +37,8 @@ export interface Discovery {
   onSeen(listener: (device: Seen) => void): () => void;
   /** Drops one that stopped answering without a goodbye, so it's heard as new when it announces again. */
   forget(id: string): void;
+  /** Restore connection: announces this computer again and listens afresh, as if just started. */
+  refresh?(): void;
   stop(): Promise<void>;
 }
 
@@ -92,6 +94,14 @@ export function bonjourDiscovery(test = false): Discovery {
       listeners.add(listener);
       for (const service of browser.services) heard(service);
       return () => listeners.delete(listener);
+    },
+    refresh() {
+      // The same announcement goes out anew (a goodbye first), and every LANDrop around is asked again.
+      const again = last && (JSON.parse(last) as [string, string, number, number, number | undefined, string | undefined]);
+      last = undefined;
+      if (again) this.announce({ id: again[0], name: again[1], port: again[2], v: again[3], a: again[4], f: again[5] });
+      browser.stop();
+      browser = browse();
     },
     forget(id) {
       // Bonjour keeps a service until its goodbye, and reports it again only if its announcement changed: one back

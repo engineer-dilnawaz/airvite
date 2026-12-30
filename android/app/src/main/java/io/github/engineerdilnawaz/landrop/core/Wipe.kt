@@ -33,7 +33,7 @@ object Wipe {
         "copied_history", "copied_seen", "forwarded_to", "history_asks", "notes", "notes.read",
         Backup.LOCK, "restore_offer",
     )
-    private val CONTENT_PREFIXES = listOf("draft:", "clip_of:", "downloaded:", "history_asked:", "stream_told:", "stream_kept:")
+    private val CONTENT_PREFIXES = listOf("draft:", "draft_at:", "clip_of:", "downloaded:", "history_asked:", "stream_told:", "stream_kept:")
 
     /** Whether data from an earlier generation (or from before there were generations) is still here. */
     fun due(stored: String?): Boolean = (stored?.toIntOrNull() ?: 0) < DATA_GENERATION

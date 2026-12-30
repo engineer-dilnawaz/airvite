@@ -151,6 +151,8 @@ fun DevicesScreen(node: Node, incoming: List<PairView>, go: Go, modifier: Modifi
     var connecting by remember { mutableStateOf(false) }
     // Guests this phone hosts in a browser (core/Guests.kt), online while their socket is open.
     var inviting by remember { mutableStateOf(false) }
+    val restore = rememberRestore(node)
+    val restoring by node.restoreRunning.collectAsStateWithLifecycle()
     val liveGuests by node.guests.live.collectAsStateWithLifecycle()
     val hosted = query(node, emptyList()) { node.guests.list() }.filter { nameMatches(it.name, q) }
         .sortedWith(compareByDescending<io.github.engineerdilnawaz.landrop.core.HostedGuest> { it.id in liveGuests }.thenByDescending { it.lastSeen })
@@ -270,6 +272,13 @@ fun DevicesScreen(node: Node, incoming: List<PairView>, go: Go, modifier: Modifi
                     item(key = title) {
                         if (folded && q.isEmpty()) FoldLabel(title, group.size, showOld) { showOld = !showOld } else GroupLabel(title, group.size)
                     }
+                    // Paired devices offline that were here lately: one tap finds them again and sends what's waiting.
+                    if (group === away && away.any { !it.unpaired }) item(key = "restore") {
+                        Row(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text("Not connecting?", Modifier.weight(1f), color = colors.muted, fontSize = 14.sp)
+                            ChipAction(if (restoring) "Restoring…" else "Restore connection") { if (!restoring) restore(null) }
+                        }
+                    }
                     // A search opens the fold, so what it found is in view.
                     if (folded && !showOld && q.isEmpty()) continue
                     itemsIndexed(group, key = { _, d -> if (d is Seen) "n" + d.id else "p" + listedId(d) }) { i, d ->
@@ -320,6 +329,7 @@ fun DevicesScreen(node: Node, incoming: List<PairView>, go: Go, modifier: Modifi
     if (connecting) Sheet({ connecting = false }, "Connect") {
         SheetItem("Invite a guest", Ico.User, hint = "Chat with someone's phone browser, no app needed") { connecting = false; inviting = true }
         SheetItem("Join with a link", Ico.Link, hint = "Use the link under someone's QR code") { connecting = false; joining = true }
+        SheetItem("Restore connection", Ico.Refresh, enabled = !restoring, hint = "Find your devices again and send what's waiting") { connecting = false; restore(null) }
     }
 
     if (joining) JoinSheet(node) { joining = false }

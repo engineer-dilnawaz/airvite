@@ -45,6 +45,9 @@ export function saveTextDrafts(drafts: Record<string, string>, except?: string) 
  * `useDrafts` too, which the rest of the app reads, e.g. for the chat list. Saved a moment after each change.
  */
 let drafts: Record<string, string> | undefined;
+/** When each chat's draft was last changed, for the chat list's order (newest draft first); kept beside the words. */
+const AT_KEY = "landrop.drafts.at";
+let times: Record<string, number> | undefined;
 const typed = new Set<() => void>();
 const told = new Set<() => void>();
 let saveTimer: ReturnType<typeof setTimeout> | undefined;
@@ -52,10 +55,28 @@ let saveTimer: ReturnType<typeof setTimeout> | undefined;
 let editingChat: string | undefined;
 
 const current = () => (drafts ??= typeof window === "undefined" ? {} : loadTextDrafts());
+const timesNow = (): Record<string, number> => {
+  if (times) return times;
+  try {
+    const kept = JSON.parse(typeof window === "undefined" ? "null" : (localStorage.getItem(AT_KEY) ?? "null")) as Record<string, number> | null;
+    times = kept && typeof kept === "object" ? kept : {};
+  } catch {
+    times = {};
+  }
+  return times;
+};
 const save = () => {
   clearTimeout(saveTimer);
   saveTimer = undefined;
   saveTextDrafts(current(), editingChat);
+  try {
+    const d = current();
+    const kept = Object.fromEntries(Object.entries(timesNow()).filter(([id]) => d[id]?.trim()));
+    if (Object.keys(kept).length) localStorage.setItem(AT_KEY, JSON.stringify(kept));
+    else localStorage.removeItem(AT_KEY);
+  } catch {
+    // Storage unavailable or full: the order holds while the window is open.
+  }
 };
 
 export const draftStore = {
@@ -64,8 +85,18 @@ export const draftStore = {
   set(chatId: string, text: string, quiet = false) {
     draftStore.update((d) => ({ ...d, [chatId]: text }), quiet);
   },
+  /** When a chat's draft was last changed; undefined without one, or for one kept before times were. */
+  at: (chatId: string): number | undefined => timesNow()[chatId],
   update(change: (d: Record<string, string>) => Record<string, string>, quiet = false) {
-    drafts = change(current());
+    const before = current();
+    drafts = change(before);
+    const at = timesNow();
+    for (const id of new Set([...Object.keys(before), ...Object.keys(drafts)])) {
+      const words = drafts[id]?.trim();
+      if (words === (before[id]?.trim() ?? undefined) || (!words && !before[id]?.trim())) continue;
+      if (words) at[id] = Date.now();
+      else delete at[id];
+    }
     for (const l of typed) l();
     if (!quiet) for (const l of told) l();
     clearTimeout(saveTimer);

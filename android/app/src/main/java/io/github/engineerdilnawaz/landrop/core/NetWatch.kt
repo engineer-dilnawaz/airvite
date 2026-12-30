@@ -34,6 +34,8 @@ class NetWatch(private val context: Context, private val scope: CoroutineScope, 
     /** Which local network this phone settled on ([router]); null off one or while switching. Changes with the router, not only with [state]. */
     val wifi: StateFlow<String?> = _wifi
     private var settling: Job? = null
+    /** Where it is was noted once, at start: after that only a change is. */
+    private var noted = false
 
     private val callback = object : ConnectivityManager.NetworkCallback() {
         override fun onAvailable(network: Network) = changed()
@@ -75,7 +77,24 @@ class NetWatch(private val context: Context, private val scope: CoroutineScope, 
                     settle(now.first)
                 }
             }
-            DevLog.note("network ${_state.value} ${now.second.orEmpty()} · ${interfaces()}")
+            // Android tells of every small change (the Wi-Fi's signal, every few seconds): noted only when where it is changed.
+            if (now != was || !noted) journal("network ${_state.value} ${now.second.orEmpty()} · ${interfaces()}").also { noted = true }
+            refreshMode()
+        }
+    }
+
+    private val _mode = MutableStateFlow(ConnMode())
+    /** How this phone is connected (Wi-Fi, VPN, data, hotspot, address): journaled whenever any of it changes. */
+    val mode: StateFlow<ConnMode> = _mode
+
+    /** Reads [mode] again; a VPN coming or going isn't a change [callback] hears, so Node calls this then too. */
+    fun refreshMode() {
+        val m = ConnMode.read(context, wifiName())
+        if (m != _mode.value) {
+            val was = _mode.value
+            _mode.value = m
+            journal("mode: ${m.summary()}")
+            if (m.vpn && !was.vpn) journal("⚠ VPN on: other devices may not see this phone")
         }
     }
 

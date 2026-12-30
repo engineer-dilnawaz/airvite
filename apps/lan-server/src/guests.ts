@@ -1,4 +1,5 @@
 import { createCipheriv, createDecipheriv, createECDH, createHash, getCiphers, hkdfSync, randomBytes, timingSafeEqual } from "node:crypto";
+import { journal } from "./journal.js";
 import { open, readFile, rm, stat } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { Readable } from "node:stream";
@@ -6,12 +7,12 @@ import { promisify } from "node:util";
 import { gzip } from "node:zlib";
 import type { FastifyBaseLogger, FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { RawData, WebSocket } from "ws";
-import { isReactionEmoji, DELETE_FOR_EVERYONE_MS, GUEST_INVITE_MS, GUEST_SITE, GUEST_PLAIN_MIN_BYTES, GUEST_PLAIN_MS, isMedia, MAX_DEVICE_NAME_LENGTH, MAX_TEXT_LENGTH, StreamThumbSchema, guestChatId, isGuestChat, type Attachment, type GuestAsk, type KnownDevice, type Message, type ReplyPreview, type ServerEvent, type ShareDetail, type ShareRequest, type ShareSummary, SHARE_EXPIRY_MS } from "@landrop/protocol";
+import { isReactionEmoji, DELETE_FOR_EVERYONE_MS, GUEST_INVITE_MS, GUEST_SITE, GUEST_PLAIN_MIN_BYTES, GUEST_PLAIN_MS, isMedia, MAX_DEVICE_NAME_LENGTH, MAX_TEXT_LENGTH, StreamThumbSchema, guestChatId, isGuestChat, type Attachment, type GuestAsk, type KnownDevice, type Message, type ReplyPreview, type ServerEvent, type ShareDetail, type ShareRequest, type ShareSummary, SHARE_EXPIRY_MS, SHARE_MAX_FILES } from "@landrop/protocol";
 import { agree, b64u, bodyKey, chunkCount, chunkSpan, ephemeral, FrameCipher, GUEST_CHUNK, GUEST_SALT, GUEST_VERSION, nonceOf, seal, sealedLength, sessionKeys, unb64u } from "@landrop/protocol/guest-crypto";
 import { HttpError } from "./chat.js";
 import type { ContactsStore } from "./contacts.js";
 import { reactable } from "./reactions.js";
-import { canRemove, deviceOf, freshShare, mustAsk, relast, shareDecision, shareLinks, shareState, shownFile, viewerShown, type KeptShareFile, type Share, type ShareStore } from "./shares.js";
+import { browserName, canRemove, viewerTitle, deviceOf, freshShare, mustAsk, relast, shareDecision, shareLinks, shareState, shownFile, viewerShown, type KeptShareFile, type Share, type ShareStore } from "./shares.js";
 
 /**
  * Browser guests this laptop hosts, as the Android app does (android/…/core/Guests.kt, the reference, and
@@ -46,6 +47,15 @@ export interface HostedGuest {
 }
 
 /** An issue a guest filed from their page: its id here, title and when, as the Issues list shows it. */
+/** A file picked for a link, by where it is on this computer, named and typed by the route. */
+interface PickedShareFile {
+  path: string;
+  name: string;
+  mime: string;
+  ratio?: number;
+  seconds?: number;
+}
+
 interface FiledIssue {
   id: string;
   title: string;
@@ -805,6 +815,33 @@ export function registerGuests(app: FastifyInstance, ctx: GuestsContext) {
     return now?.isFile() && now.size === f.size && now.mtimeMs === f.changedAt ? f.path : undefined;
   };
 
+  /**
+   * Picked files as a link keeps them, each looked at where it is (it must be a file), a slice at a time so a big pick
+   * never holds everything else up. Read from there, never copied.
+   */
+  const keptFiles = async (picked: PickedShareFile[]): Promise<KeptShareFile[]> => {
+    const files: KeptShareFile[] = [];
+    for (let at = 0; at < picked.length; at += 32) {
+      const slice = picked.slice(at, at + 32);
+      const found = await Promise.all(slice.map((f) => stat(f.path).catch(() => undefined)));
+      for (const [i, info] of found.entries()) {
+        const f = slice[i]!;
+        if (!info?.isFile()) throw new HttpError(400, `${f.name} isn't a file AirVite can share. It may have moved.`);
+        files.push({
+          id: b64u(randomBytes(12)),
+          name: f.name.slice(0, 255),
+          size: info.size,
+          mime: f.mime,
+          ...(f.ratio !== undefined && isMedia(f.mime) && { ratio: f.ratio }),
+          ...(f.seconds !== undefined && { seconds: f.seconds }),
+          path: f.path,
+          changedAt: info.mtimeMs,
+        });
+      }
+    }
+    return files;
+  };
+
   /** A file the host app made for a link (a Clipboard picture) goes, with its folder, once no link has it. */
   const dropOwnFile = (path: string) => {
     const own = ctx.shareFilesDir && resolve(ctx.shareFilesDir);
@@ -968,7 +1005,7 @@ export function registerGuests(app: FastifyInstance, ctx: GuestsContext) {
     v.shown = true;
     viewerTickets.set(v.s.ticket, v);
     sendShared(v, share);
-    const name = v.name || ctx.shares!.request(share.id, v.who)?.name || deviceOf(v.ua);
+    const name = v.name || ctx.shares!.request(share.id, v.who)?.name || browserName(v.ua);
     const at = Date.now();
     if (ctx.shares!.view(share.id, v.who, name, v.ua, at)) {
       shareChanged(share.id);
@@ -1007,7 +1044,7 @@ export function registerGuests(app: FastifyInstance, ctx: GuestsContext) {
    * guest's and a sealed box; from then on every frame both ways is sealed (binary), and a plain one, or one that
    * doesn't open as the next, closes it. Anything wrong closes this socket, and only it.
    */
-  function serve(socket: WebSocket) {
+  function serve(socket: WebSocket, from = "?") {
     const serverRandom = randomBytes(32);
     // This connection's ephemeral ECDH key: its secret is forgotten with this closure.
     const eph = ephemeral();
@@ -1119,6 +1156,7 @@ export function registerGuests(app: FastifyInstance, ctx: GuestsContext) {
         },
       };
       viewer = v;
+      journal(`guest "${viewerTitle(name, ua)}" joined (link viewer, share ${share.id.slice(0, 8)}) from ${from}`);
       viewers.add(v);
       // Stopped by the owner or not, it ends at its `until` while open.
       v.arm(share.until);
@@ -1174,6 +1212,7 @@ export function registerGuests(app: FastifyInstance, ctx: GuestsContext) {
     function letIn(who: HostedGuest, isNew: boolean) {
       const s = session!;
       guest = who;
+      journal(`guest "${who.name}" joined${isNew ? " (new)" : ""} from ${from}`);
       s.guestId = who.id;
       tickets.set(s.ticket, s);
       // The same guest in a second tab: the newest one is theirs, the older one ends.
@@ -1224,6 +1263,7 @@ export function registerGuests(app: FastifyInstance, ctx: GuestsContext) {
       clearInterval(ping);
       clearTimeout(viewerExpiry);
       if (viewer && session) {
+        journal(`guest "${viewerTitle(viewer.name, viewer.ua)}" left · connection closed`);
         viewers.delete(viewer);
         viewerTickets.delete(session.ticket);
         for (const [k, p] of plains) if (p.ticket === session.ticket) plains.delete(k);
@@ -1233,6 +1273,7 @@ export function registerGuests(app: FastifyInstance, ctx: GuestsContext) {
       tickets.delete(session.ticket);
       for (const [k, p] of plains) if (p.ticket === session.ticket) plains.delete(k);
       if (sockets.get(guest.id) !== session) return;
+      journal(`guest "${guest.name}" left · connection closed`);
       sockets.delete(guest.id);
       dropPulls(guest.id, new HttpError(503, "Its sender isn't here"));
       if (closed) return;
@@ -1268,7 +1309,7 @@ export function registerGuests(app: FastifyInstance, ctx: GuestsContext) {
     return reply.send(gzipped ? built.gzipped : built.plain);
   });
 
-  app.get("/g/ws", { websocket: true }, (socket) => serve(socket));
+  app.get("/g/ws", { websocket: true }, (socket, request) => serve(socket, request.ip));
 
   /** The app for a guest on Android: this laptop's own copy when it keeps one, else the release's. */
   app.get("/g/app.apk", async (_request, reply) => reply.redirect(ctx.apk?.href ?? RELEASE_APK, 302));
@@ -1495,28 +1536,9 @@ export function registerGuests(app: FastifyInstance, ctx: GuestsContext) {
      * A new share link of `files` (where they are on this computer: read from there, never copied; each must be a file)
      * and `text`. Its key is made here and only ever leaves in its links, after `#`.
      */
-    async createShare(input: { files: { path: string; name: string; mime: string; ratio?: number; seconds?: number }[]; text: string; private: boolean; expiry: number | null }): Promise<ShareDetail> {
+    async createShare(input: { files: PickedShareFile[]; text: string; private: boolean; expiry: number | null }): Promise<ShareDetail> {
       if (!ctx.shares) throw new HttpError(404, "Share links aren't hosted here");
-      const files: KeptShareFile[] = [];
-      // Looked at a slice at a time: a big pick never holds everything else up.
-      for (let at = 0; at < input.files.length; at += 32) {
-        const slice = input.files.slice(at, at + 32);
-        const found = await Promise.all(slice.map((f) => stat(f.path).catch(() => undefined)));
-        for (const [i, info] of found.entries()) {
-          const f = slice[i]!;
-          if (!info?.isFile()) throw new HttpError(400, `${f.name} isn't a file AirVite can share. It may have moved.`);
-          files.push({
-            id: b64u(randomBytes(12)),
-            name: f.name.slice(0, 255),
-            size: info.size,
-            mime: f.mime,
-            ...(f.ratio !== undefined && isMedia(f.mime) && { ratio: f.ratio }),
-            ...(f.seconds !== undefined && { seconds: f.seconds }),
-            path: f.path,
-            changedAt: info.mtimeMs,
-          });
-        }
-      }
+      const files = await keptFiles(input.files);
       const share = freshShare(input.text, files, input.private, input.expiry, Date.now());
       ctx.shares.add(share);
       shareChanged(share.id);
@@ -1617,6 +1639,27 @@ export function registerGuests(app: FastifyInstance, ctx: GuestsContext) {
       reshow(id);
       shareChanged(id);
       dropOwnFile(f.path);
+      return api.share(id);
+    },
+
+    /**
+     * More files put in a live link by its owner, after the ones it has: read where they are on this computer, never
+     * copied (as at creation; a Clipboard picture comes already written by files:keep). Open pages get a fresh `shared`
+     * with them. Refused for an ended link (409) and past SHARE_MAX_FILES in all (409).
+     */
+    async addShareFiles(id: string, picked: PickedShareFile[]): Promise<ShareDetail> {
+      const before = ctx.shares?.get(id);
+      if (!before) throw new HttpError(404, "No such link");
+      if (shareState(before, Date.now()) !== "open") throw new HttpError(409, "This link has ended");
+      if (before.files.length + picked.length > SHARE_MAX_FILES) throw new HttpError(409, `A link can hold at most ${SHARE_MAX_FILES.toLocaleString()} files`);
+      const files = await keptFiles(picked);
+      // Read again after the files were looked at: a removal, a stop or another add meanwhile isn't undone.
+      const share = ctx.shares!.get(id);
+      if (!share || shareState(share, Date.now()) !== "open") throw new HttpError(409, "This link has ended");
+      if (share.files.length + files.length > SHARE_MAX_FILES) throw new HttpError(409, `A link can hold at most ${SHARE_MAX_FILES.toLocaleString()} files`);
+      ctx.shares!.setFiles(id, [...share.files, ...files]);
+      reshow(id);
+      shareChanged(id);
       return api.share(id);
     },
 

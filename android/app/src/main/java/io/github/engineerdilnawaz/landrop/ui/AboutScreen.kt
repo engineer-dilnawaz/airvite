@@ -299,7 +299,7 @@ fun AboutScreen(node: Node, go: Go) {
                 val points = listOf(
                     Triple(Ico.Wifi, Color(0xFF059669), "Stays on your Wi-Fi" to "Everything goes straight from one device to the other. No cloud and no account."),
                     Triple(Ico.Lock, Color(0xFF7C3AED), "Joined by a code" to "A device gets into your chats only after you confirm its 6-digit code."),
-                    Triple(Ico.Feedback, Color(0xFF2563EB), "Feedback is the one exception" to "Only what you send from Send feedback leaves the Wi-Fi, and only when you press Send."),
+                    Triple(Ico.Feedback, Color(0xFF2563EB), "What leaves the Wi-Fi" to "What you send from Send feedback, when you press Send. And during the beta, connection logs (device names and Wi-Fi addresses, never messages or files) are sent to help fix connection problems."),
                 )
                 points.forEachIndexed { i, (icon, tint, words) ->
                     if (i > 0) InfoDivider()

@@ -35,6 +35,7 @@ import {
   StreamIcon,
   PinIcon,
   TickIcon,
+  TurningClockIcon,
   UploadProgress,
   colourFor,
   copyText,
@@ -803,7 +804,7 @@ export function Bubble({
       {failed && (
         <button
           type="button"
-          aria-label="Didn't finish sending. Send again"
+          aria-label="Send again"
           title="Didn't finish sending. Send again"
           disabled={browse}
           onClick={onRetry}
@@ -1039,7 +1040,7 @@ function UploadRing({ size, progress, label = "Uploading" }: { size: number; pro
   );
 }
 
-/** Time, and on your own messages WhatsApp's status: clock while sending, a tick once the host has it. */
+/** Time, and on your own messages WhatsApp's status: clock while sending (its hand turning while it uploads), a tick once the host has it. */
 function Meta({
   at,
   own,
@@ -1089,7 +1090,7 @@ function Meta({
       {own &&
         (status === "uploading" || waiting ? (
           <span aria-label={waiting ? "Waiting to send" : "Sending"} title={waiting ? "Waiting to send" : undefined} className={`ml-[3px] ${faded}`}>
-            <ClockIcon size={15} />
+            {waiting ? <ClockIcon size={15} /> : <TurningClockIcon size={15} />}
           </span>
         ) : status === "failed" ? null : receipt === "read" ? (
           // On your own solid bubble #53bdeb would vanish in light: the pale sky there, as on the phones.

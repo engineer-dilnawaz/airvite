@@ -8,12 +8,15 @@ import { format } from "node:util";
 import { joinUrls, type StorageProblem } from "@landrop/lan-server/app";
 import { helperRadio } from "@landrop/lan-server/bluetooth";
 import { startHost } from "@landrop/lan-server/host";
+import { connectionJournal, journalLocal } from "@landrop/lan-server/journal";
+import { currentMode, modeLine } from "@landrop/lan-server/mode";
 import { isAllowedOrigin } from "@landrop/lan-server/origin";
 import { DEFAULT_LAN_PORT, MAX_CLIP_PICTURE_BYTES, routes } from "@landrop/protocol";
 import { hasShared, registerShareScheme, serveShared, shareIn, takeShared } from "./share-in";
 import { BrowserWindow, WebContentsView, Menu, globalShortcut, screen, Notification, Tray, app, nativeImage, clipboard, dialog, ipcMain, powerMonitor, powerSaveBlocker, session, shell, type MenuItemConstructorOptions } from "electron";
 import { DEFAULT_CLIPBOARD_SETTINGS, cleanSettings, clipboardHistory, type ClipboardSettings } from "./clipboard-history";
 import { devMode, readRemoteFile, readShared } from "./dev-mode";
+import { journalUploader } from "./connection-journal";
 import { DEFAULT_NOTIFY_ABOUT, describeMessage, describeReaction, isNewer, newestBeta, releaseFrom, wantsMessage, wantsNotification, type NotifyAbout, type Release } from "./notices";
 import { perfRecorder } from "./perf";
 import { sendFeedback, sendUsagePing, type UsagePing } from "./usage";
@@ -144,6 +147,9 @@ const FEEDBACK_API = process.env.LANDROP_FEEDBACK_URL ?? `${WEBSITE}/api/feedbac
 // Overridable so the update flow can be tried against a local stand-in for GitHub.
 // Overridable so the ping can be tried against a local stand-in; a development build never pings otherwise.
 const USAGE_URL = process.env.LANDROP_USAGE_URL ?? `${WEBSITE}/api/ping`;
+// The connection journal (beta: every install sends it, no consent yet; consent comes before the store launch).
+// Overridable so it can be tried against a local stand-in; a development build never sends it otherwise.
+const CONNECTIONS_URL = process.env.LANDROP_CONNECTIONS_URL ?? `${WEBSITE}/api/devconnections`;
 // Overridable so crash reports can be tried against a local stand-in; a development build never sends them otherwise.
 const CRASH_URL = process.env.LANDROP_CRASH_URL ?? `${WEBSITE}/api/crash`;
 // GitHub's latest release is never a pre-release, so AirVite only updates to releases for everyone. AirVite Test reads
@@ -228,7 +234,9 @@ for (const level of ["log", "info", "warn", "error"] as const) {
   console[level] = (...args: unknown[]) => {
     original(...args);
     try {
-      if (dev?.on) dev.note(`${level} ${format(...args)}`);
+      // Always kept (on this computer only), Developer mode on or off: see devMode's `always`.
+      if (dev) dev.note(`${level} ${format(...args)}`);
+      else journalLocal(`${level} ${format(...args)}`);
     } catch {
       // The log is never worth a crash.
     }
@@ -344,6 +352,7 @@ async function start() {
     machine: { version: app.getVersion(), device: MAC ? `Mac ${machineModel() ?? ""}`.trim() : "Windows PC", system: systemLine() },
     onState: (state) => chatWindow?.webContents.send("dev:state", state),
     testData: !app.isPackaged,
+    always: { note: journalLocal, text: () => connectionJournal.text() },
     // The name this computer goes by in LANDrop, as its own server tells every device.
     nameNow: async () => {
       const health = (await fetch(`http://127.0.0.1:${PORT}${routes.health}`, { signal: AbortSignal.timeout(3_000) }).then((r) => r.json())) as { name?: unknown };
@@ -384,6 +393,7 @@ async function start() {
   try {
     server = await startHost({
       dataDir: DATA_DIR,
+      journal: true,
       port: PORT,
       thumbnail: osThumbnail,
       test: TEST_NETWORK,
@@ -425,9 +435,9 @@ async function start() {
       },
       onNetworkState: (state) => {
         chatWindow?.webContents.send("network:state", state);
-        if (!dev?.on) return;
-        dev.note(`network ${state}: ${ownAddressesLine()}`);
-        if (state === "local") dev.retry();
+        // Always noted (kept locally): devMode's note writes to the journal whether or not it's on.
+        dev?.note(`network ${state}: ${ownAddressesLine()}`);
+        if (dev?.on && state === "local") dev.retry();
       },
       onNetworkChange: (id) => dev?.note(`network changed to ${id}`),
       onStorageProblem: (problem) => {
@@ -454,6 +464,26 @@ async function start() {
       `Another copy of AirVite (perhaps started from Terminal) is using port ${PORT}. Quit it, then open AirVite again.`,
     );
     return app.exit(1);
+  }
+  // The connection journal goes to the website every quarter of an hour while there's something new, and soon after a
+  // drop, a failed delivery or a Restore. A development build sends nothing unless LANDROP_CONNECTIONS_URL is set.
+  if (app.isPackaged || process.env.LANDROP_CONNECTIONS_URL) {
+    const host = server;
+    const uploader = journalUploader({
+      url: CONNECTIONS_URL,
+      journal: connectionJournal,
+      device: () => ({
+        id: host.identityId().toLowerCase(),
+        name: host.deviceName() ?? "AirVite computer",
+        platform: MAC ? "mac" : "windows",
+        model: machineModel() ?? (MAC ? "Mac" : "Windows PC"),
+        os: systemLine(),
+        app: `${TEST ? "AirVite Test" : "AirVite"} ${app.getVersion()}`,
+        network: currentMode() ? modeLine(currentMode()!) : undefined,
+      }),
+    });
+    setTimeout(() => void uploader.run(), 60_000).unref();
+    app.on("will-quit", () => uploader.stop());
   }
   // Quitting waits for the server to close: devices are told it's gone, its history files are closed and the port
   // is free for the next start. A close that hangs never keeps LANDrop open past 3 seconds.
@@ -786,6 +816,8 @@ function optionItems(): MenuItemConstructorOptions[] {
         if (!settings.usage) perf?.reset();
       },
     },
+    // Beta: the connection journal always goes (connection-journal.ts); consent comes before the store launch.
+    { label: "Beta: Connection Logs Are Sent (Device Names, Wi-Fi Addresses)", enabled: false },
     { label: "What Is Shared…", click: () => void shell.openExternal(`${WEBSITE}/privacy.html`) },
     { type: "separator" },
     {
@@ -1441,6 +1473,11 @@ const SETTINGS_PAGES = [
   // Settings › Notifications' strip: the system's own notification settings.
   "x-apple.systempreferences:com.apple.Notifications-Settings.extension",
   "ms-settings:notifications",
+  // Restore connection's check: a VPN on, no Wi-Fi, no local address (lan-server app.ts connectionCheck).
+  "x-apple.systempreferences:com.apple.Network-Settings.extension",
+  "ms-settings:network-status",
+  "ms-settings:network-vpn",
+  "ms-settings:network-wifi",
 ];
 
 function sameOrigin(a: string, b: string): boolean {

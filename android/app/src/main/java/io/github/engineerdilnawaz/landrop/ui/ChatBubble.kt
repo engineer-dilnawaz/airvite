@@ -9,6 +9,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.slideInVertically
@@ -54,6 +55,9 @@ import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.foundation.text.InlineTextContent
 import androidx.compose.foundation.text.appendInlineContent
 import androidx.compose.ui.text.AnnotatedString
@@ -74,6 +78,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.engineerdilnawaz.landrop.core.Message
+import io.github.engineerdilnawaz.landrop.core.stuckWaiting
 import java.text.BreakIterator
 import java.text.DateFormat
 import java.text.SimpleDateFormat
@@ -237,12 +242,36 @@ private fun cutPoint(text: String): Int? {
 @Composable
 fun MessageTicks(m: Message, theyRead: Long, tint: Color, size: Int = 15, readTint: Color = colors.tick) {
     val read = theyRead >= m.createdAt
-    Icon(
-        when { read || m.delivered -> Ico.Ticks; else -> Ico.Clock },
-        when { read -> "Read"; m.delivered -> "Delivered"; else -> "Waiting to send" },
-        Modifier.size(size.dp),
-        tint = if (read) readTint else tint,
+    if (!read && !m.delivered) return SendingClock(m.id, tint, size)
+    Icon(Ico.Ticks, if (read) "Read" else "Delivered", Modifier.size(size.dp), tint = if (read) readTint else tint)
+}
+
+/** The time now, moved on every few seconds by the chat (one clock for every bubble): when waiting turns stuck. */
+val LocalMinuteNow = androidx.compose.runtime.staticCompositionLocalOf<androidx.compose.runtime.State<Long>> { mutableStateOf(0L) }
+
+/** Own messages a send is under way for right now (Paired.sendingNow), read only by the clocks of those waiting. */
+val LocalSendingNow = androidx.compose.runtime.staticCompositionLocalOf<androidx.compose.runtime.State<Set<String>>> { mutableStateOf(emptySet()) }
+
+/**
+ * Waiting to send: a still clock, whose hand turns round (once in 1.2 s) while a send is actually under way for it.
+ * Only this icon redraws as it turns; with animations off in the system's settings it stays still.
+ */
+@Composable
+private fun SendingClock(id: String, tint: Color, size: Int) {
+    val sendingNow = LocalSendingNow.current
+    val now by remember(id, sendingNow) { androidx.compose.runtime.derivedStateOf { id in sendingNow.value } }
+    if (!now || rememberReduceMotion()) return Icon(Ico.Clock, if (now) "Sending" else "Waiting to send", Modifier.size(size.dp), tint = tint)
+    val turn = androidx.compose.animation.core.rememberInfiniteTransition(label = "clock").animateFloat(
+        0f, 360f, androidx.compose.animation.core.infiniteRepeatable(tween(1200, easing = androidx.compose.animation.core.LinearEasing)), label = "hand",
     )
+    androidx.compose.foundation.Canvas(Modifier.size(size.dp).semantics { contentDescription = "Sending" }) {
+        // The clock icon's own lines (24 grid, 1.5 stroke): its circle, and one hand from the middle, turned as it draws.
+        val u = this.size.minDimension / 24f
+        drawCircle(tint, radius = 10f * u, style = androidx.compose.ui.graphics.drawscope.Stroke(1.5f * u))
+        rotate(turn.value) {
+            drawLine(tint, center, center.copy(y = center.y - 5.5f * u), 1.5f * u, androidx.compose.ui.graphics.StrokeCap.Round)
+        }
+    }
 }
 
 /**
@@ -270,6 +299,8 @@ fun ChatBubble(
     streamStopped: Boolean? = null,
     onStreamSharing: (stop: Boolean) -> Unit = {},
     failed: Boolean = false,
+    /** A paired chat's: once one of your own has waited over a minute, Send again shows beside it (stuckWaiting). */
+    stuckable: Boolean = false,
     retrying: Boolean = false,
     onRetry: () -> Unit = {},
     copyable: Boolean = true,
@@ -320,7 +351,15 @@ fun ChatBubble(
     val text = m.text.orEmpty()
     val media = attach?.media == true
     // Didn't go: a text that couldn't be sent, or a file that stopped part way.
-    val failed = mine && (failed || (attach as? Attach.File)?.state == FileState.Failed)
+    // Or one the device it went to refused.
+    val failed = mine && (failed || m.refused || (attach as? Attach.File)?.state == FileState.Failed)
+    // Still waiting after a minute: retries go on, but Send again is offered too. One shared clock (LocalMinuteNow), no timer here.
+    val stuck = if (mine && stuckable && !m.delivered && !m.refused) {
+        val now = LocalMinuteNow.current
+        val sendingNow = LocalSendingNow.current
+        val s by remember(m.id) { androidx.compose.runtime.derivedStateOf { stuckWaiting(m.createdAt, now.value, false, false, m.id in sendingNow.value) } }
+        s
+    } else false
     val snippet = remember(text, attach) { if (attach == null) snippetOf(text) else null }
     val emoji = remember(text, attach, snippet) { if (attach != null || snippet != null) 0 else emojiOnly(text) }
     // Your own solid bubble keeps its time full white: anything fainter drops under 4.5:1. Emoji alone sit on the wall, bubble-less.
@@ -399,8 +438,10 @@ fun ChatBubble(
                     // Copy always sits beside the bubble, on the outer side, like the laptop's.
                     // A message that didn't go has WhatsApp's red "!" there instead; tapping it tries again.
                     val copy = @Composable {
-                        if ((failed || retrying) && !picking) Box(
-                            Modifier.size(36.dp).clip(CircleShape).clickable(enabled = !retrying, interactionSource = null, indication = null, onClick = onRetry),
+                        if ((failed || stuck || retrying) && !picking) Box(
+                            Modifier.size(36.dp).clip(CircleShape)
+                                .clickable(enabled = !retrying, interactionSource = null, indication = null, role = androidx.compose.ui.semantics.Role.Button, onClick = onRetry)
+                                .semantics { contentDescription = if (retrying) "Sending again" else "Send again" },
                             contentAlignment = Alignment.Center,
                         ) {
                             if (retrying) androidx.compose.material3.CircularProgressIndicator(Modifier.size(20.dp), color = colors.muted, strokeWidth = 2.dp, trackColor = Color.Transparent)
@@ -516,6 +557,11 @@ fun ChatBubble(
                             Box(Modifier.align(Alignment.End).padding(top = 4.dp)) { meta(metaInk) }
                         }
                     }
+                    // Refused: said on the wall under it, in red on the panel's colour (red on your own bubble is unreadable).
+                    if (mine && m.refused) Text(
+                        "Couldn't be delivered", color = colors.danger, fontSize = 11.sp,
+                        modifier = Modifier.padding(top = 2.dp).clip(Pill).background(colors.panel).padding(horizontal = 8.dp, vertical = 2.dp),
+                    )
                     if (m.reactions.isNotEmpty()) ReactionChips(m.reactions, mine, Modifier.padding(horizontal = 8.dp).offset(y = (-4).dp), onReactions)
                     }
                     if (!mine) copy()

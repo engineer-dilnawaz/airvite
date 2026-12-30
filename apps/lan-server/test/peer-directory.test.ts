@@ -5,7 +5,7 @@ import { PROTOCOL_VERSION, routes, type PeersReport, type ServerEvent } from "@l
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ContactsStore } from "../src/contacts.js";
 import { fakeDiscovery } from "../src/discovery.js";
-import { awayReason, checkFailed, heard, NEARBY_MS, ordered, PEER_GRACE_MS, PeerDirectory, reached, REACHING_SHOWN_AFTER_MS, RETRY_AWAY_MS, shown, trying, type Peer } from "../src/peers.js";
+import { awayReason, checkFailed, heard, NEARBY_MS, ordered, PEER_GRACE_MS, PeerDirectory, reached, REACHING_SHOWN_AFTER_MS, RETRY_AWAY_MS, shown, trying, worthTrying, type Peer } from "../src/peers.js";
 import { connect, laptop, pairDirectly, TEST_GRACE_MS, type Laptop } from "./peers.js";
 
 const HOME = "http://192.168.1.20:4000";
@@ -174,7 +174,62 @@ describe("the peer directory", () => {
     directory.close();
   });
 
-  // The whole point of the grace period, end to end: a goodbye, then nothing until it has passed; then one check.
+  /**
+   * John's app restarted and came back on another port. He keeps calling this laptop, so he shows here at the port he
+   * was last reached on, which now refuses: every message to him sat waiting. The Wi-Fi's broadcast answer with his
+   * real port was dropped because he was "here" already. It must be checked, and win once he proves it's him.
+   */
+  it("finds John at the port the Wi-Fi gives when he shows here at one that no longer answers", async () => {
+    vi.useFakeTimers();
+    const id = "j".repeat(32);
+    const MOVED = "http://192.168.1.20:40000";
+    let movedYet = false;
+    const directory = new PeerDirectory({ contacts: await contacts(), network: "home", onChange: () => {}, probe: async (url) => (url === (movedYet ? MOVED : HOME) ? true : "couldn't connect") });
+    directory.sighted(id, HOME, "bonjour", { name: "John", v: PROTOCOL_VERSION });
+    await vi.advanceTimersByTimeAsync(0);
+    movedYet = true;
+    // A request from him: here, at the old port, though nothing answers there now.
+    directory.heardFrom(id, "192.168.1.20");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(directory.here(id)).toBe(true);
+    expect(directory.url(id)).toBe(HOME);
+    // The broadcast's answer: worth checking although he's here, as it's somewhere else. (The old rule, "only when
+    // not here", said no, and nothing ever reached him again.)
+    expect(worthTrying(true, directory.url(id), MOVED)).toBe(true);
+    await vi.advanceTimersByTimeAsync(5);
+    await directory.offered(id, MOVED, "broadcast");
+    expect(directory.url(id)).toBe(MOVED);
+    directory.close();
+  });
+
+  it("doesn't check the Wi-Fi's answer again where he's already reached, nor for one not paired", () => {
+    expect(worthTrying(true, HOME, HOME)).toBe(false);
+    expect(worthTrying(true, undefined, HOME)).toBe(true);
+    expect(worthTrying(false, undefined, HOME)).toBe(false);
+  });
+
+  // Restore connection: "here" is only a belief (he keeps writing in from an address whose port is stale). Restore
+  // drops it and checks afresh, so the screen and the retries stop trusting a route that no longer answers.
+  it("restore forgets who's here and checks every paired device again", async () => {
+    vi.useFakeTimers();
+    const id = "j".repeat(32);
+    let answering = true;
+    const directory = new PeerDirectory({ contacts: await contacts(), network: "home", onChange: () => {}, probe: async () => answering || "couldn't connect" });
+    directory.sighted(id, HOME, "bonjour", { name: "John", v: PROTOCOL_VERSION });
+    await vi.advanceTimersByTimeAsync(0);
+    answering = false;
+    directory.heardFrom(id, "192.168.1.20");
+    expect(directory.here(id)).toBe(true);
+    await directory.restore();
+    expect(directory.here(id)).toBe(false);
+    expect(directory.get(id)?.lastError).toBe("couldn't connect");
+    answering = true;
+    await directory.restore();
+    expect(directory.here(id)).toBe(true);
+    directory.close();
+  });
+
+
   it("checks a peer that went quiet only once the grace period has passed, and keeps its route when it's away", async () => {
     vi.useFakeTimers();
     let answering = true;

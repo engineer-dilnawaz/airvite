@@ -8,6 +8,7 @@ import io.ktor.utils.io.jvm.javaio.toOutputStream
 import io.ktor.server.application.ApplicationCall
 import io.ktor.server.cio.CIO
 import io.ktor.server.engine.EmbeddedServer
+import io.ktor.server.engine.connector
 import io.ktor.server.engine.embeddedServer
 import io.ktor.server.plugins.origin
 import io.ktor.server.request.httpMethod
@@ -49,25 +50,42 @@ class PeerServer(
     /**
      * Starts on LANDrop's usual port if it's free, else on the one it had last time (`last`), so the devices that know
      * it still reach it where they knew it; any port otherwise. Returns the port.
+     *
+     * The port is taken even while connections from the last run are still closing (TIME_WAIT, about a minute after the
+     * app ends or crashes): without that, Android refuses the usual port then, this phone came back on a random one, and
+     * every paired device kept calling the old one, its messages on the clock, until something announced the new one.
      */
-    suspend fun start(last: Int? = null): Int {
-        for (port in listOfNotNull(DEFAULT_PORT, last?.takeIf { it in 1024..65535 && it != DEFAULT_PORT }, 0)) {
+    suspend fun start(last: Int? = null, same: Int? = null): Int {
+        // Restore connection asks for the port it had (`same`) first, so the devices that know it keep reaching it.
+        val ports = listOfNotNull(same?.takeIf { it in 1024..65535 }, DEFAULT_PORT, last?.takeIf { it in 1024..65535 }, 0).distinct()
+        for (port in ports) {
             try {
-                val s = embeddedServer(CIO, port = port, host = "0.0.0.0") {
+                val s = embeddedServer(CIO, configure = {
+                    connector { this.port = port; host = "0.0.0.0" }
+                    reuseAddress = true
+                }) {
                     install(WebSockets) { maxFrameSize = MAX_GUEST_FRAME }
                     routing { routes() }
                 }
                 s.startSuspend(wait = false)
                 server = s
-                return s.engine.resolvedConnectors().first().port
+                return s.engine.resolvedConnectors().first().port.also {
+                    journal(if (it != DEFAULT_PORT) "port $DEFAULT_PORT busy · server on port $it" else "server on port $it")
+                    if (it != DEFAULT_PORT) journal("⚠ server not on its usual port $DEFAULT_PORT: paired devices may call the old one")
+                }
             } catch (e: Exception) {
                 if (port == 0) throw e
+                journal("server can't take port $port: ${e.message}")
             }
         }
         error("unreachable")
     }
 
-    fun stop() = server?.stop(500, 1000)
+    fun stop() {
+        journal("server stopping")
+        server?.stop(500, 1000)
+        server = null
+    }
 
     private val ApplicationCall.address get() = request.origin.remoteAddress.removePrefix("::ffff:")
 

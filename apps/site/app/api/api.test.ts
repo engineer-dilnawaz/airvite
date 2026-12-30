@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { GET as admin } from "./admin/route";
 import { POST as crash } from "./crash/route";
+import { POST as saveConnections } from "./devconnections/route";
 import { GET as issues, POST as saveIssue } from "./devissue/route";
 import { POST as feedback } from "./feedback/route";
 import { POST as ping } from "./ping/route";
@@ -151,5 +152,63 @@ describe("/api/stats", () => {
     const r = await stats();
     expect(await r.json()).toEqual({ show: false });
     expect(r.headers.get("cache-control")).toBe("public, s-maxage=3600, stale-while-revalidate=86400");
+  });
+});
+
+describe("/api/devconnections", () => {
+  const S25 = { id: "s25-1a2b", name: "Dilnawaz's S25 FE", platform: "android", model: "samsung SM-S731B", os: "Android 17", app: "0.2.33" };
+  /** A stand-in GitHub holding files by path (and Upstash answering 1), keeping every write. */
+  function fakeGitHub(files: Record<string, string> = {}) {
+    const writes: { path: string; text: string; sha?: string }[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init: RequestInit = {}) => {
+        if (url.startsWith("https://store.test")) return Response.json(JSON.parse(String(init.body)).map(() => ({ result: 1 })));
+        const path = decodeURIComponent(new URL(url).pathname.split("/contents/")[1]);
+        if ((init.method ?? "GET") === "GET") {
+          const text = files[path];
+          return text === undefined ? new Response(null, { status: 404 }) : Response.json({ sha: `sha-${path}`, size: text.length, content: Buffer.from(text).toString("base64") });
+        }
+        const body = JSON.parse(String(init.body));
+        const text = Buffer.from(body.content, "base64").toString("utf8");
+        writes.push({ path, text, sha: body.sha });
+        files[path] = text;
+        return Response.json({});
+      }),
+    );
+    return writes;
+  }
+
+  it("starts a device's day with who it is, then adds each upload under the last", async () => {
+    vi.stubEnv("DEV_ISSUES_TOKEN", "t");
+    const writes = fakeGitHub();
+    expect((await saveConnections(post("/api/devconnections", { device: S25, day: "2026-12-30", lines: ["20:24:01.120 · Infinix NOTE 30 Pro unreachable: refused 192.168.100.5:4545"] }))).status).toBe(200);
+    await saveConnections(post("/api/devconnections", { device: S25, day: "2026-12-30", lines: ["20:25:00.000 · Restore connection"] }));
+    const [first, second] = writes;
+    expect(first.path).toBe("dev-issues/connections/s25-1a2b/2026-12-30.md");
+    expect(first.text).toContain("| Model | samsung SM-S731B |");
+    expect(second.sha).toBe("sha-dev-issues/connections/s25-1a2b/2026-12-30.md");
+    expect(second.text.indexOf("refused 192.168.100.5:4545")).toBeLessThan(second.text.indexOf("Restore connection"));
+  });
+  it("never writes outside the connections folder, whatever a device calls itself", async () => {
+    vi.stubEnv("DEV_ISSUES_TOKEN", "t");
+    const writes = fakeGitHub();
+    for (const id of ["../main", "a/b", "", "UPPER/../x"]) {
+      expect((await saveConnections(post("/api/devconnections", { device: { ...S25, id }, day: "2026-12-30", lines: ["x"] }))).status).toBe(400);
+    }
+    expect((await saveConnections(post("/api/devconnections", { device: S25, day: "../../x", lines: ["x"] }))).status).toBe(400);
+    expect(writes).toEqual([]);
+  });
+  it("keeps a line from breaking the file: one bullet each, no new headings", async () => {
+    vi.stubEnv("DEV_ISSUES_TOKEN", "t");
+    const writes = fakeGitHub();
+    await saveConnections(post("/api/devconnections", { device: S25, day: "2026-12-30", lines: ["one\n# not a heading"] }));
+    expect(writes[0].text).toContain("- one # not a heading");
+  });
+  it("goes on in the next part once the day's file is full", async () => {
+    vi.stubEnv("DEV_ISSUES_TOKEN", "t");
+    const writes = fakeGitHub({ "dev-issues/connections/s25-1a2b/2026-12-30.md": "x".repeat(2_000_000) });
+    await saveConnections(post("/api/devconnections", { device: S25, day: "2026-12-30", lines: ["late"] }));
+    expect(writes[0].path).toBe("dev-issues/connections/s25-1a2b/2026-12-30-2.md");
   });
 });

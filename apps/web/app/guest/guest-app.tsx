@@ -722,7 +722,14 @@ export function GuestApp({ conn }: { conn: GuestConnection }) {
   }
   if (s.status === "denied") return <Cover title={s.why ?? "This invite can't be used."} detail="Ask the person who invited you for a new QR code." bad />;
   if (!s.host && s.waiting) return <Cover title={`Waiting for ${s.waiting} to let you in…`} detail="Keep this page open. You'll be in as soon as they answer." />;
-  if (!s.host) return <Cover title={s.status === "offline" ? "Can't reach the phone" : "Joining…"} detail="Finding the phone that invited you on this Wi-Fi" />;
+  if (!s.host)
+    return (
+      <Cover
+        title={s.status === "offline" ? "Can't reach the phone" : "Joining…"}
+        detail="Finding the phone that invited you on this Wi-Fi"
+        onAction={{ label: "Reconnect", run: () => conn.retry() }}
+      />
+    );
 
   const online = s.status === "online";
   const chat: OpenChat = {
@@ -1108,7 +1115,7 @@ function DevSwitch({ on, onChange }: { on: boolean; onChange: (on: boolean) => v
 }
 
 /** Joining, turned away or ended: the app's logo and what's happening, over the whole page; maybe one thing to do. */
-export function Cover({ title, detail, bad = false, action }: { title: string; detail: string; bad?: boolean; action?: { label: string; href: string } }) {
+export function Cover({ title, detail, bad = false, action, onAction }: { title: string; detail: string; bad?: boolean; action?: { label: string; href: string }; onAction?: { label: string; run: () => void } }) {
   return (
     <div role="status" aria-live="polite" className="flex h-dvh flex-col items-center justify-center gap-4 bg-bar px-10 text-center text-foreground">
       {bad ? (
@@ -1124,6 +1131,11 @@ export function Cover({ title, detail, bad = false, action }: { title: string; d
         <a href={action.href} {...linkTarget(action.href)} className={`${FILLED_BUTTON} mt-2 w-full max-w-xs !py-3`}>
           {action.label}
         </a>
+      )}
+      {onAction && (
+        <button onClick={onAction.run} className={`${FILLED_BUTTON} mt-2 w-full max-w-xs !py-3`}>
+          {onAction.label}
+        </button>
       )}
     </div>
   );

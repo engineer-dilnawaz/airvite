@@ -151,11 +151,54 @@ export function deviceOf(ua: string): string {
   return "Browser";
 }
 
-/** A view as the owner's window shows it: what the browser runs on, never its whole user agent. */
+/**
+ * A browser by what it is and runs on, from its user agent, for someone shown a link who gave no name: "Chrome on
+ * Android", "Safari on iPhone"; just one of them when only one is known; else "Browser". As the phones' Shares.browserName.
+ */
+export function browserName(ua: string): string {
+  const device = ua.includes("iPad")
+    ? "iPad"
+    : ua.includes("iPhone")
+      ? "iPhone"
+      : ua.includes("Android")
+        ? "Android"
+        : ua.includes("Macintosh") || ua.includes("Mac OS")
+          ? "Mac"
+          : ua.includes("Windows")
+            ? "Windows"
+            : ua.includes("CrOS")
+              ? "Chromebook"
+              : ua.includes("Linux")
+                ? "Linux"
+                : undefined;
+  // Order matters: Edge, Opera and Samsung Internet also claim to be Chrome, and Chrome claims Safari.
+  const browser = /Edg(e|A|iOS)?\//.test(ua)
+    ? "Edge"
+    : ua.includes("OPR/") || ua.includes("OPT/")
+      ? "Opera"
+      : ua.includes("SamsungBrowser/")
+        ? "Samsung Internet"
+        : ua.includes("Firefox/") || ua.includes("FxiOS")
+          ? "Firefox"
+          : ua.includes("Chrome/") || ua.includes("CriOS")
+            ? "Chrome"
+            : ua.includes("Safari/")
+              ? "Safari"
+              : undefined;
+  return browser && device ? `${browser} on ${device}` : (browser ?? device ?? "Browser");
+}
+
+/** What older versions kept as the name of someone who gave none: shown by their browser instead now. */
+const OLD_FALLBACKS = new Set(["Browser", "iPhone", "iPad", "Android", "Mac", "Windows", "Linux", "Computer"]);
+
+/** Who opened a link, as "Opened by" names them: the name they gave, else their browser (browserName). */
+export const viewerTitle = (name: string | null | undefined, ua: string): string => (name?.trim() && !OLD_FALLBACKS.has(name) ? name : browserName(ua));
+
+/** A view as the owner's window shows it: named (viewerTitle), its browser (browserName), never its whole user agent. */
 export const viewerShown = (r: { who: string; name: string | null; ua: string | null; at: number | null }): ShareViewer => ({
   who: r.who,
-  ...(r.name !== null && { name: r.name }),
-  ua: deviceOf(r.ua ?? ""),
+  name: viewerTitle(r.name, r.ua ?? ""),
+  ua: browserName(r.ua ?? ""),
   ...(r.at !== null && { at: r.at }),
 });
 
@@ -213,7 +256,7 @@ export class ShareStore {
     return (this.db.prepare("UPDATE shares SET until = ?, lasts = ? WHERE id = ? AND stopped_at IS NULL").run(until, lasts, id) as { changes: number | bigint }).changes > 0;
   }
 
-  /** A link's files now (one taken out). */
+  /** A link's files now (one taken out, or more put in). */
   setFiles(id: string, files: KeptShareFile[]): void {
     this.db.prepare("UPDATE shares SET files = ? WHERE id = ?").run(JSON.stringify(files), id);
   }

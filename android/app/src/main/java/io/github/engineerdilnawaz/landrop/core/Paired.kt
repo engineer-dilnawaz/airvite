@@ -108,21 +108,32 @@ class Paired(
 
     private val sending = mutableSetOf<String>()
 
+    /** This phone's own messages a send is under way for right now: their clocks turn while it is (ChatBubble). */
+    private val inFlight = InFlight()
+    val sendingNow: StateFlow<Set<String>> get() = inFlight.ids
+
     /** Sends a paired device what's waiting for it, in order, until it's all heard or it can't be reached. */
     private suspend fun flush(id: String) {
         if (!sending.add(id)) return
         var reported = false
+        var waitingNow = 0
+        var flying = emptyList<String>()
         try {
             while (true) {
                 val device = store.byId(id) ?: return
                 val waiting = store.waiting(id, MAX_PEER_BATCH)
-                val next = waiting.firstOrNull() ?: return
+                waitingNow = waiting.size
+                val next = waiting.firstOrNull() ?: run {
+                    if (waitingSince.remove(id) != null) journal("nothing waiting for ${who(device.name, id)} any more")
+                    return
+                }
                 // Once unpaired, only the news of it still goes.
                 if (device.unpaired && next.event !is PeerEvent.Unpair) return
-                val url = device.url ?: return onUnreachable(id)
+                val url = device.url ?: return onUnreachable(id).also { journal("can't deliver to ${who(device.name, id)}: no address known") }
                 // A chat's news goes together, as much of what's waiting in a row as fits a batch: an album of hundreds,
                 // or a stop for all of it, is a few requests, not one each.
                 val going = batchOf(waiting)
+                flying = going.mapNotNull { it.messageId }.also(inFlight::start)
                 val body = sealedBody(device, if (going.size > 1 || next.event.alwaysBatched) PeerEvent.Batch(going.map { wire.encodeToJsonElement(PeerEvent.serializer(), it.event) }) else next.event)
                 val sentAt = System.currentTimeMillis()
                 var headers = signed(device, "POST", Routes.PEER_EVENTS, body)
@@ -137,7 +148,7 @@ class Paired(
                 val (status, receipt) = answer.status to answer.receipt
                 // Refused for what it says (not who sent it): dropping it lets the rest through rather than blocking forever.
                 // Another device at that address answers 421, so it waits for the right one.
-                if (status !in 200..299 && status != 400) return onUnreachable(id)
+                if (status !in 200..299 && status != 400) { journal("couldn't deliver to ${who(device.name, id)} at ${hostPort(url)}: answered $status (${waiting.size}${if (waiting.size >= MAX_PEER_BATCH) "+" else ""} waiting)"); Journal.soon(); return onUnreachable(id) }
                 // A laptop, or a phone on an older LANDrop, refuses a group's news: noted, so the group can say it can't join.
                 if (next.event.aboutGroups) canDoGroups(id, status != 400)
                 // One that refused a group's message doesn't have it, so it isn't delivered on its word: only once a
@@ -147,16 +158,39 @@ class Paired(
                 // Only the device itself can sign for what it got. Without that, whoever answered isn't it (once it has
                 // signed before; one that never has is on an older LANDrop), and the news waits for the real one.
                 val signedFor = PairCrypto.receiptValid(keyFor(device), headers.getValue("x-landrop-nonce"), receipt)
-                if (!signedFor && (store.proves(id) || receipt != null)) return onUnreachable(id)
+                if (!signedFor && (store.proves(id) || receipt != null)) { journal("couldn't deliver to ${who(device.name, id)} at ${hostPort(url)}: answered without its signed receipt, someone else there? ($waitingNow waiting)"); Journal.soon(); return onUnreachable(id) }
                 if (signedFor && !store.proves(id)) store.markProves(id)
                 store.batch { for (item in going) store.done(item, heard) }
+                inFlight.end(flying).also { flying = emptyList() }
+                journal("delivered ${going.size} waiting ${if (going.size == 1) "message" else "messages"} to ${who(device.name, id)}")
                 if (!reported) onReached(id, url).also { reported = true }
             }
         } catch (e: Exception) {
+            journal("couldn't deliver to ${who(store.byId(id)?.name, id)} at ${hostPort(store.byId(id)?.url)}: ${e.javaClass.simpleName}: ${e.message} ($waitingNow${if (waitingNow >= MAX_PEER_BATCH) "+" else ""} waiting)")
+            Journal.soon()
             onUnreachable(id)
         } finally {
+            inFlight.end(flying)
             sending.remove(id)
         }
+    }
+
+    /**
+     * One of this phone's own still waiting, tried at once (Send again on a message that waited over a minute): each
+     * device it waits for is sent to now, its clock turning while that runs. Gives those devices, for Restore connection.
+     */
+    fun tryNow(messageId: String) = scope.async {
+        store.waitingFor(messageId).onEach { id -> scope.launch { flush(id) } }
+    }
+
+    /**
+     * One of this phone's own a device refused, sent once more, in case that device was updated since. Gives the names
+     * of the devices that refused it again (empty when it went, or waits for them again).
+     */
+    fun sendAgain(messageId: String) = scope.async {
+        val devices = store.unpark(messageId)
+        for (id in devices) flush(id)
+        if (store.message(messageId)?.refused == true) devices.map { store.byId(it)?.name ?: "The other device" } else emptyList()
     }
 
     /** The first of what's waiting, and the batchable news after it while it fits one batch. */
@@ -176,8 +210,13 @@ class Paired(
     private fun signed(device: PairedDevice, method: String, path: String, body: String) =
         PairCrypto.signedHeaders(self, method, path, body, System.currentTimeMillis() + (offsets[device.id] ?: 0L))
 
+    /** Since when something has been waiting for each paired device, for the automatic Restore (Node). */
+    private val waitingSince = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    fun waitingSince(id: String): Long? = waitingSince[id]
+
     private fun tell(id: String, event: PeerEvent, messageId: String? = null) {
         store.enqueue(id, event, messageId)
+        if (waitingSince.putIfAbsent(id, System.currentTimeMillis()) == null) journal("messages waiting for ${who(store.byId(id)?.name, id)}")
         scope.launch { flush(id) }
         // Something's waiting now: tried again soon, not after a long quiet wait.
         queued.trySend(Unit)
@@ -225,6 +264,8 @@ class Paired(
 
     fun retry() = scope.launch {
         var wait = RETRY_MS
+        // What was waiting before the app last stopped: waiting from now, as far as this run knows.
+        for (id in store.withNews()) waitingSince.putIfAbsent(id, System.currentTimeMillis())
         while (isActive) {
             val woken = kotlinx.coroutines.withTimeoutOrNull(wait) { queued.receive() } != null
             if (woken) { wait = RETRY_MS; continue }
@@ -614,6 +655,7 @@ class Paired(
     private fun copyIn(message: Message, count: Int? = null, place: Int? = null): Job? {
         val a = message.attachment ?: return null
         if (!copying.add(message.id)) return null
+        inFlight.start(listOf(message.id))
         return scope.launch(kotlinx.coroutines.Dispatchers.IO) {
             val part = store.partFile(message.id)
             val result = runCatching {
@@ -643,6 +685,7 @@ class Paired(
             val thumb = if (result.isSuccess && a.thumb == null && isMedia(a.mimeType)) smallPreview(store.file(message.id), a.mimeType) else a.thumb
             kotlinx.coroutines.withContext(loop) {
                 copying.remove(message.id)
+                inFlight.end(listOf(message.id))
                 // Deleted while it was copying: nothing to send.
                 store.message(message.id)?.takeIf { !it.deleted } ?: return@withContext run { store.file(message.id).delete(); Unit }
                 val (size, sha256) = result.getOrElse {
@@ -675,6 +718,14 @@ class Paired(
     }
 
     private val fetching = mutableSetOf<String>()
+    /** Files (and albums) coming from and going to paired devices: one journal line each when done or stopped. */
+    private val transfers = TransferTally()
+    private class Transfer(val key: String, val short: String, val label: () -> String, val total: Int)
+    /** What a file belongs to as a transfer: its album, or itself. */
+    private fun transferOf(dir: String, device: PairedDevice, message: Message): Transfer {
+        val of = message.albumId ?: message.id
+        return Transfer("$dir|${device.id}|$of", of.take(4), { "$dir ${who(device.name, device.id)}" }, message.albumCount ?: 1)
+    }
     /** Files fetch a few at a time: hundreds at once share the Wi-Fi no faster and hold every IO thread. */
     private val fetchSlots = kotlinx.coroutines.sync.Semaphore(FILES_AT_ONCE)
 
@@ -688,9 +739,11 @@ class Paired(
         fetching.add(message.id)
         val path = Routes.peerFile(message.id)
         val key = keyFor(device)
+        val transfer = transferOf("from", device, message)
         scope.launch(kotlinx.coroutines.Dispatchers.IO) {
             val part = store.partFile(message.id)
-            val sha256 = fetchSlots.withPermit { runCatching {
+            var failed: String? = null
+            val sha256 = fetchSlots.withPermit { transfers.start(transfer.key); runCatching {
                 // Signed once its turn comes, so the time it carries is still now.
                 val headers = kotlinx.coroutines.withContext(loop) { signed(device, "GET", path, "") }
                 Net.getStream(url, path, headers) { input ->
@@ -701,10 +754,11 @@ class Paired(
                     }
                     PairCrypto.hex(digest.digest())
                 }
-            }.getOrNull() }
+            }.onFailure { failed = "${it.javaClass.simpleName}: ${it.message}" }.getOrNull() }
             moved(message.id, null)
             val kept = sha256 == a.sha256 && part.renameTo(store.file(message.id))
             if (!kept) part.delete()
+            transfers.end(transfer.key, transfer.short, transfer.label, transfer.total, a.size, if (kept) null else failed ?: if (sha256 == null) "stopped" else "checksum didn't match")
             val measured = if (kept) measure(context, android.net.Uri.fromFile(store.file(message.id)), a.mimeType) else null
             kotlinx.coroutines.withContext(loop) {
                 fetching.remove(message.id)
@@ -767,12 +821,20 @@ class Paired(
         val a = message.attachment
         val file = store.file(id)
         val mine = message.senderId == "self"
+        val transfer = transferOf("to", device, message)
         return ServedFile(PairCrypto.sealedSize(a.size)) { out ->
             val meter = Meter(a.size) { if (mine) moved(id, it) }
+            var failed: String? = "stopped"
+            transfers.start(transfer.key)
             try {
                 file.inputStream().buffered().use { PairCrypto.sealFile(keyFor(device), "landrop-file:$id", a.size, it, out, meter::add) }
+                failed = null
+            } catch (e: Exception) {
+                failed = "${e.javaClass.simpleName}: ${e.message}"
+                throw e
             } finally {
                 if (mine) moved(id, null)
+                transfers.end(transfer.key, transfer.short, transfer.label, transfer.total, a.size, failed)
             }
         }
     }
@@ -792,9 +854,14 @@ class Paired(
         if (message.chatId != pairChatId(device.id) && !member) throw PeerError(404, "No such file")
         if (from < 0 || to < from || to >= PairCrypto.pieceCount(a.size)) throw PeerError(416, "No such pieces")
         val uri = android.net.Uri.parse(a.source)
-        fun read() = runCatching { context.contentResolver.openInputStream(uri) }.getOrNull()
         // Still readable where it was picked; opened again for the answer, so nothing stays open if that never comes.
-        read()?.close() ?: throw PeerError(410, "No longer shared")
+        val opened = runCatching { context.contentResolver.openInputStream(uri) }
+        if (opened.getOrNull()?.close() == null) {
+            val e = opened.exceptionOrNull()
+            journal("stream $id refused to ${who(device.name, device.id)}: can't read it where it was picked (${e?.javaClass?.simpleName ?: "no stream"}: ${e?.message})")
+            // Gone for good says stopped on their side; a moment's failure only says try again.
+            throw if (unreadableForGood(e)) PeerError(410, "No longer shared") else PeerError(503, "Can't read it just now")
+        }
         return ServedFile(PairCrypto.sealedPiecesSize(a.size, from, to)) { out ->
             (openAt(uri, from * PairCrypto.STREAM_PIECE) ?: throw java.io.IOException("No longer shared")).buffered().use {
                 PairCrypto.sealPieces(keyFor(device), streamLabel(id), a.size, from, to, it, out)
@@ -884,7 +951,10 @@ class Paired(
             Net.getStream(url, path, headers) { PairCrypto.openPieces(key, streamLabel(messageId), size, from, to, it, onPiece) }
         } catch (e: PeerError) {
             // Its sender no longer shares it, whether or not their notice came: it's stopped here too.
-            if (e.status == 410) kotlinx.coroutines.withContext(loop) { revoke(messageId, stopped = true) }
+            if (e.status == 410) {
+                journal("stream $messageId stopped here: its sender at $url answered 410 (${e.message})")
+                kotlinx.coroutines.withContext(loop) { revoke(messageId, stopped = true) }
+            }
             throw e
         }
     }
@@ -1533,6 +1603,7 @@ class Paired(
             val sealed = wire.decodeFromString(Sealed.serializer(), text).sealed
             val answer = wire.decodeFromString(StreamsAnswer.serializer(), PairCrypto.open(keyFor(device), sealed, "landrop-streams-answer:${headers["x-landrop-nonce"]}").decodeToString())
             val shared = answer.shared.toHashSet()
+            journal("asked ${who(device.name, id)} at $url about ${ids.size} streams: ${ids.count { it in shared }} still shared")
             store.batch { for (mid in ids) if (store.message(mid)?.senderId == id) revoke(mid, stopped = mid !in shared, from = device) }
         } catch (e: Exception) {
             streamsAskedAt.remove(id)
@@ -1669,6 +1740,7 @@ class Paired(
             // Only its own streamed file, in your chat or a group you share.
             is PeerEvent.StreamStopped, is PeerEvent.StreamShared -> {
                 val id = if (event is PeerEvent.StreamStopped) event.messageId else (event as PeerEvent.StreamShared).messageId
+                journal("${who(device.name, device.id)} says ${event.javaClass.simpleName} for $id")
                 val whole = (event as? PeerEvent.StreamStopped)?.album ?: (event as? PeerEvent.StreamShared)?.album
                 store.message(id)?.takeIf { (it.chatId == chatId || isGroupId(it.chatId)) && it.senderId == device.id }?.let { m ->
                     // Said for its whole album: all of it changes at once.
@@ -2036,3 +2108,43 @@ const val MAX_PREVIEWED_PHOTO_BYTES = 40L * 1024 * 1024
 /** What a streamed file's pieces are sealed under: its own, so none can pass for another file's. */
 fun streamLabel(id: String) = "landrop-stream:$id"
 fun thumbLabel(id: String) = "landrop-thumb:$id"
+
+/**
+ * Whether a streamed file that couldn't be opened where it was picked is gone for good (deleted, moved, or its read
+ * permission given back), which tells the other side it's stopped. The other side blurs it then and won't ask again,
+ * while this phone still shows it shared: so any other failure (the provider busy, a moment's I/O trouble) only says to
+ * try again.
+ */
+fun unreadableForGood(e: Throwable?): Boolean = e == null || e is java.io.FileNotFoundException || e is SecurityException
+
+/** How long one of this phone's own may wait before it offers Send again: retries go on, but it's likely stuck. */
+const val STUCK_AFTER_MS = 60_000L
+
+/**
+ * One of this phone's own still waiting for over a minute, with no send under way for it right now, gets Send again.
+ * Not one that's delivered, one a device refused (it has its own Send again), or one that's being sent this moment.
+ */
+fun stuckWaiting(createdAt: Long, now: Long, delivered: Boolean, refused: Boolean, sendingNow: Boolean) =
+    !delivered && !refused && !sendingNow && now - createdAt > STUCK_AFTER_MS
+
+/**
+ * Messages a send is under way for right now, counted: one message can be going to several devices at once (a group),
+ * and its clock keeps turning until the last of those attempts ends. [ids] changes only when one starts or stops.
+ */
+class InFlight {
+    private val counts = HashMap<String, Int>()
+    private val _ids = MutableStateFlow<Set<String>>(emptySet())
+    val ids: StateFlow<Set<String>> = _ids
+
+    @Synchronized fun start(ids: Collection<String>) {
+        if (ids.isEmpty()) return
+        for (id in ids) counts[id] = (counts[id] ?: 0) + 1
+        _ids.value = counts.keys.toSet()
+    }
+
+    @Synchronized fun end(ids: Collection<String>) {
+        if (ids.isEmpty()) return
+        for (id in ids) { val n = (counts[id] ?: continue) - 1; if (n > 0) counts[id] = n else counts.remove(id) }
+        _ids.value = counts.keys.toSet()
+    }
+}

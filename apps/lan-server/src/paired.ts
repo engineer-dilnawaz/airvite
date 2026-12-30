@@ -11,6 +11,7 @@ import { BATCHED_PEER_EVENTS, ONLY_IN_BATCH_PEER_EVENTS, type Reaction, BUBBLE_T
 import { HttpError } from "./chat.js";
 import type { ContactsStore, PairedDevice } from "./contacts.js";
 import { reactable } from "./reactions.js";
+import { journal, peerRef, TransferTally } from "./journal.js";
 import { leaveGroup, mergeGroup, newSignedGroupId, removeMember, removeSigned, toWire, type PhoneGroup } from "./phone-groups.js";
 import { deliveryReceipt, signGroupRemoval, open, openPieces, openStream, ownMessageKey, pieceCount, receiptValid, seal, sealedPiecesSize, sealPieces, STREAM_PIECE, timeTold, toldTime, sealedSize, sealStream, sharedKey, signedHeaders, validPieces, verify, vouch } from "./pair-crypto.js";
 
@@ -92,7 +93,8 @@ export interface PairedContext {
   /** Where a paired device is reached now: its best route in the peer directory. */
   urlOf(id: string): string | undefined;
   /** A request to it at `url` worked. */
-  onReached(id: string, url: string): void;
+  /** `delivered`: how many waiting events that send took. */
+  onReached(id: string, url: string, delivered?: number): void;
   /** News waits for a paired device that couldn't be reached at its best route, for `reason`: worth looking for it. */
   onUnreachable(id: string, reason: string): void;
   /** A signed request came from it, from `address`: it's there now, perhaps at a new address. */
@@ -275,6 +277,13 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
 
   /** Fetches a file a paired device sent, keeping it only if it matches the checksum it gave. */
   const fetching = new Set<string>();
+  /** Files (and albums) coming from and going to paired devices, one journal line each when done or stopped. */
+  const transfers = new TransferTally();
+  /** What a file belongs to as a transfer: its album, or itself. */
+  const transferOf = (dir: "to" | "from", device: PairedDevice, message: Message) => {
+    const id = message.albumId ?? message.id;
+    return { key: `${dir}|${device.id}|${id}`, short: id.slice(0, 4), label: () => `${dir} ${peerRef(device.name, device.id)}`, total: message.albumCount ?? 1 };
+  };
   async function fetchFile(device: PairedDevice, message: Message): Promise<void> {
     const attachment = message.attachment;
     const url = ctx.urlOf(device.id);
@@ -282,21 +291,28 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
     // Bigger than the whole storage limit: never fetched, so it isn't tried again each time the device is back.
     if (message.senderId !== "self" && ctx.mayKeep?.(attachment) === false) return void removeFile(message);
     fetching.add(message.id);
+    const transfer = transferOf("from", device, message);
+    transfers.start(transfer.key);
+    let error: string | undefined = "stopped";
     try {
       const path = routes.peerFile(message.id);
       const res = await fetch(url + path, { redirect: "error", headers: signFor(device, "GET", path, "") });
-      if (!res.ok || !res.body) return;
+      if (!res.ok || !res.body) return void (error = `answered ${res.status}`);
       const sha256 = await store(message.id, Readable.fromWeb(res.body as never), attachment.size, [openStream(keyFor(device), fileLabel(message.id), attachment.size)]);
       if (sha256 !== attachment.sha256) {
+        error = "checksum didn't match";
         await rm(filePath(message.id), { force: true });
         return;
       }
+      error = undefined;
       updated({ ...message, attachment: { ...attachment, status: "ready" } });
       if (message.senderId !== "self") ctx.onFileStored?.(message.id);
     } catch (err) {
+      error = err instanceof Error ? err.message : "couldn't fetch";
       app.log.debug(err, "couldn't fetch a file from a paired device");
     } finally {
       fetching.delete(message.id);
+      transfers.end(transfer.key, transfer.short, transfer.label, transfer.total, attachment.size, error);
     }
   }
   /**
@@ -585,7 +601,7 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
           if (["group", "group:message", "group:read", "group:leave"].includes(next.event.type)) contacts.setCanDoGroups(id, res.status !== 400);
         } else return ctx.onUnreachable(id, res.status === 421 ? "another AirVite answers there" : `answered ${res.status}`);
         // Each one it signs for: when it was last seen is what says a message was delivered.
-        ctx.onReached(id, url);
+        ctx.onReached(id, url, going.length);
         // The last part of a history reached the laptop that asked for it.
         if (res.ok && next.event.type === "history:batch" && next.event.done) {
           contacts.logHistory(next.event.requestId, { doneAt: Date.now() });
@@ -1445,6 +1461,7 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
       }
       // Its sender no longer shares it, whether or not their notice came: it's stopped here too.
       if (res.status === 410) {
+        journal(`stream ${message.id.slice(0, 8)} stopped here: ${peerRef(device.name, device.id)} at ${url} answered 410`);
         const now = contacts.message(message.id);
         if (now) revoke(now, true, true);
         throw new HttpError(410, "No longer shared");
@@ -1481,6 +1498,18 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
     if (!message || (message.chatId !== pairChatId(device.id) && !inGroup) || message.attachment?.status !== "ready") {
       throw new HttpError(404, "No such file");
     }
+    // One journal line for the whole file or album once it's all gone (or stopped), never one per chunk.
+    const transfer = transferOf("to", device, message);
+    const size = message.attachment.size;
+    let ended = false;
+    const finish = (error?: string) => {
+      if (ended) return;
+      ended = true;
+      transfers.end(transfer.key, transfer.short, transfer.label, transfer.total, size, error);
+    };
+    transfers.start(transfer.key);
+    reply.raw.once("finish", () => finish());
+    reply.raw.once("close", () => finish("connection closed"));
     return reply
       .header("content-type", "application/octet-stream")
       .header("content-length", sealedSize(message.attachment.size))

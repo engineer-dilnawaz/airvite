@@ -15,6 +15,7 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -726,13 +727,14 @@ private fun NoteField(value: String, onChange: (String) -> Unit, onClipboard: ()
  * The Clipboard's Copied list, newest first, to paste from: a text goes into the note, a picture joins what's shared.
  */
 @Composable
-private fun PasteSheet(node: Node, onDismiss: () -> Unit, onText: (String) -> Unit, onPicture: (java.io.File) -> Unit) {
+private fun PasteSheet(node: Node, onDismiss: () -> Unit, onText: (String) -> Unit, onPicture: (java.io.File) -> Unit, picturesOnly: Boolean = false) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val copied = query(node, null as List<io.github.engineerdilnawaz.landrop.core.Copied>?) { node.store.copied() }
-    Sheet(onDismiss, "Paste from Clipboard", subtitle = "Words go in the note, pictures join what's shared") {
-        val items = copied.orEmpty().sortedByDescending { it.at }.take(30)
+    // A live link's note can't change: only pictures can be added to it.
+    Sheet(onDismiss, "Paste from Clipboard", subtitle = if (picturesOnly) "Pictures you copied join what's shared" else "Words go in the note, pictures join what's shared") {
+        val items = copied.orEmpty().filter { !picturesOnly || it.image != null }.sortedByDescending { it.at }.take(30)
         if (copied != null && items.isEmpty()) Text(
-            "Nothing copied yet. What you copy shows here.",
+            if (picturesOnly) "No pictures copied yet. Pictures you copy show here." else "Nothing copied yet. What you copy shows here.",
             Modifier.fillMaxWidth().padding(24.dp), fontSize = 14.sp, color = colors.muted, textAlign = TextAlign.Center,
         )
         LazyColumn(Modifier.heightIn(max = 440.dp)) {
@@ -763,8 +765,11 @@ private fun PasteSheet(node: Node, onDismiss: () -> Unit, onText: (String) -> Un
 /** The ways to add something, as one list: the + tile's menu and, before anything's picked, the big box's own choices. */
 private val ADD_WAYS = listOf("Photos & videos" to "From your gallery", "Camera" to "Take a photo now", "Files" to "Any kind of file", "Voice note" to "Record it now")
 
+/** Adding to a live link: the same ways, and the Clipboard's pictures (the form pastes them from its note's corner). */
+private val LIVE_ADD_WAYS = ADD_WAYS + ("Clipboard" to "A picture you copied")
+
 @Composable
-private fun addIcon(i: Int) = when (i) { 0 -> Ico.Gallery; 1 -> Ico.Camera; 2 -> Ico.Folder; else -> Ico.Mic }
+private fun addIcon(i: Int) = when (i) { 0 -> Ico.Gallery; 1 -> Ico.Camera; 2 -> Ico.Folder; 3 -> Ico.Mic; else -> Ico.Paste }
 
 /**
  * A menu here is deep graphite with light words in both themes: flat, so its fill alone sets it apart from the page and
@@ -799,13 +804,13 @@ private fun AddChoices(actions: List<() -> Unit>) {
     }
 }
 
-/** The + tile's menu: the four ways to add, each with a line saying where from. */
+/** The + tile's menu: the ways to add, each with a line saying where from. */
 @Composable
-private fun AddMenu(open: Boolean, onDismiss: () -> Unit, actions: List<() -> Unit>) {
+private fun AddMenu(open: Boolean, onDismiss: () -> Unit, actions: List<() -> Unit>, ways: List<Pair<String, String>> = ADD_WAYS) {
     androidx.compose.material3.DropdownMenu(
         open, onDismiss, shape = Squircle(20.dp), containerColor = menuFill, tonalElevation = 0.dp, shadowElevation = 0.dp,
     ) {
-        for ((i, way) in ADD_WAYS.withIndex()) MenuRow(addIcon(i), way.first, way.second, false) { onDismiss(); runCatching { actions[i]() } }
+        for ((i, way) in ways.withIndex()) MenuRow(addIcon(i), way.first, way.second, false) { onDismiss(); runCatching { actions[i]() } }
     }
 }
 
@@ -1093,8 +1098,9 @@ private enum class LinkFilter(val label: String) { All("All"), Media("Photos & v
  * A link's page, as the viewer's page but with the owner's controls: its state and end, its title (the note's first
  * line) and what it holds; the link with Copy link, Share and the QR code (in a sheet); who can open it and how long it
  * lasts, changed in place; anyone waiting (Allow / Reject) and who opened it; Stop link. Then its files, filtered and as
- * a grid or a list, each opening in the app's own viewers, each removable from the list's ⋯. An ended link offers Use
- * again (a new link) and Delete in place of the controls.
+ * a grid or a list, each opening in the app's own viewers, each removable from the list's ⋯ or a long press on its
+ * tile, and on a live link an Add tile (or Add files row) to put more in. An ended link offers Use again (a new link)
+ * and Delete in place of the controls.
  */
 @Composable
 fun ShareDetailScreen(node: Node, go: Go, id: String) {
@@ -1118,9 +1124,48 @@ fun ShareDetailScreen(node: Node, go: Go, id: String) {
     var preview by remember { mutableStateOf<Triple<String, String, Preview>?>(null) }
     var pdf by remember { mutableStateOf<Pair<String, String>?>(null) }
     var listening by remember { mutableStateOf<Picked?>(null) }
+    // Adding to a live link: its menu open, how many are being read or put in (their places spin), recording, pasting.
+    var addOpen by remember { mutableStateOf(false) }
+    var addBusy by remember { mutableStateOf<Int?>(null) }
+    var addReading by remember { mutableStateOf<Int?>(null) }
+    var recording by remember { mutableStateOf(false) }
+    var pasting by remember { mutableStateOf(false) }
     val player = rememberPlayer()
     val seen = remember { mutableSetOf<String>() }
     val wifi = remember { node.address() }
+    /** Picked, taken, recorded or pasted for this live link: put in where they are (one made here kept first), as at creation. */
+    fun addPicked(got: List<Picked>) {
+        val have = share?.files.orEmpty().map { it.uri }.toSet()
+        val fresh = got.distinctBy { it.uri }.filter { it.uri !in have }
+        if (fresh.isEmpty()) { addBusy = null; if (got.isNotEmpty()) toaster.show("Already in the link"); return }
+        addBusy = fresh.size
+        node.scope.launch {
+            val done = runCatching {
+                val files = fresh.map { p ->
+                    ShareFile(
+                        PairCrypto.b64(GuestCrypto.random(12)), p.name, p.size, p.mime.take(255),
+                        ratio = p.ratio.takeIf { p.picture && it in 0.1f..10f },
+                        seconds = p.seconds.takeIf { (p.video || p.audio) && it > 0 },
+                        uri = withContext(Dispatchers.IO) { Shares.keepMade(context, p.uri, p.name) },
+                    )
+                }
+                node.shares.addFiles(id, files)
+            }
+            withContext(Dispatchers.Main) {
+                addBusy = null
+                done.onSuccess { toaster.show(if (fresh.size == 1) "Added to the link" else "${fresh.size.grouped()} added to the link") }
+                    .onFailure { toaster.show((it as? IllegalStateException)?.message ?: "Couldn't add them", alert = true) }
+            }
+        }
+    }
+    val pickers = rememberPickers(onPicked = ::addPicked, onFail = { toaster.show(it, alert = true) }, onReading = { addReading = it })
+    val scope = rememberCoroutineScope()
+    /** One of this app's own files (a voice note, a Clipboard picture) added like a pick. */
+    fun addOwn(f: java.io.File, failed: String) = scope.launch {
+        val uri = androidx.core.content.FileProvider.getUriForFile(context, "${context.packageName}.files", f)
+        withContext(Dispatchers.IO) { describeFile(context, uri) }?.let { addPicked(listOf(it)) } ?: toaster.show(failed, alert = true)
+    }
+    val addWays = listOf(pickers.gallery, pickers.photo, pickers.files, { recording = true }, { pasting = true })
     val hotspot = remember { node.hotspotUrl() }
     Box(Modifier.fillMaxSize().background(colors.panel)) {
         val s = share
@@ -1330,18 +1375,37 @@ fun ShareDetailScreen(node: Node, go: Go, id: String) {
                     }
                 }
                 if (grid) {
-                    val rows = shown.chunked(3)
-                    items(rows.size, key = { r -> "g" + rows[r].first().id }) { r ->
+                    // The files three to a row, and on a live link the Add tile after the last (spinning while it adds).
+                    val cells = shown.size + if (live) 1 else 0
+                    val rowCount = (cells + 2) / 3
+                    items(rowCount, key = { r -> shown.getOrNull(r * 3)?.let { "g" + it.id } ?: "gadd" }) { r ->
                         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 2.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            for (f in rows[r]) androidx.compose.runtime.key(f.id) {
-                                val i = r * 3 + rows[r].indexOf(f)
-                                LinkTile(f, Modifier.weight(1f)) { open(i) }
+                            for (c in 0 until 3) {
+                                val i = r * 3 + c
+                                val f = shown.getOrNull(i)
+                                when {
+                                    f != null -> androidx.compose.runtime.key(f.id) {
+                                        LinkTile(f, live, removable, Modifier.weight(1f), onOpen = { open(i) }) { removing = f }
+                                    }
+                                    i == shown.size && live -> Box(Modifier.weight(1f)) {
+                                        AddTile(addBusy ?: addReading) { addOpen = true }
+                                        AddMenu(addOpen, { addOpen = false }, addWays, LIVE_ADD_WAYS)
+                                    }
+                                    else -> Spacer(Modifier.weight(1f))
+                                }
                             }
-                            repeat(3 - rows[r].size) { Spacer(Modifier.weight(1f)) }
                         }
                     }
-                } else items(shown.size, key = { i -> "l" + shown[i].id }) { i ->
-                    LinkFileRow(shown[i], live, removable, Modifier.animateItem(), onOpen = { open(i) }) { removing = shown[i] }
+                } else {
+                    items(shown.size, key = { i -> "l" + shown[i].id }) { i ->
+                        LinkFileRow(shown[i], live, removable, Modifier.animateItem(), onOpen = { open(i) }) { removing = shown[i] }
+                    }
+                    if (live) item(key = "add") {
+                        Box(Modifier.animateItem()) {
+                            AddFilesRow(addBusy ?: addReading) { addOpen = true }
+                            AddMenu(addOpen, { addOpen = false }, addWays, LIVE_ADD_WAYS)
+                        }
+                    }
                 }
                 item(key = "end") { Spacer(Modifier.navigationBarsPadding()) }
             }
@@ -1377,6 +1441,55 @@ fun ShareDetailScreen(node: Node, go: Go, id: String) {
                     Attach.Audio(p.name, p.seconds, p.size, p.uri),
                 ) { player.stop(); listening = null }
             }
+        }
+        if (recording) VoiceNoteScreen(onDone = { got -> recording = false; got?.let { addOwn(it, "Couldn't add the voice note") } })
+        if (pasting) PasteSheet(node, onDismiss = { pasting = false }, onText = { pasting = false }, picturesOnly = true,
+            onPicture = { f -> pasting = false; addOwn(f, "Couldn't add that picture") })
+    }
+}
+
+/** A live link's Add tile at the end of its grid: + on the panel, as the form's; a spinner while files go in. */
+@Composable
+private fun AddTile(busy: Int?, onClick: () -> Unit) {
+    Box(
+        Modifier.fillMaxWidth().aspectRatio(1f).clip(Squircle(14.dp)).background(colors.field).clickable(enabled = busy == null, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (busy != null) androidx.compose.material3.CircularProgressIndicator(Modifier.size(20.dp), color = colors.accent, strokeWidth = 2.dp)
+        else Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Icon(Ico.Add, null, Modifier.size(28.dp), tint = colors.accent)
+            Spacer(Modifier.height(4.dp))
+            Text("Add", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = colors.chipOnInk)
+        }
+    }
+}
+
+/** A live link's Add files row at the end of its list, laid out as a file's row: + where the picture goes. */
+@Composable
+private fun AddFilesRow(busy: Int?, onClick: () -> Unit) {
+    Row(Modifier.fillMaxWidth().clickable(enabled = busy == null, onClick = onClick).padding(start = 16.dp, end = 8.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(48.dp).clip(Squircle(12.dp)).background(colors.chipOn), contentAlignment = Alignment.Center) {
+            if (busy != null) androidx.compose.material3.CircularProgressIndicator(Modifier.size(20.dp), color = colors.chipOnInk, strokeWidth = 2.dp)
+            else Icon(Ico.Add, null, Modifier.size(24.dp), tint = colors.chipOnInk)
+        }
+        Spacer(Modifier.width(14.dp))
+        Column(Modifier.weight(1f)) {
+            Text(if (busy != null) "Adding…" else "Add files", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = colors.chipOnInk, maxLines = 1)
+            Text(when { busy == null -> "Photos, videos, files and more"; busy <= 1 -> "1 item"; else -> "${busy.grouped()} items" }, fontSize = 13.sp, color = colors.muted, maxLines = 1)
+        }
+    }
+}
+
+/** ⋯'s menu for one of a live link's files, from its list row or a long press on its grid tile: Remove from link. */
+@Composable
+private fun RemoveMenu(open: Boolean, onDismiss: () -> Unit, removable: Boolean, onRemove: () -> Unit) {
+    androidx.compose.material3.DropdownMenu(
+        open, onDismiss, shape = Squircle(20.dp), containerColor = menuFill, tonalElevation = 0.dp, shadowElevation = 0.dp,
+    ) {
+        // The last file of a link without a note stays: a link keeps something to show.
+        MenuRow(Ico.Trash, "Remove from link", if (removable) "It stops showing at once" else "A link keeps its last file without a note", false) {
+            onDismiss()
+            if (removable) onRemove()
         }
     }
 }
@@ -1420,19 +1533,23 @@ private fun AccessRow(icon: ImageVector, title: String, hint: String, options: L
     }
 }
 
-/** Someone a link was shown to: their name (else their browser), their browser and when. */
+/** Someone a link was shown to: their name, else their browser ("Chrome on Android"), and when they opened it. */
 @Composable
 private fun ViewerRow(v: ShareViewer) {
-    val name = v.name ?: deviceOf(v.ua)
+    val name = Shares.viewerTitle(v.name, v.ua)
     Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         Avatar(name, v.who, 36.dp)
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Text(name, fontSize = 15.sp, color = colors.foreground, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(listOfNotNull(deviceOf(v.ua), v.at?.let { ago(it) }).joinToString(" · "), fontSize = 13.sp, color = colors.muted, maxLines = 1)
+            v.at?.let { Text(opened(ago(it)), fontSize = 13.sp, color = colors.muted, maxLines = 1) }
         }
     }
 }
+
+/** "Opened 2 min ago", "Opened just now", "Opened yesterday, 9:06 pm" from [ago]'s words. */
+internal fun opened(ago: String): String =
+    "Opened " + if (listOf("Just", "Today", "Yesterday").any { ago.startsWith(it) }) ago.replaceFirstChar { it.lowercase() } else ago
 
 /** The link's QR code on white (any camera reads it best), Save as picture and the offline code. */
 @Composable
@@ -1468,17 +1585,35 @@ private fun QrSheet(link: String, title: String, offline: Boolean, onOffline: (B
     }
 }
 
-/** One of a link's files in the grid, a square: a photo's or video's picture, a sound's play and wave, another file's type and name. */
+/**
+ * One of a link's files in the grid, a square: a photo's or video's picture, a sound's play and wave, another file's type
+ * and name. On a live link a long press opens the list row's ⋯ menu (Remove from link) from the tile.
+ */
 @Composable
-private fun LinkTile(f: ShareFile, modifier: Modifier, onOpen: () -> Unit) {
+private fun LinkTile(f: ShareFile, live: Boolean, removable: Boolean, modifier: Modifier, onOpen: () -> Unit, onRemove: () -> Unit) {
+    var menu by remember { mutableStateOf(false) }
+    val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
+    val press = Modifier.combinedClickable(
+        onClick = onOpen,
+        onLongClickLabel = if (live) "More for ${f.name}" else null,
+        onLongClick = if (live) ({ haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress); menu = true }) else null,
+    )
+    Box(modifier) {
+        LinkTileFace(f, press)
+        if (live) RemoveMenu(menu, { menu = false }, removable, onRemove)
+    }
+}
+
+@Composable
+private fun LinkTileFace(f: ShareFile, press: Modifier) {
     if (f.media) {
-        Box(modifier.clip(Squircle(14.dp)).clickable(onClick = onOpen)) { MediaTile(f.uri, f.mime.startsWith("video/"), f.seconds, f.name, Modifier.fillMaxWidth()) }
+        Box(Modifier.clip(Squircle(14.dp)).then(press)) { MediaTile(f.uri, f.mime.startsWith("video/"), f.seconds, f.name, Modifier.fillMaxWidth()) }
         return
     }
     val ext = f.name.substringAfterLast('.', "").uppercase().take(4).ifEmpty { "FILE" }
     val tint = extColour(ext)
     Box(
-        modifier.aspectRatio(1f).clip(Squircle(14.dp)).background(colors.field).background(tint.copy(alpha = if (colors.dark) 0.18f else 0.12f)).clickable(onClick = onOpen),
+        Modifier.fillMaxWidth().aspectRatio(1f).clip(Squircle(14.dp)).background(colors.field).background(tint.copy(alpha = if (colors.dark) 0.18f else 0.12f)).then(press),
         contentAlignment = Alignment.Center,
     ) {
         Column(Modifier.padding(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -1521,15 +1656,7 @@ private fun LinkFileRow(f: ShareFile, live: Boolean, removable: Boolean, modifie
                 Modifier.size(44.dp).clip(CircleShape).clickable { menu = true },
                 contentAlignment = Alignment.Center,
             ) { Icon(Ico.More, "More for ${f.name}", Modifier.size(20.dp), tint = colors.muted) }
-            androidx.compose.material3.DropdownMenu(
-                menu, { menu = false }, shape = Squircle(20.dp), containerColor = menuFill, tonalElevation = 0.dp, shadowElevation = 0.dp,
-            ) {
-                // The last file of a link without a note stays: a link keeps something to show.
-                MenuRow(Ico.Trash, "Remove from link", if (removable) "It stops showing at once" else "A link keeps its last file without a note", false) {
-                    menu = false
-                    if (removable) onRemove()
-                }
-            }
+            RemoveMenu(menu, { menu = false }, removable, onRemove)
         }
     }
 }

@@ -47,6 +47,7 @@ export function DevicePicker({
   focus,
   onFocused,
   onShareLinks,
+  onRestore,
 }: {
   /**
    * Those on the same AirVite as this window: on the host's own window, the guests that joined it in a browser by its
@@ -90,6 +91,8 @@ export function DevicePicker({
   onFocused?: () => void;
   /** Only on the host's own window: opens Share links, from the Share files & text button. */
   onShareLinks?: () => void;
+  /** Only on the host's own window: Restore connection, for when paired devices can't be reached. */
+  onRestore?: () => void;
 }) {
   const [tab, setTab] = useState<"landrop" | "local">("landrop");
   const [search, setSearch] = useState("");
@@ -155,6 +158,17 @@ export function DevicePicker({
       <div className={`relative flex-1 overflow-y-auto ${onShareLinks ? "pb-20" : ""}`}>
         {localNetworkBlocked && <LocalNetworkNote />}
         {onBluetoothOn && (bluetooth === "denied" || bluetooth === "off") && <BluetoothNote state={bluetooth} onTurnOn={onBluetoothOn} />}
+        {onRestore && away.length > 0 && (
+          <div className="mx-3 mt-3 flex items-center gap-3 rounded-2xl bg-field px-4 py-3">
+            <p className="min-w-0 flex-1 text-[13.5px] text-muted">A paired device can&rsquo;t be reached? Find it again and send what&rsquo;s waiting.</p>
+            <button
+              onClick={onRestore}
+              className="shrink-0 rounded-lg bg-accent-fill px-3 py-1.5 text-[13.5px] font-medium text-white transition-[filter] hover:brightness-110 active:scale-95"
+            >
+              Restore connection
+            </button>
+          </div>
+        )}
         {tab === "landrop" ? (
           <>
             <DeviceGroup title="Online" rows={online} loading={network === undefined || !!scanning} {...groupProps} />

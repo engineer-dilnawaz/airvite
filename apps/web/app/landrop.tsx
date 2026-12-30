@@ -63,7 +63,7 @@ import {
   type WifiNetwork,
 } from "@landrop/protocol";
 import { inWindow, pagesOf, plusOne, trimmed, withPage, type Pages } from "./chat-pages";
-import { ChatAvatar, ChatList, type ChatKind, type ChatSummary } from "./chat-list";
+import { ChatAvatar, ChatList, chatOrder, type ChatKind, type ChatSummary } from "./chat-list";
 import { AndroidAppOnly, useAndroidGate, useInstallApp } from "./install-app";
 import { parseJson } from "./json-viewer";
 import { mediaShape, smallPreview } from "./thumb";
@@ -146,6 +146,7 @@ import {
 } from "./ui";
 import { TOAST_AFTER_RELOAD_KEY, freshStart } from "./fresh-start";
 import { searchAcross } from "./chat-search";
+import { useRestoreConnection } from "./restore-connection";
 
 // Once for AirVite, before anything reads what this browser kept: chats' drafts and state go, settings stay.
 if (typeof window !== "undefined") freshStart();
@@ -1006,6 +1007,9 @@ function LanDropPage() {
     if (!res.ok) throw new Error(json.message ?? `Request failed (${res.status})`);
     return json as T;
   }
+
+  /** Restore connection, from Devices and from a paired chat that shows offline: its check, sheet and Toast. */
+  const restore = useRestoreConnection(api, (notice, done) => dispatch({ type: "notice", notice, done }));
 
   // iPhones keep the page the same size when the keyboard opens and scroll it up instead, which pushes the
   // header away and leaves the composer half hidden. Sizing the app to the visible area keeps both on screen.
@@ -2051,6 +2055,8 @@ function LanDropPage() {
           ),
           // Never reached on this Wi-Fi and not being tried: the ways that find it by themselves have failed.
           ...(device.kind === "phone" && !device.unpaired && !device.here && device.state === "away" && device.awayWhy === "elsewhere" && { onShowCode: () => setInviting(true) }),
+          // Offline: finding it again and sending what waits now, rather than at the next retry.
+          ...(state.isHost && !device.unpaired && !device.here && { onRestore: () => restore.start({ id: device.id, name: device.name }) }),
         },
       };
     }
@@ -2527,9 +2533,13 @@ function LanDropPage() {
       lastAt: last?.createdAt,
       unread: chatIds.reduce((sum, c) => sum + (unreadByChat.get(c) ?? 0), 0),
       typing: typingLabel(kind, typistsIn(chatIds)),
-      // Something picked or typed and not sent, said in place of the last message; not for the chat open beside it.
-      draft: id === activeChat?.id || id === editing?.chatId ? undefined : [trayLabel(trays[id] ?? NO_FILES), drafts[id]?.trim().replace(/\s*\n\s*/g, " ")].filter(Boolean).join(" · ") || undefined,
+      ...draftOf(id),
     };
+  };
+  /** Something picked or typed and not sent, said in place of the last message, and when (for the order); not for the chat open beside it. */
+  const draftOf = (id: string): Pick<ChatSummary, "draft" | "draftAt"> => {
+    const draft = id === activeChat?.id || id === editing?.chatId ? undefined : [trayLabel(trays[id] ?? NO_FILES), drafts[id]?.trim().replace(/\s*\n\s*/g, " ")].filter(Boolean).join(" · ") || undefined;
+    return draft ? { draft, draftAt: draftStore.at(id) ?? 0 } : {};
   };
   // Like WhatsApp: the LANDrop group, your groups, and conversations that have happened. A private chat
   // opened from the device list shows while it's open, and drops out again if it's left without a message.
@@ -2553,8 +2563,8 @@ function LanDropPage() {
       ]
         .filter((c) => c.kind !== "private" || c.lastAt !== undefined || c.id === activeChat?.id || isPairChat(c.id) || (c.guest && !c.removed))
         .map((c) => ({ ...c, pinned: pins.chats.includes(c.id) }))
-        // Pinned chats first, then the most recent conversation; an empty one just opened sits at the end.
-        .sort((a, b) => Number(b.pinned) - Number(a.pinned) || (b.lastAt ?? -1) - (a.lastAt ?? -1))
+        // Pinned chats first, then those with a draft (newest first), then the most recent conversation.
+        .sort(chatOrder)
     : [];
   function togglePinChat(id: string) {
     if (pins.chats.includes(id)) return unpinChat(id);
@@ -3185,6 +3195,7 @@ function LanDropPage() {
               networkAddresses={fetchNetworkAddresses}
               guestInvite={state.isHost ? makeGuestInvite : undefined}
               onShareLinks={state.isHost ? () => openShares({ kind: "list" }) : undefined}
+              onRestore={state.isHost ? () => restore.start() : undefined}
               localNetworkBlocked={state.isHost && localNetworkBlocked}
               bluetooth={state.isHost ? state.bluetooth : undefined}
               onBluetoothOn={() =>
@@ -3837,6 +3848,7 @@ function LanDropPage() {
             </div>
           </Sheet>
         )}
+        {restore.sheet}
         {unpairing && (
           <Sheet labelledBy="unpair-title" onClose={() => setUnpairing(undefined)}>
             <div className="px-6 pb-2 pt-3">

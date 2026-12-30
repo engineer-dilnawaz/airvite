@@ -123,6 +123,7 @@ fun ChatsScreen(node: Node, incoming: List<PairView>, go: Go, modifier: Modifier
     val typing by node.paired.typing.collectAsStateWithLifecycle()
     val liveGuests by node.guests.live.collectAsStateWithLifecycle()
     val drafts = query(node, emptyMap()) { node.store.drafts() }
+    val draftTimes = query(node, emptyMap()) { node.store.draftTimes() }
     // A chat's draft as its row says it: a voice note or files kept there first, then the words.
     fun draftOf(chatId: String) = listOfNotNull(Drafts.said(chatId), drafts[chatId]?.replace('\n', ' ')).joinToString(" · ").ifEmpty { null }
     val toaster = LocalToaster.current
@@ -153,8 +154,9 @@ fun ChatsScreen(node: Node, incoming: List<PairView>, go: Go, modifier: Modifier
                 else -> true
             }
         }
-        // Newest message first; a chat with nothing said yet counts from when it was paired.
-        .sortedByDescending { it.last?.createdAt ?: it.at }
+        // As WhatsApp: chats with a draft first, newest draft first (one from before drafts had a time after those);
+        // then newest message first, a chat with nothing said yet counting from when it was paired.
+        .sortedWith(draftsFirst({ if (draftOf(it.chatId) == null) null else draftTimes[it.chatId] ?: 0L }) { it.last?.createdAt ?: it.at })
     val pinned = shown.filter { it.chatId in pins }.sortedBy { pins.indexOf(it.chatId) }
     val rest = shown.filter { it.chatId !in pins }
     val unreadChats = rows.orEmpty().count { it.unread > 0 }
@@ -387,3 +389,10 @@ fun IncomingCard(node: Node, view: PairView) {
         }
     }
 }
+
+/**
+ * The chat list's order: chats with a draft first, newest draft first (`draftAt`: when its draft was last changed, 0 when
+ * unknown, null without one), then by `latest` (its newest message, else when it began), newest first.
+ */
+internal fun <T> draftsFirst(draftAt: (T) -> Long?, latest: (T) -> Long): Comparator<T> =
+    compareByDescending<T> { draftAt(it) ?: Long.MIN_VALUE }.thenByDescending(latest)

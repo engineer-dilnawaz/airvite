@@ -370,6 +370,13 @@ export const InfoIcon = icon(InfoCircle, 20);
 export const LinkIcon = icon(Link1, 20);
 export const SelectIcon = icon(TickSquare, 20);
 export const ClockIcon = icon(Clock, 14);
+/** The clock on your own message while a send is under way for it: its hand turns round (globals.css .clock-turning). */
+export const TurningClockIcon = ({ size = 14 }: IconProps) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.5} strokeLinecap="round" className="clock-turning" aria-hidden>
+    <circle cx="12" cy="12" r="10" />
+    <path className="clock-hand" d="M12 12V6.5" />
+  </svg>
+);
 export const AlertIcon = icon(Danger, 14);
 /** Iconsax has no pin, so this one is drawn to match: the same thin rounded stroke. */
 export const EditIcon = icon(Edit2, 20);
@@ -446,6 +453,8 @@ export function colourFor(seed: string): string {
 
 const AVATAR_SIZES = {
   xl: "size-28 text-[40px]",
+  /** Your own picture over everything (Settings → Profile). */
+  full: "size-full text-[96px]",
   profile: "size-20 text-[30px]",
   list: "size-[49px] text-[18px]",
   header: "size-10 text-[15px]",

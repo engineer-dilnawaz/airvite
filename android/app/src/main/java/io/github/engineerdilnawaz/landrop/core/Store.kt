@@ -57,6 +57,8 @@ data class Message(
     val albumCount: Int? = null,
     /** Who reacted with what, oldest first: read with a chat's page (Store.bubbles), never stored on the row. */
     val reactions: List<Reaction> = emptyList(),
+    /** This phone's own: the device it went to refused it (400), so it isn't waiting any more; Send again tries once more. */
+    val refused: Boolean = false,
 )
 
 /**
@@ -122,6 +124,17 @@ data class ChatEvent(val kind: String, val at: Long, val count: Int? = null)
 
 /** Search in a chat counts its matches up to this; past it, "999+", and each step reads on to the next instead. */
 const val SEARCH_CAP = 1000
+
+/**
+ * The messages table's `delivered` column: this phone's own still waiting (0), delivered (1), or refused by the device it
+ * went to (-1). Refused is its own value so it reads as neither waiting (it would sit on the clock as if it could still
+ * go) nor delivered, and survives a restart.
+ */
+private const val WAITING = 0
+private const val DELIVERED = 1
+private const val REFUSED = -1
+internal fun deliveryColumn(delivered: Boolean, refused: Boolean) = when { delivered -> DELIVERED; refused -> REFUSED; else -> WAITING }
+internal fun deliveryOf(column: Int): Pair<Boolean, Boolean> = (column == DELIVERED) to (column == REFUSED)
 /** How many messages from before search had its index are indexed in one go: a few milliseconds a slice. */
 private const val SEARCH_INDEX_SLICE = 5000L
 /** How many rows of messages from before kept counts are looked at for links in one short transaction (buildKeptCounts). */
@@ -179,7 +192,7 @@ private const val KV_SMALL = 1024
  * chats, the outbox of news still to deliver, and what's been read. The phone's own counterpart of a laptop's
  * contacts.db. Every change bumps `changes`, which the screens watch to read again.
  */
-class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 28), PeerStore {
+class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 29), PeerStore {
     /** Where the chats' files are kept, one per message, named by its id: Documents/LANDrop/Files (see [Backup]). */
     val filesDir = Backup.filesDir(context)
     val cacheDir: java.io.File = context.cacheDir
@@ -280,6 +293,7 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 28
         addShares(db)
         addReactions(db)
         addShareEdits(db)
+        addParked(db)
     }
 
     /** A restored backup comes without its search index (Backup.swapInRestored): made again here, then filled in the background. */
@@ -341,6 +355,8 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 28
         if (oldVersion < 27) addReactions(db)
         // Links from before last as long as they were given; their viewers from before have no name (shown as their device).
         if (oldVersion < 28) addShareEdits(db)
+        // A new column only: everything waiting from before still goes.
+        if (oldVersion < 29) addParked(db)
     }
 
     /**
@@ -565,6 +581,9 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 28
      * Share links made editable: how long each was given (`lasts`, null = until stopped), so a new end counts from when
      * it's changed and Use again gives the same length; and each view's name, browser and when, for "Opened by".
      */
+    /** What a paired device refused (400), kept off the queue rather than dropped, so Send again can try it once more. */
+    private fun addParked(db: SQLiteDatabase) = db.execSQL("ALTER TABLE outbox ADD COLUMN parked INTEGER NOT NULL DEFAULT 0")
+
     private fun addShareEdits(db: SQLiteDatabase) {
         db.execSQL("ALTER TABLE shares ADD COLUMN lasts INTEGER")
         db.execSQL("UPDATE shares SET lasts = until - created_at WHERE until IS NOT NULL")
@@ -825,7 +844,7 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 28
 
     private fun Cursor.message() = Message(
         id = getString(0), chatId = getString(1), senderId = getString(2), senderName = getString(3), createdAt = getLong(4),
-        text = getString(5), replyTo = getString(6)?.let { wire.decodeFromString<ReplyTo>(it) }, delivered = getInt(7) == 1,
+        text = getString(5), replyTo = getString(6)?.let { wire.decodeFromString<ReplyTo>(it) }, delivered = getInt(7) == DELIVERED, refused = getInt(7) == REFUSED,
         attachment = if (isNull(8)) null else Attachment(
             name = getString(8), size = getLong(9), mimeType = getString(10), sha256 = getString(11), status = getString(12), source = getString(13),
             ratio = if (isNull(14)) null else getFloat(14), seconds = if (isNull(15)) null else getInt(15),
@@ -1344,7 +1363,7 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 28
             put("id", m.id); put("chat_id", m.chatId); put("sender_id", m.senderId); put("sender_name", m.senderName)
             put("created_at", m.createdAt); put("text", m.text); put("reply_to", m.replyTo?.let { wire.encodeToString(it) })
             put("link_count", linkCount(m.text).takeIf { it > 0 })
-            put("delivered", if (m.delivered) 1 else 0); put("vouch", vouch); put("vouch_sent_at", vouchSentAt); put("edited_at", m.editedAt)
+            put("delivered", deliveryColumn(m.delivered, m.refused)); put("vouch", vouch); put("vouch_sent_at", vouchSentAt); put("edited_at", m.editedAt)
             if (m.deleted) put("deleted", 1)
             put("album_id", m.albumId)
             put("album_count", m.albumCount)
@@ -1858,6 +1877,19 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 28
             buildMap { while (c.moveToNext()) c.getString(1).takeIf { it.isNotBlank() }?.let { put(c.getString(0).removePrefix("setting.draft:"), it) } }
         }
 
+    /** A chat's draft kept, with when (blank words clear both): the chat list puts chats with one first, newest first. */
+    fun setDraft(chatId: String, words: String) {
+        if (words.isBlank()) { drop("setting.draft:$chatId"); drop("setting.draft_at:$chatId") }
+        else { put("setting.draft:$chatId", words); put("setting.draft_at:$chatId", System.currentTimeMillis().toString()) }
+        changed()
+    }
+
+    /** When each chat's draft was last changed, by chat. Drafts from before this was kept have none. */
+    fun draftTimes(): Map<String, Long> =
+        readableDatabase.rawQuery("SELECT key, value FROM kv WHERE key LIKE 'setting.draft_at:%'", null).use { c ->
+            buildMap { while (c.moveToNext()) c.getString(1).toLongOrNull()?.let { put(c.getString(0).removePrefix("setting.draft_at:"), it) } }
+        }
+
     // ---------- Copies ----------
 
     /** A paired device copied one of this phone's messages. */
@@ -1918,36 +1950,61 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 28
     }
 
     fun next(deviceId: String): Outgoing? =
-        readableDatabase.rawQuery("SELECT seq, event, message_id FROM outbox WHERE device_id = ? ORDER BY seq LIMIT 1", arrayOf(deviceId))
+        readableDatabase.rawQuery("SELECT seq, event, message_id FROM outbox WHERE device_id = ? AND parked = 0 ORDER BY seq LIMIT 1", arrayOf(deviceId))
             .use { if (it.moveToFirst()) Outgoing(it.getLong(0), wire.decodeFromString(it.getString(1)), it.getString(2)) else null }
 
     /** What's waiting for a device, oldest first, at most `limit` of it. */
     fun waiting(deviceId: String, limit: Int): List<Outgoing> =
-        readableDatabase.rawQuery("SELECT seq, event, message_id FROM outbox WHERE device_id = ? ORDER BY seq LIMIT ?", arrayOf(deviceId, "$limit"))
+        readableDatabase.rawQuery("SELECT seq, event, message_id FROM outbox WHERE device_id = ? AND parked = 0 ORDER BY seq LIMIT ?", arrayOf(deviceId, "$limit"))
             .use { c -> buildList { while (c.moveToNext()) c.getString(1).let { add(Outgoing(c.getLong(0), wire.decodeFromString(it), c.getString(2), it.length)) } } }
 
     /**
      * It was heard: off the outbox, and its message shows as delivered once every device it went to has it (a group's).
-     * Not [heard] (refused, and no one else has it), it's off the outbox without counting as delivered.
+     * Not [heard] (refused for what it says, and no one else has it): one of this phone's own messages not delivered yet
+     * is kept aside (parked), off the queue so the rest still goes, and shows as couldn't be delivered once nothing of it
+     * is still going; Send again (sendAgain) puts it back. Anything else refused is dropped.
      */
     fun done(item: Outgoing, heard: Boolean = true) {
-        writableDatabase.delete("outbox", "seq = ?", arrayOf(item.seq.toString()))
+        val refusedMessage = !heard && item.messageId != null &&
+            readableDatabase.rawQuery("SELECT 1 FROM messages WHERE id = ? AND sender_id = 'self' AND delivered = $WAITING", arrayOf(item.messageId)).use { it.moveToFirst() }
+        if (refusedMessage) writableDatabase.update("outbox", ContentValues().apply { put("parked", 1) }, "seq = ?", arrayOf(item.seq.toString()))
+        else writableDatabase.delete("outbox", "seq = ?", arrayOf(item.seq.toString()))
         val stillGoing = item.messageId != null &&
-            readableDatabase.rawQuery("SELECT 1 FROM outbox WHERE message_id = ? LIMIT 1", arrayOf(item.messageId)).use { it.moveToFirst() }
-        if (item.messageId != null && !stillGoing && heard) {
-            writableDatabase.update("messages", ContentValues().apply { put("delivered", 1) }, "id = ?", arrayOf(item.messageId))
+            readableDatabase.rawQuery("SELECT 1 FROM outbox WHERE message_id = ? AND parked = 0 LIMIT 1", arrayOf(item.messageId)).use { it.moveToFirst() }
+        if (item.messageId == null || stillGoing) return
+        if (heard) {
+            // Someone has it: nothing of it waits aside any more.
+            writableDatabase.delete("outbox", "message_id = ? AND parked = 1", arrayOf(item.messageId))
+            writableDatabase.update("messages", ContentValues().apply { put("delivered", DELIVERED) }, "id = ?", arrayOf(item.messageId))
+            changed(chatOf(item.messageId))
+        } else if (refusedMessage && writableDatabase.update("messages", ContentValues().apply { put("delivered", REFUSED) }, "id = ? AND delivered = $WAITING", arrayOf(item.messageId)) > 0) {
             changed(chatOf(item.messageId))
         }
     }
 
+    /** One of this phone's own that was refused, back on the queue (in its old place) to be tried once more; who it waits for. */
+    fun unpark(messageId: String): List<String> {
+        val devices = readableDatabase.rawQuery("SELECT DISTINCT device_id FROM outbox WHERE message_id = ? AND parked = 1", arrayOf(messageId))
+            .use { c -> buildList { while (c.moveToNext()) add(c.getString(0)) } }
+        if (devices.isEmpty()) return devices
+        writableDatabase.update("outbox", ContentValues().apply { put("parked", 0) }, "message_id = ?", arrayOf(messageId))
+        if (writableDatabase.update("messages", ContentValues().apply { put("delivered", WAITING) }, "id = ? AND delivered = $REFUSED", arrayOf(messageId)) > 0) changed(chatOf(messageId))
+        return devices
+    }
+
+    /** The paired devices one of this phone's own messages still waits for (not those that refused it). */
+    fun waitingFor(messageId: String): List<String> =
+        readableDatabase.rawQuery("SELECT DISTINCT device_id FROM outbox WHERE message_id = ? AND parked = 0", arrayOf(messageId))
+            .use { c -> buildList { while (c.moveToNext()) add(c.getString(0)) } }
+
     /** One of this phone's own Lounge messages that waited for its Wi-Fi went: it shows as sent. */
     fun markDelivered(id: String) {
-        writableDatabase.update("messages", ContentValues().apply { put("delivered", 1) }, "id = ?", arrayOf(id))
+        writableDatabase.update("messages", ContentValues().apply { put("delivered", DELIVERED) }, "id = ?", arrayOf(id))
         changed(chatOf(id))
     }
 
     fun withNews(): List<String> =
-        readableDatabase.rawQuery("SELECT DISTINCT device_id FROM outbox", null).use { c -> buildList { while (c.moveToNext()) add(c.getString(0)) } }
+        readableDatabase.rawQuery("SELECT DISTINCT device_id FROM outbox WHERE parked = 0", null).use { c -> buildList { while (c.moveToNext()) add(c.getString(0)) } }
 
     // ---------- Replays ----------
 
@@ -2123,6 +2180,29 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 28
      * One file taken out of a link, unless it's the last of a link without text ([Shares.canRemove]): checked and done in
      * one write. Its URI, to give its grant back when nothing else reads it; null when nothing was removed.
      */
+    /** More files at the end of a live link, in order. False when there's no such link or it was stopped. */
+    fun addShareFiles(shareId: String, files: List<ShareFile>): Boolean {
+        val db = writableDatabase
+        var added = false
+        db.beginTransaction()
+        try {
+            val open = db.rawQuery("SELECT 1 FROM shares WHERE id = ? AND stopped_at IS NULL", arrayOf(shareId)).use { it.moveToFirst() }
+            if (open) {
+                val next = db.rawQuery("SELECT COALESCE(MAX(idx), -1) + 1 FROM share_files WHERE share_id = ?", arrayOf(shareId)).use { c -> if (c.moveToFirst()) c.getInt(0) else 0 }
+                files.forEachIndexed { i, f ->
+                    db.insertOrThrow("share_files", null, ContentValues().apply {
+                        put("share_id", shareId); put("id", f.id); put("idx", next + i); put("name", f.name); put("size", f.size); put("mime", f.mime)
+                        put("ratio", f.ratio); put("seconds", f.seconds); put("uri", f.uri)
+                    })
+                }
+                added = true
+            }
+            db.setTransactionSuccessful()
+        } finally { db.endTransaction() }
+        if (added) changed()
+        return added
+    }
+
     fun removeShareFile(shareId: String, fileId: String): String? {
         val db = writableDatabase
         var removed: String? = null

@@ -4,6 +4,9 @@ import androidx.compose.foundation.Image
 import androidx.compose.ui.res.painterResource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.size
@@ -132,13 +135,33 @@ fun failedReason(reason: String, name: String): String = when (reason) {
 fun SectionLabel(text: String, modifier: Modifier = Modifier) =
     Text(text.uppercase(), modifier = modifier, style = MaterialTheme.typography.labelMedium, color = colors.muted, letterSpacing = 0.8.sp)
 
-/** A profile picture over everything, as big as the screen allows; a tap or Back closes it. */
+/**
+ * A profile picture over everything, as big as the screen allows; a tap or Back closes it. With [onChange] (your own
+ * photo) a header on top closes it and changes the photo from its corner, as WhatsApp's does.
+ */
 @Composable
-fun FullAvatar(onDismiss: () -> Unit, picture: @Composable (Dp) -> Unit) {
-    androidx.compose.ui.window.Dialog(onDismiss, androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
+fun FullAvatar(onDismiss: () -> Unit, title: String = "", onChange: (() -> Unit)? = null, picture: @Composable (Dp) -> Unit) {
+    androidx.compose.ui.window.Dialog(onDismiss, androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+        // Black under the status and navigation bars too, with light icons on it whatever the theme.
+        val view = androidx.compose.ui.platform.LocalView.current
+        androidx.compose.runtime.SideEffect {
+            (view.parent as? androidx.compose.ui.window.DialogWindowProvider)?.window?.let {
+                androidx.core.view.WindowCompat.getInsetsController(it, view).apply { isAppearanceLightStatusBars = false; isAppearanceLightNavigationBars = false }
+            }
+        }
         androidx.compose.foundation.layout.BoxWithConstraints(
             Modifier.fillMaxSize().background(Color.Black).clickable(interactionSource = null, indication = null, onClick = onDismiss),
             contentAlignment = Alignment.Center,
-        ) { picture(minOf(maxWidth, maxHeight) - 32.dp) }
+        ) {
+            picture(minOf(maxWidth, maxHeight) - 32.dp)
+            if (onChange != null) androidx.compose.foundation.layout.Row(
+                Modifier.align(Alignment.TopCenter).fillMaxWidth().statusBarsPadding().padding(4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                androidx.compose.material3.IconButton(onClick = onDismiss) { androidx.compose.material3.Icon(Ico.Back, "Close", tint = Color.White) }
+                Text(title, Modifier.weight(1f), color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                androidx.compose.material3.IconButton(onClick = onChange) { androidx.compose.material3.Icon(Ico.Camera, "Change photo", tint = Color.White) }
+            }
+        }
     }
 }

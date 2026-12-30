@@ -107,6 +107,14 @@ fun awayReason(peer: Peer, network: String?, now: Long): AwayReason {
     return if (lastWorked != null && lastWorked.network == network) AwayReason.Quiet else AwayReason.Elsewhere
 }
 
+/**
+ * Whether an address the Wi-Fi gave for a paired device (a broadcast's answer) is worth checking: when it isn't here, or
+ * when it is but at another address. A device shown here only because it keeps calling this phone is kept at the port
+ * it was last reached on; once it comes back on another port (after a restart), that one refuses, and the answer with
+ * its real port was thrown away for being "here" already, so nothing ever reached it again.
+ */
+fun worthTrying(paired: Boolean, hereAt: String?, url: String): Boolean = paired && hereAt != url
+
 // ---------- The directory ----------
 
 /** What the directory keeps of paired devices: the Store, or a stand-in in tests. */
@@ -237,6 +245,19 @@ class PeerDirectory(
             set(peer.copy(state = PeerState.Reaching, since = at, was = PeerState.Away))
             scope.launch { check(peer.id) }
         }
+    }
+
+    /**
+     * Restore connection: what this phone believed about who's here is dropped and every paired device is checked again
+     * now at its routes (the health challenge is the handshake), with retries starting over from the shortest wait.
+     */
+    fun restore() {
+        retries.clear()
+        // Who was away is read before anyone is checked: a device shown here whose check ends at once (no answer) is
+        // away by the time a second look would run, and would be checked twice.
+        val away = peers.values.filter { it.state == PeerState.Away && it.routes.isNotEmpty() }.map { it.id }
+        networkChanged()
+        for (id in away) scope.launch { check(id) }
     }
 
     /** Its best route on this Wi-Fi. */

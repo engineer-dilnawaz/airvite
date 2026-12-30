@@ -129,7 +129,7 @@ internal fun ChatDraftEffects(
         // Written only when it's changed: every write tells every screen the store changed.
         if (!draftLoaded || editing != null || words.trim() == keptDraft.trim()) return
         keptDraft = words
-        node.save { if (words.isBlank()) store.clearSetting("draft:$chatId") else store.setSetting("draft:$chatId", words) }
+        node.save { store.setDraft(chatId, words) }
     }
     LaunchedEffect(draft, draftLoaded) { delay(600); keepDraft(draft) }
     val keepNow by rememberUpdatedState({ keepDraft(draft) })

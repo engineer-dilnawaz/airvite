@@ -107,6 +107,10 @@ private data class DevIssueFile(
  * and the files on the phone are deleted; what's in GitHub stays.
  */
 object DevLog {
+    /** The first two lines of an issue's log.txt (version, device, id, since when; the network and port now), set by the app. */
+    var header: (onSince: Long?) -> String = { "" }
+    /** When Developer mode was turned on this run. */
+    private var onSince: Long? = null
     /** This phone's LANDrop name, set by the app: each issue carries it, so the developer can filter by device. */
     var name: () -> String? = { null }
     private lateinit var dir: File
@@ -140,6 +144,8 @@ object DevLog {
         dir = File(context.filesDir, "devlog").apply { mkdirs() }
         if (_on.value) return
         _on.value = true
+        onSince = System.currentTimeMillis()
+        Journal.add("Developer mode turned on", up = false)
         File(dir, "shots").mkdirs()
         File(dir, "logs").mkdirs()
         _issues.value = runCatching { wire.decodeFromString(ListSerializer(DevIssue.serializer()), issuesFile.readText()) }.getOrDefault(emptyList())
@@ -182,13 +188,16 @@ object DevLog {
         val stack = Log.getStackTraceString(error).lines()
         if (!recoveredSeen.add(stack.take(3).joinToString("|"))) return
         val id = UUID.randomUUID().toString()
-        logOf(id).writeText(logNow() + "\n\n--- recovered from ---\n" + stack.joinToString("\n"))
+        logOf(id).writeText(JournalBook.withJournal(logNow(), Journal.lines(), java.time.ZoneId.systemDefault()) + "\n\n--- recovered from ---\n" + stack.joinToString("\n"))
         add(DevIssue(id, "Recovered: ${stack.firstOrNull()?.take(110) ?: "unknown"}", listOf("Caught by the app, which kept running") + stack.take(8).map { it.trim() }, emptyList(), System.currentTimeMillis()))
         uploadPending()
     }
 
-    /** A note in the log, for things the code doesn't log on its own (screens opened). */
-    fun note(text: String) { if (_on.value) Log.i(TAG, text) }
+    /**
+     * A note, for things the code doesn't log on its own (screens opened): kept always in the journal (here only, never
+     * uploaded), so an issue written later carries it even if Developer mode was off then; in this log too while it's on.
+     */
+    fun note(text: String) = Journal.add(text, up = false)
 
     /** Before the app goes, what crashed it is written down, as the recorder may not get to it. */
     private fun watchCrashes() {
@@ -283,7 +292,7 @@ object DevLog {
     fun write(title: String, points: List<String>, shots: List<String>, video: String?): String {
         val id = UUID.randomUUID().toString()
         Log.i(TAG, "issue written: $title")
-        logOf(id).writeText(logNow())
+        logOf(id).writeText(runCatching { header(onSince) }.getOrDefault("") + "\n\n" + JournalBook.withJournal(logNow(), Journal.lines(), java.time.ZoneId.systemDefault()))
         add(DevIssue(id, title, points, shots, System.currentTimeMillis(), video = video))
         uploadPending()
         return id

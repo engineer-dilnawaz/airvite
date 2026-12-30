@@ -81,6 +81,21 @@ class LanDropApp : Application(), Notifier, coil3.SingletonImageLoader.Factory {
         io.github.engineerdilnawaz.landrop.core.Wipe.runOnce(this, store)
         io.github.engineerdilnawaz.landrop.core.LocalRoute.start(this)
         node = Node(this, this, store)
+        io.github.engineerdilnawaz.landrop.core.Journal.open(this) {
+            io.github.engineerdilnawaz.landrop.core.JournalDevice(
+                node.store.identity.id, node.selfName(), io.github.engineerdilnawaz.landrop.core.Journal.model(),
+                io.github.engineerdilnawaz.landrop.core.Journal.os(), io.github.engineerdilnawaz.landrop.core.Journal.app(), node.net.mode.value.summary(),
+            )
+        }
+        io.github.engineerdilnawaz.landrop.core.Journal.busy = { node.paired.progress.value.isNotEmpty() }
+        io.github.engineerdilnawaz.landrop.core.DevLog.header = { since ->
+            val t = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US)
+            val kept = io.github.engineerdilnawaz.landrop.core.Journal.lines().firstOrNull()?.at
+            val j = io.github.engineerdilnawaz.landrop.core.Journal
+            "AirVite ${j.app()} · ${j.model()} · ${j.os()} · id ${node.store.identity.id.take(6)} · Developer mode on since ${since?.let { t.format(java.util.Date(it)) } ?: "?"} (log kept since ${kept?.let { t.format(java.util.Date(it)) } ?: "?"})\n" +
+                "Network now: ${node.net.mode.value.summary()} · server :${node.port.value}"
+        }
+        io.github.engineerdilnawaz.landrop.core.journal("app started")
         io.github.engineerdilnawaz.landrop.core.DevLog.name = { node.store.name() }
         if (node.store.switch("dev_mode", false)) io.github.engineerdilnawaz.landrop.core.DevLog.start(this)
         io.github.engineerdilnawaz.landrop.core.DevMetrics.show(node.store.switch("perf_monitor", false))

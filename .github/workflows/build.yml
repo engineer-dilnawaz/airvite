@@ -48,6 +48,14 @@ jobs:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+      # R8's map from the shortened names back to the real ones: a crash report from this build (Developer mode writes
+      # them with names like ed8.i) reads in source terms with `retrace mapping.txt`. Kept 90 days, never published.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-mapping
+          path: android/app/build/outputs/mapping/release/mapping.txt
+          retention-days: 90
+          if-no-files-found: warn
       # The version file is how an installed app knows the computer has a newer one to offer.
       - if: ${{ !inputs.test }}
         run: |

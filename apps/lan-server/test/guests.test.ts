@@ -4,13 +4,13 @@ import { mkdir, mkdtemp, truncate, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import WebSocket from "ws";
-import { GUEST_PLAIN_MIN_BYTES, GUEST_PLAIN_MS, guestChatId, routes, SHARE_MAX_PENDING, type GuestInvite, type Message, type ServerEvent, type ShareDetail } from "@landrop/protocol";
+import { GUEST_PLAIN_MIN_BYTES, GUEST_PLAIN_MS, guestChatId, routes, SHARE_MAX_FILES, SHARE_MAX_PENDING, type GuestInvite, type Message, type ServerEvent, type ShareDetail } from "@landrop/protocol";
 import { agree, b64u, BodyOpener, bodyKey, ephemeral, FrameCipher, GUEST_CHUNK, nonceOf, open as openSealed, seal, sealBody, sessionKeys, unb64u } from "@landrop/protocol/guest-crypto";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { fakeDiscovery } from "../src/discovery.js";
 import { guestName, MAX_ASKS, mayResume, passHash, sealedPass, siteLink, whoJoins, RENAMES_PER_MINUTE, renameRefusal, REPORTS_PER_HOUR, reportAllowed, sealWhole, type GuestIssues, type HostedGuest } from "../src/guests.js";
 import { connect, laptop, type Laptop } from "./peers.js";
-import { setUpShares, shareDecision, ShareStore } from "../src/shares.js";
+import { browserName, setUpShares, shareDecision, ShareStore, viewerTitle } from "../src/shares.js";
 import { DatabaseSync } from "node:sqlite";
 
 // The laptop hosts browser guests exactly as the Android app does (core/Guests.kt): these speak the guest page's wire
@@ -1248,7 +1248,54 @@ describe("share links", () => {
     const store = new ShareStore(db);
     expect(store.get("a")!.lasts).toBe(86400000);
     expect(store.get("b")!.lasts).toBeNull();
-    expect(store.viewers("a")).toEqual([{ who: "old-viewer", ua: "Browser" }]);
+    // Kept before names and browsers were: named as a browser, not left blank.
+    expect(store.viewers("a")).toEqual([{ who: "old-viewer", name: "Browser", ua: "Browser" }]);
+  });
+
+  it("puts more files in a live link where they are: open pages get them in place, and an ended or full link refuses", async () => {
+    // The owner adds to a link people already have open: they must see the new files without reopening it, read them
+    // with the ticket they hold, and nothing must be copied. A stopped link stays closed: adding never revives it.
+    const me = await host();
+    const sh = await share(me, { files: [{ path: await file(me, "a.txt", Buffer.from("hello")) }] });
+    const v = await viewer(me, sh);
+    const shown = (await v.waitFor((f) => f.t === "shared")) as Shared;
+    const added = await file(me, "b.txt", Buffer.from("more"));
+    const res = await me.window.api("POST", routes.shareAddFiles(sh.s), { files: [{ path: added }] });
+    expect(res.status).toBe(200);
+    expect(((await res.json()) as ShareDetail).fileList.map((f) => f.name)).toEqual(["a.txt", "b.txt"]);
+    const again = (await v.waitFor((f) => f.t === "shared" && (f as Shared).share.files.length === 2)) as Shared;
+    expect(again.ticket).toBe(shown.ticket);
+    const b = again.share.files.find((f) => f.name === "b.txt")!;
+    expect((await fetch(`${me.base}/g/file/${b.id}`, { headers: { "x-airvite-ticket": shown.ticket } })).status).toBe(200);
+
+    // Something that isn't a file, or nothing at all, is refused and the link stays as it was.
+    expect((await me.window.api("POST", routes.shareAddFiles(sh.s), { files: [{ path: join(me.dataDir, "gone.txt") }] })).status).toBe(400);
+    expect((await me.window.api("POST", routes.shareAddFiles(sh.s), { files: [] })).status).toBe(400);
+    // Past the most a link holds, counted with what it has.
+    const many = Array.from({ length: SHARE_MAX_FILES - 1 }, () => ({ path: added }));
+    expect((await me.window.api("POST", routes.shareAddFiles(sh.s), { files: many })).status).toBe(409);
+    const kept = (await (await me.window.api("GET", routes.share(sh.s))).json()) as ShareDetail;
+    expect(kept.fileList.map((f) => f.name)).toEqual(["a.txt", "b.txt"]);
+
+    expect((await me.window.api("POST", routes.shareStop(sh.s))).status).toBe(204);
+    expect((await me.window.api("POST", routes.shareAddFiles(sh.s), { files: [{ path: added }] })).status).toBe(409);
+  });
+
+  it("names someone who opened a link without a name by their browser", () => {
+    // Two people on the same kind of phone must not both read as "Browser" in Opened by.
+    const androidChrome = "Mozilla/5.0 (Linux; Android 14; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36";
+    const iPhoneSafari = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1";
+    const samsung = "Mozilla/5.0 (Linux; Android 14; SM-S731B) AppleWebKit/537.36 (KHTML, like Gecko) SamsungBrowser/27.0 Chrome/125.0.0.0 Mobile Safari/537.36";
+    const edge = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 Edg/131.0.0.0";
+    expect(browserName(androidChrome)).toBe("Chrome on Android");
+    expect(browserName(iPhoneSafari)).toBe("Safari on iPhone");
+    expect(browserName(samsung)).toBe("Samsung Internet on Android");
+    expect(browserName(edge)).toBe("Edge on Windows");
+    expect(browserName("")).toBe("Browser");
+    // A name they typed wins; the bare device older versions kept as a name reads as their browser.
+    expect(viewerTitle("Sam", androidChrome)).toBe("Sam");
+    expect(viewerTitle(null, androidChrome)).toBe("Chrome on Android");
+    expect(viewerTitle("Android", androidChrome)).toBe("Chrome on Android");
   });
 });
 

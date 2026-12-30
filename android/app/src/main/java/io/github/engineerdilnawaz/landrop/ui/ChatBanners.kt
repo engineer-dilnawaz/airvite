@@ -77,6 +77,16 @@ internal class ChatBannersState(
     var replyTo by replyTo
 }
 
+/**
+ * The chats whose notice bar shows now, so its dome hangs under the header or the bar: their message list keeps its first
+ * row clear of the dome ([DOME_ROOM]) instead of the dome sitting on it (on the scope card, the same fill, the two ran
+ * together). Written as the bar comes and goes, read only as the list is measured.
+ */
+internal val domedChats = androidx.compose.runtime.mutableStateMapOf<String, Boolean>()
+
+/** The dome's height under its bar (Foldable's tab), and so the room left above a chat's first row while it shows. */
+internal val DOME_ROOM = 24.dp
+
 /** Under the header: one notice at a time (who joined, scan its code, history asked or coming, the pinned message), and in
  * the Lounge the Wi-Fi it shows, with the sheets to pick it and to choose where words wait to go. */
 @Composable
@@ -127,8 +137,15 @@ internal fun ChatBannersState.ChatBanners() {
     }
     // Only once the Lounge has messages from more than one Wi-Fi: with one, All and it are the same. One pill says
     // whose messages show; the Wi-Fis to pick from are in a sheet. It folds away with the notices, as one block.
+    val netPill = lounge && picked.isEmpty() && !searching && netChips.size > 1
+    // The bar shows (and its dome hangs) with a notice or the Wi-Fi pill, as NoticeBanner decides.
+    val domed = notices.isNotEmpty() || netPill
+    androidx.compose.runtime.DisposableEffect(chatId, domed) {
+        if (domed) domedChats[chatId] = true else domedChats.remove(chatId)
+        onDispose { domedChats.remove(chatId) }
+    }
     NoticeBanner(notices,
-        below = if (lounge && picked.isEmpty() && !searching && netChips.size > 1) ({ Row(
+        below = if (netPill) ({ Row(
         Modifier.fillMaxWidth().background(colors.panel).padding(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 8.dp),
     ) {
         val shown = netChips.firstOrNull { it.id == netFilter }

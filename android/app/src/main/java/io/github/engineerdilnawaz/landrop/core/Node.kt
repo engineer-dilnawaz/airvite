@@ -29,7 +29,33 @@ class Node(private val context: Context, private val notify: Notifier, val store
     val scope = CoroutineScope(SupervisorJob() + loop + Survive)
     val discovery = Discovery(context)
     /** Every other LANDrop by who it is, and whether it's here: what every screen reads, never Bonjour directly. */
-    val peers: PeerDirectory = PeerDirectory(store, scope, network = ::network, onHealth = { id, health -> paired.heardHealth(id, health) })
+    val peers: PeerDirectory = PeerDirectory(store, scope, network = ::network, onHealth = { id, health -> paired.heardHealth(id, health); heardMode(id, health) })
+
+    /** Each paired device's connection mode as it last said (Health.mode): journaled when it changes. */
+    private val peerModes = java.util.concurrent.ConcurrentHashMap<String, String>()
+    private fun heardMode(id: String, health: Health) {
+        val mode = health.mode?.take(160)?.let(::shortMode) ?: return
+        if (peerModes.put(id, mode) != mode) journal("${who(health.name ?: store.byId(id)?.name, id)} · their mode: $mode")
+    }
+
+    /** When each paired device last answered the Wi-Fi broadcast, and was last seen over Bluetooth: for Restore's line. */
+    private val broadcastHeard = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    private val bluetoothSeen = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    /** Paired devices the Wi-Fi was asked about for a failed delivery, until one gets through: noted once each time. */
+    private val whereAsked = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    private fun askedWhere(id: String) {
+        if (!whereAsked.add(id)) return
+        val at = System.currentTimeMillis()
+        val name = store.byId(id)?.name
+        journal("asked the Wi-Fi where ${who(name, id)} is (broadcast)")
+        scope.launch {
+            kotlinx.coroutines.delay(Broadcast.ASK_EVERY_MS)
+            if ((broadcastHeard[id] ?: 0L) < at) journal("no answer from ${who(name, id)} on the Wi-Fi")
+        }
+    }
+
+    /** The other device's last known mode, for Restore's check (its address says more: see [blockers]). */
+    fun peerMode(id: String): String? = peerModes[id]
     val avatars = Avatars(context)
     /** Finds paired devices nearby where the Wi-Fi hides them, and swaps addresses with them. */
     /**
@@ -38,8 +64,11 @@ class Node(private val context: Context, private val notify: Notifier, val store
      */
     private val broadcast = Broadcast({ _port.value }) { url ->
         scope.launch {
-            val id = Net.health(url)?.id ?: return@launch
-            if (store.byId(id)?.unpaired == false && id !in peers.here.value) peers.hinted(id, url, "broadcast")
+            val health = Net.health(url)
+            health?.id?.let { broadcastHeard[it] = System.currentTimeMillis() }
+            journal(health?.id?.let { "found ${who(health.name, it)} at ${hostPort(url)} via broadcast" } ?: "broadcast answer from ${hostPort(url)}, but nothing answers there")
+            val id = health?.id ?: return@launch
+            if (worthTrying(store.byId(id)?.unpaired == false, peers.here.value[id]?.url, url)) peers.hinted(id, url, "broadcast")
         }
     }
     /** Asked while a paired device is away: on start, and whenever who's here changes. */
@@ -69,6 +98,8 @@ class Node(private val context: Context, private val notify: Notifier, val store
         // Found nearby: tried at each address it gave, and here once one answers. Its photo stays as it was known.
         found = { info, askLink ->
             scope.launch {
+                bluetoothSeen[info.id] = System.currentTimeMillis()
+                journal("found ${who(info.name, info.id)} at ${info.urls.joinToString { hostPort(it) }} via bluetooth")
                 val known = peers.get(info.id)
                 for (url in info.urls) {
                     // The other kind of build (test or real) answering there is skipped; one not answering yet is still tried.
@@ -194,8 +225,10 @@ class Node(private val context: Context, private val notify: Notifier, val store
                 }
             }
         },
-        onUnreachable = { scope.launch { peers.failed(it, "couldn't deliver") } },
-        onReached = { id, url -> scope.launch { peers.worked(id, url, "inbound") } },
+        // Not reached where it's known to be, even if it's shown here: the Wi-Fi is asked where it is now (its port may
+        // have changed), at most every few seconds.
+        onUnreachable = { scope.launch { peers.failed(it, "couldn't deliver"); askedWhere(it); launch(Dispatchers.IO) { broadcast.ask() } } },
+        onReached = { id, url -> scope.launch { whereAsked.remove(id); peers.worked(id, url, "inbound") } },
         onHeardFrom = { id, address -> peers.heardFrom(id, address) },
         onHistoryAsk = notify::historyRequest,
         onHistoryAnswer = notify::historyAnswer,
@@ -301,7 +334,7 @@ class Node(private val context: Context, private val notify: Notifier, val store
             Health(
                 ok = true, protocolVersion = PROTOCOL_VERSION, host = selfName(), id = store.identity.id, name = selfName(), face = store.identity.id,
                 avatarAt = photoVersion(), proof = challenge?.let { PairCrypto.proveHealth(store.identity, it) }, kind = "phone", streams = true,
-                test = true.takeIf { Net.TEST_NETWORK },
+                test = true.takeIf { Net.TEST_NETWORK }, mode = net.mode.value.summary(),
             )
         },
         photo = { avatars.served(store.setting("avatar")) },
@@ -344,6 +377,7 @@ class Node(private val context: Context, private val notify: Notifier, val store
             bluetooth.start()
             paired.retry()
             paired.resumeFiles()
+            autoRestore()
         }
         vpn.start()
         net.start()
@@ -383,15 +417,15 @@ class Node(private val context: Context, private val notify: Notifier, val store
             },
         )
         // A VPN coming on is the usual reason devices stop finding each other, so it's worth saying out loud.
-        scope.launch { vpn.on.collect { if (it) notify.vpnOn() } }
+        scope.launch { vpn.on.collect { net.refreshMode(); if (it) notify.vpnOn() } }
         // What Bonjour hears goes to the directory: a LANDrop found (or changed) is here at once; one it lost is only
         // checked once it has been quiet for the grace period, so a missed announcement doesn't flicker it away.
         scope.launch {
             var before = emptyMap<String, Seen>()
             discovery.heard.collect { now ->
                 keepGoing {
-                    for ((id, seen) in now) if (before[id] != seen) peers.sighted(seen)
-                    for (id in before.keys - now.keys) peers.quiet(id)
+                    for ((id, seen) in now) if (before[id] != seen) peers.sighted(seen).also { if (before[id]?.url != seen.url) journal("found ${who(seen.name, id)} at ${hostPort(seen.url)} via Bonjour") }
+                    for (id in before.keys - now.keys) peers.quiet(id).also { journal("lost ${who(before[id]?.name, id)} on Bonjour") }
                 }
                 before = now
             }
@@ -401,6 +435,12 @@ class Node(private val context: Context, private val notify: Notifier, val store
             var before = emptyMap<String, Seen>()
             peers.here.collect { now ->
                 keepGoing {
+                    // The journal: who came and went, where, and why one went, to tell a closed app from a wrong address.
+                    for ((id, seen) in now) if (before[id]?.url != seen.url) journal("${who(seen.name, id)} here · ${hostPort(seen.url)}${peerModes[id]?.let { " · their mode: $it" }.orEmpty()}")
+                    for (id in before.keys - now.keys) {
+                        journal("${who(before[id]?.name, id)} away · last error: ${peers.get(id)?.lastError ?: "none"} · last seen ${peers.get(id)?.lastSeenAt?.let { java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US).format(java.util.Date(it)) } ?: "?"}")
+                        if (store.byId(id)?.unpaired == false) Journal.soon()
+                    }
                     // Every LANDrop here is followed, so its Lounge reaches this phone even when it can't reach back.
                     lounge.follow(now)
                     // Bluetooth looks while a paired device is away.
@@ -424,6 +464,111 @@ class Node(private val context: Context, private val notify: Notifier, val store
                     if (!now.keys.containsAll(before.keys)) askWhoIsHere()
                 }
                 before = now
+            }
+        }
+    }
+
+    // ---------- Restore connection ----------
+
+    /** What a Restore found: the paired devices back in touch, and those still not, with why. */
+    data class Restored(val back: List<String>, val still: List<Pair<String, String>>)
+
+    private val restoring = kotlinx.coroutines.sync.Mutex()
+    private val _restoreRunning = MutableStateFlow(false)
+    /** A Restore is going: the buttons show it and wait. */
+    val restoreRunning: StateFlow<Boolean> = _restoreRunning
+    private val lastAuto = mutableMapOf<String, Long>()
+
+    /**
+     * Restore connection, from the Devices tab or a chat (`only`: that paired device), or run quietly ("auto") when
+     * messages are stuck: reads the network again, starts this phone's server again on the same port (the automatic
+     * run only when it doesn't answer at its own Wi-Fi address, so guests and streams aren't cut for nothing), announces
+     * it again (Bonjour and broadcast), drops who it believed was here and finds them again (their routes, the
+     * broadcast's answers, Bluetooth, and asking those here), and sends everything waiting now. Each step and the
+     * outcome go in the journal. Null when one is already going.
+     */
+    suspend fun restoreConnection(only: String? = null, why: String = "asked"): Restored? = withContext(Dispatchers.IO) {
+        if (!restoring.tryLock()) return@withContext null
+        try {
+            _restoreRunning.value = true
+            val started = System.currentTimeMillis()
+            if (why != "auto") journal("Restore connection tapped ($why)")
+            else journal("restore: started quietly${only?.let { " for ${who(store.byId(it)?.name, it)}" }.orEmpty()}")
+            net.refreshMode()
+            val mode = net.mode.value
+            journal("restore: network ${net.state.value} · ${mode.summary()}")
+            val seen = blockers(mode, only?.let { id -> (store.byId(id)?.name ?: "it") to (peers.url(id) ?: store.byId(id)?.url) })
+            journal("restore: blockers: ${seen.joinToString("; ") { it.text }.ifEmpty { "none" }}${only?.let { id -> peerModes[id]?.let { " · ${store.byId(id)?.name} last mode: $it" } }.orEmpty()}")
+            val port = _port.value
+            val answers = port > 0 && address()?.let { Net.health(it, 1_500) != null } == true
+            if (why == "auto" && answers) journal("restore: server answers at ${address()}, kept running")
+            else runCatching {
+                server.stop()
+                val now = server.start(store.setting("last_port")?.toIntOrNull(), same = port.takeIf { it > 0 })
+                withContext(loop) { _port.value = now; store.setSetting("last_port", "$now") }
+                journal("restore: server restarted on port $now${if (now != port) " (was $port)" else ""}${if (!answers) "; it didn't answer at ${address()} before" else ""}")
+            }.onFailure { journal("restore: server didn't start again: ${it.javaClass.simpleName}: ${it.message}") }
+            announce()
+            discovery.rescan()
+            broadcast.ask(force = true)
+            journal("restore: announced again (Bonjour, broadcast)")
+            withContext(loop) { peers.restore() }
+            bluetooth.update()
+            withContext(loop) { for (id in store.withNews()) paired.reachable(id) }
+            val targets = store.paired().filter { !it.unpaired && (only == null || it.id == only) }
+            suspend fun waitFor(ms: Long) {
+                val until = System.currentTimeMillis() + ms
+                while (System.currentTimeMillis() < until && targets.any { it.id !in peers.here.value }) kotlinx.coroutines.delay(400)
+            }
+            waitFor(8_000)
+            // Those still away: the devices here are asked where they are, then waited for a moment more.
+            if (targets.any { it.id !in peers.here.value }) {
+                withContext(loop) { for (id in peers.here.value.keys) if (store.byId(id)?.unpaired == false) paired.askWhere(id) }
+                waitFor(4_000)
+            }
+            withContext(loop) { for (id in store.withNews()) if (id in peers.here.value) paired.reachable(id) }
+            val back = targets.filter { it.id in peers.here.value }
+            val still = targets.filter { it.id !in peers.here.value }.map { it.name to (peers.get(it.id)?.lastError ?: "not heard") }
+            val took = "%.1f s".format(java.util.Locale.US, (System.currentTimeMillis() - started) / 1000.0)
+            if (back.isNotEmpty()) journal("restore: back in touch with ${back.joinToString { who(it.name, it.id) }} ($took)")
+            for (d in targets.filter { it.id !in peers.here.value }) {
+                val nearby = peers.offline.value[d.id]?.why == AwayReason.Nearby
+                val now = System.currentTimeMillis()
+                journal(restoreMissLine(who(d.name, d.id), bonjour = d.id in discovery.heard.value, broadcast = (broadcastHeard[d.id] ?: 0L) >= started,
+                    bluetooth = nearby, bluetoothAgoMs = bluetoothSeen[d.id]?.let { now - it }))
+            }
+            if (targets.isEmpty()) journal("restore: done, no paired devices ($took)")
+            Journal.soon()
+            Restored(back.map { it.name }, still)
+        } finally {
+            _restoreRunning.value = false
+            restoring.unlock()
+        }
+    }
+
+    /** What Restore should ask to be fixed first, for a chat's device (`only`) or for all. */
+    fun restoreBlockers(only: String? = null): List<Blocker> {
+        net.refreshMode()
+        return blockers(net.mode.value, only?.let { id -> (store.byId(id)?.name ?: "it") to (peers.url(id) ?: store.byId(id)?.url) })
+    }
+
+    /**
+     * Messages stuck for a paired device that looks reachable (here, or nearby over Bluetooth) for over a minute: a
+     * Restore runs once, quietly, at most every five minutes for each device.
+     */
+    private fun autoRestore() = scope.launch {
+        while (true) {
+            kotlinx.coroutines.delay(AUTO_RESTORE_CHECK_MS)
+            keepGoing {
+                val at = System.currentTimeMillis()
+                val stuck = store.paired().firstOrNull { d ->
+                    !d.unpaired && autoRestoreDue(paired.waitingSince(d.id), d.id in peers.here.value || peers.offline.value[d.id]?.why == AwayReason.Nearby, lastAuto[d.id], at)
+                }
+                if (stuck != null) {
+                    lastAuto[stuck.id] = at
+                    journal("auto-restore with ${who(stuck.name, stuck.id)}: messages waiting ${(at - (paired.waitingSince(stuck.id) ?: at)) / 1000} s")
+                    scope.launch(Dispatchers.IO) { restoreConnection(stuck.id, "auto") }
+                }
             }
         }
     }
@@ -453,8 +598,8 @@ class Node(private val context: Context, private val notify: Notifier, val store
     }
 
     /** The person's own photo becomes this phone's face. False when the image couldn't be read. */
-    suspend fun usePhoto(uri: android.net.Uri): Boolean {
-        if (!avatars.setOwn(uri)) return false
+    suspend fun usePhoto(uri: android.net.Uri, frame: PhotoFrame? = null): Boolean {
+        if (!avatars.setOwn(uri, frame)) return false
         withContext(loop) {
             store.clearSetting("avatar")
             store.setSetting("avatar_at", System.currentTimeMillis().toString())
@@ -569,6 +714,8 @@ class Node(private val context: Context, private val notify: Notifier, val store
     val devices = combine(peers.here, store.changes) { heard, _ -> heard to store.paired() }
 }
 
+/** How often the automatic Restore looks for stuck messages. */
+private const val AUTO_RESTORE_CHECK_MS = 15_000L
 /** How long a paired phone found over Bluetooth gets to answer at its Wi-Fi addresses before a direct link is tried. */
 private const val LINK_AFTER_MS = 8_000L
 /** How often an open link is checked, and how long one nothing came over is kept. */

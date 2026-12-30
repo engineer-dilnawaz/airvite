@@ -225,7 +225,13 @@ export function devMode({
   readStatus = readFromWebsite,
   nameNow = async () => undefined,
   testData = false,
+  always,
 }: {
+  /**
+   * The always-on journal (lan-server journal.ts): every note goes there too, Developer mode on or off, and each issue's
+   * log starts with what it kept, from before Developer mode was turned on as well. `note` keeps a line; `text` reads all.
+   */
+  always?: { note(text: string): void; text(): string };
   dir: string;
   machine: DevMachine;
   /** This computer's LANDrop name as it is now: it can be changed any time. */
@@ -273,6 +279,18 @@ export function devMode({
       if (on) quietly(() => writeFileSync(logFile(), log.text()));
     }, 5_000);
     saveTimer.unref?.();
+  };
+
+  /** An issue's log: the always-on journal first, then Developer mode's own log, each held to half of what's kept. */
+  const logNow = () => {
+    let kept = "";
+    try {
+      kept = always?.text() ?? "";
+    } catch {
+      // The log still goes without it.
+    }
+    const own = log.text();
+    return kept ? `--- always-on journal ---\n${kept.slice(-LOG_KEEP / 2)}\n\n--- Developer mode log ---\n${own.slice(-LOG_KEEP / 2 + 200)}` : own;
   };
 
   const add = (issue: DevIssue, text: string) => {
@@ -369,6 +387,11 @@ export function devMode({
     },
     /** A line in the log, stamped with the time. */
     note(text: string) {
+      try {
+        always?.note(text);
+      } catch {
+        // Never into the app.
+      }
       if (!on) return;
       quietly(() => {
         log.add(`${new Date().toISOString()} ${text}`);
@@ -391,7 +414,7 @@ export function devMode({
         const id = randomUUID();
         add(
           { id, title: `${where}: ${(err.message || err.name).slice(0, 110)}`, points: [`Written down by Developer mode (${where.toLowerCase()})`, ...stack.slice(0, 8)], shots: [], at: Date.now(), uploaded: false },
-          `${log.text()}\n\n--- ${where.toLowerCase()} ---\n${stack.join("\n")}`,
+          `${logNow()}\n\n--- ${where.toLowerCase()} ---\n${stack.join("\n")}`,
         );
       });
     },
@@ -463,7 +486,7 @@ export function devMode({
         return undefined;
       }
       api.note(`issue written: ${clean.title}`);
-      add({ id: randomUUID(), ...clean, at: Date.now(), uploaded: false }, log.text());
+      add({ id: randomUUID(), ...clean, at: Date.now(), uploaded: false }, logNow());
       return undefined;
     },
     delete(id: string) {

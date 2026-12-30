@@ -15,6 +15,47 @@ export interface Feature {
  */
 export const RELEASES: { version: string; required?: boolean; features: Feature[] }[] = [
   {
+    version: "0.2.33",
+    features: [
+      {
+        title: "Restore connection",
+        description: "When a paired device shows offline though it's right here, tap Restore connection: AirVite finds it again and sends everything that was waiting. It first points out what may be in the way, like a VPN, mobile data or being on a different network, with a way to fix it. If messages wait more than a minute, it tries once by itself.",
+        tryIt: "Open Devices, tap +, then Restore connection.",
+      },
+      {
+        title: "See when a message is on its way",
+        description: "A message waiting to send shows a clock whose hand turns while AirVite is sending it right now, and stays still while it waits for the other device. Waiting messages keep their order and go by themselves once the device is back, even after a restart. On the phone, a message still waiting after a minute gets a Send again button beside it that tries at once and restores the connection, and one the other device couldn't take says Couldn't be delivered, with Send again to try once more. A file that didn't finish sending has Send again too.",
+        tryIt: "Turn off Wi-Fi on a paired device, send it a message, wait a minute and tap Send again beside it.",
+      },
+      {
+        title: "Phones keep in touch after a restart",
+        on: "android",
+        description: "A phone that restarts takes back its usual address, and one that moved is found at its new one, so messages no longer stay on the clock while both apps are open. A stream no longer turns stopped on the other phone when a file is busy for a moment.",
+        tryIt: "Close AirVite on one paired phone, open it again and send a message from the other.",
+      },
+      {
+        title: "Add files to a live link",
+        description: "Your link's page has an Add tile at the end of its files: add photos, videos and files (and on the phone, a camera shot, a voice note or a picture from the Clipboard) and people with the link open see them straight away. Remove works from the grid too: press and hold a tile on the phone, or use its ⋯ on the laptop.",
+        tryIt: "Open one of your live links and tap Add.",
+      },
+      {
+        title: "Drafts come first",
+        description: "Chats where you've started typing move up, right after pinned chats, so an unfinished message is never lost down the list.",
+        tryIt: "Type something in a chat, go back, and find it near the top.",
+      },
+      {
+        title: "Change your photo from your picture",
+        description: "Open your picture full screen and the camera button in its header changes it, with your new photo showing there straight away. On the phone you now frame a new photo first: drag to move it, pinch or slide to zoom, as on the laptop.",
+        tryIt: "Open your profile, tap your picture, then the camera button.",
+      },
+      {
+        title: "Connection logs during the beta",
+        description: "To fix connection problems faster, AirVite keeps a short record of how it connects (device names, Wi-Fi addresses and the network) and sends it in small batches while AirVite is in beta. It never includes your messages or files.",
+        tryIt: "See Settings → About AirVite for what's sent.",
+      },
+    ],
+  },
+  {
     version: "0.2.32",
     features: [
       {

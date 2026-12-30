@@ -221,4 +221,39 @@ class ShareLinksTest {
         assertEquals(Shares.Answer.Shared, Shares.decide(private, true, now, request(Shares.ALLOWED), null, 0, host))
         assertEquals(Shares.Answer.Refused("$host didn't let you in."), Shares.decide(private, true, now, request(Shares.REJECTED), null, 0, host))
     }
+
+    // Adding to a link must never revive an ended one (anyone holding a stopped link stays out) nor pass the most a link
+    // holds, counted with what it already has.
+    @Test
+    fun filesGoInOnlyALiveLinkWithinTheLimit() {
+        assertNull(Shares.addProblem(public, 3, now))
+        assertEquals("This link has ended.", Shares.addProblem(public.copy(stoppedAt = now - 1), 1, now))
+        assertEquals("This link has ended.", Shares.addProblem(public, 1, public.until!! + 1))
+        assertEquals("This link has ended.", Shares.addProblem(null, 1, now))
+        val nearlyFull = public.copy(fileCount = Shares.MAX_FILES - 2)
+        assertNull(Shares.addProblem(nearlyFull, 2, now))
+        assertEquals("A link can hold at most ${Shares.MAX_FILES} files.", Shares.addProblem(nearlyFull, 3, now))
+        assertEquals("Pick something to add.", Shares.addProblem(public, 0, now))
+    }
+
+    // "Opened by" names someone who gave no name by their browser, so two people on the same kind of phone aren't both
+    // "Browser"; a name they typed always wins, and the bare device older versions kept as a name reads as their browser.
+    @Test
+    fun aNamelessViewerIsNamedByTheirBrowser() {
+        val androidChrome = "Mozilla/5.0 (Linux; Android 14; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+        val iPhoneSafari = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1"
+        val samsung = "Mozilla/5.0 (Linux; Android 14; SM-S731B) AppleWebKit/537.36 (KHTML, like Gecko) SamsungBrowser/27.0 Chrome/125.0.0.0 Mobile Safari/537.36"
+        val edge = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 Edg/131.0.0.0"
+        val iPhoneChrome = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/131.0 Mobile/15E148 Safari/604.1"
+        assertEquals("Chrome on Android", Shares.browserName(androidChrome))
+        assertEquals("Safari on iPhone", Shares.browserName(iPhoneSafari))
+        assertEquals("Chrome on iPhone", Shares.browserName(iPhoneChrome))
+        assertEquals("Samsung Internet on Android", Shares.browserName(samsung))
+        assertEquals("Edge on Windows", Shares.browserName(edge))
+        assertEquals("Browser", Shares.browserName(""))
+        assertEquals("Sam", Shares.viewerTitle("Sam", androidChrome))
+        assertEquals("Chrome on Android", Shares.viewerTitle(null, androidChrome))
+        assertEquals("Chrome on Android", Shares.viewerTitle("Android", androidChrome))
+        assertEquals("Safari on iPhone", Shares.viewerTitle("Browser", iPhoneSafari))
+    }
 }

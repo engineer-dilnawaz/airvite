@@ -52,6 +52,8 @@ export interface ChatSummary {
   typing?: string;
   /** Picked or typed here and not sent ("2 photos · see you"): shown as "Draft: …" in place of the last message. */
   draft?: string;
+  /** With a draft: when it was last changed (0 when unknown), for the list's order (chatOrder). */
+  draftAt?: number;
   /** For a private chat: what the other device is, a laptop or a phone. */
   device?: "computer" | "phone";
   /** A paired device's chat, rather than one with a phone or browser on this computer's LANDrop. */
@@ -62,6 +64,15 @@ export interface ChatSummary {
   guest?: boolean;
   /** A guest this computer's user removed: their chat stays until it's cleared. */
   removed?: boolean;
+}
+
+/**
+ * The chat list's order: pinned chats first; then, as WhatsApp, chats with a draft, newest draft first; then the most
+ * recent conversation, an empty one just opened at the end. As the phone's draftsFirst.
+ */
+export function chatOrder(a: Pick<ChatSummary, "pinned" | "draft" | "draftAt" | "lastAt">, b: Pick<ChatSummary, "pinned" | "draft" | "draftAt" | "lastAt">): number {
+  const drafted = (c: typeof a) => (c.pinned || !c.draft ? -1 : (c.draftAt ?? 0));
+  return Number(!!b.pinned) - Number(!!a.pinned) || drafted(b) - drafted(a) || (b.lastAt ?? -1) - (a.lastAt ?? -1);
 }
 
 /**

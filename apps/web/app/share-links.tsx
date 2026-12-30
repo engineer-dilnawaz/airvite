@@ -1157,7 +1157,7 @@ const MENU_RIGHT = MENU.replace("left-0", "right-0").replace("min-w-full", "min-
  * end, its title (the note's first line) and what it holds; the link with Copy link, Share and the QR code (in a sheet);
  * who can open it and how long it lasts, changed in place; anyone waiting (Allow / Reject) and who opened it; Stop link.
  * Then its files, filtered and as a grid or a list, each opening in the app's own viewers, each removable from the
- * list's ⋯. An ended link offers Use again (a new link) and Delete in place of the controls. On a wide window the link
+ * list's ⋯ or the tile's (on hover), and on a live link an Add tile (or Add files row) to put more in. An ended link offers Use again (a new link) and Delete in place of the controls. On a wide window the link
  * and its controls sit in a column on the right.
  */
 function ShareDetailView({ api, base, token, id, onView, notify }: SharesPaneProps & { id: string }) {
@@ -1171,6 +1171,10 @@ function ShareDetailView({ api, base, token, id, onView, notify }: SharesPanePro
   const [everyone, setEveryone] = useState(false);
   const [viewing, setViewing] = useState<ShareFile>();
   const [kept, keepView] = useItemsView();
+  /** Adding to a live link: its menu open, and how many are being read and put in (the Add tile spins). */
+  const [addOpen, setAddOpen] = useState(false);
+  const [adding, setAdding] = useState<number>();
+  const addInput = useRef<HTMLInputElement>(null);
   /** Requests answered just now, sliding away before they leave Waiting. */
   const [answered, setAnswered] = useState<ReadonlySet<string>>(new Set());
   const [box, setBox] = useState<HTMLDivElement | null>(null);
@@ -1254,6 +1258,32 @@ function ShareDetailView({ api, base, token, id, onView, notify }: SharesPanePro
       notify((err as Error).message || "Couldn't make the link");
     } finally {
       setBusy(false);
+    }
+  };
+
+  const pickToAdd = (accept: string) => {
+    setAddOpen(false);
+    if (!addInput.current) return;
+    addInput.current.accept = accept;
+    addInput.current.click();
+  };
+  /** Picked for this live link: put in where they are on this computer, never copied, as at creation. */
+  const addFiles = async (got: File[]) => {
+    if (!got.length) return;
+    setAdding(got.length);
+    try {
+      const { picked, unreadable } = await pickedFromFiles(got);
+      // Only where they are matters here: the tiles' own pictures come from the host.
+      for (const f of picked) [f.preview, f.src].forEach((u) => u && URL.revokeObjectURL(u));
+      if (unreadable) notify(unreadable === got.length ? "Only files on this computer can be shared" : `Left out ${unreadable.toLocaleString()} that aren't on this computer`);
+      if (!picked.length) return;
+      const made = await api<ShareDetail>(routes.shareAddFiles(id), "POST", { files: picked.map((f) => ({ path: f.path, ...(f.mime && { mime: f.mime }) })) });
+      setShare(made);
+      notify(picked.length === 1 ? "Added to the link" : `${picked.length.toLocaleString()} added to the link`, true);
+    } catch (err) {
+      notify((err as Error).message || "Couldn't add them");
+    } finally {
+      setAdding(undefined);
     }
   };
 
@@ -1386,10 +1416,10 @@ function ShareDetailView({ api, base, token, id, onView, notify }: SharesPanePro
       )}
       {share.viewers.length > 0 && (
         <LinkCard title={`Opened by · ${share.viewers.length.toLocaleString()}`}>
-          {few.map((v) => {
-            const name = v.name ?? deviceOf(v.ua);
-            return <PersonRow key={v.who} name={name} seed={v.who} line={[deviceOf(v.ua), v.at !== undefined ? ago(v.at, now) : undefined].filter(Boolean).join(" · ")} />;
-          })}
+          {/* Named as they gave it, else by their browser ("Chrome on Android"; the host decides), and when they opened it. */}
+          {few.map((v) => (
+            <PersonRow key={v.who} name={v.name ?? v.ua} seed={v.who} line={v.at !== undefined ? opened(ago(v.at, now)) : ""} />
+          ))}
           {share.viewers.length > 5 && (
             <button onClick={() => setEveryone((e) => !e)} className="mt-1 self-start pill px-2 py-2 text-[14px] font-semibold text-chip-on-ink transition-colors hover:bg-hover">
               {everyone ? "Show fewer" : `Show all ${share.viewers.length.toLocaleString()}`}
@@ -1477,16 +1507,64 @@ function ShareDetailView({ api, base, token, id, onView, notify }: SharesPanePro
       {grid ? (
         <div className={`grid ${wide ? "grid-cols-[repeat(auto-fill,minmax(150px,1fr))] gap-2 px-7 pb-7" : "grid-cols-3 gap-1 px-4 pb-6"}`}>
           {shown.map((f) => (
-            <LinkTile key={f.id} f={f} src={thumbOf(base, token, share.id, f)} onOpen={() => open(f)} />
+            <LinkTile key={f.id} f={f} src={thumbOf(base, token, share.id, f)} live={live} removable={removable} onOpen={() => open(f)} onRemove={() => setRemoving(f)} />
           ))}
+          {live && (
+            <AddMenu open={addOpen} setOpen={setAddOpen} onPick={pickToAdd}>
+              <button
+                onClick={() => setAddOpen((o) => !o)}
+                disabled={adding !== undefined}
+                aria-label="Add files"
+                aria-haspopup="menu"
+                aria-expanded={addOpen}
+                className="flex aspect-square w-full flex-col items-center justify-center gap-1 sq-14 bg-field text-accent transition-all hover:bg-hover active:scale-[0.97] disabled:hover:bg-field"
+              >
+                {adding !== undefined ? (
+                  <Spinner />
+                ) : (
+                  <>
+                    <PlusIcon size={28} />
+                    <span className="text-[12.5px] font-semibold text-chip-on-ink">Add</span>
+                  </>
+                )}
+              </button>
+            </AddMenu>
+          )}
         </div>
       ) : (
         <div className={wide ? "px-5 pb-7" : "pb-6"}>
           {shown.map((f) => (
             <LinkFileRow key={f.id} f={f} src={thumbOf(base, token, share.id, f)} live={live} removable={removable} onOpen={() => open(f)} onRemove={() => setRemoving(f)} />
           ))}
+          {live && (
+            <AddMenu open={addOpen} setOpen={setAddOpen} onPick={pickToAdd} left>
+              <button
+                onClick={() => setAddOpen((o) => !o)}
+                disabled={adding !== undefined}
+                aria-haspopup="menu"
+                aria-expanded={addOpen}
+                className="flex w-full items-center rounded-xl py-1.5 pl-4 pr-2 text-left transition-colors hover:bg-hover disabled:hover:bg-transparent"
+              >
+                <span className="flex size-12 shrink-0 items-center justify-center sq-12 bg-chip-on text-chip-on-ink">{adding !== undefined ? <Spinner /> : <PlusIcon size={24} />}</span>
+                <span className="ml-3.5 min-w-0 flex-1">
+                  <span className="block truncate text-[15px] font-semibold text-chip-on-ink">{adding !== undefined ? "Adding…" : "Add files"}</span>
+                  <span className="block truncate text-[13px] text-muted">{adding !== undefined ? (adding === 1 ? "1 item" : `${adding.toLocaleString()} items`) : "Photos, videos and files"}</span>
+                </span>
+              </button>
+            </AddMenu>
+          )}
         </div>
       )}
+      <input
+        ref={addInput}
+        type="file"
+        multiple
+        hidden
+        onChange={(e) => {
+          void addFiles([...(e.target.files ?? [])]);
+          e.target.value = "";
+        }}
+      />
     </>
   );
 
@@ -1684,12 +1762,80 @@ function PersonRow({ name, seed, line, strong, children }: { name: string; seed:
   );
 }
 
-/** One of a link's files in the grid, a square: a photo's or video's picture, a sound's play, another file's type and name. */
-function LinkTile({ f, src, onOpen }: { f: ShareFile; src?: string; onOpen: () => void }) {
+/**
+ * One of a link's files in the grid, a square, and on a live link a small ⋯ at its corner (shown on hover or keyboard
+ * focus, as the phones' long press) opening the list row's menu: Remove from link.
+ */
+function LinkTile({ f, src, live, removable, onOpen, onRemove }: { f: ShareFile; src?: string; live: boolean; removable: boolean; onOpen: () => void; onRemove: () => void }) {
+  const [menu, setMenu] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+  useMenuDismiss(menu, box, () => setMenu(false));
+  return (
+    <div className="group relative">
+      <LinkTileFace f={f} src={src} onOpen={onOpen} />
+      {live && (
+        <div ref={box} className="absolute right-1 top-1">
+          {/* White on a dark disc: readable over any picture. */}
+          <button
+            onClick={() => setMenu((m) => !m)}
+            aria-haspopup="menu"
+            aria-expanded={menu}
+            aria-label={`More for ${f.name}`}
+            title="More"
+            className={`flex size-7 items-center justify-center rounded-full bg-black/60 text-white transition-[opacity,background-color] hover:bg-black/80 focus-visible:opacity-100 group-hover:opacity-100 ${menu ? "opacity-100" : "opacity-0"}`}
+          >
+            <MenuIcon size={16} />
+          </button>
+          {menu && (
+            <div role="menu" className={MENU_RIGHT}>
+              <RemoveRow
+                removable={removable}
+                onClick={() => {
+                  setMenu(false);
+                  if (removable) onRemove();
+                }}
+              />
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Remove from link in a file's menu. The last file of a link without a note stays: a link keeps something to show. */
+function RemoveRow({ removable, onClick }: { removable: boolean; onClick: () => void }) {
+  return <MenuRow icon={<TrashIcon size={18} />} title="Remove from link" hint={removable ? "It stops showing at once" : "A link keeps its last file without a note"} onClick={onClick} />;
+}
+
+/** A live link's Add tile or Add files row, and the menu of ways to add it opens (as the new link's + tile's). */
+function AddMenu({ open, setOpen, onPick, left, children }: { open: boolean; setOpen: (open: boolean) => void; onPick: (accept: string) => void; left?: boolean; children: ReactNode }) {
+  const box = useRef<HTMLDivElement>(null);
+  useMenuDismiss(open, box, () => setOpen(false));
+  return (
+    <div ref={box} className="relative">
+      {children}
+      {open && (
+        // Upward: the Add tile and row are the last thing on the page, with nothing below to drop into.
+        <div role="menu" className={`${(left ? MENU.replace("left-0", "left-4") : MENU).replace("top-full", "bottom-full").replace("mt-1.5", "mb-1.5").replace("min-w-full ", "")} min-w-[240px]`}>
+          {ADD_WAYS.map(([title, hint, accept], i) => (
+            <MenuRow key={title} icon={addIcon(i, 17)} title={title} hint={hint} onClick={() => onPick(accept)} />
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** "Opened 2 min ago", "Opened just now", "Opened yesterday, 9:06 pm" from ago's words. */
+export const opened = (ago: string): string => `Opened ${/^(Just|Today|Yesterday)/.test(ago) ? ago.replace(/^./, (c) => c.toLowerCase()) : ago}`;
+
+/** A grid tile's face: a photo's or video's picture, a sound's play, another file's type and name. */
+function LinkTileFace({ f, src, onOpen }: { f: ShareFile; src?: string; onOpen: () => void }) {
   const [failed, setFailed] = useState(false);
   if (isPicture(f.mime))
     return (
-      <button onClick={onOpen} title={f.name} aria-label={`Open ${f.name}`} className="relative aspect-square overflow-hidden sq-14 bg-field">
+      <button onClick={onOpen} title={f.name} aria-label={`Open ${f.name}`} className="relative block aspect-square w-full overflow-hidden sq-14 bg-field">
         {src && !failed ? (
           // eslint-disable-next-line @next/next/no-img-element -- a small picture from this computer's own server
           <img src={src} alt="" loading="lazy" decoding="async" className="size-full object-cover" onError={() => setFailed(true)} />
@@ -1702,7 +1848,7 @@ function LinkTile({ f, src, onOpen }: { f: ShareFile; src?: string; onOpen: () =
   const raw = extension(f.name).toUpperCase();
   const [page] = typeColour(/^[A-Z0-9]{1,4}$/.test(raw) ? raw : "FILE");
   return (
-    <button onClick={onOpen} title={f.name} aria-label={`Open ${f.name}`} className="relative flex aspect-square items-center justify-center overflow-hidden sq-14 bg-field">
+    <button onClick={onOpen} title={f.name} aria-label={`Open ${f.name}`} className="relative flex aspect-square w-full items-center justify-center overflow-hidden sq-14 bg-field">
       <span aria-hidden className="absolute inset-0 opacity-[0.12] dark:opacity-[0.18]" style={{ background: page }} />
       <span className="relative flex w-full min-w-0 flex-col items-center p-2">
         {isSound(f) ? (
@@ -1755,11 +1901,8 @@ function LinkFileRow({ f, src, live, removable, onOpen, onRemove }: { f: ShareFi
           </button>
           {menu && (
             <div role="menu" className={MENU_RIGHT}>
-              {/* The last file of a link without a note stays: a link keeps something to show. */}
-              <MenuRow
-                icon={<TrashIcon size={18} />}
-                title="Remove from link"
-                hint={removable ? "It stops showing at once" : "A link keeps its last file without a note"}
+              <RemoveRow
+                removable={removable}
                 onClick={() => {
                   setMenu(false);
                   if (removable) onRemove();

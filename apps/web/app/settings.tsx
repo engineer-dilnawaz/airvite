@@ -698,6 +698,31 @@ function rememberAvatar(id: AvatarId | undefined) {
 }
 
 /** Your picture and name: pick an avatar or your own photo on top, change your name below. */
+/** Icon buttons on the black viewer: a white hover, as the other viewers have, not the panel's. */
+const ON_BLACK_BUTTON = "flex size-10 shrink-0 items-center justify-center rounded-full text-white transition-all hover:bg-white/15 active:scale-90";
+
+/** A profile picture over everything, as big as the window allows, as on the phone: Back, a click or Escape closes it, and its header's camera changes it. */
+function FullPicture({ title, onClose, onChange, children }: { title: string; onClose: () => void; onChange: () => void; children: ReactNode }) {
+  useEscape(onClose);
+  return createPortal(
+    <div role="dialog" aria-modal="true" aria-label={title} onClick={onClose} className="fixed inset-0 z-50 flex flex-col bg-black text-white">
+      <header onClick={(e) => e.stopPropagation()} className="flex h-16 shrink-0 items-center gap-1 px-2 pt-[env(safe-area-inset-top)] box-content">
+        <button onClick={onClose} className={ON_BLACK_BUTTON} aria-label="Close">
+          <BackIcon />
+        </button>
+        <h2 className="min-w-0 flex-1 truncate pl-2 text-[18px] font-semibold">{title}</h2>
+        <button onClick={onChange} className={ON_BLACK_BUTTON} aria-label="Change photo" title="Change photo">
+          <CameraIcon />
+        </button>
+      </header>
+      <div className="flex min-h-0 flex-1 items-center justify-center p-4">
+        <div className="pop-in flex aspect-square w-[min(100%,calc(100dvh-6rem))] items-center justify-center overflow-hidden rounded-full">{children}</div>
+      </div>
+    </div>,
+    document.body,
+  );
+}
+
 function ProfilePage({
   selfName,
   selfId,
@@ -718,6 +743,8 @@ function ProfilePage({
   // Dealt once, so picking one doesn't shuffle the row under your finger.
   const [suggested] = useState(() => suggestedAvatars(QUICK_AVATARS, selfName, selfId));
   const file = useRef<HTMLInputElement>(null);
+  /** Your picture over everything, as on the phone; its header changes it. */
+  const [full, setFull] = useState(false);
   useEffect(() => () => (photo ? URL.revokeObjectURL(photo) : undefined), [photo]);
 
   async function chooseAvatar(id: AvatarId) {
@@ -748,20 +775,28 @@ function ProfilePage({
   // The animal in playful name ideas: the avatar you have, or the one you'd be shown without picking.
   const animal = picked ?? (selfId ? AVATARS.find((a) => a.id === defaultAvatar(selfId)) : undefined);
 
+  const picture = (big: boolean) =>
+    photo ? (
+      // eslint-disable-next-line @next/next/no-img-element -- a local preview of the picked photo
+      <img src={photo} alt="" className="size-full object-cover" />
+    ) : picked ? (
+      <AvatarArt id={picked.id} className="size-full" />
+    ) : (
+      <Avatar name={selfName ?? "?"} seed={selfId} size={big ? "full" : "profile"} />
+    );
+
   return (
     <div className="flex flex-col gap-8 px-5 py-6">
       <section aria-label="Your picture" className="flex flex-col items-center">
         <div className="relative">
-          <div key={photo ?? chosen ?? "current"} className="pop-in flex size-28 items-center justify-center overflow-hidden rounded-full">
-            {photo ? (
-              // eslint-disable-next-line @next/next/no-img-element -- a local preview of the picked photo
-              <img src={photo} alt="" className="size-full object-cover" />
-            ) : picked ? (
-              <AvatarArt id={picked.id} className="size-full" />
-            ) : (
-              <Avatar name={selfName ?? "?"} seed={selfId} size="profile" />
-            )}
-          </div>
+          <button
+            key={photo ?? chosen ?? "current"}
+            onClick={() => setFull(true)}
+            aria-label="View your picture"
+            className="pop-in flex size-28 items-center justify-center overflow-hidden rounded-full"
+          >
+            {picture(false)}
+          </button>
           <button
             onClick={() => file.current?.click()}
             aria-label="Choose your own photo"
@@ -828,6 +863,16 @@ function ProfilePage({
       <NameForm selfName={selfName} animal={animal?.label ?? "Fox"} onRename={onRename} />
 
       {cropping && <CropSheet file={cropping} onDone={usePhoto} onClose={() => setCropping(undefined)} />}
+      {full && (
+        <FullPicture
+          title={selfName?.trim() || "Profile"}
+          onClose={() => setFull(false)}
+          // Stays open: the crop sheet opens over it, and the new photo shows here once it's chosen.
+          onChange={() => file.current?.click()}
+        >
+          {picture(true)}
+        </FullPicture>
+      )}
       {browsing && <AvatarBrowser chosen={chosen} onPick={(id) => void chooseAvatar(id)} onClose={() => setBrowsing(false)} />}
     </div>
   );
@@ -1517,6 +1562,9 @@ function AboutPage({ onHostVersion }: { onHostVersion: () => Promise<string | un
           <p className="text-[14px] tabular-nums text-muted">{version ? `Version ${version} · Build ${version.split(".").pop()}` : "Version unknown"}</p>
         </div>
       </div>
+      <p className="mt-3 px-1 text-[13px] text-muted">
+        During the beta, connection logs (device names and Wi-Fi addresses) are sent to AirVite&rsquo;s developer to help fix connection problems. Never your chats or files.
+      </p>
 
       <button
         onClick={() => setNotesOpen(true)}

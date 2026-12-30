@@ -275,9 +275,10 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
     // placed, never as the screen is composed: the composer growing a line moves them without recomposing the chat.
     var footer by remember { mutableStateOf(0) }
     val density = LocalDensity.current
-    val listPadding = remember(density) {
+    val listPadding = remember(density, chatId) {
         object : PaddingValues {
-            override fun calculateTopPadding() = 4.dp
+            // Clear of the dome while a notice bar hangs one under the header (ChatBanners' domedChats).
+            override fun calculateTopPadding() = 4.dp + if (domedChats[chatId] == true) DOME_ROOM else 0.dp
             override fun calculateBottomPadding() = 8.dp + with(density) { footer.toDp() }
             override fun calculateLeftPadding(layoutDirection: androidx.compose.ui.unit.LayoutDirection) = 0.dp
             override fun calculateRightPadding(layoutDirection: androidx.compose.ui.unit.LayoutDirection) = 0.dp
@@ -608,7 +609,8 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
         if (!lounge || !resumed) return@LaunchedEffect
         snapshotFlow {
             list.layoutInfo.visibleItemsInfo.flatMap { v ->
-                (items.peek(v.index) as? ChatItem.Msg)?.takeIf { it.shown.senderId != "self" && !it.shown.deleted }?.ids.orEmpty()
+                // What's drawn can still hold rows the list has just lost (a delete, a new page): only rows still in it.
+                (v.index.takeIf { it < items.itemCount }?.let(items::peek) as? ChatItem.Msg)?.takeIf { it.shown.senderId != "self" && !it.shown.deleted }?.ids.orEmpty()
             }
         }.collect { ids -> node.lounge.seen(ids) }
     }
@@ -1018,7 +1020,7 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
     // of an album's songs has no player in its bubble (its first's id is the album's row), so it floats there too.
     val offScreen by remember(player) {
         derivedStateOf {
-            player.current?.let { id -> list.layoutInfo.visibleItemsInfo.none { it.key == id && (items.peek(it.index) as? ChatItem.Msg)?.shown?.albumId == null } } == true
+            player.current?.let { id -> list.layoutInfo.visibleItemsInfo.none { it.key == id && it.index < items.itemCount && (items.peek(it.index) as? ChatItem.Msg)?.shown?.albumId == null } } == true
         }
     }
 
@@ -1050,7 +1052,13 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
     // The list moving under it (a new message, a jump) closes the reaction bar.
     LaunchedEffect(list.isScrollInProgress) { if (list.isScrollInProgress) reactBar.close() }
 
-    CompositionLocalProvider(LocalPlayer provides player, LocalMentions provides mentions, LocalReactBar provides reactBar) {
+    // Read only by the clocks of messages waiting to send: the list itself never recomposes as sends start and stop.
+    val sendingNow = node.paired.sendingNow.collectAsStateWithLifecycle()
+    // One clock for the whole chat, moved on every 10 s: a waiting message turns stuck (Send again) within that of a minute.
+    val minuteNow = remember { androidx.compose.runtime.mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(Unit) { while (true) { delay(10_000); minuteNow.longValue = System.currentTimeMillis() } }
+    val restore = rememberRestore(node)
+    CompositionLocalProvider(LocalPlayer provides player, LocalMentions provides mentions, LocalReactBar provides reactBar, LocalSendingNow provides sendingNow, LocalMinuteNow provides minuteNow) {
     Box(Modifier.fillMaxSize()) {
         ChatWallpaper(LocalLook.current.wallpaper, Modifier.fillMaxSize())
         Column(Modifier.fillMaxSize()) {
@@ -1208,11 +1216,22 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
                                 onPick = { if (!elsewhere(m)) togglePick(m.id) },
                                 onActions = { if (!elsewhere(m)) { calm(); swiped = m.id; actions = true } },
                                 failed = false,
+                                // Paired chats and groups: what waits there is in the outbox, and Restore can help it go.
+                                stuckable = !lounge && !mine && !hosted && !unpaired,
                                 onRetry = {
                                     calm()
-                                    node.scope.launch {
-                                        node.paired.retryFile(m.id).join()
-                                        if (node.store.message(m.id)?.attachment?.status == "failed") toaster.show("Couldn't read that file. Send it again", alert = true)
+                                    when {
+                                        m.attachment?.status == "failed" -> node.scope.launch {
+                                            node.paired.retryFile(m.id).join()
+                                            if (node.store.message(m.id)?.attachment?.status == "failed") toaster.show("Couldn't read that file. Send it again", alert = true)
+                                        }
+                                        // Refused: once more, in case that device was updated.
+                                        m.refused -> scope.launch {
+                                            val again = node.paired.sendAgain(m.id).await()
+                                            if (again.isNotEmpty()) toaster.show("${again.distinct().joinToString(" and ")} couldn't take this message", alert = true)
+                                        }
+                                        // Waiting over a minute: sent to at once, and Restore connection for it (blockers asked first).
+                                        else -> scope.launch { restore(node.paired.tryNow(m.id).await().singleOrNull()) }
                                     }
                                 },
                                 onQuote = { calm(); jumpTo(it) },

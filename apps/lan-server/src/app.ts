@@ -25,6 +25,7 @@ import {
   ShareAnswerSchema,
   ShareLastsSchema,
   ShareCreateSchema,
+  ShareAddFilesSchema,
   CHAT_FIRST,
   ChatPageQuerySchema,
   ChatSearchQuerySchema,
@@ -46,6 +47,8 @@ import {
   PROTOCOL_VERSION,
   type BluetoothOnResponse,
   type PeersReport,
+  type ConnectionCheckResponse,
+  type RestoreConnectionResponse,
   SubmitChecksumRequestSchema,
   StreamShareRequestSchema,
   StreamShareManyRequestSchema,
@@ -105,7 +108,10 @@ import { zipFolder } from "./zip.js";
 import { isAllowedOrigin } from "./origin.js";
 import type { ContactsStore, PairedDevice } from "./contacts.js";
 import type { Discovery } from "./discovery.js";
-import { PEER_GRACE_MS, PeerDirectory, probeHealth } from "./peers.js";
+import { PEER_GRACE_MS, PeerDirectory, peerMode, probeHealth, worthTrying } from "./peers.js";
+import { clock as timeOfDay, hostPort, journal, peerRef, restoreMissLine, seconds } from "./journal.js";
+import { blockerLine, blockersOf, currentMode, modeLine, readMode, type Blocker } from "./mode.js";
+import { autoRestoreDue } from "./restore.js";
 import { proveHealth, securityCode } from "./pair-crypto.js";
 import { computerName } from "./computer-name.js";
 import { registerPairing } from "./pairing.js";
@@ -186,6 +192,8 @@ export interface AppOptions {
   paired?: { contacts: ContactsStore; discovery: Discovery; bluetooth?: Radio; broadcast?: Broadcaster };
   /** How long a paired laptop may go unheard before a failed check makes it away; tests shorten it. */
   peerGraceMs?: number;
+  /** Restore connection's first step: the host looks at which network this computer is on now (startHost's check). */
+  rereadNetwork?: () => Promise<void>;
   /** This laptop's clock: only ever something else in tests of a wrong one. */
   clock?: () => number;
   /** The history file couldn't be saved to (disk full, access refused) or had vanished; the host app tells its user. */
@@ -247,6 +255,12 @@ const LIVE_MAX_PIECE_BYTES = 2 * 1024 * 1024;
 const NETWORK_SCAN_TTL_MS = 15_000;
 /** How often, at most, the network is scanned for a paired laptop that Bonjour can't hear. */
 const FALLBACK_SCAN_MS = 60_000;
+/** Restore connection waits this long for answers before saying who came back. */
+const RESTORE_SETTLE_MS = 4_000;
+/** How long an answer to the Wi-Fi broadcast asked for a failed delivery is waited for before "no answer" is noted. */
+const WHERE_ANSWER_MS = 15_000;
+/** How often stuck paired devices are looked for, for the automatic Restore. */
+const AUTO_RESTORE_TICK_MS = 15_000;
 /** How long an address is taken to still belong to the same phone. */
 const SAME_ADDRESS_MS = 24 * 60 * 60 * 1000;
 
@@ -256,6 +270,10 @@ declare module "fastify" {
   interface FastifyInstance {
     /** The host is back on the same network after losing it: see buildApp. */
     networkBack(): void;
+    /** Restore connection, from the host (see buildApp): who came back and who didn't. */
+    restoreConnection(deviceId: string | undefined, why: string): Promise<RestoreConnectionResponse>;
+    /** This laptop's name to other LANDrops, as its window has it (for the connection journal's upload). */
+    selfName(): string;
     /** Developer mode's test data in this network's history, or out of it (test-data.ts); what to tell the user. */
     testData(fill: boolean): Promise<string>;
     /** Settings → Storage → Clear Wi-Fi Lounge now: this Wi-Fi's Lounge, messages and files, goes from this computer. */
@@ -289,6 +307,7 @@ export async function buildApp({
   onStorageProblem,
   paired,
   peerGraceMs,
+  rereadNetwork,
   clock,
   takeResetNote,
   ownUrls = joinUrls,
@@ -509,6 +528,8 @@ export async function buildApp({
     // Lets a network scan recognise a paired laptop when Bonjour can't be heard on this Wi-Fi, and show it as
     // Bonjour would: its name, the id its default face is drawn from, and when its photo last changed.
     ...(paired && { id: paired.contacts.identity().id, ...announcedFace() }),
+    // How it's connected, for the paired device's connection journal (Wi-Fi, VPN, its address): one short line.
+    ...(paired && currentMode() && { mode: modeLine(currentMode()!) }),
     // It can be put in groups made on paired phones: a phone that once heard it couldn't stops greying it out.
     ...(paired && { groups: true }),
     // It plays streamed files and streams its own (paired.ts): a paired phone offers Copy or Stream for it from now on.
@@ -727,12 +748,40 @@ export async function buildApp({
       urlOf: (id) => peers?.url(id),
       isHere: (id) => !!peers?.here(id) || !!guests?.here(id),
       onHint: (id, url) => void peers?.offered(id, url, "gossip"),
-      onReached: (id, url) => peers?.worked(id, url, "remembered"),
+      onReached: (id, url, delivered = 1) => {
+        peers?.worked(id, url, "remembered");
+        // Delivered again after failing: noted once, as the phones word it.
+        if (undelivered.delete(id)) {
+          whereAsked.delete(id);
+          journal(`delivered ${delivered} waiting ${delivered === 1 ? "message" : "messages"} to ${peerRef(paired!.contacts.byId(id)?.name, id)}`);
+        }
+      },
       onHeardFrom: (id, address) => peers?.heardFrom(id, address),
       onLinkLost: (id) => void peers?.linkLost(id),
       onUnreachable: (id, reason) => {
+        const failedAt = peers?.url(id);
         peers?.failed(id, reason);
-        askWhoIsHere();
+        const device = paired!.contacts.byId(id);
+        // Each retry that fails the same way is counted, not noted again: the journal stays readable while it's stuck.
+        const key = `${failedAt}|${reason}`;
+        const failing = undelivered.get(id);
+        if (failing?.key === key) failing.tries++;
+        else {
+          undelivered.set(id, { key, tries: 1 });
+          journal(`couldn't deliver to ${peerRef(device?.name, id)} at ${hostPort(failedAt)}: ${reason} (${paired!.contacts.waitingCount(id)} waiting)`, true);
+          // The Wi-Fi is asked below; noted once while it stays undelivered, and whether it answered in time.
+          if (!whereAsked.has(id)) {
+            const askedAt = Date.now();
+            whereAsked.add(id);
+            journal(`asked the Wi-Fi where ${peerRef(device?.name, id)} is (broadcast)`);
+            setTimeout(() => {
+              if ((broadcastHeard.get(id) ?? 0) < askedAt) journal(`no answer from ${peerRef(device?.name, id)} on the Wi-Fi`);
+            }, WHERE_ANSWER_MS).unref();
+          }
+        }
+        // Not reached where it's known to be, even while it shows here (it may be back on another port): the Wi-Fi is
+        // asked where it is now, at most every few seconds, as the phones do.
+        asking?.ask();
         // Bonjour finds it wherever it is when it can be heard; a scan is the fallback, at most once a minute, once
         // it hasn't been reached for that long either.
         const reachedAt = peers?.get(id)?.lastReachedAt ?? 0;
@@ -1046,6 +1095,16 @@ export async function buildApp({
     if (!session.host || !pairedChat) throw new HttpError(403, "Only this computer's own AirVite can do that");
     return { session, chat: pairedChat };
   };
+  /** Paired devices seen here this run: one of them leaving is a drop, uploaded soon. */
+  const wasHereBefore = new Set<string>();
+  /** Paired devices a delivery to failed since one last went through: how (address and reason), and how many times. */
+  const undelivered = new Map<string, { key: string; tries: number }>();
+  /** Paired devices the Wi-Fi was asked about for a failed delivery, until one gets through. */
+  const whereAsked = new Set<string>();
+  /** When each paired device last answered the Wi-Fi broadcast (for Restore's line, and "no answer from"). */
+  const broadcastHeard = new Map<string, number>();
+  /** Where Bonjour last said each LANDrop is, so the journal notes only what changed (and Restore says whether it's heard). */
+  const bonjourHeard = new Map<string, string>();
   /** What the window was last told of each peer, so it hears only of what it shows changing. */
   const told = new Map<string, { state: string; why?: string; url?: string; name: string; a?: number; f?: string }>();
   /** The Lounge's members changed: every page hears once, a moment later, however many changed together. */
@@ -1070,6 +1129,17 @@ export async function buildApp({
       const found = paired!.contacts.byId(id);
       if (found) tellWindow({ type: "device:updated", device: listed(found) });
       return;
+    }
+    // The connection journal: a paired device arriving or leaving, where, and why it left.
+    if ((was?.state === "here") !== here && paired!.contacts.byId(id)) {
+      const theirMode = peerMode(id);
+      journal(
+        here
+          ? `${peerRef(now.name, id)} here · ${hostPort(now.url)}${theirMode ? ` · their mode: ${theirMode}` : ""}`
+          : `${peerRef(now.name, id)} away · last error: ${peer.lastError ?? (now.why ? now.why : "none")} · last seen ${peer.lastSeenAt ? timeOfDay(peer.lastSeenAt) : "?"}`,
+        !here && wasHereBefore.has(id),
+      );
+      if (here) wasHereBefore.add(id);
     }
     // Bluetooth looks while a paired device is away, and the Wi-Fi is asked who's on it.
     if (was?.state !== now.state) nearby?.update();
@@ -1114,6 +1184,7 @@ export async function buildApp({
         // Found nearby: tried at each address it gave, and here once one answers. Its photo stays as it was known.
         found: (info) => {
           const known = peers.get(info.id);
+          journal(`found ${peerRef(info.name, info.id)} at ${info.urls.map(hostPort).join(", ") || "no address"} via bluetooth`);
           for (const url of info.urls) peers.sighted(info.id, url, "bluetooth", { name: info.name, v: info.v, avatarAt: known?.avatarAt, face: known?.face });
         },
       });
@@ -1129,7 +1200,12 @@ export async function buildApp({
           .then(({ id, test: theirs }) => {
             if ((theirs === true) !== test) return;
             const device = id ? paired.contacts.byId(id) : undefined;
-            if (device && !device.unpaired && !peers.here(device.id)) void peers.offered(device.id, url, "broadcast");
+            if (device) {
+              broadcastHeard.set(device.id, Date.now());
+              journal(`found ${peerRef(device.name, device.id)} at ${hostPort(url)} via broadcast${peers.here(device.id) && peers.url(device.id) !== url ? ` (was ${hostPort(peers.url(device.id))})` : ""}`);
+            }
+            // Here at another address (a port that changed with a restart) is still worth checking: see worthTrying.
+            if (device && worthTrying(!device.unpaired, peers.here(device.id) ? peers.url(device.id) : undefined, url)) void peers.offered(device.id, url, "broadcast");
           })
           .catch(() => {});
       },
@@ -1138,7 +1214,12 @@ export async function buildApp({
     const stopHearing = paired.discovery.onSeen((d) => {
       if (closed) return;
       // A goodbye (or one just replaced by a new name) changes nothing yet: the directory checks once it stays quiet.
-      if (d.gone) return peers.quiet(d.id);
+      if (d.gone) {
+        if (bonjourHeard.delete(d.id)) journal(`lost ${peerRef(d.name, d.id)} on Bonjour`);
+        return peers.quiet(d.id);
+      }
+      if (bonjourHeard.get(d.id) !== d.url) journal(`found ${peerRef(d.name, d.id)} at ${hostPort(d.url)} via Bonjour`);
+      bonjourHeard.set(d.id, d.url);
       peers.sighted(d.id, d.url, "bonjour", { name: d.name, v: d.v, avatarAt: d.a, face: d.f });
       const device = paired.contacts.byId(d.id);
       // A phone paired before phones said so is drawn as one from now on.
@@ -1193,6 +1274,12 @@ export async function buildApp({
     return reply.code(204).send();
   });
   // Share links (guests.ts, shares.ts): only this computer's own window makes, lists and answers them.
+  /** Files picked for a link, named from where they are and typed from their name when the window didn't say. */
+  const pickedShareFiles = (files: { path: string; mime?: string; ratio?: number; seconds?: number }[]) =>
+    files.map((f) => {
+      const name = basename(f.path);
+      return { ...f, name, mime: f.mime?.includes("/") ? f.mime : (typeFromName(name) ?? "application/octet-stream") };
+    });
   const shareHost = (request: FastifyRequest) => {
     windowSession(request);
     if (!guests) throw new HttpError(404, "Share links aren't hosted here");
@@ -1202,13 +1289,7 @@ export async function buildApp({
   app.post(routes.shares, async (request) => {
     const host = shareHost(request);
     const body = parse(ShareCreateSchema, request.body ?? {});
-    return host.createShare({
-      ...body,
-      files: body.files.map((f) => {
-        const name = basename(f.path);
-        return { ...f, name, mime: f.mime?.includes("/") ? f.mime : (typeFromName(name) ?? "application/octet-stream") };
-      }),
-    });
+    return host.createShare({ ...body, files: pickedShareFiles(body.files) });
   });
   app.get<{ Params: { id: string } }>(routes.share(":id"), async (request) => shareHost(request).share(request.params.id));
   app.post<{ Params: { id: string } }>(routes.shareStop(":id"), async (request, reply) => {
@@ -1232,6 +1313,10 @@ export async function buildApp({
   app.post<{ Params: { id: string } }>(routes.shareLasts(":id"), async (request) => {
     const host = shareHost(request);
     return host.setShareLasts(request.params.id, parse(ShareLastsSchema, request.body ?? {}).expiry);
+  });
+  app.post<{ Params: { id: string } }>(routes.shareAddFiles(":id"), async (request) => {
+    const host = shareHost(request);
+    return host.addShareFiles(request.params.id, pickedShareFiles(parse(ShareAddFilesSchema, request.body ?? {}).files));
   });
   app.post<{ Params: { id: string; fileId: string } }>(routes.shareRemoveFile(":id", ":fileId"), async (request) => shareHost(request).removeShareFile(request.params.id, request.params.fileId));
   app.post<{ Params: { id: string } }>(routes.shareAgain(":id"), async (request) => shareHost(request).shareAgain(request.params.id));
@@ -2790,6 +2875,129 @@ export async function buildApp({
     return out;
   };
 
+  // ---------- Restore connection ----------
+
+  /** What may stop this computer reaching `deviceId` (or anyone), worded for its person, each with a settings page where one fixes it. */
+  const connectionCheck = (deviceId?: string): ConnectionCheckResponse & { found: Blocker[] } => {
+    const mode = currentMode() ?? readMode(networkInterfaces());
+    const device = deviceId ? paired?.contacts.byId(deviceId) : undefined;
+    const lastAt = device && peers?.url(device.id);
+    const found = blockersOf(mode, device && { name: device.name, address: lastAt ? new URL(lastAt).hostname : undefined });
+    const mac = platform() === "darwin";
+    const computer = mac ? "Mac" : "PC";
+    const networkPage = mac ? "x-apple.systempreferences:com.apple.Network-Settings.extension" : "ms-settings:network-status";
+    const blockers = found.map((b) => {
+      if (b.kind === "vpn") return { kind: b.kind, text: `A VPN is on (${b.adapter}). It can hide this ${computer} from others on the Wi-Fi. Turn it off, then try again.`, openSettings: mac ? networkPage : "ms-settings:network-vpn" };
+      if (b.kind === "offline") return { kind: b.kind, text: `This ${computer} isn't on Wi-Fi or Ethernet. Join the same Wi-Fi as your other devices.`, openSettings: mac ? networkPage : "ms-settings:network-wifi" };
+      if (b.kind === "no-address") return { kind: b.kind, text: `This ${computer} has no address on the local network yet. Join the Wi-Fi again, or wait a moment.`, openSettings: networkPage };
+      return { kind: b.kind, text: `${b.name} was last on another network (${b.address}). Put both on the same Wi-Fi.` };
+    });
+    return { mode: modeLine(mode), blockers, found };
+  };
+
+  /** One run at a time: a second ask while one runs gets the same answer. */
+  let restoring: Promise<RestoreConnectionResponse> | undefined;
+  /**
+   * Restore connection: looks at the network again, checks this computer's own server answers at its address,
+   * announces it again (Bonjour, the Wi-Fi broadcast), drops what it believed about who's here and checks every paired
+   * device afresh (the signed health challenge is the handshake), asks those here where the others are, and sends
+   * everything waiting now. The server itself isn't restarted: it serves this computer's own window, and a network
+   * change already reopens it (startHost). Every step is journaled, with who came back and who didn't and why.
+   */
+  const restoreConnection = (deviceId: string | undefined, why: string): Promise<RestoreConnectionResponse> => {
+    if (!paired || !peers) return Promise.resolve({ back: [], still: [] });
+    restoring ??= (async () => {
+      try {
+        const target = deviceId ? paired.contacts.byId(deviceId) : undefined;
+        const started = Date.now();
+        if (why === "auto") journal(`restore: started quietly${target ? ` for ${peerRef(target.name, target.id)}` : ""}`, true);
+        else journal(`Restore connection tapped (${target ? `chat with ${peerRef(target.name, target.id)}` : "Devices"})`, true);
+        await rereadNetwork?.().catch(() => {});
+        if (closedForRestore) return { back: [], still: [] };
+        const mode = currentMode() ?? readMode(networkInterfaces());
+        journal(`restore: network ${networkId ?? "none"} · ${modeLine(mode)}`);
+        const theirMode = target && peerMode(target.id);
+        journal(`restore: blockers: ${connectionCheck(deviceId).found.map(blockerLine).join("; ") || "none"}${target && theirMode ? ` · ${target.name} last mode: ${theirMode}` : ""}`);
+        const own = mode.address && app.server.listening ? `http://${mode.address}:${port()}` : undefined;
+        const answers = own ? await fetch(own + routes.health, { redirect: "error", signal: AbortSignal.timeout(1_500) }).then((r) => r.ok, () => false) : false;
+        journal(own ? `restore: server ${answers ? "answers" : "doesn't answer"} at ${hostPort(own)}, kept running` : "restore: no local address to check this computer's server at");
+        paired.discovery.refresh?.();
+        announce();
+        asking?.ask();
+        nearby?.update();
+        journal("restore: announced again (Bonjour, broadcast)");
+        const targets = paired.contacts.paired().filter((d) => !d.unpaired && (!deviceId || d.id === deviceId));
+        await peers.restore();
+        for (const d of paired.contacts.paired()) if (!d.unpaired && peers.here(d.id)) pairedChat?.askWhere(d.id);
+        const waiting = paired.contacts.withNews();
+        journal(`restore: sending what waits for ${waiting.length ? waiting.map((d) => `${peerRef(d.name, d.id)} (${paired.contacts.waitingCount(d.id)})`).join(", ") : "nobody"}`);
+        for (const d of waiting) pairedChat?.reachable(d.id);
+        // Answers to the broadcast and Bonjour take a moment, and so do the first deliveries.
+        await new Promise((resolve) => setTimeout(resolve, RESTORE_SETTLE_MS).unref());
+        if (closedForRestore) return { back: [], still: [] };
+        const back = targets.filter((d) => peers.here(d.id)).map((d) => d.name);
+        const still = targets.filter((d) => !peers.here(d.id)).map((d) => ({ name: d.name, why: peers.get(d.id)?.lastError ?? peers.awayWhy(d.id) ?? "not heard" }));
+        const took = seconds(Date.now() - started);
+        const backIn = targets.filter((d) => peers.here(d.id));
+        if (backIn.length) journal(`restore: back in touch with ${backIn.map((d) => peerRef(d.name, d.id)).join(", ")} (${took})`, true);
+        for (const d of targets.filter((t) => !peers.here(t.id))) {
+          journal(restoreMissLine(peerRef(d.name, d.id), { bonjour: bonjourHeard.has(d.id), broadcast: (broadcastHeard.get(d.id) ?? 0) >= started }), true);
+        }
+        if (!targets.length) journal(`restore: done, no paired devices (${took})`, true);
+        return { back, still };
+      } catch (err) {
+        journal(`restore: failed: ${(err as Error).message}`, true);
+        throw err;
+      } finally {
+        restoring = undefined;
+      }
+    })();
+    return restoring;
+  };
+  let closedForRestore = false;
+  app.addHook("onClose", async () => {
+    closedForRestore = true;
+  });
+
+  app.get<{ Querystring: { deviceId?: string } }>(routes.connectionCheck, async (request): Promise<ConnectionCheckResponse> => {
+    windowSession(request);
+    const { mode, blockers } = connectionCheck(typeof request.query.deviceId === "string" ? request.query.deviceId : undefined);
+    return { mode, blockers };
+  });
+  app.post<{ Body: { deviceId?: unknown } | undefined }>(routes.restoreConnection, async (request): Promise<RestoreConnectionResponse> => {
+    windowSession(request);
+    const deviceId = typeof request.body?.deviceId === "string" ? request.body.deviceId : undefined;
+    return restoreConnection(deviceId, "asked");
+  });
+
+  // Automatic: a paired device believed here (or nearby) with messages waiting over a minute gets one quiet Restore,
+  // at most every five minutes (restore.ts). The blockers seen are journaled, as nobody is asked to fix them.
+  if (paired && peers) {
+    const waitingSince = new Map<string, number>();
+    const autoRan = new Map<string, number>();
+    const auto = setInterval(() => {
+      try {
+        const now = Date.now();
+        const stuck = new Set(paired.contacts.withNews().filter((d) => !d.unpaired).map((d) => d.id));
+        for (const id of [...waitingSince.keys()]) if (!stuck.has(id)) waitingSince.delete(id);
+        for (const id of stuck) {
+          if (!waitingSince.has(id)) waitingSince.set(id, now);
+          const believedHere = peers.here(id) || peers.awayWhy(id) === "nearby";
+          if (restoring || !autoRestoreDue({ waitingSince: waitingSince.get(id), believedHere, lastRun: autoRan.get(id), now })) continue;
+          autoRan.set(id, now);
+          const device = paired.contacts.byId(id);
+          journal(`auto-restore with ${peerRef(device?.name, id)}: messages waiting ${Math.round((now - waitingSince.get(id)!) / 1000)} s`, true);
+          void restoreConnection(id, "auto").catch(() => {});
+          break;
+        }
+      } catch {
+        // Never into the app; the next tick looks again.
+      }
+    }, AUTO_RESTORE_TICK_MS);
+    auto.unref();
+    app.addHook("onClose", async () => clearInterval(auto));
+  }
+
   /**
    * The computer is back on the same Wi-Fi after losing it a moment: what's waiting goes now, and devices that
    * went away meanwhile are tried at once, rather than at the next retry, which may be minutes off by then.
@@ -2803,6 +3011,8 @@ export async function buildApp({
   };
 
   app.decorate("networkBack", networkBack);
+  app.decorate("restoreConnection", restoreConnection);
+  app.decorate("selfName", selfName);
   app.decorate("clearLounge", () => store.cleanLounge(Number.MAX_SAFE_INTEGER));
   app.decorate("guestInvite", () => guests?.invite());
   app.decorate("testData", async (fill: boolean) => {

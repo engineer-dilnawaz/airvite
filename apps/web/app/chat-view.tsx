@@ -162,6 +162,8 @@ export interface PairedChat {
    * this computer's code, and both find each other from there.
    */
   onShowCode?: () => void;
+  /** It shows offline: Restore connection, for it (this computer's own window only). */
+  onRestore?: () => void;
   /** When the two laptops paired and unpaired, oldest first: shown among the messages, like the day chips. */
   events: readonly PairEvent[];
   /** The other laptop is on this Wi-Fi now, so it can be paired with again. */
@@ -1016,6 +1018,8 @@ export function ChatView({
   const [longPaste, setLongPaste] = useState<string>();
   /** Their ask for this chat's history, opened from its notice to allow or decline. */
   const [answering, setAnswering] = useState(false);
+  /** A notice bar shows under the header, its dome hanging below it: the chat's first row keeps clear of the dome. */
+  const [domed, setDomed] = useState(false);
 
   /** Pasting an image or file anywhere in the chat attaches it, like dropping it. */
   function attachPasted(e: React.ClipboardEvent) {
@@ -1195,6 +1199,7 @@ export function ChatView({
             // A guest's chat has no info page yet, as on the phone.
             ...(chat.guest ? [] : [{ label: "Media and files", onSelect: onShowFiles }]),
             ...(onShowTrash ? [{ label: "Deleted for me", onSelect: onShowTrash }] : []),
+            ...(chat.paired?.onRestore ? [{ label: "Restore connection", onSelect: chat.paired.onRestore }] : []),
             ...(chat.paired && !chat.paired.unpaired ? [{ label: `Ask ${chat.title} for history`, onSelect: chat.paired.onAskHistory }] : []),
             ...(chat.paired ? [{ label: "Security code", onSelect: chat.paired.onSecurityCode }] : []),
             // Put aside from above the message box and still fresh: brought back.
@@ -1214,6 +1219,7 @@ export function ChatView({
       {/* Under the header, one notice at a time, as the phones' ChatBanners: who joined, its code to show, history asked
           for or on its way, the pinned message; in the Lounge the Wi-Fi it shows, folding with them as one block. */}
       <NoticeBanner
+        onDomed={setDomed}
         notices={
           selection
             ? []
@@ -1278,7 +1284,8 @@ export function ChatView({
       )}
 
       <div className="wallpaper flex min-h-0 flex-1 flex-col">
-        <main ref={scrollerRef} style={{ paddingBottom: 8 + footerH }} className="flex-1 overflow-y-auto px-2.5 pt-1" aria-live="polite">
+        {/* 4 above the first row, and the dome's 24 more while a notice bar hangs one there (as the phones' DOME_ROOM). */}
+        <main ref={scrollerRef} style={{ paddingBottom: 8 + footerH }} className={`flex-1 overflow-y-auto px-2.5 ${domed ? "pt-7" : "pt-1"}`} aria-live="polite">
           <div ref={contentRef} className="mx-auto flex max-w-4xl flex-col">
             <div aria-hidden style={{ height: drawn[0]?.start ?? 0 }} />
             {drawn.map((v) => (
@@ -1528,9 +1535,11 @@ type NoticeItem = { key: string; icon: ReactNode; title: string; body: string; l
  * the dome) and folds itself after 10 s; something new stirs the dome rather than bringing it out. `below` (the Lounge's
  * Wi-Fi pill) folds with the notices as one block.
  */
-function NoticeBanner({ notices, below }: { notices: NoticeItem[]; below?: ReactNode }) {
+function NoticeBanner({ notices, below, onDomed }: { notices: NoticeItem[]; below?: ReactNode; onDomed: (domed: boolean) => void }) {
   // Counts the times something new came: only that stirs it, not one going away.
   const keys = notices.map((n) => n.key).concat(below ? ["below"] : []);
+  const shown = keys.length > 0;
+  useEffect(() => onDomed(shown), [shown, onDomed]);
   const [seen, setSeen] = useState({ keys: new Set<string>(), arrivals: 0 });
   if (keys.some((k) => !seen.keys.has(k))) setSeen({ keys: new Set(keys), arrivals: seen.arrivals + 1 });
   else if (keys.length !== seen.keys.size) setSeen({ keys: new Set(keys), arrivals: seen.arrivals });
