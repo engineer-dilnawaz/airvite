@@ -22,6 +22,24 @@ export const RELEASES: { version: string; required?: boolean; features: Feature[
         description: "A device on your Wi-Fi that you haven't connected with yet no longer carries a \"not on AirVite\" tag, which read as if AirVite wasn't installed on it. It shows as Available with Connect beside it.",
         tryIt: "Open Devices: devices you haven't connected with show Available and Connect.",
       },
+      {
+        title: "Calls ring over the lock screen",
+        description: "A voice call coming in with the phone locked opens the call screen over the lock screen and wakes it, like a phone call. While you're using the phone, a call banner shows with Answer and Decline.",
+        tryIt: "Lock one phone and call it from the other (Voice calls (test) on in Settings → Chats on both).",
+        on: "android",
+      },
+      {
+        title: "Reconnecting, not cut off",
+        description: "When the Wi-Fi hiccups during a call, both screens say Reconnecting and the phones look for a way through again for up to 30 seconds, so a short blip is a pause rather than a dropped call.",
+        tryIt: "During a call, walk out of Wi-Fi range for a few seconds and back.",
+        on: "android",
+      },
+      {
+        title: "Send the connection log now",
+        description: "In Developer mode, Connection log lists what hasn't been sent yet and has Send now, for something that should be looked at straight away. It still goes up on its own every 15 minutes.",
+        tryIt: "Settings → Developer mode → Waiting to send.",
+        on: "android",
+      },
     ],
   },
   {

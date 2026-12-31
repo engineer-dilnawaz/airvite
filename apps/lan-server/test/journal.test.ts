@@ -61,7 +61,7 @@ describe("the connection journal", () => {
     const file = (await readFile(join(root, "journal", "journal.log"), "utf8")).trim().split("\n");
     expect(file).toHaveLength(JOURNAL_MAX_LINES);
     expect(file.at(-1)).toContain(`line ${JOURNAL_MAX_LINES + 2_599}`);
-  });
+  }, 60_000); // tens of thousands of lines: slow when every test file runs at once
 
   it("past the safety ceiling of waiting lines drops the oldest and says how many, never silently", async () => {
     const journal = new Journal();
@@ -72,7 +72,7 @@ describe("the connection journal", () => {
     expect(waiting.some((e) => /journal: \d+ oldest lines dropped unsent/.test(e.text))).toBe(true);
     expect(waiting.at(-1)!.text).toBe(`line ${JOURNAL_MAX_UNSENT + 2_099}`);
     await journal.flushed();
-  });
+  }, 60_000); // tens of thousands of lines: slow when every test file runs at once
 
   // Read side by side with the phone's journal: both name a peer with its short id the first time each day, then by
   // name alone, so two devices of the same name stay apart without every line carrying the id.
