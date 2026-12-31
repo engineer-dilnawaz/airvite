@@ -6,6 +6,8 @@ import { LIVE_TYPING_EVENT, liveTyping } from "./settings";
 export interface Typist {
   draft?: string;
   attachments?: string;
+  /** Recording a voice note, not typing: "recording audio…". */
+  recording?: boolean;
   until: number;
 }
 
@@ -25,12 +27,12 @@ export function attachmentSummary(files: File[]): string | undefined {
   return `${files.length.toLocaleString()} ${kind}${files.length === 1 ? "" : "s"} picked`;
 }
 
-/** The header and chat list line: "typing…" in a private chat, "Sam is typing…" in a group. */
-export function typingLabel(kind: "private" | "group" | "everyone" | "mine", typists: { name: string; attachments?: string }[]): string | undefined {
+/** The header and chat list line: "typing…" in a private chat, "Sam is typing…" in a group; "recording audio…" for a voice note. */
+export function typingLabel(kind: "private" | "group" | "everyone" | "mine", typists: { name: string; attachments?: string; recording?: boolean }[]): string | undefined {
   if (!typists.length) return undefined;
-  if (kind === "private") return typists[0].attachments ?? "typing…";
+  if (kind === "private") return typists[0].recording ? "recording audio…" : (typists[0].attachments ?? "typing…");
   const [a, b] = typists.map((t) => t.name);
-  if (typists.length === 1) return `${a} is typing…`;
+  if (typists.length === 1) return `${a} is ${typists[0].recording ? "recording audio" : "typing"}…`;
   if (typists.length === 2) return `${a} and ${b} are typing…`;
   return `${typists.length.toLocaleString()} people are typing…`;
 }
@@ -87,7 +89,7 @@ export const typingStore = {
     if (!was && !typist) return;
     typing = withTypist(typing, chatId, deviceId, typist);
     // Only more letters of the same draft is quiet: the list and the header read the same either way.
-    changed(!was || !typist || !!was.draft !== !!typist.draft || was.attachments !== typist.attachments);
+    changed(!was || !typist || !!was.draft !== !!typist.draft || was.attachments !== typist.attachments || !!was.recording !== !!typist.recording);
     if (typist && expiry === undefined) expiry = setTimeout(expire, typist.until - Date.now());
   },
   /** Nobody: the connection went, or came back with nobody typing yet. */

@@ -90,9 +90,9 @@ class Paired(
 
     /**
      * Someone typing: their live draft and what they've picked ("3 photos picked") if both sides have Live typing on.
-     * `who`: in a group, which member is typing.
+     * `who`: in a group, which member is typing. `recording`: a voice note, not words ("recording audio…").
      */
-    data class Typist(val draft: String? = null, val who: String? = null, val picked: String? = null)
+    data class Typist(val draft: String? = null, val who: String? = null, val picked: String? = null, val recording: Boolean = false)
 
     private val _typing = MutableStateFlow<Map<String, Typist>>(emptyMap())
     /** The paired chats whose other person is typing now, by chat id. */
@@ -341,18 +341,18 @@ class Paired(
 
     /**
      * Tells the other side this phone is typing (or stopped), with the draft and what's picked when Live typing is on.
-     * It goes at once, never queued: late news of typing is wrong news.
+     * It goes at once, never queued: late news of typing is wrong news. `recording`: a voice note is being recorded.
      */
-    fun sendTyping(chatId: String, typing: Boolean, draft: String?, picked: String?) = scope.launch {
+    fun sendTyping(chatId: String, typing: Boolean, draft: String?, picked: String?, recording: Boolean = false) = scope.launch {
         // Not in an old read-only `dm:` chat, nor to a guest this phone hosts.
         if (chatId == MINE_CHAT_ID || chatMembers(chatId) != null || isGuestChat(chatId)) return@launch
         // In a group, each member this phone reaches hears it at once, side by side; one too old for it just refuses.
         if (isGroupId(chatId)) {
             if (store.group(chatId)?.has(self.id) != true) return@launch
-            for (d in audience(chatId)) if (!cantDoGroups(d.id)) launch { postTyping(d, PeerEvent.GroupTyping(chatId, typing)) }
+            for (d in audience(chatId)) if (!cantDoGroups(d.id)) launch { postTyping(d, PeerEvent.GroupTyping(chatId, typing, recording.takeIf { it })) }
             return@launch
         }
-        postTyping(device(chatId), PeerEvent.Typing(typing, draft?.takeLast(MAX_LIVE_DRAFT)?.let { if (it.firstOrNull()?.isLowSurrogate() == true) it.drop(1) else it }, picked))
+        postTyping(device(chatId), PeerEvent.Typing(typing, draft?.takeLast(MAX_LIVE_DRAFT)?.let { if (it.firstOrNull()?.isLowSurrogate() == true) it.drop(1) else it }, picked, recording.takeIf { it }))
     }
 
     private suspend fun postTyping(device: PairedDevice, event: PeerEvent) {
@@ -1739,7 +1739,7 @@ class Paired(
                 ?.takeIf { it.chatId == chatId && it.senderId == "self" }
                 ?.let { store.addCopy(it.id, device.id, System.currentTimeMillis()) }
             // Their draft shows only if this phone has Live typing on too.
-            is PeerEvent.Typing -> heardTyping(chatId, if (!event.typing) null else if (store.switch("live_typing", true)) Typist(event.draft, picked = event.attachments) else Typist())
+            is PeerEvent.Typing -> heardTyping(chatId, if (!event.typing) null else if (event.recording == true) Typist(recording = true) else if (store.switch("live_typing", true)) Typist(event.draft, picked = event.attachments) else Typist())
             // Calls switched off here: a new call is turned away at once (it still knew this phone took them a moment ago).
             is PeerEvent.Call -> if (event.step != "offer" || store.switch(CALLS_TEST_SETTING, false)) calls?.heard(device.id, event)
                 else scope.launch { runCatching { sendCall(device.id, PeerEvent.Call(event.id, "busy")) } }
@@ -1866,7 +1866,7 @@ class Paired(
             }
             is PeerEvent.GroupRead -> store.group(event.chatId)?.takeIf { it.has(device.id) }?.let { store.markRead(it.id, device.id, event.upTo) }
             is PeerEvent.GroupTyping -> store.group(event.chatId)?.takeIf { it.has(self.id) && it.has(device.id) }
-                ?.let { heardTyping(it.id, if (event.typing) Typist(who = device.name) else null) }
+                ?.let { heardTyping(it.id, if (event.typing) Typist(who = device.name, recording = event.recording == true) else null) }
             // Only a device itself leaves; from then on it hears nothing more of the group.
             is PeerEvent.GroupLeave -> store.group(event.groupId)
                 ?.let { Groups.leave(it, device.id, minOf(event.at, System.currentTimeMillis())) }

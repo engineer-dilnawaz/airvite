@@ -214,6 +214,15 @@ internal fun ChatComposerState.ChatComposer() {
         replyTo = null
     }
     val voice = rememberVoice(chatId, sendVoice)
+    // While a voice note records, the other side's header says "recording audio…", refreshed as "typing…" is; it stops
+    // once it's sent, thrown away or the chat is left. Not in groups or the Lounge, where typing isn't sent either.
+    val recording = voice.phase != VoicePhase.Idle && !lounge && !io.github.engineerdilnawaz.landrop.core.isGroupId(chatId)
+    LaunchedEffect(chatId, recording) {
+        if (!recording) return@LaunchedEffect
+        try {
+            while (true) { node.paired.sendTyping(chatId, true, null, null, recording = true); delay(TYPING_EVERY_MS) }
+        } finally { node.paired.sendTyping(chatId, false, null, null) }
+    }
     // Pulled past the newest message and held: recording, hands-free, as a tap on the mic does. The microphone not
     // allowed yet: Android asks, and allowed, recording starts at once, as if it had been allowed all along.
     fun pullRecord() {

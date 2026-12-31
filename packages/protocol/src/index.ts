@@ -1368,9 +1368,10 @@ export const SinglePeerEventSchema = z.union([
   z.object({ type: z.literal("copied"), messageId: z.string().uuid() }),
   /**
    * Its user is typing in the chat with this computer, or stopped. Sent as it happens, never queued. `draft` only
-   * when they have live typing on; this computer passes it on only to its own devices that have it on too.
+   * when they have live typing on; this computer passes it on only to its own devices that have it on too. `recording`:
+   * a voice note, not words ("recording audio…"); older receivers drop the field and say "typing…".
    */
-  z.object({ type: z.literal("typing"), typing: z.boolean(), draft: z.string().max(MAX_LIVE_DRAFT).optional(), attachments: z.string().max(200).optional() }),
+  z.object({ type: z.literal("typing"), typing: z.boolean(), draft: z.string().max(MAX_LIVE_DRAFT).optional(), attachments: z.string().max(200).optional(), recording: z.boolean().optional() }),
   /** Its user shared a clipboard entry, kept here under the same id so copies and take-backs match. */
   z.object({ type: z.literal("clip:share"), clip: z.object({ id: z.string().uuid(), text: z.string().min(1).max(MAX_TEXT_LENGTH), at: z.number().int().nonnegative() }) }),
   /**
@@ -1451,8 +1452,8 @@ export const SinglePeerEventSchema = z.union([
     creatorKey: z.string().max(200).optional(),
     creatorSalt: z.string().max(64).optional(),
   }),
-  /** The sender is typing in a group, or stopped. Sent as it happens, never queued; no draft, which isn't for everyone. */
-  z.object({ type: z.literal("group:typing"), chatId: z.string().max(200), typing: z.boolean() }),
+  /** The sender is typing in a group, or stopped. Sent as it happens, never queued; no draft, which isn't for everyone. `recording`: a voice note. */
+  z.object({ type: z.literal("group:typing"), chatId: z.string().max(200), typing: z.boolean(), recording: z.boolean().optional() }),
   /**
    * A file streamed between the two (its "message" had `live`): `kept`, the receiver saved a copy, so it's no longer
    * read from its sender; `stopped`, its sender stopped sharing it, so nothing more can be read of it; `shared`, its
@@ -1818,8 +1819,8 @@ export type ServerEvent =
   | { type: "presence:update"; online: Device[]; lounge?: LoungePeer[] }
   /** The answer to a ping: this connection is alive. */
   | { type: "pong" }
-  /** To a chat's other members: someone is typing there, or stopped. `draft` only when both sides have live typing on. */
-  | { type: "typing"; chatId: string; deviceId: string; typing: boolean; draft?: string; attachments?: string }
+  /** To a chat's other members: someone is typing there, or stopped. `draft` only when both sides have live typing on. `recording`: a voice note. */
+  | { type: "typing"; chatId: string; deviceId: string; typing: boolean; draft?: string; attachments?: string; recording?: boolean }
   /** To every tab of one device: something new for its Notifications tab. */
   | { type: "notification:created"; notification: AppNotification }
   /** To every tab of one device: it has seen its notifications up to then. */

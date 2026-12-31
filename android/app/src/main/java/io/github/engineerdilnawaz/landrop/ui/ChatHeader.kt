@@ -139,9 +139,9 @@ internal fun ChatHeaderState.ChatHeader() {
                 // However many are here, the Lounge is the whole Wi-Fi, so that's what it says.
                 lounge -> "Everyone on this Wi-Fi"
                 mine -> "Message yourself"
-                inGroup -> typing[chatId]?.who?.let { "$it is typing…" } ?: groupLine
+                inGroup -> typing[chatId]?.let { t -> t.who?.let { if (t.recording) "$it is recording audio…" else "$it is typing…" } } ?: groupLine
                 hosted -> if (hostedOnline) "online · guest in a browser" else "guest in a browser · offline"
-                chatId in typing -> typing[chatId]?.picked ?: "typing…"
+                chatId in typing -> if (typing[chatId]?.recording == true) "recording audio…" else typing[chatId]?.picked ?: "typing…"
                 unpaired -> "Unpaired"
                 heard.containsKey(deviceId) -> "online"
                 else -> offlineStatus(offline[deviceId], device?.lastSeen)

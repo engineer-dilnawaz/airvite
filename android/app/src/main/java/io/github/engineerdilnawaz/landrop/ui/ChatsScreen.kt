@@ -306,7 +306,7 @@ private fun ChatListRow(node: Node, row: ChatRow, here: Boolean, typist: io.gith
                     Text(draft, Modifier.weight(1f), fontSize = 13.5.sp, color = colors.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 } else Text(
                     when {
-                        typing -> typist?.picked ?: "typing…"
+                        typing -> if (typist?.recording == true) "recording audio…" else typist?.picked ?: "typing…"
                         row.device?.unpaired == true -> "Unpaired"
                         row.lounge && row.last == null -> "Everyone on this Wi-Fi"
                         row.mine && row.last == null -> "Message yourself"

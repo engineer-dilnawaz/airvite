@@ -1154,7 +1154,7 @@ function LanDropPage() {
         if (event.type === "attachment:progress") return setProgress(event.messageId, event);
         // Who's typing goes to its own store too; sending is the end of typing it.
         if (event.type === "typing") {
-          return typingStore.set(event.chatId, event.deviceId, event.typing ? { draft: event.draft, attachments: event.attachments, until: Date.now() + TYPING_SHOWS_MS } : undefined);
+          return typingStore.set(event.chatId, event.deviceId, event.typing ? { draft: event.draft, attachments: event.attachments, recording: event.recording, until: Date.now() + TYPING_SHOWS_MS } : undefined);
         }
         if (event.type === "message:created") typingStore.set(event.message.chatId, event.message.senderId, undefined);
         if (event.type === "session:welcome") typingStore.clear();

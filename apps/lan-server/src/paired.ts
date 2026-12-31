@@ -1123,12 +1123,13 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
             break;
           }
           case "typing": {
-            const { typing, draft, attachments } = event;
+            const { typing, draft, attachments, recording } = event;
             ctx.tellWindow((w) => ({
               type: "typing",
               chatId,
               deviceId: device.id,
               typing,
+              ...(recording && { recording }),
               ...(draft !== undefined && w.liveTyping && { draft }),
               ...(attachments && w.liveTyping && { attachments }),
             }));
@@ -1250,7 +1251,7 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
           case "group:typing": {
             const group = contacts.phoneGroup(event.chatId);
             if (!group?.members.includes(self.id) || !group.members.includes(device.id)) break;
-            ctx.tellWindow(() => ({ type: "typing", chatId: phoneGroupChatId(group.id), deviceId: device.id, typing: event.typing }));
+            ctx.tellWindow(() => ({ type: "typing", chatId: phoneGroupChatId(group.id), deviceId: device.id, typing: event.typing, ...(event.recording && { recording: true }) }));
             break;
           }
           case "group:read": {

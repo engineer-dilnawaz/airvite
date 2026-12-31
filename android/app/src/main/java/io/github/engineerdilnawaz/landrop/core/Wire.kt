@@ -214,7 +214,7 @@ const val MAX_CLIP_PICTURE_BYTES = 10L * 1024 * 1024
      * caller's whole SDP, "ringing", "answer" with the callee's SDP, "decline", "busy" or "end". `id` names the call.
      */
     @Serializable @SerialName("call") data class Call(val id: String, val step: String, val sdp: String? = null) : PeerEvent
-    @Serializable @SerialName("typing") data class Typing(val typing: Boolean, val draft: String? = null, val attachments: String? = null) : PeerEvent
+    @Serializable @SerialName("typing") data class Typing(val typing: Boolean, val draft: String? = null, val attachments: String? = null, val recording: Boolean? = null) : PeerEvent
     @Serializable @SerialName("clip:share") data class ClipShare(val clip: WireClip) : PeerEvent
     /**
      * A shared picture: a type of its own, so an older LANDrop refuses it (400) rather than showing an empty entry. Its
@@ -256,8 +256,8 @@ const val MAX_CLIP_PICTURE_BYTES = 10L * 1024 * 1024
         val creatorKey: String? = null,
         val creatorSalt: String? = null,
     ) : PeerEvent
-    /** The sender is typing in a group, or stopped. Sent as it happens, never queued; no draft, which isn't for everyone. */
-    @Serializable @SerialName("group:typing") data class GroupTyping(val chatId: String, val typing: Boolean) : PeerEvent
+    /** The sender is typing in a group, or stopped. Sent as it happens, never queued; no draft, which isn't for everyone. `recording`: a voice note, not words. */
+    @Serializable @SerialName("group:typing") data class GroupTyping(val chatId: String, val typing: Boolean, val recording: Boolean? = null) : PeerEvent
     /**
      * The sender reacted to a message in your chat, or in a group you share (`emoji`: one emoji, or null when they took
      * theirs back), at their `at`: the newest wins. Sealed to the pair like every peer event (encrypted and
