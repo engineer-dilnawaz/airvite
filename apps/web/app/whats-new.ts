@@ -41,6 +41,11 @@ export const RELEASES: { version: string; required?: boolean; features: Feature[
         on: "android",
       },
       {
+        title: "Notes in share links",
+        description: "A new link can carry notes as files: tap Notes, paste or type, and add as many as you like. JSON becomes a .json file, Markdown a .md, code a .md with a code block, anything else a .txt, named as you type or after your device.",
+        tryIt: "Share link → New link → Notes.",
+      },
+      {
         title: "Guests keep their chats",
         description: "A guest who joins from your QR code finds the chat again on airvite.vercel.app, with nothing to save: it lists their chats and one tap takes them back in, for up to 30 days. New people still need a fresh QR code. On an iPhone, adding the site to the Home Screen keeps the chats for good.",
         tryIt: "Join as a guest from a QR code, close the tab, then open airvite.vercel.app/g.",
