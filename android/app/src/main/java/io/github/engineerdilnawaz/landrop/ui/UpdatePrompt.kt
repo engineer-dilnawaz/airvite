@@ -38,37 +38,34 @@ import io.github.engineerdilnawaz.landrop.core.Offer
 import io.github.engineerdilnawaz.landrop.core.Updates
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /** Downloading an offered update, checking it's ours and newer, and installing it: for About and the update sheet alike. */
 @Stable
 class Updater(private val context: Context, private val scope: CoroutineScope, private val toaster: Toaster) {
-    /** How far the download is (0 to 1, or -1 when the size isn't known); null when nothing is downloading. */
-    var progress by mutableStateOf<Float?>(null)
+    /**
+     * How far the update is (0 to 1, or -1 when the size isn't known; 1 until Android's installer shows); null when
+     * nothing is being got. Updates' own, so About and the update sheet never get one each.
+     */
+    var progress by mutableStateOf(Updates.progress.value)
         private set
     /** Android first needs Install unknown apps turned on for LANDrop. */
     var askAllow by mutableStateOf(false)
-    private var job: Job? = null
+
+    init { scope.launch { Updates.progress.collect { progress = it } } }
 
     fun start(offer: Offer) {
-        if (job?.isActive == true) return
+        if (Updates.progress.value != null) return
         if (!Updates.allowed(context)) { askAllow = true; return }
-        job = scope.launch {
-            progress = 0f
+        scope.launch {
             try {
-                val file = Updates.download(context, offer) { progress = it }
-                val refused = Updates.verify(context, file)
-                if (refused != null) {
-                    file.parentFile?.deleteRecursively()
-                    toaster.show(refused, alert = true)
-                } else Updates.install(context, file) { toaster.show(it, alert = true) }
+                Updates.update(context, offer) { toaster.show(it, alert = true) }
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Throwable) {
                 toaster.show("Couldn't get the update ${if (offer.from == io.github.engineerdilnawaz.landrop.core.GITHUB) "from GitHub" else "from ${offer.from}"}", alert = true)
-            } finally { progress = null }
+            }
         }
     }
 }
@@ -192,6 +189,7 @@ fun UpdateSheet(version: String, from: String, release: Release?, hard: Boolean,
                 when {
                     progress == null -> "Update now"
                     progress < 0f -> "Downloading…"
+                    progress >= 1f -> "Installing…"
                     else -> "Downloading ${(progress * 100).toInt()}%"
                 },
                 fontSize = 15.5.sp, fontWeight = FontWeight.SemiBold, color = Color.White,

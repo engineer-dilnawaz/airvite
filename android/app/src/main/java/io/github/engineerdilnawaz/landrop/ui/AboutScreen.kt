@@ -386,6 +386,7 @@ private fun UpdateBlock(update: Update?, checking: Boolean, progress: Float?, on
                     when {
                         progress == null -> "Update"
                         progress < 0f -> "Downloading…"
+                        progress >= 1f -> "Installing…"
                         else -> "Downloading ${(progress * 100).toInt()}%"
                     },
                     fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = if (update != null) Color.White else colors.muted,

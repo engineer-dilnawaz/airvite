@@ -28,6 +28,8 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 
@@ -128,6 +130,15 @@ private const val RELEASES_PAGE = "https://github.com/engineer-dilnawaz/airvite/
 private const val MAX_APK_BYTES = 300L * 1024 * 1024
 
 object Updates {
+    private val _progress = MutableStateFlow<Float?>(null)
+    /**
+     * How far the update being got is (0 to 1, or -1 when the size isn't known); null when none is. One at a time,
+     * whether About or the update sheet asked: it stays at 1 from the download's end until Android's installer has shown.
+     */
+    val progress: StateFlow<Float?> = _progress
+    /** The build whose app the cache holds, downloaded and not installed yet; 0 when it holds none. */
+    @Volatile private var downloadedCode = 0
+
     /**
      * Asks every LANDrop here whether it serves a newer app, and GitHub for the newest release, all at once; phones
      * serve none, so they just say no, and without the internet GitHub just doesn't answer.
@@ -201,10 +212,38 @@ object Updates {
     }.getOrNull()
 
     /**
+     * Gets the offered app and hands it to Android's installer, telling `failed` why not, in words for people, when it's
+     * refused. Ignored while another is being got; an app already downloaded for it isn't downloaded again, so coming
+     * back from the installer without installing just opens it again. Throws when it can't be got.
+     */
+    suspend fun update(context: Context, offer: Offer, failed: (String) -> Unit) {
+        if (!_progress.compareAndSet(null, 0f)) return
+        var handedOver = false
+        try {
+            val file = File(context.cacheDir, "update/LANDrop.apk").takeIf { downloadedCode == offer.versionCode && it.isFile }
+                ?: download(context, offer) { _progress.value = it }
+            _progress.value = 1f
+            val refused = verify(context, file)
+            if (refused != null) {
+                downloadedCode = 0
+                file.parentFile?.deleteRecursively()
+                failed(refused)
+                return
+            }
+            install(context, file, failed)
+            handedOver = true
+        } finally {
+            // Once handed over, the installer's answer ends it (see install).
+            if (!handedOver) _progress.value = null
+        }
+    }
+
+    /**
      * Downloads the offered app into the cache, telling `progress` how far along it is (0 to 1, or -1 when the laptop
      * doesn't say how big it is). Off the main thread; stops at once when the caller is cancelled. Throws on failure.
      */
     suspend fun download(context: Context, offer: Offer, progress: (Float) -> Unit): File = withContext(Dispatchers.IO) {
+        downloadedCode = 0
         val dir = File(context.cacheDir, "update").apply { deleteRecursively(); mkdirs() }
         val file = File(dir, "LANDrop.apk")
         (if (offer.github) Net.web else Net.client).prepareGet(offer.apk) {
@@ -232,6 +271,7 @@ object Updates {
                 }
             }
         }
+        downloadedCode = offer.versionCode
         file
     }
 
@@ -271,8 +311,9 @@ object Updates {
     /**
      * Hands the verified file to Android's installer, which asks the person to confirm. `failed` hears why it didn't
      * install, if it didn't; when it does, Android replaces this app and restarts it, so there's nothing to hear.
+     * The installer showing, or failing to, ends the update in `progress`.
      */
-    suspend fun install(context: Context, file: File, failed: (String) -> Unit) {
+    private suspend fun install(context: Context, file: File, failed: (String) -> Unit) {
         val app = context.applicationContext
         val action = "${app.packageName}.UPDATE_STATUS"
         val installer = app.packageManager.packageInstaller
@@ -294,6 +335,8 @@ object Updates {
         }
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(c: Context, intent: Intent) {
+                // An earlier session left open (the person went away from its installer) hears this action too.
+                if (intent.getIntExtra(PackageInstaller.EXTRA_SESSION_ID, -1) != id) return
                 when (val status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)) {
                     // Android's own "Do you want to update this app?": shown over LANDrop, which is open.
                     PackageInstaller.STATUS_PENDING_USER_ACTION -> {
@@ -301,18 +344,21 @@ object Updates {
                         else @Suppress("DEPRECATION") intent.getParcelableExtra(Intent.EXTRA_INTENT)
                         runCatching { c.startActivity(confirm!!.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
                             .onFailure { done(c); failed("Couldn't open the installer") }
+                        _progress.value = null
                     }
                     PackageInstaller.STATUS_SUCCESS -> done(c)
                     else -> {
-                        done(c)
+                        // Cancelled: the download is kept, so Update opens the installer again without getting it again.
+                        done(c, keep = status == PackageInstaller.STATUS_FAILURE_ABORTED)
                         failed(if (status == PackageInstaller.STATUS_FAILURE_ABORTED) "Update cancelled" else "Android didn't install the update")
                     }
                 }
             }
 
-            private fun done(c: Context) {
+            private fun done(c: Context, keep: Boolean = false) {
                 runCatching { c.applicationContext.unregisterReceiver(this) }
-                file.parentFile?.deleteRecursively()
+                if (!keep) { downloadedCode = 0; file.parentFile?.deleteRecursively() }
+                _progress.value = null
             }
         }
         ContextCompat.registerReceiver(app, receiver, IntentFilter(action), ContextCompat.RECEIVER_NOT_EXPORTED)
