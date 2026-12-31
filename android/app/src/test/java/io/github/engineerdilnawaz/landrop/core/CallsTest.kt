@@ -139,6 +139,15 @@ class CallsTest {
         assertEquals("end", steps().last())
     }
 
+    /** They hang up before it's picked up here: shown (and told to Android) as missed, not as a call that ended. */
+    @Test fun callerGivesUpIsMissed() {
+        val c = calls()
+        c.heard("peer", PeerEvent.Call("x", "offer", "o"))
+        c.heard("peer", PeerEvent.Call("x", "end"))
+        assertEquals(CallState.Ended("peer", "x", CallEnd.Missed), c.state.value)
+        assertEquals(listOf("ringing"), steps())
+    }
+
     /** Both call at once, the smaller id: keeps its own call and ignores theirs, or both would drop and nothing connects. */
     @Test fun glareSmallerKeeps() {
         val c = calls(self = "a")

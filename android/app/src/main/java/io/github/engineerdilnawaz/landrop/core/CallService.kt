@@ -48,6 +48,7 @@ class CallService : Service() {
         private const val PEER = "peer"
         private const val ONGOING_ID = 7_301
         private const val INCOMING_ID = 7_302
+        private const val MISSED_ID = 7_303
 
         /** The chat with the other phone, where the call shows. */
         private fun open(context: Context, peer: String?) = PendingIntent.getActivity(
@@ -62,6 +63,7 @@ class CallService : Service() {
             val app = context.applicationContext
             val peer = Calls.peerOf(s)
             if (s is CallState.Incoming) ringing(app, s.peer, nameOf(s.peer)) else runCatching { NotificationManagerCompat.from(app).cancel(INCOMING_ID) }
+            if (s is CallState.Ended && s.reason == CallEnd.Missed) missed(app, s.peer, nameOf(s.peer))
             val wanted = s is CallState.Outgoing || s is CallState.Connecting || s is CallState.Active
             if (wanted && !running && peer != null) {
                 return runCatching {
@@ -70,6 +72,22 @@ class CallService : Service() {
             }
             if (!wanted && running) runCatching { app.stopService(Intent(app, CallService::class.java)) }
             return wanted && running
+        }
+
+        /** A missed call stays in the notifications after its screen has gone, until tapped (opening the chat) or cleared. */
+        private fun missed(context: Context, peer: String, name: String) {
+            if (context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return
+            val notification = NotificationCompat.Builder(context, LanDropApp.CALLS)
+                .setSmallIcon(R.drawable.ic_notify)
+                .setContentTitle("Missed call")
+                .setContentText(name)
+                .setCategory(NotificationCompat.CATEGORY_MISSED_CALL)
+                .setAutoCancel(true)
+                .setWhen(System.currentTimeMillis())
+                .setShowWhen(true)
+                .setContentIntent(open(context, peer))
+                .build()
+            runCatching { NotificationManagerCompat.from(context).notify(MISSED_ID, notification) }
         }
 
         private fun ringing(context: Context, peer: String, name: String) {

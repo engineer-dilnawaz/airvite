@@ -105,7 +105,8 @@ class Calls(
             }
             "decline" -> if (peerOf(event.id) == from) end(event.id, CallEnd.Declined, say = null)
             "busy" -> if (peerOf(event.id) == from) end(event.id, CallEnd.Busy, say = null)
-            "end" -> if (peerOf(event.id) == from) end(event.id, CallEnd.RemoteEnded, say = null)
+            // They gave up while it rang here: a missed call for this phone, not one that was talked and ended.
+            "end" -> if (peerOf(event.id) == from) end(event.id, if (_state.value is CallState.Incoming) CallEnd.Missed else CallEnd.RemoteEnded, say = null)
         }
     }
 
