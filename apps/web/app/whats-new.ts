@@ -41,6 +41,11 @@ export const RELEASES: { version: string; required?: boolean; features: Feature[
         on: "android",
       },
       {
+        title: "Guests keep their chats",
+        description: "A guest who joins from your QR code finds the chat again on airvite.vercel.app, with nothing to save: it lists their chats and one tap takes them back in, for up to 30 days. New people still need a fresh QR code. On an iPhone, adding the site to the Home Screen keeps the chats for good.",
+        tryIt: "Join as a guest from a QR code, close the tab, then open airvite.vercel.app/g.",
+      },
+      {
         title: "Stream colours",
         description: "The stream icon on a streamed photo, video or album shows its state: green while it streams, grey while the sender is offline, red once they've stopped it.",
         tryIt: "Look at a streamed album, then stop sharing it.",
