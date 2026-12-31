@@ -1157,39 +1157,58 @@ internal fun isPhotoName(name: String) = name.substringAfterLast('.', "").lowerc
  * on its sender's device says the same, in every chat alike, and when it's waiting for them to come back. Null for
  * anything not streamed, and for a file's card, which says so in its own line.
  */
-fun Attach.streamLabel(mine: Boolean): String? = when (this) {
-    is Attach.Photo -> ("Stream" + if (stopped) " · stopped" else "").takeIf { streamed }
-    is Attach.Video -> ("Stream" + if (stopped) " · stopped" else "").takeIf { streamed }
+fun Attach.streamLabel(mine: Boolean): StreamLabel? = when (this) {
+    is Attach.Photo -> streamed.takeIf { it }?.let { if (stopped) StreamLabel("Stream · stopped", StreamState.Stopped) else StreamLabel("Stream") }
+    is Attach.Video -> streamed.takeIf { it }?.let { if (stopped) StreamLabel("Stream · stopped", StreamState.Stopped) else StreamLabel("Stream") }
     is Attach.File -> when {
         // Only over its picture: a card says where it is in its own line.
         thumb == null && !(stream != null && isPhotoName(name)) -> null
-        held -> "Stream" + when {
-            state == FileState.Sending -> ""
-            note?.startsWith("waiting") == true -> " · comes when they're back"
-            stream == null -> " · offline"
-            else -> ""
+        held -> when {
+            state == FileState.Sending -> StreamLabel("Stream")
+            note?.startsWith("waiting") == true -> StreamLabel("Stream · comes when they're back", StreamState.Offline)
+            stream == null -> StreamLabel("Stream · offline", StreamState.Offline)
+            else -> StreamLabel("Stream")
         }
-        streamed && !mine -> "Stream" + if (unshared) " · stopped" else if (stream == null) " · offline" else ""
+        streamed && !mine -> when {
+            unshared -> StreamLabel("Stream · stopped", StreamState.Stopped)
+            stream == null -> StreamLabel("Stream · offline", StreamState.Offline)
+            else -> StreamLabel("Stream")
+        }
         else -> null
     }
     is Attach.Album -> streams.takeIf { it > 0 && sending == null }?.let { n ->
         val stopped = stoppedStreams
         // Of those here: while the rest arrive it doesn't count up.
-        (if (n == here) "Stream" else "${n.grouped()} of ${here.grouped()} stream") + when {
-            stopped == n -> " · stopped"
-            stopped > 0 -> " · $stopped stopped"
-            !mine && tiles.none { it.streamed && it.stream != null } -> " · offline"
-            else -> ""
+        val what = if (n == here) "Stream" else "${n.grouped()} of ${here.grouped()} stream"
+        when {
+            stopped == n -> StreamLabel("$what · stopped", StreamState.Stopped)
+            // Part of it still streams: still green.
+            stopped > 0 -> StreamLabel("$what · $stopped stopped")
+            !mine && tiles.none { it.streamed && it.stream != null } -> StreamLabel("$what · offline", StreamState.Offline)
+            else -> StreamLabel(what)
         }
     }
     else -> null
 }
 
+/** Where a stream is: its sender serving it now, out of reach, or stopped by them. Its strip's icon says which by colour. */
+enum class StreamState { Live, Offline, Stopped }
+
+/** A stream strip's words and the state they tell. */
+data class StreamLabel(val text: String, val state: StreamState = StreamState.Live)
+
 /** A streamed one's strip at the top of its bubble, in the bubble's own colours so it reads over any picture. */
 @Composable
-fun StreamStrip(label: String, ink: Color, modifier: Modifier = Modifier, action: Pair<String, () -> Unit>? = null) =
+fun StreamStrip(stream: StreamLabel, ink: Color, mine: Boolean, modifier: Modifier = Modifier, action: Pair<String, () -> Unit>? = null) =
     Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Icon(Ico.Stream, null, Modifier.size(16.dp), tint = ink)
+        val label = stream.text
+        // Its icon says the state at a glance: green streaming, grey offline, red stopped by its sender.
+        val tone = when (stream.state) {
+            StreamState.Stopped -> if (mine) colors.dangerOnBubble else colors.danger
+            StreamState.Offline -> if (mine) ink.copy(alpha = 0.6f) else colors.muted
+            StreamState.Live -> if (mine) colors.onlineOnBubble else colors.online
+        }
+        Icon(Ico.Stream, null, Modifier.size(16.dp), tint = tone)
         Spacer(Modifier.width(6.dp))
         // Too long to fit beside its button: it scrolls, so all of it can be read, as the chat's status does.
         Text(label, Modifier.weight(1f).ticker(label), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = ink, maxLines = 1)

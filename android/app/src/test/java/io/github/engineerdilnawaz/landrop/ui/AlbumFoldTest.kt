@@ -142,7 +142,7 @@ class AlbumFoldTest {
         assertEquals(1, f.messages.size)
         val album = f.attachments["a"] as Attach.Album
         assertTrue(album.tiles.all { it.thumb != null && it.stopped })
-        assertEquals("Stream · stopped", album.streamLabel(mine = false))
+        assertEquals(StreamLabel("Stream · stopped", StreamState.Stopped), album.streamLabel(mine = false))
     }
 
     // A streamed document sent with photos is in their album, as on the laptops, not a card of its own beside it: a

@@ -500,9 +500,9 @@ fun ChatBubble(
                         if (attach != null) {
                             // Streamed: said in a strip of its own over the picture, never on it.
                             // Your own: Stop sharing, or Share again, at its end, where it's one tap away.
-                            (attach.streamLabel(mine) ?: ("Stream" + if (streamStopped == true) " · stopped" else "").takeIf { streamStopped != null })?.let { label ->
+                            (attach.streamLabel(mine) ?: streamStopped?.let { if (it) StreamLabel("Stream · stopped", StreamState.Stopped) else StreamLabel("Stream") })?.let { label ->
                                 StreamStrip(
-                                    label, ink, if (media) Modifier.padding(start = 8.dp, end = 8.dp, top = 4.dp, bottom = 6.dp) else Modifier.padding(bottom = 8.dp),
+                                    label, ink, mine, if (media) Modifier.padding(start = 8.dp, end = 8.dp, top = 4.dp, bottom = 6.dp) else Modifier.padding(bottom = 8.dp),
                                     action = streamStopped?.let { stopped -> (if (stopped) "Share again" else "Stop sharing") to { onStreamSharing(!stopped) } },
                                 )
                             }

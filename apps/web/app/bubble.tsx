@@ -1212,15 +1212,21 @@ function StreamStrip({ messages, own, media, act, allow }: { messages: Message[]
   const n = streamed.length || files.length;
   const halted = streamed.filter((f) => f.stopped).length;
   const stopped = halted === n;
+  const offline = !stopped && halted === 0 && !own && streamed.every((f) => f.status === "offline");
   const line =
     (n === files.length ? "Stream" : `${n.toLocaleString()} of ${files.length.toLocaleString()} stream`) +
-    (stopped ? " · stopped" : halted > 0 ? ` · ${halted} stopped` : !own && streamed.every((f) => f.status === "offline") ? " · offline" : "");
+    (stopped ? " · stopped" : halted > 0 ? ` · ${halted} stopped` : offline ? " · offline" : "");
+  // Its icon says the state at a glance: green streaming, grey offline, red stopped by its sender. On your own solid
+  // bubble the tokens vanish (under 2:1), so pale tints there, 3:1 or more on every accent, as the read ticks do.
+  const tone = stopped ? (own ? "text-[#fca5a5]" : "text-danger") : offline ? "text-muted" : own ? "text-[#86efac]" : "text-online";
   const action = own ? (stopped ? (["share", "Share again"] as const) : (["stop", "Stop sharing"] as const)) : undefined;
   return (
     // At the top of its bubble, in the bubble's own ink so it reads on either, as on the phones.
     <div className={`m3 flex items-center gap-2 text-[13px] font-semibold ${media ? "px-2 pb-1.5 pt-1" : "pb-2"}`}>
       <span className="flex min-w-0 flex-1 items-center gap-1.5">
-        <StreamIcon size={16} />
+        <span className={`flex ${tone}`}>
+          <StreamIcon size={16} />
+        </span>
         {/* Too long to fit beside its button: it scrolls, so all of it can be read, as on the phones. */}
         <Marquee className="min-w-0 flex-1">{line}</Marquee>
       </span>

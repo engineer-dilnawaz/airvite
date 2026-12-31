@@ -15,12 +15,15 @@ export function StreamInfo({
   own,
   senderName,
   look,
+  stopped,
   allow = () => true,
 }: {
   name: string;
   own: boolean;
   senderName: string;
   look: "media" | "header" | "bar" | "row";
+  /** In the media header: stopped by its sender (red) rather than streaming (green), as the bubble's strip. */
+  stopped?: boolean;
   /** False when the press was really the end of a long press or swipe. */
   allow?: () => boolean;
 }) {
@@ -39,7 +42,7 @@ export function StreamInfo({
           look === "media"
             ? "absolute left-2 top-2 flex size-7 items-center justify-center rounded-full bg-black/50 text-white"
             : look === "header"
-              ? "flex size-10 shrink-0 items-center justify-center rounded-full text-[#e9edef] hover:bg-white/10"
+              ? `flex size-10 shrink-0 items-center justify-center rounded-full hover:bg-white/10 ${stopped ? "text-danger" : "text-online"}`
               : look === "bar"
                 ? "flex size-10 shrink-0 items-center justify-center rounded-full text-muted hover:bg-hover hover:text-foreground"
                 : own

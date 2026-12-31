@@ -58,6 +58,12 @@ data class LanDropColors(
      */
     val mention: Color = if (dark) Color(0xFFD8CCFF) else Color(0xFF5B3CC4),
     val mentionOnBubble: Color = if (dark) Color(0xFFD8CCFF) else Color(0xFFEDE7FF),
+    /**
+     * A stream's icon in your own solid bubble, where online and danger drop under 2:1: pale green and pale red, 3:1
+     * or more on every accent, light and dark.
+     */
+    val onlineOnBubble: Color = Color(0xFF86EFAC),
+    val dangerOnBubble: Color = Color(0xFFFCA5A5),
     /** The online dot: green whatever the accent, since green is what "online" looks like everywhere. 3:1 on the panel. */
     val online: Color = if (dark) Color(0xFF22C55E) else Color(0xFF16A34A),
     /** The dot while connecting: orange, 3:1 on the panel. */
