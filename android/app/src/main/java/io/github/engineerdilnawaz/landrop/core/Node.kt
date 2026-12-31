@@ -257,10 +257,13 @@ class Node(private val context: Context, private val notify: Notifier, val store
         // A debug build's demo phone (DebugHooks) gets its own script; in a release the hook is never set.
         media = { peer ->
             DebugHooks.calls?.media(peer)
-                ?: WebRtcMedia(
+                // The sound in its own process: whatever breaks there ends this call only, never the app.
+                ?: RemoteCallMedia(
                     context,
                     onRoute = { route -> Calls.peerOf(calls.state.value)?.let { journal("call with ${callName(it)}: connected via $route") } },
                     onStats = { q -> journal("call with ${callName(peer)}: sounded $q") },
+                    onLost = { calls.mediaLost(it) },
+                    onReport = { why -> journal("call with ${callName(peer)}: $why"); Journal.soon() },
                 )
         },
         send = { id, event -> DebugHooks.calls?.send(id, event) ?: paired.sendCall(id, event) },
@@ -268,6 +271,9 @@ class Node(private val context: Context, private val notify: Notifier, val store
     ).also { paired.calls = it }
     private val callTelecom = CallTelecom(context, calls, scope, ::callName) { callAudio.value = it }
     private val callRinger = CallRinger(context)
+
+    /** Voice calls are switched on here (Settings → Chats, a test for now): only then does this phone say it takes them. */
+    fun callsOn() = runCatching { store.switch(CALLS_TEST_SETTING, false) }.getOrDefault(false)
 
     private fun callName(peer: String) = store.byId(peer)?.name?.takeIf { it.isNotBlank() } ?: "a paired phone"
 
@@ -285,6 +291,8 @@ class Node(private val context: Context, private val notify: Notifier, val store
                 runCatching { callRinger.follow(s) }
                 service = runCatching { CallService.follow(context, s, service, ::callName) }.getOrDefault(service)
                 callStep(last, s)?.let { step -> Calls.peerOf(s)?.let { journal("call with ${who(callName(it), it)}: $step") } }
+                // Voice calls are a test for now: a failed one goes up to the developer within a minute.
+                if (s is CallState.Ended && s.reason == CallEnd.Failed && last !is CallState.Ended) runCatching { Journal.soon() }
                 last = s
             }
         }
@@ -410,7 +418,7 @@ class Node(private val context: Context, private val notify: Notifier, val store
         health = { challenge ->
             Health(
                 ok = true, protocolVersion = PROTOCOL_VERSION, host = selfName(), id = store.identity.id, name = selfName(), face = store.identity.id,
-                avatarAt = photoVersion(), proof = challenge?.let { PairCrypto.proveHealth(store.identity, it) }, kind = "phone", streams = true, calls = true,
+                avatarAt = photoVersion(), proof = challenge?.let { PairCrypto.proveHealth(store.identity, it) }, kind = "phone", streams = true, calls = callsOn(),
                 test = true.takeIf { Net.TEST_NETWORK }, mode = net.mode.value.summary(),
             )
         },

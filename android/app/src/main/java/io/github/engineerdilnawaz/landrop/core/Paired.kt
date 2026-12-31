@@ -604,7 +604,7 @@ class Paired(
     fun canCall(chatId: String): Boolean {
         if (chatMembers(chatId) != null || !chatId.startsWith("pair:")) return false
         val device = store.byId(chatId.removePrefix("pair:"))?.takeIf { !it.unpaired } ?: return false
-        return store.setting("calls:${device.id}") != null
+        return store.switch(CALLS_TEST_SETTING, false) && store.setting("calls:${device.id}") != null
     }
 
     /**
@@ -1736,7 +1736,9 @@ class Paired(
                 ?.let { store.addCopy(it.id, device.id, System.currentTimeMillis()) }
             // Their draft shows only if this phone has Live typing on too.
             is PeerEvent.Typing -> heardTyping(chatId, if (!event.typing) null else if (store.switch("live_typing", true)) Typist(event.draft, picked = event.attachments) else Typist())
-            is PeerEvent.Call -> calls?.heard(device.id, event)
+            // Calls switched off here: a new call is turned away at once (it still knew this phone took them a moment ago).
+            is PeerEvent.Call -> if (event.step != "offer" || store.switch(CALLS_TEST_SETTING, false)) calls?.heard(device.id, event)
+                else scope.launch { runCatching { sendCall(device.id, PeerEvent.Call(event.id, "busy")) } }
             is PeerEvent.ClipShare -> Clip(event.clip.id, event.clip.text, event.clip.at, device.id).let { if (store.addClip(it)) onClip(it) }
             is PeerEvent.ClipPicture -> {
                 val c = event.clip

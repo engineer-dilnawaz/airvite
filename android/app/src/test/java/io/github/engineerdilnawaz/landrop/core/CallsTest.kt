@@ -76,6 +76,22 @@ class CallsTest {
         assertTrue(c.state.value is CallState.Active)
     }
 
+    /**
+     * The sound's process crashed mid-call: the call is over at once (not after 10 s of silence), the other phone is told,
+     * and a sound from an older call going away never ends the current one.
+     */
+    @Test fun soundLostEndsOnlyItsOwnCall() {
+        val c = calls()
+        c.start("peer")
+        c.heard("peer", PeerEvent.Call("call1", "answer", "their-sdp"))
+        medias.single().connected.value = true
+        c.mediaLost(FakeMedia())
+        assertTrue(c.state.value is CallState.Active)
+        c.mediaLost(medias.single())
+        assertEquals(CallState.Ended("peer", "call1", CallEnd.Failed), c.state.value)
+        assertEquals("end", steps().last())
+    }
+
     /** The callee's side: pick up answers with our SDP, so the caller's phone can connect. */
     @Test fun incomingAccept() {
         val c = calls()

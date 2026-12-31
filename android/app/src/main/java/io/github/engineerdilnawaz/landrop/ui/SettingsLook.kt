@@ -259,6 +259,15 @@ fun ChatsSettingsPage(node: Node) {
         if (live) "See messages as they're typed." else "Others only see that you're typing.",
     ) { on -> node.save { setSwitch("live_typing", on) } }
 
+    // Voice calls, a test for now: both phones need it on. Whatever breaks in a call ends only that call, and goes to
+    // the developer; the rest of the app carries on.
+    val calls = switchSetting(node, io.github.engineerdilnawaz.landrop.core.CALLS_TEST_SETTING, false)
+    SwitchCard(
+        Ico.Call, Color(0xFF059669), "Voice calls (test)", calls,
+        if (calls) "Call paired phones on this Wi-Fi from a chat's header. Both phones need this on. Still being tested: if a call fails, only the call stops, and what went wrong is sent to us."
+        else "Try calling paired phones on this Wi-Fi. Still being tested.",
+    ) { on -> node.save { setSwitch(io.github.engineerdilnawaz.landrop.core.CALLS_TEST_SETTING, on) } }
+
     // Floating LANDrop: Android's bubble, which opens the app small over any other.
     val context = androidx.compose.ui.platform.LocalContext.current
     val floating = switchSetting(node, io.github.engineerdilnawaz.landrop.Floating.SETTING, false)

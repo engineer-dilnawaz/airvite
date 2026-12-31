@@ -9,6 +9,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 
+/** The switch for voice calls (Settings → Chats), off until it's turned on: a test for now. */
+const val CALLS_TEST_SETTING = "calls_test"
+
 /** Why a call ended. */
 enum class CallEnd { HungUp, Declined, Busy, NoAnswer, Missed, Failed, RemoteEnded }
 
@@ -139,6 +142,12 @@ class Calls(
     fun hangUp() {
         val id = idOf(_state.value) ?: return
         end(id, CallEnd.HungUp, say = "end")
+    }
+
+    /** Call `m`'s sound is gone for good (its process ended): if it's this call's, the call is over now, not after a silence. */
+    fun mediaLost(m: CallMedia) {
+        val id = synchronized(lock) { if (sound !== m) return; idOf(_state.value) } ?: return
+        end(id, CallEnd.Failed, say = "end")
     }
 
     fun mute(on: Boolean) {

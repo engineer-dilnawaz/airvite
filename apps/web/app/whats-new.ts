@@ -15,6 +15,17 @@ export interface Feature {
  */
 export const RELEASES: { version: string; required?: boolean; features: Feature[] }[] = [
   {
+    version: "0.2.36",
+    features: [
+      {
+        title: "Voice calls (test)",
+        description: "Call a paired phone on the same Wi-Fi from the phone icon in its chat, with sound that stays on your Wi-Fi. It's a test: turn it on in Settings → Chats on both phones. If a call fails, only the call stops, the rest of the app keeps working, and what went wrong is sent to us. Each call leaves a line in the chat; tap it to call back.",
+        tryIt: "Turn on Settings → Chats → Voice calls (test) on two paired phones, then tap the phone icon in their chat.",
+        on: "android",
+      },
+    ],
+  },
+  {
     version: "0.2.35",
     features: [
       {

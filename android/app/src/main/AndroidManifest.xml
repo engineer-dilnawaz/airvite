@@ -153,6 +153,11 @@
             android:name=".core.CallService"
             android:exported="false"
             android:foregroundServiceType="phoneCall|microphone" />
+        <!-- A call's sound, in its own process: a crash in it (WebRTC's native code too) ends the call, never the app. -->
+        <service
+            android:name=".core.CallSoundService"
+            android:exported="false"
+            android:process=":call" />
         <!-- Allow / Reject on a share link request's notification. -->
         <receiver
             android:name=".ShareActionReceiver"

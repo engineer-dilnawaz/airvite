@@ -54,6 +54,8 @@ class LanDropApp : Application(), Notifier, coil3.SingletonImageLoader.Factory {
 
     override fun onCreate() {
         super.onCreate()
+        // The call's sound process (CallSoundService) runs nothing else of the app: no database, no network, no Node.
+        if (getProcessName().endsWith(":call")) return
         // Debug builds name every disk or network touch on the main thread, and anything left unclosed, in the log
         // (tag StrictMode); never a crash.
         if (BuildConfig.DEBUG) {
