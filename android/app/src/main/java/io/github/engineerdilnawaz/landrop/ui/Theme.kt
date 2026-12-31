@@ -12,6 +12,7 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
@@ -139,7 +140,10 @@ fun LanDropTheme(look: Look = Look(), content: @Composable () -> Unit) {
             isAppearanceLightNavigationBars = !dark
         }
     }
-    CompositionLocalProvider(LocalColors provides c, LocalLook provides look) {
+    // One haptics for the whole app, played on the vibrator so every phone feels them (AppHaptics).
+    val appContext = androidx.compose.ui.platform.LocalContext.current.applicationContext
+    val haptics = remember(appContext) { AppHaptics(appContext) }
+    CompositionLocalProvider(LocalColors provides c, LocalLook provides look, androidx.compose.ui.platform.LocalHapticFeedback provides haptics) {
         MaterialTheme(colorScheme = scheme, typography = Typography()) {
             // No press effect anywhere: taps act without a ripple or highlight.
             CompositionLocalProvider(LocalRippleConfiguration provides null, content = content)

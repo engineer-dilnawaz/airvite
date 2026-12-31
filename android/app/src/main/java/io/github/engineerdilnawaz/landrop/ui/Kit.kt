@@ -137,8 +137,8 @@ fun ToastHost(toaster: Toaster, modifier: Modifier = Modifier) {
     val toast = toaster.current
     val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
     LaunchedEffect(toast) {
-        // Something went wrong: felt as well as seen.
-        if (toast?.alert == true) haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.Reject)
+        // Something went wrong: felt as well as seen; something done: a light double tap.
+        if (toast != null) haptics.performHapticFeedback(if (toast.alert) androidx.compose.ui.hapticfeedback.HapticFeedbackType.Reject else androidx.compose.ui.hapticfeedback.HapticFeedbackType.Confirm)
         // Errors go by themselves too, as on the laptop (the mic's "Tap the mic once…" after a pull, about 2 s); only
         // an error with something to do stays until it's done or closed.
         if (toast == null || (toast.alert && toast.action != null)) return@LaunchedEffect
@@ -277,12 +277,19 @@ fun Sheet(
     }
 }
 
+/** [onClick], felt first: a light tap for an answer or a row, a firm one for something that can't be undone. */
+@Composable
+private fun felt(type: androidx.compose.ui.hapticfeedback.HapticFeedbackType, onClick: () -> Unit): () -> Unit {
+    val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
+    return { haptics.performHapticFeedback(type); onClick() }
+}
+
 /** A row in a sheet: an icon and words, 15sp, padded 24/14. */
 @Composable
 fun SheetItem(text: String, icon: ImageVector? = null, danger: Boolean = false, enabled: Boolean = true, hint: String? = null, onClick: () -> Unit) {
     val ink = when { !enabled -> colors.muted; danger -> colors.danger; else -> colors.foreground }
     Row(
-        Modifier.fillMaxWidth().clickable(enabled = enabled, onClick = onClick).padding(horizontal = 24.dp, vertical = 14.dp),
+        Modifier.fillMaxWidth().clickable(enabled = enabled, onClick = felt(if (danger) androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress else androidx.compose.ui.hapticfeedback.HapticFeedbackType.ContextClick, onClick)).padding(horizontal = 24.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (icon != null) {
@@ -310,7 +317,7 @@ fun SheetButtons(confirm: String, danger: Boolean = false, enabled: Boolean = tr
 fun FilledAction(text: String, modifier: Modifier = Modifier, danger: Boolean = false, enabled: Boolean = true, onClick: () -> Unit) {
     Box(
         modifier.alpha(if (enabled) 1f else 0.4f).clip(Squircle(12.dp)).background(if (danger) colors.danger else colors.accentFill)
-            .clickable(enabled = enabled, onClick = onClick).padding(horizontal = 20.dp, vertical = 10.dp),
+            .clickable(enabled = enabled, onClick = felt(if (danger) androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress else androidx.compose.ui.hapticfeedback.HapticFeedbackType.ContextClick, onClick)).padding(horizontal = 20.dp, vertical = 10.dp),
         contentAlignment = Alignment.Center,
     ) { Text(text, color = if (danger) colors.panel else Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium) }
 }
@@ -319,7 +326,7 @@ fun FilledAction(text: String, modifier: Modifier = Modifier, danger: Boolean = 
 @Composable
 fun TextAction(text: String, modifier: Modifier = Modifier, color: Color = colors.chipOnInk, enabled: Boolean = true, onClick: () -> Unit) {
     Text(
-        text, modifier.clip(Squircle(12.dp)).clickable(enabled = enabled, onClick = onClick).padding(horizontal = 16.dp, vertical = 10.dp),
+        text, modifier.clip(Squircle(12.dp)).clickable(enabled = enabled, onClick = felt(androidx.compose.ui.hapticfeedback.HapticFeedbackType.SegmentTick, onClick)).padding(horizontal = 16.dp, vertical = 10.dp),
         color = if (enabled) color else colors.muted.copy(alpha = 0.5f), fontSize = 14.sp, fontWeight = FontWeight.Medium,
     )
 }
@@ -330,7 +337,7 @@ fun ChipAction(text: String, modifier: Modifier = Modifier, danger: Boolean = fa
     Text(
         text,
         modifier.clip(Squircle(16.dp)).background(if (danger) colors.danger.copy(alpha = 0.1f) else colors.chipOn)
-            .clickable(onClick = onClick).padding(horizontal = 14.dp, vertical = 7.dp),
+            .clickable(onClick = felt(androidx.compose.ui.hapticfeedback.HapticFeedbackType.ContextClick, onClick)).padding(horizontal = 14.dp, vertical = 7.dp),
         color = if (danger) colors.danger else colors.chipOnInk, fontSize = 13.sp, fontWeight = FontWeight.Medium,
     )
 }

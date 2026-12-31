@@ -15,6 +15,22 @@ export interface Feature {
  */
 export const RELEASES: { version: string; required?: boolean; features: Feature[] }[] = [
   {
+    version: "0.2.34",
+    features: [
+      {
+        title: "Only chats you've talked in",
+        description: "The chat list shows a paired device once something has been said or drafted with it. Your own chat and the Wi-Fi Lounge are always there. Searching a name still finds any paired device.",
+        tryIt: "Open Chats: paired devices you haven't talked to yet no longer fill the list. Start one from Devices.",
+      },
+      {
+        title: "Feel every tap",
+        description: "Tabs, switches, menus, buttons and messages now give a light tap you can feel on every phone, including Samsung's: a firmer one for things that can't be undone, two quick taps when something's done and three when something goes wrong.",
+        tryIt: "Switch tabs, open a chat's menu, or copy a message.",
+        on: "android",
+      },
+    ],
+  },
+  {
     version: "0.2.33",
     features: [
       {

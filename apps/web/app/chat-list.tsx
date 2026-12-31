@@ -169,6 +169,9 @@ export function ChatList({
   const q = query.trim().toLowerCase();
   const unreadChats = chats.filter((c) => c.unread > 0).length;
   const shown = chats
+    // As on the phone: a one-to-one chat shows once something's been said or drafted in it (or it's open, or searched
+    // for by name); the Lounge, your own chat and groups always do.
+    .filter((c) => c.kind !== "private" || !!q || !!c.preview || !!c.draft || c.unread > 0 || c.id === activeId)
     .filter(FILTERS.find((f) => f.id === filter)!.keep)
     // The Lounge is found as the Wi-Fi Lounge ("wifi") even once it's been given the Wi-Fi's own name.
     .filter((c) => !q || nameMatches(c.title, q) || (c.kind === "everyone" && nameMatches(DEFAULT_LOUNGE_NAME, q)) || c.preview?.toLowerCase().includes(q));

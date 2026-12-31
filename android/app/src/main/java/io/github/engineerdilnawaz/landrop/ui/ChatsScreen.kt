@@ -137,6 +137,9 @@ fun ChatsScreen(node: Node, incoming: List<PairView>, go: Go, modifier: Modifier
     // Searching looks through every message; a chat found by its words shows the newest one that matched.
     val found = query(node, emptyMap<String, Message>(), q) { if (q.isEmpty()) emptyMap() else node.store.newestMatches(q) }
     val shown = rows.orEmpty()
+        // A one-to-one chat shows once something's been said or drafted in it, or when searched for by name; the
+        // Lounge, your own chat and groups always do. Start one from Devices or New chat.
+        .filter { it.many || it.mine || q.isNotEmpty() || it.last != null || it.unread > 0 || draftOf(it.chatId) != null }
         .mapNotNull { row ->
             val hit = found[row.chatId]
             when {
