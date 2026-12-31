@@ -128,6 +128,8 @@ private const val GET_PATH = "/get"
 private const val RELEASES_PAGE = "https://github.com/engineer-dilnawaz/airvite/releases/latest"
 /** Far bigger than LANDrop's app ever is: a laptop sending more isn't sending LANDrop, and it won't fill the phone. */
 private const val MAX_APK_BYTES = 300L * 1024 * 1024
+/** How long Update waits on Android's installer to show before it can be tapped again. */
+private const val INSTALLER_WAIT_MS = 30_000L
 
 object Updates {
     private val _progress = MutableStateFlow<Float?>(null)
@@ -232,6 +234,8 @@ object Updates {
             }
             install(context, file, failed)
             handedOver = true
+            // Android always answers; should it ever not, Update comes back rather than staying on Installing… for good.
+            android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({ _progress.compareAndSet(1f, null) }, INSTALLER_WAIT_MS)
         } finally {
             // Once handed over, the installer's answer ends it (see install).
             if (!handedOver) _progress.value = null
