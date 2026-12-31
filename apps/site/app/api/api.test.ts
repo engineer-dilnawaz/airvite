@@ -137,6 +137,40 @@ describe("/api/devissue", () => {
     const r = await issues(new Request("https://airvite.vercel.app/api/devissue?file=dev-issues/2026-12-29-1200-crash-abc123/log.txt"));
     expect(r.status).toBe(400);
   });
+  /**
+   * Every device reads the list often: it must cost GitHub one call, not one per issue, and at most one a minute,
+   * or the token runs out of its hourly calls and GitHub refuses every upload with 403.
+   */
+  it("lists every issue with one GitHub call, then from the store for a minute", async () => {
+    vi.stubEnv("DEV_ISSUES_TOKEN", "t");
+    const kept = new Map<string, string>();
+    let github = 0;
+    const issue = (id: string) => ({ name: "issue.json", object: { text: JSON.stringify({ id, title: id }) } });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init: RequestInit) => {
+        if (String(url).startsWith("https://store.test")) {
+          const commands = JSON.parse(String(init.body)) as string[][];
+          return Response.json(commands.map(([op, key, value]) => ({ result: op === "GET" ? (kept.get(key) ?? null) : (op === "SET" && kept.set(key, value), "OK") })));
+        }
+        github++;
+        expect(String(url)).toBe("https://api.github.com/graphql");
+        return Response.json({ data: { repository: { object: { entries: [
+          { name: "2026-12-29-1200-crash-abc123", type: "tree", object: { entries: [issue("a"), { name: "shot-1.jpg", object: { text: null } }] } },
+          { name: "2026-12-30-0900-menu-def456", type: "tree", object: { entries: [issue("b")] } },
+          { name: "connections", type: "tree", object: { entries: [] } },
+          { name: "2026-12-31-1000-broken-0aa111", type: "tree", object: { entries: [{ name: "issue.json", object: { text: "{not json" } }] } },
+        ] } } } });
+      }),
+    );
+    const first = await (await issues(new Request("https://airvite.vercel.app/api/devissue"))).json();
+    expect(first.items.map((i: { folder: string; id: string }) => [i.folder, i.id])).toEqual([
+      ["dev-issues/2026-12-29-1200-crash-abc123", "a"],
+      ["dev-issues/2026-12-30-0900-menu-def456", "b"],
+    ]);
+    expect(await (await issues(new Request("https://airvite.vercel.app/api/devissue"))).json()).toEqual(first);
+    expect(github).toBe(1);
+  });
 });
 
 describe("/api/stats", () => {

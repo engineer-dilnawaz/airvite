@@ -11,6 +11,9 @@ const MAX_FILE = 1_200_000; // base64 characters
 const MAX_VIDEO = 2_700_000; // base64 characters: the app shrinks a screen recording to 2 MB; requests stop at 4.5 MB
 const PER_HOUR = 120; // uploads across everyone, a ceiling against floods
 const NO_STORE = { "Cache-Control": "no-store" };
+/** The list is read from GitHub at most once a minute; a saved issue reads it fresh. */
+const LIST_KEY = "devissue:list";
+const LIST_SECONDS = 60;
 
 async function gh(method: string, path: string, body?: unknown, accept = "application/vnd.github+json") {
   return fetch(`${API}/repos/${REPO}${path}`, {
@@ -21,6 +24,35 @@ async function gh(method: string, path: string, body?: unknown, accept = "applic
 }
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const json = async (r: Response): Promise<any> => (r.ok ? r.json() : Promise.reject(new Error(`GitHub answered ${r.status} for ${r.url}`)));
+
+/**
+ * Every issue.json on the branch in one GraphQL call. Read folder by folder over REST, each device's every look cost a
+ * call per issue and ran the token out of GitHub's 5,000 calls an hour, refusing everything after with 403.
+ */
+async function readAll(): Promise<Record<string, unknown>[]> {
+  const [owner, name] = REPO.split("/");
+  const query = `query($owner: String!, $name: String!, $at: String!) { repository(owner: $owner, name: $name) { object(expression: $at) {
+    ... on Tree { entries { name type object { ... on Tree { entries { name object { ... on Blob { text } } } } } } } } } }`;
+  const r = await fetch(`${API}/graphql`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${process.env.DEV_ISSUES_TOKEN}`, "User-Agent": "landrop-dev-issues" },
+    body: JSON.stringify({ query, variables: { owner, name, at: `${BRANCH}:dev-issues` } }),
+  });
+  const body = await json(r);
+  if (!body?.data && body?.errors) throw new Error(`GitHub answered ${body.errors[0]?.message ?? "an error"}`);
+  type Entry = { name: string; type: string; object?: { entries?: { name: string; object?: { text?: string | null } }[] } };
+  const entries: Entry[] = body?.data?.repository?.object?.entries ?? [];
+  return entries.flatMap((e) => {
+    const folder = `dev-issues/${e.name}`;
+    const text = e.type === "tree" && FOLDER.test(folder) ? e.object?.entries?.find((f) => f.name === "issue.json")?.object?.text : undefined;
+    try {
+      const item = text ? JSON.parse(text) : undefined;
+      return item && typeof item === "object" && item.id ? [{ folder, ...item }] : [];
+    } catch {
+      return [];
+    }
+  });
+}
 
 /** The branch's head commit, starting the branch from the default one the first time. */
 async function head(): Promise<string> {
@@ -73,20 +105,16 @@ export async function GET(request: Request) {
       if (!FOLDER.test(folder) || !/^(shot-[1-6]\.jpg|video-1\.mp4)$/.test(name)) return store.empty(400, NO_STORE);
       const r = await gh("GET", `/contents/${file}?ref=${BRANCH}`, undefined, "application/vnd.github.raw+json");
       if (!r.ok) return store.empty(r.status === 404 ? 404 : 502, NO_STORE);
+      // Kept by Vercel's CDN too (s-maxage), so every device looking at a screenshot isn't another call to GitHub.
       return new Response(Buffer.from(await r.arrayBuffer()), {
-        headers: { "Content-Type": name.endsWith(".mp4") ? "video/mp4" : "image/jpeg", "Cache-Control": "public, max-age=86400, immutable" },
+        headers: { "Content-Type": name.endsWith(".mp4") ? "video/mp4" : "image/jpeg", "Cache-Control": "public, max-age=86400, s-maxage=86400, immutable" },
       });
     }
-    const list = await gh("GET", `/contents/dev-issues?ref=${BRANCH}`);
-    if (list.status === 404) return Response.json({ items: [] }, { headers: NO_STORE });
-    const folders = ((await json(list)) as { type: string; path: string }[]).filter((f) => f.type === "dir" && FOLDER.test(f.path)).map((f) => f.path);
-    const items = await Promise.all(
-      folders.map(async (folder) => {
-        const r = await gh("GET", `/contents/${folder}/issue.json?ref=${BRANCH}`, undefined, "application/vnd.github.raw+json");
-        return r.ok ? { folder, ...(await r.json().catch(() => ({}))) } : undefined;
-      }),
-    );
-    return Response.json({ items: items.filter((i) => i && i.id) }, { headers: NO_STORE });
+    const cached = store.configured() ? await store.run([["GET", LIST_KEY]]).then(([v]) => v as string | null).catch(() => null) : null;
+    if (cached) return new Response(cached, { headers: { ...NO_STORE, "Content-Type": "application/json" } });
+    const items = JSON.stringify({ items: await readAll() });
+    if (store.configured()) await store.run([["SET", LIST_KEY, items, "EX", LIST_SECONDS]]).catch(() => {});
+    return new Response(items, { headers: { ...NO_STORE, "Content-Type": "application/json" } });
   } catch (err) {
     return failed(err);
   }
@@ -112,6 +140,7 @@ export async function POST(request: Request) {
     }
     const message = typeof body.message === "string" ? body.message.slice(0, 200) : `Issue ${body.folder}`;
     await put(body.folder, files, message);
+    if (store.configured()) await store.run([["DEL", LIST_KEY]]).catch(() => {});
     return Response.json({ folder: body.folder }, { headers: NO_STORE });
   } catch (err) {
     return failed(err);
