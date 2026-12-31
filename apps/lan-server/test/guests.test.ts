@@ -318,6 +318,13 @@ describe("hosting browser guests", () => {
     g.files.set("guestfile0000001", bytes);
     g.send({ t: "offer", id: "guestfile0000001", file: { name: "clip.mp4", size: bytes.length, mime: "video/mp4" } });
     await eventOf(me, "message:updated", (e) => e.message.id === "guestfile0000001" && !e.message.attachment?.stopped);
+    // They stop sharing it from their page: the window shows the stream off at once and nothing more is read, though the
+    // page still has the file; offered again, it carries on.
+    g.send({ t: "stop", id: "guestfile0000001" });
+    await eventOf(me, "message:updated", (e) => e.message.id === "guestfile0000001" && !!e.message.attachment?.stopped);
+    expect((await me.window.api("GET", routes.attachment("guestfile0000001"))).status).toBe(410);
+    g.send({ t: "offer", id: "guestfile0000001", file: { name: "clip.mp4", size: bytes.length, mime: "video/mp4" } });
+    await eventOf(me, "message:updated", (e) => e.message.id === "guestfile0000001" && !e.message.attachment?.stopped);
     // Gone from the Wi-Fi: it can't be read until they're back.
     g.socket.close();
     await eventOf(me, "device:updated", (e) => e.device.id === w.guestId && !e.device.here);

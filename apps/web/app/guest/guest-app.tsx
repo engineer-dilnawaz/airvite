@@ -224,7 +224,9 @@ function toMessage(g: GuestMsg, selfId: string, selfName: string, hostName: stri
   let attachment: Attachment | undefined;
   if (f) {
     // Own: streamed from this page while it can read the file. The phone's: read from the phone, kept nowhere here.
-    const status: Attachment["status"] = own ? (g.stream && !g.stream.live ? "offline" : "live") : f.stopped ? "live" : "ready";
+    // Own one this page stopped sharing: the apps' own stopped stream, Share again in its strip.
+    const stoppedByMe = own && !!g.stream?.stoppedByMe;
+    const status: Attachment["status"] = own ? (g.stream && !g.stream.live && !stoppedByMe ? "offline" : "live") : f.stopped ? "live" : "ready";
     const mime = f.mime || "application/octet-stream";
     // The phone's file too big to read whole and open here, and that doesn't stream: a plain file, saved (opened while saving).
     const saveOnly = !own && !streams && (f.size > OPEN_MAX || (previewKind({ mimeType: mime, size: f.size }) === "audio" && f.size > AUDIO_MAX));
@@ -234,11 +236,13 @@ function toMessage(g: GuestMsg, selfId: string, selfName: string, hostName: stri
       mimeType: saveOnly ? "application/octet-stream" : mime,
       status,
       // Own one this page can no longer read: no preview to show beside "offline".
-      ...(f.thumb && (!own || local) && { thumb: f.thumb }),
+      ...(f.thumb && (!own || local || stoppedByMe) && { thumb: f.thumb }),
       ...(f.ratio && { ratio: f.ratio }),
       ...(f.seconds !== undefined && { seconds: f.seconds }),
       // The phone stopped streaming it: the apps' stopped stream, its preview blurred in its place, nothing read.
       ...(!own && f.stopped && { streamed: true as const, stopped: true as const }),
+      // Own one streaming from this page, or stopped here: Stop sharing or Share again in its strip, as the apps' own stream.
+      ...(own && (g.stream?.live || stoppedByMe) && { streamed: true as const, ...(stoppedByMe && { stopped: true as const }) }),
     };
   }
   return {
@@ -457,7 +461,8 @@ export function GuestApp({ conn }: { conn: GuestConnection }) {
     const m = byId.get(id);
     if (m && own(m)) {
       const local = localPreviews[id] ?? localUrl(id) ?? "";
-      return { download: local, preview: local, thumb: "", sized: () => "" };
+      // Stopped here: nothing of it is read any more, only its small preview is shown (blurred).
+      return { download: local, preview: local || (m.attachment?.stopped && m.attachment.thumb) || "", thumb: "", sized: () => "" };
     }
     if (!m?.attachment) return { download: "", preview: "", thumb: "", sized: () => "" };
     // Stopped by the phone: nothing more is read of it, only what's already here is shown (blurred).
@@ -810,7 +815,12 @@ export function GuestApp({ conn }: { conn: GuestConnection }) {
           onShareAgain={(m) => void conn.shareAgain([m.id]).catch((e) => say(e instanceof GuestSendError ? e.message : "Couldn't share it again."))}
           onWant={() => {}}
           onRetry={() => {}}
-          onStream={async () => {}}
+          // Your own: Stop sharing drops it from this page and the phone shows it stopped; Share again, straight from the tap.
+          onStream={async (ms, what) => {
+            const ids = ms.filter(own).map((m) => m.id);
+            if (what === "stop") conn.stopSharing(ids);
+            else if (what === "share") await conn.shareAgain(ids).catch((e) => say(e instanceof GuestSendError ? e.message : "Couldn't share it again."));
+          }}
           onCopied={() => {}}
           onCopyChoice={(m) => setCopying([m])}
           localPreviews={localPreviews}

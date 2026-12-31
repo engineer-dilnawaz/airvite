@@ -1013,6 +1013,15 @@ function create(): GuestConnection {
                 return null;
               }
               const h = rec.handle;
+              // Stopped by this guest: it stays stopped, Share again streams it again.
+              if (rec.user) {
+                stoppedByMe.add(rec.id);
+                if (h && typeof h.queryPermission === "function") {
+                  kept.set(rec.id, rec);
+                  resumable.set(rec.id, rec);
+                }
+                return null;
+              }
               if (!h || typeof h.queryPermission !== "function" || files.has(rec.id)) return null;
               kept.set(rec.id, rec);
               return h
@@ -1074,6 +1083,14 @@ function create(): GuestConnection {
       // Its handle stays: Share again streams the same file again at once if it hasn't changed.
       const k = kept.get(id);
       if (k) resumable.set(id, { ...k, user: true });
+      // Kept stopped across a reload (not streamed again on its own), and the phone shows it stopped now.
+      try {
+        store("readwrite", (s) => {
+          const q = s.get(id);
+          q.onsuccess = () => q.result && s.put({ ...q.result, user: true });
+        }).catch(() => {});
+      } catch {}
+      send({ t: "stop", id });
     });
     touch(ids);
   }
@@ -1108,6 +1125,9 @@ function create(): GuestConnection {
             handleOf.set(f, h);
             files.set(x.id, f);
             stoppedByMe.delete(x.id);
+            store("readwrite", (s) => {
+              s.put({ ...x.rec, user: false });
+            }).catch(() => {});
           } catch {
             markChanged(x.rec);
           }

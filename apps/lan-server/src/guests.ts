@@ -654,6 +654,15 @@ export function registerGuests(app: FastifyInstance, ctx: GuestsContext) {
         plains.set(token, { ticket: s.ticket, guestId: guest.id, id: messageId, until: now + GUEST_PLAIN_MS });
         return send(s, { t: "plain", id: messageId, token });
       }
+      case "stop": {
+        // Their page stopped sharing one of its files: nothing more is read of it, and it shows as stopped, until offered again.
+        const messageId = id();
+        const old = contacts.message(messageId);
+        if (old?.chatId !== chatId || old.senderId !== guest.id || old.deleted || !old.attachment?.streamed || old.attachment.stopped) return;
+        dropPulls(guest.id, new HttpError(410, "No longer shared"), messageId);
+        ctx.chats.guestStream(messageId, true);
+        return;
+      }
       case "gone": {
         const req = num(o, "req");
         const p = req === undefined ? undefined : pulls.get(req);
