@@ -34,6 +34,8 @@ class CallsTest {
         override suspend fun offer() = "offer-sdp"
         override suspend fun answer(remoteOffer: String) = "answer-to-$remoteOffer"
         override suspend fun accept(remoteAnswer: String) { accepted = remoteAnswer }
+        var restarts = 0
+        override suspend fun restart(): String { restarts++; return "restart-sdp-$restarts" }
         override fun mute(on: Boolean) { muted = on }
         override fun close() { closed = true }
     }
@@ -223,7 +225,10 @@ class CallsTest {
         assertFalse(medias.single().muted)
     }
 
-    /** A connection that drops and doesn't come back in 10 s ends the call instead of hanging on silence. */
+    /**
+     * A Wi-Fi blip mid-call: both screens say Reconnecting instead of the clock, and the call goes on when the voices are
+     * back; only [Calls.LOST_MS] without them ends it, told to the other phone.
+     */
     @Test fun connectionLost() {
         val c = calls()
         c.heard("peer", PeerEvent.Call("x", "offer", "o"))
@@ -231,14 +236,50 @@ class CallsTest {
         val m = medias.single()
         m.connected.value = true
         m.connected.value = false
-        clock.advance(5_000)
+        assertEquals(true, (c.state.value as CallState.Active).reconnecting)
+        clock.advance(20_000)
         m.connected.value = true
-        clock.advance(10_000)
+        assertEquals(false, (c.state.value as CallState.Active).reconnecting)
+        clock.advance(40_000)
         assertTrue(c.state.value is CallState.Active)
         m.connected.value = false
-        clock.advance(10_000)
+        clock.advance(Calls.LOST_MS)
         assertEquals(CallEnd.Failed, (c.state.value as CallState.Ended).reason)
         assertEquals("end", steps().last())
+    }
+
+    /**
+     * While reconnecting, only the phone that placed the call asks for a way through again (both asking at once would
+     * cross), every few seconds; the other answers each ask on the same call.
+     */
+    @Test fun callerAsksForAWayThroughAgain() {
+        val c = calls()
+        c.start("peer")
+        c.heard("peer", PeerEvent.Call("call1", "answer", "their-sdp"))
+        val m = medias.single()
+        m.connected.value = true
+        m.connected.value = false
+        clock.advance(Calls.RESTART_EVERY_MS)
+        assertEquals(PeerEvent.Call("call1", "reoffer", "restart-sdp-1"), sent.last().second)
+        clock.advance(Calls.RESTART_EVERY_MS)
+        assertEquals(2, m.restarts)
+        c.heard("peer", PeerEvent.Call("call1", "reanswer", "their-new-sdp"))
+        assertEquals("their-new-sdp", m.accepted)
+        m.connected.value = true
+        clock.advance(Calls.RESTART_EVERY_MS * 3)
+        assertEquals("no more asks once through", 2, m.restarts)
+
+        val callee = calls(self = "z")
+        sent.clear()
+        callee.heard("peer", PeerEvent.Call("y", "offer", "o"))
+        callee.accept()
+        val cm = medias.last()
+        cm.connected.value = true
+        cm.connected.value = false
+        clock.advance(Calls.RESTART_EVERY_MS * 2)
+        assertEquals(0, cm.restarts)
+        callee.heard("peer", PeerEvent.Call("y", "reoffer", "new-offer"))
+        assertEquals(PeerEvent.Call("y", "reanswer", "answer-to-new-offer"), sent.last().second)
     }
 
     /** An offer that can't be sent fails at once rather than ringing for 45 s into nothing. */

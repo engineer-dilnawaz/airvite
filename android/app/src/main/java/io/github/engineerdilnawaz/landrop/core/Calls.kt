@@ -11,6 +11,9 @@ import kotlinx.coroutines.launch
 
 /** The switch for voice calls (Settings → Chats), off until it's turned on: a test for now. */
 const val CALLS_TEST_SETTING = "calls_test"
+/** Developer mode's test switches for a call's sound: the voice marked as voice for the router, and Wi-Fi's low-latency mode. */
+const val CALL_DSCP_SETTING = "call_dscp"
+const val CALL_LOW_LATENCY_SETTING = "call_low_latency"
 
 /** Why a call ended. */
 enum class CallEnd { HungUp, Declined, Busy, NoAnswer, Missed, Failed, RemoteEnded }
@@ -23,7 +26,8 @@ sealed interface CallState {
     data class Incoming(val peer: String, val id: String) : CallState
     /** Picked up, the voices not through yet. */
     data class Connecting(val peer: String, val id: String) : CallState
-    data class Active(val peer: String, val id: String, val since: Long, val muted: Boolean) : CallState
+    /** Talking; `reconnecting` while the voices aren't getting through and the phones try to find each other again. */
+    data class Active(val peer: String, val id: String, val since: Long, val muted: Boolean, val reconnecting: Boolean = false) : CallState
     /** Shown for a moment, then back to [Idle]. */
     data class Ended(val peer: String, val id: String, val reason: CallEnd) : CallState
 }
@@ -36,6 +40,8 @@ interface CallMedia {
     suspend fun offer(): String
     suspend fun answer(remoteOffer: String): String
     suspend fun accept(remoteAnswer: String)
+    /** A new offer that looks for a way through again (an ICE restart), for a call whose voices stopped getting through. */
+    suspend fun restart(): String
     fun mute(on: Boolean)
     fun close()
     val connected: Flow<Boolean>
@@ -67,15 +73,17 @@ class Calls(
     private var watch: Job? = null
     /** The 15 seconds a picked-up call has for the voices to get through. */
     private var connect: Job? = null
-    /** The 10 seconds a lost connection has to come back. */
+    /** The [LOST_MS] a lost connection has to come back, and the tries to bring it back. */
     private var lost: Job? = null
+    /** This phone placed the current call: it's the one that asks for a way through again, so both never ask at once. */
+    private var caller = false
 
     /** Call this paired phone; false when there's a call already. */
     fun start(peer: String): Boolean {
         val id = newId()
         val m = synchronized(lock) {
             if (!free()) return false
-            media(peer).also { sound = it; _state.value = CallState.Outgoing(peer, id, ringing = false) }
+            media(peer).also { sound = it; caller = true; _state.value = CallState.Outgoing(peer, id, ringing = false) }
         }
         watch(id, m)
         ring = scope.launch { wait(RING_MS); end(id, CallEnd.NoAnswer, say = "end") }
@@ -109,6 +117,17 @@ class Calls(
             "decline" -> if (peerOf(event.id) == from) end(event.id, CallEnd.Declined, say = null)
             "busy" -> if (peerOf(event.id) == from) end(event.id, CallEnd.Busy, say = null)
             // They gave up while it rang here: a missed call for this phone, not one that was talked and ended.
+            // Finding a way through again after the voices stopped: their new offer, answered on the same call.
+            "reoffer" -> {
+                val sdp = event.sdp ?: return
+                val m = synchronized(lock) { (_state.value as? CallState.Active)?.takeIf { it.id == event.id && it.peer == from }?.let { sound } } ?: return
+                scope.launch { attempt { m.answer(sdp) }?.let { send(from, PeerEvent.Call(event.id, "reanswer", it)) } }
+            }
+            "reanswer" -> {
+                val sdp = event.sdp ?: return
+                val m = synchronized(lock) { (_state.value as? CallState.Active)?.takeIf { it.id == event.id && it.peer == from }?.let { sound } } ?: return
+                scope.launch { attempt { m.accept(sdp) } }
+            }
             "end" -> if (peerOf(event.id) == from) end(event.id, if (_state.value is CallState.Incoming) CallEnd.Missed else CallEnd.RemoteEnded, say = null)
         }
     }
@@ -185,6 +204,7 @@ class Calls(
 
     private fun take(from: String, id: String, sdp: String) {
         remoteOffer = sdp
+        caller = false
         _state.value = CallState.Incoming(from, id)
     }
 
@@ -196,7 +216,10 @@ class Calls(
         remoteOffer = null
     }
 
-    /** Follows whether the voices get through: through → Active; lost for 10 seconds once Active → over. */
+    /**
+     * Follows whether the voices get through: through → Active. Lost once Active → "Reconnecting" on both screens, the
+     * caller asking for a way through again every few seconds; back → talking on; still lost after [LOST_MS] → over.
+     */
     private fun watch(id: String, m: CallMedia) {
         watch = scope.launch {
             m.connected.collect { up ->
@@ -208,9 +231,20 @@ class Calls(
                         if (s is CallState.Connecting) {
                             connect?.cancel(); connect = null
                             _state.value = CallState.Active(s.peer, id, now(), muted = false)
-                        }
+                        } else if (s is CallState.Active && s.reconnecting) _state.value = s.copy(reconnecting = false)
                     } else if (s is CallState.Active && lost == null) {
-                        lost = scope.launch { wait(LOST_MS); end(id, CallEnd.Failed, say = "end") }
+                        _state.value = s.copy(reconnecting = true)
+                        val peer = s.peer
+                        lost = scope.launch {
+                            if (caller) launch {
+                                while (true) {
+                                    wait(RESTART_EVERY_MS)
+                                    attempt { m.restart() }?.let { send(peer, PeerEvent.Call(id, "reoffer", it)) }
+                                }
+                            }
+                            wait(LOST_MS)
+                            end(id, CallEnd.Failed, say = "end")
+                        }
                     }
                 }
             }
@@ -246,7 +280,9 @@ class Calls(
 
     companion object {
         const val RING_MS = 45_000L
-        const val LOST_MS = 10_000L
+        const val LOST_MS = 30_000L
+        /** How often the caller asks for a way through again while reconnecting. */
+        const val RESTART_EVERY_MS = 4_000L
         const val CONNECT_MS = 15_000L
         const val ENDED_MS = 2_000L
 

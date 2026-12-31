@@ -31,6 +31,9 @@ class CallSoundService : Service() {
     private var watch: Job? = null
     /** Where this call's news goes: the app's side, from its first message. */
     @Volatile private var app: Messenger? = null
+    /** Developer mode's test switches, from the app with each step; set before the sound is made with the first. */
+    private var dscp = true
+    private var lowLatencyWifi = true
 
     private val messenger = Messenger(Handler(thread.looper) { m -> heard(m); true })
 
@@ -52,10 +55,12 @@ class CallSoundService : Service() {
         m.replyTo?.let { app = it }
         val id = m.arg1
         val sdp = m.data?.getString(SDP)
+        m.data?.let { if (it.containsKey(DSCP)) { dscp = it.getBoolean(DSCP, true); lowLatencyWifi = it.getBoolean(LOW_LATENCY, true) } }
         when (m.what) {
             OFFER -> step(id) { media().offer() }
             ANSWER -> step(id) { media().answer(sdp ?: error("no offer")) }
             ACCEPT -> step(id) { media().accept(sdp ?: error("no answer")); "" }
+            RESTART -> step(id) { media().restart() }
             MUTE -> runCatching { media?.mute(m.arg2 == 1) }
             CLOSE -> close()
         }
@@ -66,6 +71,8 @@ class CallSoundService : Service() {
         this,
         onRoute = { tell(ROUTE, it) },
         onStats = { tell(STATS, it) },
+        dscp = dscp,
+        lowLatencyWifi = lowLatencyWifi,
     ).also { made ->
         media = made
         tell(HELLO, null, android.os.Process.myPid())
@@ -102,6 +109,7 @@ class CallSoundService : Service() {
         const val ACCEPT = 3
         const val MUTE = 4
         const val CLOSE = 5
+        const val RESTART = 6
         // To the app.
         const val REPLY = 10
         const val CONNECTED = 11
@@ -112,5 +120,7 @@ class CallSoundService : Service() {
         const val SDP = "sdp"
         const val ERROR = "error"
         const val TEXT = "text"
+        const val DSCP = "dscp"
+        const val LOW_LATENCY = "low_latency"
     }
 }

@@ -262,11 +262,20 @@ fun ChatsSettingsPage(node: Node) {
     // Voice calls, a test for now: both phones need it on. Whatever breaks in a call ends only that call, and goes to
     // the developer; the rest of the app carries on.
     val calls = switchSetting(node, io.github.engineerdilnawaz.landrop.core.CALLS_TEST_SETTING, false)
+    val callContext = androidx.compose.ui.platform.LocalContext.current
+    val toaster = LocalToaster.current
     SwitchCard(
         Ico.Call, Color(0xFF059669), "Voice calls (test)", calls,
         if (calls) "Call paired phones on this Wi-Fi from a chat's header. Both phones need this on. Still being tested: if a call fails, only the call stops, and what went wrong is sent to us."
         else "Try calling paired phones on this Wi-Fi. Still being tested.",
-    ) { on -> node.save { setSwitch(io.github.engineerdilnawaz.landrop.core.CALLS_TEST_SETTING, on) } }
+    ) { on ->
+        node.save { setSwitch(io.github.engineerdilnawaz.landrop.core.CALLS_TEST_SETTING, on) }
+        // A call coming in with the phone locked opens over the lock screen only if Android allows it (Android 14 on asks).
+        if (on && android.os.Build.VERSION.SDK_INT >= 34 && !callContext.getSystemService(android.app.NotificationManager::class.java).canUseFullScreenIntent()) runCatching {
+            toaster.show("Allow full screen calls, so a call can show over the lock screen")
+            callContext.startActivity(android.content.Intent(android.provider.Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, android.net.Uri.parse("package:${callContext.packageName}")))
+        }
+    }
 
     // Floating LANDrop: Android's bubble, which opens the app small over any other.
     val context = androidx.compose.ui.platform.LocalContext.current

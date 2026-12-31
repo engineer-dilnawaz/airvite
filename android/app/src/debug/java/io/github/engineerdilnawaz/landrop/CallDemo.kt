@@ -38,6 +38,7 @@ object CallDemo : CallsHook {
     enum class Next(val label: String) {
         PicksUp("picks up"), Declines("declines"), Busy("busy"), NoAnswer("doesn't answer (45 s)"),
         HangsUp("picks up, hangs up 8 s later"), Drops("picks up, connection drops 8 s later"),
+        Blips("picks up, connection drops 8 s later and is back 6 s after"),
     }
 
     @Volatile private var next = Next.PicksUp
@@ -84,7 +85,7 @@ object CallDemo : CallsHook {
             when (val mode = next) {
                 Next.Declines -> { delay(3_000); say(id, "decline") }
                 Next.NoAnswer, Next.Busy -> {} // Rings until this phone gives up (45 s: No answer).
-                Next.PicksUp, Next.HangsUp, Next.Drops -> {
+                Next.PicksUp, Next.HangsUp, Next.Drops, Next.Blips -> {
                     delay(3_000)
                     say(id, "answer", "demo-answer-sdp")
                     if (mode == Next.PicksUp) return@launch
@@ -92,7 +93,11 @@ object CallDemo : CallsHook {
                     node?.calls?.state?.first { it is CallState.Active || Calls.idOf(it) != id }
                     delay(8_000)
                     if (current() != id) return@launch
-                    if (mode == Next.HangsUp) say(id, "end") else sound?.connected?.value = false
+                    when (mode) {
+                        Next.HangsUp -> say(id, "end")
+                        Next.Blips -> { sound?.connected?.value = false; delay(6_000); if (current() == id) sound?.connected?.value = true }
+                        else -> sound?.connected?.value = false
+                    }
                 }
             }
         }
@@ -137,6 +142,7 @@ object CallDemo : CallsHook {
         override suspend fun offer() = "demo-offer-sdp"
         override suspend fun answer(remoteOffer: String): String { up(); return "demo-answer-sdp" }
         override suspend fun accept(remoteAnswer: String) = up()
+        override suspend fun restart() = "demo-restart-sdp"
         override fun mute(on: Boolean) {}
         override fun close() { scope.coroutineContext[Job]?.cancel() }
         private fun up() { scope.launch { delay(800); connected.value = true } }

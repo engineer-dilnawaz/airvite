@@ -142,7 +142,7 @@ internal fun callStatus(s: CallState): String = when (s) {
     is CallState.Outgoing -> if (s.ringing) "Ringing…" else "Calling…"
     is CallState.Incoming -> "Incoming voice call"
     is CallState.Connecting -> "Connecting…"
-    is CallState.Active -> ""
+    is CallState.Active -> if (s.reconnecting) "Reconnecting…" else ""
     is CallState.Ended -> when (s.reason) {
         CallEnd.HungUp, CallEnd.RemoteEnded -> "Call ended"
         CallEnd.Declined -> "Declined"
@@ -188,7 +188,8 @@ internal fun CallPanel(
             Spacer(Modifier.height(28.dp))
             Text(name, color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
             Spacer(Modifier.height(8.dp))
-            if (state is CallState.Active) CallTimer(state.since)
+            // The voices stopped getting through: said in place of the clock until they're back or the call gives up.
+            if (state is CallState.Active && !state.reconnecting) CallTimer(state.since)
             else Text(callStatus(state), color = CallMuted, fontSize = 16.sp, textAlign = TextAlign.Center)
             Spacer(Modifier.weight(1f))
             CallButtons(state, audio, onAccept, onDecline, onHangUp, onMute)

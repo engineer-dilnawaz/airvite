@@ -27,6 +27,7 @@ import androidx.compose.runtime.produceState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
+import androidx.lifecycle.lifecycleScope
 
 /** The one screen: the opening (Intro), then the app. */
 class MainActivity : ComponentActivity() {
@@ -71,6 +72,8 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         route.value = routeOf(intent)
         shared.value = sharedOf(intent)
+        answerFrom(intent)
+        followCalls()
         LanDropService.start(this)
         // Its floating bubble, if it's on: back after a restart of the phone, but not once dragged away; that's put back in Settings.
         // The app's colour is the home-screen icon's (Settings → Appearance → App icon).
@@ -116,6 +119,33 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         routeOf(intent)?.let { route.value = it }
         sharedOf(intent)?.let { shared.value = it }
+        answerFrom(intent)
+    }
+
+    /**
+     * While a call rings here or runs, the app shows over the lock screen (and a ringing one wakes the screen), as a phone
+     * call does; once it's over, the lock screen is back in front.
+     */
+    private fun followCalls() {
+        val calls = (application as LanDropApp).node.calls
+        lifecycleScope.launch {
+            calls.state.collect { s ->
+                val on = s !is io.github.engineerdilnawaz.landrop.core.CallState.Idle && s !is io.github.engineerdilnawaz.landrop.core.CallState.Ended
+                runCatching {
+                    setShowWhenLocked(on)
+                    setTurnScreenOn(s is io.github.engineerdilnawaz.landrop.core.CallState.Incoming)
+                }
+            }
+        }
+    }
+
+    /** Answer on an incoming call's notification: picked up here, if that call is still the one ringing. */
+    private fun answerFrom(intent: Intent?) {
+        val id = intent?.getStringExtra(ANSWER_CALL) ?: return
+        intent.removeExtra(ANSWER_CALL)
+        val calls = (application as LanDropApp).node.calls
+        val s = calls.state.value
+        if (s is io.github.engineerdilnawaz.landrop.core.CallState.Incoming && s.id == id) runCatching { calls.accept() }
     }
 
     /**
@@ -142,5 +172,6 @@ class MainActivity : ComponentActivity() {
 
     companion object {
         const val ROUTE = "route"
+        const val ANSWER_CALL = "answer_call"
     }
 }

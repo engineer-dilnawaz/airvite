@@ -264,7 +264,9 @@ class Node(private val context: Context, private val notify: Notifier, val store
                     onStats = { q -> journal("call with ${callName(peer)}: sounded $q") },
                     onLost = { calls.mediaLost(it) },
                     onReport = { why -> journal("call with ${callName(peer)}: $why"); Journal.soon() },
-                )
+                    dscp = store.switch(CALL_DSCP_SETTING, true),
+                    lowLatencyWifi = store.switch(CALL_LOW_LATENCY_SETTING, true),
+                ).also { journal("call with ${callName(peer)}: voice marking ${if (store.switch(CALL_DSCP_SETTING, true)) "on" else "off"}, low-latency Wi-Fi ${if (store.switch(CALL_LOW_LATENCY_SETTING, true)) "on" else "off"}") }
         },
         send = { id, event -> DebugHooks.calls?.send(id, event) ?: paired.sendCall(id, event) },
         scope = scope,
@@ -326,6 +328,8 @@ class Node(private val context: Context, private val notify: Notifier, val store
         s is CallState.Incoming && last !is CallState.Incoming -> "ringing here"
         s is CallState.Connecting && last !is CallState.Connecting -> "picked up, connecting"
         s is CallState.Active && last !is CallState.Active -> "connected"
+        s is CallState.Active && s.reconnecting && (last as? CallState.Active)?.reconnecting == false -> "voices stopped, reconnecting"
+        s is CallState.Active && !s.reconnecting && (last as? CallState.Active)?.reconnecting == true -> "reconnected"
         s is CallState.Ended && last !is CallState.Ended -> "ended: ${s.reason}"
         else -> null
     }

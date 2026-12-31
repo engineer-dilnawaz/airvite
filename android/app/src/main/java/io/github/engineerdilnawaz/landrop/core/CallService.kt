@@ -49,6 +49,8 @@ class CallService : Service() {
         private const val ONGOING_ID = 7_301
         private const val INCOMING_ID = 7_302
         private const val MISSED_ID = 7_303
+        private const val ANSWER_ID = 7_304
+        private const val DECLINE_ID = 7_305
 
         /** The chat with the other phone, where the call shows. */
         private fun open(context: Context, peer: String?) = PendingIntent.getActivity(
@@ -62,7 +64,7 @@ class CallService : Service() {
         fun follow(context: Context, s: CallState, running: Boolean, nameOf: (String) -> String): Boolean {
             val app = context.applicationContext
             val peer = Calls.peerOf(s)
-            if (s is CallState.Incoming) ringing(app, s.peer, nameOf(s.peer)) else runCatching { NotificationManagerCompat.from(app).cancel(INCOMING_ID) }
+            if (s is CallState.Incoming) ringing(app, s.peer, s.id, nameOf(s.peer)) else runCatching { NotificationManagerCompat.from(app).cancel(INCOMING_ID) }
             if (s is CallState.Ended && s.reason == CallEnd.Missed) missed(app, s.peer, nameOf(s.peer))
             val wanted = s is CallState.Outgoing || s is CallState.Connecting || s is CallState.Active
             if (wanted && !running && peer != null) {
@@ -90,16 +92,38 @@ class CallService : Service() {
             runCatching { NotificationManagerCompat.from(context).notify(MISSED_ID, notification) }
         }
 
-        private fun ringing(context: Context, peer: String, name: String) {
+        /**
+         * A call ringing here: with the phone locked (or the screen off) the call screen opens over the lock screen at
+         * once; with it in use, Android shows a call banner with Answer and Decline, as for a phone call.
+         */
+        private fun ringing(context: Context, peer: String, id: String, name: String) {
             if (context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return
+            val full = open(context, peer)
+            val answer = PendingIntent.getActivity(
+                context, ANSWER_ID,
+                Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                    .putExtra(MainActivity.ROUTE, "chat/pair:$peer").putExtra(MainActivity.ANSWER_CALL, id),
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+            )
+            val decline = PendingIntent.getBroadcast(
+                context, DECLINE_ID,
+                Intent(context, CallActionReceiver::class.java).putExtra(CallActionReceiver.CALL, id),
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+            )
+            if (Build.VERSION.SDK_INT >= 34 && !context.getSystemService(android.app.NotificationManager::class.java).canUseFullScreenIntent())
+                journal("calls: Android doesn't let this app open the call screen over the lock screen (full-screen notifications off)")
+            val caller = androidx.core.app.Person.Builder().setName(name).setImportant(true).build()
             val notification = NotificationCompat.Builder(context, LanDropApp.CALLS)
                 .setSmallIcon(R.drawable.ic_notify)
                 .setContentTitle(name)
                 .setContentText("Calling you on AirVite")
                 .setCategory(NotificationCompat.CATEGORY_CALL)
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
                 .setOngoing(true)
-                .setContentIntent(open(context, peer))
+                .setContentIntent(full)
+                .setFullScreenIntent(full, true)
+                .setStyle(NotificationCompat.CallStyle.forIncomingCall(caller, decline, answer))
                 .build()
             runCatching { NotificationManagerCompat.from(context).notify(INCOMING_ID, notification) }
         }

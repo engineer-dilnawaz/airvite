@@ -39,6 +39,9 @@ class WebRtcMedia(
     context: Context,
     private val onRoute: (String) -> Unit = {},
     private val onStats: (String) -> Unit = {},
+    /** Developer mode can turn these off for a test call, to see whether a Wi-Fi handles them badly. */
+    private val dscp: Boolean = true,
+    private val lowLatencyWifi: Boolean = true,
 ) : CallMedia {
     private val _connected = MutableStateFlow(false)
     override val connected: StateFlow<Boolean> = _connected
@@ -68,6 +71,14 @@ class WebRtcMedia(
         parts()
         set { pc, o -> pc.setRemoteDescription(o, SessionDescription(SessionDescription.Type.OFFER, remoteOffer)) }
         return local(sdp { pc, o -> pc.createAnswer(o, MediaConstraints()) })
+    }
+
+    override suspend fun restart(): String {
+        parts()
+        // Gathered again from scratch: the new offer waits for its own addresses.
+        gathered.value = false
+        val ice = MediaConstraints().apply { mandatory.add(MediaConstraints.KeyValuePair("IceRestart", "true")) }
+        return local(sdp { pc, o -> pc.createOffer(o, ice) })
     }
 
     override suspend fun accept(remoteAnswer: String) {
@@ -106,7 +117,7 @@ class WebRtcMedia(
             sdpSemantics = PeerConnection.SdpSemantics.UNIFIED_PLAN
             continualGatheringPolicy = PeerConnection.ContinualGatheringPolicy.GATHER_ONCE
             // Marked as voice, so a router that sorts traffic (Wi-Fi's WMM) sends it before downloads.
-            enableDscp = true
+            enableDscp = dscp
             // Back down to a short delay quickly after a burst of late packets, instead of keeping the delay.
             audioJitterBufferFastAccelerate = true
             audioJitterBufferMaxPackets = 50
@@ -116,10 +127,10 @@ class WebRtcMedia(
         val sender = pc.addTrack(track, listOf("call"))
         runCatching {
             val params = sender.parameters
-            params.encodings.forEach { it.networkPriority = Priority.HIGH; it.bitratePriority = 4.0 }
+            if (dscp) params.encodings.forEach { it.networkPriority = Priority.HIGH; it.bitratePriority = 4.0 }
             sender.setParameters(params)
         }
-        val wifi = runCatching {
+        val wifi = if (!lowLatencyWifi) null else runCatching {
             val mode = if (Build.VERSION.SDK_INT >= 29) WifiManager.WIFI_MODE_FULL_LOW_LATENCY else @Suppress("DEPRECATION") WifiManager.WIFI_MODE_FULL_HIGH_PERF
             (app.getSystemService(Context.WIFI_SERVICE) as WifiManager).createWifiLock(mode, "AirVite:call").apply { setReferenceCounted(false); acquire() }
         }.getOrNull()

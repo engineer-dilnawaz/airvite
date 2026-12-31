@@ -271,6 +271,18 @@ private fun DeveloperPage(node: Node, go: Go) {
     // The connection log goes up on its own every 15 minutes; this shows what's waiting and sends it now.
     GroupLabel("Connection log")
     Card { SettingsRow(Ico.Upload, "Waiting to send", "What the connection log hasn't sent yet, and Send now for something to look at quickly") { go.settings("log_queue") } }
+    // Voice calls (test): this release's two Wi-Fi tunings, each off for a test call, to see if a Wi-Fi handles them badly.
+    val dscp = switchSetting(node, io.github.engineerdilnawaz.landrop.core.CALL_DSCP_SETTING, true)
+    val lowLatency = switchSetting(node, io.github.engineerdilnawaz.landrop.core.CALL_LOW_LATENCY_SETTING, true)
+    GroupLabel("Voice calls")
+    Card {
+        SwitchRow("Mark the voice for the router", "Tells the Wi-Fi to send call sound first. Turn off to test a call without it.", dscp) { on ->
+            node.save { setSwitch(io.github.engineerdilnawaz.landrop.core.CALL_DSCP_SETTING, on) }
+        }
+        SwitchRow("Low-latency Wi-Fi during calls", "Keeps the Wi-Fi out of power saving while a call lasts. Turn off to test a call without it.", lowLatency) { on ->
+            node.save { setSwitch(io.github.engineerdilnawaz.landrop.core.CALL_LOW_LATENCY_SETTING, on) }
+        }
+    }
     // Its own switch: the monitor without the issue button over every screen.
     val monitor by io.github.engineerdilnawaz.landrop.core.DevMetrics.shown.collectAsStateWithLifecycle()
     GroupLabel("Performance")

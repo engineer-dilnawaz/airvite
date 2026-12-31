@@ -33,6 +33,9 @@ class RemoteCallMedia(
     private val onStats: (String) -> Unit = {},
     private val onLost: (RemoteCallMedia) -> Unit = {},
     private val onReport: (String) -> Unit = {},
+    /** Developer mode's test switches for the sound (WebRtcMedia's `dscp` and `lowLatencyWifi`). */
+    private val dscp: Boolean = true,
+    private val lowLatencyWifi: Boolean = true,
 ) : CallMedia {
     private val app = context.applicationContext
     private val _connected = MutableStateFlow(false)
@@ -69,6 +72,7 @@ class RemoteCallMedia(
     override suspend fun offer(): String = ask(CallSoundService.OFFER)
     override suspend fun answer(remoteOffer: String): String = ask(CallSoundService.ANSWER, remoteOffer)
     override suspend fun accept(remoteAnswer: String) { ask(CallSoundService.ACCEPT, remoteAnswer) }
+    override suspend fun restart(): String = ask(CallSoundService.RESTART)
 
     override fun mute(on: Boolean) {
         if (closed.get()) return
@@ -95,7 +99,14 @@ class RemoteCallMedia(
         val id = ids.incrementAndGet()
         val answer = CompletableDeferred<String>().also { pending[id] = it }
         try {
-            s.send(Message.obtain(null, what, id, 0).apply { replyTo = incoming; if (sdp != null) data = Bundle().apply { putString(CallSoundService.SDP, sdp) } })
+            s.send(Message.obtain(null, what, id, 0).apply {
+                replyTo = incoming
+                data = Bundle().apply {
+                    if (sdp != null) putString(CallSoundService.SDP, sdp)
+                    putBoolean(CallSoundService.DSCP, dscp)
+                    putBoolean(CallSoundService.LOW_LATENCY, lowLatencyWifi)
+                }
+            })
             return withTimeout(STEP_MS) { answer.await() }
         } finally {
             pending.remove(id)
