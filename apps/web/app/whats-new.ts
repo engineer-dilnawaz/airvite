@@ -15,6 +15,39 @@ export interface Feature {
  */
 export const RELEASES: { version: string; required?: boolean; features: Feature[] }[] = [
   {
+    version: "0.2.38",
+    features: [
+      {
+        title: "Know when they're away",
+        description: "Calling a phone that has left the Wi-Fi, or that drops off while it rings, no longer rings into nothing: within about 10 seconds the call screen says Offline, closes, and a sheet tells you they're away, or that your own phone is offline, with Call again.",
+        tryIt: "Call a paired phone and turn its Wi-Fi off while it rings (both phones on this version).",
+        on: "android",
+      },
+      {
+        title: "Call rows like WhatsApp",
+        description: "A call in the chat shows as a proper call card: the phone in a round badge, red when missed, Voice call or Missed voice call, how long you talked or what came of it, and the time. Tap it to call back.",
+        tryIt: "Open a chat you've called in and tap a call row.",
+        on: "android",
+      },
+      {
+        title: "Recording audio…",
+        description: "While someone records a voice note for you, their chat says recording audio…, the way it says typing… while they type.",
+        tryIt: "Hold the mic in a chat and watch the other device's chat header.",
+      },
+      {
+        title: "One update download at a time",
+        description: "Once an update starts downloading, Update can't start it again. From 100% it says Installing… until Android's installer shows, and if you back out of the installer, Update opens it again without downloading it all over.",
+        tryIt: "Settings → About → Update when one is offered.",
+        on: "android",
+      },
+      {
+        title: "Guest videos and streamed pictures",
+        description: "Videos shared from an iPhone guest get their preview picture, and paging through streamed pictures no longer piles up stream markers in the viewer's header.",
+        tryIt: "Have an iPhone guest share a few videos, then open them and page with Next.",
+      },
+    ],
+  },
+  {
     version: "0.2.37",
     features: [
       {
