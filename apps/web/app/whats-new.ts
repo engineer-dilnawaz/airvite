@@ -41,6 +41,16 @@ export const RELEASES: { version: string; required?: boolean; features: Feature[
         on: "android",
       },
       {
+        title: "Stream colours",
+        description: "The stream icon on a streamed photo, video or album shows its state: green while it streams, grey while the sender is offline, red once they've stopped it.",
+        tryIt: "Look at a streamed album, then stop sharing it.",
+      },
+      {
+        title: "Guests can stop sharing",
+        description: "A guest in a browser now gets Stop sharing on the files they streamed, as in the apps. Stopped files stay stopped after a reload until they tap Share again.",
+        tryIt: "As a guest, share a photo, then tap Stop sharing on its strip.",
+      },
+      {
         title: "Guest videos and streamed pictures",
         description: "Videos shared from an iPhone guest get their preview picture, and paging through streamed pictures no longer piles up stream markers in the viewer's header.",
         tryIt: "Have an iPhone guest share a few videos, then open them and page with Next.",
