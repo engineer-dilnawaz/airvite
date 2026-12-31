@@ -404,7 +404,7 @@ const listedId = (r: Listed) => ("paired" in r ? r.paired.id : (r.seen.landrop!.
 
 /**
  * The devices, in one list as on the phone: Online (paired ones here now, and others on the Wi-Fi running their own
- * AirVite, tagged "not on AirVite", by name), then Offline (paired, last seen first), then Not seen lately, folded.
+ * AirVite, with Connect, by name), then Offline (paired, last seen first), then Not seen lately, folded.
  * Sorted here, where the lists are built, by name then id, so equal names never swap and rows only move when a device
  * comes or goes; the host already waits out a missed beat (PEER_GRACE_MS) before calling one away.
  */
@@ -462,7 +462,7 @@ function DeviceGroup({
       </SectionTitle>
       <ul className="px-2" hidden={!!onToggle && !open}>
         {rows.map((r) => {
-          let row: { name: string; id?: string; online: boolean; connecting?: boolean; status: string; tag?: string; pairedDevice?: KnownDevice; url?: string; chat?: PickableDevice; phone?: boolean };
+          let row: { name: string; id?: string; online: boolean; connecting?: boolean; status: string; pairedDevice?: KnownDevice; url?: string; chat?: PickableDevice; phone?: boolean };
           if ("paired" in r) {
             const d = r.paired;
             const connecting = !d.here && d.state === "reaching";
@@ -475,9 +475,9 @@ function DeviceGroup({
             const phone = r.seen.kind === "phone" && !onPair;
             const chat = phone && id ? chats.find((c) => c.deviceIds.includes(id)) : undefined;
             const status = phone && !chat ? "Pair it with this laptop to talk here" : known ? "Unpaired" : "Available";
-            row = { name, id, online: true, status, tag: known ? undefined : "not on AirVite", url, chat, phone };
+            row = { name, id, online: true, status, url, chat, phone };
           }
-          const { name, id, online, connecting, status, tag, pairedDevice, url, chat, phone } = row;
+          const { name, id, online, connecting, status, pairedDevice, url, chat, phone } = row;
           // It runs LANDrop, so it has a face: the same one its chat shows. The plain icon is for what doesn't.
           const face = (
             <>
@@ -490,11 +490,7 @@ function DeviceGroup({
               )}
               <div className="flex min-w-0 flex-1 flex-col justify-center gap-0.5">
                 <p className="truncate text-[15.5px] font-medium">{name}</p>
-                <p className="flex min-w-0 items-center gap-1.5 text-[13.5px] text-muted">
-                  <span className="truncate">{status}</span>
-                  {/* Flat: muted on the field tone, 5.2:1 light and 4.9:1 dark. */}
-                  {tag && <span className="shrink-0 rounded-full bg-field px-[7px] text-[12px]">{tag}</span>}
-                </p>
+                <p className="truncate text-[13.5px] text-muted">{status}</p>
               </div>
             </>
           );

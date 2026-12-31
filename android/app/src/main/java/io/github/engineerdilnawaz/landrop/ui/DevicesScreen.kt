@@ -117,8 +117,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * Devices, in one list: online first (paired ones to chat with, and LANDrops on this Wi-Fi to pair with, tagged "not on
- * AirVite"), then offline, with how this phone shows to them and a way in by link when they can't see each other.
+ * Devices, in one list: online first (paired ones to chat with, and LANDrops on this Wi-Fi to pair with, with
+ * Connect), then offline, with how this phone shows to them and a way in by link when they can't see each other.
  */
 @Composable
 fun DevicesScreen(node: Node, incoming: List<PairView>, go: Go, modifier: Modifier) {
@@ -135,7 +135,7 @@ fun DevicesScreen(node: Node, incoming: List<PairView>, go: Go, modifier: Modifi
     // here, the search or the paired list, not on every frame; presence itself already waits out a missed beat
     // (PEER_GRACE_MS), so rows don't hop between Online and Offline.
     val nearby = remember(heard, all, q) { heard.values.filter { it.id !in pairedIds && nameMatches(it.name, q) } }
-    // Each a paired device (PairedDevice) or one not on AirVite yet (Seen).
+    // Each a paired device (PairedDevice) or one on this Wi-Fi not connected yet (Seen).
     val online: List<Any> = remember(heard, all, q) {
         (paired.filter { heard.containsKey(it.id) } + nearby).sortedWith(compareBy({ listedName(it).lowercase() }, { listedId(it) }))
     }
@@ -284,7 +284,7 @@ fun DevicesScreen(node: Node, incoming: List<PairView>, go: Go, modifier: Modifi
                     itemsIndexed(group, key = { _, d -> if (d is Seen) "n" + d.id else "p" + listedId(d) }) { i, d ->
                         if (d is Seen) {
                             // On this Wi-Fi but not paired: Connect pairs with it.
-                            DeviceRow(d.name, d.face ?: d.id, d.id, true, "Available", divider = i < group.lastIndex, lit = lit == d.id, tag = "not on AirVite") {
+                            DeviceRow(d.name, d.face ?: d.id, d.id, true, "Available", divider = i < group.lastIndex, lit = lit == d.id) {
                                 Box(Modifier.height(36.dp).clip(Pill).background(colors.accentFill).clickable { pair(d.id) }.padding(horizontal = 18.dp), contentAlignment = Alignment.Center) {
                                     Text("Connect", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                                 }
@@ -344,7 +344,7 @@ fun DevicesScreen(node: Node, incoming: List<PairView>, go: Go, modifier: Modifi
     }
 }
 
-/** A row of the online group: a paired device, or one on this Wi-Fi not on AirVite yet. */
+/** A row of the online group: a paired device, or one on this Wi-Fi not connected yet. */
 private fun listedId(d: Any) = if (d is Seen) d.id else (d as io.github.engineerdilnawaz.landrop.core.PairedDevice).id
 private fun listedName(d: Any) = if (d is Seen) d.name else (d as io.github.engineerdilnawaz.landrop.core.PairedDevice).name
 
@@ -381,7 +381,7 @@ private fun RoundIcon(icon: ImageVector, label: String, onClick: () -> Unit) {
 
 /** One device: its face with a green dot when it's here, its name, where it is, and one action on the right. */
 @Composable
-private fun DeviceRow(name: String, seed: String, deviceId: String, online: Boolean, status: String, divider: Boolean, away: Boolean = false, lit: Boolean = false, tag: String? = null, onClick: (() -> Unit)? = null, onHold: (() -> Unit)? = null, action: @Composable () -> Unit) {
+private fun DeviceRow(name: String, seed: String, deviceId: String, online: Boolean, status: String, divider: Boolean, away: Boolean = false, lit: Boolean = false, onClick: (() -> Unit)? = null, onHold: (() -> Unit)? = null, action: @Composable () -> Unit) {
     val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
     // Flashed and faded when a notification brings you to it, as a message jumped to in a chat is.
     val flash = remember { androidx.compose.animation.core.Animatable(0f) }
@@ -401,14 +401,7 @@ private fun DeviceRow(name: String, seed: String, deviceId: String, online: Bool
             Column(Modifier.weight(1f)) {
                 Text(name, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = colors.foreground, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Spacer(Modifier.height(2.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(status, Modifier.weight(1f, fill = false), fontSize = 13.5.sp, color = if (online) colors.accent else colors.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    // A small flat tag after the status, muted on the field tone: 5.2:1 light, 4.9:1 dark.
-                    if (tag != null) {
-                        Spacer(Modifier.width(6.dp))
-                        Text(tag, Modifier.clip(Pill).background(colors.field).padding(horizontal = 7.dp, vertical = 1.dp), fontSize = 12.sp, color = colors.muted, maxLines = 1)
-                    }
-                }
+                Text(status, fontSize = 13.5.sp, color = if (online) colors.accent else colors.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             Spacer(Modifier.width(12.dp))
             action()

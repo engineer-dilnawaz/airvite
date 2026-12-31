@@ -15,6 +15,16 @@ export interface Feature {
  */
 export const RELEASES: { version: string; required?: boolean; features: Feature[] }[] = [
   {
+    version: "0.2.37",
+    features: [
+      {
+        title: "No more \"not on AirVite\" tag",
+        description: "A device on your Wi-Fi that you haven't connected with yet no longer carries a \"not on AirVite\" tag, which read as if AirVite wasn't installed on it. It shows as Available with Connect beside it.",
+        tryIt: "Open Devices: devices you haven't connected with show Available and Connect.",
+      },
+    ],
+  },
+  {
     version: "0.2.36",
     features: [
       {
