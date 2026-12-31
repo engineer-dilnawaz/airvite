@@ -109,6 +109,9 @@ class Paired(
     // ---------- Sending ----------
 
     private val sending = mutableSetOf<String>()
+    /** Devices whose waiting news didn't go last time: the first failure sends the journal up soon, not each retry after it. */
+    private val failing = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    private fun failedSoon(id: String) { if (failing.add(id)) Journal.soon() }
 
     /** This phone's own messages a send is under way for right now: their clocks turn while it is (ChatBubble). */
     private val inFlight = InFlight()
@@ -150,7 +153,7 @@ class Paired(
                 val (status, receipt) = answer.status to answer.receipt
                 // Refused for what it says (not who sent it): dropping it lets the rest through rather than blocking forever.
                 // Another device at that address answers 421, so it waits for the right one.
-                if (status !in 200..299 && status != 400) { journal("couldn't deliver to ${who(device.name, id)} at ${hostPort(url)}: answered $status (${waiting.size}${if (waiting.size >= MAX_PEER_BATCH) "+" else ""} waiting)"); Journal.soon(); return onUnreachable(id) }
+                if (status !in 200..299 && status != 400) { journal("couldn't deliver to ${who(device.name, id)} at ${hostPort(url)}: answered $status (${waiting.size}${if (waiting.size >= MAX_PEER_BATCH) "+" else ""} waiting)"); failedSoon(id); return onUnreachable(id) }
                 // A laptop, or a phone on an older LANDrop, refuses a group's news: noted, so the group can say it can't join.
                 if (next.event.aboutGroups) canDoGroups(id, status != 400)
                 // One that refused a group's message doesn't have it, so it isn't delivered on its word: only once a
@@ -160,16 +163,17 @@ class Paired(
                 // Only the device itself can sign for what it got. Without that, whoever answered isn't it (once it has
                 // signed before; one that never has is on an older LANDrop), and the news waits for the real one.
                 val signedFor = PairCrypto.receiptValid(keyFor(device), headers.getValue("x-landrop-nonce"), receipt)
-                if (!signedFor && (store.proves(id) || receipt != null)) { journal("couldn't deliver to ${who(device.name, id)} at ${hostPort(url)}: answered without its signed receipt, someone else there? ($waitingNow waiting)"); Journal.soon(); return onUnreachable(id) }
+                if (!signedFor && (store.proves(id) || receipt != null)) { journal("couldn't deliver to ${who(device.name, id)} at ${hostPort(url)}: answered without its signed receipt, someone else there? ($waitingNow waiting)"); failedSoon(id); return onUnreachable(id) }
                 if (signedFor && !store.proves(id)) store.markProves(id)
                 store.batch { for (item in going) store.done(item, heard) }
                 inFlight.end(flying).also { flying = emptyList() }
+                failing.remove(id)
                 journal("delivered ${going.size} waiting ${if (going.size == 1) "message" else "messages"} to ${who(device.name, id)}")
                 if (!reported) onReached(id, url).also { reported = true }
             }
         } catch (e: Exception) {
             journal("couldn't deliver to ${who(store.byId(id)?.name, id)} at ${hostPort(store.byId(id)?.url)}: ${e.javaClass.simpleName}: ${e.message} ($waitingNow${if (waitingNow >= MAX_PEER_BATCH) "+" else ""} waiting)")
-            Journal.soon()
+            failedSoon(id)
             onUnreachable(id)
         } finally {
             inFlight.end(flying)

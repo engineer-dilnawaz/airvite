@@ -16,7 +16,11 @@ const val CALL_DSCP_SETTING = "call_dscp"
 const val CALL_LOW_LATENCY_SETTING = "call_low_latency"
 
 /** Why a call ended. */
-enum class CallEnd { HungUp, Declined, Busy, NoAnswer, Missed, Failed, RemoteEnded }
+/**
+ * Why a call ended. `Away`: the other phone stopped answering before the call was picked up (off the Wi-Fi, or this one
+ * is), so it couldn't go through.
+ */
+enum class CallEnd { HungUp, Declined, Busy, NoAnswer, Missed, Failed, RemoteEnded, Away }
 
 /** Where this phone's one call is. `peer` is the other phone's device id, `id` the call's. */
 sealed interface CallState {
@@ -70,6 +74,10 @@ class Calls(
     private var remoteOffer: String? = null
     /** The 45 seconds to be picked up. */
     private var ring: Job? = null
+    /** The caller's wait for the next "ringing": none for [AWAY_MS] and the other phone is gone. */
+    private var away: Job? = null
+    /** The callee's "ringing", said every [RINGING_EVERY_MS] until its answer is out, so the caller knows it's still there. */
+    private var beat: Job? = null
     private var watch: Job? = null
     /** The 15 seconds a picked-up call has for the voices to get through. */
     private var connect: Job? = null
@@ -89,7 +97,12 @@ class Calls(
         ring = scope.launch { wait(RING_MS); end(id, CallEnd.NoAnswer, say = "end") }
         scope.launch {
             val sdp = attempt { m.offer() }
-            if (sdp == null || !send(peer, PeerEvent.Call(id, "offer", sdp))) end(id, CallEnd.Failed, say = null)
+            when {
+                sdp == null -> end(id, CallEnd.Failed, say = null)
+                // Nobody took it: the phone isn't there (or this one isn't on the Wi-Fi).
+                !send(peer, PeerEvent.Call(id, "offer", sdp)) -> end(id, CallEnd.Away, say = null)
+                else -> synchronized(lock) { if (_state.value.let { it is CallState.Outgoing && it.id == id }) expectRinging(id) }
+            }
         }
         return true
     }
@@ -100,14 +113,17 @@ class Calls(
             "offer" -> heardOffer(from, event)
             "ringing" -> synchronized(lock) {
                 val s = _state.value
-                if (s is CallState.Outgoing && s.id == event.id && s.peer == from) _state.value = s.copy(ringing = true)
+                if (s is CallState.Outgoing && s.id == event.id && s.peer == from) {
+                    _state.value = s.copy(ringing = true)
+                    expectRinging(event.id)
+                }
             }
             "answer" -> {
                 val sdp = event.sdp ?: return
                 val m = synchronized(lock) {
                     val s = _state.value
                     if (s !is CallState.Outgoing || s.id != event.id || s.peer != from) return
-                    ring?.cancel()
+                    ring?.cancel(); away?.cancel(); away = null
                     _state.value = CallState.Connecting(from, event.id)
                     connecting(event.id)
                     sound
@@ -146,7 +162,13 @@ class Calls(
         watch(s.id, m)
         scope.launch {
             val sdp = attempt { m.answer(offer) }
-            if (sdp == null || !send(s.peer, PeerEvent.Call(s.id, "answer", sdp))) end(s.id, CallEnd.Failed, say = "end")
+            when {
+                sdp == null -> end(s.id, CallEnd.Failed, say = "end")
+                // The caller can't be reached: it's gone, or this phone is off the Wi-Fi.
+                !send(s.peer, PeerEvent.Call(s.id, "answer", sdp)) -> end(s.id, CallEnd.Away, say = "end")
+                // The answer is there: the caller no longer waits on "ringing".
+                else -> synchronized(lock) { if (idOf(_state.value) == s.id) { beat?.cancel(); beat = null } }
+            }
         }
         return true
     }
@@ -192,7 +214,6 @@ class Calls(
             } else {
                 take(from, event.id, sdp)
                 ring = scope.launch { wait(RING_MS); end(event.id, CallEnd.Missed, say = "end") }
-                scope.launch { send(from, PeerEvent.Call(event.id, "ringing")) }
                 return
             }
         }
@@ -206,12 +227,19 @@ class Calls(
         remoteOffer = sdp
         caller = false
         _state.value = CallState.Incoming(from, id)
+        beat = scope.launch { while (true) { send(from, PeerEvent.Call(id, "ringing")); wait(RINGING_EVERY_MS) } }
+    }
+
+    /** The other phone said it's ringing (or the offer reached it): it has [AWAY_MS] to say so again. Holding the lock. */
+    private fun expectRinging(id: String) {
+        away?.cancel()
+        away = scope.launch { wait(AWAY_MS); end(id, CallEnd.Away, say = "end") }
     }
 
     /** Lets go of the current call's timers and sound. */
     private fun drop() {
-        ring?.cancel(); watch?.cancel(); lost?.cancel(); connect?.cancel()
-        ring = null; watch = null; lost = null; connect = null
+        ring?.cancel(); away?.cancel(); beat?.cancel(); watch?.cancel(); lost?.cancel(); connect?.cancel()
+        ring = null; away = null; beat = null; watch = null; lost = null; connect = null
         sound?.close(); sound = null
         remoteOffer = null
     }
@@ -284,6 +312,9 @@ class Calls(
         /** How often the caller asks for a way through again while reconnecting. */
         const val RESTART_EVERY_MS = 4_000L
         const val CONNECT_MS = 15_000L
+        /** How often a ringing phone says it still rings, and how long the caller goes without hearing it before it's away. */
+        const val RINGING_EVERY_MS = 3_000L
+        const val AWAY_MS = 10_000L
         const val ENDED_MS = 2_000L
 
         /** The call a state is about, or null when there is none. */
@@ -309,7 +340,7 @@ class Calls(
 }
 
 /** How a call went, as its row in the chat says. */
-enum class CallOutcome { Talked, NoAnswer, Declined, Busy, Failed, Cancelled, Missed }
+enum class CallOutcome { Talked, NoAnswer, Declined, Busy, Failed, Cancelled, Missed, Away }
 
 /**
  * A call's row in the chat with that phone (Message.call): each phone writes its own when the call ends and it never
@@ -327,6 +358,7 @@ data class CallRecord(val outgoing: Boolean, val outcome: CallOutcome, val secon
         CallOutcome.Failed -> "Call failed"
         CallOutcome.Cancelled -> "Cancelled"
         CallOutcome.Missed -> "Missed voice call"
+        CallOutcome.Away -> "Not reachable"
     }
 
     /** What the chat list says of it: the title, with how long they talked. */
@@ -370,12 +402,13 @@ fun callRecord(seen: List<CallState>, endedAt: Long): CallRecord? {
         CallEnd.HungUp -> CallOutcome.Cancelled
         // They picked up and it never got through.
         CallEnd.Failed, CallEnd.RemoteEnded -> CallOutcome.Failed
+        CallEnd.Away -> CallOutcome.Away
     } else when (ended.reason) {
         // Rang out, or they gave up while it rang.
         CallEnd.Missed, CallEnd.NoAnswer -> CallOutcome.Missed
         // Turned down here, or picked up and hung up before it got through.
         CallEnd.Declined, CallEnd.HungUp -> CallOutcome.Declined
-        CallEnd.Failed, CallEnd.RemoteEnded, CallEnd.Busy -> CallOutcome.Failed
+        CallEnd.Failed, CallEnd.RemoteEnded, CallEnd.Busy, CallEnd.Away -> CallOutcome.Failed
     }
     return CallRecord(outgoing, outcome)
 }

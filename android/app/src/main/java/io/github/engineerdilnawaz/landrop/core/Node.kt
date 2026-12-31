@@ -294,7 +294,7 @@ class Node(private val context: Context, private val notify: Notifier, val store
                 service = runCatching { CallService.follow(context, s, service, ::callName) }.getOrDefault(service)
                 callStep(last, s)?.let { step -> Calls.peerOf(s)?.let { journal("call with ${who(callName(it), it)}: $step") } }
                 // Voice calls are a test for now: a failed one goes up to the developer within a minute.
-                if (s is CallState.Ended && s.reason == CallEnd.Failed && last !is CallState.Ended) runCatching { Journal.soon() }
+                if (s is CallState.Ended && (s.reason == CallEnd.Failed || s.reason == CallEnd.Away) && last !is CallState.Ended) runCatching { Journal.soon() }
                 last = s
             }
         }

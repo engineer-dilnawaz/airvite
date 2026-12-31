@@ -31,6 +31,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -105,9 +106,14 @@ fun CallOverlay(node: Node) {
     // Back on a call that has ended closes it before its moment is up.
     var closed by rememberSaveable { mutableStateOf<String?>(null) }
     val s = state
-    if (s is CallState.Idle) return
+    // A call that ended because the other phone was gone: once its screen closes, a sheet says why.
+    var away by rememberSaveable { mutableStateOf<String?>(null) }
+    LaunchedEffect(s) { if (s is CallState.Ended && s.reason == CallEnd.Away) away = s.peer }
     val (peer, id) = peerAndId(s)
-    if (s is CallState.Ended && closed == id) return
+    if (s is CallState.Idle || (s is CallState.Ended && closed == id)) {
+        away?.let { AwaySheet(node, it, onDismiss = { away = null }) { away = null; calls.start(it) } }
+        return
+    }
 
     val device = query(node, null, peer) { node.store.byId(peer) }
     val name = device?.name ?: "Paired phone"
@@ -150,8 +156,33 @@ internal fun callStatus(s: CallState): String = when (s) {
         CallEnd.NoAnswer -> "No answer"
         CallEnd.Missed -> "Missed call"
         CallEnd.Failed -> "Call failed"
+        CallEnd.Away -> "Offline"
     }
     CallState.Idle -> ""
+}
+
+/**
+ * Why a call couldn't go through: the other phone left the Wi-Fi (or was never on it), or this one isn't on it now,
+ * read as the sheet opens. Call again is right there for when they're back.
+ */
+@Composable
+private fun AwaySheet(node: Node, peer: String, onDismiss: () -> Unit, onCallAgain: () -> Unit) {
+    val name = query(node, null, peer) { node.store.byId(peer)?.name } ?: "They"
+    val mode by node.net.mode.collectAsStateWithLifecycle()
+    val askMic = rememberCallMic()
+    val toaster = LocalToaster.current
+    val offline = !mode.wifi && !mode.ethernet
+    Sheet(
+        onDismiss,
+        if (offline) "You're offline" else "$name is away",
+        if (offline) "This phone isn't connected to the Wi-Fi, so the call couldn't go through. Connect to the Wi-Fi and try again."
+        else "$name isn't connected to the Wi-Fi right now, so the call couldn't go through. Try again when they're back.",
+    ) {
+        SheetButtons("Call again", cancel = "OK", onCancel = onDismiss) {
+            onDismiss()
+            askMic { runCatching(onCallAgain).onFailure { toaster.show("Couldn't call", alert = true) } }
+        }
+    }
 }
 
 /** A call's length: m:ss, h:mm:ss past an hour. */

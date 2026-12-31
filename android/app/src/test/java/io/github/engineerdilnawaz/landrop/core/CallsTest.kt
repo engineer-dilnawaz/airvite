@@ -140,7 +140,9 @@ class CallsTest {
     @Test fun noAnswer() {
         val c = calls()
         c.start("peer")
-        clock.advance(44_999)
+        // Their phone rings on, saying so every few seconds.
+        repeat(14) { clock.advance(Calls.RINGING_EVERY_MS); c.heard("peer", PeerEvent.Call("call1", "ringing")) }
+        clock.advance(44_999 - 14 * Calls.RINGING_EVERY_MS)
         assertTrue(c.state.value is CallState.Outgoing)
         clock.advance(1)
         assertEquals(CallState.Ended("peer", "call1", CallEnd.NoAnswer), c.state.value)
@@ -183,7 +185,7 @@ class CallsTest {
         c.heard("b", PeerEvent.Call("theirs", "offer", "o"))
         assertTrue(medias.first().closed)
         assertEquals(CallState.Connecting("b", "theirs"), c.state.value)
-        assertEquals(listOf("offer", "answer"), steps())
+        assertEquals(listOf("offer", "ringing", "answer"), steps())
         // Its own dropped call's timer mustn't end the call it picked up (connected, so the 15 s connect limit is out of it).
         medias.last().connected.value = true
         clock.advance(45_000)
@@ -282,12 +284,60 @@ class CallsTest {
         assertEquals(PeerEvent.Call("y", "reanswer", "answer-to-new-offer"), sent.last().second)
     }
 
-    /** An offer that can't be sent fails at once rather than ringing for 45 s into nothing. */
+    /** An offer nobody takes: they're away, said at once rather than ringing for 45 s into nothing. */
     @Test fun offerNotSent() {
         sendWorks = false
         val c = calls()
         c.start("peer")
-        assertEquals(CallEnd.Failed, (c.state.value as CallState.Ended).reason)
+        assertEquals(CallEnd.Away, (c.state.value as CallState.Ended).reason)
+    }
+
+    /**
+     * Their phone leaves the Wi-Fi while it rings (or it took the offer and went before ringing): its "ringing" stops,
+     * and the caller hears it's away within [Calls.AWAY_MS] instead of "Ringing…" for 45 s.
+     */
+    @Test fun calleeGoneWhileRinging() {
+        val c = calls()
+        c.start("peer")
+        c.heard("peer", PeerEvent.Call("call1", "ringing"))
+        clock.advance(Calls.RINGING_EVERY_MS)
+        c.heard("peer", PeerEvent.Call("call1", "ringing"))
+        clock.advance(Calls.AWAY_MS - 1)
+        assertTrue(c.state.value is CallState.Outgoing)
+        clock.advance(1)
+        assertEquals(CallState.Ended("peer", "call1", CallEnd.Away), c.state.value)
+        assertEquals("end", steps().last())
+        assertTrue(medias.single().closed)
+
+        val d = calls(ids = listOf("call2").iterator())
+        clock.advance(ENDED_WAIT)
+        d.start("peer")
+        clock.advance(Calls.AWAY_MS)
+        assertEquals(CallEnd.Away, (d.state.value as CallState.Ended).reason)
+    }
+
+    /**
+     * A ringing phone says so every few seconds, and still while it makes its answer (which can take seconds), so the
+     * caller never takes a pick-up for gone; once the answer is out it stops.
+     */
+    @Test fun ringingPhoneKeepsSayingSo() {
+        val c = calls()
+        c.heard("peer", PeerEvent.Call("x", "offer", "o"))
+        repeat(3) { clock.advance(Calls.RINGING_EVERY_MS) }
+        assertEquals(List(4) { "ringing" }, steps())
+        c.accept()
+        assertEquals("answer", steps().last())
+        clock.advance(Calls.RINGING_EVERY_MS * 3)
+        assertEquals("answer", steps().last())
+    }
+
+    /** Picked up here with the caller gone, or this phone off the Wi-Fi: the answer can't go, so the call is away. */
+    @Test fun answerNotSentIsAway() {
+        val c = calls()
+        c.heard("peer", PeerEvent.Call("x", "offer", "o"))
+        sendWorks = false
+        c.accept()
+        assertEquals(CallEnd.Away, (c.state.value as CallState.Ended).reason)
     }
 
     /** Picked up but the voices never get through (a firewall, a lost answer): over in 15 s, not "Connecting…" forever. */

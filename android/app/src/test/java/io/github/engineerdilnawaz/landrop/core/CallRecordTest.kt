@@ -44,6 +44,8 @@ class CallRecordTest {
         assertEquals("Declined", of(CallEnd.Declined))
         assertEquals("Busy", of(CallEnd.Busy))
         assertEquals("Call failed", of(CallEnd.Failed))
+        // They weren't on the Wi-Fi: not a fault of the call, and it says so.
+        assertEquals("Not reachable", of(CallEnd.Away))
         // Hanging up before they answer is giving up on it, not a failure.
         assertEquals("Cancelled", of(CallEnd.HungUp))
     }

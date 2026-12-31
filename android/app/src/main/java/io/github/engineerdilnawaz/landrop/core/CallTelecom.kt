@@ -180,7 +180,7 @@ class CallTelecom(
             CallEnd.Busy -> DisconnectCause.BUSY
             CallEnd.NoAnswer, CallEnd.RemoteEnded -> DisconnectCause.REMOTE
             CallEnd.Missed -> DisconnectCause.MISSED
-            CallEnd.Failed -> DisconnectCause.ERROR
+            CallEnd.Failed, CallEnd.Away -> DisconnectCause.ERROR
         }
     }
 }
