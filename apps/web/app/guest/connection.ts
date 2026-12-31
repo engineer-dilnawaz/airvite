@@ -39,6 +39,8 @@ const MAX_HIDDEN = 5000;
 const CHUNK = 256 * 1024;
 const MAX_TEXT_BYTES = 65536;
 const PREVIEW_MS = 4000;
+/** How long a video's preview waits for its seek before it takes the first frame instead. */
+const SEEK_MS = 1500;
 const THUMB_CHARS = 120000;
 const HANDLE_DAYS = 7;
 const MAX_SHOTS = 5;
@@ -839,7 +841,9 @@ function create(): GuestConnection {
           const v = document.createElement("video");
           media = v;
           v.muted = true;
-          v.preload = "metadata";
+          // iPhone Safari loads only the metadata with "metadata", and then has no frame to draw (or never seeks):
+          // "auto" with a frame in hand (loadeddata) first, then the frame a little in.
+          v.preload = "auto";
           v.playsInline = true;
           v.setAttribute("playsinline", "");
           const grab = () => {
@@ -849,13 +853,15 @@ function create(): GuestConnection {
               finish(null);
             }
           };
-          v.onloadedmetadata = () => {
+          v.onloadeddata = () => {
             const d = v.duration;
             const at = isFinite(d) && d > 0 ? Math.min(1, d * 0.1) : 0;
             if (at > 0) {
               v.onseeked = grab;
+              // A seek that never lands still leaves the first frame, which is drawable now.
+              setTimeout(grab, SEEK_MS);
               v.currentTime = at;
-            } else v.onloadeddata = grab;
+            } else grab();
           };
           v.onerror = () => finish(null);
           v.src = url;
