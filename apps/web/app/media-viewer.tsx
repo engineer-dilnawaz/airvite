@@ -256,7 +256,7 @@ export function MediaViewer({
           {/* Too long to fit: it scrolls, so all of it can be read, as on the phones. */}
           <Marquee className="text-[13px] text-[#8696a0]">{`${items.length > 1 ? `${(index + 1).toLocaleString()} of ${items.length.toLocaleString()} · ` : ""}${current.when ?? a.name}`}</Marquee>
         </div>
-        {current.live && <StreamInfo key={current.id} name={a.name} own={current.live.own} senderName={current.live.senderName} look="header" />}
+        {current.live && <StreamInfo key={`live:${current.id}`} name={a.name} own={current.live.own} senderName={current.live.senderName} look="header" />}
         {/* Your own streamed one: Stop sharing, or Share again, for just this one. */}
         {current.stopped !== undefined && onSharing && (
           <button onClick={() => onSharing(current.id, !current.stopped)} className="shrink-0 rounded-full bg-white/14 px-3 py-1.5 text-[13px] font-semibold text-white">
