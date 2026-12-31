@@ -96,6 +96,25 @@ class JournalTest {
         assertEquals("1970-01-05" to listOf("next day"), b.nextBatch(utc)!!.let { it.first to it.second.map { l -> l.text } })
     }
 
+    // Developer mode lists the uploads waiting: each must be exactly what goes next, in the order it goes, or Send now
+    // and the list would disagree about what's been sent.
+    @Test
+    fun theQueueListsTheUploadsInTheOrderTheyGo() {
+        var now = 3 * day
+        val b = JournalBook(dir(), now = { now }, maxLines = 10_000)
+        repeat(JOURNAL_BATCH + 10) { b.add("a") }
+        now += day
+        repeat(3) { b.add("next day") }
+        val queue = b.batches(utc)
+        assertEquals(listOf(JOURNAL_BATCH, 10, 3), queue.map { it.second.size })
+        assertEquals(listOf("1970-01-04", "1970-01-04", "1970-01-05"), queue.map { it.first })
+        for (expected in queue) {
+            assertEquals(expected, b.nextBatch(utc))
+            b.markSent(expected.second.last().seq)
+        }
+        assertTrue(b.batches(utc).isEmpty())
+    }
+
     @Test
     fun linesGoUpAsTimeThenWhatHappened() {
         val line = JournalBook.Line(1, 20 * 3_600_000L + 24 * 60_000L + 1_123, "server on port 4545")

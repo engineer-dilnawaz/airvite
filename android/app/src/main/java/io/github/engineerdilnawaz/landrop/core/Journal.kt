@@ -203,13 +203,27 @@ class JournalBook(
     fun pending(): List<Line> = lines.filter { it.seq > sent && it.up }
 
     /** The oldest day not sent yet, at most [JOURNAL_BATCH] of its lines and [JOURNAL_BATCH_BYTES] of text: one upload. */
-    fun nextBatch(zone: ZoneId): Pair<String, List<Line>>? {
-        val first = lines.firstOrNull { waits(it) } ?: return null
-        val day = dayOf(first.at, zone)
+    fun nextBatch(zone: ZoneId): Pair<String, List<Line>>? = batches(zone, max = 1).firstOrNull()
+
+    /** Every upload waiting, in the order they go: each one day's lines, at most [JOURNAL_BATCH] and [JOURNAL_BATCH_BYTES]. */
+    fun batches(zone: ZoneId, max: Int = Int.MAX_VALUE): List<Pair<String, List<Line>>> {
+        val out = mutableListOf<Pair<String, List<Line>>>()
+        var day = ""
+        var batch = mutableListOf<Line>()
         var bytes = 0
-        val batch = lines.asSequence().filter { waits(it) }.takeWhile { dayOf(it.at, zone) == day }.take(JOURNAL_BATCH)
-            .takeWhile { bytes += it.text.length + 20; bytes <= JOURNAL_BATCH_BYTES || it === first }.toList()
-        return day to batch
+        for (l in lines) {
+            if (!waits(l)) continue
+            val d = dayOf(l.at, zone)
+            val size = l.text.length + 20
+            if (batch.isNotEmpty() && (d != day || batch.size == JOURNAL_BATCH || bytes + size > JOURNAL_BATCH_BYTES)) {
+                out += day to batch
+                if (out.size == max) return out
+                batch = mutableListOf(); bytes = 0
+            }
+            day = d; batch += l; bytes += size
+        }
+        if (batch.isNotEmpty()) out += day to batch
+        return out
     }
 
     private fun waits(l: Line) = l.up && l.seq > sent
@@ -427,6 +441,58 @@ object Journal {
             sending.unlock()
         }
     }
+
+    /** One upload waiting, as Developer mode lists it. */
+    data class Batch(val day: String, val lines: Int, val bytes: Int, val from: Long, val to: Long)
+
+    /** What waits to go up, in the order it goes. */
+    suspend fun queue(): List<Batch> = withContext(one) {
+        book?.batches(ZoneId.systemDefault())?.map { (day, lines) -> Batch(day, lines.size, lines.sumOf { it.text.length + 20 }, lines.first().at, lines.last().at) }
+    }.orEmpty()
+
+    /**
+     * Developer mode's Send now: everything waiting goes up at once, whatever the schedule (the 15 minutes, a "later"
+     * from the website, the day's allowance, mobile data, a transfer going). The schedule carries on as before. Stops
+     * at the first upload that doesn't land, and says in words what happened.
+     */
+    suspend fun sendNow(): String = withContext(one) {
+        val b = book ?: return@withContext "The log isn't open yet. Try again in a moment."
+        val me = runCatching { device() }.getOrNull() ?: return@withContext "This phone isn't ready to send yet. Try again in a moment."
+        // After an upload already going, never alongside it: the same lines would go twice.
+        sending.lock()
+        try {
+            val zone = ZoneId.systemDefault()
+            var went = 0
+            var lines = 0
+            while (true) {
+                val (day, batch) = b.nextBatch(zone) ?: break
+                val shown = batch.map { JournalBook.shown(it, zone) }
+                gate.tried(System.currentTimeMillis())
+                val status = post(me, day, shown)
+                when {
+                    status in 200..299 -> {
+                        gate.sent(JournalBook.dayOf(System.currentTimeMillis(), zone), shown.sumOf { it.length + 4 })
+                        b.markSent(batch.last().seq); went++; lines += batch.size
+                    }
+                    status == 400 -> b.markSent(batch.last().seq)
+                    else -> {
+                        val why = when (status) {
+                            null -> "no internet"
+                            429 -> "the website takes at most 30 uploads an hour from a phone, try again later"
+                            else -> "the website answered $status"
+                        }
+                        return@withContext if (went == 0) "Couldn't send: $why." else "Sent ${sentWords(went, lines)}, then stopped: $why."
+                    }
+                }
+            }
+            if (went == 0) "Nothing was waiting." else "Sent ${sentWords(went, lines)}."
+        } finally {
+            sending.unlock()
+        }
+    }
+
+    private fun sentWords(batches: Int, lines: Int) =
+        "${if (batches == 1) "1 batch" else "$batches batches"} (${"%,d".format(lines)} ${if (lines == 1) "line" else "lines"})"
 
     private suspend fun post(me: JournalDevice, day: String, lines: List<String>): Int? = runCatching {
         val body = buildJsonObject {

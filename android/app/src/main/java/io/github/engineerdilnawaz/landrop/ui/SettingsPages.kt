@@ -74,6 +74,7 @@ fun SettingsPage(node: Node, page: String, go: Go) {
         "notifications" -> "Notifications"
         "storage" -> "Storage"
         "developer" -> "Developer mode"
+        "log_queue" -> "Connection log"
         "clipboard" -> "Clipboard"
         "chat_backup" -> "Chat backup"
         else -> "Settings"
@@ -89,7 +90,8 @@ fun SettingsPage(node: Node, page: String, go: Go) {
                 "chats" -> ChatsSettingsPage(node)
                 "notifications" -> NotificationsPage(node)
                 "storage" -> StoragePage(node, go)
-                "developer" -> DeveloperPage(node)
+                "developer" -> DeveloperPage(node, go)
+                "log_queue" -> LogQueuePage()
                 "clipboard" -> ClipboardSettingsPage(node)
                 "chat_backup" -> ChatBackupPage(node, go)
             }
@@ -192,9 +194,61 @@ private fun NotificationsPage(node: Node) {
 
 // ---------- Developer mode ----------
 
+/**
+ * What the connection log hasn't sent yet, an upload per row (a day's lines, at most 2,000 each), and Send now: for
+ * something that should be looked at quickly, instead of waiting for the next upload. The 15-minute uploads go on as ever.
+ */
+@Composable
+private fun LogQueuePage() {
+    val scope = rememberCoroutineScope()
+    val toaster = LocalToaster.current
+    var batches by remember { mutableStateOf<List<io.github.engineerdilnawaz.landrop.core.Journal.Batch>?>(null) }
+    var sending by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { batches = io.github.engineerdilnawaz.landrop.core.Journal.queue() }
+    val list = batches
+    Text(
+        "During the beta, the connection log goes up on its own every 15 minutes, and about a minute after a drop or a failed call. " +
+            "When something should be looked at now, Send now sends everything below at once.",
+        Modifier.padding(horizontal = 24.dp, vertical = 10.dp), fontSize = 13.sp, lineHeight = 19.sp, color = colors.muted,
+    )
+    when {
+        list == null -> {}
+        list.isEmpty() -> Text("Nothing waiting: everything has gone up.", Modifier.padding(horizontal = 24.dp, vertical = 12.dp), fontSize = 15.sp, color = colors.foreground)
+        else -> {
+            GroupLabel("${list.sumOf { it.lines }.grouped()} lines in ${if (list.size == 1) "1 upload" else "${list.size} uploads"}")
+            Card {
+                val time = java.time.format.DateTimeFormatter.ofPattern("HH:mm")
+                val zone = java.time.ZoneId.systemDefault()
+                list.forEachIndexed { i, b ->
+                    val from = time.format(java.time.Instant.ofEpochMilli(b.from).atZone(zone))
+                    val to = time.format(java.time.Instant.ofEpochMilli(b.to).atZone(zone))
+                    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
+                        Text("${b.day} · ${b.lines.grouped()} ${if (b.lines == 1) "line" else "lines"}", fontSize = 15.sp, color = colors.foreground)
+                        Text("$from – $to · ${bytes(b.bytes.toLong())}", fontSize = 13.sp, color = colors.muted)
+                    }
+                    if (i < list.lastIndex) androidx.compose.material3.HorizontalDivider(Modifier.padding(start = 16.dp), color = colors.divider)
+                }
+            }
+        }
+    }
+    FilledAction(
+        if (sending) "Sending…" else "Send now",
+        Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 16.dp),
+        enabled = !sending && !list.isNullOrEmpty(),
+    ) {
+        sending = true
+        scope.launch {
+            val said = runCatching { io.github.engineerdilnawaz.landrop.core.Journal.sendNow() }.getOrElse { "Couldn't send: ${it.message}" }
+            toaster.show(said)
+            batches = runCatching { io.github.engineerdilnawaz.landrop.core.Journal.queue() }.getOrNull()
+            sending = false
+        }
+    }
+}
+
 /** Developer mode: one switch, and what it keeps and where it goes, said plainly before it's turned on. */
 @Composable
-private fun DeveloperPage(node: Node) {
+private fun DeveloperPage(node: Node, go: Go) {
     val context = LocalContext.current
     val on by io.github.engineerdilnawaz.landrop.core.DevLog.on.collectAsStateWithLifecycle()
     SwitchCard(
@@ -214,6 +268,9 @@ private fun DeveloperPage(node: Node) {
             "Turning this off deletes what's on this phone; what's in GitHub stays.",
         Modifier.padding(horizontal = 24.dp, vertical = 10.dp), fontSize = 13.sp, lineHeight = 19.sp, color = colors.muted,
     )
+    // The connection log goes up on its own every 15 minutes; this shows what's waiting and sends it now.
+    GroupLabel("Connection log")
+    Card { SettingsRow(Ico.Upload, "Waiting to send", "What the connection log hasn't sent yet, and Send now for something to look at quickly") { go.settings("log_queue") } }
     // Its own switch: the monitor without the issue button over every screen.
     val monitor by io.github.engineerdilnawaz.landrop.core.DevMetrics.shown.collectAsStateWithLifecycle()
     GroupLabel("Performance")
