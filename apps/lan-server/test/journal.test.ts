@@ -2,7 +2,7 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { Journal, JOURNAL_MAX_AGE_MS, JOURNAL_MAX_LINES, TransferTally, formatLine, peerRef, restoreMissLine, shortMode } from "../src/journal.js";
+import { Journal, JOURNAL_MAX_AGE_MS, JOURNAL_MAX_LINES, JOURNAL_MAX_UNSENT, TransferTally, formatLine, peerRef, restoreMissLine, shortMode } from "../src/journal.js";
 import { blockersOf, modeLine, readMode } from "../src/mode.js";
 import { AUTO_RESTORE_AFTER_MS, AUTO_RESTORE_EVERY_MS, autoRestoreDue } from "../src/restore.js";
 
@@ -37,25 +37,41 @@ describe("the connection journal", () => {
   });
 
   // A device that keeps losing its peer for a week must not fill the disk: the newest 5000 lines, none past 7 days.
-  it("stays bounded by lines and by age", async () => {
+  // When things go wrong every line is needed: a line the website doesn't have yet is never trimmed, however old or
+  // however many; only lines already uploaded keep to the bounds.
+  it("never trims a line before it's uploaded; uploaded ones stay bounded by lines and by age", async () => {
     const root = await folder();
     let now = Date.now();
     const journal = new Journal(() => now);
     await journal.open(root);
     journal.note("a week ago");
     now += JOURNAL_MAX_AGE_MS + 1;
-    for (let i = 0; i < JOURNAL_MAX_LINES + 600; i++) journal.note(`line ${i}`);
+    for (let i = 0; i < JOURNAL_MAX_LINES + 2_600; i++) journal.note(`line ${i}`);
     await journal.flushed();
-    const kept = journal.pending();
-    expect(kept.length).toBeLessThanOrEqual(5_500);
-    expect(kept.some((e) => e.text === "a week ago")).toBe(false);
-    expect(kept.at(-1)!.text).toBe(`line ${JOURNAL_MAX_LINES + 599}`);
+    expect(journal.pending()).toHaveLength(JOURNAL_MAX_LINES + 2_601);
+    expect(journal.pending()[0]!.text).toBe("a week ago");
 
+    // Uploaded: now they keep to the bounds, the week-old one first to go.
+    journal.markSent(journal.pending().at(-1)!.seq);
+    await journal.flushed();
     const reopened = new Journal(() => now);
     await reopened.open(root);
-    expect(reopened.pending()).toHaveLength(JOURNAL_MAX_LINES);
+    expect(reopened.pending()).toHaveLength(0);
     await reopened.flushed();
-    expect((await readFile(join(root, "journal", "journal.log"), "utf8")).trim().split("\n")).toHaveLength(JOURNAL_MAX_LINES);
+    const file = (await readFile(join(root, "journal", "journal.log"), "utf8")).trim().split("\n");
+    expect(file).toHaveLength(JOURNAL_MAX_LINES);
+    expect(file.at(-1)).toContain(`line ${JOURNAL_MAX_LINES + 2_599}`);
+  });
+
+  it("past the safety ceiling of waiting lines drops the oldest and says how many, never silently", async () => {
+    const journal = new Journal();
+    await journal.open(await folder());
+    for (let i = 0; i < JOURNAL_MAX_UNSENT + 2_100; i++) journal.note(`line ${i}`);
+    const waiting = journal.pending();
+    expect(waiting.length).toBeLessThanOrEqual(JOURNAL_MAX_UNSENT + 2_001);
+    expect(waiting.some((e) => /journal: \d+ oldest lines dropped unsent/.test(e.text))).toBe(true);
+    expect(waiting.at(-1)!.text).toBe(`line ${JOURNAL_MAX_UNSENT + 2_099}`);
+    await journal.flushed();
   });
 
   // Read side by side with the phone's journal: both name a peer with its short id the first time each day, then by

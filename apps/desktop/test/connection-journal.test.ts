@@ -1,12 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { Journal, type JournalEntry } from "@landrop/lan-server/journal";
-import { journalUploader, MAX_BYTES_PER_DAY, MAX_UPLOAD_LINES, MAX_UPLOADS_PER_HOUR, nextBatch, outcomeOf } from "../src/connection-journal";
+import { journalUploader, MAX_UPLOAD_BYTES, MAX_UPLOAD_LINES, MAX_UPLOADS_PER_HOUR, nextBatch, outcomeOf } from "../src/connection-journal";
 
 const device = () => ({ id: "0123456789abcdef0123456789abcdef", name: "Studio Mac", platform: "mac" as const });
 const at = (y: number, m: number, d: number, h = 12) => new Date(y, m - 1, d, h).getTime();
 
 /** A journal in memory, with every upload the website was sent. */
-function setup(answer: (n: number) => number | undefined) {
+function setup(answer: (n: number) => number | undefined, maxBytesPerDay?: number) {
   let clock = at(2026, 12, 30);
   const journal = new Journal(() => clock);
   const posts: { day: string; lines: string[] }[] = [];
@@ -15,6 +15,7 @@ function setup(answer: (n: number) => number | undefined) {
     journal,
     device,
     now: () => clock,
+    maxBytesPerDay,
     post: async (_url, body) => {
       const b = body as { day: string; lines: string[] };
       posts.push(b);
@@ -65,6 +66,32 @@ describe("connection journal uploads", () => {
     uploader.stop();
   });
 
+  // A bad hour of failed uploads must not use up the day's allowance, or a bad day's lines would wait a whole day.
+  it("counts only uploads that landed toward the day", async () => {
+    let down = true;
+    const { journal, posts, uploader, tick } = setup(() => (down ? undefined : 200), 600);
+    journal.note("x".repeat(300));
+    await uploader.run();
+    tick(60_000);
+    await uploader.run();
+    expect(posts).toHaveLength(2);
+    down = false;
+    tick(60_000);
+    await uploader.run();
+    expect(posts).toHaveLength(3);
+    expect(journal.pending()).toHaveLength(0);
+    uploader.stop();
+  });
+
+  // Far under what the website and GitHub take in one go, so an upload is never refused for its size and stuck forever.
+  it("keeps each upload under MAX_UPLOAD_BYTES", () => {
+    const pending: JournalEntry[] = Array.from({ length: 1_000 }, (_, i) => ({ seq: i + 1, at: at(2026, 12, 30), text: "z".repeat(1_900) }));
+    const batch = nextBatch(pending)!;
+    expect(batch.lines.join("").length).toBeLessThanOrEqual(MAX_UPLOAD_BYTES);
+    expect(batch.lines.length).toBeGreaterThan(100);
+    expect(nextBatch(pending.slice(batch.lines.length))!.lines[0]).toBeDefined();
+  });
+
   // The website refuses past 30 an hour from one device; a burst of drops must not spend the hour in a minute.
   it("never sends more than 30 uploads an hour", async () => {
     const { journal, posts, uploader, tick } = setup(() => 200);
@@ -80,10 +107,10 @@ describe("connection journal uploads", () => {
     uploader.stop();
   });
 
-  // The owner's rule: a noisy day never weighs on someone's network. Past about a megabyte the rest waits, kept, for
-  // the next day.
-  it("sends at most about a megabyte a day, and keeps the rest for tomorrow", async () => {
-    const { journal, posts, uploader, tick, set } = setup(() => 200);
+  // A runaway day (a crash loop logging) still stops at the day's cap; the rest waits, kept, for the next day.
+  it("stops at the day's cap, and keeps the rest for tomorrow", async () => {
+    const cap = 1_000_000;
+    const { journal, posts, uploader, tick, set } = setup(() => 200, cap);
     const long = "x".repeat(400);
     let sent = 0;
     for (let i = 0; i < 60; i++) {
@@ -92,7 +119,7 @@ describe("connection journal uploads", () => {
       tick(130_000);
     }
     for (const p of posts) sent += JSON.stringify({ device: device(), ...p }).length;
-    expect(sent).toBeLessThanOrEqual(MAX_BYTES_PER_DAY);
+    expect(sent).toBeLessThanOrEqual(cap);
     expect(journal.pending().length).toBeGreaterThan(0);
     const before = posts.length;
     set(at(2026, 12, 31, 9));

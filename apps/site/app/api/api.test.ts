@@ -166,8 +166,16 @@ describe("/api/devconnections", () => {
         if (url.startsWith("https://store.test")) return Response.json(JSON.parse(String(init.body)).map(() => ({ result: 1 })));
         const path = decodeURIComponent(new URL(url).pathname.split("/contents/")[1]);
         if ((init.method ?? "GET") === "GET") {
+          // A folder: its files' names, as GitHub lists them.
+          if (!path.endsWith(".md")) {
+            const names = Object.keys(files).filter((p) => p.startsWith(`${path}/`)).map((p) => ({ name: p.slice(path.length + 1) }));
+            return names.length ? Response.json(names) : new Response(null, { status: 404 });
+          }
           const text = files[path];
-          return text === undefined ? new Response(null, { status: 404 }) : Response.json({ sha: `sha-${path}`, size: text.length, content: Buffer.from(text).toString("base64") });
+          if (text === undefined) return new Response(null, { status: 404 });
+          // As GitHub's contents API: past 1 MB a file's text doesn't come back.
+          const big = text.length > 1_000_000;
+          return Response.json({ sha: `sha-${path}`, size: text.length, content: big ? "" : Buffer.from(text).toString("base64"), encoding: big ? "none" : "base64" });
         }
         const body = JSON.parse(String(init.body));
         const text = Buffer.from(body.content, "base64").toString("utf8");
@@ -205,10 +213,34 @@ describe("/api/devconnections", () => {
     await saveConnections(post("/api/devconnections", { device: S25, day: "2026-12-30", lines: ["one\n# not a heading"] }));
     expect(writes[0].text).toContain("- one # not a heading");
   });
+  // A day's file stops short of GitHub's 1 MB, where its text no longer comes back to be added to.
   it("goes on in the next part once the day's file is full", async () => {
     vi.stubEnv("DEV_ISSUES_TOKEN", "t");
-    const writes = fakeGitHub({ "dev-issues/connections/s25-1a2b/2026-12-30.md": "x".repeat(2_000_000) });
-    await saveConnections(post("/api/devconnections", { device: S25, day: "2026-12-30", lines: ["late"] }));
+    const writes = fakeGitHub({ "dev-issues/connections/s25-1a2b/2026-12-30.md": "x".repeat(899_990) });
+    await saveConnections(post("/api/devconnections", { device: S25, day: "2026-12-30", lines: ["late line"] }));
     expect(writes[0].path).toBe("dev-issues/connections/s25-1a2b/2026-12-30-2.md");
+  });
+  // The owner's rule: when things go wrong we need every line. A file GitHub won't send back must never be rewritten
+  // with only the newest batch.
+  it("goes straight to a busy day's newest part, so no part is skipped and no walk through them all can time out", async () => {
+    vi.stubEnv("DEV_ISSUES_TOKEN", "t");
+    const dir = "dev-issues/connections/s25-1a2b";
+    const files: Record<string, string> = { [`${dir}/2026-12-29.md`]: "old day" };
+    for (let n = 1; n <= 60; n++) files[`${dir}/2026-12-30${n > 1 ? `-${n}` : ""}.md`] = n < 60 ? "x".repeat(899_990) : "part 60\n";
+    const writes = fakeGitHub(files);
+    const long = "y".repeat(1_900);
+    await saveConnections(post("/api/devconnections", { device: S25, day: "2026-12-30", lines: [`20:00:00.000 · ${long}`] }));
+    expect(writes).toHaveLength(1);
+    expect(writes[0]!.path).toBe(`${dir}/2026-12-30-60.md`);
+    // A long line arrives whole: it may be the one that says what went wrong.
+    expect(writes[0]!.text).toBe(`part 60\n- 20:00:00.000 · ${long}\n`);
+    expect(vi.mocked(fetch).mock.calls.filter(([u]) => String(u).includes("/contents/")).length).toBe(3); // list, read, write
+  });
+
+  it("never rewrites a file too big for GitHub to send back", async () => {
+    vi.stubEnv("DEV_ISSUES_TOKEN", "t");
+    const writes = fakeGitHub({ "dev-issues/connections/s25-1a2b/2026-12-30.md": "x".repeat(1_500_000) });
+    await saveConnections(post("/api/devconnections", { device: S25, day: "2026-12-30", lines: ["late"] }));
+    expect(writes.map((w) => w.path)).toEqual(["dev-issues/connections/s25-1a2b/2026-12-30-2.md"]);
   });
 });

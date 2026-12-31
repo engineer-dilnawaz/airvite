@@ -15,6 +15,22 @@ export interface Feature {
  */
 export const RELEASES: { version: string; required?: boolean; features: Feature[] }[] = [
   {
+    version: "0.2.35",
+    features: [
+      {
+        title: "A file's menu fits in a narrow window",
+        description: "On a share link's page, a photo's ⋯ menu in the first column opened off the left edge of a narrow window. It now opens toward the side with room.",
+        tryIt: "Make the window narrow, open one of your share links, and tap ⋯ on the first photo.",
+        on: "laptop",
+      },
+      {
+        title: "Connection logs keep every line",
+        description: "During the beta, a device never throws away a line of its connection log before the developer has it, even after days offline. Long lines are kept whole, and a busy day goes up in full.",
+        tryIt: "Nothing to do: it happens on its own.",
+      },
+    ],
+  },
+  {
     version: "0.2.34",
     features: [
       {

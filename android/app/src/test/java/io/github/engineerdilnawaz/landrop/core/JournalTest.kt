@@ -19,17 +19,41 @@ class JournalTest {
     private fun dir(): File = Files.createTempDirectory("journal").toFile()
     private val day = 86_400_000L
 
-    // A phone left running for weeks must never grow the file without end.
+    // When things go wrong every line is needed: a line the website doesn't have yet is never trimmed, however old or
+    // however many (a phone offline for days keeps all of them); only lines already uploaded keep to the bounds.
     @Test
-    fun keepsOnlyTheNewestLinesAndNoneOlderThanAWeek() {
+    fun neverTrimsALineBeforeItsUploaded() {
         var now = 10 * day
         val b = JournalBook(dir(), now = { now }, maxLines = 50)
         repeat(120) { b.add("line $it") }
+        now += JOURNAL_MAX_AGE_MS + day
+        b.add("much later")
+        assertEquals(121, b.pending().size)
+        assertEquals("line 0", b.pending().first().text)
+    }
+
+    // A phone left running for weeks must never grow the file without end: what's uploaded keeps to the bounds.
+    @Test
+    fun keepsOnlyTheNewestUploadedLinesAndNoneOlderThanAWeek() {
+        var now = 10 * day
+        val b = JournalBook(dir(), now = { now }, maxLines = 50)
+        repeat(120) { b.add("line $it"); b.markSent(b.all().last().seq) }
         assertTrue("bounded to about the most", b.size <= 55)
         assertEquals("line 119", b.all().last().text)
         now += JOURNAL_MAX_AGE_MS + day
         b.add("much later")
         assertEquals(listOf("much later"), b.all().map { it.text })
+    }
+
+    // Days offline in a runaway loop must not fill the phone: past the ceiling the oldest waiting lines go, and the
+    // journal says so, never silently.
+    @Test
+    fun pastTheCeilingTheOldestWaitingLinesGoAndItSaysSo() {
+        val b = JournalBook(dir(), now = { day }, maxLines = 50, maxUnsent = 200)
+        repeat(300) { b.add("line $it") }
+        assertTrue(b.pending().size <= 206)
+        assertTrue(b.pending().any { it.text.startsWith("journal: ") && it.text.contains("dropped unsent") })
+        assertEquals("the newest are kept", "line 299", b.pending().last { it.text.startsWith("line") }.text)
     }
 
     // The lines before a restart (a crash, the system killing the app) are the ones that explain it.
@@ -51,6 +75,7 @@ class JournalTest {
         val d = dir()
         val big = JournalBook(d, now = { day }, maxLines = 1_000)
         repeat(1_000) { big.add("x$it") }
+        big.markSent(big.all().last().seq)
         assertEquals(100, JournalBook(d, now = { day }, maxLines = 100).size)
     }
 
@@ -134,24 +159,45 @@ class JournalTest {
     }
 
     @Test
-    fun aChattyDayStopsAtAboutAMegabyte() = runBlocking {
+    fun aRunawayDayStopsAtItsCap() = runBlocking {
         val b = JournalBook(dir(), now = { day }, maxLines = 10_000)
         repeat(5_000) { b.add("y".repeat(400)) }
         var bytes = 0
-        uploadJournal(b, JournalGate(maxPerHour = 1_000), utc, { day }) { _, lines -> bytes += lines.sumOf { it.length }; 200 }
+        uploadJournal(b, JournalGate(maxPerHour = 1_000, maxDayBytes = 1_000_000), utc, { day }) { _, lines -> bytes += lines.sumOf { it.length }; 200 }
         assertTrue(bytes <= 1_000_000)
         assertFalse(b.pending().isEmpty())
     }
 
-    // Restarting the app (or a crash loop) must not hand the day a fresh megabyte: what went today is kept on disk.
+    // A bad hour of failed uploads must not use up the day's allowance, or a bad day's lines would wait a whole day.
+    @Test
+    fun onlyUploadsThatLandedCountTowardTheDay() = runBlocking {
+        val b = JournalBook(dir(), now = { day }, maxLines = 10_000)
+        b.add("y".repeat(300))
+        val gate = JournalGate(maxPerHour = 1_000, laterMs = 0, maxDayBytes = 600)
+        repeat(2) { uploadJournal(b, gate, utc, { day }) { _, _ -> null } }
+        assertEquals(1, uploadJournal(b, gate, utc, { day }) { _, _ -> 200 })
+        assertTrue(b.pending().isEmpty())
+    }
+
+    // A long upload of long lines stays far under what the website and GitHub take in one go.
+    @Test
+    fun aBatchStaysUnderTheBytesTheWebsiteTakes() {
+        val b = JournalBook(dir(), now = { day }, maxLines = 10_000)
+        repeat(1_000) { b.add("z".repeat(1_900)) }
+        val batch = b.nextBatch(utc)!!.second
+        assertTrue(batch.sumOf { it.text.length } <= JOURNAL_BATCH_BYTES)
+        assertTrue(batch.size > 100)
+    }
+
+    // Restarting the app (or a crash loop) must not hand the day a fresh allowance: what went today is kept on disk.
     @Test
     fun theDaysMegabyteSurvivesARestart() = runBlocking {
         val folder = dir()
         val b = JournalBook(folder, now = { day }, maxLines = 10_000)
         repeat(5_000) { b.add("y".repeat(400)) }
         var bytes = 0
-        uploadJournal(b, JournalGate(maxPerHour = 1_000, dayFile = File(folder, "day")), utc, { day }) { _, lines -> bytes += lines.sumOf { it.length }; 200 }
-        uploadJournal(b, JournalGate(maxPerHour = 1_000, dayFile = File(folder, "day")), utc, { day }) { _, lines -> bytes += lines.sumOf { it.length }; 200 }
+        uploadJournal(b, JournalGate(maxPerHour = 1_000, maxDayBytes = 1_000_000, dayFile = File(folder, "day")), utc, { day }) { _, lines -> bytes += lines.sumOf { it.length }; 200 }
+        uploadJournal(b, JournalGate(maxPerHour = 1_000, maxDayBytes = 1_000_000, dayFile = File(folder, "day")), utc, { day }) { _, lines -> bytes += lines.sumOf { it.length }; 200 }
         assertTrue(bytes <= 1_000_000)
         assertFalse(b.pending().isEmpty())
     }

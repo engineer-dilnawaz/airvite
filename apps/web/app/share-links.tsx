@@ -1151,6 +1151,7 @@ const canRemove = (s: Pick<ShareDetail, "text" | "fileList">) => s.text.trim().l
 
 /** A menu dropping from the right edge of what opens it (Change ▾, ⋯), so it stays on the screen. */
 const MENU_RIGHT = MENU.replace("left-0", "right-0").replace("min-w-full", "min-w-[220px]");
+const MENU_LEFT = MENU.replace("min-w-full", "min-w-[220px]");
 
 /**
  * A link's page, as the viewer's page but with the owner's controls (as the phones' ShareDetailScreen): its state and
@@ -1768,6 +1769,8 @@ function PersonRow({ name, seed, line, strong, children }: { name: string; seed:
  */
 function LinkTile({ f, src, live, removable, onOpen, onRemove }: { f: ShareFile; src?: string; live: boolean; removable: boolean; onOpen: () => void; onRemove: () => void }) {
   const [menu, setMenu] = useState(false);
+  // A tile near the left edge (the first column in a narrow window) opens its menu rightward, so it never runs off.
+  const [rightward, setRightward] = useState(false);
   const box = useRef<HTMLDivElement>(null);
   useMenuDismiss(menu, box, () => setMenu(false));
   return (
@@ -1777,7 +1780,10 @@ function LinkTile({ f, src, live, removable, onOpen, onRemove }: { f: ShareFile;
         <div ref={box} className="absolute right-1 top-1">
           {/* White on a dark disc: readable over any picture. */}
           <button
-            onClick={() => setMenu((m) => !m)}
+            onClick={() => {
+              setRightward((box.current?.getBoundingClientRect().right ?? Infinity) < 300);
+              setMenu((m) => !m);
+            }}
             aria-haspopup="menu"
             aria-expanded={menu}
             aria-label={`More for ${f.name}`}
@@ -1787,7 +1793,7 @@ function LinkTile({ f, src, live, removable, onOpen, onRemove }: { f: ShareFile;
             <MenuIcon size={16} />
           </button>
           {menu && (
-            <div role="menu" className={MENU_RIGHT}>
+            <div role="menu" className={rightward ? MENU_LEFT : MENU_RIGHT}>
               <RemoveRow
                 removable={removable}
                 onClick={() => {

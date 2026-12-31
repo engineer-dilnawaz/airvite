@@ -126,12 +126,24 @@ class TransferTally(private val note: (String) -> Unit = ::journal, private val 
     }
 }
 
-/** Bounds: about a week of a busy phone, a few hundred KB. */
-const val JOURNAL_MAX_LINES = 5_000
+/** Bounds on lines the website already has (and local-only notes): a week, or the last 20,000. */
+const val JOURNAL_MAX_LINES = 20_000
+/**
+ * Lines the website doesn't have yet are never trimmed by age or count: only past this many (days offline in a
+ * runaway loop), when the oldest go so the phone's memory and storage stay safe, and the journal says how many.
+ */
+const val JOURNAL_MAX_UNSENT = 50_000
+/**
+ * What one phone uploads in a day at most. High on purpose: when things go wrong every line is needed (the owner's
+ * call for the beta), and the website starts a new part file every ~900 KB, so a big day stays readable.
+ */
+const val JOURNAL_MAX_DAY_BYTES = 10_000_000L
 const val JOURNAL_MAX_AGE_MS = 7 * 86_400_000L
 /** What the website takes in one upload, and of one line. */
 const val JOURNAL_BATCH = 2_000
-private const val JOURNAL_LINE = 480
+/** And of one upload's text, far under what the website and GitHub take, so an upload is never too big to land. */
+const val JOURNAL_BATCH_BYTES = 400_000
+private const val JOURNAL_LINE = 2_000
 
 /**
  * The journal's lines on disk, apart from any clock zone, network or Android, so its rules can be tested: kept in
@@ -143,6 +155,7 @@ class JournalBook(
     private val now: () -> Long = System::currentTimeMillis,
     private val maxLines: Int = JOURNAL_MAX_LINES,
     private val maxAgeMs: Long = JOURNAL_MAX_AGE_MS,
+    private val maxUnsent: Int = JOURNAL_MAX_UNSENT,
 ) {
     /** `up`: a connection line, sent to the website; the rest (Developer mode's notes) are kept here only, for an issue's log. */
     data class Line(val seq: Long, val at: Long, val text: String, val up: Boolean = true)
@@ -154,6 +167,9 @@ class JournalBook(
     /** The last line the website has. */
     var sent = 0L
         private set
+    /** When the next trim is due: grown by a tenth of [maxLines], or an hour on. */
+    private var trimAtSize = 0
+    private var trimAtTime = 0L
 
     init {
         dir.mkdirs()
@@ -167,7 +183,7 @@ class JournalBook(
         }
         seq = lines.lastOrNull()?.seq ?: 0L
         sent = runCatching { sentFile.readText().trim().toLong() }.getOrDefault(0L).coerceAtMost(seq)
-        if (trim()) rewrite()
+        if (trim(now())) rewrite()
     }
 
     val size get() = lines.size
@@ -176,9 +192,9 @@ class JournalBook(
     fun add(text: String, at: Long = now(), up: Boolean = true) {
         val line = Line(++seq, at, text.replace(Regex("[\\r\\n\\t]+"), " ").take(JOURNAL_LINE), up)
         lines.addLast(line)
-        // A little over the bound before the file is written again whole, so most lines are one append.
-        if (lines.size > maxLines + maxLines / 10 || at - lines.first().at > maxAgeMs + 3_600_000L) {
-            trim()
+        // Trimmed now and then, so most lines are one append.
+        if (lines.size > trimAtSize || at > trimAtTime) {
+            trim(at)
             rewrite()
         } else runCatching { file.appendText(stored(line)) }
     }
@@ -186,23 +202,45 @@ class JournalBook(
     /** Lines the website doesn't have yet. */
     fun pending(): List<Line> = lines.filter { it.seq > sent && it.up }
 
-    /** The oldest day not sent yet, at most [JOURNAL_BATCH] of its lines: one upload. */
+    /** The oldest day not sent yet, at most [JOURNAL_BATCH] of its lines and [JOURNAL_BATCH_BYTES] of text: one upload. */
     fun nextBatch(zone: ZoneId): Pair<String, List<Line>>? {
-        val first = lines.firstOrNull { it.seq > sent && it.up } ?: return null
+        val first = lines.firstOrNull { waits(it) } ?: return null
         val day = dayOf(first.at, zone)
-        return day to pending().asSequence().takeWhile { dayOf(it.at, zone) == day }.take(JOURNAL_BATCH).toList()
+        var bytes = 0
+        val batch = lines.asSequence().filter { waits(it) }.takeWhile { dayOf(it.at, zone) == day }.take(JOURNAL_BATCH)
+            .takeWhile { bytes += it.text.length + 20; bytes <= JOURNAL_BATCH_BYTES || it === first }.toList()
+        return day to batch
     }
+
+    private fun waits(l: Line) = l.up && l.seq > sent
 
     fun markSent(upTo: Long) {
         sent = maxOf(sent, upTo)
         runCatching { sentFile.writeText("$sent") }
     }
 
-    private fun trim(): Boolean {
+    /**
+     * Lines the website has (and local-only ones) keep to [maxLines] and [maxAgeMs]; lines still waiting to go are
+     * kept whatever their age, up to [maxUnsent]. Past that the oldest waiting go, and a line says how many.
+     */
+    private fun trim(at: Long): Boolean {
         val before = lines.size
         val oldest = now() - maxAgeMs
-        while (lines.isNotEmpty() && (lines.size > maxLines || lines.first().at < oldest)) lines.removeFirst()
-        return lines.size != before
+        val waiting = lines.count { waits(it) }
+        var dropWaiting = maxOf(0, waiting - maxUnsent)
+        val dropped = dropWaiting
+        var others = lines.size - waiting
+        val kept = ArrayDeque<Line>(lines.size)
+        for (l in lines) {
+            if (waits(l)) { if (dropWaiting > 0) dropWaiting-- else kept.addLast(l) }
+            else { if (others <= maxLines && l.at >= oldest) kept.addLast(l); others-- }
+        }
+        lines.clear()
+        lines.addAll(kept)
+        if (dropped > 0) lines.addLast(Line(++seq, at, "journal: $dropped oldest lines dropped unsent (over $maxUnsent waiting)"))
+        trimAtSize = lines.size + maxOf(1, maxLines / 10)
+        trimAtTime = at + 3_600_000L
+        return lines.size != before || dropped > 0
     }
 
     private fun rewrite() = runCatching {
@@ -233,12 +271,12 @@ class JournalBook(
 class JournalGate(
     private val maxPerHour: Int = 30,
     private val laterMs: Long = 15 * 60_000L,
-    private val maxDayBytes: Long = 1_000_000L,
-    /** Where today's count is kept ("day<TAB>bytes"), so a restart doesn't give the day a fresh megabyte. */
+    private val maxDayBytes: Long = JOURNAL_MAX_DAY_BYTES,
+    /** Where today's count is kept ("day<TAB>bytes"), so a restart doesn't give the day a fresh allowance. */
     private val dayFile: File? = null,
 ) {
     private val times = ArrayDeque<Long>()
-    /** What went today (the device's day), so a chatty day stops at about a megabyte and the rest waits for tomorrow's. */
+    /** What went today (the device's day), so a runaway day stops at [maxDayBytes] and the rest waits for tomorrow's. */
     private var day = ""
     private var dayBytes = 0L
 
@@ -281,9 +319,9 @@ suspend fun uploadJournal(book: JournalBook, gate: JournalGate, zone: ZoneId, no
         if (!gate.fits(today, bytes)) break
         gate.tried(now())
         val status = post(day, shown)
-        gate.sent(today, bytes)
         when {
-            status in 200..299 -> { book.markSent(batch.last().seq); went++ }
+            // Only what landed counts toward the day, so failures never use it up.
+            status in 200..299 -> { gate.sent(today, bytes); book.markSent(batch.last().seq); went++ }
             // Malformed in a way sending again won't change: dropped, so it doesn't block the rest forever.
             status == 400 -> book.markSent(batch.last().seq)
             else -> { gate.later(now()); break }
@@ -359,7 +397,7 @@ object Journal {
         runCatching {
             scope.launch {
                 val b = book
-                if (b == null) { if (early.size < 500) early += Triple(at, text, up) } else b.add(text, at, up)
+                if (b == null) { if (early.size < 5_000) early += Triple(at, text, up) } else b.add(text, at, up)
             }
         }
     }

@@ -9,13 +9,18 @@ import { join } from "node:path";
  * network's), bounded, written in the background; nothing here ever throws into the app.
  */
 
-/** Kept at most: the newest this many lines, and none older than a week. */
-export const JOURNAL_MAX_LINES = 5_000;
+/** Lines already uploaded (and local ones) kept at most: the newest this many, and none older than a week. */
+export const JOURNAL_MAX_LINES = 20_000;
 export const JOURNAL_MAX_AGE_MS = 7 * 86_400_000;
-/** Trimmed back to JOURNAL_MAX_LINES only once it has grown past this, so trimming is rare. */
-const TRIM_AT = 5_500;
-/** One line's text at most: the website takes 500 characters a line, time included. */
-const MAX_TEXT = 480;
+/**
+ * Lines not uploaded yet are never trimmed by age or count: only past this many (days offline in a runaway loop),
+ * when the oldest go so memory and disk stay safe, and the journal says how many.
+ */
+export const JOURNAL_MAX_UNSENT = 50_000;
+/** Trimmed only once it has grown this much past the last trim, so trimming is rare. */
+const TRIM_EVERY = 2_000;
+/** One line's text at most: the website takes 2,100 characters a line, time included. */
+const MAX_TEXT = 2_000;
 
 export interface JournalEntry {
   seq: number;
@@ -151,16 +156,36 @@ export class TransferTally {
 
 const clean = (text: string) => text.replace(/[\r\n\t]+/g, " ").trim().slice(0, MAX_TEXT);
 
-/** What survives `bounds`: the newest JOURNAL_MAX_LINES, none older than JOURNAL_MAX_AGE_MS. */
-export function bounded(entries: JournalEntry[], now: number): JournalEntry[] {
-  const fresh = entries.filter((e) => now - e.at <= JOURNAL_MAX_AGE_MS);
-  return fresh.length > JOURNAL_MAX_LINES ? fresh.slice(fresh.length - JOURNAL_MAX_LINES) : fresh;
+/**
+ * What survives the bounds: every line still waiting to upload (past `sent`, not local), up to JOURNAL_MAX_UNSENT
+ * newest; of the rest, the newest JOURNAL_MAX_LINES none older than JOURNAL_MAX_AGE_MS. `dropped`: waiting lines
+ * that had to go.
+ */
+export function bounded(entries: JournalEntry[], now: number, sent: number): { kept: JournalEntry[]; dropped: number } {
+  const waits = (e: JournalEntry) => !e.local && e.seq > sent;
+  const waiting = entries.filter(waits).length;
+  let drop = Math.max(0, waiting - JOURNAL_MAX_UNSENT);
+  const dropped = drop;
+  let others = entries.length - waiting;
+  const kept: JournalEntry[] = [];
+  for (const e of entries) {
+    if (waits(e)) {
+      if (drop > 0) drop--;
+      else kept.push(e);
+    } else {
+      if (others <= JOURNAL_MAX_LINES && now - e.at <= JOURNAL_MAX_AGE_MS) kept.push(e);
+      others--;
+    }
+  }
+  return { kept, dropped };
 }
 
 export class Journal {
   private entries: JournalEntry[] = [];
   private seq = 0;
   private sent = 0;
+  /** Trimmed again once it has this many lines. */
+  private trimAt = JOURNAL_MAX_LINES + TRIM_EVERY;
   private dir: string | undefined;
   /** Writes go one after another, in the background. */
   private chain: Promise<unknown> = Promise.resolve();
@@ -195,7 +220,8 @@ export class Journal {
       // Noted before it was open: numbered after what was kept.
       const renumbered = early.map((e) => ({ ...e, seq: ++this.seq }));
       this.dir = dir;
-      this.entries = bounded([...kept, ...renumbered], this.now());
+      this.entries = [...kept, ...renumbered];
+      this.trim();
       this.rewrite();
     } catch {
       // A folder it can't write: it goes on in memory alone.
@@ -213,8 +239,8 @@ export class Journal {
       if (!line) return;
       const entry: JournalEntry = { seq: ++this.seq, at: this.now(), text: line, ...(local && { local: true as const }) };
       this.entries.push(entry);
-      if (this.entries.length > TRIM_AT) {
-        this.entries = bounded(this.entries, this.now());
+      if (this.entries.length > this.trimAt) {
+        this.trim();
         this.rewrite();
       } else if (this.dir) {
         const file = this.file;
@@ -254,6 +280,14 @@ export class Journal {
   /** Waits for what's being written: for tests, and before quitting. */
   flushed(): Promise<unknown> {
     return this.chain;
+  }
+
+  /** Applies the bounds; a line says how many waiting lines had to go, if any did. */
+  private trim(): void {
+    const { kept, dropped } = bounded(this.entries, this.now(), this.sent);
+    if (dropped) kept.push({ seq: ++this.seq, at: this.now(), text: `journal: ${dropped} oldest lines dropped unsent (over ${JOURNAL_MAX_UNSENT} waiting)` });
+    this.entries = kept;
+    this.trimAt = Math.max(JOURNAL_MAX_LINES, kept.length) + TRIM_EVERY;
   }
 
   private rewrite(): void {

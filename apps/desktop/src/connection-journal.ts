@@ -8,10 +8,15 @@ import { dayOf, formatLine, type JournalEntry } from "@landrop/lan-server/journa
 
 /** The website takes this many lines an upload. */
 export const MAX_UPLOAD_LINES = 2_000;
+/** And of one upload's text at most, far under what the website and GitHub take, so an upload always lands. */
+export const MAX_UPLOAD_BYTES = 400_000;
 /** And this many uploads an hour from one device: past it, it answers 429. */
 export const MAX_UPLOADS_PER_HOUR = 30;
-/** What one computer sends in a day at most, so a noisy day never weighs on its network: the rest waits for tomorrow. */
-export const MAX_BYTES_PER_DAY = 1_000_000;
+/**
+ * What one computer sends in a day at most: high on purpose, since when things go wrong every line is needed; the
+ * website starts a new part file every ~900 KB. Past it, the rest waits for tomorrow.
+ */
+export const MAX_BYTES_PER_DAY = 10_000_000;
 /** While there are new lines, they go this often. */
 export const UPLOAD_EVERY_MS = 15 * 60_000;
 /** After a drop, a failed delivery or a Restore: this soon, however many come together. */
@@ -30,8 +35,10 @@ export function nextBatch(pending: JournalEntry[]): Batch | undefined {
   if (!first) return undefined;
   const day = dayOf(first.at);
   const same: JournalEntry[] = [];
+  let bytes = 0;
   for (const e of pending) {
-    if (dayOf(e.at) !== day || same.length === MAX_UPLOAD_LINES) break;
+    bytes += e.text.length + 20;
+    if (dayOf(e.at) !== day || same.length === MAX_UPLOAD_LINES || (bytes > MAX_UPLOAD_BYTES && same.length > 0)) break;
     same.push(e);
   }
   return { day, lines: same.map(formatLine), lastSeq: same[same.length - 1]!.seq };
@@ -64,6 +71,8 @@ export interface UploaderOptions {
   /** POSTs JSON; the answer's status, or undefined when there was none. */
   post?: (url: string, body: unknown) => Promise<number | undefined>;
   now?: () => number;
+  /** For tests: a smaller day. */
+  maxBytesPerDay?: number;
 }
 
 const defaultPost = async (url: string, body: unknown): Promise<number | undefined> => {
@@ -78,9 +87,9 @@ const defaultPost = async (url: string, body: unknown): Promise<number | undefin
 /**
  * Sends what's new every UPLOAD_EVERY_MS while there's something, and UPLOAD_SOON_MS after an urgent line. A day's
  * lines go apart from the next day's; a 429 or 503 (or no internet) keeps them for later; never more than
- * MAX_UPLOADS_PER_HOUR an hour nor MAX_BYTES_PER_DAY a day. Never throws.
+ * MAX_UPLOADS_PER_HOUR an hour nor maxBytesPerDay a day. Never throws.
  */
-export function journalUploader({ url, journal, device, post = defaultPost, now = Date.now }: UploaderOptions) {
+export function journalUploader({ url, journal, device, post = defaultPost, now = Date.now, maxBytesPerDay = MAX_BYTES_PER_DAY }: UploaderOptions) {
   const sentAt: number[] = [];
   /** Bytes sent today, by day. */
   let today = { day: "", bytes: 0 };
@@ -104,12 +113,13 @@ export function journalUploader({ url, journal, device, post = defaultPost, now 
           const body = { device: who, day: batch.day, lines: batch.lines };
           const size = JSON.stringify(body).length;
           if (today.day !== dayOf(at)) today = { day: dayOf(at), bytes: 0 };
-          if (today.bytes + size > MAX_BYTES_PER_DAY) return;
+          if (today.bytes + size > maxBytesPerDay) return;
           sentAt.push(at);
           while (sentAt.length && at - sentAt[0]! >= 3_600_000) sentAt.shift();
-          today.bytes += size;
           const outcome = outcomeOf(await post(url, body));
           if (outcome === "later") return;
+          // Only what landed counts toward the day, so failures never use it up.
+          if (outcome === "sent") today.bytes += size;
           journal.markSent(batch.lastSeq);
         }
       } catch {

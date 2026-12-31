@@ -11,10 +11,14 @@ const DEVICE = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const DAY = /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/;
 /** One upload: a device sends what it noted since its last one, every quarter of an hour or soon after a drop. */
 const MAX_LINES = 2000;
-const MAX_LINE = 500;
-/** A day's file grows to about this, then the day goes on in <day>-2.md, -3 and so on. */
-const MAX_DAY_FILE = 2_000_000;
-const MAX_PARTS = 20;
+const MAX_LINE = 2_100;
+/**
+ * A day's file grows to about this, then the day goes on in <day>-2.md, -3 and so on. Under GitHub's 1 MB: past it
+ * the contents API stops sending a file's text, and adding to what came back would wipe the day.
+ */
+const MAX_DAY_FILE = 900_000;
+/** Parts a day can have: GitHub lists up to 1,000 files in a folder, so a day stays findable. */
+const MAX_PARTS = 900;
 const PER_DEVICE_HOUR = 30;
 const PER_HOUR = 3000; // uploads across everyone, a ceiling against floods
 const NO_STORE = { "Cache-Control": "no-store" };
@@ -47,15 +51,29 @@ export function headerOf(d: Device, day: string): string {
   return [`# ${d.name} · ${day}`, "", "| | |", "|---|---|", ...rows.filter(([, v]) => v).map(([k, v]) => `| ${k} | ${v} |`), "", "## Timeline", ""].join("\n") + "\n";
 }
 
+/** The day's newest part from one listing of the device's folder (1 when it has none), so a busy day never walks them all. */
+async function lastPart(d: Device, day: string): Promise<number> {
+  const got = await gh("GET", `/contents/dev-issues/connections/${d.id}?ref=${BRANCH}`);
+  if (!got.ok) return 1;
+  const files = (await got.json().catch(() => [])) as { name?: string }[];
+  let last = 1;
+  for (const f of Array.isArray(files) ? files : []) {
+    const m = f.name?.match(/^(\d{4}-\d{2}-\d{2})(?:-(\d+))?\.md$/);
+    if (m && m[1] === day) last = Math.max(last, Number(m[2] ?? 1));
+  }
+  return last;
+}
+
 /** Adds `text` to the end of the device's file for the day (made with its header when new), as one commit. */
 async function append(d: Device, day: string, text: string) {
-  for (let part = 1; part <= MAX_PARTS; part++) {
+  for (let part = await lastPart(d, day); part <= MAX_PARTS; part++) {
     const path = `dev-issues/connections/${d.id}/${day}${part > 1 ? `-${part}` : ""}.md`;
     for (let attempt = 0; attempt < 4; attempt++) {
       const got = await gh("GET", `/contents/${path}?ref=${BRANCH}`);
       if (!got.ok && got.status !== 404) throw new Error(`GitHub answered ${got.status}`);
-      const old = got.ok ? ((await got.json()) as { sha: string; content: string; size: number }) : undefined;
-      if (old && old.size + text.length > MAX_DAY_FILE) break; // full: the next part
+      const old = got.ok ? ((await got.json()) as { sha: string; content: string; size: number; encoding?: string }) : undefined;
+      // Full, or too big for GitHub to send its text (it would come back empty): the next part, never a rewrite.
+      if (old && (old.size + text.length > MAX_DAY_FILE || old.encoding === "none" || (old.size > 0 && !old.content))) break;
       const before = old ? Buffer.from(old.content, "base64").toString("utf8") : headerOf(d, day);
       const put = await gh("PUT", `/contents/${path}`, {
         message: `Connections: ${d.name}, ${day}`,
