@@ -114,7 +114,7 @@ declare global {
         auto(on?: boolean): Promise<boolean | undefined>;
       };
       /** Where a file picked in this window is on this computer; empty for one that isn't a file there. */
-      files?: { path(file: File): string; keep?(data: Uint8Array, name: string): Promise<string | undefined> };
+      files?: { path(file: File): string; keep?(data: Uint8Array, name: string): Promise<string | undefined>; forget?(path: string): Promise<void> };
       app?: {
         info(): Promise<{ version: string; previous?: string; system?: string } | undefined>;
         seen(): Promise<void>;

@@ -26,6 +26,7 @@ import { isPdf } from "./pdf-viewer";
 import { isZip } from "./zip-viewer";
 import { isTableName } from "./table";
 import { isTextName } from "./text-viewer";
+import { noteFile } from "./note-file";
 import {
   ChevronIcon,
   ClipboardIcon,
@@ -39,6 +40,7 @@ import {
   BottomSheet,
   CloseIcon,
   FILLED_BUTTON,
+  FileIcon,
   FolderIcon,
   ICON_BUTTON,
   ImageIcon,
@@ -50,6 +52,7 @@ import {
   RestartIcon,
   SaveIcon,
   ShareIcon,
+  Sheet,
   Spinner,
   TEXT_BUTTON,
   TickIcon,
@@ -424,6 +427,8 @@ export interface SharesPaneProps {
   notify: (text: string, done?: boolean) => void;
   /** The Clipboard, for the note's paste button. */
   clipboard?: ShareClipboard;
+  /** This device's name: a note added as a file is called it when not named. */
+  selfName?: string;
 }
 
 /** The Share links screen: whichever of its views is open, and files dropped on any of them start a new link. */
@@ -793,12 +798,15 @@ function MenuPill({ icon, label, options, onPick }: { icon: ReactNode; label: st
   );
 }
 
+/** Notes' way to add: a note typed here, not a file picked. */
+const NOTE = "note";
 /** The ways to add on a computer: the big box's choices before anything's picked, and the + tile's menu. */
 const ADD_WAYS: [title: string, hint: string, accept: string][] = [
   ["Photos & videos", "From this computer", "image/*,video/*"],
   ["Files", "Any kind of file", ""],
+  ["Notes", "Text, JSON or code", NOTE],
 ];
-const addIcon = (i: number, size: number) => (i === 0 ? <ImageIcon size={size} /> : <FolderIcon size={size} />);
+const addIcon = (i: number, size: number) => (i === 0 ? <ImageIcon size={size} /> : i === 1 ? <FolderIcon size={size} /> : <FileIcon size={size} />);
 
 const isAudio = (f: Picked) => !!f.mime?.startsWith("audio/") || /\.(mp3|m4a|aac|wav|flac|ogg|opus)$/i.test(f.name);
 
@@ -838,6 +846,56 @@ function PickedTile({ f, leaving, onOpen, onRemove }: { f: Picked; leaving: bool
   );
 }
 
+/** A note to add to a new link as a file: an optional name (this device's when left empty) and its text. */
+function NoteSheet({ placeholder, onAdd, onClose }: { placeholder: string; onAdd: (text: string, name: string) => void; onClose: () => void }) {
+  const [name, setName] = useState("");
+  const [text, setText] = useState("");
+  const ok = !!text.trim();
+  return (
+    <Sheet labelledBy="note-title" onClose={onClose}>
+      <form
+        className="px-6 pt-3"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (!ok) return;
+          onAdd(text, name);
+          onClose();
+        }}
+      >
+        <h2 id="note-title" className="text-[20px] font-medium">
+          Add a note
+        </h2>
+        <p className="mt-2 text-[14px] text-muted">Shared as a file in the link: JSON, Markdown and code keep their type.</p>
+        <input
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+          maxLength={60}
+          placeholder={placeholder}
+          aria-label="Name"
+          className="mt-5 w-full rounded-lg bg-field px-3 py-2 text-[16px] outline-none placeholder:text-muted"
+        />
+        <textarea
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+          maxLength={MAX_TEXT_LENGTH}
+          autoFocus
+          placeholder="Write or paste text, JSON or code"
+          aria-label="Note"
+          className="mt-3 block h-[240px] w-full resize-none rounded-lg bg-field px-3 py-2.5 text-[15px] leading-[21px] outline-none placeholder:text-muted"
+        />
+        <div className="mt-4 flex justify-end gap-2">
+          <button type="button" onClick={onClose} className={TEXT_BUTTON}>
+            Cancel
+          </button>
+          <button type="submit" disabled={!ok} className={FILLED_BUTTON}>
+            Add note
+          </button>
+        </div>
+      </form>
+    </Sheet>
+  );
+}
+
 /** The Clipboard to paste from, as in a chat: who and where its pictures come from. */
 export interface ShareClipboard {
   clips: SharedClip[];
@@ -853,12 +911,13 @@ export interface ShareClipboard {
  * previews one before the link goes live) with a + tile to add more. Create link is pinned at the foot. Files dropped
  * anywhere on the screen are added.
  */
-function NewShare({ api, onView, notify, clipboard, files, onFiles, onAdd, adding }: SharesPaneProps & { files: Picked[]; onFiles: (files: Picked[]) => void; onAdd: (files: File[]) => void; adding?: { done: number; of: number } }) {
+function NewShare({ api, onView, notify, clipboard, selfName, files, onFiles, onAdd, adding }: SharesPaneProps & { files: Picked[]; onFiles: (files: Picked[]) => void; onAdd: (files: File[]) => void; adding?: { done: number; of: number } }) {
   const [text, setText] = useState("");
   const [who, setWho] = useState<"anyone" | "asked">("anyone");
   const [lasts, setLasts] = useState("24h");
   const [creating, setCreating] = useState(false);
   const [pasting, setPasting] = useState(false);
+  const [noting, setNoting] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
   const more = useRef<HTMLDivElement>(null);
   useMenuDismiss(moreOpen, more, () => setMoreOpen(false));
@@ -881,9 +940,24 @@ function NewShare({ api, onView, notify, clipboard, files, onFiles, onAdd, addin
   useEffect(() => {
     latest.current = files;
   });
+  // Notes are files AirVite wrote for this link: one taken out, or left behind when the screen closes without a link, is
+  // deleted. Once in a link, deleting the link deletes it (the server's own-file cleanup).
+  const notes = useRef(new Set<string>());
+  const created = useRef(false);
+  const forget = (path: string) => {
+    if (notes.current.delete(path)) void window.landrop?.files?.forget?.(path).catch(() => undefined);
+  };
+  useEffect(
+    () => () => {
+      if (!created.current) [...notes.current].forEach(forget);
+    },
+    [],
+  );
 
   const reduce = typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
   const remove = (key: string) => {
+    const gone = files.find((x) => x.key === key);
+    if (gone) forget(gone.path);
     if (reduce) return onFiles(files.filter((x) => x.key !== key));
     setLeaving((l) => new Set(l).add(key));
     setTimeout(() => {
@@ -896,6 +970,7 @@ function NewShare({ api, onView, notify, clipboard, files, onFiles, onAdd, addin
     }, 140);
   };
   const pick = (accept: string) => {
+    if (accept === NOTE) return setNoting(true);
     if (!input.current) return;
     input.current.accept = accept;
     input.current.click();
@@ -912,6 +987,15 @@ function NewShare({ api, onView, notify, clipboard, files, onFiles, onAdd, addin
       onFiles([...latest.current, { key: `p${keys++}`, name: file.name, size: file.size, path, mime: file.type, preview: url, src: url }]);
     })();
   }
+  async function addNote(text: string, name: string) {
+    const { fileName, content, mime } = noteFile(text, name, selfName ?? "", new Set(latest.current.map((f) => f.name)));
+    const blob = new Blob([content], { type: mime });
+    // A link reads its files from this computer: the note is written into AirVite's folder first.
+    const path = await window.landrop?.files?.keep?.(new Uint8Array(await blob.arrayBuffer()), fileName).catch(() => undefined);
+    if (!path) return notify("Couldn't add that note");
+    notes.current.add(path);
+    onFiles([...latest.current, { key: `p${keys++}`, name: fileName, size: blob.size, path, mime, src: URL.createObjectURL(blob) }]);
+  }
   function open(f: Picked) {
     if (f.preview || (f.src && (isAudio(f) || isPdf(f.name, f.mime ?? "") || isZip(f.name, f.mime ?? "") || isTableName(f.name) || isTextName(f.name)))) setViewing(f);
   }
@@ -925,6 +1009,7 @@ function NewShare({ api, onView, notify, clipboard, files, onFiles, onAdd, addin
         private: who === "asked",
         expiry: EXPIRY_MS[lasts],
       });
+      created.current = true;
       onView({ kind: "detail", id: made.id });
     } catch (err) {
       notify((err as Error).message);
@@ -993,9 +1078,9 @@ function NewShare({ api, onView, notify, clipboard, files, onFiles, onAdd, addin
           <div className="sq-22 bg-field p-2.5">
             {files.length === 0 && !adding ? (
               <>
-                <div className="grid grid-cols-2 gap-2.5">
+                <div className="flex flex-wrap gap-2.5">
                   {ADD_WAYS.map(([title, hint, accept], i) => (
-                    <button key={title} onClick={() => pick(accept)} className="flex h-[148px] flex-col items-center justify-center sq-18 bg-panel transition-all hover:brightness-[0.98] active:scale-[0.98]">
+                    <button key={title} onClick={() => pick(accept)} className="flex h-[148px] min-w-[136px] flex-1 basis-[136px] flex-col items-center justify-center sq-18 bg-panel transition-all hover:brightness-[0.98] active:scale-[0.98]">
                       <span className="flex size-[52px] items-center justify-center sq-16 bg-chip-on text-chip-on-ink">{addIcon(i, 26)}</span>
                       <span className="mt-2.5 text-[14px] font-semibold">{title}</span>
                       <span className="text-[12px] text-muted">{hint}</span>
@@ -1060,6 +1145,7 @@ function NewShare({ api, onView, notify, clipboard, files, onFiles, onAdd, addin
           {creating ? "Making the link…" : files.length === 0 ? "Create link" : `Create link · ${files.length === 1 ? "1 item" : `${files.length.toLocaleString()} items`}`}
         </button>
       </div>
+      {noting && <NoteSheet placeholder={selfName || "Note"} onAdd={(text, name) => void addNote(text, name)} onClose={() => setNoting(false)} />}
       {pasting && clipboard && (
         <ClipboardPicker clips={clipboard.clips} selfId={clipboard.selfId} nameOf={clipboard.nameOf} pictureUrl={clipboard.pictureUrl} onPick={pickClip} onClose={() => setPasting(false)} />
       )}

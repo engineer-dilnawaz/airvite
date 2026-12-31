@@ -24,6 +24,8 @@ contextBridge.exposeInMainWorld("landrop", {
     path: (file: File): string => webUtils.getPathForFile(file),
     /** A picture held in the window (a Clipboard one) written into AirVite's folder, for a share link: its path, or nothing. */
     keep: (data: Uint8Array, name: string): Promise<string | undefined> => ipcRenderer.invoke("files:keep", data, name),
+    /** A file kept with `keep` that's no longer wanted, deleted (only ever one in AirVite's own folder). */
+    forget: (path: string): Promise<void> => ipcRenderer.invoke("files:forget", path),
   },
   app: {
     info: (): Promise<{ version: string; previous?: string; system?: string } | undefined> => ipcRenderer.invoke("app:info"),

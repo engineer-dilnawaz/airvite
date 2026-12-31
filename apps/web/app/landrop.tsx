@@ -3273,6 +3273,7 @@ function LanDropPage() {
               base={serverBase()}
               token={state.token}
               notify={(notice, done) => dispatch({ type: "notice", notice, done })}
+              selfName={selfName}
               clipboard={{ clips: state.clips, selfId, nameOf: (id) => nameOf(id, "A device"), pictureUrl: (id) => `${serverBase()}${routes.clipPicture(id)}?token=${state.token}` }}
             />
           ) : panel === "alerts" ? (

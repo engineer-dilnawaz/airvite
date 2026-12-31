@@ -101,6 +101,7 @@ import io.github.engineerdilnawaz.landrop.core.ShareRequest
 import io.github.engineerdilnawaz.landrop.core.ShareSummary
 import io.github.engineerdilnawaz.landrop.core.ShareViewer
 import io.github.engineerdilnawaz.landrop.core.Shares
+import io.github.engineerdilnawaz.landrop.core.noteFile
 import io.github.engineerdilnawaz.landrop.crypto.GuestCrypto
 import io.github.engineerdilnawaz.landrop.crypto.PairCrypto
 import kotlinx.coroutines.Dispatchers
@@ -537,6 +538,9 @@ fun NewShareScreen(node: Node, go: Go, seed: Shared?) {
     var adding by remember { mutableStateOf(false) }
     var recording by remember { mutableStateOf(false) }
     var pasting by remember { mutableStateOf(false) }
+    var noting by remember { mutableStateOf(false) }
+    // Notes written here as files (their addresses): any not in a made link go when they're removed or the screen closes.
+    val notes = remember { mutableSetOf<String>() }
     var viewing by remember { mutableStateOf<Int?>(null) }
     var preview by remember { mutableStateOf<Triple<String, String, Preview>?>(null) }
     var pdf by remember { mutableStateOf<Pair<String, String>?>(null) }
@@ -569,6 +573,31 @@ fun NewShareScreen(node: Node, go: Go, seed: Shared?) {
         val uri = androidx.core.content.FileProvider.getUriForFile(context, "${context.packageName}.files", f)
         withContext(Dispatchers.IO) { describeFile(context, uri) }?.let { add(listOf(it)) } ?: toaster.show(failed, alert = true)
     }
+    /** A note's file goes from this phone (off the main thread). */
+    fun dropNote(uri: String) {
+        if (notes.remove(uri)) node.scope.launch(Dispatchers.IO) { runCatching { Shares.keptFile(context, uri)?.delete() } }
+    }
+    androidx.compose.runtime.DisposableEffect(Unit) { onDispose { notes.toList().forEach(::dropNote) } }
+    /**
+     * A note as a small file of its own ([noteFile] picks its type and name), written straight into the folder a link
+     * keeps its files in ([Shares.keepMade]), so a made link owns it and deletes it with itself; added like a picked file.
+     */
+    fun addNote(body: String, name: String) = scope.launch {
+        if (picks.size >= Shares.MAX_FILES) { toaster.show("A link can hold at most ${Shares.MAX_FILES} files", alert = true); return@launch }
+        val n = noteFile(body, name, runCatching { node.selfName() }.getOrDefault(""), picks.map { it.name }.toSet())
+        val uri = withContext(Dispatchers.IO) {
+            runCatching {
+                val dir = java.io.File(context.filesDir, "shared").apply { mkdirs() }
+                val f = java.io.File(dir, "${java.util.UUID.randomUUID()}-${n.fileName}")
+                f.writeText(n.content)
+                androidx.core.content.FileProvider.getUriForFile(context, "${context.packageName}.files", f).toString() to f.length()
+            }.getOrNull()
+        }
+        if (uri == null) { toaster.show("Couldn't add the note", alert = true); return@launch }
+        notes += uri.first
+        add(listOf(Picked(uri.first, n.fileName, uri.second, n.mime, 4f / 3f, 0)))
+        toaster.show("Added ${n.fileName}")
+    }
 
     fun create() {
         if (creating) return
@@ -589,7 +618,8 @@ fun NewShareScreen(node: Node, go: Go, seed: Shared?) {
             }
             withContext(Dispatchers.Main) {
                 creating = false
-                made.onSuccess { go.back(); go.share(it.id) }
+                // The link owns the notes in it now: they go when it's deleted.
+                made.onSuccess { notes.removeAll(chosen.map { p -> p.uri }.toSet()); go.back(); go.share(it.id) }
                     .onFailure { toaster.show((it as? IllegalStateException)?.message ?: "Couldn't make the link", alert = true) }
             }
         }
@@ -602,7 +632,7 @@ fun NewShareScreen(node: Node, go: Go, seed: Shared?) {
         openPicked(context, list, i, onFail = { toaster.show(it, alert = true) },
             preview = { p, kind -> if (kind == Preview.Pdf) pdf = p.name to p.uri else preview = Triple(p.name, p.uri, kind) }) { viewing = i }
     }
-    val addWays = listOf(pickers.gallery, pickers.photo, pickers.files) + { recording = true }
+    val addWays = listOf(pickers.gallery, pickers.photo, pickers.files, { recording = true }, { noting = true })
     Box(Modifier.fillMaxSize()) {
     Column(Modifier.fillMaxSize().background(colors.panel)) {
         // Who can open it, under the title; when it ends, over Create link.
@@ -631,7 +661,7 @@ fun NewShareScreen(node: Node, go: Go, seed: Shared?) {
             }
             item(key = "media") {
                 Column(Modifier.fillMaxWidth().clip(Squircle(22.dp)).background(colors.field).padding(10.dp)) {
-                    if (list.isEmpty() && reading == null) AddChoices(addWays)
+                    if (list.isEmpty() && reading == null) AddChoices(addWays, NEW_ADD_WAYS)
                     else {
                         // Three to a row, the + tile after the last; its menu drops from it.
                         val cells = list.size + (reading ?: 0) + 1
@@ -641,7 +671,7 @@ fun NewShareScreen(node: Node, go: Go, seed: Shared?) {
                                 Box(Modifier.weight(1f)) {
                                     when {
                                         i < list.size -> androidx.compose.runtime.key(list[i].uri) {
-                                            ShareTile(list[i], onOpen = { open(i) }, onRemove = { picks.removeAll { p -> p.uri == list[i].uri } })
+                                            ShareTile(list[i], onOpen = { open(i) }, onRemove = { val u = list[i].uri; picks.removeAll { p -> p.uri == u }; dropNote(u) })
                                         }
                                         i < list.size + (reading ?: 0) -> Box(Modifier.aspectRatio(1f).clip(Squircle(16.dp)).background(colors.panel), contentAlignment = Alignment.Center) {
                                             androidx.compose.material3.CircularProgressIndicator(Modifier.size(20.dp), color = colors.accent, strokeWidth = 2.dp)
@@ -651,7 +681,7 @@ fun NewShareScreen(node: Node, go: Go, seed: Shared?) {
                                                 Modifier.aspectRatio(1f).clip(Squircle(16.dp)).background(colors.panel).clickable { adding = true },
                                                 contentAlignment = Alignment.Center,
                                             ) { Icon(Ico.Add, "Add more", Modifier.size(28.dp), tint = colors.accent) }
-                                            AddMenu(adding, { adding = false }, addWays)
+                                            AddMenu(adding, { adding = false }, addWays, NEW_ADD_WAYS)
                                         }
                                     }
                                 }
@@ -700,6 +730,37 @@ fun NewShareScreen(node: Node, go: Go, seed: Shared?) {
     if (pasting) PasteSheet(node, onDismiss = { pasting = false },
         onText = { t -> pasting = false; text = (if (text.isBlank()) t else text.trimEnd() + "\n" + t).take(MAX_TEXT_LENGTH) },
         onPicture = { f -> pasting = false; addFile(f, "Couldn't add that picture") })
+    if (noting) NoteSheet(query(node, "") { node.selfName() }, onDismiss = { noting = false }) { body, name -> addNote(body, name) }
+    }
+}
+
+/** A note to add to the link as a file: an optional name (this phone's when left empty) and the words; many, one at a time. */
+@Composable
+private fun NoteSheet(deviceName: String, onDismiss: () -> Unit, onAdd: (String, String) -> Unit) {
+    var name by remember { mutableStateOf("") }
+    var body by remember { mutableStateOf("") }
+    Sheet(onDismiss, "Add a note", subtitle = "Text, JSON or code, shared as a file") {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Box(Modifier.fillMaxWidth().clip(Squircle(16.dp)).background(colors.field).padding(horizontal = 16.dp, vertical = 13.dp)) {
+                if (name.isEmpty()) Text(deviceName.ifBlank { "Name" }, fontSize = 15.sp, color = colors.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                BasicTextField(
+                    name, { name = it.take(120) }, Modifier.fillMaxWidth(), singleLine = true,
+                    textStyle = TextStyle(color = colors.foreground, fontSize = 15.sp), cursorBrush = SolidColor(colors.accent),
+                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+                )
+            }
+            Box(Modifier.fillMaxWidth().heightIn(min = 200.dp, max = 320.dp).clip(Squircle(16.dp)).background(colors.field).padding(horizontal = 16.dp, vertical = 14.dp)) {
+                if (body.isEmpty()) Text("Write or paste the note", fontSize = 15.sp, lineHeight = 21.sp, color = colors.muted)
+                BasicTextField(
+                    body, { body = it.take(MAX_TEXT_LENGTH) }, Modifier.fillMaxWidth().heightIn(min = 172.dp),
+                    textStyle = TextStyle(color = colors.foreground, fontSize = 15.sp, lineHeight = 21.sp), cursorBrush = SolidColor(colors.accent),
+                )
+            }
+        }
+        SheetButtons("Add note", enabled = body.isNotBlank(), cancel = "Done", onCancel = onDismiss) {
+            onAdd(body, name)
+            name = ""; body = ""
+        }
     }
 }
 
@@ -768,8 +829,13 @@ private val ADD_WAYS = listOf("Photos & videos" to "From your gallery", "Camera"
 /** Adding to a live link: the same ways, and the Clipboard's pictures (the form pastes them from its note's corner). */
 private val LIVE_ADD_WAYS = ADD_WAYS + ("Clipboard" to "A picture you copied")
 
+/** A new link's: the same ways, and a note written here, added as a file. */
+private val NEW_ADD_WAYS = ADD_WAYS + ("Notes" to "Text, JSON or code")
+
 @Composable
-private fun addIcon(i: Int) = when (i) { 0 -> Ico.Gallery; 1 -> Ico.Camera; 2 -> Ico.Folder; 3 -> Ico.Mic; else -> Ico.Paste }
+private fun addIcon(way: String) = when (way) {
+    "Photos & videos" -> Ico.Gallery; "Camera" -> Ico.Camera; "Files" -> Ico.Folder; "Voice note" -> Ico.Mic; "Notes" -> Ico.Document; else -> Ico.Paste
+}
 
 /**
  * A menu here is deep graphite with light words in both themes: flat, so its fill alone sets it apart from the page and
@@ -781,23 +847,26 @@ private val menuInk = Color(0xFFF4F7F8)
 private val menuMuted = Color(0xFFA9B4BB)
 private val menuMint = Color(0xFF5EEAB0)
 
-/** Nothing picked yet: the four ways to add, two by two, each its icon centred over its name and where from. */
+/**
+ * Nothing picked yet: the ways to add, two by two, each its icon centred over its name and where from; an odd last one
+ * takes the whole last row, a little shorter.
+ */
 @Composable
-private fun AddChoices(actions: List<() -> Unit>) {
+private fun AddChoices(actions: List<() -> Unit>, ways: List<Pair<String, String>>) {
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        for (r in 0 until 2) Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            for (c in 0 until 2) {
-                val i = r * 2 + c
+        for (r in 0 until (ways.size + 1) / 2) Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            for (i in (r * 2) until minOf(r * 2 + 2, ways.size)) {
+                val alone = i == ways.lastIndex && ways.size % 2 == 1
                 Column(
-                    Modifier.weight(1f).height(148.dp).clip(Squircle(18.dp)).background(colors.panel).clickable { runCatching { actions[i]() } },
+                    Modifier.weight(1f).height(if (alone) 120.dp else 148.dp).clip(Squircle(18.dp)).background(colors.panel).clickable { runCatching { actions[i]() } },
                     horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
                 ) {
                     Box(Modifier.size(52.dp).clip(Squircle(16.dp)).background(colors.chipOn), contentAlignment = Alignment.Center) {
-                        Icon(addIcon(i), null, Modifier.size(26.dp), tint = colors.chipOnInk)
+                        Icon(addIcon(ways[i].first), null, Modifier.size(26.dp), tint = colors.chipOnInk)
                     }
                     Spacer(Modifier.height(10.dp))
-                    Text(ADD_WAYS[i].first, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = colors.foreground)
-                    Text(ADD_WAYS[i].second, fontSize = 12.sp, color = colors.muted, textAlign = TextAlign.Center, modifier = Modifier.padding(horizontal = 8.dp))
+                    Text(ways[i].first, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = colors.foreground)
+                    Text(ways[i].second, fontSize = 12.sp, color = colors.muted, textAlign = TextAlign.Center, modifier = Modifier.padding(horizontal = 8.dp))
                 }
             }
         }
@@ -810,7 +879,7 @@ private fun AddMenu(open: Boolean, onDismiss: () -> Unit, actions: List<() -> Un
     androidx.compose.material3.DropdownMenu(
         open, onDismiss, shape = Squircle(20.dp), containerColor = menuFill, tonalElevation = 0.dp, shadowElevation = 0.dp,
     ) {
-        for ((i, way) in ways.withIndex()) MenuRow(addIcon(i), way.first, way.second, false) { onDismiss(); runCatching { actions[i]() } }
+        for ((i, way) in ways.withIndex()) MenuRow(addIcon(way.first), way.first, way.second, false) { onDismiss(); runCatching { actions[i]() } }
     }
 }
 

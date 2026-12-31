@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { link, open, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { homedir, networkInterfaces, release, tmpdir } from "node:os";
-import { dirname, extname, join } from "node:path";
+import { dirname, extname, join, resolve } from "node:path";
 import { format } from "node:util";
 import { joinUrls, type StorageProblem } from "@landrop/lan-server/app";
 import { helperRadio } from "@landrop/lan-server/bluetooth";
@@ -625,6 +625,12 @@ async function start() {
     } catch {
       return undefined;
     }
+  });
+  // A file kept above that never went into a link (a note taken out before Create link): it goes, with its folder.
+  ipcMain.handle("files:forget", async (event, path: unknown) => {
+    if (!fromChat(event) || typeof path !== "string") return;
+    const dir = dirname(resolve(path));
+    if (dirname(dir) === resolve(app.getPath("userData"), "share-pictures")) await rm(dir, { recursive: true, force: true }).catch(() => undefined);
   });
   // A copied picture's bytes, to show or share; and a picture to put on this computer's clipboard.
   ipcMain.handle("clipboard:picture", async (event, id: unknown) => (fromChat(event) && typeof id === "string" ? copied.picture(id) : undefined));
