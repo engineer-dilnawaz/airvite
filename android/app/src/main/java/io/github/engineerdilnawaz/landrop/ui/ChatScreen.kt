@@ -1061,6 +1061,14 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
     // Off the main thread, and again as what the phone said it can do changes.
     val canCall = query(node, false, chatId) { node.paired.canCall(chatId) }
     val callMic = rememberCallMic()
+    // The header's call button, and a tap on a call's row in the chat.
+    val callBack: (() -> Unit)? = if (canCall) ({
+        callMic {
+            val calls = callsOf(node)
+            if (calls == null) toaster.show("Calls aren't ready yet", alert = true)
+            else if (!calls.start(deviceId)) toaster.show("You're already on a call")
+        }
+    }) else null
     CompositionLocalProvider(LocalPlayer provides player, LocalMentions provides mentions, LocalReactBar provides reactBar, LocalSendingNow provides sendingNow, LocalMinuteNow provides minuteNow) {
     Box(Modifier.fillMaxSize()) {
         ChatWallpaper(LocalLook.current.wallpaper, Modifier.fillMaxSize())
@@ -1098,13 +1106,7 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
                 menu = menuState,
                 calm = ::calm,
                 togglePinMessage = ::togglePinMessage,
-                onCall = if (canCall) ({
-                    callMic {
-                        val calls = callsOf(node)
-                        if (calls == null) toaster.show("Calls aren't ready yet", alert = true)
-                        else if (!calls.start(deviceId)) toaster.show("You're already on a call")
-                    }
-                }) else null,
+                onCall = callBack,
             ).ChatHeader()
 
             ChatBannersState(
@@ -1210,7 +1212,9 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
                             // Only a row with a file still to come: a text row starts nothing.
                             if (needsPreview(row)) LaunchedEffect(row, holders, present) { makePreviews(row) }
                             val attach = f.attachments[m.id]
-                            if (m.deleted || m.attachment?.removed == true) DeletedBubble(m, first, f.members[m.id]?.size ?: 1) { ChatFace(m, many, name, device?.face ?: deviceId, deviceId, ::openSender) } else ChatBubble(
+                            // A call's row: a tap calls back, a hold offers Delete for me alone.
+                            if (m.call != null) CallBubble(m, first, onCall = callBack, onHold = { if (picked.isEmpty()) { calm(); swiped = m.id; ask = Ask.Remove } }) { ChatFace(m, many, name, device?.face ?: deviceId, deviceId, ::openSender) }
+                            else if (m.deleted || m.attachment?.removed == true) DeletedBubble(m, first, f.members[m.id]?.size ?: 1) { ChatFace(m, many, name, device?.face ?: deviceId, deviceId, ::openSender) } else ChatBubble(
                                 m = m,
                                 theyRead = theyRead,
                                 first = first,

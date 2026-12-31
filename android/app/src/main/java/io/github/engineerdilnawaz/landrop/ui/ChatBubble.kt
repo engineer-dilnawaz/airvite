@@ -969,3 +969,43 @@ fun DeletedBubble(
         }
     }
 }
+
+/**
+ * A call's row in the chat, on its caller's side: the phone, what came of it, and when. A tap calls them back when they
+ * can be called (`onCall`); a hold offers only Delete for me (`onHold`). Never picked, replied to, forwarded or copied.
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun CallBubble(m: Message, first: Boolean, onCall: (() -> Unit)?, onHold: () -> Unit, avatar: (@Composable () -> Unit)? = null) {
+    val call = m.call ?: return
+    val mine = m.senderId == "self"
+    val tail = 6.dp
+    val round = 20.dp
+    val shape = if (mine) Squircle(round, if (first) tail else round, round, round) else Squircle(if (first) tail else round, round, round, round)
+    val ink = if (mine) colors.bubbleOutInk else colors.foreground
+    // With how long they talked, when they did.
+    val title = call.preview
+    Row(
+        Modifier.fillMaxWidth().padding(top = if (first) 8.dp else 0.dp).padding(vertical = 2.dp).padding(horizontal = 10.dp),
+        horizontalArrangement = if (mine) Arrangement.End else Arrangement.Start,
+    ) {
+        if (!mine && avatar != null) {
+            Box(Modifier.size(32.dp)) { if (first) avatar() }
+            Spacer(Modifier.width(8.dp))
+        }
+        Row(
+            Modifier.widthIn(max = 320.dp).clip(shape).background(if (mine) colors.bubbleOut else colors.bubbleIn)
+                .combinedClickable(onClick = { onCall?.invoke() }, onLongClick = onHold)
+                .semantics { contentDescription = "$title, ${bubbleTime(m)}" + if (onCall != null) ". Tap to call back" else "" }
+                .padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            // Missed in red: 5.2:1 on the bubble in the dark, 5.7:1 in the light.
+            Icon(Ico.Call, null, Modifier.size(18.dp), tint = if (call.missed) colors.danger else ink)
+            Spacer(Modifier.width(8.dp))
+            Text(title, style = chatText, color = ink)
+            Spacer(Modifier.width(12.dp))
+            Text(bubbleTime(m), fontSize = 11.sp, color = if (mine) ink else ink.copy(alpha = 0.6f), modifier = Modifier.offset(y = 4.dp))
+        }
+    }
+}

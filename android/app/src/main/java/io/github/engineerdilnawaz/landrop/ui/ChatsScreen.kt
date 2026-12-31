@@ -281,12 +281,12 @@ private fun ChatListRow(node: Node, row: ChatRow, here: Boolean, typist: io.gith
             Spacer(Modifier.height(3.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 val last = row.last
-                // Ticks go with your last message only; "Unpaired" stands alone, after its own mark.
+                // Ticks go with your last message only (a call has none); "Unpaired" stands alone, after its own mark.
                 if (row.device?.unpaired == true && !typing) {
                     Icon(Ico.LinkOff, null, Modifier.size(15.dp), tint = colors.muted)
                     Spacer(Modifier.width(4.dp))
                     // Nobody answers for the Lounge, so your own carry no ticks there.
-                } else if (!typing && draft == null && !row.many && last?.senderId == "self") {
+                } else if (!typing && draft == null && !row.many && last?.senderId == "self" && last.call == null) {
                     val read = row.theyRead >= last.createdAt
                     Icon(
                         when { read || last.delivered -> Ico.Ticks; else -> Ico.Clock },

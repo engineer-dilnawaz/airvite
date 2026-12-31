@@ -1319,8 +1319,8 @@ class Paired(
     /** One message of a history as it's given: none if it has nothing to give, or they have it already. */
     private fun given(device: PairedDevice, wantFiles: Boolean, m: Message, vouches: Map<String, Store.Vouch>, places: MutableMap<String, Int>, have: Set<String>?): HistoryMessage? {
         val theirId = { id: String? -> if (id == "self") self.id else id }
-        // Already theirs: not given again.
-        if (have?.contains(m.id) == true) return null
+        // Already theirs: not given again. A call's row is this phone's own note of it: never given.
+        if (have?.contains(m.id) == true || m.call != null) return null
         val text = m.text?.takeIf { it.isNotEmpty() && it.length <= MAX_TEXT_LENGTH }
         // Streamed from this phone and still shared: given as the stream it is, read from here as before, nothing copied.
         val stream = m.attachment?.takeIf { m.senderId == "self" && !m.deleted && it.live && !it.stopped }

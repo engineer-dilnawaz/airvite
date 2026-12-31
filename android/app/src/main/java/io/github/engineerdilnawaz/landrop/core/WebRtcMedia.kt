@@ -1,6 +1,8 @@
 package io.github.engineerdilnawaz.landrop.core
 
 import android.content.Context
+import android.net.wifi.WifiManager
+import android.os.Build
 import kotlinx.coroutines.CancellableContinuation
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -15,6 +17,7 @@ import org.webrtc.MediaConstraints
 import org.webrtc.MediaStream
 import org.webrtc.PeerConnection
 import org.webrtc.PeerConnectionFactory
+import org.webrtc.Priority
 import org.webrtc.SdpObserver
 import org.webrtc.SessionDescription
 import org.webrtc.audio.JavaAudioDeviceModule
@@ -25,9 +28,18 @@ import kotlin.coroutines.resumeWithException
  * A call's sound over WebRTC: the mic's voice one way, theirs the other, straight between the two phones on the Wi-Fi.
  * No STUN or TURN servers: only the phones' own addresses are offered, so nothing of a call leaves the Wi-Fi. The offer
  * and answer wait until every address is gathered (a few hundred milliseconds on a Wi-Fi) and go whole, in one step.
- * `onRoute` hears the other phone's address once the voices get through, for the journal.
+ * `onRoute` hears the other phone's address once the voices get through, and `onStats` how the call sounded (round
+ * trip, jitter, loss, gaps filled in) when it closes, for the journal.
+ *
+ * Tuned for a Wi-Fi, where there's bandwidth to spare and delay is what's heard: Opus at full band with 10 ms packets
+ * and FEC ([tunedSdp]), the voice marked as voice for the router (DSCP), a jitter buffer that catches up quickly, the
+ * phone's low-latency audio path, and its Wi-Fi kept out of power saving while the call lasts.
  */
-class WebRtcMedia(context: Context, private val onRoute: (String) -> Unit = {}) : CallMedia {
+class WebRtcMedia(
+    context: Context,
+    private val onRoute: (String) -> Unit = {},
+    private val onStats: (String) -> Unit = {},
+) : CallMedia {
     private val _connected = MutableStateFlow(false)
     override val connected: StateFlow<Boolean> = _connected
 
@@ -39,7 +51,13 @@ class WebRtcMedia(context: Context, private val onRoute: (String) -> Unit = {}) 
     /** Set before anything is disposed; WebRTC's own callbacks read it without the lock, which [close] holds while disposing. */
     @Volatile private var closed = false
 
-    private class Parts(val pc: PeerConnection, val source: AudioSource, val track: AudioTrack)
+    private class Parts(val pc: PeerConnection, val source: AudioSource, val track: AudioTrack, val wifi: WifiManager.WifiLock?)
+
+    /** How the call sounds, read every few seconds while it's through; the last reading goes to the journal at the end. */
+    private var sampler: java.util.Timer? = null
+    @Volatile private var quality: String? = null
+    private var lastBytes = 0L
+    private var lastAt = 0L
 
     override suspend fun offer(): String {
         parts()
@@ -65,8 +83,11 @@ class WebRtcMedia(context: Context, private val onRoute: (String) -> Unit = {}) 
         if (closed) return
         closed = true
         _connected.value = false
+        sampler?.cancel(); sampler = null
+        quality?.let { q -> runCatching { onStats(q) } }
         val p = parts ?: return
         parts = null
+        runCatching { p.wifi?.release() }
         // The connection lets go of its own hold on the track; ours, and the mic's source, go after it.
         runCatching { p.pc.dispose() }
         runCatching { p.track.dispose() }
@@ -84,18 +105,32 @@ class WebRtcMedia(context: Context, private val onRoute: (String) -> Unit = {}) 
         val config = PeerConnection.RTCConfiguration(emptyList()).apply {
             sdpSemantics = PeerConnection.SdpSemantics.UNIFIED_PLAN
             continualGatheringPolicy = PeerConnection.ContinualGatheringPolicy.GATHER_ONCE
+            // Marked as voice, so a router that sorts traffic (Wi-Fi's WMM) sends it before downloads.
+            enableDscp = true
+            // Back down to a short delay quickly after a burst of late packets, instead of keeping the delay.
+            audioJitterBufferFastAccelerate = true
+            audioJitterBufferMaxPackets = 50
         }
         val pc = factory.createPeerConnection(config, Watcher())
         if (pc == null) { runCatching { track.dispose() }; runCatching { source.dispose() }; error("no peer connection") }
-        pc.addTrack(track, listOf("call"))
-        return Parts(pc, source, track).also { parts = it }
+        val sender = pc.addTrack(track, listOf("call"))
+        runCatching {
+            val params = sender.parameters
+            params.encodings.forEach { it.networkPriority = Priority.HIGH; it.bitratePriority = 4.0 }
+            sender.setParameters(params)
+        }
+        val wifi = runCatching {
+            val mode = if (Build.VERSION.SDK_INT >= 29) WifiManager.WIFI_MODE_FULL_LOW_LATENCY else @Suppress("DEPRECATION") WifiManager.WIFI_MODE_FULL_HIGH_PERF
+            (app.getSystemService(Context.WIFI_SERVICE) as WifiManager).createWifiLock(mode, "AirVite:call").apply { setReferenceCounted(false); acquire() }
+        }.getOrNull()
+        return Parts(pc, source, track, wifi).also { parts = it }
     }
 
     /** Sets this side's SDP, then waits for its addresses (at most [GATHER_MS]) and gives the whole of it. */
     private suspend fun local(desc: SessionDescription): String {
         set { pc, o -> pc.setLocalDescription(o, desc) }
         withTimeoutOrNull(GATHER_MS) { gathered.first { it } }
-        return use { it.localDescription?.description } ?: desc.description
+        return tunedSdp(use { it.localDescription?.description } ?: desc.description)
     }
 
     /** Runs `block` on the connection unless it's closed (then throws): never a call on a disposed one. */
@@ -131,6 +166,43 @@ class WebRtcMedia(context: Context, private val onRoute: (String) -> Unit = {}) 
         }
     }
 
+    /** Reads how the call sounds every [SAMPLE_MS] from the first time the voices get through until it closes. */
+    @Synchronized
+    private fun sample() {
+        if (closed || sampler != null) return
+        sampler = java.util.Timer("call-stats", true).apply {
+            schedule(object : java.util.TimerTask() { override fun run() = readQuality() }, 1_000L, SAMPLE_MS)
+        }
+    }
+
+    /** "rtt 4 ms · jitter 3 ms · lost 0.2% · filled 0.5% · 92 kbps in · opus" from the connection's stats. */
+    private fun readQuality() {
+        val pc = parts?.pc?.takeIf { !closed } ?: return
+        runCatching {
+            pc.getStats { report ->
+                runCatching {
+                    val stats = report.statsMap.values
+                    val pair = stats.firstOrNull { it.type == "candidate-pair" && it.members["nominated"] == true && it.members["state"] == "succeeded" }
+                    val inbound = stats.firstOrNull { it.type == "inbound-rtp" && it.members["kind"] == "audio" } ?: return@runCatching
+                    fun num(key: String) = (inbound.members[key] as? Number)?.toDouble()
+                    val rtt = (pair?.members?.get("currentRoundTripTime") as? Number)?.toDouble()?.let { "rtt ${(it * 1000).toInt()} ms" }
+                    val jitter = num("jitter")?.let { "jitter ${(it * 1000).toInt()} ms" }
+                    val lost = num("packetsLost") ?: 0.0
+                    val got = num("packetsReceived") ?: 0.0
+                    val loss = if (got + lost > 0) "lost ${"%.1f".format(java.util.Locale.US, 100 * lost / (got + lost))}%" else null
+                    val samples = num("totalSamplesReceived") ?: 0.0
+                    val filled = if (samples > 0) "filled ${"%.1f".format(java.util.Locale.US, 100 * (num("concealedSamples") ?: 0.0) / samples)}%" else null
+                    val bytes = num("bytesReceived")?.toLong() ?: 0L
+                    val at = System.currentTimeMillis()
+                    val rate = if (lastAt > 0 && at > lastAt) "${(bytes - lastBytes) * 8 / (at - lastAt)} kbps in" else null
+                    lastBytes = bytes; lastAt = at
+                    val codec = (stats.firstOrNull { it.id == inbound.members["codecId"] }?.members?.get("mimeType") as? String)?.substringAfter('/')?.lowercase()
+                    quality = listOfNotNull(rtt, jitter, loss, filled, rate, codec).joinToString(" · ")
+                }
+            }
+        }
+    }
+
     /** One SDP step's callbacks, resuming the waiting coroutine once with the result or the failure. */
     private class Answer<T>(private val c: CancellableContinuation<T>, setup: Answer<T>.() -> Unit) : SdpObserver {
         var onCreate: (SessionDescription) -> Unit = {}
@@ -146,7 +218,7 @@ class WebRtcMedia(context: Context, private val onRoute: (String) -> Unit = {}) 
         override fun onIceConnectionChange(state: PeerConnection.IceConnectionState) {
             when (state) {
                 PeerConnection.IceConnectionState.CONNECTED, PeerConnection.IceConnectionState.COMPLETED -> {
-                    if (!_connected.value) { _connected.value = true; findRoute() }
+                    if (!_connected.value) { _connected.value = true; findRoute(); sample() }
                 }
                 PeerConnection.IceConnectionState.DISCONNECTED, PeerConnection.IceConnectionState.FAILED,
                 PeerConnection.IceConnectionState.CLOSED -> _connected.value = false
@@ -169,6 +241,7 @@ class WebRtcMedia(context: Context, private val onRoute: (String) -> Unit = {}) 
     companion object {
         /** How long to wait for this phone's addresses before sending what's gathered. */
         private const val GATHER_MS = 3_000L
+        private const val SAMPLE_MS = 5_000L
 
         @Volatile private var shared: PeerConnectionFactory? = null
 
@@ -181,6 +254,8 @@ class WebRtcMedia(context: Context, private val onRoute: (String) -> Unit = {}) 
                 val app = context.applicationContext
                 PeerConnectionFactory.initialize(PeerConnectionFactory.InitializationOptions.builder(app).createInitializationOptions())
                 val audio = JavaAudioDeviceModule.builder(app)
+                    // The phone's fast audio path (AAudio/OpenSL low latency) where it has one: less delay mic to ear.
+                    .setUseLowLatency(true)
                     .setUseHardwareAcousticEchoCanceler(JavaAudioDeviceModule.isBuiltInAcousticEchoCancelerSupported())
                     .setUseHardwareNoiseSuppressor(JavaAudioDeviceModule.isBuiltInNoiseSuppressorSupported())
                     .createAudioDeviceModule()

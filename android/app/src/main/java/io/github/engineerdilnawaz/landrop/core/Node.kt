@@ -257,7 +257,11 @@ class Node(private val context: Context, private val notify: Notifier, val store
         // A debug build's demo phone (DebugHooks) gets its own script; in a release the hook is never set.
         media = { peer ->
             DebugHooks.calls?.media(peer)
-                ?: WebRtcMedia(context) { route -> Calls.peerOf(calls.state.value)?.let { journal("call with ${callName(it)}: connected via $route") } }
+                ?: WebRtcMedia(
+                    context,
+                    onRoute = { route -> Calls.peerOf(calls.state.value)?.let { journal("call with ${callName(it)}: connected via $route") } },
+                    onStats = { q -> journal("call with ${callName(peer)}: sounded $q") },
+                )
         },
         send = { id, event -> DebugHooks.calls?.send(id, event) ?: paired.sendCall(id, event) },
         scope = scope,
@@ -272,7 +276,11 @@ class Node(private val context: Context, private val notify: Notifier, val store
         scope.launch {
             var last: CallState = CallState.Idle
             var service = false
+            // The current call's states so far and when it began, for its row in the chat once it ends.
+            val seen = mutableListOf<CallState>()
+            var startedAt = 0L
             calls.state.collect { s ->
+                runCatching { callHistory(s, seen, startedAt)?.let { startedAt = it } }
                 runCatching { callTelecom.follow(s) }
                 runCatching { callRinger.follow(s) }
                 service = runCatching { CallService.follow(context, s, service, ::callName) }.getOrDefault(service)
@@ -280,6 +288,27 @@ class Node(private val context: Context, private val notify: Notifier, val store
                 last = s
             }
         }
+    }
+
+    /**
+     * Follows one call's states and, when it ends, writes its row in the chat with that phone, once per call: only here,
+     * never queued or sent, and delivered so nothing waits on it. Returns when a new call began, when one did.
+     */
+    private fun callHistory(s: CallState, seen: MutableList<CallState>, startedAt: Long): Long? {
+        val id = Calls.idOf(s) ?: return null
+        val peer = Calls.peerOf(s) ?: return null
+        val new = seen.firstOrNull()?.let(Calls::idOf) != id
+        if (new) seen.clear()
+        if (seen.lastOrNull() is CallState.Ended) return null
+        seen += s
+        val at = if (new) System.currentTimeMillis() else startedAt
+        val record = callRecord(seen, System.currentTimeMillis()) ?: return at.takeIf { new }
+        val outgoing = record.outgoing
+        store.addMessage(Message(
+            "call:$id", pairChatId(peer), if (outgoing) "self" else peer, if (outgoing) selfName() else callName(peer),
+            at, null, null, delivered = true, call = record,
+        ))
+        return at.takeIf { new }
     }
 
     /** What the journal says of a call moving from `last` to `s`, or null when nothing worth a line changed. */

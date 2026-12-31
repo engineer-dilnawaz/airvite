@@ -59,6 +59,8 @@ data class Message(
     val reactions: List<Reaction> = emptyList(),
     /** This phone's own: the device it went to refused it (400), so it isn't waiting any more; Send again tries once more. */
     val refused: Boolean = false,
+    /** A call's row (Calls): written here when the call ends, never sent; no words, file or album. */
+    val call: CallRecord? = null,
 )
 
 /**
@@ -192,7 +194,7 @@ private const val KV_SMALL = 1024
  * chats, the outbox of news still to deliver, and what's been read. The phone's own counterpart of a laptop's
  * contacts.db. Every change bumps `changes`, which the screens watch to read again.
  */
-class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 29), PeerStore {
+class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 30), PeerStore {
     /** Where the chats' files are kept, one per message, named by its id: Documents/LANDrop/Files (see [Backup]). */
     val filesDir = Backup.filesDir(context)
     val cacheDir: java.io.File = context.cacheDir
@@ -294,6 +296,7 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 29
         addReactions(db)
         addShareEdits(db)
         addParked(db)
+        for (table in listOf("messages", "trash")) addCallColumn(db, table)
     }
 
     /** A restored backup comes without its search index (Backup.swapInRestored): made again here, then filled in the background. */
@@ -357,6 +360,8 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 29
         if (oldVersion < 28) addShareEdits(db)
         // A new column only: everything waiting from before still goes.
         if (oldVersion < 29) addParked(db)
+        // A new column only: no call has a row from before.
+        if (oldVersion < 30) for (table in listOf("messages", "trash")) addCallColumn(db, table)
     }
 
     /**
@@ -433,6 +438,9 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 29
         db.execSQL("CREATE TRIGGER messages_fts_au AFTER UPDATE OF text ON messages WHEN ${kept("new")} BEGIN INSERT INTO messages_fts (docid, text) VALUES (new.rowid, new.text); END")
         db.execSQL("CREATE TRIGGER messages_fts_bd BEFORE DELETE ON messages WHEN ${kept("old")} BEGIN DELETE FROM messages_fts WHERE docid = old.rowid; END")
     }
+
+    /** A call's row (Message.call), as CallRecord.encode keeps it. */
+    private fun addCallColumn(db: SQLiteDatabase, table: String) = db.execSQL("ALTER TABLE $table ADD COLUMN call TEXT")
 
     /** How many a message's album holds, as its sender said (Message.albumCount). */
     private fun addAlbumCountColumn(db: SQLiteDatabase, table: String) = db.execSQL("ALTER TABLE $table ADD COLUMN album_count INTEGER")
@@ -856,6 +864,7 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 29
         network = getString(23),
         albumId = getString(24),
         albumCount = if (isNull(25)) null else getInt(25),
+        call = CallRecord.decode(getString(26)),
     )
 
     /**
@@ -870,7 +879,7 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 29
 
     private val messageColumns = "id, chat_id, sender_id, sender_name, created_at, text, reply_to, delivered, " +
         "att_name, att_size, att_mime, att_sha256, att_status, att_source, att_ratio, att_seconds, deleted, edited_at, " +
-        "att_expires_at, lounge_holder, att_wanted, lounge_stopped, att_thumb, lounge_network, album_id, album_count"
+        "att_expires_at, lounge_holder, att_wanted, lounge_stopped, att_thumb, lounge_network, album_id, album_count, call"
 
     /**
      * Many messages, read whole as of one moment. Their previews fill a cursor's window after a few dozen, and the next
@@ -1367,6 +1376,7 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 29
             if (m.deleted) put("deleted", 1)
             put("album_id", m.albumId)
             put("album_count", m.albumCount)
+            put("call", m.call?.encode())
             attachment(m.attachment)
             // A Lounge message is tagged with the Wi-Fi it's said or heard on, whichever way it comes in.
             if (m.chatId == LOUNGE_CHAT_ID) put("lounge_network", m.network ?: runCatching { loungeNetwork() }.getOrNull())
@@ -1921,16 +1931,18 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 29
     fun readUpTo(chatId: String, deviceId: String): Long =
         readableDatabase.rawQuery("SELECT up_to FROM reads WHERE chat_id = ? AND device_id = ?", arrayOf(chatId, deviceId)).use { if (it.moveToFirst()) it.getLong(0) else 0L }
 
-    /** Messages from the other device newer than what this phone read. */
+    /** Messages from the other device newer than what this phone read; of calls, only those missed here. */
     fun unread(chatId: String): Int = fromOthersAfter(chatId, readUpTo(chatId, "self"))
 
     /**
      * How many of a chat's messages from others came after `at`, by the chat's index, counting no further than 100: a
      * count shows as 99+ beyond that (CountBadge), so a chat of millions unread costs no more than one of a hundred.
      */
+    private val countsUnread = "(call IS NULL OR call LIKE 'in:Missed:%')"
+
     fun fromOthersAfter(chatId: String, at: Long): Int =
         readableDatabase.rawQuery(
-            "SELECT COUNT(*) FROM (SELECT 1 FROM messages INDEXED BY messages_theirs WHERE chat_id = ? AND sender_id != 'self' AND created_at > ? LIMIT 100)",
+            "SELECT COUNT(*) FROM (SELECT 1 FROM messages INDEXED BY messages_theirs WHERE chat_id = ? AND sender_id != 'self' AND created_at > ? AND $countsUnread LIMIT 100)",
             arrayOf(chatId, at.toString()),
         ).use { it.moveToFirst(); it.getInt(0) }
 

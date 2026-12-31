@@ -262,3 +262,75 @@ class Calls(
         }
     }
 }
+
+/** How a call went, as its row in the chat says. */
+enum class CallOutcome { Talked, NoAnswer, Declined, Busy, Failed, Cancelled, Missed }
+
+/**
+ * A call's row in the chat with that phone (Message.call): each phone writes its own when the call ends and it never
+ * goes to the other. `outgoing` when this phone called; `seconds` how long they talked, 0 when they didn't.
+ */
+data class CallRecord(val outgoing: Boolean, val outcome: CallOutcome, val seconds: Int = 0) {
+    /** Missed here: counts as unread, as a message from them would, and shows in red. */
+    val missed get() = outcome == CallOutcome.Missed
+
+    val title: String get() = when (outcome) {
+        CallOutcome.Talked -> "Voice call"
+        CallOutcome.NoAnswer -> "No answer"
+        CallOutcome.Declined -> "Declined"
+        CallOutcome.Busy -> "Busy"
+        CallOutcome.Failed -> "Call failed"
+        CallOutcome.Cancelled -> "Cancelled"
+        CallOutcome.Missed -> "Missed voice call"
+    }
+
+    /** What the chat list says of it: the title, with how long they talked. */
+    val preview: String get() = if (outcome == CallOutcome.Talked) "$title · ${callLength(seconds)}" else title
+
+    /** As kept in the messages table's `call` column: "out:Talked:192". Unread counts read its "in:Missed" start. */
+    fun encode() = "${if (outgoing) "out" else "in"}:${outcome.name}:$seconds"
+
+    companion object {
+        /** A kept row back; null for anything it can't read, so a bad one shows as nothing rather than crashing. */
+        fun decode(s: String?): CallRecord? {
+            val parts = s?.split(':')?.takeIf { it.size == 3 } ?: return null
+            val outcome = CallOutcome.entries.firstOrNull { it.name == parts[1] } ?: return null
+            return CallRecord(parts[0] == "out", outcome, parts[2].toIntOrNull() ?: 0)
+        }
+    }
+}
+
+/** A call's length as m:ss, or h:mm:ss from an hour. */
+fun callLength(seconds: Int): String {
+    val s = seconds.coerceAtLeast(0)
+    return if (s >= 3600) "%d:%02d:%02d".format(s / 3600, s / 60 % 60, s % 60) else "%d:%02d".format(s / 60, s % 60)
+}
+
+/**
+ * The row a call leaves, from the states this phone saw of it (in order, one call's) and when it ended; null until it
+ * has ended. Who called comes from its first Outgoing or Incoming; when neither was seen (a call picked up the moment
+ * it came, both phones calling at once, shows Connecting first) it was theirs, as only an incoming call skips its
+ * ringing. Talked once it was Active, however it ended; otherwise why it ended, as this phone's side of it.
+ */
+fun callRecord(seen: List<CallState>, endedAt: Long): CallRecord? {
+    val ended = seen.lastOrNull() as? CallState.Ended ?: return null
+    val outgoing = seen.firstOrNull { it is CallState.Outgoing || it is CallState.Incoming } is CallState.Outgoing
+    val active = seen.firstOrNull { it is CallState.Active } as CallState.Active?
+    if (active != null) return CallRecord(outgoing, CallOutcome.Talked, ((endedAt - active.since) / 1000).toInt().coerceAtLeast(0))
+    val outcome = if (outgoing) when (ended.reason) {
+        CallEnd.NoAnswer, CallEnd.Missed -> CallOutcome.NoAnswer
+        CallEnd.Declined -> CallOutcome.Declined
+        CallEnd.Busy -> CallOutcome.Busy
+        // Hung up before they answered.
+        CallEnd.HungUp -> CallOutcome.Cancelled
+        // They picked up and it never got through.
+        CallEnd.Failed, CallEnd.RemoteEnded -> CallOutcome.Failed
+    } else when (ended.reason) {
+        // Rang out, or they gave up while it rang.
+        CallEnd.Missed, CallEnd.NoAnswer -> CallOutcome.Missed
+        // Turned down here, or picked up and hung up before it got through.
+        CallEnd.Declined, CallEnd.HungUp -> CallOutcome.Declined
+        CallEnd.Failed, CallEnd.RemoteEnded, CallEnd.Busy -> CallOutcome.Failed
+    }
+    return CallRecord(outgoing, outcome)
+}

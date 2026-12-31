@@ -590,7 +590,7 @@ internal fun ChatSheetsState.ChatSheets() {
             val ids = folded.expand(target)
             val chosen = stored.filter { it.id in ids }
             val forEveryone = !mine && (!relayed || isGuestChat(chatId)) && !unpaired && !leftGroup && chosen.isNotEmpty() &&
-                chosen.all { it.senderId == "self" && !it.deleted && now - it.createdAt <= DELETE_FOR_EVERYONE_MS }
+                chosen.all { it.senderId == "self" && !it.deleted && it.call == null && now - it.createdAt <= DELETE_FOR_EVERYONE_MS }
             val close = { ask = null; done() }
             Sheet(
                 onDismiss = { ask = null }, title = if (target.size == 1) "Delete message?" else "Delete ${target.size.grouped()} messages?",

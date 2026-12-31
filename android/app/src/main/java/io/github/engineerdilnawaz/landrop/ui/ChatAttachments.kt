@@ -167,6 +167,7 @@ enum class FileState { Ready, Sending, Failed, Offline, Remote }
 fun previewOf(m: Message, a: Attach?): String {
     if (m.deleted) return if (m.senderId == "self") "You deleted this message" else "This message was deleted"
     m.attachment?.takeIf { it.removed }?.let { return "${removedWhat(it)} removed from this phone" }
+    m.call?.let { return it.preview }
     val what = when (a) {
         is Attach.Photo -> if (a.gif) "GIF" else "Photo"
         is Attach.Video -> "Video (${clock(a.seconds)})"
@@ -192,10 +193,10 @@ fun previewOf(m: Message, a: Attach?): String {
     }
 }
 
-/** The mark that goes before previewOf: deleted, or what the message carries; none for words alone. */
+/** The mark that goes before previewOf: deleted, a call, or what the message carries; none for words alone. */
 @androidx.compose.runtime.Composable
 fun previewIcon(m: Message, a: Attach?): androidx.compose.ui.graphics.vector.ImageVector? =
-    if (m.deleted || m.attachment?.removed == true) Ico.Deleted else quotedIcon(a)
+    if (m.deleted || m.attachment?.removed == true) Ico.Deleted else if (m.call != null) Ico.Call else quotedIcon(a)
 
 /** What an attachment is, as a mark: a photo, video, voice and so on; none without one. */
 @androidx.compose.runtime.Composable
