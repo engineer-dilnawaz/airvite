@@ -393,6 +393,8 @@ fun App(app: LanDropApp, route: MutableState<String?>, shared: MutableState<Shar
             UpdatePrompt(node, updateAsked)
             DevMonitor()
             DevBubble()
+            // A call covers everything while there is one; its toasts still show over it.
+            CallOverlay(node)
             ToastHost(toaster, Modifier.align(Alignment.BottomCenter))
         }
     }

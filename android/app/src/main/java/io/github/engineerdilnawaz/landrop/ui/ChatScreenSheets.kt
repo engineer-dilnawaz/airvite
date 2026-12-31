@@ -111,6 +111,8 @@ internal class ChatSheetsState(
     val calm: () -> Unit,
     val startReply: (Message?) -> Unit,
     val togglePinChat: () -> Unit,
+    /** Opens the search bar over the chat, from the menu. */
+    val startSearch: () -> Unit,
     val askHistory: () -> Unit,
     val attachFor: (Message) -> Attach?,
     val wholeAlbum: suspend (Attach.Album, first: ((Attach.Album) -> Unit)?) -> Attach.Album,
@@ -186,6 +188,7 @@ internal fun ChatSheetsState.ChatSheets() {
         onDismiss = { menu = false },
         files = !io.github.engineerdilnawaz.landrop.core.isGuestChat(chatId),
         onFiles = { go.files(chatId) },
+        onSearch = startSearch,
         onAskHistory = askHistory,
         onPin = togglePinChat,
         onClear = { ask = Ask.Clear },
@@ -195,6 +198,7 @@ internal fun ChatSheetsState.ChatSheets() {
         onGroupInfo = if (inGroup) ({ groupInfo = true }) else null,
         trashed = trashed,
         onTrash = { go.trash(chatId) },
+        extra = io.github.engineerdilnawaz.landrop.core.DebugHooks.calls?.menu(chatId).orEmpty(),
     )
     if (groupInfo) GroupInfoScreen(
         node, chatId,

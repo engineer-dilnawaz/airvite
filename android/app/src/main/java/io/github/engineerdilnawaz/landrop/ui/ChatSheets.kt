@@ -53,6 +53,8 @@ fun ChatMenuSheet(
     files: Boolean = true,
     onDismiss: () -> Unit,
     onFiles: () -> Unit,
+    /** Search this chat: it lives in the menu, so the header keeps its place for the call button. */
+    onSearch: () -> Unit,
     onAskHistory: () -> Unit,
     onPin: () -> Unit,
     onClear: () -> Unit,
@@ -68,9 +70,12 @@ fun ChatMenuSheet(
     onRemoveGuest: (() -> Unit)? = null,
     /** The paired device is offline: finds it again and sends what's waiting (Restore connection). */
     onRestore: (() -> Unit)? = null,
+    /** Debug builds only: the demo phone's script (DebugHooks); always empty in a release. */
+    extra: List<io.github.engineerdilnawaz.landrop.core.DebugItem> = emptyList(),
 ) = Sheet(onDismiss, name) {
     onRestore?.let { SheetItem("Restore connection", Ico.Refresh, hint = "$name looks offline. Find it again and send what's waiting") { onDismiss(); it() } }
     onGroupInfo?.let { SheetItem("Group info", Ico.People) { onDismiss(); it() } }
+    SheetItem("Search", Ico.Search) { onDismiss(); onSearch() }
     if (!lounge && files) SheetItem("Media and files", Ico.Gallery) { onDismiss(); onFiles() }
     if (!unpaired && !many) SheetItem("Ask $name for history", Ico.History) { onDismiss(); onAskHistory() }
     onSecurityCode?.let { SheetItem("Security code", Ico.Lock) { onDismiss(); it() } }
@@ -79,6 +84,7 @@ fun ChatMenuSheet(
     SheetItem("Clear chat", Ico.Trash, danger = true) { onDismiss(); onClear() }
     if (!unpaired && !many) SheetItem("Unpair", Ico.LinkOff, danger = true) { onDismiss(); onUnpair() }
     onRemoveGuest?.let { SheetItem("Remove", Ico.LinkOff, danger = true) { onDismiss(); it() } }
+    extra.forEach { item -> SheetItem(item.text, Ico.Call, hint = item.hint) { onDismiss(); item.run() } }
 }
 
 /** A question with Cancel and one danger answer. */

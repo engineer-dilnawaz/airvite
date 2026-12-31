@@ -102,6 +102,8 @@ val wire = Json {
     val groups: Boolean? = null,
     /** It plays streamed files (WireAttachment.live): files to it may stay with their sender. Older apps say nothing. */
     val streams: Boolean? = null,
+    /** It takes voice calls (PeerEvent.Call): only phones say so, and older ones say nothing. */
+    val calls: Boolean? = null,
     /** True only from a test build: test builds and real ones never connect to each other (Net.sameBuild). */
     val test: Boolean? = null,
     /** How it's connected, one short line (ConnMode.summary), for the other side's connection journal. Older apps say nothing. */
@@ -207,6 +209,11 @@ const val MAX_CLIP_PICTURE_BYTES = 10L * 1024 * 1024
     @Serializable @SerialName("stream:stopped") data class StreamStopped(val messageId: String, val album: Boolean? = null) : PeerEvent
     /** Its user shares a file they stopped sharing again: it plays from them once more. Older apps refuse it (400). */
     @Serializable @SerialName("stream:shared") data class StreamShared(val messageId: String, val album: Boolean? = null) : PeerEvent
+    /**
+     * One step of a voice call between two paired phones (see [Calls]), sent at once and never kept: "offer" with the
+     * caller's whole SDP, "ringing", "answer" with the callee's SDP, "decline", "busy" or "end". `id` names the call.
+     */
+    @Serializable @SerialName("call") data class Call(val id: String, val step: String, val sdp: String? = null) : PeerEvent
     @Serializable @SerialName("typing") data class Typing(val typing: Boolean, val draft: String? = null, val attachments: String? = null) : PeerEvent
     @Serializable @SerialName("clip:share") data class ClipShare(val clip: WireClip) : PeerEvent
     /**

@@ -45,6 +45,8 @@ android {
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
+            // Phones only: WebRTC's native code for emulators' x86 would add megabytes nobody runs. Debug keeps all.
+            ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
         }
     }
 
@@ -114,6 +116,11 @@ dependencies {
     implementation("androidx.media3:media3-effect:1.11.1")
     // Looks for a newer LANDrop every few hours, even with the app closed (UpdateCheck).
     implementation("androidx.work:work-runtime-ktx:2.11.2")
+
+    // Voice calls between paired phones: WebRTC carries the sound (WebRtcMedia), and Android's call system (Jetpack
+    // Telecom) knows a call is on, so the earpiece, Bluetooth, a headset's button and a phone call coming in all behave.
+    implementation("io.getstream:stream-webrtc-android:1.3.10")
+    implementation("androidx.core:core-telecom:1.1.0")
 
     testImplementation("junit:junit:4.13.2")
 }

@@ -72,6 +72,9 @@ class LanDropApp : Application(), Notifier, coil3.SingletonImageLoader.Factory {
         manager.createNotificationChannel(NotificationChannel(NETWORK, "Network", NotificationManager.IMPORTANCE_DEFAULT))
         manager.createNotificationChannel(NotificationChannel(UPDATES, "Updates", NotificationManager.IMPORTANCE_LOW))
         manager.createNotificationChannel(NotificationChannel(TRANSFERS, "Files moving", NotificationManager.IMPORTANCE_LOW).apply { setShowBadge(false) })
+        // A call ringing here pops up but stays silent: the app rings itself, as the phone's ringer is set (CallRinger).
+        manager.createNotificationChannel(NotificationChannel(CALLS, "Calls", NotificationManager.IMPORTANCE_HIGH).apply { setSound(null, null); enableVibration(false) })
+        manager.createNotificationChannel(NotificationChannel(ON_CALL, "On a call", NotificationManager.IMPORTANCE_LOW).apply { setShowBadge(false) })
         forgetWebApp(manager)
         // Chats restored from Documents/LANDrop wait to be swapped in here, before the database opens.
         io.github.engineerdilnawaz.landrop.core.Backup.swapInRestored(this)
@@ -81,6 +84,8 @@ class LanDropApp : Application(), Notifier, coil3.SingletonImageLoader.Factory {
         io.github.engineerdilnawaz.landrop.core.Wipe.runOnce(this, store)
         io.github.engineerdilnawaz.landrop.core.LocalRoute.start(this)
         node = Node(this, this, store)
+        // Debug builds only: seeds the demo phone for trying calls. Never set in a release.
+        io.github.engineerdilnawaz.landrop.core.DebugHooks.calls?.started(node)
         io.github.engineerdilnawaz.landrop.core.Journal.open(this) {
             io.github.engineerdilnawaz.landrop.core.JournalDevice(
                 node.store.identity.id, node.selfName(), io.github.engineerdilnawaz.landrop.core.Journal.model(),
@@ -449,6 +454,8 @@ class LanDropApp : Application(), Notifier, coil3.SingletonImageLoader.Factory {
         const val NETWORK = "network"
         const val UPDATES = "updates"
         const val TRANSFERS = "transfers"
+        const val CALLS = "calls"
+        const val ON_CALL = "on_call"
     }
 }
 

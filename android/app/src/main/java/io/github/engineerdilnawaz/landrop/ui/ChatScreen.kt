@@ -1058,6 +1058,9 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
     val minuteNow = remember { androidx.compose.runtime.mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(Unit) { while (true) { delay(10_000); minuteNow.longValue = System.currentTimeMillis() } }
     val restore = rememberRestore(node)
+    // Off the main thread, and again as what the phone said it can do changes.
+    val canCall = query(node, false, chatId) { node.paired.canCall(chatId) }
+    val callMic = rememberCallMic()
     CompositionLocalProvider(LocalPlayer provides player, LocalMentions provides mentions, LocalReactBar provides reactBar, LocalSendingNow provides sendingNow, LocalMinuteNow provides minuteNow) {
     Box(Modifier.fillMaxSize()) {
         ChatWallpaper(LocalLook.current.wallpaper, Modifier.fillMaxSize())
@@ -1095,6 +1098,13 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
                 menu = menuState,
                 calm = ::calm,
                 togglePinMessage = ::togglePinMessage,
+                onCall = if (canCall) ({
+                    callMic {
+                        val calls = callsOf(node)
+                        if (calls == null) toaster.show("Calls aren't ready yet", alert = true)
+                        else if (!calls.start(deviceId)) toaster.show("You're already on a call")
+                    }
+                }) else null,
             ).ChatHeader()
 
             ChatBannersState(
@@ -1477,6 +1487,7 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
         calm = ::calm,
         startReply = ::startReply,
         togglePinChat = ::togglePinChat,
+        startSearch = { searching = true },
         askHistory = askHistory,
         attachFor = ::attachFor,
         wholeAlbum = { a, first -> wholeAlbum(a, first) },

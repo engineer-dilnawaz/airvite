@@ -211,6 +211,9 @@ class Node(private val context: Context, private val notify: Notifier, val store
         log = notes,
         onAnswered = notify::pairAnswered,
     )
+    /** The current call's sound routing, set while a call runs; null when there is none. */
+    val callAudio = kotlinx.coroutines.flow.MutableStateFlow<CallAudio?>(null)
+
     val paired = Paired(
         context, store, scope,
         selfName = ::selfName,
@@ -245,6 +248,51 @@ class Node(private val context: Context, private val notify: Notifier, val store
         onStreamNews = { chatId, from -> notify.streamNews(chatId, store.group(chatId)?.let { "${from.name} in ${it.name}" } ?: from.name) },
         onReaction = notify::reaction,
     )
+    /**
+     * Voice calls with paired phones (`calls.state`, `start`, `accept`, `decline`, `hangUp`, `mute`), their sound over
+     * WebRTC; Android's call system, the ringing and the call's service follow its state.
+     */
+    val calls: Calls = Calls(
+        selfId = { store.identity.id },
+        // A debug build's demo phone (DebugHooks) gets its own script; in a release the hook is never set.
+        media = { peer ->
+            DebugHooks.calls?.media(peer)
+                ?: WebRtcMedia(context) { route -> Calls.peerOf(calls.state.value)?.let { journal("call with ${callName(it)}: connected via $route") } }
+        },
+        send = { id, event -> DebugHooks.calls?.send(id, event) ?: paired.sendCall(id, event) },
+        scope = scope,
+    ).also { paired.calls = it }
+    private val callTelecom = CallTelecom(context, calls, scope, ::callName) { callAudio.value = it }
+    private val callRinger = CallRinger(context)
+
+    private fun callName(peer: String) = store.byId(peer)?.name?.takeIf { it.isNotBlank() } ?: "a paired phone"
+
+    init {
+        // Each step of a call, in order: Telecom, the ringing, the service, and a line in the journal (never the SDP).
+        scope.launch {
+            var last: CallState = CallState.Idle
+            var service = false
+            calls.state.collect { s ->
+                runCatching { callTelecom.follow(s) }
+                runCatching { callRinger.follow(s) }
+                service = runCatching { CallService.follow(context, s, service, ::callName) }.getOrDefault(service)
+                callStep(last, s)?.let { step -> Calls.peerOf(s)?.let { journal("call with ${who(callName(it), it)}: $step") } }
+                last = s
+            }
+        }
+    }
+
+    /** What the journal says of a call moving from `last` to `s`, or null when nothing worth a line changed. */
+    private fun callStep(last: CallState, s: CallState): String? = when {
+        s is CallState.Outgoing && last !is CallState.Outgoing -> "calling"
+        s is CallState.Outgoing && s.ringing && (last as? CallState.Outgoing)?.ringing == false -> "ringing"
+        s is CallState.Incoming && last !is CallState.Incoming -> "ringing here"
+        s is CallState.Connecting && last !is CallState.Connecting -> "picked up, connecting"
+        s is CallState.Active && last !is CallState.Active -> "connected"
+        s is CallState.Ended && last !is CallState.Ended -> "ended: ${s.reason}"
+        else -> null
+    }
+
     /** Sharp previews of photos and videos not here yet, made from the file while its sender is here. */
     val previews = Previews(context, scope, { store.setting(PREVIEW_SIZE_SETTING) }) { store.touch() }
     /** The Wi-Fi Lounge: the public channel this phone shares with every LANDrop on this Wi-Fi. */
@@ -333,7 +381,7 @@ class Node(private val context: Context, private val notify: Notifier, val store
         health = { challenge ->
             Health(
                 ok = true, protocolVersion = PROTOCOL_VERSION, host = selfName(), id = store.identity.id, name = selfName(), face = store.identity.id,
-                avatarAt = photoVersion(), proof = challenge?.let { PairCrypto.proveHealth(store.identity, it) }, kind = "phone", streams = true,
+                avatarAt = photoVersion(), proof = challenge?.let { PairCrypto.proveHealth(store.identity, it) }, kind = "phone", streams = true, calls = true,
                 test = true.takeIf { Net.TEST_NETWORK }, mode = net.mode.value.summary(),
             )
         },

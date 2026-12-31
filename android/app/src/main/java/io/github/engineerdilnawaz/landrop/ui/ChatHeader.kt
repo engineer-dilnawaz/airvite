@@ -87,6 +87,8 @@ internal class ChatHeaderState(
     menu: MutableState<Boolean>,
     val calm: () -> Unit,
     val togglePinMessage: (String) -> Unit,
+    /** Call them; null when this chat can't call (only a 1:1 chat with a paired phone that takes calls can). */
+    val onCall: (() -> Unit)? = null,
 ) {
     var picked by picked
     var copying by copying
@@ -148,15 +150,15 @@ internal fun ChatHeaderState.ChatHeader() {
             onBack = { calm(); go.back() },
             // A guest's chat has no info page yet.
             onTitle = { calm(); if (inGroup) groupInfo = true else if (!hosted) go.files(chatId) },
-            onSearch = { searching = true },
+            onCall = onCall?.let { call -> { calm(); call() } },
             onMore = { calm(); menu = true },
         )
     }
 }
 
-/** The header: back, who it is and whether they're here, search and the menu. */
+/** The header: back, who it is and whether they're here, call (a paired phone that takes calls) and the menu, which holds Search. */
 @Composable
-private fun ChatBar(name: String, seed: String, deviceId: String, here: Boolean, unpaired: Boolean, lounge: Boolean, self: io.github.engineerdilnawaz.landrop.core.Node?, groupIcon: String? = null, status: String?, typing: Boolean, onBack: () -> Unit, onTitle: () -> Unit, onSearch: () -> Unit, onMore: () -> Unit) {
+private fun ChatBar(name: String, seed: String, deviceId: String, here: Boolean, unpaired: Boolean, lounge: Boolean, self: io.github.engineerdilnawaz.landrop.core.Node?, groupIcon: String? = null, status: String?, typing: Boolean, onBack: () -> Unit, onTitle: () -> Unit, onCall: (() -> Unit)?, onMore: () -> Unit) {
     Row(
         Modifier.fillMaxWidth().background(colors.panel).statusBarsPadding().height(64.dp).padding(start = 4.dp, end = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -174,7 +176,7 @@ private fun ChatBar(name: String, seed: String, deviceId: String, here: Boolean,
                 )
             }
         }
-        IconButton(onClick = onSearch) { Icon(Ico.Search, "Search this chat", tint = colors.foreground) }
+        if (onCall != null) IconButton(onClick = onCall) { Icon(Ico.Call, "Voice call", tint = colors.foreground) }
         IconButton(onClick = onMore) { Icon(Ico.More, "Chat menu", tint = colors.foreground) }
     }
 }

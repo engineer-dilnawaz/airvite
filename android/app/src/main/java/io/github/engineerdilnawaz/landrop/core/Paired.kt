@@ -63,6 +63,8 @@ class Paired(
     var toGuest: (Message, album: Pair<Int, Int>?) -> Unit = { _, _ -> },
     /** Pieces of a file a guest offered, pulled from their browser (Guests.pieces). */
     var guestPieces: (suspend (String, Long, Long, (Long, ByteArray) -> Unit) -> Unit)? = null,
+    /** Who hears a paired phone's call steps; none until calls are wired in. */
+    var calls: Calls? = null,
     /** A member said something in a group. */
     private val onGroupMessage: (Message, Group) -> Unit = { _, _ -> },
     /** A file streamed to this phone was stopped by its sender: what's been read of it, and its preview, go. */
@@ -359,6 +361,27 @@ class Paired(
         } catch (_: Exception) {}
     }
 
+    /**
+     * One step of a call, sealed and sent at once, never kept for later: a call can't wait. Whether the phone took it (2xx).
+     * A step that matters is tried up to three times when there's no answer or the phone failed (5xx); "ringing" once.
+     */
+    suspend fun sendCall(deviceId: String, event: PeerEvent.Call): Boolean {
+        val device = store.byId(deviceId)?.takeIf { !it.unpaired } ?: return false
+        val tries = if (event.step == "ringing") 1 else CALL_TRIES
+        repeat(tries) { n ->
+            if (n > 0) delay(CALL_RETRY_MS)
+            val url = device.url ?: return@repeat
+            val status = try {
+                val body = sealedBody(device, event)
+                Net.postSigned(url, Routes.PEER_EVENTS, body, signed(device, "POST", Routes.PEER_EVENTS, body) + (TO_HEADER to device.id), TYPING_TIMEOUT_MS)
+            } catch (e: Exception) { if (e is kotlinx.coroutines.CancellationException) throw e; null }
+            if (status in 200..299) return true
+            // It heard and refused: trying again won't change its mind.
+            if (status != null && status < 500) return false
+        }
+        return false
+    }
+
     /** This person read the chat up to its newest message: the other side's ticks turn. */
     /**
      * This phone's user copied the other side's message: they hear so, sealed like everything between you. Not the
@@ -575,6 +598,13 @@ class Paired(
             else -> listOfNotNull(store.byId(chatId.removePrefix("pair:"))?.takeIf { !it.unpaired })
         }
         return devices.isNotEmpty() && devices.all { store.setting("streams:${it.id}") != null }
+    }
+
+    /** Whether this chat can call: your chat with a paired phone that said it takes calls. */
+    fun canCall(chatId: String): Boolean {
+        if (chatMembers(chatId) != null || !chatId.startsWith("pair:")) return false
+        val device = store.byId(chatId.removePrefix("pair:"))?.takeIf { !it.unpaired } ?: return false
+        return store.setting("calls:${device.id}") != null
     }
 
     /**
@@ -1706,6 +1736,7 @@ class Paired(
                 ?.let { store.addCopy(it.id, device.id, System.currentTimeMillis()) }
             // Their draft shows only if this phone has Live typing on too.
             is PeerEvent.Typing -> heardTyping(chatId, if (!event.typing) null else if (store.switch("live_typing", true)) Typist(event.draft, picked = event.attachments) else Typist())
+            is PeerEvent.Call -> calls?.heard(device.id, event)
             is PeerEvent.ClipShare -> Clip(event.clip.id, event.clip.text, event.clip.at, device.id).let { if (store.addClip(it)) onClip(it) }
             is PeerEvent.ClipPicture -> {
                 val c = event.clip
@@ -1884,6 +1915,8 @@ class Paired(
         if (store.byId(id) != null) {
             val noted = store.setting("streams:$id") != null
             if (health.streams == true && !noted) store.setSetting("streams:$id", "1") else if (health.streams != true && noted) store.clearSetting("streams:$id")
+            val calls = store.setting("calls:$id") != null
+            if (health.calls == true && !calls) store.setSetting("calls:$id", "1") else if (health.calls != true && calls) store.clearSetting("calls:$id")
         }
     }
 
@@ -2039,6 +2072,8 @@ class Paired(
         private const val WHERE_TIMEOUT_MS = 5_000L
         private const val MAX_WHERE_ASKED = 20
         private const val TYPING_TIMEOUT_MS = 3_000L
+        private const val CALL_TRIES = 3
+        private const val CALL_RETRY_MS = 800L
         /** How long "typing…" shows after the last word of it, as on the laptops. */
         private const val TYPING_SHOWS_MS = 6_000L
         /** How long after the last of a batch of streams stopped or shared again its notice goes, as one; as on the laptops. */

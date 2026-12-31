@@ -71,10 +71,12 @@ const ICONS: Record<string, string> = {
   music: "Music",
   deleted: "Forbidden2",
   paste: "ClipboardImport",
+  call: "Call",
+  mic_off: "MicrophoneSlash1",
 };
 
 // Only these are ever shown active (solid).
-const BOLD = new Set(["chats", "devices", "clipboard", "send", "settings", "play", "pause"]);
+const BOLD = new Set(["chats", "devices", "clipboard", "send", "settings", "play", "pause", "call"]);
 
 // Iconsax has no pin, close or message ticks; these are ui.tsx's own, drawn in the same thin stroke.
 const stroke = (d: string, width = 1.5, box = "0 0 24 24") =>
