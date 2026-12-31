@@ -7,7 +7,7 @@ import { promisify } from "node:util";
 import { gzip } from "node:zlib";
 import type { FastifyBaseLogger, FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { RawData, WebSocket } from "ws";
-import { isReactionEmoji, DELETE_FOR_EVERYONE_MS, GUEST_INVITE_MS, GUEST_SITE, GUEST_PLAIN_MIN_BYTES, GUEST_PLAIN_MS, isMedia, MAX_DEVICE_NAME_LENGTH, MAX_TEXT_LENGTH, StreamThumbSchema, guestChatId, isGuestChat, type Attachment, type GuestAsk, type KnownDevice, type Message, type ReplyPreview, type ServerEvent, type ShareDetail, type ShareRequest, type ShareSummary, SHARE_EXPIRY_MS, SHARE_MAX_FILES } from "@landrop/protocol";
+import { isReactionEmoji, DELETE_FOR_EVERYONE_MS, GUEST_INVITE_MS, GUEST_RETURN_MS, GUEST_SITE, GUEST_PLAIN_MIN_BYTES, GUEST_PLAIN_MS, isMedia, MAX_DEVICE_NAME_LENGTH, MAX_TEXT_LENGTH, StreamThumbSchema, guestChatId, isGuestChat, type Attachment, type GuestAsk, type KnownDevice, type Message, type ReplyPreview, type ServerEvent, type ShareDetail, type ShareRequest, type ShareSummary, SHARE_EXPIRY_MS, SHARE_MAX_FILES } from "@landrop/protocol";
 import { agree, b64u, bodyKey, chunkCount, chunkSpan, ephemeral, FrameCipher, GUEST_CHUNK, GUEST_SALT, GUEST_VERSION, nonceOf, seal, sealedLength, sessionKeys, unb64u } from "@landrop/protocol/guest-crypto";
 import { HttpError } from "./chat.js";
 import type { ContactsStore } from "./contacts.js";
@@ -126,6 +126,11 @@ const KEPT_BROKEN = "hosted_guests_unreadable";
 /** Said to a joining browser while the guest list can't be read: nobody is let in rather than everyone forgotten. */
 const LIST_BROKEN = "This computer can't read its guest list right now, so nobody can join. Try again later.";
 const FILED = "guest_issues";
+/** Invites kept (KeptInvite[]), as the guest list is: their keys open a known guest's hello for GUEST_RETURN_MS. */
+const INVITES = "guest_invites";
+/** Invites kept at most: the newest, so the list can't grow forever. As the phone's. */
+export const MAX_INVITES = 200;
+const EXPIRED = "This invite has expired. Ask for a new QR code.";
 const MAX_GUEST_ISSUES = 200;
 /** The header a guest's page shows its ticket in on /g/file and /g/shot reads. */
 export const TICKET_HEADER = "x-airvite-ticket";
@@ -246,11 +251,48 @@ export function whoJoins(all: HostedGuest[], pass: string | undefined, here: (id
 
 /**
  * An invite's link through GUEST_SITE, from its direct one (http://<ip:port>/g#i=…&k=…) and this host's identity
- * public key (b64u point), which the site seals the guest's pass to: undefined for any other link.
+ * public key (b64u point), which the site seals the guest's pass to: undefined for any other link. `name`, this host's,
+ * rides along as `n` (its first 40 characters, URL-encoded; PLAIN and unauthenticated, only a label for the site's saved
+ * chat), as the phone's.
  */
-export function siteLink(direct: string, hostKey: string): string | undefined {
+export function siteLink(direct: string, hostKey: string, name?: string): string | undefined {
   const m = /^http:\/\/([^/#]+)\/g#(i=[A-Za-z0-9_-]+&k=[A-Za-z0-9_-]+)$/.exec(direct);
-  return m ? `${GUEST_SITE}/g#h=${m[1]}&${m[2]}&g=${hostKey}` : undefined;
+  // Lone surrogates out first: encodeURIComponent throws on them.
+  const n = Array.from((name ?? "").replace(/\p{Cs}/gu, "")).slice(0, 40).join("");
+  return m ? `${GUEST_SITE}/g#h=${m[1]}&${m[2]}&g=${hostKey}${n ? `&n=${encodeURIComponent(n)}` : ""}` : undefined;
+}
+
+/** An invite as kept: its public id, its key (b64u; in the QR after `#`), when it was made and until when anyone may join. */
+export interface KeptInvite {
+  id: string;
+  key: string;
+  at: number;
+  until: number;
+}
+
+/** The invites to keep at `now`: made within GUEST_RETURN_MS, the newest MAX_INVITES. As the phone's Guests.keptInvites. */
+export function keptInvites(list: KeptInvite[], now: number): KeptInvite[] {
+  return list.filter((j) => now - j.at < GUEST_RETURN_MS).sort((a, b) => b.at - a.at).slice(0, MAX_INVITES);
+}
+
+/** The kept invites from their saved text; anything unreadable is left out (only known guests' returns are lost). */
+export function parsedInvites(raw: string | undefined): KeptInvite[] {
+  try {
+    const list = raw ? (JSON.parse(raw) as unknown) : [];
+    return Array.isArray(list) ? list.filter((j): j is KeptInvite => typeof j?.id === "string" && typeof j.key === "string" && Number.isFinite(j.at) && Number.isFinite(j.until)) : [];
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Who may join with an invite at `now`: "anyone" until its `until` (GUEST_INVITE_MS); then "known", only a guest this
+ * host already knows by their pass, until GUEST_RETURN_MS after it was made; undefined after that, or with no invite.
+ * As the phone's Guests.inviteOpenTo.
+ */
+export function inviteOpenTo(j: KeptInvite | undefined, now: number): "anyone" | "known" | undefined {
+  if (!j || now - j.at >= GUEST_RETURN_MS) return undefined;
+  return j.until >= now ? "anyone" : "known";
 }
 
 /**
@@ -414,8 +456,11 @@ const isHeic = (a: Attachment) => /^image\/hei[cf]/i.test(a.mimeType) || /\.hei[
 export function registerGuests(app: FastifyInstance, ctx: GuestsContext) {
   const { contacts } = ctx;
   let closed = false;
-  /** Invites, by their public id: the key (in the QR after `#`, never sent here) and until when it can be joined with. */
-  const joins = new Map<string, { key: Uint8Array; until: number }>();
+  /**
+   * Invites, by their public id: the key (in the QR after `#`, never sent here) and until when anyone can join with it
+   * (inviteOpenTo). Kept in INVITES as the guest list's secrets are, so a known guest can come back after a restart.
+   */
+  const joins = new Map(parsedInvites(contacts.setting(INVITES)).map((j) => [j.id, j]));
   const sockets = new Map<string, Session>();
   /** Live connections by their tickets, gone with the connection. */
   const tickets = new Map<string, Session>();
@@ -949,9 +994,10 @@ export function registerGuests(app: FastifyInstance, ctx: GuestsContext) {
     }
     const inviteId = str(hello, "i");
     const invite = inviteId !== undefined ? joins.get(inviteId) : undefined;
-    if (!invite || invite.until < now) throw new Denied(inviteId !== undefined ? "This invite has expired. Ask for a new QR code." : UNKNOWN);
-    const got = opened(invite.key);
-    if (!got) throw new Denied("This invite can't be used. Ask for a new QR code.");
+    const open = inviteOpenTo(invite, now);
+    if (!open) throw new Denied(inviteId !== undefined ? EXPIRED : UNKNOWN);
+    const got = opened(unb64u(invite!.key));
+    if (!got) throw new Denied(open === "anyone" ? "This invite can't be used. Ask for a new QR code." : EXPIRED);
     const ua = (str(got.inner, "ua") ?? "").slice(0, 400);
     const name = str(got.inner, "name")?.trim().slice(0, 40) || nameFor(ua);
     // Its guest pass, when it came through GUEST_SITE sealed to this laptop, for this address and invite: a known one is
@@ -960,6 +1006,10 @@ export function registerGuests(app: FastifyInstance, ctx: GuestsContext) {
     // Else past guests not here now: it may be one of them, whose saved login this browser lost. Only the owner can
     // say. At most MAX_ASKS asks at once: past that, someone new (as an unanswered ask would be), so no one queues.
     const who = whoJoins(guests, pass, (g) => sockets.has(g), asks.size);
+    // Past GUEST_INVITE_MS only a guest known by their pass (sealed by GUEST_SITE to this laptop's key, for this address
+    // and this invite: encrypted + authenticated, not signed) comes back; anyone else, as today, is told it expired, and
+    // the owner is never asked.
+    if (open === "known" && !who.known) throw new Denied(EXPIRED);
     if (who.ask.length) return { isNew: true, inbound: got.inbound, h2g: got.h2g, joining: { ua, name, past: who.ask, pass } };
     const { kept, guest } = settled(guests, who.known, ua, name, now, pass);
     keep(kept);
@@ -1484,20 +1534,23 @@ export function registerGuests(app: FastifyInstance, ctx: GuestsContext) {
 
   const api = {
     /**
-     * A fresh invite, joinable for GUEST_INVITE_MS and as often as needed meanwhile; undefined without a Wi-Fi address.
-     * `url` goes through GUEST_SITE for the guest's pass; `direct`, the same invite straight here, works without internet.
+     * A fresh invite, joinable for GUEST_INVITE_MS and as often as needed meanwhile, then by known guests alone until
+     * GUEST_RETURN_MS; undefined without a Wi-Fi address. `url` goes through GUEST_SITE for the guest's pass; `direct`,
+     * the same invite straight here, works without internet.
      */
     invite(): { url: string; direct: string; until: number } | undefined {
       const at = ctx.address();
       if (!at) return undefined;
       const now = Date.now();
-      for (const [id, j] of joins) if (j.until < now) joins.delete(id);
       const id = b64u(randomBytes(16));
-      const key = randomBytes(32);
+      const key = b64u(randomBytes(32));
       const until = now + GUEST_INVITE_MS;
-      joins.set(id, { key, until });
-      const direct = `${at}/g#i=${id}&k=${b64u(key)}`;
-      return { url: siteLink(direct, contacts.identity().publicKey) ?? direct, direct, until };
+      const kept = keptInvites([...joins.values(), { id, key, at: now, until }], now);
+      joins.clear();
+      for (const j of kept) joins.set(j.id, j);
+      contacts.setSetting(INVITES, JSON.stringify(kept));
+      const direct = `${at}/g#i=${id}&k=${key}`;
+      return { url: siteLink(direct, contacts.identity().publicKey, ctx.selfName()) ?? direct, direct, until };
     },
 
     /** Every guest as the window lists them, removed ones too (their chats keep their names). */

@@ -58,6 +58,9 @@ import java.util.concurrent.atomic.AtomicInteger
  */
 @Serializable data class HostedGuest(val id: String, val token: String, val name: String, val ua: String, val lastSeen: Long, val removed: Boolean = false, val key: String = "", val pass: String = "")
 
+/** An invite as kept: its public id, its key (base64url; in the QR after `#`), when it was made and until when anyone may join. */
+@Serializable data class KeptInvite(val id: String, val key: String, val at: Long, val until: Long)
+
 /** An issue a guest filed from their page: its DevLog id, title and when, and its repo folder once known. */
 @Serializable data class GuestIssue(val id: String, val title: String, val at: Long, val folder: String? = null)
 
@@ -95,10 +98,11 @@ class Guests(
     /** The guest reacted (not took it back) to one of this phone's own messages in their chat: who, and with what. */
     private val onReaction: (Message, String, String) -> Unit = { _, _, _ -> },
 ) {
-    /** An invite: its key (in the QR after `#`, never sent here) and until when it can be joined with. */
-    private class Invite(val key: ByteArray, val until: Long)
-    /** Invites, by their public id. */
-    private val joins = ConcurrentHashMap<String, Invite>()
+    /**
+     * Invites, by their public id: the key (in the QR after `#`, never sent here) and until when anyone can join with it
+     * ([inviteOpenTo]). Kept in [INVITES] as the guest list's secrets are, so a known guest can come back after a restart.
+     */
+    private val joins by lazy { ConcurrentHashMap(parsedInvites(runCatching { store.setting(INVITES) }.getOrNull()).associateBy { it.id }) }
 
     /**
      * A guest's connection after its handshake: frames opened in order with the guest-to-host key, and sealed and sent
@@ -135,6 +139,8 @@ class Guests(
     data class GuestAsk(val id: String, val name: String, val past: List<HostedGuest>, val open: Boolean = true)
     /** Who a browser joining with an invite is ([whoJoins]): a guest known by its pass, or the past guests to ask about. */
     data class Join(val known: String? = null, val ask: List<HostedGuest> = emptyList())
+    /** Who may join with an invite: anyone, or only a guest this phone already knows by their pass. */
+    enum class InviteOpen { ANYONE, KNOWN }
     private val _asks = MutableStateFlow<List<GuestAsk>>(emptyList())
     /** Browsers waiting for the owner's answer, oldest first: the sheet asks about the first. */
     val asks: StateFlow<List<GuestAsk>> = _asks
@@ -189,25 +195,28 @@ class Guests(
     }
 
     /**
-     * A fresh invite, joinable for ten minutes and as often as needed meanwhile; null without a Wi-Fi address. `i` is
-     * its public id; `k`, its 32-byte key, sits after `#`, so the browser never sends it anywhere.
+     * A fresh invite, joinable for ten minutes and as often as needed meanwhile, then by known guests alone until
+     * [RETURN_MS]; null without a Wi-Fi address. `i` is its public id; `k`, its 32-byte key, sits after `#`, so the
+     * browser never sends it anywhere.
      */
     fun invite(): String? {
         val at = address() ?: return null
         val now = System.currentTimeMillis()
-        joins.entries.removeIf { it.value.until < now }
         val id = PairCrypto.b64(random(16))
-        val key = random(32)
-        joins[id] = Invite(key, now + JOIN_MS)
+        val key = PairCrypto.b64(random(32))
+        joins[id] = KeptInvite(id, key, now, now + JOIN_MS)
+        joins.keys.retainAll(keptInvites(joins.values.toList(), now).map { it.id }.toSet())
+        // Written on the loop, from what's kept then, so two invites never overwrite each other.
+        scope.launch(loop) { runCatching { store.setSetting(INVITES, wire.encodeToString(keptInvites(joins.values.toList(), System.currentTimeMillis()))) } }
         android.util.Log.i("AirViteGuest", "invite $id")
-        return "$at/g#i=$id&k=${PairCrypto.b64(key)}"
+        return "$at/g#i=$id&k=$key"
     }
 
     /**
      * The QR's link for an invite (from [invite], or the same at the hotspot's address): through [GUEST_SITE], which
      * adds the guest's pass for this phone and moves on to `direct`. `direct` itself works without internet.
      */
-    fun siteLink(direct: String): String = siteLink(direct, store.identity.publicKey) ?: direct
+    fun siteLink(direct: String): String = siteLink(direct, store.identity.publicKey, selfName()) ?: direct
 
     private class Denied(val why: String) : Exception(why)
     /** A hello from a guest the owner removed: told so, with who ended it. */
@@ -274,9 +283,10 @@ class Guests(
             keep(all.map { if (it.id == id) now2 else it })
             return Admitted(now2, false, inbound, h2g)
         }
-        val invite = hello.str("i")?.let { joins[it] }?.takeIf { it.until >= now }
-            ?: throw Denied(if (hello.str("i") != null) "This invite has expired. Ask for a new QR code." else UNKNOWN)
-        val (inner, inbound, h2g) = opened(invite.key) ?: throw Denied("This invite can't be used. Ask for a new QR code.")
+        val invite = hello.str("i")?.let { joins[it] }
+        val open = inviteOpenTo(invite, now) ?: throw Denied(if (hello.str("i") != null) EXPIRED else UNKNOWN)
+        val (inner, inbound, h2g) = opened(PairCrypto.unb64(invite!!.key))
+            ?: throw Denied(if (open == InviteOpen.ANYONE) "This invite can't be used. Ask for a new QR code." else EXPIRED)
         val ua = inner.str("ua").orEmpty().take(400)
         val name = inner.str("name")?.trim()?.take(40)?.takeIf { it.isNotEmpty() } ?: nameFor(ua)
         // Its guest pass, when it came through GUEST_SITE sealed to this phone, for one of its addresses and this invite:
@@ -287,6 +297,10 @@ class Guests(
         // say. At most MAX_ASKS asks at once (taken here, on the loop; given back when the ask ends): past that, someone
         // new, as an unanswered ask would be, so no one queues.
         val who = whoJoins(all, pass, sockets.keys, asking)
+        // Past ten minutes only a guest known by their pass (sealed by GUEST_SITE to this phone's key, for this address and
+        // this invite: encrypted + authenticated, not signed) comes back; anyone else, as today, is told it expired, and
+        // the owner is never asked.
+        if (!admits(open, who)) throw Denied(EXPIRED)
         if (who.ask.isNotEmpty()) {
             asking++
             return Admitted(null, true, inbound, h2g, Joining(ua, name, who.ask, pass))
@@ -1283,15 +1297,51 @@ class Guests(
 
         /**
          * An invite's link through [GUEST_SITE], from its direct one (http://<ip:port>/g#i=…&k=…) and this phone's identity
-         * public key (b64u point), which the site seals the guest's pass to: null for any other link.
+         * public key (b64u point), which the site seals the guest's pass to: null for any other link. `name`, this phone's,
+         * rides along as `n` (its first 40 characters, URL-encoded; PLAIN and unauthenticated, only a label for the site's
+         * saved chat), as the laptop's.
          */
-        fun siteLink(direct: String, hostKey: String): String? =
-            Regex("^http://([^/#]+)/g#(i=[A-Za-z0-9_-]+&k=[A-Za-z0-9_-]+)$").find(direct)?.let { "$GUEST_SITE/g#h=${it.groupValues[1]}&${it.groupValues[2]}&g=$hostKey" }
+        fun siteLink(direct: String, hostKey: String, name: String? = null): String? {
+            val m = Regex("^http://([^/#]+)/g#(i=[A-Za-z0-9_-]+&k=[A-Za-z0-9_-]+)$").find(direct) ?: return null
+            // Lone surrogates out first, as the laptop drops them; then 40 characters (code points).
+            val cps = name.orEmpty().codePoints().filter { it !in 0xD800..0xDFFF }.limit(40).toArray()
+            val n = String(cps, 0, cps.size)
+            val tail = if (n.isEmpty()) "" else "&n=" + java.net.URLEncoder.encode(n, "UTF-8").replace("+", "%20")
+            return "$GUEST_SITE/g#h=${m.groupValues[1]}&${m.groupValues[2]}&g=$hostKey$tail"
+        }
+
+        /**
+         * Who may join with an invite at `now`: [InviteOpen.ANYONE] until its `until` (ten minutes); then
+         * [InviteOpen.KNOWN] until [RETURN_MS] after it was made; null after that, or with no invite. As the laptop's.
+         */
+        fun inviteOpenTo(j: KeptInvite?, now: Long): InviteOpen? = when {
+            j == null || now - j.at >= RETURN_MS -> null
+            j.until >= now -> InviteOpen.ANYONE
+            else -> InviteOpen.KNOWN
+        }
+
+        /** Whether a hello on an invite open to `open` may go on as `who`: anyone on a fresh one; later, only a guest known by their pass. */
+        fun admits(open: InviteOpen, who: Join): Boolean = open == InviteOpen.ANYONE || who.known != null
+
+        /** The invites to keep at `now`: made within [RETURN_MS], the newest [MAX_INVITES]. As the laptop's keptInvites. */
+        fun keptInvites(list: List<KeptInvite>, now: Long): List<KeptInvite> =
+            list.filter { now - it.at < RETURN_MS }.sortedByDescending { it.at }.take(MAX_INVITES)
+
+        /** The kept invites from their saved text; unreadable text is none (only known guests' returns are lost). */
+        fun parsedInvites(raw: String?): List<KeptInvite> =
+            raw?.let { runCatching { wire.decodeFromString<List<KeptInvite>>(it) }.getOrNull() }.orEmpty()
 
         private val PASS = Regex("^[A-Za-z0-9_-]{43}$")
         private const val FILED = "guest_issues"
         private const val MAX_GUEST_ISSUES = 200
         private const val JOIN_MS = 10 * 60_000L
+        /** How long an invite's key is kept, for known guests alone past [JOIN_MS]: the protocol's GUEST_RETURN_MS. */
+        const val RETURN_MS = 30 * 86_400_000L
+        /** Invites kept at most: the newest, so the list can't grow forever. As the laptop's. */
+        const val MAX_INVITES = 200
+        /** Invites kept ([KeptInvite] list), as the guest list is. */
+        private const val INVITES = "guest_invites"
+        private const val EXPIRED = "This invite has expired. Ask for a new QR code."
         /** The header a guest's page shows its ticket in on /g/file and /g/shot reads. */
         const val TICKET_HEADER = "X-AirVite-Ticket"
         /** As the protocol's GUEST_PLAIN_MIN_BYTES: a file this big may be saved on an iPhone by a plain link, unencrypted, once the guest says yes. */

@@ -185,6 +185,11 @@ export const GUEST_SITE = "https://airvite.vercel.app";
 /** How long an invite to the guest page lets a new guest join. */
 export const GUEST_INVITE_MS = 10 * 60_000;
 /**
+ * How long a host keeps an invite's key: past GUEST_INVITE_MS only a guest it already knows (by the pass sealed to it
+ * for that invite) may come back with it; anyone new needs a fresh QR.
+ */
+export const GUEST_RETURN_MS = 30 * 24 * 60 * 60_000;
+/**
  * A host's file at least this big may be saved on an iPhone through a plain link (/g/plain/<token>): Safari can't keep
  * a file this size in memory to open it, so it travels UNENCRYPTED on the Wi-Fi, only after the guest says yes. Smaller
  * files, and every other browser, save sealed. Both hosts refuse plain links below it.

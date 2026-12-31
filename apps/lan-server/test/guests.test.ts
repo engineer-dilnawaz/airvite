@@ -4,11 +4,11 @@ import { mkdir, mkdtemp, truncate, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import WebSocket from "ws";
-import { GUEST_PLAIN_MIN_BYTES, GUEST_PLAIN_MS, guestChatId, routes, SHARE_MAX_FILES, SHARE_MAX_PENDING, type GuestInvite, type Message, type ServerEvent, type ShareDetail } from "@landrop/protocol";
+import { GUEST_INVITE_MS, GUEST_PLAIN_MIN_BYTES, GUEST_PLAIN_MS, GUEST_RETURN_MS, guestChatId, routes, SHARE_MAX_FILES, SHARE_MAX_PENDING, type GuestInvite, type Message, type ServerEvent, type ShareDetail } from "@landrop/protocol";
 import { agree, b64u, BodyOpener, bodyKey, ephemeral, FrameCipher, GUEST_CHUNK, nonceOf, open as openSealed, seal, sealBody, sessionKeys, unb64u } from "@landrop/protocol/guest-crypto";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { fakeDiscovery } from "../src/discovery.js";
-import { guestName, MAX_ASKS, mayResume, passHash, sealedPass, siteLink, whoJoins, RENAMES_PER_MINUTE, renameRefusal, REPORTS_PER_HOUR, reportAllowed, sealWhole, type GuestIssues, type HostedGuest } from "../src/guests.js";
+import { guestName, keptInvites, MAX_ASKS, MAX_INVITES, parsedInvites, mayResume, passHash, sealedPass, siteLink, whoJoins, RENAMES_PER_MINUTE, renameRefusal, REPORTS_PER_HOUR, reportAllowed, sealWhole, type GuestIssues, type HostedGuest } from "../src/guests.js";
 import { connect, laptop, type Laptop } from "./peers.js";
 import { browserName, setUpShares, shareDecision, ShareStore, viewerTitle } from "../src/shares.js";
 import { DatabaseSync } from "node:sqlite";
@@ -137,8 +137,9 @@ describe("hosting browser guests", () => {
     const me = await host();
     const inv = await invite(me);
     expect(inv.direct).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/g#i=[A-Za-z0-9_-]+&k=[A-Za-z0-9_-]{43}$/);
-    // The QR goes through the site for the guest's pass, carrying the same invite after `#` only.
-    expect(inv.url).toBe(`https://airvite.vercel.app/g#h=${new URL(inv.direct).host}&${inv.direct.split("#")[1]}&g=${inv.g}`);
+    // The QR goes through the site for the guest's pass, carrying the same invite after `#` only, and this laptop's name
+    // for the site to label the saved chat with.
+    expect(inv.url).toBe(`https://airvite.vercel.app/g#h=${new URL(inv.direct).host}&${inv.direct.split("#")[1]}&g=${inv.g}&n=Sayyam's%20Mac`);
     expect(unb64u(inv.g).length).toBe(65);
     const g = await guest(me.base, { invite: inv });
     const w = await welcomeOf(g);
@@ -528,6 +529,58 @@ describe("hosting browser guests", () => {
     expect(stranger.history).toEqual([]);
   });
 
+  // A QR seen once may be reused for 10 minutes by anyone in the room; after that a stranger who photographed it must not
+  // get in (nor make the owner answer a question), but the guest who joined with it, whose browser lost its login, may
+  // come back by their pass for 30 days, across a restart of this laptop, and never after.
+  it("lets a known guest back in on an invite past its ten minutes by their pass, for 30 days and after a restart, and nobody else", async () => {
+    let me = await host();
+    const pass = b64u(randomBytes(32));
+    const inv = await invite(me);
+    const sealedFor = (h: string, p = pass) => sealPass(inv.g, { p, h, i: inv.i });
+    const first = await guest(me.base, { invite: inv, name: "Cousin", pass: sealedFor(inv.h) });
+    const w = await welcomeOf(first);
+    first.socket.close();
+    await until(() => first.closed());
+    await eventOf(me, "device:updated", (e) => e.device.id === w.guestId && !e.device.here);
+
+    const real = Date.now.bind(Date);
+    let later = vi.spyOn(Date, "now").mockImplementation(() => real() + GUEST_INVITE_MS + 60_000);
+    try {
+      const refused = async (join: Parameters<typeof guest>[1]) => {
+        const g = await guest(me.base, join);
+        await g.waitFor((f) => f.t === "denied", g.plain);
+        expect(g.plain.find((f) => f.t === "denied")!.why).toBe("This invite has expired. Ask for a new QR code.");
+        expect(g.frames.some((f) => f.t === "wait")).toBe(false);
+      };
+      // A stranger's pass, or none: expired as before, and the owner isn't asked even though a past guest exists.
+      await refused({ invite: inv, pass: sealedFor(inv.h, b64u(randomBytes(32))) });
+      await refused({ invite: inv });
+      // The guest it knows by that pass: back into their own chat.
+      const back = await guest(me.base, { invite: inv, pass: sealedFor(inv.h) });
+      expect((await welcomeOf(back)).guestId).toBe(w.guestId);
+      back.socket.close();
+      await until(() => back.closed());
+
+      // Restarted: the invite's key was kept, so the same guest still gets back in (sealed for the address it now has).
+      open.splice(open.indexOf(me), 1);
+      await me.close();
+      me = await laptop(fakeDiscovery.bus(), me.name, me.dataDir, "home", { ownUrls: (port) => [`http://127.0.0.1:${port}`], guestPage: join(me.dataDir, "guest.html") });
+      open.push(me);
+      const h = new URL(me.base).host;
+      const again = await guest(me.base, { invite: inv, pass: sealedFor(h) });
+      expect((await welcomeOf(again)).guestId).toBe(w.guestId);
+      again.socket.close();
+      await until(() => again.closed());
+
+      // Past 30 days the key is gone: even the guest it knows needs a fresh QR.
+      later.mockRestore();
+      later = vi.spyOn(Date, "now").mockImplementation(() => real() + GUEST_RETURN_MS + 60_000);
+      await refused({ invite: inv, pass: sealedFor(h) });
+    } finally {
+      later.mockRestore();
+    }
+  });
+
   // A link made with someone else's address `h` sends the victim's browser (and its sealed pass) to that someone's page,
   // who may pass it on to the real host with a QR they saw. The host must take a pass only when it was sealed to its own
   // key for its own address and for the invite joining; otherwise the join is as one without a pass (the owner is asked).
@@ -886,6 +939,31 @@ describe("guest passes on the laptop", () => {
     const direct = `http://192.168.0.5:4545/g#i=${"A".repeat(22)}&k=${"B".repeat(43)}`;
     expect(siteLink(direct, "G".repeat(87))).toBe(`https://airvite.vercel.app/g#h=192.168.0.5:4545&i=${"A".repeat(22)}&k=${"B".repeat(43)}&g=${"G".repeat(87)}`);
     expect(siteLink("http://192.168.0.5:4545/elsewhere", "G".repeat(87))).toBeUndefined();
+  });
+
+  // Kept invite keys are secrets on disk: they must age out after 30 days and never pile up past a fixed count, and a
+  // damaged list must cost only known guests' returns, never a crash or a refused fresh invite.
+  it("keeps invites only for 30 days, at most MAX_INVITES of the newest, and reads a damaged list as none", () => {
+    const now = 10 * GUEST_RETURN_MS;
+    const j = (n: number, at: number) => ({ id: `id${n}`, key: "k", at, until: at + GUEST_INVITE_MS });
+    expect(keptInvites([j(1, now - GUEST_RETURN_MS), j(2, now - GUEST_RETURN_MS + 1)], now).map((x) => x.id)).toEqual(["id2"]);
+    const many = Array.from({ length: MAX_INVITES + 5 }, (_, n) => j(n, now - n));
+    const kept = keptInvites(many, now);
+    expect(kept.length).toBe(MAX_INVITES);
+    expect(kept[0]!.id).toBe("id0");
+    expect(parsedInvites(JSON.stringify(kept))).toEqual(kept);
+    expect(parsedInvites("{not json")).toEqual([]);
+    expect(parsedInvites(JSON.stringify([{ id: 1 }, null, j(7, now)]))).toEqual([j(7, now)]);
+    expect(parsedInvites(undefined)).toEqual([]);
+  });
+
+  it("names the host in the site link as n, its first 40 characters encoded, and never throws on a broken name", () => {
+    const direct = `http://192.168.0.5:4545/g#i=${"A".repeat(22)}&k=${"B".repeat(43)}`;
+    const n = (name: string) => new URLSearchParams(new URL(siteLink(direct, "G", name)!).hash.slice(1)).get("n");
+    expect(n("Sayyam's Mac & co")).toBe("Sayyam's Mac & co");
+    expect(n("x".repeat(50))).toBe("x".repeat(40));
+    expect(n("\ud800 Mac")).toBe(" Mac");
+    expect(siteLink(direct, "G", "")).toBe(siteLink(direct, "G"));
   });
 
   // The site seals with WebCrypto and the phone opens with its platform crypto: all three must agree byte for byte.
