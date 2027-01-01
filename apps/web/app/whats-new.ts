@@ -24,6 +24,11 @@ export const RELEASES: { version: string; required?: boolean; features: Feature[
         tryIt: "Settings → Chats → Wi-Fi Lounge, if you want it back.",
       },
       {
+        title: "New chat wallpapers",
+        description: "Chat backgrounds are now full of small line drawings, in light and dark: Doodles, Tech, Nature, Food and Travel, or Plain.",
+        tryIt: "Settings → Chats → Chat wallpaper.",
+      },
+      {
         title: "My Notes",
         description: "Your chat with yourself is now called My Notes.",
         tryIt: "Open the chat list.",
