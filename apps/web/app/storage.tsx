@@ -68,23 +68,27 @@ export function StoragePage(props: {
   return props.isHost ? <HostStorage {...props} /> : <BrowserStorage serverBase={props.serverBase} onNotice={props.onNotice} />;
 }
 
+/** The last numbers, kept while the window is open, so the page shows them at once and measures again quietly, as the phone's does. */
+let lastReport: StorageReport | undefined;
+let lastLocal: { clipboard: number; cache: number } | undefined;
+
 function HostStorage({ api, scanned, chatTitle, chatAvatar, preview, onOpenClipboard, onNotice }: Parameters<typeof StoragePage>[0]) {
   const bridge = typeof window === "undefined" ? undefined : window.landrop?.storage;
-  const [report, setReport] = useState<StorageReport>();
-  const [local, setLocal] = useState<{ clipboard: number; cache: number }>();
+  const [report, setReport] = useState<StorageReport | undefined>(lastReport);
+  const [local, setLocal] = useState<{ clipboard: number; cache: number } | undefined>(lastLocal);
   const [openChat, setOpenChat] = useState<string>();
   const [ask, setAsk] = useState<Ask>();
   const [pickingAge, setPickingAge] = useState(false);
 
-  const load = () => {
-    api<StorageReport>(routes.storage, "GET").then(setReport, (err: Error) => onNotice(err.message));
-    void bridge?.get().then(setLocal);
-  };
+  // Measured again each time, the numbers changing in place rather than a wait behind "Measuring…".
   const measure = () => {
-    setReport(undefined);
-    load();
+    api<StorageReport>(routes.storage, "GET").then(
+      (r) => setReport((lastReport = r)),
+      (err: Error) => onNotice(err.message),
+    );
+    void bridge?.get().then((l) => setLocal((lastLocal = l)));
   };
-  useEffect(load, []);
+  useEffect(measure, []);
   /** The owner didn't confirm it's them: backing out leaves everything as it was; not being asked at all says so. */
   const notConfirmed = (why: string) => {
     if (why === "failed") onNotice("Couldn't check it's you, so nothing was cleared. Try again.");

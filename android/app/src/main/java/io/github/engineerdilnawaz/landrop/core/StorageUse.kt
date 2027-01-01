@@ -9,6 +9,7 @@ import kotlinx.coroutines.yield
  * What LANDrop keeps on this phone, in bytes, split as the laptops' Settings → Storage splits it. Everything here is this
  * phone's own copy: the laptops in its chats keep theirs.
  */
+@kotlinx.serialization.Serializable
 data class StorageUse(
     val photosVideos: Long,
     val documents: Long,
@@ -50,6 +51,16 @@ suspend fun measureStorage(context: Context, store: Store): StorageUse = withCon
         byChat = files.groupBy { it.chatId }.map { (chat, f) -> Triple(chat, f.size, f.sumOf { it.size }) }.sortedByDescending { it.third },
         olderThan = STORAGE_AGES.map { days -> files.filter { it.createdAt < now - days * DAY_MS }.let { Triple(days, it.size, it.sumOf { f -> f.size }) } },
     )
+}
+
+private const val LAST_USE = "storage_use"
+
+/** The last measurement, kept so Settings → Storage shows at once, then measures again quietly; null before the first. */
+fun Store.lastStorageUse(): StorageUse? = setting(LAST_USE)?.let { runCatching { wire.decodeFromString(StorageUse.serializer(), it) }.getOrNull() }
+
+/** Measures, as [measureStorage], and keeps the result for the next time the page opens. */
+suspend fun remeasureStorage(context: Context, store: Store): StorageUse = measureStorage(context, store).also {
+    withContext(Dispatchers.IO) { runCatching { store.setSetting(LAST_USE, wire.encodeToString(StorageUse.serializer(), it)) } }
 }
 
 /** Files sent more than `days` ago that are kept on this phone. */

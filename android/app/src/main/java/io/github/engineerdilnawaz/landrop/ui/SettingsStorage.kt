@@ -56,7 +56,8 @@ import io.github.engineerdilnawaz.landrop.core.Node
 import io.github.engineerdilnawaz.landrop.core.StorageUse
 import io.github.engineerdilnawaz.landrop.core.StoredFile
 import io.github.engineerdilnawaz.landrop.core.clearCache
-import io.github.engineerdilnawaz.landrop.core.measureStorage
+import io.github.engineerdilnawaz.landrop.core.lastStorageUse
+import io.github.engineerdilnawaz.landrop.core.remeasureStorage
 import io.github.engineerdilnawaz.landrop.core.storedOlderThan
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.Dispatchers
@@ -135,7 +136,11 @@ fun StoragePage(node: Node, go: Go) {
     var openChat by remember { mutableStateOf<String?>(null) }
     var ask by remember { mutableStateOf<StorageAsk?>(null) }
     var pickingAge by remember { mutableStateOf(false) }
-    LaunchedEffect(measured) { use = measureStorage(context, node.store) }
+    // The last numbers at once, then measured again quietly: they change in place, with no wait each time it opens.
+    LaunchedEffect(measured) {
+        if (use == null) use = withContext(Dispatchers.IO) { node.store.lastStorageUse() }
+        use = remeasureStorage(context, node.store)
+    }
     val again = { measured++ }
 
     fun freed(bytes: Long) {
