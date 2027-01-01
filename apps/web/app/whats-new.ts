@@ -15,6 +15,35 @@ export interface Feature {
  */
 export const RELEASES: { version: string; required?: boolean; features: Feature[] }[] = [
   {
+    version: "0.2.39",
+    features: [
+      {
+        title: "Notifications on older phones",
+        description: "On Android 12 or older, messages, calls and file transfers now show their notifications. Until now none showed there at all.",
+        tryIt: "On an Android 12 phone, leave the app and have someone send you a message.",
+        on: "android",
+      },
+      {
+        title: "Previews on older phones",
+        description: "Text, code and table files open in the preview on Android 12 or older, inside zips too, instead of saying Couldn't open. Share links no longer close the app on Android 13 or older.",
+        tryIt: "Open a .js or .txt file from a chat or a zip on an Android 12 phone.",
+        on: "android",
+      },
+      {
+        title: "Their photo straight away",
+        description: "A device your phone reaches without finding it nearby first shows its photo from the start, not its default face for a while.",
+        tryIt: "Message your phone from the laptop and look at the laptop's picture in the chat list.",
+        on: "android",
+      },
+      {
+        title: "Long lines wrap in a narrow window",
+        description: "With Wrap on, a long line with no spaces, like a link or a cURL command, wraps inside the window instead of running off its edge.",
+        tryIt: "Open a cURL command in a narrow window and turn on Wrap.",
+        on: "laptop",
+      },
+    ],
+  },
+  {
     version: "0.2.38",
     features: [
       {
