@@ -1,12 +1,10 @@
 package io.github.engineerdilnawaz.landrop
 
-import android.Manifest
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.LinearGradient
@@ -90,7 +88,7 @@ object Floating {
     /** Puts the bubble up (again): its notification is hidden, so all that shows is the bubble. */
     fun show(context: Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
-        if (context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return
+        if (!context.mayNotify()) return
         runCatching {
             val manager = context.getSystemService(NotificationManager::class.java)
             manager.createNotificationChannel(NotificationChannel(CHANNEL, "Floating AirVite", NotificationManager.IMPORTANCE_HIGH).apply {

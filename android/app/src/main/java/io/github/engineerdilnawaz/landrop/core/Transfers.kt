@@ -1,6 +1,5 @@
 package io.github.engineerdilnawaz.landrop.core
 
-import android.Manifest
 import android.app.Notification
 import android.app.PendingIntent
 import android.app.job.JobInfo
@@ -10,13 +9,13 @@ import android.app.job.JobService
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import io.github.engineerdilnawaz.landrop.LanDropApp
+import io.github.engineerdilnawaz.landrop.mayNotify
 import io.github.engineerdilnawaz.landrop.MainActivity
 import io.github.engineerdilnawaz.landrop.R
 import java.util.concurrent.ConcurrentHashMap
@@ -68,6 +67,7 @@ class Transfers(private val context: Context, private val scope: CoroutineScope,
         runCatching { NotificationManagerCompat.from(context).cancel(id) }
     }
 
+    @androidx.annotation.RequiresApi(34)
     private fun asJob(id: Int, batch: Batch): Boolean = runCatching {
         waiting[id] = batch
         val info = JobInfo.Builder(id, ComponentName(context, TransferJob::class.java))
@@ -133,7 +133,7 @@ class Transfers(private val context: Context, private val scope: CoroutineScope,
     private fun notification(batch: Batch, fraction: Float) = notification(batch.title, fraction)
 
     private fun post(id: Int, notification: Notification) {
-        if (context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return
+        if (!context.mayNotify()) return
         runCatching { NotificationManagerCompat.from(context).notify(id, notification) }
     }
 

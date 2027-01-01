@@ -1,17 +1,16 @@
 package io.github.engineerdilnawaz.landrop.core
 
-import android.Manifest
 import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import io.github.engineerdilnawaz.landrop.LanDropApp
+import io.github.engineerdilnawaz.landrop.mayNotify
 import io.github.engineerdilnawaz.landrop.MainActivity
 import io.github.engineerdilnawaz.landrop.R
 
@@ -78,7 +77,7 @@ class CallService : Service() {
 
         /** A missed call stays in the notifications after its screen has gone, until tapped (opening the chat) or cleared. */
         private fun missed(context: Context, peer: String, name: String) {
-            if (context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return
+            if (!context.mayNotify()) return
             val notification = NotificationCompat.Builder(context, LanDropApp.CALLS)
                 .setSmallIcon(R.drawable.ic_notify)
                 .setContentTitle("Missed call")
@@ -97,7 +96,7 @@ class CallService : Service() {
          * once; with it in use, Android shows a call banner with Answer and Decline, as for a phone call.
          */
         private fun ringing(context: Context, peer: String, id: String, name: String) {
-            if (context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return
+            if (!context.mayNotify()) return
             val full = open(context, peer)
             val answer = PendingIntent.getActivity(
                 context, ANSWER_ID,

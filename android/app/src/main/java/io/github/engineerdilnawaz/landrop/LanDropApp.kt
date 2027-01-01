@@ -1,13 +1,11 @@
 package io.github.engineerdilnawaz.landrop
 
 import okio.Path.Companion.toPath
-import android.Manifest
 import android.app.Application
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Intent
-import android.content.pm.PackageManager
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import io.github.engineerdilnawaz.landrop.core.LOUNGE_CHAT_ID
@@ -18,6 +16,12 @@ import io.github.engineerdilnawaz.landrop.core.NoteKind
 import io.github.engineerdilnawaz.landrop.core.Notifier
 import io.github.engineerdilnawaz.landrop.core.PairView
 import io.github.engineerdilnawaz.landrop.core.PairedDevice
+
+/**
+ * Whether Android shows this app's notifications. Not a POST_NOTIFICATIONS check: that permission only exists from
+ * Android 13, and asked about on 12 or older it always reads denied, which kept every notification off there.
+ */
+fun android.content.Context.mayNotify(): Boolean = NotificationManagerCompat.from(this).areNotificationsEnabled()
 
 /** The process: one Node (this phone as a LANDrop) for the app's screens and its background service alike. */
 class LanDropApp : Application(), Notifier, coil3.SingletonImageLoader.Factory {
@@ -129,7 +133,7 @@ class LanDropApp : Application(), Notifier, coil3.SingletonImageLoader.Factory {
     )
 
     private fun post(id: Int, notification: android.app.Notification) {
-        if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return
+        if (!mayNotify()) return
         NotificationManagerCompat.from(this).notify(id, notification)
     }
 
@@ -430,7 +434,7 @@ class LanDropApp : Application(), Notifier, coil3.SingletonImageLoader.Factory {
      * update sheet. False when notifications aren't allowed, so it's told again once they are.
      */
     fun updateOut(version: String, hard: Boolean): Boolean {
-        if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return false
+        if (!mayNotify()) return false
         post(
             "update".hashCode(),
             NotificationCompat.Builder(this, UPDATES)
