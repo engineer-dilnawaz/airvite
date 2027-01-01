@@ -15,6 +15,34 @@ export interface Feature {
  */
 export const RELEASES: { version: string; required?: boolean; features: Feature[] }[] = [
   {
+    version: "0.2.43",
+    features: [
+      {
+        title: "Safe when storage runs out",
+        description:
+          "AirVite keeps 200 MB free so your chats can always save. A file that would eat into it waits, a pill at the top says storage is full, and once there's room again the pill goes and the file comes by itself. Nothing saved before is ever lost.",
+        tryIt: "Nothing to do. If storage fills up, tap the pill to see what to do.",
+      },
+      {
+        title: "Problems told inside AirVite",
+        description: "When something goes wrong on the laptop, such as its disk filling up, AirVite says so in its own window, with Report this problem, instead of a system popup.",
+        tryIt: "Nothing to do.",
+        on: "laptop",
+      },
+      {
+        title: "A clear screen instead of a crash",
+        description: "If AirVite can't open your chats when it starts, for example because storage is full, it says why and what to do, with Try again, instead of closing each time you open it. Nothing is deleted.",
+        tryIt: "Nothing to do.",
+      },
+      {
+        title: "Clipboard pictures after a restart",
+        description: "A picture shared through the clipboard from a laptop that had just restarted now arrives, instead of sometimes waiting until it was shared again.",
+        tryIt: "Share a picture from one laptop's clipboard right after restarting it.",
+        on: "laptop",
+      },
+    ],
+  },
+  {
     version: "0.2.42",
     features: [
       {
