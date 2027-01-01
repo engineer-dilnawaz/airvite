@@ -1726,6 +1726,19 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 30
      * Before fetching a counted file from someone else: false, and the person told why, when it's bigger than the cap on
      * its own. It isn't fetched: the Lounge's waits to be asked for again, any other says it was removed to save space.
      */
+    private var noRoomToldAt = 0L
+
+    /** Told once in a while, not for each of many files refused at once. */
+    fun noRoom() {
+        val now = System.currentTimeMillis()
+        if (now - noRoomToldAt < 30_000) return
+        noRoomToldAt = now
+        _storageNews.tryEmit(Space.NO_ROOM)
+    }
+
+    /** Whether a file of `bytes` may come in, as Space.hasRoom; the person is told when not. */
+    fun roomFor(bytes: Long): Boolean = Space.hasRoom(filesDir, bytes).also { if (!it) noRoom() }
+
     fun allowedBySize(m: Message): Boolean {
         val a = m.attachment ?: return true
         val cap = storageCap() ?: return true

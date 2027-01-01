@@ -2,6 +2,7 @@ import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypt
 import { createReadStream, createWriteStream, existsSync, mkdirSync, readdirSync } from "node:fs";
 import { copyFile, mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { ensureRoom } from "./space.js";
 import type { DatabaseSync, SQLInputValue, StatementSync } from "node:sqlite";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
@@ -1309,13 +1310,15 @@ export class ChatStore {
 
   /** Streams an attachment to disk, hashing as bytes arrive. Memory use is bounded by stream buffers. */
   async receive(id: string, senderId: string, body: Readable, contentLength: number | undefined): Promise<{ sha256: string }> {
-    const message = this.uploadable(id, senderId);
-    const attachment = message.attachment!;
-    if (this.uploads.has(id)) throw new HttpError(409, "Attachment is already uploading");
+    const attachment = this.uploadable(id, senderId).attachment!;
     if (contentLength === undefined) throw new HttpError(411, "Content-Length is required");
     if (contentLength !== attachment.size) {
       throw new HttpError(400, `Content-Length ${contentLength} does not match declared size ${attachment.size}`);
     }
+    // Refused before a byte is written when it would leave the disk too full to save the chats.
+    await ensureRoom(this.filesDir, attachment.size);
+    const message = this.uploadable(id, senderId);
+    if (this.uploads.has(id)) throw new HttpError(409, "Attachment is already uploading");
 
     const upload: Upload = {
       chatId: message.chatId,
@@ -1715,6 +1718,11 @@ export class ChatStore {
     const part = `${this.filePath(id)}.part`;
     let start = (await stat(part).catch(() => undefined))?.size ?? 0;
     if (start > size) start = 0;
+    // No room for the rest: left wanted as it is, fetched once there is, when its sender's heard from again.
+    if (await ensureRoom(this.filesDir, size - start).then(() => false, () => true)) {
+      this.pulls.delete(id);
+      return;
+    }
     this.setStatus(id, "uploading");
     const upload: Upload = { chatId: row.chat_id, controller, progress: { lastAt: performance.now(), lastBytes: start } };
     try {

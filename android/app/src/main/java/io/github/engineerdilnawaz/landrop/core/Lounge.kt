@@ -543,6 +543,8 @@ class Lounge(
             // Bigger than Keep at most on its own: not fetched, and the person is told why.
             if (!store.allowedBySize(m)) return@launch
             val part = store.partFile(id)
+            // No room for the rest: left wanted, fetched once there is, when its holder's heard from again.
+            if (!store.roomFor(a.size - (if (part.length() in 1..a.size) part.length() else 0L))) return@launch
             var start = if (part.length() in 1..a.size) part.length() else 0L
             moved(id, if (a.size > 0) start.toFloat() / a.size else 0f)
             val outcome = runCatching {

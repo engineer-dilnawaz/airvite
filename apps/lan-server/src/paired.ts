@@ -4,6 +4,7 @@ import { readdir, rename, rm, stat, truncate } from "node:fs/promises";
 import { promisify } from "node:util";
 import { gunzip, gzip } from "node:zlib";
 import { isAbsolute, join } from "node:path";
+import { ensureRoom } from "./space.js";
 import { Readable, Transform, pipeline as linkStreams } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
@@ -223,6 +224,8 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
       },
     });
     const partial = `${filePath(id)}.part`;
+    // Refused before a byte is written when it would leave the disk too full to save the chats.
+    await ensureRoom(contacts.filesDir, size - (resume?.from ?? 0));
     try {
       await pipeline([body instanceof Readable ? body : Readable.from(body), ...through, meter, createWriteStream(partial, { flags: resume ? "a" : "w" })]);
       if (received !== size) throw new HttpError(400, "Upload incomplete");
@@ -356,6 +359,8 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
     const path = contacts.clipPath(clip.id);
     const partial = `${path}.part`;
     try {
+      // Kept waiting, to fetch once there's room.
+      await ensureRoom(contacts.filesDir, clip.image.size);
       const route = routes.peerClip(clip.id);
       const res = await fetch(url + route, { redirect: "error", headers: signFor(device, "GET", route, "") });
       if (!res.ok || !res.body) return;

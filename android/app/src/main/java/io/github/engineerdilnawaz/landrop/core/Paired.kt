@@ -471,6 +471,8 @@ class Paired(
     private fun fetchPicture(device: PairedDevice, clip: Clip) {
         val image = clip.image ?: return
         val url = device.url ?: return
+        // No room: fetched again once there is, when its sharer's reached.
+        if (!Space.hasRoom(clipsDir(context), image.size)) return store.noRoom()
         if (!fetching.add(clip.id)) return
         val path = Routes.peerClip(clip.id)
         val headers = signed(device, "GET", path, "")
@@ -693,6 +695,8 @@ class Paired(
         return scope.launch(kotlinx.coroutines.Dispatchers.IO) {
             val part = store.partFile(message.id)
             val result = runCatching {
+                // No room for its copy: it fails as any copy that can't be made does, to Send again once there is.
+                if (!store.roomFor(a.size)) error(Space.NO_ROOM)
                 val digest = java.security.MessageDigest.getInstance("SHA-256")
                 var size = 0L
                 val meter = Meter(a.size) { moved(message.id, it) }
@@ -770,6 +774,8 @@ class Paired(
         if (a.sha256 == null || a.status != "uploading" || message.id in fetching) return
         // Bigger than Keep at most on its own: not fetched, and the person is told why.
         if (!store.allowedBySize(message)) return
+        // No room: left coming, fetched once there is, when its sender's reached again.
+        if (!store.roomFor(a.size)) return
         fetching.add(message.id)
         val path = Routes.peerFile(message.id)
         val key = keyFor(device)
@@ -1085,6 +1091,7 @@ class Paired(
      */
     fun keepStreamed(messageId: String) = scope.launch {
         val a = store.message(messageId)?.attachment?.takeIf { it.live } ?: return@launch
+        if (!store.roomFor(a.size)) return@launch
         if (!keeping.add(messageId)) return@launch
         onTransfer(listOf(messageId), "Saving a copy")
         val part = store.partFile(messageId)

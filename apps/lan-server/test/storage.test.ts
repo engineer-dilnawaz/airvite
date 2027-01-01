@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { openDatabase } from "../src/chat-counts.js";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import WebSocket from "ws";
 import {
   GROUP_CHAT_ID,
@@ -21,6 +21,7 @@ import {
 } from "@landrop/protocol";
 import { buildApp } from "../src/app.js";
 import { walk } from "../src/storage.js";
+import { SPACE_MARGIN_BYTES, space } from "../src/space.js";
 
 let root: string;
 let dataDir: string;
@@ -314,5 +315,29 @@ describe("clearing a browser's cache", () => {
     const res = await fetch(base + routes.clearCache);
     expect(res.status).toBe(204);
     expect(res.headers.get("clear-site-data")).toBe('"cache"');
+  });
+});
+
+// A disk filled by a big file left the chats unable to save. What would leave less than the margin free is refused
+// before a byte of it is written; a message still saves, and a file that fits still comes in.
+describe("a disk nearly full", () => {
+  it("refuses a file that would leave too little room, writing none of it, and takes one that fits", async () => {
+    const host = await join_("Sayyam's Mac");
+    const full = vi.spyOn(space, "free").mockResolvedValue(SPACE_MARGIN_BYTES + 1_000);
+    try {
+      const big = (await (await api(host, "POST", routes.messages, { chatId: GROUP_CHAT_ID, attachment: { name: "big.bin", size: 5_000, mimeType: "application/octet-stream" } })).json()) as Message;
+      const refused = await fetch(base + routes.attachmentData(big.id), {
+        method: "PUT",
+        headers: { authorization: `Bearer ${host.token}`, "content-type": "application/octet-stream" },
+        body: new Uint8Array(randomBytes(5_000)),
+      });
+      expect(refused.status).toBe(507);
+      expect(((await refused.json()) as { message: string }).message).toMatch(/no room/);
+      expect(existsSync(join(dataDir, "files", big.id))).toBe(false);
+      await sendFile(host, 500, "small.bin", "application/octet-stream");
+      expect((await api(host, "POST", routes.messages, { chatId: GROUP_CHAT_ID, text: "still saves" })).status).toBe(201);
+    } finally {
+      full.mockRestore();
+    }
   });
 });
