@@ -15,6 +15,23 @@ export interface Feature {
  */
 export const RELEASES: { version: string; required?: boolean; features: Feature[] }[] = [
   {
+    version: "0.2.41",
+    features: [
+      {
+        title: "Sharing in opens the chat again",
+        description: "Sharing from the gallery or a file manager opens the chat you pick with the files in its composer. In 0.2.40 picking the chat did nothing.",
+        tryIt: "Select a photo in the gallery, tap Share, pick AirVite and a chat.",
+        on: "android",
+      },
+      {
+        title: "Issues go up from busy phones",
+        description: "An issue logged in Developer mode is sent even when the phone's log is long: only its newest part goes, so the website no longer refuses it as not looking right on every try.",
+        tryIt: "Settings → Developer mode → Log an issue, then Try again on any that wouldn't go.",
+        on: "android",
+      },
+    ],
+  },
+  {
     version: "0.2.40",
     features: [
       {
