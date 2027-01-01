@@ -361,7 +361,8 @@ fun App(app: LanDropApp, route: MutableState<String?>, shared: MutableState<Shar
                     node.save { forwardedTo(store, toChat) }
                     // Words too long for a message are left out rather than put in cut short.
                     val words = s.text?.takeIf { it.length <= MAX_TEXT_LENGTH }.orEmpty()
-                    node.scope.launch {
+                    // On the main thread, as the chat it opens must be: only reading the files is done aside.
+                    node.scope.launch(Dispatchers.Main) {
                         val picks = kotlinx.coroutines.withContext(Dispatchers.IO) { s.uris.mapNotNull { describeFile(context, it) } }
                         if (picks.isEmpty() && words.isEmpty()) {
                             toaster.show(if (s.text != null) "That's too long for a message" else "Couldn't read that", alert = true)
