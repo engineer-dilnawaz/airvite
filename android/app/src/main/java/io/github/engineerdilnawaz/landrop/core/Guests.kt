@@ -649,6 +649,17 @@ class Guests(
                 plains[token] = Plain(s.ticket, guest.id, id, now + PLAIN_MS)
                 s.send(buildJsonObject { put("t", "plain"); put("id", id); put("token", token) }.toString())
             }
+            // Their page stopped sharing one of its files: nothing more is read of it, and it shows as stopped, until
+            // offered again. As the laptop's guests.ts "stop".
+            "stop" -> {
+                val id = idOf(o)
+                withContext(loop) {
+                    val old = store.message(id)?.takeIf { it.chatId == chatId && it.senderId == guest.id && !it.deleted } ?: return@withContext
+                    val a = old.attachment?.takeIf { it.live && !it.stopped } ?: return@withContext
+                    for (p in pulls.values) if (p.guestId == guest.id && p.id == id) p.answers.close(PeerError(410, "No longer shared"))
+                    store.setAttachment(id, a.copy(stopped = true))
+                }
+            }
             "gone" -> o["req"]?.jsonPrimitive?.longOrNull?.toInt()?.let { req -> pulls[req]?.takeIf { it.guestId == guest.id }?.answers?.close(PeerError(410, "No longer shared")) }
             else -> {}
         }
@@ -799,7 +810,13 @@ class Guests(
             val start = i * piece
             val end = minOf(a.size, (last + 1) * piece) - 1
             if (start > end) break
-            val bytes = pull(s, m.senderId, messageId, start, end)
+            val bytes = try {
+                pull(s, m.senderId, messageId, start, end)
+            } catch (e: PeerError) {
+                // Their page can't read it any more: its bubble shows it stopped, as the laptop's does.
+                if (e.status == 410) withContext(loop) { store.message(messageId)?.attachment?.takeIf { !it.stopped }?.let { store.setAttachment(messageId, it.copy(stopped = true)) } }
+                throw e
+            }
             for (k in i..last) {
                 val at = ((k - i) * piece).toInt()
                 if (at >= bytes.size) break
