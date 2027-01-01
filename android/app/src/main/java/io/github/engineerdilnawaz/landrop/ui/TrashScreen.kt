@@ -53,7 +53,7 @@ fun TrashScreen(node: Node, chatId: String, go: Go) {
     val chatName = query(node, "", chatId) {
         when {
             chatId == LOUNGE_CHAT_ID -> LOUNGE_NAME
-            chatId == MINE_CHAT_ID -> mineName(node)
+            chatId == MINE_CHAT_ID -> MINE_NAME
             isGroupId(chatId) -> node.store.group(chatId)?.name.orEmpty()
             else -> node.store.byId(chatId.removePrefix("pair:"))?.name ?: trashed.firstOrNull { it.senderId != "self" }?.senderName.orEmpty()
         }

@@ -553,6 +553,8 @@ class Paired(
      */
     fun sendFiles(chatId: String, picks: List<Pick>, caption: String, expiresAt: Long? = null, replyToId: String? = null, at: Long = System.currentTimeMillis()) = scope.launch {
         if (isGroupId(chatId)) { if (store.group(chatId)?.has(self.id) != true) return@launch }
+        // The Wi-Fi Lounge turned off here: nothing goes in it.
+        else if (chatId == LOUNGE_CHAT_ID && !store.loungeOn()) return@launch
         else if (chatId != MINE_CHAT_ID && chatId != LOUNGE_CHAT_ID && !isGuestChat(chatId) && audience(chatId).isEmpty()) return@launch
         val now = at
         // A reply (a voice note, say) quotes the message on the first file, as words do.

@@ -21,6 +21,15 @@ const val LOUNGE_CHAT_ID = "group"
 /** What the Lounge is called wherever it's shown. */
 const val LOUNGE_NAME = "Wi-Fi Lounge"
 
+/**
+ * Settings → Chats → Wi-Fi Lounge. Off until turned on: anyone on the Wi-Fi can read and write in the Lounge, so a phone
+ * only takes part once its person chooses to.
+ */
+const val LOUNGE_SETTING = "lounge"
+
+/** Whether the Wi-Fi Lounge is on for this phone. Off, it's as if this phone had no Lounge: nothing in, out or shown. */
+fun Store.loungeOn(): Boolean = switch(LOUNGE_SETTING, false)
+
 /** The network id the Lounge tags messages with on a hotspot this phone gives out. */
 const val LOUNGE_HOTSPOT = "hotspot"
 
@@ -233,6 +242,7 @@ class Lounge(
      * clock and goes by itself the moment this phone is back there.
      */
     fun say(text: String, replyToId: String? = null, at: Long = System.currentTimeMillis(), network: String? = null) = scope.launch {
+        if (!store.loungeOn()) return@launch
         val words = text.trim().take(MAX_TEXT_LENGTH)
         if (words.isEmpty()) return@launch
         val here = store.loungeNetwork()
@@ -264,6 +274,7 @@ class Lounge(
 
     /** New words for one of this phone's own Lounge messages: here, then on every LANDrop heard on this Wi-Fi. */
     fun edit(messageId: String, text: String) = scope.launch {
+        if (!store.loungeOn()) return@launch
         val words = text.trim().take(MAX_TEXT_LENGTH)
         val m = store.message(messageId)?.takeIf { it.chatId == LOUNGE_CHAT_ID && it.senderId == "self" && it.text != null } ?: return@launch
         if (words.isEmpty() || words == m.text) return@launch
@@ -279,6 +290,7 @@ class Lounge(
      * DELETE_FOR_EVERYONE_MS after sending, as the screen offers it.
      */
     fun deleteForEveryone(messageId: String) = scope.launch {
+        if (!store.loungeOn()) return@launch
         val m = store.message(messageId)?.takeIf { it.chatId == LOUNGE_CHAT_ID && it.senderId == "self" && !it.deleted } ?: return@launch
         if (System.currentTimeMillis() - m.createdAt > DELETE_FOR_EVERYONE_MS) return@launch
         val at = System.currentTimeMillis()
@@ -292,6 +304,7 @@ class Lounge(
      * every LANDrop heard on this Wi-Fi, as a message is. Not on one deleted for everyone.
      */
     fun react(messageId: String, emoji: String?) = scope.launch {
+        if (!store.loungeOn()) return@launch
         if (emoji != null && !validReactionEmoji(emoji)) return@launch
         val m = store.message(messageId)?.takeIf { it.chatId == LOUNGE_CHAT_ID && !it.deleted } ?: return@launch
         val at = System.currentTimeMillis()
@@ -307,7 +320,7 @@ class Lounge(
      * (not deleted) and newer than what's kept for its sender. One claiming to be this phone is refused.
      */
     fun heardReactions(reactions: List<LoungeReaction>?) {
-        if (reactions.isNullOrEmpty()) return
+        if (reactions.isNullOrEmpty() || !store.loungeOn()) return
         val now = System.currentTimeMillis()
         for (r in reactions.take(BATCH)) {
             if (r.by.isEmpty() || r.by.length > 64 || r.by == store.identity.id || r.by == "self" || r.messageId.length > 64) continue
@@ -337,6 +350,8 @@ class Lounge(
      * refused: only this phone speaks for itself.
      */
     fun receive(messages: List<LoungeMessage>) {
+        // Off on this phone: what's handed over is dropped unread, as if this phone had no Lounge.
+        if (!store.loungeOn()) return
         for (m in messages.take(BATCH)) {
             if (m.senderId == store.identity.id || m.senderId.isEmpty() || m.senderId.length > 64) continue
             // Deleted here by this phone's person: it stays gone, whoever hands it over again.
@@ -408,6 +423,8 @@ class Lounge(
      * Wi-Fi: what the Lounge said at home isn't handed to the office.
      */
     fun kept(since: Long, files: Boolean): LoungeMessages {
+        // Off on this phone: it has nothing to give, and says so as a Lounge with nothing in it.
+        if (!store.loungeOn()) return LoungeMessages(emptyList())
         val from = maxOf(since, System.currentTimeMillis() - CATCH_UP_MS)
         val here = store.loungeNetwork()
         // Deleted ones too, as signed deletions (card), so a LANDrop that was away hears of them.
@@ -452,6 +469,7 @@ class Lounge(
 
     /** One of this phone's own files is all here: its card goes to every LANDrop heard on this Wi-Fi. */
     fun offer(messageId: String) = scope.launch {
+        if (!store.loungeOn()) return@launch
         var m = store.message(messageId) ?: return@launch
         // A photo or video takes its small preview along, so everyone sees it before fetching it.
         val a = m.attachment
@@ -466,6 +484,7 @@ class Lounge(
 
     /** Its sender stops sharing their file: every LANDrop hears so, and none can fetch it from here any more. */
     fun stopSharing(messageId: String) = scope.launch {
+        if (!store.loungeOn()) return@launch
         val m = store.message(messageId)?.takeIf { it.chatId == LOUNGE_CHAT_ID && it.senderId == "self" } ?: return@launch
         val a = m.attachment ?: return@launch
         store.setAttachment(m.id, a.copy(stopped = true))
@@ -474,6 +493,7 @@ class Lounge(
 
     /** Its sender shares their file again, after stopping it or once it ended: until they stop it, to every LANDrop. */
     fun shareAgain(messageId: String) = scope.launch {
+        if (!store.loungeOn()) return@launch
         val m = store.message(messageId)?.takeIf { it.chatId == LOUNGE_CHAT_ID && it.senderId == "self" } ?: return@launch
         val a = m.attachment?.takeIf { it.ready } ?: return@launch
         val again = a.copy(stopped = false, expiresAt = null)
@@ -524,6 +544,7 @@ class Lounge(
 
     /** Someone here asks for a file kept on another LANDrop: fetched now if it's heard, else the moment it is. */
     fun want(messageId: String) = scope.launch {
+        if (!store.loungeOn()) return@launch
         val m = store.message(messageId)?.takeIf { it.chatId == LOUNGE_CHAT_ID } ?: return@launch
         val a = m.attachment?.takeIf { it.status == "remote" && it.holder != null && !it.ended } ?: return@launch
         if (!a.wanted) store.setAttachment(m.id, a.copy(wanted = true))
@@ -599,6 +620,8 @@ class Lounge(
 
     /** This phone's own file that another LANDrop may fetch now: offered, all here, not stopped or ended. */
     fun servable(id: String): java.io.File {
+        // Off on this phone: no file of the Lounge's is here to give.
+        if (!store.loungeOn()) throw PeerError(404, "No such file")
         // Debug builds: the test device that's "here" is this phone, serving the test files it holds.
         if (io.github.engineerdilnawaz.landrop.BuildConfig.DEBUG) store.message(id)?.takeIf { it.attachment?.holder == Seed.HERE }
             ?.let { return store.file(id).takeIf { f -> f.isFile } ?: throw PeerError(404, "No such file") }
@@ -672,6 +695,7 @@ class Lounge(
 
     /** Catches up on what a LANDrop just found kept in the Lounge while this phone wasn't there to hear it. */
     fun catchUp(url: String) = scope.launch {
+        if (!store.loungeOn()) return@launch
         val since = System.currentTimeMillis() - CATCH_UP_MS
         // Not there after all, or not a LANDrop that has the Lounge yet: it hands over what's said from now on.
         runCatching { Net.get(url, "${Routes.LOUNGE}?since=$since&files=1&reactions=1", LoungeMessages.serializer(), 10_000) }
@@ -697,6 +721,8 @@ class Lounge(
 
     /** Follows every LANDrop heard now, drops those that have gone, and starts again where one has moved. */
     fun follow(heard: Map<String, Seen>) {
+        // Off on this phone: nobody is followed, and nobody joins.
+        if (!store.loungeOn()) return stop()
         val at = System.currentTimeMillis()
         val self = store.identity.id
         for (id in heardNow - heard.keys) heardAt[id] = at
@@ -720,6 +746,19 @@ class Lounge(
         }
         // Someone's here: what this phone said for this Wi-Fi while away goes now.
         if (heard.keys.any { it != self }) sendWaiting()
+    }
+
+    /**
+     * The Lounge turned off here: every LANDrop stops being followed, every fetch stops, and nothing waits to be said
+     * seen. Followed again by [follow] once it's on.
+     */
+    fun stop() {
+        for ((_, at) in following.values) at.cancel()
+        following.clear()
+        heardNow = emptySet()
+        pulls.values.forEach { it.cancel() }
+        pulls.clear()
+        synchronized(seenWaiting) { seenWaiting.clear(); seenJob?.cancel() }
     }
 
     /** One LANDrop's Lounge, as it happens. Dropped or never there: tried again, in case it comes back. */
@@ -762,7 +801,7 @@ class Lounge(
      * Said once each; one nobody heard stays unsaid, to try again next time it's on screen.
      */
     fun seen(ids: Collection<String>) {
-        if (ids.isEmpty()) return
+        if (ids.isEmpty() || !store.loungeOn()) return
         synchronized(seenWaiting) {
             seenWaiting += ids
             if (seenJob?.isActive == true) return
@@ -791,6 +830,7 @@ class Lounge(
      * is refused: only this phone says what it saw.
      */
     fun heardSeen(notes: List<LoungeSeenNote>) {
+        if (!store.loungeOn()) return
         val now = System.currentTimeMillis()
         for (n in notes.take(BATCH)) {
             val name = n.viewerName.trim().take(64)

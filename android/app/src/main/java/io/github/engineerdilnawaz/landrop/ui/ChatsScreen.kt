@@ -44,6 +44,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.engineerdilnawaz.landrop.core.LOUNGE_CHAT_ID
 import io.github.engineerdilnawaz.landrop.core.MINE_CHAT_ID
 import io.github.engineerdilnawaz.landrop.core.LOUNGE_NAME
+import io.github.engineerdilnawaz.landrop.core.loungeOn
 import io.github.engineerdilnawaz.landrop.core.Message
 import io.github.engineerdilnawaz.landrop.core.Node
 import io.github.engineerdilnawaz.landrop.core.PairView
@@ -100,7 +101,7 @@ fun ChatsScreen(node: Node, incoming: List<PairView>, go: Go, modifier: Modifier
             node.store.unread(LOUNGE_CHAT_ID), 0L, at = Long.MAX_VALUE,
         )
         // Always there, like WhatsApp's chat with yourself: it sits by its last message like any chat.
-        val mine = ChatRow(MINE_CHAT_ID, mineName(node), MINE_CHAT_ID, null, last[MINE_CHAT_ID], node.store.unread(MINE_CHAT_ID), 0L, at = 0L)
+        val mine = ChatRow(MINE_CHAT_ID, MINE_NAME, MINE_CHAT_ID, null, last[MINE_CHAT_ID], node.store.unread(MINE_CHAT_ID), 0L, at = 0L)
         // Groups this phone is in, and those it left until they're deleted: read only, with what was said.
         val deleted = node.store.list(io.github.engineerdilnawaz.landrop.core.Paired.DELETED_GROUPS).toSet()
         val selfId = node.store.identity.id
@@ -113,7 +114,8 @@ fun ChatsScreen(node: Node, incoming: List<PairView>, go: Go, modifier: Modifier
             if (g.removed && last[chatId] == null) return@mapNotNull null
             ChatRow(chatId, g.name, g.id, null, last[chatId], node.store.unread(chatId), node.store.readUpTo(chatId, g.id), g.lastSeen, relayed = true, hosted = true)
         }
-        listOf(lounge, mine) + node.store.paired().map { d ->
+        // Off in Settings → Chats: the Lounge isn't listed at all, so it's in no filter, search or count either.
+        listOfNotNull(lounge.takeIf { node.store.loungeOn() }, mine) + node.store.paired().map { d ->
             val chatId = pairChatId(d.id)
             ChatRow(chatId, d.name, d.face ?: d.id, d, last[chatId], node.store.unread(chatId), node.store.readUpTo(chatId, d.id), d.pairedAt)
         } + hosted + groups

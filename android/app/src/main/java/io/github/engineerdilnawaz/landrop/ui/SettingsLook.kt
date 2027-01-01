@@ -49,6 +49,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.engineerdilnawaz.landrop.core.Message
 import io.github.engineerdilnawaz.landrop.core.Node
+import kotlinx.coroutines.launch
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
@@ -372,18 +373,43 @@ fun ChatsSettingsPage(node: Node) {
     }
 
     GroupLabel("Wi-Fi Lounge")
+    // Off until turned on: anyone on the Wi-Fi can read and write in it. Either way is asked first, and takes effect at
+    // once (Node.setLoungeOn): on follows every AirVite here; off stops, and this phone's copy goes.
+    val loungeOn = switchSetting(node, io.github.engineerdilnawaz.landrop.core.LOUNGE_SETTING, false)
+    var loungeAsk by remember { mutableStateOf<Boolean?>(null) }
+    val switchLounge = { on: Boolean ->
+        node.scope.launch {
+            runCatching { node.setLoungeOn(on) }
+                .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it; android.util.Log.w("Settings", "Wi-Fi Lounge switch", it) }
+        }
+        Unit
+    }
     Card {
-        // Auto-clean: how long this phone keeps the Wi-Fi Lounge's messages and files.
-        val clean = query(node, "0") { node.store.setting("lounge_clean") ?: "0" }
-        ChoiceRow(
-            Ico.Wifi, Color(0xFF0891B2), "Clean up", "Only on this phone.",
-            listOf(Choice("0", "Never"), Choice("1", "1 day"), Choice("7", "7 days"), Choice("30", "30 days")), clean,
-        ) { days ->
-            node.save {
-                store.setSetting("lounge_clean", days)
-                days.toInt().takeIf { it > 0 }?.let { lounge.clean(System.currentTimeMillis() - it * 86_400_000L) }
+        SwitchRow("Wi-Fi Lounge", "A public chat anyone on this Wi-Fi can read and write in", loungeOn) { want -> loungeAsk = want }
+        if (loungeOn) {
+            InfoDivider()
+            // Auto-clean: how long this phone keeps the Wi-Fi Lounge's messages and files.
+            val clean = query(node, "0") { node.store.setting("lounge_clean") ?: "0" }
+            ChoiceRow(
+                Ico.Wifi, Color(0xFF0891B2), "Clean up", "Only on this phone.",
+                listOf(Choice("0", "Never"), Choice("1", "1 day"), Choice("7", "7 days"), Choice("30", "30 days")), clean,
+            ) { days ->
+                node.save {
+                    store.setSetting("lounge_clean", days)
+                    days.toInt().takeIf { it > 0 }?.let { lounge.clean(System.currentTimeMillis() - it * 86_400_000L) }
+                }
             }
         }
+    }
+    when (loungeAsk) {
+        true -> Sheet({ loungeAsk = null }, "Turn on the Wi-Fi Lounge?", "Anyone on this Wi-Fi will be able to read and write in it, and see your name with what you say.") {
+            SheetButtons("Continue", onCancel = { loungeAsk = null }, onConfirm = { loungeAsk = null; switchLounge(true) })
+        }
+        false -> ChatConfirmSheet(
+            "Turn off the Wi-Fi Lounge?", "The Lounge and its messages and files on this phone will be removed. Others on the Wi-Fi keep their copies.",
+            "Turn off", onDismiss = { loungeAsk = null },
+        ) { switchLounge(false) }
+        null -> {}
     }
 
     // Hidden for now: pairing always just asks (Pairing.start). Restore this to let people choose a code again.

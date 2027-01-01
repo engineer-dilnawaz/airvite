@@ -104,6 +104,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import io.github.engineerdilnawaz.landrop.core.LOUNGE_CHAT_ID
 import io.github.engineerdilnawaz.landrop.core.MINE_CHAT_ID
 import io.github.engineerdilnawaz.landrop.core.LOUNGE_NAME
+import io.github.engineerdilnawaz.landrop.core.loungeOn
 import io.github.engineerdilnawaz.landrop.core.loungeNetworkLabel
 import androidx.lifecycle.compose.currentStateAsState
 import io.github.engineerdilnawaz.landrop.core.Message
@@ -247,7 +248,7 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
     val forwardOrder = query(node, emptyList(), chatId) { forwardedTo(node.store) }
     // Forward lists the Wi-Fi Lounge and the groups this phone is still in too, this chat aside.
     val forwardGroups = query(node, emptyList(), chatId) {
-        listOf(ForwardGroup(LOUNGE_CHAT_ID, "Wi-Fi Lounge", lounge = true)).filter { it.chatId != chatId } +
+        listOf(ForwardGroup(LOUNGE_CHAT_ID, "Wi-Fi Lounge", lounge = true)).filter { it.chatId != chatId && node.store.loungeOn() } +
             node.store.groups().filter { it.id != chatId && it.has(node.store.identity.id) }.map { ForwardGroup(it.id, it.name, it.icon) }
     }
     val asked = keptQuery(node, pager.seen, "asked", null, chatId) { node.paired.asked(deviceId) }
@@ -262,7 +263,7 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
     val hostedOnline = hostedId != null && hostedId in liveGuests
     val name = when {
         lounge -> LOUNGE_NAME
-        mine -> mineName(node)
+        mine -> MINE_NAME
         inGroup -> group?.name.orEmpty()
         hosted -> hostedGuest?.name ?: lastByChat[chatId]?.takeIf { it.senderId == deviceId }?.senderName ?: "Guest"
         else -> device?.name.orEmpty()

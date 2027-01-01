@@ -126,6 +126,13 @@ object Wipe {
         Runtime.getRuntime().exit(0)
     }
 
+    /**
+     * The setting marking that the Wi-Fi Lounge's history from before it was off by default has gone from this phone:
+     * once, at the first start of that version (Node), messages and files of the Lounge only, no other chat. Written
+     * after the Lounge is cleared, so one cut short runs again next start.
+     */
+    const val LOUNGE_DROPPED = "lounge_dropped"
+
     /** A toast to show once the app has started again (set before [restart]). */
     const val TOAST_AFTER_RESTART = "toast_after_restart"
 

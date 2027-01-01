@@ -177,6 +177,8 @@ private fun NotificationsPage(node: Node) {
     // Each kind on its own, all on until turned off. With notifications off they stay in view, dimmed, so what comes
     // back when they're turned on is plain. The Notifications list keeps everything whatever these say.
     // One list, as Clipboard's auto-share rules: a short line each, so the six read at a glance.
+    // The Lounge's only while it's on (Settings → Chats).
+    val lounge = switchSetting(node, "lounge", false)
     PageSection("Notify me about", modifier = Modifier.alpha(if (notify) 1f else 0.5f)) {
         for ((key, words) in listOf(
             "notify_messages" to ("Messages" to "Your chats and groups"),
@@ -185,7 +187,7 @@ private fun NotificationsPage(node: Node) {
             "notify_clipboard" to ("Clipboard" to "Your shared clip is copied or unshared"),
             "notify_pairing" to ("Pairing and history" to "Requests and their answers"),
             "notify_groups" to ("Groups" to "You're added to one"),
-        )) {
+        ).filter { lounge || it.first != "notify_lounge" }) {
             val on = switchSetting(node, key, true)
             SwitchRow(words.first, words.second, on && notify, enabled = notify) { want -> node.save { setSwitch(key, want) } }
         }

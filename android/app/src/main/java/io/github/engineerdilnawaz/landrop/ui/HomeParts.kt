@@ -113,8 +113,8 @@ fun LoungeMark(size: Dp = 49.dp) {
     }
 }
 
-/** The chat with yourself is named after you, as on the laptops. */
-fun mineName(node: io.github.engineerdilnawaz.landrop.core.Node) = "${node.selfName()} (You)"
+/** What the chat with yourself is called wherever it shows as a chat; your own name stays everywhere else. */
+const val MINE_NAME = "My Notes"
 
 /** An 11sp uppercase section label, optionally with a count and a chevron that folds the section. */
 @Composable

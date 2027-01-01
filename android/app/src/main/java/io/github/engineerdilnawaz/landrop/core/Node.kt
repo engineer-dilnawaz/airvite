@@ -384,6 +384,24 @@ class Node(private val context: Context, private val notify: Notifier, val store
     }
 
     /**
+     * Settings → Chats → Wi-Fi Lounge, at once, no restart. On: every LANDrop here is followed and caught up on, as if
+     * just found. Off: nobody is followed any more, and this phone's copy of the Lounge goes (as Clear Wi-Fi Lounge now).
+     */
+    suspend fun setLoungeOn(on: Boolean) {
+        store.setSetting(LOUNGE_SETTING, if (on) "on" else "off")
+        if (on) {
+            val here = peers.here.value
+            // Those here now were already here: none of them is told as joining.
+            lounge.networkChanged()
+            lounge.follow(here)
+            for (seen in here.values) lounge.catchUp(seen.url)
+        } else {
+            lounge.stop()
+            clearLounge()
+        }
+    }
+
+    /**
      * A file not on this phone, stopped by its sender (streamed here, or a Wi-Fi Lounge one): what's been read of it
      * and its sharp preview go, so nothing of it plays or shows any more.
      */
@@ -417,6 +435,12 @@ class Node(private val context: Context, private val notify: Notifier, val store
         // A guest's chat goes over their socket, and their files are pulled through it.
         paired.toGuest = { m, album -> guests.sent(m, album) }
         paired.guestPieces = guests::pieces
+        // Once, on the first start with the Lounge off by default: the Lounge history kept before goes (Wipe.LOUNGE_DROPPED).
+        scope.launch {
+            if (store.setting(Wipe.LOUNGE_DROPPED) == "1") return@launch
+            runCatching { clearLounge(); store.setSetting(Wipe.LOUNGE_DROPPED, "1") }
+                .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it; android.util.Log.w("Node", "dropping the old Lounge", it) }
+        }
         // Auto-clean: the Lounge keeps only as many days as it's set to, and chats' files too, checked now and every hour.
         scope.launch {
             while (true) {

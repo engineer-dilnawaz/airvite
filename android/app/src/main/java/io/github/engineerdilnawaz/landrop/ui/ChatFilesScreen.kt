@@ -99,7 +99,7 @@ fun ChatFilesScreen(node: Node, chatId: String, go: Go) {
     val media = read?.media.orEmpty()
     val files = read?.files.orEmpty()
     val links = read?.links.orEmpty()
-    val name = if (lounge) LOUNGE_NAME else if (mine) mineName(node) else if (inGroup) group?.name.orEmpty() else device?.name.orEmpty()
+    val name = if (lounge) LOUNGE_NAME else if (mine) MINE_NAME else if (inGroup) group?.name.orEmpty() else device?.name.orEmpty()
     val unpaired = device?.unpaired == true
 
     val status = when {

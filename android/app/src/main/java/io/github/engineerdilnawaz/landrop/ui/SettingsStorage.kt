@@ -281,8 +281,10 @@ fun StoragePage(node: Node, go: Go) {
 
     // Clearing at once, this phone's copy only: each confirmed in the sheet below, then with the phone's own lock.
     GroupLabel("Clear content")
+    // Only while the Lounge is on: turning it off already clears it.
+    val lounge = switchSetting(node, "lounge", false)
     Card {
-        DangerRow(Ico.Wifi, "Clear Wi-Fi Lounge now", "Every Wi-Fi's Lounge, on this phone only") {
+        if (lounge) DangerRow(Ico.Wifi, "Clear Wi-Fi Lounge now", "Every Wi-Fi's Lounge, on this phone only") {
             ask = StorageAsk(
                 "Clear the Wi-Fi Lounge?",
                 "Deletes this phone's copy of the Wi-Fi Lounge on every Wi-Fi: its messages, files and thumbnails. Your chats, settings and paired devices stay. Others on the Wi-Fi keep their copies. This only affects this phone and can't be undone.",
@@ -457,9 +459,10 @@ private fun describeFiles(files: List<StoredFile>): String {
     return if (words.size > 1) words.dropLast(1).joinToString(", ") + " and " + words.last() else words.firstOrNull() ?: "nothing"
 }
 
-/** A chat's name as its list shows it: the Lounge, the paired device's name, a hosted guest's, or a group's. */
+/** A chat's name as its list shows it: the Lounge, My Notes, the paired device's name, a hosted guest's, or a group's. */
 private fun chatTitle(node: Node, chatId: String): String =
     if (chatId == LOUNGE_CHAT_ID) LOUNGE_NAME
+    else if (chatId == io.github.engineerdilnawaz.landrop.core.MINE_CHAT_ID) MINE_NAME
     else node.store.byId(chatId.removePrefix("pair:"))?.name ?: node.guests.guest(chatId)?.name ?: node.store.group(chatId)?.name ?: "Chat"
 
 /** "42%", or "<1%" for a sliver. */

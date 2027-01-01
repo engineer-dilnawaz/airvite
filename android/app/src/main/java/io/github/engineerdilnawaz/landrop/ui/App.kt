@@ -10,6 +10,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Dispatchers
 import io.github.engineerdilnawaz.landrop.core.LOUNGE_CHAT_ID
+import io.github.engineerdilnawaz.landrop.core.loungeOn
 import io.github.engineerdilnawaz.landrop.core.captureClipboard
 import io.github.engineerdilnawaz.landrop.core.clipboardSettings
 import io.github.engineerdilnawaz.landrop.core.shouldAutoShare
@@ -210,6 +211,8 @@ fun App(app: LanDropApp, route: MutableState<String?>, shared: MutableState<Shar
             // "chat/<chatId>/<messageId>": the chat, at that message.
             to.startsWith("chat/") -> {
                 val chatId = to.removePrefix("chat/").substringBefore("/")
+                // An old Lounge notification, tapped after the Lounge was turned off: the app opens as it is.
+                if (chatId == LOUNGE_CHAT_ID && !withContext(Dispatchers.IO) { node.store.loungeOn() }) return@LaunchedEffect
                 to.removePrefix("chat/").substringAfter("/", "").takeIf { it.isNotEmpty() }?.let { go.landing = Landing.Message(chatId, it) }
                 go.chat(chatId)
             }
@@ -353,7 +356,7 @@ fun App(app: LanDropApp, route: MutableState<String?>, shared: MutableState<Shar
             shared.value?.let { s ->
                 val chats = query(node, emptyList()) { node.store.paired().filter { !it.unpaired } }
                 val groups = query(node, emptyList()) {
-                    listOf(ForwardGroup(LOUNGE_CHAT_ID, "Wi-Fi Lounge", lounge = true)) +
+                    listOf(ForwardGroup(LOUNGE_CHAT_ID, "Wi-Fi Lounge", lounge = true)).filter { node.store.loungeOn() } +
                         node.store.groups().filter { it.has(node.store.identity.id) }.map { ForwardGroup(it.id, it.name, it.icon) }
                 }
                 val last = query(node, emptyMap()) { node.store.lastMessages() }
