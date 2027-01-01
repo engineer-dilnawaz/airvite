@@ -209,7 +209,8 @@ class PeerDirectory(
 
     suspend fun hinted(id: String, url: String, source: String = "gossip") {
         if (id !in peers) return
-        if (answer(url, id) is Health && id in peers) worked(id, url, source)
+        val answer = answer(url, id)
+        if (answer is Health && id in peers) set(reached(described(routed(id, url, source, null, now()), answer), url, now(), network()))
     }
 
     /** A request to it at `url` worked (a delivery, a pairing). */
@@ -287,10 +288,7 @@ class PeerDirectory(
                 val health = answers[i] as Health
                 val worked = routes[i]
                 // One that answered at an address found on another Wi-Fi is reachable there on this one too.
-                val peer = routed(id, worked.url, worked.source, null, now()).copy(
-                    name = health.name ?: latest.name, v = health.protocolVersion, face = health.face ?: latest.face, photo = health.avatarAt,
-                )
-                set(reached(peer, worked.url, now(), net))
+                set(reached(described(routed(id, worked.url, worked.source, null, now()), health), worked.url, now(), net))
             } else {
                 set(checkFailed(latest, routes[0].url, answers[0] as String, now(), graceMs, net))
             }
@@ -330,8 +328,15 @@ class PeerDirectory(
     private suspend fun verify(id: String, url: String) {
         val answer = answer(url, id)
         val peer = peers[id] ?: return
-        if (answer is Health) set(reached(peer, url, now(), network())) else failed(id, answer as String)
+        if (answer is Health) set(reached(described(peer, answer), url, now(), network())) else failed(id, answer as String)
     }
+
+    /**
+     * The peer as its health answer describes it. Its photo version comes only from here and Bonjour, so one reached
+     * first by its own request (Bonjour failing on this phone) would keep its default face until a later check.
+     */
+    private fun described(peer: Peer, health: Health): Peer =
+        peer.copy(name = health.name ?: peer.name, v = health.protocolVersion, face = health.face ?: peer.face, photo = health.avatarAt)
 
     /** The peer, known now at `url` (found by `source` if that's new); one not known yet is added. */
     private fun routed(id: String, url: String, source: String, name: String?, at: Long): Peer {

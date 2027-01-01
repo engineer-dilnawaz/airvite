@@ -208,6 +208,25 @@ class PeersTest {
         assertEquals(moved, d.here.value[john.id]?.url)
     }
 
+    /**
+     * A phone whose Bonjour never hears John (seen on a Huawei) learns of him from his own request or the Wi-Fi's
+     * answer. His photo's version is only in his health answer there: dropping it left his default face showing until
+     * a check came round, long after the chat had started.
+     */
+    @Test
+    fun johnReachedWithoutBonjourShowsHisPhotoFromTheFirstAnswer() {
+        val inbound = "http://192.168.1.30:4545"
+        val photo = Health(ok = true, protocolVersion = PROTOCOL_VERSION, id = john.id, name = "John", avatarAt = 7)
+        val d = PeerDirectory(Memory(listOf(john.id)), scope, network = { "home" }, probe = { _, _ -> photo }, graceMs = grace, retryMs = listOf(100, 200))
+        onLoop { d.worked(john.id, home, "bonjour") }
+        onLoop { d.heardFrom(john.id, "192.168.1.30") }
+        runBlocking { delay(200) }
+        assertEquals(inbound, d.here.value[john.id]?.url)
+        assertEquals(7L, d.here.value[john.id]?.photo)
+        onLoop { d.hinted(john.id, office, "broadcast") }
+        assertEquals(office to 7L, d.here.value[john.id]?.let { it.url to it.photo })
+    }
+
     @Test
     fun theWiFisAnswerIsNotCheckedAgainWhereHeIsAlreadyReachedNorForOneNotPaired() {
         assertFalse(worthTrying(paired = true, hereAt = home, url = home))
