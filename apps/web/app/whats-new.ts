@@ -15,6 +15,28 @@ export interface Feature {
  */
 export const RELEASES: { version: string; required?: boolean; features: Feature[] }[] = [
   {
+    version: "0.2.40",
+    features: [
+      {
+        title: "Shared in, ready to send",
+        description: "Files shared to AirVite from the gallery or a file manager open in the chat you pick, in its composer: choose Copy or Stream, add a message or more files, then Send.",
+        tryIt: "Select photos in the gallery, tap Share, pick AirVite and a chat.",
+        on: "android",
+      },
+      {
+        title: "Everyone on the Wi-Fi, even without Bonjour",
+        description: "Devices shows every AirVite on the Wi-Fi even where Bonjour can't be heard, as on some Huawei phones: they're found by asking the Wi-Fi who's there.",
+        tryIt: "Pull down on Devices.",
+      },
+      {
+        title: "Haptics on more phones",
+        description: "Tabs, buttons and switches give a light tap on phones that ignored them before, some Huawei phones among them.",
+        tryIt: "Switch tabs with vibrate on touch turned on in the phone's settings.",
+        on: "android",
+      },
+    ],
+  },
+  {
     version: "0.2.39",
     features: [
       {
