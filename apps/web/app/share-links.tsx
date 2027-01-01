@@ -603,7 +603,8 @@ function ShareList({ api, base, token, onView, onClose, notify }: SharesPaneProp
 
 /** No links yet: a note and a photo turning into a link, what it is in a line, and the three things people ask first. */
 function SharesEmpty() {
-  const line = (w: string) => <i className="mb-[7px] block h-[7px] rounded-full bg-divider" style={{ width: w }} />;
+  // The muted ink, faint: the divider's colour is lost on the paper in dark.
+  const line = (w: string) => <i className="mb-[7px] block h-[7px] rounded-full bg-muted/35" style={{ width: w }} />;
   return (
     <div className="flex flex-col items-center px-6 pb-6 pt-8 text-center">
       <div aria-hidden className="relative h-[170px] w-[220px]">

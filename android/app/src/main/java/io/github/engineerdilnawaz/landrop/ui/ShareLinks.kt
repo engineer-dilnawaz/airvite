@@ -242,9 +242,9 @@ private fun SectionLabel(title: String, count: Int, modifier: Modifier) = Row(mo
 private fun EmptyPaper(rotate: Float, modifier: Modifier, content: @Composable ColumnScope.() -> Unit) =
     Column(modifier.size(92.dp, 116.dp).graphicsLayer { rotationZ = rotate }.clip(Squircle(18.dp)).background(colors.field).padding(12.dp), content = content)
 
-/** A line of writing on an [EmptyPaper]. */
+/** A line of writing on an [EmptyPaper]: the muted ink, faint, as the divider's colour is lost on the paper in dark. */
 @Composable
-private fun EmptyLine(width: Float) = Box(Modifier.padding(bottom = 7.dp).fillMaxWidth(width).height(7.dp).clip(Pill).background(colors.divider))
+private fun EmptyLine(width: Float) = Box(Modifier.padding(bottom = 7.dp).fillMaxWidth(width).height(7.dp).clip(Pill).background(colors.muted.copy(alpha = 0.35f)))
 
 /** No links yet: a note and a photo turning into a link, what it is in a line, and the three things people ask first. */
 @Composable
