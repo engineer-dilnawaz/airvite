@@ -340,7 +340,8 @@ fun App(app: LanDropApp, route: MutableState<String?>, shared: MutableState<Shar
             }
           }
 
-            // From the share sheet: pick a chat, a group or the Lounge and it goes there straight away.
+            // From the share sheet: pick a chat, a group or the Lounge, and it opens with what was shared in its composer,
+            // as a forward does: Copy or Stream as Settings say, a message or more files to add, then Send.
             shared.value?.let { s ->
                 val chats = query(node, emptyList()) { node.store.paired().filter { !it.unpaired } }
                 val groups = query(node, emptyList()) {
@@ -350,41 +351,33 @@ fun App(app: LanDropApp, route: MutableState<String?>, shared: MutableState<Shar
                 val last = query(node, emptyMap()) { node.store.lastMessages() }
                 val count = s.uris.size.coerceAtLeast(1)
                 val order = query(node, emptyList()) { forwardedTo(node.store) }
-                fun shareTo(toChat: String, name: String) {
-                    val lounge = toChat == LOUNGE_CHAT_ID
+                fun shareTo(toChat: String) {
                     // The Lounge's files go only where this phone is: their bytes stay here for whoever asks.
-                    if (lounge && s.uris.isNotEmpty() && node.loungeNetwork() == null) {
+                    if (toChat == LOUNGE_CHAT_ID && s.uris.isNotEmpty() && node.loungeNetwork() == null) {
                         toaster.show("Photos and files go in the Lounge once you're on its Wi-Fi", alert = true)
                         return
                     }
                     shared.value = null
                     node.save { forwardedTo(store, toChat) }
-                    // Words too long for a message are left out rather than sent cut short.
+                    // Words too long for a message are left out rather than put in cut short.
                     val words = s.text?.takeIf { it.length <= MAX_TEXT_LENGTH }.orEmpty()
                     node.scope.launch {
                         val picks = kotlinx.coroutines.withContext(Dispatchers.IO) { s.uris.mapNotNull { describeFile(context, it) } }
-                        val sends = picks.map { io.github.engineerdilnawaz.landrop.core.Paired.Pick(it.uri, it.name, it.size, it.mime, it.ratio, it.seconds) }
-                        when {
-                            // In the Lounge the words follow the files, as in its chat, so they show as their caption.
-                            lounge && picks.isNotEmpty() -> {
-                                val at = System.currentTimeMillis()
-                                node.paired.sendFiles(toChat, sends, "", at = at)
-                                if (words.isNotEmpty()) node.lounge.say(words, null, at + picks.size)
-                            }
-                            picks.isNotEmpty() -> node.paired.sendFiles(toChat, sends, words)
-                            words.isNotEmpty() -> if (lounge) node.lounge.say(words) else node.paired.sendText(toChat, words)
-                            else -> toaster.show(if (s.text != null) "That's too long for a message" else "Couldn't read that", alert = true)
+                        if (picks.isEmpty() && words.isEmpty()) {
+                            toaster.show(if (s.text != null) "That's too long for a message" else "Couldn't read that", alert = true)
+                            return@launch
                         }
+                        if (picks.size < s.uris.size) toaster.show("Couldn't read ${(s.uris.size - picks.size).let { if (it == 1) "a file" else "${it.grouped()} files" }}", alert = true)
+                        forwarding[toChat] = picks to words
+                        go.chat(toChat)
                     }
-                    // Straight into the chat, to see them go.
-                    go.chat(toChat)
                 }
                 ForwardScreen(
                     count, chats, last, onDismiss = { shared.value = null }, title = if (count == 1) "Send to" else "Send ${count.grouped()} files to",
-                    groups = groups, onGroup = { shareTo(it.chatId, it.name) }, forwardedTo = order,
+                    groups = groups, onGroup = { shareTo(it.chatId) }, forwardedTo = order,
                     // Files shared in can go out as a share link instead, to anyone on this Wi-Fi.
                     onShareLink = { shared.value = null; go.newShare(s) },
-                ) { to -> shareTo(pairChatId(to.id), to.name) }
+                ) { to -> shareTo(pairChatId(to.id)) }
             }
             PairSheet(node, views.values.filter { it.stage != PairView.Stage.Incoming }, go::chat)
             GuestAskSheet(node)

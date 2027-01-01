@@ -447,7 +447,7 @@ fun ChatScreen(app: LanDropApp, chatId: String, go: Go) {
     val trayState = remember(chatId) { mutableStateOf(Drafts.tray[chatId].orEmpty()) }
     var tray by trayState
     // Forwarded here from another chat: its files in the tray and its words in the message box, ready to send.
-    LaunchedEffect(chatId) {
+    LaunchedEffect(chatId, forwarding[chatId]) {
         forwarding.remove(chatId)?.let { (picks, words) ->
             tray = tray + picks
             if (words.isNotEmpty()) draft = if (draft.isBlank()) words else draft + "\n" + words
@@ -1674,8 +1674,11 @@ private fun SayHi(lounge: Boolean, mine: Boolean, name: String, modifier: Modifi
     }
 }
 
-/** What Forward hands to the chat it opens: the files for its composer and the words for its message box, by chat. */
-internal val forwarding = java.util.concurrent.ConcurrentHashMap<String, Pair<List<Picked>, String>>()
+/**
+ * What Forward and the share sheet hand to the chat they open: the files for its composer and the words for its message
+ * box, by chat. Observed, so a chat already open takes them too.
+ */
+internal val forwarding = androidx.compose.runtime.mutableStateMapOf<String, Pair<List<Picked>, String>>()
 
 /** How far past the newest message the list is pulled for a voice note, and how long it's then held. */
 private const val PULL_VOICE_DP = 190
