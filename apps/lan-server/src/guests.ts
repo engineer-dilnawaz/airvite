@@ -167,7 +167,7 @@ const ID = /^[A-Za-z0-9_-]{8,64}$/;
 const THUMB_SIZES = new Set([480, 720, 1080, 1440]);
 /** Where a laptop guest gets AirVite, and where an Android one does when this laptop keeps no copy of the app. */
 export const RELEASES = "https://github.com/engineer-dilnawaz/airvite/releases/latest";
-export const RELEASE_APK = `${RELEASES}/download/LANDrop.apk`;
+export const RELEASE_APK = `${RELEASES}/download/AirVite.apk`;
 
 const zip = promisify(gzip);
 

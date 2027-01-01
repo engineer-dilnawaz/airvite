@@ -161,7 +161,8 @@ object Updates {
         if (!res.status.isSuccess()) return null
         val release = wire.decodeFromString(GhRelease.serializer(), res.bodyAsText())
         val code = buildOf(release.tag) ?: return null
-        val apk = release.assets.firstOrNull { it.name == "LANDrop.apk" }?.url ?: return null
+        // AirVite.apk; LANDrop.apk as releases before the rename named it (still attached, for the apps from then).
+        val apk = (release.assets.firstOrNull { it.name == "AirVite.apk" } ?: release.assets.firstOrNull { it.name == "LANDrop.apk" })?.url ?: return null
         Offer(code, release.tag.removePrefix("v"), GITHUB, apk, release.assets.firstOrNull { it.name == "whats-new.json" }?.url, github = true)
     }.getOrNull()
 
@@ -222,7 +223,7 @@ object Updates {
         if (!_progress.compareAndSet(null, 0f)) return
         var handedOver = false
         try {
-            val file = File(context.cacheDir, "update/LANDrop.apk").takeIf { downloadedCode == offer.versionCode && it.isFile }
+            val file = File(context.cacheDir, "update/AirVite.apk").takeIf { downloadedCode == offer.versionCode && it.isFile }
                 ?: download(context, offer) { _progress.value = it }
             _progress.value = 1f
             val refused = verify(context, file)
@@ -249,7 +250,7 @@ object Updates {
     suspend fun download(context: Context, offer: Offer, progress: (Float) -> Unit): File = withContext(Dispatchers.IO) {
         downloadedCode = 0
         val dir = File(context.cacheDir, "update").apply { deleteRecursively(); mkdirs() }
-        val file = File(dir, "LANDrop.apk")
+        val file = File(dir, "AirVite.apk")
         (if (offer.github) Net.web else Net.client).prepareGet(offer.apk) {
             timeout { connectTimeoutMillis = 8_000; socketTimeoutMillis = 30_000; requestTimeoutMillis = Long.MAX_VALUE }
         }.execute { res ->
@@ -329,7 +330,7 @@ object Updates {
             val id = installer.createSession(params)
             runCatching {
                 installer.openSession(id).use { session ->
-                    session.openWrite("LANDrop.apk", 0, file.length()).use { out ->
+                    session.openWrite("AirVite.apk", 0, file.length()).use { out ->
                         file.inputStream().use { it.copyTo(out) }
                         session.fsync(out)
                     }

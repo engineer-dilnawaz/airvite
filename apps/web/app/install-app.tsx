@@ -12,8 +12,8 @@ const DISMISSED_KEY = "landrop.install-dismissed";
 const PROMPTED_KEY = "landrop.app-prompted";
 const INSTALLED_KEY = "landrop.installed";
 let offer: InstallOffer | undefined;
-/** The LANDrop Android app, which the host serves next to this page when its release includes one. */
-const APK_PATH = "/LANDrop.apk";
+/** The AirVite Android app, which the host serves next to this page when its release includes one, downloaded as AirVite.apk. */
+const APK_PATH = "/AirVite.apk";
 let apkServed = false;
 /** The check for the app has answered (either way), so an Android browser knows whether it may use the page. */
 let apkChecked = false;

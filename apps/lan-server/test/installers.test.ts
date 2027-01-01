@@ -31,11 +31,24 @@ async function laptop({ kept = true } = {}) {
 
 // Without the internet (GitHub down, no Wi-Fi uplink) a friend on the same Wi-Fi can still install LANDrop from this laptop.
 describe("Get LANDrop", () => {
-  it("serves the installer this laptop kept, as a download, without the internet", async () => {
-    const res = await (await laptop()).inject(`${routes.getLanDrop}/LANDrop-mac-arm64.dmg`);
+  // The laptop kept it as LANDrop-… when it updated before the rename: still offered, and downloaded under AirVite's
+  // name, whether the page linking to it is new or from before.
+  it("serves the installer this laptop kept, as a download named AirVite, without the internet", async () => {
+    const server = await laptop();
+    for (const name of ["AirVite-mac-arm64.dmg", "LANDrop-mac-arm64.dmg"]) {
+      const res = await server.inject(`${routes.getLanDrop}/${name}`);
+      expect(res.statusCode).toBe(200);
+      expect(res.body).toBe("dmg-bytes");
+      expect(res.headers["content-disposition"]).toBe('attachment; filename="AirVite-mac-arm64.dmg"');
+    }
+  });
+
+  // Phones from before the rename update from /LANDrop.apk; people download the same file as AirVite.apk.
+  it("hands out the Android app as AirVite.apk", async () => {
+    const res = await (await laptop()).inject("/AirVite.apk");
     expect(res.statusCode).toBe(200);
-    expect(res.body).toBe("dmg-bytes");
-    expect(res.headers["content-disposition"]).toBe('attachment; filename="LANDrop-mac-arm64.dmg"');
+    expect(res.body).toBe("apk");
+    expect(res.headers["content-disposition"]).toBe('attachment; filename="AirVite.apk"');
   });
 
   it("links what this laptop has to itself and the rest to GitHub, leading with the visitor's system", async () => {
@@ -43,19 +56,19 @@ describe("Get LANDrop", () => {
     expect(res.statusCode).toBe(200);
     expect(res.headers["content-type"]).toContain("text/html");
     // The Mac visitor gets the kept Mac installer first, from this laptop…
-    expect(res.body).toMatch(/class="primary" href="\/get\/LANDrop-mac-arm64\.dmg"/);
+    expect(res.body).toMatch(/class="primary" href="\/get\/AirVite-mac-arm64\.dmg"/);
     // …the Android app from the web app's files…
-    expect(res.body).toContain('href="/LANDrop.apk"');
+    expect(res.body).toContain('href="/AirVite.apk"');
     // …and what this laptop doesn't have from GitHub, saying it needs the internet.
-    expect(res.body).toContain("https://github.com/engineer-dilnawaz/airvite/releases/latest/download/LANDrop-win-x64.exe");
+    expect(res.body).toContain("https://github.com/engineer-dilnawaz/airvite/releases/latest/download/AirVite-win-x64.exe");
     expect(res.body).toContain("needs internet");
   });
 
   it("falls back to GitHub for a Mac when this laptop never kept an installer", async () => {
     const res = await (await laptop({ kept: false })).inject({ url: routes.getLanDrop, headers: { "user-agent": MAC_UA } });
-    expect(res.body).not.toContain("/get/LANDrop-mac-arm64.dmg");
-    expect(res.body).toContain("releases/latest/download/LANDrop-mac-arm64.dmg");
-    expect((await app!.inject(`${routes.getLanDrop}/LANDrop-mac-arm64.dmg`)).statusCode).toBe(404);
+    expect(res.body).not.toContain("/get/AirVite-mac-arm64.dmg");
+    expect(res.body).toContain("releases/latest/download/AirVite-mac-arm64.dmg");
+    expect((await app!.inject(`${routes.getLanDrop}/AirVite-mac-arm64.dmg`)).statusCode).toBe(404);
   });
 
   it("serves only the release's installer names: anything else in the folder or beside it stays unreachable", async () => {

@@ -6,8 +6,12 @@ import { routes } from "@landrop/protocol";
 
 /** Every release file, on GitHub; the way to get LANDrop when this laptop doesn't have the one asked for. */
 const RELEASE_DOWNLOADS = "https://github.com/engineer-dilnawaz/airvite/releases/latest/download/";
-/** The Android app, which the release puts in the web app's files: served by the static files at /LANDrop.apk. */
+/**
+ * The Android app, which the release puts in the web app's files as LANDrop.apk: phones from before the rename fetch it
+ * there to update. People download it at /AirVite.apk, under the app's name.
+ */
 const APK = "LANDrop.apk";
+export const APK_DOWNLOAD = "/AirVite.apk";
 
 type Os = "android" | "ios" | "mac" | "windows";
 
@@ -16,10 +20,22 @@ type Os = "android" | "ios" | "mac" | "windows";
  * downloaded is kept in the app's own folder. No other name is looked up, so nothing else on disk can be reached.
  */
 const INSTALLERS = [
-  { file: "LANDrop-mac-arm64.dmg", os: "mac", label: "Mac (Apple silicon)" },
-  { file: "LANDrop-mac-x64.dmg", os: "mac", label: "Mac (Intel)" },
-  { file: "LANDrop-win-x64.exe", os: "windows", label: "Windows" },
+  { file: "AirVite-mac-arm64.dmg", os: "mac", label: "Mac (Apple silicon)" },
+  { file: "AirVite-mac-x64.dmg", os: "mac", label: "Mac (Intel)" },
+  { file: "AirVite-win-x64.exe", os: "windows", label: "Windows" },
 ] as const;
+
+/** Where this laptop may have kept an installer: under its name, or as LANDrop-… when it updated before the rename. */
+const keptAs = (file: string) => [file, file.replace(/^AirVite-/, "LANDrop-")];
+
+/** The first of `paths` that's a plain file, with its size. */
+const firstFile = async (paths: string[]) => {
+  for (const path of paths) {
+    const size = await sizeOf(path);
+    if (size) return { path, size };
+  }
+  return undefined;
+};
 
 /** The visitor's system from its browser, so the page leads with the right download. */
 export function osOf(userAgent: string | undefined): Os | undefined {
@@ -56,25 +72,39 @@ export function registerInstallers(app: FastifyInstance, { installersDir, webDir
   app.get(routes.getLanDrop, async (request, reply) => {
     const [apk, ...sizes] = await Promise.all([
       webDir ? sizeOf(join(webDir, APK)) : undefined,
-      ...INSTALLERS.map((i) => (installersDir ? sizeOf(join(installersDir, i.file)) : undefined)),
+      ...INSTALLERS.map((i) => (installersDir ? firstFile(keptAs(i.file).map((f) => join(installersDir, f))).then((k) => k?.size) : undefined)),
     ]);
     const options: Download[] = [
-      { os: "android", label: "Android", href: apk ? `/${APK}` : RELEASE_DOWNLOADS + APK, size: apk },
+      { os: "android", label: "Android", href: apk ? APK_DOWNLOAD : RELEASE_DOWNLOADS + "AirVite.apk", size: apk },
       ...INSTALLERS.map((i, n) => ({ os: i.os, label: i.label, href: sizes[n] ? `${routes.getLanDrop}/${i.file}` : RELEASE_DOWNLOADS + i.file, size: sizes[n] })),
     ];
     return reply.header("cache-control", "no-cache").type("text/html; charset=utf-8").send(getPage(options, osOf(request.headers["user-agent"])));
   });
 
   app.get<{ Params: { file: string } }>(`${routes.getLanDrop}/:file`, async (request, reply) => {
-    const installer = INSTALLERS.find((i) => i.file === request.params.file);
-    const path = installer && installersDir ? join(installersDir, installer.file) : undefined;
-    const size = path && (await sizeOf(path));
-    if (!installer || !path || !size) return reply.code(404).send({ error: "Not found" });
+    // Its AirVite name, or the LANDrop one a page from before the rename links to; downloaded as AirVite either way.
+    const installer = INSTALLERS.find((i) => keptAs(i.file).includes(request.params.file));
+    const kept = installer && installersDir ? await firstFile(keptAs(installer.file).map((f) => join(installersDir, f))) : undefined;
+    if (!installer || !kept) return reply.code(404).send({ error: "Not found" });
+    const { path, size } = kept;
     return reply
       .header("content-length", size)
       .header("content-disposition", `attachment; filename="${installer.file}"`)
       .header("cache-control", "no-cache")
       .type("application/octet-stream")
+      .send(createReadStream(path));
+  });
+
+  // The Android app, downloaded as AirVite.apk: the same file phones update from at /LANDrop.apk.
+  app.get(APK_DOWNLOAD, async (_request, reply) => {
+    const path = webDir ? join(webDir, APK) : undefined;
+    const size = path && (await sizeOf(path));
+    if (!path || !size) return reply.redirect(RELEASE_DOWNLOADS + "AirVite.apk", 302);
+    return reply
+      .header("content-length", size)
+      .header("content-disposition", 'attachment; filename="AirVite.apk"')
+      .header("cache-control", "no-cache")
+      .type("application/vnd.android.package-archive")
       .send(createReadStream(path));
   });
 }

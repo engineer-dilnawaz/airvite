@@ -85,21 +85,22 @@ export interface Release {
 }
 
 /**
- * The installer a release attaches for this computer, named like LANDrop-mac-arm64.dmg; a beta's AirVite Test ones
- * are named like AirVite-Test-mac-arm64.dmg, so neither app ever picks up the other's.
+ * The installers a release attaches for this computer, in the order they're looked for: named like
+ * AirVite-mac-arm64.dmg, or LANDrop-mac-arm64.dmg as releases before the rename were (and still are, for the apps
+ * from then). A beta's AirVite Test ones are named like AirVite-Test-mac-arm64.dmg, so neither app picks up the other's.
  */
-function installerName(platform: NodeJS.Platform, arch: string, test = false): string | undefined {
-  const prefix = test ? "AirVite-Test" : "LANDrop";
-  if (platform === "darwin") return `${prefix}-mac-${arch === "arm64" ? "arm64" : "x64"}.dmg`;
-  if (platform === "win32") return `${prefix}-win-x64.exe`;
-  return undefined;
+function installerNames(platform: NodeJS.Platform, arch: string, test = false): string[] {
+  const prefixes = test ? ["AirVite-Test"] : ["AirVite", "LANDrop"];
+  if (platform === "darwin") return prefixes.map((p) => `${p}-mac-${arch === "arm64" ? "arm64" : "x64"}.dmg`);
+  if (platform === "win32") return prefixes.map((p) => `${p}-win-x64.exe`);
+  return [];
 }
 
 type GitHubRelease = { tag_name: string; html_url: string; prerelease?: boolean; draft?: boolean; assets?: { name: string; browser_download_url: string; digest?: string }[] };
 
 export function releaseFrom(json: GitHubRelease, platform: NodeJS.Platform = process.platform, arch: string = process.arch, test = false): Release {
-  const wanted = installerName(platform, arch, test);
-  const installer = json.assets?.find((a) => a.name === wanted);
+  const wanted = installerNames(platform, arch, test);
+  const installer = wanted.map((name) => json.assets?.find((a) => a.name === name)).find(Boolean);
   return {
     version: json.tag_name.replace(/^v/, ""),
     url: json.html_url,
@@ -113,8 +114,8 @@ export function releaseFrom(json: GitHubRelease, platform: NodeJS.Platform = pro
  * Test installer. Releases for everyone are never picked, so the beta stays the beta.
  */
 export function newestBeta(releases: GitHubRelease[], platform: NodeJS.Platform = process.platform, arch: string = process.arch): Release | undefined {
-  const wanted = installerName(platform, arch, true);
-  const beta = releases.find((r) => r.prerelease && !r.draft && r.assets?.some((a) => a.name === wanted));
+  const wanted = installerNames(platform, arch, true);
+  const beta = releases.find((r) => r.prerelease && !r.draft && r.assets?.some((a) => wanted.includes(a.name)));
   return beta && releaseFrom(beta, platform, arch, true);
 }
 

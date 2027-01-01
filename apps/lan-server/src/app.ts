@@ -119,7 +119,7 @@ import { bluetoothFinder, type Radio } from "./bluetooth.js";
 import { registerStorage } from "./storage.js";
 import { oldestToRemove, type CountedFile } from "./storage-cap.js";
 import { cleanInSlices } from "./files-clean.js";
-import { appJump, registerInstallers } from "./installers.js";
+import { APK_DOWNLOAD, appJump, registerInstallers } from "./installers.js";
 import { PEER_CONTENT_TYPE, registerPaired } from "./paired.js";
 import { registerGuests, type Guests, type GuestIssues } from "./guests.js";
 
@@ -835,7 +835,7 @@ export async function buildApp({
       },
     });
   if (paired && pairedChat) {
-    const apk = webDir ? await stat(join(webDir, "LANDrop.apk")).then((f) => (f.isFile() ? { href: "/LANDrop.apk", size: f.size } : undefined), () => undefined) : undefined;
+    const apk = webDir ? await stat(join(webDir, "LANDrop.apk")).then((f) => (f.isFile() ? { href: APK_DOWNLOAD, size: f.size } : undefined), () => undefined) : undefined;
     guests = registerGuests(app, {
       contacts: paired.contacts,
       chats: pairedChat,

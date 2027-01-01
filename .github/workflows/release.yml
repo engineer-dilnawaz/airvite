@@ -39,6 +39,9 @@ jobs:
       - run: |
           previous=$(git describe --tags --abbrev=0 --exclude '*-beta.*' 2>/dev/null || true)
           git log ${previous:+$previous..}HEAD --no-merges --pretty='- %s' > notes.md
-          gh release create "v$VERSION" LANDrop-*.dmg LANDrop-*.exe LANDrop.apk apps/web/public/whats-new.json --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "AirVite $VERSION" --notes-file notes.md
+          # Attached under AirVite's name for people downloading, and as LANDrop-… too: apps from before the rename look
+          # only for those names to update, so both stay until none of them is left.
+          for f in LANDrop-*.dmg LANDrop-*.exe LANDrop.apk; do cp "$f" "AirVite${f#LANDrop}"; done
+          gh release create "v$VERSION" AirVite-*.dmg AirVite-*.exe AirVite.apk LANDrop-*.dmg LANDrop-*.exe LANDrop.apk apps/web/public/whats-new.json --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "AirVite $VERSION" --notes-file notes.md
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

@@ -33,3 +33,15 @@ describe("AirVite Test's updates", () => {
     expect(isNewer("0.2.9", "0.2.9")).toBe(false);
   });
 });
+
+// Releases attach installers as AirVite-… and, for apps from before the rename, as LANDrop-… too: this app downloads the
+// AirVite one, so what it keeps and hands to others on the Wi-Fi carries the new name; a release with only the old
+// names still updates it.
+describe("the installer a release is updated from", () => {
+  it("takes AirVite's name first and LANDrop's when that's all there is", () => {
+    const both = release("v0.2.45", false, ["LANDrop-mac-arm64.dmg", "AirVite-mac-arm64.dmg", "AirVite-Test-mac-arm64.dmg"]);
+    expect(releaseFrom(both, "darwin", "arm64").installerUrl).toBe("https://github.com/x/AirVite-mac-arm64.dmg");
+    const before = release("v0.2.44", false, ["LANDrop-win-x64.exe"]);
+    expect(releaseFrom(before, "win32", "x64").installerUrl).toBe("https://github.com/x/LANDrop-win-x64.exe");
+  });
+});
