@@ -92,6 +92,14 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.composed
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -655,3 +663,36 @@ internal fun Long.compact(): String {
     }
 }
 internal fun Int.compact(): String = toLong().compact()
+
+/** Inside [Skeleton] while it loads: where the light sweeping across the bones is, -1 to 2; null once the real content shows. */
+val LocalBones = androidx.compose.runtime.staticCompositionLocalOf<androidx.compose.runtime.State<Float>?> { null }
+
+/**
+ * Skeleton loading, as Flutter's Skeletonizer: while [Skeleton] loads, what's marked draws as a shimmering block of its
+ * own size and shape in place of its content, so the real content lands exactly where the block was. Outside, nothing.
+ */
+fun Modifier.bone(shape: androidx.compose.ui.graphics.Shape = RoundedCornerShape(6.dp)): Modifier = composed {
+    val sweep = LocalBones.current ?: return@composed Modifier
+    val fill = colors.muted.copy(alpha = if (colors.dark) 0.16f else 0.12f)
+    val glow = if (colors.dark) Color.White.copy(alpha = 0.06f) else Color.White.copy(alpha = 0.5f)
+    Modifier.drawWithContent {
+        val outline = shape.createOutline(size, layoutDirection, this)
+        drawOutline(outline, fill)
+        val x = size.width * sweep.value
+        drawOutline(outline, Brush.linearGradient(listOf(Color.Transparent, glow, Color.Transparent), start = Offset(x - size.width / 2, 0f), end = Offset(x + size.width / 2, size.height)))
+    }
+}
+
+/** A page that may still be loading: while `loading`, its bones shimmer and taps don't reach it (see [bone]). */
+@Composable
+fun Skeleton(loading: Boolean, content: @Composable ColumnScope.() -> Unit) {
+    val sweep = if (loading) androidx.compose.animation.core.rememberInfiniteTransition(label = "bones")
+        .animateFloat(-1f, 2f, androidx.compose.animation.core.infiniteRepeatable(tween(1400, easing = androidx.compose.animation.core.LinearEasing)), label = "sweep") else null
+    CompositionLocalProvider(LocalBones provides sweep) {
+        Column(
+            (if (loading) Modifier.pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial).changes.forEach { it.consume() } } } else Modifier)
+                .semantics { if (loading) contentDescription = "Loading" },
+            content = content,
+        )
+    }
+}

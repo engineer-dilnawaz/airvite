@@ -304,6 +304,10 @@ private fun DeveloperPage(node: Node, go: Go) {
                 "Slow album pictures", "Each album cell shimmers for a moment before its picture shows, to see how it loads. Off again when the app restarts.",
                 SlowPictures.on,
             ) { SlowPictures.on = it }
+            SwitchRow(
+                "Slow storage measuring", "Settings → Storage leaves out its last numbers and shimmers for a few seconds while it measures, to see how it first loads. Off again when the app restarts.",
+                SlowStorage.on,
+            ) { SlowStorage.on = it }
         }
         GroupLabel("Test data")
         Card {

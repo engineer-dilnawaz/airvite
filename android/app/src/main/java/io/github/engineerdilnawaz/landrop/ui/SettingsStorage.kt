@@ -141,7 +141,9 @@ fun StoragePage(node: Node, go: Go) {
     var pickingAge by remember { mutableStateOf(false) }
     // The last numbers at once, then measured again quietly: they change in place, with no wait each time it opens.
     LaunchedEffect(measured) {
-        if (use == null) use = withContext(Dispatchers.IO) { node.store.lastStorageUse() }
+        // Debug builds only (Developer mode): as a first measuring, the shimmer held a moment so it can be seen.
+        if (SlowStorage.on && use == null) kotlinx.coroutines.delay(3_000)
+        else if (use == null) use = withContext(Dispatchers.IO) { node.store.lastStorageUse() }
         use = remeasureStorage(context, node.store)
     }
     val again = { measured++ }
@@ -156,11 +158,10 @@ fun StoragePage(node: Node, go: Go) {
         ChatFilesToFree(node, chat, chatTitle(node, chat), onBack = { openChat = null }) { bytes -> openChat = null; freed(bytes) }
         return
     }
-    val u = use
-    if (u == null) {
-        StorageShimmer()
-        return
-    }
+    // Not measured yet (the first time only): the page as it will be, its numbers shimmering in place (Skeleton).
+    val loading = use == null
+    val u = use ?: PLACEHOLDER_USE
+    Skeleton(loading) {
 
     // The bars fill in as the page first shows: quick, then settling (the laptops' FILL_MOTION).
     var entered by remember { mutableStateOf(false) }
@@ -174,11 +175,11 @@ fun StoragePage(node: Node, go: Go) {
         Column(Modifier.padding(20.dp)) {
             Text("On this phone", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = colors.muted)
             Spacer(Modifier.height(4.dp))
-            Text(bytes(u.total), fontSize = 34.sp, fontWeight = FontWeight.SemiBold, color = colors.foreground)
+            Text(bytes(u.total), Modifier.bone(), fontSize = 34.sp, fontWeight = FontWeight.SemiBold, color = colors.foreground)
             Text("used by AirVite", fontSize = 14.sp, color = colors.muted)
             Spacer(Modifier.height(18.dp))
             Row(
-                Modifier.fillMaxWidth().height(12.dp).drawWithContent { clipRect(right = size.width * fill) { this@drawWithContent.drawContent() } },
+                Modifier.fillMaxWidth().height(12.dp).bone(Pill).drawWithContent { clipRect(right = size.width * fill) { this@drawWithContent.drawContent() } },
                 horizontalArrangement = Arrangement.spacedBy(3.dp),
             ) {
                 val shown = PARTS.filter { it.size(u) > 0 }
@@ -202,10 +203,10 @@ fun StoragePage(node: Node, go: Go) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             TileIcon(part.icon(), part.color ?: colors.accentFill)
                             Spacer(Modifier.weight(1f))
-                            Text(if (size > 0 && u.total > 0) share(size, u.total) else "Nothing yet", fontSize = 13.sp, color = colors.muted)
+                            Text(if (size > 0 && u.total > 0) share(size, u.total) else "Nothing yet", Modifier.bone(), fontSize = 13.sp, color = colors.muted)
                         }
                         Spacer(Modifier.height(10.dp))
-                        Text(bytes(size), fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = if (size > 0) colors.foreground else colors.muted)
+                        Text(bytes(size), Modifier.bone(), fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = if (size > 0) colors.foreground else colors.muted)
                         Text(part.label, fontSize = 13.5.sp, color = colors.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
@@ -322,6 +323,7 @@ fun StoragePage(node: Node, go: Go) {
         }
     }
     Spacer(Modifier.height(12.dp))
+    }
 
     if (pickingAge) {
         Sheet({ pickingAge = false }, "Delete old files", "From this phone only. The messages stay and say the file was removed.") {
@@ -478,21 +480,23 @@ private fun ChatStorageRow(node: Node, chatId: String, hint: String, size: Long,
     val title = remember(chatId) { chatTitle(node, chatId) }
     val group = remember(chatId) { node.store.group(chatId) }
     Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-        when {
-            chatId == LOUNGE_CHAT_ID -> LoungeMark(44.dp)
-            group != null -> GroupIconArt(group.icon, Modifier.size(44.dp))
-            else -> chatId.removePrefix("pair:").let { id -> Avatar(title, node.guests.guest(chatId)?.id ?: id, 44.dp, deviceId = id) }
+        Box(Modifier.bone(CircleShape)) {
+            when {
+                chatId == LOUNGE_CHAT_ID -> LoungeMark(44.dp)
+                group != null -> GroupIconArt(group.icon, Modifier.size(44.dp))
+                else -> chatId.removePrefix("pair:").let { id -> Avatar(title, node.guests.guest(chatId)?.id ?: id, 44.dp, deviceId = id) }
+            }
         }
         Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(title, Modifier.weight(1f), fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = colors.foreground, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(title, Modifier.weight(1f).bone(), fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = colors.foreground, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Spacer(Modifier.width(8.dp))
-                Text(bytes(size), fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = colors.foreground)
+                Text(bytes(size), Modifier.bone(), fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = colors.foreground)
             }
-            Text(hint, fontSize = 13.sp, color = colors.muted)
+            Text(hint, Modifier.bone(), fontSize = 13.sp, color = colors.muted)
             Spacer(Modifier.height(8.dp))
-            Box(Modifier.fillMaxWidth().height(4.dp).clip(Pill).background(colors.field)) {
+            Box(Modifier.fillMaxWidth().height(4.dp).bone(Pill).clip(Pill).background(colors.field)) {
                 Box(Modifier.fillMaxWidth(fraction.coerceIn(0.03f, 1f) * fill).fillMaxHeight().clip(Pill).background(colors.accentFill))
             }
         }
@@ -533,55 +537,30 @@ private fun FreeCard(icon: ImageVector, tint: Color, title: String, hint: String
             }
             Spacer(Modifier.width(12.dp))
             if (opens) {
-                Text(bytes(size), fontSize = 14.sp, color = colors.muted)
+                Text(bytes(size), Modifier.bone(), fontSize = 14.sp, color = colors.muted)
                 Spacer(Modifier.width(6.dp))
                 Icon(Ico.ArrowRight, null, Modifier.size(18.dp), tint = colors.muted)
             } else if (enabled) {
                 Text(
-                    "Frees ${bytes(size)}", Modifier.clip(Pill).background(colors.chipOn).padding(horizontal = 12.dp, vertical = 6.dp),
+                    "Frees ${bytes(size)}", Modifier.bone(Pill).clip(Pill).background(colors.chipOn).padding(horizontal = 12.dp, vertical = 6.dp),
                     fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = colors.chipOnInk, maxLines = 1,
                 )
-            } else Text(bytes(size), fontSize = 14.sp, color = colors.muted)
+            } else Text(bytes(size), Modifier.bone(), fontSize = 14.sp, color = colors.muted)
         }
     }
 }
 
 /**
- * The first measuring, before any numbers were ever kept: the page's shape in grey, a soft light sweeping across it,
- * so the real page takes its place unmoved. After that the last numbers show at once.
+ * What the page is laid out with while it's measured the first time: sizes like a phone's, so each number's block in
+ * the skeleton is about as wide as the number that takes its place. Never shown as numbers.
  */
-@Composable
-private fun StorageShimmer() {
-    val sweep by androidx.compose.animation.core.rememberInfiniteTransition(label = "measuring")
-        .animateFloat(-1f, 2f, androidx.compose.animation.core.infiniteRepeatable(tween(1400, easing = androidx.compose.animation.core.LinearEasing)), label = "sweep")
-    val glow = if (colors.dark) Color.White.copy(alpha = 0.06f) else Color.White.copy(alpha = 0.5f)
-    val block = @Composable { w: Float, h: androidx.compose.ui.unit.Dp ->
-        Box(
-            Modifier.fillMaxWidth(w).height(h).clip(androidx.compose.foundation.shape.RoundedCornerShape(8.dp)).background(colors.field).drawWithContent {
-                val x = size.width * sweep
-                drawRect(androidx.compose.ui.graphics.Brush.linearGradient(listOf(Color.Transparent, glow, Color.Transparent), start = androidx.compose.ui.geometry.Offset(x - size.width / 2, 0f), end = androidx.compose.ui.geometry.Offset(x + size.width / 2, size.height)))
-            },
-        )
-    }
-    Column(Modifier.semantics { contentDescription = "Measuring" }) {
-        Card(Modifier.padding(top = 4.dp)) {
-            Column(Modifier.padding(20.dp)) {
-                block(0.3f, 12.dp); Spacer(Modifier.height(10.dp))
-                block(0.5f, 28.dp); Spacer(Modifier.height(16.dp))
-                block(1f, 14.dp)
-            }
-        }
-        Spacer(Modifier.height(16.dp))
-        Card {
-            Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
-                repeat(4) { i ->
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(Modifier.size(36.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(10.dp)).background(colors.field))
-                        Spacer(Modifier.width(14.dp))
-                        Column(Modifier.weight(1f)) { block(0.55f - i * 0.06f, 12.dp); Spacer(Modifier.height(8.dp)); block(0.3f, 10.dp) }
-                    }
-                }
-            }
-        }
-    }
+private val PLACEHOLDER_USE = StorageUse(
+    photosVideos = 812_000_000, documents = 96_400_000, chats = 18_300_000, clipboard = 4_200_000, profilePhotos = 1_100_000, cache = 38_600_000,
+    byChat = listOf(Triple("", 124, 512_000_000L), Triple("", 40, 190_000_000L), Triple("", 12, 62_000_000L)),
+    olderThan = STORAGE_AGES.map { Triple(it, 0, 0L) },
+)
+
+/** Debug builds' Developer mode: Settings → Storage shimmers a few seconds as on its first measuring. Off on restart. */
+object SlowStorage {
+    var on by androidx.compose.runtime.mutableStateOf(false)
 }
