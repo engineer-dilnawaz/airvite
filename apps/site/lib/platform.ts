@@ -8,11 +8,11 @@ const BASE = "https://github.com/engineer-dilnawaz/airvite/releases/latest/downl
 
 /** The installers each release carries, named exactly as the release workflow publishes them. */
 export const DOWNLOADS = {
-  "mac-arm64": { file: "LANDrop-mac-arm64.dmg", label: "Download for Mac", short: "Mac (Apple silicon)", os: "mac" },
-  "mac-x64": { file: "LANDrop-mac-x64.dmg", label: "Download for Mac (Intel)", short: "Mac (Intel)", os: "mac" },
-  "win-x64": { file: "LANDrop-win-x64.exe", label: "Download for Windows", short: "Windows", os: "win" },
+  "mac-arm64": { file: "AirVite-mac-arm64.dmg", label: "Download for Mac", short: "Mac (Apple silicon)", os: "mac" },
+  "mac-x64": { file: "AirVite-mac-x64.dmg", label: "Download for Mac (Intel)", short: "Mac (Intel)", os: "mac" },
+  "win-x64": { file: "AirVite-win-x64.exe", label: "Download for Windows", short: "Windows", os: "win" },
   // The Android app talks to other phones and computers on its own; its setup steps are the computers' (os: null).
-  android: { file: "LANDrop.apk", label: "Download for Android", short: "Android", os: null },
+  android: { file: "AirVite.apk", label: "Download for Android", short: "Android", os: null },
 } as const;
 
 export type DownloadKey = keyof typeof DOWNLOADS;

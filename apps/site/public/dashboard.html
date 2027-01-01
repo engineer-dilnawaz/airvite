@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex, nofollow">
-  <title>LANDrop dashboard</title>
+  <title>AirVite dashboard</title>
   <meta name="color-scheme" content="light dark">
   <link rel="icon" href="icon.svg" type="image/svg+xml">
   <style>
@@ -141,7 +141,7 @@
 <body>
   <header class="bar" id="bar" hidden>
     <div class="bar-in">
-      <div class="brand"><img src="icon.svg" alt="">LANDrop <span>dashboard</span></div>
+      <div class="brand"><img src="icon.svg" alt="">AirVite <span>dashboard</span></div>
       <div class="grow"></div>
       <span class="stamp" id="stamp"></span>
       <div class="seg" role="group" aria-label="Time range">
@@ -155,8 +155,8 @@
 
   <div class="gate" id="gate">
     <img src="icon.svg" alt="">
-    <h1>LANDrop dashboard</h1>
-    <p>See how people use LANDrop, and what they tell you.</p>
+    <h1>AirVite dashboard</h1>
+    <p>See how people use AirVite, and what they tell you.</p>
     <form id="login">
       <input id="token" type="password" placeholder="Dashboard token" autocomplete="current-password" aria-label="Dashboard token">
       <button class="btn primary">Open</button>
@@ -177,7 +177,13 @@
     var short = function (day) { var d = new Date(day + "T00:00:00"); return d.toLocaleDateString(undefined, { month: "short", day: "numeric" }); };
 
     var HOSTS = { "darwin-arm64": "Mac, Apple silicon", "darwin-x64": "Mac, Intel", "win32-x64": "Windows", "win32-arm64": "Windows, ARM", "linux-x64": "Linux" };
-    var ASSETS = { "LANDrop-mac-arm64.dmg": "Mac, Apple silicon", "LANDrop-mac-x64.dmg": "Mac, Intel", "LANDrop-win-x64.exe": "Windows" };
+    // Each installer is downloaded as AirVite, and as LANDrop by apps from before the rename: one row per computer.
+    var ASSETS = { "mac-arm64.dmg": "Mac, Apple silicon", "mac-x64.dmg": "Mac, Intel", "win-x64.exe": "Windows" };
+    var byComputer = function (byAsset) {
+      var out = {};
+      Object.entries(byAsset || {}).forEach(function (e) { var k = ASSETS[e[0].replace(/^(AirVite|LANDrop)-/, "")] || e[0]; out[k] = (out[k] || 0) + e[1]; });
+      return Object.entries(out);
+    };
     var GUESTS = [["ios", "iPhone or iPad", "#1f6bff"], ["android", "Android", "#04855d"], ["desktop", "Computer browser", "#e8710a"], ["other", "Other", "#8a948e"]];
     var KINDS = { problem: "Problem", idea: "Idea", other: "Something else" };
     var AREAS = { joining: "Joining or QR code", sending: "Sending files", chat: "Chat and messages", clipboard: "Clipboard", folders: "Folders", install: "Installing or updating", other: "Something else" };
@@ -207,7 +213,7 @@
     function barRows(entries, opts) {
       opts = opts || {};
       var max = Math.max.apply(null, entries.map(function (e) { return e[1]; }).concat([1]));
-      if (!entries.length) return '<p class="note">Nothing yet. It fills in as people use LANDrop.</p>';
+      if (!entries.length) return '<p class="note">Nothing yet. It fills in as people use AirVite.</p>';
       return '<ul class="rows">' + entries.map(function (e) {
         return '<li><span class="name"><span>' + esc(e[0]) + "</span>" + (e[2] ? '<span class="tag">' + esc(e[2]) + "</span>" : "") + '</span><span class="val">' + num(e[1]) + '</span><span class="track"><span class="fill" style="width:' + Math.max(2, (e[1] / max) * 100) + '%"></span></span></li>';
       }).join("") + "</ul>";
@@ -216,7 +222,7 @@
     /* ---------- chart ---------- */
     var chartW = 960;
     function chartWidth() { var pad = parseFloat(getComputedStyle(out).paddingLeft) * 2 || 0; chartW = Math.max(300, Math.min(960, (out.clientWidth || 960) - pad - 42)); return chartW; }
-    var METRICS = { active: ["Active installs", "Macs and PCs that opened LANDrop that day."], guests: ["Devices joined", "Phones and computers that joined someone's LANDrop that day."], messages: ["Messages sent", "Chat messages sent between devices."], files: ["Files shared", "Files sent between devices."] };
+    var METRICS = { active: ["Active installs", "Macs and PCs that opened AirVite that day."], guests: ["Devices joined", "Phones and computers that joined someone's AirVite that day."], messages: ["Messages sent", "Chat messages sent between devices."], files: ["Files shared", "Files sent between devices."] };
     function chart(series, metric) {
       var vals = series.map(function (d) { return d[metric] || 0; });
       var max = Math.max.apply(null, vals.concat([1])), top = Math.ceil(max / (max < 10 ? 2 : 10)) * (max < 10 ? 2 : 10) || 1;
@@ -257,7 +263,7 @@
         return hay.indexOf(q) !== -1;
       });
       if (!shown.length) {
-        return '<div class="empty"><strong>' + (items.length ? "Nothing matches" : "No feedback yet") + "</strong>" + (items.length ? "Try another filter or a different search." : 'Send one yourself from <a href="/feedback">landdrop.vercel.app/feedback</a> to see how it looks here.') + "</div>";
+        return '<div class="empty"><strong>' + (items.length ? "Nothing matches" : "No feedback yet") + "</strong>" + (items.length ? "Try another filter or a different search." : 'Send one yourself from <a href="/feedback">airvite.vercel.app/feedback</a> to see how it looks here.') + "</div>";
       }
       return shown.map(function (f) {
         var chips = (f.tags || []).map(function (t) { return '<span class="hot">' + esc(TAGS[t] || t) + "</span>"; }).concat(f.area ? ["<span>" + esc(AREAS[f.area] || f.area) + "</span>"] : [], f.frequency ? ["<span>" + esc(FREQ[f.frequency] || f.frequency) + "</span>"] : []).join("");
@@ -266,7 +272,7 @@
         return '<article class="fb"><div class="fb-top"><span class="kind ' + esc(f.kind) + '">' + esc(KINDS[f.kind] || f.kind) + "</span><span>" + from + "</span><span title=\"" + esc(new Date(f.at).toLocaleString()) + '">' + ago(f.at) + "</span>" + (f.test ? '<span class="tag">Test build</span>' : "") + "</div>" +
           (f.message ? '<p class="fb-msg">' + esc(f.message) + "</p>" : '<p class="fb-msg none">No message, they ticked options only.</p>') +
           (chips ? '<div class="chips">' + chips + "</div>" : "") +
-          '<div class="fb-foot">' + (dev ? "<span>" + esc(dev) + "</span>" : "") + (f.version ? "<span>LANDrop " + esc(f.version) + "</span>" : "") + (f.email ? '<a href="mailto:' + esc(f.email) + '">Reply to ' + esc(f.email) + "</a>" : "") + "</div></article>";
+          '<div class="fb-foot">' + (dev ? "<span>" + esc(dev) + "</span>" : "") + (f.version ? "<span>AirVite " + esc(f.version) + "</span>" : "") + (f.email ? '<a href="mailto:' + esc(f.email) + '">Reply to ' + esc(f.email) + "</a>" : "") + "</div></article>";
       }).join("");
     }
 
@@ -276,7 +282,7 @@
       if (!items.length) return '<div class="empty"><strong>No crashes reported</strong>Crashes from the desktop app show up here, newest first.</div>';
       return items.map(function (c) {
         var where = [c.system, c.model].filter(Boolean).join(", ");
-        var foot = (where ? "<span>" + esc(where) + "</span>" : "") + (c.version ? "<span>LANDrop " + esc(c.version) + "</span>" : "") +
+        var foot = (where ? "<span>" + esc(where) + "</span>" : "") + (c.version ? "<span>AirVite " + esc(c.version) + "</span>" : "") +
           (c.install ? '<span title="Install id">Install ' + esc(c.install.slice(0, 8)) + "</span>" : "") +
           (c.uptime !== undefined ? "<span>After " + esc(Math.round(c.uptime / 60)) + " min running</span>" : "") + (c.reason ? "<span>" + esc(c.reason) + "</span>" : "") + (c.asked ? '<span class="hot">Reported by the user</span>' : "");
         return '<article class="fb"><div class="fb-top"><span class="kind problem">' + esc(CRASH_KINDS[c.kind] || c.kind) + '</span><span title="' + esc(new Date(c.at).toLocaleString()) + '">' + ago(c.at) + "</span>" + (c.test ? '<span class="tag">Test build</span>' : "") + "</div>" +
@@ -313,7 +319,7 @@
       var thisW = sum(all.slice(-7), "active"), lastW = sum(all.slice(-14, -7), "active");
       var change = lastW ? Math.round(((thisW - lastW) / lastW) * 100) : null;
       var week = d.active7;
-      var headline = "<b>" + num(week) + "</b> " + (week === 1 ? "person" : "people") + " used LANDrop this week" +
+      var headline = "<b>" + num(week) + "</b> " + (week === 1 ? "person" : "people") + " used AirVite this week" +
         (change !== null && change !== 0 ? ', <span class="' + (change > 0 ? "up" : "down") + '">' + (change > 0 ? "up " : "down ") + Math.abs(change) + "%</span> on the week before" : "") + ".";
       var waiting = fb.filter(function (f) { return Date.now() - f.at < 7 * 864e5; }).length;
       var sub = (waiting ? waiting + " new " + (waiting === 1 ? "note" : "notes") + " from users this week. " : "No new feedback this week. ") + num(dl.total) + " installers downloaded so far.";
@@ -336,11 +342,11 @@
 
         "<section><div class=\"panel\"><div class=\"panel-head\"><div><h2>" + METRICS[state.metric][0] + " per day</h2><p class=\"lede\" style=\"margin:0\">" + METRICS[state.metric][1] + '</p></div><div class="seg" role="group" aria-label="What to chart">' +
           Object.keys(METRICS).map(function (k) { return '<button type="button" data-metric="' + k + '" aria-pressed="' + (k === state.metric) + '">' + METRICS[k][0].split(" ")[0] + "</button>"; }).join("") + "</div></div>" + chart(s, state.metric) +
-          '<p class="note">An active install is one Mac or PC that opened LANDrop that day. Numbers are anonymous counts.' + (d.testActive7 ? " AirVite Test, the beta, isn't in them: " + num(d.testActive7) + " test install" + (d.testActive7 === 1 ? "" : "s") + " this week." : "") + '</p></div></section>' +
+          '<p class="note">An active install is one Mac or PC that opened AirVite that day. Numbers are anonymous counts.' + (d.testActive7 ? " AirVite Test, the beta, isn't in them: " + num(d.testActive7) + " test install" + (d.testActive7 === 1 ? "" : "s") + " this week." : "") + '</p></div></section>' +
 
-        '<section><h2>Who is using it</h2><p class="lede">Where your people are, and what they run LANDrop on.</p><div class="cols">' +
+        '<section><h2>Who is using it</h2><p class="lede">Where your people are, and what they run AirVite on.</p><div class="cols">' +
           "<div><h3 style=\"font:600 15px var(--sans);margin:0 0 8px\">Countries</h3>" + barRows(Object.entries(d.byCountry || {}).slice(0, 8).map(function (e) { return [country(e[0]), e[1]]; })) + "</div>" +
-          "<div><h3 style=\"font:600 15px var(--sans);margin:0 0 8px\">Computers running LANDrop</h3>" + barRows(Object.entries(d.byOs || {}).map(function (e) { return [HOSTS[e[0]] || e[0], e[1]]; })) + "</div></div></section>" +
+          "<div><h3 style=\"font:600 15px var(--sans);margin:0 0 8px\">Computers running AirVite</h3>" + barRows(Object.entries(d.byOs || {}).map(function (e) { return [HOSTS[e[0]] || e[0], e[1]]; })) + "</div></div></section>" +
 
         '<section><div class="cols"><div><h2>What phones join from</h2><p class="lede">Devices that joined in the last 30 days. ' + num(gTotal) + ' in total, about ' + perInstall + " per install per day.</p>" +
           (gTotal ? '<div class="stack" role="img" aria-label="Guest devices by kind">' + GUESTS.map(function (g) { return '<i style="flex:' + (gp[g[0]] || 0) + ";background:" + g[2] + '"></i>'; }).join("") + "</div>" : "") +
@@ -348,10 +354,10 @@
           "<div><h2>Which version people run</h2><p class=\"lede\">" + (topVersion ? "Most active installs are on " + esc(topVersion) + ". " : "") + (latest && topVersion && topVersion !== latest ? "The newest seen is " + esc(latest) + "." : "") + "</p>" +
           barRows(versions.map(function (e) { return [e[0], e[1], e[0] === latest ? "Newest" : ""]; })) + "</div></div></section>" +
 
-        '<section><div class="cols"><div><h2>Downloads by computer</h2><p class="lede">Counts include in-app updates, so they run higher than new people.</p>' + barRows(Object.entries(dl.byAsset || {}).map(function (e) { return [ASSETS[e[0]] || e[0], e[1]]; })) + "</div>" +
+        '<section><div class="cols"><div><h2>Downloads by computer</h2><p class="lede">Counts include in-app updates, so they run higher than new people.</p>' + barRows(byComputer(dl.byAsset)) + "</div>" +
           "<div><h2>Downloads by release</h2><p class=\"lede\">How each version has done since it shipped.</p>" + barRows(Object.entries(dl.byRelease || {}).slice(0, 8)) + "</div></div></section>" +
 
-        '<section><h2>How it runs</h2><p class="lede">Memory and CPU of all LANDrop processes on people\'s computers, averaged per install over the last 30 days. Memory is resident memory, which counts shared system libraries too: compare versions, not the absolute size.</p>' + perfTable(d.perfByVersion) + "</section>" +
+        '<section><h2>How it runs</h2><p class="lede">Memory and CPU of all AirVite processes on people\'s computers, averaged per install over the last 30 days. Memory is resident memory, which counts shared system libraries too: compare versions, not the absolute size.</p>' + perfTable(d.perfByVersion) + "</section>" +
         '<section><h2>What people are saying</h2><p class="lede">Feedback sent from the app and the website. ' + fb.length + " so far, newest first.</p>" +
           '<div class="tools"><div class="seg" role="group" aria-label="Filter feedback">' + [["all", "All"], ["problem", "Problems"], ["idea", "Ideas"], ["other", "Other"]].map(function (k) { return '<button type="button" data-kind="' + k[0] + '" aria-pressed="' + (state.kind === k[0]) + '">' + k[1] + (k[0] === "all" ? " " + fb.length : " " + fb.filter(function (f) { return f.kind === k[0]; }).length) + "</button>"; }).join("") + '</div><input type="search" id="q" placeholder="Search feedback" aria-label="Search feedback" value="' + esc(state.q) + '"></div>' +
           '<div class="inbox" id="inbox">' + feedbackList(fb) + "</div></section>" +

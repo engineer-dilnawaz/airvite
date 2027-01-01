@@ -232,7 +232,7 @@ function SmartScreen() {
       <div className="bg-[#1b4fa0] p-5 text-white">
         <h4 className="mb-2 text-[17px] font-semibold leading-snug">Windows protected your PC</h4>
         <p className="text-[12.5px] leading-relaxed opacity-90">Microsoft Defender SmartScreen prevented an unrecognized app from starting. Running this app might put your PC at risk.</p>
-        <p className="mt-2.5 text-[12.5px] font-semibold">App: LANDrop-win-x64.exe</p>
+        <p className="mt-2.5 text-[12.5px] font-semibold">App: AirVite-win-x64.exe</p>
       </div>
       <div className="flex justify-end gap-2 p-4">
         <FakeButton primary attention>
@@ -294,7 +294,7 @@ function WinNotifications() {
 }
 
 export const MAC_SCENES = [
-  <Download key="d" file="LANDrop-mac-arm64.dmg" />,
+  <Download key="d" file="AirVite-mac-arm64.dmg" />,
   <Drag key="m" />,
   <Privacy key="p" />,
   <MacFirewall key="f" />,
@@ -303,7 +303,7 @@ export const MAC_SCENES = [
 ];
 
 export const WIN_SCENES = [
-  <Download key="d" file="LANDrop-win-x64.exe" win />,
+  <Download key="d" file="AirVite-win-x64.exe" win />,
   <WinInstaller key="i" />,
   <SmartScreen key="s" />,
   <WinFirewall key="f" />,

@@ -28,7 +28,7 @@ const STEPS: Record<Os, Step[]> = {
     { title: "Turn on notifications", body: <>macOS asks the first time AirVite wants to alert you about a message: click <K>Allow</K>. If no alerts show up, open System Settings, Notifications, choose AirVite and switch on <K>Allow Notifications</K>.</> },
   ],
   win: [
-    { title: "Download AirVite", body: <>Get the free installer, <K>LANDrop-win-x64.exe</K>. It’s a single file of about 120 MB.</> },
+    { title: "Download AirVite", body: <>Get the free installer, <K>AirVite-win-x64.exe</K>. It’s a single file of about 120 MB.</> },
     { title: "Run the installer", body: "Open the downloaded file. AirVite installs for your account, with no administrator password, and opens by itself." },
     { title: "Allow it the first time", body: <>AirVite isn’t code-signed yet, so Windows SmartScreen may warn. Click <K>More info</K>, then <K>Run anyway</K>.</> },
     { title: "Let devices connect", body: <>When Windows Firewall asks, keep <K>Private networks</K> ticked and click <K>Allow access</K>. Without it, phones can’t reach this PC.</> },
