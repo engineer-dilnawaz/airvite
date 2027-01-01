@@ -55,6 +55,15 @@ contextBridge.exposeInMainWorld("landrop", {
   picture: {
     jpeg: (bytes: Uint8Array, side: number): Promise<Uint8Array | undefined> => ipcRenderer.invoke("picture:jpeg", bytes, side),
   },
+  /** A problem told in the window rather than in a system popup while the window is showing; `report` sends it on. */
+  problems: {
+    onShow: (listener: (problem: { id: string; message: string; detail: string }) => void): (() => void) => {
+      const handler = (_event: unknown, problem: { id: string; message: string; detail: string }) => listener(problem);
+      ipcRenderer.on("problem:show", handler);
+      return () => void ipcRenderer.removeListener("problem:show", handler);
+    },
+    report: (id: string): Promise<boolean> => ipcRenderer.invoke("problem:report", id),
+  },
   /** This computer's own network ("local", "switching", "none"): its window can't tell, as its server stays up on localhost. */
   network: {
     get: (): Promise<string | undefined> => ipcRenderer.invoke("network:get"),

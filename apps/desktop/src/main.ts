@@ -538,6 +538,12 @@ async function start() {
   });
   // The chat window shows update progress in its header and asks to restart; nothing else may.
   const fromChat = (event: Electron.IpcMainInvokeEvent) => event.sender === chatWindow?.webContents;
+  ipcMain.handle("problem:report", async (event, id: unknown) => {
+    const told = fromChat(event) && typeof id === "string" ? toldProblems.get(id) : undefined;
+    if (!told) return false;
+    toldProblems.delete(id as string);
+    return reportCrash(told.kind, told.error, undefined, true);
+  });
   ipcMain.handle("update:get", (event) => (fromChat(event) ? updateState : undefined));
   ipcMain.handle("update:install", (event) => {
     if (!fromChat(event)) return;
@@ -1044,6 +1050,9 @@ async function reportCrash(kind: CrashKind, error: unknown, reason?: string, ask
   });
 }
 
+/** Problems told in the window, by the id its Report button sends back. */
+const toldProblems = new Map<string, { kind: CrashKind; error: unknown }>();
+
 /** Problems whose popup was shown lately, by kind: one that repeats doesn't bury the user in popups. */
 const problemShownAt = new Map<string, number>();
 const PROBLEM_QUIET_MS = 5 * 60 * 1000;
@@ -1057,6 +1066,13 @@ async function explainProblem(kind: CrashKind, error: unknown, text: { message: 
   if (Date.now() - (problemShownAt.get(key) ?? 0) < PROBLEM_QUIET_MS) return;
   problemShownAt.set(key, Date.now());
   if (!app.isReady()) return dialog.showErrorBox(text.message, text.detail);
+  // In the window when it's showing, as its own sheet, rather than a system popup over it.
+  if (chatWindow && !chatWindow.isDestroyed() && chatWindow.isVisible()) {
+    const id = randomUUID();
+    toldProblems.set(id, { kind, error });
+    chatWindow.webContents.send("problem:show", { id, message: text.message, detail: text.detail });
+    return;
+  }
   const { response } = await dialog.showMessageBox({
     type: "warning",
     message: text.message,

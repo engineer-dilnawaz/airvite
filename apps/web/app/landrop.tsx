@@ -94,6 +94,7 @@ import { ClipboardPanel, useAutoShare } from "./clipboard";
 import { NotificationsPanel } from "./notifications";
 import { UpdateBar, WhatsNew } from "./host-update";
 import { DevBubble } from "./dev-mode";
+import { ProblemSheet } from "./problem-sheet";
 import { setProgress } from "./progress";
 import { notePage, PerfMonitor, perfNotes } from "./perf-monitor";
 import { DEFAULT_LOUNGE_NAME, JOINED_AGAIN_AFTER_MS, endedHere, hidesEndedFiles, keepLoungeSeen, loungeShown, onSenderNow, readFromSender, readLoungeSeen, setHidesEndedFiles, streamShown } from "./lounge";
@@ -3153,6 +3154,7 @@ function LanDropPage() {
         className="relative flex h-[var(--vvh,100svh)] flex-col bg-app select-none [-webkit-touch-callout:none] [-webkit-user-select:none]"
       >
         <UpdateBar />
+        <ProblemSheet />
         <DevBubble />
         <PerfMonitor />
         <TypingSender socketRef={socketRef} chatId={chatId} files={(chatId && trays[chatId]) || NO_FILES} />

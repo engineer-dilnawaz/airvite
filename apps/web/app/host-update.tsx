@@ -95,6 +95,11 @@ declare global {
   interface Window {
     /** Present only in the LANDrop app on the host computer, not in a browser. */
     landrop?: {
+      /** A problem the app hit, told in this window while it shows (problem-sheet.tsx); `report` sends it on. */
+      problems?: {
+        onShow(listener: (problem: { id: string; message: string; detail: string }) => void): () => void;
+        report(id: string): Promise<boolean>;
+      };
       /** The chat window's phone mode and Keep on top. */
       window?: {
         get(): Promise<WindowMode | undefined>;
