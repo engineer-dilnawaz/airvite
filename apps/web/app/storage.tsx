@@ -103,14 +103,7 @@ function HostStorage({ api, scanned, chatTitle, chatAvatar, preview, onOpenClipb
   if (openChat) {
     return <ChatFiles chatId={openChat} title={chatTitle(openChat)} api={api} preview={preview} onBack={() => setOpenChat(undefined)} onRemoved={removed} onNotice={onNotice} />;
   }
-  if (!report) {
-    return (
-      <div className="flex items-center gap-3 px-5 py-8 text-[15px] text-muted" role="status">
-        <Spinner size={16} />
-        Measuring{scanned ? ` · ${scanned.toLocaleString()} files so far` : "…"}
-      </div>
-    );
-  }
+  if (!report) return <StorageShimmer scanned={scanned} />;
 
   const sizes: Record<Part, number> = { ...report, clipboard: local?.clipboard ?? 0, cache: local?.cache ?? 0 };
   const total = PARTS.reduce((n, p) => n + sizes[p.key], 0);
@@ -790,5 +783,34 @@ function Confirm({ ask, onClose, onNotice }: { ask: Ask; onClose: () => void; on
         </div>
       </div>
     </Sheet>
+  );
+}
+
+/**
+ * The first measuring, before this window had any numbers: the page's shape in grey with a soft light sweeping across
+ * it, as the phone's, so the real page takes its place unmoved. The files counted so far are said for screen readers.
+ */
+function StorageShimmer({ scanned }: { scanned?: number }) {
+  const block = (w: string, h: string) => <i className={`shimmer block rounded-lg bg-field ${h}`} style={{ width: w }} />;
+  return (
+    <div role="status" aria-label={`Measuring${scanned ? `, ${scanned.toLocaleString()} files so far` : ""}`} className="px-3.5 pt-1">
+      <div className="flex flex-col gap-2.5 bg-panel p-5 sq-18">
+        {block("30%", "h-3")}
+        {block("50%", "h-7")}
+        <span className="h-1.5" />
+        {block("100%", "h-3.5")}
+      </div>
+      <div className="mt-4 flex flex-col gap-[18px] bg-panel p-5 sq-18">
+        {[0, 1, 2, 3].map((i) => (
+          <div key={i} className="flex items-center gap-3.5">
+            <i className="block size-9 shrink-0 rounded-[10px] bg-field" />
+            <div className="flex flex-1 flex-col gap-2">
+              {block(`${55 - i * 6}%`, "h-3")}
+              {block("30%", "h-2.5")}
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
   );
 }

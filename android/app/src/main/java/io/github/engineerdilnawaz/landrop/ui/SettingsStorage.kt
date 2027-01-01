@@ -23,7 +23,10 @@ import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -155,9 +158,7 @@ fun StoragePage(node: Node, go: Go) {
     }
     val u = use
     if (u == null) {
-        Row(Modifier.padding(20.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("Measuring…", fontSize = 15.sp, color = colors.muted)
-        }
+        StorageShimmer()
         return
     }
 
@@ -541,6 +542,46 @@ private fun FreeCard(icon: ImageVector, tint: Color, title: String, hint: String
                     fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = colors.chipOnInk, maxLines = 1,
                 )
             } else Text(bytes(size), fontSize = 14.sp, color = colors.muted)
+        }
+    }
+}
+
+/**
+ * The first measuring, before any numbers were ever kept: the page's shape in grey, a soft light sweeping across it,
+ * so the real page takes its place unmoved. After that the last numbers show at once.
+ */
+@Composable
+private fun StorageShimmer() {
+    val sweep by androidx.compose.animation.core.rememberInfiniteTransition(label = "measuring")
+        .animateFloat(-1f, 2f, androidx.compose.animation.core.infiniteRepeatable(tween(1400, easing = androidx.compose.animation.core.LinearEasing)), label = "sweep")
+    val glow = if (colors.dark) Color.White.copy(alpha = 0.06f) else Color.White.copy(alpha = 0.5f)
+    val block = @Composable { w: Float, h: androidx.compose.ui.unit.Dp ->
+        Box(
+            Modifier.fillMaxWidth(w).height(h).clip(androidx.compose.foundation.shape.RoundedCornerShape(8.dp)).background(colors.field).drawWithContent {
+                val x = size.width * sweep
+                drawRect(androidx.compose.ui.graphics.Brush.linearGradient(listOf(Color.Transparent, glow, Color.Transparent), start = androidx.compose.ui.geometry.Offset(x - size.width / 2, 0f), end = androidx.compose.ui.geometry.Offset(x + size.width / 2, size.height)))
+            },
+        )
+    }
+    Column(Modifier.semantics { contentDescription = "Measuring" }) {
+        Card(Modifier.padding(top = 4.dp)) {
+            Column(Modifier.padding(20.dp)) {
+                block(0.3f, 12.dp); Spacer(Modifier.height(10.dp))
+                block(0.5f, 28.dp); Spacer(Modifier.height(16.dp))
+                block(1f, 14.dp)
+            }
+        }
+        Spacer(Modifier.height(16.dp))
+        Card {
+            Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
+                repeat(4) { i ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.size(36.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(10.dp)).background(colors.field))
+                        Spacer(Modifier.width(14.dp))
+                        Column(Modifier.weight(1f)) { block(0.55f - i * 0.06f, 12.dp); Spacer(Modifier.height(8.dp)); block(0.3f, 10.dp) }
+                    }
+                }
+            }
         }
     }
 }
