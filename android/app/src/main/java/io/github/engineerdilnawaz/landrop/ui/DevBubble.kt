@@ -70,9 +70,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -683,6 +685,7 @@ private fun ShotsViewer(id: String, shots: List<String>, device: String?, at: Lo
 @Composable
 private fun IssueEditor(issue: DevIssue, onDone: () -> Unit) {
     val context = LocalContext.current
+    val focus = LocalFocusManager.current
     val scope = rememberCoroutineScope()
     var title by remember { mutableStateOf(issue.title) }
     var described by remember {
@@ -757,7 +760,8 @@ private fun IssueEditor(issue: DevIssue, onDone: () -> Unit) {
     BackHandler { cancel() }
     Column(Modifier.fillMaxSize().background(colors.panel)) {
         Header(if (issue.id == "") "New issue" else "Edit issue", back = { cancel() })
-        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).imePadding()) {
+        // A tap off the fields puts the keyboard away: some keyboards (Huawei's) have no key for it, and it covers Save.
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).imePadding().pointerInput(Unit) { detectTapGestures { focus.clearFocus() } }) {
             GroupLabel("What went wrong")
             SettingsField(title, { title = it }, "A short title", Modifier.padding(horizontal = 16.dp), max = 120)
             Spacer(Modifier.height(16.dp))
