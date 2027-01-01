@@ -99,6 +99,8 @@ declare global {
       problems?: {
         onShow(listener: (problem: { id: string; message: string; detail: string }) => void): () => void;
         report(id: string): Promise<boolean>;
+        diskFull?(): Promise<boolean>;
+        onDiskFull?(listener: (full: boolean) => void): () => void;
       };
       /** The chat window's phone mode and Keep on top. */
       window?: {

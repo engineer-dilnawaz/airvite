@@ -440,6 +440,15 @@ async function start() {
         if (dev?.on && state === "local") dev.retry();
       },
       onNetworkChange: (id) => dev?.note(`network changed to ${id}`),
+      onDiskFull: (full) => {
+        diskFull = full;
+        chatWindow?.webContents.send("problem:disk-full", full);
+        // A file refused for want of room: said once in a while (a save that failed says so as a storage problem).
+        if (full) void explainProblem("storage", new Error("Disk too full to take a file"), {
+          message: "This " + COMPUTER + "'s disk is full",
+          detail: "AirVite keeps a little room free so your chats always save, so files wait to come until there's more. Everything saved before is safe.\n\nWhat to do: free up some space, for example by emptying the Trash or removing large downloads. Files that waited then come by themselves.",
+        });
+      },
       onStorageProblem: (problem) => {
         const error = new Error(`History file ${problem.kind}: ${problem.error}`);
         void reportCrash("storage", error, problem.kind);
@@ -538,6 +547,7 @@ async function start() {
   });
   // The chat window shows update progress in its header and asks to restart; nothing else may.
   const fromChat = (event: Electron.IpcMainInvokeEvent) => event.sender === chatWindow?.webContents;
+  ipcMain.handle("problem:disk-full", (event) => fromChat(event) && diskFull);
   ipcMain.handle("problem:report", async (event, id: unknown) => {
     const told = fromChat(event) && typeof id === "string" ? toldProblems.get(id) : undefined;
     if (!told) return false;
@@ -1051,6 +1061,8 @@ async function reportCrash(kind: CrashKind, error: unknown, reason?: string, ask
 }
 
 /** Problems told in the window, by the id its Report button sends back. */
+/** Whether the disk is too full to take more (space.ts `room`), for a window opened while it is. */
+let diskFull = false;
 const toldProblems = new Map<string, { kind: CrashKind; error: unknown }>();
 
 /** Problems whose popup was shown lately, by kind: one that repeats doesn't bury the user in popups. */

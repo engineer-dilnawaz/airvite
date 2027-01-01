@@ -12,6 +12,7 @@ import { currentNetwork, type Network } from "./network.js";
 import { netSettler, type NetState } from "./net-state.js";
 import { connectionJournal, journal } from "./journal.js";
 import { noteMode, readMode, wifiPorts } from "./mode.js";
+import { room } from "./space.js";
 import { cleanStart, clearPastLounges, freshStart, wipeContent } from "./reset.js";
 import { listWifis, NO_NETWORK, noteNetwork, pastLounge, readWifiName as readSystemWifiName, sayInPastLounge } from "./wifis.js";
 
@@ -56,6 +57,8 @@ type HostOptions = Omit<AppOptions, "dataDir" | "paired" | "wifis"> & {
   onReset?: () => void;
   /** The host app's own content (absolute paths) the one-time fresh start deletes too: its clipboard history. */
   freshStartPaths?: string[];
+  /** Whether the disk is too full to take more, as it changes (space.ts `room`): the host's window says so until there's room. */
+  onDiskFull?: (full: boolean) => void;
 };
 
 /**
@@ -80,8 +83,10 @@ export async function startHost({
   bluetooth,
   broadcast = false,
   journal: keepJournal = false,
+  onDiskFull,
   ...options
 }: HostOptions) {
+  room.onChange = onDiskFull;
   let resetNote = await cleanStart(dataDir, extraResetFiles);
   // The connection journal, kept at the data folder's root: one for this computer, whatever network it's on.
   if (keepJournal) await connectionJournal.open(dataDir);

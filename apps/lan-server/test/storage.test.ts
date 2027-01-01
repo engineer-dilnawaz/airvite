@@ -21,7 +21,7 @@ import {
 } from "@landrop/protocol";
 import { buildApp } from "../src/app.js";
 import { walk } from "../src/storage.js";
-import { SPACE_MARGIN_BYTES, space } from "../src/space.js";
+import { SPACE_MARGIN_BYTES, room, roomAgain, space } from "../src/space.js";
 
 let root: string;
 let dataDir: string;
@@ -321,6 +321,12 @@ describe("clearing a browser's cache", () => {
 // A disk filled by a big file left the chats unable to save. What would leave less than the margin free is refused
 // before a byte of it is written; a message still saves, and a file that fits still comes in.
 describe("a disk nearly full", () => {
+  // The full state is the process's: each test starts with room.
+  beforeEach(() => {
+    clearInterval(room.timer);
+    Object.assign(room, { full: false, needed: Infinity, onChange: undefined });
+  });
+
   it("refuses a file that would leave too little room, writing none of it, and takes one that fits", async () => {
     const host = await join_("Sayyam's Mac");
     const full = vi.spyOn(space, "free").mockResolvedValue(SPACE_MARGIN_BYTES + 1_000);
@@ -338,6 +344,31 @@ describe("a disk nearly full", () => {
       expect((await api(host, "POST", routes.messages, { chatId: GROUP_CHAT_ID, text: "still saves" })).status).toBe(201);
     } finally {
       full.mockRestore();
+    }
+  });
+
+  // The laptop's window says the disk is full until there's room for what was refused, not merely any room: a pill
+  // that cleared at 1 byte free would flicker back with the file's next try.
+  it("says the disk is full until the file refused would fit, then says so once", async () => {
+    const told: boolean[] = [];
+    room.onChange = (full) => told.push(full);
+    const free = vi.spyOn(space, "free").mockResolvedValue(SPACE_MARGIN_BYTES + 1_000);
+    try {
+      const host = await join_("Sayyam's Mac");
+      const big = (await (await api(host, "POST", routes.messages, { chatId: GROUP_CHAT_ID, attachment: { name: "big.bin", size: 5_000, mimeType: "application/octet-stream" } })).json()) as Message;
+      const put = () =>
+        fetch(base + routes.attachmentData(big.id), { method: "PUT", headers: { authorization: `Bearer ${host.token}`, "content-type": "application/octet-stream" }, body: new Uint8Array(randomBytes(5_000)) });
+      expect((await put()).status).toBe(507);
+      expect((await put()).status).toBe(507);
+      expect(told).toEqual([true]);
+      free.mockResolvedValue(SPACE_MARGIN_BYTES + 4_999);
+      await roomAgain(dataDir);
+      expect(room.full).toBe(true);
+      free.mockResolvedValue(SPACE_MARGIN_BYTES + 5_000);
+      await roomAgain(dataDir);
+      expect(told).toEqual([true, false]);
+    } finally {
+      free.mockRestore();
     }
   });
 });

@@ -29,5 +29,42 @@ export const space = {
  */
 export async function ensureRoom(dir: string, bytes: number): Promise<void> {
   const free = await space.free(dir);
-  if (free !== undefined && free - Math.max(0, bytes) < SPACE_MARGIN_BYTES) throw new HttpError(507, NO_ROOM);
+  if (free !== undefined && free - Math.max(0, bytes) < SPACE_MARGIN_BYTES) {
+    noRoom(dir, bytes);
+    throw new HttpError(507, NO_ROOM);
+  }
+}
+
+const ROOM_CHECK_MS = 60_000;
+
+/**
+ * Whether the disk is too full to take more, for the laptop's window to say so until there's room: set when a file is
+ * refused or a save fails for want of room, and looked at each minute after. It clears once the smallest file refused
+ * since fits, and what waited comes on its own, as its sender tries again. `onChange` is the host app's.
+ */
+export const room = {
+  full: false,
+  onChange: undefined as ((full: boolean) => void) | undefined,
+  needed: Infinity,
+  timer: undefined as ReturnType<typeof setInterval> | undefined,
+};
+
+/** A file of `bytes` was refused, or a save failed (0), for want of room in `dir`. */
+export function noRoom(dir: string, bytes = 0): void {
+  room.needed = Math.min(room.needed, Math.max(0, bytes));
+  if (room.full) return;
+  room.full = true;
+  room.onChange?.(true);
+  room.timer = setInterval(() => void roomAgain(dir), ROOM_CHECK_MS);
+  room.timer.unref();
+}
+
+/** Clears the full state once the smallest file refused fits; exported for tests. */
+export async function roomAgain(dir: string): Promise<void> {
+  const free = await space.free(dir);
+  if (!room.full || free === undefined || free - room.needed < SPACE_MARGIN_BYTES) return;
+  clearInterval(room.timer);
+  room.full = false;
+  room.needed = Infinity;
+  room.onChange?.(false);
 }

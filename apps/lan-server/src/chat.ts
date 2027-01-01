@@ -2,7 +2,7 @@ import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypt
 import { createReadStream, createWriteStream, existsSync, mkdirSync, readdirSync } from "node:fs";
 import { copyFile, mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { ensureRoom } from "./space.js";
+import { ensureRoom, noRoom } from "./space.js";
 import type { DatabaseSync, SQLInputValue, StatementSync } from "node:sqlite";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
@@ -271,6 +271,7 @@ export class StoreDatabase {
   }
 
   private fail(kind: StorageProblem["kind"], err: unknown, message: string, status: number): never {
+    if (kind === "full") noRoom(this.dataDir);
     this.onProblem?.({ kind, folder: this.dataDir, error: describe(err) });
     throw new HttpError(status, message);
   }

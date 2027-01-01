@@ -63,6 +63,13 @@ contextBridge.exposeInMainWorld("landrop", {
       return () => void ipcRenderer.removeListener("problem:show", handler);
     },
     report: (id: string): Promise<boolean> => ipcRenderer.invoke("problem:report", id),
+    /** Whether this computer's disk is too full to take more, and as it changes: the window's pill says so until there's room. */
+    diskFull: (): Promise<boolean> => ipcRenderer.invoke("problem:disk-full"),
+    onDiskFull: (listener: (full: boolean) => void): (() => void) => {
+      const handler = (_event: unknown, full: boolean) => listener(full);
+      ipcRenderer.on("problem:disk-full", handler);
+      return () => void ipcRenderer.removeListener("problem:disk-full", handler);
+    },
   },
   /** This computer's own network ("local", "switching", "none"): its window can't tell, as its server stays up on localhost. */
   network: {
