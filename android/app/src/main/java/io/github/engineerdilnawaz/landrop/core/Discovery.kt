@@ -129,9 +129,11 @@ class Discovery(context: Context) {
     /** Takes in a resolved service: its TXT says who it is, its address where. */
     private fun heard(info: NsdServiceInfo) {
         val txt = info.attributes.mapValues { (_, v) -> v?.decodeToString() }
-        val id = txt["id"] ?: return
+        val id = txt["id"] ?: return Log.i(TAG, "resolved ${info.serviceName} without an id: dropped").let {}
         if (id == mine) return
-        val address = (if (Build.VERSION.SDK_INT >= 34) info.hostAddresses else listOfNotNull(info.host)).firstOrNull { it is Inet4Address } ?: return
+        val addresses = if (Build.VERSION.SDK_INT >= 34) info.hostAddresses else listOfNotNull(info.host)
+        // Logged, as the journal can't tell this apart from Bonjour never hearing it (a Huawei on Android 12 didn't).
+        val address = addresses.firstOrNull { it is Inet4Address } ?: return Log.i(TAG, "resolved ${info.serviceName} with no IPv4 address ($addresses): dropped").let {}
         ids[info.serviceName] = id
         hear(Seen(id, txt["name"] ?: info.serviceName, "http://${address.hostAddress}:${info.port}", txt["v"]?.toIntOrNull() ?: 0, txt["f"], txt["a"]?.toLongOrNull()?.takeIf { it > 0 }))
     }
@@ -151,7 +153,7 @@ class Discovery(context: Context) {
             // Kept up to date as it changes address or name, until it's lost.
             if (watching.containsKey(info.serviceName)) return
             val callback = object : NsdManager.ServiceInfoCallback {
-                override fun onServiceInfoCallbackRegistrationFailed(code: Int) {}
+                override fun onServiceInfoCallbackRegistrationFailed(code: Int) = Log.i(TAG, "watching ${info.serviceName} failed: $code").let {}
                 override fun onServiceUpdated(updated: NsdServiceInfo) = heard(updated)
                 override fun onServiceLost() = lost(info.serviceName)
                 override fun onServiceInfoCallbackUnregistered() {}
@@ -165,12 +167,12 @@ class Discovery(context: Context) {
                 val asked = allowedTo {
                     @Suppress("DEPRECATION")
                     nsd.resolveService(info, object : NsdManager.ResolveListener {
-                        override fun onResolveFailed(info: NsdServiceInfo, code: Int) = done.countDown()
+                        override fun onResolveFailed(info: NsdServiceInfo, code: Int) = Log.i(TAG, "resolve of ${info.serviceName} failed: $code").also { done.countDown() }.let {}
                         override fun onServiceResolved(info: NsdServiceInfo) = heard(info).also { done.countDown() }
                     })
                 }
                 if (!asked) return@execute
-                done.await(5, java.util.concurrent.TimeUnit.SECONDS)
+                if (!done.await(5, java.util.concurrent.TimeUnit.SECONDS)) Log.i(TAG, "resolve of ${info.serviceName} got no answer in 5s")
             }
         }
     }
