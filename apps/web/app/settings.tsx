@@ -73,7 +73,7 @@ function save(key: string, value: string) {
 const LOOKS = {
   accent: ["green", "purple"],
   text: ["medium", "small", "large"],
-  wall: ["doodles", "plain", "dots", "grid", "lines", "waves"],
+  wall: ["doodles", "plain", "tech", "nature", "food", "travel"],
 } as const;
 type Look = keyof typeof LOOKS;
 type LookValue<L extends Look> = (typeof LOOKS)[L][number];
@@ -1184,10 +1184,10 @@ function HostNotifications({ lounge }: { lounge: boolean }) {
 const WALLPAPERS: [LookValue<"wall">, string][] = [
   ["plain", "Plain"],
   ["doodles", "Doodles"],
-  ["dots", "Dots"],
-  ["grid", "Grid"],
-  ["lines", "Lines"],
-  ["waves", "Waves"],
+  ["tech", "Tech"],
+  ["nature", "Nature"],
+  ["food", "Food"],
+  ["travel", "Travel"],
 ];
 
 /** WhatsApp's chat settings: how bubbles and the chat background look, with a preview. */

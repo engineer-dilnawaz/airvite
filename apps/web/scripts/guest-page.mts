@@ -90,7 +90,7 @@ function fonts(): string {
 }
 
 async function styles(): Promise<string> {
-  const css = readFileSync(join(app, "globals.css"), "utf8").replace('url("/doodles.svg")', () => `url("data:image/svg+xml;base64,${readFileSync(join(web, "public/doodles.svg")).toString("base64")}")`);
+  const css = readFileSync(join(app, "globals.css"), "utf8").replace('url("/walls/doodles.svg")', () => `url("data:image/svg+xml;base64,${readFileSync(join(web, "public/walls/doodles.svg")).toString("base64")}")`);
   const compiler = await compile(css, { base: app, onDependency: () => {} });
   const scanner = new Scanner({ sources: [{ base: app, pattern: "**/*", negated: false }] });
   const built = compiler.build(scanner.scan());

@@ -180,12 +180,13 @@ fun AppearancePage(node: Node) {
     }
 
     CardSection("Chat wallpaper", "Behind the messages in every chat.") {
-        val papers = listOf("plain" to "Plain", "doodles" to "Doodles", "dots" to "Dots", "grid" to "Grid", "lines" to "Lines", "waves" to "Waves")
+        val papers = WALLPAPERS
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             for (row in papers.chunked(3)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     for ((id, label) in row) {
-                        val on = id == look.wallpaper
+                        // One picked before the doodle sets shows as Doodles, so it's still ticked.
+                        val on = id == look.wallpaper || (id == "doodles" && WALLPAPERS.none { it.first == look.wallpaper })
                         Column(Modifier.weight(1f).clip(squircle(18.dp)).clickable { node.save { store.setSetting("wallpaper", id) } }, horizontalAlignment = Alignment.CenterHorizontally) {
                             // Picked: a tick in the corner, no outline (the app draws no borders).
                             Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(squircle(18.dp)).background(colors.wall)) {
@@ -492,63 +493,7 @@ private fun PairChoice(icon: ImageVector, title: String, hint: String, on: Boole
 
 /** A wallpaper's pattern in the doodle colour, for the previews here. */
 @Composable
-private fun WallpaperPattern(id: String, modifier: Modifier) {
-    val ink = colors.doodle.copy(alpha = 0.8f)
-    Canvas(modifier) { pattern(id, ink) }
-}
-
-private fun DrawScope.pattern(id: String, ink: Color) {
-    val u = density
-    when (id) {
-        "dots" -> {
-            val step = 22 * u
-            var y = step / 2
-            while (y < size.height) { var x = step / 2; while (x < size.width) { drawCircle(ink, 1.5f * u, Offset(x, y)); x += step }; y += step }
-        }
-        "grid" -> {
-            val step = 32 * u
-            var x = 0f; while (x < size.width) { drawLine(ink, Offset(x, 0f), Offset(x, size.height), u); x += step }
-            var y = 0f; while (y < size.height) { drawLine(ink, Offset(0f, y), Offset(size.width, y), u); y += step }
-        }
-        "lines" -> {
-            val step = 14 * u
-            var x = -size.height
-            while (x < size.width) { drawLine(ink, Offset(x, size.height), Offset(x + size.height, 0f), u); x += step }
-        }
-        "waves" -> {
-            val w = 40 * u; val h = 14 * u
-            var y = h / 2
-            while (y < size.height + h) {
-                val path = Path().apply {
-                    moveTo(-w, y)
-                    var x = -w
-                    while (x < size.width + w) { relativeQuadraticTo(w / 4, -h / 3, w / 2, 0f); relativeQuadraticTo(w / 4, h / 3, w / 2, 0f); x += w }
-                }
-                drawPath(path, ink, style = Stroke(u))
-                y += h
-            }
-        }
-        "doodles" -> {
-            // Small scattered shapes: circles, plus signs and squiggles on a loose grid.
-            val step = 36 * u
-            var row = 0
-            var y = step / 2
-            while (y < size.height + step) {
-                var x = if (row % 2 == 0) step / 2 else step
-                var i = row
-                while (x < size.width + step) {
-                    when (i % 3) {
-                        0 -> drawCircle(ink, 4 * u, Offset(x, y), style = Stroke(1.4f * u))
-                        1 -> { drawLine(ink, Offset(x - 4 * u, y), Offset(x + 4 * u, y), 1.4f * u); drawLine(ink, Offset(x, y - 4 * u), Offset(x, y + 4 * u), 1.4f * u) }
-                        else -> drawPath(Path().apply { moveTo(x - 6 * u, y); relativeQuadraticTo(3 * u, -5 * u, 6 * u, 0f); relativeQuadraticTo(3 * u, 5 * u, 6 * u, 0f) }, ink, style = Stroke(1.4f * u))
-                    }
-                    x += step; i++
-                }
-                y += step; row++
-            }
-        }
-    }
-}
+private fun WallpaperPattern(id: String, modifier: Modifier) = Wall(id, 0.5f, modifier)
 
 /** The app's icon in one of its colours (AppIcon.GREEN or PURPLE), as the home screen shows it, at `size`. */
 @Composable

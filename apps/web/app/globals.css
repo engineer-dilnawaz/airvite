@@ -217,9 +217,9 @@ body {
  */
 :root,
 .wall-doodles {
-  --wall-mask: url("/doodles.svg");
-  /* The phones' doodles: rings, a plus, a squiggle, a drop, dots and a turned square on a 144 tile. */
-  --wall-size: 144px;
+  --wall-mask: url("/walls/doodles.svg");
+  /* The phones' doodles: small line drawings scattered on a 420 tile (scripts/wallpapers.mts draws both apps'). */
+  --wall-size: 420px;
   --wall-pattern: 1;
   /* How strongly the pattern shows behind a chat: soft but clearly there, so messages and banners still read first. */
   --wall-strength: 0.8;
@@ -227,6 +227,8 @@ body {
 /* The small previews in Settings show a pattern at full strength, so the styles are easy to tell apart. */
 .wall-tile {
   --wall-strength: 1;
+  /* Half size, as the phone's previews: enough of the doodles shows to tell the sets apart. */
+  --wall-size: 210px;
 }
 .wallpaper {
   position: relative;
@@ -250,28 +252,25 @@ body {
 .wall-plain {
   --wall-pattern: 0;
 }
-:root[data-wall="dots"],
-.wall-dots {
-  --wall-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='22' height='22'%3E%3Ccircle cx='11' cy='11' r='1.5'/%3E%3C/svg%3E");
-  --wall-size: 22px;
+/* The doodle sets; one picked before them (dots, grid, lines, waves) has no rule left, so it shows as Doodles. */
+:root[data-wall="tech"],
+.wall-tech {
+  --wall-mask: url("/walls/tech.svg");
   --wall-pattern: 1;
 }
-:root[data-wall="grid"],
-.wall-grid {
-  --wall-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='32' height='32'%3E%3Cpath d='M0 0h32v1H1v31H0z'/%3E%3C/svg%3E");
-  --wall-size: 32px;
+:root[data-wall="nature"],
+.wall-nature {
+  --wall-mask: url("/walls/nature.svg");
   --wall-pattern: 1;
 }
-:root[data-wall="lines"],
-.wall-lines {
-  --wall-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14'%3E%3Cpath d='M-2 16 16 -2M-2 2 2 -2M12 16 16 12' fill='none' stroke='black' stroke-width='1'/%3E%3C/svg%3E");
-  --wall-size: 14px;
+:root[data-wall="food"],
+.wall-food {
+  --wall-mask: url("/walls/food.svg");
   --wall-pattern: 1;
 }
-:root[data-wall="waves"],
-.wall-waves {
-  --wall-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='40' height='14'%3E%3Cpath d='M0 7Q10 2.333 20 7Q30 11.667 40 7' fill='none' stroke='black' stroke-width='1.2'/%3E%3C/svg%3E");
-  --wall-size: 40px 14px;
+:root[data-wall="travel"],
+.wall-travel {
+  --wall-mask: url("/walls/travel.svg");
   --wall-pattern: 1;
 }
 
