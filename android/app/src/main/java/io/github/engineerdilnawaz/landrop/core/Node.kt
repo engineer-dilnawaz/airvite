@@ -287,7 +287,16 @@ class Node(private val context: Context, private val notify: Notifier, val store
 
     init {
         // A save that failed for want of room, anywhere it was caught: the person is told their storage is full.
-        Space.onFull = { store.storageFull() }
+        Space.onFull = { store.noRoom() }
+        // While storage is full, looked at each minute: once the smallest file that waited fits, the banner goes and waiting files come.
+        scope.launch {
+            store.full.collect { full ->
+                if (!full) return@collect
+                while (!Space.hasRoom(store.filesDir, store.neededBytes)) kotlinx.coroutines.delay(60_000)
+                store.roomAgain()
+                paired.retryNow()
+            }
+        }
         // Each step of a call, in order: Telecom, the ringing, the service, and a line in the journal (never the SDP).
         scope.launch {
             var last: CallState = CallState.Idle

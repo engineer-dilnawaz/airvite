@@ -31,6 +31,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -254,3 +255,36 @@ fun BackupBanner(underStatusBar: Boolean): Boolean {
 }
 
 private const val ENDED_MS = 2_500L
+
+/**
+ * While this phone's storage is too full to take more, a pill like the network's: files wait and the chats keep
+ * saving into the room kept free. A tap says what to do. Returns whether it's on screen, as [NetBanner] does.
+ */
+@Composable
+fun StorageBanner(full: Boolean, underStatusBar: Boolean, onTap: () -> Unit): Boolean {
+    val visible = remember { MutableTransitionState(full) }
+    visible.targetState = full
+    val shown = visible.currentState || visible.targetState
+    if (underStatusBar && shown) Spacer(Modifier.windowInsetsTopHeight(WindowInsets.statusBars))
+    val size = tween<IntSize>(320, easing = FastOutSlowInEasing)
+    AnimatedVisibility(
+        visible,
+        enter = expandVertically(size, expandFrom = Alignment.Top) + fadeIn(tween(320)),
+        exit = shrinkVertically(size, shrinkTowards = Alignment.Top) + fadeOut(tween(220)),
+    ) {
+        Box(Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 4.dp), contentAlignment = Alignment.Center) {
+            Row(
+                Modifier.clip(RoundedCornerShape(50)).background(colors.banner).clickable(onClick = onTap)
+                    .padding(start = 6.dp, end = 16.dp, top = 6.dp, bottom = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(Modifier.size(26.dp).clip(CircleShape).background(colors.bannerInk.copy(alpha = 0.16f)), contentAlignment = Alignment.Center) {
+                    Icon(Ico.Storage, null, Modifier.size(15.dp), tint = colors.bannerInk)
+                }
+                Spacer(Modifier.width(10.dp))
+                Text("Storage full · files wait for room", color = colors.bannerInk, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+            }
+        }
+    }
+    return shown
+}

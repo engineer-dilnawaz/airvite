@@ -228,6 +228,9 @@ class Paired(
         queued.trySend(Unit)
     }
 
+    /** Tries what's waiting again now, as when storage has room again, rather than at the loop's next round. */
+    fun retryNow() { queued.trySend(Unit) }
+
     /** Wakes the retry loop when something new is waiting. */
     private val queued = kotlinx.coroutines.channels.Channel<Unit>(kotlinx.coroutines.channels.Channel.CONFLATED)
 
@@ -472,7 +475,7 @@ class Paired(
         val image = clip.image ?: return
         val url = device.url ?: return
         // No room: fetched again once there is, when its sharer's reached.
-        if (!Space.hasRoom(clipsDir(context), image.size)) return store.noRoom()
+        if (!Space.hasRoom(clipsDir(context), image.size)) return store.noRoom(image.size)
         if (!fetching.add(clip.id)) return
         val path = Routes.peerClip(clip.id)
         val headers = signed(device, "GET", path, "")

@@ -1726,28 +1726,31 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 30
      * Before fetching a counted file from someone else: false, and the person told why, when it's bigger than the cap on
      * its own. It isn't fetched: the Lounge's waits to be asked for again, any other says it was removed to save space.
      */
-    private var noRoomToldAt = 0L
+    private val _full = kotlinx.coroutines.flow.MutableStateFlow(false)
+    /**
+     * This phone's storage is too full to take more: a file that would eat into Space's margin waits, or a save failed
+     * for want of room. The app says so in a banner until there's room again, which Node checks each minute.
+     */
+    val full: kotlinx.coroutines.flow.StateFlow<Boolean> = _full
 
-    /** Told once in a while, not for each of many files refused at once. */
-    fun noRoom() {
-        val now = System.currentTimeMillis()
-        if (now - noRoomToldAt < 30_000) return
-        noRoomToldAt = now
-        _storageNews.tryEmit(Space.NO_ROOM)
+    /** The smallest file refused since the banner last went (0 for a save that failed): it goes once that fits. */
+    @Volatile var neededBytes = Long.MAX_VALUE
+        private set
+
+    /** A file of `bytes` was refused, or a save failed, for want of room: many may at once, and the banner says it once. */
+    fun noRoom(bytes: Long = 0) {
+        neededBytes = minOf(neededBytes, bytes)
+        _full.value = true
     }
 
-    private var fullToldAt = 0L
-
-    /** A save failed for want of room: told once in a while, as many saves may fail at once. */
-    fun storageFull() {
-        val now = System.currentTimeMillis()
-        if (now - fullToldAt < 60_000) return
-        fullToldAt = now
-        _storageNews.tryEmit("This phone's storage is full, so AirVite can't save new messages. Everything saved before is safe. Free up some space to carry on.")
+    /** There's room again: the banner goes, and what waited comes on its own. */
+    fun roomAgain() {
+        neededBytes = Long.MAX_VALUE
+        _full.value = false
     }
 
     /** Whether a file of `bytes` may come in, as Space.hasRoom; the person is told when not. */
-    fun roomFor(bytes: Long): Boolean = Space.hasRoom(filesDir, bytes).also { if (!it) noRoom() }
+    fun roomFor(bytes: Long): Boolean = Space.hasRoom(filesDir, bytes).also { if (!it) noRoom(bytes) }
 
     fun allowedBySize(m: Message): Boolean {
         val a = m.attachment ?: return true

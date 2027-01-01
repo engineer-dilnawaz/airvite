@@ -255,8 +255,16 @@ fun App(app: LanDropApp, route: MutableState<String?>, shared: MutableState<Shar
           Column(Modifier.fillMaxSize()) {
             if (vpn) VpnBanner()
             val netShown = NetBanner(net, underStatusBar = !vpn)
+            // Storage too full to take more: said in a sheet when it first fills, then a pill until there's room.
+            val full by node.store.full.collectAsStateWithLifecycle()
+            var fullSheet by remember { mutableStateOf(false) }
+            // Opens by itself once a run; after that the pill's tap opens it, so it never nags.
+            var fullTold by remember { mutableStateOf(false) }
+            LaunchedEffect(full) { if (full && !fullTold) { fullTold = true; fullSheet = true } }
+            val fullShown = StorageBanner(full, underStatusBar = !vpn && !netShown) { fullSheet = true }
+            if (fullSheet) StorageFullSheet { fullSheet = false }
             // The backup's pill under it, taking the status bar's room only when it's the first.
-            val banner = BackupBanner(underStatusBar = !vpn && !netShown) || netShown || vpn
+            val banner = BackupBanner(underStatusBar = !vpn && !netShown && !fullShown) || fullShown || netShown || vpn
             // The banner has taken the top of the screen, so the screen under it doesn't leave room for it again.
             Box(Modifier.weight(1f).then(if (banner) Modifier.consumeWindowInsets(WindowInsets.statusBars) else Modifier)) {
             NavHost(
@@ -474,6 +482,25 @@ private fun androidx.compose.ui.graphics.Color.toArgb() = android.graphics.Color
  * Shown across the whole app, on every screen, while this phone is on a VPN: devices stop finding each other,
  * because a VPN takes LANDrop's announcements down its tunnel instead of over the Wi-Fi.
  */
+/**
+ * What a full storage means and what to do: nothing saved before is lost, files wait, and Android's storage settings
+ * are a tap away. The pill stays until there's room again.
+ */
+@Composable
+private fun StorageFullSheet(onDismiss: () -> Unit) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    Sheet(
+        onDismiss, "This phone's storage is full",
+        "Everything saved before is safe. AirVite keeps a little room free so your chats always save, and files wait to come until there's more. Free up some space and they'll carry on by themselves.",
+    ) {
+        SheetItem("Open storage settings", Ico.Storage) {
+            onDismiss()
+            runCatching { context.startActivity(android.content.Intent(android.provider.Settings.ACTION_INTERNAL_STORAGE_SETTINGS).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) }
+        }
+        SheetItem("OK", Ico.Close, onClick = onDismiss)
+    }
+}
+
 @Composable
 private fun VpnBanner() {
     Row(
