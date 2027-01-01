@@ -554,7 +554,9 @@ const ROW_ICON = `${ICON_BUTTON} size-8`;
 const LIST: Record<View, string> = {
   // Clear of the search box above, so a row's hover doesn't run into it.
   list: "pt-1.5",
-  grid: "grid grid-cols-[repeat(auto-fill,minmax(240px,1fr))] gap-2.5 px-4 pt-1",
+  // Two columns at the least, as the phone's grid, and more only where the window has room: one column in a narrow
+  // window made each card a tall, mostly empty box.
+  grid: "grid grid-cols-[repeat(auto-fill,minmax(min(240px,calc(50%-5px)),1fr))] gap-2.5 px-4 pt-1",
 };
 
 /**
@@ -603,14 +605,16 @@ function ClipRow({
       id={anchor}
       className={
         view === "grid"
-          ? "flex flex-col rounded-2xl bg-field px-3.5 py-3 transition-colors [&_.chip]:bg-panel [&_.chip:hover]:bg-hover"
+          ? // Square, as the phone's card: when and who at the top, the words or picture in the middle, the buttons at the foot.
+            "flex aspect-square min-w-0 flex-col overflow-hidden rounded-3xl bg-field p-3.5 transition-colors [&_.chip]:bg-panel [&_.chip:hover]:bg-hover"
           : "relative mx-3 rounded-xl px-3 py-2.5 transition-colors hover:bg-hover/50 [&:not(:first-child)]:before:absolute [&:not(:first-child)]:before:inset-x-3 [&:not(:first-child)]:before:-top-px [&:not(:first-child)]:before:h-px [&:not(:first-child)]:before:bg-divider"
       }
     >
+      {view === "grid" && <p className="mb-2 truncate text-[12.5px] text-muted">{meta}</p>}
       <button
         onClick={() => setFull(true)}
         title={picture ? "View the picture" : "View in full"}
-        className={`flex w-full items-start text-left active:opacity-70 ${view === "grid" ? "min-h-[100px] flex-1" : ""}`}
+        className={`flex w-full items-start text-left active:opacity-70 ${view === "grid" ? "min-h-0 flex-1 overflow-hidden" : ""}`}
       >
         {picture ? (
           pictureUrl ? (
@@ -621,19 +625,19 @@ function ClipRow({
               src={pictureUrl}
               alt="Copied picture"
               draggable={false}
-              className={`block h-auto w-auto max-w-full rounded-xl ${view === "grid" ? "mx-auto max-h-[140px]" : "max-h-60"}`}
+              className={`block h-auto w-auto max-w-full rounded-xl ${view === "grid" ? "mx-auto max-h-full" : "max-h-60"}`}
             />
           ) : (
             // The field colour holds its place while it loads.
-            <span className={`block w-full rounded-xl bg-field ${view === "grid" ? "h-[120px]" : "h-28"}`} />
+            <span className={`block w-full rounded-xl bg-field ${view === "grid" ? "h-full" : "h-28"}`} />
           )
         ) : (
-          <span className={`${view === "grid" ? "line-clamp-5" : "line-clamp-3"} whitespace-pre-wrap break-words text-[14.5px] leading-5`}>{text}</span>
+          <span className={`${view === "grid" ? "line-clamp-4" : "line-clamp-3"} whitespace-pre-wrap [overflow-wrap:anywhere] text-[14.5px] leading-5`}>{text}</span>
         )}
       </button>
-      {/* A grid card is narrow: the time gets its own line, so the buttons never squeeze it away. */}
-      {view === "grid" && <p className="mt-1.5 truncate text-[12px] text-muted">{meta}</p>}
-      <div className={`flex items-center gap-1 ${view === "grid" ? "mt-0.5 justify-end" : "mt-1.5"}`}>
+      {/* Who copied it above the buttons, as on the phone, so they never squeeze it. */}
+      {view === "grid" && below}
+      <div className={`flex items-center gap-1 ${view === "grid" ? "mt-2 justify-end" : "mt-1.5"}`}>
         {view !== "grid" && <span className="min-w-0 flex-1 truncate text-[12px] text-muted">{meta}</span>}
         {save && pictureUrl ? (
           // This browser can't put a picture on the clipboard: it can keep it instead.
@@ -653,7 +657,7 @@ function ClipRow({
         )}
         {actions}
       </div>
-      {below}
+      {view !== "grid" && below}
       {full && <ClipFull title={title} text={text} picture={pictureUrl} onCopy={save ? undefined : onCopy} onClose={() => setFull(false)} />}
     </li>
   );
