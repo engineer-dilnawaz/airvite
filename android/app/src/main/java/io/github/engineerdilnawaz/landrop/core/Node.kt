@@ -60,15 +60,20 @@ class Node(private val context: Context, private val notify: Notifier, val store
     /** Finds paired devices nearby where the Wi-Fi hides them, and swaps addresses with them. */
     /**
      * Asking the Wi-Fi who runs LANDrop, where Bonjour isn't heard. An answer is only an address: what's there is
-     * asked who it is, and tried as that paired device's route, kept only once it proves it.
+     * asked who it is. A paired device's is tried as its route, kept only once it proves it; any other is listed as
+     * Bonjour would have listed it, so a phone whose Bonjour hears no one (a Huawei on Android 12) still sees who's here.
      */
     private val broadcast = Broadcast({ _port.value }) { url ->
         scope.launch {
             val health = Net.health(url)
             health?.id?.let { broadcastHeard[it] = System.currentTimeMillis() }
             journal(health?.id?.let { "found ${who(health.name, it)} at ${hostPort(url)} via broadcast" } ?: "broadcast answer from ${hostPort(url)}, but nothing answers there")
-            val id = health?.id ?: return@launch
-            if (worthTrying(store.byId(id)?.unpaired == false, peers.here.value[id]?.url, url)) peers.hinted(id, url, "broadcast")
+            val id = health?.id?.takeIf { it != store.identity.id } ?: return@launch
+            if (store.byId(id)?.unpaired == false) {
+                if (worthTrying(true, peers.here.value[id]?.url, url)) peers.hinted(id, url, "broadcast")
+            } else if (peers.here.value[id]?.url != url) withContext(loop) {
+                peers.sighted(Seen(id, health.name ?: health.host.removeSuffix(".local"), url, health.protocolVersion, health.face, health.avatarAt), "broadcast")
+            }
         }
     }
     /** Asked while a paired device is away: on start, and whenever who's here changes. */
@@ -76,7 +81,7 @@ class Node(private val context: Context, private val notify: Notifier, val store
     suspend fun lookAgain() {
         if (net.state.value != NetWatch.Net.Local) return
         discovery.rescan()
-        kotlinx.coroutines.withContext(Dispatchers.IO) { askWhoIsHere() }
+        kotlinx.coroutines.withContext(Dispatchers.IO) { askWhoIsHere(everyone = true) }
         // On the loop, as everything else that changes the directory: from the screen's thread it could change it
         // while the loop was mid-way through it.
         withContext(loop) {
@@ -85,8 +90,9 @@ class Node(private val context: Context, private val notify: Notifier, val store
         }
     }
 
-    private fun askWhoIsHere() {
-        if (store.paired().any { !it.unpaired && it.id !in peers.here.value }) broadcast.ask()
+    /** Asked of everyone on start, on joining a Wi-Fi and on a pull-down; otherwise only while a paired device is away. */
+    private fun askWhoIsHere(everyone: Boolean = false) {
+        if (everyone || store.paired().any { !it.unpaired && it.id !in peers.here.value }) broadcast.ask()
     }
 
     /** A Wi-Fi link straight to a paired phone: the last way left, opened only when nothing else reaches it. */
@@ -459,7 +465,7 @@ class Node(private val context: Context, private val notify: Notifier, val store
             discovery.start()
             // Those known from before are tried where they were, without waiting for anyone to announce them.
             peers.reconnect()
-            scope.launch(Dispatchers.IO) { broadcast.start(); askWhoIsHere() }
+            scope.launch(Dispatchers.IO) { broadcast.start(); askWhoIsHere(everyone = true) }
             // A link held open to each paired device here, so it hears at once when this app ends (Paired.holdLink).
             launch { peers.here.collect { here -> for (id in here.keys) if (store.byId(id)?.unpaired == false) paired.holdLink(id) } }
             pairing.watch()
@@ -487,7 +493,7 @@ class Node(private val context: Context, private val notify: Notifier, val store
                     if (now == NetWatch.Net.Local && (before != NetWatch.Net.Local || moved)) {
                         // Asked who's here afresh: a device the router gave a new address is found without waiting.
                         discovery.rescan()
-                        launch(Dispatchers.IO) { askWhoIsHere() }
+                        launch(Dispatchers.IO) { askWhoIsHere(everyone = true) }
                     }
                     if (now == NetWatch.Net.Local && before != NetWatch.Net.Local) {
                         peers.reconnect()

@@ -175,6 +175,28 @@ class PeersTest {
         assertEquals(emptyList<String>(), probes)
     }
 
+    /**
+     * A phone whose Bonjour hears no one lists the others from the Wi-Fi's answer instead. Nothing says when one of
+     * them leaves, so it must drop off by not answering, or the list would fill with devices long gone.
+     */
+    @Test
+    fun aLANDropNeverPairedWithFoundByBroadcastIsListedWhileItAnswersAndForgottenOnceGone() {
+        var answering = true
+        val probes = mutableListOf<String>()
+        val store = Memory(emptyList())
+        val d = directory(store, answers = { answering }, probes)
+        onLoop { d.sighted(Seen(john.id, "Someone", office, PROTOCOL_VERSION, null), "broadcast") }
+        runBlocking { delay(grace * 2) }
+        assertTrue("listed while it answers", john.id in d.here.value)
+        answering = false
+        runBlocking { delay(grace * 3) }
+        assertNull(onLoop { d.get(john.id) })
+        assertTrue(store.kept.isEmpty())
+        probes.clear()
+        runBlocking { delay(500) }
+        assertEquals(emptyList<String>(), probes)
+    }
+
     @Test
     fun remembersWhereAPairedDeviceWasAcrossARestart() {
         val store = Memory(listOf(john.id))

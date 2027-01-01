@@ -547,9 +547,9 @@ export async function buildApp({
   let nearby: ReturnType<typeof bluetoothFinder> | undefined;
   /** Asking the Wi-Fi who runs LANDrop, where the app turns it on: set up below too. */
   let asking: ReturnType<Broadcaster> | undefined;
-  /** Asked while a paired device is away: on start, and whenever one goes away. */
-  const askWhoIsHere = () => {
-    if (paired?.contacts.paired().some((d) => !d.unpaired && !peers?.here(d.id))) asking?.ask();
+  /** Asked of everyone on start and when the network is back; otherwise only while a paired device is away. */
+  const askWhoIsHere = (everyone = false) => {
+    if (everyone || paired?.contacts.paired().some((d) => !d.unpaired && !peers?.here(d.id))) asking?.ask();
   };
   const peers = paired && new PeerDirectory({ contacts: paired.contacts, network: networkId ?? "unknown", test, graceMs: peerGraceMs, onChange: (id) => peerChanged(id) });
   /** Whether this computer's window was open to hear it. */
@@ -1189,23 +1189,30 @@ export async function buildApp({
         },
       });
     // Where Bonjour isn't heard, the Wi-Fi is asked who runs LANDrop. An answer is only an address: what's there is
-    // asked who it is, and kept as a paired device's route only once it proves it.
+    // asked who it is, and kept as a paired device's route only once it proves it. Any other is listed as Bonjour would
+    // have listed it, so a device Bonjour can't hear (a Huawei phone's) still shows, as on the phones (Node.kt).
     asking = paired.broadcast?.({
       test,
       port: () => (app.server.listening ? port() : undefined),
       found: (url) => {
         if (closed) return;
         void fetch(`${url}${routes.health}`, { redirect: "error", signal: AbortSignal.timeout(1_500) })
-          .then((res) => res.json() as Promise<{ id?: string; test?: boolean }>)
-          .then(({ id, test: theirs }) => {
+          .then((res) => res.json() as Promise<{ id?: string; test?: boolean; name?: string; host?: string; protocolVersion?: number; face?: string; avatarAt?: number }>)
+          .then(({ id, test: theirs, ...them }) => {
             if ((theirs === true) !== test) return;
+            if (!id || id === paired.contacts.identity().id) return;
             const device = id ? paired.contacts.byId(id) : undefined;
             if (device) {
               broadcastHeard.set(device.id, Date.now());
               journal(`found ${peerRef(device.name, device.id)} at ${hostPort(url)} via broadcast${peers.here(device.id) && peers.url(device.id) !== url ? ` (was ${hostPort(peers.url(device.id))})` : ""}`);
             }
             // Here at another address (a port that changed with a restart) is still worth checking: see worthTrying.
-            if (device && worthTrying(!device.unpaired, peers.here(device.id) ? peers.url(device.id) : undefined, url)) void peers.offered(device.id, url, "broadcast");
+            if (device && !device.unpaired) {
+              if (worthTrying(true, peers.here(device.id) ? peers.url(device.id) : undefined, url)) void peers.offered(device.id, url, "broadcast");
+            } else if (!(peers.here(id) && peers.url(id) === url)) {
+              const name = them.name ?? them.host?.replace(/\.local$/, "") ?? "";
+              peers.sighted(id, url, "broadcast", { name, v: them.protocolVersion ?? 0, avatarAt: them.avatarAt, face: them.face });
+            }
           })
           .catch(() => {});
       },
@@ -1236,7 +1243,7 @@ export async function buildApp({
       nearby?.update();
       // Those known before a restart are tried where they were, without waiting for anyone to announce them.
       peers.reconnect();
-      askWhoIsHere();
+      askWhoIsHere(true);
     });
     app.addHook("onClose", async () => {
       closed = true;
@@ -3006,7 +3013,7 @@ export async function buildApp({
     if (!paired || !peers) return;
     peers.reconnect();
     for (const device of paired.contacts.withNews()) pairedChat?.reachable(device.id);
-    askWhoIsHere();
+    askWhoIsHere(true);
     sendWaitingLounge();
   };
 

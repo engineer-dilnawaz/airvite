@@ -1,4 +1,4 @@
-import { BROADCAST_ANSWER, BROADCAST_ASK, pairChatId, routes } from "@landrop/protocol";
+import { BROADCAST_ANSWER, BROADCAST_ASK, pairChatId, routes, type PeersReport } from "@landrop/protocol";
 import { afterEach, describe, expect, it } from "vitest";
 import { readPacket } from "../src/broadcast.js";
 import { fakeDiscovery } from "../src/discovery.js";
@@ -33,6 +33,24 @@ describe("asking the Wi-Fi who runs LANDrop", () => {
     pairedLongAgo(me, john);
     expect((await me.window.api("POST", routes.messages, { chatId: pairChatId(john.id), text: "found you" })).status).toBe(201);
     await until(() => texts(john, me).includes("found you"));
+  });
+
+  // A Huawei phone on Android 12 heard every AirVite by broadcast but listed none, as only Bonjour listed devices not
+  // paired yet: where Bonjour hears no one, Devices stayed empty but for the one that paired from the other side.
+  it("lists an AirVite not paired with, that Bonjour can't hear, from its answer, and never itself", async () => {
+    const wifi = fakeBroadcast();
+    const me = await laptop(fakeDiscovery.bus(), "Sayyam's Mac", undefined, "home", { broadcast: wifi.broadcaster });
+    const john = await laptop(fakeDiscovery.bus(), "John's MacBook", undefined, "home", { broadcast: wifi.broadcaster });
+    open.push(me, john);
+    const here = async (l: Laptop) => ((await (await l.window.api("GET", routes.peers)).json()) as PeersReport).peers.filter((p) => p.state === "here");
+    // John started second: his ask on starting reaches this one, already there.
+    let his: Awaited<ReturnType<typeof here>> = [];
+    for (let i = 0; i < 100 && !his.some((p) => p.id === me.id); i++) {
+      his = await here(john);
+      await new Promise((r) => setTimeout(r, 25));
+    }
+    expect(his.find((p) => p.id === me.id)?.name).toBe("Sayyam's Mac");
+    expect(his.some((p) => p.id === john.id)).toBe(false);
   });
 
   // An answer is only an address: what's there must still prove it's the paired device, or it's ignored.
