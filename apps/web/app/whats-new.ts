@@ -15,6 +15,34 @@ export interface Feature {
  */
 export const RELEASES: { version: string; required?: boolean; features: Feature[] }[] = [
   {
+    version: "0.2.42",
+    features: [
+      {
+        title: "Clipboard grid like the phone's",
+        description: "The clipboard's grid shows square cards, two side by side even in a narrow window: when and who at the top, the words or picture in the middle, the buttons at the foot.",
+        tryIt: "Clipboard → grid view, then make the window narrow.",
+        on: "laptop",
+      },
+      {
+        title: "Keeping a guest chat on an iPhone",
+        description: "A guest chat added to an iPhone's Home Screen from the chat page now shows AirVite's icon, and says to add airvite.vercel.app instead, which keeps every chat, rather than an error about a missing invite.",
+        tryIt: "Join as a guest on an iPhone and add the page to the Home Screen.",
+      },
+      {
+        title: "AirVite's icon when installing",
+        description: "Android's install check shows AirVite's icon instead of a plain robot.",
+        tryIt: "Update from Settings → About.",
+        on: "android",
+      },
+      {
+        title: "Steadier when the history can't be saved",
+        description: "A moment when the laptop can't open its history file no longer counts as a crash: it keeps going, and saves again on the next change.",
+        tryIt: "Nothing to do.",
+        on: "laptop",
+      },
+    ],
+  },
+  {
     version: "0.2.41",
     features: [
       {
