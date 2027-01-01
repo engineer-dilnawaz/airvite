@@ -46,6 +46,12 @@ private const val ISSUES_URL = "https://airvite.vercel.app/api/devissue"
 /** How much log each issue keeps: the end of it, where the trouble is. */
 private const val LOG_KEEP = 400_000
 /**
+ * The most log.txt may be as sent, in bytes: the website takes files up to 1,200,000 characters of base64 (900,000
+ * bytes). LOG_KEEP counts characters, and a busy phone's log (a Samsung's, its names and emoji) came out bigger in
+ * bytes, so the website refused the issue as not looking right, again on every try.
+ */
+private const val LOG_MAX_BYTES = 850_000
+/**
  * What one issue's files may add up to. The website takes 4.5 MB a request and each file goes as base64, a third
  * bigger, so this leaves room for that and the log.
  */
@@ -401,7 +407,7 @@ object DevLog {
         return buildMap {
             put("issue.md", md.encodeToByteArray())
             put("issue.json", wire.encodeToString(DevIssueFile.serializer(), about).encodeToByteArray())
-            if (!issue.guest) put("log.txt", (logOf(issue.id).takeIf { it.exists() }?.readText().orEmpty()).encodeToByteArray())
+            if (!issue.guest) put("log.txt", newestBytes(logOf(issue.id).takeIf { it.exists() }?.readText().orEmpty(), LOG_MAX_BYTES))
             shots.forEachIndexed { i, name -> put("shot-${i + 1}.jpg", shot(name).readBytes()) }
             recording?.let { put("video-1.mp4", it.readBytes()) }
         }
@@ -510,4 +516,15 @@ inline fun keepGoing(step: () -> Unit) {
         runCatching { Log.e("LANDrop", "kept running after an error", e) }
         runCatching { DevLog.recovered(e) }
     }
+}
+
+/** The end of `text` as UTF-8, at most `max` bytes: whole characters, the oldest left out first. */
+internal fun newestBytes(text: String, max: Int): ByteArray {
+    var kept = text
+    var bytes = kept.encodeToByteArray()
+    while (bytes.size > max) {
+        kept = kept.takeLast((kept.length.toLong() * max / bytes.size).toInt().coerceAtMost(kept.length - 1))
+        bytes = kept.encodeToByteArray()
+    }
+    return bytes
 }

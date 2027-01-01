@@ -127,11 +127,14 @@ export async function POST(request: Request) {
     const body = await store.bodyOf(request);
     const files: Record<string, string> = body.files && typeof body.files === "object" ? body.files : {};
     const names = Object.keys(files);
-    const ok =
-      typeof body.folder === "string" && FOLDER.test(body.folder) &&
-      names.includes("issue.md") && names.includes("issue.json") && names.length <= 10 &&
-      names.every((n) => NAMES.test(n) && typeof files[n] === "string" && files[n].length <= (n === "video-1.mp4" ? MAX_VIDEO : MAX_FILE) && /^[A-Za-z0-9+/=]*$/.test(files[n]));
-    if (!ok) return Response.json({ message: "That issue doesn't look right" }, { status: 400, headers: NO_STORE });
+    // Says what's wrong, so a phone's Try again shows why it keeps being refused (a log too big, say).
+    const tooBig = names.find((n) => typeof files[n] === "string" && files[n].length > (n === "video-1.mp4" ? MAX_VIDEO : MAX_FILE));
+    const wrong =
+      typeof body.folder !== "string" || !FOLDER.test(body.folder) ? "its folder name"
+      : !names.includes("issue.md") || !names.includes("issue.json") || names.length > 10 ? "its files"
+      : tooBig ? `${tooBig} is too big`
+      : names.find((n) => !NAMES.test(n) || typeof files[n] !== "string" || !/^[A-Za-z0-9+/=]*$/.test(files[n]));
+    if (wrong) return Response.json({ message: `That issue doesn't look right: ${wrong}` }, { status: 400, headers: NO_STORE });
     if (store.configured()) {
       const hour = Math.floor(Date.now() / 3_600_000);
       const [count] = await store.run([["INCR", `devissue:${hour}`]]);
