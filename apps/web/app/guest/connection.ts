@@ -57,6 +57,20 @@ const SLICE_MS = 12;
 const READ_TRIES = 3;
 
 /** Thrown by sendText / share / pick / report when nothing can be sent; `message` is the sentence to toast. */
+/**
+ * A chat page added to an iPhone's Home Screen from Safari: the icon gets its own empty storage and the address
+ * without its invite (taken out once used), so it has nothing to join with. airvite.vercel.app keeps the chats.
+ */
+export const HOME_SCREEN_ALONE = "This Home Screen icon can't open the chat on its own.";
+
+function homeScreenAlone(): boolean {
+  try {
+    return (navigator as { standalone?: boolean }).standalone === true || matchMedia("(display-mode: standalone)").matches;
+  } catch {
+    return false;
+  }
+}
+
 export class GuestSendError extends Error {}
 /** A file the phone says isn't there (404) or can't give that range of: trying again won't help. */
 export class GuestReadError extends Error {
@@ -1535,7 +1549,7 @@ function create(): GuestConnection {
       // This browser's pass for this host: a host that knows it lets it back into its chat without asking the owner.
       if (join.pass) box.pass = join.pass;
     } else {
-      setDenied("This link is missing its invite. Scan the QR code again.");
+      setDenied(homeScreenAlone() ? HOME_SCREEN_ALONE : "This link is missing its invite. Scan the QR code again.");
       sock.close();
       return;
     }

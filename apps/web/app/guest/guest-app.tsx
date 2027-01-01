@@ -7,7 +7,7 @@
 // except videos and songs, which play while they download (stream.ts), still sealed on the wire.
 
 import { useEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore } from "react";
-import { BUBBLE_THUMB_STEPS, DELETE_FOR_EVERYONE_MS, GRID_THUMB_PX, GUEST_PLAIN_MIN_BYTES, bubbleThumbPx, isAvailable, previewKind, routes, type Attachment, type Message } from "@landrop/protocol";
+import { BUBBLE_THUMB_STEPS, DELETE_FOR_EVERYONE_MS, GRID_THUMB_PX, GUEST_PLAIN_MIN_BYTES, GUEST_SITE, bubbleThumbPx, isAvailable, previewKind, routes, type Attachment, type Message } from "@landrop/protocol";
 import { ChatView, type OpenChat } from "../chat-view";
 import { tileKind } from "../albums";
 import { AlbumView } from "../album";
@@ -24,7 +24,7 @@ import { draftStore, useDraft } from "../drafts";
 import { movingName } from "../bubble";
 import { isHeic } from "../heic";
 import { blobCache } from "./blobs";
-import { GuestSendError, dropped } from "./connection";
+import { GuestSendError, HOME_SCREEN_ALONE, dropped } from "./connection";
 import { SplashMark } from "./splash-mark";
 import { openStream, streamPlan, type StreamHandle } from "./stream";
 import type { GuestConnection, GuestMsg, GuestState } from "./types";
@@ -725,6 +725,15 @@ export function GuestApp({ conn }: { conn: GuestConnection }) {
       />
     );
   }
+  if (s.status === "denied" && s.why === HOME_SCREEN_ALONE)
+    return (
+      <Cover
+        title={s.why}
+        detail="Open AirVite's website in Safari and add that to your Home Screen instead: it keeps every chat you join, one tap each."
+        bad
+        action={{ label: "Open your chats", href: `${GUEST_SITE}/g` }}
+      />
+    );
   if (s.status === "denied") return <Cover title={s.why ?? "This invite can't be used."} detail="Ask the person who invited you for a new QR code." bad />;
   if (!s.host && s.waiting) return <Cover title={`Waiting for ${s.waiting} to let you in…`} detail="Keep this page open. You'll be in as soon as they answer." />;
   if (!s.host)

@@ -97,6 +97,7 @@ async function styles(): Promise<string> {
   return optimize(`${fonts()}\n${built}`, { minify: true }).code;
 }
 
+// Its icons travel inside it, as everything else does: the Home Screen showed a letter without them.
 const [js, css] = await Promise.all([script(), styles()]);
 const html = `<!doctype html>
 <html lang="en" class="h-full antialiased">
@@ -105,6 +106,8 @@ const html = `<!doctype html>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
 <meta name="color-scheme" content="light dark">
 <title>AirVite</title>
+<link rel="icon" href="data:image/svg+xml;base64,${readFileSync(join(app, "icon.svg")).toString("base64")}">
+<link rel="apple-touch-icon" href="data:image/png;base64,${readFileSync(join(app, "apple-icon.png")).toString("base64")}">
 <style>${css}</style>
 </head>
 <body class="min-h-full">
