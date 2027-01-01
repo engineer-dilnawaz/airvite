@@ -66,6 +66,8 @@ class Node(private val context: Context, private val notify: Notifier, val store
     private val broadcast = Broadcast({ _port.value }) { url ->
         scope.launch {
             val health = Net.health(url)
+            // Its own answer, heard back off the Wi-Fi: nothing to find, nor to write down every round.
+            if (health?.id == store.identity.id) return@launch
             health?.id?.let { broadcastHeard[it] = System.currentTimeMillis() }
             journal(health?.id?.let { "found ${who(health.name, it)} at ${hostPort(url)} via broadcast" } ?: "broadcast answer from ${hostPort(url)}, but nothing answers there")
             val id = health?.id?.takeIf { it != store.identity.id } ?: return@launch
