@@ -81,9 +81,17 @@ export const TEST_GRACE_MS = 300;
  * A LANDrop on a laptop, on this machine's loopback, finding the others on the same `bus` as if by Bonjour. Every
  * connection from 127.0.0.1 is its own window.
  */
-export async function laptop(bus: ReturnType<typeof fakeDiscovery.bus>, name: string, dir?: string, networkId = "home", options: Partial<AppOptions> & { bluetooth?: Radio; broadcast?: Broadcaster } = {}) {
+export async function laptop(
+  bus: ReturnType<typeof fakeDiscovery.bus>,
+  name: string,
+  dir?: string,
+  networkId = "home",
+  // `lounge`: its owner turned the Wi-Fi Lounge on (Settings → Wi-Fi Lounge), which is off until then.
+  { lounge, ...options }: Partial<AppOptions> & { bluetooth?: Radio; broadcast?: Broadcaster; lounge?: boolean } = {},
+) {
   const dataDir = dir ?? (await mkdtemp(join(tmpdir(), "landrop-laptop-")));
   const contacts = await ContactsStore.open(dataDir);
+  if (lounge) contacts.setLoungeOn(true);
   const discovery = fakeDiscovery(bus);
   const app = await buildApp({ dataDir: join(dataDir, "networks", networkId), networkId, isHost: () => true, paired: { contacts, discovery, bluetooth: options.bluetooth, broadcast: options.broadcast }, scanNetwork: async () => [], peerGraceMs: TEST_GRACE_MS, ...options });
   await app.listen({ host: "127.0.0.1", port: 0 });

@@ -2130,8 +2130,15 @@ export class ChatStore {
 
   // ---------- Groups ----------
 
+  /**
+   * Whether this computer has the Wi-Fi Lounge now (Settings → Wi-Fi Lounge), set by its server. Off, the Lounge is no
+   * chat here: nobody sees it, finds it, hears of it or posts to it.
+   */
+  loungeOn: () => boolean = () => true;
+
   /** Who is in a chat: "everyone" for the LANDrop group, device ids for a private chat or group, undefined if there's no such chat. */
   members(chatId: string): "everyone" | string[] | undefined {
+    if (chatId === GROUP_CHAT_ID && !this.loungeOn()) return undefined;
     if (!isGroupId(chatId)) return chatMembers(chatId);
     const rows = this.db.prepare("SELECT device_id FROM group_members WHERE group_id = ?").all(chatId) as { device_id: string }[];
     return rows.length ? rows.map((r) => r.device_id) : undefined;

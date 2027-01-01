@@ -136,3 +136,19 @@ export async function clearPastLounges(dataDir: string, currentId: string): Prom
     for (const id of ids) await Promise.all([id, `${id}.part`].map((name) => rm(join(folder, "files", name), { force: true })));
   }
 }
+
+/** Written once the Wi-Fi Lounge kept from before it was off by default has been deleted (see clearLoungesOnce). */
+const LOUNGE_CLEARED_MARKER = "lounge-cleared";
+
+/**
+ * Once, on the first start of the version where the Wi-Fi Lounge is off until its owner turns it on: the Lounge's
+ * messages and files go from every Wi-Fi's history on this computer, before anything opens them. Other chats stay. The
+ * marker is written last, so a start cut short just deletes again; after that it never runs. True when it ran.
+ */
+export async function clearLoungesOnce(dataDir: string): Promise<boolean> {
+  if (existsSync(join(dataDir, LOUNGE_CLEARED_MARKER))) return false;
+  // No Wi-Fi is open yet, so none is skipped as the current one.
+  await clearPastLounges(dataDir, "");
+  await writeFile(join(dataDir, LOUNGE_CLEARED_MARKER), "1");
+  return true;
+}

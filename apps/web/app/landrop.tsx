@@ -213,6 +213,8 @@ interface State {
   online: Device[];
   /** The other LANDrops the host hears on the Wi-Fi now: in the Lounge with us. */
   lounge: LoungePeer[];
+  /** The host's Wi-Fi Lounge is off (its Settings → Wi-Fi Lounge): it isn't shown anywhere, as the host says. */
+  loungeOff: boolean;
   /** Every known device by id with its current name, so renames apply to earlier messages too. */
   devices: Record<string, KnownDevice>;
   messages: Message[];
@@ -269,7 +271,7 @@ type Action =
   | { type: "pairing"; requestId: string; patch?: Partial<Pairing> }
   | { type: "historyAnswered"; requestId: string };
 
-const initialState: State = { connection: "connecting", isHost: false, vpn: false, online: [], lounge: [], devices: {}, messages: [], pages: {}, latest: {}, groups: {}, reads: {}, copied: {}, meta: {}, clips: [], notifications: [], pairings: {}, historyAsks: [], restoring: {} };
+const initialState: State = { connection: "connecting", isHost: false, vpn: false, online: [], lounge: [], loungeOff: false, devices: {}, messages: [], pages: {}, latest: {}, groups: {}, reads: {}, copied: {}, meta: {}, clips: [], notifications: [], pairings: {}, historyAsks: [], restoring: {} };
 
 function upsert(messages: Message[], message: Message): Message[] {
   const index = messages.findIndex((m) => m.id === message.id);
@@ -393,6 +395,7 @@ function reducer(state: State, action: Action): State {
         vpn: e.vpn ?? false,
         online: e.online,
         lounge: e.lounge ?? [],
+        loungeOff: !!e.loungeOff,
         devices: withPresence(Object.fromEntries(e.directory.map((d) => [d.id, d])), [], e.online),
         // By time, as each chat's stored copy is: a new one then finds its place in its chat (upsert).
         messages: [...e.messages].sort((a, b) => a.createdAt - b.createdAt),
@@ -461,8 +464,12 @@ function reducer(state: State, action: Action): State {
     }
     case "message:copied":
       return { ...state, copied: { ...state.copied, [e.messageId]: (state.copied[e.messageId] ?? 0) + 1 } };
-    case "presence:update":
-      return { ...state, online: e.online, lounge: e.lounge ?? [], devices: withPresence(state.devices, state.online, e.online) };
+    case "presence:update": {
+      const loungeOff = !!e.loungeOff;
+      // Turned off on the host: what this page had of the Lounge goes with it.
+      const messages = loungeOff && !state.loungeOff ? state.messages.filter((m) => m.chatId !== GROUP_CHAT_ID) : state.messages;
+      return { ...state, online: e.online, lounge: e.lounge ?? [], loungeOff, messages, devices: withPresence(state.devices, state.online, e.online) };
+    }
     case "group:updated":
       return { ...state, groups: { ...state.groups, [e.group.id]: e.group } };
     case "group:left": {
@@ -763,6 +770,7 @@ function LanDropPage() {
   /** A chat's name in Settings → Storage: the Lounge's, a group's, or the other person's. */
   const storageChatTitle = (id: string) => {
     if (id === GROUP_CHAT_ID) return loungeName;
+    if (id === MINE_CHAT_ID) return youTitle;
     const members = chatMembers(id);
     const other = Array.isArray(members) ? members.find((m) => m !== state.self?.id) : undefined;
     return state.groups[id]?.name ?? (other && state.devices[other]?.name) ?? "Chat";
@@ -1979,8 +1987,8 @@ function LanDropPage() {
   const pairedDevices = Object.values(state.devices).filter((d) => d.paired);
   // Browser guests this computer hosts have chats of their own (guest:<id>), as on the phone.
   const guestDevices = Object.values(state.devices).filter((d) => d.guest);
-  /** The chat with yourself is named after you, as WhatsApp names it. */
-  const youTitle = `${(selfId && state.devices[selfId]?.name) || state.self?.name || "You"} (You)`;
+  /** The chat with yourself, wherever it shows as a chat; your own name stays everywhere else. */
+  const youTitle = "My Notes";
   // An unpaired chat says so in the chat itself, not in the list.
   const pairedStatus = (d: KnownDevice) => (d.unpaired ? undefined : d.here ? "Online" : d.state === "reaching" ? "Connecting…" : "Offline");
   const selfMachine = selfId ? state.devices[selfId]?.machine : undefined;
@@ -2083,6 +2091,8 @@ function LanDropPage() {
     }
     const members = chatMembers(chatId);
     if (members === "everyone") {
+      // Off on the host: no Lounge to open.
+      if (state.loungeOff) return undefined;
       return {
         id: chatId,
         chatIds: [chatId],
@@ -2546,7 +2556,7 @@ function LanDropPage() {
   // opened from the device list shows while it's open, and drops out again if it's left without a message.
   const chats: ChatSummary[] = selfId
     ? [
-        summarize(GROUP_CHAT_ID, loungeName, "everyone", false),
+        ...(state.loungeOff ? [] : [summarize(GROUP_CHAT_ID, loungeName, "everyone", false)]),
         // Always there, like WhatsApp's chat with yourself: it sits by its last message like any chat.
         summarize(MINE_CHAT_ID, youTitle, "mine", false),
         ...Object.values(state.groups).map((g) => ({ ...summarize(g.id, g.name, "group", false), icon: g.icon })),

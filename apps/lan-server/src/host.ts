@@ -13,7 +13,7 @@ import { netSettler, type NetState } from "./net-state.js";
 import { connectionJournal, journal } from "./journal.js";
 import { noteMode, readMode, wifiPorts } from "./mode.js";
 import { room } from "./space.js";
-import { cleanStart, clearPastLounges, freshStart, wipeContent } from "./reset.js";
+import { cleanStart, clearLoungesOnce, clearPastLounges, freshStart, wipeContent } from "./reset.js";
 import { listWifis, NO_NETWORK, noteNetwork, pastLounge, readWifiName as readSystemWifiName, sayInPastLounge } from "./wifis.js";
 
 /** How often the host looks whether this computer has moved to another network: soon enough to feel instant, as on the phones. */
@@ -93,6 +93,8 @@ export async function startHost({
   if (resetNote) onReset?.();
   // Once for AirVite: chats and files go, settings and paired devices stay (see DATA_GENERATION).
   await freshStart(dataDir, freshStartPaths);
+  // Once, as the Lounge became off until turned on: what it kept goes, on every Wi-Fi (see clearLoungesOnce).
+  await clearLoungesOnce(dataDir);
   const takeResetNote = () => {
     const take = resetNote;
     resetNote = false;

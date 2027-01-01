@@ -676,6 +676,11 @@ export const PairedSettingsSchema = z.object({
    * let go first), or "fresh", made from each file every time it's shown. Unset until chosen: a chat's info asks once.
    */
   thumbCache: z.enum(["keep", "fresh"]).optional(),
+  /**
+   * Settings → Wi-Fi Lounge: whether this computer has the Lounge at all, for everyone joined to it (its window,
+   * browsers, guests) and for the other LANDrops here. Off until its owner turns it on. Unset from an older host, which always has it.
+   */
+  lounge: z.boolean().optional(),
 });
 /** At most this much of thumbnails is kept on the host (Settings → Storage → Thumbnails). */
 export const THUMB_CACHE_BYTES = 250 * 1024 * 1024;
@@ -1815,13 +1820,16 @@ export type ServerEvent =
       bluetooth?: BluetoothState;
       /** The other LANDrops this laptop hears on the Wi-Fi now, who share the Lounge. Missing from older hosts. */
       lounge?: LoungePeer[];
+      /** This computer's Wi-Fi Lounge is off (PairedSettings.lounge): no page shows it. Missing from older hosts, which always have it. */
+      loungeOff?: true;
     }
   /**
    * Answers a fresh browser's hello: it's on a phone the host already knows, so it should be that device. The page
    * keeps this identity and connects again with it; the socket is closed.
    */
   | { type: "session:restore"; deviceId: string; deviceSecret: string; name: string }
-  | { type: "presence:update"; online: Device[]; lounge?: LoungePeer[] }
+  /** Also sent to every page when this computer's Wi-Fi Lounge is turned on or off (`loungeOff` as in session:welcome). */
+  | { type: "presence:update"; online: Device[]; lounge?: LoungePeer[]; loungeOff?: true }
   /** The answer to a ping: this connection is alive. */
   | { type: "pong" }
   /** To a chat's other members: someone is typing there, or stopped. `draft` only when both sides have live typing on. `recording`: a voice note. */

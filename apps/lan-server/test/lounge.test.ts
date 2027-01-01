@@ -9,8 +9,9 @@ const open: Laptop[] = [];
 afterEach(async () => {
   for (const l of open.splice(0)) await l.close().catch(() => {});
 });
+// Every laptop here has the Wi-Fi Lounge on: it's off until its owner turns it on.
 async function onWifi(bus: ReturnType<typeof fakeDiscovery.bus>, name: string) {
-  const l = await laptop(bus, name);
+  const l = await laptop(bus, name, undefined, "home", { lounge: true });
   open.push(l);
   return l;
 }
@@ -305,9 +306,9 @@ describe("files in the Wi-Fi Lounge", () => {
   it("shows another LANDrop's photo from its sender's small picture, fetched once", { timeout: 10_000 }, async () => {
     const bus = fakeDiscovery.bus();
     const jpeg = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff]), randomBytes(500)]);
-    const me = await laptop(bus, "Sayyam's Mac", undefined, "home", { thumbnail: async () => jpeg });
+    const me = await laptop(bus, "Sayyam's Mac", undefined, "home", { thumbnail: async () => jpeg, lounge: true });
     open.push(me);
-    const old = await laptop(bus, "Ann's old Mac", undefined, "home", { thumbnail: async () => undefined });
+    const old = await laptop(bus, "Ann's old Mac", undefined, "home", { thumbnail: async () => undefined, lounge: true });
     open.push(old);
     const john = await onWifi(bus, "John's MacBook");
     const photo = await share(me, randomBytes(50_000), { name: "team.jpg", mimeType: "image/jpeg" });
@@ -434,5 +435,53 @@ describe("who has seen a Lounge message", () => {
     for (const end = Date.now() + 4000; !text.includes("event: seen") && Date.now() < end; ) text += new TextDecoder().decode((await reader.read()).value);
     ctrl.abort();
     expect(text).toContain(`event: seen\ndata: ${JSON.stringify(note)}`);
+  });
+});
+
+// The Lounge is a public chat anyone on the Wi-Fi can read and write in, so it's off until this computer's owner turns
+// it on. Off, it must not exist here for anyone: not shown, not posted to, nothing taken from the other LANDrops, and
+// nothing given to them. They're answered as by a LANDrop with an empty Lounge, so none of them keeps trying again.
+describe("the Wi-Fi Lounge turned off", () => {
+  const settings = (l: Laptop, lounge: boolean) => l.window.api("PUT", routes.pairedSettings, { lounge });
+
+  it("is off until its owner turns it on: not shown, not posted to, and the other LANDrops get nothing from it", async () => {
+    const bus = fakeDiscovery.bus();
+    const me = await laptop(bus, "Sayyam's Mac");
+    open.push(me);
+    const john = await onWifi(bus, "John's MacBook");
+    expect((await me.window.waitFor("session:welcome")).loungeOff).toBe(true);
+    expect(await (await me.window.api("GET", routes.pairedSettings)).json()).toMatchObject({ lounge: false });
+
+    // Nobody joined to this computer can say anything there, nor read it: refused cleanly.
+    expect((await me.window.api("POST", routes.messages, { chatId: GROUP_CHAT_ID, text: "Anyone?" })).status).toBe(403);
+    expect((await me.window.api("GET", routes.chatPage(GROUP_CHAT_ID))).status).toBe(404);
+
+    // Handed a card, or who saw what, it takes them and keeps nothing; asked for its Lounge, it has nothing.
+    const card: LoungeMessage = { id: randomUUID(), senderId: randomBytes(16).toString("hex"), senderName: "Old Mac", createdAt: Date.now() - 1000, text: "Hello" };
+    const json = { "content-type": "application/json" };
+    expect((await fetch(me.base + routes.lounge, { method: "POST", headers: json, body: JSON.stringify({ messages: [card] }) })).status).toBe(204);
+    expect((await fetch(me.base + routes.loungeSeen, { method: "POST", headers: json, body: JSON.stringify({ seen: [] }) })).status).toBe(204);
+    const sent = await say(john, "Lunch at one?");
+    await new Promise((r) => setTimeout(r, 300));
+    expect(await kept(me)).toEqual([]);
+    expect((await fetch(me.base + routes.loungeFile(randomUUID()))).status).toBe(404);
+    expect(me.window.events.some((e) => e.type === "message:created")).toBe(false);
+
+    // Turned on, every page hears at once, and it catches up on what John's LANDrop keeps; the card handed over while
+    // it was off was never kept.
+    expect((await settings(me, true)).status).toBe(200);
+    await me.window.waitFor("presence:update", (e) => !e.loungeOff);
+    await me.window.waitFor("message:created", (e) => e.message.id === sent.id);
+    expect((await kept(me)).map((m) => m.id)).toEqual([sent.id]);
+
+    // Off again: gone for every page, and nothing is given or taken.
+    expect((await settings(me, false)).status).toBe(200);
+    await me.window.waitFor("presence:update", (e) => e.loungeOff === true);
+    expect(await kept(me)).toEqual([]);
+    expect((await me.window.api("POST", routes.messages, { chatId: GROUP_CHAT_ID, text: "Still there?" })).status).toBe(403);
+    const welcome = await connect(me.base, "Sayyam's Mac");
+    expect(welcome.events.find((e) => e.type === "session:welcome")).toMatchObject({ loungeOff: true });
+    expect((welcome.events.find((e) => e.type === "session:welcome") as { messages: Message[] }).messages.some((m) => m.chatId === GROUP_CHAT_ID)).toBe(false);
+    welcome.close();
   });
 });

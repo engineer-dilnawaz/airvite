@@ -257,7 +257,7 @@ export function SettingsDetail({
           {page === "profile" && <ProfilePage selfName={selfName} selfId={selfId} onRename={onRename} onPhoto={onPhoto} />}
           {page === "appearance" && <AppearancePage />}
           {page === "chats" && <ChatsPage paired={paired} />}
-          {page === "notifications" && <HostNotifications />}
+          {page === "notifications" && <HostNotifications lounge={!!paired?.settings.lounge} />}
           {page === "storage" && <StoragePage {...storage} />}
           {page === "peers" && peers && <PeerDiagnostics {...peers} />}
           {page === "feedback" && <FeedbackPage onSend={onFeedback} />}
@@ -1099,7 +1099,8 @@ const SYSTEM_NOTIFICATIONS = () =>
  * the app icon in the picked colour), the two main switches, then each kind. They come from the host app, so only its
  * own window offers them.
  */
-function HostNotifications() {
+/** `lounge`: whether the Wi-Fi Lounge is on (Settings → Chats); its switch shows only then. */
+function HostNotifications({ lounge }: { lounge: boolean }) {
   const bridge = typeof window === "undefined" ? undefined : window.landrop?.notifications;
   const [state, setState] = useState<NotificationSettings>();
   useEffect(() => {
@@ -1164,7 +1165,7 @@ function HostNotifications() {
       <div className={state.notifications ? "" : "opacity-50"}>
         <h4 className={label}>Notify me about</h4>
         <div className={card}>
-          {NOTIFY_ABOUT.map(({ key, label, hint }) => (
+          {NOTIFY_ABOUT.filter((k) => lounge || k.key !== "lounge").map(({ key, label, hint }) => (
             <CardSwitchRow
               key={key}
               title={label}
@@ -1328,6 +1329,62 @@ function LiveTypingSetting() {
         window.dispatchEvent(new Event(LIVE_TYPING_EVENT));
       }}
     />
+  );
+}
+
+/**
+ * Settings → Wi-Fi Lounge, this computer's own: off until its owner turns it on, as on the phone. Each way is confirmed
+ * first. Turned off, this computer's copy of the Lounge goes on every Wi-Fi, once its owner confirms it's them (as Clear
+ * Wi-Fi Lounge now asks); backing out of that leaves it on.
+ */
+function LoungeSetting({ on, onChange }: { on: boolean; onChange: (on: boolean) => void }) {
+  const [asking, setAsking] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const close = () => {
+    setAsking(false);
+    setFailed(false);
+  };
+  const go = async () => {
+    if (on) {
+      setBusy(true);
+      setFailed(false);
+      // Only in the desktop app; a plain browser on this computer just turns it off, and its server stops serving it.
+      const not = await window.landrop?.storage?.clearLounge?.().catch(() => "failed" as const);
+      setBusy(false);
+      if (not === "cancelled") return;
+      if (not === "failed") return setFailed(true);
+    }
+    onChange(!on);
+    close();
+  };
+  return (
+    <>
+      <CardSwitchRow title="Wi-Fi Lounge" hint="A public chat anyone on this Wi-Fi can read and write in" checked={on} onChange={() => setAsking(true)} />
+      {asking && (
+        <Sheet labelledBy="lounge-switch-title" onClose={busy ? () => {} : close}>
+          <div className="px-6 pt-3">
+            <h2 id="lounge-switch-title" className="text-[20px] font-medium">
+              {on ? "Turn off the Wi-Fi Lounge?" : "Turn on the Wi-Fi Lounge?"}
+            </h2>
+            <p className="mt-3 text-[14px] text-muted">
+              {on
+                ? "The Wi-Fi Lounge and its messages and files are removed from this computer, on every Wi-Fi. Nobody joined to this computer sees it any more. Others on the Wi-Fi keep their copies. This can't be undone."
+                : "Anyone on this Wi-Fi will be able to read and write in it, including people who join from a browser. It's not private like your chats."}
+            </p>
+            {failed && <p className="mt-3 text-[14px] text-danger">Couldn&apos;t check it&apos;s you, so nothing was changed. Try again.</p>}
+            <div className="mt-6 flex justify-end gap-2">
+              <button onClick={close} disabled={busy} className={TEXT_BUTTON} autoFocus>
+                Cancel
+              </button>
+              <button onClick={() => void go()} disabled={busy} className={on ? `${FILLED_BUTTON} bg-danger !text-panel` : FILLED_BUTTON}>
+                {busy ? "Working…" : on ? "Turn off" : "Turn on"}
+              </button>
+            </div>
+          </div>
+        </Sheet>
+      )}
+    </>
   );
 }
 
@@ -1496,7 +1553,13 @@ function ChatsPage({ paired }: { paired?: { settings: PairedSettings; onChange: 
         <>
           <GroupLabel>Wi-Fi Lounge</GroupLabel>
           <div className={CARD}>
-            <LoungeCleanSetting value={paired.settings.loungeClean} onChange={(loungeClean) => paired.onChange({ loungeClean })} />
+            <LoungeSetting on={!!paired.settings.lounge} onChange={(lounge) => paired.onChange({ lounge })} />
+            {paired.settings.lounge && (
+              <>
+                <Divider />
+                <LoungeCleanSetting value={paired.settings.loungeClean} onChange={(loungeClean) => paired.onChange({ loungeClean })} />
+              </>
+            )}
           </div>
         </>
       )}

@@ -56,8 +56,8 @@ describe("editing a sent message", () => {
   // Every LANDrop on the Wi-Fi keeps the Lounge: an edit reaches each copy, but only from the one who said it.
   it("changes a Lounge message on every LANDrop, and ignores anyone else's change", async () => {
     const bus = fakeDiscovery.bus();
-    const me = await laptop(bus, "Sayyam's Mac");
-    const john = await laptop(bus, "John's MacBook");
+    const me = await laptop(bus, "Sayyam's Mac", undefined, "home", { lounge: true });
+    const john = await laptop(bus, "John's MacBook", undefined, "home", { lounge: true });
     open.push(me, john);
     const sent = await say(me, GROUP_CHAT_ID, "pizza tonight");
     await john.window.waitFor("message:created", (e) => e.message.id === sent.id);

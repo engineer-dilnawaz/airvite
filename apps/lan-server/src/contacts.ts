@@ -895,6 +895,15 @@ export class ContactsStore {
     this.db.prepare("INSERT INTO settings (key, value) VALUES ('loungeClean', ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value").run(String(value));
   }
 
+  /** Settings → Wi-Fi Lounge: off until this computer's owner turns it on, as on the phone. */
+  loungeOn(): boolean {
+    return this.setting("lounge") === "on";
+  }
+
+  setLoungeOn(on: boolean): void {
+    this.setSetting("lounge", on ? "on" : "off");
+  }
+
   /** Remove old files: one of FILES_CLEAN_DAYS; 0 (keep them) until chosen. */
   filesClean(): PairedSettings["filesClean"] {
     const row = this.db.prepare("SELECT value FROM settings WHERE key = 'filesClean'").get() as { value: string } | undefined;

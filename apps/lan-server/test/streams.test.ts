@@ -418,6 +418,7 @@ describe("streaming files between paired devices", () => {
       const path = await fileOnDisk(bytes);
       expect((await streamFrom(me, john, path, bytes.length + 1)).attachment?.status).toBe("uploading");
       expect((await streamFrom(me, john, "trip.mp4", bytes.length)).attachment?.status).toBe("uploading");
+      expect((await me.window.api("PUT", routes.pairedSettings, { lounge: true })).status).toBe(200);
       const lounge = await me.window.api("POST", routes.messages, { chatId: GROUP_CHAT_ID, attachment: { name: "trip.mp4", size: 1000, mimeType: "video/mp4", path } });
       expect(lounge.status).toBe(201);
       expect(JSON.stringify(await lounge.json())).not.toContain(path);

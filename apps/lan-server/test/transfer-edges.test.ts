@@ -113,8 +113,8 @@ describe("transfers cut short", () => {
   describe("a Wi-Fi Lounge file read from the LANDrop holding it", () => {
     async function lounge() {
       const bus = fakeDiscovery.bus();
-      const me = await laptop(bus, "Sayyam's Mac");
-      const john = await laptop(bus, "John's MacBook");
+      const me = await laptop(bus, "Sayyam's Mac", undefined, "home", { lounge: true });
+      const john = await laptop(bus, "John's MacBook", undefined, "home", { lounge: true });
       open.push(me, john);
       return { me, john };
     }

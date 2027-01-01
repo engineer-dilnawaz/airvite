@@ -7,7 +7,7 @@ import { openDatabase } from "../src/chat-counts.js";
 import { describe, expect, it } from "vitest";
 import { ChatStore } from "../src/chat.js";
 import { ContactsStore } from "../src/contacts.js";
-import { DATA_GENERATION, clearPastLounges, freshStart } from "../src/reset.js";
+import { DATA_GENERATION, clearLoungesOnce, clearPastLounges, freshStart } from "../src/reset.js";
 
 // AirVite starts fresh once: every chat, file, the Wi-Fi Lounge and clipboard history go, with no migration, while the
 // person's settings, name, photo and paired devices stay, so they don't have to set up or pair again.
@@ -195,5 +195,43 @@ describe("clearing the Wi-Fi Lounge on other Wi-Fis", () => {
     db2.close();
     await clearPastLounges(dir2, "home");
     expect(counts(join(here, "landrop.db")).messages).toBe(1);
+  });
+});
+
+// The Wi-Fi Lounge became off until its owner turns it on, for privacy: what it kept before goes once, on every Wi-Fi,
+// so nothing said in a public chat stays behind. Private chats must never go with it, and it must never run again
+// (a Lounge the owner turns on later keeps what's said in it).
+describe("deleting the Lounge once, as it became off by default", () => {
+  it("deletes every Wi-Fi's Lounge messages and files, keeps other chats, and never runs again", async () => {
+    const { dir, network } = await install();
+    const office = join(dir, "networks", "office");
+    (await ChatStore.open(office, () => {})).close();
+    fillEveryTable(join(office, "landrop.db"));
+    for (const folder of [network, office]) {
+      const db = openDatabase(join(folder, "landrop.db"));
+      db.prepare("UPDATE messages SET id = 'lounge1', chat_id = 'group'").run();
+      db.exec("CREATE TEMP TABLE other AS SELECT * FROM messages; UPDATE other SET id = 'chat1', chat_id = 'dm:a'; INSERT INTO messages SELECT * FROM other;");
+      db.close();
+      await writeFile(join(folder, "files", "lounge1"), "x");
+      await writeFile(join(folder, "files", "chat1"), "x");
+    }
+    const ids = (folder: string) => {
+      const db = openDatabase(join(folder, "landrop.db"));
+      const rows = (db.prepare("SELECT id FROM messages").all() as { id: string }[]).map((r) => r.id);
+      db.close();
+      return rows;
+    };
+    expect(await clearLoungesOnce(dir)).toBe(true);
+    for (const folder of [network, office]) {
+      expect(ids(folder)).toEqual(["chat1"]);
+      expect(existsSync(join(folder, "files", "lounge1"))).toBe(false);
+      expect(existsSync(join(folder, "files", "chat1"))).toBe(true);
+    }
+    // Said in the Lounge after: the next start leaves it.
+    const db = openDatabase(join(network, "landrop.db"));
+    db.exec("CREATE TEMP TABLE again AS SELECT * FROM messages; UPDATE again SET id = 'lounge2', chat_id = 'group'; INSERT INTO messages SELECT * FROM again;");
+    db.close();
+    expect(await clearLoungesOnce(dir)).toBe(false);
+    expect(ids(network).sort()).toEqual(["chat1", "lounge2"]);
   });
 });

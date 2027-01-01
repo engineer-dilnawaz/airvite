@@ -48,9 +48,11 @@ describe("other Wi-Fis' Lounge", () => {
     await rm(dataDir, { recursive: true, force: true });
   });
 
+  // This computer's own window, whose owner has turned the Wi-Fi Lounge on: it's off until then.
   const join_ = async (name: string) => {
     const window = await connect(base, name);
     const welcome = await window.waitFor("session:welcome");
+    expect((await window.api("PUT", routes.pairedSettings, { lounge: true })).status).toBe(200);
     return { window, token: welcome.token, id: welcome.self.id };
   };
   const get = (token: string, path: string) => fetch(base + path, { headers: { authorization: `Bearer ${token}` } });
