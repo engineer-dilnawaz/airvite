@@ -1736,6 +1736,16 @@ class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 30
         _storageNews.tryEmit(Space.NO_ROOM)
     }
 
+    private var fullToldAt = 0L
+
+    /** A save failed for want of room: told once in a while, as many saves may fail at once. */
+    fun storageFull() {
+        val now = System.currentTimeMillis()
+        if (now - fullToldAt < 60_000) return
+        fullToldAt = now
+        _storageNews.tryEmit("This phone's storage is full, so AirVite can't save new messages. Everything saved before is safe. Free up some space to carry on.")
+    }
+
     /** Whether a file of `bytes` may come in, as Space.hasRoom; the person is told when not. */
     fun roomFor(bytes: Long): Boolean = Space.hasRoom(filesDir, bytes).also { if (!it) noRoom() }
 

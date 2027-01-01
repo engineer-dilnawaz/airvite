@@ -500,6 +500,7 @@ object DevLog {
 val Survive = kotlinx.coroutines.CoroutineExceptionHandler { _, error ->
     runCatching { Log.e("LANDrop", "kept running after an error", error) }
     runCatching { DevLog.recovered(error) }
+    Space.noticed(error)
 }
 
 /**
@@ -515,6 +516,7 @@ inline fun keepGoing(step: () -> Unit) {
     } catch (e: Exception) {
         runCatching { Log.e("LANDrop", "kept running after an error", e) }
         runCatching { DevLog.recovered(e) }
+        Space.noticed(e)
     }
 }
 

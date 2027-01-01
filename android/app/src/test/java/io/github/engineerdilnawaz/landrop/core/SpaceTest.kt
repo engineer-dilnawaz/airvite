@@ -28,4 +28,19 @@ class SpaceTest {
         Space.free = { null }
         assertTrue(Space.hasRoom(dir, Long.MAX_VALUE))
     }
+
+    @Test
+    fun aSaveThatFailedForWantOfRoomIsToldAndOtherErrorsAreNot() {
+        var told = 0
+        val was = Space.onFull
+        Space.onFull = { told++ }
+        try {
+            Space.noticed(RuntimeException("saving", java.io.IOException("write failed: ENOSPC (No space left on device)")))
+            Space.noticed(IllegalStateException("database or disk is full (code 13 SQLITE_FULL)"))
+            Space.noticed(IllegalStateException("something else"))
+            assertTrue(told == 2)
+        } finally {
+            Space.onFull = was
+        }
+    }
 }

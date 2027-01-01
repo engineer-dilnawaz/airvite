@@ -286,6 +286,8 @@ class Node(private val context: Context, private val notify: Notifier, val store
     private fun callName(peer: String) = store.byId(peer)?.name?.takeIf { it.isNotBlank() } ?: "a paired phone"
 
     init {
+        // A save that failed for want of room, anywhere it was caught: the person is told their storage is full.
+        Space.onFull = { store.storageFull() }
         // Each step of a call, in order: Telecom, the ringing, the service, and a line in the journal (never the SDP).
         scope.launch {
             var last: CallState = CallState.Idle
