@@ -18,6 +18,22 @@ export const RELEASES: { version: string; required?: boolean; features: Feature[
     version: "0.2.44",
     features: [
       {
+        title: "The Wi-Fi Lounge is off",
+        description:
+          "The Wi-Fi Lounge, a chat anyone on the Wi-Fi could read, is now off unless you turn it on, and what it kept before is removed once. For chatting with several people, make a group: only those you add see it.",
+        tryIt: "Settings → Chats → Wi-Fi Lounge, if you want it back.",
+      },
+      {
+        title: "My Notes",
+        description: "Your chat with yourself is now called My Notes.",
+        tryIt: "Open the chat list.",
+      },
+      {
+        title: "Downloads named AirVite",
+        description: "The app and its installers now download as AirVite, from the website, a laptop's Get AirVite page and updates.",
+        tryIt: "Nothing to do.",
+      },
+      {
         title: "Storage opens at once",
         description: "Settings → Storage shows its numbers straight away and checks them again quietly, instead of Measuring… every time you open it.",
         tryIt: "Settings → Storage, then leave and open it again.",
