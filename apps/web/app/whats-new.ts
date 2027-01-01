@@ -15,6 +15,21 @@ export interface Feature {
  */
 export const RELEASES: { version: string; required?: boolean; features: Feature[] }[] = [
   {
+    version: "0.2.44",
+    features: [
+      {
+        title: "Storage opens at once",
+        description: "Settings → Storage shows its numbers straight away and checks them again quietly, instead of Measuring… every time you open it.",
+        tryIt: "Settings → Storage, then leave and open it again.",
+      },
+      {
+        title: "Share links picture in dark",
+        description: "The picture on an empty Share links page shows its lines of writing in the dark theme too, instead of two blank cards.",
+        tryIt: "Open Share links with none made yet, in the dark theme.",
+      },
+    ],
+  },
+  {
     version: "0.2.43",
     features: [
       {
