@@ -34,7 +34,13 @@ class LanDropService : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
-        (application as LanDropApp).node.start()
+        // The chats couldn't be opened: nothing to run until the app is opened again.
+        val app = application as LanDropApp
+        if (!app.started) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        app.node.start()
         return START_STICKY
     }
 

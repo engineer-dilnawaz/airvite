@@ -27,6 +27,14 @@ fun android.content.Context.mayNotify(): Boolean = NotificationManagerCompat.fro
 class LanDropApp : Application(), Notifier, coil3.SingletonImageLoader.Factory {
     lateinit var node: Node
         private set
+    /**
+     * Why the chats couldn't be opened at start (storage full, the file unreadable): the app then shows a screen that
+     * says so, with Try again, rather than crashing each time it opens. Nothing is deleted or started over.
+     */
+    var startProblem: Throwable? = null
+        private set
+    /** Whether the Node is up; everything that runs without a screen (service, jobs) waits for it. */
+    val started: Boolean get() = ::node.isInitialized
     /** The chat open on screen now, whose messages need no notification. */
     @Volatile var openChat: String? = null
 
@@ -84,12 +92,18 @@ class LanDropApp : Application(), Notifier, coil3.SingletonImageLoader.Factory {
         forgetWebApp(manager)
         // Chats restored from Documents/LANDrop wait to be swapped in here, before the database opens.
         io.github.engineerdilnawaz.landrop.core.Backup.swapInRestored(this)
-        // The chats' one store, opened once: the wipe checks it and the Node keeps it.
-        val store = io.github.engineerdilnawaz.landrop.core.Store(this)
-        // AirVite's go-live: what was kept before is deleted once, settings and paired devices kept, before the chats open.
-        io.github.engineerdilnawaz.landrop.core.Wipe.runOnce(this, store)
-        io.github.engineerdilnawaz.landrop.core.LocalRoute.start(this)
-        node = Node(this, this, store)
+        try {
+            // The chats' one store, opened once: the wipe checks it and the Node keeps it.
+            val store = io.github.engineerdilnawaz.landrop.core.Store(this)
+            // AirVite's go-live: what was kept before is deleted once, settings and paired devices kept, before the chats open.
+            io.github.engineerdilnawaz.landrop.core.Wipe.runOnce(this, store)
+            io.github.engineerdilnawaz.landrop.core.LocalRoute.start(this)
+            node = Node(this, this, store)
+        } catch (e: Exception) {
+            runCatching { android.util.Log.e("LANDrop", "couldn't open the chats", e) }
+            startProblem = e
+            return
+        }
         // Debug builds only: seeds the demo phone for trying calls. Never set in a release.
         io.github.engineerdilnawaz.landrop.core.DebugHooks.calls?.started(node)
         io.github.engineerdilnawaz.landrop.core.Journal.open(this) {

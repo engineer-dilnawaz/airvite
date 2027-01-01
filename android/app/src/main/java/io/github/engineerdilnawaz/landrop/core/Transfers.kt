@@ -154,7 +154,9 @@ class TransferJob : JobService() {
     override fun onStartJob(params: JobParameters): Boolean {
         if (Build.VERSION.SDK_INT < 34) return false
         val show = { n: Notification -> runCatching { setNotification(params, params.jobId, n, JOB_END_NOTIFICATION_POLICY_REMOVE) }; Unit }
-        val job = (application as LanDropApp).node.transfers.run(params.jobId, show) ?: return false
+        val app = application as LanDropApp
+        if (!app.started) return false
+        val job = app.node.transfers.run(params.jobId, show) ?: return false
         running[params.jobId] = job
         job.invokeOnCompletion { running.remove(params.jobId); runCatching { jobFinished(params, false) } }
         return true

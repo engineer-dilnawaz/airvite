@@ -70,6 +70,11 @@ class MainActivity : ComponentActivity() {
         installSplashScreen().setOnExitAnimationListener { it.remove() }
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        // The chats couldn't be opened: this says so, with Try again, in place of the app.
+        (application as LanDropApp).startProblem?.let { problem ->
+            setContent { LanDropTheme(Look()) { io.github.engineerdilnawaz.landrop.ui.StartProblem(problem) } }
+            return
+        }
         route.value = routeOf(intent)
         shared.value = sharedOf(intent)
         answerFrom(intent)
@@ -117,6 +122,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        if (!(application as LanDropApp).started) return
         routeOf(intent)?.let { route.value = it }
         sharedOf(intent)?.let { shared.value = it }
         answerFrom(intent)

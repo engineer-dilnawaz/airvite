@@ -20,6 +20,8 @@ import kotlinx.coroutines.withContext
 class BackupWork(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
         val app = applicationContext as LanDropApp
+        // The chats couldn't be opened: nothing to copy this time.
+        if (!app.started) return Result.success()
         // Not while a restore is still on offer: this fresh start's empty chats would only be a copy of nothing.
         if (app.node.store.setting("restore_offer") != "pending") withContext(Dispatchers.IO) { Backup.write(app, app.node.store) }
         // Never retried early: the next night comes round anyway.

@@ -190,11 +190,26 @@ fun chatFile(dir: java.io.File, name: String) = java.io.File(java.io.File(dir, n
 private const val KV_SMALL = 1024
 
 /**
+ * A history SQLite finds damaged is put aside as landrop.db.damaged (its journal beside it), not deleted as Android's
+ * own handler would: a fresh one starts, offering the backup if there is one, and the old one stays for recovery.
+ */
+private object KeepDamaged : android.database.DatabaseErrorHandler {
+    override fun onCorruption(db: android.database.sqlite.SQLiteDatabase) {
+        val path = db.path
+        runCatching { android.util.Log.e("LANDrop", "history damaged, put aside: $path") }
+        runCatching { db.close() }
+        if (path == ":memory:") return
+        for (end in listOf("", "-wal", "-journal")) runCatching { java.io.File(path + end).renameTo(java.io.File("$path.damaged$end")) }
+        runCatching { java.io.File("$path-shm").delete() }
+    }
+}
+
+/**
  * Everything this phone keeps, in one SQLite database: its identity, its name and settings, paired devices and their
  * chats, the outbox of news still to deliver, and what's been read. The phone's own counterpart of a laptop's
  * contacts.db. Every change bumps `changes`, which the screens watch to read again.
  */
-class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 30), PeerStore {
+class Store(context: Context) : SQLiteOpenHelper(context, "landrop.db", null, 30, KeepDamaged), PeerStore {
     /** Where the chats' files are kept, one per message, named by its id: Documents/LANDrop/Files (see [Backup]). */
     val filesDir = Backup.filesDir(context)
     val cacheDir: java.io.File = context.cacheDir

@@ -169,6 +169,8 @@ class FloatingActivity : ComponentActivity() {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         val app = application as LanDropApp
+        // The chats couldn't be opened: the app itself says why.
+        if (!app.started) return finish()
         LanDropService.start(this)
         setContent {
             val version by app.node.store.changes.collectAsState()
