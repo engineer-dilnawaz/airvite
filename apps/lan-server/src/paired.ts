@@ -354,7 +354,9 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
   const clipLabel = (id: string) => `landrop-clip:${id}`;
   async function fetchPicture(device: PairedDevice, clip: SharedClip & { image: NonNullable<SharedClip["image"]> }): Promise<void> {
     const url = ctx.urlOf(device.id);
-    if (!url || fetching.has(clip.id)) return;
+    if (!url) return;
+    // One already coming, perhaps from where its sharer was before it restarted: this one is tried once that ends.
+    if (fetching.has(clip.id)) return void pictureAgain.add(clip.id);
     fetching.add(clip.id);
     const path = contacts.clipPath(clip.id);
     const partial = `${path}.part`;
@@ -386,8 +388,11 @@ export function registerPaired(app: FastifyInstance, ctx: PairedContext) {
     } finally {
       await rm(partial, { force: true }).catch(() => undefined);
       fetching.delete(clip.id);
+      if (pictureAgain.delete(clip.id) && contacts.isPendingClip(clip.id)) void fetchPicture(device, clip);
     }
   }
+  /** Pictures asked for again while one was coming. */
+  const pictureAgain = new Set<string>();
   const fetchPictures = (device: PairedDevice) => {
     for (const clip of contacts.pendingClips()) if (clip.deviceId === device.id && clip.image) void fetchPicture(device, { ...clip, image: clip.image });
   };
