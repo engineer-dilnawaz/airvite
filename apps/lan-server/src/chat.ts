@@ -1,5 +1,5 @@
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
-import { createReadStream, createWriteStream, existsSync, mkdirSync } from "node:fs";
+import { createReadStream, createWriteStream, existsSync, mkdirSync, readdirSync } from "node:fs";
 import { copyFile, mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { DatabaseSync, SQLInputValue, StatementSync } from "node:sqlite";
@@ -261,7 +261,8 @@ export class StoreDatabase {
         if (lost) this.onProblem?.({ kind: "lost", folder: this.dataDir, error: describe(err) });
         return result;
       } catch (again) {
-        console.error("Reopening AirVite's history file failed:", again);
+        // With how many files this app has open: "unable to open database file" is also what running out of them says.
+        console.error(`Reopening AirVite's history file failed (${openFiles()} files open):`, again);
         if (storageFailure(again) === "full") return this.fail("full", again, DISK_FULL, 507);
         return this.fail("unreachable", again, "AirVite can't save on this computer right now. Try again in a moment.", 503);
       }
@@ -2627,4 +2628,13 @@ export function loungeCardAllowed(
   if (!kept) return !m.deleted || signer !== undefined;
   if (kept.signer !== null) return signer === kept.signer;
   return !m.deleted;
+}
+
+/** How many files this process has open, where the system says (macOS, Linux); "?" elsewhere. */
+function openFiles(): number | "?" {
+  try {
+    return readdirSync("/dev/fd").length;
+  } catch {
+    return "?";
+  }
 }

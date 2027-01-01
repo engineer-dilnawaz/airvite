@@ -451,7 +451,13 @@ export class PeerDirectory {
     if (this.closed) return;
     this.peers.set(peer.id, peer);
     const { state: _state, since: _since, was: _was, ...kept } = peer;
-    this.options.contacts.keepPeer(kept);
+    // Kept on disk for the next start; saved again with its next change. A save that fails (the history file can't be
+    // opened for a moment) must not take the app down with it: this runs from timers, where nothing else would catch it.
+    try {
+      this.options.contacts.keepPeer(kept);
+    } catch (err) {
+      console.error(`Couldn't keep ${peer.id}'s addresses for now:`, err);
+    }
     // Away is decided: nothing left to check until something new about it plans another (or a quiet retry).
     if (peer.state === "away") {
       clearTimeout(this.timers.get(peer.id));

@@ -356,6 +356,21 @@ describe("the peer directory", () => {
     directory.close();
   });
 
+  // A Mac's history file couldn't be opened for a moment ("unable to open database file"): the save a check made from
+  // its timer threw, nothing caught it, and the app reported a crash. The directory must go on from memory.
+  it("keeps working when saving a device's addresses fails, and lists it all the same", async () => {
+    const store = await contacts();
+    const directory = new PeerDirectory({ contacts: store, network: "home", onChange: () => {}, probe: async () => "no answer" });
+    vi.spyOn(store, "keepPeer").mockImplementation(() => {
+      throw new Error("AirVite can't save on this computer right now. Try again in a moment.");
+    });
+    const quiet = vi.spyOn(console, "error").mockImplementation(() => {});
+    expect(() => directory.sighted(STRANGER, OFFICE, "bonjour", { name: "Someone's PC", v: PROTOCOL_VERSION })).not.toThrow();
+    expect(directory.get(STRANGER)?.routes.map((r) => r.url)).toEqual([OFFICE]);
+    quiet.mockRestore();
+    directory.close();
+  });
+
   it("drops LANDrops it never paired with that an earlier start kept, and keeps the paired ones", async () => {
     const store = await contacts();
     store.keepPeer({ id: STRANGER, name: "Someone's PC", v: PROTOCOL_VERSION, routes: [{ url: OFFICE, network: "home", source: "bonjour", seenAt: 1 }] });
