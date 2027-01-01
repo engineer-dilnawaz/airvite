@@ -69,12 +69,16 @@
     </queries>
 
     <!-- Back is quick and plain: no predictive back, whose shrinking preview follows the finger in slow motion. -->
+    <!--
+      The app's own icon is a plain picture: Play Protect's install check drew Android's default robot for the adaptive
+      one. The home screen's icon is each launcher alias's own (below), adaptive, in green or purple.
+    -->
     <application
         android:name=".LanDropApp"
         android:allowBackup="false"
         android:enableOnBackInvokedCallback="false"
-        android:icon="@mipmap/ic_launcher"
-        android:roundIcon="@mipmap/ic_launcher_round"
+        android:icon="@mipmap/ic_launcher_app"
+        android:roundIcon="@mipmap/ic_launcher_app_round"
         android:label="${appLabel}"
         android:theme="@style/App.Splash"
         android:usesCleartextTraffic="true">
