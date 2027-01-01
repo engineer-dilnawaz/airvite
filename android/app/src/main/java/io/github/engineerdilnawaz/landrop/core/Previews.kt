@@ -98,7 +98,7 @@ private fun jpegAt(url: String): ByteArray? = runCatching {
             instanceFollowRedirects = false
             connectTimeout = 8_000; readTimeout = 15_000
             if (responseCode != 200 || contentType?.substringBefore(';')?.trim() != "image/jpeg") return@run null
-            val bytes = inputStream.use { it.readNBytes(MAX_THUMB_BYTES + 1) }
+            val bytes = inputStream.use { it.readAtMost(MAX_THUMB_BYTES + 1) }
             if (bytes.size !in 3..MAX_THUMB_BYTES || bytes[0] != 0xFF.toByte() || bytes[1] != 0xD8.toByte() || bytes[2] != 0xFF.toByte()) return@run null
             val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
             android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)

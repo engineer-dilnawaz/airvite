@@ -162,3 +162,24 @@ object Net {
     /** Whether it's the same kind of build as this app: a test build (Health.test) or a real one. */
     fun sameBuild(health: Health): Boolean = (health.test == true) == TEST_NETWORK
 }
+
+/**
+ * Up to [max] bytes of the stream, fewer at its end. InputStream.readNBytes does this only from Android 13: on 12 or
+ * older it isn't there, and every text preview failed with "Couldn't open".
+ */
+fun java.io.InputStream.readAtMost(max: Int): ByteArray {
+    val out = java.io.ByteArrayOutputStream()
+    val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+    while (out.size() < max) {
+        val n = read(buffer, 0, minOf(buffer.size, max - out.size()))
+        if (n < 0) break
+        out.write(buffer, 0, n)
+    }
+    return out.toByteArray()
+}
+
+/** Reads the stream to its end, keeping nothing (OutputStream.nullOutputStream is Android 13 and up only). */
+fun java.io.InputStream.drain() {
+    val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+    while (read(buffer) >= 0) Unit
+}

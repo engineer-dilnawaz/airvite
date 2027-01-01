@@ -4,6 +4,7 @@ import android.content.Context
 import coil3.asImage
 import coil3.size.pxOrElse
 import io.github.engineerdilnawaz.landrop.core.still
+import io.github.engineerdilnawaz.landrop.core.readAtMost
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import android.net.Uri
 import androidx.compose.ui.graphics.asImageBitmap
@@ -277,7 +278,7 @@ private fun SaveButton(onSave: (() -> Unit)?) { if (onSave != null) IconButton(o
 private const val MAX_TEXT = 1_000_000
 
 private fun readText(input: InputStream): String = input.use {
-    val bytes = it.readNBytes(MAX_TEXT + 1)
+    val bytes = it.readAtMost(MAX_TEXT + 1)
     val text = String(bytes, 0, minOf(bytes.size, MAX_TEXT), Charsets.UTF_8)
     if (bytes.size > MAX_TEXT) text.substringBeforeLast('\n') + "\n\n… the rest is in the file; save it to see all of it" else text
 }
@@ -364,7 +365,7 @@ private const val TABLE_REST = "… the rest is in the file; save it to see all 
 
 /** The start of a table file, as the laptop reads it (table.ts readTable): a file cut short loses its last, partial line. */
 internal fun readTable(input: InputStream, sep: Char): Table = input.use {
-    val bytes = it.readNBytes(MAX_TEXT + 1)
+    val bytes = it.readAtMost(MAX_TEXT + 1)
     val cut = bytes.size > MAX_TEXT
     val text = String(bytes, 0, minOf(bytes.size, MAX_TEXT), Charsets.UTF_8)
     parseTable(if (cut) text.substringBeforeLast('\n') else text, sep).copy(cut = cut)

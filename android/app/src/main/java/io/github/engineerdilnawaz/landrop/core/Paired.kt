@@ -256,7 +256,7 @@ class Paired(
                     // Read on its own thread: it blocks for as long as the link is open.
                     val failed = runCatching {
                         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                            Net.getStream(url, Routes.PEER_LINK, headers) { it.copyTo(java.io.OutputStream.nullOutputStream()) }
+                            Net.getStream(url, Routes.PEER_LINK, headers) { it.drain() }
                         }
                     }.exceptionOrNull()
                     if ((failed as? PeerError)?.status == 404) { noLinks += id; break }

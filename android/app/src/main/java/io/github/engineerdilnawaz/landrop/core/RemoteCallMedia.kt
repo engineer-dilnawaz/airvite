@@ -144,6 +144,7 @@ class RemoteCallMedia(
 
     /** Why Android says process `pid` of this app ended: "native crash (signal 11)", "crash: …", "killed for memory"… */
     private fun exitReason(pid: Int): String? = runCatching {
+        if (android.os.Build.VERSION.SDK_INT < 30) return@runCatching null
         val am = app.getSystemService(ActivityManager::class.java)
         val exit = am.getHistoricalProcessExitReasons(app.packageName, pid, 1).firstOrNull()
             ?: am.getHistoricalProcessExitReasons(app.packageName, 0, 5).firstOrNull { it.processName.endsWith(":call") }

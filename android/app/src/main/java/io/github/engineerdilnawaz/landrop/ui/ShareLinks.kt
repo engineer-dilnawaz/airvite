@@ -509,7 +509,7 @@ private val LASTS = listOf(1 to "1 hour", 0 to "24 hours", 2 to "7 days", 3 to "
 internal fun endsAt(at: Long, now: Long): String {
     val zone = ZoneId.systemDefault()
     val time = java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT).format(Date(at))
-    val days = java.time.temporal.ChronoUnit.DAYS.between(LocalDate.ofInstant(java.time.Instant.ofEpochMilli(now), zone), LocalDate.ofInstant(java.time.Instant.ofEpochMilli(at), zone))
+    val days = java.time.temporal.ChronoUnit.DAYS.between(java.time.Instant.ofEpochMilli(now).atZone(zone).toLocalDate(), java.time.Instant.ofEpochMilli(at).atZone(zone).toLocalDate())
     val day = when {
         days <= 0L -> ""
         days == 1L -> "tomorrow "
