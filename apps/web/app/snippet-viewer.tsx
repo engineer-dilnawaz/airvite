@@ -115,13 +115,14 @@ export function SnippetViewer({ snippet, onClose }: { snippet: Snippet; onClose:
         ) : (
           // Two columns of one <pre> each: cheap to draw even for a long paste.
           wrap ? (
-            // Wrapped, a line can take several rows, so each carries its own number beside it.
-            <div className="grid grid-cols-[auto_1fr] font-mono text-[13px] leading-[1.6] py-3">
+            // Wrapped, a line can take several rows, so each carries its own number beside it. A run with no spaces (a
+            // URL, a cURL's data) breaks anywhere too, and the column never grows past the window for it.
+            <div className="grid grid-cols-[auto_minmax(0,1fr)] font-mono text-[13px] leading-[1.6] py-3">
               {(html !== undefined ? highlightedLines(html) : text.split("\n").map(escapeHtml)).map((line, i) => (
                 <Fragment key={i}>
                   <span aria-hidden className="select-none px-3 text-right text-muted">{i + 1}</span>
                   {/* Safe as HTML: a line of highlight.js's escaped copy, or of the text escaped here. */}
-                  <span className="code-colours whitespace-pre-wrap break-words pl-4 pr-4" dangerouslySetInnerHTML={{ __html: line || " " }} />
+                  <span className="code-colours whitespace-pre-wrap [overflow-wrap:anywhere] pl-4 pr-4" dangerouslySetInnerHTML={{ __html: line || " " }} />
                 </Fragment>
               ))}
             </div>
