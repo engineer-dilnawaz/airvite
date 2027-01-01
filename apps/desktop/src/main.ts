@@ -1693,7 +1693,29 @@ function setOnTop(on: boolean) {
   windowModeChanged();
 }
 
+/**
+ * AirVite couldn't start, most often as its chats couldn't be opened: what happened, that nothing was deleted, and Try
+ * Again, which starts it afresh, rather than a bare error. Before the app is ready, only a plain error box can show.
+ */
 function fail(err: unknown) {
-  dialog.showErrorBox("AirVite couldn't start", err instanceof Error ? err.message : String(err));
+  const text = err instanceof Error ? err.message : String(err);
+  if (!app.isReady()) {
+    dialog.showErrorBox("AirVite couldn't start", text);
+    return app.exit(1);
+  }
+  const full = /SQLITE_FULL|ENOSPC|disk is full|no space left/i.test(text) || (err as { errcode?: unknown })?.errcode === 13;
+  const response = dialog.showMessageBoxSync({
+    type: "warning",
+    message: full ? "This " + COMPUTER + "'s disk is full" : "AirVite couldn't open your chats",
+    detail:
+      (full
+        ? "AirVite needs a little free space to open your chats. Nothing has been deleted.\n\nWhat to do: free up some space, for example by emptying the Trash or removing large downloads, then try again."
+        : "Something on this " + COMPUTER + " stopped AirVite opening them. Nothing has been deleted.\n\nWhat to do: try again, or restart your " + COMPUTER + " if it keeps happening.") +
+      `\n\n(${text})`,
+    buttons: ["Try Again", "Quit"],
+    defaultId: 0,
+    cancelId: 1,
+  });
+  if (response === 0) app.relaunch();
   app.exit(1);
 }
