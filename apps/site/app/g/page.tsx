@@ -1,6 +1,10 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { ArrowRight2, CloseCircle, Export } from "iconsax-react";
+import { Hop, SLOW_MS } from "@/components/landing/hop";
+import { Shapes } from "@/components/landing/shapes";
+import { SmallPage } from "@/components/landing/small-page";
 import { hopTo } from "@/lib/guest-hop";
 import { chatOf, hashOf, readChats, removeChat, saveChat, writeChats, type SavedChat } from "@/lib/guest-chats";
 
@@ -43,16 +47,26 @@ function ago(at: number): string {
 }
 
 export default function GuestHop() {
-  const [say, setSay] = useState<string | null>("Joining…");
+  /** The chat being joined: its link, and its name when the link carries one. */
+  const [going, setGoing] = useState<{ hash: string; name?: string; slow?: boolean } | null>(null);
+  const [bad, setBad] = useState(false);
   const [chats, setChats] = useState<SavedChat[] | null>(null);
   const [hint, setHint] = useState(false);
+  /** Counts the joins, so one left behind changes nothing when it ends. */
+  const turn = useRef(0);
 
   const hop = (hash: string) => {
-    setSay("Joining…");
+    const mine = ++turn.current;
+    const name = new URLSearchParams(hash.replace(/^#/, "")).get("n")?.trim().slice(0, 60) || undefined;
+    setGoing({ hash, name });
     void hopTo(hash, getPass).then((to) => {
-      if (to) location.replace(to);
-      else {
-        setSay("This link isn't a guest invite. Scan the QR code again.");
+      if (mine !== turn.current) return;
+      if (to) {
+        setTimeout(() => mine === turn.current && setGoing({ hash, name, slow: true }), SLOW_MS);
+        location.replace(to);
+      } else {
+        setBad(true);
+        setGoing(null);
         setChats(readChats());
       }
     });
@@ -66,15 +80,23 @@ export default function GuestHop() {
       hop(hash);
       return;
     }
-    setSay(hash.replace(/^#/, "") ? "This link isn't a guest invite. Scan the QR code again." : null);
+    setBad(hash.replace(/^#/, "") !== "");
     setChats(readChats());
     setHint(wantsHomeScreenHint());
   }, []);
 
   const open = (chat: SavedChat) => {
     writeChats(saveChat(readChats(), { ...chat, lastOpened: Date.now() }));
+    setBad(false);
     setChats(null);
     hop(hashOf(chat));
+  };
+  /** Gives up on a chat that doesn't answer. */
+  const back = () => {
+    turn.current++;
+    window.stop();
+    setGoing(null);
+    setChats(readChats());
   };
   const remove = (g: string) => {
     writeChats(removeChat(readChats(), g));
@@ -89,51 +111,60 @@ export default function GuestHop() {
     }
   };
 
-  if (!chats) {
+  if (going) {
     return (
-      <main className="grid min-h-screen place-items-center p-6 text-center">
-        <p className="text-muted-foreground">{say}</p>
-      </main>
+      <SmallPage bare>
+        {going.slow ? (
+          <Hop state="slow" title={going.name ? `${going.name} isn’t answering` : "No answer yet"} text="Check that you’re on the same Wi‑Fi, and that AirVite is open on their device.">
+            <button className="btn" type="button" onClick={() => hop(going.hash)}>Try again</button>
+            <button className="btn quiet" type="button" onClick={back}>Your chats</button>
+          </Hop>
+        ) : (
+          <Hop state="going" title={going.name ? `Joining ${going.name}` : "Joining the chat"} text="You’re going straight to their device, so stay on the same Wi‑Fi." />
+        )}
+      </SmallPage>
+    );
+  }
+  if (!chats) return <SmallPage bare>{null}</SmallPage>;
+  if (!chats.length) {
+    return (
+      <SmallPage bare>
+        {bad
+          ? <Hop state="bad" title="This invite doesn’t work" text="Scan the QR code on the other device again." />
+          : <Hop state="slow" title="Scan to start a chat" text="Point your camera at the QR code on the device you want to chat with. Your chats are then kept here." />}
+      </SmallPage>
     );
   }
 
   return (
-    <main className="mx-auto flex min-h-screen w-full max-w-md flex-col gap-6 px-4 py-10">
-      {say && <p className="rounded-lg bg-muted px-4 py-3 text-sm text-foreground">{say}</p>}
-      {hint && (
-        <div className="flex items-start gap-3 rounded-lg bg-muted px-4 py-3 text-sm text-foreground">
-          <p className="flex-1">
-            Add AirVite to your Home Screen to keep your chats: tap Share, then Add to Home Screen.
-          </p>
-          <button type="button" onClick={dismissHint} className="font-medium text-foreground underline underline-offset-2">
-            OK
-          </button>
+    <SmallPage bare>
+      <Shapes />
+      <div className="mine-chats">
+        <div className="say-it" data-shape>
+          <h1>Your chats</h1>
+          <p>Open one while you’re on the same Wi‑Fi.</p>
         </div>
-      )}
-      <section className="flex flex-col gap-2">
-        <h1 className="text-2xl font-semibold tracking-tight">Your chats</h1>
-        {chats.length === 0 ? (
-          <p className="text-muted-foreground">Scan the QR code on the device you want to chat with.</p>
-        ) : (
-          <ul className="-mx-2 flex flex-col">
-            {chats.map((chat) => (
-              <li key={chat.g} className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => open(chat)}
-                  className="flex min-w-0 flex-1 flex-col items-start rounded-lg px-2 py-3 text-left active:opacity-70"
-                >
-                  <span className="w-full truncate font-medium">{chat.name}</span>
-                  <span className="text-sm text-muted-foreground">{ago(chat.lastOpened)}</span>
-                </button>
-                <button type="button" onClick={() => remove(chat.g)} className="shrink-0 rounded-lg px-3 py-2 text-sm text-muted-foreground hover:text-foreground">
-                  Remove
-                </button>
-              </li>
-            ))}
-          </ul>
+        {bad && <div className="tell sq" data-bad role="alert"><span className="orb"><CloseCircle size={22} color="currentColor" variant="Bold" aria-hidden="true" /></span><p>That invite doesn’t work. Scan the QR code again.</p></div>}
+        {hint && (
+          <div className="tell sq">
+            <span className="orb"><Export size={22} color="var(--lit)" aria-hidden="true" /></span>
+            <p>To keep your chats, add AirVite to your Home Screen: tap Share, then Add to Home Screen.</p>
+            <button type="button" onClick={dismissHint}>OK</button>
+          </div>
         )}
-      </section>
-    </main>
+        <ul className="chat-list">
+          {chats.map((chat) => (
+            <li key={chat.g} className="sq">
+              <button type="button" className="go-in" onClick={() => open(chat)}>
+                <span className="orb" aria-hidden="true">{[...chat.name][0].toUpperCase()}</span>
+                <span className="min-w-0 flex-1"><b>{chat.name}</b><small>{ago(chat.lastOpened)}</small></span>
+                <ArrowRight2 size={20} color="var(--soft)" aria-hidden="true" />
+              </button>
+              <button type="button" className="off" aria-label={`Remove ${chat.name}`} onClick={() => remove(chat.g)}>Remove</button>
+            </li>
+          ))}
+        </ul>
+      </div>
+    </SmallPage>
   );
 }

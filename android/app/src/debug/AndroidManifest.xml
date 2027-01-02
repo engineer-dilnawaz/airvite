@@ -4,6 +4,7 @@
     <application>
         <receiver android:name=".DumpReceiver" android:exported="true" />
         <receiver android:name=".DemoSeedReceiver" android:exported="true" />
+        <receiver android:name=".LiveDemoReceiver" android:exported="true" />
         <provider android:name=".CallDemoInstaller" android:authorities="${applicationId}.calldemo" android:exported="false" />
     </application>
 </manifest>
