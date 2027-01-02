@@ -30,6 +30,14 @@ describe("grouping photos and videos into albums", () => {
     expect(kinds(groupAlbums([remote(0), remote(5, { stopped: true })]))).toEqual([["message"], ["message"]]);
   });
 
+  // Drawn on its own first, it would turn into the album a moment later: a flash in front of whoever is watching it come.
+  it("draws an album from the first of it to arrive, but a photo left alone as its own bubble", () => {
+    const first = p("a", 0, { albumId: "x", albumCount: 4, albumIndex: 0 });
+    expect(kinds(groupAlbums([first], DAY + 500))).toEqual([["album", 1]]);
+    expect(kinds(groupAlbums([first], DAY + 60_000))).toEqual([["message"]]);
+    expect(kinds(groupAlbums([first, message("b", 100, { text: "hi" })], DAY + 500))).toEqual([["message"], ["message"]]);
+  });
+
   it("leaves a single photo as its own bubble", () => {
     expect(kinds(groupAlbums([p("a", 0)]))).toEqual([["message"]]);
   });

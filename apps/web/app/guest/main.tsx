@@ -7,9 +7,10 @@ import { ShareView } from "./share-view";
 
 const root = document.documentElement;
 const dark = matchMedia("(prefers-color-scheme: dark)");
-const theme = () => root.classList.toggle("dark", dark.matches);
+const conn = connect();
+// A share link is always dark, like the website that leads to it.
+const theme = () => root.classList.toggle("dark", !!conn.state().view || dark.matches);
 theme();
 dark.addEventListener("change", theme);
 
-const conn = connect();
 createRoot(document.getElementById("root")!).render(conn.state().view ? <ShareView conn={conn} /> : <GuestApp conn={conn} />);

@@ -24,7 +24,7 @@
 // still opens it: it's meant to be passed on, so it's no more secret than what the viewer was given. Only the sealed pass
 // (`p`) leaves it, kept in this tab's sessionStorage instead (see passKey).
 
-import { DELETE_FOR_EVERYONE_MS, MAX_DEVICE_NAME_LENGTH, SHARE_MAX_FILES } from "@landrop/protocol";
+import { DELETE_FOR_EVERYONE_MS, MAX_DEVICE_NAME_LENGTH, SHARE_MAX_FILES, isInnerPath } from "@landrop/protocol";
 import { BodyOpener, FrameCipher, GUEST_CHUNK, GUEST_VERSION, agree, b64u, concat as concatBytes, ephemeral, sessionKeys, unb64u } from "@landrop/protocol/guest-crypto";
 import type { GuestConnection, GuestFile, GuestIssue, GuestMsg, GuestQuote, GuestReaction, GuestState, ShareFile, ShareView } from "./types";
 
@@ -1576,6 +1576,7 @@ function create(): GuestConnection {
     const f: ShareFile = { id: o.id, name: String(o.name ?? "file"), size: Number(o.size) || 0, mime: String(o.mime || "application/octet-stream") };
     if (typeof o.ratio === "number" && isFinite(o.ratio) && o.ratio > 0) f.ratio = o.ratio;
     if (typeof o.seconds === "number" && isFinite(o.seconds) && o.seconds >= 0) f.seconds = o.seconds;
+    if (typeof o.folder === "string" && isInnerPath(o.folder)) f.folder = o.folder;
     return f;
   }
 

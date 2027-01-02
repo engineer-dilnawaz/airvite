@@ -16,6 +16,8 @@ export interface GuestFile {
 /** One file of a share link (viewer mode): `id` is what /g/file reads it by. */
 export interface ShareFile extends GuestFile {
   id: string;
+  /** The shared folder it came in and where inside it ("Trip/Day 1"); none for a file picked alone. */
+  folder?: string;
 }
 
 /**

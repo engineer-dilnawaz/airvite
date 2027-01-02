@@ -832,7 +832,8 @@ export function ChatView({
               const all = item.caption ? [...ids, item.caption.id] : ids;
               return (
                 <AlbumRow
-                  key={m.id}
+                  // As the row around it (see keys): one sent first but arriving second doesn't draw the album afresh.
+                  key={m.albumId ?? m.id}
                   messages={item.messages}
                   caption={item.caption}
                   newDay={newDay}

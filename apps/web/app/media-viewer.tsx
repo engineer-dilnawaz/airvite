@@ -8,6 +8,7 @@ import { BackIcon, CloseIcon, CopyIcon, Marquee, PlayIcon, SaveIcon, TickIcon, T
 import { canCopyPictures, copyPicture } from "./copy-picture";
 import { Img, isHeic } from "./heic";
 import { VideoStill } from "./video-still";
+import { useSeen } from "./album";
 
 const MAX_ZOOM = 4;
 const DOUBLE_TAP_ZOOM = 2.5;
@@ -37,6 +38,8 @@ export interface MediaItem {
   title: string;
   /** Under it, when it was sent ("Today, 7:36 PM"), in place of the file name: often a number that says nothing. */
   when?: string;
+  /** Under it in place of the file name, when the title is the name already. */
+  note?: string;
   /** The file's size, for a video's details. */
   size?: number;
   /** Streamed from its sender's device rather than uploaded: the header marks it. */
@@ -151,7 +154,7 @@ export function MediaViewer({
   const clamp = (z: Zoom): Zoom => {
     const scale = Math.min(MAX_ZOOM, Math.max(1, z.scale));
     // The photo's own size before zooming: it can be dragged until its edge meets the screen's edge.
-    const photo = stage.current?.firstElementChild?.children[index]?.querySelector("img");
+    const photo = stage.current?.querySelector<HTMLElement>("[data-current] img");
     const box = stage.current?.getBoundingClientRect();
     const maxX = photo && box ? Math.max(0, (photo.offsetWidth * scale - box.width) / 2) : 0;
     const maxY = photo && box ? Math.max(0, (photo.offsetHeight * scale - box.height) / 2) : 0;
@@ -244,55 +247,65 @@ export function MediaViewer({
   const { download, save } = current;
   // Over the full-screen pages it opens from (a chat's info, an album), whichever of them was put on the page last.
   return createPortal(
-    <div ref={root} role="dialog" aria-modal="true" aria-label={a.name} className={`fixed inset-0 z-[55] flex flex-col text-[#e9edef] ${fullScreen ? "bg-black" : "bg-[#0b141a]"}`}>
+    <div ref={root} role="dialog" aria-modal="true" aria-label={a.name} className={`media-viewer fixed inset-0 z-[55] flex flex-col overflow-hidden text-[#e7ecef] ${fullScreen ? "bg-black" : "bg-[#0b1013]"}`}>
       {/* On top of the viewer's own Escape: in full screen, Escape only leaves full screen. */}
       {fullScreen && <OnEscape run={leaveFullScreen} />}
-      <div className={`flex items-center gap-2 px-2 pb-2 pt-[max(0.5rem,env(safe-area-inset-top))] md:px-4 ${fullScreen ? "hidden" : ""}`}>
-        <button onClick={onClose} className={`${BUTTON} md:hidden`} aria-label="Back">
-          <BackIcon />
+      {/* The picture's own colours, very soft, behind it: faint enough that words over the brightest still read at 4.5:1. */}
+      {!fullScreen && current.thumb && (
+        // eslint-disable-next-line @next/next/no-img-element -- the host's thumbnail, already small
+        <img key={current.id} src={current.thumb} alt="" aria-hidden draggable={false} className="viewer-glow pointer-events-none absolute inset-0 size-full object-cover" />
+      )}
+      <div className={`relative flex items-center gap-3 px-3 pb-2 pt-[max(0.75rem,env(safe-area-inset-top))] md:px-5 md:pt-5 ${fullScreen ? "hidden" : ""}`}>
+        <button onClick={onClose} className={`${CHIP} ${BUTTON}`} autoFocus aria-label="Close" title="Close">
+          <span className="md:hidden">
+            <BackIcon />
+          </span>
+          <span className="hidden md:block">
+            <CloseIcon />
+          </span>
         </button>
-        <div className="min-w-0 flex-1 pl-1">
-          <p className="truncate text-[16px]">{current.title}</p>
+        <div className="min-w-0 flex-1">
+          <p className="truncate text-[17px] font-medium leading-6">{current.title}</p>
           {/* Too long to fit: it scrolls, so all of it can be read, as on the phones. */}
-          <Marquee className="text-[13px] text-[#8696a0]">{`${items.length > 1 ? `${(index + 1).toLocaleString()} of ${items.length.toLocaleString()} · ` : ""}${current.when ?? a.name}`}</Marquee>
+          <Marquee className="text-[14px] leading-5 text-[#c3cdd0]">{`${items.length > 1 ? `${(index + 1).toLocaleString()} of ${items.length.toLocaleString()} · ` : ""}${current.when ?? current.note ?? a.name}`}</Marquee>
         </div>
         {current.live && <StreamInfo key={`live:${current.id}`} name={a.name} own={current.live.own} senderName={current.live.senderName} look="header" stopped={current.stopped} />}
         {/* Your own streamed one: Stop sharing, or Share again, for just this one. */}
         {current.stopped !== undefined && onSharing && (
-          <button onClick={() => onSharing(current.id, !current.stopped)} className="shrink-0 rounded-full bg-white/14 px-3 py-1.5 text-[13px] font-semibold text-white">
+          <button onClick={() => onSharing(current.id, !current.stopped)} className={`${CHIP} h-12 shrink-0 px-4 text-[14px] font-medium`}>
             {current.stopped ? "Share again" : "Stop sharing"}
           </button>
         )}
-        {!isVideo && canCopy && <CopyPictureButton key={current.id} url={download ?? current.src} onCopied={() => onCopied?.(current.id)} />}
-        {download && (
-          <a href={download} download={a.name} className={BUTTON} aria-label={`Save ${a.name}`} title="Save">
-            <SaveIcon size={22} />
-          </a>
-        )}
-        {!download && save && (
-          <button onClick={save} className={BUTTON} aria-label={`Save ${a.name}`} title="Save">
-            <SaveIcon size={22} />
-          </button>
-        )}
-        {onRemove && (
-          <button onClick={() => onRemove(current.id)} className={BUTTON} aria-label={`Remove ${a.name}`} title="Remove">
-            <TrashIcon />
-          </button>
-        )}
-        <button onClick={onClose} className={`${BUTTON} hidden md:flex`} autoFocus aria-label="Close" title="Close">
-          <CloseIcon />
-        </button>
+        <div className={`${CHIP} flex shrink-0 empty:hidden`}>
+          {!isVideo && canCopy && <CopyPictureButton key={current.id} url={download ?? current.src} onCopied={() => onCopied?.(current.id)} />}
+          {onRemove && (
+            <button onClick={() => onRemove(current.id)} className={BUTTON} aria-label={`Remove ${a.name}`} title="Remove">
+              <TrashIcon />
+            </button>
+          )}
+          {download && (
+            <a href={download} download={a.name} className={BUTTON} aria-label={`Save ${a.name}`} title="Save">
+              <SaveIcon size={22} />
+            </a>
+          )}
+          {!download && save && (
+            <button onClick={save} className={BUTTON} aria-label={`Save ${a.name}`} title="Save">
+              <SaveIcon size={22} />
+            </button>
+          )}
+        </div>
       </div>
 
       <div ref={stage} className="relative min-h-0 flex-1 touch-none overflow-hidden select-none" {...handlers}>
         <div
-          className={`flex h-full ${dx === 0 ? "transition-transform duration-300 ease-out motion-reduce:transition-none" : ""}`}
+          className={`relative h-full ${dx === 0 ? "transition-transform duration-300 ease-out motion-reduce:transition-none" : ""}`}
           style={{ transform: `translateX(calc(${-index * 100}% + ${dx}px))` }}
         >
-          {items.map((m, i) => (
-            <div key={m.id} className={`flex h-full w-full shrink-0 items-center justify-center ${fullScreen ? "" : "p-2 md:p-6"}`}>
-              {/* Only the photos either side of this one are loaded, so long chats stay quick. */}
-              {Math.abs(i - index) <= 1 && (
+          {/* Only this photo and those either side are on the page, each in its place: the same for five hundred as for five. */}
+          {items.slice(Math.max(0, index - 1), index + 2).map((m) => {
+            const i = m === current ? index : items.indexOf(m);
+            return (
+              <div key={m.id} data-current={i === index || undefined} style={{ left: `${i * 100}%` }} className={`absolute inset-y-0 flex w-full items-center justify-center ${fullScreen ? "" : "px-3 py-2 md:px-20 md:py-4"}`}>
                 <Slide
                   item={m}
                   src={m.src}
@@ -303,19 +316,19 @@ export function MediaViewer({
                   onFullScreen={toggleFullScreen}
                   playPauseRef={playPauseRef}
                 />
-              )}
-            </div>
-          ))}
+              </div>
+            );
+          })}
         </div>
         {index > 0 && !fullScreen && (
-          <button onClick={() => go(index - 1)} className={`${SIDE_BUTTON} left-4`} aria-label="Previous">
+          <button onClick={() => go(index - 1)} className={`${SIDE_BUTTON} left-5`} aria-label="Previous">
             <span className="rotate-180">
               <Arrow />
             </span>
           </button>
         )}
         {index < items.length - 1 && !fullScreen && (
-          <button onClick={() => go(index + 1)} className={`${SIDE_BUTTON} right-4`} aria-label="Next">
+          <button onClick={() => go(index + 1)} className={`${SIDE_BUTTON} right-5`} aria-label="Next">
             <Arrow />
           </button>
         )}
@@ -323,40 +336,34 @@ export function MediaViewer({
 
       {/* Hidden rather than taken away in full screen, as on the phones: it comes back where it was, not at the start. */}
       {items.length > 1 && (
-        <div
-          ref={strip}
-          className={`flex gap-1.5 overflow-x-auto px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] [scrollbar-width:none] md:justify-center ${fullScreen ? "hidden" : ""}`}
-          aria-label="All photos and videos"
-        >
-          {items.map((m, i) => (
-            <button
-              key={m.id}
-              onClick={() => go(i)}
-              aria-label={`${(i + 1).toLocaleString()} of ${items.length.toLocaleString()}`}
-              aria-current={i === index}
-              className={`relative size-12 shrink-0 overflow-hidden rounded-md transition ${
-                i === index ? "" : "opacity-45 hover:opacity-90"
-              }`}
-            >
-              {m.kind === "video" ? (
-                <>
-                  <StripPicture item={m} />
-                  <span className="absolute inset-0 flex items-center justify-center text-white">
-                    <span className="flex rounded-full bg-black/45 p-1">
-                      <PlayIcon size={12} />
-                    </span>
-                  </span>
-                </>
-              ) : (
-                <StripPicture item={m} />
-              )}
-            </button>
-          ))}
+        <div className={`relative flex justify-center px-3 pt-2 pb-[max(0.75rem,env(safe-area-inset-bottom))] md:pb-5 ${fullScreen ? "hidden" : ""}`}>
+          <div ref={strip} role="group" className={`${CHIP} flex max-w-[min(100%,820px)] gap-1.5 overflow-x-auto p-1.5 [scrollbar-width:none]`} aria-label="All photos and videos">
+            {items.map((m, i) => (
+              <StripTile key={m.id} item={m} label={`${(i + 1).toLocaleString()} of ${items.length.toLocaleString()}`} current={i === index} onPick={() => go(i)} />
+            ))}
+          </div>
         </div>
       )}
       {items.length <= 1 && !fullScreen && <div className="pb-[max(0.75rem,env(safe-area-inset-bottom))]" />}
     </div>,
     document.body,
+  );
+}
+
+/** One of the strip: its picture is asked for only once it's near the strip's view. The one shown is wider. */
+function StripTile({ item, label, current, onPick }: { item: MediaItem; label: string; current: boolean; onPick: () => void }) {
+  const [ref, seen] = useSeen<HTMLButtonElement>(true);
+  return (
+    <button ref={ref} onClick={onPick} aria-label={label} aria-current={current} className={`relative h-14 shrink-0 overflow-hidden sq-12 bg-[#26333a] transition-opacity ${current ? "w-20" : "w-12 opacity-50 hover:opacity-100"}`}>
+      {(seen || current) && <StripPicture item={item} />}
+      {item.kind === "video" && (
+        <span className="absolute inset-0 flex items-center justify-center text-white">
+          <span className="flex rounded-full bg-black/45 p-1">
+            <PlayIcon size={12} />
+          </span>
+        </span>
+      )}
+    </button>
   );
 }
 
@@ -445,7 +452,7 @@ function Slide({
       alt={a.name}
       draggable={false}
       // A drawing (SVG) has no size of its own worth keeping: it's drawn as large as fits, as the phones show it.
-      className={`${/\.svg$/i.test(a.name) ? "size-full" : "max-h-full max-w-full"} object-contain ${zoom.scale > 1 ? "cursor-grab" : "cursor-zoom-in"} ${
+      className={`${/\.svg$/i.test(a.name) ? "size-full" : "max-h-full max-w-full"} object-contain ${zoom.scale > 1 || fullScreen ? "" : "sq-16"} ${zoom.scale > 1 ? "cursor-grab" : "cursor-zoom-in"} ${
         dragging ? "" : "transition-transform duration-200 ease-out"
       }`}
       style={{ transform: `translate(${zoom.x}px, ${zoom.y}px) scale(${zoom.scale})` }}
@@ -453,9 +460,10 @@ function Slide({
   );
 }
 
-const BUTTON = "flex size-10 shrink-0 items-center justify-center rounded-full text-[#aebac1] hover:bg-white/10";
-const SIDE_BUTTON =
-  "absolute top-1/2 hidden size-11 -translate-y-1/2 items-center justify-center rounded-full bg-black/40 text-white hover:bg-black/60 md:flex";
+/** What the viewer's controls sit on: their own shade, so they read over any picture. */
+const CHIP = "sq-16 bg-[#1e2a30]";
+const BUTTON = "flex size-12 shrink-0 items-center justify-center sq-16 text-[#e7ecef] transition-colors hover:bg-[#2b3a42]";
+const SIDE_BUTTON = `absolute top-1/2 hidden size-12 -translate-y-1/2 items-center justify-center md:flex ${CHIP} text-[#e7ecef] transition-colors hover:bg-[#2b3a42]`;
 
 const Arrow = () => (
   <svg width={22} height={22} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round" aria-hidden>

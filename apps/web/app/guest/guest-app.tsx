@@ -720,12 +720,11 @@ export function GuestApp({ conn }: { conn: GuestConnection }) {
       <Cover
         title={`${hostName} ended this chat`}
         detail={target ? "Get the AirVite app to chat and share files with them on this Wi-Fi." : "Ask them to show their QR code again to chat."}
-        bad
         action={target && { label: "Download", href: target.href }}
       />
     );
   }
-  if (s.status === "denied") return <Cover title={s.why ?? "This invite can't be used."} detail="Ask the person who invited you for a new QR code." bad />;
+  if (s.status === "denied") return <Cover {...inTwo(s.why ?? "This invite can't be used.", "Ask the person who invited you for a new QR code.")} onAction={s.why?.includes("out of date") ? { label: "Reload", run: () => location.reload() } : undefined} />;
   if (!s.host && s.waiting) return <Cover title={`Waiting for ${s.waiting} to let you in…`} detail="Keep this page open. You'll be in as soon as they answer." />;
   if (!s.host)
     return (
@@ -1124,29 +1123,35 @@ function DevSwitch({ on, onChange }: { on: boolean; onChange: (on: boolean) => v
   );
 }
 
-/** Joining, turned away or ended: the app's logo and what's happening, over the whole page; maybe one thing to do. */
-export function Cover({ title, detail, bad = false, action, onAction }: { title: string; detail: string; bad?: boolean; action?: { label: string; href: string }; onAction?: { label: string; run: () => void } }) {
+/** What the sender's device said (`why`) as a cover's heading and what to do: its first sentence, then the rest. */
+export function inTwo(why: string, next: string): { title: string; detail: string } {
+  const end = why.indexOf(". ");
+  return end < 0 ? { title: why.replace(/\.$/, ""), detail: next } : { title: why.slice(0, end), detail: why.slice(end + 2) };
+}
+
+/**
+ * Before the page has anything to show (opening, waiting to be let in, turned away, ended), for a guest and a share link
+ * alike: the website's wall, its card, and the name drawing itself. Always dark, like the site that leads here.
+ */
+export function Cover({ title, detail, action, onAction }: { title: string; detail: string; action?: { label: string; href: string }; onAction?: { label: string; run: () => void } }) {
+  const button = `${FILLED_BUTTON} mt-2 w-full !sq-16 !bg-[#04785a] !py-4 !text-[16px] !font-medium`;
   return (
-    <div role="status" aria-live="polite" className="flex h-dvh flex-col items-center justify-center gap-4 bg-bar px-10 text-center text-foreground">
-      {bad ? (
-        <span className="text-danger">
-          <Logo size={88} />
-        </span>
-      ) : (
+    <div className="share-page flex min-h-dvh items-center justify-center px-3 py-8 text-center text-foreground">
+      <div role="status" aria-live="polite" className="sq-28 flex w-full max-w-[460px] flex-col items-center gap-4 bg-[#161f24] px-6 py-10 sm:px-10 sm:py-12">
         <SplashMark />
-      )}
-      <p className="max-w-md text-[20px] font-medium">{title}</p>
-      <p className="max-w-md text-[14px] leading-6 text-muted">{detail}</p>
-      {action && (
-        <a href={action.href} {...linkTarget(action.href)} className={`${FILLED_BUTTON} mt-2 w-full max-w-xs !py-3`}>
-          {action.label}
-        </a>
-      )}
-      {onAction && (
-        <button onClick={onAction.run} className={`${FILLED_BUTTON} mt-2 w-full max-w-xs !py-3`}>
-          {onAction.label}
-        </button>
-      )}
+        <p className="mt-3 text-[28px] font-medium leading-[1.15] tracking-[-0.03em] [overflow-wrap:anywhere] [text-wrap:balance]">{title}</p>
+        <p className="text-[16px] leading-6 text-[#a5b3b6] [text-wrap:balance]">{detail}</p>
+        {action && (
+          <a href={action.href} {...linkTarget(action.href)} className={button}>
+            {action.label}
+          </a>
+        )}
+        {onAction && (
+          <button onClick={onAction.run} className={button}>
+            {onAction.label}
+          </button>
+        )}
+      </div>
     </div>
   );
 }

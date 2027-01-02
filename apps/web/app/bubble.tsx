@@ -292,6 +292,9 @@ export function Bubble({
   const [loaded, setLoaded] = useState<{ src: string; ratio: number }>();
   const pictureLoaded = loaded?.src === mediaUrl;
   const [thumbRatio, setThumbRatio] = useState<number>();
+  // The host lets its sender's preview go once the file is here, a moment before the picture is drawn: the last one is kept.
+  const [sentPreview, setSentPreview] = useState(a?.thumb);
+  if (a?.thumb && a.thumb !== sentPreview) setSentPreview(a.thumb);
   /** As the phones' Picture: the shape it was sent with (else its own, else `fallback`), never taller than 4:5. */
   const pictureShape = (fallback: number) => Math.max(0.8, a?.ratio ?? (pictureLoaded && Number.isFinite(loaded.ratio) && loaded.ratio > 0 ? loaded.ratio : fallback));
   // Someone else's photo or video on its way, or a Lounge one not read from its sender: its sender's small preview.
@@ -482,15 +485,15 @@ export function Bubble({
               onLoad={(e) => setLoaded({ src: mediaUrl, ratio: e.currentTarget.naturalWidth / e.currentTarget.naturalHeight })}
               onClick={() => !gestureConsumedClick.current && !(stoppedStream && !own) && onOpenMedia()}
               style={{
-                aspectRatio: pictureShape(4 / 3),
-                // Its sender's small preview behind it until the sharp one is read from them.
-                ...((fromSender || stoppedStream) && a.thumb && { backgroundImage: `url("${a.thumb}")`, backgroundSize: "cover", backgroundPosition: "center" }),
+                aspectRatio: pictureShape(thumbRatio ?? 4 / 3),
+                // Its sender's small preview behind it until the sharp one is here.
+                ...(sentPreview && (fromSender || stoppedStream || !pictureLoaded) && { backgroundImage: `url("${sentPreview}")`, backgroundSize: "cover", backgroundPosition: "center" }),
               }}
               // As the phones: the bubble's width at its own shape, a tall one cut to 4:5.
               className="block w-[330px] max-w-full cursor-zoom-in rounded-(--media-radius) bg-field object-cover"
             />
             {/* Stopped before it was read here, with no preview: nothing to read, so its place stays still. */}
-            {!pictureLoaded && !((fromSender || stoppedStream) && a.thumb) && (stoppedStream && !own ? <PictureAway /> : <PictureLoading />)}
+            {!pictureLoaded && !sentPreview && (stoppedStream && !own ? <PictureAway /> : <PictureLoading />)}
             {((loungeMedia && a.status === "uploading") || keeping) && <Fetching size={a.size} progress={progress} />}
             {/* GIFs already loop in the bubble; the badge says why it's moving. */}
             {a.mimeType === "image/gif" && <span className={`${BADGE} ${a.status === "live" ? "left-11" : "left-2"} top-2`}>GIF</span>}

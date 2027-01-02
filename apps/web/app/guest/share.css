@@ -1,0 +1,18 @@
+/* A share link's page in the website's look (apps/site): always dark, doodles that hold still behind it, its typeface. Flat. */
+@font-face { font-family: "Geologica"; src: url("/fonts/geologica-latin.woff2") format("woff2"); font-weight: 100 900; font-display: swap; }
+.share-page { position: relative; isolation: isolate; background: #0b1013; font-family: "Geologica", "Roboto", sans-serif; letter-spacing: normal; }
+.share-page::before { content: ""; position: fixed; inset: 0; z-index: -1; height: 100lvh; background: url("/wall.svg") 0 0 / 560px; pointer-events: none; }
+/* The app's segmented control with the website's squircle thumb */
+.share-page .share-seg { border-radius: calc(13px * var(--sq)); background: none; }
+.share-page .share-seg .pill { border-radius: calc(10px * var(--sq)); }
+@supports (corner-shape: squircle) { .share-page :is(.share-seg, .share-seg .pill) { corner-shape: squircle; } }
+.share-page .share-seg > span { background: #04785a; }
+.share-page .share-seg [aria-checked="true"] { color: #fff; font-weight: 500; }
+/* Everything that opens over it (photos, files, songs, sheets, toasts) is put on <body>, so the colours and typeface are set for the whole page. */
+:root:has(.share-page) {
+  color-scheme: dark;
+  --app: #0b1013; --panel: #161f24; --bar: #1e2a30; --hover: #26333a; --field: #1e2a30; --divider: #26333a;
+  --foreground: #e7ecef; --muted: #a5b3b6; --wall: #0b1013;
+  --accent-fill: #04785a; --chip-on: #10382f; --chip-on-ink: #6ee7b7;
+}
+body:has(.share-page) { background: #0b1013; font-family: "Geologica", "Roboto", sans-serif; letter-spacing: normal; }

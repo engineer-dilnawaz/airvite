@@ -1275,7 +1275,7 @@ export async function buildApp({
   });
   // Share links (guests.ts, shares.ts): only this computer's own window makes, lists and answers them.
   /** Files picked for a link, named from where they are and typed from their name when the window didn't say. */
-  const pickedShareFiles = (files: { path: string; mime?: string; ratio?: number; seconds?: number }[]) =>
+  const pickedShareFiles = (files: { path: string; mime?: string; ratio?: number; seconds?: number; folder?: string }[]) =>
     files.map((f) => {
       const name = basename(f.path);
       return { ...f, name, mime: f.mime?.includes("/") ? f.mime : (typeFromName(name) ?? "application/octet-stream") };

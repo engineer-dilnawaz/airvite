@@ -27,6 +27,7 @@ import { isZip } from "./zip-viewer";
 import { isTableName } from "./table";
 import { isTextName } from "./text-viewer";
 import { noteFile } from "./note-file";
+import { filesIn, folderOf, shownInFolder } from "./folder-files";
 import {
   ChevronIcon,
   ClipboardIcon,
@@ -39,6 +40,7 @@ import {
   BackIcon,
   BottomSheet,
   CloseIcon,
+  EditIcon,
   FILLED_BUTTON,
   FileIcon,
   FolderIcon,
@@ -83,7 +85,14 @@ export interface Picked {
   preview?: string;
   /** Any file picked in the window (a blob: address), to preview it before the link goes live. */
   src?: string;
+  /** The folder it came in and where inside it ("Trip/Day 1"). */
+  folder?: string;
 }
+/** A picked file as the link's routes take it. */
+const asPicked = (f: Picked) => ({ path: f.path, ...(f.mime && { mime: f.mime }), ...(f.folder && { folder: f.folder }) });
+/** A folder with more files than a link holds: said, rather than a part of it shared. */
+const TOO_BIG_FOLDER = `That folder has more than ${SHARE_MAX_FILES.toLocaleString()} files, the most a link holds`;
+const tooBigFolder = (files: File[]) => files.length > SHARE_MAX_FILES && files.some(folderOf);
 
 /** The share events from the window's socket, for whichever Share links screen is open (pushed, never polled). */
 type ShareEvent = Extract<ServerEvent, { type: "share:updated" | "share:request" | "share:deleted" | "share:viewer" }>;
@@ -126,7 +135,7 @@ export async function pickedFromFiles(files: File[], onProgress?: (done: number)
         unreadable++;
         continue;
       }
-      picked.push({ key: `p${keys++}`, name: file.name, size: file.size, path, ...(file.type && { mime: file.type }), ...(() => {
+      picked.push({ key: `p${keys++}`, name: file.name, size: file.size, path, ...(file.type && { mime: file.type }), ...(folderOf(file) && { folder: folderOf(file) }), ...(() => {
         const url = URL.createObjectURL(file);
         return isPicture(file.type) ? { preview: url, src: url } : { src: url };
       })() });
@@ -408,9 +417,12 @@ function dropZone(onFiles: (files: File[]) => void, setOver?: (over: boolean) =>
       e.preventDefault();
       e.stopPropagation();
       setOver?.(false);
-      // Folders aren't shared, only files.
-      const items = [...e.dataTransfer.items].filter((item) => item.kind === "file" && !item.webkitGetAsEntry()?.isDirectory);
-      onFiles(items.map((item) => item.getAsFile()).filter((f): f is File => !!f));
+      const items = [...e.dataTransfer.items].filter((item) => item.kind === "file");
+      const entries = items.map((item) => item.webkitGetAsEntry());
+      // Files alone stay as they were dropped; with a folder among them, each is read through its entry (both only here,
+      // before the drop is over).
+      if (!entries.some((entry) => entry?.isDirectory)) return onFiles(items.map((item) => item.getAsFile()).filter((f): f is File => !!f));
+      void filesIn(entries.filter((entry): entry is FileSystemEntry => !!entry), SHARE_MAX_FILES).then(onFiles);
     },
   };
 }
@@ -437,6 +449,7 @@ export function SharesPane(props: SharesPaneProps) {
   const [adding, setAdding] = useState<{ done: number; of: number }>();
   const addFiles = async (files: File[]) => {
     if (!files.length) return;
+    if (tooBigFolder(files)) return notify(TOO_BIG_FOLDER);
     setAdding({ done: 0, of: files.length });
     const { picked, unreadable } = await pickedFromFiles(files, (done) => setAdding({ done, of: files.length }));
     setAdding(undefined);
@@ -800,13 +813,22 @@ function MenuPill({ icon, label, options, onPick }: { icon: ReactNode; label: st
 
 /** Notes' way to add: a note typed here, not a file picked. */
 const NOTE = "note";
+const FOLDER = "folder";
 /** The ways to add on a computer: the big box's choices before anything's picked, and the + tile's menu. */
 const ADD_WAYS: [title: string, hint: string, accept: string][] = [
   ["Photos & videos", "From this computer", "image/*,video/*"],
   ["Files", "Any kind of file", ""],
+  ["Folder", "Everything inside it", FOLDER],
   ["Notes", "Text, JSON or code", NOTE],
 ];
-const addIcon = (i: number, size: number) => (i === 0 ? <ImageIcon size={size} /> : i === 1 ? <FolderIcon size={size} /> : <FileIcon size={size} />);
+const addIcon = (i: number, size: number) => (i === 0 ? <ImageIcon size={size} /> : i === 1 ? <FileIcon size={size} /> : i === 2 ? <FolderIcon size={size} /> : <EditIcon size={size} />);
+/** Opens the computer's picker: for files of a kind, or for one whole folder. */
+function openPicker(input: HTMLInputElement | null, accept: string) {
+  if (!input) return;
+  input.webkitdirectory = accept === FOLDER;
+  input.accept = accept === FOLDER ? "" : accept;
+  input.click();
+}
 
 const isAudio = (f: Picked) => !!f.mime?.startsWith("audio/") || /\.(mp3|m4a|aac|wav|flac|ogg|opus)$/i.test(f.name);
 
@@ -971,9 +993,7 @@ function NewShare({ api, onView, notify, clipboard, selfName, files, onFiles, on
   };
   const pick = (accept: string) => {
     if (accept === NOTE) return setNoting(true);
-    if (!input.current) return;
-    input.current.accept = accept;
-    input.current.click();
+    openPicker(input.current, accept);
   };
   function pickClip(p: ClipPick) {
     if ("text" in p) return setText((t) => (t.trim() ? `${t.trimEnd()}\n${p.text}` : p.text).slice(0, MAX_TEXT_LENGTH));
@@ -1004,7 +1024,7 @@ function NewShare({ api, onView, notify, clipboard, selfName, files, onFiles, on
     setCreating(true);
     try {
       const made = await api<ShareDetail>(routes.shares, "POST", {
-        files: files.map((f) => ({ path: f.path, ...(f.mime && { mime: f.mime }) })),
+        files: files.map(asPicked),
         text,
         private: who === "asked",
         expiry: EXPIRY_MS[lasts],
@@ -1042,7 +1062,7 @@ function NewShare({ api, onView, notify, clipboard, selfName, files, onFiles, on
         multiple
         hidden
         onChange={(e) => {
-          onAdd([...(e.target.files ?? [])]);
+          onAdd(shownInFolder([...(e.target.files ?? [])]));
           e.target.value = "";
         }}
       />
@@ -1350,13 +1370,12 @@ function ShareDetailView({ api, base, token, id, onView, notify }: SharesPanePro
 
   const pickToAdd = (accept: string) => {
     setAddOpen(false);
-    if (!addInput.current) return;
-    addInput.current.accept = accept;
-    addInput.current.click();
+    openPicker(addInput.current, accept);
   };
   /** Picked for this live link: put in where they are on this computer, never copied, as at creation. */
   const addFiles = async (got: File[]) => {
     if (!got.length) return;
+    if (tooBigFolder(got)) return notify(TOO_BIG_FOLDER);
     setAdding(got.length);
     try {
       const { picked, unreadable } = await pickedFromFiles(got);
@@ -1364,7 +1383,7 @@ function ShareDetailView({ api, base, token, id, onView, notify }: SharesPanePro
       for (const f of picked) [f.preview, f.src].forEach((u) => u && URL.revokeObjectURL(u));
       if (unreadable) notify(unreadable === got.length ? "Only files on this computer can be shared" : `Left out ${unreadable.toLocaleString()} that aren't on this computer`);
       if (!picked.length) return;
-      const made = await api<ShareDetail>(routes.shareAddFiles(id), "POST", { files: picked.map((f) => ({ path: f.path, ...(f.mime && { mime: f.mime }) })) });
+      const made = await api<ShareDetail>(routes.shareAddFiles(id), "POST", { files: picked.map(asPicked) });
       setShare(made);
       notify(picked.length === 1 ? "Added to the link" : `${picked.length.toLocaleString()} added to the link`, true);
     } catch (err) {
@@ -1648,7 +1667,7 @@ function ShareDetailView({ api, base, token, id, onView, notify }: SharesPanePro
         multiple
         hidden
         onChange={(e) => {
-          void addFiles([...(e.target.files ?? [])]);
+          void addFiles(shownInFolder([...(e.target.files ?? [])]));
           e.target.value = "";
         }}
       />

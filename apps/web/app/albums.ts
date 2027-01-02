@@ -64,10 +64,16 @@ const isCaption = (last: Message, next: Message) =>
   new Date(last.createdAt).toDateString() === new Date(next.createdAt).toDateString();
 
 /**
+ * The first of an album just arriving, its sender having said how many are coming: it's drawn as the album from the start,
+ * not as a photo of its own that turns into one a moment later. One left alone for longer is a photo of its own.
+ */
+const startsAlbum = (m: Message, now: number) => !!m.albumCount && m.albumIndex !== undefined && isAlbumMedia(m) && now - m.createdAt < CAPTION_GAP_MS;
+
+/**
  * Groups runs of two or more photos, videos and files from the same sender, each within a minute of the
  * one before, on the same day, whether pictures, files or both; only the first may quote a reply. `index` is where each item starts in `messages`.
  */
-export function groupAlbums(messages: Message[]): ChatItem[] {
+export function groupAlbums(messages: Message[], now = Date.now()): ChatItem[] {
   const items: ChatItem[] = [];
   for (let i = 0; i < messages.length; ) {
     let end = i + 1;
@@ -82,7 +88,7 @@ export function groupAlbums(messages: Message[]): ChatItem[] {
     }
     if (isAlbumMedia(messages[i]!)) while (end < messages.length && joins(messages[end - 1]!, messages[end]!)) end++;
     // Photos, videos and files sent together share one grid, taking less room than a bubble each.
-    if (end - i > 1) {
+    if (end - i > 1 || (end === messages.length && startsAlbum(messages[i]!, now))) {
       const last = messages[end - 1]!;
       const next = messages[end];
       const caption = next && isCaption(last, next) ? next : undefined;

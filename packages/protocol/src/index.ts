@@ -215,6 +215,8 @@ export interface ShareFile {
   mime: string;
   ratio?: number;
   seconds?: number;
+  /** The shared folder it came in and where inside it ("Trip/Day 1"); none for a file picked alone. Only a label: nothing is read by it. */
+  folder?: string;
 }
 /** Where a share link is now: open, stopped by its owner, or past its `until`. */
 export type ShareState = "open" | "stopped" | "expired";
@@ -275,12 +277,15 @@ export interface ShareViewer {
 export const ShareAccessSchema = z.object({ private: z.boolean() });
 /** routes.shareLasts's body: how long a live link lasts, counted from now. */
 export const ShareLastsSchema = z.object({ expiry: z.number().nullable().refine((v) => SHARE_EXPIRY_MS.includes(v), "Pick how long the link lasts") });
+/** A relative "/"-separated path with nothing in it that climbs out of its folder. */
+export const isInnerPath = (p: string): boolean => p.length <= MAX_FOLDER_PATH_LENGTH && !/[\\\u0000-\u001f\u007f]/.test(p) && p.split("/").every((part) => part && part !== "." && part !== "..");
 /** A file for a share link by where it is on this computer (never copied), with what's known of it. */
 const SharePickedFileSchema = z.object({
   path: z.string().min(1).max(4096),
   mime: z.string().max(255).optional(),
   ratio: z.number().min(0.1).max(10).optional(),
   seconds: z.number().int().min(0).max(1_000_000).optional(),
+  folder: z.string().refine(isInnerPath, "Invalid folder").optional(),
 });
 /** routes.shareAddFiles's body: more files for a live link, put in after the ones it has (guest contract, "Share link editing"). */
 export const ShareAddFilesSchema = z.object({ files: z.array(SharePickedFileSchema).min(1, "Pick something to add").max(SHARE_MAX_FILES) });
@@ -1162,11 +1167,7 @@ const AlbumIdSchema = z.string().uuid().optional();
 
 /** A relative path that can't climb out of the folder when it's unzipped. */
 const FolderFileSchema = z.object({
-  path: z
-    .string()
-    .min(1)
-    .max(MAX_FOLDER_PATH_LENGTH)
-    .refine((p) => !/[\\\u0000-\u001f\u007f]/.test(p) && p.split("/").every((part) => part && part !== "." && part !== ".."), "Invalid path"),
+  path: z.string().refine(isInnerPath, "Invalid path"),
   size: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
 });
 

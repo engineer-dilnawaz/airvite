@@ -255,10 +255,16 @@ export function Tile({
     return () => clearTimeout(timer);
   }, [failed, fromSender, attempt]);
   // Hidden until it has all arrived, then faded in: a half-loaded photo isn't drawn line by line under the shimmer.
-  const fit = `size-full object-cover transition-opacity duration-200 motion-reduce:transition-none ${loaded ? "" : "opacity-0"}`;
+  // Over its sender's small preview it takes its place at once instead: fading in would show the tile's ground between them (streamBlur's
+  // fade is for stopping a stream; here it keeps only its blur).
+  // The host lets the preview go once the file is here, a moment before the picture is drawn: the last one is kept.
+  const [preview, setPreview] = useState(a.thumb);
+  if (a.thumb && a.thumb !== preview) setPreview(a.thumb);
+  const under = !tile.local && !!preview;
+  const fit = `relative size-full object-cover ${under ? "transition-[filter]!" : "transition-opacity duration-200 motion-reduce:transition-none"} ${loaded ? "" : "opacity-0"}`;
   const thumbImg = (
     // eslint-disable-next-line @next/next/no-img-element -- the host's thumbnail, already small
-    <img key={attempt} src={thumb} alt="" loading="lazy" decoding="async" draggable={false} onLoad={onLoad} onError={() => setThumbGone(true)} className={fit} />
+    <img key={attempt} src={thumb} alt="" loading="lazy" decoding={under ? "sync" : "async"} draggable={false} onLoad={onLoad} onError={() => setThumbGone(true)} className={fit} />
   );
   if (tile.kind === "file") {
     return (
@@ -279,9 +285,9 @@ export function Tile({
           className={`relative block h-full w-full ${stoppedStream && !tile.own ? "cursor-default" : "cursor-zoom-in"} ${streamBlur(stoppedStream)}`}
         >
           {/* Its sender's small preview, until the sharp one is read from them, or if it can't be. */}
-          {(fromSender || stoppedStream) && a.thumb && (!loaded || frozen) && (
+          {under && (!loaded || frozen) && (
             // eslint-disable-next-line @next/next/no-img-element -- a data URL that came with the message
-            <img src={a.thumb} alt="" draggable={false} className="absolute inset-0 size-full object-cover" />
+            <img src={preview} alt="" decoding="sync" draggable={false} className="absolute inset-0 size-full object-cover" />
           )}
           {/* Stopped before it was read here: nothing more can be read, so only its sender's small preview. */}
           {!seen || unread ? null : tile.kind === "image" ? (
@@ -322,7 +328,7 @@ export function Tile({
             )
           ) : (
             !loaded &&
-            !((fromSender || stoppedStream) && a.thumb) && (
+            !under && (
               // Which it is shows in the middle while it comes, so a grid still loading reads at a glance.
               <span aria-hidden className="picture-loading pointer-events-none absolute inset-0 flex items-center justify-center">
                 {!overlay && (

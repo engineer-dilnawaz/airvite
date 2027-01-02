@@ -984,7 +984,7 @@ describe("guest passes on the laptop", () => {
 // another's files, ignored a Reject, or kept serving a stopped link fails here.
 describe("share links", () => {
   /** A share made in the window, with its links' parts. */
-  async function share(me: Laptop, body: { files?: { path: string }[]; text?: string; private?: boolean; expiry?: number | null }) {
+  async function share(me: Laptop, body: { files?: { path: string; folder?: string }[]; text?: string; private?: boolean; expiry?: number | null }) {
     const res = await me.window.api("POST", routes.shares, { files: [], text: "", private: false, expiry: 24 * 3600_000, ...body });
     expect(res.status).toBe(200);
     const detail = (await res.json()) as ShareDetail;
@@ -1139,6 +1139,19 @@ describe("share links", () => {
       expect(listed.shares.find((x) => x.id === sh.s)!.state).toBe("expired");
     } finally {
       later.mockRestore();
+    }
+  });
+
+  it("tells a viewer which shared folder each file was in, and takes no folder that climbs out of itself", async () => {
+    const me = await host();
+    const path = await file(me, "a.txt", Buffer.from("hello"));
+    const sh = await share(me, { files: [{ path, folder: "Trip/Day 1" }, { path }] });
+    const shared = (await (await viewer(me, sh)).waitFor((f) => f.t === "shared")) as { share: { files: { folder?: string }[] } };
+    expect(shared.share.files.map((f) => f.folder)).toEqual(["Trip/Day 1", undefined]);
+    // Only a name to show, but never one that points outside its folder.
+    for (const folder of ["../up", "/etc", "a//b", ""]) {
+      const res = await me.window.api("POST", routes.shares, { files: [{ path, folder }], text: "", private: false, expiry: null });
+      expect(res.status).toBe(400);
     }
   });
 

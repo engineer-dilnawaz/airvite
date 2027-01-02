@@ -54,6 +54,7 @@ interface PickedShareFile {
   mime: string;
   ratio?: number;
   seconds?: number;
+  folder?: string;
 }
 
 interface FiledIssue {
@@ -888,6 +889,7 @@ export function registerGuests(app: FastifyInstance, ctx: GuestsContext) {
           mime: f.mime,
           ...(f.ratio !== undefined && isMedia(f.mime) && { ratio: f.ratio }),
           ...(f.seconds !== undefined && { seconds: f.seconds }),
+          ...(f.folder && { folder: f.folder }),
           path: f.path,
           changedAt: info.mtimeMs,
         });

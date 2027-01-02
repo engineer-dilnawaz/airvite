@@ -1,7 +1,7 @@
 // The phone app's opening (android/.../drawable/intro_green.xml, played by ui/Intro.kt), drawn for the browser while
 // a guest waits: the A draws up and the V down, crossed as on the icon, the A's Wi-Fi arc pops in, then "ir" rises in
 // after the A as the V glides out of it, and "ite" after the V: AirVite. Same paths, timings and curves as the phone's;
-// the motion lives in globals.css (.splash-mark). Then, while still waiting, a soft light runs along the A and the V
+// the motion lives in splash-mark.css. Then, while still waiting, a soft light runs along the A and the V
 // every few seconds. People who ask for less motion see the finished name, still.
 import { useId, type CSSProperties } from "react";
 

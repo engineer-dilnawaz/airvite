@@ -8,19 +8,22 @@
 
 import { useEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore } from "react";
 import { GRID_THUMB_PX, GUEST_PLAIN_MIN_BYTES, MAX_DEVICE_NAME_LENGTH, bubbleThumbPx, previewKind, type Message } from "@landrop/protocol";
-import { Tile, type AlbumTileData } from "../album";
+import type { AlbumTileData } from "../album";
 import { AudioPage } from "../audio-card";
 import { MediaViewer, type MediaItem } from "../media-viewer";
 import { CantShowSheet, FileViewer, canOpenFile } from "../file-viewer";
-import { DocPage, movingName, stoppedTileBlur } from "../bubble";
+import { movingName } from "../bubble";
 import { isHeic } from "../heic";
-import { AvatarPhotos, CopyIcon, FILLED_BUTTON, ICON_BUTTON, ImageIcon, Logo, PlayIcon, SaveIcon, TEXT_BUTTON, Toast, copyText, formatBytes, formatDuration, linkify, toastMs, truncateLongText, type ToastNotice } from "../ui";
+import { AvatarPhotos, CopyIcon, FILLED_BUTTON, SaveIcon, TEXT_BUTTON, Toast, copyText, formatBytes, linkify, toastMs, truncateLongText, type ToastNotice } from "../ui";
 import { saveWordsAsText } from "../selection";
 import { blobCache } from "./blobs";
 import { GuestSendError } from "./connection";
 import { openStream, streamPlan, type StreamHandle } from "./stream";
 import { AUDIO_MAX, Cover, IOS, InstallSteps, KEEP_BYTES, OPEN_MAX, PIXEL, PlainSaveSheet, SAVE, SILENT, SWIPE_MAX, VIEWER_PX, canStream, download, installTarget, useBackGuard, useHostFace } from "./guest-app";
-import { AppCard, OfflineCard, PAGE, SURFACE, SaveAllButton, ShareHeader, ShareToolbar, rise, useNear, type ShareFilter, type ShareLayout } from "./share-parts";
+import { foldersIn, isPicture, shownOf, type ShareFilter } from "./share-folders";
+import { FolderBar, ShareItems } from "./share-items";
+import { AppCard, Opening, OfflineCard, PAGE, SURFACE, SaveAllButton, ShareHeader, ShareToolbar, TurnedAway, rise, type ShareLayout } from "./share-parts";
+import { SplashMark } from "./splash-mark";
 import type { GuestConnection, ShareFile } from "./types";
 
 /** The seed AvatarPhotos knows as the host (useHostFace). */
@@ -36,8 +39,10 @@ export function textFileName(host: string, at: number): string {
   return `Shared by ${who || "AirVite"} ${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}.txt`;
 }
 
+/** Up to this many files are shown as they are, without the toolbar. */
+const FEW = 4;
 /** The note's small actions, beside who it's from. */
-const NOTE_ACTION = "flex shrink-0 items-center gap-1.5 rounded-full px-2.5 py-1.5 text-[13px] font-medium text-chip-on-ink transition-all hover:bg-hover active:scale-[0.97]";
+const NOTE_ACTION = "flex shrink-0 items-center min-h-11 gap-1.5 sq-12 px-3 text-[15px] font-medium text-chip-on-ink transition-all hover:bg-hover active:scale-[0.97]";
 
 /** "Ends in 23 h", "Ends in 40 min", "Ends in 3 days", or "Until stopped". */
 export function endsLabel(until: number | null, now: number): string {
@@ -48,22 +53,18 @@ export function endsLabel(until: number | null, now: number): string {
   return `Ends in ${Math.round(ms / 86_400_000)} days`;
 }
 
-/** The page's title: the note's first line, else how many files ("3 files") or things ("12 items", photos among them). */
+/** The page's title: the note's first line, else the one file's name, or how many files ("3 files") or things ("12 items", photos among them). */
 export function shareTitle(text: string, files: ShareFile[]): string {
   const first = text.trim().split("\n")[0]?.trim();
   if (first) return first;
   const n = files.length;
-  const word = files.every((f) => !isPicture(f)) ? (n === 1 ? "file" : "files") : n === 1 ? "item" : "items";
-  return `${n.toLocaleString()} ${word}`;
+  if (!n) return "Nothing in this link now";
+  if (n === 1) return files[0]!.name;
+  return `${n.toLocaleString()} ${files.some(isPicture) ? "items" : "files"}`;
 }
 
 /** The title already says all of the note (one short line), so it isn't repeated in a card under it. */
 export const noteIsTitle = (text: string) => !!text.trim() && !text.trim().includes("\n") && text.trim().length <= 80;
-
-function isPicture(f: ShareFile) {
-  const kind = previewKind({ mimeType: f.mime, size: f.size });
-  return kind === "image" || kind === "video";
-}
 
 /** A share's file as the app's message, so its own tiles and viewers draw it; stopped as the apps draw a stopped stream. */
 function asMessage(f: ShareFile, hostName: string): Message {
@@ -116,12 +117,38 @@ export function ShareView({ conn }: { conn: GuestConnection }) {
   // Long shared text opens folded, as long messages do in a chat.
   const shortText = useMemo(() => (share?.text ? truncateLongText(share.text) : undefined), [share?.text]);
   const [allText, setAllText] = useState(false);
-  const { messages, byId, fileOf } = useMemo(() => {
+  const { byId, fileOf } = useMemo(() => {
     const list = files.map((f) => asMessage(f, hostName));
-    return { messages: list, byId: new Map(list.map((m) => [m.id, m])), fileOf: new Map(files.map((f) => [f.id, f])) };
+    return { byId: new Map(list.map((m) => [m.id, m])), fileOf: new Map(files.map((f) => [f.id, f])) };
   }, [files, hostName]);
-  const pictures = useMemo(() => messages.filter((m) => isPicture(fileOf.get(m.id)!)), [messages, fileOf]);
-  const others = useMemo(() => files.filter((f) => !isPicture(f)), [files]);
+  // What the page shows of them: the open folder, a kind, or a search.
+  const [folderPick, setFolder] = useState("");
+  const [filterPick, setFilter] = useState<ShareFilter>("all");
+  const [words, setWords] = useState("");
+  const shown = useMemo(() => shownOf(files, folderPick, filterPick, words), [files, folderPick, filterPick, words]);
+  // The viewer moves between the photos and videos on the page, not every one in the link.
+  const pictures = useMemo(() => shown.media.map((f) => byId.get(f.id)!), [shown, byId]);
+  const folderCount = useMemo(() => foldersIn(files, "").length, [files]);
+  const itemsTop = useRef<HTMLDivElement>(null);
+  /** Whatever is shown next is read from its start, however far down the page was. */
+  const fromTheTop = () => {
+    const top = itemsTop.current;
+    if (top && top.getBoundingClientRect().top < 0) top.scrollIntoView({ behavior: "instant" });
+  };
+  const openFolder = (path: string) => {
+    setFolder(path);
+    setFilter("all");
+    setWords("");
+    fromTheTop();
+  };
+  const pickFilter = (f: ShareFilter) => {
+    setFilter(f);
+    fromTheTop();
+  };
+  const search = (text: string) => {
+    setWords(text);
+    fromTheTop();
+  };
 
   // ---- The host's files: sealed on the wire, so each is read and opened here, then shown from a blob: address ----
   const [, redraw] = useReducer((n: number) => n + 1, 0);
@@ -163,7 +190,7 @@ export function ShareView({ conn }: { conn: GuestConnection }) {
   };
 
   /** A tile's pictures, read only when it's drawn: a photo's or video's small picture (never a video itself). */
-  const tileOf = (m: Message): AlbumTileData => {
+  const tileOf = (m: Message, large: boolean): AlbumTileData => {
     const a = m.attachment!;
     const id = m.id;
     const kind = previewKind(a) === "video" ? "video" : "image";
@@ -180,7 +207,7 @@ export function ShareView({ conn }: { conn: GuestConnection }) {
         return whole(id, start && (movingName(a) || noSmall)) ?? small(id, bubbleThumbPx(a.ratio), false) ?? small(id, GRID_THUMB_PX, false) ?? "";
       },
       get thumb() {
-        return small(id, GRID_THUMB_PX, start) ?? (kind === "video" ? PIXEL : "");
+        return (large ? small(id, VIEWER_PX, start) : undefined) ?? small(id, GRID_THUMB_PX, start) ?? (kind === "video" ? PIXEL : "");
       },
     };
   };
@@ -375,8 +402,6 @@ export function ShareView({ conn }: { conn: GuestConnection }) {
       localStorage.setItem(LAYOUT_KEY, l);
     } catch {}
   };
-  const [filterPick, setFilter] = useState<ShareFilter>("all");
-
   const target = useMemo(installTarget, []);
   const [installSteps, setInstallSteps] = useState(false);
 
@@ -388,9 +413,9 @@ export function ShareView({ conn }: { conn: GuestConnection }) {
       say(e instanceof GuestSendError ? e.message : "Couldn't ask. Try again.");
     }
   }} toast={toast} onToastGone={() => setToast(undefined)} />;
-  if (s.status === "denied") return <Cover title={s.why ?? "This link can't be opened."} detail="Ask the person who shared it for a new link." bad />;
-  if (!share && s.waiting) return <Cover title={`Waiting for ${s.waiting} to let you in…`} detail="Keep this page open. It opens as soon as they answer." />;
-  if (!share) return <Cover title="Opening the link…" detail="It opens only on the same Wi-Fi as the sender." />;
+  if (s.status === "denied") return <TurnedAway why={s.why} />;
+  if (!share && s.waiting) return <Cover title={`Waiting for ${s.waiting} to let you in…`} detail={`${view.name ? `They see you as “${view.name}”. ` : ""}Keep this page open: it opens as soon as they answer.`} />;
+  if (!share) return <Opening onRetry={() => conn.retry()} />;
 
   cache.pin([reading, listening, viewing]);
   const offline = s.status !== "online";
@@ -410,11 +435,7 @@ export function ShareView({ conn }: { conn: GuestConnection }) {
       }
     : undefined;
 
-  const counts: Record<ShareFilter, number> = { all: files.length, media: pictures.length, files: others.length };
-  // A kind the owner just emptied falls back to all of it.
-  const filter = counts[filterPick] ? filterPick : "all";
-  const layout = layoutPick ?? (pictures.length * 2 > files.length ? "grid" : "list");
-  const shownFiles = filter === "all" ? files : filter === "media" ? files.filter(isPicture) : others;
+  const layout = layoutPick ?? (shown.counts.media * 2 > shown.counts.all ? "grid" : "list");
   const open = (f: ShareFile) => (isPicture(f) ? openMedia(byId.get(f.id)!) : openFile(byId.get(f.id)!));
 
   // The note in its card, unless the title already says all of it.
@@ -427,31 +448,35 @@ export function ShareView({ conn }: { conn: GuestConnection }) {
       <SaveAllButton label={`Save · ${formatBytes(live[0]!.size)}`} onSave={() => saveFile(live[0]!.id)} />
     ) : !files.length && !noteCard && share.text.trim() ? (
       // Words alone in the title: Copy takes Save all's place.
-      <button onClick={copyNote} className={`${FILLED_BUTTON} flex w-full items-center justify-center gap-2 !rounded-full !py-3 !text-[15px] font-semibold sm:w-auto sm:shrink-0`}>
+      <button onClick={copyNote} className={`${FILLED_BUTTON} flex w-full items-center justify-center gap-2 !sq-16 !bg-[#04785a] !px-6 !py-4 !text-[16px] !font-medium sm:w-auto sm:shrink-0`}>
         <CopyIcon size={20} />
         Copy
       </button>
     ) : undefined;
+  // A note with its own card isn't said twice: the title is then what came with it.
+  const title = !noteCard ? shareTitle(share.text, files) : files.length ? shareTitle("", files) : "A message for you";
   const facts = [
     `From ${hostName}`,
-    ...(files.length ? [`${files.length.toLocaleString()} ${files.length === 1 ? "file" : "files"}${live.length ? ` · ${formatBytes(total)}` : ""}`] : []),
+    ...(!noteCard && share.text.trim() && files.length ? [files.length === 1 ? "1 file" : shareTitle("", files)] : []),
+    ...(folderCount ? [`${folderCount.toLocaleString()} ${folderCount === 1 ? "folder" : "folders"}`] : []),
+    ...(live.length ? [formatBytes(total)] : []),
     endsLabel(share.until, now),
   ];
   const noteRise = rise(1);
   const note = noteCard && (
-    <section aria-label={`Message from ${hostName}`} className={`${noteRise.className} rounded-[18px] px-4 pb-3.5 pt-2 sm:px-5 ${SURFACE}`} style={noteRise.style}>
+    <section aria-label={`Message from ${hostName}`} className={`${noteRise.className} sq-28 px-4 pb-6 pt-4 sm:px-7 ${SURFACE}`} style={noteRise.style}>
       <div className="flex items-center gap-1">
-        <p className="m3 min-w-0 flex-1 truncate text-[13px] font-medium text-muted">Message</p>
+        <p className="m3 min-w-0 flex-1 truncate text-[18px] font-medium">Message</p>
         <button onClick={copyNote} className={NOTE_ACTION}>
           <CopyIcon size={16} />
           Copy
         </button>
-        <button onClick={() => saveWordsAsText(share.text, Date.now(), textFileName(hostName, Date.now()))} className={NOTE_ACTION}>
+        <button onClick={() => saveWordsAsText(share.text, Date.now(), textFileName(hostName, Date.now()))} aria-label="Save as .txt" className={NOTE_ACTION}>
           <SaveIcon size={16} />
-          Save as .txt
+          <span>Save<span className="max-sm:hidden"> as .txt</span></span>
         </button>
       </div>
-      <p className="m3 mt-1 max-w-[72ch] whitespace-pre-wrap text-[15px] leading-[1.6] select-text [-webkit-user-select:text] [overflow-wrap:anywhere]">
+      <p className="m3 mt-2 max-w-[72ch] whitespace-pre-wrap text-[16px] !leading-[1.6] !tracking-normal select-text [-webkit-user-select:text] [overflow-wrap:anywhere]">
         {linkify(shortText && !allText ? `${shortText}…` : share.text, false, false)}
       </p>
       {shortText && (
@@ -462,35 +487,48 @@ export function ShareView({ conn }: { conn: GuestConnection }) {
     </section>
   );
   const itemsRise = rise(2);
+  const inFolder = shown.scope.filter((f) => !f.stopped);
   const items = files.length > 0 && (
-    <section aria-label="Shared files" className={itemsRise.className} style={itemsRise.style}>
-      <ShareToolbar counts={counts} filter={filter} onFilter={setFilter} layout={layout} onLayout={pickLayout} />
-      {layout === "grid" ? (
-        <ul className="grid grid-cols-3 gap-1 pt-1 sm:grid-cols-[repeat(auto-fill,minmax(150px,1fr))] sm:gap-2">
-          {shownFiles.map((f) => (
-            <GridCell key={f.id} file={f} tile={() => tileOf(byId.get(f.id)!)} onOpen={() => open(f)} />
-          ))}
-        </ul>
-      ) : (
-        <ul className="flex flex-col pt-1">
-          {shownFiles.map((f) => (
-            <ListRow key={f.id} file={f} picture={isPicture(f)} thumb={() => (f.stopped ? undefined : small(f.id, GRID_THUMB_PX))} onOpen={() => open(f)} onSave={() => saveFile(f.id)} />
-          ))}
-        </ul>
+    <div ref={itemsTop} aria-label="Shared files" role="region" className={`${itemsRise.className} flex scroll-mt-4 flex-col gap-3`} style={itemsRise.style}>
+      {shown.folder && (
+        <FolderBar
+          key={shown.folder}
+          path={shown.folder}
+          files={shown.scope}
+          onFolder={openFolder}
+          save={inFolder.length > 0 && <SaveAllButton label="Save folder" progress={allProgress} onSave={() => saveMany(inFolder)} />}
+        />
       )}
-    </section>
+      {/* A few things need no search, kinds or views. */}
+      {files.length > FEW && <ShareToolbar counts={shown.counts} filter={shown.filter} onFilter={pickFilter} layout={layout} onLayout={pickLayout} words={words} onWords={search} />}
+      {words.trim() && !shown.media.length && !shown.others.length ? (
+        <div role="status" className={`flex flex-col items-center gap-2 sq-28 px-6 py-12 text-center ${SURFACE}`}>
+          <p className="text-[20px] font-medium [overflow-wrap:anywhere]">Nothing named “{words.trim()}”</p>
+          <button onClick={() => setWords("")} className={TEXT_BUTTON}>Clear the search</button>
+        </div>
+      ) : (
+        <ShareItems
+          shown={shown}
+          only={files.length === 1}
+          layout={files.length <= FEW ? "grid" : layout}
+          flat={shown.filter !== "all" || !!words.trim()}
+          acts={{ open, save: (f) => saveFile(f.id), thumb: (f) => small(f.id, GRID_THUMB_PX), tile: (f, large) => tileOf(byId.get(f.id)!, large) }}
+          onFolder={openFolder}
+        />
+      )}
+    </div>
   );
 
   return (
     <AvatarPhotos.Provider value={hostFace}>
       <div className={`min-h-dvh text-foreground ${PAGE}`}>
-        <main className="mx-auto flex w-full max-w-[1120px] flex-col gap-4 px-4 pb-[max(1.5rem,env(safe-area-inset-bottom))] pt-[max(1.25rem,env(safe-area-inset-top))] sm:px-7 sm:pt-8">
-          <ShareHeader hostName={hostName} seed={HOST} title={shareTitle(share.text, files)} facts={facts} action={saveAll} />
+        <main className="mx-auto flex w-full max-w-[1120px] flex-col gap-3.5 px-3 pb-[max(1.5rem,env(safe-area-inset-bottom))] pt-[max(1.25rem,env(safe-area-inset-top))] sm:px-7 sm:pt-8">
+          <ShareHeader hostName={hostName} seed={HOST} title={title} facts={facts} action={saveAll} />
           {offline && <OfflineCard hostName={hostName} onRetry={() => conn.retry()} />}
           {note}
           {items}
           <footer className={`${rise(3).className} flex flex-col items-center gap-3 pt-4`} style={rise(3).style}>
-            <p className="px-4 text-center text-[13px] leading-5 text-muted">Comes straight from {hostName} over this Wi-Fi, encrypted end to end</p>
+            <p className="sq-12 bg-[#0b1013] px-4 py-1.5 text-center text-[14px] leading-5 text-[#a5b3b6]">Comes straight from {hostName} over this Wi‑Fi, encrypted end to end</p>
             <AppCard hostName={hostName} target={target} onInstall={() => target?.android && setInstallSteps(true)} onJoin={join} />
           </footer>
         </main>
@@ -503,6 +541,7 @@ export function ShareView({ conn }: { conn: GuestConnection }) {
               if (a.stopped) return [];
               const kind = previewKind(a) === "video" ? "video" : "image";
               const id = m.id;
+              const about = formatBytes(a.size);
               const still = () => small(id, bubbleThumbPx(a.ratio), false) ?? small(id, GRID_THUMB_PX, false);
               // Getters, so each is read only when the viewer draws it.
               const thumb = () => small(id, GRID_THUMB_PX) ?? PIXEL;
@@ -525,7 +564,8 @@ export function ShareView({ conn }: { conn: GuestConnection }) {
                       return thumb();
                     },
                     download: SAVE + id,
-                    title: hostName,
+                    title: a.name,
+                    note: about,
                     size: a.size,
                   },
                 ];
@@ -539,7 +579,8 @@ export function ShareView({ conn }: { conn: GuestConnection }) {
                   id,
                   name: a.name,
                   download: SAVE + id,
-                  title: hostName,
+                  title: a.name,
+                  note: about,
                   size: a.size,
                   get thumb() {
                     return thumb();
@@ -600,88 +641,6 @@ export function ShareView({ conn }: { conn: GuestConnection }) {
   );
 }
 
-/** "Photo · 2.1 MB", "Video · 1:42 · 18 MB", a song's "3:05 · 4 MB", or a file's size. */
-function describe(f: ShareFile, picture: boolean): string {
-  if (f.stopped) return "Stopped by the sender";
-  const size = formatBytes(f.size);
-  const seconds = f.seconds ? formatDuration(f.seconds) : undefined;
-  if (!picture) return seconds ? `${seconds} · ${size}` : size;
-  return previewKind({ mimeType: f.mime, size: f.size }) === "video" ? ["Video", ...(seconds ? [seconds] : []), size].join(" · ") : `Photo · ${size}`;
-}
-
-/** One square of the grid: a photo or video as the app's album tile, a file as its type, name and size. Drawn only once it comes near the screen. */
-function GridCell({ file, tile, onOpen }: { file: ShareFile; tile: () => AlbumTileData; onOpen: () => void }) {
-  const [ref, near] = useNear<HTMLLIElement>();
-  const picture = isPicture(file);
-  const video = picture && previewKind({ mimeType: file.mime, size: file.size }) === "video";
-  return (
-    // The album tile rounds its picture by --media-radius: set to the cell's own corner, so no sliver shows between them.
-    <li ref={ref} className={`relative aspect-square min-w-0 overflow-hidden rounded-[10px] [--media-radius:10px] sm:rounded-[14px] sm:[--media-radius:14px] ${picture ? "" : SURFACE}`}>
-      {!near ? null : picture ? (
-        <>
-          <Tile tile={tile()} className="size-full" onOpen={onOpen} />
-          {video && file.seconds !== undefined && !file.stopped && (
-            <span className="pointer-events-none absolute bottom-1.5 left-1.5 rounded-full bg-black/55 px-2 py-px text-[12px] text-white">{formatDuration(file.seconds)}</span>
-          )}
-        </>
-      ) : (
-        <button
-          onClick={onOpen}
-          disabled={file.stopped}
-          aria-label={file.stopped ? `${file.name}, stopped` : `Open ${file.name}`}
-          className="flex size-full flex-col items-center justify-center gap-1.5 p-2.5 text-center transition-colors hover:bg-hover disabled:cursor-default"
-        >
-          <span className={stoppedTileBlur(!!file.stopped)}>
-            <DocPage name={file.name} className="h-[46px] w-[37px] sm:h-[54px] sm:w-[43px]" />
-          </span>
-          <span className="w-full truncate text-[12.5px] leading-4 text-foreground">{file.name}</span>
-          <span className="w-full truncate text-[11.5px] leading-4 text-muted">{file.stopped ? "Stopped" : formatBytes(file.size)}</span>
-        </button>
-      )}
-    </li>
-  );
-}
-
-/** One row of the list: its picture or type, name, what it is, and Save. The picture is read only once it comes near the screen. */
-function ListRow({ file, picture, thumb, onOpen, onSave }: { file: ShareFile; picture: boolean; thumb: () => string | undefined; onOpen: () => void; onSave: () => void }) {
-  const [ref, near] = useNear<HTMLLIElement>();
-  const video = picture && previewKind({ mimeType: file.mime, size: file.size }) === "video";
-  const src = picture && near ? thumb() : undefined;
-  const [failed, setFailed] = useState<string>();
-  return (
-    <li ref={ref} className="flex items-center gap-2 rounded-xl py-1.5 pl-1.5 pr-1 transition-colors hover:bg-hover">
-      <button onClick={onOpen} disabled={file.stopped} aria-label={file.stopped ? `${file.name}, stopped` : `Open ${file.name}`} className="flex min-w-0 flex-1 items-center gap-3.5 text-left disabled:cursor-default">
-        <span className={`relative flex size-12 shrink-0 items-center justify-center overflow-hidden rounded-[10px] ${picture ? "bg-field text-muted" : ""} ${stoppedTileBlur(!!file.stopped)}`}>
-          {!picture ? (
-            <DocPage name={file.name} className="h-[44px] w-[35px]" />
-          ) : src && failed !== src ? (
-            // eslint-disable-next-line @next/next/no-img-element -- the host's small picture, opened here
-            <img src={src} alt="" draggable={false} onError={() => setFailed(src)} className="size-full object-cover" />
-          ) : (
-            <ImageIcon size={22} />
-          )}
-          {video && (
-            <span aria-hidden className="absolute inset-0 flex items-center justify-center">
-              <span className="flex size-6 items-center justify-center rounded-full bg-black/45 text-white">
-                <PlayIcon size={12} />
-              </span>
-            </span>
-          )}
-        </span>
-        <span className="min-w-0 flex-1">
-          <span className="block truncate text-[15px] leading-5 text-foreground">{file.name}</span>
-          <span className="block truncate pt-0.5 text-[13px] leading-[18px] text-muted">{describe(file, picture)}</span>
-        </span>
-      </button>
-      {!file.stopped && (
-        <button onClick={onSave} aria-label={`Save ${file.name}`} title="Save" className={ICON_BUTTON}>
-          <SaveIcon size={22} />
-        </button>
-      )}
-    </li>
-  );
-}
-
 /** A private link, before connecting: the viewer's name, which the sender sees when asked to let them in. */
 function AskName({ initial, onAsk, toast, onToastGone }: { initial: string; onAsk: (name: string) => void; toast?: ToastNotice; onToastGone: () => void }) {
   const [name, setName] = useState(initial);
@@ -691,13 +650,12 @@ function AskName({ initial, onAsk, toast, onToastGone }: { initial: string; onAs
         e.preventDefault();
         if (name.trim()) onAsk(name);
       }}
-      className="flex h-dvh flex-col items-center justify-center gap-4 bg-bar px-8 text-center text-foreground"
+      className="share-page flex min-h-dvh flex-col items-center justify-center px-3 py-8 text-center text-foreground"
     >
-      <span className="text-accent">
-        <Logo size={88} />
-      </span>
-      <h1 className="max-w-md text-[20px] font-medium">Someone shared a private link with you</h1>
-      <p className="max-w-md text-[14px] leading-6 text-muted">Type your name so they know who&rsquo;s asking. It opens once they let you in.</p>
+      <div className={`sq-28 flex w-full max-w-[460px] flex-col items-center gap-4 p-6 sm:p-8 ${SURFACE}`}>
+      <SplashMark />
+      <h1 className="mt-3 text-[30px] font-medium leading-[1.12] tracking-[-0.03em]">Someone shared a private link with you</h1>
+      <p className="text-[16px] leading-6 text-[#a5b3b6]">Type your name so they know who&rsquo;s asking. It opens once they let you in.</p>
       <input
         value={name}
         onChange={(e) => setName(e.target.value)}
@@ -707,11 +665,12 @@ function AskName({ initial, onAsk, toast, onToastGone }: { initial: string; onAs
         autoComplete="name"
         placeholder="Your name"
         aria-label="Your name"
-        className="mt-2 w-full max-w-xs rounded-lg bg-field px-3 py-2.5 text-center text-[16px] outline-none select-text [-webkit-user-select:text]"
+        className="mt-2 w-full sq-16 bg-field px-4 py-4 text-center text-[16px] outline-none select-text [-webkit-user-select:text]"
       />
-      <button type="submit" disabled={!name.trim()} className={`${FILLED_BUTTON} w-full max-w-xs !py-3`}>
+      <button type="submit" disabled={!name.trim()} className={`${FILLED_BUTTON} w-full !sq-16 !bg-[#04785a] !py-4 !text-[16px]`}>
         Ask to open
       </button>
+      </div>
       <Toast notice={toast} onGone={onToastGone} />
     </form>
   );
